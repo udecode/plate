@@ -53,21 +53,13 @@ const resolvePliteTextPointFromDOMPoint = (
     const flowEntry = resolveDOMTextFlowEntry(anchorNode, anchorOffset);
 
     if (flowEntry) {
-      const path = [...flowEntry.path] as Path;
-      const editorNode = readRuntimeText(editor, path);
+      const path = editorGetPathByNodeKey(editor, flowEntry.nodeKey as NodeKey);
+      const editorNode = path ? readRuntimeText(editor, path) : null;
 
-      if (!editorNode) return null;
-      if (requireCurrentRuntimeBinding) {
-        const currentPath = editorGetPathByNodeKey(
-          editor,
-          flowEntry.nodeKey as NodeKey
-        );
-
-        if (!currentPath || !PathApi.equals(currentPath, path)) return null;
-      }
+      if (!path || !editorNode) return null;
 
       return withViewPointRoot(editor, {
-        path,
+        path: [...path] as Path,
         offset: Math.max(0, Math.min(editorNode.text.length, flowEntry.offset)),
       });
     }

@@ -259,7 +259,7 @@ export const useEditableRootRuntime = ({
   runtime.updateSelectionExportAfterDOMCommitHandler(() => {
     const root = runtime.rootElement;
 
-    if (!root) return;
+    if (!root) return false;
 
     const activeElement = focusedElementOnPage(root);
 
@@ -269,7 +269,7 @@ export const useEditableRootRuntime = ({
       !containsShadowAware(root, activeElement)
     ) {
       if (isHistoryReplayInFlight(editor) || shouldSkipDOMSelection(editor)) {
-        return;
+        return false;
       }
 
       // A read-only root takes no focus unless given a tabIndex, so its
@@ -286,7 +286,7 @@ export const useEditableRootRuntime = ({
         !containsShadowAware(root, selectionPoints.anchor[0]) ||
         !containsShadowAware(root, selectionPoints.focus[0])
       ) {
-        return;
+        return false;
       }
     }
 
@@ -295,6 +295,7 @@ export const useEditableRootRuntime = ({
       preserveScroll: true,
     });
     runtime.renderContract.nominateSelection();
+    return true;
   });
   useEditableRootSelectionExport({
     runtime,

@@ -2,11 +2,7 @@ import React, { useContext } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { Descendant, EditorSnapshot, NodeKey, Path } from '../..';
-import {
-  NODE_TO_INDEX,
-  NODE_TO_PARENT,
-  markDOMSyncMutationTarget,
-} from '../../dom/internal';
+import { markDOMSyncMutationTarget } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
 import type { VirtualizedFlowItemRole } from '../editable/aria-roles';
 import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
@@ -219,19 +215,13 @@ export const EditableVirtualizedBlockFlow = ({
       snapshotIndex: EditorSnapshot['index']
     ): NativeChildRecord | null => {
       const path = [index] as Path;
-      const pathStr = String(index);
       const isLast = index === totalCount - 1;
       const isSingleChild = totalCount === 1;
-
-      NODE_TO_INDEX.set(child, index);
-      NODE_TO_PARENT.set(child, editor);
 
       const built = reconciler.buildRecord(
         child,
         nodeKey,
         path,
-        pathStr,
-        pathStr,
         isLast,
         isSingleChild,
         null,
@@ -245,9 +235,6 @@ export const EditableVirtualizedBlockFlow = ({
         islandRecordsByKey,
         child,
         nodeKey,
-        path,
-        pathStr,
-        pathStr,
         isLast,
         isSingleChild,
         getDOMTextRenderRevision(editor, [nodeKey])
@@ -264,18 +251,12 @@ export const EditableVirtualizedBlockFlow = ({
       forceKeys: ReadonlySet<NodeKey> | null
     ): boolean => {
       const path = [index] as Path;
-      const pathStr = String(index);
-
-      NODE_TO_INDEX.set(child, index);
-      NODE_TO_PARENT.set(child, editor);
 
       const nextRec = reconciler.reconcileSingleRecord({
         appendReplacementToContainer: true,
         child,
         childKey: row.nodeKey,
         childPath: path,
-        childPathAttr: pathStr,
-        childPathDotKey: pathStr,
         contentHost: row.rowEl,
         curRenderRevision: getDOMTextRenderRevision(editor, [row.nodeKey]),
         forceCheckSchema,
@@ -287,7 +268,6 @@ export const EditableVirtualizedBlockFlow = ({
         lease: editableRuntime?.compositionLease,
         parentElement: null,
         prevRec: row.rec,
-        skipLiveCheck: true,
         snapshotIndex,
       });
 

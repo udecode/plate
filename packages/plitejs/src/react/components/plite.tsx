@@ -92,10 +92,7 @@ import {
 import { useEditorSelectorContext } from '../hooks/use-editor-selector';
 import { PliteHydrationContext, useHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import {
-  syncChangedTextToDOM,
-  syncPliteNodePathBindingsToDOM,
-} from '../hooks/use-plite-node-ref';
+import { syncChangedTextToDOM } from '../hooks/use-plite-node-ref';
 import {
   createReactRuntimeViewEditor,
   PliteRuntimeContext,
@@ -849,15 +846,6 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
           commit.changed.nodeKeys('text', publicRoot)
         )
       );
-      if (commit.changed.has('structure', publicRoot)) {
-        syncPliteNodePathBindingsToDOM(
-          editor,
-          commit.changed,
-          publicRoot,
-          commit,
-          snapshot
-        );
-      }
       onChange(
         textSync.requiresGlobalRender ? undefined : commit,
         [

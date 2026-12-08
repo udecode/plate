@@ -9,7 +9,6 @@ import { NodeApi } from '../../interfaces/node';
 import { PathApi } from '../../interfaces/path';
 import { EDITOR_TO_RUNTIME_ID_TO_ELEMENTS } from '../utils/weak-maps';
 import { getPliteTextHostSegments } from './dom-geometry';
-import { parsePliteDOMPath } from './dom-node-path';
 import { findDOMRootRuntime } from './dom-root-runtime';
 import { readDOMTextFlowHost, readDOMTextFlowKey } from './dom-text-flow-index';
 
@@ -80,10 +79,8 @@ export const textKeyId = (nodeKey: string) => `key:${nodeKey}`;
 
 export const getTextHostId = (host: Element) => {
   const nodeKey = host.getAttribute('data-editor-node-key');
-  const path = host.getAttribute('data-editor-path');
 
-  if (nodeKey) return textKeyId(nodeKey);
-  return path === null ? null : `path:${path}`;
+  return nodeKey ? textKeyId(nodeKey) : null;
 };
 
 const isBlank = (node: globalThis.Node) =>
@@ -394,7 +391,7 @@ const readPageTexts = (
 export const getIdPath = (editor: AnyEditor, id: string): Path | null =>
   id.startsWith('key:')
     ? editorGetPathByNodeKey(editor, id.slice(4) as NodeKey)
-    : parsePliteDOMPath(id.slice(5));
+    : null;
 
 export const isDOMRangeCurrent = (
   editor: AnyEditor,
@@ -419,11 +416,7 @@ export const isDOMRangeCurrent = (
     const nodeKey = editorGetNodeKey(editor, path);
     const pageText = pageTexts[next];
 
-    if (
-      pageText &&
-      (pageText.id === `path:${path.join(',')}` ||
-        (nodeKey !== null && pageText.id === textKeyId(nodeKey)))
-    ) {
+    if (pageText && nodeKey !== null && pageText.id === textKeyId(nodeKey)) {
       if (!matchesPageTextValue(pageText.text, node.text)) return false;
       next += 1;
     } else if (!hidesOnPurpose(path)) {

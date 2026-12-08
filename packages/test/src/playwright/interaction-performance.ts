@@ -84,6 +84,7 @@ export const measureTrustedTyping = async ({
               } | null;
             }>;
             getNodeKey(path: readonly number[]): string | null;
+            getPathByNodeKey?(nodeKey: string): number[] | null;
             getText(path?: readonly number[]): string;
           }
         | undefined;
@@ -92,6 +93,14 @@ export const measureTrustedTyping = async ({
         left.every((part, index) => part === right[index]);
       const readModelText = (path: readonly number[]) =>
         handle?.getText(path) ?? null;
+      const readTextHostPath = (textHost: Element | null | undefined) => {
+        if (!textHost) return null;
+        const direct = textHost.getAttribute('data-editor-path');
+        if (direct) return direct;
+        const nodeKey = textHost.getAttribute('data-editor-node-key');
+        const resolved = nodeKey ? handle?.getPathByNodeKey?.(nodeKey) : null;
+        return Array.isArray(resolved) ? resolved.join(',') : null;
+      };
       const readDOMText = (path: readonly number[]) => {
         const nodeKey = handle?.getNodeKey(path);
         if (!nodeKey) return null;
@@ -99,9 +108,6 @@ export const measureTrustedTyping = async ({
           element.querySelectorAll<HTMLElement>(
             `[data-editor-node="text"][data-editor-node-key="${CSS.escape(nodeKey)}"]`
           )
-        ).filter(
-          (candidate) =>
-            candidate.getAttribute('data-editor-path') === path.join(',')
         );
 
         if (textHosts.length === 0) return null;
@@ -154,8 +160,7 @@ export const measureTrustedTyping = async ({
           '[data-editor-node="text"]'
         );
         const leaf = anchorElement?.closest<HTMLElement>('[data-editor-leaf]');
-        const path = textHost
-          ?.getAttribute('data-editor-path')
+        const path = readTextHostPath(textHost)
           ?.split(',')
           .map((part) => Number.parseInt(part, 10));
 
@@ -478,7 +483,7 @@ export const measureTrustedTyping = async ({
                     null,
                   insideMeasuredRoot: element.contains(textHost),
                   nodeKey: textHost.getAttribute('data-editor-node-key'),
-                  path: textHost.getAttribute('data-editor-path'),
+                  path: readTextHostPath(textHost),
                   text: textHost.textContent?.replaceAll('\uFEFF', '') ?? null,
                 }));
 

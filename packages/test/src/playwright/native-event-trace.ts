@@ -71,15 +71,24 @@ export const startBrowserNativeEventTrace = async (
           ? rootNode.getSelection()
           : ownerDocument.getSelection();
 
+      const handle = (element as Record<string, any>).__EDITOR_BROWSER_HANDLE__;
+      const readElementPath = (target: Element | null | undefined) => {
+        if (!target) return null;
+        const direct = target.getAttribute('data-editor-path');
+        if (direct) return direct;
+        const nodeKey = target.getAttribute('data-editor-node-key');
+        const resolved = nodeKey ? handle?.getPathByNodeKey?.(nodeKey) : null;
+        return Array.isArray(resolved) ? resolved.join(',') : null;
+      };
       const getParentSignature = (parent: Element | null) => {
         if (!parent) {
           return null;
         }
 
-        const path = parent
-          .closest('[data-editor-node="text"]')
-          ?.getAttribute('data-editor-path');
-        const ownPath = parent.getAttribute('data-editor-path');
+        const path = readElementPath(
+          parent.closest('[data-editor-node="text"]')
+        );
+        const ownPath = readElementPath(parent);
         const directParent = parent.parentElement;
         const sameTagIndex = directParent
           ? Array.from(directParent.children)
@@ -119,9 +128,9 @@ export const startBrowserNativeEventTrace = async (
         return {
           nodeName: node.nodeName,
           parentNodeName: parent?.nodeName ?? null,
-          parentPath: parent?.getAttribute('data-editor-path') ?? null,
+          parentPath: readElementPath(parent),
           parentSignature: getParentSignature(parent),
-          path: textNodeOwner?.getAttribute('data-editor-path') ?? null,
+          path: readElementPath(textNodeOwner),
           text: node.textContent ?? null,
         };
       };
@@ -218,7 +227,7 @@ export const startBrowserNativeEventTrace = async (
             if (parent) {
               snapshot.push({
                 id: getTextNodeId(textNode),
-                parentPath: parent.getAttribute('data-editor-path'),
+                parentPath: readElementPath(parent),
                 parentSignature: getParentSignature(parent) ?? parent.nodeName,
                 text: textNode.data,
               });

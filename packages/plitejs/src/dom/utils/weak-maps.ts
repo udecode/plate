@@ -1,6 +1,5 @@
 import type {
   Anchor,
-  Ancestor,
   Editor,
   Node,
   Range,
@@ -24,13 +23,7 @@ export type InputTarget = Readonly<{
 
 export type OpenedInput = InputTarget | 'sealed';
 
-/**
- * Two weak maps that allow us rebuild a path given a node. They are populated
- * at render time such that after a render occurs we can always backtrack.
- */
 export const IS_NODE_MAP_DIRTY = new WeakMap<AnyPluginEditor, boolean>();
-export const NODE_TO_INDEX = new WeakMap<Node, number>();
-export const NODE_TO_PARENT = new WeakMap<Node, Ancestor>();
 
 /**
  * Weak maps that allow us to go between Plite nodes and DOM nodes. These

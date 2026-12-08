@@ -177,6 +177,4 @@ export {
   ELEMENT_TO_NODE,
   IS_NODE_MAP_DIRTY,
   NODE_TO_ELEMENT,
-  NODE_TO_INDEX,
-  NODE_TO_PARENT,
 } from '../utils/weak-maps';

@@ -416,11 +416,22 @@ export const createDeviceLane = ({
       async (element, { ios, path: textPath, target: textTarget }) => {
         const renderedHere = (text: Element) =>
           text.closest('[data-editor="true"]') === element;
-        const host = [
-          ...element.querySelectorAll(
-            `[data-editor-node="text"][data-editor-path="${textPath.join(',')}"]`
-          ),
-        ].find(renderedHere);
+        const handle = (element as Record<string, any>)
+          .__EDITOR_BROWSER_HANDLE__;
+        const nodeKey = handle?.getNodeKey?.(textPath);
+        const host =
+          (nodeKey
+            ? [
+                ...element.querySelectorAll(
+                  `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
+                ),
+              ].find(renderedHere)
+            : undefined) ??
+          [
+            ...element.querySelectorAll(
+              `[data-editor-node="text"][data-editor-path="${textPath.join(',')}"]`
+            ),
+          ].find(renderedHere);
 
         const block = host?.closest('[data-editor-node="element"]');
 
@@ -786,11 +797,26 @@ export const createDeviceLane = ({
       rectAt: (point) =>
         editorRoot.evaluate(
           (element, { offset, path }) => {
-            const host = [
-              ...element.querySelectorAll(
-                `[data-editor-node="text"][data-editor-path="${path.join(',')}"]`
-              ),
-            ].find((text) => text.closest('[data-editor="true"]') === element);
+            const handle = (element as Record<string, any>)
+              .__EDITOR_BROWSER_HANDLE__;
+            const nodeKey = handle?.getNodeKey?.(path);
+            const host =
+              (nodeKey
+                ? [
+                    ...element.querySelectorAll(
+                      `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
+                    ),
+                  ].find(
+                    (text) => text.closest('[data-editor="true"]') === element
+                  )
+                : undefined) ??
+              [
+                ...element.querySelectorAll(
+                  `[data-editor-node="text"][data-editor-path="${path.join(',')}"]`
+                ),
+              ].find(
+                (text) => text.closest('[data-editor="true"]') === element
+              );
 
             if (!host) return null;
 

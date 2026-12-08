@@ -211,7 +211,6 @@ const EDITOR_DOM_ATTRIBUTES = new Set([
   'data-editor-node-key',
   'data-editor-page-index',
   'data-editor-page-surface',
-  'data-editor-path',
   'data-editor-placeholder',
   'data-editor-placeholder-anchor',
   'data-editor-placeholder-container',

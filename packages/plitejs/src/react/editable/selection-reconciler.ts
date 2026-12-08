@@ -57,6 +57,7 @@ import { resolveNextKeyCaret } from '../../dom/plugin/dom-view-caret';
 import { readOnlyInlineAt } from '../../editor/element-read-only';
 import { readTextEdge } from '../../editor/point';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
+import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { getPointRoot } from '../root-key';
 import {
@@ -828,8 +829,9 @@ export const syncSelectionForBeforeInput = ({
     isSelectableDOMSelection(editor, domSelection);
   const pendingNativeTextInputRepairPath =
     pendingNativeTextInputRepairPathKey?.split(',').map(Number) ?? null;
-  const pendingNativeTextInputRepairTextHostPath =
-    domSelectionTextHost?.getAttribute('data-editor-path') ?? null;
+  const pendingNativeTextInputRepairTextHostPath = domSelectionTextHost
+    ? (getPliteNodePathFromDOMElement(domSelectionTextHost)?.join(',') ?? null)
+    : null;
   const pendingNativeTextInputRepairDOMOffset =
     domSelection &&
     domSelectionEndpoints.isCollapsed &&

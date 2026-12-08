@@ -391,11 +391,29 @@ export const installBoardProbe = (
     toStubLayout(
       JSON.parse(JSON.stringify(editor.read.value())) as StoredValue
     );
-  const textAtPath = `[data-editor-node="text"][data-editor-path="${textPath.join(',')}"]`;
-  const typedTextSelector = typedRoot
-    ? `[data-board="${typedRoot}"] ${textAtPath}`
-    : `${textAtPath}:not([data-board] *)`;
-  const textHost = () => document.querySelector<HTMLElement>(typedTextSelector);
+  const textHost = () => {
+    const view = typedRoot
+      ? createEditorView(editor as never, { root: typedRoot })
+      : editor;
+    const nodeKey = (
+      view as unknown as { key: (p: readonly number[]) => string | null }
+    ).key(textPath);
+    const scope = typedRoot
+      ? document.querySelector(`[data-board="${typedRoot}"]`)
+      : document;
+
+    if (!scope || !nodeKey) return null;
+
+    const candidates = Array.from(
+      scope.querySelectorAll<HTMLElement>(
+        `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
+      )
+    );
+
+    return (
+      candidates.find((el) => typedRoot || !el.closest('[data-board]')) ?? null
+    );
+  };
   const editable = () =>
     textHost()?.closest<HTMLElement>('[contenteditable="true"]') ??
     document.querySelector<HTMLElement>('[contenteditable="true"]');
@@ -1344,7 +1362,7 @@ export const installBoardProbe = (
       return {
         anchor: selection?.anchor ?? null,
         domAnchor: anchorElement
-          ? `${anchorElement.tagName} ${anchorElement.getAttribute('data-editor-path') ?? ''}`
+          ? `${anchorElement.tagName} ${anchorElement.getAttribute('data-editor-node-key') ?? ''}`
           : null,
         domInTyped: inTyped(dom?.anchorNode) && inTyped(dom?.focusNode),
         typedCount: prepared.typedShapeId

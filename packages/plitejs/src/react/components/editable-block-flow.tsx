@@ -3,11 +3,7 @@ import { createPortal } from 'react-dom';
 
 import type { NodeKey, Path } from '../..';
 import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
-import {
-  NODE_TO_INDEX,
-  NODE_TO_PARENT,
-  markDOMSyncMutationTarget,
-} from '../../dom/internal';
+import { markDOMSyncMutationTarget } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
 import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
@@ -256,13 +252,10 @@ export const EditableBlockFlow = ({
         const nextRootKeys = readSnapshotRootNodeKeys(snapshot.index);
         const updated = host.runOwned(() =>
           reconciler.reconcileChildren(
-            editor,
             rootEl,
             topRecords,
             snapshot.children,
             [],
-            '',
-            '',
             null,
             snapshot.index,
             nextRootKeys,
@@ -362,15 +355,11 @@ export const EditableBlockFlow = ({
               mountOk = false;
               break;
             }
-            NODE_TO_INDEX.set(child, i);
-            NODE_TO_PARENT.set(child, editor);
 
             const rec = reconciler.buildRecord(
               child,
               childKey,
               childPath,
-              String(i),
-              String(i),
               i === initialChildren.length - 1,
               initialChildren.length === 1,
               null,
@@ -387,9 +376,6 @@ export const EditableBlockFlow = ({
                   islandRecordsByKey,
                   child,
                   childKey,
-                  childPath,
-                  String(i),
-                  String(i),
                   i === initialChildren.length - 1,
                   initialChildren.length === 1,
                   getDOMTextRenderRevision(editor, [childKey])

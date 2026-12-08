@@ -102,10 +102,17 @@ export const takeDisplayedSelectionSnapshotForRoot = async (
           return null;
         }
 
-        const path = owner
-          .getAttribute('data-editor-path')
-          ?.split(',')
-          .map((part) => Number.parseInt(part, 10));
+        const direct = owner.getAttribute('data-editor-path');
+        const path = direct
+          ? direct.split(',').map((part) => Number.parseInt(part, 10))
+          : (() => {
+              const nodeKey = owner.getAttribute('data-editor-node-key');
+              const resolved = nodeKey
+                ? handle?.getPathByNodeKey?.(nodeKey)
+                : null;
+
+              return Array.isArray(resolved) ? resolved : undefined;
+            })();
 
         return path?.every(Number.isInteger) ? path : null;
       };
@@ -194,12 +201,22 @@ export const takeDisplayedSelectionSnapshotForRoot = async (
           anchor: viewAnchor,
           focus: viewFocus,
           markerCount: markers.length,
-          markerPaths: markers.map(
-            (marker) =>
-              marker
-                .closest('[data-editor-node="text"]')
-                ?.getAttribute('data-editor-path') ?? null
-          ),
+          markerPaths: markers.map((marker) => {
+            const owner = marker.closest('[data-editor-node="text"]');
+
+            if (!owner) return null;
+
+            const direct = owner.getAttribute('data-editor-path');
+
+            if (direct) return direct;
+
+            const nodeKey = owner.getAttribute('data-editor-node-key');
+            const resolved = nodeKey
+              ? handle?.getPathByNodeKey?.(nodeKey)
+              : null;
+
+            return Array.isArray(resolved) ? resolved.join(',') : null;
+          }),
           markerRects: markers.map((marker) => {
             const rect = marker.getBoundingClientRect();
 

@@ -375,11 +375,17 @@ export const takeDOMSelectionLocationSnapshotForRoot = async (
           ? anchorNode
           : null;
     const textElement = anchorElement?.closest('[data-editor-node="text"]');
-    const anchorPath = textElement
-      ?.getAttribute('data-editor-path')
-      ?.split(',')
-      .filter(Boolean)
-      .map(Number);
+    const directAnchorPath = textElement?.getAttribute('data-editor-path');
+    const anchorPath = directAnchorPath
+      ? directAnchorPath.split(',').filter(Boolean).map(Number)
+      : (() => {
+          const nodeKey = textElement?.getAttribute('data-editor-node-key');
+          const handle = (element as Record<string, any>)
+            .__EDITOR_BROWSER_HANDLE__;
+          const resolved = nodeKey ? handle?.getPathByNodeKey?.(nodeKey) : null;
+
+          return Array.isArray(resolved) ? resolved : undefined;
+        })();
 
     return {
       anchorOffset: selection.anchorOffset ?? null,
@@ -500,19 +506,26 @@ export const takeSelectionSnapshot = async (
 
         const pathAttribute = owner.getAttribute('data-editor-path');
 
-        if (!pathAttribute) {
+        if (pathAttribute) {
+          const path = pathAttribute
+            .split(',')
+            .map((part) => Number.parseInt(part, 10));
+
+          if (path.some((part) => !Number.isInteger(part))) {
+            throw new Error('Invalid editor DOM path');
+          }
+
+          return path;
+        }
+
+        const nodeKey = owner.getAttribute('data-editor-node-key');
+        const resolved = nodeKey ? handle?.getPathByNodeKey?.(nodeKey) : null;
+
+        if (!Array.isArray(resolved) || !resolved.every(Number.isInteger)) {
           throw new Error('Cannot resolve selection to a editor DOM path');
         }
 
-        const path = pathAttribute
-          .split(',')
-          .map((part) => Number.parseInt(part, 10));
-
-        if (path.some((part) => !Number.isInteger(part))) {
-          throw new Error('Invalid editor DOM path');
-        }
-
-        return path;
+        return resolved;
       };
 
       return {
@@ -648,19 +661,26 @@ export const takeSelectionSnapshotForRoot = async (
 
         const pathAttribute = owner.getAttribute('data-editor-path');
 
-        if (!pathAttribute) {
+        if (pathAttribute) {
+          const path = pathAttribute
+            .split(',')
+            .map((part) => Number.parseInt(part, 10));
+
+          if (path.some((part) => !Number.isInteger(part))) {
+            throw new Error('Invalid editor DOM path');
+          }
+
+          return path;
+        }
+
+        const nodeKey = owner.getAttribute('data-editor-node-key');
+        const resolved = nodeKey ? handle?.getPathByNodeKey?.(nodeKey) : null;
+
+        if (!Array.isArray(resolved) || !resolved.every(Number.isInteger)) {
           throw new Error('Cannot resolve selection to a editor DOM path');
         }
 
-        const path = pathAttribute
-          .split(',')
-          .map((part) => Number.parseInt(part, 10));
-
-        if (path.some((part) => !Number.isInteger(part))) {
-          throw new Error('Invalid editor DOM path');
-        }
-
-        return path;
+        return resolved;
       };
 
       return {
@@ -821,10 +841,17 @@ export const waitForSelectionSync = async (
               return null;
             }
 
-            const path = owner
-              .getAttribute('data-editor-path')
-              ?.split(',')
-              .map((part) => Number.parseInt(part, 10));
+            const direct = owner.getAttribute('data-editor-path');
+            const path = direct
+              ? direct.split(',').map((part) => Number.parseInt(part, 10))
+              : (() => {
+                  const nodeKey = owner.getAttribute('data-editor-node-key');
+                  const resolved = nodeKey
+                    ? handle?.getPathByNodeKey?.(nodeKey)
+                    : null;
+
+                  return Array.isArray(resolved) ? resolved : undefined;
+                })();
 
             return path?.every(Number.isInteger) ? path : null;
           };

@@ -17,7 +17,6 @@ type DOMTextFlowRecord = {
   bindingDirtyFrom?: number;
   nodeKey: string;
   paintEpoch?: number;
-  path: readonly number[] | null;
   segments: readonly DOMTextFlowSegment[];
   shiftAfterSegment?: number;
   shiftDelta?: number;
@@ -425,12 +424,10 @@ export const resolveDOMTextFlowEntry = (
   host: HTMLElement;
   nodeKey: string;
   offset: number;
-  path: readonly number[];
 } | null => {
   const binding = getSegmentBinding(node);
-  const path = binding?.record.path;
 
-  if (!binding || !path) return null;
+  if (!binding) return null;
   const localOffset = resolveDOMTextFlowOffset(binding.host, node, offset);
 
   return localOffset == null
@@ -439,26 +436,7 @@ export const resolveDOMTextFlowEntry = (
         host: binding.host,
         nodeKey: binding.record.nodeKey,
         offset: localOffset,
-        path,
       };
-};
-
-export const readDOMTextFlowRecordPath = (
-  host: HTMLElement,
-  nodeKey: string
-): readonly number[] | null =>
-  TEXT_HOST_TO_FLOW_INDEX.get(host)?.records.get(nodeKey)?.record.path ?? null;
-
-export const syncDOMTextFlowRecordPath = (
-  host: HTMLElement,
-  nodeKey: string,
-  path: readonly number[] | null
-) => {
-  const entry = TEXT_HOST_TO_FLOW_INDEX.get(host)?.records.get(nodeKey);
-
-  if (entry) {
-    entry.record.path = path;
-  }
 };
 
 export const resolveDOMTextFlowRecordText = (
@@ -657,11 +635,6 @@ export const readDOMTextFlowHost = (host: HTMLElement) => {
   }));
 };
 
-const pathsEqual = (left: readonly number[] | null, right: readonly number[]) =>
-  left !== null &&
-  left.length === right.length &&
-  left.every((value, index) => value === right[index]);
-
 export type DOMTextFlowRestoreSegment = Readonly<{
   domLength: number;
   end: number;
@@ -673,22 +646,15 @@ export type DOMTextFlowRestoreSegment = Readonly<{
 
 export const getDOMTextFlowRestoreSegments = (
   host: Element,
-  path?: readonly number[] | null
+  nodeKey?: string | null
 ): readonly DOMTextFlowRestoreSegment[] | null => {
   const index = TEXT_HOST_TO_FLOW_INDEX.get(host as HTMLElement);
 
   if (!index) return null;
 
-  let matched: DOMTextFlowRecord | null = null;
-
-  if (path) {
-    for (const { record } of index.records.values()) {
-      if (pathsEqual(record.path, path)) {
-        matched = record;
-        break;
-      }
-    }
-  }
+  let matched: DOMTextFlowRecord | null = nodeKey
+    ? (index.records.get(nodeKey)?.record ?? null)
+    : null;
 
   if (!matched && index.records.size === 1) {
     matched = index.records.values().next().value?.record ?? null;

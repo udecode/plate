@@ -123,7 +123,7 @@ const readSlotOwnerHop = (
   const parentElement = getFlatTreeParentElement(slotElement);
   const ownerElement = closestFlatTree(
     parentElement,
-    '[data-editor-node="element"][data-editor-path]'
+    '[data-editor-node="element"]'
   );
   const ownerEditorElement = closestFlatTree(
     ownerElement,

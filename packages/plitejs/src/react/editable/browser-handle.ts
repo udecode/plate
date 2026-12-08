@@ -35,6 +35,7 @@ import type { EditableViewportScrollAlign } from '../components/editable';
 import {
   didSyncTextPathToDOM,
   getPliteNodeElementByPath,
+  getPliteNodePathFromDOMElement,
 } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
@@ -640,7 +641,7 @@ export const attachPliteBrowserHandle = ({
 
       if (
         !textHost ||
-        textHost.getAttribute('data-editor-path') !== pathKey ||
+        getPliteNodePathFromDOMElement(textHost)?.join(',') !== pathKey ||
         editorText == null ||
         domText !== editorText
       ) {

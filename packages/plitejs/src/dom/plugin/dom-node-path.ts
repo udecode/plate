@@ -1,6 +1,4 @@
 import type { Node, Path, NodeKey, Value } from '../..';
-import { readShownPreview } from '../../core/authored-runtime';
-import { isDocumentView } from '../../core/document-view-read';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import type { AnyEditor } from '../../interfaces/editor';
 import { isDOMElement } from '../utils/dom';
@@ -8,22 +6,12 @@ import {
   EDITOR_TO_ELEMENT,
   EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
   EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
-  NODE_TO_INDEX,
-  NODE_TO_PARENT,
 } from '../utils/weak-maps';
 import type { DOMEditor } from './dom-editor';
 import { getPliteTextHostBounds } from './dom-geometry';
 import { resolveMountedEditorDOMRoot } from './dom-root-runtime';
 
-export const parsePliteDOMPath = (value: string | null): Path | null => {
-  if (!value) {
-    return null;
-  }
-
-  const path = value.split(',').map((part) => Number.parseInt(part, 10));
-
-  return path.every(Number.isFinite) ? path : null;
-};
+const escapeDOMAttrValue = (value: string) => value.replace(/["\\]/g, '\\$&');
 
 const getPliteDOMRuntimePath = <V extends Value>(
   editor: DOMEditor<V>,
@@ -51,17 +39,6 @@ export const resolveMountedDOMPath = <V extends Value>(
     return runtimePath;
   }
 
-  const attributePath = parsePliteDOMPath(
-    element.getAttribute('data-editor-path')
-  );
-
-  if (
-    attributePath &&
-    editor.read((state) => state.nodes.get(attributePath) !== undefined)
-  ) {
-    return attributePath;
-  }
-
   return null;
 };
 
@@ -80,7 +57,6 @@ export const findMountedDOMNodeByPath = (
     return null;
   }
 
-  const pathAttr = path.join(',');
   const nodeKey = editor.read((state) => state.key(path));
   const runtime = getEditorRuntime(editor);
   const runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(runtime);
@@ -101,9 +77,13 @@ export const findMountedDOMNodeByPath = (
     ? [...bound]
     : flowBound?.size
       ? [...flowBound]
-      : Array.from(
-          editorEl.querySelectorAll(`[data-editor-path="${pathAttr}"]`)
-        );
+      : nodeKey
+        ? Array.from(
+            editorEl.querySelectorAll(
+              `[data-editor-node-key="${escapeDOMAttrValue(nodeKey)}"]`
+            )
+          )
+        : [];
 
   const matches = elements
     .filter(isDOMElement)
@@ -151,37 +131,5 @@ export const resolvePliteNodePath = <V extends Value>(
     return null;
   }
 
-  const runtimePath = editor.read((state) => state.nodes.path(node));
-
-  if (runtimePath) {
-    return runtimePath;
-  }
-
-  if (readShownPreview(editor) !== undefined || isDocumentView(editor)) {
-    return null;
-  }
-
-  const path: number[] = [];
-  let child = node;
-
-  while (true) {
-    const parent = NODE_TO_PARENT.get(child);
-
-    if (parent == null) {
-      if (child !== editor) return null;
-
-      return editor.read((state) => state.nodes.get(path)?.[0] === node)
-        ? path
-        : null;
-    }
-
-    const i = NODE_TO_INDEX.get(child);
-
-    if (i == null) {
-      return null;
-    }
-
-    path.unshift(i);
-    child = parent;
-  }
+  return editor.read((state) => state.nodes.path(node)) ?? null;
 };

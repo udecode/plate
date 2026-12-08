@@ -3,6 +3,7 @@ import { useCallback, useMemo, useReducer, useRef } from 'react';
 import { SelectionApi, type Selection } from '../..';
 import { getPlacementGeneration } from '../../core/view-carets';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
+import { getPliteNodeElementByPath } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
 import { createDOMRepairQueue } from './dom-repair-queue';
@@ -121,9 +122,9 @@ export const useRuntimeRepairEngine = ({
   runtime.updateDOMIntegrityRepairHandler((evidence) => {
     const textPath = evidence.mutations[0]?.path?.split(',').map(Number);
     const modelText = textPath ? readRuntimeText(editor, textPath)?.text : null;
-    const domText = evidence.root.querySelector<HTMLElement>(
-      `[data-editor-path="${evidence.mutations[0]?.path ?? ''}"]`
-    )?.textContent;
+    const domText = textPath
+      ? getPliteNodeElementByPath(editor, textPath)?.textContent
+      : undefined;
     recordPliteReactRender({
       id: `dom-integrity-force-render:${evidence.mutations
         .map(({ path, type }) => `${type}:${path ?? 'unknown'}`)

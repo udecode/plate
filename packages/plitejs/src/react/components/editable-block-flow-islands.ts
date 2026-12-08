@@ -1,18 +1,7 @@
 import type React from 'react';
 
-import {
-  type Descendant,
-  type Element as ElementNode,
-  type NodeKey,
-  type Path,
-  PathApi,
-  type Text as TextNode,
-} from '../..';
-import {
-  NODE_TO_INDEX,
-  NODE_TO_PARENT,
-  markDOMSyncMutationTarget,
-} from '../../dom/internal';
+import type { Descendant, NodeKey, Path, Text as TextNode } from '../..';
+import { markDOMSyncMutationTarget } from '../../dom/internal';
 import type { NativeDOMLeafSpec } from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
 import type { ContainerBlockDecorations } from '../decoration-source';
@@ -67,7 +56,6 @@ export const resolveTextStructuralPortalKeys = ({
   canUseReactIslands,
   decorationStore,
   drawnChildren,
-  element,
   heldChildKeys,
   parentPath,
   snapshotIndex,
@@ -75,7 +63,6 @@ export const resolveTextStructuralPortalKeys = ({
   canUseReactIslands: boolean;
   decorationStore: ReturnType<typeof useDecorationManager>;
   drawnChildren: readonly Descendant[];
-  element: ElementNode;
   heldChildKeys: readonly NodeKey[] | null;
   parentPath: Path;
   snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
@@ -102,16 +89,11 @@ export const resolveTextStructuralPortalKeys = ({
   const portalKeys = new Array<NodeKey>(drawnChildren.length);
 
   for (let i = 0; i < drawnChildren.length; i += 1) {
-    const child = drawnChildren[i];
     const childKey = heldChildKeys
       ? heldChildKeys[i]
       : snapshotIndex.keyAt([...parentPath, i]);
 
     if (!childKey) return null;
-    if (element.children[i] === child) {
-      NODE_TO_INDEX.set(child, i);
-      NODE_TO_PARENT.set(child, element);
-    }
     portalKeys[i] = childKey;
   }
 
@@ -232,9 +214,9 @@ export const mountBlockFlowTextFlow = ({
   drawnChildren,
   editableRuntime,
   editor,
-  element,
   heldChildKeys,
   inBatchedInitialMount,
+  parentPath,
   rec,
   snapshotIndex,
   textFlowByNodeKey,
@@ -244,9 +226,9 @@ export const mountBlockFlowTextFlow = ({
   drawnChildren: readonly Descendant[];
   editableRuntime: EditableDOMRuntime | null;
   editor: ReturnType<typeof useEditorContext>;
-  element: ElementNode;
   heldChildKeys: readonly NodeKey[] | null;
   inBatchedInitialMount: boolean;
+  parentPath: Path;
   rec: NativeElementRecord;
   snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
   textFlowByNodeKey: Map<NodeKey, NativeTextFlowRecord>;
@@ -255,21 +237,15 @@ export const mountBlockFlowTextFlow = ({
 
   for (let i = 0; i < drawnChildren.length; i += 1) {
     const child = drawnChildren[i] as TextNode;
-    const childPath = [...rec.path, i] as Path;
     const childKey = heldChildKeys
       ? heldChildKeys[i]
-      : snapshotIndex.keyAt(childPath);
+      : snapshotIndex.keyAt([...parentPath, i] as Path);
 
     if (!childKey) return false;
-    if (element.children[i] === child) {
-      NODE_TO_INDEX.set(child, i);
-      NODE_TO_PARENT.set(child, element);
-    }
     entries.push({
       isLast: i === drawnChildren.length - 1,
       node: child,
       nodeKey: childKey,
-      path: childPath,
     });
   }
 
@@ -310,18 +286,12 @@ export type NativeReactIslandRecord = {
   node: Descendant;
   nodeKey: NodeKey;
   ownRenderRevision: number;
-  path: Path;
-  pathAttr: string;
-  pathDotKey: string;
 };
 
 export const createReactIslandRecord = (
   islandRecordsByKey: Map<NodeKey, NativeReactIslandRecord>,
   node: Descendant,
   nodeKey: NodeKey,
-  path: Path,
-  pathAttr: string,
-  pathDotKey: string,
   isLast: boolean,
   isSingleChild: boolean,
   ownRenderRevision: number
@@ -334,9 +304,6 @@ export const createReactIslandRecord = (
     node,
     nodeKey,
     ownRenderRevision,
-    path,
-    pathAttr,
-    pathDotKey,
   };
 
   islandRecordsByKey.set(nodeKey, rec);
@@ -381,7 +348,7 @@ export const reconcileElementTextFlow = ({
   forceCheckSchema,
   forceKeys,
   heldChildKeys,
-  nextElement,
+  parentPath,
   rec,
   snapshotIndex,
   textFlowByNodeKey,
@@ -396,7 +363,7 @@ export const reconcileElementTextFlow = ({
   forceCheckSchema: boolean;
   forceKeys?: ReadonlySet<NodeKey> | null;
   heldChildKeys: readonly NodeKey[] | null;
-  nextElement: ElementNode;
+  parentPath: Path;
   rec: NativeElementRecord;
   snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
   textFlowByNodeKey: Map<NodeKey, NativeTextFlowRecord>;
@@ -420,21 +387,15 @@ export const reconcileElementTextFlow = ({
 
   for (let i = 0; i < drawnChildren.length; i += 1) {
     const child = drawnChildren[i] as TextNode;
-    const childPath = [...rec.path, i] as Path;
     const childKey = heldChildKeys
       ? heldChildKeys[i]
-      : snapshotIndex.keyAt(childPath);
+      : snapshotIndex.keyAt([...parentPath, i] as Path);
 
     if (!childKey) return { mutated, ok: false };
-    if (nextElement.children[i] === child) {
-      NODE_TO_INDEX.set(child, i);
-      NODE_TO_PARENT.set(child, nextElement);
-    }
     nextEntries.push({
       isLast: i === drawnChildren.length - 1,
       node: child,
       nodeKey: childKey,
-      path: childPath,
     });
   }
 
@@ -459,8 +420,7 @@ export const reconcileElementTextFlow = ({
           return (
             oldEntry.node === nextEntry.node &&
             oldEntry.nodeKey === nextEntry.nodeKey &&
-            oldEntry.isLast === nextEntry.isLast &&
-            PathApi.equals(oldEntry.path, nextEntry.path)
+            oldEntry.isLast === nextEntry.isLast
           );
         });
 
@@ -510,9 +470,9 @@ export const reconcileElementTextFlow = ({
       drawnChildren,
       editableRuntime,
       editor,
-      element: nextElement,
       heldChildKeys,
       inBatchedInitialMount: false,
+      parentPath,
       rec,
       snapshotIndex,
       textFlowByNodeKey,
@@ -721,9 +681,6 @@ export const updateBlockFlowTextLeafRecord = ({
   binder,
   child,
   childKey,
-  childPath,
-  childPathAttr,
-  childPathDotKey,
   curRenderRevision,
   decorationStore,
   doc,
@@ -739,9 +696,6 @@ export const updateBlockFlowTextLeafRecord = ({
   binder: NativeNodeBinder;
   child: TextNode;
   childKey: NodeKey;
-  childPath: Path;
-  childPathAttr: string;
-  childPathDotKey: string;
   curRenderRevision: number;
   decorationStore: ReturnType<typeof useDecorationManager>;
   doc: Document;
@@ -757,17 +711,7 @@ export const updateBlockFlowTextLeafRecord = ({
   const decorations =
     decorationStore?.getNodeSnapshot(childKey) ?? EMPTY_DECORATION_SLICES;
 
-  binder.update(
-    prevRec.dom,
-    prevRec.node,
-    child,
-    childPath,
-    childPathAttr,
-    prevRec.pathAttr,
-    prevRec.pathDotKey,
-    childPathDotKey,
-    childKey
-  );
+  binder.update(prevRec.dom, prevRec.node, child, childKey);
 
   const applyLeafDOM = () => {
     const { renderLeaf: curRenderLeaf, renderText: curRenderText } =
@@ -819,9 +763,6 @@ export const updateBlockFlowTextLeafRecord = ({
   }
 
   prevRec.node = child;
-  prevRec.path = childPath;
-  prevRec.pathAttr = childPathAttr;
-  prevRec.pathDotKey = childPathDotKey;
   prevRec.isLast = isLast;
   prevRec.isSingleChild = isSingleChild;
   prevRec.parentIsInline = parentIsInline;

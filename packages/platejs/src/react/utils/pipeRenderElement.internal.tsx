@@ -62,34 +62,65 @@ import {
 
 type InternalRenderElement = (props: RenderElementProps) => React.ReactNode;
 
+const LAST_RENDERED_ELEMENT_PATH = new WeakMap<
+  Editor,
+  WeakMap<Element, Path>
+>();
+
 const getRenderedElementPath = (
   editor: Editor,
   element: Element,
   attributes: RenderElementProps['attributes']
-) => {
-  const pathAttribute = attributes['data-editor-path'];
+): Path => {
+  const nodeKey = attributes['data-editor-node-key'];
+  let resolved: Path | null = null;
 
-  if (typeof pathAttribute === 'string') {
-    const path = pathAttribute.split(',').map(Number);
+  if (typeof nodeKey === 'string' && nodeKey.length > 0) {
+    resolved = editor.read.nodes.path(nodeKey as NodeKey) ?? null;
+  }
 
-    if (
-      pathAttribute.length > 0 &&
-      path.length > 0 &&
-      path.every(Number.isSafeInteger)
-    ) {
-      return path;
+  if (!resolved) {
+    const pathAttribute = attributes['data-editor-path'];
+
+    if (typeof pathAttribute === 'string') {
+      const path = pathAttribute.split(',').map(Number);
+
+      if (
+        pathAttribute.length > 0 &&
+        path.length > 0 &&
+        path.every(Number.isSafeInteger)
+      ) {
+        resolved = path;
+      } else {
+        throw new Error('Rendered element has an invalid data-editor-path.');
+      }
     }
-
-    throw new Error('Rendered element has an invalid data-editor-path.');
   }
 
-  const path = editor.read.nodes.path(element);
-
-  if (!path) {
-    throw new Error('Rendered element is not present in the editor snapshot.');
+  if (!resolved) {
+    resolved = editor.read.nodes.path(element) ?? null;
   }
 
-  return path;
+  if (resolved) {
+    let byElement = LAST_RENDERED_ELEMENT_PATH.get(editor);
+
+    if (!byElement) {
+      byElement = new WeakMap<Element, Path>();
+      LAST_RENDERED_ELEMENT_PATH.set(editor, byElement);
+    }
+    byElement.set(element, resolved);
+
+    return resolved;
+  }
+
+  // Composition-lease-held deleted elements still render their retained node.
+  const cached = LAST_RENDERED_ELEMENT_PATH.get(editor)?.get(element);
+
+  if (cached) {
+    return cached;
+  }
+
+  throw new Error('Rendered element is not present in the editor snapshot.');
 };
 
 const withOptionalPluginClass = (

@@ -43,6 +43,7 @@ import {
 import type { EditableKeyDownHandler } from '../components/editable';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import { focusPliteEditable } from '../hooks/focus-plite-editable';
+import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { MAIN_ROOT_KEY } from '../root-key';
 import {
@@ -393,7 +394,9 @@ const isCollapsedSelectionBackedByEditableTextDOM = ({
   const textHost = anchorElement
     ? closestShadowAware(anchorElement, '[data-editor-node="text"]')
     : null;
-  const textHostPath = textHost?.getAttribute('data-editor-path');
+  const textHostPath = textHost
+    ? (getPliteNodePathFromDOMElement(textHost)?.join(',') ?? null)
+    : null;
   const domOffset = isDOMText(anchorNode) ? anchorOffset : null;
   const pendingNativeTextInputRepairPathKey =
     inputController.state?.pendingNativeTextInputRepairPathKey ?? null;

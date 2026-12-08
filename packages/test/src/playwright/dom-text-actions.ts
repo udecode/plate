@@ -35,9 +35,17 @@ export const mutateTextDOM = async (
         text: string;
       }
     ) => {
-      const textElement = element.querySelector(
-        `[data-editor-node="text"][data-editor-path="${payload.path.join(',')}"]`
-      );
+      const handle = (element as Record<string, any>).__EDITOR_BROWSER_HANDLE__;
+      const nodeKey = handle?.getNodeKey?.(payload.path);
+      const textElement =
+        (nodeKey
+          ? element.querySelector(
+              `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
+            )
+          : null) ??
+        element.querySelector(
+          `[data-editor-node="text"][data-editor-path="${payload.path.join(',')}"]`
+        );
       const textHost =
         textElement?.querySelector(
           '[data-editor-string], [data-editor-zero-width]'
@@ -159,10 +167,17 @@ export const clickTextOffset = async (
       const textElements = Array.from(
         element.querySelectorAll('[data-editor-node="text"]')
       );
+      const nodeKey = handle?.getNodeKey?.(target.path);
       const textElement =
+        (nodeKey
+          ? element.querySelector(
+              `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
+            )
+          : null) ??
         element.querySelector(
           `[data-editor-node="text"][data-editor-path="${target.path.join(',')}"]`
-        ) ?? textElements[target.path.at(-1) ?? 0];
+        ) ??
+        textElements[target.path.at(-1) ?? 0];
       const stringElement = textElement?.querySelector(
         '[data-editor-string], [data-editor-zero-width]'
       );
@@ -287,6 +302,16 @@ export const clickTextOffset = async (
           y: number;
         }
       ) => {
+        const handle = (element as Record<string, any>)
+          .__EDITOR_BROWSER_HANDLE__;
+        const readNodePath = (node: Element | null | undefined) => {
+          if (!node) return null;
+          const direct = node.getAttribute('data-editor-path');
+          if (direct) return direct;
+          const key = node.getAttribute('data-editor-node-key');
+          const resolved = key ? handle?.getPathByNodeKey?.(key) : null;
+          return Array.isArray(resolved) ? resolved.join(',') : null;
+        };
         const describeElement = (node: Element | null) => {
           if (!node) {
             return null;
@@ -294,7 +319,7 @@ export const clickTextOffset = async (
 
           return {
             ariaLabel: node.getAttribute('aria-label'),
-            path: node.getAttribute('data-editor-path'),
+            path: readNodePath(node),
             role: node.getAttribute('role'),
             editorNode: node.getAttribute('data-editor-node'),
             tagName: node.tagName,
@@ -306,8 +331,7 @@ export const clickTextOffset = async (
             node?.nodeType === 1
               ? (node as Element).closest('[data-editor-node="text"]')
               : node?.parentElement?.closest('[data-editor-node="text"]');
-          const innerPath = owner
-            ?.getAttribute('data-editor-path')
+          const innerPath = readNodePath(owner)
             ?.split(',')
             .map((part) => Number.parseInt(part, 10));
 
@@ -479,13 +503,21 @@ export const clickTextPathRange = async (
         xAffinity: NonNullable<BrowserTextPathRangeClickOptions['xAffinity']>;
       }
     ) => {
-      const textElement = Array.from(
+      const handle = (element as Record<string, any>).__EDITOR_BROWSER_HANDLE__;
+      const nodeKey = handle?.getNodeKey?.(innerPath2);
+      const textElements = Array.from(
         element.querySelectorAll('[data-editor-node="text"]')
-      ).find(
-        (node) =>
-          node.closest('[data-editor="true"]') === element &&
-          node.getAttribute('data-editor-path') === innerPath2.join(',')
-      );
+      ).filter((node) => node.closest('[data-editor="true"]') === element);
+      const textElement =
+        (nodeKey
+          ? textElements.find(
+              (node) => node.getAttribute('data-editor-node-key') === nodeKey
+            )
+          : undefined) ??
+        textElements.find(
+          (node) =>
+            node.getAttribute('data-editor-path') === innerPath2.join(',')
+        );
 
       if (!textElement) {
         throw new Error(`Missing DOM text node for ${innerPath2.join('.')}`);

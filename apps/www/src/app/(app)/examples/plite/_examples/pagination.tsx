@@ -495,7 +495,10 @@ const PaginationTableRow = ({
   outline: string | undefined;
   rowHeight: number;
 }) => {
-  const path = attributes['data-editor-path'];
+  const editor = useEditor();
+  const path = editor.read(
+    (state) => state.nodes.get(attributes['data-editor-node-key'] as never)?.[1]
+  );
   const pageBreakHeight = useTableRowPageBreak(element);
 
   return (
@@ -517,7 +520,7 @@ const PaginationTableRow = ({
       <tr
         {...attributes}
         data-editor-page-break-start={pageBreakHeight > 0 ? 'true' : undefined}
-        data-pagination-row-index={path.split(',').at(-1)}
+        data-pagination-row-index={path ? String(path.at(-1)) : undefined}
         data-testid="pagination-rich-table-row"
         style={{ height: rowHeight, outline }}
       >

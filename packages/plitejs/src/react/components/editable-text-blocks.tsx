@@ -35,8 +35,6 @@ import {
   createDOMGeometryKernel,
   EDITOR_TO_PLACEHOLDER_ELEMENT,
   IS_NODE_MAP_DIRTY,
-  NODE_TO_INDEX,
-  NODE_TO_PARENT,
   setEditableRootReveal,
 } from '../../dom/internal';
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
@@ -904,7 +902,6 @@ export type RenderElementProps<TElement extends ElementNode = ElementNode> =
         attributes: {
           'data-editor-inline'?: true;
           'data-editor-node': 'element';
-          'data-editor-path': string;
           'data-editor-node-key': string;
           'data-editor-void'?: true;
           /** The direction of a text block's first letter, absent when none decides. */
@@ -1514,17 +1511,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
   }
 
   if (path) {
-    const parentPath = path.slice(0, -1) as Path;
-    const parent =
-      parentPath.length === 0
-        ? editor
-        : (readRuntimeNode(editor, parentPath) as Ancestor | undefined);
-
-    if (parent && NodeApi.isAncestor(parent)) {
-      NODE_TO_INDEX.set(node, path.at(-1) ?? 0);
-      NODE_TO_PARENT.set(node, parent);
-      IS_NODE_MAP_DIRTY.set(editor, false);
-    }
+    IS_NODE_MAP_DIRTY.set(editor, false);
   }
 
   if (isEditableTextNode(node)) {
@@ -1572,7 +1559,6 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
   const attributes = {
     'data-editor-inline': inline ? (true as const) : undefined,
     'data-editor-node': 'element' as const,
-    'data-editor-path': path.join(','),
     'data-editor-node-key': nodeKeyDOMValue,
     'data-editor-void': voidNode ? (true as const) : undefined,
     dir: direction,
@@ -1597,8 +1583,6 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     const { text: _text, ...marks } = child;
 
     if (isModelChildAt(child, index)) {
-      NODE_TO_INDEX.set(child, index);
-      NODE_TO_PARENT.set(child, node);
       IS_NODE_MAP_DIRTY.set(editor, false);
     }
 
@@ -1762,15 +1746,10 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
         if (!textNode || textNode.text.length === 0) break;
         const childNodeKey = childNodeKeys[index];
 
-        if (isModelChildAt(textNode, index)) {
-          NODE_TO_INDEX.set(textNode, index);
-          NODE_TO_PARENT.set(textNode, node);
-        }
         entries.push({
           isLast: index === drawnChildren.length - 1,
           node: textNode,
           nodeKey: childNodeKey,
-          path: childPathAt(childNodeKey, index),
         });
         index += 1;
       }

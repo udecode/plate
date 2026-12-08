@@ -1,6 +1,6 @@
 import React, { useContext, useInsertionEffect, useState } from 'react';
 
-import { type NodeKey, NodeApi, type Path, type Text as TextNode } from '../..';
+import { type NodeKey, NodeApi, type Text as TextNode } from '../..';
 import {
   markDOMSyncMutationTarget,
   releaseDOMTextFlowRecordIndex,
@@ -22,10 +22,7 @@ import {
 } from '../decoration-source';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { getPureTextInsertion } from '../editable/native-text-input-delta';
-import {
-  readNodeByKey,
-  readPathByNodeKey,
-} from '../editable/runtime-live-state';
+import { readNodeByKey } from '../editable/runtime-live-state';
 import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
 import {
@@ -54,7 +51,6 @@ export type EditableTextFlowEntry = Readonly<{
   isLast: boolean;
   node: TextNode;
   nodeKey: NodeKey;
-  path: Path;
 }>;
 
 type TextFlowSegment = Readonly<{
@@ -124,7 +120,6 @@ type TextDOMRecord = {
   isLast: boolean;
   node: TextNode;
   nodeKey: NodeKey;
-  path: Path | null;
   paintChange?: {
     before: ChildNode[];
     after: ChildNode[];
@@ -185,10 +180,6 @@ const UNITLESS_STYLE_PROPERTIES = new Set([
   'zIndex',
   'zoom',
 ]);
-
-const samePath = (left: Path, right: Path) =>
-  left.length === right.length &&
-  left.every((part, index) => part === right[index]);
 
 const clampOffset = (text: string, offset: number) =>
   Math.max(0, Math.min(text.length, offset));
@@ -459,11 +450,6 @@ const syncRecordAttributes = (
     setExpectedAttribute(root, 'data-editor-node-key', single.nodeKey);
   } else {
     removeExpectedAttribute(root, 'data-editor-node-key');
-  }
-  if (single?.path) {
-    setExpectedAttribute(root, 'data-editor-path', single.path.join(','));
-  } else {
-    removeExpectedAttribute(root, 'data-editor-path');
   }
 };
 
@@ -1412,7 +1398,6 @@ const reconcileTextFlow = ({
       root.setAttribute('data-editor-text-flow-host', 'true');
       root.setAttribute('data-editor-dom-sync', 'true');
       root.setAttribute('data-editor-node-key', entry.nodeKey);
-      root.setAttribute('data-editor-path', entry.path.join(','));
       root.setAttribute('data-editor-string', 'true');
       root.appendChild(textNode);
 
@@ -1435,7 +1420,6 @@ const reconcileTextFlow = ({
         isLast: entry.isLast,
         node: entry.node,
         nodeKey: entry.nodeKey,
-        path: entry.path,
         segments: [segment],
         shiftAfterSegment: -1,
         shiftDelta: 0,
@@ -1498,7 +1482,6 @@ const reconcileTextFlow = ({
         isLast: entry.isLast,
         node: entry.node,
         nodeKey: entry.nodeKey,
-        path: entry.path,
         segments: [],
         shiftAfterSegment: -1,
         shiftDelta: 0,
@@ -1614,19 +1597,17 @@ const reconcileTextFlow = ({
 
     if (!deferredInsertion) {
       const bindingChanged = !record.bound || record.node !== entry.node;
-      const pathChanged = !record.path || !samePath(record.path, entry.path);
 
       if (bindingChanged) {
         if (record.bound) binding.release(record.nodeKey, record.node);
         if (initializing) recordsToBind.push(record);
         else binding.bind(entry.nodeKey, entry.node);
         record.bound = true;
+        requiresSelectionExport = true;
       }
-      if (bindingChanged || pathChanged) requiresSelectionExport = true;
       record.decorations = decorations;
       record.isLast = entry.isLast;
       record.node = entry.node;
-      record.path = entry.path;
       record.text = entry.node.text;
     }
     nextSegmentCount += record.segments.length;
@@ -1936,12 +1917,7 @@ export const runTextFlowReconcile = (
     )
   ) {
     if (editableRuntime.compositionLease.protectsDesktopHost(root)) {
-      const { records } = host.state;
-
-      for (const record of records) {
-        record.path = readPathByNodeKey(editor, record.nodeKey);
-      }
-      syncRecordAttributes(root, records);
+      syncRecordAttributes(root, host.state.records);
     }
     return;
   }
@@ -1957,7 +1933,7 @@ export const runTextFlowReconcile = (
       const { node, path } = readNodeByKey(editor, entry.nodeKey);
 
       if (node && path && typeof (node as TextNode).text === 'string') {
-        resolved.push({ ...entry, node: node as TextNode, path });
+        resolved.push({ ...entry, node: node as TextNode });
       }
     }
     liveEntries = resolved;
@@ -2040,66 +2016,6 @@ export const syncTextFlowHostInputs = (
   if (host.root) {
     acquireTextFlowNativeClaims(host, editableRuntime, entries);
   }
-};
-
-export const shiftTextFlowPaths = (
-  host: EditableTextFlowHostState,
-  editor: EditorContextValue,
-  decorationManager: PliteDecorationStore | null,
-  editableRuntime: EditableDOMRuntime | null,
-  nextEntries: readonly EditableTextFlowEntry[]
-): boolean => {
-  const { root, state } = host;
-
-  if (!root || state.records.length !== nextEntries.length) {
-    return false;
-  }
-
-  for (let i = 0; i < nextEntries.length; i += 1) {
-    if (state.records[i].nodeKey !== nextEntries[i].nodeKey) {
-      return false;
-    }
-  }
-
-  host.editor = editor;
-  host.decorationManager = decorationManager;
-  host.editableRuntime = editableRuntime;
-  host.entries = nextEntries;
-
-  if (state.records.length === 1) {
-    const rec = state.records[0];
-    const prevPath = rec.path;
-    const singlePath = nextEntries[0].path;
-
-    rec.path = singlePath;
-
-    if (singlePath) {
-      const alreadySynced =
-        prevPath != null &&
-        prevPath.length === singlePath.length &&
-        prevPath[0] === singlePath[0] &&
-        (prevPath.length === 1 ||
-          (prevPath.length === 2 && prevPath[1] === singlePath[1]));
-
-      if (!alreadySynced) {
-        const nextAttr =
-          singlePath.length === 2
-            ? `${singlePath[0]},${singlePath[1]}`
-            : singlePath.join(',');
-
-        setExpectedAttribute(root, 'data-editor-path', nextAttr);
-      }
-    } else {
-      removeExpectedAttribute(root, 'data-editor-path');
-    }
-  } else {
-    for (let i = 0; i < nextEntries.length; i += 1) {
-      state.records[i].path = nextEntries[i].path;
-    }
-    syncRecordAttributes(root, state.records);
-  }
-
-  return true;
 };
 
 export const scheduleImperativeTextFlowReconcile = (

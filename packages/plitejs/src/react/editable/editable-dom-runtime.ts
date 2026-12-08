@@ -10,7 +10,6 @@ import {
   type HistoryRevertOptions,
   type HistoryRevertTarget,
   type NodeKey,
-  type Path,
   type Point,
   PointApi,
   type Range,
@@ -163,6 +162,7 @@ import { PressFence } from './press-fence';
 import { RenderContractMonitor } from './render-contract-monitor';
 import {
   getEditorRuntimeOwner,
+  getPathByNodeKey as editorGetPathByNodeKey,
   setEditorComposing,
   toInternalRoot,
 } from './runtime-editor-api';
@@ -609,7 +609,8 @@ export class EditableDOMRuntime {
     evidence: DOMIntegrityRepairEvidence
   ) => void = () => {};
 
-  private selectionExportAfterDOMCommitHandler: () => void = () => {};
+  private selectionExportAfterDOMCommitHandler: () => boolean | void = () =>
+    false;
   private selectionExportHandler:
     | ((options?: DOMRootSelectionExportOptions) => boolean)
     | null = null;
@@ -766,7 +767,10 @@ export class EditableDOMRuntime {
           : null;
         const flowEntry = resolveDOMTextFlowEntry(mutation.target, 0);
         const path = flowEntry
-          ? ([...flowEntry.path] as Path)
+          ? editorGetPathByNodeKey(
+              this.editorValue,
+              flowEntry.nodeKey as NodeKey
+            )
           : textHost
             ? getPliteNodePathFromDOMElement(textHost)
             : null;
@@ -876,26 +880,28 @@ export class EditableDOMRuntime {
         const pliteElement = targetElement
           ? (closestShadowAware(
               targetElement,
-              '[data-editor-node], [data-editor-path]'
+              '[data-editor-node]'
             ) as HTMLElement | null)
           : null;
         const flowEntry = resolveDOMTextFlowEntry(mutation.target, 0);
         const path = flowEntry
-          ? ([...flowEntry.path] as Path)
+          ? editorGetPathByNodeKey(
+              this.editorValue,
+              flowEntry.nodeKey as NodeKey
+            )
           : pliteElement
-            ? getPliteNodePathFromDOMElement(pliteElement)
+            ? (getPliteNodePathFromDOMElement(pliteElement) ??
+              (mutation.type === 'attributes' &&
+              mutation.attributeName === 'data-editor-node-key' &&
+              mutation.oldValue
+                ? editorGetPathByNodeKey(
+                    this.editorValue,
+                    mutation.oldValue as NodeKey
+                  )
+                : null))
             : null;
 
-        if (path) return path.join(',');
-
-        if (
-          mutation.type === 'attributes' &&
-          mutation.attributeName === 'data-editor-path'
-        ) {
-          return mutation.oldValue;
-        }
-
-        return pliteElement?.getAttribute('data-editor-path') ?? null;
+        return path ? path.join(',') : null;
       },
       testRootFacts,
     });
@@ -1593,6 +1599,10 @@ export class EditableDOMRuntime {
             return;
           }
           this.cancelSelectionExportFrameTask?.();
+          this.cancelSelectionExportFrameTask = null;
+          if (this.selectionExportAfterDOMCommitHandler() === false) {
+            return;
+          }
           this.cancelSelectionExportFrameTask = this.domPhaseScheduler.schedule(
             'selection-repair',
             'node-bind-selection-export-frame',
@@ -1616,7 +1626,6 @@ export class EditableDOMRuntime {
               timing: 'animation-frame',
             }
           );
-          this.selectionExportAfterDOMCommitHandler();
         },
         {
           key: 'node-bind-selection-export-microtask',
@@ -1716,7 +1725,7 @@ export class EditableDOMRuntime {
     this.integrityRepairHandler = handler;
   }
 
-  updateSelectionExportAfterDOMCommitHandler(handler: () => void) {
+  updateSelectionExportAfterDOMCommitHandler(handler: () => boolean | void) {
     this.selectionExportAfterDOMCommitHandler = handler;
   }
 

@@ -90,17 +90,22 @@ export const expandBlockFlowForceKeys = (
 const updateAncestorDirectionFromSnapshot = (
   editor: ReturnType<typeof useEditorContext>,
   parentEl: NativeElementRecord | null,
+  snapshotIndex: EditorSnapshot['index'],
   snapshotChildren: readonly Descendant[]
 ) => {
   if (!parentEl || parentEl.isInline) return;
-  let cur: Descendant | undefined = snapshotChildren[parentEl.path[0]];
+  const parentPath = snapshotIndex.pathOf(parentEl.nodeKey);
+
+  if (!parentPath || parentPath.length === 0) return;
+
+  let cur: Descendant | undefined = snapshotChildren[parentPath[0]];
 
   for (
     let d = 1;
-    d < parentEl.path.length && cur && !isTextDescendant(cur);
+    d < parentPath.length && cur && !isTextDescendant(cur);
     d += 1
   ) {
-    cur = cur.children[parentEl.path[d]];
+    cur = cur.children[parentPath[d]];
   }
   if (cur && !isTextDescendant(cur)) {
     syncElementDirection(editor, parentEl, cur);
@@ -446,6 +451,7 @@ export const createBlockFlowHostController = ({
                 updateAncestorDirectionFromSnapshot(
                   editor,
                   tf.parentElement,
+                  snapshot.index,
                   snapshot.children
                 );
               }

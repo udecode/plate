@@ -148,7 +148,6 @@ import {
 } from './dom-geometry';
 import {
   findMountedDOMNodeByPath,
-  parsePliteDOMPath,
   resolveMountedDOMPath,
   resolvePliteNodePath,
   toMountedDOMNodeByPath,
@@ -2785,9 +2784,11 @@ const DOMEditorImpl: DOMEditorInterface = {
     const textFlowEntry = resolveDOMTextFlowEntry(domNode, 0);
 
     if (textFlowEntry) {
-      const flowNode = editor.read(
-        (state) => state.nodes.get(textFlowEntry.nodeKey as NodeKey)?.[0]
-      );
+      const flowNode = editor.read((state) => {
+        const path = state.nodes.path(textFlowEntry.nodeKey as NodeKey);
+
+        return path ? state.nodes.get(path)?.[0] : undefined;
+      });
 
       if (flowNode && NodeApi.isDescendant(flowNode)) return flowNode;
     }
@@ -2872,13 +2873,19 @@ const DOMEditorImpl: DOMEditorInterface = {
     const textFlowEntry = resolveDOMTextFlowEntry(nearestNode, nearestOffset);
 
     if (textFlowEntry) {
-      const path = [...textFlowEntry.path] as Path;
-      const node = editor.read((state) => state.nodes.get(path)?.[0]);
+      const flowMatch = editor.read((state) => {
+        const path = state.nodes.path(textFlowEntry.nodeKey as NodeKey);
 
-      if (node && NodeApi.isText(node)) {
+        return path ? state.nodes.get(path) : undefined;
+      });
+
+      if (flowMatch && NodeApi.isText(flowMatch[0])) {
         return {
-          path,
-          offset: Math.max(0, Math.min(node.text.length, textFlowEntry.offset)),
+          path: [...flowMatch[1]] as Path,
+          offset: Math.max(
+            0,
+            Math.min(flowMatch[0].text.length, textFlowEntry.offset)
+          ),
         };
       }
     }
@@ -3288,28 +3295,6 @@ const DOMEditorImpl: DOMEditorInterface = {
       : editorNode;
 
     if (!pointNode || !path) {
-      const fallbackPath = parsePliteDOMPath(
-        textNode?.getAttribute('data-editor-path') ?? null
-      );
-
-      if (fallbackPath) {
-        const fallbackNode = editor.read(
-          (state) => state.nodes.get(fallbackPath)?.[0]
-        );
-
-        if (!fallbackNode) return null;
-
-        const point = resolvePliteTextPoint({
-          editor,
-          exactMatch,
-          offset,
-          path: fallbackPath,
-          editorNode: fallbackNode,
-        });
-
-        return point;
-      }
-
       return null;
     }
 

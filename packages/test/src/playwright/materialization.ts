@@ -25,6 +25,16 @@ export const scrollTextPathIntoViewAndCheckMaterialized = async (
 
       handle?.scrollPathIntoView?.(innerPath, align ?? 'center');
 
+      const nodeKey = handle?.getNodeKey?.(innerPath);
+      if (
+        nodeKey &&
+        element.querySelector(
+          `[data-editor-node="text"][data-editor-node-key="${nodeKey}"]`
+        )
+      ) {
+        return true;
+      }
+
       return !!element.querySelector(
         `[data-editor-node="text"][data-editor-path="${innerPath.join(',')}"]`
       );

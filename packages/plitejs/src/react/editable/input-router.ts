@@ -10,7 +10,7 @@ import {
   useRef,
 } from 'react';
 
-import { type Path, type Range, RangeApi } from '../..';
+import { type NodeKey, type Path, type Range, RangeApi } from '../..';
 import {
   getDefaultView,
   getSelection,
@@ -76,6 +76,7 @@ import { getNativeTextInsertDelta } from './native-text-input-delta';
 import {
   failInvariant,
   getNodeKey as editorGetNodeKey,
+  getPathByNodeKey as editorGetPathByNodeKey,
 } from './runtime-editor-api';
 import { readRuntimeText } from './runtime-live-state';
 import { readRuntimeSelectionRange } from './runtime-selection-state';
@@ -276,12 +277,7 @@ const getExpectedDeferredTextInputRepairTarget = ({
     };
   }
 
-  const pathAttribute = path.join(',');
-  const textHost =
-    getPliteNodeElementByPath(editor, path) ??
-    rootElement.querySelector<HTMLElement>(
-      `[data-editor-node="text"][data-editor-path="${pathAttribute}"]`
-    );
+  const textHost = getPliteNodeElementByPath(editor, path, rootElement);
   const editorText = readRuntimeText(editor, path);
   const text =
     textHost?.textContent?.replace(/\uFEFF/g, '') ?? editorText?.text;
@@ -517,12 +513,7 @@ const getRuntimeDOMInputRepairTarget = ({
   }
 
   const { path } = selection.anchor;
-  const pathAttribute = path.join(',');
-  const textHost =
-    getPliteNodeElementByPath(editor, path) ??
-    rootElement.querySelector<HTMLElement>(
-      `[data-editor-node="text"][data-editor-path="${pathAttribute}"]`
-    );
+  const textHost = getPliteNodeElementByPath(editor, path, rootElement);
   const editorText = readRuntimeText(editor, path);
 
   if (!textHost || !editorText || !rootElement.contains(textHost)) {
@@ -652,7 +643,7 @@ export const getDOMInputRepairTarget = (
         ? closestShadowAware(anchorNode, '[data-editor-node="text"]')
         : null);
   const path = flowEntry
-    ? ([...flowEntry.path] as Path)
+    ? editorGetPathByNodeKey(editor, flowEntry.nodeKey as NodeKey)
     : textHost
       ? getPliteNodePathFromDOMElement(textHost)
       : null;
@@ -1166,7 +1157,7 @@ export const useEditableDOMInputHandler = ({
 
     if (
       !textHost ||
-      textHost.getAttribute('data-editor-path') !== pathKey ||
+      getPliteNodePathFromDOMElement(textHost)?.join(',') !== pathKey ||
       editorText == null ||
       domText !== editorText
     ) {

@@ -10,6 +10,7 @@ import {
   type Editor,
   type Element,
   type MarkdownTagNode,
+  type NodeKey,
   type Path,
   type PluginFormatRegistry,
 } from '../../../core';
@@ -613,6 +614,14 @@ const resolveElementPath = (
   attributes?: Record<string, unknown>
 ): Path | undefined => {
   if (path && path.length > 0) return path;
+
+  const nodeKey = attributes?.['data-editor-node-key'];
+
+  if (typeof nodeKey === 'string' && nodeKey.length > 0) {
+    const resolved = editor.read.nodes.path(nodeKey as NodeKey);
+
+    if (resolved) return resolved;
+  }
 
   const rawPath = attributes?.['data-editor-path'];
 

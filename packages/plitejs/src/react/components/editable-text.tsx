@@ -456,7 +456,6 @@ export type RenderTextProps = {
     'data-editor-dom-sync'?: true;
     'data-editor-node': 'text';
     'data-editor-dom-sync-reason'?: DOMTextSyncOptOutReason;
-    'data-editor-path'?: string;
     'data-editor-node-key'?: string;
     ref?: Ref<HTMLSpanElement>;
   };
@@ -736,7 +735,6 @@ const useRenderedEditableText = ({
                 : undefined,
               'data-editor-dom-sync-reason': domTextSync.reason ?? undefined,
               'data-editor-node': 'text' as const,
-              'data-editor-path': path ? path.join(',') : undefined,
               'data-editor-node-key': nodeKeyDOMValue,
               ref: bindTextRef,
             },

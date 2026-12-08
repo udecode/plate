@@ -61,6 +61,7 @@ import {
   setEditableSelectionOrigin,
 } from './input-state';
 import { getUserTextLanding } from './mutation-controller';
+import { getNodeKey as editorGetNodeKey } from './runtime-editor-api';
 import { readRuntimeText } from './runtime-live-state';
 import {
   readRuntimeSelection,
@@ -291,8 +292,9 @@ export const createDOMRepairQueue = ({
       node.data.slice(start, end) === insert.text
     ) {
       const flowEntry = resolveDOMTextFlowEntry(node, start);
+      const pathNodeKey = flowEntry ? editorGetNodeKey(editor, path) : null;
       const offset = flowEntry
-        ? PathApi.equals(flowEntry.path, path)
+        ? pathNodeKey !== null && flowEntry.nodeKey === pathNodeKey
           ? flowEntry.offset
           : null
         : getTextHostSelectionOffset({
@@ -320,7 +322,7 @@ export const createDOMRepairQueue = ({
     if (textHost && editorText !== undefined) {
       restoreDOMTextHostDisplayText({
         modelText: editorText,
-        path,
+        nodeKey: editorGetNodeKey(editor, path),
         preferredTextNode: isDOMText(node) ? node : null,
         textHost,
       });
@@ -563,18 +565,24 @@ export const createDOMRepairQueue = ({
 
       if (nativeInput.target) {
         ({ path } = nativeInput.target);
+        const targetNodeKey = editorGetNodeKey(editor, path);
         const liveDOMTextHostMatchesTarget =
           liveDOMPath && PathApi.equals(liveDOMPath, path)
             ? true
-            : liveDOMTextHost?.getAttribute('data-editor-path') ===
-              path.join(',');
+            : Boolean(
+                targetNodeKey &&
+                liveDOMTextHost?.getAttribute('data-editor-node-key') ===
+                  targetNodeKey
+              );
         editorNode = readRuntimeText(editor, path);
         textHost =
           getPliteNodeElementByPath(editor, path) ??
           (liveDOMTextHostMatchesTarget ? liveDOMTextHost : null) ??
-          rootElement.querySelector<HTMLElement>(
-            `[data-editor-node="text"][data-editor-path="${path.join(',')}"]`
-          );
+          (targetNodeKey
+            ? rootElement.querySelector<HTMLElement>(
+                `[data-editor-node="text"][data-editor-node-key="${targetNodeKey.replace(/["\\]/g, '\\$&')}"]`
+              )
+            : null);
         ({ selectionOffset } = nativeInput.target);
         textHostText = nativeInput.target.text;
       }
@@ -733,11 +741,15 @@ export const createDOMRepairQueue = ({
         const capturedInsertStillOwnsDOMTarget =
           !!nativeInput.target?.preferCapturedInsert &&
           targetPathStillOwnsDOMSelection;
+        const targetTextHostNodeKey = nativeInput.target
+          ? editorGetNodeKey(editor, nativeInput.target.path)
+          : null;
         const targetTextHostStillOwnsPathlessDOMSelection =
           !!nativeInput.target &&
           !!liveDOMTextHost &&
-          liveDOMTextHost.getAttribute('data-editor-path') ===
-            nativeInput.target.path.join(',');
+          targetTextHostNodeKey !== null &&
+          liveDOMTextHost.getAttribute('data-editor-node-key') ===
+            targetTextHostNodeKey;
         const targetVirtualizedRow = textHost?.closest(
           '[data-editor-virtualized-row]'
         );

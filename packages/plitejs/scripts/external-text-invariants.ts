@@ -615,7 +615,7 @@ await runCase('focus-continuity-and-control-blur', async () => {
       ) as HTMLElement | null;
       assert.ok(strictRoot, 'EXT-FOCUS-009: strict root must mount');
       const strictText = strictRoot.querySelector(
-        '[data-editor-path="0"] [data-editor-string]'
+        '[data-editor-node="element"] [data-editor-string]'
       )?.firstChild;
       assert.ok(strictText, 'EXT-FOCUS-009: strict paragraph text must mount');
       act(() => {

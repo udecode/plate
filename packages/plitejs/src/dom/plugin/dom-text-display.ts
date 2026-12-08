@@ -223,16 +223,19 @@ const writeDOMStringDisplayData = (
 
 export const restoreDOMTextHostDisplayText = ({
   modelText,
-  path,
+  nodeKey,
   preferredTextNode,
   textHost,
 }: {
   modelText: string;
-  path?: readonly number[] | null;
+  nodeKey?: string | null;
   preferredTextNode: Text | null;
   textHost: Element;
 }) => {
-  const flowSegments = getDOMTextFlowRestoreSegments(textHost, path);
+  const flowSegments = getDOMTextFlowRestoreSegments(
+    textHost,
+    nodeKey ?? textHost.getAttribute('data-editor-node-key')
+  );
 
   if (flowSegments) {
     const knownNodes = new Set<Node>();

@@ -1508,28 +1508,11 @@ function buildElementPathMap(value: Value) {
   return pathMap;
 }
 
-function parseDataPlitePath(value: unknown): Path | undefined {
-  if (typeof value !== 'string' || value.length === 0) return undefined;
-
-  const path = value.split(',').map(Number);
-
-  if (path.some((part) => !Number.isInteger(part) || part < 0)) {
-    return undefined;
-  }
-
-  return path;
-}
-
 function getRenderElementPath(
   props: RenderElementProps,
   pathMap: WeakMap<ElementNode, number[]>
 ) {
-  const { element } = props;
-
-  return (
-    pathMap.get(element) ??
-    parseDataPlitePath(props.attributes['data-editor-path'])
-  );
+  return pathMap.get(props.element);
 }
 
 function consume(..._values: unknown[]) {}

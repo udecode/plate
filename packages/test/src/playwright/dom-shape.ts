@@ -35,14 +35,20 @@ export const getRenderedBlockDOMShapes = async (
       return tops.size;
     };
 
-    return Array.from(
-      element.querySelectorAll(
-        '[data-editor-node="element"][data-editor-path]:not([data-editor-path*=","])'
-      )
-    )
-      .filter(
-        (block) => block.closest('[data-editor-node="value"]') === element
-      )
+    return Array.from(element.querySelectorAll('[data-editor-node="element"]'))
+      .filter((block) => {
+        if (block.closest('[data-editor-node="value"]') !== element) {
+          return false;
+        }
+        const parentElement = block.parentElement?.closest(
+          '[data-editor-node="element"]'
+        );
+
+        return (
+          !parentElement ||
+          parentElement.closest('[data-editor-node="value"]') !== element
+        );
+      })
       .map((block, index) => {
         const textContent = normalizeText(block.textContent ?? '');
         const innerText = normalizeText(

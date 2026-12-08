@@ -2,27 +2,13 @@ import { useCallback, useContext, useState } from 'react';
 
 import type {
   Descendant,
-  EditorCommit,
-  EditorCommitChanged,
-  EditorSnapshot,
   Element as ElementNode,
-  NamedRootKey,
   NodeKey,
   Path,
   Text as TextNode,
   Value,
 } from '../..';
 import { NodeApi } from '../..';
-import {
-  childAtPathIndex,
-  rootNodesOf,
-} from '../../core/change/document-index';
-import {
-  getEditorCommitRootShiftBand,
-  getEditorCommitSnapshot,
-  keyMovedAt,
-} from '../../core/commit';
-import { readSnapshotRootNodeKeys } from '../../core/snapshot-index';
 import { isDOMElement } from '../../dom';
 import {
   EDITOR_TO_KEY_TO_ELEMENT,
@@ -33,10 +19,6 @@ import {
   markDOMSyncMutationTarget,
   NODE_TO_ELEMENT,
 } from '../../dom/internal';
-import {
-  readDOMTextFlowRecordPath,
-  syncDOMTextFlowRecordPath,
-} from '../../dom/plugin/dom-text-flow-index';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import {
   EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
@@ -78,7 +60,6 @@ const EDITOR_TO_TEXT_RENDER_REVISIONS = new WeakMap<
   object,
   Map<NodeKey, number>
 >();
-const ELEMENT_TO_PATH = new WeakMap<HTMLElement, Path>();
 const EDITOR_TO_DRAWN_BLOCK_DIRECTIONS = new WeakMap<
   object,
   Map<NodeKey, 'ltr' | 'rtl' | undefined>
@@ -96,13 +77,6 @@ const pathKey = (path: readonly number[]) =>
     : path.length === 2
       ? `${path[0]}.${path[1]}`
       : path.join('.');
-
-const formatPathAttr = (path: readonly number[]) =>
-  path.length === 1
-    ? String(path[0])
-    : path.length === 2
-      ? `${path[0]},${path[1]}`
-      : path.join(',');
 
 const isTextNode = (node: Descendant): node is TextNode =>
   typeof (node as TextNode).text === 'string';
@@ -160,625 +134,10 @@ const bindNodeKeyElement = (
   };
 };
 
-const syncPliteElementPath = ({
-  element,
-  path,
-  nodeKey,
-  skipNodeKeyCheck = false,
-  skipObserverMark = false,
-}: {
-  editor?: Editor;
-  element: HTMLElement;
-  path: Path;
-  nodeKey: NodeKey;
-  skipNodeKeyCheck?: boolean;
-  skipObserverMark?: boolean;
-}) => {
-  const attributePath = formatPathAttr(path);
-  const previousPath = ELEMENT_TO_PATH.get(element);
-  let pathChanged = true;
-
-  if (
-    previousPath &&
-    previousPath.length === path.length &&
-    previousPath[0] === path[0] &&
-    (previousPath.length === 1 ||
-      (previousPath.length === 2
-        ? previousPath[1] === path[1]
-        : formatPathAttr(previousPath) === attributePath))
-  ) {
-    pathChanged = false;
-  }
-
-  ELEMENT_TO_PATH.set(element, path);
-  if (pathChanged) {
-    if (!previousPath) {
-      if (element.getAttribute('data-editor-path') !== attributePath) {
-        if (!skipObserverMark) {
-          markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
-        }
-        element.setAttribute('data-editor-path', attributePath);
-      }
-    } else {
-      if (!skipObserverMark) {
-        markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
-      }
-      element.setAttribute('data-editor-path', attributePath);
-    }
-  } else if (element.getAttribute('data-editor-path') !== attributePath) {
-    if (!skipObserverMark) {
-      markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
-    }
-    element.setAttribute('data-editor-path', attributePath);
-  }
-  if (
-    !skipNodeKeyCheck &&
-    element.getAttribute('data-editor-node-key') !== nodeKey
-  ) {
-    if (!skipObserverMark) {
-      markDOMSyncMutationTarget(element, 'attributes', 'data-editor-node-key');
-    }
+const syncPliteElementNodeKey = (element: HTMLElement, nodeKey: NodeKey) => {
+  if (element.getAttribute('data-editor-node-key') !== nodeKey) {
+    markDOMSyncMutationTarget(element, 'attributes', 'data-editor-node-key');
     element.setAttribute('data-editor-node-key', nodeKey);
-  }
-};
-
-type RowChildShiftBand = Readonly<{
-  bLen: number;
-  beforeGrandchildKeyAt: (index: number) => NodeKey | null;
-  delta: number;
-  prefixLen: number;
-  suffixBeforeStart: number;
-}>;
-
-type ContainerChildShiftBand = Readonly<{
-  bLen: number;
-  beforeChildKeyAt: (index: number) => NodeKey | null;
-  childDelta: number;
-  getRowBand: (childIndex: number) => RowChildShiftBand | null;
-  isSameChildKeyAt: (childIndex: number, nodeKey: NodeKey) => boolean;
-  prefixLen: number;
-  rootIndex: number;
-  suffixBeforeStart: number;
-}>;
-
-type RootShiftBand = Readonly<{
-  bLen: number;
-  beforeRootKeyAt: (index: number) => NodeKey | null;
-  childBand: ContainerChildShiftBand | null;
-  prefixLen: number;
-  rootDelta: number;
-  suffixBeforeStart: number;
-}>;
-
-const computeRootShiftBand = <V extends Value>(
-  commit: EditorCommit<V> | undefined,
-  snapshot: EditorSnapshot<V> | undefined,
-  root: NamedRootKey | undefined,
-  mountedCount: number
-): RootShiftBand | null => {
-  if (!commit || !snapshot) return null;
-
-  const internalRoot = root ?? 'main';
-  let band = getEditorCommitRootShiftBand(commit, internalRoot);
-  const beforeSnapshot = getEditorCommitSnapshot(
-    commit,
-    internalRoot,
-    'before'
-  );
-
-  const beforeRootNodes = rootNodesOf(beforeSnapshot, 'children');
-  const afterRootNodes = rootNodesOf(snapshot, 'children');
-
-  if (!band) {
-    if (
-      beforeRootNodes.length === 1 &&
-      afterRootNodes.length === 1 &&
-      beforeSnapshot.index.keyAt([0]) === snapshot.index.keyAt([0])
-    ) {
-      band = {
-        bLen: 1,
-        prefixLen: 0,
-        rootDelta: 0,
-        suffixBeforeStart: 1,
-      };
-    } else {
-      return null;
-    }
-  }
-
-  let beforeRootKeys: readonly NodeKey[] | null | undefined;
-  let childBand: ContainerChildShiftBand | null = null;
-
-  if (band.rootDelta === 0 && band.suffixBeforeStart - band.prefixLen === 1) {
-    const singleRootIndex = band.prefixLen;
-    const beforeRootNode = childAtPathIndex(beforeRootNodes, singleRootIndex);
-    const afterRootNode = childAtPathIndex(afterRootNodes, singleRootIndex);
-
-    if (
-      beforeRootNode &&
-      afterRootNode &&
-      NodeApi.isElement(beforeRootNode) &&
-      NodeApi.isElement(afterRootNode) &&
-      beforeSnapshot.index.keyAt([singleRootIndex]) ===
-        snapshot.index.keyAt([singleRootIndex])
-    ) {
-      const beforeChildren = beforeRootNode.children;
-      const afterChildren = afterRootNode.children;
-      const bLen = beforeChildren.length;
-      const aLen = afterChildren.length;
-      const minLen = Math.min(bLen, aLen);
-      let childPrefix = 0;
-
-      while (
-        childPrefix < minLen &&
-        beforeChildren[childPrefix] === afterChildren[childPrefix]
-      ) {
-        childPrefix += 1;
-      }
-
-      let childSuffix = 0;
-      const maxSuffix = minLen - childPrefix;
-
-      while (
-        childSuffix < maxSuffix &&
-        beforeChildren[bLen - 1 - childSuffix] ===
-          afterChildren[aLen - 1 - childSuffix]
-      ) {
-        childSuffix += 1;
-      }
-
-      const canUsePerRowBands = bLen === aLen && bLen > 0;
-
-      if (childPrefix > 0 || childSuffix > 0 || canUsePerRowBands) {
-        const rowBandCache = new Map<number, RowChildShiftBand | null>();
-        const sameChildKeyCache = new Map<number, NodeKey | null>();
-
-        const isSameChildKeyAt = (
-          childIndex: number,
-          nodeKey: NodeKey
-        ): boolean => {
-          let cached = sameChildKeyCache.get(childIndex);
-
-          if (cached === undefined) {
-            const beforeKey = beforeSnapshot.index.keyAt([
-              singleRootIndex,
-              childIndex,
-            ]);
-            const afterKey = snapshot.index.keyAt([
-              singleRootIndex,
-              childIndex,
-            ]);
-
-            cached =
-              beforeKey !== null && beforeKey === afterKey ? beforeKey : null;
-            sameChildKeyCache.set(childIndex, cached);
-          }
-
-          return cached !== null && cached === nodeKey;
-        };
-
-        const getRowBand = (childIndex: number): RowChildShiftBand | null => {
-          if (!canUsePerRowBands) return null;
-          const cached = rowBandCache.get(childIndex);
-
-          if (cached !== undefined) return cached;
-
-          const beforeRow = beforeChildren[childIndex];
-          const afterRow = afterChildren[childIndex];
-          let computed: RowChildShiftBand | null = null;
-
-          if (
-            beforeRow &&
-            afterRow &&
-            NodeApi.isElement(beforeRow) &&
-            NodeApi.isElement(afterRow) &&
-            beforeSnapshot.index.keyAt([singleRootIndex, childIndex]) ===
-              snapshot.index.keyAt([singleRootIndex, childIndex])
-          ) {
-            const bRowLen = beforeRow.children.length;
-            const aRowLen = afterRow.children.length;
-            const rowMin = Math.min(bRowLen, aRowLen);
-            let rowPrefix = 0;
-
-            while (
-              rowPrefix < rowMin &&
-              beforeRow.children[rowPrefix] === afterRow.children[rowPrefix]
-            ) {
-              rowPrefix += 1;
-            }
-
-            let rowSuffix = 0;
-            const maxRowSuffix = rowMin - rowPrefix;
-
-            while (
-              rowSuffix < maxRowSuffix &&
-              beforeRow.children[bRowLen - 1 - rowSuffix] ===
-                afterRow.children[aRowLen - 1 - rowSuffix]
-            ) {
-              rowSuffix += 1;
-            }
-
-            if (rowPrefix > 0 || rowSuffix > 0) {
-              computed = {
-                bLen: bRowLen,
-                beforeGrandchildKeyAt: (index) =>
-                  beforeSnapshot.index.keyAt([
-                    singleRootIndex,
-                    childIndex,
-                    index,
-                  ]),
-                delta: aRowLen - bRowLen,
-                prefixLen: rowPrefix,
-                suffixBeforeStart: bRowLen - rowSuffix,
-              };
-            }
-          }
-
-          rowBandCache.set(childIndex, computed);
-
-          return computed;
-        };
-
-        childBand = {
-          bLen,
-          beforeChildKeyAt: (index) =>
-            beforeSnapshot.index.keyAt([singleRootIndex, index]),
-          childDelta: aLen - bLen,
-          getRowBand,
-          isSameChildKeyAt,
-          prefixLen: childPrefix,
-          rootIndex: singleRootIndex,
-          suffixBeforeStart: bLen - childSuffix,
-        };
-      }
-    }
-  }
-
-  return {
-    ...band,
-    beforeRootKeyAt: (index) => {
-      if (beforeRootKeys === undefined) {
-        if (mountedCount * 4 >= band.bLen) {
-          const keys = readSnapshotRootNodeKeys(beforeSnapshot.index);
-
-          beforeRootKeys = keys?.length === band.bLen ? keys : null;
-        } else {
-          beforeRootKeys = null;
-        }
-      }
-
-      return beforeRootKeys
-        ? (beforeRootKeys[index] ?? null)
-        : beforeSnapshot.index.keyAt([index]);
-    },
-    childBand,
-  };
-};
-
-const shiftPathByBand = (
-  band: RootShiftBand,
-  prevPath: Path,
-  nodeKey: NodeKey
-): 'unchanged' | 'unknown' | Path => {
-  const rootIndex = prevPath[0];
-
-  if (rootIndex === undefined || rootIndex < 0 || rootIndex >= band.bLen) {
-    return 'unknown';
-  }
-  if (rootIndex >= band.prefixLen && rootIndex < band.suffixBeforeStart) {
-    const { childBand } = band;
-
-    if (
-      childBand &&
-      rootIndex === childBand.rootIndex &&
-      prevPath.length >= 2
-    ) {
-      const childIndex = prevPath[1];
-
-      if (childIndex < 0 || childIndex >= childBand.bLen) {
-        return 'unknown';
-      }
-      if (
-        childIndex >= childBand.prefixLen &&
-        childIndex < childBand.suffixBeforeStart
-      ) {
-        if (prevPath.length === 2) {
-          return childBand.isSameChildKeyAt(childIndex, nodeKey)
-            ? 'unchanged'
-            : 'unknown';
-        }
-        const rowBand = childBand.getRowBand(childIndex);
-
-        if (!rowBand) return 'unknown';
-
-        const grandchildIndex = prevPath[2];
-
-        if (grandchildIndex < 0 || grandchildIndex >= rowBand.bLen) {
-          return 'unknown';
-        }
-        if (
-          grandchildIndex >= rowBand.prefixLen &&
-          grandchildIndex < rowBand.suffixBeforeStart
-        ) {
-          return 'unknown';
-        }
-        if (
-          prevPath.length === 3 &&
-          rowBand.beforeGrandchildKeyAt(grandchildIndex) !== nodeKey
-        ) {
-          return 'unknown';
-        }
-        if (grandchildIndex < rowBand.prefixLen || rowBand.delta === 0) {
-          return 'unchanged';
-        }
-
-        const nextGrandchild = grandchildIndex + rowBand.delta;
-
-        if (prevPath.length === 3) {
-          return [rootIndex, childIndex, nextGrandchild] as Path;
-        }
-        if (prevPath.length === 4) {
-          return [rootIndex, childIndex, nextGrandchild, prevPath[3]] as Path;
-        }
-        if (prevPath.length === 5) {
-          return [
-            rootIndex,
-            childIndex,
-            nextGrandchild,
-            prevPath[3],
-            prevPath[4],
-          ] as Path;
-        }
-
-        return [
-          rootIndex,
-          childIndex,
-          nextGrandchild,
-          ...prevPath.slice(3),
-        ] as Path;
-      }
-      if (
-        prevPath.length === 2 &&
-        childBand.beforeChildKeyAt(childIndex) !== nodeKey
-      ) {
-        return 'unknown';
-      }
-      if (childIndex < childBand.prefixLen || childBand.childDelta === 0) {
-        return 'unchanged';
-      }
-
-      const nextChildIndex = childIndex + childBand.childDelta;
-
-      if (prevPath.length === 2) {
-        return [rootIndex, nextChildIndex] as Path;
-      }
-      if (prevPath.length === 3) {
-        return [rootIndex, nextChildIndex, prevPath[2]] as Path;
-      }
-      if (prevPath.length === 4) {
-        return [rootIndex, nextChildIndex, prevPath[2], prevPath[3]] as Path;
-      }
-
-      return [rootIndex, nextChildIndex, ...prevPath.slice(2)] as Path;
-    }
-
-    return 'unknown';
-  }
-  if (prevPath.length === 1 && band.beforeRootKeyAt(rootIndex) !== nodeKey) {
-    return 'unknown';
-  }
-  if (rootIndex < band.prefixLen) {
-    return 'unchanged';
-  }
-  if (band.rootDelta === 0) return 'unchanged';
-  const nextRootIndex = rootIndex + band.rootDelta;
-
-  return prevPath.length === 1
-    ? ([nextRootIndex] as Path)
-    : prevPath.length === 2
-      ? ([nextRootIndex, prevPath[1]] as Path)
-      : ([nextRootIndex, ...prevPath.slice(1)] as Path);
-};
-
-export const syncPliteNodePathBindingsToDOM = <V extends Value>(
-  editor: Editor<V>,
-  changed?: EditorCommitChanged,
-  root?: NamedRootKey,
-  commit?: EditorCommit<V>,
-  snapshot?: EditorSnapshot<V>
-) => {
-  const owner = getEditorRuntime(editor);
-  const runtimeElementMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
-  const flowElementMap = EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner);
-
-  if (!runtimeElementMap?.size && !flowElementMap?.size) return;
-
-  const domRootRuntime = findEditorDOMRootRuntime(editor);
-  const skipObserverMark = Boolean(domRootRuntime);
-
-  const syncAll = () => {
-    const shiftBand = computeRootShiftBand(
-      commit,
-      snapshot,
-      root,
-      (runtimeElementMap?.size ?? 0) + (flowElementMap?.size ?? 0)
-    );
-    let snapshotIndex:
-      | Readonly<{ pathOf: (key: NodeKey) => Path | null }>
-      | undefined = snapshot?.index;
-    const resolvePath = (nodeKey: NodeKey): Path | null => {
-      if (snapshotIndex === undefined) {
-        snapshotIndex = editor.read((state) => state.runtime.snapshot().index);
-      }
-
-      return snapshotIndex.pathOf(nodeKey);
-    };
-
-    if (runtimeElementMap) {
-      for (const [nodeKey, allElements] of runtimeElementMap) {
-        if (shiftBand && allElements.size === 1) {
-          const single = allElements.values().next().value as HTMLElement;
-
-          if (ELEMENT_TO_EDITOR.get(single) === editor) {
-            const prevPath = ELEMENT_TO_PATH.get(single);
-
-            if (prevPath) {
-              const fastResult = shiftPathByBand(shiftBand, prevPath, nodeKey);
-
-              if (fastResult === 'unchanged') continue;
-              if (fastResult !== 'unknown' && single.isConnected) {
-                syncPliteElementPath({
-                  editor,
-                  element: single,
-                  nodeKey,
-                  path: fastResult,
-                  skipNodeKeyCheck: true,
-                  skipObserverMark,
-                });
-                continue;
-              }
-            }
-          }
-        }
-
-        if (changed && !keyMovedAt(changed, nodeKey, root)) {
-          continue;
-        }
-
-        let path: Path | null | undefined;
-        let hasConnected = false;
-
-        for (const element of allElements) {
-          if (!element.isConnected) {
-            allElements.delete(element);
-            continue;
-          }
-          if (ELEMENT_TO_EDITOR.get(element) !== editor) continue;
-          hasConnected = true;
-
-          if (path === undefined) {
-            path = resolvePath(nodeKey);
-          }
-
-          if (!path) {
-            ELEMENT_TO_NODE.delete(element);
-            ELEMENT_TO_PATH.delete(element);
-            if (!skipObserverMark) {
-              markDOMSyncMutationTarget(
-                element,
-                'attributes',
-                'data-editor-path'
-              );
-            }
-            element.removeAttribute('data-editor-path');
-            continue;
-          }
-
-          syncPliteElementPath({
-            editor,
-            element,
-            nodeKey,
-            path,
-            skipNodeKeyCheck: Boolean(changed),
-            skipObserverMark,
-          });
-        }
-
-        if (!hasConnected && allElements.size === 0) {
-          runtimeElementMap.delete(nodeKey);
-        }
-      }
-    }
-
-    if (flowElementMap) {
-      for (const [nodeKey, allElements] of flowElementMap) {
-        if (shiftBand && allElements.size === 1) {
-          const single = allElements.values().next().value as HTMLElement;
-
-          if (ELEMENT_TO_EDITOR.get(single) === editor) {
-            const prevPath =
-              ELEMENT_TO_PATH.get(single) ??
-              readDOMTextFlowRecordPath(single, nodeKey);
-
-            if (prevPath) {
-              const fastResult = shiftPathByBand(shiftBand, prevPath, nodeKey);
-
-              if (fastResult === 'unchanged') continue;
-              if (fastResult !== 'unknown' && single.isConnected) {
-                syncDOMTextFlowRecordPath(single, nodeKey, fastResult);
-                if (single.getAttribute('data-editor-node-key') === nodeKey) {
-                  syncPliteElementPath({
-                    editor,
-                    element: single,
-                    nodeKey,
-                    path: fastResult,
-                    skipNodeKeyCheck: true,
-                    skipObserverMark,
-                  });
-                }
-                continue;
-              }
-            }
-          }
-        }
-
-        if (changed && !keyMovedAt(changed, nodeKey, root)) {
-          continue;
-        }
-
-        let path: Path | null | undefined;
-
-        for (const element of allElements) {
-          if (!element.isConnected) {
-            allElements.delete(element);
-            continue;
-          }
-          if (ELEMENT_TO_EDITOR.get(element) !== editor) continue;
-
-          if (path === undefined) {
-            path = resolvePath(nodeKey);
-          }
-
-          syncDOMTextFlowRecordPath(element, nodeKey, path);
-
-          if (!path) {
-            ELEMENT_TO_PATH.delete(element);
-            if (element.getAttribute('data-editor-node-key') === nodeKey) {
-              if (!skipObserverMark) {
-                markDOMSyncMutationTarget(
-                  element,
-                  'attributes',
-                  'data-editor-path'
-                );
-              }
-              element.removeAttribute('data-editor-path');
-            }
-            continue;
-          }
-
-          if (element.getAttribute('data-editor-node-key') === nodeKey) {
-            syncPliteElementPath({
-              editor,
-              element,
-              nodeKey,
-              path,
-              skipNodeKeyCheck: true,
-              skipObserverMark,
-            });
-          }
-        }
-
-        if (allElements.size === 0) {
-          flowElementMap.delete(nodeKey);
-        }
-      }
-    }
-  };
-
-  if (domRootRuntime) {
-    domRootRuntime.runUnobservedDOMMutation(syncAll);
-  } else {
-    syncAll();
   }
 };
 
@@ -804,12 +163,9 @@ export const getPliteNodeElementByPath = (
         : null;
     if (flowElement) return flowElement;
 
-    const expectedPathAttr = formatPathAttr(path);
     const runtimeElements = getMountedFlowElements(
       EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner),
       nodeKey
-    ).filter(
-      (element) => element.getAttribute('data-editor-path') === expectedPathAttr
     );
     const runtimeElement = root
       ? runtimeElements.find(
@@ -930,11 +286,25 @@ const parseDOMPath = (value: string | null): Path | null => {
 
 export const getPliteNodePathFromDOMElement = (
   element: Element
-): Path | null =>
-  isDOMHTMLElement(element)
-    ? (ELEMENT_TO_PATH.get(element) ??
-      parseDOMPath(element.getAttribute('data-editor-path')))
-    : null;
+): Path | null => {
+  if (!isDOMHTMLElement(element)) return null;
+
+  const nodeKey = element.getAttribute(
+    'data-editor-node-key'
+  ) as NodeKey | null;
+
+  if (nodeKey) {
+    const editor =
+      ELEMENT_TO_EDITOR.get(element) ??
+      (findDOMRootRuntime(element)?.editor as Editor | undefined);
+
+    if (editor) {
+      return editorGetPathByNodeKey(editor, nodeKey);
+    }
+  }
+
+  return parseDOMPath(element.getAttribute('data-editor-path'));
+};
 
 const isRendererOnlyStringShape = (stringElement: Element, text: string) =>
   stringElement.hasAttribute('data-editor-length') ||
@@ -1256,7 +626,7 @@ const bindPliteNodeElement = ({
     ELEMENT_TO_RENDER_BIND.set(element, renderBind);
   }
   ELEMENT_TO_EDITOR.set(element, editor);
-  syncPliteElementPath({ editor, element, path, nodeKey });
+  syncPliteElementNodeKey(element, nodeKey);
   const cleanupNodeKeyElement = bindNodeKeyElement(editor, nodeKey, element);
 
   return () => {
@@ -1296,14 +666,7 @@ const bindPliteNodeElement = ({
       ELEMENT_TO_RENDER_BIND.delete(element);
     }
 
-    const currentPath = ELEMENT_TO_PATH.get(element);
-    if (currentPath) {
-      ELEMENT_TO_PATH.delete(element);
-    }
-
     if (element.getAttribute('data-editor-node-key') === nodeKey) {
-      markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
-      element.removeAttribute('data-editor-path');
       markDOMSyncMutationTarget(element, 'attributes', 'data-editor-node-key');
       element.removeAttribute('data-editor-node-key');
     }
@@ -1749,22 +1112,7 @@ const syncPliteNodeRefStateAfterRender = (
   }
 
   editableRuntime?.externalText.assertNativeProjection(nodeKey);
-  const livePath = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
-  const boundPath = ELEMENT_TO_PATH.get(element);
-
-  if (
-    livePath &&
-    (!boundPath ||
-      pathKey(boundPath) !== pathKey(livePath) ||
-      element.getAttribute('data-editor-path') !== livePath.join(','))
-  ) {
-    syncPliteElementPath({
-      editor,
-      element,
-      path: livePath,
-      nodeKey,
-    });
-  }
+  syncPliteElementNodeKey(element, nodeKey);
   if (
     decorationStore?.hasSources() &&
     element.getAttribute('data-editor-node') === 'element'
@@ -1884,26 +1232,17 @@ export type NativeNodeBinder = Readonly<{
   bind: (
     element: HTMLElement,
     editorNode: Descendant,
-    path: Path,
-    pathAttr: string,
-    pathDotKey: string,
     nodeKey: NodeKey
   ) => void;
   unbind: (
     element: HTMLElement,
     editorNode: Descendant,
-    pathDotKey: string,
     nodeKey: NodeKey
   ) => void;
   update: (
     element: HTMLElement,
     prevNode: Descendant,
     nextNode: Descendant,
-    path: Path,
-    pathAttr: string,
-    prevPathAttr: string,
-    prevPathDotKey: string,
-    nextPathDotKey: string,
     nodeKey: NodeKey
   ) => void;
 }>;
@@ -1918,7 +1257,7 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
   const runtimeElementMap = getNodeKeyElementMap(editor);
 
   return {
-    bind(element, editorNode, path, pathAttr, _pathDotKey, nodeKey) {
+    bind(element, editorNode, nodeKey) {
       const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
 
       keyToElement.set(key, element);
@@ -1928,8 +1267,6 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
         ELEMENT_TO_RENDER_BIND.set(element, { node: editorNode });
       }
       ELEMENT_TO_EDITOR.set(element, editor);
-      ELEMENT_TO_PATH.set(element, path);
-      element.setAttribute('data-editor-path', pathAttr);
       element.setAttribute('data-editor-node-key', nodeKey);
 
       let keySet = runtimeElementMap.get(nodeKey);
@@ -1940,7 +1277,7 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
       }
       keySet.add(element);
     },
-    unbind(element, editorNode, _pathDotKey, nodeKey) {
+    unbind(element, editorNode, nodeKey) {
       const key = getOrCreateDOMNodeKey(editor, nodeKey, editorNode);
 
       if (keyToElement.get(key) === element) {
@@ -1956,7 +1293,6 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
         ELEMENT_TO_EDITOR.delete(element);
       }
       ELEMENT_TO_RENDER_BIND.delete(element);
-      ELEMENT_TO_PATH.delete(element);
 
       const keySet = runtimeElementMap.get(nodeKey);
 
@@ -1965,17 +1301,7 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
         if (keySet.size === 0) runtimeElementMap.delete(nodeKey);
       }
     },
-    update(
-      element,
-      prevNode,
-      nextNode,
-      path,
-      pathAttr,
-      prevPathAttr,
-      _prevPathDotKey,
-      _nextPathDotKey,
-      nodeKey
-    ) {
+    update(element, prevNode, nextNode, nodeKey) {
       if (prevNode !== nextNode) {
         if (NODE_TO_ELEMENT.get(prevNode) === element) {
           NODE_TO_ELEMENT.delete(prevNode);
@@ -1987,29 +1313,6 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => {
         ELEMENT_TO_NODE.set(element, nextNode);
         if (!isTextNode(nextNode)) {
           ELEMENT_TO_RENDER_BIND.set(element, { node: nextNode });
-        }
-      }
-
-      if (prevPathAttr !== pathAttr) {
-        const boundPath = ELEMENT_TO_PATH.get(element);
-
-        if (
-          boundPath &&
-          boundPath.length === path.length &&
-          boundPath[0] === path[0] &&
-          (boundPath.length === 1 ||
-            (boundPath.length === 2
-              ? boundPath[1] === path[1]
-              : formatPathAttr(boundPath) === pathAttr))
-        ) {
-          return;
-        }
-
-        ELEMENT_TO_PATH.set(element, path);
-
-        if (element.getAttribute('data-editor-path') !== pathAttr) {
-          markDOMSyncMutationTarget(element, 'attributes', 'data-editor-path');
-          element.setAttribute('data-editor-path', pathAttr);
         }
       }
     },

@@ -58,6 +58,7 @@ import {
 import {
   closestShadowAware,
   containsShadowAware,
+  getFlatTreeParentElement,
   isDOMHTMLElement,
 } from '../../dom/utils/dom';
 import {
@@ -629,7 +630,7 @@ const findOwnerAtChromeTarget = (
 
   const element = closestFlatTree(
     eventTargetToElement(target),
-    '[data-editor-node="element"][data-editor-path]'
+    '[data-editor-node="element"]'
   );
   const path = element ? getPliteNodePathFromDOMElement(element) : null;
 
@@ -649,12 +650,26 @@ const resolveContentRootOwnerChromeEdge = ({
   owner: PliteViewBoundaryOwner;
 }): 'end' | 'start' => {
   const element = eventTargetToElement(getComposedMouseEventTarget(event));
-  const ownerElement = closestFlatTree(
+  let ownerElement: Element | null = closestFlatTree(
     element,
-    `[data-editor-node="element"][data-editor-path="${owner.ownerPath.join(
-      ','
-    )}"]`
+    '[data-editor-node="element"]'
   );
+
+  while (ownerElement) {
+    const candidatePath =
+      getEditableRootFromTarget(ownerElement) === owner.ownerRoot
+        ? getPliteNodePathFromDOMElement(ownerElement)
+        : null;
+
+    if (candidatePath && PathApi.equals(candidatePath, owner.ownerPath)) {
+      break;
+    }
+
+    ownerElement = closestFlatTree(
+      getFlatTreeParentElement(ownerElement),
+      '[data-editor-node="element"]'
+    );
+  }
   const slotElement = ownerElement
     ? findElementInFlatSubtree(ownerElement, '[data-editor-content-root-slot]')
     : null;

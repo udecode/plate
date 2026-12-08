@@ -60,7 +60,6 @@ export const EditorElement = ({
 }) => {
   const Component = as as ElementType<PliteElementComponentProps>;
   const element = useContext(ElementContext);
-  const path = element?.path ?? null;
   const editorNode = element?.element ?? null;
   const nodeKey = element?.nodeKey ?? null;
   const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey);
@@ -80,7 +79,6 @@ export const EditorElement = ({
     <Component
       {...domProps}
       className={className}
-      data-editor-path={path ? path.join(',') : undefined}
       data-editor-node-key={nodeKeyDOMValue}
       {...getPliteElementShellAttributes({ isInline, isVoid })}
       id={id}

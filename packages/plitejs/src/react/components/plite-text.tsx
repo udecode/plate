@@ -15,7 +15,7 @@ export const EditorText = ({
   domSync = false,
   domSyncReason,
   children,
-  path,
+  path: _path,
   ref,
   nodeKey,
 }: {
@@ -32,7 +32,6 @@ export const EditorText = ({
 
   return (
     <span
-      data-editor-path={path ? path.join(',') : undefined}
       data-editor-node-key={nodeKeyDOMValue}
       {...getPliteTextShellAttributes({ domSync, domSyncReason })}
       ref={ref}

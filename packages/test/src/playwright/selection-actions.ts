@@ -144,10 +144,17 @@ export const setDOMSelection = async (
         const textElements = Array.from(
           element.querySelectorAll('[data-editor-node="text"]')
         ).filter((node) => node.closest('[data-editor="true"]') === element);
-        const textElement = textElements.find(
-          (node) =>
-            node.getAttribute('data-editor-path') === point.path.join(',')
-        );
+        const nodeKey = handle?.getNodeKey?.(point.path);
+        const textElement =
+          (nodeKey
+            ? textElements.find(
+                (node) => node.getAttribute('data-editor-node-key') === nodeKey
+              )
+            : null) ??
+          textElements.find(
+            (node) =>
+              node.getAttribute('data-editor-path') === point.path.join(',')
+          );
 
         if (!textElement) {
           return null;

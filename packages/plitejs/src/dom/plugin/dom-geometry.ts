@@ -1484,12 +1484,23 @@ const getRootEdgeCoordinatePlacement = ({
 };
 
 const getTopLevelElement = (root: HTMLElement, string: HTMLElement) => {
-  const element = string.closest<HTMLElement>(
-    '[data-editor-node="element"][data-editor-path]:not([data-editor-path*=","])'
+  let top: HTMLElement | null = null;
+  let current: HTMLElement | null = string.closest<HTMLElement>(
+    '[data-editor-node="element"]'
   );
-  const owner = element?.closest<HTMLElement>('[data-editor="true"]');
 
-  return element && owner === root ? element : null;
+  while (current && current !== root && root.contains(current)) {
+    const owner = current.closest<HTMLElement>('[data-editor="true"]');
+
+    if (owner !== root) break;
+    top = current;
+    current =
+      current.parentElement?.closest<HTMLElement>(
+        '[data-editor-node="element"]'
+      ) ?? null;
+  }
+
+  return top;
 };
 
 const getBlockEdgeCoordinatePlacement = ({
@@ -2361,9 +2372,7 @@ export const createDOMGeometryKernel = ({
       element?.closest<HTMLElement>('[data-editor-node="text"]') ?? null;
 
     return (
-      textHost?.closest<HTMLElement>(
-        '[data-editor-node="element"][data-editor-path]'
-      ) ?? textHost
+      textHost?.closest<HTMLElement>('[data-editor-node="element"]') ?? textHost
     );
   };
 

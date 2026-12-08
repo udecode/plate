@@ -1,11 +1,7 @@
 import type React from 'react';
 
 import type { Descendant, Element as ElementNode, NodeKey, Path } from '../..';
-import {
-  NODE_TO_INDEX,
-  NODE_TO_PARENT,
-  markDOMSyncMutationTarget,
-} from '../../dom/internal';
+import { markDOMSyncMutationTarget } from '../../dom/internal';
 import type {
   NativeDOMElementSpec,
   NativeDOMLeafSpec,
@@ -34,7 +30,6 @@ import {
   populateTextSpan,
   sameDrawnChildKeys,
   scanUnchangedBlockFlowEdges,
-  shiftBlockFlowSubtreePaths,
   specsEqual,
   syncElementDirection,
   syncElementRenderedAttributes,
@@ -103,26 +98,11 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     disposeFlowRecord(textFlowByNodeKey, tf);
   const unbindSubtree = (rec: NativeChildRecord) =>
     unbindBlockFlowSubtree(ctx, rec);
-  const shiftSubtreePaths = (
-    rec: NativeChildRecord,
-    nextPath: Path,
-    nextPathAttr: string,
-    nextPathDotKey: string,
-    skipLiveCheck = false
-  ) =>
-    shiftBlockFlowSubtreePaths(
-      ctx,
-      rec,
-      nextPath,
-      nextPathAttr,
-      nextPathDotKey,
-      skipLiveCheck
-    );
 
   let inBatchedInitialMount = false;
   const mountTextFlowOnElement = (
     rec: NativeElementRecord,
-    element: ElementNode,
+    parentPath: Path,
     drawnChildren: readonly Descendant[],
     heldChildKeys: readonly NodeKey[] | null,
     snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>
@@ -133,9 +113,9 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       drawnChildren,
       editableRuntime,
       editor,
-      element,
       heldChildKeys,
       inBatchedInitialMount,
+      parentPath,
       rec,
       snapshotIndex,
       textFlowByNodeKey,
@@ -146,8 +126,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     node: Descendant,
     nodeKey: NodeKey,
     path: Path,
-    pathAttr: string,
-    pathDotKey: string,
     isLast: boolean,
     isSingleChild: boolean,
     parentElement: NativeElementRecord | null,
@@ -163,7 +141,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       const span = doc.createElement('span');
 
       span.setAttribute('data-editor-node', 'text');
-      binder.bind(span, node, path, pathAttr, pathDotKey, nodeKey);
+      binder.bind(span, node, nodeKey);
       needsSelectionExport = true;
       editableRuntime?.renderContract.noteBind(nodeKey);
 
@@ -194,9 +172,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         ownRenderRevision,
         parentElement,
         parentIsInline,
-        path,
-        pathAttr,
-        pathDotKey,
       };
 
       textLeafRecordsByKey.set(nodeKey, rec);
@@ -216,7 +191,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       el.setAttribute('data-editor-inline', 'true');
     }
     applyElementSpec(el, spec);
-    binder.bind(el, node, path, pathAttr, pathDotKey, nodeKey);
+    binder.bind(el, node, nodeKey);
     needsSelectionExport = true;
     editableRuntime?.renderContract.noteBind(nodeKey);
 
@@ -256,9 +231,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       nodeKey,
       ownRenderRevision,
       parentElement,
-      path,
-      pathAttr,
-      pathDotKey,
       portalChildKeys: null,
       portalHost: null,
       spec,
@@ -297,7 +269,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       canUseReactIslands,
       decorationStore,
       drawnChildren,
-      element: node,
       heldChildKeys,
       parentPath: path,
       snapshotIndex,
@@ -316,7 +287,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       if (
         !mountTextFlowOnElement(
           rec,
-          node,
+          path,
           drawnChildren,
           heldChildKeys,
           snapshotIndex
@@ -333,29 +304,21 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       for (let i = 0; i < childCount; i += 1) {
         const child = drawnChildren[i];
         const childPath = [...path, i] as Path;
-        const childPathAttr = `${pathAttr},${i}`;
-        const childPathDotKey = `${pathDotKey}.${i}`;
         const childKey = heldChildKeys
           ? heldChildKeys[i]
           : snapshotIndex.keyAt(childPath);
 
         if (!childKey) {
           for (let j = 0; j < i; j += 1) unbindSubtree(childRecords[j]);
-          binder.unbind(el, node, pathDotKey, nodeKey);
+          binder.unbind(el, node, nodeKey);
 
           return null;
-        }
-        if (node.children[i] === child) {
-          NODE_TO_INDEX.set(child, i);
-          NODE_TO_PARENT.set(child, node);
         }
 
         const childRec = buildRecord(
           child,
           childKey,
           childPath,
-          childPathAttr,
-          childPathDotKey,
           i === childCount - 1,
           childCount === 1,
           rec,
@@ -364,7 +327,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
 
         if (!childRec) {
           for (let j = 0; j < i; j += 1) unbindSubtree(childRecords[j]);
-          binder.unbind(el, node, pathDotKey, nodeKey);
+          binder.unbind(el, node, nodeKey);
 
           return null;
         }
@@ -382,6 +345,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
   const reconcileElementInterior = (
     rec: NativeElementRecord,
     nextElement: ElementNode,
+    parentPath: Path,
     snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>,
     forceCheckSchema: boolean,
     forceKeys: ReadonlySet<NodeKey> | null
@@ -410,9 +374,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           canUseReactIslands,
           decorationStore,
           drawnChildren,
-          element: nextElement,
           heldChildKeys,
-          parentPath: rec.path,
+          parentPath,
           snapshotIndex,
         });
 
@@ -456,7 +419,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         forceCheckSchema,
         forceKeys,
         heldChildKeys,
-        nextElement,
+        parentPath,
         rec,
         snapshotIndex,
         textFlowByNodeKey,
@@ -481,13 +444,10 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     }
 
     const updatedKids = reconcileChildren(
-      nextElement,
       rec.contentHost,
       rec.children,
       drawnChildren,
-      rec.path,
-      rec.pathAttr,
-      rec.pathDotKey,
+      parentPath,
       rec,
       snapshotIndex,
       heldChildKeys,
@@ -507,8 +467,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     child,
     childKey,
     childPath,
-    childPathAttr,
-    childPathDotKey,
     contentHost,
     curRenderRevision,
     forceCheckSchema,
@@ -521,15 +479,12 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     lease,
     parentElement,
     prevRec,
-    skipLiveCheck = false,
     snapshotIndex,
   }: Readonly<{
     appendReplacementToContainer?: boolean;
     child: Descendant;
     childKey: NodeKey;
     childPath: Path;
-    childPathAttr: string;
-    childPathDotKey: string;
     contentHost: HTMLElement;
     curRenderRevision: number;
     forceCheckSchema: boolean;
@@ -542,7 +497,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     lease: EditableDOMRuntime['compositionLease'] | undefined;
     parentElement: NativeElementRecord | null;
     prevRec: NativeChildRecord | undefined;
-    skipLiveCheck?: boolean;
     snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
   }>): NativeChildRecord | null => {
     if (prevRec?.kind === 'react-island') {
@@ -553,9 +507,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
 
       if (!forceCheckSchema && prevType === nextType) {
         prevRec.node = child;
-        prevRec.path = childPath;
-        prevRec.pathAttr = childPathAttr;
-        prevRec.pathDotKey = childPathDotKey;
         prevRec.isLast = isLast;
         prevRec.isSingleChild = isSingleChild;
         prevRec.ownRenderRevision = curRenderRevision;
@@ -565,12 +516,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       unbindSubtree(prevRec);
     } else if (prevRec) {
       if (isHeldDetached) {
-        binder.unbind(
-          prevRec.dom,
-          prevRec.node,
-          prevRec.pathDotKey,
-          prevRec.nodeKey
-        );
+        binder.unbind(prevRec.dom, prevRec.node, prevRec.nodeKey);
         needsSelectionExport = true;
 
         return prevRec;
@@ -590,8 +536,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
             child,
             childKey,
             childPath,
-            childPathAttr,
-            childPathDotKey,
             isLast,
             isSingleChild,
             parentElement,
@@ -621,16 +565,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           sameDrawnChildKeys(prevRec, heldForChild.childKeys);
 
         if (childDrawnMatches) {
-          if (prevRec.pathAttr !== childPathAttr) {
-            shiftSubtreePaths(
-              prevRec,
-              childPath,
-              childPathAttr,
-              childPathDotKey,
-              skipLiveCheck
-            );
-          }
-
           return prevRec;
         }
       }
@@ -643,16 +577,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         prevRec.isLast === isLast &&
         prevRec.isSingleChild === isSingleChild
       ) {
-        if (prevRec.pathAttr !== childPathAttr) {
-          shiftSubtreePaths(
-            prevRec,
-            childPath,
-            childPathAttr,
-            childPathDotKey,
-            skipLiveCheck
-          );
-        }
-
         return prevRec;
       }
 
@@ -665,9 +589,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           binder,
           child,
           childKey,
-          childPath,
-          childPathAttr,
-          childPathDotKey,
           curRenderRevision,
           decorationStore,
           doc,
@@ -690,21 +611,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           specsEqual(prevRec.spec, resolved.spec);
 
         if (sameElement) {
-          binder.update(
-            prevRec.dom,
-            prevRec.node,
-            child,
-            childPath,
-            childPathAttr,
-            prevRec.pathAttr,
-            prevRec.pathDotKey,
-            childPathDotKey,
-            childKey
-          );
+          binder.update(prevRec.dom, prevRec.node, child, childKey);
           prevRec.node = child;
-          prevRec.path = childPath;
-          prevRec.pathAttr = childPathAttr;
-          prevRec.pathDotKey = childPathDotKey;
           prevRec.isLast = isLast;
           prevRec.isSingleChild = isSingleChild;
           syncElementDirection(editor, prevRec, child);
@@ -713,6 +621,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
             reconcileElementInterior(
               prevRec,
               child,
+              childPath,
               snapshotIndex,
               forceCheckSchema,
               forceKeys
@@ -725,8 +634,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
             child,
             childKey,
             childPath,
-            childPathAttr,
-            childPathDotKey,
             isLast,
             isSingleChild,
             parentElement,
@@ -762,8 +669,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       child,
       childKey,
       childPath,
-      childPathAttr,
-      childPathDotKey,
       isLast,
       isSingleChild,
       parentElement,
@@ -778,9 +683,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         islandRecordsByKey,
         child,
         childKey,
-        childPath,
-        childPathAttr,
-        childPathDotKey,
         isLast,
         isSingleChild,
         curRenderRevision
@@ -796,13 +698,10 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
   };
 
   const reconcileChildren = (
-    parentNode: ElementNode | typeof editor,
     contentHost: HTMLElement,
     prevRecords: NativeChildRecord[],
     nextChildren: readonly Descendant[],
     parentPath: Path,
-    parentPathAttr: string,
-    parentPathDotKey: string,
     parentElement: NativeElementRecord | null,
     snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>,
     explicitKeys: readonly NodeKey[] | null,
@@ -831,10 +730,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         lease,
         nextChildren,
         nextRecords,
-        parentNode,
         parentPath,
-        parentPathAttr,
-        parentPathDotKey,
         prevRecords,
         revisionMap,
         snapshotIndex,
@@ -896,19 +792,10 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       const childPath = isRootLevel
         ? ([i] as Path)
         : ([...parentPath, i] as Path);
-      const childPathAttr = isRootLevel ? String(i) : `${parentPathAttr},${i}`;
-      const childPathDotKey = isRootLevel
-        ? String(i)
-        : `${parentPathDotKey}.${i}`;
       const isLast = i === nextCount - 1;
       const isSingleChild = nextCount === 1;
       const isHeldDetached =
         checkHeldDetached && readPathByNodeKey(editor, childKey) === null;
-
-      if (!isHeldDetached) {
-        NODE_TO_INDEX.set(child, i);
-        NODE_TO_PARENT.set(child, parentNode as ElementNode);
-      }
 
       const prevRec = prevByKey.get(childKey);
       const curRenderRevision = revisionMap
@@ -920,8 +807,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         child,
         childKey,
         childPath,
-        childPathAttr,
-        childPathDotKey,
         contentHost,
         curRenderRevision,
         forceCheckSchema,
@@ -979,7 +864,6 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     setInBatchedInitialMount: (value: boolean) => {
       inBatchedInitialMount = value;
     },
-    shiftSubtreePaths,
     unbindSubtree,
   };
 };

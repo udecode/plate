@@ -13,6 +13,7 @@ import { isUnmarkedTextNode } from './mutation-controller';
 import {
   string as editorString,
   above as editorAbove,
+  getNodeKey as editorGetNodeKey,
   isBlock as editorIsBlock,
 } from './runtime-editor-api';
 
@@ -90,11 +91,12 @@ export const getNativeSingleCharacterInputDecision = ({
 
   if (IS_NODE_MAP_DIRTY.get(editor)) {
     const textFlowEntry = resolveDOMTextFlowEntry(node, offset);
-    const textHostPath = textFlowEntry
-      ? textFlowEntry.path.join(',')
-      : textHost.getAttribute('data-editor-path');
+    const textHostKey = textFlowEntry
+      ? textFlowEntry.nodeKey
+      : textHost.getAttribute('data-editor-node-key');
+    const anchorKey = editorGetNodeKey(editor, anchor.path);
 
-    if (textHostPath !== anchor.path.join(',')) {
+    if (!anchorKey || textHostKey !== anchorKey) {
       return blocked('dirty-text-path');
     }
 
