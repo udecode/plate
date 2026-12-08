@@ -273,7 +273,21 @@ const acquireReclaimDir = (reclaimDir, nowMs) => {
     const claim = join(reclaimDir, `.takeover-${owner.token}`);
     try {
       writeFileSync(claim, `${process.pid}\n`, { flag: 'wx' });
-    } catch {
+    } catch (error) {
+      if (error?.code === 'EEXIST') {
+        // Recover an abandoned takeover claim if the elected recoverer died
+        // before replacing owner.json.
+        try {
+          const claimPid = Number(readFileSync(claim, 'utf-8').trim());
+          const abandoned =
+            Number.isInteger(claimPid) && claimPid > 0
+              ? !pidAlive(claimPid)
+              : nowMs - statSync(claim).mtimeMs > STALE_RECLAIM_AGE_MS;
+          if (abandoned) rmSync(claim, { force: true });
+        } catch {
+          // Claim vanished or became unreadable mid-check.
+        }
+      }
       return null;
     }
     try {
