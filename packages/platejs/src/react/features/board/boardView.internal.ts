@@ -283,6 +283,7 @@ export type BoardViewCore = Readonly<{
   boardSelected: () => boolean;
   cancelInteraction: () => boolean;
   interactionKind: () => BoardInteraction['kind'] | undefined;
+  isClipboardBridge: (node: globalThis.Node | null) => boolean;
   /** Unmark every shape the eraser marked, and return their ids. */
   clearErasing: () => readonly string[];
   viewCenter: () => BoardPlace;
@@ -681,6 +682,8 @@ export const createBoardView = (
   const focusTarget = React.createRef<HTMLDivElement>();
   let pictureHost: HTMLDivElement | null = null;
   let gestures: ReturnType<typeof attachBoardGestures> | null = null;
+  let clipboardBridgeCheck: (node: globalThis.Node | null) => boolean = () =>
+    false;
   let interaction: BoardInteraction | null = null;
   let commits = 0;
   let lastMoveStep: unknown;
@@ -1143,6 +1146,7 @@ export const createBoardView = (
     editedShape,
     editor,
     insertAndSelect,
+    isClipboardBridge: (node) => clipboardBridgeCheck(node),
     measure: camera.measure,
     mounted,
     noteStyle: () => styleView.styleFor(types.note(), state.nextStyle),
@@ -1211,6 +1215,7 @@ export const createBoardView = (
     index,
     insertAndSelect,
     interactionKind: () => interaction?.kind,
+    isClipboardBridge: (node) => clipboardBridgeCheck(node),
     land: landing.land,
     landPictureFiles: landing.landPictureFiles,
     landPictures: landing.landPictures,
@@ -1388,13 +1393,19 @@ export const createBoardView = (
 
     const clipboard = attachBoardClipboard(host, core);
     const activeGestures = gestures;
+
+    clipboardBridgeCheck = clipboard.ownsBridge;
     const detachWindow = attachBoardWindow({
       cancelDrag: keys.cancelDrag,
+      disarmClipboardBridge: clipboard.disarmBridge,
+      focusTarget: () => focusTarget.current,
       host,
+      isBridgeRepeatKey: clipboard.isBridgeRepeatKey,
       onAncestorKeyDown: keys.onAncestorKeyDown,
       onBlur: keys.onBlur,
       onClick: activeGestures.onClick,
       onClipboard: clipboard.onClipboard,
+      onClipboardKeyDown: clipboard.onClipboardKeyDown,
       onDoubleClick: activeGestures.onDoubleClick,
       onKeyDown: keys.onKeyDown,
       onKeyDownTrack: (event, target) => {
@@ -1406,6 +1417,7 @@ export const createBoardView = (
         keys.onKeyUp(event, target);
       },
       onPointerDown: keys.onPointerDown,
+      ownsClipboardBridge: clipboard.ownsBridge,
     });
 
     host.addEventListener('wheel', camera.onWheel, { passive: false });
@@ -1432,6 +1444,7 @@ export const createBoardView = (
       }
       keys.detach();
       clipboard.detach();
+      clipboardBridgeCheck = () => false;
       landing.cancel();
     };
   };

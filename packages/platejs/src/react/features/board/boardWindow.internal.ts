@@ -1,11 +1,26 @@
 import { isComposingKeyEvent } from '../../../dom';
+import { isDOMElement, isDOMNode } from '../../../dom/plite-dom.internal';
 
 export const OPEN_POPUP =
   '[aria-expanded="true"], [popover], [role="dialog"], [role="listbox"], [role="menu"], dialog';
 
+export const boardLetterOf = (event: KeyboardEvent): string | undefined => {
+  if (event.key.length === 1 && /^[a-z]$/i.test(event.key)) {
+    return event.key.toLowerCase();
+  }
+  if (/^Key[A-Z]$/.test(event.code)) {
+    return event.code.slice(3).toLowerCase();
+  }
+
+  return undefined;
+};
+
 export type BoardWindowHandlers = Readonly<{
   cancelDrag: () => boolean;
+  disarmClipboardBridge: (restoreFocus: boolean) => void;
+  focusTarget: () => HTMLElement | null;
   host: HTMLElement;
+  isBridgeRepeatKey: (event: KeyboardEvent) => boolean;
   onAncestorKeyDown: (event: KeyboardEvent, target: Element) => boolean;
   onBlur: () => void;
   onClick: (event: MouseEvent, target: EventTarget | null) => void;
@@ -14,20 +29,25 @@ export type BoardWindowHandlers = Readonly<{
     event: ClipboardEvent,
     target: EventTarget | null
   ) => void;
+  onClipboardKeyDown: (event: KeyboardEvent, target: Element) => void;
   onDoubleClick: (event: MouseEvent, target: EventTarget | null) => void;
   onKeyDown: (event: KeyboardEvent, target: Element) => boolean;
   onKeyDownTrack: (event: KeyboardEvent, target: EventTarget | null) => void;
   onKeyUp: (event: KeyboardEvent, target: EventTarget | null) => void;
   onPointerDown: (event: PointerEvent, target: EventTarget | null) => void;
+  ownsClipboardBridge: (target: EventTarget | null) => boolean;
 }>;
 
 const composedTargetOf = (event: Event): EventTarget | null =>
   event.composedPath?.()[0] ?? event.target;
 
+const isShadowRootNode = (node: Node): node is ShadowRoot =>
+  node.nodeType === 11 && 'host' in node;
+
 const elementOfTarget = (target: EventTarget | null): Element | null =>
-  target instanceof Element
+  isDOMElement(target)
     ? target
-    : target instanceof Node
+    : isDOMNode(target)
       ? target.parentElement
       : null;
 
@@ -39,10 +59,7 @@ const containsFlat = (ancestor: Node, descendant: Node | null): boolean => {
 
     const root = node.getRootNode();
 
-    node =
-      typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot
-        ? root.host
-        : null;
+    node = isShadowRootNode(root) ? root.host : null;
   }
 
   return false;
@@ -67,10 +84,7 @@ const closestBoard = (
 
     const root = node.getRootNode();
 
-    node =
-      typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot
-        ? root.host
-        : null;
+    node = isShadowRootNode(root) ? root.host : null;
   }
 
   return undefined;
@@ -91,7 +105,18 @@ const routerFor = (view: Window): WindowRouter => {
   const boards = new Map<HTMLElement, BoardWindowHandlers>();
 
   const onKeyDown = (event: KeyboardEvent) => {
-    const rawTarget = composedTargetOf(event);
+    let rawTarget = composedTargetOf(event);
+
+    for (const entry of boards.values()) {
+      if (entry.ownsClipboardBridge(rawTarget)) {
+        if (entry.isBridgeRepeatKey(event)) return;
+        entry.disarmClipboardBridge(true);
+        rawTarget = entry.focusTarget() ?? rawTarget;
+      } else {
+        entry.disarmClipboardBridge(false);
+      }
+    }
+
     const target = elementOfTarget(rawTarget);
 
     for (const entry of boards.values()) {
@@ -140,10 +165,15 @@ const routerFor = (view: Window): WindowRouter => {
       }
     }
 
-    if (!taken) return;
-    // native-override: block browser default actions for keyboard shortcuts and Escape cancels already handled by a board
-    event.preventDefault();
-    event.stopPropagation();
+    if (taken) {
+      // native-override: block browser default actions for keyboard shortcuts and Escape cancels already handled by a board
+      event.preventDefault();
+      event.stopPropagation();
+
+      return;
+    }
+
+    owner?.onClipboardKeyDown(event, target);
   };
 
   const onKeyUp = (event: KeyboardEvent) => {
@@ -158,12 +188,14 @@ const routerFor = (view: Window): WindowRouter => {
     const rawTarget = composedTargetOf(event);
 
     for (const entry of boards.values()) {
+      entry.disarmClipboardBridge(false);
       entry.onPointerDown(event, rawTarget);
     }
   };
 
   const onBlur = () => {
     for (const entry of boards.values()) {
+      entry.disarmClipboardBridge(false);
       entry.onBlur();
     }
   };
@@ -185,6 +217,15 @@ const routerFor = (view: Window): WindowRouter => {
   const onClipboard =
     (kind: 'copy' | 'cut' | 'paste') => (event: ClipboardEvent) => {
       const rawTarget = composedTargetOf(event);
+
+      for (const entry of boards.values()) {
+        if (entry.ownsClipboardBridge(rawTarget)) {
+          entry.onClipboard(kind, event, rawTarget);
+
+          return;
+        }
+      }
+
       const owner = closestBoard(rawTarget, boards);
 
       if (owner) {

@@ -39,6 +39,7 @@
     "check:docx-round-trip": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/docx-round-trip.ts",
     "check:table-grid": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/table-grid-commands.ts",
     "check:agent-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/agent-invariants.ts",
+    "check:board-keyboard-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/board-keyboard-invariants.ts",
     "check:comments-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/comments-invariants.ts",
     "check:conversion-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/conversion-invariants.ts",
     "check:upload-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/upload-invariants.ts",

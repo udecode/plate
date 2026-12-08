@@ -29,6 +29,7 @@ export const createBoardLanding = ({
   editedShape,
   editor,
   insertAndSelect,
+  isClipboardBridge,
   measure,
   mounted,
   noteStyle,
@@ -50,6 +51,7 @@ export const createBoardLanding = ({
   insertAndSelect: (
     insert: (tx: PluginTransaction) => string | undefined
   ) => boolean;
+  isClipboardBridge: (node: Node | null) => boolean;
   measure: () => void;
   mounted: Editor;
   noteStyle: () => BoardStyle;
@@ -64,7 +66,12 @@ export const createBoardLanding = ({
   writable: () => boolean;
   write: <T>(change: (tx: PluginTransaction) => T) => T | undefined;
 }>) => {
-  const pendingPictures = createPendingPictures({ editor, shapes, writable });
+  const pendingPictures = createPendingPictures({
+    editor,
+    isClipboardBridge,
+    shapes,
+    writable,
+  });
 
   const land = (slice: ContentSlice, place?: BoardPlace) => {
     const ids = write((tx) =>

@@ -4,6 +4,8 @@ import {
   captureDOMSelection,
   clearEditableDOMSelection,
   type DOMSelectionSnapshot,
+  isDOMNode,
+  isElementFocused,
   usesAppleDOMHotkeys,
   writeEditableDOMSelection,
 } from '../../../dom/plite-dom.internal';
@@ -15,26 +17,16 @@ import { readImageLink } from '../../../internal/plugin/imageLink';
 import { pastedUploadFiles } from '../../../internal/plugin/pastedUploadFiles';
 import type { BoardViewCore } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
+import { boardLetterOf } from './boardWindow.internal';
 
 const CLIPBOARD_BRIDGE_TIMEOUT_MS = 150;
+const MODAL_CONTAINER_SELECTOR =
+  'dialog, [role="dialog"][aria-modal="true"], [aria-modal="true"]';
 
-const clipboardLetterOf = (event: KeyboardEvent) => {
-  if (event.key.length === 1 && /^[a-z]$/i.test(event.key)) {
-    return event.key.toLowerCase();
-  }
-  if (/^Key[A-Z]$/.test(event.code)) {
-    return event.code.slice(3).toLowerCase();
-  }
+type ClipboardKind = 'copy' | 'cut' | 'paste';
 
-  return undefined;
-};
-
-const clipboardCommandOf = (
-  event: KeyboardEvent
-): 'copy' | 'cut' | 'paste' | null => {
-  if (event.defaultPrevented || isComposingKeyEvent(event) || event.altKey) {
-    return null;
-  }
+const clipboardCommandOf = (event: KeyboardEvent): ClipboardKind | null => {
+  if (event.defaultPrevented || isComposingKeyEvent(event)) return null;
 
   const apple = usesAppleDOMHotkeys(event);
   const hasMod = apple
@@ -43,14 +35,37 @@ const clipboardCommandOf = (
 
   if (!hasMod) return null;
 
-  const letter = clipboardLetterOf(event);
+  const letter = boardLetterOf(event);
 
-  if (letter === 'v') return 'paste';
-  if (event.shiftKey) return null;
+  if (letter === 'v') {
+    return !event.altKey || (apple && event.shiftKey) ? 'paste' : null;
+  }
+  if (event.altKey || event.shiftKey) return null;
   if (letter === 'c') return 'copy';
   if (letter === 'x') return 'cut';
 
   return null;
+};
+
+const resolveBridgeContainer = (
+  host: HTMLElement
+): Element | ShadowRoot | null => {
+  const root = host.getRootNode();
+  let outerEditable: HTMLElement | null = null;
+
+  for (let node: HTMLElement | null = host; node; node = node.parentElement) {
+    if (node.dataset.editor === 'true' || node.isContentEditable) {
+      outerEditable = node;
+    }
+  }
+
+  const aboveEditable = outerEditable?.parentElement ?? host.parentElement;
+  const modal = aboveEditable?.closest<HTMLElement>(MODAL_CONTAINER_SELECTOR);
+
+  if (modal) return modal;
+  if (root.nodeType === 11 && 'host' in root) return root as ShadowRoot;
+
+  return host.ownerDocument.body ?? host.ownerDocument.documentElement;
 };
 
 export const attachBoardClipboard = (
@@ -59,24 +74,31 @@ export const attachBoardClipboard = (
 ) => {
   const { editor } = core;
   let bridge: HTMLDivElement | null = null;
+  let bridgeKind: ClipboardKind | null = null;
   let bridgeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
   let savedSelection: DOMSelectionSnapshot | null = null;
   let hover: BoardPlace | null = null;
 
-  const isBridgeTarget = (rawTarget: EventTarget | null) =>
+  const ownsBridge = (rawTarget: EventTarget | null) =>
     !!bridge &&
     (rawTarget === bridge ||
-      (rawTarget instanceof Node && bridge.contains(rawTarget)) ||
+      (isDOMNode(rawTarget) && bridge.contains(rawTarget)));
+
+  const isBridgeFocused = () =>
+    !!bridge &&
+    (isElementFocused(bridge) ||
       activeElementOf(host) === bridge ||
       host.ownerDocument.activeElement === bridge);
+
+  const isBridgeTarget = (rawTarget: EventTarget | null) =>
+    ownsBridge(rawTarget) || isBridgeFocused();
 
   const disarmBridge = (restoreFocus: boolean) => {
     const el = bridge;
 
     if (!el) return;
     bridge = null;
-
-    const doc = host.ownerDocument;
+    bridgeKind = null;
 
     if (bridgeTimer !== null) {
       globalThis.clearTimeout(bridgeTimer);
@@ -88,7 +110,9 @@ export const attachBoardClipboard = (
     savedSelection = null;
 
     const stillOnBridge =
-      activeElementOf(host) === el || doc.activeElement === el;
+      isElementFocused(el) ||
+      activeElementOf(host) === el ||
+      host.ownerDocument.activeElement === el;
 
     clearEditableDOMSelection(el, {
       policy: 'owned',
@@ -108,19 +132,25 @@ export const attachBoardClipboard = (
 
   // iOS Safari drops Cmd+V/C/X clipboard events when focus sits on a
   // non-editable element or an empty DOM selection. Temporarily focusing an
-  // offscreen contenteditable bridge with inputmode="none" lets WebKit fire
-  // the real clipboard event without opening the software keyboard or touching
-  // the outer editor.
-  const armBridge = (kind: 'copy' | 'cut' | 'paste') => {
-    const doc = host.ownerDocument;
-    const container = doc.body ?? doc.documentElement;
+  // offscreen contenteditable bridge with inputmode="none" in the board's own
+  // root tree (outside the outer editable) lets WebKit fire the real clipboard
+  // event without opening the software keyboard or crossing modal/Shadow DOM
+  // boundaries.
+  const armBridge = (kind: ClipboardKind) => {
+    const container = resolveBridgeContainer(host);
 
     if (!container) return;
     disarmBridge(false);
 
-    savedSelection = captureDOMSelection(doc);
+    const root = container.getRootNode();
+    const tree =
+      root.nodeType === 9 || root.nodeType === 11
+        ? (root as Document | ShadowRoot)
+        : host.ownerDocument;
 
-    const el = doc.createElement('div');
+    savedSelection = captureDOMSelection(tree);
+
+    const el = host.ownerDocument.createElement('div');
 
     el.contentEditable = 'true';
     el.tabIndex = -1;
@@ -140,6 +170,7 @@ export const attachBoardClipboard = (
     el.textContent = ' ';
     container.append(el);
     bridge = el;
+    bridgeKind = kind;
     el.focus({ preventScroll: true });
 
     writeEditableDOMSelection(
@@ -156,15 +187,37 @@ export const attachBoardClipboard = (
     }, CLIPBOARD_BRIDGE_TIMEOUT_MS);
   };
 
-  const onKeyDown = (event: KeyboardEvent) => {
+  const isBridgeRepeatKey = (event: KeyboardEvent) =>
+    event.repeat &&
+    bridgeKind !== null &&
+    clipboardCommandOf(event) === bridgeKind;
+
+  const onClipboardKeyDown = (event: KeyboardEvent, target: Element) => {
+    if (event.repeat) return;
+
     const kind = clipboardCommandOf(event);
 
     if (!kind) return;
 
     const focusTarget = core.focusTarget.current;
 
-    if (!focusTarget || activeElementOf(host) !== focusTarget) return;
-    if (kind !== 'paste' && core.selectedShapes().length === 0) return;
+    if (
+      !focusTarget ||
+      target !== focusTarget ||
+      activeElementOf(host) !== focusTarget
+    ) {
+      return;
+    }
+    if (kind === 'paste') {
+      if (!core.writable()) return;
+    } else {
+      const shapes = core.selectedShapes();
+
+      if (shapes.length === 0) return;
+      if (kind === 'cut' && !core.canRemove(shapes.map(({ id }) => id))) {
+        return;
+      }
+    }
 
     armBridge(kind);
   };
@@ -315,7 +368,6 @@ export const attachBoardClipboard = (
     hover = null;
   };
 
-  host.addEventListener('keydown', onKeyDown);
   host.addEventListener('pointermove', onPointerMove);
   host.addEventListener('pointerleave', onPointerLeave);
 
@@ -323,12 +375,13 @@ export const attachBoardClipboard = (
     detach: () => {
       disarmBridge(false);
       hover = null;
-      host.removeEventListener('keydown', onKeyDown);
       host.removeEventListener('pointermove', onPointerMove);
       host.removeEventListener('pointerleave', onPointerLeave);
     },
+    disarmBridge,
+    isBridgeRepeatKey,
     onClipboard: (
-      kind: 'copy' | 'cut' | 'paste',
+      kind: ClipboardKind,
       event: ClipboardEvent,
       rawTarget: EventTarget | null
     ) => {
@@ -342,5 +395,7 @@ export const attachBoardClipboard = (
         if (bridged) disarmBridge(true);
       }
     },
+    onClipboardKeyDown,
+    ownsBridge,
   };
 };

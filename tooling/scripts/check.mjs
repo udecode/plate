@@ -2886,6 +2886,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'board-keyboard-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:board-keyboard-invariants',
+    light: 'pnpm check:board-keyboard-invariants --light',
+    invariant:
+      'Board shortcut decoding, single-Window composedPath routing, Shadow DOM/modal clipboard bridge lifecycle and capability gates, immediate key recovery, and held-nudge/mode state machines hold with zero leaks.',
+    fix: "Fix packages/platejs/src/react/features/board/board{Window,Clipboard,Keys,View,Pictures}.internal.ts; debug with pnpm check:board-keyboard-invariants --case='<id>' or --seed=<n>",
+    affected: runsScript(
+      'packages/platejs/scripts/board-keyboard-invariants.ts',
+      'packages/platejs/src/react/features/board/boardWindow.internal.ts',
+      'packages/platejs/src/react/features/board/boardClipboard.internal.ts',
+      'packages/platejs/src/react/features/board/boardKeys.internal.ts',
+      'packages/platejs/src/react/features/board/boardPictures.internal.ts',
+      'packages/platejs/src/react/features/board/boardResize.internal.ts',
+      'packages/platejs/src/react/features/board/boardPicking.internal.ts',
+      'packages/platejs/src/react/features/board/boardConnect.internal.ts',
+      'packages/platejs/src/react/features/board/boardVoice.internal.ts',
+      'packages/platejs/src/react/features/board/boardView.internal.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'ink-invariants',
     cores: 1,
     private: true,

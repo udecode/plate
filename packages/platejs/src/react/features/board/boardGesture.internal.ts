@@ -1,4 +1,5 @@
 import type { NodeKey } from '../../../core';
+import { isDOMElement, isDOMNode } from '../../../dom/plite-dom.internal';
 import {
   BaseBoardArrowPlugin,
   BaseBoardStrokePlugin,
@@ -701,7 +702,7 @@ export const attachBoardGestures = (
     swallowClick = false;
     if (
       (event.button !== 0 && event.button !== 1) ||
-      !(event.target instanceof Element)
+      !isDOMElement(event.target)
     ) {
       return;
     }
@@ -1051,6 +1052,7 @@ export const attachBoardGestures = (
     release();
   };
   const onPointerCancel = (event: PointerEvent) => {
+    if (event.pointerId === clicker) clicker = undefined;
     if (owns(event)) cancel();
   };
   const onLostPointerCapture = (event: PointerEvent) => {
@@ -1063,7 +1065,7 @@ export const attachBoardGestures = (
     if (
       !swallow ||
       !event.detail ||
-      !(rawTarget instanceof Node) ||
+      !isDOMNode(rawTarget) ||
       !host.contains(rawTarget)
     ) {
       return;
@@ -1077,7 +1079,7 @@ export const attachBoardGestures = (
   const onDoubleClick = (event: MouseEvent, rawTarget: EventTarget | null) => {
     if (
       event.button !== 0 ||
-      !(rawTarget instanceof Element) ||
+      !isDOMElement(rawTarget) ||
       !host.contains(rawTarget)
     ) {
       return;

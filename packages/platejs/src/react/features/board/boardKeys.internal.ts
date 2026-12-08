@@ -3,6 +3,8 @@ import type * as React from 'react';
 import { type ComposingEditorLike, isComposingKeyEvent } from '../../../dom';
 import {
   Hotkeys,
+  isDOMElement,
+  isDOMNode,
   isHotkey,
   usesAppleDOMHotkeys,
 } from '../../../dom/plite-dom.internal';
@@ -27,7 +29,7 @@ import type {
   BoardViewCore,
 } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
-import { OPEN_POPUP } from './boardWindow.internal';
+import { boardLetterOf, OPEN_POPUP } from './boardWindow.internal';
 
 const TOOL_KEYS: Readonly<Record<string, BoardTool>> = {
   a: 'arrow',
@@ -97,22 +99,11 @@ const pickKey = (event: KeyboardEvent) =>
   !event.shiftKey &&
   (usesAppleDOMHotkeys(event) ? event.metaKey : event.ctrlKey);
 
-const letterOf = (event: KeyboardEvent): string | undefined => {
-  if (event.key.length === 1 && /^[a-z]$/i.test(event.key)) {
-    return event.key.toLowerCase();
-  }
-  if (/^Key[A-Z]$/.test(event.code)) {
-    return event.code.slice(3).toLowerCase();
-  }
-
-  return undefined;
-};
-
 const isDuplicateKey = (event: KeyboardEvent) =>
   isHotkey('mod+d', event) ||
   (pickKey(event) &&
     !(usesAppleDOMHotkeys(event) ? event.ctrlKey : event.metaKey) &&
-    letterOf(event) === 'd');
+    boardLetterOf(event) === 'd');
 
 export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   const { index } = core;
@@ -470,7 +461,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   const resizeKey = (event: KeyboardEvent) => {
     const arrow = ARROWS[event.key];
     const heldStart =
-      event.repeat && letterOf(event) === 's' && !event.shiftKey;
+      event.repeat && boardLetterOf(event) === 's' && !event.shiftKey;
 
     if (!plainKey(event)) return false;
     if (event.key === 'Tab') resize.turn(event.shiftKey);
@@ -519,7 +510,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     const [shape] = selected;
 
     if (
-      letterOf(event) !== 's' ||
+      boardLetterOf(event) !== 's' ||
       event.shiftKey ||
       !plainKey(event) ||
       selected.length !== 1 ||
@@ -561,7 +552,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     const ids = shapes.map((shape) => shape.id);
     const mod = event.ctrlKey || event.metaKey;
     const arrow = ARROWS[event.key];
-    const letter = !event.shiftKey ? letterOf(event) : undefined;
+    const letter = !event.shiftKey ? boardLetterOf(event) : undefined;
 
     if (event.altKey) return false;
     if (mod && event.shiftKey && arrow?.y) {
@@ -618,7 +609,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   };
 
   const focusKey = (event: KeyboardEvent) => {
-    const letter = !event.shiftKey ? letterOf(event) : undefined;
+    const letter = !event.shiftKey ? boardLetterOf(event) : undefined;
 
     if (event.altKey || event.ctrlKey || event.metaKey) {
       return false;
@@ -701,7 +692,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
       !event.altKey &&
       !event.shiftKey &&
       (event.ctrlKey || event.metaKey) &&
-      letterOf(event) === 'a'
+      boardLetterOf(event) === 'a'
     ) {
       const entries = index.entries();
 
@@ -753,7 +744,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   };
 
   const holdSpace = (event: KeyboardEvent, rawTarget: EventTarget | null) => {
-    if (!(rawTarget instanceof Node) || !host.contains(rawTarget)) {
+    if (!isDOMNode(rawTarget) || !host.contains(rawTarget)) {
       spacePress = null;
     } else if (event.repeat) {
       spacePress ??= { action: null };
@@ -805,10 +796,12 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
   // its active element, so keyboard modes go on when the window comes back.
   const onFocusOut = ({ relatedTarget }: FocusEvent) => {
     if (!connect.active() && !resize.active() && !picking.active()) return;
-    const next =
-      relatedTarget instanceof Node ? relatedTarget : activeElementOf(host);
+    const next = isDOMNode(relatedTarget)
+      ? relatedTarget
+      : activeElementOf(host);
 
-    if (!(next instanceof Element && inThisBoard(next))) {
+    if (core.isClipboardBridge(next)) return;
+    if (!(isDOMElement(next) && inThisBoard(next))) {
       core.cancelInteraction();
     }
   };

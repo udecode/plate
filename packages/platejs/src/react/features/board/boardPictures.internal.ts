@@ -21,10 +21,12 @@ const fit = ({ naturalHeight, naturalWidth }: HTMLImageElement): BoardSize => {
 
 export const createPendingPictures = ({
   editor,
+  isClipboardBridge = () => false,
   shapes,
   writable,
 }: Readonly<{
   editor: Editor;
+  isClipboardBridge?: (node: Node | null) => boolean;
   shapes: RuntimeEditor;
   writable: () => boolean;
 }>) => {
@@ -87,7 +89,8 @@ export const createPendingPictures = ({
           ? relatedTarget
           : activeElementOf(host);
 
-      if (!host.contains(next)) drop();
+      if (isClipboardBridge(next) || host.contains(next)) return;
+      drop();
     };
     const halt = () => {
       images.forEach((image, at) => {
