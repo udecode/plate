@@ -722,9 +722,10 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   configurations: readonly ResolvedPluginConfiguration[];
   plugin: P;
 }> => {
+  const hasApplicationElementTypeOverride =
+    getCandidateApplicationElementType(editor, descriptor) !== undefined;
   const isStatic =
-    isStaticPluginDescriptor(descriptor) &&
-    getCandidateApplicationElementType(editor, descriptor) === undefined;
+    isStaticPluginDescriptor(descriptor) && !hasApplicationElementTypeOverride;
 
   if (isStatic) {
     const cached = STATIC_RESOLVED_PLUGIN_CACHE.get(descriptor);
@@ -797,7 +798,12 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   );
   let staticPrefixCount = 0;
 
-  if (!isStatic && !hasContextConfigLayer && Object.isFrozen(descriptor)) {
+  if (
+    !isStatic &&
+    !hasApplicationElementTypeOverride &&
+    !hasContextConfigLayer &&
+    Object.isFrozen(descriptor)
+  ) {
     while (
       staticPrefixCount < stages.length &&
       isStaticPluginStage(stages[staticPrefixCount])
