@@ -21,6 +21,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
       'pagination',
       'react-virtualized',
       'testing',
+      'testing-sim',
       'timeline',
       'workspace',
     ],

@@ -5,7 +5,7 @@ import {
 } from '../wire/chunking';
 import type { SyncClientMessage, SyncServerMessage } from '../wire/protocol';
 import {
-  type Clock,
+  type SyncClock,
   socketTransport,
   type SyncTokenResult,
   type SyncTransport,
@@ -23,10 +23,12 @@ export const connectLoopback = (
   server: Readonly<{ connect: SyncConnect }>,
   request: SyncConnectRequest,
   receive: (message: SyncServerMessage) => void,
-  onClose?: (code?: number, reason?: string) => void
+  onClose?: (code?: number, reason?: string) => void,
+  clock: SyncClock = systemClock
 ) => {
   const chunkReceiver = createWireChunkReceiver({
     maxBytes: SYNC_MAX_DOCUMENT_BYTES_CEILING,
+    now: clock.now,
   });
   let connRef: ReturnType<SyncConnect> | null = null;
   const connection = server.connect(
@@ -78,7 +80,7 @@ export const loopbackTransport = (
     room: string;
     token: string | (() => Promise<SyncTokenResult> | SyncTokenResult);
   }>,
-  clock: Clock = systemClock
+  clock: SyncClock = systemClock
 ): SyncTransport =>
   socketTransport(
     (events) => {

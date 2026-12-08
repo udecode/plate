@@ -1,8 +1,9 @@
 import type { EditorJsonValue } from '../interfaces/json';
 import { createCoordinatedMuxDial } from '../sync/wire/multi-tab-mux';
-import type {
-  MultiTabCoordinator,
-  MultiTabMuxDial,
+import {
+  getMultiTabHostInternal,
+  type MultiTabCoordinator,
+  type MultiTabMuxDial,
 } from '../sync/wire/multi-tab-types';
 import { SYNC_CLOSE } from '../sync/wire/protocol';
 import {
@@ -53,6 +54,7 @@ export const coordinatedWorkspaceTransport = (
 ): WorkspaceTransport => {
   const namespace = options.namespace ?? 'workspace';
   const reconnectDelayMs = options.reconnectDelayMs ?? 50;
+  const coordClock = getMultiTabHostInternal(options.coordinator).clock;
   const dial = createCoordinatedMuxDial({
     coordinator: options.coordinator,
     meta: JSON.stringify(options.auth),
@@ -69,7 +71,7 @@ export const coordinatedWorkspaceTransport = (
         send: (data: string) => void;
       }> | null = null;
       let activeCodec: WorkspaceSocketCodec | null = null;
-      let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+      let cancelReconnectTimer: (() => void) | null = null;
       let currentReconnectDelayMs = reconnectDelayMs;
       let grantGenOffset = 0;
       let maxSeenGrantGen = 0;
@@ -191,18 +193,22 @@ export const coordinatedWorkspaceTransport = (
 
             return;
           }
-          if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+          if (cancelReconnectTimer !== null) {
+            cancelReconnectTimer();
+            cancelReconnectTimer = null;
+          }
           const delayMs = currentReconnectDelayMs;
 
           currentReconnectDelayMs = Math.min(2000, currentReconnectDelayMs * 2);
-          reconnectTimer = setTimeout(() => {
-            reconnectTimer = null;
+          cancelReconnectTimer = coordClock.wait(delayMs, () => {
+            cancelReconnectTimer = null;
             startChannel(true);
-          }, delayMs);
+          });
         };
 
         const channelCodec = createWorkspaceSocketCodec({
           idPrefix: 'wc',
+          now: coordClock.now,
           onMessage: (raw) => {
             if (closed || activeCodec !== channelCodec) return;
             const parsed = raw as WorkspaceWireServerMessage;
@@ -402,9 +408,9 @@ export const coordinatedWorkspaceTransport = (
         close: () => {
           if (closed) return;
           closed = true;
-          if (reconnectTimer !== null) {
-            clearTimeout(reconnectTimer);
-            reconnectTimer = null;
+          if (cancelReconnectTimer !== null) {
+            cancelReconnectTimer();
+            cancelReconnectTimer = null;
           }
           queuedMessages.length = 0;
           activeShapes.clear();

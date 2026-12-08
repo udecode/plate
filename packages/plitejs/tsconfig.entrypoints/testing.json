@@ -12,13 +12,18 @@
     "tsBuildInfoFile": "../.turbo/entrypoint-types/testing.tsbuildinfo"
   },
   "exclude": [
+    "../src/testing/sim/**/*",
     "../src/**/*.spec.*",
     "../src/**/*.test.*",
     "../src/**/*-contract.*",
     "../src/**/__tests__/**"
   ],
   "extends": "../tsconfig.json",
-  "include": ["../src/hyperscript/**/*", "../src/testing/**/*"],
+  "include": [
+    "../src/hyperscript/**/*",
+    "../src/testing/core/**/*",
+    "../src/testing/**/*"
+  ],
   "references": [
     {
       "path": "./authored.json"

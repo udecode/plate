@@ -27,6 +27,7 @@ import {
   SYNC_RULES,
 } from '../../core/schema-wire-fingerprint';
 import type { AnyEditor } from '../../interfaces/editor';
+import { sha256HexSync } from './sha256';
 import type {
   DocumentBlockBatch,
   DocumentBlockQuery,
@@ -333,15 +334,8 @@ export type SyncServerMessage =
   | SyncGrantMessage
   | SyncReceipt;
 
-const sha256 = async (text: string) => {
-  const bytes = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  );
-
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
-    ''
-  );
-};
+const sha256 = (text: string): Promise<string> =>
+  Promise.resolve(sha256HexSync(text));
 
 export const documentDigestOf = (value: JsonEditorValue) =>
   sha256(JSON.stringify(documentOf(value)));

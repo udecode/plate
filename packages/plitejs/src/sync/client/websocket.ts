@@ -1,6 +1,6 @@
 import { SYNC_WEBSOCKET_PROTOCOL } from '../wire/protocol';
 import {
-  type Clock,
+  type SyncClock,
   socketTransport,
   type SyncTokenResult,
   type SyncTransport,
@@ -25,7 +25,8 @@ export const webSocketTransport = ({
   maxDocumentBytes,
   token,
   url,
-}: WebSocketTransportOptions & Readonly<{ clock?: Clock }>): SyncTransport =>
+}: WebSocketTransportOptions &
+  Readonly<{ clock?: SyncClock }>): SyncTransport =>
   socketTransport(
     (events) => {
       let closed = false;

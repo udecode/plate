@@ -35,6 +35,7 @@ import type { AnyEditor } from '../interfaces/editor';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import {
   consumeReopenWriter,
+  createMemoryOutboxStore,
   getSyncMemoryDrivers,
   rememberReopenWriter,
 } from './client/browser';
@@ -64,7 +65,7 @@ import {
   sameDelegatedActors,
   type SyncDelegatedActorMatcher,
 } from './wire/delegated';
-import { getBoundStorageLocks } from './wire/locks';
+import { createMemoryLocks, getBoundStorageLocks } from './wire/locks';
 import {
   readPresenceMeta,
   readPresencePointer,
@@ -74,11 +75,15 @@ import {
 } from './wire/presence';
 import type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 import type { StorageAdapter } from './wire/storage-adapter';
-import type { Clock, SyncTransport } from './wire/transport';
+import {
+  type SyncClock,
+  getTransportClock,
+  type SyncTransport,
+} from './wire/transport';
 
 /** Internal non-public test-driver injection for deterministic multi-tab simulations. */
 type SyncTestDrivers = Readonly<{
-  clock?: Clock;
+  clock?: SyncClock;
   locks: SyncLocks;
   onClient?: (client: SyncClient | null) => void;
   reopen?: () => string | undefined;
@@ -1128,6 +1133,10 @@ export const sync = (options: SyncPluginOptions) => {
         const { actor } = resolveActor(editor, options.actor);
         resolvedActor = actor;
         const injected = SYNC_TEST_DRIVERS.get(options.transport);
+        const transportClock = injected
+          ? undefined
+          : getTransportClock(options.transport);
+        const effectiveClock = injected?.clock ?? transportClock?.clock;
         const { locks, store } =
           injected ??
           (options.storage
@@ -1137,7 +1146,12 @@ export const sync = (options: SyncPluginOptions) => {
                   room: options.room,
                 }),
               }
-            : getSyncMemoryDrivers(JSON.stringify([options.room, actor])));
+            : transportClock
+              ? {
+                  locks: options.locks ?? createMemoryLocks(),
+                  store: createMemoryOutboxStore(),
+                }
+              : getSyncMemoryDrivers(JSON.stringify([options.room, actor])));
 
         const beginOpen = () => {
           openAttempt += 1;
@@ -1160,7 +1174,10 @@ export const sync = (options: SyncPluginOptions) => {
 
               return openSyncClient({
                 actor,
-                ...(injected?.clock ? { clock: injected.clock } : {}),
+                ...(effectiveClock ? { clock: effectiveClock } : {}),
+                ...(transportClock?.coalesceMs === undefined
+                  ? {}
+                  : { coalesceMs: transportClock.coalesceMs }),
                 delegatedActors: configuredDelegatedMatchers,
                 editor,
                 ...(options.initial === undefined

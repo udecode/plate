@@ -1919,6 +1919,26 @@ export const steps = [
     key: [],
   },
   {
+    name: 'sim-harness-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:sim-harness-invariants',
+    light: 'pnpm check:sim-harness-invariants --light',
+    invariant:
+      'Deterministic simulation (plitejs/testing/sim) holds exact same-seed replay determinism without mutating global time/random hooks, shrinks a 200-step multi-peer counterexample to <=4 steps in <5s with verified replay, reproduces 4 core sync/lens/multi-tab/E2EE bug classes cleanly, and exercises virtual-clock SyncServer grant expiry and storage lost-reply commit-then-fail recovery.',
+    fix: 'Fix packages/plitejs/src/testing/core/, packages/plitejs/src/testing/sim/, or packages/plitejs/src/sync/ clock wiring; debug with pnpm check:sim-harness-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/sim-harness-invariants.ts',
+      'packages/plitejs/src/testing/core/',
+      'packages/plitejs/src/testing/sim/',
+      'packages/plitejs/src/sync/wire/transport.ts',
+      'packages/plitejs/src/sync/plugin.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/wire/multi-tab-coordinator.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'causal-e2ee-invariants',
     cores: 2,
     private: true,

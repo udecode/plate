@@ -42,6 +42,7 @@ import {
   v4PutEntryAt,
   v4TakeBack,
 } from '../src/sync/server/v4-take-back';
+import { createSimRng } from '../src/testing/core';
 
 /**
  * Independent Phase A model oracle for the clean-room MIT v4 14 x 14 2D hybrid
@@ -864,17 +865,7 @@ const checkExhaustive14x14Matrix = () => {
 };
 
 // Deterministic PRNG (Mulberry32)
-const makeRng = (seed: number) => {
-  let state = seed >>> 0;
-
-  return () => {
-    state = (state + 0x6d_2b_79_f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-};
+const makeRng = (seed: number) => createSimRng(seed).next;
 
 const pick = <T>(rng: () => number, items: readonly T[]): T =>
   items[Math.floor(rng() * items.length)];

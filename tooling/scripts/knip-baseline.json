@@ -186,7 +186,6 @@
     "packages/plitejs/src/react/virtualized/use-height-map-viewport.ts": [
       "reconcileHeightMapKeys"
     ],
-    "packages/plitejs/src/sync/client/browser.ts": ["createMemoryOutboxStore"],
     "packages/plitejs/src/sync/client/presence.ts": [
       "mapWireSelectionThroughChange"
     ],

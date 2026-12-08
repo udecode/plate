@@ -3,6 +3,14 @@
  */
 
 export * from './authored';
+export {
+  createSimRng,
+  type ShrinkCounterexampleOptions,
+  type ShrinkResult,
+  shrinkCounterexample,
+  type SimFailureIdentity,
+  type SimRng,
+} from './core';
 export * from './createDataTransfer';
 export * from './jsx';
 export {

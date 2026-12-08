@@ -91,7 +91,6 @@ import type {
   NamedEditorSchemaIdentity,
 } from '../../interfaces/schema';
 import type { SchemaLens, SchemaLensGraph } from '../../interfaces/schema-lens';
-import { randomUuid } from '../../internal/random-uuid';
 import { capabilityScopeToLens, composeLenses } from '../wire/capability-lens';
 import {
   createWireChunkBudget,
@@ -166,6 +165,7 @@ import {
   pageIndexedSkeleton,
   sliceIndexedDocumentBlocks,
 } from '../wire/skeleton';
+import { type SyncClock, systemClock, uuidForClock } from '../wire/transport';
 import { type MalformedSubmit, readClientMessage } from './client-message';
 import {
   type ChangeClaim,
@@ -795,6 +795,8 @@ export type SyncServerOptions<
    * Optional checkpoint interval in entries (positive integer, default 256).
    */
   checkpointEvery?: number;
+  /** Optional deterministic clock for virtual-time simulation and testing. */
+  clock?: SyncClock;
   /**
    * The most bytes of change JSON the room logs in one entry, at most and by
    * default `SYNC_MAX_MESSAGE_BYTES`.
@@ -977,7 +979,7 @@ type ServerPresenceLease = {
   peer: string;
   presence: SyncPresencePeerState;
   renewedAt: number;
-  timer?: ReturnType<typeof setTimeout>;
+  timer?: () => void;
 };
 
 const MAX_HOOK_DEPTH = 4;
@@ -1041,7 +1043,7 @@ type Slot = {
   hookDepth: number;
   hookTurns: Array<Promise<unknown>>;
   hydratedLeases: boolean;
-  idle?: ReturnType<typeof setTimeout>;
+  idle?: () => void;
   lastKnownSchema: string | null;
   name: string;
   observerChain: Promise<void>;
@@ -1199,6 +1201,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   authored,
   checkpointEvery = CHECKPOINT_EVERY,
   chunkBytes,
+  clock,
   editor: createEditor,
   hostHooks,
   isGrantRevoked,
@@ -1228,6 +1231,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       'SyncServerOptions.schemaLenses must be a SchemaLensGraph created with defineSchemaLensGraph().'
     );
   }
+  const serverClock = clock ?? systemClock;
+  const nowMs = () => serverClock.now();
+  const waitUnref = (ms: number, fire: () => void): (() => void) => {
+    if (clock) return clock.wait(ms, fire);
+    const timer = setTimeout(fire, ms);
+
+    unrefTimer(timer);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  };
   const normalizePeerSchema = (peerSchema: string): string => {
     if (!schemaLenses) return peerSchema;
 
@@ -1444,7 +1459,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     for (let loadAttempt = 0; loadAttempt < 8; loadAttempt += 1) {
       await storage.load(name, {
-        checkpoint: { at: Date.now(), document, version: 0 },
+        checkpoint: { at: nowMs(), document, version: 0 },
         owners: () =>
           seedOwnersOf(
             roomAuthored.claimsIn(document),
@@ -1576,7 +1591,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           const promoted = await storage.updateSchema(name, {
             boundary: {
               checkpoint: {
-                at: Date.now(),
+                at: nowMs(),
                 document: translated,
                 version: stored.head,
               },
@@ -1689,7 +1704,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             name,
             {
               checkpoint: {
-                at: Date.now(),
+                at: nowMs(),
                 document: nextDoc,
                 version: 0,
               },
@@ -2036,7 +2051,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       slot.pendingObservers === 0 &&
       slot.serverPresence.size === 0
     ) {
-      clearTimeout(slot.idle);
+      slot.idle?.();
+      slot.idle = undefined;
       slots.delete(name);
     }
   };
@@ -2054,13 +2070,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const touch = (name: string, slot: Slot) => {
     if (unloadAfter === 'host') return;
-    clearTimeout(slot.idle);
-    slot.idle = setTimeout(() => {
+    slot.idle?.();
+    slot.idle = waitUnref(IDLE_MS, () => {
       slot.hookTurns[0] = (slot.hookTurns[0] ?? Promise.resolve()).then(() => {
         unload(name, slot);
       });
-    }, IDLE_MS);
-    unrefTimer(slot.idle);
+    });
   };
 
   const slotOf = (name: string) => {
@@ -2219,7 +2234,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     enqueueObserver(event.room, () => onRefused(frozen));
   };
 
-  const live = (peer: Peer, now = Date.now()): boolean => {
+  const live = (peer: Peer, now = nowMs()): boolean => {
     if (!peer.open) return false;
     if (peer.grant && isGrantExpired(peer.grant, now)) {
       peer.teardown(SYNC_CLOSE.unauthorized, 'The sync grant expired.');
@@ -2261,7 +2276,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const refuseOtherEpochsForEpoch = (epoch: string, slot: Slot) => {
-    const now = Date.now();
+    const now = nowMs();
 
     for (const peer of [...slot.peers]) {
       if (!live(peer, now)) continue;
@@ -2301,7 +2316,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       // before wake without swallowing newly visible cursors on live peers.
       if (peer.lens !== null && peer.needsRestoredPresenceSeed) {
         peer.needsRestoredPresenceSeed = false;
-        const now = Date.now();
+        const now = nowMs();
 
         for (const [departedId, departedState] of peer.pendingColdLeaves) {
           const proj = presenceForRecipient(
@@ -2390,7 +2405,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               lease.presence = normalizeHydratedPresence(slot, lease.presence);
             }
           } else {
-            await hydrateSlotLeases(name, slot, Date.now());
+            await hydrateSlotLeases(name, slot, nowMs());
           }
           refuseOtherEpochs(slot.room, slot);
           initRestoredPeers(slot.room, slot);
@@ -3432,7 +3447,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           : {
               expectedLease: {
                 ...turnMeta.expectedLease,
-                now: Date.now(),
+                now: nowMs(),
               },
             }),
         mark,
@@ -3482,7 +3497,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       room.revision = settled.revision;
       emitSettled({
         actor: effectiveGrant.actor,
-        at: Date.now(),
+        at: nowMs(),
         epoch: room.epoch,
         hopDepth: commitHopDepth,
         origin: commitOriginValue,
@@ -3632,7 +3647,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return done(null);
     }
 
-    const at = Date.now();
+    const at = nowMs();
     const outboxInputs: OutboxIntentInput[] = [];
 
     // Evaluate synchronous pure triggers while `room.editor` is cleanly at `after`
@@ -3909,7 +3924,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const compactBefore = at - retentionMs;
         const checkpoints = await storage.checkpoints(room.name, room.floor);
         const eligible = checkpoints.findLast(
-          (checkpoint) => checkpoint.at < compactBefore
+          (checkpoint) => checkpoint.at <= compactBefore
         );
 
         if (eligible && eligible.version > room.floor) {
@@ -3990,7 +4005,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           : {
               expectedLease: {
                 ...turnMeta.expectedLease,
-                now: Date.now(),
+                now: nowMs(),
               },
             }),
         mark,
@@ -4518,7 +4533,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const MAX_PROJECTED_RING = 64;
 
   const makeProjectionToken = () =>
-    `ln_${randomUuid().replaceAll('-', '').slice(0, 16)}`;
+    `ln_${uuidForClock(serverClock).replaceAll('-', '').slice(0, 16)}`;
 
   const recordPeerLensMapping = (
     peer: Peer,
@@ -5033,7 +5048,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       peer: peerId,
       type: 'presence_leave',
     });
-    const now = Date.now();
+    const now = nowMs();
 
     for (const other of [...slot.peers]) {
       if (other.lens !== null) {
@@ -5072,7 +5087,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const broadcastPresenceToAll = (slot: Slot, state: SyncPresencePeerState) => {
-    const now = Date.now();
+    const now = nowMs();
     let fullRaw: string | null = null;
     const expectedColdSchema = slot.lastKnownSchema ?? cachedServerSchema;
 
@@ -5144,7 +5159,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         armServerLeaseTimer(name, slot, existing, now);
         continue;
       }
-      if (existing) clearTimeout(existing.timer);
+      if (existing) existing.timer?.();
       const lease: ServerPresenceLease = {
         actor: entry.actor,
         epoch: entry.epoch,
@@ -5161,7 +5176,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     for (const [peerId, existing] of [...slot.serverPresence]) {
       if (!activePeers.has(peerId)) {
-        clearTimeout(existing.timer);
+        existing.timer?.();
         slot.serverPresence.delete(peerId);
         broadcastPresenceLeavePeer(slot, peerId, existing.presence);
       }
@@ -5180,7 +5195,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (!existing) {
       return false;
     }
-    clearTimeout(existing.timer);
+    existing.timer?.();
     slot.serverPresence.delete(peerId);
     if (notifyPeers) {
       broadcastPresenceLeavePeer(slot, peerId, existing.presence);
@@ -5202,7 +5217,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     for (const [peerId, lease] of [...slot.serverPresence]) {
       if (removedPeers.has(peerId)) {
-        clearTimeout(lease.timer);
+        lease.timer?.();
         slot.serverPresence.delete(peerId);
         expiredStates.set(peerId, lease.presence);
       } else if (lease.expiresAt <= now) {
@@ -5232,7 +5247,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const entries = [...slot.serverPresence.entries()];
 
     for (const [, lease] of entries) {
-      clearTimeout(lease.timer);
+      lease.timer?.();
     }
     slot.serverPresence.clear();
     if (notifyPeers) {
@@ -5294,13 +5309,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     now: number
   ) => {
     if (unloadAfter === 'host') return;
-    clearTimeout(lease.timer);
+    lease.timer?.();
     const { generation, peer } = lease;
     const delay = Math.max(0, lease.expiresAt - now);
 
-    lease.timer = setTimeout(() => {
+    lease.timer = waitUnref(delay, () => {
       const task = (slot.hookTurns[0] ?? Promise.resolve()).then(async () => {
-        const fireNow = Date.now();
+        const fireNow = nowMs();
         const current = slot.serverPresence.get(peer);
 
         if (!current || current.generation !== generation) return;
@@ -5322,8 +5337,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       });
 
       slot.hookTurns[0] = task.catch(() => {});
-    }, delay);
-    unrefTimer(lease.timer);
+    });
   };
 
   const deliverPresenceState = (
@@ -5331,14 +5345,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     target: Peer,
     forceEmpty = false
   ) => {
-    const now = Date.now();
+    const now = nowMs();
     const activePeers: SyncPresencePeerState[] = [];
     const targetReadProjected =
       target.lens === null && isProjectedGrant(target.grant, slot.name);
 
     for (const [peerId, lease] of [...slot.serverPresence]) {
       if (lease.expiresAt <= now) {
-        clearTimeout(lease.timer);
+        lease.timer?.();
         slot.serverPresence.delete(peerId);
         continue;
       }
@@ -5423,7 +5437,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     sender: Peer,
     state: SyncPresencePeerState
   ) => {
-    const now = Date.now();
+    const now = nowMs();
     let fullRaw: string | null = null;
     const expectedColdSchema =
       (sender.schema !== '' ? sender.schema : null) ??
@@ -5516,14 +5530,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         lease.presence = normalizeHydratedPresence(slot, lease.presence);
       }
     } else {
-      await hydrateSlotLeases(name, slot, Date.now());
+      await hydrateSlotLeases(name, slot, nowMs());
     }
     refuseOtherEpochs(slot.room, slot);
     initRestoredPeers(slot.room, slot);
 
     const activeRoom = slot.room;
 
-    if (!live(peer, Date.now()) || peer.grant === null) return;
+    if (!live(peer, nowMs()) || peer.grant === null) return;
     if (!activeRoom.serving) {
       peer.deliver({ reason: 'schema', type: 'refused' });
       peer.teardown(
@@ -5558,7 +5572,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         type: 'snapshot',
         version: activeRoom.head,
       });
-      if (!live(peer, Date.now())) return;
+      if (!live(peer, nowMs())) return;
       peer.grant = nextGrant;
       peer.lastProjected = null;
       resetPeerLensState(peer);
@@ -5568,7 +5582,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         ...grantWireFields(nextGrant),
         type: 'grant',
       });
-      if (live(peer, Date.now())) deliverPresenceState(slot, peer);
+      if (live(peer, nowMs())) deliverPresenceState(slot, peer);
 
       return;
     }
@@ -5643,13 +5657,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         projectionToken: nextToken,
         type: 'grant',
       });
-      if (!live(peer, Date.now())) return;
+      if (!live(peer, nowMs())) return;
       peer.deliver({
         document: peerProjected.document,
         type: 'snapshot',
         version: nextProjectedVersion,
       });
-      if (live(peer, Date.now())) {
+      if (live(peer, nowMs())) {
         deliverPresenceState(slot, peer, true);
       }
 
@@ -5704,13 +5718,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       projected: true,
       type: 'grant',
     });
-    if (!live(peer, Date.now())) return;
+    if (!live(peer, nowMs())) return;
     peer.deliver({
       document: translated.document,
       type: 'snapshot',
       version: activeRoom.head,
     });
-    if (!wasReadProjected && live(peer, Date.now())) {
+    if (!wasReadProjected && live(peer, nowMs())) {
       deliverPresenceState(slot, peer, true);
     }
   };
@@ -5718,7 +5732,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const bringUp = async (room: LoadedRoom, slot: Slot) => {
     if (!room.serving) return;
 
-    const now = Date.now();
+    const now = nowMs();
     let prevMissed: SyncServerMessage | null | undefined;
     let sharedHeadEntryPayload: string | null = null;
     let sharedHeadEntryFrom: number | null = null;
@@ -5752,11 +5766,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           peer.teardown(SYNC_CLOSE.error, 'Lens projection failed.');
           continue;
         }
-        if (
-          !slot.peers.has(peer) ||
-          peer.rejoining ||
-          !live(peer, Date.now())
-        ) {
+        if (!slot.peers.has(peer) || peer.rejoining || !live(peer, nowMs())) {
           continue;
         }
 
@@ -5788,11 +5798,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               ? { baseValue: room.value }
               : await historyOf(room, sentThrough);
 
-          if (
-            !slot.peers.has(peer) ||
-            peer.rejoining ||
-            !live(peer, Date.now())
-          ) {
+          if (!slot.peers.has(peer) || peer.rejoining || !live(peer, nowMs())) {
             continue;
           }
 
@@ -5840,7 +5846,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               projectionToken: nextToken,
               type: 'grant',
             });
-            if (live(peer, Date.now())) {
+            if (live(peer, nowMs())) {
               peer.deliver({
                 document: nextPeerDoc,
                 type: 'snapshot',
@@ -5941,11 +5947,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           peer.teardown(SYNC_CLOSE.error, 'Read projection failed.');
           continue;
         }
-        if (
-          !slot.peers.has(peer) ||
-          peer.rejoining ||
-          !live(peer, Date.now())
-        ) {
+        if (!slot.peers.has(peer) || peer.rejoining || !live(peer, nowMs())) {
           continue;
         }
 
@@ -6007,7 +6009,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         missed = await catchUpOf(room, sentThrough, peerSchema);
       }
 
-      if (!slot.peers.has(peer) || peer.rejoining || !live(peer, Date.now())) {
+      if (!slot.peers.has(peer) || peer.rejoining || !live(peer, nowMs())) {
         continue;
       }
 
@@ -6071,7 +6073,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     helloDigest?: string,
     peerSchema: string = room.schema
   ): Promise<boolean> => {
-    if (!live(peer, Date.now()) || peer.grant === null) return false;
+    if (!live(peer, nowMs()) || peer.grant === null) return false;
 
     const resolvedLens = resolveGrantLens(room.name, peer.grant);
 
@@ -6117,7 +6119,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         helloDigest !== undefined &&
         (await documentDigestOf(peerProjected.document)) === helloDigest;
 
-      if (!live(peer, Date.now()) || peer.grant === null) return false;
+      if (!live(peer, nowMs()) || peer.grant === null) return false;
 
       const nextProjectedVersion =
         version === null ? 0 : digestMatches ? version : version + 1;
@@ -6152,7 +6154,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         version: nextProjectedVersion,
       });
 
-      if (!digestMatches && live(peer, Date.now())) {
+      if (!digestMatches && live(peer, nowMs())) {
         peer.deliver({
           document: peerProjected.document,
           type: 'snapshot',
@@ -6160,7 +6162,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         });
       }
 
-      if (live(peer, Date.now())) deliverPresenceState(slot, peer);
+      if (live(peer, nowMs())) deliverPresenceState(slot, peer);
 
       return peer.open;
     }
@@ -6201,7 +6203,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         helloDigest !== undefined &&
         (await documentDigestOf(peerProjected.document)) === helloDigest;
 
-      if (!live(peer, Date.now()) || peer.grant === null) return false;
+      if (!live(peer, nowMs()) || peer.grant === null) return false;
 
       peer.rejoining = false;
       peer.schema = peerSchema;
@@ -6223,14 +6225,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         version: room.head,
       });
 
-      if (!skipSnapshot && live(peer, Date.now())) {
+      if (!skipSnapshot && live(peer, nowMs())) {
         peer.deliver({
           document: peerProjected.document,
           type: 'snapshot',
           version: room.head,
         });
       }
-      if (live(peer, Date.now())) deliverPresenceState(slot, peer);
+      if (live(peer, nowMs())) deliverPresenceState(slot, peer);
 
       return peer.open;
     }
@@ -6333,7 +6335,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
     }
 
-    if (!live(peer, Date.now()) || peer.grant === null) return false;
+    if (!live(peer, nowMs()) || peer.grant === null) return false;
 
     peer.rejoining = false;
     peer.schema = peerSchema;
@@ -6354,9 +6356,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       version: room.head,
     });
 
-    if (missed && live(peer, Date.now())) peer.deliver(missed);
+    if (missed && live(peer, nowMs())) peer.deliver(missed);
 
-    if (live(peer, Date.now())) deliverPresenceState(slot, peer);
+    if (live(peer, nowMs())) deliverPresenceState(slot, peer);
 
     return peer.open;
   };
@@ -6365,8 +6367,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const keptJoined = restored?.kind === 'joined' ? restored : null;
     const keptPending = restored?.kind === 'pending' ? restored : null;
     const restoredGrant = keptJoined ? readSyncGrant(keptJoined.grant) : null;
-    const peerId = keptJoined?.peer ?? keptPending?.peer ?? randomUuid();
-    const since = keptPending?.since ?? Date.now();
+    const peerId =
+      keptJoined?.peer ?? keptPending?.peer ?? uuidForClock(serverClock);
+    const since = keptPending?.since ?? nowMs();
     let joined: Readonly<{ epoch: string; schema: string }> | null =
       keptJoined && restoredGrant
         ? { epoch: keptJoined.epoch, schema: keptJoined.schema }
@@ -6505,6 +6508,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       budget: chunkBudget,
       maxBytes: effectiveMaxInboundLogicalBytes,
       maxChunkBytes: SYNC_MAX_MESSAGE_BYTES,
+      now: nowMs,
     });
 
     const chunkSender = createWireChunkSender<OutboundMeta>({
@@ -6710,7 +6714,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const authorizeLive = async (token: string) => {
       const granted = await authorize({ room: request.room, token });
 
-      return peer.open ? readSyncGrant(granted, Date.now()) : undefined;
+      return peer.open ? readSyncGrant(granted, nowMs()) : undefined;
     };
 
     const hello = async (message: SyncHello) => {
@@ -6743,7 +6747,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       // An already-joined hello stays in slot.peers until inside inRoom and reuses the live grant.
       if (joined !== null && peer.grant !== null) {
-        if (!live(peer, Date.now())) return;
+        if (!live(peer, nowMs())) return;
         if (
           isGrantRevoked &&
           (await isGrantRevoked(peer.grant, { room: request.room }))
@@ -6767,7 +6771,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         try {
           await inRoom(request.room, async (room, slot) => {
-            if (!live(peer, Date.now())) return;
+            if (!live(peer, nowMs())) return;
             if (!servesSchema(room, message.schema)) {
               const actor = peer.grant?.actor;
 
@@ -6879,7 +6883,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
             return;
           }
-          if (isGrantExpired(authorized, Date.now())) {
+          if (isGrantExpired(authorized, nowMs())) {
             emitRefused({
               actor: authorized.actor,
               kind: 'join',
@@ -6941,7 +6945,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
 
     const reauth = async (message: SyncReauth) => {
-      if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+      if (!live(peer, nowMs()) || !joined || peer.grant === null) return;
 
       const currentActor = peer.grant.actor;
       const peerRevBefore = peer.grantRevision;
@@ -6955,7 +6959,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         request.room,
         slot,
         async () => {
-          if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+          if (!live(peer, nowMs()) || !joined || peer.grant === null) return;
           if (peer.grantRevision !== peerRevBefore) {
             peer.deliver({
               ...grantWireFields(peer.grant),
@@ -6980,7 +6984,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
             return;
           }
-          if (isGrantExpired(nextGrant, Date.now())) {
+          if (isGrantExpired(nextGrant, nowMs())) {
             teardown(SYNC_CLOSE.unauthorized, 'The sync grant expired.');
 
             return;
@@ -6992,7 +6996,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
 
     const submit = async (message: SyncSubmit) => {
-      if (!live(peer, Date.now())) return;
+      if (!live(peer, nowMs())) return;
       if (refused >= MAX_REFUSED) {
         teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
 
@@ -7018,7 +7022,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         let hookRetries = 0;
 
         while (true) {
-          if (!live(peer, Date.now())) return;
+          if (!live(peer, nowMs())) return;
           if (refused >= MAX_REFUSED) {
             teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
 
@@ -7083,7 +7087,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             member,
             message,
             'peer',
-            () => live(peer, Date.now()),
+            () => live(peer, nowMs()),
             () => !sameGrantAuthorization(startGrant, peer.grant),
             false,
             peer
@@ -7114,7 +7118,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             activeRoom = slot.room;
             refuseOtherEpochs(activeRoom, slot);
             initRestoredPeers(activeRoom, slot);
-            if (!live(peer, Date.now()) || !joined || peer.grant === null) {
+            if (!live(peer, nowMs()) || !joined || peer.grant === null) {
               return;
             }
             await bringUp(activeRoom, slot);
@@ -7138,11 +7142,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           activeRoom = reloaded;
           refuseOtherEpochs(reloaded, slot);
           initRestoredPeers(reloaded, slot);
-          if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+          if (!live(peer, nowMs()) || !joined || peer.grant === null) return;
           await bringUp(reloaded, slot);
         }
 
-        if (!receipt || !live(peer, Date.now())) return;
+        if (!receipt || !live(peer, nowMs())) return;
 
         if (receipt.status === 'accepted' || receipt.status === 'satisfied') {
           if (refused > 0) {
@@ -7222,13 +7226,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
 
     const handleSkeletonRequest = async (message: SyncSkeletonRequest) => {
-      if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+      if (!live(peer, nowMs()) || !joined || peer.grant === null) return;
       const grantBefore = peer.grant;
       const grantRevBefore = peer.grantRevision;
       const view = await resolvePeerAuthorizedView();
 
       if (
-        !live(peer, Date.now()) ||
+        !live(peer, nowMs()) ||
         peer.grant !== grantBefore ||
         peer.grantRevision !== grantRevBefore ||
         peer.grant === null
@@ -7260,13 +7264,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
 
     const handleBlocksRequest = async (message: SyncBlocksRequest) => {
-      if (!live(peer, Date.now()) || !joined || peer.grant === null) return;
+      if (!live(peer, nowMs()) || !joined || peer.grant === null) return;
       const grantBefore = peer.grant;
       const grantRevBefore = peer.grantRevision;
       const view = await resolvePeerAuthorizedView();
 
       if (
-        !live(peer, Date.now()) ||
+        !live(peer, nowMs()) ||
         peer.grant !== grantBefore ||
         peer.grantRevision !== grantRevBefore ||
         peer.grant === null
@@ -7295,7 +7299,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     };
 
     const handle = async (message: MalformedSubmit | SyncClientMessage) => {
-      if (!live(peer, Date.now())) return;
+      if (!live(peer, nowMs())) return;
       if (message.type === 'hello') {
         peer.clearPending('rejoin');
         await hello(message);
@@ -7335,14 +7339,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     return {
       close,
       receive: (data) => {
-        if (!live(peer, Date.now())) return Promise.resolve();
+        if (!live(peer, nowMs())) return Promise.resolve();
         if (data === SYNC_PING) {
           peer.sendRaw(SYNC_PONG);
 
           return Promise.resolve();
         }
         if (data.startsWith(SYNC_PRESENCE_PREFIX)) {
-          if (!live(peer, Date.now()) || !joined || peer.grant === null) {
+          if (!live(peer, nowMs()) || !joined || peer.grant === null) {
             return Promise.resolve();
           }
 
@@ -7459,7 +7463,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             waiting.shift();
             waitingBytes -= bytes;
 
-            if (!live(peer, Date.now())) return;
+            if (!live(peer, nowMs())) return;
             const message = readClientMessage(logicalData);
 
             if (!message) return;
@@ -7804,7 +7808,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       name,
       async (initialRoom, slot): Promise<SyncServerRunResult<T>> => {
         let room = initialRoom;
-        const checkedGrant = readSyncGrant(grant, Date.now());
+        const checkedGrant = readSyncGrant(grant, nowMs());
         let includeCanonical = true;
         const failRun = (
           receipt: SyncReceipt,
@@ -7894,7 +7898,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             }
             room = await load(name);
             slot.room = room;
-            await hydrateSlotLeases(name, slot, Date.now());
+            await hydrateSlotLeases(name, slot, nowMs());
             refuseOtherEpochs(room, slot);
             initRestoredPeers(room, slot);
           }
@@ -7936,7 +7940,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         let expectedLease: ExpectedActorLease | undefined;
 
         if (lease) {
-          const now = Date.now();
+          const now = nowMs();
           const leasePeer = serverPresencePeerIdOf(
             checkedGrant.actor,
             lease.leaseId
@@ -8103,7 +8107,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               type: 'submit',
             },
             'server',
-            () => !isGrantExpired(checkedGrant, Date.now()),
+            () => !isGrantExpired(checkedGrant, nowMs()),
             undefined,
             false,
             undefined,
@@ -8205,7 +8209,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
             { ...submit, digest: await digestOf(submit), type: 'submit' },
             'server',
-            () => !isGrantExpired(checkedGrant, Date.now()),
+            () => !isGrantExpired(checkedGrant, nowMs()),
             undefined,
             hookRetries > 0,
             undefined,
@@ -8372,7 +8376,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           const schemaIdentity = editor.read.schema.identity();
           const document = valueOf(editor);
           const resetResult = await storage.reset(name, {
-            checkpoint: { at: Date.now(), document, version: 0 },
+            checkpoint: { at: nowMs(), document, version: 0 },
             owners: () =>
               seedOwnersOf(
                 roomAuthored.claimsIn(document),
@@ -8442,7 +8446,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
     if (!slot || slot.peers.size === 0) return Object.freeze([]);
 
-    const now = Date.now();
+    const now = nowMs();
     const result: SyncConnectedPeer[] = [];
 
     for (const peer of slot.peers) {
@@ -8507,7 +8511,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             }
           }
           for (const peer of [...slot.peers]) {
-            const now = Date.now();
+            const now = nowMs();
 
             if (!peer.open || peer.grant === null || !live(peer, now)) {
               continue;
@@ -8572,7 +8576,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     match: SyncPeerMatch,
     grant: SyncGrant
   ): Promise<void> => {
-    const checked = readSyncGrant(grant, Date.now());
+    const checked = readSyncGrant(grant, nowMs());
 
     if (!checked) {
       throw new TypeError('Invalid or expired sync grant.');
@@ -8584,7 +8588,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       name,
       slot,
       async () => {
-        const now = Date.now();
+        const now = nowMs();
 
         if (isGrantExpired(checked, now)) {
           throw new TypeError('Invalid or expired sync grant.');
@@ -8653,7 +8657,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let checkedGrant: SyncGrant | null = null;
 
     if (grantInput !== undefined) {
-      checkedGrant = readSyncGrant(grantInput, Date.now());
+      checkedGrant = readSyncGrant(grantInput, nowMs());
       if (!checkedGrant) {
         throw new TypeError('Invalid or expired sync grant.');
       }
@@ -8968,7 +8972,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
 
         for (const peer of [...slot.peers]) {
-          const now = Date.now();
+          const now = nowMs();
 
           if (peer.grant === null || peer.rejoining || !live(peer, now)) {
             continue;
@@ -9013,7 +9017,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 !slot.peers.has(peer) ||
                 peer.grant === null ||
                 peer.rejoining ||
-                !live(peer, Date.now())
+                !live(peer, nowMs())
               ) {
                 continue;
               }
@@ -9039,7 +9043,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     presence: SyncServerPresenceInput | null,
     options?: SyncServerPresenceOptions
   ): Promise<SyncActorLeaseResult> => {
-    const initialNow = Date.now();
+    const initialNow = nowMs();
     const checkedGrant = readSyncGrant(grant, initialNow);
 
     if (!checkedGrant) {
@@ -9160,7 +9164,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       name,
       slot,
       async (): Promise<SyncActorLeaseResult> => {
-        const now = Date.now();
+        const now = nowMs();
 
         if (presence === null) {
           const removed = await storage.removeActorLease(
@@ -9362,7 +9366,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         const existing = slot.serverPresence.get(peerId);
 
-        if (existing) clearTimeout(existing.timer);
+        if (existing) existing.timer?.();
 
         const nextLease: ServerPresenceLease = {
           actor: putResult.lease.actor,
@@ -9386,7 +9390,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   const listActorLeases = (name: string): Promise<readonly SyncActorLease[]> =>
-    storage.listActorLeases(name, Date.now());
+    storage.listActorLeases(name, nowMs());
 
   const listOutbox = (
     name: string,
@@ -9405,7 +9409,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ): Promise<SyncOutboxAckResult> => storage.ackOutbox(name, options);
 
   const listOutboxRooms = (limit?: number): Promise<readonly string[]> =>
-    storage.listOutboxRooms(Date.now(), limit);
+    storage.listOutboxRooms(nowMs(), limit);
 
   const getProjectionCursor = (
     name: string,

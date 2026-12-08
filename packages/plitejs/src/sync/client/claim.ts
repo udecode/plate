@@ -1,6 +1,6 @@
 import type { SyncLocks, SyncRelease } from '../wire/locks';
 import type { OutboxRecord, OutboxStore } from './outbox';
-import type { Clock } from './transport';
+import type { SyncClock } from './transport';
 
 export type { SyncLocks, SyncRelease };
 
@@ -24,7 +24,7 @@ export const claimOutboxes = async ({
   store,
 }: Readonly<{
   actor: string;
-  clock: Clock;
+  clock: SyncClock;
   locks: SyncLocks;
   reopen?: string;
   room: string;

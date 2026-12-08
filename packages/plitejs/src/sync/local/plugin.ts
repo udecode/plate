@@ -38,6 +38,7 @@ import {
 } from '../wire/multi-tab-types';
 import type { CommitProvenance } from '../wire/provenance';
 import type { StorageAdapter, StorageKey } from '../wire/storage-adapter';
+import { type SyncClock, systemClock } from '../wire/transport';
 import type {
   ExportOplogAuditChainOptions,
   OplogAuditChain,
@@ -170,6 +171,8 @@ export type LocalSyncPluginOptions = Readonly<{
   capability?: CapabilityToken;
   /** Trusted root `did:key`s for offline capability chain verification. */
   capabilityTrustRoots?: readonly DidKey[];
+  /** Optional deterministic clock for virtual-time simulation and testing. */
+  clock?: SyncClock;
   compactAfterOps?: number;
   /** Optional multi-tab coordinator relaying flushed oplog deltas and epoch rotations across tabs. */
   coordinator?: MultiTabCoordinator;
@@ -291,7 +294,12 @@ export const localSync = (options: LocalSyncPluginOptions) => {
 
         return baseInitialValue;
       };
-      const heldDraftInstanceId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const localClock =
+        options.clock ??
+        (options.coordinator
+          ? getMultiTabHostInternal(options.coordinator).clock
+          : systemClock);
+      const heldDraftInstanceId = `${localClock.now().toString(36)}-${localClock.random().toString(36).slice(2, 10)}`;
       const restoredHeldDraftKeys: StorageKey[] = [];
       let savedOwnHeldDraft = false;
       let resumeHeldFlush: (() => void) | null = null;
@@ -365,7 +373,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         if (audit.status === 'current' && outcome === 'accepted') return;
         const key = `${audit.writerDeviceId}\u0000${audit.epochId}`;
         const prev = laggingWriterMap.get(key);
-        const now = Date.now();
+        const now = localClock.now();
 
         laggingWriterMap.set(
           key,
@@ -1948,15 +1956,15 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           };
 
           let localFlushDirty = false;
-          let flushRetryTimer: ReturnType<typeof setTimeout> | null = null;
+          let cancelFlushRetryTimer: (() => void) | null = null;
           let flushRetryDelayMs = 25;
           let lastRelayedVv: VersionVector | null = null;
           let lastCoordinatorPublishedVv: VersionVector | null = null;
 
           const clearFlushRetryTimer = (): void => {
-            if (flushRetryTimer !== null) {
-              clearTimeout(flushRetryTimer);
-              flushRetryTimer = null;
+            if (cancelFlushRetryTimer !== null) {
+              cancelFlushRetryTimer();
+              cancelFlushRetryTimer = null;
             }
           };
 
@@ -2037,12 +2045,12 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                   const delayMs = flushRetryDelayMs;
 
                   flushRetryDelayMs = Math.min(1000, flushRetryDelayMs * 2);
-                  flushRetryTimer = setTimeout(() => {
-                    flushRetryTimer = null;
+                  cancelFlushRetryTimer = localClock.wait(delayMs, () => {
+                    cancelFlushRetryTimer = null;
                     if (!destroyed && localFlushDirty && oplog) {
                       void runDurableFlushTask(oplog, true).catch(() => {});
                     }
-                  }, delayMs);
+                  });
                 }
               }
             });

@@ -81,7 +81,6 @@ import {
   getViewAuthor,
 } from '../../editor-runtime-view';
 import type { AnyEditor, EditorCommit } from '../../interfaces/editor';
-import { randomUuid } from '../../internal/random-uuid';
 import {
   documentDigestOf,
   documentOf,
@@ -106,6 +105,7 @@ import {
   type SyncPresenceMeta,
   type SyncPresencePointer,
 } from '../wire/presence';
+import { uuidForClock } from '../wire/transport';
 import { type Fits, shownValue } from './chain';
 import {
   type ClaimedOutbox,
@@ -143,7 +143,7 @@ import {
   type SyncKeptResult,
 } from './recovery';
 import { remintIntroducedIds } from './scoped-origin';
-import { type Clock, type SyncTransport, systemClock } from './transport';
+import { type SyncClock, type SyncTransport, systemClock } from './transport';
 import { createWriter, type SyncClientState } from './writer';
 
 const AUTHORED_RECORD_SET_NAMES = new Set([
@@ -297,7 +297,7 @@ export class SyncOpenCancelledError extends Error {
 
 export type ClientOptions = Readonly<{
   actor: string;
-  clock?: Clock;
+  clock?: SyncClock;
   coalesceMs?: number;
   decisions?: SyncClientDecisions;
   delegatedActors?: readonly SyncDelegatedActorMatcher[];
@@ -1014,8 +1014,8 @@ const startClient = (
 
       delegatedWriter =
         delegatedHead && Object.hasOwn(delegatedHead, name)
-          ? (delegatedHead[name]?.writer ?? randomUuid())
-          : randomUuid();
+          ? (delegatedHead[name]?.writer ?? uuidForClock(clock))
+          : uuidForClock(clock);
       delegatedWriters.set(name, delegatedWriter);
     }
 
@@ -2245,7 +2245,8 @@ export const openSyncClient = async (
     }
 
     const adopted = claimed.filter((claim) => claim !== opened);
-    const writerId = opened?.record.head.writer ?? randomUuid();
+    const writerId =
+      opened?.record.head.writer ?? uuidForClock(options.clock ?? systemClock);
     const release =
       opened?.release ?? (await locks.holdIfFree(lockOf(writerId)));
 

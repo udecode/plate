@@ -32,24 +32,14 @@ import {
   type InterchangeNode,
   type InterchangeTree,
 } from '../src/interchange';
+import { createSimRng } from '../src/testing/core';
 
 const args = process.argv.slice(2);
 const light = args.includes('--light');
 const seedArg = args.find((arg) => arg.startsWith('--seed='));
 const baseSeed = seedArg ? Number.parseInt(seedArg.slice(7), 10) : 20_261_208;
 
-const createPrng = (seed: number) => {
-  let s = seed >>> 0;
-
-  return () => {
-    s = (s + 0x6d_2b_79_f5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-};
+const createPrng = (seed: number) => createSimRng(seed).next;
 
 const pick = <T>(rand: () => number, items: readonly T[]): T =>
   items[Math.floor(rand() * items.length)];

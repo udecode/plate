@@ -561,6 +561,9 @@ export const entrypointDags = {
         )
       ),
       testing: headless(directory('testing', [], ['plitejs/testing'])),
+      'testing/sim': headless(
+        directory('testing/sim', [], ['plitejs/testing/sim'])
+      ),
       workspace: headless(
         directory('workspace', ['core', 'reference'], ['plitejs/workspace'])
       ),
@@ -689,6 +692,7 @@ export const entrypointDags = {
         'tabbable/react',
         'template',
         'testing',
+        'testing/sim',
         'workspace',
         'workspace/blobs',
         'workspace/branch-inbox',
@@ -764,8 +768,26 @@ export const entrypointDags = {
           peerDependencies: ['react'],
         })
       ),
+      'testing-core': headless(privateDirectory('testing/core', ['root'])),
       testing: headless(
-        directory('testing', ['root', 'hyperscript', 'authored'])
+        directory('testing', [
+          'root',
+          'testing-core',
+          'hyperscript',
+          'authored',
+        ])
+      ),
+      'testing/sim': headless(
+        directory('testing/sim', [
+          'root',
+          'testing-core',
+          'sync-wire',
+          'sync',
+          'sync/local',
+          'sync/server',
+          'workspace',
+          'workspace/server',
+        ])
       ),
       interchange: headless(directory('interchange', ['root'])),
       timeline: headless(directory('timeline', ['root'])),
@@ -817,7 +839,8 @@ export const entrypointDags = {
         'sync/postgres',
         'sync/react',
       ],
-      testing: ['hyperscript', 'testing'],
+      testing: ['hyperscript', 'testing-core', 'testing'],
+      'testing-sim': ['testing/sim'],
       timeline: ['timeline'],
       workspace: [
         'workspace',

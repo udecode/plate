@@ -5,7 +5,7 @@ import type {
   MultiTabMuxDial,
 } from '../wire/multi-tab-types';
 import {
-  type Clock,
+  type SyncClock,
   socketTransport,
   type SyncTokenResult,
   type SyncTransport,
@@ -14,7 +14,7 @@ import {
 
 /** Options for `coordinatedSyncTransport`. */
 export type CoordinatedSyncTransportOptions = Readonly<{
-  clock?: Clock;
+  clock?: SyncClock;
   /** Multi-tab coordinator (or `SharedWorker`-backed coordinator) owning the shared physical socket. */
   coordinator: MultiTabCoordinator;
   /** Optional namespace discriminator matching `mountMultiTabSocket` (default `'default'`). */

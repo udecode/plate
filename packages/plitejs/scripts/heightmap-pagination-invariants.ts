@@ -29,6 +29,7 @@ import {
 } from '../src/pagination/page-slicer.internal';
 import { flushMeasure, requestMeasure } from '../src/react/request-measure';
 import { createEditableViewportPlan } from '../src/react/viewport-plan';
+import { createSimRng } from '../src/testing/core';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const args = new Set(process.argv.slice(2));
@@ -38,18 +39,7 @@ const BASE_SEED = seedArg
   ? Number.parseInt(seedArg.slice('--seed='.length), 10) || 20_261_205
   : 20_261_205;
 
-const createPrng = (seed: number) => {
-  let state = seed >>> 0;
-
-  return () => {
-    state = (state + 0x6d_2b_79_f5) >>> 0;
-    let t = Math.imul(state ^ (state >>> 15), 1 | state);
-
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-
-    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
-  };
-};
+const createPrng = (seed: number) => createSimRng(seed).next;
 
 // Independent linear reference oracle for HeightMap (never shares B-tree code).
 type RefEntry = {

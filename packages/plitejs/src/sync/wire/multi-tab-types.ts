@@ -1,4 +1,5 @@
 import type { SyncLocks } from './locks';
+import type { SyncClock } from './transport';
 
 /** Transport and election topology active on a `MultiTabCoordinator`. */
 export type MultiTabMode = 'broadcast-locks' | 'shared-worker' | 'single-tab';
@@ -113,6 +114,8 @@ export class MultiTabCoordinatorError extends Error {
 export type CreateMultiTabCoordinatorOptions = Readonly<{
   /** Optional custom channel override (defaults to browser `BroadcastChannel` when locks are available). */
   channel?: MultiTabChannel;
+  /** Optional deterministic clock for virtual-time simulation and testing. */
+  clock?: SyncClock;
   /** Optional monotonic epoch counter invoked strictly under the exclusive leader lock. */
   epochCounter?: MultiTabEpochCounter;
   /** Optional custom `SyncLocks` driver (defaults to `navigator.locks` when supported). */
@@ -163,6 +166,8 @@ export type MultiTabCoordinator = MultiTabResourceHost &
 
 /** Options passed to `createMultiTabWorkerHost`. */
 export type CreateMultiTabWorkerHostOptions = Readonly<{
+  /** Optional deterministic clock for virtual-time simulation and testing. */
+  clock?: SyncClock;
   epochCounter?: MultiTabEpochCounter;
   locks?: SyncLocks;
   scope: string;
@@ -249,6 +254,7 @@ export type MultiTabRequestOptions = Readonly<{
 /** Internal first-party capability bridge attached to `MultiTabCoordinator` and `MultiTabWorkerHost`. */
 export type MultiTabHostInternal = Readonly<{
   attachmentGeneration?: () => number;
+  readonly clock: SyncClock;
   hasService: (serviceKey: string) => boolean;
   readonly locks: SyncLocks;
   mountService: (

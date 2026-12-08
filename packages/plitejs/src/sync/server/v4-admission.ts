@@ -18,6 +18,7 @@ import {
   REPAIR_SCOPE,
   parseScopedElementId,
 } from '../../core/reserved-element-id';
+import { sha256HexSync } from '../wire/sha256';
 import type { SyncGrant } from './grant';
 import type { DeletedIdRecord, ScopeRecord, SyncStorage } from './storage';
 
@@ -54,15 +55,8 @@ const putEventScopesOf = (change?: DocumentChange): readonly string[] => {
   return [...scopes];
 };
 
-const sha256Hex = async (text: string): Promise<string> => {
-  const bytes = new Uint8Array(
-    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  );
-
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
-    ''
-  );
-};
+const sha256Hex = (text: string): Promise<string> =>
+  Promise.resolve(sha256HexSync(text));
 
 export const canonicalElementHash = (node: JsonElementNode): Promise<string> =>
   sha256Hex(canonicalRecordJson(node));

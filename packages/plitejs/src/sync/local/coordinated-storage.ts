@@ -65,19 +65,23 @@ export const getCoordinatedStorageIdentity = (
 ): string | null =>
   storage ? (COORDINATED_STORAGE_IDENTITY.get(storage) ?? null) : null;
 
-const waitBounded = (promise: Promise<unknown>, ms: number): Promise<void> =>
+const waitBounded = (
+  promise: Promise<unknown>,
+  ms: number,
+  clock: Readonly<{ wait: (ms: number, fire: () => void) => () => void }>
+): Promise<void> =>
   new Promise((resolve) => {
     let done = false;
-    const timer = setTimeout(() => {
+    const cancel = clock.wait(ms, () => {
       if (done) return;
       done = true;
       resolve();
-    }, ms);
+    });
 
     void promise.finally(() => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      cancel();
       resolve();
     });
   });
@@ -219,16 +223,21 @@ export const mountMultiTabStorage = (
         10,
         Math.floor(ctx.teardownTimeoutMs * 0.6)
       );
-      const drainDeadline = Date.now() + drainBudgetMs;
+      const drainDeadline = internal.clock.now() + drainBudgetMs;
 
       await waitBounded(
         writeQueue.catch(() => {}),
-        drainBudgetMs
+        drainBudgetMs,
+        internal.clock
       );
-      const remainingMs = drainDeadline - Date.now();
+      const remainingMs = drainDeadline - internal.clock.now();
 
       if (inFlight.size > 0 && remainingMs > 0) {
-        await waitBounded(Promise.allSettled([...inFlight]), remainingMs);
+        await waitBounded(
+          Promise.allSettled([...inFlight]),
+          remainingMs,
+          internal.clock
+        );
       }
       await Promise.resolve(backend.close?.()).catch(() => {});
     };

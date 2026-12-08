@@ -1,6 +1,7 @@
 export {
   coordinatedSyncTransport,
   type CoordinatedSyncTransportOptions,
+  createMemoryLocks,
   createMemoryMultiTabHub,
   createMultiTabCoordinator,
   type CreateMultiTabCoordinatorOptions,
@@ -45,6 +46,7 @@ export {
   SYNC_MUX_PREFIX,
   type SyncAccess,
   type SyncApi,
+  type SyncClock,
   type SyncConnectionState,
   type SyncDelegatedActorMatcher,
   type SyncDocumentSnapshot,

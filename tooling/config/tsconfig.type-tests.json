@@ -219,6 +219,9 @@
       ],
       "platejs/template": ["../../packages/platejs/src/template/index.ts"],
       "platejs/testing": ["../../packages/platejs/src/testing/index.ts"],
+      "platejs/testing/sim": [
+        "../../packages/platejs/src/testing/sim/index.ts"
+      ],
       "platejs/timeline": ["../../packages/platejs/src/timeline/index.ts"],
       "platejs/toc": ["../../packages/platejs/src/features/toc/index.ts"],
       "platejs/toc/react": [
@@ -294,6 +297,9 @@
         "../../packages/plitejs/src/sync/server/index.ts"
       ],
       "plitejs/testing": ["../../packages/plitejs/src/testing/index.ts"],
+      "plitejs/testing/sim": [
+        "../../packages/plitejs/src/testing/sim/index.ts"
+      ],
       "plitejs/timeline": ["../../packages/plitejs/src/timeline/index.ts"],
       "plitejs/workspace": ["../../packages/plitejs/src/workspace/index.ts"],
       "plitejs/workspace/blobs": [

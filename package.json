@@ -94,6 +94,7 @@
     "check:calc-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/calc-invariants.ts",
     "check:multi-tab-sync-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/multi-tab-sync-invariants.ts",
     "check:chunked-sync-hydration-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/chunked-sync-hydration-invariants.ts",
+    "check:sim-harness-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/sim-harness-invariants.ts",
     "check:markdown-bridge-invariants": "bun --preload ./config/plite-source-aliases.ts packages/platejs/scripts/markdown-bridge-invariants.ts",
     "check:sync-simulation": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/sync-simulation.ts",
     "check:core": "node tooling/scripts/check-core.mjs",

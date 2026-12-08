@@ -36,6 +36,7 @@
         "lint:partition:react-virtualized",
         "lint:partition:sync",
         "lint:partition:testing",
+        "lint:partition:testing-sim",
         "lint:partition:timeline",
         "lint:partition:workspace"
       ],
@@ -96,7 +97,9 @@
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
         "!src/sync/react/**",
+        "!src/testing/core/**",
         "!src/testing/**",
+        "!src/testing/sim/**",
         "!src/interchange/**",
         "!src/timeline/**",
         "!src/workspace/**",
@@ -162,9 +165,15 @@
         "!test/sync/react/**",
         "!test/sync/react.*",
         "!test/sync/react-*",
+        "!test/testing/core/**",
+        "!test/testing/core.*",
+        "!test/testing/core-*",
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*",
         "!test/interchange/**",
         "!test/interchange.*",
         "!test/interchange-*",
@@ -315,13 +324,33 @@
       "dependsOn": ["source-hash:lint-harness"],
       "inputs": [
         "src/hyperscript/**",
+        "src/testing/core/**",
         "src/testing/**",
+        "!src/testing/sim/**",
         "test/hyperscript/**",
         "test/hyperscript.*",
         "test/hyperscript-*",
+        "test/testing/core/**",
+        "test/testing/core.*",
+        "test/testing/core-*",
         "test/testing/**",
         "test/testing.*",
-        "test/testing-*"
+        "test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:testing-sim": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/testing/sim/**",
+        "test/testing/sim/**",
+        "test/testing/sim.*",
+        "test/testing/sim-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -446,7 +475,9 @@
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
         "!src/sync/react/**",
+        "!src/testing/core/**",
         "!src/testing/**",
+        "!src/testing/sim/**",
         "!src/interchange/**",
         "!src/timeline/**",
         "!src/workspace/**",
@@ -585,7 +616,26 @@
       "dependsOn": ["source-hash:partition:authored", "source-hash:tsconfig"],
       "inputs": [
         "src/hyperscript/**",
+        "src/testing/core/**",
         "src/testing/**",
+        "!src/testing/sim/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:testing-sim": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:testing",
+        "source-hash:partition:workspace",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/testing/sim/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -683,6 +733,7 @@
         "test:partition:react-virtualized",
         "test:partition:sync",
         "test:partition:testing",
+        "test:partition:testing-sim",
         "test:partition:timeline",
         "test:partition:workspace"
       ],
@@ -800,7 +851,9 @@
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
         "!src/sync/react/**",
+        "!src/testing/core/**",
         "!src/testing/**",
+        "!src/testing/sim/**",
         "!src/interchange/**",
         "!src/timeline/**",
         "!src/workspace/**",
@@ -866,9 +919,15 @@
         "!test/sync/react/**",
         "!test/sync/react.*",
         "!test/sync/react-*",
+        "!test/testing/core/**",
+        "!test/testing/core.*",
+        "!test/testing/core-*",
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*",
         "!test/interchange/**",
         "!test/interchange.*",
         "!test/interchange-*",
@@ -1148,8 +1207,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
-        "source-hash:partition:testing",
-        "source-hash:partition:workspace",
+        "source-hash:partition:testing-sim",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -1215,15 +1273,47 @@
       ],
       "inputs": [
         "src/hyperscript/**",
+        "src/testing/core/**",
         "src/testing/**",
+        "!src/testing/sim/**",
         "test/hyperscript/**",
         "test/hyperscript.*",
         "test/hyperscript-*",
+        "test/testing/core/**",
+        "test/testing/core.*",
+        "test/testing/core-*",
         "test/testing/**",
         "test/testing.*",
         "test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*",
         "$TURBO_ROOT$/packages/plitejs/test/hyperscript/fixtures/**",
         "$TURBO_ROOT$/packages/plitejs/test/hyperscript/tsconfig.json",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLITE_*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:testing-sim": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:testing-sim",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/testing/sim/**",
+        "test/testing/sim/**",
+        "test/testing/sim.*",
+        "test/testing/sim-*",
         "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
       ],
       "env": [

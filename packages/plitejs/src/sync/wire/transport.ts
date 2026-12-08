@@ -11,6 +11,13 @@ import {
   type WireChunkReceiver,
   type WireChunkSender,
 } from './chunking';
+import {
+  bindTransportClock,
+  getTransportClock,
+  type SyncClock,
+  systemClock,
+  uuidForClock,
+} from './clock';
 import { isOptionalDelegatedActorsWire } from './delegated';
 import { isValidEventName, readRoomEventPayload } from './json';
 import {
@@ -29,47 +36,12 @@ import {
   type SyncServerMessage,
 } from './protocol';
 
-export type Clock = Readonly<{
-  now: () => number;
-  random: () => number;
-  wait: (ms: number, fire: () => void) => () => void;
-}>;
-
-const MAX_TIMEOUT_MS = 2_147_483_647;
-
-export const systemClock: Clock = {
-  now: () => Date.now(),
-  random: () => Math.random(),
-  wait: (ms, fire) => {
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const boundedMs = Math.max(0, ms);
-    const target = Date.now() + boundedMs;
-
-    const arm = (delay: number) => {
-      timer = setTimeout(() => {
-        timer = null;
-        if (cancelled) return;
-        const left = target - Date.now();
-
-        if (left > 0 && delay === MAX_TIMEOUT_MS) {
-          arm(Math.min(left, MAX_TIMEOUT_MS));
-        } else {
-          fire();
-        }
-      }, delay);
-    };
-
-    arm(Math.min(boundedMs, MAX_TIMEOUT_MS));
-
-    return () => {
-      cancelled = true;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    };
-  },
+export {
+  bindTransportClock,
+  getTransportClock,
+  type SyncClock,
+  systemClock,
+  uuidForClock,
 };
 
 export type Dial = (
@@ -369,535 +341,176 @@ const readTokenStop = (value: unknown): 'room' | 'unauthorized' | null => {
 
 export const socketTransport = (
   dial: Dial,
-  clock: Clock = systemClock,
+  clock: SyncClock = systemClock,
   options?: SocketTransportOptions
-): SyncTransport => ({
-  connect: (peer) => {
-    let socket: ReturnType<Dial> | null = null;
-    let open = false;
-    let welcomed = false;
-    let ended = false;
-    let frame: string | null = null;
-    let frameTries = 0;
-    let peerAbortRetries = 0;
-    let helloTries = 0;
-    let reconnectDelay = FIRST_RECONNECT;
-    let rateLimited = false;
-    let dialAttempt = 0;
-    let currentToken: string | undefined;
-    let lastScheduledExpiresAt: number | null = null;
-    let cancelHello = () => {};
-    let cancelFrame = () => {};
-    let cancelPong = () => {};
-    let cancelReconnect = () => {};
-    let cancelReauth = () => {};
-    let cancelStable = () => {};
-    let negotiatedChunkBytes = SYNC_DEFAULT_CHUNK_BYTES;
-    let chunkReceiver: WireChunkReceiver | null = null;
-    let chunkSender: WireChunkSender<'held' | 'oneshot'> | null = null;
+): SyncTransport => {
+  const transport: SyncTransport = {
+    connect: (peer) => {
+      let socket: ReturnType<Dial> | null = null;
+      let open = false;
+      let welcomed = false;
+      let ended = false;
+      let frame: string | null = null;
+      let frameTries = 0;
+      let peerAbortRetries = 0;
+      let helloTries = 0;
+      let reconnectDelay = FIRST_RECONNECT;
+      let rateLimited = false;
+      let dialAttempt = 0;
+      let currentToken: string | undefined;
+      let lastScheduledExpiresAt: number | null = null;
+      let cancelHello = () => {};
+      let cancelFrame = () => {};
+      let cancelPong = () => {};
+      let cancelReconnect = () => {};
+      let cancelReauth = () => {};
+      let cancelStable = () => {};
+      let negotiatedChunkBytes = SYNC_DEFAULT_CHUNK_BYTES;
+      let chunkReceiver: WireChunkReceiver | null = null;
+      let chunkSender: WireChunkSender<'held' | 'oneshot'> | null = null;
 
-    const resetChunkers = (abortReason?: string) => {
-      chunkReceiver?.reset();
-      chunkReceiver = null;
-      chunkSender?.clear(abortReason);
-      chunkSender = null;
-    };
-
-    const armFrameDeadline = () => {
-      cancelFrame();
-      cancelFrame = clock.wait(frameDeadline(frameTries), () => {
-        frameTries += 1;
-        if (frameTries <= LAST_TRY) {
-          sendFrame();
-
-          return;
-        }
-        peer.receive({ type: 'unanswered' });
-        // A live room answers the hello, so only a dead socket misses its waits and reconnects.
-        rejoin();
-      });
-    };
-
-    const initChunkers = (
-      chunkBytes: number,
-      serverMaxDocumentBytes: number
-    ) => {
-      resetChunkers();
-      negotiatedChunkBytes = chunkBytes;
-      const clientCap =
-        options?.maxDocumentBytes ?? SYNC_MAX_DOCUMENT_BYTES_CEILING + 256;
-      const maxInboundBytes = Math.min(
-        Math.max(serverMaxDocumentBytes, SYNC_DEFAULT_MAX_DOCUMENT_BYTES) + 256,
-        clientCap,
-        SYNC_MAX_DOCUMENT_BYTES_CEILING + 256
-      );
-
-      chunkReceiver = createWireChunkReceiver({
-        maxBytes: maxInboundBytes,
-        now: clock.now,
-      });
-      chunkSender = createWireChunkSender<'held' | 'oneshot'>({
-        chunkBytes: negotiatedChunkBytes,
-        idPrefix: 'c',
-        onAbort: (meta, reason, fromPeer) => {
-          // On server wake/unknown abort, immediately resend up to 3 times; on 'memory' backpressure,
-          // let the normal backoff deadline retry instead of hot-spinning.
-          if (
-            meta === 'held' &&
-            fromPeer &&
-            open &&
-            welcomed &&
-            frame !== null &&
-            peerAbortRetries < 3 &&
-            (reason === 'wake' || reason === 'unknown')
-          ) {
-            peerAbortRetries += 1;
-            sendFrame();
-          }
-        },
-        onProgress: (meta) => {
-          if (meta === 'held' && open && welcomed && frame !== null) {
-            // Chunk ACK proves forward transfer progress; reset deadline without settling outbox.
-            armFrameDeadline();
-          }
-        },
-        onQueueOverflow: () => {
-          closeAndRedial();
-        },
-        sendFrame: (wireFrame) => {
-          socket?.send(wireFrame);
-        },
-      });
-    };
-
-    const closeAndRedial = () => {
-      if (!open && socket === null) return;
-      const current = socket;
-
-      dialAttempt += 1;
-      socket = null;
-      try {
-        current?.close();
-      } catch {
-        // Ignore adapter close throws so forced redial always runs.
-      }
-      onClosed(undefined, true);
-    };
-
-    const sendFrame = () => {
-      cancelFrame();
-      if (!open || !welcomed || !socket || frame === null) return;
-
-      const sending = frame;
-
-      peer.sending(sending);
-      if (chunkSender) {
-        chunkSender.abortInFlight('retry', (meta) => meta === 'held');
-        chunkSender.dropQueued((meta) => meta === 'held');
-        chunkSender.enqueue({ meta: 'held', payload: sending });
-      } else {
-        socket.send(sending);
-      }
-      armFrameDeadline();
-    };
-
-    const sendHello = () => {
-      cancelHello();
-      cancelFrame();
-      resetChunkers();
-      if (!open) return;
-      welcomed = false;
-      const baseHello = peer.hello();
-      const helloMessage =
-        currentToken !== undefined && baseHello.token === undefined
-          ? { ...baseHello, token: currentToken }
-          : baseHello;
-
-      socket?.send(JSON.stringify(helloMessage));
-      cancelHello = clock.wait(ANSWER_DEADLINES[helloTries], () => {
-        helloTries += 1;
-        if (helloTries < ANSWER_DEADLINES.length) sendHello();
-        else closeAndRedial();
-      });
-    };
-
-    const rejoin = () => {
-      helloTries = 0;
-      sendHello();
-    };
-
-    const redial = () => {
-      if (ended) return;
-      cancelReconnect();
-      const delay = reconnectDelay * (0.5 + clock.random() / 2);
-
-      reconnectDelay = Math.min(reconnectDelay * 2, LAST_RECONNECT);
-      cancelReconnect = clock.wait(delay, start);
-    };
-
-    const stopWithRefusal = (reason: 'room' | 'size' | 'unauthorized') => {
-      if (ended) return;
-      ended = true;
-      dialAttempt += 1;
-      open = false;
-      welcomed = false;
-      lastScheduledExpiresAt = null;
-      cancelHello();
-      cancelFrame();
-      cancelPong();
-      cancelReconnect();
-      cancelReauth();
-      cancelStable();
-      resetChunkers();
-      const current = socket;
-
-      socket = null;
-      try {
-        current?.close();
-      } catch {
-        // Ignore close throws during permanent auth/room stop.
-      }
-      peer.receive({ reason, type: 'refused' });
-    };
-
-    const resolveReauthToken = async (
-      tokenSource: string | (() => Promise<SyncTokenResult> | SyncTokenResult),
-      attempt: number
-    ) => {
-      const resolved =
-        typeof tokenSource === 'function' ? await tokenSource() : tokenSource;
-
-      return ended || !open || !welcomed || attempt !== dialAttempt || !socket
-        ? null
-        : resolved;
-    };
-
-    const sendReauth = async (attempt: number, targetExpiresAt: number) => {
-      const tokenSource = options?.token;
-
-      if (tokenSource === undefined) return;
-      try {
-        const resolved = await resolveReauthToken(tokenSource, attempt);
-
-        if (resolved === null) return;
-        if (typeof resolved === 'string') {
-          currentToken = resolved;
-          socket?.send(JSON.stringify({ token: resolved, type: 'reauth' }));
-
-          return;
-        }
-        const refused = readTokenStop(resolved);
-
-        if (refused !== null) {
-          stopWithRefusal(refused);
-
-          return;
-        }
-        throw new TypeError('Invalid sync token result.');
-      } catch {
-        if (ended || !open || !welcomed || attempt !== dialAttempt) return;
-        const left = targetExpiresAt - clock.now();
-
-        if (left > 0) {
-          cancelReauth = clock.wait(
-            Math.min(5000, Math.max(250, Math.floor(left / 2))),
-            () => {
-              if (ended || !open || !welcomed || attempt !== dialAttempt) {
-                return;
-              }
-              void sendReauth(attempt, targetExpiresAt);
-            }
-          );
-        }
-      }
-    };
-
-    const scheduleReauth = (expiresAt?: number) => {
-      if (expiresAt === undefined) {
-        cancelReauth();
-        lastScheduledExpiresAt = null;
-
-        return;
-      }
-      if (expiresAt === lastScheduledExpiresAt) return;
-      cancelReauth();
-      lastScheduledExpiresAt = expiresAt;
-      if (options?.token === undefined) return;
-
-      const remaining = Math.max(0, expiresAt - clock.now());
-      const lead = Math.min(Math.max(10_000, remaining * 0.1), remaining * 0.5);
-      const waitMs = Math.max(0, remaining - lead);
-      const attempt = dialAttempt;
-
-      cancelReauth = clock.wait(waitMs, () => {
-        if (ended || !open || !welcomed || attempt !== dialAttempt) return;
-        void sendReauth(attempt, expiresAt);
-      });
-    };
-
-    const onClosed = (code?: number, forced = false) => {
-      if (!forced && !open && socket === null) return;
-      open = false;
-      welcomed = false;
-      socket = null;
-      lastScheduledExpiresAt = null;
-      cancelHello();
-      cancelFrame();
-      cancelPong();
-      cancelReauth();
-      cancelStable();
-      resetChunkers();
-      if (code === SYNC_CLOSE.refused) {
-        rateLimited = true;
-      }
-      if (ended) return;
-      peer.receive({ type: 'closed' });
-      redial();
-    };
-
-    const openDial = (attempt: number) => {
-      if (ended || attempt !== dialAttempt) return;
-      let dialing = true;
-      let closedDuringDial = false;
-      let syncCloseCode: number | undefined;
-
-      try {
-        const created = dial({
-          closed: (code) => {
-            if (attempt !== dialAttempt) return;
-            if (dialing) {
-              closedDuringDial = true;
-              syncCloseCode = code;
-
-              return;
-            }
-            onClosed(code);
-          },
-          open: () => {
-            if (ended || attempt !== dialAttempt) return;
-            open = true;
-            helloTries = 0;
-            frameTries = 0;
-            sendHello();
-          },
-          text: (data) => {
-            if (ended || attempt !== dialAttempt) return;
-            cancelPong();
-            if (data === SYNC_PONG) return;
-            if (data.startsWith(SYNC_PRESENCE_PREFIX)) {
-              const presence = parsePresenceServerFrame(data);
-
-              if (presence) peer.receive({ frame: presence, type: 'presence' });
-
-              return;
-            }
-
-            const deliverServerPayload = (payload: string) => {
-              const message = readServerMessage(payload);
-
-              if (!message) return;
-              if (message.type === 'welcome' || message.type === 'refused') {
-                cancelHello();
-                welcomed = message.type === 'welcome';
-                if (message.type === 'welcome') {
-                  initChunkers(message.chunkBytes, message.maxDocumentBytes);
-                  if (rateLimited) {
-                    cancelStable();
-                    cancelStable = clock.wait(LAST_RECONNECT, () => {
-                      rateLimited = false;
-                      reconnectDelay = FIRST_RECONNECT;
-                    });
-                  } else {
-                    reconnectDelay = FIRST_RECONNECT;
-                  }
-                  scheduleReauth(message.expiresAt);
-                }
-              } else if (message.type === 'grant') {
-                scheduleReauth(message.expiresAt);
-              } else if (
-                message.type === 'receipt' &&
-                (message.status === 'accepted' ||
-                  message.status === 'satisfied' ||
-                  message.status === 'duplicate')
-              ) {
-                rateLimited = false;
-                reconnectDelay = FIRST_RECONNECT;
-                cancelStable();
-              }
-              const heldBefore = frame;
-
-              peer.receive(message);
-              if (
-                message.type === 'welcome' &&
-                frame !== null &&
-                frame === heldBefore
-              ) {
-                sendFrame();
-              }
-            };
-
-            if (isChunkFrame(data)) {
-              // Refuse chunk frames before welcome.
-              if (!welcomed || !chunkReceiver || !chunkSender) return;
-              const parsed = parseChunkFrame(data);
-
-              if (!parsed) return;
-              if (parsed.kind === 'ack') {
-                chunkSender.onAck(parsed.transferId, parsed.ackedIndex);
-
-                return;
-              }
-              if (parsed.kind === 'abort') {
-                if (
-                  !chunkSender.onPeerAbort(parsed.transferId, parsed.reason)
-                ) {
-                  const aborted = chunkReceiver.receive(data);
-
-                  if (
-                    aborted.kind === 'aborted' &&
-                    aborted.wasActive === true &&
-                    (aborted.reason === 'wake' ||
-                      aborted.reason === 'digest' ||
-                      aborted.reason === 'order' ||
-                      aborted.reason === 'length')
-                  ) {
-                    rejoin();
-                  }
-                }
-
-                return;
-              }
-              const received = chunkReceiver.receive(data);
-
-              if (received.kind === 'progress') {
-                if (received.ackFrame) socket?.send(received.ackFrame);
-                if (open && welcomed && frame !== null) {
-                  // Inbound chunk progress proves the server is actively streaming; keep
-                  // the held-frame deadline from triggering a rejoin mid-snapshot.
-                  armFrameDeadline();
-                }
-
-                return;
-              }
-              if (received.kind === 'aborted') {
-                if (received.abortFrame) socket?.send(received.abortFrame);
-                if (received.reason === 'size') {
-                  stopWithRefusal('size');
-
-                  return;
-                }
-                rejoin();
-
-                return;
-              }
-              if (received.kind === 'complete') {
-                socket?.send(received.ackFrame);
-                deliverServerPayload(received.payload);
-              }
-
-              return;
-            }
-
-            deliverServerPayload(data);
-          },
-        });
-
-        dialing = false;
-        if (closedDuringDial) {
-          socket = null;
-          onClosed(syncCloseCode, true);
-
-          return;
-        }
-        if (ended || attempt !== dialAttempt) {
-          created.close();
-
-          return;
-        }
-        socket = created;
-      } catch {
-        dialing = false;
-        socket = null;
-        redial();
-      }
-    };
-
-    const start = () => {
-      if (ended) return;
-      dialAttempt += 1;
-      const attempt = dialAttempt;
-      const tokenSource = options?.token;
-
-      if (tokenSource === undefined) {
-        openDial(attempt);
-
-        return;
-      }
-      if (typeof tokenSource === 'string') {
-        currentToken = tokenSource;
-        openDial(attempt);
-
-        return;
-      }
-
-      const handleToken = (resolved: SyncTokenResult) => {
-        if (ended || attempt !== dialAttempt) return;
-        if (typeof resolved === 'string') {
-          currentToken = resolved;
-          openDial(attempt);
-
-          return;
-        }
-        const refused = readTokenStop(resolved);
-
-        if (refused !== null) {
-          stopWithRefusal(refused);
-
-          return;
-        }
-        redial();
+      const resetChunkers = (abortReason?: string) => {
+        chunkReceiver?.reset();
+        chunkReceiver = null;
+        chunkSender?.clear(abortReason);
+        chunkSender = null;
       };
 
-      try {
-        const next = tokenSource();
+      const armFrameDeadline = () => {
+        cancelFrame();
+        cancelFrame = clock.wait(frameDeadline(frameTries), () => {
+          frameTries += 1;
+          if (frameTries <= LAST_TRY) {
+            sendFrame();
 
-        if (
-          next !== null &&
-          typeof next === 'object' &&
-          'then' in next &&
-          typeof next.then === 'function'
-        ) {
-          void next.then(handleToken, () => {
-            if (ended || attempt !== dialAttempt) return;
-            redial();
-          });
-        } else {
-          handleToken(next as SyncTokenResult);
-        }
-      } catch {
-        redial();
-      }
-    };
-
-    const ping = () => {
-      if (!ended && open && welcomed && socket) {
-        const attempt = dialAttempt;
-
-        // Arm the pong deadline before sending so synchronous loopback PONG cancels it cleanly.
-        cancelPong();
-        cancelPong = clock.wait(PONG_DEADLINE_MS, () => {
-          if (!ended && open && socket && attempt === dialAttempt) {
-            closeAndRedial();
+            return;
           }
+          peer.receive({ type: 'unanswered' });
+          // A live room answers the hello, so only a dead socket misses its waits and reconnects.
+          rejoin();
         });
-        socket.send(SYNC_PING);
-      }
-    };
+      };
 
-    start();
+      const initChunkers = (
+        chunkBytes: number,
+        serverMaxDocumentBytes: number
+      ) => {
+        resetChunkers();
+        negotiatedChunkBytes = chunkBytes;
+        const clientCap =
+          options?.maxDocumentBytes ?? SYNC_MAX_DOCUMENT_BYTES_CEILING + 256;
+        const maxInboundBytes = Math.min(
+          Math.max(serverMaxDocumentBytes, SYNC_DEFAULT_MAX_DOCUMENT_BYTES) +
+            256,
+          clientCap,
+          SYNC_MAX_DOCUMENT_BYTES_CEILING + 256
+        );
 
-    return {
-      close: () => {
+        chunkReceiver = createWireChunkReceiver({
+          maxBytes: maxInboundBytes,
+          now: clock.now,
+        });
+        chunkSender = createWireChunkSender<'held' | 'oneshot'>({
+          chunkBytes: negotiatedChunkBytes,
+          idPrefix: 'c',
+          onAbort: (meta, reason, fromPeer) => {
+            // On server wake/unknown abort, immediately resend up to 3 times; on 'memory' backpressure,
+            // let the normal backoff deadline retry instead of hot-spinning.
+            if (
+              meta === 'held' &&
+              fromPeer &&
+              open &&
+              welcomed &&
+              frame !== null &&
+              peerAbortRetries < 3 &&
+              (reason === 'wake' || reason === 'unknown')
+            ) {
+              peerAbortRetries += 1;
+              sendFrame();
+            }
+          },
+          onProgress: (meta) => {
+            if (meta === 'held' && open && welcomed && frame !== null) {
+              // Chunk ACK proves forward transfer progress; reset deadline without settling outbox.
+              armFrameDeadline();
+            }
+          },
+          onQueueOverflow: () => {
+            closeAndRedial();
+          },
+          sendFrame: (wireFrame) => {
+            socket?.send(wireFrame);
+          },
+        });
+      };
+
+      const closeAndRedial = () => {
+        if (!open && socket === null) return;
+        const current = socket;
+
+        dialAttempt += 1;
+        socket = null;
+        try {
+          current?.close();
+        } catch {
+          // Ignore adapter close throws so forced redial always runs.
+        }
+        onClosed(undefined, true);
+      };
+
+      const sendFrame = () => {
+        cancelFrame();
+        if (!open || !welcomed || !socket || frame === null) return;
+
+        const sending = frame;
+
+        peer.sending(sending);
+        if (chunkSender) {
+          chunkSender.abortInFlight('retry', (meta) => meta === 'held');
+          chunkSender.dropQueued((meta) => meta === 'held');
+          chunkSender.enqueue({ meta: 'held', payload: sending });
+        } else {
+          socket.send(sending);
+        }
+        armFrameDeadline();
+      };
+
+      const sendHello = () => {
+        cancelHello();
+        cancelFrame();
+        resetChunkers();
+        if (!open) return;
+        welcomed = false;
+        const baseHello = peer.hello();
+        const helloMessage =
+          currentToken !== undefined && baseHello.token === undefined
+            ? { ...baseHello, token: currentToken }
+            : baseHello;
+
+        socket?.send(JSON.stringify(helloMessage));
+        cancelHello = clock.wait(ANSWER_DEADLINES[helloTries], () => {
+          helloTries += 1;
+          if (helloTries < ANSWER_DEADLINES.length) sendHello();
+          else closeAndRedial();
+        });
+      };
+
+      const rejoin = () => {
+        helloTries = 0;
+        sendHello();
+      };
+
+      const redial = () => {
+        if (ended) return;
+        cancelReconnect();
+        const delay = reconnectDelay * (0.5 + clock.random() / 2);
+
+        reconnectDelay = Math.min(reconnectDelay * 2, LAST_RECONNECT);
+        cancelReconnect = clock.wait(delay, start);
+      };
+
+      const stopWithRefusal = (reason: 'room' | 'size' | 'unauthorized') => {
+        if (ended) return;
         ended = true;
         dialAttempt += 1;
         open = false;
@@ -909,56 +522,431 @@ export const socketTransport = (
         cancelReconnect();
         cancelReauth();
         cancelStable();
-        resetChunkers('close');
-        socket?.close();
-        socket = null;
-      },
-      hold: (next) => {
-        frame = next;
-        frameTries = 0;
-        peerAbortRetries = 0;
-        if (next === null) {
-          cancelFrame();
-          chunkSender?.abortInFlight('cancel', (meta) => meta === 'held');
-          chunkSender?.dropQueued((meta) => meta === 'held');
-        } else {
-          sendFrame();
-        }
-      },
-      ping,
-      rejoin,
-      sendOnce: (oneShotFrame) => {
-        if (ended || !open || !welcomed || !socket) return false;
-        if (chunkSender) {
-          chunkSender.enqueue({ meta: 'oneshot', payload: oneShotFrame });
-        } else {
-          socket.send(oneShotFrame);
-        }
+        resetChunkers();
+        const current = socket;
 
-        return true;
-      },
-      sendPresence: (presenceFrame) => {
-        if (!ended && open && welcomed && socket) {
-          socket.send(presenceFrame);
+        socket = null;
+        try {
+          current?.close();
+        } catch {
+          // Ignore close throws during permanent auth/room stop.
         }
-      },
-      wake: () => {
-        if (ended) return;
-        if (open) {
-          if (welcomed) {
-            ping();
-          } else {
-            rejoin();
+        peer.receive({ reason, type: 'refused' });
+      };
+
+      const resolveReauthToken = async (
+        tokenSource:
+          | string
+          | (() => Promise<SyncTokenResult> | SyncTokenResult),
+        attempt: number
+      ) => {
+        const resolved =
+          typeof tokenSource === 'function' ? await tokenSource() : tokenSource;
+
+        return ended || !open || !welcomed || attempt !== dialAttempt || !socket
+          ? null
+          : resolved;
+      };
+
+      const sendReauth = async (attempt: number, targetExpiresAt: number) => {
+        const tokenSource = options?.token;
+
+        if (tokenSource === undefined) return;
+        try {
+          const resolved = await resolveReauthToken(tokenSource, attempt);
+
+          if (resolved === null) return;
+          if (typeof resolved === 'string') {
+            currentToken = resolved;
+            socket?.send(JSON.stringify({ token: resolved, type: 'reauth' }));
+
+            return;
           }
+          const refused = readTokenStop(resolved);
+
+          if (refused !== null) {
+            stopWithRefusal(refused);
+
+            return;
+          }
+          throw new TypeError('Invalid sync token result.');
+        } catch {
+          if (ended || !open || !welcomed || attempt !== dialAttempt) return;
+          const left = targetExpiresAt - clock.now();
+
+          if (left > 0) {
+            cancelReauth = clock.wait(
+              Math.min(5000, Math.max(250, Math.floor(left / 2))),
+              () => {
+                if (ended || !open || !welcomed || attempt !== dialAttempt) {
+                  return;
+                }
+                void sendReauth(attempt, targetExpiresAt);
+              }
+            );
+          }
+        }
+      };
+
+      const scheduleReauth = (expiresAt?: number) => {
+        if (expiresAt === undefined) {
+          cancelReauth();
+          lastScheduledExpiresAt = null;
 
           return;
         }
-        if (socket === null && !rateLimited) {
-          cancelReconnect();
-          reconnectDelay = FIRST_RECONNECT;
-          start();
+        if (expiresAt === lastScheduledExpiresAt) return;
+        cancelReauth();
+        lastScheduledExpiresAt = expiresAt;
+        if (options?.token === undefined) return;
+
+        const remaining = Math.max(0, expiresAt - clock.now());
+        const lead = Math.min(
+          Math.max(10_000, remaining * 0.1),
+          remaining * 0.5
+        );
+        const waitMs = Math.max(0, remaining - lead);
+        const attempt = dialAttempt;
+
+        cancelReauth = clock.wait(waitMs, () => {
+          if (ended || !open || !welcomed || attempt !== dialAttempt) return;
+          void sendReauth(attempt, expiresAt);
+        });
+      };
+
+      const onClosed = (code?: number, forced = false) => {
+        if (!forced && !open && socket === null) return;
+        open = false;
+        welcomed = false;
+        socket = null;
+        lastScheduledExpiresAt = null;
+        cancelHello();
+        cancelFrame();
+        cancelPong();
+        cancelReauth();
+        cancelStable();
+        resetChunkers();
+        if (code === SYNC_CLOSE.refused) {
+          rateLimited = true;
         }
-      },
-    };
-  },
-});
+        if (ended) return;
+        peer.receive({ type: 'closed' });
+        redial();
+      };
+
+      const openDial = (attempt: number) => {
+        if (ended || attempt !== dialAttempt) return;
+        let dialing = true;
+        let closedDuringDial = false;
+        let syncCloseCode: number | undefined;
+
+        try {
+          const created = dial({
+            closed: (code) => {
+              if (attempt !== dialAttempt) return;
+              if (dialing) {
+                closedDuringDial = true;
+                syncCloseCode = code;
+
+                return;
+              }
+              onClosed(code);
+            },
+            open: () => {
+              if (ended || attempt !== dialAttempt) return;
+              open = true;
+              helloTries = 0;
+              frameTries = 0;
+              sendHello();
+            },
+            text: (data) => {
+              if (ended || attempt !== dialAttempt) return;
+              cancelPong();
+              if (data === SYNC_PONG) return;
+              if (data.startsWith(SYNC_PRESENCE_PREFIX)) {
+                const presence = parsePresenceServerFrame(data);
+
+                if (presence) {
+                  peer.receive({ frame: presence, type: 'presence' });
+                }
+
+                return;
+              }
+
+              const deliverServerPayload = (payload: string) => {
+                const message = readServerMessage(payload);
+
+                if (!message) return;
+                if (message.type === 'welcome' || message.type === 'refused') {
+                  cancelHello();
+                  welcomed = message.type === 'welcome';
+                  if (message.type === 'welcome') {
+                    initChunkers(message.chunkBytes, message.maxDocumentBytes);
+                    if (rateLimited) {
+                      cancelStable();
+                      cancelStable = clock.wait(LAST_RECONNECT, () => {
+                        rateLimited = false;
+                        reconnectDelay = FIRST_RECONNECT;
+                      });
+                    } else {
+                      reconnectDelay = FIRST_RECONNECT;
+                    }
+                    scheduleReauth(message.expiresAt);
+                  }
+                } else if (message.type === 'grant') {
+                  scheduleReauth(message.expiresAt);
+                } else if (
+                  message.type === 'receipt' &&
+                  (message.status === 'accepted' ||
+                    message.status === 'satisfied' ||
+                    message.status === 'duplicate')
+                ) {
+                  rateLimited = false;
+                  reconnectDelay = FIRST_RECONNECT;
+                  cancelStable();
+                }
+                const heldBefore = frame;
+
+                peer.receive(message);
+                if (
+                  message.type === 'welcome' &&
+                  frame !== null &&
+                  frame === heldBefore
+                ) {
+                  sendFrame();
+                }
+              };
+
+              if (isChunkFrame(data)) {
+                // Refuse chunk frames before welcome.
+                if (!welcomed || !chunkReceiver || !chunkSender) return;
+                const parsed = parseChunkFrame(data);
+
+                if (!parsed) return;
+                if (parsed.kind === 'ack') {
+                  chunkSender.onAck(parsed.transferId, parsed.ackedIndex);
+
+                  return;
+                }
+                if (parsed.kind === 'abort') {
+                  if (
+                    !chunkSender.onPeerAbort(parsed.transferId, parsed.reason)
+                  ) {
+                    const aborted = chunkReceiver.receive(data);
+
+                    if (
+                      aborted.kind === 'aborted' &&
+                      aborted.wasActive === true &&
+                      (aborted.reason === 'wake' ||
+                        aborted.reason === 'digest' ||
+                        aborted.reason === 'order' ||
+                        aborted.reason === 'length')
+                    ) {
+                      rejoin();
+                    }
+                  }
+
+                  return;
+                }
+                const received = chunkReceiver.receive(data);
+
+                if (received.kind === 'progress') {
+                  if (received.ackFrame) socket?.send(received.ackFrame);
+                  if (open && welcomed && frame !== null) {
+                    // Inbound chunk progress proves the server is actively streaming; keep
+                    // the held-frame deadline from triggering a rejoin mid-snapshot.
+                    armFrameDeadline();
+                  }
+
+                  return;
+                }
+                if (received.kind === 'aborted') {
+                  if (received.abortFrame) socket?.send(received.abortFrame);
+                  if (received.reason === 'size') {
+                    stopWithRefusal('size');
+
+                    return;
+                  }
+                  rejoin();
+
+                  return;
+                }
+                if (received.kind === 'complete') {
+                  socket?.send(received.ackFrame);
+                  deliverServerPayload(received.payload);
+                }
+
+                return;
+              }
+
+              deliverServerPayload(data);
+            },
+          });
+
+          dialing = false;
+          if (closedDuringDial) {
+            socket = null;
+            onClosed(syncCloseCode, true);
+
+            return;
+          }
+          if (ended || attempt !== dialAttempt) {
+            created.close();
+
+            return;
+          }
+          socket = created;
+        } catch {
+          dialing = false;
+          socket = null;
+          redial();
+        }
+      };
+
+      const start = () => {
+        if (ended) return;
+        dialAttempt += 1;
+        const attempt = dialAttempt;
+        const tokenSource = options?.token;
+
+        if (tokenSource === undefined) {
+          openDial(attempt);
+
+          return;
+        }
+        if (typeof tokenSource === 'string') {
+          currentToken = tokenSource;
+          openDial(attempt);
+
+          return;
+        }
+
+        const handleToken = (resolved: SyncTokenResult) => {
+          if (ended || attempt !== dialAttempt) return;
+          if (typeof resolved === 'string') {
+            currentToken = resolved;
+            openDial(attempt);
+
+            return;
+          }
+          const refused = readTokenStop(resolved);
+
+          if (refused !== null) {
+            stopWithRefusal(refused);
+
+            return;
+          }
+          redial();
+        };
+
+        try {
+          const next = tokenSource();
+
+          if (
+            next !== null &&
+            typeof next === 'object' &&
+            'then' in next &&
+            typeof next.then === 'function'
+          ) {
+            void next.then(handleToken, () => {
+              if (ended || attempt !== dialAttempt) return;
+              redial();
+            });
+          } else {
+            handleToken(next as SyncTokenResult);
+          }
+        } catch {
+          redial();
+        }
+      };
+
+      const ping = () => {
+        if (!ended && open && welcomed && socket) {
+          const attempt = dialAttempt;
+
+          // Arm the pong deadline before sending so synchronous loopback PONG cancels it cleanly.
+          cancelPong();
+          cancelPong = clock.wait(PONG_DEADLINE_MS, () => {
+            if (!ended && open && socket && attempt === dialAttempt) {
+              closeAndRedial();
+            }
+          });
+          socket.send(SYNC_PING);
+        }
+      };
+
+      start();
+
+      return {
+        close: () => {
+          ended = true;
+          dialAttempt += 1;
+          open = false;
+          welcomed = false;
+          lastScheduledExpiresAt = null;
+          cancelHello();
+          cancelFrame();
+          cancelPong();
+          cancelReconnect();
+          cancelReauth();
+          cancelStable();
+          resetChunkers('close');
+          socket?.close();
+          socket = null;
+        },
+        hold: (next) => {
+          frame = next;
+          frameTries = 0;
+          peerAbortRetries = 0;
+          if (next === null) {
+            cancelFrame();
+            chunkSender?.abortInFlight('cancel', (meta) => meta === 'held');
+            chunkSender?.dropQueued((meta) => meta === 'held');
+          } else {
+            sendFrame();
+          }
+        },
+        ping,
+        rejoin,
+        sendOnce: (oneShotFrame) => {
+          if (ended || !open || !welcomed || !socket) return false;
+          if (chunkSender) {
+            chunkSender.enqueue({ meta: 'oneshot', payload: oneShotFrame });
+          } else {
+            socket.send(oneShotFrame);
+          }
+
+          return true;
+        },
+        sendPresence: (presenceFrame) => {
+          if (!ended && open && welcomed && socket) {
+            socket.send(presenceFrame);
+          }
+        },
+        wake: () => {
+          if (ended) return;
+          if (open) {
+            if (welcomed) {
+              ping();
+            } else {
+              rejoin();
+            }
+
+            return;
+          }
+          if (socket === null && !rateLimited) {
+            cancelReconnect();
+            reconnectDelay = FIRST_RECONNECT;
+            start();
+          }
+        },
+      };
+    },
+  };
+
+  if (clock !== systemClock) {
+    bindTransportClock(transport, clock);
+  }
+
+  return transport;
+};

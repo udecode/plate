@@ -1,6 +1,6 @@
 import { cloneValue } from '../../core/clone';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
-import { randomUuid } from '../../internal/random-uuid';
+import { type SyncClock, systemClock, uuidForClock } from '../wire/transport';
 import {
   type ChangeOwner,
   type Checkpoint,
@@ -204,20 +204,23 @@ const compactThrough = (room: MemoryRoom, through: number) => {
   }
 };
 
-const createRoom = ({
-  checkpoint,
-  owners,
-  rules,
-  schema,
-  schemaIdentity,
-  scopes,
-}: SyncStorageInit): MemoryRoom => {
+const createRoom = (
+  {
+    checkpoint,
+    owners,
+    rules,
+    schema,
+    schemaIdentity,
+    scopes,
+  }: SyncStorageInit,
+  clock: SyncClock = systemClock
+): MemoryRoom => {
   const room: MemoryRoom = {
     checkpoints: [checkpoint],
     deletedIdBytes: 0,
     deletedIds: new Map(),
     entries: [],
-    epoch: randomUuid(),
+    epoch: uuidForClock(clock),
     floor: checkpoint.version,
     marks: new Map(),
     owners: new Map(),
@@ -300,8 +303,11 @@ const asStorageCall = <T>(read: () => T) =>
     resolve(read());
   });
 
-/** Storage that lives as long as the process, for tests and a Node host. */
-export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
+/** Internal helper for deterministic simulation storage with an injected clock. */
+export const createMemoryStorageWithClock = (
+  limits: SyncStorageLimits = {},
+  clock: SyncClock = systemClock
+): SyncStorage => {
   const maxDeletedIdRows = limits.maxDeletedIdRows ?? DELETED_IDS_MAX_ROWS;
   const maxDeletedIdBytes = limits.maxDeletedIdBytes ?? DELETED_IDS_MAX_BYTES;
   const maxOutboxRows = limits.maxOutboxRows ?? OUTBOX_MAX_ROWS;
@@ -509,7 +515,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
         if (topics !== null && topics.length === 0) return [];
 
         const topicSet = topics ? new Set(topics) : null;
-        const claimToken = randomUuid();
+        const claimToken = uuidForClock(clock);
         const claimExpiresAt = now + leaseMs;
         const claimed: ClaimedOutboxIntent[] = [];
 
@@ -606,7 +612,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
           room: name,
           ...(nextSchema === undefined ? {} : { schema: nextSchema }),
-          updatedAt: Date.now(),
+          updatedAt: clock.now(),
           version: update.version,
         };
 
@@ -658,7 +664,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
 
         return max;
       }),
-    listActorLeases: (name, now = Date.now()) =>
+    listActorLeases: (name, now = clock.now()) =>
       asStorageCall(() => {
         const roomLeases = leasesByRoom.get(name);
 
@@ -698,7 +704,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
 
         return result;
       }),
-    listOutboxRooms: (now = Date.now(), limit = 100) =>
+    listOutboxRooms: (now = clock.now(), limit = 100) =>
       asStorageCall(() => {
         const validLimit = normalizeOutboxList({ limit }).limit;
         const pending: Array<{ earliestSeq: number; room: string }> = [];
@@ -727,7 +733,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
         let room = rooms.get(name);
 
         if (!room) {
-          room = createRoom(create);
+          room = createRoom(create, clock);
           rooms.set(name, room);
         }
 
@@ -1034,7 +1040,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
           };
         }
 
-        const room = createRoom(create);
+        const room = createRoom(create, clock);
 
         rooms.set(name, room);
         // Clear active actor leases on epoch reset while preserving lease_generation,
@@ -1356,3 +1362,7 @@ export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage => {
       }),
   };
 };
+
+/** Storage that lives as long as the process, for tests and a Node host. */
+export const memoryStorage = (limits: SyncStorageLimits = {}): SyncStorage =>
+  createMemoryStorageWithClock(limits, systemClock);

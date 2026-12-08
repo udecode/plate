@@ -24,6 +24,7 @@ export default defineDirectPackageConfig(
       'sync/postgres/index': 'src/sync/postgres/index.ts',
       'sync/react/index': 'src/sync/react/index.ts',
       'testing/index': 'src/testing/index.ts',
+      'testing/sim/index': 'src/testing/sim/index.ts',
       'timeline/index': 'src/timeline/index.ts',
       'workspace/index': 'src/workspace/index.ts',
       'workspace/blobs/index': 'src/workspace/blobs/index.ts',
@@ -84,6 +85,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/interchange/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/testing/sim/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

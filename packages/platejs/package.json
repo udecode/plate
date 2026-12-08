@@ -554,6 +554,11 @@
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
     },
+    "./testing/sim": {
+      "types": "./dist/testing/sim/index.d.ts",
+      "import": "./dist/testing/sim/index.js",
+      "default": "./dist/testing/sim/index.js"
+    },
     "./timeline": {
       "types": "./dist/timeline/index.d.ts",
       "import": "./dist/timeline/index.js",
@@ -749,6 +754,7 @@
     "lint:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs table-react",
     "lint:partition:template": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs template",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs testing",
+    "lint:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs testing-sim",
     "lint:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs toc",
     "lint:partition:toc-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs toc-react",
     "lint:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs upload",
@@ -851,6 +857,7 @@
     "test:partition:tabbable-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs tabbable-react",
     "test:partition:table": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table",
     "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",
+    "test:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs testing-sim",
     "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload-react",

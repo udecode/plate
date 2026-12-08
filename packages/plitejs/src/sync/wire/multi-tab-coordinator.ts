@@ -30,6 +30,7 @@ import {
   registerMultiTabHostInternal,
   type SharedWorkerLike,
 } from './multi-tab-types';
+import { type SyncClock, systemClock } from './transport';
 
 const PROTOCOL_VERSION = 1;
 const DEFAULT_TEARDOWN_TIMEOUT_MS = 2000;
@@ -281,17 +282,21 @@ const validatePositiveMs = (
   return value;
 };
 
-const mintRandomId = (prefix: string): string => {
+const mintRandomId = (
+  prefix: string,
+  clock: SyncClock = systemClock
+): string => {
   const bytes = new Uint8Array(8);
 
   if (
+    clock === systemClock &&
     globalThis.crypto !== undefined &&
     typeof globalThis.crypto.getRandomValues === 'function'
   ) {
     globalThis.crypto.getRandomValues(bytes);
   } else {
     for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
+      bytes[i] = Math.floor(clock.random() * 256) & 0xff;
     }
   }
   let hex = '';
@@ -528,20 +533,21 @@ const isWireEnvelope = (data: unknown, scope: string): data is WireEnvelope => {
 
 const waitWithTimeout = (
   promise: Promise<unknown>,
-  timeoutMs: number
+  timeoutMs: number,
+  clock: SyncClock = systemClock
 ): Promise<void> =>
   new Promise((resolve) => {
     let settled = false;
-    const timer = setTimeout(() => {
+    const cancel = clock.wait(timeoutMs, () => {
       if (settled) return;
       settled = true;
       resolve();
-    }, timeoutMs);
+    });
 
     void promise.finally(() => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      cancel();
       resolve();
     });
   });
@@ -778,10 +784,11 @@ export const createMultiTabWorkerHost = (
     DEFAULT_TEARDOWN_TIMEOUT_MS,
     'teardownTimeoutMs'
   );
+  const clock = options.clock ?? systemClock;
   const locks =
     options.locks ?? (hasWebLocksSupport() ? createWebLocks() : null);
   const effectiveLocks = locks ?? createMemoryLocks();
-  const hostId = mintRandomId('worker');
+  const hostId = mintRandomId('worker', clock);
 
   let closed = false;
   let currentEpoch = 0;
@@ -954,7 +961,7 @@ export const createMultiTabWorkerHost = (
     const readyPromise = new Promise<void>((resolve) => {
       readyResolve = resolve;
     });
-    const termId = mintRandomId('wterm');
+    const termId = mintRandomId('wterm', clock);
 
     const term: LeaderTermState = {
       abortController,
@@ -1060,12 +1067,13 @@ export const createMultiTabWorkerHost = (
       if (term) {
         term.steppingDown = true;
         term.readyResolve();
-        const deadline = Date.now() + teardownTimeoutMs;
+        const deadline = clock.now() + teardownTimeoutMs;
 
         if (term.pendingStarts.size > 0) {
           await waitWithTimeout(
             Promise.allSettled([...term.pendingStarts]),
-            Math.max(10, deadline - Date.now())
+            Math.max(10, deadline - clock.now()),
+            clock
           );
         }
         const teardowns = [...term.teardowns];
@@ -1079,7 +1087,8 @@ export const createMultiTabWorkerHost = (
             Promise.allSettled(
               teardowns.map((fn) => Promise.resolve().then(() => fn()))
             ),
-            Math.max(10, deadline - Date.now())
+            Math.max(10, deadline - clock.now()),
+            clock
           );
         }
         term.abortController.abort();
@@ -1524,6 +1533,7 @@ export const createMultiTabWorkerHost = (
   });
 
   registerMultiTabHostInternal(host, {
+    clock,
     hasService: (serviceKey) => mountedServices.has(serviceKey),
     locks: effectiveLocks,
     mountService: (serviceKey, lifecycle) => {
@@ -1613,7 +1623,8 @@ export const createMultiTabCoordinator = (
     DEFAULT_WORKER_CONNECT_TIMEOUT_MS,
     'workerConnectTimeoutMs'
   );
-  const tabId = options.tabId ?? mintRandomId('tab');
+  const clock = options.clock ?? systemClock;
+  const tabId = options.tabId ?? mintRandomId('tab', clock);
   const hasCustomLocks = options.locks !== undefined;
   const nativeWebLocks = hasWebLocksSupport();
   const canUseCrossTabLocks = hasCustomLocks || nativeWebLocks;
@@ -1673,11 +1684,11 @@ export const createMultiTabCoordinator = (
   const lastLeaderSeqByKey = new Map<string, number>();
 
   interface PendingRpc {
+    cancelTimer: () => void;
     reject: (error: Error) => void;
     resolve: (value: unknown) => void;
     targetEpoch: number;
     targetLeaderId: string;
-    timer: ReturnType<typeof setTimeout>;
   }
   const pendingRpcs = new Map<string, PendingRpc>();
   const leaderWaiters = new Set<() => void>();
@@ -1752,7 +1763,7 @@ export const createMultiTabCoordinator = (
   ): void => {
     for (const [reqId, pending] of [...pendingRpcs]) {
       pendingRpcs.delete(reqId);
-      clearTimeout(pending.timer);
+      pending.cancelTimer();
       pending.reject(new MultiTabCoordinatorError(code, message));
     }
   };
@@ -1985,7 +1996,7 @@ export const createMultiTabCoordinator = (
     const readyPromise = new Promise<void>((resolve) => {
       readyResolve = resolve;
     });
-    const termId = mintRandomId('term');
+    const termId = mintRandomId('term', clock);
 
     const term: LeaderTermState = {
       abortController,
@@ -2146,12 +2157,13 @@ export const createMultiTabCoordinator = (
             v: PROTOCOL_VERSION,
           });
         }
-        const deadline = Date.now() + teardownTimeoutMs;
+        const deadline = clock.now() + teardownTimeoutMs;
 
         if (term.pendingStarts.size > 0) {
           await waitWithTimeout(
             Promise.allSettled([...term.pendingStarts]),
-            Math.max(10, deadline - Date.now())
+            Math.max(10, deadline - clock.now()),
+            clock
           );
         }
         const teardowns = [...term.teardowns];
@@ -2165,7 +2177,8 @@ export const createMultiTabCoordinator = (
             Promise.allSettled(
               teardowns.map((fn) => Promise.resolve().then(() => fn()))
             ),
-            Math.max(10, deadline - Date.now())
+            Math.max(10, deadline - clock.now()),
+            clock
           );
         }
         term.abortController.abort();
@@ -2428,7 +2441,7 @@ export const createMultiTabCoordinator = (
             senderId: tabId,
             state: localPeerState,
             tabLockReady,
-            updatedAt: Date.now(),
+            updatedAt: clock.now(),
             v: PROTOCOL_VERSION,
           });
         }
@@ -2610,7 +2623,7 @@ export const createMultiTabCoordinator = (
           return;
         }
         pendingRpcs.delete(raw.reqId);
-        clearTimeout(pending.timer);
+        pending.cancelTimer();
         if (raw.ok) {
           pending.resolve(raw.result);
         } else {
@@ -2731,7 +2744,7 @@ export const createMultiTabCoordinator = (
         senderId: tabId,
         state: localPeerState,
         tabLockReady,
-        updatedAt: Date.now(),
+        updatedAt: clock.now(),
         v: PROTOCOL_VERSION,
       });
     }
@@ -2798,7 +2811,7 @@ export const createMultiTabCoordinator = (
         senderId: tabId,
         state: localPeerState,
         tabLockReady,
-        updatedAt: Date.now(),
+        updatedAt: clock.now(),
         v: PROTOCOL_VERSION,
       });
     }
@@ -2847,7 +2860,7 @@ export const createMultiTabCoordinator = (
       const finish = (ok: boolean, keepPendingForLateReady: boolean) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        cancelTimer();
         if (!ok && !keepPendingForLateReady) {
           detachInit();
           try {
@@ -2922,7 +2935,7 @@ export const createMultiTabCoordinator = (
         }
       };
 
-      const timer = setTimeout(() => {
+      const cancelTimer = clock.wait(workerConnectTimeoutMs, () => {
         if (settled) return;
         // Keep port listening for late worker-ready while falling back so slow worker init never strands this tab.
         pendingWorkerPort = {
@@ -2930,7 +2943,7 @@ export const createMultiTabCoordinator = (
           port,
         };
         finish(false, true);
-      }, workerConnectTimeoutMs);
+      });
 
       activeWorker.addEventListener?.('error', onError);
       port.addEventListener('message', onInitMessage);
@@ -3103,7 +3116,7 @@ export const createMultiTabCoordinator = (
 
     return new Promise((resolve, reject) => {
       const cleanup = () => {
-        clearTimeout(timer);
+        cancelTimer();
         signal?.removeEventListener('abort', onAbort);
         leaderWaiters.delete(wake);
       };
@@ -3111,7 +3124,7 @@ export const createMultiTabCoordinator = (
         cleanup();
         reject(new MultiTabCoordinatorError('aborted', 'Request was aborted.'));
       };
-      const timer = setTimeout(() => {
+      const cancelTimer = clock.wait(Math.max(1, remainingMs), () => {
         cleanup();
         reject(
           new MultiTabCoordinatorError(
@@ -3119,7 +3132,7 @@ export const createMultiTabCoordinator = (
             `Multi-tab RPC "${method}" timed out waiting for leader.`
           )
         );
-      }, remainingMs);
+      });
       const wake = () => {
         cleanup();
         if (closed) {
@@ -3142,7 +3155,7 @@ export const createMultiTabCoordinator = (
     deadline: number,
     signal?: AbortSignal
   ): Promise<TRes> => {
-    await waitForLeader(deadline - Date.now(), method, signal);
+    await waitForLeader(deadline - clock.now(), method, signal);
     if (closed) {
       throw new MultiTabCoordinatorError('closed', 'Coordinator is closed.');
     }
@@ -3205,7 +3218,7 @@ export const createMultiTabCoordinator = (
       );
     }
 
-    const remainingMs = deadline - Date.now();
+    const remainingMs = deadline - clock.now();
 
     if (remainingMs <= 0) {
       throw new MultiTabCoordinatorError(
@@ -3229,11 +3242,11 @@ export const createMultiTabCoordinator = (
 
         if (!entry) return;
         pendingRpcs.delete(reqId);
-        clearTimeout(entry.timer);
+        entry.cancelTimer();
         reject(new MultiTabCoordinatorError('aborted', 'Request was aborted.'));
       };
 
-      const timer = setTimeout(() => {
+      const cancelTimer = clock.wait(Math.max(1, remainingMs), () => {
         signal?.removeEventListener('abort', onAbort);
         if (!pendingRpcs.delete(reqId)) return;
         reject(
@@ -3242,9 +3255,10 @@ export const createMultiTabCoordinator = (
             `Multi-tab RPC "${method}" timed out.`
           )
         );
-      }, remainingMs);
+      });
 
       pendingRpcs.set(reqId, {
+        cancelTimer,
         reject: (err) => {
           signal?.removeEventListener('abort', onAbort);
           reject(err);
@@ -3255,7 +3269,6 @@ export const createMultiTabCoordinator = (
         },
         targetEpoch,
         targetLeaderId,
-        timer,
       });
 
       signal?.addEventListener('abort', onAbort, { once: true });
@@ -3285,7 +3298,7 @@ export const createMultiTabCoordinator = (
       DEFAULT_RPC_TIMEOUT_MS,
       'timeoutMs'
     );
-    const deadline = Date.now() + timeoutMs;
+    const deadline = clock.now() + timeoutMs;
     let attempts = 0;
 
     while (true) {
@@ -3304,7 +3317,7 @@ export const createMultiTabCoordinator = (
           !(error instanceof MultiTabCoordinatorError) ||
           error.code !== 'leader-changed' ||
           attempts >= MAX_RPC_FAILOVER_RETRIES ||
-          Date.now() >= deadline
+          clock.now() >= deadline
         ) {
           throw error;
         }
@@ -3367,7 +3380,7 @@ export const createMultiTabCoordinator = (
       senderId: tabId,
       state,
       tabLockReady,
-      updatedAt: Date.now(),
+      updatedAt: clock.now(),
       v: PROTOCOL_VERSION,
     });
   };
@@ -3481,6 +3494,7 @@ export const createMultiTabCoordinator = (
 
   registerMultiTabHostInternal(coordinator, {
     attachmentGeneration: () => attachmentGen,
+    clock,
     hasService: (serviceKey) => mountedServices.has(serviceKey),
     locks,
     mountService: (serviceKey, lifecycle) => {

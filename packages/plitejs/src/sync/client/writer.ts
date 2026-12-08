@@ -77,7 +77,7 @@ import {
   type StepRebuild,
 } from './outbox';
 import {
-  type Clock,
+  type SyncClock,
   type SyncEvent,
   type SyncLink,
   type SyncTransport,
@@ -564,7 +564,7 @@ export const createWriter = ({
 }: Readonly<{
   asOpened: (document: JsonEditorValue) => JsonEditorValue;
   changed: () => void;
-  clock?: Clock;
+  clock?: SyncClock;
   coalesceMs?: number;
   compiledSchema?: CompiledEditorSchema;
   decide: SyncDecide;

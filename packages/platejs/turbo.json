@@ -138,6 +138,7 @@
         "lint:partition:table-react",
         "lint:partition:template",
         "lint:partition:testing",
+        "lint:partition:testing-sim",
         "lint:partition:toc",
         "lint:partition:toc-react",
         "lint:partition:upload",
@@ -608,6 +609,7 @@
         "!src/sync/postgres/**",
         "!src/sync/react/**",
         "!src/testing/**",
+        "!src/testing/sim/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
         "!src/workspace/branch-inbox/**",
@@ -880,6 +882,9 @@
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*",
         "!test/workspace/**",
         "!test/workspace.*",
         "!test/workspace-*",
@@ -2169,6 +2174,9 @@
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*",
         "!test/workspace/**",
         "!test/workspace.*",
         "!test/workspace-*",
@@ -2690,9 +2698,25 @@
       "dependsOn": ["source-hash:lint-harness"],
       "inputs": [
         "src/testing/**",
+        "!src/testing/sim/**",
         "test/testing/**",
         "test/testing.*",
-        "test/testing-*"
+        "test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:testing-sim": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/testing/sim/**",
+        "test/testing/sim/**",
+        "test/testing/sim.*",
+        "test/testing/sim-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -3418,6 +3442,7 @@
         "!src/sync/postgres/**",
         "!src/sync/react/**",
         "!src/testing/**",
+        "!src/testing/sim/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
         "!src/workspace/branch-inbox/**",
@@ -4854,6 +4879,23 @@
       ],
       "inputs": [
         "src/testing/**",
+        "!src/testing/sim/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:testing-sim": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing-sim",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/testing/sim/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -5233,6 +5275,7 @@
         "test:partition:tabbable-react",
         "test:partition:table",
         "test:partition:table-react",
+        "test:partition:testing-sim",
         "test:partition:toc",
         "test:partition:upload",
         "test:partition:upload-react",
@@ -6016,6 +6059,7 @@
         "!src/sync/postgres/**",
         "!src/sync/react/**",
         "!src/testing/**",
+        "!src/testing/sim/**",
         "!src/workspace/**",
         "!src/workspace/blobs/**",
         "!src/workspace/branch-inbox/**",
@@ -6288,6 +6332,9 @@
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*",
         "!test/workspace/**",
         "!test/workspace.*",
         "!test/workspace-*",
@@ -8030,6 +8077,7 @@
         "@platejs/test#source-hash:partition:playwright",
         "@platejs/test#source-hash:partition:react",
         "plitejs#source-hash:partition:react-virtualized",
+        "plitejs#source-hash:partition:testing-sim",
         "source-hash:partition:docx-export",
         "source-hash:partition:field",
         "source-hash:partition:find",
@@ -8251,6 +8299,9 @@
         "!test/testing/**",
         "!test/testing.*",
         "!test/testing-*",
+        "!test/testing/sim/**",
+        "!test/testing/sim.*",
+        "!test/testing/sim-*",
         "!test/workspace/**",
         "!test/workspace.*",
         "!test/workspace-*",
@@ -8986,6 +9037,34 @@
         "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "src/features/table/lib/__tests__/getTestTablePlugins.ts",
         "test/testing/index.ts"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:testing-sim": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:testing",
+        "source-hash:partition:testing-sim",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/testing/sim/**",
+        "test/testing/sim/**",
+        "test/testing/sim.*",
+        "test/testing/sim-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json"
       ],
       "env": [
         "BENCH_MEASURE",

@@ -48,6 +48,7 @@ export {
   type SyncPresenceMeta,
   type SyncPresencePointer,
 } from './wire/presence';
+export { createMemoryLocks } from './wire/locks';
 export {
   createMemoryMultiTabHub,
   createMultiTabCoordinator,
@@ -94,4 +95,8 @@ export {
   type HydratedDocumentBlock,
 } from './wire/skeleton';
 export type { StorageAdapter } from './wire/storage-adapter';
-export type { SyncTokenResult, SyncTransport } from './wire/transport';
+export type {
+  SyncClock,
+  SyncTokenResult,
+  SyncTransport,
+} from './wire/transport';

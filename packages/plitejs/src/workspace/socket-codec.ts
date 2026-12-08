@@ -28,6 +28,8 @@ export type WorkspaceSocketCodecOptions = Readonly<{
   maxMessageBytes?: number;
   /** Maximum single-frame UTF-8 byte ceiling (default `4 MiB`). */
   maxSingleFrameBytes?: number;
+  /** Optional clock timestamp source for chunk transfer timeout tracking. */
+  now?: () => number;
   /** Called for each validated complete logical JSON message received from the peer. */
   onMessage: (message: unknown) => void;
   /** Called when an inbound frame or transfer violates framing or size limits. */
@@ -186,6 +188,7 @@ export const createWorkspaceSocketCodec = (
     budget,
     maxBytes: maxMessageBytes,
     maxChunkBytes: maxSingleFrameBytes,
+    ...(options.now ? { now: options.now } : {}),
   });
 
   const sender = createWireChunkSender<WorkspaceOutboundMeta>({
