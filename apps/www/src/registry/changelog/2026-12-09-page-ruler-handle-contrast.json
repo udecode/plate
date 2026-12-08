@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-page-ruler-handle-contrast",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-page-ruler-handle-contrast.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Raise light-mode contrast on page ruler indent and tab-stop handles",
+  "targets": [
+    {
+      "name": "page-ruler",
+      "files": ["apps/www/src/registry/components/editor/page-ruler.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-page-ruler-raise-light-mode-contrast-873e8b30",
+      "kind": "fix",
+      "summary": "Raise light-mode contrast on page ruler indent and tab-stop handles",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-ruler"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-page-ruler-handle-contrast",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

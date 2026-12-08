@@ -1715,7 +1715,7 @@ export function PageRuler({
         aria-valuenow={Math.round(valuePx)}
         aria-valuetext={formatRulerMeasurement(Math.max(0, valuePx), unit)}
         className={cn(
-          'group absolute z-30 flex w-2.5 -translate-x-1/2 justify-center rounded-[2px] text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          'group absolute z-30 flex w-2.5 -translate-x-1/2 justify-center rounded-[2px] text-[var(--brand-active,var(--primary))] outline-none focus-visible:ring-1 focus-visible:ring-ring dark:text-primary',
           handle === 'first-line'
             ? 'top-0 h-[7px] items-start pt-[1.5px]'
             : 'top-[7px] h-[9px] items-start',
@@ -1894,8 +1894,9 @@ export function PageRuler({
                     aria-valuenow={Math.round(stop.positionPx)}
                     aria-valuetext={`${label} at ${formatRulerMeasurement(stop.positionPx, unit)}`}
                     className={cn(
-                      'group absolute bottom-0 z-30 flex h-3 w-3 -translate-x-1/2 items-end justify-center rounded-[2px] text-foreground/80 outline-none hover:text-primary focus-visible:ring-1 focus-visible:ring-ring',
-                      isDragging && 'text-primary',
+                      'group absolute bottom-0 z-30 flex h-3 w-3 -translate-x-1/2 items-end justify-center rounded-[2px] text-foreground/80 outline-none hover:text-[var(--brand-active,var(--primary))] focus-visible:ring-1 focus-visible:ring-ring dark:hover:text-primary',
+                      isDragging &&
+                        'text-[var(--brand-active,var(--primary))] dark:text-primary',
                       readOnly ? 'cursor-default' : 'cursor-ew-resize'
                     )}
                     data-slot="page-ruler-tab-stop"
