@@ -1,6 +1,6 @@
 // Local CI keeps its state and events in the clone's git common directory, so
 // every worktree of the clone, the beta release job's included, reads one copy.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -121,67 +121,153 @@ const sleepSync = (ms) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 
+const OWNER_FILE = 'owner.json';
 const ORPHAN_LOCK_AGE_MS = 5000;
 const STALE_RECLAIM_AGE_MS = 10_000;
 
-const inspectLockDir = (lockDir) => {
+const readLockOwner = (lockDir) => {
+  try {
+    const parsed = JSON.parse(readFileSync(join(lockDir, OWNER_FILE), 'utf-8'));
+    if (parsed && typeof parsed === 'object') {
+      const pid = Number(parsed.pid);
+      if (Number.isInteger(pid) && pid > 0) {
+        return {
+          atMs: Date.parse(parsed.at ?? ''),
+          pid,
+          token:
+            typeof parsed.token === 'string' && parsed.token.trim()
+              ? parsed.token.trim()
+              : null,
+        };
+      }
+    }
+  } catch {
+    // Fall back to legacy pid file when owner.json is absent.
+  }
   try {
     const raw = readFileSync(join(lockDir, 'pid'), 'utf-8').trim();
     if (raw) {
-      const holder = Number(raw);
-      return pidAlive(holder)
-        ? { holder, state: 'alive' }
-        : { holder, state: 'dead' };
+      const pid = Number(raw);
+      if (Number.isInteger(pid) && pid > 0) {
+        return { atMs: Number.NaN, pid, token: null };
+      }
     }
   } catch {
-    // Contender has not finished publishing pid yet, or lock vanished.
+    // Contender has not finished publishing owner metadata yet, or lock vanished.
   }
+  return null;
+};
+
+const readLockMtimeMs = (lockDir) => {
   try {
-    return Date.now() - statSync(lockDir).mtimeMs > ORPHAN_LOCK_AGE_MS
-      ? { holder: null, state: 'dead' }
-      : { holder: null, state: 'initializing' };
+    return statSync(lockDir).mtimeMs;
   } catch {
-    return { holder: null, state: 'gone' };
+    return Number.NaN;
   }
 };
 
-const releaseLockDir = (lockDir) => {
-  const releasing = `${lockDir}.release.${process.pid}.${Date.now()}`;
-  try {
-    renameSync(lockDir, releasing);
-    rmSync(releasing, { force: true, recursive: true });
-  } catch {
-    rmSync(lockDir, { force: true, recursive: true });
+const isOwnerStale = (owner, lockDir, { nowMs, staleMs }) => {
+  if (!owner) return false;
+  if (!pidAlive(owner.pid)) return true;
+  if (Number.isFinite(staleMs) && staleMs > 0) {
+    const refMs = Number.isFinite(owner.atMs)
+      ? owner.atMs
+      : readLockMtimeMs(lockDir);
+    if (Number.isFinite(refMs) && nowMs - refMs >= staleMs) return true;
   }
+  return false;
 };
 
-// Acquires a directory lock with atomic pid publishing and serialized
-// stale-lock re-verification so racing contenders never steal a live lock.
-export const tryAcquireLockDir = (lockDir) => {
+const inspectLockDir = (lockDir, { nowMs, staleMs }) => {
+  const owner = readLockOwner(lockDir);
+  if (owner) {
+    return isOwnerStale(owner, lockDir, { nowMs, staleMs })
+      ? { holder: owner.pid, owner, state: 'dead' }
+      : { holder: owner.pid, owner, state: 'alive' };
+  }
+  const mtimeMs = readLockMtimeMs(lockDir);
+  if (!Number.isFinite(mtimeMs)) {
+    return { holder: null, owner: null, state: 'gone' };
+  }
+  const orphanMs =
+    Number.isFinite(staleMs) && staleMs > 0
+      ? Math.min(staleMs, ORPHAN_LOCK_AGE_MS)
+      : ORPHAN_LOCK_AGE_MS;
+  return nowMs - mtimeMs > orphanMs
+    ? { holder: null, owner: null, state: 'dead' }
+    : { holder: null, owner: null, state: 'initializing' };
+};
+
+export const releaseLockDir = (lockDir, token) => {
+  if (typeof token !== 'string' || !token) return false;
+  const current = readLockOwner(lockDir);
+  if (!current || current.token !== token) return false;
+  const retiring = `${lockDir}.release.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}`;
+  try {
+    renameSync(lockDir, retiring);
+  } catch {
+    return false;
+  }
+  const retired = readLockOwner(retiring);
+  if (retired?.token && retired.token !== token) {
+    try {
+      renameSync(retiring, lockDir);
+    } catch {
+      // Another contender already created lockDir.
+    }
+    return false;
+  }
+  rmSync(retiring, { force: true, recursive: true });
+  return true;
+};
+
+// Acquires a directory lock with a unique ownership token, atomic metadata
+// publishing, and serialized stale-lock quarantine so racing contenders never
+// unlink a fresh owner's lock directory.
+export const tryAcquireLockDir = (lockDir, { nowMs, staleMs = null } = {}) => {
   mkdirSync(dirname(lockDir), { recursive: true });
   const reclaimDir = `${lockDir}.reclaim`;
   for (let attempt = 0; attempt < 12; attempt += 1) {
+    const currentNowMs =
+      typeof nowMs === 'function'
+        ? nowMs()
+        : Number.isFinite(nowMs)
+          ? nowMs
+          : Date.now();
     let created = false;
     try {
       mkdirSync(lockDir);
       created = true;
-    } catch {
-      // Lock directory already exists; inspect holder below.
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
     }
     if (created) {
+      const token = randomUUID();
       try {
+        const tmpOwner = join(lockDir, `.owner.${process.pid}.tmp`);
+        writeFileSync(
+          tmpOwner,
+          `${JSON.stringify({
+            at: new Date(currentNowMs).toISOString(),
+            pid: process.pid,
+            token,
+          })}\n`
+        );
+        renameSync(tmpOwner, join(lockDir, OWNER_FILE));
         const tmpPid = join(lockDir, `.pid.${process.pid}`);
         writeFileSync(tmpPid, String(process.pid));
         renameSync(tmpPid, join(lockDir, 'pid'));
       } catch (error) {
-        releaseLockDir(lockDir);
+        if (!releaseLockDir(lockDir, token)) {
+          rmSync(lockDir, { force: true, recursive: true });
+        }
         throw error;
       }
-      return { acquired: true, holder: null };
+      return { acquired: true, holder: null, token };
     }
-    const first = inspectLockDir(lockDir);
+    const first = inspectLockDir(lockDir, { nowMs: currentNowMs, staleMs });
     if (first.state === 'alive') {
-      return { acquired: false, holder: first.holder };
+      return { acquired: false, holder: first.holder, token: null };
     }
     if (first.state === 'gone') continue;
     if (first.state === 'initializing') {
@@ -194,7 +280,10 @@ export const tryAcquireLockDir = (lockDir) => {
       tookReclaim = true;
     } catch {
       try {
-        if (Date.now() - statSync(reclaimDir).mtimeMs > STALE_RECLAIM_AGE_MS) {
+        if (
+          currentNowMs - statSync(reclaimDir).mtimeMs >
+          STALE_RECLAIM_AGE_MS
+        ) {
           rmSync(reclaimDir, { force: true, recursive: true });
         }
       } catch {
@@ -204,9 +293,9 @@ export const tryAcquireLockDir = (lockDir) => {
       continue;
     }
     try {
-      const current = inspectLockDir(lockDir);
+      const current = inspectLockDir(lockDir, { nowMs: currentNowMs, staleMs });
       if (current.state === 'alive') {
-        return { acquired: false, holder: current.holder };
+        return { acquired: false, holder: current.holder, token: null };
       }
       if (current.state === 'gone') continue;
       if (current.state === 'initializing') {
@@ -216,26 +305,46 @@ export const tryAcquireLockDir = (lockDir) => {
       const stale = `${lockDir}.stale.${process.pid}.${Date.now()}.${attempt}`;
       try {
         renameSync(lockDir, stale);
-        rmSync(stale, { force: true, recursive: true });
       } catch {
-        // Lock was released before rename.
+        continue;
       }
+      const moved = readLockOwner(stale);
+      if (
+        moved &&
+        ((current.owner?.token &&
+          moved.token &&
+          moved.token !== current.owner.token) ||
+          (!current.owner?.token && moved.token)) &&
+        !isOwnerStale(moved, stale, { nowMs: currentNowMs, staleMs })
+      ) {
+        try {
+          renameSync(stale, lockDir);
+        } catch {
+          // Another contender already replaced lockDir.
+        }
+        return { acquired: false, holder: moved.pid, token: null };
+      }
+      rmSync(stale, { force: true, recursive: true });
     } finally {
       if (tookReclaim) rmSync(reclaimDir, { force: true, recursive: true });
     }
   }
-  return { acquired: false, holder: null };
+  return { acquired: false, holder: null, token: null };
 };
 
-export const withDirLock = (lockDir, fn, { timeoutMs = 5000 } = {}) => {
+export const withDirLock = (
+  lockDir,
+  fn,
+  { staleMs = null, timeoutMs = 5000 } = {}
+) => {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const attempt = tryAcquireLockDir(lockDir);
+    const attempt = tryAcquireLockDir(lockDir, { staleMs });
     if (attempt.acquired) {
       try {
         return fn();
       } finally {
-        releaseLockDir(lockDir);
+        releaseLockDir(lockDir, attempt.token);
       }
     }
     if (Date.now() >= deadline) {
