@@ -319,43 +319,55 @@ export const invertPropDelta = (
   const unset: string[] = [];
   const add: Record<string, unknown[]> = {};
   const remove: Record<string, unknown[]> = {};
+  const replacedKeys = new Set<string>([
+    ...Object.keys(delta.set ?? {}),
+    ...(delta.unset ?? []),
+  ]);
 
-  if (delta.set) {
-    for (const key of Object.keys(delta.set)) {
-      if (Object.hasOwn(before, key)) {
-        set[key] = cloneJson(before[key]);
-      } else {
-        unset.push(key);
-      }
+  for (const key of replacedKeys) {
+    if (Object.hasOwn(before, key)) {
+      set[key] = cloneJson(before[key]);
+    } else {
+      unset.push(key);
     }
   }
 
-  if (delta.unset) {
-    for (const key of delta.unset) {
-      if (Object.hasOwn(before, key) && !Object.hasOwn(set, key)) {
-        set[key] = cloneJson(before[key]);
-      }
+  const setValuedKeys = new Set<string>([
+    ...Object.keys(delta.add ?? {}),
+    ...Object.keys(delta.remove ?? {}),
+  ]);
+
+  for (const key of setValuedKeys) {
+    if (replacedKeys.has(key)) continue;
+
+    const hasBefore = Object.hasOwn(before, key);
+    const priorRaw = before[key];
+
+    // Under default node/mark semantics (`keepEmptySet: false`), an empty or
+    // non-canonical array cannot be restored by set-valued `add`/`remove` alone.
+    if (
+      hasBefore &&
+      Array.isArray(priorRaw) &&
+      (priorRaw.length === 0 ||
+        !jsonEqual(priorRaw, normalizeV4SetValues(priorRaw)))
+    ) {
+      set[key] = cloneJson(priorRaw);
+      continue;
     }
-  }
 
-  if (delta.add) {
-    for (const [key, added] of Object.entries(delta.add)) {
-      const prior = Array.isArray(before[key])
-        ? (before[key] as readonly unknown[])
-        : [];
-      const actuallyAdded = subtractV4SetValues(added, prior);
+    const prior = Array.isArray(priorRaw)
+      ? (priorRaw as readonly unknown[])
+      : [];
+    const added = delta.add?.[key] ?? [];
+    const removed = delta.remove?.[key] ?? [];
+    const survivingAdded = subtractV4SetValues(added, removed);
+    const actuallyAdded = subtractV4SetValues(survivingAdded, prior);
 
-      if (actuallyAdded.length > 0) {
-        remove[key] = actuallyAdded;
-      }
+    if (actuallyAdded.length > 0) {
+      remove[key] = actuallyAdded;
     }
-  }
 
-  if (delta.remove) {
-    for (const [key, removed] of Object.entries(delta.remove)) {
-      const prior = Array.isArray(before[key])
-        ? (before[key] as readonly unknown[])
-        : [];
+    if (removed.length > 0 && prior.length > 0) {
       const actuallyRemoved = normalizeV4SetValues(
         removed.filter((item) =>
           prior.some((existing) => jsonEqual(existing, item))

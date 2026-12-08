@@ -7,6 +7,7 @@ export type DraftSpan = Readonly<{ from: number; to: number }>;
 
 export type DraftTrack = {
   builder: ChangeDraft | null;
+  epoch: number;
   readonly root: string;
   spans: readonly DraftSpan[];
   steps: number;
@@ -33,11 +34,20 @@ export const mapSpans = (
 };
 
 const advance = (track: DraftTrack) => {
-  const steps = track.builder?.draftSteps ?? [];
+  const { builder } = track;
 
-  for (const step of steps.slice(track.steps)) {
+  if (!builder) return;
+  if (builder.draftTrackResetEpoch !== track.epoch) {
+    track.builder = null;
+
+    return;
+  }
+
+  const steps = builder.draftTrackStepChanges;
+
+  for (const stepChange of steps.slice(track.steps)) {
     const spans = mapSpans(track.root, track.spans, (root, position, assoc) =>
-      step.change.mapPosition(position, {
+      stepChange.mapPosition(position, {
         association: assoc === 1 ? 'forward' : 'backward',
         ...(root === MAIN_ROOT_KEY ? {} : { root }),
       })
@@ -61,9 +71,10 @@ export const trackDraftSpans = (
 ): DraftTrack => {
   const track: DraftTrack = {
     builder,
+    epoch: builder.draftTrackResetEpoch,
     root,
     spans,
-    steps: builder.draftSteps.length,
+    steps: builder.draftTrackStepChanges.length,
   };
   const tracks = TRACKS.get(owner) ?? new Set<DraftTrack>();
 
@@ -141,8 +152,9 @@ export const moveDraftTracks = (
 
     if (spans) {
       track.builder = to;
+      track.epoch = to.draftTrackResetEpoch;
       track.spans = spans;
-      track.steps = to.draftSteps.length;
+      track.steps = to.draftTrackStepChanges.length;
     } else {
       track.builder = null;
       tracks.delete(track);

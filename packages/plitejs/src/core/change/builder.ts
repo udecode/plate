@@ -480,6 +480,10 @@ export type DraftCheckpoint = Readonly<{
     }>;
   }>;
   indexedAfter: ReadonlyMap<string, DocumentIndex>;
+  lastFlushedBeforeStep: Readonly<{
+    accumulated: DocumentChange;
+    pending: readonly DocumentChange[];
+  }> | null;
   provenance: Readonly<{
     facts: DraftFacts | null;
   }> | null;
@@ -591,6 +595,8 @@ export class ChangeDraft {
   ) => void;
   private readonly v4Recorder = new V4BuilderRecorder();
   private changeRevisionCounter = 0;
+  private readonly draftTrackStepChangesLog: DocumentChange[] = [];
+  private draftTrackResetEpochCounter = 0;
   private lastFlushedBeforeStep: Readonly<{
     accumulated: DocumentChange;
     pending: readonly DocumentChange[];
@@ -730,6 +736,16 @@ export class ChangeDraft {
   /** Recorded semantic v4 steps for this draft when available. @internal */
   get v4Steps(): readonly V4Step[] | null {
     return this.v4Recorder.recorded;
+  }
+
+  /** Append-only step change log for `draft-track` (survives cancel-out resets). @internal */
+  get draftTrackStepChanges(): readonly DocumentChange[] {
+    return this.draftTrackStepChangesLog;
+  }
+
+  /** Monotonic epoch incremented only when `resume()` rewrites draft history. @internal */
+  get draftTrackResetEpoch(): number {
+    return this.draftTrackResetEpochCounter;
   }
 
   /** Monotonic O(1) counter incremented whenever a non-empty step lands. @internal */
@@ -912,8 +928,10 @@ export class ChangeDraft {
     const { projectionMark, recordMark, stepCount, validationCursor } =
       this.cursor;
 
+    const change = this.getAccumulated();
+
     return {
-      change: this.getAccumulated(),
+      change,
       changeRevision: this.changeRevisionCounter,
       cursor: {
         projectionMark: { ...projectionMark },
@@ -932,6 +950,12 @@ export class ChangeDraft {
         },
       },
       indexedAfter: this.indexedAfter(),
+      lastFlushedBeforeStep: this.lastFlushedBeforeStep
+        ? {
+            accumulated: this.lastFlushedBeforeStep.accumulated,
+            pending: [...this.lastFlushedBeforeStep.pending],
+          }
+        : null,
       provenance: this.provenance
         ? {
             facts: this.provenance.facts?.clone() ?? null,
@@ -951,8 +975,21 @@ export class ChangeDraft {
           v4Recorded: true,
         });
 
+    this.accumulated = checkpoint.change;
+    this.pendingAccumulated = [];
+    this.lastFlushedBeforeStep = checkpoint.lastFlushedBeforeStep
+      ? {
+          accumulated: checkpoint.lastFlushedBeforeStep.accumulated,
+          pending: [...checkpoint.lastFlushedBeforeStep.pending],
+        }
+      : null;
     this.appliedSteps.length = 0;
     this.appliedSteps.push(...checkpoint.steps);
+    this.draftTrackStepChangesLog.length = 0;
+    for (const s of checkpoint.steps) {
+      this.draftTrackStepChangesLog.push(s.change);
+    }
+    this.draftTrackResetEpochCounter += 1;
     this.changeRevisionCounter = checkpoint.changeRevision;
     this.cursor = {
       projectionMark: { ...checkpoint.cursor.projectionMark },
@@ -1140,6 +1177,7 @@ export class ChangeDraft {
 
   private land(step: DraftStep) {
     this.appliedSteps.push(step);
+    this.draftTrackStepChangesLog.push(step.change);
     this.cursor.stepCount = this.appliedSteps.length;
   }
 

@@ -29,7 +29,12 @@ import {
   collectAllValueElementIds,
   remintIntroducedV4Steps,
 } from '../../core/change/v4/ids';
-import { isEmptyRecordPropDelta } from '../../core/change/v4/record-delta';
+import {
+  applyRecordPropDelta,
+  composeRecordPropDeltas,
+  isEmptyRecordPropDelta,
+  stripOverriddenRecordPropDelta,
+} from '../../core/change/v4/record-delta';
 import {
   applyV4RecordSteps,
   filterDeltaByExpected,
@@ -38,6 +43,7 @@ import {
   readRecordWriteId,
 } from '../../core/change/v4/record-steps';
 import {
+  type V4RecordPropDelta,
   type V4Step,
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
@@ -50,13 +56,14 @@ import { isEditorLens } from '../../core/lens';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
   applyRecordCrdtOp,
+  compareRecordStamp,
   createRecordCrdtState,
   createRecordStamp,
   materializeRecordCrdtState,
   observeRecordSetRemovals,
-  type ObservedRecordSetRemovals,
   type RecordCrdtOp,
   type RecordCrdtState,
+  type RecordStamp,
 } from '../../core/record-crdt';
 import {
   getRecordSetVersion,
@@ -608,7 +615,6 @@ const extractRecordOpsFromChange = (
   setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>,
   currentDoc?: JsonEditorValue
 ): readonly RecordCrdtOp[] => {
-  const ops: RecordCrdtOp[] = [];
   const stamp = createRecordStamp(
     entry.lamport,
     entry.id.peer,
@@ -616,6 +622,11 @@ const extractRecordOpsFromChange = (
   );
   const steps = getV4RecordSteps(change);
   let checkedRecords = currentDoc ? getValueRecords(currentDoc) : undefined;
+  // Fold consecutive same-commit steps per `(recordSet, id)` before assigning
+  // the single commit stamp so same-stamp LWW/counter/set tie-breaking never
+  // discards intra-commit step order. Split safe-integer-overflowing counter
+  // increments into distinct `stepIndex` ops so BigInt counter sums stay exact.
+  const foldedByKey = new Map<string, RecordCrdtOp[]>();
 
   for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
     const step = steps[stepIndex];
@@ -628,6 +639,8 @@ const extractRecordOpsFromChange = (
     ) {
       continue;
     }
+    const opKey = JSON.stringify([step.recordSet, step.id]);
+
     if (step.action === 'put') {
       if (
         checkedRecords !== undefined &&
@@ -639,16 +652,18 @@ const extractRecordOpsFromChange = (
       }
       const setFields = setFieldsByRecordSet.get(step.recordSet);
 
-      ops.push({
-        action: 'put',
-        id: step.id,
-        record: cloneJson(step.record) as Readonly<
-          Record<string, EditorJsonValue>
-        >,
-        recordSet: step.recordSet,
-        ...(setFields && setFields.length > 0 ? { setFields } : {}),
-        stamp,
-      });
+      foldedByKey.set(opKey, [
+        {
+          action: 'put',
+          id: step.id,
+          record: cloneJson(step.record) as Readonly<
+            Record<string, EditorJsonValue>
+          >,
+          recordSet: step.recordSet,
+          ...(setFields && setFields.length > 0 ? { setFields } : {}),
+          stamp,
+        },
+      ]);
       if (checkedRecords !== undefined) {
         checkedRecords = applyV4RecordSteps(checkedRecords, [step]);
       }
@@ -674,18 +689,169 @@ const extractRecordOpsFromChange = (
         }
         effectiveDelta = filtered;
       }
+
+      const list = foldedByKey.get(opKey);
+      const firstOp = list?.[0];
       const observedSetRemovals =
         entry.observedSetRemovals?.[step.recordSet]?.[step.id];
 
-      ops.push({
-        action: 'patch',
-        delta: effectiveDelta,
-        id: step.id,
-        ...(observedSetRemovals ? { observedSetRemovals } : {}),
-        recordSet: step.recordSet,
-        stamp,
-        stepIndex,
-      });
+      if (firstOp?.action === 'drop') {
+        // Patch after drop in the same commit is a no-op against a dropped record.
+      } else if (firstOp?.action === 'put') {
+        const nextRecord = applyRecordPropDelta(firstOp.record, effectiveDelta);
+
+        foldedByKey.set(opKey, [
+          {
+            ...firstOp,
+            record: cloneJson(nextRecord) as Readonly<
+              Record<string, EditorJsonValue>
+            >,
+          },
+        ]);
+      } else if (list && list.length > 0) {
+        const nonIncDelta: V4RecordPropDelta = {
+          ...(effectiveDelta.add ? { add: effectiveDelta.add } : {}),
+          ...(effectiveDelta.remove ? { remove: effectiveDelta.remove } : {}),
+          ...(effectiveDelta.set ? { set: effectiveDelta.set } : {}),
+          ...(effectiveDelta.unset ? { unset: effectiveDelta.unset } : {}),
+        };
+        const nextList: Array<Extract<RecordCrdtOp, { action: 'patch' }>> = [];
+
+        if (!isEmptyRecordPropDelta(nonIncDelta)) {
+          const patchItems = list.filter(
+            (item): item is Extract<RecordCrdtOp, { action: 'patch' }> =>
+              item.action === 'patch'
+          );
+
+          if (patchItems.length > 0) {
+            const head = patchItems[0];
+            const composed = composeRecordPropDeltas(head.delta, nonIncDelta);
+
+            if (!isEmptyRecordPropDelta(composed)) {
+              nextList.push({
+                ...head,
+                delta: composed,
+                ...(observedSetRemovals
+                  ? { observedSetRemovals }
+                  : head.observedSetRemovals
+                    ? { observedSetRemovals: head.observedSetRemovals }
+                    : {}),
+                stepIndex,
+              });
+            }
+            for (let idx = 1; idx < patchItems.length; idx += 1) {
+              const tail = patchItems[idx];
+              const stripped = stripOverriddenRecordPropDelta(
+                tail.delta,
+                nonIncDelta
+              );
+
+              if (!isEmptyRecordPropDelta(stripped)) {
+                nextList.push({ ...tail, delta: stripped });
+              }
+            }
+          } else {
+            nextList.push({
+              action: 'patch',
+              delta: nonIncDelta,
+              id: step.id,
+              ...(observedSetRemovals ? { observedSetRemovals } : {}),
+              recordSet: step.recordSet,
+              stamp,
+              stepIndex,
+            });
+          }
+        } else {
+          for (const item of list) {
+            if (item.action === 'patch') nextList.push(item);
+          }
+        }
+
+        if (effectiveDelta.increment) {
+          const standaloneInc: Record<string, number> = {};
+
+          for (const [key, amount] of Object.entries(
+            effectiveDelta.increment
+          )) {
+            if (amount === 0) continue;
+
+            const primary = nextList[0];
+
+            if (
+              primary &&
+              (Object.hasOwn(primary.delta.set ?? {}, key) ||
+                primary.delta.unset?.includes(key) ||
+                Object.hasOwn(primary.delta.add ?? {}, key))
+            ) {
+              const composed = composeRecordPropDeltas(primary.delta, {
+                increment: { [key]: amount },
+              });
+
+              if (isEmptyRecordPropDelta(composed)) {
+                nextList.shift();
+              } else {
+                nextList[0] = { ...primary, delta: composed };
+              }
+              continue;
+            }
+
+            if (primary && Object.hasOwn(primary.delta.remove ?? {}, key)) {
+              const nextRemove = { ...primary.delta.remove };
+
+              delete nextRemove[key];
+              const { remove: _oldRemove, ...restDelta } = primary.delta;
+              const cleanedDelta: V4RecordPropDelta = {
+                ...restDelta,
+                ...(Object.keys(nextRemove).length > 0
+                  ? { remove: nextRemove }
+                  : {}),
+              };
+
+              if (isEmptyRecordPropDelta(cleanedDelta)) {
+                nextList.shift();
+              } else {
+                nextList[0] = { ...primary, delta: cleanedDelta };
+              }
+            }
+
+            // Never fold a standalone counter increment into an earlier pure
+            // increment op: distinct `stepIndex` slots preserve both net-zero
+            // absent-field materialization (`+1` then `-1` -> `0`) and exact
+            // BigInt summation across `MAX_SAFE_INTEGER` boundaries.
+            standaloneInc[key] = amount;
+          }
+
+          if (Object.keys(standaloneInc).length > 0) {
+            nextList.push({
+              action: 'patch',
+              delta: { increment: standaloneInc },
+              id: step.id,
+              recordSet: step.recordSet,
+              stamp,
+              stepIndex,
+            });
+          }
+        }
+
+        if (nextList.length === 0) {
+          foldedByKey.delete(opKey);
+        } else {
+          foldedByKey.set(opKey, nextList);
+        }
+      } else {
+        foldedByKey.set(opKey, [
+          {
+            action: 'patch',
+            delta: effectiveDelta,
+            id: step.id,
+            ...(observedSetRemovals ? { observedSetRemovals } : {}),
+            recordSet: step.recordSet,
+            stamp,
+            stepIndex,
+          },
+        ]);
+      }
+
       if (checkedRecords !== undefined) {
         checkedRecords = applyV4RecordSteps(checkedRecords, [
           { ...step, delta: effectiveDelta },
@@ -700,14 +866,31 @@ const extractRecordOpsFromChange = (
       ) {
         continue;
       }
-      ops.push({
-        action: 'drop',
-        id: step.id,
-        recordSet: step.recordSet,
-        stamp,
-      });
+      foldedByKey.set(opKey, [
+        {
+          action: 'drop',
+          id: step.id,
+          recordSet: step.recordSet,
+          stamp,
+        },
+      ]);
       if (checkedRecords !== undefined) {
         checkedRecords = applyV4RecordSteps(checkedRecords, [step]);
+      }
+    }
+  }
+
+  const ops: RecordCrdtOp[] = [];
+
+  for (const list of foldedByKey.values()) {
+    let slotIdx = 0;
+
+    for (const op of list) {
+      if (op.action === 'patch') {
+        ops.push({ ...op, stepIndex: slotIdx });
+        slotIdx += 1;
+      } else {
+        ops.push(op);
       }
     }
   }
@@ -2420,7 +2603,10 @@ export const createLocalOplog = (
       : undefined;
     const observedBySet: Record<
       string,
-      Record<string, ObservedRecordSetRemovals>
+      Record<
+        string,
+        Record<string, Record<string, Record<string, RecordStamp>>>
+      >
     > = {};
 
     for (const step of getV4RecordSteps(change)) {
@@ -2440,7 +2626,42 @@ export const createLocalOplog = (
 
       if (Object.keys(captured).length > 0) {
         observedBySet[step.recordSet] ??= {};
-        observedBySet[step.recordSet][step.id] = captured;
+        const setBucket = observedBySet[step.recordSet];
+        let perId = setBucket[step.id];
+
+        if (!perId) {
+          perId = {};
+          setBucket[step.id] = perId;
+        }
+
+        for (const [field, byMember] of Object.entries(captured)) {
+          let targetMembers = perId[field];
+
+          if (!targetMembers) {
+            targetMembers = {};
+            perId[field] = targetMembers;
+          }
+
+          for (const [memberKey, byWriter] of Object.entries(byMember)) {
+            let targetWriters = targetMembers[memberKey];
+
+            if (!targetWriters) {
+              targetWriters = {};
+              targetMembers[memberKey] = targetWriters;
+            }
+
+            for (const [writer, observedStamp] of Object.entries(byWriter)) {
+              const existing = targetWriters[writer];
+
+              if (
+                !existing ||
+                compareRecordStamp(observedStamp, existing) > 0
+              ) {
+                targetWriters[writer] = observedStamp;
+              }
+            }
+          }
+        }
       }
     }
 
@@ -2450,7 +2671,33 @@ export const createLocalOplog = (
             Object.fromEntries(
               Object.entries(observedBySet)
                 .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-                .map(([setName, byId]) => [setName, Object.freeze(byId)])
+                .map(([setName, byId]) => [
+                  setName,
+                  Object.freeze(
+                    Object.fromEntries(
+                      Object.entries(byId).map(([idKey, byField]) => [
+                        idKey,
+                        Object.freeze(
+                          Object.fromEntries(
+                            Object.entries(byField).map(([field, byMember]) => [
+                              field,
+                              Object.freeze(
+                                Object.fromEntries(
+                                  Object.entries(byMember).map(
+                                    ([memberKey, byWriter]) => [
+                                      memberKey,
+                                      Object.freeze(byWriter),
+                                    ]
+                                  )
+                                )
+                              ),
+                            ])
+                          )
+                        ),
+                      ])
+                    )
+                  ),
+                ])
             )
           )
         : undefined;

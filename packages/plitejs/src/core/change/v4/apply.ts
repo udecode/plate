@@ -1555,6 +1555,29 @@ export const applyV4Steps = <T extends JsonEditorValue>(
 ): T => {
   if (steps.length === 0) return value;
 
+  if (steps.every((step) => step.op === 'patch_record')) {
+    const sourceRecords = getValueRecords(value);
+    const nextRecords = applyV4RecordSteps(sourceRecords, steps);
+
+    if (nextRecords === sourceRecords) return value;
+
+    const out: Record<string, unknown> = {
+      ...(Object.hasOwn(value, 'meta') ? { meta: value.meta } : {}),
+    };
+
+    copyRoot(out, 'children', value, 'children');
+    if (value.roots !== undefined) {
+      out.roots = Object.isFrozen(value.roots)
+        ? value.roots
+        : copyRoots({}, value.roots);
+    }
+
+    withValueRecords(out, nextRecords);
+    showValueRecords(out, nextRecords);
+
+    return out as T;
+  }
+
   const state = createMutableV4State(value);
 
   for (const step of steps) {

@@ -90,7 +90,11 @@ export {
   canonicalJsonString,
 } from './core/canonical-digest';
 export { DocumentChange } from './core/document-change';
-export type { JsonEditorValue, JsonNode } from './core/document-change';
+export type {
+  DocumentChangeJson,
+  JsonEditorValue,
+  JsonNode,
+} from './core/document-change';
 export { definePluginCompartment } from './core/plugin-compartment';
 export type {
   PluginCompartment,

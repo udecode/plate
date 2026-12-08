@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 
+import { ChangeDraft } from '../src/core/change/builder';
 import {
   bindV4DocumentChange,
   createV4DocumentChange,
+  DocumentChange,
+  getAuthoritativeV4Steps,
+  getDocumentChangeLazyBefore,
   getV4Steps,
+  withDocumentChangeRecords,
 } from '../src/core/change/document-change';
 import {
   isElementNode,
@@ -20,11 +25,33 @@ import {
 import { invertV4Steps } from '../src/core/change/v4/invert';
 import { registerRootSourceIdLookup } from '../src/core/change/v4/lower';
 import {
+  rebaseDocFreeV4Steps,
   rebaseV4Changes,
   type V4RebaseResult,
 } from '../src/core/change/v4/rebase';
-import { V4_REGISTER_SET, type V4Step } from '../src/core/change/v4/types';
+import {
+  applyRecordPropDelta,
+  composeRecordPropDeltas,
+} from '../src/core/change/v4/record-delta';
+import {
+  applyPropDeltaToRecord,
+  assertV4Step,
+  invertPropDelta,
+  V4_REGISTER_SET,
+  type V4PropDelta,
+  type V4RecordPropDelta,
+  type V4Step,
+} from '../src/core/change/v4/types';
+import { settleDraftTrack, trackDraftSpans } from '../src/core/draft-track';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
+import {
+  applyRecordCrdtOp,
+  createRecordCrdtState,
+  createRecordStamp,
+  materializeRecordCrdtState,
+  mergeRecordCrdtState,
+} from '../src/core/record-crdt';
+import { EMPTY_RECORD_STORE, recordPut } from '../src/core/record-store';
 import { readCoreWork, resetCoreWork } from '../src/core/work';
 import { History, history } from '../src/history';
 import {
@@ -1154,6 +1181,57 @@ const generateRandomStep = (
     }
     case 13: {
       const wId = mint();
+
+      if (rng() < 0.45) {
+        const taskId = pick(rng, ['t1', 't2']);
+        const mode = rng();
+
+        if (mode < 0.25) {
+          return {
+            action: 'put',
+            id: taskId,
+            op: 'patch_record',
+            record: {
+              count: Math.floor(rng() * 5),
+              status: pick(rng, ['open', 'done']),
+              tags: [pick(rng, ['a', 'b'])],
+            },
+            recordSet: 'tasks',
+            writeId: wId,
+          };
+        }
+        if (mode < 0.4) {
+          return {
+            action: 'drop',
+            id: taskId,
+            op: 'patch_record',
+            recordSet: 'tasks',
+            writeId: wId,
+          };
+        }
+
+        const delta: V4RecordPropDelta =
+          mode < 0.6
+            ? { increment: { count: pick(rng, [-2, -1, 1, 2]) } }
+            : mode < 0.8
+              ? {
+                  add: { tags: [pick(rng, ['a', 'b', 'c'])] },
+                  remove: { tags: [pick(rng, ['b', 'c'])] },
+                }
+              : rng() < 0.5
+                ? { set: { status: pick(rng, ['open', 'wip', 'done']) } }
+                : { unset: ['status'] };
+
+        return {
+          action: 'patch',
+          delta,
+          id: taskId,
+          op: 'patch_record',
+          recordSet: 'tasks',
+          writeId: wId,
+        };
+      }
+
       const id = pick(rng, ['k1', 'k2']);
       const expected =
         rng() < 0.35 ? { expectedWriteId: pick(rng, ['w0', null]) } : {};
@@ -2391,6 +2469,834 @@ const checkRelapseInvariants = () => {
     /cannot be changed/,
     'set_props id mutation computeAfter:false must throw'
   );
+
+  // 6. invertPropDelta exact round-trip on scalar-to-set, empty-before unset+add,
+  //    empty array, non-canonical array, and same-delta add+remove.
+  const invertCases: ReadonlyArray<
+    readonly [string, Record<string, unknown>, V4PropDelta]
+  > = [
+    [
+      'scalar unset+add',
+      { tags: 'scalar' },
+      { add: { tags: ['c'] }, unset: ['tags'] },
+    ],
+    ['empty-before unset+add', {}, { add: { tags: ['c'] }, unset: ['tags'] }],
+    [
+      'scalar set+add',
+      { tags: 'scalar' },
+      { add: { tags: ['c'] }, set: { tags: ['b'] } },
+    ],
+    ['empty array add', { tags: [] }, { add: { tags: ['x'] } }],
+    ['empty array remove', { tags: [] }, { remove: { tags: ['x'] } }],
+    [
+      'non-canonical array add',
+      { tags: ['z', 'a', 'a'] },
+      { add: { tags: ['b'] } },
+    ],
+    [
+      'same-delta add+remove',
+      { tags: ['a'] },
+      { add: { tags: ['b'] }, remove: { tags: ['b'] } },
+    ],
+  ];
+
+  for (const [label, beforeRec, delta] of invertCases) {
+    const afterRec = applyPropDeltaToRecord(beforeRec, delta);
+    const inv = invertPropDelta(beforeRec, delta);
+    const restored = applyPropDeltaToRecord(afterRec, inv);
+
+    assert.deepEqual(
+      restored,
+      beforeRec,
+      `invertPropDelta round-trip failed for ${label}`
+    );
+  }
+
+  // 7. composeRecordPropDeltas sequential equivalence + single-clause wire validity.
+  const composeCases: ReadonlyArray<
+    readonly [
+      string,
+      Record<string, unknown>,
+      V4RecordPropDelta,
+      V4RecordPropDelta,
+    ]
+  > = [
+    [
+      'set+add in second',
+      { tags: ['a'] },
+      {},
+      { add: { tags: ['c'] }, set: { tags: ['b'] } },
+    ],
+    [
+      'unset+add in second',
+      { tags: 'scalar' },
+      { set: { tags: 'mid' } },
+      { add: { tags: ['c'] }, unset: ['tags'] },
+    ],
+    [
+      'unset+empty-add in second',
+      { tags: ['a'] },
+      { unset: ['tags'] },
+      { add: { tags: [] } },
+    ],
+    [
+      'set+increment across steps',
+      { count: 1 },
+      { set: { count: 10 } },
+      { increment: { count: 3 } },
+    ],
+    [
+      'unset+increment across steps',
+      { count: 5 },
+      { unset: ['count'] },
+      { increment: { count: 2 } },
+    ],
+    [
+      'add then remove same member (populated)',
+      { tags: ['x'] },
+      { add: { tags: ['a'] } },
+      { remove: { tags: ['a'] } },
+    ],
+    [
+      'add then remove same member (absent field creates empty array)',
+      {},
+      { add: { tags: ['a'] } },
+      { remove: { tags: ['a'] } },
+    ],
+    [
+      'multi-clause first set+add with empty second',
+      {},
+      { add: { tags: ['b'] }, set: { tags: ['a'] } },
+      {},
+    ],
+    [
+      'multi-clause first set+increment with empty second',
+      {},
+      { increment: { count: 2 }, set: { count: 5 } },
+      {},
+    ],
+    [
+      'add then increment collapses to scalar set',
+      { x: ['seed'] },
+      { add: { x: ['a'] } },
+      { increment: { x: 4 } },
+    ],
+    [
+      'empty add then increment collapses to scalar set',
+      { x: ['seed'] },
+      { add: { x: [] } },
+      { increment: { x: 5 } },
+    ],
+  ];
+
+  for (const [label, rec, d1, d2] of composeCases) {
+    const seq = applyRecordPropDelta(applyRecordPropDelta(rec, d1), d2);
+    const composed = composeRecordPropDeltas(d1, d2);
+    const combined = applyRecordPropDelta(rec, composed);
+
+    assert.deepEqual(
+      combined,
+      seq,
+      `composeRecordPropDeltas mismatch for ${label}`
+    );
+    if (Object.keys(composed).length > 0) {
+      assertV4Step({
+        action: 'patch',
+        delta: composed,
+        id: 'r1',
+        op: 'patch_record',
+        recordSet: 'tasks',
+        writeId: 'w-check',
+      });
+    }
+  }
+
+  // 8. set_props unset+set vs add TP-1 convergence & format_text(remove) x insert_text(scalar / empty-array marks).
+  assertDiamondConverges(
+    'relapse set_props unset+set vs add',
+    { children: [p('p1', 'ab', { tags: ['seed'] })] },
+    [{ id: 'p1', op: 'set_props', set: { tags: ['a'] }, unset: ['tags'] }],
+    [{ add: { tags: ['b'] }, id: 'p1', op: 'set_props' }]
+  );
+  assertDiamondConverges(
+    'relapse format_text remove vs insert_text scalar mark',
+    { children: [p('p1', [{ tags: ['a'], text: 'ab' }])] },
+    [
+      {
+        length: 2,
+        offset: 0,
+        op: 'format_text',
+        remove: { tags: ['a'] },
+        target: 'p1',
+      },
+    ],
+    [
+      {
+        marks: { tags: 'scalar' },
+        offset: 1,
+        op: 'insert_text',
+        target: 'p1',
+        text: 'X',
+      },
+    ]
+  );
+  assertDiamondConverges(
+    'relapse format_text remove vs insert_text empty-array mark',
+    { children: [p('p1', [{ tags: ['a'], text: 'ab' }])] },
+    [
+      {
+        length: 2,
+        offset: 0,
+        op: 'format_text',
+        remove: { tags: ['a'] },
+        target: 'p1',
+      },
+    ],
+    [
+      {
+        marks: { tags: [] },
+        offset: 1,
+        op: 'insert_text',
+        target: 'p1',
+        text: 'X',
+      },
+    ]
+  );
+  assertDiamondConverges(
+    'relapse format_text remove vs insert_text unsorted array mark',
+    { children: [p('p1', [{ tags: ['a'], text: 'ab' }])] },
+    [
+      {
+        length: 2,
+        offset: 0,
+        op: 'format_text',
+        remove: { tags: ['c'] },
+        target: 'p1',
+      },
+    ],
+    [
+      {
+        marks: { tags: ['b', 'a'] },
+        offset: 1,
+        op: 'insert_text',
+        target: 'p1',
+        text: 'X',
+      },
+    ]
+  );
+
+  // 9. RecordCrdt parity: same-op add+remove, same-op set+increment (idempotent),
+  //    stale counter vs tombstoned set, pre-set counter non-double-count, and drop->add->increment liveness.
+  {
+    const s1 = createRecordStamp(1, 'a', 0);
+    const s2 = createRecordStamp(2, 'a', 0);
+    const s3 = createRecordStamp(3, 'a', 0);
+    const s4 = createRecordStamp(4, 'a', 0);
+
+    // Same-op add+remove matches applyRecordPropDelta (`[]`, not `['a']`).
+    let st = createRecordCrdtState();
+    st = applyRecordCrdtOp(st, {
+      action: 'put',
+      id: 'r1',
+      record: { tags: ['x'] },
+      recordSet: 't',
+      setFields: ['tags'],
+      stamp: s1,
+    });
+    st = applyRecordCrdtOp(st, {
+      action: 'patch',
+      delta: { add: { tags: ['a'] }, remove: { tags: ['a'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    assert.deepEqual(materializeRecordCrdtState(st).t?.r1?.tags, ['x']);
+
+    // Same-op set+increment folds into scalar and is structurally idempotent.
+    const sameOpState = applyRecordCrdtOp(createRecordCrdtState(), {
+      action: 'patch',
+      delta: { increment: { n: 2 }, set: { n: 10 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s1,
+    });
+    assert.equal(materializeRecordCrdtState(sameOpState).t?.r1?.n, 12);
+    assert.deepEqual(
+      mergeRecordCrdtState(sameOpState, sameOpState),
+      sameOpState
+    );
+
+    // Tombstoned set blocks stale counter resurrection; later increment counts only post-set deltas.
+    let cs = createRecordCrdtState();
+    cs = applyRecordCrdtOp(cs, {
+      action: 'put',
+      id: 'r1',
+      record: {},
+      recordSet: 't',
+      stamp: s1,
+    });
+    cs = applyRecordCrdtOp(cs, {
+      action: 'patch',
+      delta: { increment: { x: 3 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s1,
+    });
+    cs = applyRecordCrdtOp(cs, {
+      action: 'patch',
+      delta: { add: { x: ['a'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    cs = applyRecordCrdtOp(cs, {
+      action: 'patch',
+      delta: { remove: { x: ['a'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s3,
+    });
+    assert.deepEqual(materializeRecordCrdtState(cs).t?.r1?.x, []);
+    cs = applyRecordCrdtOp(cs, {
+      action: 'patch',
+      delta: { increment: { x: 1 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s4,
+    });
+    assert.equal(materializeRecordCrdtState(cs).t?.r1?.x, 1);
+
+    // Record revived by `add` after `drop` stays alive when a newer `increment` wins that field.
+    let rs = createRecordCrdtState();
+    rs = applyRecordCrdtOp(rs, {
+      action: 'put',
+      id: 'r1',
+      record: { k: ['init'] },
+      recordSet: 't',
+      setFields: ['k'],
+      stamp: s1,
+    });
+    rs = applyRecordCrdtOp(rs, {
+      action: 'drop',
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    rs = applyRecordCrdtOp(rs, {
+      action: 'patch',
+      delta: { add: { k: ['a'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s3,
+    });
+    rs = applyRecordCrdtOp(rs, {
+      action: 'patch',
+      delta: { increment: { k: 3 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s4,
+    });
+    assert.equal(materializeRecordCrdtState(rs).t?.r1?.k, 3);
+
+    // Tombstoned add after `drop` MUST NOT resurrect a dropped record on later `increment`.
+    const s5 = createRecordStamp(5, 'a', 0);
+    let deadDrop = createRecordCrdtState();
+    deadDrop = applyRecordCrdtOp(deadDrop, {
+      action: 'put',
+      id: 'r1',
+      record: { tags: ['init'] },
+      recordSet: 't',
+      setFields: ['tags'],
+      stamp: s1,
+    });
+    deadDrop = applyRecordCrdtOp(deadDrop, {
+      action: 'drop',
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    deadDrop = applyRecordCrdtOp(deadDrop, {
+      action: 'patch',
+      delta: { add: { tags: ['x'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s3,
+    });
+    deadDrop = applyRecordCrdtOp(deadDrop, {
+      action: 'patch',
+      delta: { remove: { tags: ['x'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s4,
+    });
+    deadDrop = applyRecordCrdtOp(deadDrop, {
+      action: 'patch',
+      delta: { increment: { tags: 1 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s5,
+    });
+    assert.equal(
+      materializeRecordCrdtState(deadDrop).t?.r1,
+      undefined,
+      'tombstoned add after drop must not resurrect dropped record on increment'
+    );
+
+    // Orphan untagged remove on a scalar/unset counter field must never wipe out live counter.
+    let staleRem = createRecordCrdtState();
+    staleRem = applyRecordCrdtOp(staleRem, {
+      action: 'put',
+      id: 'r1',
+      record: { x: 10 },
+      recordSet: 't',
+      stamp: s1,
+    });
+    staleRem = applyRecordCrdtOp(staleRem, {
+      action: 'patch',
+      delta: { increment: { x: 5 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    staleRem = applyRecordCrdtOp(staleRem, {
+      action: 'patch',
+      delta: { remove: { x: ['a'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s3,
+    });
+    assert.equal(materializeRecordCrdtState(staleRem).t?.r1?.x, 15);
+
+    let unsetRem = createRecordCrdtState();
+    unsetRem = applyRecordCrdtOp(unsetRem, {
+      action: 'put',
+      id: 'r1',
+      record: { x: ['a'] },
+      recordSet: 't',
+      setFields: ['x'],
+      stamp: s1,
+    });
+    unsetRem = applyRecordCrdtOp(unsetRem, {
+      action: 'patch',
+      delta: { unset: ['x'] },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    unsetRem = applyRecordCrdtOp(unsetRem, {
+      action: 'patch',
+      delta: { increment: { x: 5 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s3,
+    });
+    unsetRem = applyRecordCrdtOp(unsetRem, {
+      action: 'patch',
+      delta: { remove: { x: ['a'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s4,
+    });
+    assert.equal(materializeRecordCrdtState(unsetRem).t?.r1?.x, 5);
+
+    // Empty-add + remove (`setTouchStamp`) creates `[]` on absent field and preserves existing members.
+    let touchAbsent = createRecordCrdtState();
+    touchAbsent = applyRecordCrdtOp(touchAbsent, {
+      action: 'put',
+      id: 'r1',
+      record: {},
+      recordSet: 't',
+      stamp: s1,
+    });
+    touchAbsent = applyRecordCrdtOp(touchAbsent, {
+      action: 'patch',
+      delta: { add: { tags: [] }, remove: { tags: ['x'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    assert.deepEqual(materializeRecordCrdtState(touchAbsent).t?.r1?.tags, []);
+
+    // Same-op remove + increment on set field collapses to scalar increment (`5`),
+    // matching applyRecordPropDelta.
+    let remInc = createRecordCrdtState();
+    remInc = applyRecordCrdtOp(remInc, {
+      action: 'put',
+      id: 'r1',
+      record: { k: ['a', 'b'] },
+      recordSet: 't',
+      setFields: ['k'],
+      stamp: s1,
+    });
+    remInc = applyRecordCrdtOp(remInc, {
+      action: 'patch',
+      delta: { increment: { k: 5 }, remove: { k: ['a'] } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    assert.equal(materializeRecordCrdtState(remInc).t?.r1?.k, 5);
+
+    // Concurrent drop + reviving scalar set followed by unset + increment keeps record alive.
+    let reviveUnset = createRecordCrdtState();
+    reviveUnset = applyRecordCrdtOp(reviveUnset, {
+      action: 'put',
+      id: 'r1',
+      record: { label: 'a' },
+      recordSet: 't',
+      stamp: s1,
+    });
+    reviveUnset = applyRecordCrdtOp(reviveUnset, {
+      action: 'drop',
+      id: 'r1',
+      recordSet: 't',
+      stamp: s2,
+    });
+    reviveUnset = applyRecordCrdtOp(reviveUnset, {
+      action: 'patch',
+      delta: { set: { label: 'b' } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s3,
+    });
+    reviveUnset = applyRecordCrdtOp(reviveUnset, {
+      action: 'patch',
+      delta: { unset: ['label'] },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s4,
+    });
+    assert.deepEqual(materializeRecordCrdtState(reviveUnset).t?.r1, {});
+    reviveUnset = applyRecordCrdtOp(reviveUnset, {
+      action: 'patch',
+      delta: { increment: { likes: 5 } },
+      id: 'r1',
+      recordSet: 't',
+      stamp: s5,
+    });
+    assert.deepEqual(materializeRecordCrdtState(reviveUnset).t?.r1, {
+      likes: 5,
+    });
+
+    // Randomized property fuzzing for invertPropDelta, composeRecordPropDeltas, and RecordCrdt lattice laws.
+    const fuzzCount = light ? 200 : 600;
+    const rngNext = makeRng(20_261_208);
+    const rng = {
+      int: (max: number) => Math.floor(rngNext() * max),
+      next: rngNext,
+    };
+    const items = ['a', 'b', 'c'] as const;
+    const pickItems = () => items.filter(() => rng.next() < 0.5);
+
+    for (let i = 0; i < fuzzCount; i += 1) {
+      // (a) invertPropDelta round-trip across absent / empty / unsorted / scalar / canonical sets.
+      const baseTagChoice = rng.int(6);
+      const baseNode: Record<string, unknown> =
+        baseTagChoice === 0
+          ? {}
+          : baseTagChoice === 1
+            ? { tags: [] }
+            : baseTagChoice === 2
+              ? { tags: ['b', 'a'] }
+              : baseTagChoice === 3
+                ? { tags: ['a', 'a'] }
+                : baseTagChoice === 4
+                  ? { tags: ['a', 'c'] }
+                  : { tags: 'scalar' };
+      const deltaKind = rng.int(4);
+      const delta: V4PropDelta =
+        deltaKind === 0
+          ? { set: { tags: rng.int(2) === 0 ? 's2' : pickItems() } }
+          : deltaKind === 1
+            ? { unset: ['tags'] }
+            : baseTagChoice === 5
+              ? { set: { tags: pickItems() } }
+              : deltaKind === 2
+                ? { add: { tags: pickItems() } }
+                : { add: { tags: pickItems() }, remove: { tags: pickItems() } };
+      const afterNode = applyPropDeltaToRecord(baseNode, delta);
+      const invDelta = invertPropDelta(baseNode, delta);
+      const restored = applyPropDeltaToRecord(afterNode, invDelta);
+
+      assert.deepEqual(
+        restored,
+        baseNode,
+        `invertPropDelta fuzz seed ${i} failed`
+      );
+
+      // (b) composeRecordPropDeltas equivalence + assertV4Step validity.
+      const baseRec: Record<string, unknown> =
+        rng.int(3) === 0
+          ? {}
+          : rng.int(2) === 0
+            ? { n: rng.int(10) - 5, tags: pickItems() }
+            : { tags: [] };
+      const mkRecDelta = (allowIncOnTags: boolean): V4RecordPropDelta => {
+        const k = rng.int(5);
+
+        if (k === 0) return { set: { tags: pickItems() } };
+        if (k === 1) return { unset: ['tags'] };
+        if (k === 2) return { add: { tags: pickItems() } };
+        if (k === 3) {
+          return { add: { tags: pickItems() }, remove: { tags: pickItems() } };
+        }
+        if (allowIncOnTags) {
+          const amt = rng.int(2) === 0 ? 3 : -2;
+
+          return { increment: { n: amt } };
+        }
+
+        return { remove: { tags: pickItems() } };
+      };
+      const d1 = mkRecDelta(true);
+      const d2 = mkRecDelta(true);
+      const seq = applyRecordPropDelta(applyRecordPropDelta(baseRec, d1), d2);
+      const comp = composeRecordPropDeltas(d1, d2);
+      const comb = applyRecordPropDelta(baseRec, comp);
+
+      assert.deepEqual(
+        comb,
+        seq,
+        `composeRecordPropDeltas fuzz seed ${i} failed`
+      );
+      if (Object.keys(comp).length > 0) {
+        assertV4Step({
+          action: 'patch',
+          delta: comp,
+          id: 'r1',
+          op: 'patch_record',
+          recordSet: 't',
+          writeId: 'wf',
+        });
+      }
+
+      // (c) RecordCrdt 3-replica join commutativity/associativity/idempotence.
+      const mkOp = (peer: string, clock: number) => {
+        const stamp = createRecordStamp(clock, peer, 0);
+        const kind = rng.int(6);
+
+        if (kind === 0) {
+          return {
+            action: 'put' as const,
+            id: 'r1',
+            record: rng.int(2) === 0 ? { x: 2 } : { x: ['a'] },
+            recordSet: 't',
+            stamp,
+          };
+        }
+        if (kind === 1) {
+          return { action: 'drop' as const, id: 'r1', recordSet: 't', stamp };
+        }
+        if (kind === 2) {
+          return {
+            action: 'patch' as const,
+            delta: { increment: { x: rng.int(2) === 0 ? 2 : -1 } },
+            id: 'r1',
+            recordSet: 't',
+            stamp,
+          };
+        }
+        if (kind === 3) {
+          return {
+            action: 'patch' as const,
+            delta: { add: { x: pickItems() } },
+            id: 'r1',
+            recordSet: 't',
+            stamp,
+          };
+        }
+        if (kind === 4) {
+          return {
+            action: 'patch' as const,
+            delta: { remove: { x: pickItems() } },
+            id: 'r1',
+            recordSet: 't',
+            stamp,
+          };
+        }
+
+        return {
+          action: 'patch' as const,
+          delta: { unset: ['x'] },
+          id: 'r1',
+          recordSet: 't',
+          stamp,
+        };
+      };
+      const opA = mkOp('p1', 1 + rng.int(4));
+      const opB = mkOp('p2', 1 + rng.int(4));
+      const opC = mkOp('p3', 1 + rng.int(4));
+      const sA = applyRecordCrdtOp(createRecordCrdtState(), opA);
+      const sB = applyRecordCrdtOp(createRecordCrdtState(), opB);
+      const sC = applyRecordCrdtOp(createRecordCrdtState(), opC);
+      const leftAssoc = mergeRecordCrdtState(mergeRecordCrdtState(sA, sB), sC);
+      const rightAssoc = mergeRecordCrdtState(sA, mergeRecordCrdtState(sB, sC));
+      const reversed = mergeRecordCrdtState(mergeRecordCrdtState(sC, sB), sA);
+
+      assert.deepEqual(leftAssoc, rightAssoc);
+      assert.deepEqual(leftAssoc, reversed);
+      assert.deepEqual(mergeRecordCrdtState(leftAssoc, leftAssoc), leftAssoc);
+      assert.deepEqual(
+        materializeRecordCrdtState(leftAssoc),
+        materializeRecordCrdtState(reversed)
+      );
+    }
+  }
+
+  // 10. Pure patch_record rebase O(1) tree-work gate (v4RebaseIndexedNodes === 0) + rebaseDocFreeV4Steps keepEqualEdits guard.
+  {
+    const bigDoc: JsonEditorValue = {
+      children: Array.from({ length: 1000 }, (_, i) => p(`b${i}`, `line ${i}`)),
+      records: { tasks: { r1: { count: 1 } } },
+    };
+    const recA: V4Step[] = [
+      {
+        action: 'patch',
+        delta: { increment: { count: 2 } },
+        id: 'r1',
+        op: 'patch_record',
+        recordSet: 'tasks',
+        writeId: 'wa',
+      },
+    ];
+    const recB: V4Step[] = [
+      {
+        action: 'patch',
+        delta: { increment: { count: 3 } },
+        id: 'r1',
+        op: 'patch_record',
+        recordSet: 'tasks',
+        writeId: 'wb',
+      },
+    ];
+
+    resetCoreWork();
+    const resNoAfter = rebaseV4Changes(bigDoc, recA, recB, {
+      computeAfter: false,
+    });
+    const workNoAfter = readCoreWork().v4RebaseIndexedNodes;
+    resetCoreWork();
+    const resWithAfter = rebaseV4Changes(bigDoc, recA, recB);
+    const workWithAfter = readCoreWork().v4RebaseIndexedNodes;
+
+    assert.equal(resNoAfter.ok, true);
+    assert.equal(resWithAfter.ok, true);
+    assert.equal(
+      workNoAfter,
+      0,
+      `pure patch_record computeAfter:false indexed ${workNoAfter} nodes`
+    );
+    assert.equal(
+      workWithAfter,
+      0,
+      `pure patch_record computeAfter:true indexed ${workWithAfter} nodes`
+    );
+    assert.equal(
+      rebaseDocFreeV4Steps(
+        [
+          {
+            marks: { bold: true },
+            offset: 0,
+            op: 'insert_text',
+            target: 'b0',
+            text: 'a',
+          },
+        ],
+        [{ offset: 0, op: 'insert_text', target: 'b0', text: 'b' }],
+        { keepEqualEdits: true }
+      ),
+      null,
+      'rebaseDocFreeV4Steps must return null when keepEqualEdits is true'
+    );
+  }
+
+  // 11. DocumentChange.fromJSON(change.toJSON()).invert(seed) step-order parity + lazyBefore preservation + authoritative preservation.
+  {
+    const beforeDoc: JsonEditorValue = {
+      children: [p('p1', 'hello'), p('p2', 'world')],
+    };
+    const afterDoc: JsonEditorValue = {
+      children: [
+        { children: [p('p1', 'hello')], id: 'q1', type: 'blockquote' },
+        p('p3', 'replaced'),
+      ],
+    };
+    const liveChange = DocumentChange.between(beforeDoc, afterDoc);
+    const liveInv = liveChange.invert(beforeDoc);
+
+    assert.equal(getDocumentChangeLazyBefore(liveInv), afterDoc);
+    const roundTripped = DocumentChange.fromJSON(liveChange.toJSON());
+    const jsonInv = roundTripped.invert(beforeDoc);
+
+    assert.deepEqual(
+      getV4Steps(liveInv),
+      getV4Steps(jsonInv),
+      'live invert and fromJSON invert must produce identical step order'
+    );
+    assert.ok(docsEqualWithIds(liveInv.apply(afterDoc), beforeDoc));
+
+    const nonAuth = createV4DocumentChange(
+      [{ offset: 0, op: 'insert_text', target: 'p1', text: 'x' }],
+      { authoritative: false }
+    );
+    const withRecs = withDocumentChangeRecords(
+      nonAuth,
+      recordPut(EMPTY_RECORD_STORE, 'notes', 'n1', { ok: true })
+    );
+
+    assert.equal(getAuthoritativeV4Steps(nonAuth), null);
+    assert.equal(getAuthoritativeV4Steps(withRecs), null);
+  }
+
+  // 12. ChangeDraft checkpoint/resume changeBeforeLastStep + draft-track cancel-out & resume invalidation.
+  {
+    const start: JsonEditorValue = { children: [p('p1', 'abc')] };
+    const draft = new ChangeDraft(start);
+
+    draft.insertText('main', [0, 0], 0, 'X');
+    const afterFirst = draft.value;
+
+    draft.insertText('main', [0, 0], 0, 'Y');
+    const cp = draft.checkpoint();
+    const resumed = new ChangeDraft(start);
+
+    resumed.resume(cp);
+    assert.deepEqual(
+      resumed.changeBeforeLastStep().apply(start),
+      afterFirst,
+      'resume(checkpoint) must preserve changeBeforeLastStep()'
+    );
+
+    const owner = {};
+    const cancelDraft = new ChangeDraft({ children: [p('p1', 'hello')] });
+
+    cancelDraft.insertText('main', [0, 0], 0, 'XX');
+    // Token positions for paragraph("XXhello"): 0=<p>, 1=<t>, 2='X', 3='X', 4='h', 5='e', 6='l', 7='l', 8='o'
+    const track = trackDraftSpans(owner, cancelDraft, 'main', [
+      { from: 5, to: 7 },
+    ]);
+
+    // Removing `"XX"` cancels the accumulated draft back to empty.
+    cancelDraft.removeText('main', [0, 0], 0, 'XX');
+    cancelDraft.insertText('main', [0, 0], 0, 'Y');
+    assert.deepEqual(
+      settleDraftTrack(track),
+      [{ from: 4, to: 6 }],
+      'draft-track must map spans through cancel-out step instead of skipping it'
+    );
+
+    const cancelCp = cancelDraft.checkpoint();
+    const trackBeforeResume = trackDraftSpans(owner, cancelDraft, 'main', [
+      { from: 4, to: 6 },
+    ]);
+
+    cancelDraft.resume(cancelCp);
+    assert.equal(
+      settleDraftTrack(trackBeforeResume),
+      null,
+      'draft-track must invalidate when resume(checkpoint) rewrites draft history'
+    );
+  }
 };
 
 const roomFuzzCount = light ? 20 : 60;
@@ -2407,5 +3313,5 @@ const editorUndo = runShippedEditorUndoOracle(editorFuzzCount);
 const elapsedMs = Math.round(performance.now() - t0);
 
 console.log(
-  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=14 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
+  `[v4-intent-oracle] PASS in ${elapsedMs}ms | pinned=10 | relapseGuards=25 | matrix14x14=${matrix.pairsChecked} (${matrix.converged} converged, ${matrix.escalated} escalated) | fuzz=${seedCount} (${fuzz.converged} converged, ${fuzz.escalated} escalated) | roomTakeBack=${roomTakeBack.checked} (${roomTakeBack.accepted} accepted, ${roomTakeBack.refused} refused) | editorUndo=${editorUndo.checked}`
 );

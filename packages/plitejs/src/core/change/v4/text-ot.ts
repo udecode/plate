@@ -1,4 +1,4 @@
-import { cloneJson, type JsonRecord } from '../json';
+import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import type { GridSchemaSpec } from './grid';
 import {
   applyPropDeltaToRecord,
@@ -126,6 +126,7 @@ export const stripOverriddenPropDelta = (
 
   if (a.unset) {
     for (const key of a.unset) {
+      if (Object.hasOwn(a.set ?? {}, key)) continue;
       if (bScalarKeys.has(key)) continue;
       if (bSetKeys.has(key)) {
         const added = b.add?.[key] ?? [];
@@ -136,7 +137,7 @@ export const stripOverriddenPropDelta = (
 
         if (
           remaining.length > 0 ||
-          (options.keepEmptySet && added.length > 0)
+          (options.keepEmptySet && Object.hasOwn(b.add ?? {}, key))
         ) {
           set[key] = remaining;
         } else {
@@ -275,14 +276,19 @@ const applyRemoveDeltaToMarks = (
   for (const [key, toRemove] of Object.entries(remove)) {
     const existing = next[key];
 
-    if (!Array.isArray(existing) || toRemove.length === 0) continue;
+    if (!Array.isArray(existing)) continue;
 
-    const remaining = subtractV4SetValues(existing, toRemove);
+    const remaining = normalizeV4SetValues(
+      subtractV4SetValues(existing, toRemove)
+    );
 
-    if (remaining.length === existing.length) continue;
-    changed = true;
-    if (remaining.length === 0) delete next[key];
-    else next[key] = normalizeV4SetValues(remaining);
+    if (remaining.length === 0) {
+      changed = true;
+      delete next[key];
+    } else if (!jsonEqual(remaining, existing)) {
+      changed = true;
+      next[key] = remaining;
+    }
   }
 
   if (!changed) return marks;
@@ -317,7 +323,27 @@ const splitFormatForEmbeddedInsert = (
     };
   }
 
-  const strippedMarks = applyRemoveDeltaToMarks(ins.marks, fmt.remove);
+  // Only stretch `remove` keys that are safe to apply across `ins.marks`
+  // (absent or array-valued on `ins`); split scalar-colliding keys around `ins`
+  // so applying `fmtPrime` after `ins` matches applying `insPrime` after `fmt`.
+  const stretchedRemove: Record<string, readonly unknown[]> = {};
+  const splitRemove: Record<string, readonly unknown[]> = {};
+
+  for (const [key, values] of Object.entries(fmt.remove ?? {})) {
+    const insMark = ins.marks?.[key];
+
+    if (insMark !== undefined && !Array.isArray(insMark)) {
+      splitRemove[key] = values;
+    } else {
+      stretchedRemove[key] = values;
+    }
+  }
+
+  const hasStretchedRemove = Object.keys(stretchedRemove).length > 0;
+  const hasSplitRemove = Object.keys(splitRemove).length > 0;
+  const strippedMarks = hasStretchedRemove
+    ? applyRemoveDeltaToMarks(ins.marks, stretchedRemove)
+    : ins.marks;
   const insPrime: Extract<V4Step, { op: 'insert_text' }> =
     strippedMarks === ins.marks
       ? ins
@@ -330,27 +356,38 @@ const splitFormatForEmbeddedInsert = (
             text: ins.text,
           };
 
-  if (!hasOther) {
+  if (!hasOther && !hasSplitRemove) {
     return {
       fmtPrime: [{ ...fmt, length: fmt.length + len, offset: fmt.offset }],
       insPrime,
     };
   }
 
-  const { remove: fmtRemove, ...rest } = fmt;
+  const { remove: _fmtRemove, ...rest } = fmt;
+  const splitPart: Extract<V4Step, { op: 'format_text' }> = {
+    ...rest,
+    ...(hasSplitRemove ? { remove: splitRemove } : {}),
+  };
+  const fmtPrime: Array<Extract<V4Step, { op: 'format_text' }>> = [];
+
+  if (hasOther || hasSplitRemove) {
+    fmtPrime.push(
+      { ...splitPart, length: leftLen, offset: fmt.offset },
+      { ...splitPart, length: rightLen, offset: ins.offset + len }
+    );
+  }
+  if (hasStretchedRemove) {
+    fmtPrime.push({
+      length: fmt.length + len,
+      offset: fmt.offset,
+      op: 'format_text',
+      remove: stretchedRemove,
+      target: fmt.target,
+    });
+  }
 
   return {
-    fmtPrime: [
-      { ...rest, length: leftLen, offset: fmt.offset },
-      { ...rest, length: rightLen, offset: ins.offset + len },
-      {
-        length: fmt.length + len,
-        offset: fmt.offset,
-        op: 'format_text',
-        remove: fmtRemove,
-        target: fmt.target,
-      },
-    ],
+    fmtPrime,
     insPrime,
   };
 };

@@ -109,22 +109,125 @@ export const stripOverriddenRecordPropDelta = (
   };
 };
 
+const normalizeRecordPropDelta = (
+  delta: V4RecordPropDelta
+): V4RecordPropDelta => {
+  const set: JsonRecord = delta.set ? cloneJson(delta.set) : {};
+  const unset = new Set<string>(delta.unset);
+  const add: Record<string, unknown[]> = {};
+  const remove: Record<string, unknown[]> = {};
+  const increment: Record<string, number> = {};
+
+  for (const key of Object.keys(set)) unset.delete(key);
+
+  const scalarKeys = new Set<string>([...Object.keys(set), ...unset]);
+
+  for (const key of scalarKeys) {
+    const addValues =
+      delta.add && Object.hasOwn(delta.add, key) ? delta.add[key] : undefined;
+    const removeValues =
+      delta.remove && Object.hasOwn(delta.remove, key)
+        ? delta.remove[key]
+        : undefined;
+    const incAmount =
+      delta.increment && Object.hasOwn(delta.increment, key)
+        ? delta.increment[key]
+        : undefined;
+
+    if (
+      addValues === undefined &&
+      removeValues === undefined &&
+      (incAmount === undefined || incAmount === 0)
+    ) {
+      continue;
+    }
+
+    const baseRec: JsonRecord = Object.hasOwn(set, key)
+      ? { [key]: set[key] }
+      : {};
+    const applied = applyRecordPropDelta(baseRec, {
+      ...(addValues !== undefined ? { add: { [key]: addValues } } : {}),
+      ...(removeValues !== undefined
+        ? { remove: { [key]: removeValues } }
+        : {}),
+      ...(incAmount !== undefined && incAmount !== 0
+        ? { increment: { [key]: incAmount } }
+        : {}),
+    });
+
+    if (Object.hasOwn(applied, key)) {
+      set[key] = applied[key];
+      unset.delete(key);
+    } else {
+      delete set[key];
+      unset.add(key);
+    }
+  }
+
+  const remainingSetKeys = new Set<string>([
+    ...Object.keys(delta.add ?? {}),
+    ...Object.keys(delta.remove ?? {}),
+  ]);
+
+  for (const key of remainingSetKeys) {
+    if (scalarKeys.has(key)) continue;
+
+    const hasAdd = Object.hasOwn(delta.add ?? {}, key);
+    const incAmount =
+      delta.increment && Object.hasOwn(delta.increment, key)
+        ? delta.increment[key]
+        : undefined;
+
+    if (hasAdd && incAmount !== undefined && incAmount !== 0) {
+      set[key] = incAmount;
+      continue;
+    }
+
+    const rem = normalizeV4SetValues(delta.remove?.[key] ?? []);
+    const added = normalizeV4SetValues(
+      subtractV4SetValues(delta.add?.[key] ?? [], rem)
+    );
+
+    if (hasAdd) add[key] = added;
+    if (rem.length > 0) remove[key] = rem;
+  }
+
+  if (delta.increment) {
+    for (const [key, amount] of Object.entries(delta.increment)) {
+      if (amount === 0 || scalarKeys.has(key) || Object.hasOwn(set, key)) {
+        continue;
+      }
+      increment[key] = amount;
+    }
+  }
+
+  return {
+    ...(Object.keys(add).length > 0 ? { add } : {}),
+    ...(Object.keys(increment).length > 0 ? { increment } : {}),
+    ...(Object.keys(remove).length > 0 ? { remove } : {}),
+    ...(Object.keys(set).length > 0 ? { set } : {}),
+    ...(unset.size > 0 ? { unset: [...unset].sort() } : {}),
+  };
+};
+
 /** Compose two sequential `V4RecordPropDelta` objects (`first` followed by `second`). */
 export const composeRecordPropDeltas = (
   first: V4RecordPropDelta,
   second: V4RecordPropDelta
 ): V4RecordPropDelta => {
-  const remainingFirst = stripOverriddenRecordPropDelta(first, second);
+  const normFirst = normalizeRecordPropDelta(first);
+  const normSecond = normalizeRecordPropDelta(second);
+  const remainingFirst = stripOverriddenRecordPropDelta(normFirst, normSecond);
   const set: JsonRecord = {
     ...(remainingFirst.set ? cloneJson(remainingFirst.set) : {}),
-    ...(second.set ? cloneJson(second.set) : {}),
+    ...(normSecond.set ? cloneJson(normSecond.set) : {}),
   };
   const unset = new Set<string>([
     ...(remainingFirst.unset ?? []),
-    ...(second.unset ?? []),
+    ...(normSecond.unset ?? []),
   ]);
 
-  for (const key of Object.keys(second.set ?? {})) unset.delete(key);
+  for (const key of Object.keys(normSecond.set ?? {})) unset.delete(key);
 
   const increment: Record<string, number> = {};
 
@@ -134,8 +237,8 @@ export const composeRecordPropDeltas = (
     }
   }
 
-  if (second.increment) {
-    for (const [key, amount] of Object.entries(second.increment)) {
+  if (normSecond.increment) {
+    for (const [key, amount] of Object.entries(normSecond.increment)) {
       if (amount === 0) continue;
 
       if (Object.hasOwn(set, key)) {
@@ -151,6 +254,10 @@ export const composeRecordPropDeltas = (
         set[key] = amount;
         continue;
       }
+      if (Object.hasOwn(normFirst.add ?? {}, key)) {
+        set[key] = amount;
+        continue;
+      }
 
       const combined = clampSafeIntSum(increment[key] ?? 0, amount);
 
@@ -162,10 +269,11 @@ export const composeRecordPropDeltas = (
   const add: Record<string, unknown[]> = {};
   const remove: Record<string, unknown[]> = {};
   const setKeys = new Set([
+    ...Object.keys(normFirst.add ?? {}),
     ...Object.keys(remainingFirst.add ?? {}),
     ...Object.keys(remainingFirst.remove ?? {}),
-    ...Object.keys(second.add ?? {}),
-    ...Object.keys(second.remove ?? {}),
+    ...Object.keys(normSecond.add ?? {}),
+    ...Object.keys(normSecond.remove ?? {}),
   ]);
 
   for (const key of setKeys) {
@@ -173,29 +281,32 @@ export const composeRecordPropDeltas = (
       Object.hasOwn(set, key) ||
       unset.has(key) ||
       Object.hasOwn(increment, key) ||
-      Object.hasOwn(second.set ?? {}, key) ||
-      second.unset?.includes(key) ||
-      Object.hasOwn(second.increment ?? {}, key)
+      Object.hasOwn(normSecond.set ?? {}, key) ||
+      normSecond.unset?.includes(key) ||
+      Object.hasOwn(normSecond.increment ?? {}, key)
     ) {
       continue;
     }
 
+    const hasAdd =
+      Object.hasOwn(normFirst.add ?? {}, key) ||
+      Object.hasOwn(normSecond.add ?? {}, key);
     const added = normalizeV4SetValues([
       ...subtractV4SetValues(
         remainingFirst.add?.[key] ?? [],
-        second.remove?.[key] ?? []
+        normSecond.remove?.[key] ?? []
       ),
-      ...(second.add?.[key] ?? []),
+      ...(normSecond.add?.[key] ?? []),
     ]);
     const removed = normalizeV4SetValues([
       ...subtractV4SetValues(
         remainingFirst.remove?.[key] ?? [],
-        second.add?.[key] ?? []
+        normSecond.add?.[key] ?? []
       ),
-      ...(second.remove?.[key] ?? []),
+      ...(normSecond.remove?.[key] ?? []),
     ]);
 
-    if (added.length > 0) add[key] = added;
+    if (added.length > 0 || hasAdd) add[key] = added;
     if (removed.length > 0) remove[key] = removed;
   }
 

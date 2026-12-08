@@ -427,7 +427,7 @@ export const filterDeltaByExpected = (
         kept.push(cloneJson(item));
       }
 
-      if (kept.length > 0) add[key] = kept;
+      if (kept.length > 0 || values.length === 0) add[key] = kept;
     }
   }
   if (delta.remove) {

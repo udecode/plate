@@ -590,34 +590,55 @@ export const pruneRecordCrdtCounterCell = (
 export const sumRecordCrdtCounterCell = (
   cell: RecordCrdtCounterCell,
   minExclusiveStamp: RecordStamp | null
-): Readonly<{ hasLiveSlot: boolean; sum: bigint }> => {
+): Readonly<{
+  hasLiveSlot: boolean;
+  maxLiveStamp: RecordStamp | null;
+  sum: bigint;
+}> => {
   let sum = 0n;
   let hasLiveSlot = false;
+  let maxLiveStamp: RecordStamp | null = null;
 
   for (const [slot, amount] of Object.entries(cell.positive)) {
+    const slotStamp = counterSlotStamp(slot);
+
     if (
       minExclusiveStamp !== null &&
-      compareRecordStamp(counterSlotStamp(slot), minExclusiveStamp) <= 0
+      compareRecordStamp(slotStamp, minExclusiveStamp) <= 0
     ) {
       continue;
     }
     if (Number.isSafeInteger(amount) && amount > 0) {
       sum += BigInt(amount);
       hasLiveSlot = true;
+      if (
+        maxLiveStamp === null ||
+        compareRecordStamp(slotStamp, maxLiveStamp) > 0
+      ) {
+        maxLiveStamp = slotStamp;
+      }
     }
   }
   for (const [slot, amount] of Object.entries(cell.negative)) {
+    const slotStamp = counterSlotStamp(slot);
+
     if (
       minExclusiveStamp !== null &&
-      compareRecordStamp(counterSlotStamp(slot), minExclusiveStamp) <= 0
+      compareRecordStamp(slotStamp, minExclusiveStamp) <= 0
     ) {
       continue;
     }
     if (Number.isSafeInteger(amount) && amount > 0) {
       sum -= BigInt(amount);
       hasLiveSlot = true;
+      if (
+        maxLiveStamp === null ||
+        compareRecordStamp(slotStamp, maxLiveStamp) > 0
+      ) {
+        maxLiveStamp = slotStamp;
+      }
     }
   }
 
-  return { hasLiveSlot, sum };
+  return { hasLiveSlot, maxLiveStamp, sum };
 };

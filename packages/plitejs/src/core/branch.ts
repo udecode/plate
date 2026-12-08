@@ -43,14 +43,27 @@ import {
   getV4RecordSteps,
   getV4Steps,
 } from './change/document-change';
-import { jsonEqual } from './change/json';
+import { cloneJson, isRecord, jsonEqual } from './change/json';
+import { applyV4RecordSteps } from './change/v4/apply';
 import { extractV4Between } from './change/v4/extract';
 import { gridSchemaSpecOf } from './change/v4/grid';
 import {
   collectAllValueElementIds,
   remintIntroducedV4Steps,
 } from './change/v4/ids';
-import { V4_RECORD_META_SET, V4_REGISTER_SET } from './change/v4/types';
+import { rebaseV4Changes } from './change/v4/rebase';
+import {
+  readRecordFieldWriteId,
+  readRecordWriteId,
+} from './change/v4/record-steps';
+import {
+  subtractV4SetValues,
+  type V4RecordPropDelta,
+  type V4RecordStep,
+  type V4Step,
+  V4_RECORD_META_SET,
+  V4_REGISTER_SET,
+} from './change/v4/types';
 import { isDocumentView } from './document-view-read';
 import { getEditorLifetime } from './editor-lifetime';
 import {
@@ -91,6 +104,8 @@ import {
   hasValueRecords,
   preserveValueRecords,
   readRecord,
+  recordOpsBetween,
+  transformRecordOps,
   withValueRecords,
 } from './record-store';
 import { EditorReadOnlyError, EditorRefusalError } from './refusal';
@@ -110,6 +125,8 @@ type CheckpointRecord = Readonly<{
   branch: object;
   document: EditorDocumentValue;
   localHead: LocalBranchCommitNode | null;
+  mergeSeq: number;
+  reentrantSnapshot: readonly DocumentChange[];
   selection: Selection;
 }>;
 
@@ -640,8 +657,11 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   let base: EditorDocumentValue = getEditorDocumentValue(branchEditor);
   let baseEpoch = 0;
   let localHead: LocalBranchCommitNode | null = null;
+  let pendingBaseChange: DocumentChange | null = null;
   let expectedSyncCommit: EditorCommit | null = null;
   let capturingReentrantBranchWrites = false;
+  let mergeInProgress = false;
+  let activeMergeSeq = 0;
   let reentrantDuringMerge: DocumentChange[] = [];
   let destroyed = false;
 
@@ -797,6 +817,8 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         branch: branchEditor,
         document: doc,
         localHead,
+        mergeSeq: mergeInProgress ? activeMergeSeq : 0,
+        reentrantSnapshot: mergeInProgress ? [...reentrantDuringMerge] : [],
         selection,
       });
 
@@ -850,6 +872,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           const lineage = readParentLineageSince(baseCommitNode);
 
           parentChanged =
+            pendingBaseChange !== null ||
             lineage.changes.length > 0 ||
             lineage.replaced ||
             lineage.schemaChanged;
@@ -892,6 +915,11 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           'Stale checkpoint: branch base changed after rebase or merge.'
         );
       }
+      if (mergeInProgress && record.mergeSeq !== activeMergeSeq) {
+        throw new Error(
+          'Cannot restore a pre-merge checkpoint while a branch merge is in progress.'
+        );
+      }
 
       const currentDoc = getEditorDocumentValue(branchEditor);
       const { localHead: restoredHead } = record;
@@ -903,6 +931,9 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         false,
         () => {
           localHead = restoredHead;
+          if (mergeInProgress && record.mergeSeq === activeMergeSeq) {
+            reentrantDuringMerge = [...record.reentrantSnapshot];
+          }
         }
       );
     },
@@ -928,7 +959,11 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           status: 'blocked',
         });
       }
-      if (hasOpenDraft(branchEditor) || hasOpenDraft(parentOwner)) {
+      if (
+        mergeInProgress ||
+        hasOpenDraft(branchEditor) ||
+        hasOpenDraft(parentOwner)
+      ) {
         return Object.freeze({
           message: 'Cannot rebase during an active editor update.',
           reason: 'active-update',
@@ -956,7 +991,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       const localChanges = collectLocalChanges(localHead);
 
       if (detached) {
-        if (!jsonEqual(base, parentHead)) {
+        if (!jsonEqual(withLocalMeta(base, parentHead), parentHead)) {
           return Object.freeze({
             message:
               'Cannot rebase a detached branch onto a diverged parent document.',
@@ -993,6 +1028,9 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
+      const lineageChanges = pendingBaseChange
+        ? [pendingBaseChange, ...lineage.changes]
+        : lineage.changes;
       const effectiveParentChanges: readonly DocumentChange[] =
         sourceLensSession
           ? getLensRuntimeHost().areProjectedDocsEqual(
@@ -1007,7 +1045,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
                   getCompiledEditorSchema(parentOwner)
                 ),
               ]
-          : lineage.changes;
+          : lineageChanges;
 
       if (effectiveParentChanges.length === 0) {
         const composed = composeLocalChanges(localChanges, base);
@@ -1030,6 +1068,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
               baseCommitNode = lineage.tail;
               baseEpoch += 1;
               localHead = null;
+              pendingBaseChange = null;
             });
           });
         }
@@ -1088,6 +1127,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           localHead = rebasedChange.empty
             ? null
             : Object.freeze({ change: rebasedChange, prev: null });
+          pendingBaseChange = null;
         });
       }
 
@@ -1151,7 +1191,11 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
-      if (hasOpenDraft(branchEditor) || hasOpenDraft(parentOwner)) {
+      if (
+        mergeInProgress ||
+        hasOpenDraft(branchEditor) ||
+        hasOpenDraft(parentOwner)
+      ) {
         return Object.freeze({
           message: 'Cannot merge during an active editor update.',
           reason: 'active-update',
@@ -1249,6 +1293,10 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
             status: 'blocked',
           });
         }
+        const lineageChanges = pendingBaseChange
+          ? [pendingBaseChange, ...lineage.changes]
+          : lineage.changes;
+
         parentChanges = sourceLensSession
           ? getLensRuntimeHost().areProjectedDocsEqual(
               withLocalMeta(base, targetHead),
@@ -1262,7 +1310,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
                   getCompiledEditorSchema(parentOwner)
                 ),
               ]
-          : lineage.changes;
+          : lineageChanges;
         lineageTail = lineage.tail;
       }
 
@@ -1304,6 +1352,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
             detached = false;
             baseEpoch += 1;
             localHead = null;
+            pendingBaseChange = null;
           });
         }
 
@@ -1357,6 +1406,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
             detached = false;
             baseEpoch += 1;
             localHead = null;
+            pendingBaseChange = null;
           });
         }
 
@@ -1464,6 +1514,8 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       let captured: BranchPublishCapture | null = null;
       const previousCapture = parentStore.branchPublishCapture;
 
+      mergeInProgress = true;
+      activeMergeSeq += 1;
       reentrantDuringMerge = [];
 
       parentStore.branchPublishCapture = (capture) => {
@@ -1512,6 +1564,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       } finally {
         parentStore.branchPublishCapture = previousCapture;
         capturingReentrantBranchWrites = false;
+        mergeInProgress = false;
       }
 
       if (!trial.committed) {
@@ -1621,6 +1674,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
               }
               baseEpoch += 1;
               localHead = null;
+              pendingBaseChange = null;
             });
           });
         } else {
@@ -1646,17 +1700,473 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
               });
             }
             localHead = nextLocalHead;
+            pendingBaseChange = null;
           } else {
             // Non-fast-forward with re-entrant branch writes during parent
-            // observers: sync branchEditor to landedDoc then replay the
-            // re-entrant changes so neither side's edits are lost.
-            syncBranchDocument(
-              currentBranchDoc,
-              landedDoc,
-              undefined,
-              true,
-              () => {
-                base = alignedLanded;
+            // observers: rebase re-entrant writes across `branchHead -> landedDoc`
+            // before syncing branchEditor. If any re-entrant write conflicts with
+            // `landedDoc`, advance `base` to `branchHead` (the exact state before
+            // the observer writes), retain only `reentrantWrites` on `localHead`,
+            // and record `branchHead -> landedDoc` as `pendingBaseChange` so
+            // retries never re-apply already-published branch edits.
+            withOmittedRequiredRecordFields(isFieldOmittedByLens, () => {
+              const isSetValued = schemaSetValuedResolver(compiled);
+              const gridSpec = gridSchemaSpecOf(compiled);
+              const mutableSetNames = new Set<string>([V4_REGISTER_SET]);
+
+              for (const [setName, spec] of compiled.recordSets) {
+                if (spec.mutable) mutableSetNames.add(setName);
+              }
+
+              const branchHeadRecs = getValueRecords(branchHead);
+              const landedRecs = getValueRecords(landedDoc);
+              const rawRecOps = recordOpsBetween(branchHeadRecs, landedRecs);
+              const initialParentRecords = new Map<
+                string,
+                ReadonlyMap<string, string | null>
+              >();
+
+              for (const [setName, entries] of rawRecOps) {
+                if (
+                  setName !== V4_RECORD_META_SET &&
+                  !mutableSetNames.has(setName)
+                ) {
+                  initialParentRecords.set(setName, entries);
+                }
+              }
+
+              const parentRecSteps: V4RecordStep[] = [];
+              const localRecSteps: V4RecordStep[] = [];
+
+              for (const pc of parentChanges) {
+                for (const rs of getV4RecordSteps(pc)) {
+                  if (
+                    rs.recordSet !== V4_RECORD_META_SET &&
+                    mutableSetNames.has(rs.recordSet)
+                  ) {
+                    parentRecSteps.push(rs);
+                  }
+                }
+              }
+              for (const lc of localChanges) {
+                for (const rs of getV4RecordSteps(lc)) {
+                  if (
+                    rs.recordSet !== V4_RECORD_META_SET &&
+                    mutableSetNames.has(rs.recordSet)
+                  ) {
+                    localRecSteps.push(rs);
+                  }
+                }
+              }
+
+              let mutableParentSteps: V4RecordStep[] = [];
+              const recRebase =
+                parentRecSteps.length > 0
+                  ? rebaseV4Changes(base, localRecSteps, parentRecSteps, {
+                      computeAfter: false,
+                    })
+                  : null;
+              const candidateParentRecSteps =
+                recRebase?.ok === true
+                  ? recRebase.bPrime.filter(
+                      (s): s is V4RecordStep => s.op === 'patch_record'
+                    )
+                  : [];
+
+              const mutableRecordsMatch = (
+                storeA: ReturnType<typeof getValueRecords>,
+                storeB: ReturnType<typeof getValueRecords>
+              ): boolean => {
+                for (const setName of mutableSetNames) {
+                  const idsA = getRecordIds(storeA, setName);
+                  const idsB = getRecordIds(storeB, setName);
+                  const allIds = new Set([...idsA, ...idsB]);
+
+                  for (const id of allIds) {
+                    const recA = readRecord(
+                      getRecordSetVersion(storeA, setName),
+                      id
+                    );
+                    const recB = readRecord(
+                      getRecordSetVersion(storeB, setName),
+                      id
+                    );
+
+                    if (!jsonEqual(recA ?? null, recB ?? null)) return false;
+                  }
+                }
+
+                return true;
+              };
+
+              if (
+                mutableRecordsMatch(
+                  applyV4RecordSteps(branchHeadRecs, candidateParentRecSteps),
+                  landedRecs
+                )
+              ) {
+                mutableParentSteps = candidateParentRecSteps;
+              } else {
+                for (const setName of [...mutableSetNames].sort()) {
+                  const beforeVer = getRecordSetVersion(
+                    branchHeadRecs,
+                    setName
+                  );
+                  const afterVer = getRecordSetVersion(landedRecs, setName);
+                  const ids = new Set([
+                    ...getRecordIds(branchHeadRecs, setName),
+                    ...getRecordIds(landedRecs, setName),
+                  ]);
+
+                  for (const id of [...ids].sort()) {
+                    const beforeRec = readRecord(beforeVer, id) ?? null;
+                    const afterRec = readRecord(afterVer, id) ?? null;
+
+                    if (jsonEqual(beforeRec, afterRec)) continue;
+                    if (afterRec === null) {
+                      mutableParentSteps.push({
+                        action: 'drop',
+                        id,
+                        op: 'patch_record',
+                        recordSet: setName,
+                        writeId: compiled.elementIdMint.next(),
+                      });
+                    } else if (
+                      beforeRec === null ||
+                      setName === V4_REGISTER_SET ||
+                      !isRecord(beforeRec) ||
+                      !isRecord(afterRec)
+                    ) {
+                      mutableParentSteps.push({
+                        action: 'put',
+                        id,
+                        op: 'patch_record',
+                        record: cloneJson(
+                          isRecord(afterRec) ? afterRec : { value: afterRec }
+                        ),
+                        recordSet: setName,
+                        writeId: compiled.elementIdMint.next(),
+                      });
+                    } else {
+                      const setObj: Record<string, unknown> = {};
+                      const unsetKeys: string[] = [];
+                      const addObj: Record<string, unknown[]> = {};
+                      const removeObj: Record<string, unknown[]> = {};
+                      const incObj: Record<string, number> = {};
+                      const fieldKeys = new Set([
+                        ...Object.keys(beforeRec),
+                        ...Object.keys(afterRec),
+                      ]);
+
+                      for (const fk of [...fieldKeys].sort()) {
+                        const had = Object.hasOwn(beforeRec, fk);
+                        const has = Object.hasOwn(afterRec, fk);
+
+                        if (!has) {
+                          if (had) unsetKeys.push(fk);
+                          continue;
+                        }
+                        if (had && jsonEqual(beforeRec[fk], afterRec[fk])) {
+                          continue;
+                        }
+
+                        // Preserve parent's field-level counter/set intent when
+                        // a scalar conflict on another field forced the fallback diff.
+                        let onlyInc = false;
+                        let incSum = 0n;
+                        let onlySet = false;
+
+                        for (const ps of parentRecSteps) {
+                          if (ps.recordSet !== setName || ps.id !== id) {
+                            continue;
+                          }
+                          if (ps.action !== 'patch') {
+                            onlyInc = false;
+                            onlySet = false;
+                            break;
+                          }
+                          const d = ps.delta;
+                          const touchesInc = Object.hasOwn(
+                            d.increment ?? {},
+                            fk
+                          );
+                          const touchesSet =
+                            Object.hasOwn(d.add ?? {}, fk) ||
+                            Object.hasOwn(d.remove ?? {}, fk);
+                          const touchesScalar =
+                            Object.hasOwn(d.set ?? {}, fk) ||
+                            Boolean(d.unset?.includes(fk));
+
+                          if (touchesScalar) {
+                            onlyInc = false;
+                            onlySet = false;
+                            break;
+                          }
+                          if (touchesInc) {
+                            if (onlySet) {
+                              onlySet = false;
+                              onlyInc = false;
+                              break;
+                            }
+                            onlyInc = true;
+                            incSum += BigInt(d.increment?.[fk] ?? 0);
+                          } else if (touchesSet) {
+                            if (onlyInc) {
+                              onlyInc = false;
+                              onlySet = false;
+                              break;
+                            }
+                            onlySet = true;
+                          }
+                        }
+
+                        if (
+                          onlyInc &&
+                          incSum !== 0n &&
+                          typeof afterRec[fk] === 'number' &&
+                          Number.isSafeInteger(afterRec[fk]) &&
+                          (!had ||
+                            (typeof beforeRec[fk] === 'number' &&
+                              Number.isSafeInteger(beforeRec[fk]))) &&
+                          BigInt(
+                            typeof beforeRec[fk] === 'number'
+                              ? beforeRec[fk]
+                              : 0
+                          ) +
+                            incSum ===
+                            BigInt(afterRec[fk]) &&
+                          incSum <= BigInt(Number.MAX_SAFE_INTEGER) &&
+                          incSum >= BigInt(Number.MIN_SAFE_INTEGER)
+                        ) {
+                          incObj[fk] = Number(incSum);
+                          continue;
+                        }
+
+                        if (
+                          onlySet &&
+                          Array.isArray(afterRec[fk]) &&
+                          (!had || Array.isArray(beforeRec[fk]))
+                        ) {
+                          const prevArr = Array.isArray(beforeRec[fk])
+                            ? beforeRec[fk]
+                            : [];
+                          const added = subtractV4SetValues(
+                            afterRec[fk],
+                            prevArr
+                          );
+                          const removed = subtractV4SetValues(
+                            prevArr,
+                            afterRec[fk]
+                          );
+
+                          if (
+                            added.length > 0 ||
+                            (!had && afterRec[fk].length === 0)
+                          ) {
+                            addObj[fk] = added;
+                          }
+                          if (removed.length > 0) removeObj[fk] = removed;
+                          continue;
+                        }
+
+                        setObj[fk] = cloneJson(afterRec[fk]);
+                      }
+                      const fallbackDelta: V4RecordPropDelta = {
+                        ...(Object.keys(addObj).length > 0
+                          ? { add: addObj }
+                          : {}),
+                        ...(Object.keys(incObj).length > 0
+                          ? { increment: incObj }
+                          : {}),
+                        ...(Object.keys(removeObj).length > 0
+                          ? { remove: removeObj }
+                          : {}),
+                        ...(Object.keys(setObj).length > 0
+                          ? { set: setObj }
+                          : {}),
+                        ...(unsetKeys.length > 0 ? { unset: unsetKeys } : {}),
+                      };
+
+                      if (Object.keys(fallbackDelta).length > 0) {
+                        mutableParentSteps.push({
+                          action: 'patch',
+                          delta: fallbackDelta,
+                          id,
+                          op: 'patch_record',
+                          recordSet: setName,
+                          writeId: compiled.elementIdMint.next(),
+                        });
+                      }
+                    }
+                  }
+                }
+              }
+
+              const treeParentSteps = extractV4Between(branchHead, landedDoc, {
+                isSetValued,
+              }).filter((s) => s.op !== 'patch_record');
+              const initialParentSteps = [
+                ...treeParentSteps,
+                ...mutableParentSteps,
+              ];
+              let curParentSteps: readonly V4Step[] = initialParentSteps;
+              let curParentRecords: ReadonlyMap<
+                string,
+                ReadonlyMap<string, string | null>
+              > = initialParentRecords;
+              let cursor: EditorDocumentValue = branchHead;
+              const rebasedWrites: DocumentChange[] = [];
+              let rebaseFailed = false;
+
+              if (mutableParentSteps.length > 0) {
+                const parentTouchedMutable = new Set<string>();
+
+                for (const ps of mutableParentSteps) {
+                  parentTouchedMutable.add(
+                    JSON.stringify([ps.recordSet, ps.id])
+                  );
+                }
+                for (const ch of reentrantWrites) {
+                  for (const rs of getV4RecordSteps(ch)) {
+                    if (
+                      parentTouchedMutable.has(
+                        JSON.stringify([rs.recordSet, rs.id])
+                      )
+                    ) {
+                      rebaseFailed = true;
+                      break;
+                    }
+                  }
+                  if (rebaseFailed) break;
+                }
+              }
+
+              for (const ch of reentrantWrites) {
+                if (rebaseFailed) break;
+                const nextCursor = ch.apply(cursor);
+                const chSteps =
+                  getV4Steps(ch) ??
+                  extractV4Between(cursor, nextCursor, { isSetValued });
+                const chRecords = getInternalDocumentChangeRecords(ch);
+
+                try {
+                  const rebased = rebaseV4Changes(
+                    cursor,
+                    curParentSteps,
+                    chSteps,
+                    { computeAfter: false, gridSpec }
+                  );
+
+                  if (!rebased.ok) {
+                    rebaseFailed = true;
+                    break;
+                  }
+
+                  const rebasedRecs = transformRecordOps(
+                    curParentRecords,
+                    chRecords
+                  );
+
+                  const rebasedStepsOut = rebased.bPrime.map((s) => {
+                    if (s.op !== 'patch_record') return s;
+                    if (
+                      (s.action === 'put' || s.action === 'drop') &&
+                      s.expectedWriteId !== undefined
+                    ) {
+                      const beforeW = readRecordWriteId(
+                        branchHeadRecs,
+                        s.recordSet,
+                        s.id
+                      );
+                      const afterW = readRecordWriteId(
+                        landedRecs,
+                        s.recordSet,
+                        s.id
+                      );
+
+                      if (
+                        beforeW === s.expectedWriteId &&
+                        afterW !== beforeW &&
+                        jsonEqual(
+                          readRecord(
+                            getRecordSetVersion(branchHeadRecs, s.recordSet),
+                            s.id
+                          ),
+                          readRecord(
+                            getRecordSetVersion(landedRecs, s.recordSet),
+                            s.id
+                          )
+                        )
+                      ) {
+                        return { ...s, expectedWriteId: afterW };
+                      }
+                    }
+                    if (s.action === 'patch' && s.expectedWriteIds) {
+                      const bRec = readRecord(
+                        getRecordSetVersion(branchHeadRecs, s.recordSet),
+                        s.id
+                      );
+                      const lRec = readRecord(
+                        getRecordSetVersion(landedRecs, s.recordSet),
+                        s.id
+                      );
+                      let rebound: Record<string, string | null> | null = null;
+
+                      for (const [k, exp] of Object.entries(
+                        s.expectedWriteIds
+                      )) {
+                        const beforeW = readRecordFieldWriteId(
+                          branchHeadRecs,
+                          s.recordSet,
+                          s.id,
+                          k
+                        );
+                        const afterW = readRecordFieldWriteId(
+                          landedRecs,
+                          s.recordSet,
+                          s.id,
+                          k
+                        );
+
+                        if (
+                          beforeW === exp &&
+                          afterW !== beforeW &&
+                          bRec &&
+                          lRec &&
+                          jsonEqual(bRec[k], lRec[k])
+                        ) {
+                          rebound ??= { ...s.expectedWriteIds };
+                          rebound[k] = afterW;
+                        }
+                      }
+                      if (rebound) {
+                        return { ...s, expectedWriteIds: rebound };
+                      }
+                    }
+
+                    return s;
+                  });
+
+                  rebasedWrites.push(
+                    createV4DocumentChange(rebasedStepsOut, {
+                      records: rebasedRecs.second,
+                    })
+                  );
+                  curParentSteps = rebased.aPrime;
+                  curParentRecords = rebasedRecs.first;
+                  cursor = nextCursor;
+                } catch {
+                  rebaseFailed = true;
+                  break;
+                }
+              }
+
+              if (rebaseFailed) {
+                const pendingDiff = createV4DocumentChange(initialParentSteps, {
+                  records: initialParentRecords,
+                });
+
+                base = withLocalMeta(branchHead, currentBranchDoc);
                 if (published?.commitNode) {
                   baseCommitNode = published.commitNode;
                   detached = false;
@@ -1664,17 +2174,48 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
                   baseCommitNode = nextBaseCommitNode;
                 }
                 baseEpoch += 1;
-                localHead = null;
+                pendingBaseChange = pendingDiff.empty ? null : pendingDiff;
+                let nextLocalHead: LocalBranchCommitNode | null = null;
+
+                for (const ch of reentrantWrites) {
+                  nextLocalHead = Object.freeze({
+                    change: ch,
+                    prev: nextLocalHead,
+                  });
+                }
+                localHead = nextLocalHead;
+
+                return;
               }
-            );
-            for (const ch of reentrantWrites) {
-              getEditorRuntime(branchEditor).update(
-                (tx) => {
-                  tx.changes.apply(ch);
-                },
-                { tags: ['history-isolate'] }
+
+              syncBranchDocument(
+                currentBranchDoc,
+                landedDoc,
+                undefined,
+                true,
+                () => {
+                  base = alignedLanded;
+                  if (published?.commitNode) {
+                    baseCommitNode = published.commitNode;
+                    detached = false;
+                  } else if (!detached) {
+                    baseCommitNode = nextBaseCommitNode;
+                  }
+                  baseEpoch += 1;
+                  localHead = null;
+                  pendingBaseChange = null;
+                }
               );
-            }
+              for (const rebasedCh of rebasedWrites) {
+                if (rebasedCh.empty) continue;
+                getEditorRuntime(branchEditor).update(
+                  (tx) => {
+                    tx.changes.apply(rebasedCh);
+                  },
+                  { tags: ['history-isolate'] }
+                );
+              }
+            });
           }
         }
       };

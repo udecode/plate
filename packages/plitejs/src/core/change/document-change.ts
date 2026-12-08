@@ -378,6 +378,8 @@ const setChildren = (
 };
 
 type DocumentChangeInput = Readonly<{
+  /** Preserves whether v4 steps are authoritative (defaults to `steps !== null`). */
+  authoritative?: boolean;
   /** Named roots created by this change. */
   createRoots?: Iterable<string>;
   /** Named roots deleted by this change. */
@@ -417,6 +419,7 @@ type LazyV4Source =
       kind: 'snapshot';
     }>
   | Readonly<{
+      before?: JsonEditorValue;
       compute: () => readonly V4Step[] | null;
       kind: 'compute';
     }>;
@@ -708,6 +711,7 @@ export const mapDocumentChangeRecordSteps = (
 
   if (state.projection === null) {
     return createV4DocumentChange(mappedSteps ?? [], {
+      authoritative: state.authoritative,
       records: state.records,
     });
   }
@@ -764,6 +768,7 @@ export const filterDocumentChangeRegisterKeys = (
 
   if (state.projection === null) {
     return createV4DocumentChange(filteredSteps ?? [], {
+      authoritative: state.authoritative,
       records: state.records,
     });
   }
@@ -828,6 +833,7 @@ export const collapseHistoryRegisterSteps = (
 
   if (state.projection === null) {
     return createV4DocumentChange(collapsedSteps ?? [], {
+      authoritative: state.authoritative,
       records: state.records,
     });
   }
@@ -908,9 +914,7 @@ export const getDocumentChangeLazyBefore = (
 ): JsonEditorValue | undefined => {
   const state = requireDocumentChangeState(change);
 
-  return state.lazySteps?.kind === 'snapshot'
-    ? state.lazySteps.before
-    : undefined;
+  return state.lazySteps?.before;
 };
 
 /** @internal */
@@ -975,12 +979,13 @@ export const getV4Steps = (
 /** @internal */
 export const createV4DocumentChange = (
   steps: readonly V4Step[],
-  options: Readonly<{ records?: RecordOps }> = {}
+  options: Readonly<{ authoritative?: boolean; records?: RecordOps }> = {}
 ): DocumentChange => {
   const validated = assertV4Steps(steps);
   const { createRoots, deleteRoots } = v4RootLifecycle(validated);
 
   return constructDocumentChange({
+    authoritative: options.authoritative,
     createRoots,
     deleteRoots,
     records: options.records ?? NO_RECORD_OPS,
@@ -1566,6 +1571,7 @@ export const withDocumentChangeRecords = (
   if (state.records === records) return change;
   if (state.projection === null) {
     return createV4DocumentChange(state.steps ?? [], {
+      authoritative: state.authoritative,
       records,
     });
   }
@@ -1615,6 +1621,7 @@ export const filterDocumentChangeRecordSets = (
 
   if (state.projection === null) {
     return createV4DocumentChange(filteredSteps ?? [], {
+      authoritative: state.authoritative,
       records: state.records,
     });
   }
@@ -1949,7 +1956,7 @@ export class DocumentChange {
     const initialSteps = input.steps ?? null;
 
     this.#state = {
-      authoritative: initialSteps !== null,
+      authoritative: input.authoritative ?? initialSteps !== null,
       fromLoweredV4: false,
       lazySteps: null,
       primaryClassification,
@@ -2272,7 +2279,12 @@ export class DocumentChange {
     }
 
     if (options.base !== undefined) {
-      const { steps } = this.#state;
+      const sameSnapshotBase =
+        this.#state.lazySteps?.kind === 'snapshot' &&
+        this.#state.lazySteps.before === options.base;
+      const steps = sameSnapshotBase
+        ? this.#state.steps
+        : (this.#state.steps ?? getV4Steps(this));
 
       if (steps) {
         const lowered = lowerV4Steps(steps, options.base, this);
@@ -2322,7 +2334,12 @@ export class DocumentChange {
     }
 
     if (options.base !== undefined) {
-      const { steps } = this.#state;
+      const sameSnapshotBase =
+        this.#state.lazySteps?.kind === 'snapshot' &&
+        this.#state.lazySteps.before === options.base;
+      const steps = sameSnapshotBase
+        ? this.#state.steps
+        : (this.#state.steps ?? getV4Steps(this));
 
       if (steps) {
         const lowered = lowerV4Steps(steps, options.base, this);
@@ -2610,9 +2627,38 @@ export const invertDocumentChangeWithMint = (
       changeState.lazySteps?.kind === 'snapshot' ? changeState.lazySteps : null;
 
     if (lazy) {
-      attachLazyV4Steps(inverted, lazy.after, lazy.before, {
-        isSetValued: lazy.isSetValued,
-      });
+      // Invert through `invertV4Steps(value, getV4Steps(change))` so live
+      // `change.invert(value)` and `DocumentChange.fromJSON(change.toJSON()).invert(value)`
+      // produce identical V4 step order, falling back to the reverse snapshot diff
+      // only when `value` cannot invert the forward steps directly.
+      invertedState.authoritative = false;
+      invertedState.lazySteps = {
+        before: lazy.after,
+        compute: () => {
+          const forwardSteps = getV4Steps(change);
+
+          if (forwardSteps) {
+            const docOnlySteps = forwardSteps.filter(
+              (step) => step.op !== 'patch_record'
+            );
+
+            if (docOnlySteps.length === 0) {
+              return invertedRegisters ?? [];
+            }
+
+            try {
+              return invertV4Steps(value, docOnlySteps);
+            } catch {
+              // Fall back to snapshot diff below when `value` lacks targets.
+            }
+          }
+
+          return extractV4Between(lazy.after, lazy.before, {
+            isSetValued: lazy.isSetValued,
+          });
+        },
+        kind: 'compute',
+      };
     } else if (
       invertedRegisters &&
       changes.size === 0 &&

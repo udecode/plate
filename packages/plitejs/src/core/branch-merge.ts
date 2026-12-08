@@ -31,7 +31,10 @@ import {
   createMutableV4State,
 } from './change/v4/apply';
 import { extractV4Between } from './change/v4/extract';
-import type { GridSchemaSpec } from './change/v4/grid';
+import {
+  canonicalizeRebasedGrids,
+  type GridSchemaSpec,
+} from './change/v4/grid';
 import { collectElementIds } from './change/v4/ids';
 import { invertV4Steps } from './change/v4/invert';
 import {
@@ -254,9 +257,6 @@ const collectTouchedRecordIds = (
 
   // Also scan record-meta diffs so fields written back to their base value are
   // never missed.
-  const allSets = new Set<string>();
-
-  for (const [set] of touched) allSets.add(set);
   for (const set of [
     ...getRecordIds(baseRecords, V4_RECORD_META_SET),
     ...getRecordIds(headRecords, V4_RECORD_META_SET),
@@ -286,11 +286,41 @@ const collectTouchedRecordIds = (
 };
 
 type FieldOpSummary = {
-  netIncrement: number;
+  netIncrement: bigint;
   onlyIncrementOps: boolean;
   onlySetOps: boolean;
   setAdded: unknown[];
   setRemoved: unknown[];
+};
+
+const MAX_SAFE_BIG = BigInt(Number.MAX_SAFE_INTEGER);
+const MIN_SAFE_BIG = BigInt(Number.MIN_SAFE_INTEGER);
+
+const clampSafeIntBig = (sum: bigint): number =>
+  sum > MAX_SAFE_BIG
+    ? Number.MAX_SAFE_INTEGER
+    : sum < MIN_SAFE_BIG
+      ? Number.MIN_SAFE_INTEGER
+      : Number(sum);
+
+const splitSafeIntIncrement = (delta: bigint): number[] => {
+  const chunks: number[] = [];
+  let rem = delta;
+
+  while (rem !== 0n) {
+    if (rem > MAX_SAFE_BIG) {
+      chunks.push(Number.MAX_SAFE_INTEGER);
+      rem -= MAX_SAFE_BIG;
+    } else if (rem < MIN_SAFE_BIG) {
+      chunks.push(Number.MIN_SAFE_INTEGER);
+      rem -= MIN_SAFE_BIG;
+    } else {
+      chunks.push(Number(rem));
+      rem = 0n;
+    }
+  }
+
+  return chunks;
 };
 
 const collectTouchedFieldsForRecord = (
@@ -308,7 +338,7 @@ const collectTouchedFieldsForRecord = (
 
     if (!entry) {
       entry = {
-        netIncrement: 0,
+        netIncrement: 0n,
         onlyIncrementOps: true,
         onlySetOps: true,
         setAdded: [],
@@ -322,8 +352,21 @@ const collectTouchedFieldsForRecord = (
 
   for (const step of steps) {
     if (step.recordSet !== recordSet || step.id !== id) continue;
-    if (step.action === 'put') {
+    if (step.action === 'drop') {
+      const keys = new Set([...fields.keys(), ...Object.keys(baseRec ?? {})]);
+
+      for (const k of keys) {
+        const s = ensure(k);
+
+        s.onlySetOps = false;
+        s.onlyIncrementOps = false;
+        s.netIncrement = 0n;
+        s.setAdded.length = 0;
+        s.setRemoved.length = 0;
+      }
+    } else if (step.action === 'put') {
       const keys = new Set([
+        ...fields.keys(),
         ...Object.keys(baseRec ?? {}),
         ...Object.keys(step.record),
       ]);
@@ -333,6 +376,9 @@ const collectTouchedFieldsForRecord = (
 
         s.onlySetOps = false;
         s.onlyIncrementOps = false;
+        s.netIncrement = 0n;
+        s.setAdded.length = 0;
+        s.setRemoved.length = 0;
       }
     } else if (step.action === 'patch') {
       for (const k of Object.keys(step.delta.set ?? {})) {
@@ -363,7 +409,7 @@ const collectTouchedFieldsForRecord = (
         const summary = ensure(k);
 
         summary.onlySetOps = false;
-        summary.netIncrement += amount;
+        summary.netIncrement += BigInt(amount);
       }
     }
   }
@@ -630,7 +676,7 @@ const mergeRecordsThreeWay = (
             id,
             branchSide.recordSteps
           );
-          const delta = buildNetRecordFieldDelta(
+          const { delta, extraIncrements } = buildNetRecordFieldDelta(
             baseRec,
             parentRec,
             branchRec,
@@ -643,6 +689,16 @@ const mergeRecordsThreeWay = (
             outSteps.push({
               action: 'patch',
               delta,
+              id,
+              op: 'patch_record',
+              recordSet,
+              writeId: mintWriteId(),
+            });
+          }
+          for (const extra of extraIncrements) {
+            outSteps.push({
+              action: 'patch',
+              delta: { increment: extra },
               id,
               op: 'patch_record',
               recordSet,
@@ -731,6 +787,16 @@ const mergeRecordsThreeWay = (
       const mergedAdd: Record<string, unknown[]> = {};
       const mergedRemove: Record<string, unknown[]> = {};
       const mergedIncrement: Record<string, number> = {};
+      const extraIncrementDeltas: Array<Record<string, number>> = [];
+      const pushIncrement = (fieldName: string, deltaBig: bigint) => {
+        const chunks = splitSafeIntIncrement(deltaBig);
+
+        if (chunks.length === 0) return;
+        mergedIncrement[fieldName] = getDefined(chunks[0]);
+        for (let idx = 1; idx < chunks.length; idx += 1) {
+          extraIncrementDeltas.push({ [fieldName]: getDefined(chunks[idx]) });
+        }
+      };
 
       for (const [field, bSummary] of [...branchFields.entries()].sort(
         ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)
@@ -751,14 +817,42 @@ const mergeRecordsThreeWay = (
 
         if (!pSummary) {
           // Disjoint field: auto-merge cleanly!
-          if (bSummary.onlyIncrementOps && bSummary.netIncrement !== 0) {
-            mergedIncrement[field] = bSummary.netIncrement;
+          if (bSummary.onlyIncrementOps && bSummary.netIncrement !== 0n) {
+            const baseFieldVal = baseRec?.[field];
+            const baseNum =
+              typeof baseFieldVal === 'number' &&
+              Number.isSafeInteger(baseFieldVal)
+                ? baseFieldVal
+                : baseFieldVal === undefined
+                  ? 0
+                  : null;
+            const expectedBranchVal =
+              baseNum !== null
+                ? clampSafeIntBig(BigInt(baseNum) + bSummary.netIncrement)
+                : null;
+
+            if (expectedBranchVal !== null && bVal === expectedBranchVal) {
+              pushIncrement(field, bSummary.netIncrement);
+            } else if (!bHas) {
+              if (pHas) mergedUnset.push(field);
+            } else if (!pHas || !jsonEqual(pVal, bVal)) {
+              mergedSet[field] = cloneJson(bVal);
+            }
           } else if (bSummary.onlySetOps && baseArr && pArr && bArr) {
             const added = subtractV4SetValues(bArr, baseArr);
             const removed = subtractV4SetValues(baseArr, bArr);
 
             if (added.length > 0) mergedAdd[field] = added;
             if (removed.length > 0) mergedRemove[field] = removed;
+            if (
+              added.length === 0 &&
+              removed.length === 0 &&
+              !pHas &&
+              bHas &&
+              bArr.length === 0
+            ) {
+              mergedSet[field] = [];
+            }
           } else if (!bHas) {
             if (pHas) mergedUnset.push(field);
           } else if (!pHas || !jsonEqual(pVal, bVal)) {
@@ -767,13 +861,33 @@ const mergeRecordsThreeWay = (
           continue;
         }
 
-        if (
-          pSummary.onlyIncrementOps &&
-          bSummary.onlyIncrementOps &&
-          bSummary.netIncrement !== 0
-        ) {
-          mergedIncrement[field] = bSummary.netIncrement;
-          continue;
+        if (pSummary.onlyIncrementOps && bSummary.onlyIncrementOps) {
+          const baseFieldVal = baseRec?.[field];
+          const baseNum =
+            typeof baseFieldVal === 'number' &&
+            Number.isSafeInteger(baseFieldVal)
+              ? baseFieldVal
+              : baseFieldVal === undefined
+                ? 0
+                : null;
+
+          if (baseNum !== null) {
+            const expectedParentVal = clampSafeIntBig(
+              BigInt(baseNum) + pSummary.netIncrement
+            );
+            const expectedBranchVal = clampSafeIntBig(
+              BigInt(baseNum) + bSummary.netIncrement
+            );
+
+            // Auto-merge pure increment streams only when intermediate
+            // safe-integer saturation did not alter either side's final value.
+            if (pVal === expectedParentVal && bVal === expectedBranchVal) {
+              if (bSummary.netIncrement !== 0n) {
+                pushIncrement(field, bSummary.netIncrement);
+              }
+              continue;
+            }
+          }
         }
 
         // Both touched `field`: check set-valued member-level merge first
@@ -809,6 +923,15 @@ const mergeRecordsThreeWay = (
 
             if (netAdd.length > 0) mergedAdd[field] = netAdd;
             if (netRemove.length > 0) mergedRemove[field] = netRemove;
+            if (
+              netAdd.length === 0 &&
+              netRemove.length === 0 &&
+              !pHas &&
+              bHas &&
+              bArr.length === 0
+            ) {
+              mergedSet[field] = [];
+            }
             continue;
           }
         }
@@ -853,6 +976,15 @@ const mergeRecordsThreeWay = (
 
             if (toAdd.length > 0) mergedAdd[field] = toAdd;
             if (toRemove.length > 0) mergedRemove[field] = toRemove;
+            if (
+              toAdd.length === 0 &&
+              toRemove.length === 0 &&
+              !pHas &&
+              bHas &&
+              bArr.length === 0
+            ) {
+              mergedSet[field] = [];
+            }
           } else {
             mergedSet[field] = cloneJson(bVal);
           }
@@ -881,6 +1013,16 @@ const mergeRecordsThreeWay = (
           writeId: mintWriteId(),
         });
       }
+      for (const extra of extraIncrementDeltas) {
+        outSteps.push({
+          action: 'patch',
+          delta: { increment: extra },
+          id,
+          op: 'patch_record',
+          recordSet,
+          writeId: mintWriteId(),
+        });
+      }
     }
   }
 
@@ -897,12 +1039,16 @@ const buildNetRecordFieldDelta = (
   branchFields: ReadonlyMap<string, FieldOpSummary>,
   schema: CompiledEditorSchema,
   recordSet: string
-): V4RecordPropDelta => {
+): Readonly<{
+  delta: V4RecordPropDelta;
+  extraIncrements: ReadonlyArray<Record<string, number>>;
+}> => {
   const set: JsonRecord = {};
   const unset: string[] = [];
   const add: Record<string, unknown[]> = {};
   const remove: Record<string, unknown[]> = {};
   const increment: Record<string, number> = {};
+  const extraIncrements: Array<Record<string, number>> = [];
 
   for (const [field, summary] of [...branchFields.entries()].sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0
@@ -920,14 +1066,48 @@ const buildNetRecordFieldDelta = (
     const pArr = Array.isArray(pVal) ? pVal : isSetField ? [] : null;
     const bArr = Array.isArray(bVal) ? bVal : isSetField ? [] : null;
 
-    if (summary.onlyIncrementOps && summary.netIncrement !== 0) {
-      increment[field] = summary.netIncrement;
+    if (summary.onlyIncrementOps && summary.netIncrement !== 0n) {
+      const baseFieldVal = baseRec?.[field];
+      const baseNum =
+        typeof baseFieldVal === 'number' && Number.isSafeInteger(baseFieldVal)
+          ? baseFieldVal
+          : baseFieldVal === undefined
+            ? 0
+            : null;
+      const expectedBranchVal =
+        baseNum !== null
+          ? clampSafeIntBig(BigInt(baseNum) + summary.netIncrement)
+          : null;
+
+      if (expectedBranchVal !== null && bVal === expectedBranchVal) {
+        const chunks = splitSafeIntIncrement(summary.netIncrement);
+
+        if (chunks.length > 0) {
+          increment[field] = getDefined(chunks[0]);
+          for (let idx = 1; idx < chunks.length; idx += 1) {
+            extraIncrements.push({ [field]: getDefined(chunks[idx]) });
+          }
+        }
+      } else if (!bHas) {
+        if (pHas) unset.push(field);
+      } else if (!pHas || !jsonEqual(pVal, bVal)) {
+        set[field] = cloneJson(bVal);
+      }
     } else if (summary.onlySetOps && baseArr && pArr && bArr) {
       const added = subtractV4SetValues(bArr, baseArr);
       const removed = subtractV4SetValues(baseArr, bArr);
 
       if (added.length > 0) add[field] = added;
       if (removed.length > 0) remove[field] = removed;
+      if (
+        added.length === 0 &&
+        removed.length === 0 &&
+        !pHas &&
+        bHas &&
+        bArr.length === 0
+      ) {
+        set[field] = [];
+      }
     } else if (!bHas) {
       if (pHas) unset.push(field);
     } else if (!pHas || !jsonEqual(pVal, bVal)) {
@@ -936,11 +1116,14 @@ const buildNetRecordFieldDelta = (
   }
 
   return {
-    ...(Object.keys(add).length > 0 ? { add } : {}),
-    ...(Object.keys(increment).length > 0 ? { increment } : {}),
-    ...(Object.keys(remove).length > 0 ? { remove } : {}),
-    ...(Object.keys(set).length > 0 ? { set } : {}),
-    ...(unset.length > 0 ? { unset: unset.sort() } : {}),
+    delta: {
+      ...(Object.keys(add).length > 0 ? { add } : {}),
+      ...(Object.keys(increment).length > 0 ? { increment } : {}),
+      ...(Object.keys(remove).length > 0 ? { remove } : {}),
+      ...(Object.keys(set).length > 0 ? { set } : {}),
+      ...(unset.length > 0 ? { unset: unset.sort() } : {}),
+    },
+    extraIncrements,
   };
 };
 
@@ -1656,8 +1839,7 @@ type TrackedParentPiece = Readonly<{
 const filterStepsByInversion = (
   base: JsonEditorValue,
   steps: readonly IndexedV4Step[],
-  droppedIndices: ReadonlySet<number>,
-  gridSpec?: GridSchemaSpec | null
+  droppedIndices: ReadonlySet<number>
 ): readonly IndexedV4Step[] | null => {
   if (droppedIndices.size === 0) return steps;
 
@@ -1693,7 +1875,6 @@ const filterStepsByInversion = (
       for (const tailItem of tail) {
         const res = rebaseV4Changes(docCursor, curInv, [tailItem.step], {
           computeAfter: false,
-          gridSpec,
         });
 
         if (!res.ok) return null;
@@ -1947,7 +2128,8 @@ const mergeTreesThreeWay = (
     const scheduleSideDrop = (
       side: 'branch' | 'parent',
       curIdx: number,
-      deletedElementId?: string
+      deletedElementId?: string,
+      deletedRoot?: string
     ) => {
       const steps = side === 'parent' ? rawParentSteps : rawBranchSteps;
       const dropSet =
@@ -1966,6 +2148,64 @@ const mergeTreesThreeWay = (
           }
         }
       }
+      if (deletedRoot !== undefined) {
+        const rootElementIds = new Set<string>();
+        const baseRootChildren = readNamedRootChildren(base.roots, deletedRoot);
+
+        if (baseRootChildren) {
+          collectElementIds(baseRootChildren, rootElementIds);
+        }
+
+        const stepTargetsDeletedRoot = (step: V4Step): boolean => {
+          if (
+            (step.op === 'create_root' || step.op === 'delete_root') &&
+            step.root === deletedRoot
+          ) {
+            return true;
+          }
+          if (
+            (step.op === 'insert_node' || step.op === 'move_node') &&
+            'root' in step.to &&
+            step.to.root === deletedRoot
+          ) {
+            return true;
+          }
+
+          return stepReferencedIds(step).some((id) => rootElementIds.has(id));
+        };
+
+        let expanded = true;
+
+        while (expanded) {
+          expanded = false;
+          for (let i = 0; i < steps.length; i += 1) {
+            const s = getDefined(steps[i]);
+
+            if (!stepTargetsDeletedRoot(s)) continue;
+            if (!seeds.has(i)) {
+              seeds.add(i);
+              expanded = true;
+            }
+            if (s.op === 'insert_node') {
+              const beforeSize = rootElementIds.size;
+
+              collectElementIds([s.node], rootElementIds);
+              if (rootElementIds.size > beforeSize) expanded = true;
+            } else if (s.op === 'split_node' && !rootElementIds.has(s.newId)) {
+              rootElementIds.add(s.newId);
+              expanded = true;
+            } else if (
+              s.op === 'wrap_inline' &&
+              typeof s.node.id === 'string' &&
+              s.node.id.length > 0 &&
+              !rootElementIds.has(s.node.id)
+            ) {
+              rootElementIds.add(s.node.id);
+              expanded = true;
+            }
+          }
+        }
+      }
       for (const dep of closeStepDependencies(steps, seeds)) {
         dropSet.add(dep);
       }
@@ -1978,21 +2218,34 @@ const mergeTreesThreeWay = (
       bOrigIndex: number,
       reason: string
     ) => {
+      const deletedRootName =
+        reason === 'target-deleted' && bSub.op === 'delete_root'
+          ? bSub.root
+          : reason === 'target-deleted' && apTracked.step.op === 'delete_root'
+            ? apTracked.step.root
+            : undefined;
       const kind: Exclude<EditorBranchConflictKind, 'record'> =
-        reason === 'root-conflict' ? 'root' : 'structure';
+        reason === 'root-conflict' || deletedRootName !== undefined
+          ? 'root'
+          : 'structure';
       const target =
-        reason === 'root-conflict'
+        deletedRootName !== undefined
           ? Object.freeze({
               kind: 'root' as const,
-              root:
-                bSub.op === 'create_root' || bSub.op === 'delete_root'
-                  ? bSub.root
-                  : apTracked.step.op === 'create_root' ||
-                      apTracked.step.op === 'delete_root'
-                    ? apTracked.step.root
-                    : 'main',
+              root: deletedRootName,
             })
-          : stepPrimaryTarget(bSub);
+          : reason === 'root-conflict'
+            ? Object.freeze({
+                kind: 'root' as const,
+                root:
+                  bSub.op === 'create_root' || bSub.op === 'delete_root'
+                    ? bSub.root
+                    : apTracked.step.op === 'create_root' ||
+                        apTracked.step.op === 'delete_root'
+                      ? apTracked.step.root
+                      : 'main',
+              })
+            : stepPrimaryTarget(bSub);
 
       const choice = classifyChoice(
         {
@@ -2024,6 +2277,9 @@ const mergeTreesThreeWay = (
           apTracked.curIdx,
           reason === 'target-deleted' && bSub.op === 'remove_node'
             ? bSub.id
+            : undefined,
+          reason === 'target-deleted' && bSub.op === 'delete_root'
+            ? bSub.root
             : undefined
         );
       } else if (choice === 'parent') {
@@ -2032,6 +2288,9 @@ const mergeTreesThreeWay = (
           bi,
           reason === 'target-deleted' && apTracked.step.op === 'remove_node'
             ? apTracked.step.id
+            : undefined,
+          reason === 'target-deleted' && apTracked.step.op === 'delete_root'
+            ? apTracked.step.root
             : undefined
         );
       }
@@ -2125,9 +2384,12 @@ const mergeTreesThreeWay = (
             );
           } else if (choice === 'branch') {
             if (
-              apTracked.step.op === 'format_text' &&
-              (apTracked.step.add?.[prop] !== undefined ||
-                apTracked.step.remove?.[prop] !== undefined)
+              (apTracked.step.op === 'format_text' &&
+                (apTracked.step.add?.[prop] !== undefined ||
+                  apTracked.step.remove?.[prop] !== undefined)) ||
+              (bStep.op === 'format_text' &&
+                (bStep.add?.[prop] !== undefined ||
+                  bStep.remove?.[prop] !== undefined))
             ) {
               anySetValuedBranchFormatOverride = true;
             }
@@ -2408,23 +2670,204 @@ const mergeTreesThreeWay = (
       branchSetPropStrips.size > 0;
 
     if (!hasModifications) {
-      if (anySetValuedBranchFormatOverride) {
+      let finalParentPrime: readonly V4Step[] = curA.map((item) => item.step);
+      let finalBranchPrime: readonly V4Step[] = rebasedSteps;
+
+      if (gridSpec) {
+        let afterA: JsonEditorValue | null = null;
+        let afterB: JsonEditorValue | null = null;
+        let canonical:
+          | ReturnType<typeof canonicalizeRebasedGrids>
+          | Readonly<{
+              conflictingGridIds?: readonly string[];
+              ok: false;
+              reason: string;
+            }>;
+
+        try {
+          afterA = applyV4Steps(base, rawParentSteps);
+          afterB = applyV4Steps(base, rawBranchSteps);
+          const merged = anySetValuedBranchFormatOverride
+            ? applyV4Steps(afterB, finalParentPrime)
+            : applyV4Steps(afterA, finalBranchPrime);
+
+          canonical = canonicalizeRebasedGrids({
+            aPrime: finalParentPrime,
+            aSteps: rawParentSteps,
+            afterA,
+            afterB,
+            base,
+            bPrime: finalBranchPrime,
+            bSteps: rawBranchSteps,
+            gridSpec,
+            merged,
+          });
+        } catch {
+          canonical = { ok: false, reason: 'grid-conflict' };
+        }
+
+        if (!canonical.ok) {
+          const conflictingGridIds = new Set<string>(
+            canonical.conflictingGridIds
+          );
+          const singleGridId =
+            conflictingGridIds.size === 1
+              ? [...conflictingGridIds][0]
+              : undefined;
+          const resolvedGridRoot = singleGridId
+            ? (findElementInJsonValue(base, singleGridId)?.root ??
+              findElementInJsonValue(parentHead, singleGridId)?.root ??
+              'main')
+            : 'main';
+          const gridTarget = singleGridId
+            ? Object.freeze({
+                id: singleGridId,
+                kind: 'element' as const,
+                root: resolvedGridRoot,
+              })
+            : Object.freeze({
+                kind: 'root' as const,
+                root: 'main',
+              });
+          const choice = classifyChoice(
+            {
+              conflictDetail: { reason: canonical.reason },
+              kind: 'structure',
+              reason: `Concurrent grid conflict (${canonical.reason}).`,
+              target: gridTarget,
+            },
+            0,
+            0
+          );
+
+          if (choice === null) {
+            return {
+              conflicts,
+              parentModified: false,
+              rebasedTreeSteps: [],
+              survivingParentSteps: [],
+            };
+          }
+
+          const collectScopedGridElementIds = (
+            doc: JsonEditorValue,
+            onlyGridIds: ReadonlySet<string> | null
+          ): Set<string> => {
+            const ids = new Set<string>();
+            const walk = (
+              nodes: readonly JsonNode[],
+              inTargetGrid: boolean
+            ) => {
+              for (const node of nodes) {
+                if (!isElementNode(node)) continue;
+                const nodeType = typeof node.type === 'string' ? node.type : '';
+                const nodeId =
+                  typeof node.id === 'string' && node.id.length > 0
+                    ? node.id
+                    : null;
+                const isGridRoot = gridSpec.grids.has(nodeType);
+                const entersTarget =
+                  isGridRoot &&
+                  (onlyGridIds === null ||
+                    (nodeId !== null && onlyGridIds.has(nodeId)));
+                const isInTarget =
+                  inTargetGrid ||
+                  entersTarget ||
+                  (onlyGridIds === null &&
+                    (gridSpec.rows.has(nodeType) ||
+                      gridSpec.cells.has(nodeType)));
+
+                if (isInTarget && nodeId !== null) {
+                  ids.add(nodeId);
+                }
+                walk(node.children, isInTarget);
+              }
+            };
+
+            walk(doc.children, false);
+            if (doc.roots) {
+              for (const children of Object.values(doc.roots)) {
+                walk(children, false);
+              }
+            }
+
+            return ids;
+          };
+
+          const docsToInspect = [
+            base,
+            ...(afterA ? [afterA] : []),
+            ...(afterB ? [afterB] : []),
+          ];
+          const scopeSet =
+            conflictingGridIds.size > 0 ? conflictingGridIds : null;
+          const gridIds = new Set<string>();
+
+          for (const doc of docsToInspect) {
+            for (const id of collectScopedGridElementIds(doc, scopeSet)) {
+              gridIds.add(id);
+            }
+          }
+          const losingSide: 'branch' | 'parent' =
+            choice === 'branch' ? 'parent' : 'branch';
+          const losingSteps =
+            losingSide === 'parent' ? rawParentSteps : rawBranchSteps;
+
+          const isGridStructuralStep = (step: V4Step): boolean =>
+            step.op === 'set_props' ||
+            step.op === 'remove_node' ||
+            step.op === 'insert_node' ||
+            step.op === 'move_node' ||
+            step.op === 'split_node' ||
+            step.op === 'join_nodes';
+
+          for (let i = 0; i < losingSteps.length; i += 1) {
+            const s = getDefined(losingSteps[i]);
+
+            if (
+              isGridStructuralStep(s) &&
+              stepReferencedIds(s).some((id) => gridIds.has(id))
+            ) {
+              scheduleSideDrop(losingSide, i);
+            }
+          }
+          if (
+            (losingSide === 'parent'
+              ? droppedParentCurIndices.size
+              : droppedBranchCurIndices.size) === 0
+          ) {
+            for (let i = 0; i < losingSteps.length; i += 1) {
+              scheduleSideDrop(losingSide, i);
+            }
+          }
+        } else {
+          finalParentPrime = canonical.aPrime;
+          finalBranchPrime = canonical.bPrime;
+        }
+      }
+
+      if (
+        droppedParentCurIndices.size === 0 &&
+        droppedBranchCurIndices.size === 0
+      ) {
+        if (anySetValuedBranchFormatOverride) {
+          return {
+            conflicts: [],
+            diamondFinalParentSteps: finalParentPrime,
+            parentModified: true,
+            rebasedTreeSteps: finalBranchPrime,
+            survivingBranchSteps: rawBranchSteps,
+            survivingParentSteps: rawParentSteps,
+          };
+        }
+
         return {
           conflicts: [],
-          diamondFinalParentSteps: curA.map((item) => item.step),
-          parentModified: true,
-          rebasedTreeSteps: rebasedSteps,
-          survivingBranchSteps: rawBranchSteps,
+          parentModified,
+          rebasedTreeSteps: finalBranchPrime,
           survivingParentSteps: rawParentSteps,
         };
       }
-
-      return {
-        conflicts: [],
-        parentModified,
-        rebasedTreeSteps: rebasedSteps,
-        survivingParentSteps: rawParentSteps,
-      };
     }
 
     if (parentSetPropStrips.size > 0) {
@@ -2472,8 +2915,7 @@ const mergeTreesThreeWay = (
       const nextParent = filterStepsByInversion(
         base,
         curParent,
-        droppedParentCurIndices,
-        gridSpec
+        droppedParentCurIndices
       );
 
       if (nextParent === null) {
@@ -2507,8 +2949,7 @@ const mergeTreesThreeWay = (
       const nextBranch = filterStepsByInversion(
         base,
         curBranch,
-        droppedBranchCurIndices,
-        gridSpec
+        droppedBranchCurIndices
       );
 
       if (nextBranch === null) {

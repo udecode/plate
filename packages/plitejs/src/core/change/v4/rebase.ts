@@ -33,7 +33,7 @@ import {
 } from './apply';
 import { canonicalizeRebasedGrids } from './grid';
 import { getValueIdLookup } from './lower';
-import { transformV4RecordStepPair } from './record-steps';
+import { applyV4RecordStep, transformV4RecordStepPair } from './record-steps';
 import {
   adaptOverridingPropDelta,
   isTextStep,
@@ -498,6 +498,19 @@ const transformSplitWithOther = (
 
     if (other.op === 'format_text') {
       if (other.length === 0) {
+        if (elementStreamLength(splitInfo.node) === 0) {
+          return wrapResult(
+            [split],
+            [other, { ...other, offset: 0, target: split.newId }]
+          );
+        }
+        if (other.offset > split.at) {
+          return wrapResult(
+            [split],
+            [{ ...other, offset: other.offset - split.at, target: split.newId }]
+          );
+        }
+
         return wrapResult([split], [other]);
       }
 
@@ -1826,25 +1839,7 @@ export const transformV4StepPair = (
   // 9. set_props vs remaining (insert_text, delete_text, format_text, insert_node, move_node, set_props)
   if (a.op === 'set_props' || b.op === 'set_props') {
     if (a.op === 'set_props' && b.op === 'set_props') {
-      if (a.id !== b.id) {
-        return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
-      }
-
-      const deltaA = propDeltaFromStep(a);
-      const deltaB = propDeltaFromStep(b);
-      const rem = stripOverriddenPropDelta(deltaA, deltaB);
-      const nextB = adaptOverridingPropDelta(deltaA, deltaB);
-
-      return {
-        aPrime: isEmptyPropDelta(rem)
-          ? []
-          : [{ ...rem, id: a.id, op: 'set_props' }],
-        bOutcome: isEmptyPropDelta(nextB) ? 'satisfied' : 'applied',
-        bPrime: isEmptyPropDelta(nextB)
-          ? []
-          : [{ ...nextB, id: b.id, op: 'set_props' }],
-        ok: true,
-      };
+      return { ...transformSetPropsPair(a, b), ok: true };
     }
 
     return { aPrime: [a], bOutcome: 'applied', bPrime: [b], ok: true };
@@ -2292,6 +2287,34 @@ const transformStateStepArrays = (
   return { aPrime: curA, bPrime, hadSatisfied, ok: true };
 };
 
+const transformSetPropsPair = (
+  a: Extract<V4Step, { op: 'set_props' }>,
+  b: Extract<V4Step, { op: 'set_props' }>
+): Readonly<{
+  aPrime: readonly V4Step[];
+  bOutcome: V4StepOutcome;
+  bPrime: readonly V4Step[];
+}> => {
+  if (a.id !== b.id) {
+    return { aPrime: [a], bOutcome: 'applied', bPrime: [b] };
+  }
+
+  const deltaA = propDeltaFromStep(a);
+  const deltaB = propDeltaFromStep(b);
+  const rem = stripOverriddenPropDelta(deltaA, deltaB);
+  const nextB = adaptOverridingPropDelta(deltaA, deltaB);
+
+  return {
+    aPrime: isEmptyPropDelta(rem)
+      ? []
+      : [{ ...rem, id: a.id, op: 'set_props' }],
+    bOutcome: isEmptyPropDelta(nextB) ? 'satisfied' : 'applied',
+    bPrime: isEmptyPropDelta(nextB)
+      ? []
+      : [{ ...nextB, id: b.id, op: 'set_props' }],
+  };
+};
+
 const isDocFreeStep = (step: V4Step): boolean =>
   step.op === 'set_props' || isTextStep(step);
 
@@ -2305,21 +2328,8 @@ const transformDocFreePair = (
   bPrime: readonly V4Step[];
 }> | null => {
   if (a.op === 'set_props' || b.op === 'set_props') {
-    if (a.op === 'set_props' && b.op === 'set_props' && a.id === b.id) {
-      const deltaA = propDeltaFromStep(a);
-      const deltaB = propDeltaFromStep(b);
-      const rem = stripOverriddenPropDelta(deltaA, deltaB);
-      const nextB = adaptOverridingPropDelta(deltaA, deltaB);
-
-      return {
-        aPrime: isEmptyPropDelta(rem)
-          ? []
-          : [{ ...rem, id: a.id, op: 'set_props' }],
-        bOutcome: isEmptyPropDelta(nextB) ? 'satisfied' : 'applied',
-        bPrime: isEmptyPropDelta(nextB)
-          ? []
-          : [{ ...nextB, id: b.id, op: 'set_props' }],
-      };
+    if (a.op === 'set_props' && b.op === 'set_props') {
+      return transformSetPropsPair(a, b);
     }
 
     return { aPrime: [a], bOutcome: 'applied', bPrime: [b] };
@@ -2439,11 +2449,145 @@ export const rebaseDocFreeV4Steps = (
   bOutcomes: readonly V4StepOutcome[];
   bPrime: readonly V4Step[];
 }> | null => {
+  if (options?.keepEqualEdits) return null;
   if (!aSteps.every(isDocFreeStep) || !bSteps.every(isDocFreeStep)) {
     return null;
   }
 
   return rebaseDocFreeArrays(aSteps, bSteps, options);
+};
+
+const isRecordStep = (
+  step: V4Step
+): step is Extract<V4Step, { op: 'patch_record' }> =>
+  step.op === 'patch_record';
+
+const transformRecordStepArrays = (
+  records: RecordStore,
+  aSteps: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>>,
+  bSteps: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>>
+): Readonly<{
+  aPrime: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>>;
+  bPrime: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>>;
+  hadSatisfied: boolean;
+}> => {
+  if (bSteps.length === 0) {
+    return { aPrime: aSteps, bPrime: [], hadSatisfied: false };
+  }
+  if (aSteps.length === 0) {
+    return { aPrime: [], bPrime: bSteps, hadSatisfied: false };
+  }
+
+  let rowRecords = records;
+  let curA: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>> = aSteps;
+  const bPrime: Array<Extract<V4Step, { op: 'patch_record' }>> = [];
+  let hadSatisfied = false;
+
+  for (let bi = 0; bi < bSteps.length; bi += 1) {
+    const bStep = getDefined(bSteps[bi]);
+    const isLastB = bi === bSteps.length - 1;
+    let colRecords = rowRecords;
+    let curB: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>> = [bStep];
+    const nextA: Array<Extract<V4Step, { op: 'patch_record' }>> = [];
+
+    for (let ai = 0; ai < curA.length; ai += 1) {
+      const aStep = getDefined(curA[ai]);
+      const isLastA = ai === curA.length - 1;
+
+      if (curB.length === 0) {
+        nextA.push(aStep);
+        continue;
+      }
+
+      if (curB.length === 1) {
+        const pair = transformV4RecordStepPair(
+          colRecords,
+          aStep,
+          getDefined(curB[0])
+        );
+
+        if (pair.bOutcome === 'satisfied') hadSatisfied = true;
+        nextA.push(...pair.aPrime);
+        curB = pair.bPrime;
+      } else {
+        const nested = transformRecordStepArrays(colRecords, [aStep], curB);
+
+        if (nested.hadSatisfied) hadSatisfied = true;
+        nextA.push(...nested.aPrime);
+        curB = nested.bPrime;
+      }
+
+      if (!isLastA && curB.length > 0) {
+        colRecords = applyV4RecordStep(colRecords, aStep);
+      }
+    }
+
+    if (!isLastB) {
+      rowRecords = applyV4RecordStep(rowRecords, bStep);
+    }
+    curA = nextA;
+    bPrime.push(...curB);
+  }
+
+  return { aPrime: curA, bPrime, hadSatisfied };
+};
+
+/**
+ * Pure O(|a| * |b|) RecordStore-threaded diamond rebase for `patch_record`-only
+ * batches, avoiding full-document tree cloning and ID indexing.
+ */
+const rebaseRecordOnlyV4Steps = (
+  base: JsonEditorValue,
+  aSteps: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>>,
+  bSteps: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>>,
+  skipAfter: boolean
+): V4RebaseNoAfterResult | V4RebaseResult => {
+  for (const step of aSteps) assertV4Step(step);
+  for (const step of bSteps) assertV4Step(step);
+
+  let rowRecords = getValueRecords(base);
+  let curA: ReadonlyArray<Extract<V4Step, { op: 'patch_record' }>> = aSteps;
+  const bPrime: Array<Extract<V4Step, { op: 'patch_record' }>> = [];
+  const bOutcomes: V4StepOutcome[] = [];
+
+  for (let bi = 0; bi < bSteps.length; bi += 1) {
+    const bStep = getDefined(bSteps[bi]);
+    const isLastB = bi === bSteps.length - 1;
+    const res = transformRecordStepArrays(rowRecords, curA, [bStep]);
+
+    bPrime.push(...res.bPrime);
+    bOutcomes.push(
+      res.bPrime.length > 0
+        ? 'applied'
+        : res.hadSatisfied
+          ? 'satisfied'
+          : 'applied'
+    );
+    curA = res.aPrime;
+    if (!isLastB) {
+      rowRecords = applyV4RecordStep(rowRecords, bStep);
+    }
+  }
+
+  if (skipAfter) {
+    return {
+      aPrime: curA,
+      bOutcomes,
+      bPrime,
+      ok: true,
+    };
+  }
+
+  const afterA = applyV4Steps(base, aSteps);
+  const after = applyV4Steps(afterA, bPrime);
+
+  return {
+    aPrime: curA,
+    after,
+    bOutcomes,
+    bPrime,
+    ok: true,
+  };
 };
 
 const MAX_ROOT_WINDOW_SPAN = 16;
@@ -3065,6 +3209,10 @@ export function rebaseV4Changes(
       bPrime: [],
       ok: true,
     };
+  }
+
+  if (aSteps.every(isRecordStep) && bSteps.every(isRecordStep)) {
+    return rebaseRecordOnlyV4Steps(base, aSteps, bSteps, skipAfter);
   }
 
   if (

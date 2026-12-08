@@ -7,6 +7,8 @@ import {
   definePlugin,
   defineRecordSet,
   defineStateField,
+  DocumentChange,
+  type DocumentChangeJson,
   type Descendant,
   type EditorBranchCheckpoint,
   type EditorDocumentValue,
@@ -1130,6 +1132,1016 @@ const runCuratedOracleGapBoundaries = () => {
   edRec.destroy();
 };
 
+const runCuratedChangeAlgebraRelapseGuards = () => {
+  // 1. Net-zero branch counter (+1, -1) vs parent +5 auto-merges cleanly without false conflict or overwrite.
+  const counterSet = defineRecordSet('counters', {
+    fields: {
+      count: property.counter(),
+      title: property.string(),
+    },
+    mutable: true,
+  });
+  const counterPlugin = definePlugin('counterRelapse', {
+    schema: {
+      elements: { p: schema.element.textBlock() },
+      records: { counters: counterSet },
+    },
+  });
+  const edCounter = createEditor({
+    initialValue: [{ children: [{ text: 'doc' }], id: 'p1', type: 'p' }],
+    plugins: [counterPlugin],
+  });
+
+  edCounter.update((tx) => {
+    tx.records.put(counterSet, 'c1', { count: 10, title: 'seed' });
+  });
+  const brNetZero = edCounter.branch();
+
+  edCounter.update((tx) => {
+    tx.records.patch(counterSet, 'c1', { increment: { count: 5 } });
+  });
+  brNetZero.update((tx) => {
+    tx.records.patch(counterSet, 'c1', { increment: { count: 1 } });
+  });
+  brNetZero.update((tx) => {
+    tx.records.patch(counterSet, 'c1', { increment: { count: -1 } });
+  });
+  assert.equal(brNetZero.merge({ strategy: 'abort' }).status, 'unchanged');
+  assert.equal(edCounter.read.records.get(counterSet, 'c1')?.count, 15);
+  brNetZero.destroy();
+
+  // 2. MAX_SAFE_INTEGER saturation on branch (+2, -2 from MAX_SAFE_INTEGER - 1) must conflict, not silently drop.
+  edCounter.update((tx) => {
+    tx.records.put(counterSet, 'c2', { count: Number.MAX_SAFE_INTEGER - 1 });
+  });
+  const brSat = edCounter.branch();
+
+  edCounter.update((tx) => {
+    tx.records.patch(counterSet, 'c2', { increment: { count: 1 } });
+  });
+  brSat.update((tx) => {
+    tx.records.patch(counterSet, 'c2', { increment: { count: 2 } });
+  });
+  brSat.update((tx) => {
+    tx.records.patch(counterSet, 'c2', { increment: { count: -2 } });
+  });
+  assert.equal(brSat.merge({ strategy: 'abort' }).status, 'conflict');
+  brSat.destroy();
+
+  // 3. Branch `increment +5 -> drop -> put` must not leak phantom `increment: 5` into parent's record.
+  edCounter.update((tx) => {
+    tx.records.put(counterSet, 'c3', { title: 'a' });
+  });
+  const brDropPut = edCounter.branch();
+
+  edCounter.update((tx) => {
+    tx.records.patch(counterSet, 'c3', { increment: { count: 2 } });
+  });
+  brDropPut.update((tx) => {
+    tx.records.patch(counterSet, 'c3', { increment: { count: 5 } });
+    tx.records.drop(counterSet, 'c3');
+    tx.records.put(counterSet, 'c3', { title: 'a' });
+  });
+  const dropPutMerge = brDropPut.merge({ strategy: 'branch' });
+
+  assert.equal(dropPutMerge.status, 'merged');
+  assert.equal(
+    edCounter.read.records.get(counterSet, 'c3')?.count,
+    0,
+    'drop+put on branch must not leak pre-drop increment'
+  );
+  brDropPut.destroy();
+  edCounter.destroy();
+
+  // 4. delete_root vs multiple edits inside deleted named root classifies as kind:'root' and resolves cleanly.
+  const edRoot = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'main' }], id: 'm1', type: 'p' }],
+      roots: {
+        side: [
+          { children: [{ text: 'a' }], id: 's1', type: 'p' },
+          { children: [{ text: 'b' }], id: 's2', type: 'p' },
+        ],
+      },
+    },
+  });
+  const brRoot = edRoot.branch();
+
+  edRoot.update((tx) => {
+    tx.roots.delete('side');
+  });
+  brRoot.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          { offset: 1, op: 'insert_text', target: 's1', text: 'X' },
+          { offset: 1, op: 'insert_text', target: 's2', text: 'Y' },
+        ],
+        version: 4,
+      })
+    );
+  });
+  const rootDry = brRoot.merge({ dryRun: true, strategy: 'abort' });
+
+  assert.equal(rootDry.status, 'conflict');
+  if (rootDry.status === 'conflict') {
+    assert.equal(rootDry.conflicts[0]?.kind, 'root');
+    assert.deepEqual(rootDry.conflicts[0]?.target, {
+      kind: 'root',
+      root: 'side',
+    });
+  }
+  const rootResolved = brRoot.merge({ strategy: 'parent' });
+
+  assert.ok(
+    rootResolved.status === 'merged' || rootResolved.status === 'unchanged',
+    `delete_root conflict must resolve cleanly under strategy:parent, got ${rootResolved.status}`
+  );
+  brRoot.destroy();
+  edRoot.destroy();
+
+  // 5. Detached branch.rebase() aligns meta comparison with detached branch.merge().
+  const edDet = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'hello' }], id: 'p1', type: 'p' }],
+      meta: { tag: 'v1' },
+    },
+  });
+  const brDet = edDet.branch();
+
+  brDet.update((tx) => {
+    tx.text.insert('!', { at: { offset: 5, path: [0, 0] } });
+  });
+  const detRebase = brDet.rebase();
+
+  assert.equal(detRebase.status, 'unchanged');
+  brDet.destroy();
+  edDet.destroy();
+
+  // 6. Re-entrant parent commit observer writing to a block deleted by parent during branch.merge()
+  //    preserves the observer edit on branchEditor without duplicating already-published edits on retry.
+  for (const retryStrategy of ['parent', 'branch'] as const) {
+    const edRe = createEditor({
+      initialValue: [
+        { children: [{ text: 'first' }], id: 'p1', type: 'p' },
+        { children: [{ text: 'second' }], id: 'p2', type: 'p' },
+      ],
+    });
+    const brRe = edRe.branch();
+
+    edRe.update((tx) => {
+      tx.nodes.remove({ at: [0] });
+    });
+    brRe.update((tx) => {
+      tx.text.insert('!', { at: { offset: 6, path: [1, 0] } });
+    });
+    let fired = false;
+    const unsub = edRe.subscribeCommit((commit) => {
+      if (fired || commit.changes.empty) return;
+      fired = true;
+      brRe.update((tx) => {
+        tx.text.insert(' OBS', { at: { offset: 5, path: [0, 0] } });
+      });
+    });
+
+    const reMerge = brRe.merge();
+
+    unsub();
+    assert.equal(reMerge.status, 'merged');
+    assert.deepEqual(textsOf(edRe.read.value()), ['second!']);
+    assert.ok(
+      textsOf(brRe.read.value()).some((t) => t.includes('OBS')),
+      'conflicting re-entrant observer write must survive on branchEditor'
+    );
+    const diffAfterReentrant = brRe.diff();
+
+    assert.equal(diffAfterReentrant.empty, false);
+    assert.equal(diffAfterReentrant.parentChanged, true);
+    assert.equal(
+      JSON.stringify(diffAfterReentrant.change.toJSON()).includes('!'),
+      false,
+      'already-published edit must not remain in branch.diff() after failed observer rebase'
+    );
+    assert.equal(
+      brRe.merge({ dryRun: true, strategy: 'abort' }).status,
+      'conflict'
+    );
+
+    const retry = brRe.merge({ strategy: retryStrategy });
+
+    if (retryStrategy === 'parent') {
+      assert.equal(retry.status, 'unchanged');
+      assert.deepEqual(textsOf(edRe.read.value()), ['second!']);
+      assert.deepEqual(textsOf(brRe.read.value()), ['second!']);
+    } else {
+      assert.equal(retry.status, 'merged');
+      assert.deepEqual(textsOf(edRe.read.value()), ['first OBS', 'second!']);
+      assert.deepEqual(textsOf(brRe.read.value()), ['first OBS', 'second!']);
+    }
+    brRe.destroy();
+    edRe.destroy();
+  }
+
+  // 7. Re-entrant parent commit observer writing to a surviving block during non-fast-forward merge
+  //    rebases cleanly onto landedDoc.
+  const edReOk = createEditor({
+    initialValue: [
+      { children: [{ text: 'alpha' }], id: 'p1', type: 'p' },
+      { children: [{ text: 'beta' }], id: 'p2', type: 'p' },
+    ],
+  });
+  const brReOk = edReOk.branch();
+
+  edReOk.update((tx) => {
+    tx.text.insert('P', { at: { offset: 0, path: [0, 0] } });
+  });
+  brReOk.update((tx) => {
+    tx.text.insert('B', { at: { offset: 4, path: [1, 0] } });
+  });
+  let firedOk = false;
+  const unsubOk = edReOk.subscribeCommit((commit) => {
+    if (firedOk || commit.changes.empty) return;
+    firedOk = true;
+    brReOk.update((tx) => {
+      tx.text.insert('!', { at: { offset: 5, path: [1, 0] } });
+    });
+  });
+
+  const reOkMerge = brReOk.merge();
+
+  unsubOk();
+  assert.equal(reOkMerge.status, 'merged');
+  assert.deepEqual(textsOf(brReOk.read.value()), ['Palpha', 'betaB!']);
+  brReOk.destroy();
+  edReOk.destroy();
+
+  // 8. Concurrent scalar-vs-set format_text under strategy:'branch' merges cleanly without throwing.
+  const edFmt = createEditor({
+    initialValue: [
+      { children: [{ tags: ['a'], text: 'hello' }], id: 'p1', type: 'p' },
+    ],
+  });
+  const brFmt = edFmt.branch();
+
+  const parentFormatJson: DocumentChangeJson = {
+    steps: [
+      {
+        length: 5,
+        offset: 0,
+        op: 'format_text',
+        set: { tags: 'scalar' },
+        target: 'p1',
+      },
+    ],
+    version: 4,
+  };
+
+  edFmt.update((tx) => {
+    tx.changes.apply(DocumentChange.fromJSON(parentFormatJson));
+  });
+  brFmt.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          {
+            add: { tags: ['x'] },
+            length: 5,
+            offset: 0,
+            op: 'format_text',
+            target: 'p1',
+          },
+        ],
+        version: 4,
+      })
+    );
+  });
+  const fmtMerge = brFmt.merge({ strategy: 'branch' });
+
+  assert.equal(fmtMerge.status, 'merged');
+  assert.deepEqual(
+    (edFmt.read.value().children[0] as { children: Array<{ tags?: unknown }> })
+      .children[0]?.tags,
+    ['a', 'x']
+  );
+  brFmt.destroy();
+  edFmt.destroy();
+
+  // 9. Real disjoint-ID 2x2 grid overlap conflict runs canonicalizeRebasedGrids,
+  //    conflicts on 'abort', resolves cleanly under strategy:'branch' without throwing,
+  //    and preserves unrelated edits in a second grid `g1`.
+  const gridPlugin = definePlugin('gridRelapse', {
+    schema: {
+      elements: {
+        cell: {
+          content: schema.content.types(['p'], {
+            default: { type: 'p' },
+            min: 1,
+          }),
+          properties: {
+            columnSpan: property.number(),
+            rowSpan: property.number(),
+          },
+          structure: {
+            columnSpan: 'columnSpan',
+            kind: 'grid',
+            role: 'cell',
+            rowSpan: 'rowSpan',
+          },
+        },
+        grid: {
+          content: schema.content.type('row', { min: 1 }),
+          structure: { kind: 'grid', role: 'grid' },
+        },
+        p: schema.element.textBlock(),
+        row: {
+          content: schema.content.type('cell', { min: 1 }),
+          structure: { kind: 'grid', role: 'row' },
+        },
+      },
+      root: schema.content.types(['grid', 'p'], { default: { type: 'p' } }),
+      roots: {
+        sidebar: schema.content.types(['grid', 'p'], {
+          default: { type: 'p' },
+        }),
+      },
+    },
+  });
+  const edGrid = createEditor({
+    initialValue: [
+      {
+        children: [
+          {
+            children: [
+              {
+                children: [
+                  { children: [{ text: '00' }], id: 'p00', type: 'p' },
+                ],
+                id: 'c00',
+                type: 'cell',
+              },
+              {
+                children: [
+                  { children: [{ text: '01' }], id: 'p01', type: 'p' },
+                ],
+                id: 'c01',
+                type: 'cell',
+              },
+            ],
+            id: 'r0',
+            type: 'row',
+          },
+          {
+            children: [
+              {
+                children: [
+                  { children: [{ text: '10' }], id: 'p10', type: 'p' },
+                ],
+                id: 'c10',
+                type: 'cell',
+              },
+              {
+                children: [
+                  { children: [{ text: '11' }], id: 'p11', type: 'p' },
+                ],
+                id: 'c11',
+                type: 'cell',
+              },
+            ],
+            id: 'r1',
+            type: 'row',
+          },
+        ],
+        id: 'g0',
+        type: 'grid',
+      },
+      {
+        children: [
+          {
+            children: [
+              {
+                children: [
+                  { children: [{ text: 'keep' }], id: 'gp0', type: 'p' },
+                ],
+                id: 'gc0',
+                type: 'cell',
+              },
+            ],
+            id: 'gr0',
+            type: 'row',
+          },
+        ],
+        id: 'g1',
+        type: 'grid',
+      },
+    ],
+    plugins: [gridPlugin],
+  });
+  const brGrid = edGrid.branch();
+
+  // Parent merges top row (c00.columnSpan=2, remove c01), edits text in surviving cell p11, and edits unrelated grid g1.
+  // Branch merges left column (c00.rowSpan=2, remove c10). Disjoint IDs/keys hit canonicalizeRebasedGrids!
+  edGrid.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          { id: 'c00', op: 'set_props', set: { columnSpan: 2 } },
+          { id: 'c01', op: 'remove_node' },
+          { offset: 2, op: 'insert_text', target: 'p11', text: '!' },
+          { offset: 4, op: 'insert_text', target: 'gp0', text: '!' },
+        ],
+        version: 4,
+      })
+    );
+  });
+  brGrid.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          { id: 'c00', op: 'set_props', set: { rowSpan: 2 } },
+          { id: 'c10', op: 'remove_node' },
+        ],
+        version: 4,
+      })
+    );
+  });
+  const gridAbort = brGrid.merge({ dryRun: true, strategy: 'abort' });
+
+  assert.equal(gridAbort.status, 'conflict');
+  const gridResolved = brGrid.merge({ strategy: 'branch' });
+
+  assert.equal(gridResolved.status, 'merged');
+  const resolvedG0 = edGrid.read.value().children[0] as {
+    children: Array<{ children: Array<{ id?: string; rowSpan?: number }> }>;
+  };
+
+  assert.deepEqual(
+    resolvedG0.children.map((row) => row.children.length),
+    [2, 1],
+    `resolved g0 must preserve exact 2-column row lengths [2, 1] without phantom repair cells, got ${JSON.stringify(resolvedG0.children.map((r) => r.children.map((c) => c.id)))}`
+  );
+  assert.equal(resolvedG0.children[0]?.children[0]?.rowSpan, 2);
+  assert.ok(
+    JSON.stringify(resolvedG0).includes('11!'),
+    `independent text edit in surviving cell p11 must survive grid overlap resolution, got ${JSON.stringify(resolvedG0)}`
+  );
+  const gridTextAfter = JSON.stringify(edGrid.read.value().children[1]);
+
+  assert.ok(
+    gridTextAfter.includes('keep!'),
+    `unrelated edit in g1 must survive g0 grid-conflict resolution, got ${gridTextAfter}`
+  );
+  brGrid.destroy();
+  edGrid.destroy();
+
+  // 9b. Two-grid structural merge + named-root grid conflict target.root accuracy.
+  const edGrid2 = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [
+                    { children: [{ text: 'a' }], id: 'pa0', type: 'p' },
+                  ],
+                  id: 'ga0',
+                  type: 'cell',
+                },
+                {
+                  children: [
+                    { children: [{ text: 'b' }], id: 'pa1', type: 'p' },
+                  ],
+                  id: 'ga1',
+                  type: 'cell',
+                },
+              ],
+              id: 'ra0',
+              type: 'row',
+            },
+            {
+              children: [
+                {
+                  children: [
+                    { children: [{ text: 'c' }], id: 'pa2', type: 'p' },
+                  ],
+                  id: 'ga2',
+                  type: 'cell',
+                },
+                {
+                  children: [
+                    { children: [{ text: 'd' }], id: 'pa3', type: 'p' },
+                  ],
+                  id: 'ga3',
+                  type: 'cell',
+                },
+              ],
+              id: 'ra1',
+              type: 'row',
+            },
+          ],
+          id: 'gridA',
+          type: 'grid',
+        },
+        {
+          children: [
+            {
+              children: [
+                {
+                  children: [
+                    { children: [{ text: 'e' }], id: 'pb0', type: 'p' },
+                  ],
+                  id: 'gb0',
+                  type: 'cell',
+                },
+                {
+                  children: [
+                    { children: [{ text: 'f' }], id: 'pb1', type: 'p' },
+                  ],
+                  id: 'gb1',
+                  type: 'cell',
+                },
+              ],
+              id: 'rb0',
+              type: 'row',
+            },
+            {
+              children: [
+                {
+                  children: [
+                    { children: [{ text: 'g' }], id: 'pb2', type: 'p' },
+                  ],
+                  id: 'gb2',
+                  type: 'cell',
+                },
+                {
+                  children: [
+                    { children: [{ text: 'h' }], id: 'pb3', type: 'p' },
+                  ],
+                  id: 'gb3',
+                  type: 'cell',
+                },
+              ],
+              id: 'rb1',
+              type: 'row',
+            },
+          ],
+          id: 'gridB',
+          type: 'grid',
+        },
+      ],
+      roots: {
+        sidebar: [
+          {
+            children: [
+              {
+                children: [
+                  {
+                    children: [
+                      { children: [{ text: 's0' }], id: 'ps0', type: 'p' },
+                    ],
+                    id: 'sc0',
+                    type: 'cell',
+                  },
+                  {
+                    children: [
+                      { children: [{ text: 's1' }], id: 'ps1', type: 'p' },
+                    ],
+                    id: 'sc1',
+                    type: 'cell',
+                  },
+                ],
+                id: 'sr0',
+                type: 'row',
+              },
+              {
+                children: [
+                  {
+                    children: [
+                      { children: [{ text: 's2' }], id: 'ps2', type: 'p' },
+                    ],
+                    id: 'sc2',
+                    type: 'cell',
+                  },
+                  {
+                    children: [
+                      { children: [{ text: 's3' }], id: 'ps3', type: 'p' },
+                    ],
+                    id: 'sc3',
+                    type: 'cell',
+                  },
+                ],
+                id: 'sr1',
+                type: 'row',
+              },
+            ],
+            id: 'sideGrid',
+            type: 'grid',
+          },
+        ],
+      },
+    },
+    plugins: [gridPlugin],
+  });
+  const brGrid2 = edGrid2.branch();
+
+  edGrid2.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          { id: 'ga0', op: 'set_props', set: { columnSpan: 2 } },
+          { id: 'ga1', op: 'remove_node' },
+        ],
+        version: 4,
+      })
+    );
+  });
+  brGrid2.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          { id: 'ga0', op: 'set_props', set: { rowSpan: 2 } },
+          { id: 'ga2', op: 'remove_node' },
+          { id: 'gb0', op: 'set_props', set: { rowSpan: 2 } },
+          { id: 'gb2', op: 'remove_node' },
+        ],
+        version: 4,
+      })
+    );
+  });
+  const twoGridParentRes = brGrid2.merge({ strategy: 'parent' });
+
+  assert.equal(
+    twoGridParentRes.status,
+    'merged',
+    `2-grid strategy:parent must resolve cleanly, got ${twoGridParentRes.status}`
+  );
+  const brSide = edGrid2.branch();
+
+  edGrid2.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          { id: 'sc0', op: 'set_props', set: { columnSpan: 2 } },
+          { id: 'sc1', op: 'remove_node' },
+        ],
+        version: 4,
+      })
+    );
+  });
+  brSide.update((tx) => {
+    tx.changes.apply(
+      DocumentChange.fromJSON({
+        steps: [
+          { id: 'sc0', op: 'set_props', set: { rowSpan: 2 } },
+          { id: 'sc2', op: 'remove_node' },
+        ],
+        version: 4,
+      })
+    );
+  });
+  const sideAbort = brSide.merge({ dryRun: true, strategy: 'abort' });
+
+  assert.equal(sideAbort.status, 'conflict');
+  if (sideAbort.status === 'conflict') {
+    assert.deepEqual(sideAbort.conflicts[0]?.target, {
+      id: 'sideGrid',
+      kind: 'element',
+      root: 'sidebar',
+    });
+  }
+  brSide.destroy();
+  brGrid2.destroy();
+  edGrid2.destroy();
+
+  // 10. Symmetric counter saturation: parent-side saturation conflicts under concurrent
+  //     increments, and disjoint branch-side saturation preserves the saturated value.
+  const edSat = createEditor({
+    initialValue: [{ children: [{ text: 'sat' }], id: 'p1', type: 'p' }],
+    plugins: [counterPlugin],
+  });
+
+  edSat.update((tx) => {
+    tx.records.put(counterSet, 'sat-both', {
+      count: Number.MAX_SAFE_INTEGER - 1,
+    });
+    tx.records.put(counterSet, 'sat-branch', {
+      count: Number.MAX_SAFE_INTEGER - 1,
+    });
+  });
+  const brSat2 = edSat.branch();
+
+  edSat.update((tx) => {
+    tx.records.patch(counterSet, 'sat-both', { increment: { count: 2 } });
+    tx.records.patch(counterSet, 'sat-both', { increment: { count: -1 } });
+  });
+  brSat2.update((tx) => {
+    tx.records.patch(counterSet, 'sat-both', { increment: { count: 1 } });
+    tx.records.patch(counterSet, 'sat-branch', { increment: { count: 2 } });
+    tx.records.patch(counterSet, 'sat-branch', { increment: { count: -1 } });
+  });
+  const satAbort = brSat2.merge({ dryRun: true, strategy: 'abort' });
+
+  assert.equal(
+    satAbort.status,
+    'conflict',
+    'parent-saturated concurrent counter stream must conflict'
+  );
+  const satBranchOnly = edSat.branch();
+
+  satBranchOnly.update((tx) => {
+    tx.records.patch(counterSet, 'sat-branch', { increment: { count: 2 } });
+    tx.records.patch(counterSet, 'sat-branch', { increment: { count: -1 } });
+  });
+  const satBranchMerge = satBranchOnly.merge();
+
+  assert.equal(satBranchMerge.status, 'merged');
+  assert.equal(
+    edSat.read.records.get(counterSet, 'sat-branch')?.count,
+    Number.MAX_SAFE_INTEGER - 1,
+    'disjoint saturated branch increment must preserve exact saturated final value'
+  );
+  satBranchOnly.destroy();
+  brSat2.destroy();
+  edSat.destroy();
+
+  // 11. Nested merge() inside parent merge observer is blocked (never duplicates edits),
+  //     and checkpoint/restore inside a merge observer discards rolled-back edits.
+  const edNest = createEditor({
+    initialValue: [
+      { children: [{ text: 'first' }], id: 'p1', type: 'p' },
+      { children: [{ text: 'second' }], id: 'p2', type: 'p' },
+    ],
+  });
+  const brNest = edNest.branch();
+
+  edNest.update((tx) => {
+    tx.text.insert('P', { at: { offset: 0, path: [0, 0] } });
+  });
+  brNest.update((tx) => {
+    tx.text.insert('!', { at: { offset: 6, path: [1, 0] } });
+  });
+  let nestedResultStatus = '';
+  let nestFired = false;
+  const unsubNest = edNest.subscribeCommit((commit) => {
+    if (nestFired || commit.changes.empty) return;
+    nestFired = true;
+    const cp = brNest.checkpoint();
+
+    brNest.update((tx) => {
+      tx.text.insert(' DISCARD', { at: { offset: 5, path: [0, 0] } });
+    });
+    brNest.restore(cp);
+    nestedResultStatus = brNest.merge().status;
+  });
+
+  const outerNestMerge = brNest.merge();
+
+  unsubNest();
+  assert.equal(outerNestMerge.status, 'merged');
+  assert.equal(nestedResultStatus, 'blocked');
+  assert.deepEqual(textsOf(edNest.read.value()), ['Pfirst', 'second!']);
+  assert.deepEqual(textsOf(brNest.read.value()), ['Pfirst', 'second!']);
+  assert.equal(brNest.diff().empty, true);
+  brNest.destroy();
+  edNest.destroy();
+
+  // 12. Valid 2*MAX_SAFE_INTEGER counter delta merges cleanly without throwing,
+  //     and explicitly created empty sets survive branch merge.
+  const extSet = defineRecordSet('extRecs', {
+    fields: {
+      count: property.counter(),
+      label: property.string(),
+      tags: property.set(property.string()),
+    },
+    mutable: true,
+  });
+  const extPlugin = definePlugin('extRecRelapse', {
+    schema: {
+      elements: { p: schema.element.textBlock() },
+      records: { [extSet.name]: extSet.spec },
+      root: schema.content.types(['p'], { default: { type: 'p' } }),
+    },
+  });
+  const edExt = createEditor({
+    initialValue: [
+      { children: [{ text: 'first' }], id: 'p1', type: 'p' },
+      { children: [{ text: 'second' }], id: 'p2', type: 'p' },
+    ],
+    plugins: [extPlugin],
+  });
+
+  edExt.update((tx) => {
+    tx.records.put(extSet, 'big', {
+      count: -Number.MAX_SAFE_INTEGER,
+      label: 'base',
+    });
+    tx.records.put(extSet, 'emptySet', { count: 0, label: 'base' });
+    tx.records.put(extSet, 'reent', { count: 10, label: 'base' });
+  });
+  const brExt = edExt.branch();
+
+  edExt.update((tx) => {
+    tx.records.patch(extSet, 'big', { set: { label: 'parent' } });
+    tx.records.patch(extSet, 'emptySet', { set: { label: 'parent' } });
+  });
+  brExt.update((tx) => {
+    tx.records.patch(extSet, 'big', {
+      increment: { count: Number.MAX_SAFE_INTEGER },
+    });
+    tx.records.patch(extSet, 'big', {
+      increment: { count: Number.MAX_SAFE_INTEGER },
+    });
+    tx.records.patch(extSet, 'emptySet', { add: { tags: ['x'] } });
+    tx.records.patch(extSet, 'emptySet', { remove: { tags: ['x'] } });
+  });
+  const extMerge = brExt.merge();
+
+  assert.equal(extMerge.status, 'merged');
+  assert.equal(
+    edExt.read.records.get(extSet, 'big')?.count,
+    Number.MAX_SAFE_INTEGER
+  );
+  assert.deepEqual(edExt.read.records.get(extSet, 'emptySet')?.tags, []);
+  brExt.destroy();
+
+  // 13. Re-entrant observer rebase + pendingBaseChange preserves mutable record field intent
+  //     (no false counter conflict on retry, and same-field scalar conflict is never silently bypassed).
+  for (const retryStrategy of ['parent', 'branch'] as const) {
+    const edRecRe = createEditor({
+      initialValue: [
+        { children: [{ text: 'first' }], id: 'p1', type: 'p' },
+        { children: [{ text: 'second' }], id: 'p2', type: 'p' },
+      ],
+      plugins: [extPlugin],
+    });
+
+    edRecRe.update((tx) => {
+      tx.records.put(extSet, 'c1', { count: 10, label: 'base' });
+    });
+    const brRecRe = edRecRe.branch();
+
+    edRecRe.update((tx) => {
+      tx.nodes.remove({ at: [0] });
+      tx.records.patch(extSet, 'c1', { increment: { count: 5 } });
+    });
+    brRecRe.update((tx) => {
+      tx.text.insert('!', { at: { offset: 6, path: [1, 0] } });
+      tx.records.patch(extSet, 'c1', { increment: { count: 1 } });
+    });
+    let recReFired = false;
+    const unsubRecRe = edRecRe.subscribeCommit((commit) => {
+      if (recReFired || commit.changes.empty) return;
+      recReFired = true;
+      brRecRe.update((tx) => {
+        tx.text.insert(' OBS', { at: { offset: 5, path: [0, 0] } });
+        tx.records.patch(extSet, 'c1', { increment: { count: 2 } });
+      });
+    });
+
+    assert.equal(brRecRe.merge().status, 'merged');
+    unsubRecRe();
+    assert.equal(edRecRe.read.records.get(extSet, 'c1')?.count, 16);
+
+    const recAbort = brRecRe.merge({ dryRun: true, strategy: 'abort' });
+
+    assert.equal(recAbort.status, 'conflict');
+    if (recAbort.status === 'conflict') {
+      assert.equal(
+        recAbort.conflicts.some((c) => c.kind === 'record'),
+        false,
+        `additive counter increment must not report a false record conflict, got ${JSON.stringify(recAbort.conflicts)}`
+      );
+    }
+
+    const recRetry = brRecRe.merge({ strategy: retryStrategy });
+
+    assert.equal(recRetry.status, 'merged');
+    assert.equal(
+      edRecRe.read.records.get(extSet, 'c1')?.count,
+      18,
+      `retry (${retryStrategy}) must preserve parent +5 and observer +2 -> 18`
+    );
+    brRecRe.destroy();
+    edRecRe.destroy();
+  }
+
+  // Same-field scalar conflict during observer write must surface a conflict instead of overwriting parent.
+  const edRecConf = createEditor({
+    initialValue: [{ children: [{ text: 'a' }], id: 'p1', type: 'p' }],
+    plugins: [extPlugin],
+  });
+
+  edRecConf.update((tx) => {
+    tx.records.put(extSet, 't1', { count: 0, label: 'init' });
+  });
+  const brRecConf = edRecConf.branch();
+
+  edRecConf.update((tx) => {
+    tx.records.patch(extSet, 't1', { set: { label: 'parent-title' } });
+  });
+  brRecConf.update((tx) => {
+    tx.text.insert('!', { at: { offset: 1, path: [0, 0] } });
+  });
+  let confFired = false;
+  const unsubConf = edRecConf.subscribeCommit((commit) => {
+    if (confFired || commit.changes.empty) return;
+    confFired = true;
+    brRecConf.update((tx) => {
+      tx.records.patch(extSet, 't1', { set: { label: 'observer-title' } });
+    });
+  });
+
+  assert.equal(brRecConf.merge().status, 'merged');
+  unsubConf();
+  assert.equal(
+    brRecConf.merge({ dryRun: true, strategy: 'abort' }).status,
+    'conflict',
+    'observer scalar overwrite on parent-modified mutable record field must conflict'
+  );
+  brRecConf.destroy();
+  edRecConf.destroy();
+
+  // 14. Round 3 guards:
+  // (a) pre-merge checkpoint restore inside merge observer throws;
+  // (b) in-merge checkpoint A -> edit -> B -> restore(A) -> restore(B) preserves edit;
+  // (c) scalar conflict resolution + unrelated counter increment in observer merges to 17;
+  // (d) explicit empty set add:[] survives concurrent parent no-op remove:['ghost'].
+  const edCp = createEditor({
+    initialValue: [
+      { children: [{ text: 'first' }], id: 'p1', type: 'p' },
+      { children: [{ text: 'second' }], id: 'p2', type: 'p' },
+    ],
+    plugins: [extPlugin],
+  });
+
+  edCp.update((tx) => {
+    tx.records.put(extSet, 's1', { count: 10, label: 'base' });
+    tx.records.put(extSet, 'empty2', { count: 0, label: 'base' });
+  });
+  const brCp = edCp.branch();
+  const preMergeCp = brCp.checkpoint();
+
+  edCp.update((tx) => {
+    tx.text.insert('P', { at: { offset: 0, path: [0, 0] } });
+    tx.records.patch(extSet, 's1', {
+      increment: { count: 5 },
+      set: { label: 'parent' },
+    });
+    tx.records.patch(extSet, 'empty2', {
+      remove: { tags: ['ghost'] },
+      set: { label: 'parent' },
+    });
+  });
+  brCp.update((tx) => {
+    tx.text.insert('!', { at: { offset: 6, path: [1, 0] } });
+    tx.records.patch(extSet, 's1', { set: { label: 'branch' } });
+    tx.records.patch(extSet, 'empty2', { add: { tags: [] } });
+  });
+  let preMergeRestoreThrew = false;
+  let cpFired = false;
+  const unsubCp = edCp.subscribeCommit((commit) => {
+    if (cpFired || commit.changes.empty) return;
+    cpFired = true;
+    try {
+      brCp.restore(preMergeCp);
+    } catch {
+      preMergeRestoreThrew = true;
+    }
+    const cpA = brCp.checkpoint();
+
+    brCp.update((tx) => {
+      tx.text.insert(' OBS', { at: { offset: 5, path: [0, 0] } });
+      tx.records.patch(extSet, 's1', { increment: { count: 2 } });
+    });
+    const cpB = brCp.checkpoint();
+
+    brCp.restore(cpA);
+    brCp.restore(cpB);
+  });
+
+  assert.equal(brCp.merge({ strategy: 'branch' }).status, 'merged');
+  unsubCp();
+  assert.equal(
+    preMergeRestoreThrew,
+    true,
+    'restoring a pre-merge checkpoint inside a merge observer must throw'
+  );
+  assert.deepEqual(edCp.read.records.get(extSet, 'empty2')?.tags, []);
+  const cpRetry = brCp.merge({ strategy: 'abort' });
+
+  assert.equal(
+    cpRetry.status,
+    'merged',
+    `in-merge restore(A)->restore(B) + additive observer counter must merge cleanly, got ${cpRetry.status}`
+  );
+  assert.equal(edCp.read.records.get(extSet, 's1')?.count, 17);
+  assert.ok(textsOf(edCp.read.value())[0]?.includes('OBS'));
+  brCp.destroy();
+  edCp.destroy();
+  edExt.destroy();
+};
+
 const curatedCases: ReadonlyArray<
   readonly [string, () => Promise<void> | void]
 > = [
@@ -1146,6 +2158,7 @@ const curatedCases: ReadonlyArray<
   ['lineage-barriers-and-sync-isolation', runCuratedLineageAndSync],
   ['close-panel-regressions', runCuratedClosePanelRegressions],
   ['oracle-gap-boundaries', runCuratedOracleGapBoundaries],
+  ['change-algebra-relapse-guards', runCuratedChangeAlgebraRelapseGuards],
 ];
 
 const main = async () => {

@@ -1,4 +1,17 @@
-import { documentChangeBetween } from '../../core/change/document-change';
+import {
+  createV4DocumentChange,
+  documentChangeBetween,
+  getInternalDocumentChangeRecords,
+  getV4Steps,
+  withDocumentChangeRecords,
+} from '../../core/change/document-change';
+import { cloneJson, isRecord, jsonEqual } from '../../core/change/json';
+import { readRecordMeta } from '../../core/change/v4/record-steps';
+import {
+  subtractV4SetValues,
+  type V4RecordPropDelta,
+  type V4RecordStep,
+} from '../../core/change/v4/types';
 import { doesChangeIntersectComposition } from '../../core/composing-scope';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { notifyObservers } from '../../core/lifecycle-error';
@@ -12,6 +25,12 @@ import {
   registerOwnerReadOnlyContributor,
   subscribe,
 } from '../../core/public-state';
+import {
+  getRecordIds,
+  getRecordSetVersion,
+  getValueRecords,
+  readRecord,
+} from '../../core/record-store';
 import { EditorRefusalError } from '../../core/refusal';
 import { schemaSetValuedResolver } from '../../core/schema-compiler';
 import {
@@ -436,15 +455,220 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         snapshot: boolean
       ): void => {
         const curDoc = owner.read.value();
-        const delta = documentChangeBetween(curDoc, nextDoc, { isSetValued });
+        const compiled = getCompiledEditorSchema(owner);
+        const mutableSetNames = new Set<string>();
 
-        if (delta.empty) return;
+        for (const [setName, spec] of compiled.recordSets) {
+          if (spec.mutable) mutableSetNames.add(setName);
+        }
+
+        const rawDelta = documentChangeBetween(curDoc, nextDoc, {
+          isSetValued,
+        });
+        const mutableSteps: V4RecordStep[] = [];
+
+        if (mutableSetNames.size > 0) {
+          const beforeStore = getValueRecords(curDoc);
+          const afterStore = getValueRecords(nextDoc);
+
+          for (const setName of [...mutableSetNames].sort()) {
+            const beforeVer = getRecordSetVersion(beforeStore, setName);
+            const afterVer = getRecordSetVersion(afterStore, setName);
+            const ids = new Set([
+              ...getRecordIds(beforeStore, setName),
+              ...getRecordIds(afterStore, setName),
+            ]);
+
+            for (const id of [...ids].sort()) {
+              const beforeRec = readRecord(beforeVer, id) ?? null;
+              const afterRec = readRecord(afterVer, id) ?? null;
+
+              if (jsonEqual(beforeRec, afterRec)) continue;
+              if (afterRec === null) {
+                mutableSteps.push({
+                  action: 'drop',
+                  id,
+                  op: 'patch_record',
+                  recordSet: setName,
+                  writeId: compiled.elementIdMint.next(),
+                });
+              } else if (
+                beforeRec === null ||
+                !isRecord(beforeRec) ||
+                !isRecord(afterRec)
+              ) {
+                const nextMeta = readRecordMeta(afterStore, setName, id);
+
+                mutableSteps.push({
+                  action: 'put',
+                  ...(nextMeta?.fields &&
+                  Object.keys(nextMeta.fields).length > 0
+                    ? { fieldWriteIds: { ...nextMeta.fields } }
+                    : {}),
+                  id,
+                  op: 'patch_record',
+                  record: cloneJson(
+                    isRecord(afterRec) ? afterRec : { value: afterRec }
+                  ),
+                  recordSet: setName,
+                  writeId:
+                    nextMeta?.baseWriteId ?? compiled.elementIdMint.next(),
+                });
+              } else {
+                const spec = compiled.recordSets.get(setName);
+                const fieldKind = (field: string): string | undefined => {
+                  const direct = spec?.fields?.get(field)?.descriptor.kind;
+
+                  if (direct) return direct;
+                  if (spec?.mixins) {
+                    for (const mixinFields of spec.mixins.values()) {
+                      const k = mixinFields.get(field)?.descriptor.kind;
+
+                      if (k) return k;
+                    }
+                  }
+
+                  return undefined;
+                };
+                const setObj: Record<string, unknown> = {};
+                const unsetKeys: string[] = [];
+                const addObj: Record<string, unknown[]> = {};
+                const removeObj: Record<string, unknown[]> = {};
+                const incObj: Record<string, number> = {};
+                const fieldKeys = new Set([
+                  ...Object.keys(beforeRec),
+                  ...Object.keys(afterRec),
+                ]);
+
+                for (const fk of [...fieldKeys].sort()) {
+                  const had = Object.hasOwn(beforeRec, fk);
+                  const has = Object.hasOwn(afterRec, fk);
+
+                  if (!has) {
+                    if (had) unsetKeys.push(fk);
+                    continue;
+                  }
+                  const bVal = beforeRec[fk];
+                  const aVal = afterRec[fk];
+
+                  if (had && jsonEqual(bVal, aVal)) continue;
+
+                  const kind = fieldKind(fk);
+
+                  if (
+                    kind === 'set' &&
+                    Array.isArray(aVal) &&
+                    (!had || Array.isArray(bVal))
+                  ) {
+                    const prevArr = Array.isArray(bVal) ? bVal : [];
+                    const added = subtractV4SetValues(aVal, prevArr);
+                    const removed = subtractV4SetValues(prevArr, aVal);
+
+                    if (added.length > 0 || (!had && aVal.length === 0)) {
+                      addObj[fk] = added;
+                    }
+                    if (removed.length > 0) removeObj[fk] = removed;
+                    continue;
+                  }
+
+                  if (
+                    kind === 'counter' &&
+                    typeof aVal === 'number' &&
+                    Number.isSafeInteger(aVal) &&
+                    (!had ||
+                      (typeof bVal === 'number' && Number.isSafeInteger(bVal)))
+                  ) {
+                    const baseNum = typeof bVal === 'number' ? bVal : 0;
+                    const diffBig = BigInt(aVal) - BigInt(baseNum);
+
+                    if (
+                      diffBig !== 0n &&
+                      diffBig <= BigInt(Number.MAX_SAFE_INTEGER) &&
+                      diffBig >= BigInt(Number.MIN_SAFE_INTEGER)
+                    ) {
+                      incObj[fk] = Number(diffBig);
+                      continue;
+                    }
+                  }
+
+                  setObj[fk] = cloneJson(aVal);
+                }
+
+                const patchDelta: V4RecordPropDelta = {
+                  ...(Object.keys(addObj).length > 0 ? { add: addObj } : {}),
+                  ...(Object.keys(incObj).length > 0
+                    ? { increment: incObj }
+                    : {}),
+                  ...(Object.keys(removeObj).length > 0
+                    ? { remove: removeObj }
+                    : {}),
+                  ...(Object.keys(setObj).length > 0 ? { set: setObj } : {}),
+                  ...(unsetKeys.length > 0 ? { unset: unsetKeys } : {}),
+                };
+
+                if (Object.keys(patchDelta).length > 0) {
+                  mutableSteps.push({
+                    action: 'patch',
+                    delta: patchDelta,
+                    id,
+                    op: 'patch_record',
+                    recordSet: setName,
+                    writeId: compiled.elementIdMint.next(),
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        const rawRecs = getInternalDocumentChangeRecords(rawDelta);
+        const filteredRecs = new Map(
+          [...rawRecs.entries()].filter(
+            ([setName]) => !mutableSetNames.has(setName)
+          )
+        );
+        const rawV4 = getV4Steps(rawDelta);
+
+        if (rawV4 !== null && mutableSetNames.size > 0) {
+          const nonMutableSteps = rawV4.filter(
+            (s) => s.op !== 'patch_record' || !mutableSetNames.has(s.recordSet)
+          );
+          const combined = createV4DocumentChange(
+            [...nonMutableSteps, ...mutableSteps],
+            filteredRecs.size > 0 ? { records: filteredRecs } : {}
+          );
+
+          if (combined.empty) return;
+          applyingRemote = true;
+          try {
+            owner.update(
+              snapshot ? REMOTE_SNAPSHOT_UPDATE : REMOTE_UPDATE,
+              () => {
+                applyDocumentChange(owner, combined);
+              }
+            );
+          } finally {
+            applyingRemote = false;
+          }
+
+          return;
+        }
+
+        const baseDelta =
+          filteredRecs.size !== rawRecs.size
+            ? withDocumentChangeRecords(rawDelta, filteredRecs)
+            : rawDelta;
+        const mutableDelta =
+          mutableSteps.length > 0 ? createV4DocumentChange(mutableSteps) : null;
+
+        if (baseDelta.empty && !mutableDelta) return;
         applyingRemote = true;
         try {
           owner.update(
             snapshot ? REMOTE_SNAPSHOT_UPDATE : REMOTE_UPDATE,
             () => {
-              applyDocumentChange(owner, delta);
+              if (!baseDelta.empty) applyDocumentChange(owner, baseDelta);
+              if (mutableDelta) applyDocumentChange(owner, mutableDelta);
             }
           );
         } finally {

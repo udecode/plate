@@ -572,6 +572,398 @@ const runV4Tp1AndOplogChecks = async (rng: () => number): Promise<void> => {
   }
   assert(aclBlocked, 'Scoped-writer lens failed to block counter increment');
 
+  // Same-commit multi-step `patch_record` order must survive LocalOplog replication:
+  // (a) `set 2` then `set 10` -> 10 (not JSON tie-break 2),
+  // (b) `put 10` then `increment 1` -> 11,
+  // (c) `set 5` then `increment 1` -> 6,
+  // (d) `add 'x'` then `remove 'x'` on populated & absent fields,
+  // (e) overflowing same-commit `+MAX_SAFE_INTEGER` + `+MAX_SAFE_INTEGER` on `-MAX_SAFE_INTEGER`,
+  // (f) `\u0000` delimiter safety across `(recordSet, id)` boundaries.
+  const OptMetrics = defineRecordSet('optMetrics', {
+    fields: {
+      label: property.string(),
+      likes: property.counter(),
+      tags: property.set(property.string()),
+    },
+    mutable: true,
+  });
+  const NullSetA = defineRecordSet('a', {
+    fields: { val: property.string() },
+    mutable: true,
+  });
+  const NullSetAB = defineRecordSet('a\u0000b', {
+    fields: { val: property.string() },
+    mutable: true,
+  });
+  const extraPlugin = definePlugin('extra-oplog-guards', {
+    schema: {
+      records: {
+        [NullSetA.name]: NullSetA.spec,
+        [NullSetAB.name]: NullSetAB.spec,
+        [OptMetrics.name]: OptMetrics.spec,
+      },
+    },
+  });
+  const extra1 = createEditor({
+    initialValue: initVal,
+    plugins: [
+      sPlugin,
+      extraPlugin,
+      history(),
+      localSync({
+        docId: 'd-extra',
+        peerId: 'p1',
+        storage: memoryStorageAdapter(),
+      }),
+    ],
+  });
+  const extra2 = createEditor({
+    initialValue: initVal,
+    plugins: [
+      sPlugin,
+      extraPlugin,
+      history(),
+      localSync({
+        docId: 'd-extra',
+        peerId: 'p2',
+        storage: memoryStorageAdapter(),
+      }),
+    ],
+  });
+
+  await extra1.api.localSync.whenReady();
+  await extra2.api.localSync.whenReady();
+
+  extra1.update((tx) => {
+    tx.records.put(OptMetrics, 'm-absent', {});
+    tx.records.put(OptMetrics, 'm-empty-add', { likes: 1 });
+    tx.records.put(OptMetrics, 'm-netzero', {});
+    tx.records.put(OptMetrics, 'm-max', { likes: -Number.MAX_SAFE_INTEGER });
+    tx.records.put(OptMetrics, 'm-max-mixed', {
+      label: 'init',
+      likes: -Number.MAX_SAFE_INTEGER,
+    });
+    tx.records.put(OptMetrics, 'm-split-rem', { tags: ['x', 'y'] });
+  });
+  const extraSnap = await extra1.api.localSync.export({ mode: 'snapshot' });
+
+  await extra2.api.localSync.importBatch([extraSnap]);
+
+  extra1.update((tx) => {
+    tx.records.put(Metrics, 'm-seq', { likes: 10, tags: ['seed'] });
+    tx.records.patch(Metrics, 'm-seq', { increment: { likes: 1 } });
+    tx.records.patch(Metrics, 'm-seq', { add: { tags: ['x'] } });
+    tx.records.patch(Metrics, 'm-seq', { remove: { tags: ['x'] } });
+    tx.records.put(Metrics, 'm-lww', { likes: 1, tags: [] });
+    tx.records.patch(Metrics, 'm-lww', { set: { likes: 2 } });
+    tx.records.patch(Metrics, 'm-lww', { set: { likes: 10 } });
+    tx.records.patch(Metrics, 'm-lww', { increment: { likes: 1 } });
+    tx.records.patch(OptMetrics, 'm-absent', { add: { tags: ['x'] } });
+    tx.records.patch(OptMetrics, 'm-absent', { remove: { tags: ['x'] } });
+    tx.records.patch(OptMetrics, 'm-empty-add', { add: { tags: [] } });
+    tx.records.patch(OptMetrics, 'm-netzero', { increment: { likes: 1 } });
+    tx.records.patch(OptMetrics, 'm-netzero', { increment: { likes: -1 } });
+    tx.records.patch(OptMetrics, 'm-max', {
+      increment: { likes: Number.MAX_SAFE_INTEGER },
+    });
+    tx.records.patch(OptMetrics, 'm-max', {
+      increment: { likes: Number.MAX_SAFE_INTEGER },
+    });
+    tx.records.patch(OptMetrics, 'm-max-mixed', {
+      increment: { likes: Number.MAX_SAFE_INTEGER },
+    });
+    tx.records.patch(OptMetrics, 'm-max-mixed', {
+      increment: { likes: Number.MAX_SAFE_INTEGER },
+      set: { label: 'bumped' },
+    });
+    tx.records.put(NullSetA, 'b\u0000c', { val: 'from-a' });
+    tx.records.put(NullSetAB, 'c', { val: 'from-ab' });
+  });
+  const seqUpdate = await extra1.api.localSync.export({ mode: 'update' });
+
+  await extra2.api.localSync.importBatch([seqUpdate]);
+  assert(
+    extra2.read.records.get(Metrics, 'm-seq')?.likes === 11,
+    `same-commit put+increment expected 11 on peer, got ${String(extra2.read.records.get(Metrics, 'm-seq')?.likes)}`
+  );
+  assert(
+    deepEqual(extra2.read.records.get(Metrics, 'm-seq')?.tags, ['seed']),
+    `same-commit add+remove expected ['seed'] on peer, got ${JSON.stringify(extra2.read.records.get(Metrics, 'm-seq')?.tags)}`
+  );
+  assert(
+    extra2.read.records.get(Metrics, 'm-lww')?.likes === 11,
+    `same-commit set 2 -> set 10 -> increment 1 expected 11 on peer, got ${String(extra2.read.records.get(Metrics, 'm-lww')?.likes)}`
+  );
+  assert(
+    deepEqual(extra1.read.records.get(OptMetrics, 'm-absent')?.tags, []) &&
+      deepEqual(extra2.read.records.get(OptMetrics, 'm-absent')?.tags, []),
+    `same-commit absent-field add+remove must materialize [] on both peers, got writer=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-absent'))} peer=${JSON.stringify(extra2.read.records.get(OptMetrics, 'm-absent'))}`
+  );
+  assert(
+    deepEqual(extra1.read.records.get(OptMetrics, 'm-empty-add')?.tags, []) &&
+      deepEqual(extra2.read.records.get(OptMetrics, 'm-empty-add')?.tags, []),
+    `empty add on absent field must converge to [] on both peers, got writer=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-empty-add'))} peer=${JSON.stringify(extra2.read.records.get(OptMetrics, 'm-empty-add'))}`
+  );
+  assert(
+    extra1.read.records.get(OptMetrics, 'm-netzero')?.likes === 0 &&
+      extra2.read.records.get(OptMetrics, 'm-netzero')?.likes === 0,
+    `same-commit net-zero counter on absent field must converge to 0, got writer=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-netzero'))} peer=${JSON.stringify(extra2.read.records.get(OptMetrics, 'm-netzero'))}`
+  );
+  assert(
+    extra1.read.records.get(OptMetrics, 'm-max')?.likes ===
+      Number.MAX_SAFE_INTEGER &&
+      extra2.read.records.get(OptMetrics, 'm-max')?.likes ===
+        Number.MAX_SAFE_INTEGER,
+    `same-commit overflowing increments must converge to MAX_SAFE_INTEGER, got writer=${String(extra1.read.records.get(OptMetrics, 'm-max')?.likes)} peer=${String(extra2.read.records.get(OptMetrics, 'm-max')?.likes)}`
+  );
+  assert(
+    extra1.read.records.get(OptMetrics, 'm-max-mixed')?.likes ===
+      Number.MAX_SAFE_INTEGER &&
+      extra2.read.records.get(OptMetrics, 'm-max-mixed')?.likes ===
+        Number.MAX_SAFE_INTEGER &&
+      extra2.read.records.get(OptMetrics, 'm-max-mixed')?.label === 'bumped',
+    `same-commit overflowing increments mixed with set must converge to MAX_SAFE_INTEGER, got writer=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-max-mixed'))} peer=${JSON.stringify(extra2.read.records.get(OptMetrics, 'm-max-mixed'))}`
+  );
+  assert(
+    extra2.read.records.get(NullSetA, 'b\u0000c')?.val === 'from-a' &&
+      extra2.read.records.get(NullSetAB, 'c')?.val === 'from-ab',
+    'NUL delimiter in recordSet/id must not collide in LocalOplog folding'
+  );
+
+  // Split removals in one commit (`remove x` then `remove y`) must preserve both
+  // observed-removal maps so a concurrent remove+re-add of `x` survives.
+  for (let i = 0; i < 3; i += 1) {
+    extra1.update((tx) => {
+      tx.records.patch(OptMetrics, 'm-empty-add', {
+        set: { label: `tick-${i}` },
+      });
+    });
+  }
+  extra1.update((tx) => {
+    tx.records.patch(OptMetrics, 'm-split-rem', { remove: { tags: ['x'] } });
+    tx.records.patch(OptMetrics, 'm-split-rem', { remove: { tags: ['y'] } });
+  });
+  extra2.update((tx) => {
+    tx.records.patch(OptMetrics, 'm-split-rem', { remove: { tags: ['x'] } });
+    tx.records.patch(OptMetrics, 'm-split-rem', { add: { tags: ['x'] } });
+  });
+  const splitU1 = await extra1.api.localSync.export({ mode: 'update' });
+  const splitU2 = await extra2.api.localSync.export({ mode: 'update' });
+
+  await extra1.api.localSync.importBatch([splitU2]);
+  await extra2.api.localSync.importBatch([splitU1]);
+  assert(
+    deepEqual(extra1.read.records.get(OptMetrics, 'm-split-rem')?.tags, [
+      'x',
+    ]) &&
+      deepEqual(extra2.read.records.get(OptMetrics, 'm-split-rem')?.tags, [
+        'x',
+      ]),
+    `split removals must preserve concurrent add ['x'], got p1=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-split-rem')?.tags)} p2=${JSON.stringify(extra2.read.records.get(OptMetrics, 'm-split-rem')?.tags)}`
+  );
+
+  // Writer-vs-peer LocalOplog multi-step record parity fuzzer (including drop replication,
+  // collaborative undo after remote disjoint field import, drop->revive->unset, and same-commit remove+increment).
+  extra1.update((tx) => {
+    tx.records.put(OptMetrics, 'm-undo', { label: 'base', likes: 0 });
+    tx.records.put(OptMetrics, 'm-revive', { label: 'a' });
+  });
+  await extra2.api.localSync.importBatch([
+    await extra1.api.localSync.export({ mode: 'update' }),
+  ]);
+
+  // Collaborative undo after remote peer touches a disjoint field on the same record (Claude #1 / Sol #1).
+  extra1.update((tx) => {
+    tx.records.patch(OptMetrics, 'm-undo', { set: { label: 'A' } });
+  });
+  await extra2.api.localSync.importBatch([
+    await extra1.api.localSync.export({ mode: 'update' }),
+  ]);
+  extra2.update((tx) => {
+    tx.records.patch(OptMetrics, 'm-undo', { increment: { likes: 1 } });
+  });
+  await extra1.api.localSync.importBatch([
+    await extra2.api.localSync.export({ mode: 'update' }),
+  ]);
+  const undoRes = extra1.api.history.undo();
+
+  assert(
+    undoRes.status === 'applied' &&
+      extra1.read.records.get(OptMetrics, 'm-undo')?.label === 'base' &&
+      extra1.read.records.get(OptMetrics, 'm-undo')?.likes === 1,
+    `collaborative undo on untouched field must succeed after remote import, got status=${undoRes.status} rec=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-undo'))}`
+  );
+
+  // Sync undo so p1 and p2 share the same Lamport clock, letting p2's concurrent set win over p1's drop.
+  await extra2.api.localSync.importBatch([
+    await extra1.api.localSync.export({ mode: 'update' }),
+  ]);
+
+  // Concurrent drop vs reviving set, followed by unset + increment must converge across peers (Claude #2).
+  extra1.update((tx) => {
+    tx.records.drop(OptMetrics, 'm-revive');
+  });
+  extra2.update((tx) => {
+    tx.records.patch(OptMetrics, 'm-revive', { set: { label: 'b' } });
+  });
+  const revU1 = await extra1.api.localSync.export({ mode: 'update' });
+  const revU2 = await extra2.api.localSync.export({ mode: 'update' });
+
+  await extra1.api.localSync.importBatch([revU2]);
+  await extra2.api.localSync.importBatch([revU1]);
+  extra2.update((tx) => {
+    tx.records.patch(OptMetrics, 'm-revive', { unset: ['label'] });
+  });
+  await extra1.api.localSync.importBatch([
+    await extra2.api.localSync.export({ mode: 'update' }),
+  ]);
+  extra2.update((tx) => {
+    tx.records.patch(OptMetrics, 'm-revive', { increment: { likes: 5 } });
+  });
+  await extra1.api.localSync.importBatch([
+    await extra2.api.localSync.export({ mode: 'update' }),
+  ]);
+  assert(
+    extra1.read.records.get(OptMetrics, 'm-revive')?.likes === 5 &&
+      extra2.read.records.get(OptMetrics, 'm-revive')?.likes === 5,
+    `drop->revive->unset->increment must converge to {likes:5}, got p1=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-revive'))} p2=${JSON.stringify(extra2.read.records.get(OptMetrics, 'm-revive'))}`
+  );
+
+  // Same-commit remove + increment on same dynamic key must converge across peers (Neon #2).
+  const DynItems = defineRecordSet('dynItems', {
+    mutable: true,
+    unknownFields: 'preserve',
+  });
+  const dynPlugin = definePlugin('dyn-items-guard', {
+    schema: {
+      elements: { p: schema.element.textBlock() },
+      records: { [DynItems.name]: DynItems.spec },
+      root: schema.content.openBlocks({ default: { type: 'p' } }),
+      unknown: 'preserve',
+    },
+  });
+  const dyn1 = createEditor({
+    initialValue: initVal,
+    plugins: [
+      dynPlugin,
+      localSync({
+        docId: 'd-dyn',
+        peerId: 'p1',
+        storage: memoryStorageAdapter(),
+      }),
+    ],
+  });
+  const dyn2 = createEditor({
+    initialValue: initVal,
+    plugins: [
+      dynPlugin,
+      localSync({
+        docId: 'd-dyn',
+        peerId: 'p2',
+        storage: memoryStorageAdapter(),
+      }),
+    ],
+  });
+
+  await dyn1.api.localSync.whenReady();
+  await dyn2.api.localSync.whenReady();
+  dyn1.update((tx) => {
+    tx.records.put(DynItems, 'r1', { x: ['a', 'b'] });
+  });
+  await dyn2.api.localSync.importBatch([
+    await dyn1.api.localSync.export({ mode: 'snapshot' }),
+  ]);
+  dyn1.update((tx) => {
+    tx.records.patch(DynItems, 'r1', { remove: { x: ['a', 'ghost'] } });
+    tx.records.patch(DynItems, 'r1', { increment: { x: 5 } });
+  });
+  await dyn2.api.localSync.importBatch([
+    await dyn1.api.localSync.export({ mode: 'update' }),
+  ]);
+  assert(
+    (dyn1.read.records.get(DynItems, 'r1') as { x?: unknown })?.x === 5 &&
+      (dyn2.read.records.get(DynItems, 'r1') as { x?: unknown })?.x === 5,
+    `same-commit remove+increment must converge to 5, got p1=${JSON.stringify(dyn1.read.records.get(DynItems, 'r1'))} p2=${JSON.stringify(dyn2.read.records.get(DynItems, 'r1'))}`
+  );
+  dyn1.destroy();
+  dyn2.destroy();
+
+  extra1.update((tx) => {
+    tx.records.drop(OptMetrics, 'm-empty-add');
+  });
+  await extra2.api.localSync.importBatch([
+    await extra1.api.localSync.export({ mode: 'update' }),
+  ]);
+  assert(
+    extra1.read.records.get(OptMetrics, 'm-empty-add') === undefined &&
+      extra2.read.records.get(OptMetrics, 'm-empty-add') === undefined,
+    `tx.records.drop on mutable record set must replicate to peer, got writer=${JSON.stringify(extra1.read.records.get(OptMetrics, 'm-empty-add'))} peer=${JSON.stringify(extra2.read.records.get(OptMetrics, 'm-empty-add'))}`
+  );
+
+  const fuzzCommits = isLight ? 40 : 120;
+  let fuzzState = 0x5f_37_59_df;
+  const nextRand = () => {
+    fuzzState = (Math.imul(fuzzState, 1_664_525) + 1_013_904_223) >>> 0;
+
+    return fuzzState;
+  };
+  const tagPool = ['a', 'b', 'c'] as const;
+
+  extra1.update((tx) => {
+    tx.records.put(OptMetrics, 'fuzz', {});
+  });
+  await extra2.api.localSync.importBatch([
+    await extra1.api.localSync.export({ mode: 'update' }),
+  ]);
+
+  for (let c = 0; c < fuzzCommits; c += 1) {
+    const stepCount = 1 + (nextRand() % 3);
+
+    extra1.update((tx) => {
+      for (let s = 0; s < stepCount; s += 1) {
+        const opKind = nextRand() % 6;
+
+        if (opKind === 0) {
+          const amt = (nextRand() % 5) - 2;
+
+          if (amt !== 0) {
+            tx.records.patch(OptMetrics, 'fuzz', { increment: { likes: amt } });
+          }
+        } else if (opKind === 1) {
+          tx.records.patch(OptMetrics, 'fuzz', {
+            set: { likes: (nextRand() % 9) - 4 },
+          });
+        } else if (opKind === 2) {
+          tx.records.patch(OptMetrics, 'fuzz', { unset: ['likes'] });
+        } else if (opKind === 3) {
+          const picked = tagPool.filter(() => (nextRand() & 1) === 1);
+
+          tx.records.patch(OptMetrics, 'fuzz', { add: { tags: picked } });
+        } else if (opKind === 4) {
+          const picked = tagPool.filter(() => (nextRand() & 1) === 1);
+
+          tx.records.patch(OptMetrics, 'fuzz', { remove: { tags: picked } });
+        } else {
+          tx.records.patch(OptMetrics, 'fuzz', {
+            set: { label: `v-${nextRand() % 7}` },
+          });
+        }
+      }
+    });
+    const upd = await extra1.api.localSync.export({ mode: 'update' });
+
+    await extra2.api.localSync.importBatch([upd]);
+    const wRec = extra1.read.records.get(OptMetrics, 'fuzz');
+    const pRec = extra2.read.records.get(OptMetrics, 'fuzz');
+
+    assert(
+      deepEqual(wRec, pRec),
+      `LocalOplog writer-vs-peer fuzz diverged at commit ${c}: writer=${JSON.stringify(wRec)} peer=${JSON.stringify(pRec)}`
+    );
+  }
+  extra1.destroy();
+  extra2.destroy();
+
   ed1.destroy();
   ed2.destroy();
   ed3.destroy();

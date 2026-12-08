@@ -425,19 +425,22 @@ export const analyzeGridLayout = (
   };
 };
 
-const hasConflictingSameCellSpanEdits = (
+const findConflictingSameCellSpanGridIds = (
   aSteps: readonly V4Step[],
   bSteps: readonly V4Step[],
-  baseElements: ReadonlyMap<string, JsonElementNode>,
+  baseIndex: Readonly<{
+    elements: ReadonlyMap<string, JsonElementNode>;
+    gridAncestorOf: ReadonlyMap<string, string>;
+  }>,
   spec: GridSchemaSpec
-): boolean => {
+): readonly string[] => {
   const spanEditsOf = (steps: readonly V4Step[]) => {
     const map = new Map<string, Set<'col' | 'row'>>();
 
     for (const step of steps) {
       if (step.op !== 'set_props') continue;
 
-      const node = baseElements.get(step.id);
+      const node = baseIndex.elements.get(step.id);
 
       if (!node || typeof node.type !== 'string') continue;
 
@@ -465,6 +468,7 @@ const hasConflictingSameCellSpanEdits = (
 
   const aSpans = spanEditsOf(aSteps);
   const bSpans = spanEditsOf(bSteps);
+  const conflictingGridIds = new Set<string>();
 
   for (const [cellId, aKinds] of aSpans) {
     const bKinds = bSpans.get(cellId);
@@ -475,11 +479,15 @@ const hasConflictingSameCellSpanEdits = (
       (aKinds.has('col') && bKinds.has('row')) ||
       (aKinds.has('row') && bKinds.has('col'))
     ) {
-      return true;
+      const gridId = baseIndex.gridAncestorOf.get(cellId);
+
+      if (gridId) conflictingGridIds.add(gridId);
     }
   }
 
-  return false;
+  return [...conflictingGridIds].sort((left, right) =>
+    left.localeCompare(right)
+  );
 };
 
 const mergeColumnSizes = ({
@@ -604,7 +612,7 @@ const computeCanonicalGridRepairSteps = ({
   gridSpec: GridSchemaSpec;
   source: JsonEditorValue;
   usedIds: Set<string>;
-}>): readonly V4Step[] | 'overlap' => {
+}>): readonly V4Step[] | Readonly<{ conflictGridId: string }> => {
   const baseIndex = findGridsAndAncestors(base, gridSpec);
   const aIndex = findGridsAndAncestors(afterA, gridSpec);
   const bIndex = findGridsAndAncestors(afterB, gridSpec);
@@ -672,7 +680,7 @@ const computeCanonicalGridRepairSteps = ({
     // 2. Occupancy & destructive overlap check + rowSpan overflow clamping
     const layout = analyzeGridLayout(gridNode, gridSpec);
 
-    if (layout === 'overlap') return 'overlap';
+    if (layout === 'overlap') return { conflictGridId: gridId };
 
     if (layout.overflowClamps.length > 0) {
       const clampSteps: V4Step[] = layout.overflowClamps.map(
@@ -692,7 +700,7 @@ const computeCanonicalGridRepairSteps = ({
     const rowsAfterClamp = gridNode.children.filter(isElementNode);
     const layoutAfterClamp = analyzeGridLayout(gridNode, gridSpec);
 
-    if (layoutAfterClamp === 'overlap') return 'overlap';
+    if (layoutAfterClamp === 'overlap') return { conflictGridId: gridId };
 
     const maxCols = Math.max(1, layoutAfterClamp.colCount);
     const padSteps: V4Step[] = [];
@@ -775,6 +783,7 @@ export type GridCanonicalizeResult =
       ok: true;
     }>
   | Readonly<{
+      conflictingGridIds?: readonly string[];
       ok: false;
       reason: 'grid-conflict';
     }>;
@@ -838,15 +847,19 @@ export const canonicalizeRebasedGrids = ({
     return { aPrime, after: merged, bPrime, ok: true };
   }
 
-  if (
-    hasConflictingSameCellSpanEdits(
-      aSteps,
-      bSteps,
-      baseIndex.elements,
-      gridSpec
-    )
-  ) {
-    return { ok: false, reason: 'grid-conflict' };
+  const sameCellSpanConflictGrids = findConflictingSameCellSpanGridIds(
+    aSteps,
+    bSteps,
+    baseIndex,
+    gridSpec
+  );
+
+  if (sameCellSpanConflictGrids.length > 0) {
+    return {
+      conflictingGridIds: sameCellSpanConflictGrids,
+      ok: false,
+      reason: 'grid-conflict',
+    };
   }
 
   const orderedGridIds = [...touchedGridIds].sort((left, right) =>
@@ -862,8 +875,12 @@ export const canonicalizeRebasedGrids = ({
     usedIds: collectAllIds(merged),
   });
 
-  if (bRepairSteps === 'overlap') {
-    return { ok: false, reason: 'grid-conflict' };
+  if ('conflictGridId' in bRepairSteps) {
+    return {
+      conflictingGridIds: [bRepairSteps.conflictGridId],
+      ok: false,
+      reason: 'grid-conflict',
+    };
   }
 
   if (bRepairSteps.length === 0) {
@@ -882,8 +899,12 @@ export const canonicalizeRebasedGrids = ({
     usedIds: collectAllIds(afterBA),
   });
 
-  if (aRepairSteps === 'overlap') {
-    return { ok: false, reason: 'grid-conflict' };
+  if ('conflictGridId' in aRepairSteps) {
+    return {
+      conflictingGridIds: [aRepairSteps.conflictGridId],
+      ok: false,
+      reason: 'grid-conflict',
+    };
   }
 
   return {
