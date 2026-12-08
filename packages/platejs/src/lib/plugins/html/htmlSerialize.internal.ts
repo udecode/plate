@@ -629,7 +629,7 @@ const encodeContext = (
     );
   };
   const operationContext = Object.freeze({
-    ...getFormatContext(rule.plugin, state, operationKey),
+    ...getFormatContext(rule.owner, state, operationKey),
     ...model,
     report,
   });

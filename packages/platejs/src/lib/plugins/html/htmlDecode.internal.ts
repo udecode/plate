@@ -22,14 +22,7 @@ import type {
   HtmlMappingDiagnosticInput,
   HtmlPrepareDiagnosticInput,
 } from '../../plugin';
-import {
-  getDomAttributes,
-  getDomChildNodes,
-  getDomFirstChild,
-  getDomNextSibling,
-  isHtmlBlockElement,
-  isHtmlElement,
-} from './htmlDom';
+import { isHtmlBlockElement, isHtmlElement } from './htmlDom';
 import { withHtmlDocumentQuery } from './htmlMatcher.internal';
 import {
   type CompiledHtmlProperty,
@@ -82,7 +75,7 @@ type ShallowElementSnapshot = Readonly<{
 }>;
 
 const shallowElementState = (element: HTMLElement): ShallowElementSnapshot => {
-  const attrs = getDomAttributes(element);
+  const attrs = element.attributes;
   const attrLen = attrs.length;
   let attributes: string[] | null = null;
 
@@ -96,7 +89,7 @@ const shallowElementState = (element: HTMLElement): ShallowElementSnapshot => {
     }
   }
 
-  const childNodes = getDomChildNodes(element);
+  const { childNodes } = element;
   const childLen = childNodes.length;
   const children = new Array<Node>(childLen);
 
@@ -111,7 +104,7 @@ const sameShallowElementState = (
   before: ShallowElementSnapshot,
   element: HTMLElement
 ): boolean => {
-  const attrs = getDomAttributes(element);
+  const attrs = element.attributes;
   const attrLen = attrs.length;
   const beforeAttrs = before.attributes;
 
@@ -131,7 +124,7 @@ const sameShallowElementState = (
     }
   }
 
-  const childNodes = getDomChildNodes(element);
+  const { childNodes } = element;
   const beforeChildren = before.children;
 
   if (childNodes.length !== beforeChildren.length) return false;
@@ -244,7 +237,7 @@ const runHtmlDecodeCallback = <T>(
     };
     const result = invoke(
       Object.freeze({
-        ...getFormatContext(rule.plugin, state, operationKey),
+        ...getFormatContext(rule.owner, state, operationKey),
         ...extraContext,
         element,
         preserve,
@@ -763,18 +756,14 @@ const createHtmlDocumentQuery = (
   state: EditorCoreStateView,
   operationKey: object
 ) => {
-  const pluginsByName = new Map(
-    artifact.rules.map((rule) => [rule.plugin.name, rule.plugin] as const)
-  );
+  const ruleOwners = new Set(artifact.rules.map((rule) => rule.owner));
   const boundaryCache = new WeakMap<Element, boolean>();
   const noop = () => undefined;
 
   return {
     getPluginState: (pluginName: string) => {
-      const plugin = pluginsByName.get(pluginName);
-
-      if (!plugin) return undefined;
-      const context = getFormatContext(plugin, state, operationKey);
+      if (!ruleOwners.has(pluginName)) return undefined;
+      const context = getFormatContext(pluginName, state, operationKey);
 
       return isRecord(context.pluginState) ? context.pluginState : undefined;
     },
@@ -819,7 +808,7 @@ const createHtmlDocumentQuery = (
         try {
           const decoded = rule.declaration.decode(
             Object.freeze({
-              ...getFormatContext(rule.plugin, state, operationKey),
+              ...getFormatContext(rule.owner, state, operationKey),
               element: element as HTMLElement,
               preserve: noop,
               report: noop,
@@ -995,11 +984,7 @@ export const decodeCompiledHtml = (
       ): Descendant[] => {
         if (contentRootContainers.has(parent)) return [];
         const result: Descendant[] = [];
-        for (
-          let child = getDomFirstChild(parent);
-          child;
-          child = getDomNextSibling(child)
-        ) {
+        for (let child = parent.firstChild; child; child = child.nextSibling) {
           if (contentRootContainers.has(child)) continue;
           const decoded = decodeNode(child, parentType, preservesWhiteSpace);
 
@@ -1037,7 +1022,7 @@ export const decodeCompiledHtml = (
             const name = `${type}:${nanoid()}`;
 
             roots[name] = isContainerElement(container)
-              ? Array.from(getDomChildNodes(container)).flatMap((child) =>
+              ? Array.from(container.childNodes).flatMap((child) =>
                   decodeNode(child, null, preservesWhiteSpace)
                 )
               : [];
@@ -1861,7 +1846,7 @@ const reportUnclaimedAttributes = (
 ) => {
   if (!onLoss) return;
   const visit = (element: Element) => {
-    const attrs = getDomAttributes(element);
+    const attrs = element.attributes;
 
     if (attrs.length > 0 && !lostElements.has(element)) {
       const claimed = claimedAttributes.get(element);
@@ -1889,11 +1874,7 @@ const reportUnclaimedAttributes = (
         );
       }
     }
-    for (
-      let child = getDomFirstChild(element);
-      child;
-      child = getDomNextSibling(child)
-    ) {
+    for (let child = element.firstChild; child; child = child.nextSibling) {
       if (isHtmlElement(child)) visit(child);
     }
   };
@@ -1948,7 +1929,7 @@ export const prepareHtmlDocument = (
 
         prepare(
           Object.freeze({
-            ...getFormatContext(rule.plugin, state, operationKey),
+            ...getFormatContext(rule.owner, state, operationKey),
             document: root.ownerDocument,
             report,
           })

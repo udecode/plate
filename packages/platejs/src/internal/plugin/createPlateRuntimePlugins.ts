@@ -43,6 +43,7 @@ import { inspectPluginUpdateMethods } from './inspectPluginUpdateMethods.interna
 import { mergePluginCapabilities } from './mergePluginCapabilities';
 import {
   getRenderOnlyBasePlugin,
+  isStaticResolvedPlugin,
   getResolvedPluginCapabilities,
   type ResolvedPluginCapabilityContribution,
 } from './resolvePlugin';
@@ -855,7 +856,10 @@ export const compilePlateRuntimePluginEntry = (
       }
     )
   );
-  const canCacheEntry = !hasEagerDefinitionApi && !hasDynamicCorrectionTypes;
+  const canCacheEntry =
+    isStaticResolvedPlugin(plugin) &&
+    !hasEagerDefinitionApi &&
+    !hasDynamicCorrectionTypes;
   const renderBase = getRenderOnlyBasePlugin(plugin);
   const runtimeOwner =
     canCacheEntry && renderBase && plugin.on === renderBase.on

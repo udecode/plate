@@ -13,7 +13,19 @@ import {
   stripCssComments,
 } from './cssLexer.internal';
 import { isResourceBearingCss } from './cssSafety.internal';
-import { getDomFirstChild, getDomNextSibling } from './htmlDom';
+import {
+  domFirstChild,
+  domGetAttribute,
+  domNamespaceURI,
+  domNextSibling,
+  domNodeType,
+  domParentElement,
+  domPreviousElementSibling,
+  domRemove,
+  domSetAttribute,
+  domTagName,
+  domTextContent,
+} from './htmlDom';
 import type { HtmlParseLimits } from './htmlTypes';
 
 type HtmlAstElement = DefaultTreeAdapterTypes.Element;
@@ -1199,38 +1211,43 @@ const createAstWalkerAdapter = (): TreeWalkerAdapter<
   };
 };
 
-const DOM_WALKER_ADAPTER_BASE: Omit<
-  TreeWalkerAdapter<Document, Element>,
-  'removeStyleNode'
-> = {
+const createDomWalkerAdapter = (
+  removeStyleNodes: boolean
+): TreeWalkerAdapter<Document | Element, Element> => ({
   forEachChildElement: (parent, visit) => {
-    let child = getDomFirstChild(parent);
+    let child = domFirstChild(parent);
 
     while (child) {
-      const next = getDomNextSibling(child);
+      const next = domNextSibling(child);
 
-      if (child.nodeType === 1) visit(child as Element);
+      if (domNodeType(child) === 1) visit(child as Element);
       child = next;
     }
   },
-  getAttr: (node, name) => node.getAttribute(name) ?? undefined,
-  getParent: (node) => node.parentElement,
-  getPreviousElementSibling: (node) => node.previousElementSibling,
-  getStyleText: (node) => node.textContent ?? '',
-  getTagName: (node) => node.tagName.toLowerCase(),
-  isHtmlElement: (node) =>
-    node.namespaceURI === null || node.namespaceURI === HTML_NAMESPACE_URI,
-  setStyle: (node, value) => {
-    node.setAttribute('style', value);
-  },
-};
+  getAttr: (node, name) => domGetAttribute(node, name) ?? undefined,
+  getParent: (node) => domParentElement(node),
+  getPreviousElementSibling: (node) => domPreviousElementSibling(node),
+  getStyleText: (node) => domTextContent(node) ?? '',
+  getTagName: (node) => domTagName(node).toLowerCase(),
+  isHtmlElement: (node) => {
+    const namespace = domNamespaceURI(node);
 
-const DOM_WALKER_ADAPTER: TreeWalkerAdapter<Document, Element> = {
-  ...DOM_WALKER_ADAPTER_BASE,
-  removeStyleNode: (node) => {
-    node.remove();
+    return namespace === null || namespace === HTML_NAMESPACE_URI;
   },
-};
+  ...(removeStyleNodes
+    ? {
+        removeStyleNode: (node: Element) => {
+          domRemove(node);
+        },
+      }
+    : {}),
+  setStyle: (node, value) => {
+    domSetAttribute(node, 'style', value);
+  },
+});
+
+const DOM_DOCUMENT_WALKER_ADAPTER = createDomWalkerAdapter(true);
+const DOM_DOCUMENT_WALKER_ADAPTER_KEEP_STYLES = createDomWalkerAdapter(false);
 
 /**
  * Inline safe CSS rules from HTML `<style>` elements (both `<head>` and in-body
@@ -1246,21 +1263,21 @@ export const inlineHtmlAstStyleSheets = (
   inlineStyleSheetsInTree(tree, createAstWalkerAdapter(), limits);
 
 /**
- * Inline safe CSS rules from `<style>` elements in a DOM `Document` onto
- * matching elements and optionally remove the `<style>` elements, preserving raw
- * `mso-*` declarations for Word paste normalization.
+ * Inline safe CSS rules from `<style>` elements in a DOM `Document` or fragment
+ * container onto matching elements and optionally remove the `<style>`
+ * elements, preserving raw `mso-*` declarations for Word paste normalization.
  *
  * @internal
  */
 export const inlineHtmlDocumentStyleRules = (
-  document: Document,
+  target: Document | Element,
   limits?: Partial<HtmlParseLimits>,
   options?: Readonly<{ removeStyleNodes?: boolean }>
 ): InlineStyleSheetStats =>
   inlineStyleSheetsInTree(
-    document,
-    options?.removeStyleNodes === false
-      ? DOM_WALKER_ADAPTER_BASE
-      : DOM_WALKER_ADAPTER,
+    target,
+    options?.removeStyleNodes !== false
+      ? DOM_DOCUMENT_WALKER_ADAPTER
+      : DOM_DOCUMENT_WALKER_ADAPTER_KEEP_STYLES,
     limits
   );

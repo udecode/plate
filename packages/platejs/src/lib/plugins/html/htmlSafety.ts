@@ -7,11 +7,23 @@ import {
 import { isCssWhitespaceCode } from './cssLexer.internal';
 import { isResourceBearingCss } from './cssSafety.internal';
 import {
-  getDomAttributeNames,
-  getDomAttributes,
-  getDomFirstChild,
-  getDomNextSibling,
-  isHtmlElement,
+  domAttributeNames,
+  domAttributes,
+  domCreateElement,
+  domCreateTextNode,
+  domFirstChild,
+  domGetAttribute,
+  domNamespaceURI,
+  domNextSibling,
+  domNodeType,
+  domOwnerDocument,
+  domParentElement,
+  domRemove,
+  domRemoveAttribute,
+  domReplaceChildren,
+  domReplaceWith,
+  domSetAttribute,
+  domTagName,
   MATHML_ELEMENTS,
 } from './htmlDom';
 import { MATHML_FIRST_CHILD_DRAWN } from './htmlLimits.internal';
@@ -35,6 +47,7 @@ export const HTML_UNSAFE_TAGS: ReadonlySet<string> = new Set([
   'object',
   'script',
   'style',
+  'title',
 ]);
 
 const NON_RENDERING_TAGS = new Set([
@@ -44,6 +57,7 @@ const NON_RENDERING_TAGS = new Set([
   'script',
   'style',
   'template',
+  'title',
 ]);
 
 export const trimHtmlWhitespace = (
@@ -196,9 +210,11 @@ const isAriaHidden = (element: Element) => {
   for (
     let current: Element | null = element;
     current;
-    current = current.parentElement
+    current = domParentElement(current)
   ) {
-    if (current.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true') {
+    if (
+      domGetAttribute(current, 'aria-hidden')?.trim().toLowerCase() === 'true'
+    ) {
       return true;
     }
   }
@@ -206,42 +222,50 @@ const isAriaHidden = (element: Element) => {
   return false;
 };
 
-/** Sanitize only `element`'s own attributes (without descending into children). */
-export const sanitizeHtmlElementAttributes = (
-  element: Element,
-  report: (element: Element, removal: HtmlUnsafeRemoval) => void,
-  inMath = false
-): boolean => {
-  if (getDomAttributes(element).length === 0) return false;
-  const tag = element.tagName.toLowerCase();
-  let removedSource = false;
-
-  for (const name of getDomAttributeNames(element)) {
-    const decision = decideHtmlAttribute(
-      tag,
-      name,
-      element.getAttribute(name) ?? '',
-      inMath
-    );
-
-    if (!decision) continue;
-    if ('value' in decision) {
-      element.setAttribute(name, decision.value);
-      continue;
-    }
-    report(element, decision.removal);
-    element.removeAttribute(name);
-    removedSource ||= name.toLowerCase() === 'src';
+const hasMathAncestor = (element: Element | null) => {
+  for (
+    let current: Element | null = element;
+    current;
+    current = domParentElement(current)
+  ) {
+    if (domTagName(current).toLowerCase() === 'math') return true;
   }
 
-  return removedSource;
+  return false;
+};
+
+const neutralizeFormElement = (form: Element) => {
+  const ownerDocument = domOwnerDocument(form);
+
+  if (!ownerDocument) return;
+  const replacement = domCreateElement(ownerDocument, 'div');
+
+  for (const name of domAttributeNames(form)) {
+    const value = domGetAttribute(form, name);
+
+    if (value === null) continue;
+    try {
+      replacement.setAttribute(name, value);
+    } catch {
+      // Skip attribute names rejected by the host DOM engine.
+    }
+  }
+  while (true) {
+    const child = domFirstChild(form);
+
+    if (!child) break;
+    replacement.appendChild(child);
+  }
+  domReplaceWith(form, replacement);
 };
 
 /**
  * Remove unsafe elements and attributes from `root` and its descendants,
- * including template contents. `report` runs before each removal, while the
- * element is still in place. An image whose source is removed leaves its alt
- * text, as a browser shows for an image that cannot load.
+ * including template contents, and replace descendant `<form>` elements with
+ * neutral `<div>` containers so named form controls cannot shadow DOM
+ * properties downstream. `report` runs before each removal, while the element
+ * is still in place. An image whose source is removed leaves its alt text, as
+ * a browser shows for an image that cannot load.
  */
 export const sanitizeHtmlDom = (
   root: Element,
@@ -266,59 +290,59 @@ export const sanitizeHtmlDom = (
     tag: string,
     inMath: boolean
   ) => {
-    if (getDomAttributes(element).length === 0) return false;
+    if (domAttributes(element).length === 0) return false;
     let removedSource = false;
 
-    for (const name of getDomAttributeNames(element)) {
+    for (const name of domAttributeNames(element)) {
       const decision = decideHtmlAttribute(
         tag,
         name,
-        element.getAttribute(name) ?? '',
+        domGetAttribute(element, name) ?? '',
         inMath
       );
 
       if (!decision) continue;
       if ('value' in decision) {
-        element.setAttribute(name, decision.value);
+        domSetAttribute(element, name, decision.value);
         continue;
       }
       report(element, decision.removal);
-      element.removeAttribute(name);
+      domRemoveAttribute(element, name);
       removedSource ||= name.toLowerCase() === 'src';
     }
 
     return removedSource;
   };
-  // Walk via intrinsic `Node.prototype` getters so named `<form>` controls
-  // cannot shadow `firstChild`, `nextSibling`, or `childNodes`.
   const sanitizeChildren = (
     parent: Element | DocumentFragment,
     mathml: HtmlMathmlPlace | undefined,
     parentHidesLaterChildren = false
   ) => {
     let isFirstElement = true;
-    let cursor = getDomFirstChild(parent);
+    let cursor = domFirstChild(parent);
 
     while (cursor) {
-      const next = getDomNextSibling(cursor);
+      const next = domNextSibling(cursor);
+      const cursorType = domNodeType(cursor);
 
-      if (cursor.nodeType === 8) {
-        cursor.remove();
+      if (cursorType === 8) {
+        domRemove(cursor);
         cursor = next;
         continue;
       }
-      if (!isHtmlElement(cursor)) {
+      if (cursorType !== 1) {
         cursor = next;
         continue;
       }
-      const element = cursor;
-      const tag = element.tagName.toLowerCase();
+      const element = cursor as Element;
+      const tag = domTagName(element).toLowerCase();
+      const namespace = domNamespaceURI(element);
       const hiddenByParent = parentHidesLaterChildren && !isFirstElement;
 
       isFirstElement = false;
       const place = resolveElementMathmlPlace(tag, mathml, hiddenByParent);
       const removal = decideHtmlElement(
-        element.namespaceURI,
+        namespace,
         tag,
         () => isAriaHidden(element),
         place
@@ -326,21 +350,25 @@ export const sanitizeHtmlDom = (
 
       if (removal) {
         report(element, removal);
-        element.remove();
+        domRemove(element);
         cursor = next;
         continue;
       }
       const entersMathml =
         place === 'outside' &&
-        (element.namespaceURI === MATHML_NAMESPACE || tag === 'math');
+        (namespace === MATHML_NAMESPACE || tag === 'math');
       const readAsMathml =
         entersMathml || place === 'inside' || place === 'hidden';
 
       if (sanitizeAttributes(element, tag, readAsMathml) && tag === 'img') {
-        const alt = element.getAttribute('alt');
+        const alt = domGetAttribute(element, 'alt');
+        const ownerDocument = domOwnerDocument(element);
 
-        if (alt) element.replaceWith(element.ownerDocument.createTextNode(alt));
-        else element.remove();
+        if (alt && ownerDocument) {
+          domReplaceWith(element, domCreateTextNode(ownerDocument, alt));
+        } else {
+          domRemove(element);
+        }
         cursor = next;
         continue;
       }
@@ -350,6 +378,11 @@ export const sanitizeHtmlDom = (
         MATHML_FIRST_CHILD_DRAWN.has(tag);
 
       sanitizeContent(element, tag, childPlace, hidesLater);
+      if (tag === 'form' && namespace === HTML_NAMESPACE) {
+        neutralizeFormElement(element);
+      } else if (tag === 'img' && namespace === HTML_NAMESPACE) {
+        domRemoveAttribute(element, 'name');
+      }
       cursor = next;
     }
   };
@@ -364,9 +397,10 @@ export const sanitizeHtmlDom = (
       sanitizeChildren((element as HTMLTemplateElement).content, undefined);
     }
   };
-  const tag = root.tagName.toLowerCase();
+  const tag = domTagName(root).toLowerCase();
+  const rootNamespace = domNamespaceURI(root);
   const rootPlace: HtmlMathmlPlace | undefined = admitsMathml
-    ? root.parentElement?.closest('math')
+    ? hasMathAncestor(domParentElement(root))
       ? isAriaHidden(root)
         ? 'hidden'
         : 'inside'
@@ -375,7 +409,7 @@ export const sanitizeHtmlDom = (
         : undefined
     : undefined;
   const removal = decideHtmlElement(
-    root.namespaceURI,
+    rootNamespace,
     tag,
     () => isAriaHidden(root),
     rootPlace
@@ -384,14 +418,16 @@ export const sanitizeHtmlDom = (
   // The caller holds the root, so an unsafe root is emptied instead of removed.
   if (removal) {
     report(root, removal);
-    root.replaceChildren();
-    for (const name of getDomAttributeNames(root)) root.removeAttribute(name);
+    domReplaceChildren(root);
+    for (const name of domAttributeNames(root)) {
+      domRemoveAttribute(root, name);
+    }
 
     return;
   }
   const rootEntersMathml =
     rootPlace === 'outside' &&
-    (root.namespaceURI === MATHML_NAMESPACE || tag === 'math');
+    (rootNamespace === MATHML_NAMESPACE || tag === 'math');
   const rootInMath =
     rootEntersMathml || rootPlace === 'inside' || rootPlace === 'hidden';
 

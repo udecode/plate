@@ -600,6 +600,15 @@ const fitCandidatePublicationDocument = (
 const EMPTY_SLOT_BLUEPRINT_KEY = Object.freeze({});
 const IMMUTABLE_BLUEPRINT_REGISTRY_MESSAGE =
   'Published editor plugin registries are immutable.';
+const EMPTY_BLUEPRINT_ARRAY: readonly PluginReference[] = Object.freeze([]);
+const EMPTY_BLUEPRINT_PLUGINS = freezeOwnImmutableMap(
+  new Map<never, never>(),
+  IMMUTABLE_BLUEPRINT_REGISTRY_MESSAGE
+) as unknown as PluginRegistry<any>['plugins'];
+const EMPTY_BLUEPRINT_PLUGINS_BY_DESCRIPTOR = freezeOwnImmutableMap(
+  new Map<never, never>(),
+  IMMUTABLE_BLUEPRINT_REGISTRY_MESSAGE
+) as unknown as PluginRegistry<any>['pluginsByDescriptor'];
 
 const hasAnyNonSchemaRegistrySlots = (
   definition: PluginDefinitionInput<any>
@@ -632,10 +641,12 @@ const getPluginSlotBlueprintKey = (record: PluginRecord): object => {
 type InitialRegistryBlueprint = Readonly<{
   configured: PluginRegistry<any>;
   declarativeSchemaChanged: boolean;
+  hasExactDescriptorSnapshot: boolean;
   merged: PluginRegistry<any>;
   recordChecks: ReadonlyArray<
     Readonly<{
-      descriptor: PluginReference;
+      descriptor: PluginReference | null;
+      name: string;
       order: number;
       requiredBySize: number;
       sourcesLength: number;
@@ -655,13 +666,19 @@ const matchesInitialRegistryBlueprint = (
   blueprint: InitialRegistryBlueprint,
   orderedRecords: readonly PluginRecord[]
 ): boolean => {
-  if (blueprint.recordChecks.length !== orderedRecords.length) return false;
+  if (
+    !blueprint.hasExactDescriptorSnapshot ||
+    blueprint.recordChecks.length !== orderedRecords.length
+  ) {
+    return false;
+  }
 
   for (let i = 0; i < orderedRecords.length; i += 1) {
     const check = blueprint.recordChecks[i];
     const record = orderedRecords[i];
 
     if (
+      check.descriptor === null ||
       check.descriptor !== record.descriptor ||
       check.order !== record.order ||
       check.requiredBySize !== record.requiredBy.size ||
@@ -694,6 +711,7 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     orderedRecords.every((record) => record.editor === editor);
 
   let blueprintTrieNode: InitialRegistryBlueprintTrieNode | undefined;
+  let hasSharedSlotBlueprintKey = false;
   let matchedBlueprint: InitialRegistryBlueprint | undefined =
     canUseInitialBlueprint ? preMatchedBlueprint : undefined;
 
@@ -717,15 +735,19 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
 
     step(getBasePluginRegistryShapeKey(editor));
     for (const record of orderedRecords) {
-      step(getPluginSlotBlueprintKey(record));
+      const slotKey = getPluginSlotBlueprintKey(record);
+
+      if (slotKey !== record.definition) {
+        hasSharedSlotBlueprintKey = true;
+      }
+      step(slotKey);
     }
     blueprintTrieNode = node;
     if (
       node.value &&
       node.value.recordChecks.length === orderedRecords.length &&
       node.value.recordChecks.every(
-        (check, index) =>
-          check.descriptor.name === orderedRecords[index].descriptor.name
+        (check, index) => check.name === orderedRecords[index].descriptor.name
       )
     ) {
       matchedBlueprint = node.value;
@@ -868,14 +890,28 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
     candidate = finalizePluginRegistry(registry);
 
     if (blueprintTrieNode) {
+      const hasExactDescriptorSnapshot = !hasSharedSlotBlueprintKey;
+      const stripDescriptors = (
+        reg: PluginRegistry<TEditor>
+      ): PluginRegistry<TEditor> =>
+        hasExactDescriptorSnapshot
+          ? reg
+          : Object.freeze({
+              ...reg,
+              dependencyOrder: EMPTY_BLUEPRINT_ARRAY,
+              plugins: EMPTY_BLUEPRINT_PLUGINS,
+              pluginsByDescriptor: EMPTY_BLUEPRINT_PLUGINS_BY_DESCRIPTOR,
+            });
       const createdBlueprint = Object.freeze({
-        configured: candidate,
+        configured: stripDescriptors(candidate),
         declarativeSchemaChanged,
-        merged: mergedCandidate,
+        hasExactDescriptorSnapshot,
+        merged: stripDescriptors(mergedCandidate),
         recordChecks: Object.freeze(
           orderedRecords.map((record) =>
             Object.freeze({
-              descriptor: record.descriptor,
+              descriptor: hasExactDescriptorSnapshot ? record.descriptor : null,
+              name: record.descriptor.name,
               order: record.order,
               requiredBySize: record.requiredBy.size,
               sourcesLength: record.sources.length,

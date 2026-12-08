@@ -1,7 +1,6 @@
 import isEqual from 'lodash/isEqual.js';
 
 import type { HtmlMatcher } from '../../plugin';
-import { getDomAttributes } from './htmlDom';
 
 const HTML_MATCHER_FIELDS = new Set([
   'attributes',
@@ -186,7 +185,7 @@ export const matches = (
     return false;
   }
   if (matcher.attributes) {
-    if (getDomAttributes(element).length === 0) return false;
+    if (element.attributes.length === 0) return false;
     for (const [name, expected] of Object.entries(matcher.attributes)) {
       if (expected === true) {
         if (!element.hasAttribute(name)) return false;

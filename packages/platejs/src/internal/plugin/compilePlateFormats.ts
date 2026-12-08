@@ -21,6 +21,7 @@ import type {
 } from './compilePlateModel';
 import { getPlateRuntimeOwner } from './plateRuntime';
 import { createPluginFormatOperationContext } from './pluginFormatOperation';
+import { isStaticResolvedPlugin } from './pluginResolutionCache.internal';
 import { getPlateStateViewEditor } from './stateViewEditor.internal';
 
 type FormatDeclaration = Readonly<{
@@ -95,10 +96,10 @@ const getClaims = (
 };
 
 const compileDeclaration = (
-  plugin: AnyBasePlugin,
+  ownerName: string,
   model: CompiledPlateModel,
   getFormatContext: (
-    plugin: AnyBasePlugin,
+    ownerName: string,
     state: DataTransferDecodeContext['state'],
     operationKey: object
   ) => PluginFormatContext,
@@ -106,20 +107,18 @@ const compileDeclaration = (
   value: unknown
 ): CompiledFormatDeclaration => {
   if (!mimeType || !mimeType.includes('/')) {
-    throw new Error(
-      `Plate format owner "${plugin.name}" must use a MIME type.`
-    );
+    throw new Error(`Plate format owner "${ownerName}" must use a MIME type.`);
   }
   if (!isRecord(value)) {
     throw new Error(
-      `Plate format "${plugin.name}/${mimeType}" must be an object.`
+      `Plate format "${ownerName}/${mimeType}" must be an object.`
     );
   }
 
   for (const key of Object.keys(value)) {
     if (!declarationKeys.has(key)) {
       throw new Error(
-        `Plate format "${plugin.name}/${mimeType}" has unknown field "${key}".`
+        `Plate format "${ownerName}/${mimeType}" has unknown field "${key}".`
       );
     }
   }
@@ -129,7 +128,7 @@ const compileDeclaration = (
 
   if (!decode && !encode) {
     throw new Error(
-      `Plate format "${plugin.name}/${mimeType}" must define decode or encode.`
+      `Plate format "${ownerName}/${mimeType}" must define decode or encode.`
     );
   }
   for (const key of ['decode', 'encode', 'accept'] as const) {
@@ -138,7 +137,7 @@ const compileDeclaration = (
       typeof declaration[key] !== 'function'
     ) {
       throw new Error(
-        `Plate format "${plugin.name}/${mimeType}" field "${key}" must be a function.`
+        `Plate format "${ownerName}/${mimeType}" field "${key}" must be a function.`
       );
     }
   }
@@ -147,23 +146,19 @@ const compileDeclaration = (
     !Number.isFinite(declaration.priority)
   ) {
     throw new Error(
-      `Plate format "${plugin.name}/${mimeType}" priority must be finite.`
+      `Plate format "${ownerName}/${mimeType}" priority must be finite.`
     );
   }
 
   return Object.freeze({
-    claims: getClaims(
-      plugin.name,
-      declaration.scope,
-      model.byName[plugin.name]
-    ),
+    claims: getClaims(ownerName, declaration.scope, model.byName[ownerName]),
     formatPriority: declaration.priority ?? 0,
     ...(decode
       ? {
           decode: (context: DataTransferDecodeContext) =>
             decode({
               ...context,
-              ...getFormatContext(plugin, context.state, context.snapshot),
+              ...getFormatContext(ownerName, context.state, context.snapshot),
             }),
         }
       : {}),
@@ -172,18 +167,18 @@ const compileDeclaration = (
           encode: (context: DataTransferEncodeContext) =>
             encode({
               ...context,
-              ...getFormatContext(plugin, context.state, context.slice),
+              ...getFormatContext(ownerName, context.state, context.slice),
             }),
         }
       : {}),
     mimeType,
-    owner: plugin.name,
+    owner: ownerName,
     ...(accept
       ? {
           accept: (context: DataTransferDecodeContext) =>
             accept({
               ...context,
-              ...getFormatContext(plugin, context.state, context.snapshot),
+              ...getFormatContext(ownerName, context.state, context.snapshot),
             }),
         }
       : {}),
@@ -308,12 +303,16 @@ export const compilePlateFormats = (
   const htmlFormatPlugin = getSharedHtmlFormatPlugin(htmlFormat);
 
   let hasCustomFormats = false;
+  let canCacheCustomFormats = true;
   let trieNode = CUSTOM_FORMAT_PLUGINS_TRIE_ROOT;
 
   for (const plugin of plugins) {
     if (!Array.isArray(plugin.dataTransferFormats)) continue;
     if (plugin.dataTransferFormats.length === 0) continue;
     hasCustomFormats = true;
+    if (!isStaticResolvedPlugin(plugin)) {
+      canCacheCustomFormats = false;
+    }
     let { children } = trieNode;
 
     if (!children) {
@@ -344,11 +343,13 @@ export const compilePlateFormats = (
     getEditorFormatContext
   );
 
-  let customPlugins = trieNode.byBindings?.get(model.bindings);
+  let customPlugins = canCacheCustomFormats
+    ? trieNode.byBindings?.get(model.bindings)
+    : undefined;
 
   if (!customPlugins) {
     const getFormatContext = (
-      plugin: AnyBasePlugin,
+      ownerName: string,
       state: DataTransferDecodeContext['state'],
       operationKey: object
     ) => {
@@ -361,11 +362,11 @@ export const compilePlateFormats = (
 
       if (!resolver) {
         throw new Error(
-          `Plate format owner "${plugin.name}" has no active editor format context.`
+          `Plate format owner "${ownerName}" has no active editor format context.`
         );
       }
 
-      return resolver(plugin, state, operationKey);
+      return resolver(ownerName, state, operationKey);
     };
     const declarations = plugins.flatMap((plugin) => {
       if (!Array.isArray(plugin.dataTransferFormats)) return [];
@@ -381,7 +382,7 @@ export const compilePlateFormats = (
         }
 
         return compileDeclaration(
-          plugin,
+          plugin.name,
           model,
           getFormatContext,
           declaration.mimeType,
@@ -439,8 +440,10 @@ export const compilePlateFormats = (
               ])
             )
           );
-    trieNode.byBindings ??= new WeakMap();
-    trieNode.byBindings.set(model.bindings, customPlugins);
+    if (canCacheCustomFormats) {
+      trieNode.byBindings ??= new WeakMap();
+      trieNode.byBindings.set(model.bindings, customPlugins);
+    }
   }
 
   return Object.freeze([

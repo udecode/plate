@@ -117,12 +117,24 @@ export const MATHML_ELEMENTS: ReadonlySet<string> = new Set(
 );
 
 export const isHtmlComment = (node: Node): node is Comment =>
-  node.nodeType === 8;
+  domNodeType(node) === 8;
 
 export const isHtmlElement = (node: Node): node is Element =>
-  node.nodeType === 1;
+  domNodeType(node) === 1;
 
-export const isHtmlText = (node: Node): node is Text => node.nodeType === 3;
+export const isHtmlText = (node: Node): node is Text => domNodeType(node) === 3;
+
+const hasMathAncestor = (element: Element): boolean => {
+  for (
+    let current: Element | null = element;
+    current;
+    current = domParentElement(current)
+  ) {
+    if (domTagName(current).toLowerCase() === 'math') return true;
+  }
+
+  return false;
+};
 
 /**
  * Return whether a DOM node participates in an inline formatting context.
@@ -134,22 +146,21 @@ const isHtmlInlineElement = (node: Node): boolean => {
   if (!isHtmlElement(node)) return false;
 
   const element = node as HTMLElement;
+  const tagName = domTagName(element);
 
-  if (
-    MATHML_ELEMENTS.has(element.tagName.toLowerCase()) &&
-    element.closest('math')
-  ) {
+  if (MATHML_ELEMENTS.has(tagName.toLowerCase()) && hasMathAncestor(element)) {
     return true;
   }
   // Browsers lay out custom and namespaced elements inline by default.
-  const tagNameIsInline =
-    INLINE_TAG_NAMES.has(element.tagName) || /[-:]/.test(element.tagName);
-  const display = (element.style?.display ?? '').split(' ')[0];
+  const tagNameIsInline = INLINE_TAG_NAMES.has(tagName) || /[-:]/.test(tagName);
+  const display = (domStyle(element)?.display ?? '').split(' ')[0];
 
   if (display === '') return tagNameIsInline;
   if (display.startsWith('inline')) return true;
-  if (display === 'inherit' && element.parentElement) {
-    return isHtmlInlineElement(element.parentElement);
+  if (display === 'inherit') {
+    const parent = domParentElement(element);
+
+    if (parent) return isHtmlInlineElement(parent);
   }
   if (
     ['contents', 'initial', 'none', 'revert', 'revert-layer', 'unset'].includes(
@@ -271,166 +282,340 @@ export const removeHtmlNodesBetweenComments = (
 export const postCleanHtml = (html: string): string =>
   `<body>${html.trim().replaceAll('\u200B', '')}</body>`;
 
-const PROTOTYPE_GETTER_MISS = Symbol('prototypeGetterMiss');
+type DomProtoIntrinsics = Readonly<{
+  attributes?: () => NamedNodeMap;
+  body?: () => HTMLElement | null;
+  childNodes?: () => NodeListOf<ChildNode>;
+  createElement?: (tagName: string) => HTMLElement;
+  createTextNode?: (data: string) => Text;
+  firstChild?: () => ChildNode | null;
+  getAttribute?: (name: string) => string | null;
+  getAttributeNames?: () => string[];
+  localName?: () => string;
+  namespaceURI?: () => string | null;
+  nextSibling?: () => ChildNode | null;
+  nodeType?: () => number;
+  ownerDocument?: () => Document | null;
+  parentElement?: () => HTMLElement | null;
+  parentNode?: () => ParentNode | null;
+  previousElementSibling?: () => Element | null;
+  remove?: () => void;
+  removeAttribute?: (name: string) => void;
+  replaceChildren?: (...nodes: Array<Node | string>) => void;
+  replaceWith?: (...nodes: Array<Node | string>) => void;
+  setAttribute?: (name: string, value: string) => void;
+  style?: () => CSSStyleDeclaration | undefined;
+  tagName?: () => string;
+  textContent?: () => string | null;
+}>;
 
-const readPrototypeGetter = <TObject extends object, TResult>(
-  target: TObject,
+const DOM_PROTO_INTRINSICS = new WeakMap<object, DomProtoIntrinsics>();
+const EMPTY_DOM_INTRINSICS: DomProtoIntrinsics = Object.freeze({});
+
+const findProtoDescriptor = (
+  proto: object,
   key: string
-): TResult | typeof PROTOTYPE_GETTER_MISS => {
+): PropertyDescriptor | undefined => {
   for (
-    let proto = Object.getPrototypeOf(target) as object | null;
-    proto !== null;
-    proto = Object.getPrototypeOf(proto) as object | null
+    let cursor: object | null = proto;
+    cursor !== null;
+    cursor = Object.getPrototypeOf(cursor) as object | null
   ) {
-    const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+    const descriptor = Object.getOwnPropertyDescriptor(cursor, key);
 
-    if (!descriptor) continue;
-    const getter: unknown = Reflect.get(descriptor, 'get');
-
-    return typeof getter === 'function'
-      ? (Reflect.apply(getter, target, []) as TResult)
-      : PROTOTYPE_GETTER_MISS;
+    if (descriptor) return descriptor;
   }
 
-  return PROTOTYPE_GETTER_MISS;
+  return undefined;
 };
 
-const isClobberableFormElement = (node: Node): boolean => {
-  const formCtor = (globalThis as { HTMLFormElement?: typeof HTMLFormElement })
-    .HTMLFormElement;
+const getProtoGetter = <T>(
+  proto: object,
+  key: string
+): (() => T) | undefined => {
+  const descriptor = findProtoDescriptor(proto, key);
+  const getter: unknown = descriptor
+    ? Reflect.get(descriptor, 'get')
+    : undefined;
 
-  return typeof formCtor === 'function' && node instanceof formCtor;
+  return typeof getter === 'function' ? (getter as () => T) : undefined;
 };
 
-const isClobberableNode = (node: Node): boolean => {
-  if (isClobberableFormElement(node)) return true;
-  const docCtor = (globalThis as { Document?: typeof Document }).Document;
+const getProtoMethod = <T>(proto: object, key: string): T | undefined => {
+  const value: unknown = findProtoDescriptor(proto, key)?.value;
 
-  return typeof docCtor === 'function' && node instanceof docCtor;
+  return typeof value === 'function' ? (value as T) : undefined;
 };
 
-/**
- * Read `node.firstChild` via its prototype getter when `node` can shadow DOM
- * traversal with named elements (`<form>` or `Document`).
- */
-export const getDomFirstChild = (node: Node): ChildNode | null => {
-  if (isClobberableNode(node)) {
-    const value = readPrototypeGetter<Node, ChildNode | null>(
-      node,
-      'firstChild'
-    );
+const getDomIntrinsics = (target: object): DomProtoIntrinsics => {
+  const proto = Object.getPrototypeOf(target) as object | null;
 
-    if (value !== PROTOTYPE_GETTER_MISS) return value;
+  if (!proto) return EMPTY_DOM_INTRINSICS;
+  let cached = DOM_PROTO_INTRINSICS.get(proto);
+
+  if (!cached) {
+    cached = Object.freeze({
+      attributes: getProtoGetter<NamedNodeMap>(proto, 'attributes'),
+      body: getProtoGetter<HTMLElement | null>(proto, 'body'),
+      childNodes: getProtoGetter<NodeListOf<ChildNode>>(proto, 'childNodes'),
+      createElement: getProtoMethod<(tagName: string) => HTMLElement>(
+        proto,
+        'createElement'
+      ),
+      createTextNode: getProtoMethod<(data: string) => Text>(
+        proto,
+        'createTextNode'
+      ),
+      firstChild: getProtoGetter<ChildNode | null>(proto, 'firstChild'),
+      getAttribute: getProtoMethod<(name: string) => string | null>(
+        proto,
+        'getAttribute'
+      ),
+      getAttributeNames: getProtoMethod<() => string[]>(
+        proto,
+        'getAttributeNames'
+      ),
+      localName: getProtoGetter<string>(proto, 'localName'),
+      namespaceURI: getProtoGetter<string | null>(proto, 'namespaceURI'),
+      nextSibling: getProtoGetter<ChildNode | null>(proto, 'nextSibling'),
+      nodeType: getProtoGetter<number>(proto, 'nodeType'),
+      ownerDocument: getProtoGetter<Document | null>(proto, 'ownerDocument'),
+      parentElement: getProtoGetter<HTMLElement | null>(proto, 'parentElement'),
+      parentNode: getProtoGetter<ParentNode | null>(proto, 'parentNode'),
+      previousElementSibling: getProtoGetter<Element | null>(
+        proto,
+        'previousElementSibling'
+      ),
+      remove: getProtoMethod<() => void>(proto, 'remove'),
+      removeAttribute: getProtoMethod<(name: string) => void>(
+        proto,
+        'removeAttribute'
+      ),
+      replaceChildren: getProtoMethod<(...nodes: Array<Node | string>) => void>(
+        proto,
+        'replaceChildren'
+      ),
+      replaceWith: getProtoMethod<(...nodes: Array<Node | string>) => void>(
+        proto,
+        'replaceWith'
+      ),
+      setAttribute: getProtoMethod<(name: string, value: string) => void>(
+        proto,
+        'setAttribute'
+      ),
+      style: getProtoGetter<CSSStyleDeclaration | undefined>(proto, 'style'),
+      tagName: getProtoGetter<string>(proto, 'tagName'),
+      textContent: getProtoGetter<string | null>(proto, 'textContent'),
+    });
+    DOM_PROTO_INTRINSICS.set(proto, cached);
   }
 
-  return node.firstChild;
+  return cached;
 };
 
-/**
- * Read `node.nextSibling` via its prototype getter when `node` can shadow DOM
- * traversal with named elements (`<form>` or `Document`).
- */
-export const getDomNextSibling = (node: Node): ChildNode | null => {
-  if (isClobberableNode(node)) {
-    const value = readPrototypeGetter<Node, ChildNode | null>(
-      node,
-      'nextSibling'
-    );
+export const domNodeType = (node: Node): number => {
+  const getter = getDomIntrinsics(node).nodeType;
 
-    if (value !== PROTOTYPE_GETTER_MISS) return value;
-  }
-
-  return node.nextSibling;
+  return getter ? Reflect.apply(getter, node, []) : node.nodeType;
 };
 
-/**
- * Read `node.childNodes` via its prototype getter when `node` can shadow child
- * iteration with named elements (`<form>` or `Document`).
- */
-export const getDomChildNodes = (node: Node): NodeListOf<ChildNode> => {
-  if (isClobberableNode(node)) {
-    const value = readPrototypeGetter<Node, NodeListOf<ChildNode>>(
-      node,
-      'childNodes'
-    );
+export const domParentElement = (node: Node): HTMLElement | null => {
+  const getter = getDomIntrinsics(node).parentElement;
 
-    if (value !== PROTOTYPE_GETTER_MISS) return value;
-  }
-
-  return node.childNodes;
+  return getter ? Reflect.apply(getter, node, []) : node.parentElement;
 };
 
-/**
- * Read `element.attributes` via its prototype getter when `element` is a
- * `<form>` whose named controls can shadow attribute inspection.
- */
-export const getDomAttributes = (element: Element): NamedNodeMap => {
-  if (isClobberableFormElement(element)) {
-    const value = readPrototypeGetter<Element, NamedNodeMap>(
-      element,
-      'attributes'
-    );
+export const domParentNode = (node: Node): ParentNode | null => {
+  const getter = getDomIntrinsics(node).parentNode;
 
-    if (value !== PROTOTYPE_GETTER_MISS) return value;
-  }
-
-  return element.attributes;
+  return getter ? Reflect.apply(getter, node, []) : node.parentNode;
 };
 
-/**
- * Read attribute names via `Element.prototype.getAttributeNames` or
- * `getDomAttributes`, immune to `<form>` control clobbering.
- */
-export const getDomAttributeNames = (element: Element): string[] => {
-  const elementCtor = (globalThis as { Element?: typeof Element }).Element;
+export const domFirstChild = (node: Node): ChildNode | null => {
+  const getter = getDomIntrinsics(node).firstChild;
 
-  if (
-    typeof elementCtor === 'function' &&
-    element instanceof elementCtor &&
-    typeof elementCtor.prototype.getAttributeNames === 'function'
-  ) {
-    return elementCtor.prototype.getAttributeNames.call(element);
-  }
+  return getter ? Reflect.apply(getter, node, []) : node.firstChild;
+};
 
-  const attrs = getDomAttributes(element);
+export const domNextSibling = (node: Node): ChildNode | null => {
+  const getter = getDomIntrinsics(node).nextSibling;
+
+  return getter ? Reflect.apply(getter, node, []) : node.nextSibling;
+};
+
+export const domChildNodes = (node: Node): NodeListOf<ChildNode> => {
+  const getter = getDomIntrinsics(node).childNodes;
+
+  return getter ? Reflect.apply(getter, node, []) : node.childNodes;
+};
+
+export const domPreviousElementSibling = (element: Element): Element | null => {
+  const getter = getDomIntrinsics(element).previousElementSibling;
+
+  return getter
+    ? Reflect.apply(getter, element, [])
+    : element.previousElementSibling;
+};
+
+export const domTextContent = (node: Node): string | null => {
+  const getter = getDomIntrinsics(node).textContent;
+
+  return getter ? Reflect.apply(getter, node, []) : node.textContent;
+};
+
+export const domTagName = (element: Element): string => {
+  const getter = getDomIntrinsics(element).tagName;
+
+  return getter ? Reflect.apply(getter, element, []) : element.tagName;
+};
+
+const domLocalName = (element: Element): string => {
+  const getter = getDomIntrinsics(element).localName;
+
+  return getter ? Reflect.apply(getter, element, []) : element.localName;
+};
+
+export const domNamespaceURI = (element: Element): string | null => {
+  const getter = getDomIntrinsics(element).namespaceURI;
+
+  return getter ? Reflect.apply(getter, element, []) : element.namespaceURI;
+};
+
+export const domOwnerDocument = (node: Node): Document | null => {
+  const getter = getDomIntrinsics(node).ownerDocument;
+
+  return getter ? Reflect.apply(getter, node, []) : node.ownerDocument;
+};
+
+const domStyle = (element: HTMLElement): CSSStyleDeclaration | undefined => {
+  const getter = getDomIntrinsics(element).style;
+
+  return getter ? Reflect.apply(getter, element, []) : element.style;
+};
+
+export const domAttributes = (element: Element): NamedNodeMap => {
+  const getter = getDomIntrinsics(element).attributes;
+
+  return getter ? Reflect.apply(getter, element, []) : element.attributes;
+};
+
+export const domAttributeNames = (element: Element): string[] => {
+  const method = getDomIntrinsics(element).getAttributeNames;
+
+  if (method) return Reflect.apply(method, element, []);
+
   const names: string[] = [];
 
-  for (const attr of attrs) {
+  for (const attr of domAttributes(element)) {
     names.push(attr.name);
   }
 
   return names;
 };
 
-export const getDomDocumentBody = (doc: Document): HTMLElement | null => {
-  const value = readPrototypeGetter<Document, HTMLElement | null>(doc, 'body');
+export const domGetAttribute = (
+  element: Element,
+  name: string
+): string | null => {
+  const method = getDomIntrinsics(element).getAttribute;
 
-  return value === PROTOTYPE_GETTER_MISS ? doc.body : value;
+  return method
+    ? Reflect.apply(method, element, [name])
+    : element.getAttribute(name);
 };
 
-export const getDomDocumentHead = (doc: Document): HTMLHeadElement | null => {
-  const value = readPrototypeGetter<Document, HTMLHeadElement | null>(
-    doc,
-    'head'
-  );
+export const domSetAttribute = (
+  element: Element,
+  name: string,
+  value: string
+): void => {
+  const method = getDomIntrinsics(element).setAttribute;
 
-  return value === PROTOTYPE_GETTER_MISS ? doc.head : value;
+  if (method) {
+    Reflect.apply(method, element, [name, value]);
+  } else {
+    element.setAttribute(name, value);
+  }
 };
 
-export const getDomDocumentElement = (doc: Document): HTMLElement | null => {
-  const value = readPrototypeGetter<Document, HTMLElement | null>(
-    doc,
-    'documentElement'
-  );
+export const domRemoveAttribute = (element: Element, name: string): void => {
+  const method = getDomIntrinsics(element).removeAttribute;
 
-  return value === PROTOTYPE_GETTER_MISS ? doc.documentElement : value;
+  if (method) {
+    Reflect.apply(method, element, [name]);
+  } else {
+    element.removeAttribute(name);
+  }
+};
+
+export const domRemove = (node: ChildNode): void => {
+  const method = getDomIntrinsics(node).remove;
+
+  if (method) {
+    Reflect.apply(method, node, []);
+  } else {
+    node.remove();
+  }
+};
+
+export const domReplaceWith = (
+  node: ChildNode,
+  ...nodes: Array<Node | string>
+): void => {
+  const method = getDomIntrinsics(node).replaceWith;
+
+  if (method) {
+    Reflect.apply(method, node, nodes);
+  } else {
+    node.replaceWith(...nodes);
+  }
+};
+
+export const domReplaceChildren = (
+  node: Element,
+  ...nodes: Array<Node | string>
+): void => {
+  const method = getDomIntrinsics(node).replaceChildren;
+
+  if (method) {
+    Reflect.apply(method, node, nodes);
+  } else {
+    node.replaceChildren(...nodes);
+  }
+};
+
+export const domDocumentBody = (doc: Document): HTMLElement | null => {
+  const getter = getDomIntrinsics(doc).body;
+
+  return getter ? Reflect.apply(getter, doc, []) : doc.body;
+};
+
+export const domCreateElement = (
+  doc: Document,
+  tagName: string
+): HTMLElement => {
+  const ownCreateElement: unknown = Reflect.get(doc, 'createElement');
+
+  if (typeof ownCreateElement === 'function') {
+    return Reflect.apply(ownCreateElement, doc, [tagName]) as HTMLElement;
+  }
+  const method = getDomIntrinsics(doc).createElement;
+
+  return method
+    ? Reflect.apply(method, doc, [tagName])
+    : doc.createElement(tagName);
+};
+
+export const domCreateTextNode = (doc: Document, data: string): Text => {
+  if (typeof doc.createTextNode === 'function') {
+    return doc.createTextNode(data);
+  }
+  const method = getDomIntrinsics(doc).createTextNode;
+
+  return method ? Reflect.apply(method, doc, [data]) : doc.createTextNode(data);
 };
 
 const APPLE_SPACE_HINT_RE = /apple|&#/i;
-const SIMPLE_BODY_DOCUMENT_RE =
-  /^\s*(?:<!doctype\s+html\s*>\s*)?(?:<html\s*>\s*)?(?:<head\s*>\s*(?:<meta\b[^>]*>\s*)*<\/head>\s*)?<body\s*>([\s\S]*)<\/body>\s*(?:<\/html>\s*)?$/i;
-
-export const DOCUMENT_WRAPPER_HTML_RE = /<(?:!doctype|html|head|body)\b/i;
 
 export const restoreAppleConvertedSpaces = (
   root: HTMLElement,
@@ -440,22 +625,12 @@ export const restoreAppleConvertedSpaces = (
     return;
   }
   root.querySelectorAll('span.Apple-converted-space').forEach((span) => {
-    if (getDomChildNodes(span).length !== 1 || span.textContent !== '\u00A0') {
+    if (span.childNodes.length !== 1 || span.textContent !== '\u00A0') {
       return;
     }
 
-    span.replaceWith(root.ownerDocument.createTextNode(' '));
+    span.replaceWith(domCreateTextNode(root.ownerDocument, ' '));
   });
-};
-
-export const unwrapSimpleBodyHtml = (html: string): string | null => {
-  if (!DOCUMENT_WRAPPER_HTML_RE.test(html)) return html;
-
-  const match = SIMPLE_BODY_DOCUMENT_RE.exec(html);
-
-  if (!match || DOCUMENT_WRAPPER_HTML_RE.test(match[1])) return null;
-
-  return match[1];
 };
 
 export const withinDomParseLimits = (
@@ -470,18 +645,21 @@ export const withinDomParseLimits = (
     if (depth > maxDepth) return false;
 
     for (
-      let child = getDomFirstChild(parent);
+      let child = domFirstChild(parent);
       child;
-      child = getDomNextSibling(child)
+      child = domNextSibling(child)
     ) {
       nodes += 1;
       if (nodes > maxNodes) return false;
 
-      if (child.nodeType === 1) {
+      if (domNodeType(child) === 1) {
         const nextDepth = depth + 1;
 
         if (!walk(child, nextDepth)) return false;
-        if ((child as Element).localName === 'template' && 'content' in child) {
+        if (
+          domLocalName(child as Element) === 'template' &&
+          'content' in child
+        ) {
           nodes += 1;
           if (
             nodes > maxNodes ||
@@ -506,13 +684,11 @@ export const withinDomParseLimits = (
 export const getDomPlainText = (root: HTMLElement): string | null => {
   let text = '';
 
-  for (
-    let child = getDomFirstChild(root);
-    child;
-    child = getDomNextSibling(child)
-  ) {
-    if (child.nodeType === 8) continue;
-    if (child.nodeType !== 3) return null;
+  for (let child = domFirstChild(root); child; child = domNextSibling(child)) {
+    const type = domNodeType(child);
+
+    if (type === 8) continue;
+    if (type !== 3) return null;
     text += child.nodeValue ?? '';
   }
 

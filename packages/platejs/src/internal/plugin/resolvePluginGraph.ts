@@ -31,7 +31,9 @@ import {
   getRenderOnlyBasePlugin,
   inheritResolvedPluginCapabilities,
   isStaticPluginDescriptor,
+  isStaticResolvedPlugin,
   markRenderOnlyBasePlugin,
+  markStaticResolvedPlugin,
   reapplyResolvedPluginConfigurations,
   type ResolvedPluginConfiguration,
   resolvePluginWithConfigurations,
@@ -362,6 +364,9 @@ const applyWeakPluginOverrides = (
       }
 
       if (canCachePatched && sourcesKey) {
+        if (isStaticResolvedPlugin(node.baseResolved)) {
+          markStaticResolvedPlugin(node.resolved);
+        }
         let byConfig = WEAK_OVERRIDE_PATCHED_PLUGIN_CACHE.get(
           node.baseResolved
         );

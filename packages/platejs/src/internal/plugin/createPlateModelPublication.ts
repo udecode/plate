@@ -32,7 +32,10 @@ import { DOM_HANDLER_PROP_BY_NAME, type DOMHandlerProp } from './domHandlers';
 import { isEditOnly } from './isEditOnlyDisabled';
 import { type PlatePluginCache, STRUCTURAL_RULE_KEYS } from './plateRuntime';
 import { publishPlatePluginDescriptors } from './pluginDescriptorSnapshot';
-import { getRenderOnlyBasePlugin } from './resolvePlugin';
+import {
+  getRenderOnlyBasePlugin,
+  isStaticResolvedPlugin,
+} from './resolvePlugin';
 
 type MutableDeep<T> = T extends (...args: never[]) => unknown
   ? T
@@ -784,13 +787,16 @@ export const createPlateModelPublication = (
     const hasRenderOnlyOverrides = pluginList.some(
       (plugin) => getRenderOnlyBasePlugin(plugin) !== undefined
     );
+    const hasPerEditorPlugins =
+      hasRenderOnlyOverrides ||
+      pluginList.some((plugin) => !isStaticResolvedPlugin(plugin));
     const inputRuleSourcePlugins = hasRenderOnlyOverrides
       ? publishedPluginList.map(
           (published, index) =>
             getRenderOnlyBasePlugin(pluginList[index]) ?? published
         )
       : publishedPluginList;
-    const cachedPluginsMap = hasRenderOnlyOverrides
+    const cachedPluginsMap = hasPerEditorPlugins
       ? null
       : Object.freeze(plugins);
 
@@ -805,7 +811,7 @@ export const createPlateModelPublication = (
       shortcutRuntimeByApiSig: new Map(),
     });
 
-    coreExactMatch = !hasRenderOnlyOverrides;
+    coreExactMatch = !hasPerEditorPlugins;
     let byElements = STATIC_PUBLICATION_CORE_CACHE.get(publishedPluginList);
 
     if (!byElements) {

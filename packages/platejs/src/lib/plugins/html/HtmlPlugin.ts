@@ -7,7 +7,6 @@ import {
   ContentSlice,
   createDetachedContentSlice,
   getCompiledEditorSchemaFromApi,
-  type Descendant,
   type EditorCoreStateView,
   type EditorDocumentValue,
   type InternalEditorSchemaApi,
@@ -27,17 +26,16 @@ import {
 } from '../../../internal/plugin/conversionLaws';
 import { getPlateRuntimeOwner } from '../../../internal/plugin/plateRuntime';
 import { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
-import { getRenderOnlyBasePlugin } from '../../../internal/plugin/pluginResolutionCache.internal';
+import {
+  getRenderOnlyBasePlugin,
+  isStaticResolvedPlugin,
+} from '../../../internal/plugin/pluginResolutionCache.internal';
 import { getPlateStateViewEditor } from '../../../internal/plugin/stateViewEditor.internal';
 import { getPluginDescriptorMetadata } from '../../../internal/utils/mergePlugins';
 import type { Editor } from '../../editor';
 import { withProjectedFormatEditor } from '../../editor/withPlite';
 import type { AnyBasePlugin } from '../../plugin';
 import { definePlugin } from '../../plugin';
-import {
-  hasBrowserDomParser,
-  parseBrowserHtmlDocument,
-} from './browserDomParser.internal';
 import {
   createBrowserHtmlDocument,
   fitsHtmlByteLimit,
@@ -47,14 +45,11 @@ import {
 } from './htmlAst';
 import { decodeCompiledHtml, prepareHtmlDocument } from './htmlDecode.internal';
 import {
-  DOCUMENT_WRAPPER_HTML_RE,
-  getDomAttributeNames,
-  getDomDocumentBody,
-  getDomDocumentElement,
-  getDomDocumentHead,
+  domCreateElement,
+  domDocumentBody,
+  domReplaceChildren,
   getDomPlainText,
   restoreAppleConvertedSpaces,
-  unwrapSimpleBodyHtml,
   withinDomParseLimits,
 } from './htmlDom';
 import {
@@ -81,11 +76,7 @@ import {
   schemaFailure,
   unsafeContentDiagnostic,
 } from './htmlRules.internal';
-import {
-  type HtmlUnsafeRemoval,
-  sanitizeHtmlDom,
-  sanitizeHtmlElementAttributes,
-} from './htmlSafety';
+import { sanitizeHtmlDom } from './htmlSafety';
 import {
   ReportedHtmlEncodeError,
   encodeCompiledHtml,
@@ -101,10 +92,7 @@ import type {
   HtmlSliceParseResult,
   HtmlWarningDiagnostic,
 } from './htmlTypes';
-import {
-  collapseWhiteSpace,
-  freezeOwnedDecodedNodes,
-} from './htmlWhitespace.internal';
+import { collapseWhiteSpace } from './htmlWhitespace.internal';
 import { prepareNotionClipboardHtml } from './notionClipboard.internal';
 
 export type { HtmlApi } from './htmlTypes';
@@ -126,10 +114,7 @@ const getEditorHtmlFormatContext = (editor: Editor) => {
   return getFormatContext;
 };
 
-const COMPLEX_TRANSFER_HTML_RE = /<(?:style|math|link|base)\b/i;
 const HAS_STYLE_TAG_RE = /<style\b/i;
-const HAS_MATH_TAG_RE = /<math\b/i;
-const HAS_DOCTYPE_RE = /^\s*<!doctype\b/i;
 
 const finishDecodedTransferRoot = (
   editor: Editor,
@@ -176,131 +161,59 @@ const decodeHtmlTransferWithArtifact = (
   const plainText = context.snapshot.getData('text/plain');
   const isTransferHtml = context.data === rawTransferHtml;
 
-  if (
-    typeof document !== 'undefined' &&
-    !COMPLEX_TRANSFER_HTML_RE.test(context.data)
-  ) {
-    const fragmentHtml = unwrapSimpleBodyHtml(context.data);
-
-    if (fragmentHtml !== null) {
-      if (!skipMaxBytes && !fitsHtmlByteLimit(context.data)) return null;
-      const targetDocument = createBrowserHtmlDocument();
-      const template = targetDocument.createElement('template');
-
-      template.innerHTML = fragmentHtml;
-      if (
-        !withinDomParseLimits(
-          [template.content],
-          DEFAULT_TEXT_PARSE_LIMITS.maxNodes,
-          DEFAULT_TEXT_PARSE_LIMITS.maxDepth
-        )
-      ) {
-        return null;
-      }
-      const root = getDomDocumentBody(targetDocument);
-
-      if (!root) return null;
-      root.replaceChildren(template.content);
-      const removals: HtmlWarningDiagnostic[] = [];
-
-      sanitizeHtmlDom(
-        root,
-        (element, removal) => {
-          removals.push(
-            unsafeContentDiagnostic(
-              removal,
-              { source: htmlTreeLocation(root, element) },
-              'allow'
-            ) as HtmlWarningDiagnostic
-          );
-        },
-        { admitsMathml: false }
-      );
-
-      return finishDecodedTransferRoot(
-        editor,
-        root,
-        removals,
-        context,
-        plainText,
-        isTransferHtml
-      );
-    }
-  }
-
-  if (
-    typeof document !== 'undefined' &&
-    hasBrowserDomParser() &&
-    DOCUMENT_WRAPPER_HTML_RE.test(context.data) &&
-    !HAS_MATH_TAG_RE.test(context.data)
-  ) {
+  if (typeof document !== 'undefined') {
     if (!skipMaxBytes && !fitsHtmlByteLimit(context.data)) return null;
-    const htmlForParser = HAS_DOCTYPE_RE.test(context.data)
-      ? context.data
-      : `<!DOCTYPE html>${context.data}`;
-    let parsedDoc: Document | null = null;
+    const targetDocument = createBrowserHtmlDocument();
+    const template = domCreateElement(
+      targetDocument,
+      'template'
+    ) as HTMLTemplateElement;
 
-    try {
-      parsedDoc = parseBrowserHtmlDocument(htmlForParser);
-    } catch {
-      parsedDoc = null;
+    template.innerHTML = context.data;
+    if (
+      !withinDomParseLimits(
+        [template.content],
+        DEFAULT_TEXT_PARSE_LIMITS.maxNodes,
+        DEFAULT_TEXT_PARSE_LIMITS.maxDepth
+      )
+    ) {
+      return null;
+    }
+    const root = domDocumentBody(targetDocument);
+
+    if (!root) return null;
+    domReplaceChildren(root, template.content);
+
+    if (HAS_STYLE_TAG_RE.test(context.data)) {
+      inlineHtmlDocumentStyleRules(root, DEFAULT_TEXT_PARSE_LIMITS, {
+        removeStyleNodes: false,
+      });
     }
 
-    if (parsedDoc) {
-      const docEl = getDomDocumentElement(parsedDoc);
-      const head = getDomDocumentHead(parsedDoc);
-      const root = getDomDocumentBody(parsedDoc);
+    const removals: HtmlWarningDiagnostic[] = [];
 
-      if (
-        !root ||
-        !withinDomParseLimits(
-          [head, root],
-          DEFAULT_TEXT_PARSE_LIMITS.maxNodes,
-          DEFAULT_TEXT_PARSE_LIMITS.maxDepth
-        )
-      ) {
-        return null;
-      }
+    sanitizeHtmlDom(
+      root,
+      (element, removal) => {
+        removals.push(
+          unsafeContentDiagnostic(
+            removal,
+            { source: htmlTreeLocation(root, element) },
+            'allow'
+          ) as HtmlWarningDiagnostic
+        );
+      },
+      { admitsMathml: artifact.matcherIndex.tags.has('math') }
+    );
 
-      if (HAS_STYLE_TAG_RE.test(context.data)) {
-        inlineHtmlDocumentStyleRules(parsedDoc, DEFAULT_TEXT_PARSE_LIMITS, {
-          removeStyleNodes: false,
-        });
-      }
-
-      const removals: HtmlWarningDiagnostic[] = [];
-      const pushRemoval =
-        (base: HTMLElement) =>
-        (element: Element, removal: HtmlUnsafeRemoval) => {
-          removals.push(
-            unsafeContentDiagnostic(
-              removal,
-              { source: htmlTreeLocation(base, element) },
-              'allow'
-            ) as HtmlWarningDiagnostic
-          );
-        };
-
-      if (docEl) {
-        sanitizeHtmlElementAttributes(docEl, pushRemoval(docEl), false);
-      }
-      if (head) {
-        sanitizeHtmlDom(head, pushRemoval(head), { admitsMathml: false });
-      }
-      sanitizeHtmlDom(root, pushRemoval(root), { admitsMathml: false });
-      for (const attrName of getDomAttributeNames(root)) {
-        root.removeAttribute(attrName);
-      }
-
-      return finishDecodedTransferRoot(
-        editor,
-        root,
-        removals,
-        context,
-        plainText,
-        isTransferHtml
-      );
-    }
+    return finishDecodedTransferRoot(
+      editor,
+      root,
+      removals,
+      context,
+      plainText,
+      isTransferHtml
+    );
   }
 
   const parsed = parseHtmlAst(context.data, 'slice', {
@@ -436,14 +349,18 @@ export const compilePlateHtmlFormat = (
   const cacheKey = defaultBlockType ?? '';
   let trieNode = COMPILED_HTML_PLAN_TRIE_ROOT;
   let hasHtmlPlugin = false;
+  let allHtmlOwnersStatic = true;
 
   for (const plugin of plugins) {
     if (plugin.name === HTML_PLUGIN_NAME) hasHtmlPlugin = true;
-    const contributions = getPluginDescriptorMetadata(
-      getRenderOnlyBasePlugin(plugin) ?? plugin
-    ).htmlMappingContributions;
+    const canonical = getRenderOnlyBasePlugin(plugin) ?? plugin;
+    const contributions =
+      getPluginDescriptorMetadata(canonical).htmlMappingContributions;
 
     if (contributions.length === 0) continue;
+    if (!isStaticResolvedPlugin(canonical)) {
+      allHtmlOwnersStatic = false;
+    }
     let { children } = trieNode;
 
     if (!children) {
@@ -459,9 +376,10 @@ export const compilePlateHtmlFormat = (
     trieNode = next;
   }
 
-  let plan = hasHtmlPlugin
-    ? trieNode.byBindings?.get(model.bindings)?.get(cacheKey)
-    : undefined;
+  let plan =
+    hasHtmlPlugin && allHtmlOwnersStatic
+      ? trieNode.byBindings?.get(model.bindings)?.get(cacheKey)
+      : undefined;
 
   if (!plan) {
     const canonicalPlugins = plugins.map(
@@ -470,6 +388,10 @@ export const compilePlateHtmlFormat = (
     const pluginsByName = new Map(
       canonicalPlugins.map((plugin) => [plugin.name, plugin] as const)
     );
+    let planIsEditorBound = !allHtmlOwnersStatic;
+    const markEditorBound = () => {
+      planIsEditorBound = true;
+    };
     const rules = Object.freeze(
       canonicalPlugins
         .flatMap((plugin) =>
@@ -482,7 +404,8 @@ export const compilePlateHtmlFormat = (
                 plugin,
                 targetPlugin,
                 factory,
-                defaultBlockType
+                defaultBlockType,
+                markEditorBound
               ) ?? []
           )
         )
@@ -515,7 +438,7 @@ export const compilePlateHtmlFormat = (
       rules,
       serializerIndex,
     });
-    if (hasHtmlPlugin) {
+    if (hasHtmlPlugin && !planIsEditorBound) {
       trieNode.byBindings ??= new WeakMap();
       let byBlockType = trieNode.byBindings.get(model.bindings);
 
@@ -678,23 +601,10 @@ const decodeMaterializedHtmlWithEditor = (
             roots,
           })
         : ContentSlice.closed(children)
-      : (() => {
-          const frozenChildren = freezeOwnedDecodedNodes(children);
-
-          if (!hasRoots) {
-            return createDetachedContentSlice(frozenChildren, 0, 0);
-          }
-
-          const frozenRoots: Record<string, readonly Descendant[]> = {};
-
-          for (const [rootName, blocks] of rootEntries) {
-            frozenRoots[rootName] = freezeOwnedDecodedNodes(blocks);
-          }
-
-          return createDetachedContentSlice(frozenChildren, 0, 0, {
-            roots: Object.freeze(frozenRoots),
-          });
-        })();
+      : createDetachedContentSlice(children, 0, 0, {
+          freezeOwned: true,
+          ...(hasRoots ? { roots } : {}),
+        });
     const assertContentSliceForSchema: InternalEditorSchemaApi['assertContentSliceForSchema'] =
       schema.assertContentSliceForSchema;
 

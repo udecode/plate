@@ -12,6 +12,11 @@ import {
 
 import { resolveTextParseLimits } from '../../../internal/plugin/conversionLaws';
 import {
+  domCreateElement,
+  domCreateTextNode,
+  domDocumentBody,
+} from './htmlDom';
+import {
   createBrowserHtmlDocument,
   fitsHtmlByteLimit,
   getHtmlByteLength,
@@ -611,20 +616,24 @@ const materializeNode = (
   ownerDocument: Document
 ): globalThis.Node | null => {
   if (defaultTreeAdapter.isTextNode(node)) {
-    return ownerDocument.createTextNode(node.value);
+    return domCreateTextNode(ownerDocument, node.value);
   }
   if (!defaultTreeAdapter.isElementNode(node)) return null;
   if (!VALID_DOM_NAME.test(node.tagName)) return null;
   let element: HTMLElement;
 
   try {
-    element = ownerDocument.createElement(node.tagName);
+    element = domCreateElement(
+      ownerDocument,
+      node.tagName === 'form' ? 'div' : node.tagName
+    );
   } catch {
     return null;
   }
 
   node.attrs.forEach(({ name, value }) => {
     if (!VALID_DOM_NAME.test(name)) return;
+    if (node.tagName === 'img' && name.toLowerCase() === 'name') return;
     try {
       element.setAttribute(name, value);
     } catch {
@@ -657,7 +666,7 @@ export const materializeHtmlAst = (
   ast: ParsedHtmlAst,
   ownerDocument: Document
 ): HTMLElement => {
-  const root = ownerDocument.body;
+  const root = domDocumentBody(ownerDocument);
 
   if (!root) {
     throw new Error('HTML DOM adapter must provide a document body.');

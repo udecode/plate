@@ -177,10 +177,11 @@ export const createPluginFormatOperationContext = (
   >();
 
   return (
-    plugin: AnyBasePlugin,
+    plugin: AnyBasePlugin | string,
     state: EditorCoreStateView,
     operationKey: object
   ): CapturedPluginFormatContext => {
+    const pluginName = typeof plugin === 'string' ? plugin : plugin.name;
     let operation = operationContexts.get(operationKey);
 
     if (!operation) {
@@ -221,15 +222,13 @@ export const createPluginFormatOperationContext = (
       operationContexts.set(operationKey, operation);
     }
 
-    let context = operation.contexts.get(plugin.name);
+    let context = operation.contexts.get(pluginName);
 
     if (!context) {
-      const candidate = pluginsByName.get(plugin.name);
+      const candidate = pluginsByName.get(pluginName);
 
       if (!candidate) {
-        throw new Error(
-          `Plate format owner "${plugin.name}" is not installed.`
-        );
+        throw new Error(`Plate format owner "${pluginName}" is not installed.`);
       }
 
       let rawState: unknown;

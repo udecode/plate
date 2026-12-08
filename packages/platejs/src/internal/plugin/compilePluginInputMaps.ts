@@ -32,6 +32,46 @@ export const createMutableResolvedInputRulesMeta =
     plugins: Object.create(null),
   });
 
+const createUpdateShortcutHandler =
+  (pluginName: string, originalKey: string, namespacedKey: string) =>
+  ({ editor: commandEditor }: { editor: { update: unknown } }) => {
+    const updateGroup = (commandEditor.update as Record<string, unknown>)[
+      pluginName
+    ];
+    const command =
+      updateGroup &&
+      (typeof updateGroup === 'object' || typeof updateGroup === 'function')
+        ? (updateGroup as Record<string, unknown>)[originalKey]
+        : undefined;
+
+    if (typeof command !== 'function') {
+      throw new Error(
+        `Plate shortcut "${namespacedKey}" lost its compiled update command.`
+      );
+    }
+
+    const result = Reflect.apply(command, updateGroup, []);
+
+    return result === false ? false : undefined;
+  };
+
+const createApiShortcutHandler =
+  (pluginName: string, originalKey: string, namespacedKey: string) =>
+  ({ editor: commandEditor }: { editor: { api: object } }) => {
+    const commandApi = Reflect.get(commandEditor.api, pluginName);
+    const command = isApiRecord(commandApi)
+      ? commandApi[originalKey]
+      : undefined;
+
+    if (typeof command !== 'function') {
+      throw new Error(
+        `Plate shortcut "${namespacedKey}" lost its compiled API command.`
+      );
+    }
+
+    return Reflect.apply(command, commandApi, []);
+  };
+
 export const createPluginShortcuts = (
   pluginList: readonly AnyBasePlugin[],
   shortcutApiByPlugin?: Readonly<Record<string, ShortcutApiOwner | undefined>>,
@@ -123,42 +163,17 @@ export const createPluginShortcuts = (
             })();
 
             if (route === 'update') {
-              handler = ({ editor: commandEditor }) => {
-                const updateGroup = (
-                  commandEditor.update as unknown as Record<string, unknown>
-                )[plugin.name];
-                const command =
-                  updateGroup &&
-                  (typeof updateGroup === 'object' ||
-                    typeof updateGroup === 'function')
-                    ? (updateGroup as Record<string, unknown>)[originalKey]
-                    : undefined;
-
-                if (typeof command !== 'function') {
-                  throw new Error(
-                    `Plate shortcut "${namespacedKey}" lost its compiled update command.`
-                  );
-                }
-
-                const result = Reflect.apply(command, updateGroup, []);
-
-                return result === false ? false : undefined;
-              };
+              handler = createUpdateShortcutHandler(
+                plugin.name,
+                originalKey,
+                namespacedKey
+              );
             } else {
-              handler = ({ editor: commandEditor }) => {
-                const commandApi = Reflect.get(commandEditor.api, plugin.name);
-                const command = isApiRecord(commandApi)
-                  ? commandApi[originalKey]
-                  : undefined;
-
-                if (typeof command !== 'function') {
-                  throw new Error(
-                    `Plate shortcut "${namespacedKey}" lost its compiled API command.`
-                  );
-                }
-
-                return Reflect.apply(command, commandApi, []);
-              };
+              handler = createApiShortcutHandler(
+                plugin.name,
+                originalKey,
+                namespacedKey
+              );
             }
           }
 

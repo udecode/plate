@@ -38,6 +38,14 @@ export const RENDER_ONLY_CONFIG_KEYS = new Set<PropertyKey>([
 ]);
 
 const RENDER_ONLY_BASE_PLUGIN = new WeakMap<object, AnyBasePlugin>();
+const STATIC_RESOLVED_PLUGINS = new WeakSet<AnyBasePlugin>();
+
+export const markStaticResolvedPlugin = (plugin: AnyBasePlugin) => {
+  STATIC_RESOLVED_PLUGINS.add(plugin);
+};
+
+export const isStaticResolvedPlugin = (plugin: AnyBasePlugin): boolean =>
+  STATIC_RESOLVED_PLUGINS.has(plugin);
 
 export const isStaticPluginDescriptor = (
   descriptor: AnyBasePlugin
@@ -230,6 +238,7 @@ export const tryResolveRenderOnlyConfiguredPlugin = <P extends AnyBasePlugin>(
     ]),
   });
   markRenderOnlyBasePlugin(configured, baseResolved.plugin);
+  markStaticResolvedPlugin(configured);
   const result = Object.freeze({
     configurations: Object.freeze(configurations),
     plugin: configured,

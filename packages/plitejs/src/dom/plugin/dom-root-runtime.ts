@@ -1255,22 +1255,68 @@ const runWithImmediateStopTracking = (
     event,
     'stopImmediatePropagation'
   );
-  const original = Reflect.get(event, 'stopImmediatePropagation');
+  const canRedefine = ownDescriptor
+    ? ownDescriptor.configurable === true
+    : Object.isExtensible(event);
+  const canOverwriteData =
+    !canRedefine &&
+    ownDescriptor !== undefined &&
+    Object.hasOwn(ownDescriptor, 'value') &&
+    ownDescriptor.writable === true;
 
-  Object.defineProperty(event, 'stopImmediatePropagation', {
-    configurable: true,
-    value() {
-      immediateStopped = true;
-      Reflect.apply(original, event, []);
-    },
-    writable: true,
-  });
+  if (!canRedefine && !canOverwriteData) {
+    invoke(() => false);
+
+    return;
+  }
+
+  const ownGetter = ownDescriptor
+    ? (Reflect.get(ownDescriptor, 'get') as (() => unknown) | undefined)
+    : undefined;
+  const original = ownGetter
+    ? undefined
+    : ownDescriptor && Object.hasOwn(ownDescriptor, 'value')
+      ? ownDescriptor.value
+      : Reflect.get(event, 'stopImmediatePropagation');
+  const wrapper = function wrapper(this: Event) {
+    immediateStopped = true;
+    const targetFn = ownGetter ? Reflect.apply(ownGetter, this, []) : original;
+
+    if (typeof targetFn === 'function') {
+      Reflect.apply(targetFn, this, []);
+    }
+  };
+  const patched = canRedefine
+    ? Reflect.defineProperty(event, 'stopImmediatePropagation', {
+        configurable: true,
+        value: wrapper,
+        writable: true,
+      })
+    : Reflect.defineProperty(event, 'stopImmediatePropagation', {
+        value: wrapper,
+      });
+
+  if (!patched) {
+    invoke(() => false);
+
+    return;
+  }
 
   try {
     invoke(() => immediateStopped);
   } finally {
     if (ownDescriptor) {
-      Object.defineProperty(event, 'stopImmediatePropagation', ownDescriptor);
+      if (canRedefine) {
+        Reflect.defineProperty(
+          event,
+          'stopImmediatePropagation',
+          ownDescriptor
+        );
+      } else {
+        Reflect.defineProperty(event, 'stopImmediatePropagation', {
+          value: ownDescriptor.value,
+        });
+      }
     } else {
       Reflect.deleteProperty(event, 'stopImmediatePropagation');
     }

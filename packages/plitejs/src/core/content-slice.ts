@@ -72,12 +72,43 @@ const assertOpenDepths = (openStart: unknown, openEnd: unknown) => {
 const variantKey = (openStart: number, openEnd: number) =>
   `${openStart}:${openEnd}`;
 
+const canMutateOwnDataProperty = (
+  target: object,
+  key: PropertyKey
+): boolean => {
+  const descriptor = Object.getOwnPropertyDescriptor(target, key);
+
+  return (
+    descriptor !== undefined &&
+    Object.hasOwn(descriptor, 'value') &&
+    descriptor.writable === true &&
+    descriptor.configurable === true
+  );
+};
+
+const canFreezeRecordInPlace = (
+  node: object,
+  entries: ReadonlyArray<readonly [string, unknown]>
+): boolean => {
+  if (
+    Object.isFrozen(node) ||
+    Object.getPrototypeOf(node) !== Object.prototype
+  ) {
+    return false;
+  }
+  for (const [key] of entries) {
+    if (!canMutateOwnDataProperty(node, key)) return false;
+  }
+
+  return true;
+};
+
 const snapshotSliceContent = (
   content: unknown,
-  path?: readonly number[],
-  seen?: WeakSet<object>
+  pathStack: number[] = [],
+  seen?: WeakSet<object>,
+  freezeOwned = false
 ): readonly Descendant[] => {
-  const nodePath = path ?? [];
   const nodeSeen = seen ?? new WeakSet<object>();
 
   if (!Array.isArray(content)) {
@@ -85,65 +116,154 @@ const snapshotSliceContent = (
   }
 
   const items = getEditorJsonArrayItems(content) ?? invalidJson();
-
-  const result = items.map((node, index): Descendant => {
-    const nextPath = [...nodePath, index];
-
-    countCoreWork('pathComponents', nextPath.length);
-
-    if (typeof node !== 'object' || node === null || Array.isArray(node)) {
-      throw new Error(
-        `Content slice node at [${nextPath}] must be a text or element object.`
-      );
+  const mutateArrayInPlace =
+    freezeOwned &&
+    !Object.isFrozen(content) &&
+    Object.getPrototypeOf(content) === Array.prototype;
+  let result = mutateArrayInPlace
+    ? (content as Descendant[])
+    : new Array<Descendant>(items.length);
+  const writeResult = (index: number, value: Descendant) => {
+    if (result === content && !canMutateOwnDataProperty(result, index)) {
+      result = result.slice();
     }
-    if (nodeSeen.has(node)) {
-      throw new Error(
-        `Content slice node at [${nextPath}] cannot be repeated or cyclic.`
-      );
-    }
-    nodeSeen.add(node);
+    result[index] = value;
+  };
 
-    const entries = getEditorJsonRecordEntries(node) ?? invalidJson();
+  for (let index = 0; index < items.length; index += 1) {
+    const node = items[index];
 
-    const hasChildren = entries.some(([key]) => key === 'children');
-    const hasText = entries.some(([key]) => key === 'text');
+    pathStack.push(index);
+    countCoreWork('pathComponents', pathStack.length);
 
-    if (hasChildren === hasText) {
-      throw new Error(
-        `Content slice node at [${nextPath}] must have exactly one structural field.`
-      );
-    }
-
-    const props = Object.fromEntries(
-      entries
-        .filter(([key]) => key !== 'children' && key !== 'text')
-        .map(([key, item]) => [
-          key,
-          snapshotEditorJsonValue(item, 'Content slice'),
-        ])
-    );
-
-    if (hasText) {
-      const text = getDefined(entries.find(([key]) => key === 'text'))[1];
-
-      if (typeof text !== 'string') {
+    try {
+      if (typeof node !== 'object' || node === null || Array.isArray(node)) {
         throw new Error(
-          `Content slice text at [${nextPath}] must be a string.`
+          `Content slice node at [${pathStack}] must be a text or element object.`
+        );
+      }
+      if (nodeSeen.has(node)) {
+        throw new Error(
+          `Content slice node at [${pathStack}] cannot be repeated or cyclic.`
+        );
+      }
+      nodeSeen.add(node);
+
+      const entries = getEditorJsonRecordEntries(node) ?? invalidJson();
+      let hasChildren = false;
+      let hasText = false;
+      let textValue: unknown;
+      let childrenValue: unknown;
+
+      for (const [key, item] of entries) {
+        if (key === 'children') {
+          hasChildren = true;
+          childrenValue = item;
+        } else if (key === 'text') {
+          hasText = true;
+          textValue = item;
+        }
+      }
+
+      if (hasChildren === hasText) {
+        throw new Error(
+          `Content slice node at [${pathStack}] must have exactly one structural field.`
         );
       }
 
-      return rememberDocumentNode(Object.freeze({ ...props, text }));
+      if (hasText && typeof textValue !== 'string') {
+        throw new Error(
+          `Content slice text at [${pathStack}] must be a string.`
+        );
+      }
+
+      if (freezeOwned && canFreezeRecordInPlace(node, entries)) {
+        const record = node as Record<string, unknown>;
+
+        for (const [key, item] of entries) {
+          if (key === 'children' || key === 'text') continue;
+          if (
+            item === null ||
+            typeof item === 'boolean' ||
+            typeof item === 'string' ||
+            (typeof item === 'number' &&
+              Number.isFinite(item) &&
+              !Object.is(item, -0))
+          ) {
+            continue;
+          }
+          const snapped = snapshotEditorJsonValue(item, 'Content slice');
+
+          if (snapped !== item) {
+            if (key === '__proto__') {
+              Object.defineProperty(record, key, {
+                configurable: true,
+                enumerable: true,
+                value: snapped,
+                writable: true,
+              });
+            } else {
+              record[key] = snapped;
+            }
+          }
+        }
+
+        if (!hasText) {
+          const frozenChildren = snapshotSliceContent(
+            childrenValue,
+            pathStack,
+            nodeSeen,
+            true
+          );
+
+          if (frozenChildren !== childrenValue) {
+            record.children = frozenChildren;
+          }
+        }
+
+        writeResult(
+          index,
+          rememberDocumentNode(Object.freeze(node as Descendant))
+        );
+        continue;
+      }
+
+      const nextNode: Record<string, unknown> = {};
+
+      for (const [key, item] of entries) {
+        if (key === 'children' || key === 'text') continue;
+        const snapped = snapshotEditorJsonValue(item, 'Content slice');
+
+        if (key === '__proto__') {
+          Object.defineProperty(nextNode, key, {
+            configurable: true,
+            enumerable: true,
+            value: snapped,
+            writable: true,
+          });
+        } else {
+          nextNode[key] = snapped;
+        }
+      }
+
+      if (hasText) {
+        nextNode.text = textValue;
+      } else {
+        nextNode.children = snapshotSliceContent(
+          childrenValue,
+          pathStack,
+          nodeSeen,
+          freezeOwned
+        );
+      }
+      writeResult(
+        index,
+        rememberDocumentNode(Object.freeze(nextNode) as Descendant)
+      );
+    } finally {
+      pathStack.pop();
     }
-
-    const children = getDefined(entries.find(([key]) => key === 'children'))[1];
-
-    return rememberDocumentNode(
-      Object.freeze({
-        ...props,
-        children: snapshotSliceContent(children, nextPath, nodeSeen),
-      }) as Descendant
-    );
-  });
+  }
 
   return Object.freeze(result);
 };
@@ -277,12 +397,59 @@ export const createDetachedContentSlice = <V extends Value>(
   options: Readonly<{
     /** Authority attesting that content is owned, deeply immutable, and canonical. */
     canonicalFor?: object;
+    /** Validate and freeze freshly owned nodes in place in one pass. */
+    freezeOwned?: boolean;
     /** Detached secondary roots referenced by the slice content. */
     roots?: Readonly<Record<string, ReadonlyArray<DescendantIn<V>>>>;
   }> = {}
 ): ContentSliceValue<V> => {
   assertOpenDepths(openStart, openEnd);
   const seen = new WeakSet<object>();
+
+  if (options.freezeOwned) {
+    let frozenRoots:
+      | Readonly<Record<string, readonly Descendant[]>>
+      | undefined;
+
+    if (options.roots !== undefined) {
+      const rootEntries =
+        getEditorJsonRecordEntries(options.roots) ?? invalidJson();
+
+      frozenRoots = Object.freeze(
+        Object.fromEntries(
+          rootEntries.map(([root, blocks]) => {
+            if (root.length === 0 || root === 'main' || root === '__proto__') {
+              throw new Error(
+                'Content slice roots must use non-empty named root keys.'
+              );
+            }
+
+            return [root, snapshotSliceContent(blocks, [], seen, true)];
+          })
+        )
+      );
+    }
+
+    const frozenContent = snapshotSliceContent(content, [], seen, true);
+    const result = Object.freeze({
+      content: frozenContent,
+      openEnd,
+      openStart,
+      ...(frozenRoots && Object.keys(frozenRoots).length > 0
+        ? { roots: frozenRoots }
+        : {}),
+    }) as ContentSliceValue<V>;
+
+    assertOpenDepth(result.content, result.openStart, 'start');
+    assertOpenDepth(result.content, result.openEnd, 'end');
+
+    if (options.canonicalFor) {
+      canonicalContentAuthorities.set(frozenContent, options.canonicalFor);
+    }
+
+    return prepare(result, true);
+  }
+
   const assertDeeplyFrozen = (value: unknown): void => {
     if (typeof value !== 'object' || value === null || seen.has(value)) return;
     if (!isStructurallyImmutable(value)) {

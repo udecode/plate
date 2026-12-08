@@ -15,6 +15,7 @@ import {
   assertErrorFirstDiagnostics,
   repairLocation,
 } from '../../../internal/plugin/conversionLaws';
+import { isStaticResolvedPlugin } from '../../../internal/plugin/pluginResolutionCache.internal';
 import {
   getHtmlMappingSchemaFamilies,
   getPluginSchemaFamily,
@@ -28,10 +29,11 @@ import type {
 } from '../../plugin';
 import { createPluginContext } from '../../plugin/createPluginContext.internal';
 import {
-  getDomAttributes,
-  getDomChildNodes,
-  getDomFirstChild,
-  getDomNextSibling,
+  domChildNodes,
+  domFirstChild,
+  domNextSibling,
+  domParentNode,
+  domTagName,
 } from './htmlDom';
 import {
   compileMatcher,
@@ -72,7 +74,6 @@ export type CompiledHtmlRule = Readonly<{
   declaration: HtmlRuleDeclaration;
   kind: 'element' | 'element-property' | 'mark';
   owner: string;
-  plugin: AnyBasePlugin;
   properties: readonly CompiledHtmlProperty[];
   propertyIdsByKey: ReadonlyMap<string, string>;
   rulePriority: number;
@@ -307,7 +308,8 @@ export const compileRule = (
   ownerPlugin: AnyBasePlugin,
   target: string | null,
   factory: ErasedPluginCallable,
-  defaultBlockType: string | null
+  defaultBlockType: string | null,
+  onEditorBound?: () => void
 ): CompiledHtmlRule | null => {
   function assertDeclaration(
     value: unknown
@@ -426,6 +428,9 @@ export const compileRule = (
     throw new Error(
       `Plate HTML mapping "${ownerPlugin.name}" target "${targetPlugin.name}" has no compiled model binding.`
     );
+  }
+  if (!isStaticResolvedPlugin(ownerPlugin) || factory.length > 0) {
+    onEditorBound?.();
   }
   const declaration = Reflect.apply(factory, undefined, [
     createPluginContext(editor, ownerPlugin),
@@ -551,7 +556,6 @@ export const compileRule = (
     }),
     kind,
     owner: ownerPlugin.name,
-    plugin: ownerPlugin,
     properties,
     propertyIdsByKey: new Map(properties.map(({ id, key }) => [key, id])),
     rulePriority: declaration.priority ?? 0,
@@ -626,7 +630,7 @@ export const getMatchedRules = (
   element: HTMLElement
 ): readonly CompiledHtmlRule[] => {
   const tagRules = index.tags.get(element.tagName.toLowerCase());
-  const attrs = getDomAttributes(element);
+  const attrs = element.attributes;
 
   if (attrs.length === 0) {
     if (!tagRules || tagRules.length === 0) return EMPTY_MATCHED_RULES;
@@ -882,13 +886,13 @@ const childIndexCache = new WeakMap<Node, number>();
 const childIndex = (parent: ParentNode, child: Node) => {
   const known = childIndexCache.get(child);
 
-  if (known !== undefined && getDomChildNodes(parent)[known] === child) {
+  if (known !== undefined && domChildNodes(parent)[known] === child) {
     return known;
   }
 
   let index = 0;
 
-  for (let at = getDomFirstChild(parent); at; at = getDomNextSibling(at)) {
+  for (let at = domFirstChild(parent); at; at = domNextSibling(at)) {
     childIndexCache.set(at, index);
     index += 1;
   }
@@ -904,7 +908,7 @@ export const htmlTreeLocation = (
   let current: Node | null = element;
 
   while (current && current !== root) {
-    const parent: ParentNode | null = current.parentNode;
+    const parent: ParentNode | null = domParentNode(current);
 
     if (!parent) break;
     path.unshift(childIndex(parent, current));
@@ -914,7 +918,7 @@ export const htmlTreeLocation = (
   return Object.freeze({
     kind: 'tree' as const,
     path: Object.freeze(path),
-    tag: element.tagName.toLowerCase(),
+    tag: domTagName(element).toLowerCase(),
   });
 };
 
