@@ -1,10 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { builtinModules } from 'node:module';
-import { isAbsolute, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import type { Registry, RegistryItem, RegistryItemFile } from 'shadcn/schema';
 
-import { entrypointDags as defaultEntrypointDags } from '../../../tooling/entrypoints/entrypoint-dag.mjs';
+import {
+  classifyEntrypoint,
+  entrypointDags as defaultEntrypointDags,
+} from '../../../tooling/entrypoints/entrypoint-dag.mjs';
 import { ICON_PLACEHOLDER_MODULE } from '../src/lib/registry-icon-placeholder.ts';
 import {
   isImportableRegistrySource,
@@ -26,12 +30,16 @@ type Entrypoint = {
   externalDependencies?: readonly string[];
   peerDependencies?: readonly string[];
   public?: boolean;
+  source?: string | null;
+  sourceKind?: 'directory' | 'file' | 'root';
 };
 
 type EntrypointDags = Record<
   string,
   {
     entrypoints: Record<string, Entrypoint>;
+    fallbackEntrypoint?: string;
+    packageRoot?: string;
   }
 >;
 
@@ -49,14 +57,18 @@ type TransformSource = NonNullable<
 >;
 
 export type DeriveRegistryDependenciesCache = {
+  entrypointReachableByDags: WeakMap<EntrypointDags, Map<string, Set<string>>>;
   importsByContent: Map<string, ModuleImport[]>;
+  packageRuntimeImportsByPath: Map<string, string[]>;
   sourcesByPath: Map<string, string>;
   transformedByTransform: WeakMap<TransformSource, Map<string, string>>;
 };
 
 export function createDeriveRegistryDependenciesCache(): DeriveRegistryDependenciesCache {
   return {
+    entrypointReachableByDags: new WeakMap(),
     importsByContent: new Map(),
+    packageRuntimeImportsByPath: new Map(),
     sourcesByPath: new Map(),
     transformedByTransform: new WeakMap(),
   };
@@ -69,6 +81,7 @@ export type DeriveRegistryDependenciesOptions = {
   hostProvidedAliases?: readonly string[];
   hostProvidedPackages?: readonly string[];
   packageManifests?: Record<string, PackageManifest>;
+  packageRootBase?: string;
   transformSource?: (file: {
     content: string;
     path: string;
@@ -78,6 +91,9 @@ export type DeriveRegistryDependenciesOptions = {
 
 const DEFAULT_HOST_PROVIDED_ALIASES = ['@/lib/utils'] as const;
 const DEFAULT_HOST_PROVIDED_PACKAGES = ['react', 'react-dom'] as const;
+const DEFAULT_PACKAGE_ROOT_BASE = fileURLToPath(
+  new URL('../../..', import.meta.url)
+);
 const TAILWIND_COLOR_UTILITY_PREFIX =
   '(?:bg|text|decoration|border(?:-[xysebtlr])?|divide|outline|ring(?:-offset)?|inset-ring|shadow|inset-shadow|drop-shadow|text-shadow|accent|caret|fill|stroke|from|via|to|placeholder)-';
 const NODE_BUILTINS = new Set([
@@ -168,6 +184,203 @@ function getExactEntrypoint(
   }
 
   return null;
+}
+
+function isFile(filePath: string) {
+  return existsSync(filePath) && statSync(filePath).isFile();
+}
+
+function resolvePackageSourceFile(baseDir: string, specifier: string) {
+  const raw = resolve(baseDir, specifier);
+  const withoutJsExtension = raw.replace(/\.(?:[cm]?js|jsx)$/i, '');
+  const candidates = [
+    raw,
+    `${raw}.ts`,
+    `${raw}.tsx`,
+    `${raw}.mts`,
+    `${raw}.cts`,
+    `${raw}.js`,
+    `${raw}.mjs`,
+    `${raw}.cjs`,
+    ...(withoutJsExtension !== raw
+      ? [
+          `${withoutJsExtension}.ts`,
+          `${withoutJsExtension}.tsx`,
+          `${withoutJsExtension}.mts`,
+          `${withoutJsExtension}.cts`,
+        ]
+      : []),
+    join(raw, 'index.ts'),
+    join(raw, 'index.tsx'),
+    join(raw, 'index.mts'),
+    join(raw, 'index.cts'),
+    join(raw, 'index.js'),
+    join(raw, 'index.mjs'),
+  ];
+
+  return candidates.find(isFile) ?? null;
+}
+
+function resolveEntrypointSourceFile(
+  packageRootBase: string,
+  dags: EntrypointDags,
+  packageName: string,
+  entrypointName: string
+) {
+  const definition = dags[packageName];
+  const entrypoint = definition?.entrypoints[entrypointName];
+
+  if (!definition?.packageRoot || !entrypoint?.sourceKind) return null;
+
+  const sourceRoot = resolve(packageRootBase, definition.packageRoot, 'src');
+  const entryTarget =
+    entrypoint.sourceKind === 'root'
+      ? 'index'
+      : entrypoint.sourceKind === 'file'
+        ? entrypoint.source
+        : `${entrypoint.source}/index`;
+
+  if (!entryTarget) return null;
+
+  const resolved = resolvePackageSourceFile(sourceRoot, entryTarget);
+
+  if (!resolved) {
+    throw new Error(
+      `Missing package entrypoint source file for ${packageName}/${entrypointName} under ${sourceRoot}.`
+    );
+  }
+
+  return resolved;
+}
+
+function collectEntrypointReachablePackages({
+  dags,
+  entrypointName,
+  hasDagCandidatePeers,
+  packageName,
+  packageRootBase,
+  runtimeImportsByPath,
+}: {
+  dags: EntrypointDags;
+  entrypointName: string;
+  hasDagCandidatePeers: (
+    targetPackageName: string,
+    targetEntrypointName: string
+  ) => boolean;
+  packageName: string;
+  packageRootBase: string;
+  runtimeImportsByPath: Map<string, string[]>;
+}) {
+  const initialEntryFile = resolveEntrypointSourceFile(
+    packageRootBase,
+    dags,
+    packageName,
+    entrypointName
+  );
+
+  if (!initialEntryFile) return null;
+
+  const reachablePackages = new Set<string>();
+  const visitedFiles = new Set<string>();
+  const queue = [{ filePath: initialEntryFile, packageName }];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+
+    if (!current || visitedFiles.has(current.filePath)) continue;
+    visitedFiles.add(current.filePath);
+
+    const currentDefinition = dags[current.packageName];
+    if (currentDefinition?.packageRoot) {
+      const packageSrcRoot = resolve(
+        packageRootBase,
+        currentDefinition.packageRoot,
+        'src'
+      );
+      const relativeSourcePath = relative(packageSrcRoot, current.filePath);
+      const ownerEntrypoint = classifyEntrypoint(
+        currentDefinition,
+        relativeSourcePath
+      );
+
+      if (
+        ownerEntrypoint in currentDefinition.entrypoints &&
+        !hasDagCandidatePeers(current.packageName, ownerEntrypoint)
+      ) {
+        continue;
+      }
+    }
+
+    let specifiers = runtimeImportsByPath.get(current.filePath);
+    if (specifiers === undefined) {
+      const content = readFileSync(current.filePath, 'utf-8');
+      specifiers = parseModuleImports(content, {
+        filePath: current.filePath,
+        runtimeOnly: true,
+      }).map((entry) => entry.specifier);
+      runtimeImportsByPath.set(current.filePath, specifiers);
+    }
+
+    for (const specifier of specifiers) {
+      if (specifier.startsWith('.')) {
+        const resolved = resolvePackageSourceFile(
+          dirname(current.filePath),
+          specifier
+        );
+
+        if (!resolved) {
+          throw new Error(
+            `${current.filePath}: unable to resolve relative runtime import ${specifier}.`
+          );
+        }
+        if (isImportableRegistrySource(resolved)) {
+          queue.push({ filePath: resolved, packageName: current.packageName });
+        }
+        continue;
+      }
+
+      const dagTarget = getExactEntrypoint(specifier, dags, {
+        publicOnly: false,
+      });
+
+      if (dagTarget) {
+        if (
+          !hasDagCandidatePeers(dagTarget.packageName, dagTarget.entrypointName)
+        ) {
+          continue;
+        }
+
+        const targetEntryFile = resolveEntrypointSourceFile(
+          packageRootBase,
+          dags,
+          dagTarget.packageName,
+          dagTarget.entrypointName
+        );
+
+        if (targetEntryFile) {
+          queue.push({
+            filePath: targetEntryFile,
+            packageName: dagTarget.packageName,
+          });
+        } else {
+          for (const peer of dags[dagTarget.packageName]?.entrypoints[
+            dagTarget.entrypointName
+          ]?.peerDependencies ?? []) {
+            reachablePackages.add(peer);
+          }
+        }
+        continue;
+      }
+
+      const importedPackage = getPackageName(specifier);
+
+      if (importedPackage) {
+        reachablePackages.add(importedPackage);
+      }
+    }
+  }
+
+  return reachablePackages;
 }
 
 function formatContext(
@@ -346,12 +559,72 @@ export function deriveRegistryDependencies(
   const dags: EntrypointDags = options.entrypointDags ?? defaultEntrypointDags;
   const packageManifests =
     options.packageManifests ?? getDefaultPackageManifests();
+  const packageRootBase = options.packageRootBase ?? DEFAULT_PACKAGE_ROOT_BASE;
   const hostProvidedAliases = new Set(
     options.hostProvidedAliases ?? DEFAULT_HOST_PROVIDED_ALIASES
   );
   const hostProvidedPackages = new Set(
     options.hostProvidedPackages ?? DEFAULT_HOST_PROVIDED_PACKAGES
   );
+  const runtimeImportsByPath =
+    options.cache?.packageRuntimeImportsByPath ?? new Map<string, string[]>();
+  const dagHasCandidatePeersCache = new Map<string, boolean>();
+  const hasDagCandidatePeers = (
+    targetPackageName: string,
+    targetEntrypointName: string
+  ): boolean => {
+    const rootIdentity = `${targetPackageName}/${targetEntrypointName}`;
+    const cached = dagHasCandidatePeersCache.get(rootIdentity);
+
+    if (cached !== undefined) return cached;
+
+    const visited = new Set<string>();
+    let found = false;
+    const visit = (packageName: string, entrypointName: string) => {
+      if (found) return;
+      const identity = `${packageName}/${entrypointName}`;
+
+      if (visited.has(identity)) return;
+      visited.add(identity);
+
+      const entrypoint = dags[packageName]?.entrypoints[entrypointName];
+
+      if (!entrypoint) return;
+      if (
+        (entrypoint.peerDependencies ?? []).some(
+          (peer) => !hostProvidedPackages.has(peer)
+        )
+      ) {
+        found = true;
+
+        return;
+      }
+      for (const dependency of entrypoint.dependencies ?? []) {
+        visit(packageName, dependency);
+      }
+      for (const dependency of entrypoint.externalDependencies ?? []) {
+        const target = getExactEntrypoint(dependency, dags, {
+          publicOnly: false,
+        });
+
+        if (target) visit(target.packageName, target.entrypointName);
+      }
+    };
+
+    visit(targetPackageName, targetEntrypointName);
+    dagHasCandidatePeersCache.set(rootIdentity, found);
+
+    return found;
+  };
+  let reachablePeersByEntrypoint =
+    options.cache?.entrypointReachableByDags.get(dags);
+  if (!reachablePeersByEntrypoint) {
+    reachablePeersByEntrypoint = new Map<string, Set<string>>();
+    options.cache?.entrypointReachableByDags.set(
+      dags,
+      reachablePeersByEntrypoint
+    );
+  }
   const authoredVersions = new Map<
     string,
     { dependency: string; itemName: string }
@@ -437,6 +710,11 @@ export function deriveRegistryDependencies(
         }
 
         const visited = new Set<string>();
+        const candidatePeers: Array<{
+          identity: string;
+          packageName: string;
+          peerDependency: string;
+        }> = [];
         const visit = (packageName: string, entrypointName: string) => {
           const identity = `${packageName}/${entrypointName}`;
 
@@ -454,18 +732,7 @@ export function deriveRegistryDependencies(
           for (const peerDependency of entrypoint.peerDependencies ?? []) {
             if (hostProvidedPackages.has(peerDependency)) continue;
 
-            const version =
-              packageManifests[packageName]?.peerDependencies?.[peerDependency];
-
-            if (!version) {
-              throw new Error(
-                `${context}: ${identity} requires ${peerDependency}, but ${packageName}/package.json has no peer dependency version.`
-              );
-            }
-            addRequirement(requirements, peerDependency, {
-              context: `${context} via ${identity}`,
-              range: version,
-            });
+            candidatePeers.push({ identity, packageName, peerDependency });
           }
 
           for (const dependency of entrypoint.dependencies ?? []) {
@@ -486,6 +753,49 @@ export function deriveRegistryDependencies(
         };
 
         visit(initialTarget.packageName, initialTarget.entrypointName);
+
+        if (candidatePeers.length === 0) return;
+
+        const cacheKey = `${packageRootBase}\0${initialTarget.packageName}/${initialTarget.entrypointName}`;
+        let reachablePackages: Set<string> | null =
+          reachablePeersByEntrypoint.get(cacheKey) ?? null;
+
+        if (!reachablePackages) {
+          reachablePackages = collectEntrypointReachablePackages({
+            dags,
+            entrypointName: initialTarget.entrypointName,
+            hasDagCandidatePeers,
+            packageName: initialTarget.packageName,
+            packageRootBase,
+            runtimeImportsByPath,
+          });
+          if (reachablePackages) {
+            reachablePeersByEntrypoint.set(cacheKey, reachablePackages);
+          }
+        }
+
+        for (const {
+          identity,
+          packageName,
+          peerDependency,
+        } of candidatePeers) {
+          if (reachablePackages && !reachablePackages.has(peerDependency)) {
+            continue;
+          }
+
+          const version =
+            packageManifests[packageName]?.peerDependencies?.[peerDependency];
+
+          if (!version) {
+            throw new Error(
+              `${context}: ${identity} requires ${peerDependency}, but ${packageName}/package.json has no peer dependency version.`
+            );
+          }
+          addRequirement(requirements, peerDependency, {
+            context: `${context} via ${identity}`,
+            range: version,
+          });
+        }
       };
 
       const { cache, transformSource } = options;

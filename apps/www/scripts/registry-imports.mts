@@ -64,6 +64,24 @@ function patternBindsRequire(value: unknown): boolean {
   return false;
 }
 
+function isCreateRequireCall(value: unknown): boolean {
+  if (!isAstNode(value) || value.type !== 'CallExpression') return false;
+  const callee = isAstNode(value.callee) ? value.callee : null;
+
+  if (!callee) return false;
+  if (callee.type === 'Identifier') return callee.name === 'createRequire';
+  if (
+    callee.type === 'MemberExpression' &&
+    !callee.computed &&
+    isAstNode(callee.property) &&
+    callee.property.type === 'Identifier'
+  ) {
+    return callee.property.name === 'createRequire';
+  }
+
+  return false;
+}
+
 function declarationBindsRequire(node: AstNode): boolean {
   if (node.type === 'ImportDeclaration') {
     return ((node.specifiers as unknown[] | undefined) ?? []).some(
@@ -74,7 +92,9 @@ function declarationBindsRequire(node: AstNode): boolean {
   if (node.type === 'VariableDeclaration') {
     return ((node.declarations as unknown[] | undefined) ?? []).some(
       (declaration) =>
-        isAstNode(declaration) && patternBindsRequire(declaration.id)
+        isAstNode(declaration) &&
+        patternBindsRequire(declaration.id) &&
+        !isCreateRequireCall(declaration.init)
     );
   }
   if (
@@ -213,16 +233,51 @@ function formatDynamicImportError(
   return `${filePath}:${line}:${column}: ${kind} must use a string literal, a template without substitutions, or finite literal conditional branches.`;
 }
 
+function isTypeOnlyModuleDeclaration(node: AstNode) {
+  if (node.type === 'ImportDeclaration') {
+    if (node.importKind === 'type') return true;
+    const specifiers = (node.specifiers as unknown[] | undefined) ?? [];
+
+    return (
+      specifiers.length > 0 &&
+      specifiers.every(
+        (specifier) => isAstNode(specifier) && specifier.importKind === 'type'
+      )
+    );
+  }
+  if (node.type === 'ExportNamedDeclaration') {
+    if (node.exportKind === 'type') return true;
+    const specifiers = (node.specifiers as unknown[] | undefined) ?? [];
+
+    return (
+      specifiers.length > 0 &&
+      specifiers.every(
+        (specifier) => isAstNode(specifier) && specifier.exportKind === 'type'
+      )
+    );
+  }
+  if (node.type === 'ExportAllDeclaration') {
+    return node.exportKind === 'type';
+  }
+
+  return false;
+}
+
 export function isImportableRegistrySource(filePath: string) {
   return IMPORTABLE_SOURCE_FILE_REGEX.test(filePath);
 }
 
 export function parseModuleImports(
   source: string,
-  { filePath = '<source>' }: { filePath?: string } = {}
+  {
+    filePath = '<source>',
+    runtimeOnly = false,
+  }: { filePath?: string; runtimeOnly?: boolean } = {}
 ): ModuleImport[] {
   const { program } = parse(source, {
-    plugins: ['jsx', 'typescript'],
+    plugins: /\.[cm]?ts$/i.test(filePath)
+      ? ['typescript']
+      : ['jsx', 'typescript'],
     sourceFilename: filePath,
     sourceType: 'unambiguous',
   });
@@ -251,9 +306,11 @@ export function parseModuleImports(
           statement.type === 'ExportNamedDeclaration') &&
         isAstNode(statement.source)
       ) {
+        if (runtimeOnly && isTypeOnlyModuleDeclaration(statement)) continue;
         addImports(statement.source, 'module specifier');
       } else if (
         statement.type === 'TSImportEqualsDeclaration' &&
+        (!runtimeOnly || statement.importKind !== 'type') &&
         isAstNode(statement.moduleReference) &&
         statement.moduleReference.type === 'TSExternalModuleReference' &&
         isAstNode(statement.moduleReference.expression)
@@ -287,10 +344,31 @@ export function parseModuleImports(
         value.type === 'ExportNamedDeclaration') &&
       isAstNode(value.source)
     ) {
-      addImports(value.source, 'module specifier');
-    } else if (value.type === 'TSImportType' && isAstNode(value.argument)) {
+      if (!runtimeOnly || !isTypeOnlyModuleDeclaration(value)) {
+        addImports(value.source, 'module specifier');
+      }
+    } else if (
+      !runtimeOnly &&
+      value.type === 'TSImportType' &&
+      isAstNode(value.argument)
+    ) {
       addImports(value.argument, 'TypeScript import query');
     } else if (
+      value.type === 'TSImportEqualsDeclaration' &&
+      isAstNode(value.moduleReference) &&
+      value.moduleReference.type === 'TSExternalModuleReference' &&
+      isAstNode(value.moduleReference.expression)
+    ) {
+      if (!runtimeOnly || value.importKind !== 'type') {
+        addImports(
+          value.moduleReference.expression,
+          'TypeScript import-equals'
+        );
+      }
+
+      return;
+    } else if (
+      !runtimeOnly &&
       value.type === 'TSExternalModuleReference' &&
       isAstNode(value.expression)
     ) {
