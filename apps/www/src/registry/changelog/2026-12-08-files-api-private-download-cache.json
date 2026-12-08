@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-files-api-private-download-cache",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-files-api-private-download-cache.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Cache authenticated file downloads privately for 240s in createFilesGateway",
+  "targets": [
+    {
+      "name": "files-api",
+      "files": ["apps/www/src/registry/lib/files.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-files-api-cache-authenticated-file-downloads-3e3abac9",
+      "kind": "behavior",
+      "summary": "Cache authenticated file downloads privately for 240s in createFilesGateway",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["files-api"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-files-api-private-download-cache",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

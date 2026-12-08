@@ -253,7 +253,14 @@ export const createFilesGateway = (options: FilesGatewayOptions) => {
         response.headers.set('content-type', inlineType);
         response.headers.set('x-content-type-options', 'nosniff');
       }
-      response.headers.set('cache-control', 'private, no-store');
+      const isCacheableDownload =
+        req.method === 'GET' &&
+        new URL(req.url).searchParams.get('op') === 'download' &&
+        (response.ok || response.status === 302 || response.status === 307);
+      response.headers.set(
+        'cache-control',
+        isCacheableDownload ? 'private, max-age=240' : 'private, no-store'
+      );
       return response;
     } catch (error) {
       if (error instanceof FilesGatewayError) {
