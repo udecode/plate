@@ -1401,7 +1401,7 @@ export const settleCheckCommand = (
   return 0;
 };
 
-const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|claude-quota-failover|resume-failed|operator-reload> [--id <id>] [--from <inst> --to <inst>] [--hours <n>]`;
+const WAKE_USAGE = `Usage: node tooling/scripts/local-ci.mjs wake --kind <x-draft|quota-failover|claude-quota-failover|resume-failed|operator-reload> [--id <id>] [--from <inst> --to <inst>] [--hours <n>] [--force]`;
 const WAKE_KINDS = new Set([
   'claude-quota-failover',
   'operator-reload',
@@ -1409,8 +1409,64 @@ const WAKE_KINDS = new Set([
   'resume-failed',
   'x-draft',
 ]);
+export const RESUME_FAILED_COOLDOWN_MS = 30 * 60_000;
+export const MAX_RESUME_FAILED_PER_24H = 12;
+export const QUOTA_FAILOVER_COOLDOWN_MS = 5 * 60_000;
+const WAKE_WINDOW_MS = 24 * 3_600_000;
 
-export const wakeCommand = (gitCommonDir, args) => {
+export const shouldEmitWakeEvent = (events, candidate, now = Date.now()) => {
+  const { from, id, kind, to } = candidate ?? {};
+  const cutoff = now - WAKE_WINDOW_MS;
+  const inWindow = (event) => {
+    if (event.dry || event.offNext || event.kind !== kind) return false;
+    if (event.at === undefined) return true;
+    const atMs = Date.parse(event.at);
+    return Number.isFinite(atMs) && atMs >= cutoff;
+  };
+  const recent = events.filter(inWindow);
+  if (id && recent.some((event) => event.id === id)) {
+    return { emit: false, reason: 'duplicate-id' };
+  }
+  if (kind === 'resume-failed') {
+    const last = recent.at(-1);
+    if (last) {
+      const lastAt = Date.parse(last.at ?? '');
+      if (Number.isFinite(lastAt) && now - lastAt < RESUME_FAILED_COOLDOWN_MS) {
+        return { emit: false, reason: 'cooldown' };
+      }
+    }
+    if (recent.length >= MAX_RESUME_FAILED_PER_24H) {
+      return { emit: false, reason: 'rate-limit' };
+    }
+  } else if (kind === 'quota-failover') {
+    const lastSamePair = recent.findLast(
+      (event) => event.from === from && event.to === to
+    );
+    if (lastSamePair) {
+      const lastAt = Date.parse(lastSamePair.at ?? '');
+      if (
+        Number.isFinite(lastAt) &&
+        now - lastAt < QUOTA_FAILOVER_COOLDOWN_MS
+      ) {
+        return { emit: false, reason: 'cooldown' };
+      }
+    }
+  } else if (kind === 'claude-quota-failover') {
+    const last = recent.at(-1);
+    if (last) {
+      const lastAt = Date.parse(last.at ?? '');
+      if (
+        Number.isFinite(lastAt) &&
+        now - lastAt < QUOTA_FAILOVER_COOLDOWN_MS
+      ) {
+        return { emit: false, reason: 'cooldown' };
+      }
+    }
+  }
+  return { emit: true, reason: null };
+};
+
+export const wakeCommand = (gitCommonDir, args, { now = Date.now() } = {}) => {
   const refuse = (why) => {
     console.error(why ? `[local-ci] wake: ${why}` : WAKE_USAGE);
     return 1;
@@ -1420,6 +1476,7 @@ export const wakeCommand = (gitCommonDir, args) => {
   let from = '';
   let to = '';
   let hours = null;
+  let force = false;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at];
     const value = args[at + 1];
@@ -1454,6 +1511,8 @@ export const wakeCommand = (gitCommonDir, args) => {
       }
       hours = parsed;
       at += 1;
+    } else if (arg === '--force') {
+      force = true;
     } else {
       return refuse();
     }
@@ -1464,15 +1523,32 @@ export const wakeCommand = (gitCommonDir, args) => {
   if (kind === 'quota-failover' && (!from || !to)) {
     return refuse('quota-failover requires --from and --to');
   }
+  const payload = {
+    ...(id ? { id } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+    ...(hours !== null ? { hours } : {}),
+    kind,
+    wake: true,
+  };
   const { home } = localCiFiles(gitCommonDir);
   return withDirLock(join(home, 'events.lock'), () => {
+    if (!force) {
+      const decision = shouldEmitWakeEvent(
+        readLocalCiEvents(gitCommonDir),
+        payload,
+        now
+      );
+      if (!decision.emit) {
+        console.info(
+          `[local-ci] wake ${kind}${id ? ` ${id}` : ''} suppressed (${decision.reason})`
+        );
+        return 0;
+      }
+    }
     appendLocalCiEvent(gitCommonDir, {
-      ...(id ? { id } : {}),
-      ...(from ? { from } : {}),
-      ...(to ? { to } : {}),
-      ...(hours !== null ? { hours } : {}),
-      kind,
-      wake: true,
+      at: new Date(now).toISOString(),
+      ...payload,
     });
     console.info(`[local-ci] wake ${kind}${id ? ` ${id}` : ''}`);
     return 0;

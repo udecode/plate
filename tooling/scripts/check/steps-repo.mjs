@@ -9,7 +9,10 @@ import {
   TEST,
   touches,
 } from './affected.mjs';
-import { privateTemplatesTypecheckAffected } from './targets.mjs';
+import {
+  privateTemplatesTypecheckAffected,
+  templateSchemaCompatAffected,
+} from './targets.mjs';
 
 export const steps = [
   {
@@ -576,14 +579,7 @@ export const steps = [
     fix: 'Bump SPACE_SCHEMA or PAPER_SCHEMA, add a migration step, refresh space.schema.json / paper.schema.json, and rerun pnpm check template-schema-compat',
     invariant:
       'Paper named schemas allow additive evolution while failing CI on unbumped breaking changes; Space enforces browser/room parity and guards live SyncServer rooms against unbumped fingerprint drift.',
-    affected: touches(
-      'packages/platejs/src/',
-      'packages/platejs/package.json',
-      'packages/plitejs/src/',
-      'packages/plitejs/package.json',
-      'private-apps/space/',
-      'private-apps/paper/'
-    ),
+    affected: templateSchemaCompatAffected,
     key: [],
     filesOnly: true,
   },

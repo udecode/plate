@@ -369,3 +369,51 @@ export const privateTemplatesTypecheckAffected = (files) =>
       ) ||
         PRIVATE_TEMPLATE_MIRRORED_REGISTRY.test(file))
   );
+
+const TEMPLATE_SCHEMA_COMPAT_PLITE_CORE_RE =
+  /^packages\/plitejs\/src\/core\/(?:schema-compiler\/|schema-|editor-schema|persisted-|document-admission|document-shape|element-id|stored-element-id|reserved-element-id|json-fingerprint|canonical-digest|record-schema|record-policy|plugin|initial-value|root-ownership|value-codec)/u;
+const TEMPLATE_SCHEMA_COMPAT_PLATE_PREFIXES = [
+  'packages/platejs/src/compiler/',
+  'packages/platejs/src/migrations/',
+  'packages/platejs/src/internal/plugin/',
+  'packages/platejs/src/lib/plugin/',
+  'packages/platejs/src/lib/editor/',
+  'packages/platejs/src/pagination/',
+  'packages/platejs/src/react/editor/',
+  'packages/platejs/src/react/plugin/',
+];
+const TEMPLATE_SCHEMA_COMPAT_PLATE_EXACT = new Set([
+  'packages/platejs/package.json',
+  'packages/platejs/src/core.tsx',
+  'packages/platejs/src/facade.ts',
+  'packages/platejs/src/features/board/lib/boardShape.internal.ts',
+  'packages/platejs/src/index.tsx',
+  'packages/platejs/src/react/core.tsx',
+  'packages/platejs/src/react/index.tsx',
+  'packages/platejs/src/root.tsx',
+  'packages/plitejs/package.json',
+]);
+const TEMPLATE_SCHEMA_COMPAT_PLATE_FILE_RE =
+  /^packages\/platejs\/src\/.*(?:Plugins?\.tsx?$|(?:schema|migration|element|contract)[^/]*\.tsx?$)/iu;
+
+export const templateSchemaCompatAffected = (files) =>
+  files.some((file) => {
+    if (PROSE.test(file)) return false;
+    if (
+      file.startsWith('private-apps/space/') ||
+      file.startsWith('private-apps/paper/')
+    ) {
+      return !TEST.test(file) || /(?:migration|schema)/iu.test(file);
+    }
+    if (TEST.test(file) || file.includes('/__tests__/')) return false;
+    if (TEMPLATE_SCHEMA_COMPAT_PLATE_EXACT.has(file)) return true;
+    if (TEMPLATE_SCHEMA_COMPAT_PLITE_CORE_RE.test(file)) return true;
+    if (
+      TEMPLATE_SCHEMA_COMPAT_PLATE_PREFIXES.some((prefix) =>
+        file.startsWith(prefix)
+      )
+    ) {
+      return true;
+    }
+    return TEMPLATE_SCHEMA_COMPAT_PLATE_FILE_RE.test(file);
+  });
