@@ -2906,7 +2906,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
     if (member.grant.access === 'read') return refuse('grant');
 
-    const digest = await digestOf(submit);
+    const digest = await digestOf(submit, serverClock);
 
     if (digest !== submit.digest) return refuse('digest');
 
@@ -6420,7 +6420,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const digestMatches =
         version !== null &&
         helloDigest !== undefined &&
-        (await documentDigestOf(peerProjected.document)) === helloDigest;
+        (await documentDigestOf(peerProjected.document, serverClock)) ===
+          helloDigest;
 
       if (!live(peer, nowMs()) || peer.grant === null) return false;
 
@@ -6505,7 +6506,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const skipSnapshot =
         version === room.head &&
         helloDigest !== undefined &&
-        (await documentDigestOf(peerProjected.document)) === helloDigest;
+        (await documentDigestOf(peerProjected.document, serverClock)) ===
+          helloDigest;
 
       if (!live(peer, nowMs()) || peer.grant === null) return false;
 
@@ -6577,7 +6579,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           return false;
         }
-        if ((await documentDigestOf(peerHead.document)) !== helloDigest) {
+        if (
+          (await documentDigestOf(peerHead.document, serverClock)) !==
+          helloDigest
+        ) {
           missed = {
             document: peerHead.document,
             type: 'snapshot',
@@ -6607,7 +6612,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
             baseMatches =
               peerBase.ok &&
-              (await documentDigestOf(peerBase.document)) === helloDigest;
+              (await documentDigestOf(peerBase.document, serverClock)) ===
+                helloDigest;
           }
         } catch {
           baseMatches = false;
@@ -8498,7 +8504,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
             {
               ...emptySubmit,
-              digest: await digestOf(emptySubmit),
+              digest: await digestOf(emptySubmit, serverClock),
               type: 'submit',
             },
             'server',
@@ -8602,7 +8608,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           const outcome = await settleIn(
             room,
             { epoch: room.epoch, grant: checkedGrant, schema: room.schema },
-            { ...submit, digest: await digestOf(submit), type: 'submit' },
+            {
+              ...submit,
+              digest: await digestOf(submit, serverClock),
+              type: 'submit',
+            },
             'server',
             () => !isGrantExpired(checkedGrant, nowMs()),
             undefined,
@@ -9243,7 +9253,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
     }
 
-    const digest = await documentDigestOf(finalDoc);
+    const digest = await documentDigestOf(finalDoc, serverClock);
 
     return Object.freeze({
       digest,

@@ -27,6 +27,7 @@ import {
   SYNC_RULES,
 } from '../../core/schema-wire-fingerprint';
 import type { AnyEditor } from '../../interfaces/editor';
+import { isDeterministicClock, type SyncClock } from './clock';
 import { sha256HexSync } from './sha256';
 import type {
   DocumentBlockBatch,
@@ -335,30 +336,46 @@ export type SyncServerMessage =
   | SyncGrantMessage
   | SyncReceipt;
 
-const sha256 = (text: string): Promise<string> =>
-  Promise.resolve(sha256HexSync(text));
+const sha256 = async (text: string, deterministic = false): Promise<string> => {
+  if (
+    deterministic ||
+    typeof globalThis.crypto?.subtle?.digest !== 'function'
+  ) {
+    return sha256HexSync(text);
+  }
+  const bytes = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  );
 
-export const documentDigestOf = (value: JsonEditorValue) =>
-  sha256(JSON.stringify(documentOf(value)));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+    ''
+  );
+};
 
-export const digestOf = ({
-  actor,
-  change,
-  exactHead,
-  expectedEpoch,
-  seq,
-  txId,
-  writer,
-}: Readonly<{
-  actor?: string;
-  change: DocumentChangeJson;
-  exactHead?: true;
-  expectedEpoch?: string;
-  projectionToken?: string;
-  seq: number;
-  txId?: string;
-  writer: string;
-}>) =>
+export const documentDigestOf = (value: JsonEditorValue, clock?: SyncClock) =>
+  sha256(JSON.stringify(documentOf(value)), isDeterministicClock(clock));
+
+export const digestOf = (
+  {
+    actor,
+    change,
+    exactHead,
+    expectedEpoch,
+    seq,
+    txId,
+    writer,
+  }: Readonly<{
+    actor?: string;
+    change: DocumentChangeJson;
+    exactHead?: true;
+    expectedEpoch?: string;
+    projectionToken?: string;
+    seq: number;
+    txId?: string;
+    writer: string;
+  }>,
+  clock?: SyncClock
+) =>
   sha256(
     JSON.stringify({
       writer,
@@ -368,7 +385,8 @@ export const digestOf = ({
       ...(exactHead === true ? { exactHead: true } : {}),
       ...(expectedEpoch === undefined ? {} : { expectedEpoch }),
       ...(txId === undefined ? {} : { txId }),
-    })
+    }),
+    isDeterministicClock(clock)
   );
 
 export const schemaFingerprintOf = (editor: AnyEditor): Promise<string> =>

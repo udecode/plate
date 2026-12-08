@@ -1,4 +1,4 @@
-import type { SyncClock } from '../../sync/wire/transport';
+import { markDeterministicClock, type SyncClock } from '../../sync/wire/clock';
 import { createSimRng, type SimRng } from '../core/rng';
 import { flushAsyncTurns } from './turn';
 
@@ -192,28 +192,32 @@ export const createSimClock = (
     nextScopeId += 1;
     const scopeRng = rng.fork(`clock-scope:${scopeId}`);
 
-    return Object.freeze({
-      kill: () => {
-        killedScopes.add(scopeId);
-        for (let index = timers.length - 1; index >= 0; index -= 1) {
-          if (timers[index].scopeId === scopeId) {
-            timers[index].cancelled = true;
-            timers.splice(index, 1);
+    return markDeterministicClock(
+      Object.freeze({
+        kill: () => {
+          killedScopes.add(scopeId);
+          for (let index = timers.length - 1; index >= 0; index -= 1) {
+            if (timers[index].scopeId === scopeId) {
+              timers[index].cancelled = true;
+              timers.splice(index, 1);
+            }
           }
-        }
-      },
-      now: () => now,
-      random: () => scopeRng.next(),
-      wait: (ms, fire) => scheduleForScope(scopeId, ms, fire),
-    });
+        },
+        now: () => now,
+        random: () => scopeRng.next(),
+        wait: (ms, fire) => scheduleForScope(scopeId, ms, fire),
+      })
+    );
   };
 
-  return Object.freeze({
-    advance,
-    drain,
-    now: () => now,
-    random: () => rng.next(),
-    scope,
-    wait: (ms, fire) => scheduleForScope(0, ms, fire),
-  });
+  return markDeterministicClock(
+    Object.freeze({
+      advance,
+      drain,
+      now: () => now,
+      random: () => rng.next(),
+      scope,
+      wait: (ms, fire) => scheduleForScope(0, ms, fire),
+    })
+  );
 };

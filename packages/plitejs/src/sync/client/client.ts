@@ -2324,7 +2324,10 @@ export const openSyncClient = async (
 
           schemaReader.assertDocument(candidateDoc);
 
-          const actualDigest = await documentDigestOf(candidateDoc);
+          const actualDigest = await documentDigestOf(
+            candidateDoc,
+            options.clock
+          );
 
           if (actualDigest === snapshot.digest) {
             validInitial = {

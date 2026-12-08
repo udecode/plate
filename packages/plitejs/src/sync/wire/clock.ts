@@ -14,6 +14,16 @@ export type BoundTransportClock = Readonly<{
 }>;
 
 const TRANSPORT_CLOCKS = new WeakMap<SyncTransport, BoundTransportClock>();
+const DETERMINISTIC_CLOCKS = new WeakSet<SyncClock>();
+
+export const markDeterministicClock = <T extends SyncClock>(clock: T): T => {
+  DETERMINISTIC_CLOCKS.add(clock);
+
+  return clock;
+};
+
+export const isDeterministicClock = (clock: SyncClock | undefined): boolean =>
+  clock !== undefined && DETERMINISTIC_CLOCKS.has(clock);
 
 export const bindTransportClock = (
   transport: SyncTransport,

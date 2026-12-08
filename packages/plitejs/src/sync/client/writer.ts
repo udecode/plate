@@ -901,7 +901,7 @@ export const createWriter = ({
     confirmedDigest = undefined;
     const seq = confirmedDigestSeq;
 
-    void documentDigestOf(doc).then((digest) => {
+    void documentDigestOf(doc, clock).then((digest) => {
       if (!destroyed && seq === confirmedDigestSeq) {
         confirmedDigest = digest;
       }
@@ -2632,16 +2632,19 @@ export const createWriter = ({
           submitProjectionToken !== undefined
             ? `${submitWriter}:${submitSeq}`
             : undefined;
-        const digest = await digestOf({
-          ...(submitActor === undefined ? {} : { actor: submitActor }),
-          change: changeToSend,
-          ...(submitProjectionToken === undefined
-            ? {}
-            : { projectionToken: submitProjectionToken }),
-          seq: submitSeq,
-          ...(submitTxId === undefined ? {} : { txId: submitTxId }),
-          writer: submitWriter,
-        });
+        const digest = await digestOf(
+          {
+            ...(submitActor === undefined ? {} : { actor: submitActor }),
+            change: changeToSend,
+            ...(submitProjectionToken === undefined
+              ? {}
+              : { projectionToken: submitProjectionToken }),
+            seq: submitSeq,
+            ...(submitTxId === undefined ? {} : { txId: submitTxId }),
+            writer: submitWriter,
+          },
+          clock
+        );
         const still = sendable();
 
         if (
@@ -3861,7 +3864,7 @@ export const createWriter = ({
         ...(submitTxId === undefined ? {} : { txId: submitTxId }),
         writer: writerId,
       };
-      const digest = await digestOf(submitBase);
+      const digest = await digestOf(submitBase, clock);
       const afterDigestProblem = checkReady();
 
       if (afterDigestProblem) return afterDigestProblem;
