@@ -195,21 +195,23 @@ export const shouldRunQuietPerf = ({
   if (force) return { reason: 'forced', run: true };
   if (offNext) return { reason: 'off-next', run: true };
   const normalizedPrivate = privateTip ?? null;
+  const completed =
+    perfState?.status === 'passed' || perfState?.status === 'red';
   const sameCheckedPair =
     Boolean(tip) &&
-    (perfState?.status === 'passed' || perfState?.status === 'red') &&
+    completed &&
     perfState.tip === tip &&
     (perfState.privateTip ?? null) === normalizedPrivate;
   if (sameCheckedPair) return { reason: 'already-checked', run: false };
-  if (cadence === 'daily' && !hasRedPerf) {
+  if (cadence === 'daily' && !hasRedPerf && completed) {
     const today = now.toISOString().slice(0, 10);
-    if (perfState?.day === today) {
+    if (perfState.day === today) {
       return { reason: 'already-ran-today', run: false };
     }
     const yesterday = new Date(now.getTime() - 86_400_000)
       .toISOString()
       .slice(0, 10);
-    if (perfState?.day === yesterday && now.getHours() < PERF_RUN_HOUR) {
+    if (perfState.day === yesterday && now.getHours() < PERF_RUN_HOUR) {
       return { reason: 'before-hour', run: false };
     }
   }
