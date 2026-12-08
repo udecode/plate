@@ -185,7 +185,6 @@ export const steps = [
   },
   {
     name: 'www',
-    land: true,
     cores: 2,
     holds: ['apps/www/.registry-build', 'apps/www/.source', 'apps/www/.next'],
     run: 'pnpm --filter www typecheck:tsc && node apps/www/scripts/tsbuildinfo-cache.mjs save',
