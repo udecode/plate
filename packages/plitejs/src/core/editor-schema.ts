@@ -2934,11 +2934,51 @@ export const createEditorSchema = <V extends Value = Value>(
       })
     );
 
+  const EMPTY_CREATING_SET: ReadonlySet<string> = new Set();
+  const EMPTY_REQUIRED_PROPS: readonly CompiledSchemaProperty[] = [];
+  const requiredElementPropsBySchema = new WeakMap<
+    CompiledEditorSchema,
+    Map<string, readonly CompiledSchemaProperty[]>
+  >();
+  const getRequiredElementProperties = (
+    schema: CompiledEditorSchema,
+    type: string
+  ): readonly CompiledSchemaProperty[] => {
+    let byType = requiredElementPropsBySchema.get(schema);
+
+    if (!byType) {
+      byType = new Map();
+      requiredElementPropsBySchema.set(schema, byType);
+    }
+
+    const cached = byType.get(type);
+
+    if (cached) return cached;
+
+    let required: CompiledSchemaProperty[] | null = null;
+
+    for (const propertyId of schema.properties.elementAllowedByType.get(type) ??
+      []) {
+      const property = schema.properties.byId.get(propertyId);
+
+      if (property?.descriptor.required && typeof property.key === 'string') {
+        required ??= [];
+        required.push(property);
+      }
+    }
+
+    const result = required ?? EMPTY_REQUIRED_PROPS;
+
+    byType.set(type, result);
+
+    return result;
+  };
+
   const createDeclarativeAndFill = (
     schema: CompiledEditorSchema,
     type: string,
     properties?: Readonly<Record<string, unknown>>,
-    creating: ReadonlySet<string> = new Set(),
+    creating: ReadonlySet<string> = EMPTY_CREATING_SET,
     options: RuntimeTargetOptions = {},
     filled?: readonly Descendant[]
   ): Element => {
@@ -2963,7 +3003,7 @@ export const createEditorSchema = <V extends Value = Value>(
     const nextProperties: Record<string, unknown> = {};
     const reservedId = schema.reservedElementId;
 
-    if (reservedId && !Object.hasOwn(properties ?? {}, 'id')) {
+    if (reservedId && (!properties || !Object.hasOwn(properties, 'id'))) {
       nextProperties.id = generatePropertyValue(reservedId, 'element');
     }
 
@@ -2974,7 +3014,7 @@ export const createEditorSchema = <V extends Value = Value>(
         typeof property.key !== 'string' ||
         !matchesCompiledSchemaTarget(schema, property.target, context) ||
         property.descriptor.omitDefault ||
-        Object.hasOwn(properties ?? {}, property.key)
+        (properties !== undefined && Object.hasOwn(properties, property.key))
       ) {
         continue;
       }
@@ -2988,15 +3028,13 @@ export const createEditorSchema = <V extends Value = Value>(
         : property.descriptor.default;
     }
 
-    for (const propertyId of schema.properties.elementAllowedByType.get(type) ??
-      []) {
-      const property = schema.properties.byId.get(propertyId);
+    const requiredProps = getRequiredElementProperties(schema, type);
 
+    for (const property of requiredProps) {
       if (
-        property?.descriptor.required &&
         typeof property.key === 'string' &&
         matchesCompiledSchemaTarget(schema, property.target, context) &&
-        !Object.hasOwn(properties ?? {}, property.key)
+        (!properties || !Object.hasOwn(properties, property.key))
       ) {
         throw new MissingPropertyError(
           createEditorSchemaValidationError(
@@ -3019,45 +3057,51 @@ export const createEditorSchema = <V extends Value = Value>(
       }
     }
 
-    for (const [key, value] of Object.entries(properties ?? {})) {
-      if (key === 'children' || key === 'type') continue;
-      if (key === 'id' && reservedId) {
-        assertValidElementId(value, {
-          nodeType: type,
-          path: options.path ?? [],
-          root: options.root ?? null,
-        });
-        nextProperties.id = value;
-        continue;
-      }
-      const candidates = getCompiledPropertyCandidates(schema, 'element', key);
-      const property = resolveCompiledSchemaProperty(
-        schema,
-        'element',
-        key,
-        context
-      );
-
-      if (!property) {
-        if (candidates.length > 0 || schema.unknown === 'reject') {
-          throw new EditorSchemaValidationError(
-            candidates.length > 0
-              ? `Editor element property "${key}" cannot target "${type}".`
-              : `Unknown editor element property "${key}" on "${type}" in closed editor schema.`
-          );
+    if (properties) {
+      for (const [key, value] of Object.entries(properties)) {
+        if (key === 'children' || key === 'type') continue;
+        if (key === 'id' && reservedId) {
+          assertValidElementId(value, {
+            nodeType: type,
+            path: options.path ?? [],
+            root: options.root ?? null,
+          });
+          nextProperties.id = value;
+          continue;
         }
-        nextProperties[key] = snapshotEditorJsonValue(
-          value,
-          `Editor element "${type}" property "${key}"`
+        const candidates = getCompiledPropertyCandidates(
+          schema,
+          'element',
+          key
         );
-        continue;
-      }
+        const property = resolveCompiledSchemaProperty(
+          schema,
+          'element',
+          key,
+          context
+        );
 
-      nextProperties[key] = validatePropertyValue(
-        `Editor element "${type}" property "${key}"`,
-        property.descriptor,
-        value
-      );
+        if (!property) {
+          if (candidates.length > 0 || schema.unknown === 'reject') {
+            throw new EditorSchemaValidationError(
+              candidates.length > 0
+                ? `Editor element property "${key}" cannot target "${type}".`
+                : `Unknown editor element property "${key}" on "${type}" in closed editor schema.`
+            );
+          }
+          nextProperties[key] = snapshotEditorJsonValue(
+            value,
+            `Editor element "${type}" property "${key}"`
+          );
+          continue;
+        }
+
+        nextProperties[key] = validatePropertyValue(
+          `Editor element "${type}" property "${key}"`,
+          property.descriptor,
+          value
+        );
+      }
     }
 
     const children: Descendant[] = [];
@@ -3066,15 +3110,18 @@ export const createEditorSchema = <V extends Value = Value>(
       children,
       type,
     } as Element;
-    const nextCreating = new Set(creating).add(type);
-    const site = {
-      ancestors: [element, ...(options.ancestors ?? [])],
-      root: options.root,
-    };
 
     if (filled) {
       children.push(...filled);
     } else if (compiled.content) {
+      const nextCreating = new Set(creating);
+
+      nextCreating.add(type);
+      const site = {
+        ancestors: [element, ...(options.ancestors ?? [])],
+        root: options.root,
+      };
+
       children.push(
         ...completeContent({
           children: [],

@@ -876,6 +876,20 @@ export const decodeCompiledHtml = (
       const propagateTextTracking = (from: Text, to: Text) => {
         if (preservedWhiteSpaceText.has(from)) preservedWhiteSpaceText.add(to);
       };
+      let defaultRootChildTypeResolved = false;
+      let cachedDefaultRootChildType: string | null = null;
+      const getFallbackRootElementType = (): string | null => {
+        if (!defaultRootChildTypeResolved) {
+          defaultRootChildTypeResolved = true;
+          const fallback = state.schema.createDefaultChild({ at: [0] });
+
+          cachedDefaultRootChildType = ElementApi.isElement(fallback)
+            ? fallback.type
+            : null;
+        }
+
+        return cachedDefaultRootChildType;
+      };
       const tryCreateElement = (
         type: string,
         props?: Readonly<Record<string, unknown>>
@@ -903,16 +917,15 @@ export const decodeCompiledHtml = (
         initial: Readonly<Record<string, unknown>>,
         claims: StagedHtmlClaims
       ) => {
-        const properties: Record<string, unknown> = { ...initial };
+        let properties: Record<string, unknown> | null = null;
 
-        for (const rule of matched.filter(
-          (candidate) =>
-            candidate.kind === 'element-property' && !candidate.createsElement
-        )) {
+        for (const rule of matched) {
+          if (rule.kind !== 'element-property' || rule.createsElement) continue;
+          const currentProps = properties ?? initial;
           const hasUnresolvedApplicableProperty = rule.properties.some(
             (property) =>
               propertyAppliesToType(property, state, targetType) &&
-              !Object.hasOwn(properties, property.key)
+              !Object.hasOwn(currentProps, property.key)
           );
 
           if (!hasUnresolvedApplicableProperty) continue;
@@ -941,8 +954,9 @@ export const decodeCompiledHtml = (
 
             if (
               propertyAppliesToType(property, state, targetType) &&
-              !Object.hasOwn(properties, key)
+              !Object.hasOwn(properties ?? initial, key)
             ) {
+              properties ??= { ...initial };
               properties[key] = value;
               applied = true;
             }
@@ -952,7 +966,7 @@ export const decodeCompiledHtml = (
           }
         }
 
-        return properties;
+        return properties ?? initial;
       };
       const decodeChildren = (
         parent: HTMLElement,
@@ -1054,9 +1068,20 @@ export const decodeCompiledHtml = (
         let location: HtmlSourceLocation | undefined;
         // A tree path costs a sibling scan, so only a reported element pays it.
         const source = () => (location ??= htmlTreeLocation(root, element));
-        const elementRules = matched.filter(
-          (rule) => rule.kind === 'element' || rule.createsElement
-        );
+        let hasElementRules = false;
+        let hasMarkRules = false;
+        let hasElementPropertyRules = false;
+
+        for (const rule of matched) {
+          if (rule.kind === 'element' || rule.createsElement) {
+            hasElementRules = true;
+          } else if (rule.kind === 'mark') {
+            hasMarkRules = true;
+          } else if (rule.kind === 'element-property') {
+            hasElementPropertyRules = true;
+          }
+        }
+
         let structural:
           | Readonly<{
               claims: ReadonlyMap<Element, ReadonlySet<string>>;
@@ -1065,45 +1090,48 @@ export const decodeCompiledHtml = (
             }>
           | undefined;
 
-        for (const rule of elementRules) {
-          if (
-            rule.createsElement &&
-            !rule.properties.some((property) =>
-              propertyAppliesToType(property, state, rule.targetType)
-            )
-          ) {
-            continue;
-          }
-          const claims: StagedHtmlClaims = new Map();
-          const result = invokeDecode(
-            editor,
-            rule,
-            element,
-            state,
-            artifact.getFormatContext,
-            operation.operationKey,
-            source,
-            lossAt(element),
-            (value) =>
-              validateExplicitDecodedChildren(
-                rule,
-                elementValuesFromDecode(rule, value),
-                state
-              ),
-            reportMappingErrors,
-            claims
-          );
+        if (hasElementRules) {
+          for (const rule of matched) {
+            if (rule.kind !== 'element' && !rule.createsElement) continue;
+            if (
+              rule.createsElement &&
+              !rule.properties.some((property) =>
+                propertyAppliesToType(property, state, rule.targetType)
+              )
+            ) {
+              continue;
+            }
+            const claims: StagedHtmlClaims = new Map();
+            const result = invokeDecode(
+              editor,
+              rule,
+              element,
+              state,
+              artifact.getFormatContext,
+              operation.operationKey,
+              source,
+              lossAt(element),
+              (value) =>
+                validateExplicitDecodedChildren(
+                  rule,
+                  elementValuesFromDecode(rule, value),
+                  state
+                ),
+              reportMappingErrors,
+              claims
+            );
 
-          if (result === undefined) continue;
-          if (isRecord(result.contentRoots)) {
-            for (const container of Object.values(result.contentRoots)) {
-              if (isContainerElement(container)) {
-                contentRootContainers.add(container);
+            if (result === undefined) continue;
+            if (isRecord(result.contentRoots)) {
+              for (const container of Object.values(result.contentRoots)) {
+                if (isContainerElement(container)) {
+                  contentRootContainers.add(container);
+                }
               }
             }
+            structural = { claims, result, rule };
+            break;
           }
-          structural = Object.freeze({ claims, result, rule });
-          break;
         }
 
         if (!structural && element.tagName.toLowerCase() === 'math') {
@@ -1120,17 +1148,12 @@ export const decodeCompiledHtml = (
           return [];
         }
 
-        const defaultRootChild =
+        const fallbackRootType =
           !structural && parentType === null && isHtmlBlockElement(element)
-            ? state.schema.createDefaultChild({ at: [0] })
+            ? getFallbackRootElementType()
             : null;
-        const fallbackRootElement = ElementApi.isElement(defaultRootChild)
-          ? defaultRootChild
-          : null;
         const createdType =
-          structural?.rule.targetType ??
-          fallbackRootElement?.type ??
-          parentType;
+          structural?.rule.targetType ?? fallbackRootType ?? parentType;
         const childParentType = structural?.rule.createsElement
           ? null
           : (structural?.rule.targetType ?? parentType);
@@ -1142,65 +1165,71 @@ export const decodeCompiledHtml = (
           : decodeChildren(element, childParentType, preservesWhiteSpace);
         const hasDecodedChildren =
           hasExplicitChildren || decodedChildren.length > 0;
-        const propertyParentType = createdType ?? getDefaultRootType(state);
-        const markValues = new Map<string, DecodedHtmlProperty>();
+        let markValues: Map<string, DecodedHtmlProperty> | null = null;
 
-        for (const rule of matched.filter(
-          (candidate) => candidate.kind === 'mark'
-        )) {
-          const unresolvedProperties = rule.properties.filter(
-            (property) => !markValues.has(property.id)
-          );
+        if (hasMarkRules) {
+          const propertyParentType = createdType ?? getDefaultRootType(state);
 
-          if (
-            !descendantsHaveApplicableText(
-              decodedChildren,
-              unresolvedProperties,
-              state,
-              propertyParentType
-            )
-          ) {
-            continue;
-          }
-          const ruleClaims: StagedHtmlClaims = new Map();
-          const decoded = invokeDecode(
-            editor,
-            rule,
-            element,
-            state,
-            artifact.getFormatContext,
-            operation.operationKey,
-            source,
-            lossAt(element),
-            (value) => propertyValuesFromDecode(rule, value),
-            reportMappingErrors,
-            ruleClaims
-          );
+          for (const rule of matched) {
+            if (rule.kind !== 'mark') continue;
+            const existingMarks = markValues;
+            const unresolvedProperties = existingMarks
+              ? rule.properties.filter(
+                  (property) => !existingMarks.has(property.id)
+                )
+              : rule.properties;
 
-          if (decoded === undefined) continue;
-          let applied = false;
-
-          for (const [key, value] of decoded) {
-            const property =
-              rule.properties.find((candidate) => candidate.key === key) ??
-              failInvariant('Expected value to be defined');
-
-            if (!markValues.has(property.id)) {
-              markValues.set(property.id, Object.freeze({ property, value }));
-              applied = true;
+            if (
+              !descendantsHaveApplicableText(
+                decodedChildren,
+                unresolvedProperties,
+                state,
+                propertyParentType
+              )
+            ) {
+              continue;
             }
-          }
-          if (applied) {
-            claim(ruleClaims);
+            const ruleClaims: StagedHtmlClaims = new Map();
+            const decoded = invokeDecode(
+              editor,
+              rule,
+              element,
+              state,
+              artifact.getFormatContext,
+              operation.operationKey,
+              source,
+              lossAt(element),
+              (value) => propertyValuesFromDecode(rule, value),
+              reportMappingErrors,
+              ruleClaims
+            );
+
+            if (decoded === undefined) continue;
+            let applied = false;
+
+            for (const [key, value] of decoded) {
+              const property =
+                rule.properties.find((candidate) => candidate.key === key) ??
+                failInvariant('Expected value to be defined');
+
+              markValues ??= new Map();
+              if (!markValues.has(property.id)) {
+                markValues.set(property.id, Object.freeze({ property, value }));
+                applied = true;
+              }
+            }
+            if (applied) {
+              claim(ruleClaims);
+            }
           }
         }
         const markedChildren =
-          markValues.size > 0
+          markValues && markValues.size > 0
             ? applyTextProperties(
                 decodedChildren,
                 markValues,
                 state,
-                propertyParentType,
+                createdType ?? getDefaultRootType(state),
                 propagateBlockTracking,
                 propagateTextTracking
               )
@@ -1208,34 +1237,37 @@ export const decodeCompiledHtml = (
 
         const initialProperties: Record<string, unknown> = {};
 
-        structural?.rule.properties.forEach((property) => {
-          if (
-            propertyAppliesToType(
-              property,
-              state,
-              structural.rule.targetType
-            ) &&
-            Object.hasOwn(structural.result, property.key)
-          ) {
-            initialProperties[property.key] = structural.result[property.key];
+        if (structural && structural.rule.properties.length > 0) {
+          for (const property of structural.rule.properties) {
+            if (
+              propertyAppliesToType(
+                property,
+                state,
+                structural.rule.targetType
+              ) &&
+              Object.hasOwn(structural.result, property.key)
+            ) {
+              initialProperties[property.key] = structural.result[property.key];
+            }
           }
-        });
-        const propertyClaims: StagedHtmlClaims = new Map();
-        const properties = createdType
-          ? decodeElementProperties(
-              element,
-              matched,
-              createdType,
-              source,
-              initialProperties,
-              propertyClaims
-            )
-          : initialProperties;
+        }
+        let propertyClaims: StagedHtmlClaims | null = null;
+        const properties =
+          createdType && hasElementPropertyRules
+            ? decodeElementProperties(
+                element,
+                matched,
+                createdType,
+                source,
+                initialProperties,
+                (propertyClaims = new Map())
+              )
+            : initialProperties;
 
         if (!structural) {
           const tag = element.tagName.toLowerCase();
 
-          if (elementRules.length === 0 && isEmbeddedContent(element, tag)) {
+          if (!hasElementRules && isEmbeddedContent(element, tag)) {
             lossAt(element)?.(
               Object.freeze({
                 action:
@@ -1258,15 +1290,15 @@ export const decodeCompiledHtml = (
             return [];
           }
           if (
-            fallbackRootElement &&
+            fallbackRootType &&
             markedChildren.every((child) => isInlineDescendant(child, state))
           ) {
             const createdElement = state.schema.create(
-              fallbackRootElement.type,
+              fallbackRootType,
               properties
             );
 
-            claim(propertyClaims);
+            if (propertyClaims) claim(propertyClaims);
 
             return [
               {
@@ -1380,7 +1412,7 @@ export const decodeCompiledHtml = (
 
             if (emptyHead.type === structuralType) {
               claim(structural.claims);
-              claim(propertyClaims);
+              if (propertyClaims) claim(propertyClaims);
               head = {
                 ...emptyHead,
                 ...properties,
@@ -1452,7 +1484,7 @@ export const decodeCompiledHtml = (
                   })
                 );
                 claim(structural.claims);
-                claim(propertyClaims);
+                if (propertyClaims) claim(propertyClaims);
                 head = {
                   ...replacementElement,
                   ...properties,
@@ -1518,7 +1550,7 @@ export const decodeCompiledHtml = (
                   })
                 );
                 if (extraEntries.length > 0) {
-                  claim(propertyClaims);
+                  if (propertyClaims) claim(propertyClaims);
                   claim(unwrapClaims);
                 }
                 head =
@@ -1624,7 +1656,7 @@ export const decodeCompiledHtml = (
         }
 
         claim(structural.claims);
-        claim(propertyClaims);
+        if (propertyClaims) claim(propertyClaims);
         const createdElement = state.schema.create(structuralType, properties);
         const childRoots = decodeContentRoots(
           structuralType,

@@ -1730,18 +1730,22 @@ const mapChangedNodeKeys = (
   ) => {
     if (!boundaries) {
       for (const { path } of document.nodeRangesTouching(from, to)) {
-        const candidate = [...path] as Path;
+        const key = pathKey(path);
 
-        paths.set(pathKey(candidate), candidate);
+        if (!paths.has(key)) {
+          paths.set(key, [...path] as Path);
+        }
       }
 
       return;
     }
     for (const position of from === to ? [from] : [from, to]) {
       for (const { path } of document.nodeRangesTouching(position)) {
-        const candidate = [...path] as Path;
+        const key = pathKey(path);
 
-        paths.set(pathKey(candidate), candidate);
+        if (!paths.has(key)) {
+          paths.set(key, [...path] as Path);
+        }
       }
     }
   };
@@ -1828,9 +1832,26 @@ const mapChangedNodeKeys = (
   const usedNodeKeys = new Set<NodeKey>();
   const usedTargetPaths = new Set<string>();
   const assignments = new Map<string, NodeKey>();
-  const claim = (nodeKey: NodeKey, targetPath: Path) => {
+  const targetNodeCache = new Map<
+    string,
+    ReturnType<typeof segment.after.node>
+  >();
+  const getTargetNode = (targetPath: Path, targetKey: string) => {
+    let cached = targetNodeCache.get(targetKey);
+
+    if (!cached) {
+      cached = segment.after.node(targetPath);
+      targetNodeCache.set(targetKey, cached);
+    }
+
+    return cached;
+  };
+  const claim = (
+    nodeKey: NodeKey,
+    targetPath: Path,
+    targetKey = pathKey(targetPath)
+  ) => {
     countCoreWork('identityClaimsExamined');
-    const targetKey = pathKey(targetPath);
 
     if (
       discarded.has(nodeKey) ||
@@ -1842,7 +1863,12 @@ const mapChangedNodeKeys = (
     }
 
     if (
-      !bindNodeKeyOnce(segment.after.node(targetPath), editor, nodeKey, lane)
+      !bindNodeKeyOnce(
+        getTargetNode(targetPath, targetKey),
+        editor,
+        nodeKey,
+        lane
+      )
     ) {
       return false;
     }
@@ -1930,8 +1956,9 @@ const mapChangedNodeKeys = (
   // continuation. Non-stored lanes check only their own overlay so a stored
   // key on a shared node does not override a projection relocation.
   for (const targetPath of orderedTargets) {
+    const targetKey = pathKey(targetPath);
     const nodeKey = getOwnNodeKeyForLane(
-      segment.after.node(targetPath),
+      getTargetNode(targetPath, targetKey),
       editor,
       lane
     );
@@ -1941,7 +1968,7 @@ const mapChangedNodeKeys = (
       (index.pathOf(nodeKey) != null ||
         isKeyLiveInOtherRoot?.(nodeKey) !== true)
     ) {
-      claim(nodeKey, targetPath);
+      claim(nodeKey, targetPath, targetKey);
     }
   }
 
@@ -1980,14 +2007,14 @@ const mapChangedNodeKeys = (
 
     if (usedTargetPaths.has(targetKey)) continue;
     if (hasReservedKey(targetPath)) continue;
-    const targetNode = segment.after.node(targetPath);
+    const targetNode = getTargetNode(targetPath, targetKey);
     const currentNodeKey = getNodeKeyForNode(targetNode, editor, lane);
 
     if (
       currentNodeKey &&
       !discarded.has(currentNodeKey) &&
       !usedNodeKeys.has(currentNodeKey) &&
-      claim(currentNodeKey, targetPath)
+      claim(currentNodeKey, targetPath, targetKey)
     ) {
       continue;
     }
@@ -1996,7 +2023,8 @@ const mapChangedNodeKeys = (
       publishNodeKeys
         ? assignFreshNodeKey(targetNode, editor, lane)
         : allocateDraftNodeKey(),
-      targetPath
+      targetPath,
+      targetKey
     );
   }
 
@@ -2460,7 +2488,12 @@ export const mapSnapshotIndexThroughChange = (
     if (inAfter(targetPath)) return false;
     const target = mapPathForward(segment, held);
 
-    return !target || pathKey(target) === pathKey(targetPath);
+    if (!target || target.length !== targetPath.length) return !target;
+    for (let i = 0; i < target.length; i += 1) {
+      if (target[i] !== targetPath[i]) return false;
+    }
+
+    return true;
   };
 
   if (!movesWhole) {

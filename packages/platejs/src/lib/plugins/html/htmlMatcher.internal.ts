@@ -159,31 +159,36 @@ export const matches = (
   if (matcher.tag && !matchValue(element.tagName.toLowerCase(), matcher.tag)) {
     return false;
   }
-  if (matcher.className && !element.classList.contains(matcher.className)) {
+  if (
+    matcher.className &&
+    (!element.hasAttribute('class') ||
+      !element.classList.contains(matcher.className))
+  ) {
     return false;
   }
-  if (
-    matcher.attributes &&
-    !Object.entries(matcher.attributes).every(([name, expected]) => {
-      if (expected === true) return element.hasAttribute(name);
+  if (matcher.attributes) {
+    if (element.attributes.length === 0) return false;
+    for (const [name, expected] of Object.entries(matcher.attributes)) {
+      if (expected === true) {
+        if (!element.hasAttribute(name)) return false;
+        continue;
+      }
       const actual = element.getAttribute(name);
 
-      return actual !== null && matchValue(actual, expected);
-    })
-  ) {
-    return false;
+      if (actual === null || !matchValue(actual, expected)) return false;
+    }
   }
-  if (
-    matcher.style &&
-    !Object.entries(matcher.style).every(([name, expected]) => {
+  if (matcher.style) {
+    if (!element.hasAttribute('style')) return false;
+    for (const [name, expected] of Object.entries(matcher.style)) {
       const actual = getStyleValue(element, name);
 
-      return expected === '*'
-        ? actual.length > 0
-        : matchValue(actual, expected);
-    })
-  ) {
-    return false;
+      if (
+        expected === '*' ? actual.length === 0 : !matchValue(actual, expected)
+      ) {
+        return false;
+      }
+    }
   }
 
   return true;

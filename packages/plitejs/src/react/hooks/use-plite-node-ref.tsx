@@ -14,6 +14,10 @@ import type {
 } from '../..';
 import { NodeApi } from '../..';
 import {
+  childAtPathIndex,
+  rootNodesOf,
+} from '../../core/change/document-index';
+import {
   getEditorCommitRootShiftBand,
   getEditorCommitSnapshot,
   keyMovedAt,
@@ -261,10 +265,13 @@ const computeRootShiftBand = <V extends Value>(
     'before'
   );
 
+  const beforeRootNodes = rootNodesOf(beforeSnapshot, 'children');
+  const afterRootNodes = rootNodesOf(snapshot, 'children');
+
   if (!band) {
     if (
-      beforeSnapshot.children.length === 1 &&
-      snapshot.children.length === 1 &&
+      beforeRootNodes.length === 1 &&
+      afterRootNodes.length === 1 &&
       beforeSnapshot.index.keyAt([0]) === snapshot.index.keyAt([0])
     ) {
       band = {
@@ -283,8 +290,8 @@ const computeRootShiftBand = <V extends Value>(
 
   if (band.rootDelta === 0 && band.suffixBeforeStart - band.prefixLen === 1) {
     const singleRootIndex = band.prefixLen;
-    const beforeRootNode = beforeSnapshot.children[singleRootIndex];
-    const afterRootNode = snapshot.children[singleRootIndex];
+    const beforeRootNode = childAtPathIndex(beforeRootNodes, singleRootIndex);
+    const afterRootNode = childAtPathIndex(afterRootNodes, singleRootIndex);
 
     if (
       beforeRootNode &&

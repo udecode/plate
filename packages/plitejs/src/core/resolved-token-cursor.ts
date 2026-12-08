@@ -243,7 +243,17 @@ export class ResolvedTokenCursor {
 
     visit(this.tree, 0);
 
-    return byDepth.flat();
+    if (byDepth.length === 0) return [];
+    if (byDepth.length === 1) return byDepth[0] ?? [];
+
+    const out: ResolvedTokenEntry[] = [];
+
+    for (const level of byDepth) {
+      if (!level) continue;
+      for (const entry of level) out.push(entry);
+    }
+
+    return out;
   }
 
   elementsOpeningIn(
