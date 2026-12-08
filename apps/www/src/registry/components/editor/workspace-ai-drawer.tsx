@@ -4006,6 +4006,7 @@ export function WorkspaceAiDrawer({
   layoutMode = 'sidebar',
   members,
   memories: memoriesProp,
+  modeDescriptions,
   model: modelProp,
   models = DEFAULT_WORKSPACE_AI_MODELS,
   onActiveThreadIdChange,
@@ -4089,6 +4090,8 @@ export function WorkspaceAiDrawer({
   members: Readonly<Record<string, WorkspaceAiMember>>;
   /** Controls the memory list; pair with `onMemoriesChange`. */
   memories?: readonly AgentMemoryEntry[];
+  /** Optional per-mode tooltip and slash-command descriptions overriding the built-in copy. */
+  modeDescriptions?: Readonly<Partial<Record<WorkspaceAiActionMode, string>>>;
   /** Controls the selected model; pair with `onModelChange`. */
   model?: string;
   models?: readonly WorkspaceAiModelOption[];
@@ -4597,9 +4600,16 @@ export function WorkspaceAiDrawer({
         ]
       : []),
   ];
-  const modeNames = new Set<string>(ACTION_MODES.map((mode) => mode.value));
+  const actionModes = modeDescriptions
+    ? ACTION_MODES.map((mode) => {
+        const description = modeDescriptions[mode.value];
+
+        return description ? { ...mode, description } : mode;
+      })
+    : ACTION_MODES;
+  const modeNames = new Set<string>(actionModes.map((mode) => mode.value));
   const promptCommands: PromptCommand[] = [
-    ...ACTION_MODES.map((mode) => ({
+    ...actionModes.map((mode) => ({
       description: mode.description,
       group: 'Modes',
       icon: mode.icon,
@@ -6021,7 +6031,7 @@ export function WorkspaceAiDrawer({
 
   // Full screen with nothing said yet centers the composer under a headline.
   const hero = layoutMode === 'fullscreen' && messages.length === 0;
-  const activeModeOption = ACTION_MODES.find(
+  const activeModeOption = actionModes.find(
     (mode) => mode.value === activeMode
   );
   const starterPrompts: readonly StarterPrompt[] =
@@ -6040,7 +6050,7 @@ export function WorkspaceAiDrawer({
       data-slot="workspace-ai-modes"
       role="toolbar"
     >
-      {ACTION_MODES.map((mode) => (
+      {actionModes.map((mode) => (
         <button
           aria-pressed={
             mode.value === 'connections' ? undefined : mode.value === activeMode

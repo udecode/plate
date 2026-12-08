@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-workspace-ai-drawer-mode-descriptions",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-workspace-ai-drawer-mode-descriptions.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add modeDescriptions prop to WorkspaceAiDrawer for host-specific mode copy",
+  "targets": [
+    {
+      "name": "workspace-ai-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-ai-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-workspace-ai-drawer-modedescriptions-prop-workspaceaidrawer-host-6b8230ff",
+      "kind": "new",
+      "summary": "Add modeDescriptions prop to WorkspaceAiDrawer for host-specific mode copy",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-ai-drawer"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-workspace-ai-drawer-mode-descriptions",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
