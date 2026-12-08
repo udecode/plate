@@ -23,7 +23,7 @@ import {
   type HeightMap,
   type HeightMapEntryInput,
 } from '../core/height-map';
-import { useEditor, useEditorContext } from '../react';
+import { useEditorContext } from '../react';
 import { requestMeasure } from '../react/request-measure';
 import {
   canUseWindowAsScrollRoot,
@@ -303,7 +303,7 @@ const TableRowPageBreakContext = createContext<RowBreakStore | null>(null);
  */
 export function useTableRowPageBreak(element: EditorElementNode): number {
   const store = useContext(TableRowPageBreakContext);
-  const editor = useEditor();
+  const editor = useEditorContext();
   const key = store ? editor.key(element) : '';
 
   const subscribe = useCallback(
@@ -2050,6 +2050,166 @@ const readPaginationScrollMetrics = (
   return { scrollTop: relativeTop, viewportHeight };
 };
 
+type PagedScrollAlign = 'auto' | 'center' | 'end' | 'start';
+
+type PendingPagedScrollTo = {
+  align: PagedScrollAlign;
+  attemptsRemaining: number;
+  index: number;
+  key: NodeKey;
+};
+
+type PagedScrollContext = Readonly<{
+  currentScrollTop: number;
+  scrollMargin: number;
+  scrollScale: number;
+  viewportHeight: number;
+}>;
+
+const MAX_SCROLL_TO_PATH_CORRECTIONS = 6;
+const SCROLL_CORRECTION_EPSILON_PX = 1;
+
+const computePagedScrollToOffset = ({
+  align,
+  blockBottom,
+  blockHeight,
+  blockTop,
+  currentHeight,
+  currentTop,
+}: {
+  align: PagedScrollAlign;
+  blockBottom: number;
+  blockHeight: number;
+  blockTop: number;
+  currentHeight: number;
+  currentTop: number;
+}): number | null => {
+  const currentBottom = currentTop + currentHeight;
+
+  if (align === 'start') {
+    return Math.max(0, blockTop);
+  }
+  if (align === 'end') {
+    return Math.max(0, blockBottom - currentHeight);
+  }
+  if (align === 'center') {
+    return Math.max(0, blockTop - (currentHeight - blockHeight) / 2);
+  }
+  if (blockHeight >= currentHeight) {
+    if (
+      blockTop <= currentTop + SCROLL_CORRECTION_EPSILON_PX &&
+      blockBottom >= currentBottom - SCROLL_CORRECTION_EPSILON_PX
+    ) {
+      return null;
+    }
+
+    return Math.max(0, blockTop);
+  }
+  if (blockTop < currentTop - SCROLL_CORRECTION_EPSILON_PX) {
+    return Math.max(0, blockTop);
+  }
+  if (blockBottom > currentBottom + SCROLL_CORRECTION_EPSILON_PX) {
+    return Math.max(0, blockBottom - currentHeight);
+  }
+
+  return null;
+};
+
+const resolvePagedScrollContext = (
+  editable: HTMLElement,
+  scroller: HTMLElement | null
+): PagedScrollContext | null => {
+  const doc = editable.ownerDocument;
+  const win = doc.defaultView;
+  const zoom = resolveZoom(editable);
+  const editableRect = editable.getBoundingClientRect();
+
+  if (scroller) {
+    const scrollerZoom = resolveZoom(scroller);
+    const scrollerRect = scroller.getBoundingClientRect();
+    const scrollMargin =
+      (editableRect.top -
+        (scrollerRect.top + (scroller.clientTop || 0) * scrollerZoom)) /
+        scrollerZoom +
+      scroller.scrollTop;
+    const viewportHeight =
+      scroller.clientHeight > 0
+        ? scroller.clientHeight
+        : scrollerRect.height > 0
+          ? scrollerRect.height / scrollerZoom
+          : (win?.innerHeight || 900) / scrollerZoom;
+
+    return {
+      currentScrollTop: scroller.scrollTop,
+      scrollMargin: Number.isFinite(scrollMargin) ? scrollMargin : 0,
+      scrollScale: zoom / scrollerZoom,
+      viewportHeight,
+    };
+  }
+
+  if (!win) return null;
+  const scrollMargin = editableRect.top + win.scrollY;
+  const viewportHeight =
+    win.innerHeight || doc.documentElement.clientHeight || 900;
+
+  return {
+    currentScrollTop: win.scrollY,
+    scrollMargin: Number.isFinite(scrollMargin) ? scrollMargin : 0,
+    scrollScale: zoom,
+    viewportHeight,
+  };
+};
+
+const readRawScrollOffset = (
+  editable: HTMLElement,
+  scroller: HTMLElement | null
+): number =>
+  scroller
+    ? scroller.scrollTop
+    : (editable.ownerDocument.defaultView?.scrollY ?? 0);
+
+const writePagedScrollOffset = (
+  editable: HTMLElement,
+  scroller: HTMLElement | null,
+  nextScrollTop: number
+): number => {
+  const clamped = Math.max(0, nextScrollTop);
+
+  if (scroller) {
+    scroller.scrollTop = clamped;
+
+    return scroller.scrollTop;
+  }
+
+  const win = editable.ownerDocument.defaultView;
+
+  if (win) {
+    win.scrollTo({ behavior: 'instant' as ScrollBehavior, top: clamped });
+
+    return win.scrollY;
+  }
+
+  return 0;
+};
+
+const findDirectBlockByKey = (
+  editable: HTMLElement,
+  key: string
+): HTMLElement | null => {
+  for (const child of editable.children) {
+    if (
+      child instanceof HTMLElement &&
+      !child.hasAttribute('data-editor-root-chrome-ignore') &&
+      !child.hasAttribute('data-editor-viewport-spacer') &&
+      child.getAttribute('data-editor-node-key') === key
+    ) {
+      return child;
+    }
+  }
+
+  return null;
+};
+
 const extractDirtyTopLevelIndices = (
   ranges: ReadonlyArray<readonly [number, number]>
 ): number[] => {
@@ -2273,8 +2433,8 @@ export function PaginationSurface({
   renderPage,
   style,
 }: PaginationSurfaceProps) {
-  const editor = useEditor() as EditorType;
   const contextEditor = useEditorContext();
+  const editor = contextEditor as unknown as EditorType;
   const reactId = useId();
   const pagedId = useMemo(
     () => `p-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`,
@@ -2393,6 +2553,9 @@ export function PaginationSurface({
   const blockMarginsRef = useRef<Map<string, BlockMargins>>(new Map());
   const virtualizedSyncRef = useRef<(() => void) | null>(null);
   const virtualConvergenceRef = useRef<number>(0);
+  const pendingScrollToRef = useRef<PendingPagedScrollTo | null>(null);
+  const lastProgrammaticScrollRef = useRef<number | null>(null);
+  const pendingScrollTargetRef = useRef<number | null>(null);
   const hasTableRef = useRef<boolean>(false);
   const activeVirtualGridHostsRef = useRef<Set<VirtualizedGridHost>>(new Set());
   const pushedRowsByGridHostRef = useRef<
@@ -2825,6 +2988,137 @@ export function PaginationSurface({
     let lastSyncedElements: readonly HTMLElement[] = [];
     let lastSyncedSpacerHeights: readonly number[] = [];
     let pendingResidualSync = false;
+
+    const cancelPendingScrollTo = () => {
+      pendingScrollToRef.current = null;
+      pendingScrollTargetRef.current = null;
+      lastProgrammaticScrollRef.current = null;
+    };
+
+    const commitScrollWindow = (
+      next: Readonly<{ scrollTop: number; viewportHeight: number }>
+    ) => {
+      scrollWindowRef.current = next;
+      setScrollWindow((prev) =>
+        Math.abs(prev.scrollTop - next.scrollTop) < 1 &&
+        Math.abs(prev.viewportHeight - next.viewportHeight) < 1
+          ? prev
+          : next
+      );
+    };
+
+    const reconcilePendingScrollTo = (
+      state: PageSliceState,
+      mountedSet: ReadonlySet<number>,
+      blockMap: ReadonlyMap<string, HTMLElement>,
+      settledForWindow: boolean
+    ) => {
+      const pending = pendingScrollToRef.current;
+
+      if (!pending || disposed) return;
+
+      let targetIndex = pending.index;
+
+      if (
+        targetIndex < 0 ||
+        targetIndex >= state.keys.length ||
+        state.keys[targetIndex] !== pending.key
+      ) {
+        const relocated = indexByKeyRef.current.get(pending.key);
+
+        if (relocated === undefined) {
+          cancelPendingScrollTo();
+          return;
+        }
+        targetIndex = relocated;
+        pending.index = relocated;
+      }
+
+      const ctx = resolvePagedScrollContext(editable, scroller);
+
+      if (!ctx) {
+        cancelPendingScrollTo();
+        return;
+      }
+
+      const el = blockMap.get(pending.key);
+      const isTargetMeasured =
+        mountedSet.has(targetIndex) && measuredKeysRef.current.has(pending.key);
+      const zoom = resolveZoom(editable);
+      let targetTop = state.blockTops[targetIndex] ?? 0;
+      let targetHeight = state.heights[targetIndex] ?? 0;
+
+      if (settledForWindow && el && el.isConnected) {
+        const elRect = el.getBoundingClientRect();
+        const editableRect = editable.getBoundingClientRect();
+
+        if (elRect.height > 0) {
+          targetTop = (elRect.top - editableRect.top) / zoom;
+          targetHeight = elRect.height / zoom;
+        }
+      }
+
+      const desired = computePagedScrollToOffset({
+        align: pending.align,
+        blockBottom:
+          ctx.scrollMargin + (targetTop + targetHeight) * ctx.scrollScale,
+        blockHeight: targetHeight * ctx.scrollScale,
+        blockTop: ctx.scrollMargin + targetTop * ctx.scrollScale,
+        currentHeight: ctx.viewportHeight,
+        currentTop: ctx.currentScrollTop,
+      });
+
+      if (
+        desired !== null &&
+        Math.abs(desired - ctx.currentScrollTop) > SCROLL_CORRECTION_EPSILON_PX
+      ) {
+        if (pending.attemptsRemaining <= 0) {
+          pendingScrollToRef.current = null;
+          pendingScrollTargetRef.current = null;
+          return;
+        }
+
+        pending.attemptsRemaining -= 1;
+        const clamped = Math.max(0, desired);
+        const actual = writePagedScrollOffset(editable, scroller, clamped);
+
+        lastProgrammaticScrollRef.current = actual;
+
+        if (
+          settledForWindow &&
+          isTargetMeasured &&
+          Math.abs(actual - ctx.currentScrollTop) <=
+            SCROLL_CORRECTION_EPSILON_PX
+        ) {
+          pendingScrollTargetRef.current = null;
+          pendingScrollToRef.current = null;
+          commitScrollWindow(readPaginationScrollMetrics(editable, scroller));
+          return;
+        }
+
+        pendingScrollTargetRef.current =
+          Math.abs(actual - clamped) > SCROLL_CORRECTION_EPSILON_PX
+            ? clamped
+            : null;
+        const nextWindow = settledForWindow
+          ? readPaginationScrollMetrics(editable, scroller)
+          : {
+              scrollTop: Math.max(
+                0,
+                (clamped - ctx.scrollMargin) / ctx.scrollScale
+              ),
+              viewportHeight: ctx.viewportHeight / ctx.scrollScale,
+            };
+
+        commitScrollWindow(nextWindow);
+        return;
+      }
+
+      if (settledForWindow && isTargetMeasured) {
+        pendingScrollTargetRef.current = null;
+        pendingScrollToRef.current = null;
+      }
+    };
 
     const readSpacerHeights = (): number[] =>
       collectDomSpacers(editable).map(
@@ -3879,6 +4173,12 @@ export function PaginationSurface({
         ) {
           virtualConvergenceRef.current += 1;
           pendingResidualSync = true;
+          reconcilePendingScrollTo(
+            nextState,
+            mountedIndexSet,
+            blockByKey,
+            false
+          );
           setPagedPlanVersion((v) => v + 1);
         } else {
           virtualConvergenceRef.current = 0;
@@ -3891,6 +4191,12 @@ export function PaginationSurface({
             nextMeasuredKeys,
             styleHash,
             zoom
+          );
+          reconcilePendingScrollTo(
+            nextState,
+            mountedIndexSet,
+            blockByKey,
+            true
           );
         }
         return;
@@ -4474,18 +4780,26 @@ export function PaginationSurface({
       virtualConvergenceRef.current = 0;
       const next = readPaginationScrollMetrics(editable, scroller);
 
-      scrollWindowRef.current = next;
-      setScrollWindow((prev) =>
-        Math.abs(prev.scrollTop - next.scrollTop) < 1 &&
-        Math.abs(prev.viewportHeight - next.viewportHeight) < 1
-          ? prev
-          : next
-      );
+      commitScrollWindow(next);
       if (sliceStateRef.current) {
         const { elements: currentEls } = collectDirectBlocks(editable);
 
         syncObservedBlockChildren(currentEls, sliceStateRef.current);
       }
+    };
+    const onScrollEvent = () => {
+      const rawScrollOffset = readRawScrollOffset(editable, scroller);
+      const isProgrammaticEcho =
+        lastProgrammaticScrollRef.current !== null &&
+        Math.abs(rawScrollOffset - lastProgrammaticScrollRef.current) <= 1.5;
+
+      lastProgrammaticScrollRef.current = null;
+      if (!isProgrammaticEcho) {
+        cancelPendingScrollTo();
+      } else if (pendingScrollTargetRef.current !== null) {
+        return;
+      }
+      updateScrollWindow();
     };
 
     const resizeObserver =
@@ -4528,7 +4842,13 @@ export function PaginationSurface({
     updateScrollWindow();
     const scrollTarget: EventTarget | null = scroller ?? win;
 
-    scrollTarget?.addEventListener('scroll', updateScrollWindow, {
+    scrollTarget?.addEventListener('scroll', onScrollEvent, {
+      passive: true,
+    });
+    scrollTarget?.addEventListener('wheel', cancelPendingScrollTo, {
+      passive: true,
+    });
+    scrollTarget?.addEventListener('touchstart', cancelPendingScrollTo, {
       passive: true,
     });
     win?.addEventListener('resize', onResize);
@@ -4612,6 +4932,19 @@ export function PaginationSurface({
           styleHash,
           zoom
         );
+        reconcilePendingScrollTo(state, mountedSet, blockByKey, true);
+      } else if (pendingScrollToRef.current && sliceStateRef.current) {
+        const state = sliceStateRef.current;
+        const mountedSet = new Set<number>();
+
+        for (let i = 0; i < state.keys.length; i += 1) {
+          const key = state.keys[i];
+
+          if (key && blockByKey.has(key)) {
+            mountedSet.add(i);
+          }
+        }
+        reconcilePendingScrollTo(state, mountedSet, blockByKey, true);
       }
     };
 
@@ -4648,13 +4981,16 @@ export function PaginationSurface({
       );
       disposed = true;
       virtualizedSyncRef.current = null;
+      cancelPendingScrollTo();
       cancelPendingMeasures();
       unsubGridHosts();
       unsubscribeCommit();
       resizeObserver?.disconnect();
       childResizeObserver?.disconnect();
       observedBlockEls.clear();
-      scrollTarget?.removeEventListener('scroll', updateScrollWindow);
+      scrollTarget?.removeEventListener('scroll', onScrollEvent);
+      scrollTarget?.removeEventListener('wheel', cancelPendingScrollTo);
+      scrollTarget?.removeEventListener('touchstart', cancelPendingScrollTo);
       win?.removeEventListener('resize', onResize);
       printMedia?.removeEventListener?.('change', onPrintMediaChange);
       editable.removeEventListener('load', onAsyncContentChange, true);
@@ -4804,43 +5140,119 @@ export function PaginationSurface({
       if (typeof index !== 'number' || index < 0 || index >= count) {
         return false;
       }
-      const targetTop =
-        sliceState?.blockTops[index] ??
-        map?.blockAtIndex(index)?.top ??
-        index * virtualizedChild.estimatedBlockSize;
-      const targetHeight =
-        sliceState?.heights[index] ??
-        map?.blockAtIndex(index)?.height ??
-        virtualizedChild.estimatedBlockSize;
-      const host = virtualizedChild.rootElement ?? mountedHost;
+
+      const latestChild = virtualizedChildRef.current ?? virtualizedChild;
+      const host =
+        latestChild.rootElement ?? editableRef.current ?? mountedHost;
+
+      if (!host) return false;
+
+      const childScroll = latestChild.scrollElement;
       const container =
-        virtualizedChild.scrollElement ??
-        (host ? findPaginationScrollContainer(host) : null);
+        childScroll && !childScroll.hasAttribute('data-editor-pagination-shell')
+          ? childScroll
+          : findPaginationScrollContainer(host);
+      const ctx = resolvePagedScrollContext(host, container);
 
-      if (container) {
-        const desired =
-          align === 'center'
-            ? targetTop - (container.clientHeight - targetHeight) / 2
-            : align === 'end'
-              ? targetTop + targetHeight - container.clientHeight
-              : targetTop;
+      if (!ctx) return false;
 
-        container.scrollTop = Math.max(0, desired);
+      const latestState = sliceStateRef.current;
+      const latestMap = heightMapRef.current;
+      const key =
+        (latestState?.keys[index] as NodeKey | undefined) ??
+        latestMap?.blockAtIndex(index)?.key ??
+        topLevelNodeKeys[index];
+
+      if (!key) return false;
+
+      const mountedEl = findDirectBlockByKey(host, key);
+      const isMountedAndMeasured =
+        mountedEl !== null && measuredKeysRef.current.has(key);
+      const mapBlock = latestMap?.blockAtIndex(index);
+      let targetTop =
+        latestState && index < latestState.blockTops.length
+          ? (latestState.blockTops[index] ?? 0)
+          : mapBlock
+            ? metrics.margins.top + mapBlock.top
+            : metrics.margins.top + index * latestChild.estimatedBlockSize;
+      let targetHeight =
+        latestState && index < latestState.heights.length
+          ? (latestState.heights[index] ?? latestChild.estimatedBlockSize)
+          : (mapBlock?.height ?? latestChild.estimatedBlockSize);
+
+      if (isMountedAndMeasured && mountedEl) {
+        const zoom = resolveZoom(host);
+        const elRect = mountedEl.getBoundingClientRect();
+        const hostRect = host.getBoundingClientRect();
+
+        if (elRect.height > 0) {
+          targetTop = (elRect.top - hostRect.top) / zoom;
+          targetHeight = elRect.height / zoom;
+        }
+      }
+
+      const desired = computePagedScrollToOffset({
+        align,
+        blockBottom:
+          ctx.scrollMargin + (targetTop + targetHeight) * ctx.scrollScale,
+        blockHeight: targetHeight * ctx.scrollScale,
+        blockTop: ctx.scrollMargin + targetTop * ctx.scrollScale,
+        currentHeight: ctx.viewportHeight,
+        currentTop: ctx.currentScrollTop,
+      });
+
+      if (
+        desired === null ||
+        Math.abs(desired - ctx.currentScrollTop) <= SCROLL_CORRECTION_EPSILON_PX
+      ) {
+        if (isMountedAndMeasured) {
+          pendingScrollToRef.current = null;
+          pendingScrollTargetRef.current = null;
+        } else {
+          pendingScrollToRef.current = {
+            align,
+            attemptsRemaining: MAX_SCROLL_TO_PATH_CORRECTIONS,
+            index,
+            key,
+          };
+          setPagedPlanVersion((v) => v + 1);
+        }
+
         return true;
       }
-      const win = host?.ownerDocument.defaultView;
 
-      if (win) {
-        const desired =
-          align === 'center'
-            ? targetTop - (win.innerHeight - targetHeight) / 2
-            : targetTop;
+      pendingScrollToRef.current = {
+        align,
+        attemptsRemaining: MAX_SCROLL_TO_PATH_CORRECTIONS,
+        index,
+        key,
+      };
+      const clamped = Math.max(0, desired);
+      const actual = writePagedScrollOffset(host, container, clamped);
 
-        win.scrollTo({ top: Math.max(0, desired) });
-        return true;
+      lastProgrammaticScrollRef.current = actual;
+      pendingScrollTargetRef.current =
+        Math.abs(actual - clamped) > SCROLL_CORRECTION_EPSILON_PX
+          ? clamped
+          : null;
+
+      const nextWindow = {
+        scrollTop: Math.max(0, (clamped - ctx.scrollMargin) / ctx.scrollScale),
+        viewportHeight: ctx.viewportHeight / ctx.scrollScale,
+      };
+      const prevWindow = scrollWindowRef.current;
+
+      scrollWindowRef.current = nextWindow;
+      if (
+        Math.abs(prevWindow.scrollTop - nextWindow.scrollTop) >= 1 ||
+        Math.abs(prevWindow.viewportHeight - nextWindow.viewportHeight) >= 1
+      ) {
+        setScrollWindow(nextWindow);
+      } else {
+        setPagedPlanVersion((v) => v + 1);
       }
 
-      return false;
+      return true;
     };
 
     const spacerHeightForRange = (
@@ -4891,6 +5303,7 @@ export function PaginationSurface({
           count * virtualizedChild.estimatedBlockSize),
     });
   }, [
+    editableRef,
     editor,
     enabled,
     metrics,
@@ -4980,6 +5393,9 @@ export function PaginationSurface({
           enabled
             ? {
                 minHeight: totalHeight,
+                ...(hasVirtualizedChild
+                  ? { overflowAnchor: 'none' as const }
+                  : {}),
                 overflowX: 'auto',
                 position: 'relative',
                 width: '100%',
