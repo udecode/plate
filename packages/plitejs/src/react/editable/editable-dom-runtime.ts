@@ -16,7 +16,6 @@ import {
   type Range,
   RangeApi,
   type RootKey,
-  SelectionApi,
   type TransferOutcome,
   type Value,
 } from '../..';
@@ -33,6 +32,7 @@ import {
   readLatestShownWritableRootView,
   readRootContentTarget,
 } from '../../core/root-target';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   getPlacementGeneration,
   placedSince,
@@ -2577,7 +2577,7 @@ export class EditableDOMRuntime {
         !isElementFocused(node) ||
         classifyEditableTarget(node, getEventTargetInRoot(node, event)).kind !==
           'editor' ||
-        !SelectionApi.isNode(readRuntimeSelection(this.editorValue))
+        !isModelOnlySelection(readRuntimeSelection(this.editorValue))
       ) {
         return;
       }

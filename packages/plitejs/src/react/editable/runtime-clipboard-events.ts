@@ -4,7 +4,7 @@ import {
   useEffect,
 } from 'react';
 
-import { SelectionApi } from '../..';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import { isElementFocused, observeRootBoundaryEvent } from '../../dom/internal';
 import { markPlainTextPaste } from '../../dom/utils/dom';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -249,7 +249,7 @@ export const useRuntimeClipboardEvents = ({
       if (
         event.defaultPrevented ||
         !isElementFocused(root) ||
-        (!SelectionApi.isNode(readRuntimeSelection(editor)) &&
+        (!isModelOnlySelection(readRuntimeSelection(editor)) &&
           (!projected || isPliteViewSelectionCollapsed(projected)))
       ) {
         return;

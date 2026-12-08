@@ -191,13 +191,73 @@ export const restoreShownTableColumnWidths = (
   return changed ? next : nodes;
 };
 
+const pruneDeletedContent = (
+  node: Descendant,
+  isContent: (node: Descendant) => boolean,
+  cellType: string,
+  paragraphType: string
+): Descendant | null => {
+  if (!isContent(node)) return null;
+  if (!ElementApi.isElement(node)) return node;
+
+  const nextChildren: Descendant[] = [];
+  let changed = false;
+
+  for (const child of node.children) {
+    const filtered = pruneDeletedContent(
+      child,
+      isContent,
+      cellType,
+      paragraphType
+    );
+
+    if (filtered === null) {
+      changed = true;
+      continue;
+    }
+    if (filtered !== child) changed = true;
+    nextChildren.push(filtered);
+  }
+
+  if (!changed) return node;
+  if (nextChildren.length === 0) {
+    if (node.type === cellType) {
+      return {
+        ...node,
+        children: [{ children: [{ text: '' }], type: paragraphType }],
+      };
+    }
+
+    return { ...node, children: [{ text: '' }] };
+  }
+
+  return { ...node, children: nextChildren };
+};
+
 export const projectTableSelectionSlice = (
   editor: Editor,
   slice: ContentSlice,
-  view: TableSelectionView
+  view: TableSelectionView,
+  contentFilter?: Readonly<{
+    cellType: string;
+    isContent: (node: Descendant) => boolean;
+    paragraphType: string;
+  }>
 ) => {
   const projection = projectTableSelection(view);
-  const restoredChildren = projection.children.map((child) =>
+  const prunedChildren = contentFilter
+    ? projection.children.flatMap((child) => {
+        const filtered = pruneDeletedContent(
+          child,
+          contentFilter.isContent,
+          contentFilter.cellType,
+          contentFilter.paragraphType
+        );
+
+        return filtered ? [filtered] : [];
+      })
+    : projection.children;
+  const restoredChildren = prunedChildren.map((child) =>
     restoreLiveNestedTableWidths(editor, view.table.type, child)
   );
   const shownSizes = getShownColumnSizes(editor, view.table);

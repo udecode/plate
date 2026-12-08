@@ -718,6 +718,37 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         }
       );
 
+      const hasExpandedCellSelection = view.cellEntries.length > 1;
+      const hasMultiRowSelection =
+        !isTableBlockSelection &&
+        view.complete &&
+        hasExpandedCellSelection &&
+        view.bounds.maxRow > view.bounds.minRow;
+
+      if (
+        isTableBlockSelection ||
+        hasExpandedCellSelection ||
+        hasMultiRowSelection
+      ) {
+        decorations.push({
+          at: view.tablePath,
+          attributes: {
+            ...(isTableBlockSelection
+              ? { 'data-table-block-selected': 'true' }
+              : {}),
+            ...(hasExpandedCellSelection
+              ? { 'data-table-expanded-selection': 'true' }
+              : {}),
+            ...(hasMultiRowSelection
+              ? { 'data-multi-row-selection': 'true' }
+              : {}),
+          },
+          key: `table-selection-state:${view.tablePath.join(',')}`,
+          kind: 'node',
+          ...(view.root === undefined ? {} : { root: view.root }),
+        });
+      }
+
       if (
         !isTableBlockSelection &&
         view.complete &&

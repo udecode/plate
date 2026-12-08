@@ -3054,36 +3054,80 @@ export const getStateView = <
     const getSlice: EditorStateSliceApi<V>['get'] = (options = {}) => {
       const selection = getCurrentSelection(editor);
       const target = options.at ?? selection;
+      const resolvedGridTarget = SelectionApi.isGrid(target)
+        ? (() => {
+            const gridRoot =
+              target.root ??
+              (options.at === undefined
+                ? getNodeSelectionRoot(
+                    editor,
+                    SelectionApi.nodes([target.anchorCellPath], {
+                      mode: 'block',
+                    }),
+                    'stored'
+                  )
+                : MAIN_ROOT_KEY);
+            const cellPaths =
+              getSelectionGrid(
+                editor,
+                target,
+                getEditorDocumentValue(editor),
+                gridRoot
+              )?.cellPaths ?? [];
+            const firstPath = cellPaths[0];
+
+            if (!firstPath) return { gridRoot, nodeTarget: null };
+
+            return {
+              gridRoot,
+              nodeTarget: SelectionApi.nodes(
+                [firstPath, ...cellPaths.slice(1)],
+                {
+                  mode: 'block',
+                  ...(target.root === undefined ? {} : { root: target.root }),
+                }
+              ),
+            };
+          })()
+        : null;
+      const effectiveTarget = resolvedGridTarget
+        ? resolvedGridTarget.nodeTarget
+        : target;
       const read = () => {
         if (
-          target &&
-          RangeApi.isRange(target) &&
-          !hasLocationPath(editor, target)
+          effectiveTarget &&
+          RangeApi.isRange(effectiveTarget) &&
+          !hasLocationPath(editor, effectiveTarget)
         ) {
           return ContentSlice.empty;
         }
 
         return getContentSlice(
           editor,
-          SelectionApi.isNode(target) || RangeApi.isRange(target)
-            ? target
+          SelectionApi.isNode(effectiveTarget) ||
+            RangeApi.isRange(effectiveTarget)
+            ? effectiveTarget
             : null
         );
       };
 
-      const slice = SelectionApi.isNode(target)
-        ? withEditorRootChildren(
-            editor,
-            getNodeSelectionRoot(
+      const slice = resolvedGridTarget
+        ? resolvedGridTarget.nodeTarget
+          ? withEditorRootChildren(editor, resolvedGridTarget.gridRoot, read)
+          : ContentSlice.empty
+        : SelectionApi.isNode(target)
+          ? withEditorRootChildren(
               editor,
-              target,
-              options.at === undefined ? 'stored' : 'target'
-            ),
-            read
-          )
-        : withOptionsRootRead(editor, options as { at?: Range }, read, {
-            selectionFallback: options.at === undefined,
-          });
+              getNodeSelectionRoot(
+                editor,
+                target,
+                options.at === undefined ? 'stored' : 'target'
+              ),
+              read
+            )
+          : withOptionsRootRead(editor, options as { at?: Range }, read, {
+              selectionFallback: options.at === undefined,
+            });
 
       return projectEditorGetSlice(editor, slice, options);
     };

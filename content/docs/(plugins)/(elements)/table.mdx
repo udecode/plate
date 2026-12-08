@@ -147,7 +147,7 @@ if (selected) {
 }
 ```
 
-`TableTargetOptions.at` accepts a table, row, or cell target, or a `NodeSelection`. A node target can be a path, point, range, live node, or `NodeKey`. A deleted key or detached node does not fall back to the current selection. Paths are local to the invoking root; root-bearing targets retain their root.
+`TableTargetOptions.at` accepts a table, row, or cell target, or a `GridCellSelection` / `NodeSelection`. A node target can be a path, point, range, live node, or `NodeKey`. A deleted key or detached node does not fall back to the current selection. Paths are local to the invoking root; root-bearing targets retain their root.
 
 `read.cell` accepts a cell target and returns `null` unless it resolves to one cell. Use `read.selection` for a multi-cell selection. Its `cells` contain the exact selected entries; `bounds` does not fill gaps in a nonrectangular selection.
 
@@ -228,7 +228,7 @@ Set `initialState.allowCellSpanEditing` to `false` to disable both operations. E
 
 ## Editing behavior
 
-`TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. On a multi-cell `NodeSelection`, `Escape` collapses to the focus cell end, `Enter` collapses to the anchor cell end, `ArrowUp` and `ArrowDown` exit above or below the table, and `Tab` or `Shift+Tab` moves from the anchor cell. `Cmd+A` escalates in three stages: the current cell's text, then all cells in the table, then the whole document. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
+`TablePlugin` handles keyboard navigation, selection, deletion, and clipboard input. `Tab` and `Shift+Tab` move between cells; `Tab` in the last cell can insert a row. On a multi-cell selection (`GridCellSelection` or `NodeSelection`), `Escape` collapses to the focus cell end, `Enter` collapses to the anchor cell end, `ArrowUp` and `ArrowDown` exit above or below the table, and `Tab` or `Shift+Tab` moves from the anchor cell. `Cmd+A` escalates in three stages: the current cell's text, then all cells in the table, then the whole document. Same-cell text drags retain native text selection. Clearing a structural cell selection preserves its exact membership and direction.
 
 Merge combines the complete rich content of the selected cells in row-major order, including media-only content and owned roots. It retains the destination cell and surviving node identities. Calling `update.split()` without `rows` or `columns` unmerges every merged cell in the targeted single-cell or multi-cell selection in one atomic transaction, keeping original content in each anchor cell, creating empty peer cells, and keeping body rows as `<td>` cells when unmerging a span that crossed header and body rows. Passing `{ rows, columns }` (with `rows > 1` or `columns > 1`) splits one unmerged `1x1` cell into the requested grid, expanding sibling `rowSpan` and `colSpan` values and dividing explicit `columnWidths` in one undo step. The copied table floating toolbar and `TableToolbarButton` expose both **Unmerge cells** and the **Split cell** preset and stepper menu (`TableSplitCellPicker`).
 
@@ -328,7 +328,7 @@ Every table update returns `boolean`: `true` for an accepted change, `false` for
 | --- | --- | --- |
 | `table.update.insert(options?, placement?)` | `TableCreateOptions`, `BlockInsertOptions` | Insert a table; defaults to two rows and two columns. |
 | `table.update.upsert(options?, placement?)` | `TableCreateOptions`, `BlockUpsertOptions` | Insert a table or replace an empty target block. |
-| `table.update.select(options)` | `TableSelectOptions` | Set a canonical cell `NodeSelection` by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
+| `table.update.select(options)` | `TableSelectOptions` | Set a canonical cell selection (`GridCellSelection` for rectangular targets, `NodeSelection` for sparse selections) by `{ scope, at? }`, `{ colIndex, at? }`, `{ rowIndex, at? }`, or `{ anchor, focus }` with automatic span closure. |
 | `table.update.insertColumn(options?)` | `TableAxisInsertOptions` | Insert at a logical column boundary. |
 | `table.update.insertRow(options?)` | `TableAxisInsertOptions` | Insert at a logical row boundary. |
 | `table.update.duplicateColumn(options?)` | `TableAxisDuplicateOptions` | Duplicate targeted columns after their trailing boundary and slice `columnWidths` atomically. |

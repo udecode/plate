@@ -28,6 +28,7 @@ import {
   syncImplicitTargetToCurrentSelection,
   withUpdateTagContext,
 } from '../../core/public-state';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   capturePlacement,
   getPlacementGeneration,
@@ -580,8 +581,16 @@ const applyRootLocalSelectionMoveCommand = ({
   editor: RuntimeEditor;
 }) => {
   const selection = readRuntimeSelection(editor);
-  if (SelectionApi.isNode(selection)) {
-    const path = command.reverse ? selection.paths[0] : selection.paths.at(-1);
+  if (isModelOnlySelection(selection)) {
+    const path = SelectionApi.isNode(selection)
+      ? command.reverse
+        ? selection.paths[0]
+        : selection.paths.at(-1)
+      : editor.read((state) => {
+          const entries = state.selection.nodes();
+
+          return command.reverse ? entries[0]?.[1] : entries.at(-1)?.[1];
+        });
     const point = path
       ? editor.read((state) =>
           command.reverse ? state.points.end(path) : state.points.start(path)
@@ -903,7 +912,7 @@ export const applyEditableCommand = ({
           return true;
         }
 
-        if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
+        if (isModelOnlySelection(selection)) {
           editor.update((tx) => {
             tx.selection.set(selection);
             tx.command(editorCommands.deleteSlice, {
@@ -998,10 +1007,7 @@ export const applyEditableCommand = ({
               : null;
 
           return editor.update((tx) => {
-            if (
-              SelectionApi.isNode(selection) ||
-              SelectionApi.isGrid(selection)
-            ) {
+            if (isModelOnlySelection(selection)) {
               tx.selection.set(selection);
             } else if (normalizedRange) {
               if (
@@ -1351,10 +1357,7 @@ export const applyModelOwnedTextInput = ({
                   historyCompositionId
                 )
               : undefined;
-            if (
-              SelectionApi.isNode(selection) ||
-              SelectionApi.isGrid(selection)
-            ) {
+            if (isModelOnlySelection(selection)) {
               editor.update(
                 mergeHistory ? { tags: ['composition'] } : {},
                 (tx) => {

@@ -56,7 +56,6 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useElement,
   useElementSelected,
   useElementSelector,
   usePluginStore,
@@ -2001,13 +2000,15 @@ function isElementRtl(node: HTMLElement | null | undefined) {
   return view.getComputedStyle(node).direction === 'rtl';
 }
 
-function TableFloatingToolbar({
+function TableFloatingToolbarBase({
   children,
   handleMenuOpen = false,
+  selected,
   tableNodeKey,
   ...props
 }: React.ComponentProps<typeof FloatingPopoverContent> & {
   handleMenuOpen?: boolean;
+  selected: boolean;
   tableNodeKey: NodeKey;
 }) {
   const selectedCellCount = useEditorSelector((innerEditor) => {
@@ -2024,7 +2025,6 @@ function TableFloatingToolbar({
     },
     { dependsOn: 'authored' }
   );
-  const selected = useElementSelected();
   const {
     barRef,
     onOverlayOpenChange,
@@ -2052,6 +2052,7 @@ function TableFloatingToolbar({
           barRef={barRef}
           onOverlayOpenChange={onOverlayOpenChange}
           singleCell
+          tableNodeKey={tableNodeKey}
         />
       )}
       {isExpandedSelectionPending && (
@@ -2059,16 +2060,29 @@ function TableFloatingToolbar({
           {...props}
           barRef={barRef}
           onOverlayOpenChange={onOverlayOpenChange}
+          tableNodeKey={tableNodeKey}
         />
       )}
     </FloatingPopover>
   );
 }
 
+function TableFloatingToolbar(
+  props: React.ComponentProps<typeof FloatingPopoverContent> & {
+    handleMenuOpen?: boolean;
+    tableNodeKey: NodeKey;
+  }
+) {
+  const selected = useElementSelected();
+
+  return <TableFloatingToolbarBase {...props} selected={selected} />;
+}
+
 function DelayedExpandedSelectionTableFloatingToolbarContent(
   props: React.ComponentProps<typeof FloatingPopoverContent> & {
     barRef: React.RefObject<HTMLDivElement | null>;
     onOverlayOpenChange: (open: boolean) => void;
+    tableNodeKey: NodeKey;
   }
 ) {
   const [isReady, setIsReady] = React.useState(false);
@@ -2217,15 +2231,21 @@ function TableFloatingToolbarContent({
   barRef,
   onOverlayOpenChange,
   singleCell = false,
+  tableNodeKey,
   ...props
 }: React.ComponentProps<typeof FloatingPopoverContent> & {
   barRef: React.RefObject<HTMLDivElement | null>;
   onOverlayOpenChange: (open: boolean) => void;
   singleCell?: boolean;
+  tableNodeKey: NodeKey;
 }) {
   const editor = useEditor();
-  const element = useElement(TablePlugin);
-  const tableNodeKey = editor.key(element);
+  const element = useEditorSelector(
+    (innerEditor) =>
+      innerEditor.read.nodes.get(tableNodeKey, { type: TablePlugin })?.[0] ??
+      null,
+    { dependsOn: 'document' }
+  );
   const gridLocked = useEditorSelector(
     (innerEditor) => {
       const authored = innerEditor.plugin(AuthoredPlugin);
@@ -2271,6 +2291,9 @@ function TableFloatingToolbarContent({
   const canInsertColAfter = !lockState.columnInsertAfterLocked;
   const canDeleteCol = !lockState.columnDeleteLocked;
   const canDeleteTable = !lockState.tableContainsLocked;
+
+  if (!element) return null;
+
   const tableRtl = isElementRtl(editor.api.dom.resolveDOMNode(element));
 
   return (
@@ -2456,6 +2479,7 @@ function TableFloatingToolbarContent({
 
         <ToolbarGroup>
           <TableOptionsDropdownMenu
+            element={element}
             gridLocked={gridLocked || lockState.tableLocked}
           />
         </ToolbarGroup>
@@ -2733,9 +2757,14 @@ const LAYOUT_ITEMS = [
   { label: 'Full width', value: 'full' },
 ] as const;
 
-function TableOptionsDropdownMenu({ gridLocked }: { gridLocked: boolean }) {
+function TableOptionsDropdownMenu({
+  element,
+  gridLocked,
+}: {
+  element: TableElementNode | null;
+  gridLocked: boolean;
+}) {
   const editor = useEditor();
-  const element = useElement(TablePlugin);
   const dataTools = React.useContext(TableDataToolsContext);
   const [copied, setCopied] = React.useState<'csv' | 'markdown' | null>(null);
   const copiedTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
@@ -2748,6 +2777,8 @@ function TableOptionsDropdownMenu({ gridLocked }: { gridLocked: boolean }) {
     },
     []
   );
+
+  if (!element) return null;
 
   const copy = (format: 'csv' | 'markdown') => {
     const text = editor
@@ -3093,7 +3124,7 @@ const ROW_DRAG_HANDLE_ICON = <GripVertical />;
 const ROW_WITH_CONTROLS_CLASS =
   'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:[&>:not(:first-child)]:opacity-50';
 const ROW_NO_CONTROLS_CLASS =
-  'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:opacity-50';
+  'group/row [&[style*="--tableRowMinHeight"]]:h-(--tableRowMinHeight) [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:opacity-50';
 const CONTROL_TD_CLASS =
   'relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100';
 const CONTROL_TD_STICKY_CLASS =
@@ -3843,7 +3874,7 @@ const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-background befo
 const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
 const TABLE_PASSIVE_CONTAINER_BASE_CLASS =
-  'overflow-x-auto pt-5 pb-7 data-[table-density=compact]:[&_:is(td,th)]:px-2 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-striped=true]:[&_tbody_tr:nth-child(even)_td]:bg-muted/30 data-[table-sticky-header=true]:max-h-[480px] data-[table-sticky-header=true]:overflow-y-auto data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-column=true]:[&_tr>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr>:is(td,th):first-child]:z-25 data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border';
+  'overflow-x-auto pt-5 pb-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:max-h-[480px] data-[table-sticky-header=true]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:overflow-y-visible data-[table-sticky-header=true]:print:max-h-none data-[table-sticky-header=true]:print:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
 
 function PassiveTableElement(props: EditorElementProps<typeof TablePlugin>) {
   const {
@@ -3887,7 +3918,10 @@ function PassiveTableElement(props: EditorElementProps<typeof TablePlugin>) {
         data-table-wrapper="true"
       >
         <table
-          className="ms-px me-0 table h-px w-full table-fixed border-collapse"
+          className="me-0 table h-px w-full table-fixed border-collapse"
+          data-editor-repeat-header-rows={
+            stickyHeader === true ? 'true' : undefined
+          }
           data-table-passive="true"
         >
           <tbody className="min-w-full">{props.children}</tbody>
@@ -3918,26 +3952,63 @@ function PassiveTableRowElement(
   );
 }
 
+function buildPassiveCellClassName(
+  element: EditorElementProps<typeof TableCellPlugin>['element']
+) {
+  const isHeader = element.header === true;
+  const { backgroundColor, borders, verticalAlign } = element;
+
+  if (!backgroundColor && !verticalAlign && !borders) {
+    return isHeader ? CELL_PASSIVE_HEADER_CLASS : CELL_PASSIVE_NORMAL_CLASS;
+  }
+
+  const hideBottom = borders?.bottom?.width === 0;
+  const hideRight = borders?.right?.width === 0;
+  const hideTop = borders?.top?.width === 0;
+  const hideLeft = borders?.left?.width === 0;
+
+  return [
+    CELL_PASSIVE_BASE_CLASS,
+    backgroundColor
+      ? 'bg-(--cellBackground)'
+      : isHeader
+        ? 'bg-muted/50'
+        : 'bg-background',
+    isHeader && 'text-start font-medium *:m-0',
+    verticalAlign === 'middle'
+      ? 'align-middle'
+      : verticalAlign === 'bottom'
+        ? 'align-bottom'
+        : false,
+    !hideBottom &&
+      (borders?.bottom
+        ? 'before:border-b! before:border-b-border!'
+        : 'before:border-b before:border-b-border'),
+    !hideRight &&
+      (borders?.right
+        ? 'before:border-e! before:border-e-border!'
+        : 'before:border-e before:border-e-border'),
+    hideTop
+      ? 'before:border-t-0!'
+      : borders?.top
+        ? 'before:border-t! before:border-t-border!'
+        : 'group-first/row:before:border-t group-first/row:before:border-t-border',
+    hideLeft
+      ? 'before:border-s-0!'
+      : borders?.left
+        ? 'before:border-s! before:border-s-border!'
+        : 'first:before:border-s first:before:border-s-border',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 function PassiveTableCellElement(
   props: EditorElementProps<typeof TableCellPlugin>
 ) {
   const { element } = props;
   const isHeader = element.header === true;
-  const { backgroundColor, colSpan, rowSpan, verticalAlign } = element;
-  const baseClass = isHeader
-    ? CELL_PASSIVE_HEADER_CLASS
-    : CELL_PASSIVE_NORMAL_CLASS;
-  const bgClass = backgroundColor ? 'bg-(--cellBackground)' : '';
-  const alignClass =
-    verticalAlign === 'middle'
-      ? 'align-middle'
-      : verticalAlign === 'bottom'
-        ? 'align-bottom'
-        : '';
-  const className =
-    bgClass || alignClass
-      ? `${baseClass}${bgClass ? ` ${bgClass}` : ''}${alignClass ? ` ${alignClass}` : ''}`
-      : baseClass;
+  const { backgroundColor, colSpan, rowSpan } = element;
 
   return (
     <EditorElement
@@ -3948,7 +4019,7 @@ function PassiveTableCellElement(
         ...(colSpan && colSpan > 1 ? { colSpan } : {}),
         ...(rowSpan && rowSpan > 1 ? { rowSpan } : {}),
       }}
-      className={className}
+      className={buildPassiveCellClassName(element)}
       style={
         backgroundColor
           ? ({ '--cellBackground': backgroundColor } as React.CSSProperties)
@@ -3958,6 +4029,93 @@ function PassiveTableCellElement(
       {props.children}
     </EditorElement>
   );
+}
+
+function syncPassiveTableColumnWidths(
+  tableEl: HTMLTableElement,
+  wrapperEl: HTMLDivElement,
+  element: TableElementNode,
+  resolvedWidths: readonly number[],
+  defaultTableWidth: number | null,
+  previewWidths?: ReadonlyMap<number, number>
+) {
+  const rawColumnWidths = element.columnWidths;
+  const colCount = resolvedWidths.length;
+  const explicitWidths =
+    colCount > 0
+      ? resolvedWidths.map((resolvedWidth, index) => {
+          const preview = previewWidths?.get(index);
+
+          if (preview !== undefined) return preview;
+          if (defaultTableWidth !== null) return resolvedWidth;
+
+          return typeof rawColumnWidths?.[index] === 'number' &&
+            rawColumnWidths[index] > 0
+            ? rawColumnWidths[index]
+            : null;
+        })
+      : [];
+  const hasAnyExplicit = explicitWidths.some((width) => width !== null);
+  const existingColgroup = tableEl.querySelector<HTMLTableColElement>(
+    ':scope > colgroup[data-table-passive-colgroup="true"]'
+  );
+
+  if (!hasAnyExplicit) {
+    existingColgroup?.remove();
+    tableEl.style.width = '';
+    tableEl.style.minWidth = '';
+    wrapperEl.classList.remove('w-fit');
+    wrapperEl.classList.add('w-full');
+    return;
+  }
+
+  let colgroup: HTMLElement | null = existingColgroup;
+
+  if (!colgroup) {
+    colgroup = tableEl.ownerDocument.createElement('colgroup');
+    colgroup.setAttribute('data-editor-root-chrome-ignore', 'true');
+    colgroup.setAttribute('data-table-passive-colgroup', 'true');
+    tableEl.prepend(colgroup);
+  }
+  while (colgroup.children.length < colCount) {
+    colgroup.append(tableEl.ownerDocument.createElement('col'));
+  }
+  while (colgroup.children.length > colCount) {
+    colgroup.lastElementChild?.remove();
+  }
+
+  let totalWidth = 0;
+  let allExplicit = colCount > 0;
+
+  for (let index = 0; index < colCount; index += 1) {
+    const col = colgroup.children[index] as HTMLElement | undefined;
+    const width = explicitWidths[index] ?? null;
+
+    if (!col) continue;
+    if (width !== null) {
+      totalWidth += width;
+      col.style.width = `${width}px`;
+      col.style.minWidth = `${width}px`;
+      col.style.maxWidth = `${width}px`;
+    } else {
+      allExplicit = false;
+      col.style.width = '';
+      col.style.minWidth = '';
+      col.style.maxWidth = '';
+    }
+  }
+
+  const expanded = element.layout === 'wide' || element.layout === 'full';
+
+  tableEl.style.minWidth = expanded ? '100%' : '';
+  tableEl.style.width = allExplicit ? `${totalWidth}px` : '100%';
+  if (allExplicit && !expanded) {
+    wrapperEl.classList.remove('w-full');
+    wrapperEl.classList.add('w-fit');
+  } else {
+    wrapperEl.classList.remove('w-fit');
+    wrapperEl.classList.add('w-full');
+  }
 }
 
 function ActivePassiveTableControls({
@@ -3973,6 +4131,19 @@ function ActivePassiveTableControls({
 }) {
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
+  const authoredPreview = useEditorSelector(
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
+  const defaultTableWidth = usePluginStore(
+    TablePlugin,
+    (state) => state.defaultTableWidth
+  );
   const tableRef = React.useRef<HTMLTableElement | null>(tableEl);
   const wrapperRef = React.useRef<HTMLDivElement | null>(wrapperEl);
   const [hoveredRowKey, setHoveredRowKey] = React.useState<NodeKey | null>(
@@ -3981,8 +4152,10 @@ function ActivePassiveTableControls({
   const [menuOpenRowKey, setMenuOpenRowKey] = React.useState<NodeKey | null>(
     null
   );
+  const [columnMenuOpen, setColumnMenuOpen] = React.useState(false);
   const [isResizing, setIsResizing] = React.useState(false);
   const rowHandleSlotRef = React.useRef<HTMLDivElement | null>(null);
+  const resizedRowsRef = React.useRef<Set<HTMLTableRowElement>>(new Set());
 
   React.useLayoutEffect(() => {
     tableRef.current = tableEl;
@@ -3994,9 +4167,25 @@ function ActivePassiveTableControls({
       innerEditor.read.nodes.get(tableNodeKey, { type: TablePlugin })?.[0],
     { dependsOn: 'document' }
   );
+  const resolvedWidths = usePluginStore(
+    TablePlugin,
+    () => (element ? editor.plugin(TablePlugin).api.columnWidths(element) : []),
+    {
+      equalityFn: (left, right) =>
+        left.length === right.length &&
+        left.every((width, index) => width === right[index]),
+    }
+  );
+
+  const isTableSelected = useEditorSelector((innerEditor) => {
+    const view = innerEditor.plugin(TablePlugin).read.selection();
+
+    return view?.tableKey === tableNodeKey;
+  });
 
   const selectedRowKey = useEditorSelector((innerEditor) => {
-    const view = innerEditor.plugin(TablePlugin).read.selection();
+    const tableApi = innerEditor.plugin(TablePlugin);
+    const view = tableApi.read.selection();
 
     if (
       !view?.rectangular ||
@@ -4017,16 +4206,7 @@ function ActivePassiveTableControls({
       return null;
     }
     const tableNode = view.table[0];
-    const firstRow = tableNode.children[0];
-    const colCount = ElementApi.isElement(firstRow)
-      ? firstRow.children.reduce((sum, child) => {
-          const span = ElementApi.isElement(child)
-            ? (child as { colSpan?: unknown }).colSpan
-            : undefined;
-
-          return sum + (typeof span === 'number' ? span : 1);
-        }, 0)
-      : 0;
+    const colCount = tableApi.api.columnWidths(tableNode).length;
 
     if (colCount <= 0 || view.bounds.maxCol !== colCount - 1) {
       return null;
@@ -4129,52 +4309,71 @@ function ActivePassiveTableControls({
     };
   }, [activeRowElement, activeRowKey, element, tableEl, wrapperEl]);
 
-  if (!element || readOnly) return null;
+  if (!element || readOnly || authoredPreview) return null;
 
+  const hasStoredColumnWidths = Boolean(
+    element.columnWidths?.some(
+      (width) => typeof width === 'number' && width > 0
+    )
+  );
+  const hasAllExplicitWidths =
+    resolvedWidths.length > 0 &&
+    resolvedWidths.every(
+      (_, index) =>
+        defaultTableWidth !== null ||
+        (typeof element.columnWidths?.[index] === 'number' &&
+          element.columnWidths[index] > 0)
+    );
+  const expanded = element.layout === 'wide' || element.layout === 'full';
   const deferColumnResize =
-    (element.children?.length ?? 0) *
-      (ElementApi.isElement(element.children?.[0])
-        ? element.children[0].children.length
-        : 0) >
+    resolvedWidths.length * (element.children?.length ?? 0) >
     TABLE_DEFERRED_COLUMN_RESIZE_CELL_COUNT;
-
-  const syncColumnWidthsDom = (widths: ReadonlyMap<number, number>) => {
-    let colgroup = tableEl.querySelector(':scope > colgroup');
-
-    if (!colgroup) {
-      colgroup = tableEl.ownerDocument.createElement('colgroup');
-      colgroup.setAttribute('data-editor-root-chrome-ignore', 'true');
-      tableEl.prepend(colgroup);
-    }
-    const firstRow = contentRows(tableEl)[0];
-    const colCount = firstRow ? firstRow.cells.length : 0;
-
-    while (colgroup.children.length < colCount) {
-      colgroup.append(tableEl.ownerDocument.createElement('col'));
-    }
-    while (colgroup.children.length > colCount) {
-      colgroup.lastElementChild?.remove();
-    }
-    for (const [colIndex, width] of widths) {
-      const col = colgroup.children[colIndex] as HTMLElement | undefined;
-
-      if (col) {
-        col.style.width = `${width}px`;
-        col.style.minWidth = `${width}px`;
-        col.style.maxWidth = `${width}px`;
-      }
-    }
-  };
 
   const applyRowResizeDom = (rowIndex: number, height: number) => {
     const row = contentRows(tableEl)[rowIndex];
 
     if (row) {
+      resizedRowsRef.current.add(row);
       row.style.setProperty('--tableRowMinHeight', `${height}px`);
     }
   };
 
-  return createPortal(
+  const restoreCommittedResizeDom = () => {
+    const liveElement = editor.read.nodes.get(tableNodeKey, {
+      type: TablePlugin,
+    })?.[0];
+
+    if (liveElement) {
+      syncPassiveTableColumnWidths(
+        tableEl,
+        wrapperEl,
+        liveElement,
+        editor.plugin(TablePlugin).api.columnWidths(liveElement),
+        defaultTableWidth
+      );
+      const rows = contentRows(tableEl);
+
+      for (const row of resizedRowsRef.current) {
+        const index = rows.indexOf(row);
+        const rowNode = index !== -1 ? liveElement.children[index] : null;
+        const committedHeight =
+          rowNode && ElementApi.isElement(rowNode)
+            ? (rowNode as { height?: unknown }).height
+            : undefined;
+
+        if (typeof committedHeight === 'number' && committedHeight > 0) {
+          row.style.setProperty('--tableRowMinHeight', `${committedHeight}px`);
+        } else {
+          row.style.removeProperty('--tableRowMinHeight');
+        }
+      }
+    }
+    resizedRowsRef.current.clear();
+  };
+
+  const handleMenuOpen = columnMenuOpen || menuOpenRowKey !== null;
+
+  const overlayContent = (
     <div
       className="pointer-events-none absolute inset-0 z-40"
       contentEditable={false}
@@ -4184,23 +4383,24 @@ function ActivePassiveTableControls({
         controlColumnWidth={0}
         deferColumnResize={deferColumnResize}
         element={element}
-        fitContent={false}
-        hasStoredColumnWidths={Boolean(
-          element.columnWidths?.some(
-            (width) => typeof width === 'number' && width > 0
-          )
-        )}
+        fitContent={hasAllExplicitWidths && !expanded}
+        hasStoredColumnWidths={hasStoredColumnWidths}
         tableNodeKey={tableNodeKey}
         tableRef={tableRef}
         wrapperRef={wrapperRef}
-        onMenuOpenChange={noopHandleMenuOpenChange}
+        onMenuOpenChange={setColumnMenuOpen}
         onResize={(resize) => {
           if (resize.rowIndex !== undefined) {
             applyRowResizeDom(resize.rowIndex, resize.height);
             return;
           }
           if (!deferColumnResize) {
-            syncColumnWidthsDom(
+            syncPassiveTableColumnWidths(
+              tableEl,
+              wrapperEl,
+              element,
+              resolvedWidths,
+              defaultTableWidth,
               new Map(
                 resize.columns.map(({ colIndex, width }) => [colIndex, width])
               )
@@ -4209,6 +4409,7 @@ function ActivePassiveTableControls({
         }}
         onResizeEnd={() => {
           setIsResizing(false);
+          restoreCommittedResizeDom();
         }}
         onResizeStart={() => {
           setIsResizing(true);
@@ -4234,19 +4435,271 @@ function ActivePassiveTableControls({
           />
         </div>
       )}
-    </div>,
+    </div>
+  );
+
+  return createPortal(
+    <TableFloatingToolbarBase
+      handleMenuOpen={handleMenuOpen}
+      selected={isTableSelected}
+      tableNodeKey={tableNodeKey}
+    >
+      {overlayContent}
+    </TableFloatingToolbarBase>,
     wrapperEl
   );
 }
 
-function TableActiveOverlay() {
-  const editor = useEditor();
-  const [active, setActive] = React.useState<{
-    initialHoveredRowKey: NodeKey | null;
+function resolvePassiveTableDom(
+  editor: ReturnType<typeof useEditor>,
+  tableNodeKey: NodeKey
+): {
+  tableEl: HTMLTableElement;
+  wrapperEl: HTMLDivElement;
+} | null {
+  const tableNode = editor.read.nodes.get(tableNodeKey, {
+    type: TablePlugin,
+  })?.[0];
+
+  if (!tableNode) return null;
+  const hostEl = editor.api.dom.resolveDOMNode(tableNode);
+
+  if (!(hostEl instanceof HTMLElement) || !hostEl.isConnected) return null;
+  const wrapperEl = hostEl.querySelector<HTMLDivElement>(
+    '[data-table-wrapper="true"]'
+  );
+  const tableEl = wrapperEl?.querySelector<HTMLTableElement>(
+    ':scope > table[data-table-passive="true"]'
+  );
+
+  if (!wrapperEl || !tableEl) return null;
+
+  return { tableEl, wrapperEl };
+}
+
+function PassiveSelectedTableToolbar({
+  tableNodeKey,
+  wrapperEl,
+}: {
+  tableNodeKey: NodeKey;
+  wrapperEl: HTMLDivElement;
+}) {
+  const readOnly = useEditorReadOnly();
+  const authoredPreview = useEditorSelector(
+    (innerEditor) => {
+      const authored = innerEditor.plugin(AuthoredPlugin);
+      const view = authored.installed ? authored.read.view() : null;
+
+      return view !== null && 'preview' in view;
+    },
+    { dependsOn: 'authored' }
+  );
+
+  if (readOnly || authoredPreview) return null;
+
+  return createPortal(
+    <TableFloatingToolbarBase selected tableNodeKey={tableNodeKey}>
+      <div
+        className="pointer-events-none absolute inset-0"
+        contentEditable={false}
+        data-editor-root-chrome-ignore="true"
+      />
+    </TableFloatingToolbarBase>,
+    wrapperEl
+  );
+}
+
+function usePassiveTableDom(
+  editor: ReturnType<typeof useEditor>,
+  tableNodeKey: NodeKey | null
+): {
+  tableEl: HTMLTableElement;
+  tableNodeKey: NodeKey;
+  wrapperEl: HTMLDivElement;
+} | null {
+  const snapshotRef = React.useRef<{
     tableEl: HTMLTableElement;
     tableNodeKey: NodeKey;
     wrapperEl: HTMLDivElement;
   } | null>(null);
+
+  const subscribe = React.useCallback(
+    (onStoreChange: () => void) => {
+      if (!tableNodeKey) return () => {};
+      const stopCommit = editor.subscribeCommit(onStoreChange);
+      const root = editor.api.dom.root();
+      const observer =
+        root && typeof MutationObserver !== 'undefined'
+          ? new MutationObserver(onStoreChange)
+          : null;
+
+      if (root && observer) {
+        observer.observe(root, { childList: true, subtree: true });
+      }
+
+      return () => {
+        stopCommit();
+        observer?.disconnect();
+      };
+    },
+    [editor, tableNodeKey]
+  );
+
+  const getSnapshot = () => {
+    if (!tableNodeKey) {
+      snapshotRef.current = null;
+      return null;
+    }
+    const resolved = resolvePassiveTableDom(editor, tableNodeKey);
+
+    if (!resolved) {
+      snapshotRef.current = null;
+      return null;
+    }
+    const prev = snapshotRef.current;
+
+    if (
+      prev &&
+      prev.tableNodeKey === tableNodeKey &&
+      prev.tableEl === resolved.tableEl &&
+      prev.wrapperEl === resolved.wrapperEl
+    ) {
+      return prev;
+    }
+    const next = {
+      tableEl: resolved.tableEl,
+      tableNodeKey,
+      wrapperEl: resolved.wrapperEl,
+    };
+
+    snapshotRef.current = next;
+    return next;
+  };
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
+}
+
+function isPassiveColgroupMutation(
+  records: readonly MutationRecord[]
+): boolean {
+  for (const record of records) {
+    if (
+      record.target instanceof Element &&
+      record.target.tagName === 'COLGROUP'
+    ) {
+      continue;
+    }
+    const isColgroupNode = (node: Node) =>
+      node instanceof Element &&
+      (node.getAttribute('data-table-passive-colgroup') === 'true' ||
+        node.tagName === 'COL');
+
+    if (
+      ![...record.addedNodes].every(isColgroupNode) ||
+      ![...record.removedNodes].every(isColgroupNode)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function TableActiveOverlay() {
+  const editor = useEditor();
+  const defaultTableWidth = usePluginStore(
+    TablePlugin,
+    (state) => state.defaultTableWidth
+  );
+  const selectedTableKey = useEditorSelector(
+    (innerEditor) =>
+      innerEditor.plugin(TablePlugin).read.selection()?.tableKey ?? null
+  );
+  const [hovered, setHovered] = React.useState<{
+    initialHoveredRowKey: NodeKey | null;
+    tableNodeKey: NodeKey;
+  } | null>(null);
+  const selectedLive = usePassiveTableDom(editor, selectedTableKey);
+  const hoveredDom = usePassiveTableDom(editor, hovered?.tableNodeKey ?? null);
+
+  React.useLayoutEffect(() => {
+    const root = editor.api.dom.root();
+
+    if (!root) return undefined;
+    const tableApi = editor.plugin(TablePlugin).api;
+    const liveTables = root.getElementsByTagName('table');
+
+    const syncTables = () => {
+      if (liveTables.length === 0) return;
+
+      for (const tableEl of liveTables) {
+        if (tableEl.getAttribute('data-table-passive') !== 'true') continue;
+        const wrapperEl = tableEl.closest<HTMLDivElement>(
+          '[data-table-wrapper="true"]'
+        );
+        const hostEl = wrapperEl?.closest<HTMLElement>(
+          '[data-editor-node-key]'
+        );
+        const tableNodeKey = hostEl?.getAttribute(
+          'data-editor-node-key'
+        ) as NodeKey | null;
+
+        if (!wrapperEl || !tableNodeKey) continue;
+        const element = editor.read.nodes.get(tableNodeKey, {
+          type: TablePlugin,
+        })?.[0];
+
+        if (!element) continue;
+        const hasStoredWidths = Boolean(
+          element.columnWidths?.some(
+            (width) => typeof width === 'number' && width > 0
+          )
+        );
+        const hasExistingColgroup = Boolean(
+          tableEl.querySelector(
+            ':scope > colgroup[data-table-passive-colgroup="true"]'
+          )
+        );
+
+        if (
+          !hasStoredWidths &&
+          defaultTableWidth === null &&
+          !hasExistingColgroup
+        ) {
+          continue;
+        }
+        syncPassiveTableColumnWidths(
+          tableEl,
+          wrapperEl,
+          element,
+          tableApi.columnWidths(element),
+          defaultTableWidth
+        );
+      }
+    };
+
+    syncTables();
+
+    const stopCommit = editor.subscribeCommit(({ changed }) => {
+      if (!changed.has('document')) return;
+      syncTables();
+    });
+    const observer =
+      typeof MutationObserver !== 'undefined'
+        ? new MutationObserver((records) => {
+            if (liveTables.length === 0) return;
+            if (isPassiveColgroupMutation(records)) return;
+            syncTables();
+          })
+        : null;
+
+    observer?.observe(root, { childList: true, subtree: true });
+
+    return () => {
+      stopCommit();
+      observer?.disconnect();
+    };
+  }, [defaultTableWidth, editor]);
 
   React.useEffect(() => {
     const root = editor.api.dom.root();
@@ -4284,10 +4737,10 @@ function TableActiveOverlay() {
           ? (rowEl.getAttribute('data-editor-node-key') as NodeKey | null)
           : null;
 
-      setActive((prev) =>
-        prev?.tableNodeKey === tableNodeKey && prev.tableEl === tableEl
+      setHovered((prev) =>
+        prev?.tableNodeKey === tableNodeKey
           ? prev
-          : { initialHoveredRowKey, tableEl, tableNodeKey, wrapperEl }
+          : { initialHoveredRowKey, tableNodeKey }
       );
     };
 
@@ -4312,18 +4765,44 @@ function TableActiveOverlay() {
     };
   }, [editor]);
 
-  if (!active || !active.tableEl.isConnected || !active.wrapperEl.isConnected) {
-    return null;
-  }
+  const active =
+    hovered && hoveredDom
+      ? {
+          initialHoveredRowKey: hovered.initialHoveredRowKey,
+          tableEl: hoveredDom.tableEl,
+          tableNodeKey: hoveredDom.tableNodeKey,
+          wrapperEl: hoveredDom.wrapperEl,
+        }
+      : selectedLive
+        ? {
+            initialHoveredRowKey: null,
+            tableEl: selectedLive.tableEl,
+            tableNodeKey: selectedLive.tableNodeKey,
+            wrapperEl: selectedLive.wrapperEl,
+          }
+        : null;
+  const separateSelectedToolbar =
+    selectedLive && active?.tableNodeKey !== selectedLive.tableNodeKey;
 
   return (
-    <ActivePassiveTableControls
-      key={active.tableNodeKey}
-      initialHoveredRowKey={active.initialHoveredRowKey}
-      tableEl={active.tableEl}
-      tableNodeKey={active.tableNodeKey}
-      wrapperEl={active.wrapperEl}
-    />
+    <>
+      {active && (
+        <ActivePassiveTableControls
+          key={active.tableNodeKey}
+          initialHoveredRowKey={active.initialHoveredRowKey}
+          tableEl={active.tableEl}
+          tableNodeKey={active.tableNodeKey}
+          wrapperEl={active.wrapperEl}
+        />
+      )}
+      {separateSelectedToolbar && (
+        <PassiveSelectedTableToolbar
+          key={`toolbar:${selectedLive.tableNodeKey}`}
+          tableNodeKey={selectedLive.tableNodeKey}
+          wrapperEl={selectedLive.wrapperEl}
+        />
+      )}
+    </>
   );
 }
 

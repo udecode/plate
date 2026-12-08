@@ -97,7 +97,7 @@ const hasOnlyKeys = (
 
 /** Whether `selection` is a model-only selection with no native DOM range (`node` or `grid`). */
 export const isModelOnlySelection = (
-  selection: Selection
+  selection: unknown
 ): selection is Extract<EditorSelection, { kind: 'grid' | 'node' }> =>
   SelectionApi.isNode(selection) || SelectionApi.isGrid(selection);
 

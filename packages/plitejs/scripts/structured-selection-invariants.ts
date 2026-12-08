@@ -17,6 +17,9 @@
  *   pnpm check:structured-selection-invariants --light
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import nodePath from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import fc from 'fast-check';
 
@@ -2278,6 +2281,60 @@ const runLaw4Calibrations = (): void => {
   );
 };
 
+const MODEL_ONLY_GATE_FILES = [
+  'runtime-before-input-events.ts',
+  'runtime-clipboard-events.ts',
+  'editable-dom-runtime.ts',
+  'input-target.ts',
+  'runtime-focus-mouse-events.ts',
+] as const;
+
+const scanBareNodeSelectionGates = (source: string): number[] => {
+  const lines = source.split('\n');
+  const violations: number[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i]?.includes('SelectionApi.isNode(')) {
+      violations.push(i + 1);
+    }
+  }
+
+  return violations;
+};
+
+const runLaw5EditableModelOnlyGateParity = (): void => {
+  const editableDir = nodePath.resolve(
+    nodePath.dirname(fileURLToPath(import.meta.url)),
+    '../src/react/editable'
+  );
+
+  for (const file of MODEL_ONLY_GATE_FILES) {
+    const fullPath = nodePath.join(editableDir, file);
+    const source = fs.readFileSync(fullPath, 'utf-8');
+    const violations = scanBareNodeSelectionGates(source);
+
+    assert.equal(
+      violations.length,
+      0,
+      `${file} must gate model-only selection via isModelOnlySelection (not bare SelectionApi.isNode) so GridCellSelection is never dropped (lines: ${violations.join(', ')})`
+    );
+  }
+
+  markReached('editable:model-only-selection-gate-parity');
+
+  assertCalibration(
+    'calibration:bare-node-selection-gate-rejected',
+    'bare-node-selection-gate',
+    () => {
+      const synthetic =
+        'if (SelectionApi.isNode(readRuntimeSelection(editor))) return;';
+      const hits = scanBareNodeSelectionGates(synthetic);
+
+      assert.equal(hits.length, 0, 'bare-node-selection-gate detected');
+    }
+  );
+};
+
 const REQUIRED_WITNESSES = [
   'multi-range:touching-merge',
   'multi-range:overlapping-merge',
@@ -2310,6 +2367,7 @@ const REQUIRED_WITNESSES = [
   'bookmark:marks-frozen-and-collapsed-only',
   'multi-range:named-root-update-and-marks',
   'grid:named-root-marks-and-window-order',
+  'editable:model-only-selection-gate-parity',
 ] as const;
 
 const main = (): void => {
@@ -2317,6 +2375,7 @@ const main = (): void => {
   runLaw2GridSelection();
   runLaw3SelectionBookmark();
   runLaw4Calibrations();
+  runLaw5EditableModelOnlyGateParity();
 
   for (const witness of REQUIRED_WITNESSES) {
     assertReached(witness, reached.has(witness));

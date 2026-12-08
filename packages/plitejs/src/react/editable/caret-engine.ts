@@ -2,6 +2,7 @@ import type { KeyboardEvent } from 'react';
 
 import {
   type EditorUpdatePolicyFor,
+  type GridCellSelection,
   type MoveUnit,
   NodeApi,
   type NodeSelection,
@@ -529,8 +530,18 @@ const getNodeSelectionExitTarget = (
 
 const getNodeSelectionEscapeTarget = (
   editor: ReactRuntimeEditor,
-  selection: NodeSelection
+  selection: GridCellSelection | NodeSelection
 ): Selection | null => {
+  if (SelectionApi.isGrid(selection)) {
+    const end = editor.read((state) =>
+      state.points.end(selection.focusCellPath)
+    );
+
+    if (end) return SelectionApi.text({ anchor: end, focus: end });
+
+    return null;
+  }
+
   const { focusPath } = selection;
   const isObjectOrVoid = editor.read((state) => {
     const node = state.nodes.get(focusPath)?.[0];
@@ -561,7 +572,7 @@ const getNodeSelectionEscapeTarget = (
 
 export const collapseNodeSelectionOnEscape = (
   editor: ReactRuntimeEditor,
-  selection: NodeSelection,
+  selection: GridCellSelection | NodeSelection,
   rootElement: HTMLDivElement
 ): boolean => {
   const target = getNodeSelectionEscapeTarget(editor, selection);

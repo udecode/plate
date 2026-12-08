@@ -228,6 +228,7 @@ export function usePageLayout(
 type RowBreakStore = {
   clearAll: () => boolean;
   get: (key: string) => number;
+  hasSubscribers: (key: string) => boolean;
   setAll: (next: ReadonlyMap<string, number>) => boolean;
   subscribe: (key: string, listener: () => void) => () => void;
 };
@@ -250,6 +251,7 @@ const createRowBreakStore = (): RowBreakStore => {
       return true;
     },
     get: (key) => values.get(key) ?? 0,
+    hasSubscribers: (key) => (listenersByKey.get(key)?.size ?? 0) > 0,
     setAll: (next) => {
       const changed = new Set<string>();
 
@@ -1172,6 +1174,142 @@ const isPageGapRow = (node: Element | null | undefined): boolean =>
   node instanceof HTMLTableRowElement &&
   node.getAttribute('data-editor-page-gap-row') === 'true';
 
+const isNativePageGapRow = (node: Element | null | undefined): boolean =>
+  isPageGapRow(node) &&
+  node?.getAttribute('data-editor-page-gap-native') === 'true';
+
+type TableRowGapManager = Readonly<{
+  clearAll: () => void;
+  sync: (nextBreaks: ReadonlyMap<string, number>) => boolean;
+}>;
+
+const createTableRowGapManager = (
+  editable: HTMLElement,
+  rowBreakStore: RowBreakStore
+): TableRowGapManager => {
+  const mountedByRow = new Map<
+    HTMLTableRowElement,
+    { gapRow: HTMLTableRowElement; height: number }
+  >();
+
+  const removeForRow = (rowEl: HTMLTableRowElement): boolean => {
+    const existing = mountedByRow.get(rowEl);
+
+    if (!existing) return false;
+    existing.gapRow.remove();
+    if (rowEl.getAttribute('data-editor-page-break-start-native') === 'true') {
+      rowEl.removeAttribute('data-editor-page-break-start');
+      rowEl.removeAttribute('data-editor-page-break-start-native');
+    }
+    mountedByRow.delete(rowEl);
+
+    return true;
+  };
+
+  const sync = (nextBreaks: ReadonlyMap<string, number>): boolean => {
+    let changed = false;
+    const desired = new Map<HTMLTableRowElement, number>();
+
+    if (nextBreaks.size > 0) {
+      const rows = editable.querySelectorAll<HTMLTableRowElement>(
+        'tr[data-editor-node-key]'
+      );
+
+      for (const rowEl of rows) {
+        const key = rowEl.getAttribute('data-editor-node-key');
+
+        if (!key) continue;
+        const height = nextBreaks.get(key) ?? 0;
+
+        if (height > 0.5 && !rowBreakStore.hasSubscribers(key)) {
+          desired.set(rowEl, height);
+        }
+      }
+    }
+
+    for (const rowEl of Array.from(mountedByRow.keys())) {
+      if ((!desired.has(rowEl) || !rowEl.isConnected) && removeForRow(rowEl)) {
+        changed = true;
+      }
+    }
+
+    const doc = editable.ownerDocument;
+
+    for (const [rowEl, height] of desired) {
+      const parent = rowEl.parentNode;
+
+      if (!parent) continue;
+
+      let anchor: Element = rowEl;
+
+      while (
+        anchor.previousElementSibling &&
+        isHeaderMirrorRow(anchor.previousElementSibling)
+      ) {
+        anchor = anchor.previousElementSibling;
+      }
+
+      const existing = mountedByRow.get(rowEl);
+      const heightPx = `${height}px`;
+
+      if (existing) {
+        if (Math.abs(existing.height - height) > 0.5) {
+          existing.gapRow.style.height = heightPx;
+          const cell = existing.gapRow.firstElementChild as HTMLElement | null;
+
+          if (cell) cell.style.height = heightPx;
+          existing.height = height;
+          changed = true;
+        }
+        if (
+          existing.gapRow.parentNode !== parent ||
+          existing.gapRow.nextElementSibling !== anchor
+        ) {
+          anchor.before(existing.gapRow);
+          changed = true;
+        }
+      } else {
+        const gapRow = doc.createElement('tr');
+        const gapCell = doc.createElement('td');
+
+        gapRow.setAttribute('aria-hidden', 'true');
+        gapRow.setAttribute('contenteditable', 'false');
+        gapRow.setAttribute('data-editor-page-gap-row', 'true');
+        gapRow.setAttribute('data-editor-page-gap-native', 'true');
+        gapRow.setAttribute('data-editor-root-chrome-ignore', 'true');
+        gapRow.style.height = heightPx;
+        gapRow.style.pointerEvents = 'none';
+        gapCell.setAttribute('aria-hidden', 'true');
+        gapCell.style.height = heightPx;
+        gapCell.style.padding = '0';
+        gapCell.style.border = '0';
+        gapCell.style.background = 'transparent';
+        gapCell.style.boxShadow = 'none';
+        gapCell.style.pointerEvents = 'none';
+        gapRow.append(gapCell);
+        anchor.before(gapRow);
+        mountedByRow.set(rowEl, { gapRow, height });
+        changed = true;
+      }
+
+      if (rowEl.getAttribute('data-editor-page-break-start') !== 'true') {
+        rowEl.setAttribute('data-editor-page-break-start', 'true');
+        rowEl.setAttribute('data-editor-page-break-start-native', 'true');
+      }
+    }
+
+    return changed;
+  };
+
+  const clearAll = () => {
+    for (const rowEl of Array.from(mountedByRow.keys())) {
+      removeForRow(rowEl);
+    }
+  };
+
+  return { clearAll, sync };
+};
+
 const countLeadingThRows = (rows: readonly HTMLTableRowElement[]): number => {
   let count = 0;
 
@@ -1447,7 +1585,10 @@ const createTableHeaderMirrorManager = (
 
           for (const record of records) {
             for (const node of [...record.addedNodes, ...record.removedNodes]) {
-              if (!(node instanceof Element) || !isHeaderMirrorRow(node)) {
+              if (
+                !(node instanceof Element) ||
+                (!isHeaderMirrorRow(node) && !isNativePageGapRow(node))
+              ) {
                 relevant = true;
                 break;
               }
@@ -2844,6 +2985,7 @@ export function PaginationSurface({
     const styleRoot = supportsAdoptedStyleSheets(rootNode) ? rootNode : null;
     const releaseBaseSheet = styleRoot ? acquireBaseSheet(styleRoot) : null;
     const gapSheet = createInstanceGapSheet(styleRoot);
+    const rowGapManager = createTableRowGapManager(editable, rowBreakStore);
     const headerMirrorManager = createTableHeaderMirrorManager(
       editor,
       editable
@@ -4073,8 +4215,10 @@ export function PaginationSurface({
         resetVirtualGridHosts(seenVirtualGridHosts);
         if (nextVirtualTableBreaks.size > 0) {
           rowBreakStore.setAll(nextVirtualTableBreaks);
+          rowGapManager.sync(nextVirtualTableBreaks);
         } else {
           rowBreakStore.clearAll();
+          rowGapManager.clearAll();
         }
         headerMirrorManager.clearAll();
         syncHeightMapAndCache(
@@ -4206,6 +4350,7 @@ export function PaginationSurface({
         hasTableRef.current = false;
         gapSheet.syncBreaks(pagedId, new Map(), () => undefined, new Map());
         rowBreakStore.clearAll();
+        rowGapManager.clearAll();
         headerMirrorManager.clearAll();
         sliceStateRef.current = null;
         breakMarginSigRef.current.clear();
@@ -4521,6 +4666,7 @@ export function PaginationSurface({
       );
       resetVirtualGridHosts(seenVirtualGridHosts);
       const tableBreaksChanged = rowBreakStore.setAll(nextTableBreaks);
+      const nativeTableGapsChanged = rowGapManager.sync(nextTableBreaks);
       const tableMirrorsChanged =
         headerMirrorManager.setDesired(desiredTableMirrors);
 
@@ -4577,7 +4723,7 @@ export function PaginationSurface({
       };
 
       // Converge table spacer and header mirror `<tr>` mutations in one batched `requestMeasure` frame.
-      if (tableBreaksChanged || tableMirrorsChanged) {
+      if (tableBreaksChanged || nativeTableGapsChanged || tableMirrorsChanged) {
         cancelResidualMeasure = requestMeasure(editor, {
           key: residualMeasureKey,
           read: readResidualCorrections,
@@ -4997,6 +5143,7 @@ export function PaginationSurface({
       editable.removeEventListener('toggle', onAsyncContentChange, true);
       doc.fonts?.removeEventListener?.('loadingdone', onFonts);
       gapSheet.detach();
+      rowGapManager.clearAll();
       headerMirrorManager.clearAll();
       resetVirtualGridHosts();
       releaseBaseSheet?.();

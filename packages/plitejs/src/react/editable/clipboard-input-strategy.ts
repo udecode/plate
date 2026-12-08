@@ -12,6 +12,7 @@ import {
 import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import { endCutSession } from '../../core/moved-anchors';
 import { hasNonWritableAt } from '../../core/non-writable';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import { checkTransfer } from '../../core/transfer';
 import { isDOMElement, isDOMNode } from '../../dom';
 import {
@@ -1256,9 +1257,9 @@ export const applyEditablePaste = ({
   if (
     canHandlePaste &&
     event.clipboardData &&
-    SelectionApi.isNode(readRuntimeSelection(editor))
+    isModelOnlySelection(readRuntimeSelection(editor))
   ) {
-    // native-override: NodeSelection has no native DOM text range for beforeinput paste handling
+    // native-override: model-only selections (NodeSelection / GridCellSelection) have no native DOM text range for beforeinput paste handling
     event.preventDefault();
     const command: EditableCommand = {
       data: event.clipboardData,

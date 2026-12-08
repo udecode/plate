@@ -6,7 +6,6 @@ import {
   useRef,
 } from 'react';
 
-import { SelectionApi } from '../..';
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   capturePlacement,
@@ -522,7 +521,7 @@ export const useRuntimeFocusMouseEvents = ({
         onClick,
         readOnly,
       });
-      if (SelectionApi.isNode(readRuntimeSelection(editor))) {
+      if (isModelOnlySelection(readRuntimeSelection(editor))) {
         syncDOMSelectionToEditor();
       }
     },

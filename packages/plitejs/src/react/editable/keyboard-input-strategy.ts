@@ -10,6 +10,7 @@ import {
   SelectionApi,
 } from '../..';
 import { isElementNonWritable } from '../../core/non-writable';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   getSelection,
   Hotkeys,
@@ -858,10 +859,10 @@ export const applyEditableKeyDown = ({
     const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
 
     if (
-      SelectionApi.isNode(selection) &&
+      isModelOnlySelection(selection) &&
       isPlainTextKeyboardInput(nativeEvent)
     ) {
-      // native-override: NodeSelection has no native DOM text range, so model owns replacement text input
+      // native-override: model-only selections (NodeSelection / GridCellSelection) have no native DOM text range, so model owns replacement text input
       event.preventDefault();
       const repair = applyModelOwnedTextInput({
         data: nativeEvent.key,
@@ -874,12 +875,12 @@ export const applyEditableKeyDown = ({
     }
 
     if (
-      SelectionApi.isNode(selection) &&
+      isModelOnlySelection(selection) &&
       (Hotkeys.isOpenLine(nativeEvent) ||
         Hotkeys.isSoftBreak(nativeEvent) ||
         Hotkeys.isSplitBlock(nativeEvent))
     ) {
-      // native-override: NodeSelection has no native DOM text range, so model owns break insertion
+      // native-override: model-only selections (NodeSelection / GridCellSelection) have no native DOM text range, so model owns break insertion
       event.preventDefault();
       applyEditableCommand({
         command: {
@@ -1011,7 +1012,9 @@ export const applyEditableKeyDown = ({
 
     const selectedTopLevelIndex = SelectionApi.isNode(selection)
       ? selection.paths[0]?.[0]
-      : selectionRange?.focus.path[0];
+      : SelectionApi.isGrid(selection)
+        ? selection.focusCellPath[0]
+        : selectionRange?.focus.path[0];
     const element = editor.read(
       (state) => state.nodes.get([selectedTopLevelIndex ?? 0])?.[0]
     );
@@ -1100,10 +1103,10 @@ export const applyEditableKeyDown = ({
       !nativeEvent.metaKey &&
       !nativeEvent.shiftKey &&
       nativeEvent.key === 'Escape' &&
-      SelectionApi.isNode(selection) &&
+      isModelOnlySelection(selection) &&
       collapseNodeSelectionOnEscape(editor, selection, event.currentTarget)
     ) {
-      // native-override: Escape collapsed NodeSelection back to a caret, so consume the key
+      // native-override: Escape collapsed model-only selection back to a caret, so consume the key
       event.preventDefault();
       event.stopPropagation();
 

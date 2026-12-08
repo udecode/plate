@@ -32,6 +32,7 @@ import {
   schema,
   SelectionApi,
   TextApi,
+  type TextTarget,
   transferVeto,
   txLocate,
   txSelection,
@@ -1817,6 +1818,27 @@ const setTableCellNodeSelection = (
   if (!nextSelection) return;
 
   tx.selection.set(nextSelection);
+};
+
+const clearEditableTableSelection = (
+  state: EditorStateView,
+  at?: TextTarget
+) => {
+  const editor = getPlateStateViewEditor(state) as Editor;
+  const view = readTableSelection(state, {
+    ...(at === undefined ? {} : { at }),
+    cellTypes: [editor.plugin(BaseTableCellPlugin).schema.type],
+    tableType: editor.plugin(BaseTableSchemaPlugin).schema.type,
+  });
+
+  if (!isEditableTableCellOrRowSelection(state, view)) {
+    return false;
+  }
+
+  return state.transaction((tx) => {
+    clearTableCellEntries(editor, tx, view.cellEntries, false, view.root);
+    setTableCellNodeSelection(tx, view);
+  });
 };
 
 export type TableCellElement = ElementOf<typeof BaseTableCellPlugin>;
@@ -4715,13 +4737,25 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               (node.type === rowType || node.type === cellType)
           );
 
-        if (isDirectPartSlice && SelectionApi.isNode(input.options.at)) {
+        const exportTarget = input.options.at ?? state.selection.value();
+        const isGridOrNodeTarget =
+          SelectionApi.isNode(exportTarget) ||
+          SelectionApi.isGrid(exportTarget);
+
+        if (isDirectPartSlice && isGridOrNodeTarget) {
           const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
-          const targetRoot = SelectionApi.root(input.options.at);
+          const targetRoot = SelectionApi.root(exportTarget);
           const rootChildren =
             targetRoot === undefined
               ? null
               : readNamedRootChildren(editor.read.value().roots, targetRoot);
+          const livePaths = SelectionApi.isNode(exportTarget)
+            ? exportTarget.paths
+            : (readTableSelection(state, {
+                at: exportTarget,
+                cellTypes: [cellType],
+                tableType,
+              })?.cellEntries.map(([, cellPath]) => cellPath) ?? []);
           const filterDeleted = (
             live: Descendant,
             copied: Descendant
@@ -4764,7 +4798,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
             return { ...copied, children: nextChildren };
           };
-          const liveNodes = input.options.at.paths.map((path) =>
+          const liveNodes = livePaths.map((path) =>
             rootChildren
               ? getNodeAtPath(rootChildren, path)
               : state.nodes.get(path)?.[0]
@@ -4804,7 +4838,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             state.selection.nodes().length > 0);
 
         if (view && view.anchors.length > 1) {
-          return projectTableSelectionSlice(editor, slice, view);
+          return projectTableSelectionSlice(editor, slice, view, {
+            cellType,
+            isContent: (node) => state.nodes.isContent(node),
+            paragraphType: editor.plugin(BaseParagraphPlugin).schema.type,
+          });
         }
 
         let baseSlice = slice;
@@ -5073,41 +5111,14 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
           return false;
         }
 
-        const editor = getPlateStateViewEditor(state) as Editor;
-        const view = readTableSelection(state, {
-          cellTypes: [editor.plugin(BaseTableCellPlugin).schema.type],
-          tableType: editor.plugin(BaseTableSchemaPlugin).schema.type,
-        });
-
-        if (!isEditableTableCellOrRowSelection(state, view)) {
-          return false;
-        }
-
-        return state.transaction((tx) => {
-          clearTableCellEntries(editor, tx, view.cellEntries, false, view.root);
-          setTableCellNodeSelection(tx, view);
-        });
+        return clearEditableTableSelection(state);
       }),
       handle(editorCommands.deleteSlice, ({ input, state }) => {
         if (isCollapsedTextTableTarget(state, input.at)) {
           return false;
         }
 
-        const editor = getPlateStateViewEditor(state) as Editor;
-        const view = readTableSelection(state, {
-          at: input.at,
-          cellTypes: [editor.plugin(BaseTableCellPlugin).schema.type],
-          tableType: editor.plugin(BaseTableSchemaPlugin).schema.type,
-        });
-
-        if (!isEditableTableCellOrRowSelection(state, view)) {
-          return false;
-        }
-
-        return state.transaction((tx) => {
-          clearTableCellEntries(editor, tx, view.cellEntries, false, view.root);
-          setTableCellNodeSelection(tx, view);
-        });
+        return clearEditableTableSelection(state, input.at);
       }),
       around(editorCommands.replaceSlice, ({ input, state, next }) => {
         if (isPlainTextPasteTarget(state, input.options?.at)) return next();

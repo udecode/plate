@@ -1,10 +1,11 @@
 import { type FormEvent, type RefObject, useCallback } from 'react';
 
-import { PathApi, type Range, RangeApi, SelectionApi } from '../..';
+import { PathApi, type Range, RangeApi } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { isEditorLensView } from '../../core/lens-host';
 import { toPublicRoot } from '../../core/public-root';
 import { getMutationVersion } from '../../core/public-state';
+import { isModelOnlySelection } from '../../core/selection-protocol';
 import { getSelection } from '../../dom';
 import { DOMRootRuntime, findEditorDOMRootRuntime } from '../../dom/internal';
 import { projectEditorView } from '../../editor-runtime-view';
@@ -594,7 +595,7 @@ export const useRuntimeBeforeInputEvents = ({
         if (
           !readOnly &&
           ReactEditor.hasEditableTarget(editor, eventTarget) &&
-          SelectionApi.isNode(modelSelection)
+          isModelOnlySelection(modelSelection)
         ) {
           profilePliteReactDuration('beforeinput-on-user-input', onUserInput);
 
@@ -618,7 +619,7 @@ export const useRuntimeBeforeInputEvents = ({
             event.inputType.startsWith('insert') &&
             openInputTarget(editor) === 'sealed'
           ) {
-            // native-override: block browser insertion into a sealed NodeSelection target before resyncing selection
+            // native-override: block browser insertion into a sealed model-only selection target before resyncing selection
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
@@ -634,7 +635,7 @@ export const useRuntimeBeforeInputEvents = ({
           }
 
           if (modelSelectionCommand?.kind === 'insert-text') {
-            // native-override: NodeSelection has no native DOM text range, so model owns insert-text replacement
+            // native-override: model-only selections (NodeSelection / GridCellSelection) have no native DOM text range, so model owns insert-text replacement
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
@@ -672,7 +673,7 @@ export const useRuntimeBeforeInputEvents = ({
           }
 
           if (event.inputType.startsWith('insert')) {
-            // native-override: block remaining raw browser insertions while NodeSelection owns non-text selection
+            // native-override: block remaining raw browser insertions while model-only selection owns non-text selection
             event.preventDefault();
             event.stopImmediatePropagation();
             handledDOMBeforeInputRef.current = true;
