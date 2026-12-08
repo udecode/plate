@@ -121,7 +121,6 @@ function CodeBlockContainerBody({
   showLanguageLabel = true,
 }: CodeBlockContainerProps & { canEdit: boolean }) {
   const { editor, element, attributes, plugin, ref, slots } = elementProps;
-  const nodeKey = editor.key(element);
   const addedOptions = addon?.languageOptions;
   const options = React.useMemo(
     () =>
@@ -167,7 +166,6 @@ function CodeBlockContainerBody({
         editor={editor}
         element={element}
         languageOptions={options}
-        nodeKey={nodeKey}
         showLanguageLabel={showLanguageLabel}
       />
 
@@ -365,19 +363,17 @@ function CodeBlockCombobox({
   editor,
   element,
   languageOptions,
-  nodeKey,
   showLanguageLabel,
 }: {
   canEdit: boolean;
   editor: Editor;
   element: Element;
   languageOptions: readonly CodeBlockLanguageOption[];
-  nodeKey: string | null;
   showLanguageLabel: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
   const [searchValue, setSearchValue] = React.useState('');
-  const listId = nodeKey ? `code-block-lang-${nodeKey}` : 'code-block-lang';
+  const listId = React.useId();
   const value =
     (typeof element.language === 'string' ? element.language : undefined) ||
     'plaintext';
