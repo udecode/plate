@@ -1306,6 +1306,7 @@ export const prepareEditableKeyDownKernel = ({
     (event.key === 'ArrowLeft' || event.key === 'ArrowRight');
   const keepsModelOnlySelection =
     SelectionApi.isNode(selectionBefore) ||
+    SelectionApi.isGrid(selectionBefore) ||
     (RangeApi.isRange(selectionBefore) &&
       !collapsesAtParkedCaret &&
       readHiddenEndTarget(

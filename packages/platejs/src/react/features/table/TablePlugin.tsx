@@ -636,22 +636,109 @@ export const TablePlugin = toReactPlugin(BaseTablePlugin, {
         return EMPTY_TABLE_DECORATIONS;
       }
 
+      const isTableBlockSelection =
+        SelectionApi.isNode(view.selection) &&
+        view.selection.paths.every((selectedPath) =>
+          PathApi.equals(selectedPath, view.tablePath)
+        );
       const anchorPath = view.tablePath.concat(view.anchor.path);
+      const selectedAnchors = view.complete ? null : new Set(view.anchors);
+      const hasEdge = (
+        anchor: (typeof view.anchors)[number],
+        side: 'bottom' | 'end' | 'start' | 'top'
+      ) => {
+        if (view.complete) {
+          if (side === 'top') return anchor.row === view.bounds.minRow;
+          if (side === 'bottom') {
+            return anchor.row + anchor.rowSpan - 1 === view.bounds.maxRow;
+          }
+          if (side === 'start') return anchor.col === view.bounds.minCol;
 
-      return view.cellEntries.map(([, cellPath]): NodeDecoration => {
-        const isAnchor = PathApi.equals(cellPath, anchorPath);
+          return anchor.col + anchor.colSpan - 1 === view.bounds.maxCol;
+        }
 
-        return {
-          at: cellPath,
+        if (side === 'top' || side === 'bottom') {
+          const neighborRow =
+            side === 'top' ? anchor.row - 1 : anchor.row + anchor.rowSpan;
+
+          for (let { col } = anchor; col < anchor.col + anchor.colSpan; col++) {
+            const neighbor =
+              neighborRow >= 0 && neighborRow < view.grid.height
+                ? view.grid.slots[neighborRow]?.[col]
+                : null;
+
+            if (!neighbor || !selectedAnchors?.has(neighbor)) return true;
+          }
+
+          return false;
+        }
+
+        const neighborCol =
+          side === 'start' ? anchor.col - 1 : anchor.col + anchor.colSpan;
+
+        for (let { row } = anchor; row < anchor.row + anchor.rowSpan; row++) {
+          const neighbor =
+            neighborCol >= 0 && neighborCol < view.grid.width
+              ? view.grid.slots[row]?.[neighborCol]
+              : null;
+
+          if (!neighbor || !selectedAnchors?.has(neighbor)) return true;
+        }
+
+        return false;
+      };
+
+      const decorations: NodeDecoration[] = view.cellEntries.map(
+        ([, cellPath], index): NodeDecoration => {
+          const isAnchor = PathApi.equals(cellPath, anchorPath);
+          const cellAnchor = view.anchors[index];
+          let edges = '';
+
+          if (!isTableBlockSelection && cellAnchor) {
+            const parts: string[] = [];
+
+            if (hasEdge(cellAnchor, 'top')) parts.push('top');
+            if (hasEdge(cellAnchor, 'bottom')) parts.push('bottom');
+            if (hasEdge(cellAnchor, 'start')) parts.push('start');
+            if (hasEdge(cellAnchor, 'end')) parts.push('end');
+            edges = parts.join(' ');
+          }
+
+          return {
+            at: cellPath,
+            attributes: {
+              'data-table-cell-selected': 'true',
+              ...(edges ? { 'data-table-cell-selection-edges': edges } : {}),
+              ...(isAnchor ? { style: { caretColor: 'transparent' } } : {}),
+            },
+            key: `table-cell-selected:${cellPath.join(',')}`,
+            kind: 'node',
+            ...(view.root === undefined ? {} : { root: view.root }),
+          };
+        }
+      );
+
+      if (
+        !isTableBlockSelection &&
+        view.complete &&
+        view.bounds.minRow === view.bounds.maxRow &&
+        view.bounds.minCol === 0 &&
+        view.bounds.maxCol === view.grid.width - 1
+      ) {
+        const rowPath = [...view.tablePath, view.bounds.minRow];
+
+        decorations.push({
+          at: rowPath,
           attributes: {
-            'data-table-cell-selected': 'true',
-            ...(isAnchor ? { style: { caretColor: 'transparent' } } : {}),
+            'data-table-row-selected': 'true',
           },
-          key: `table-cell-selected:${cellPath.join(',')}`,
+          key: `table-row-selected:${rowPath.join(',')}`,
           kind: 'node',
           ...(view.root === undefined ? {} : { root: view.root }),
-        };
-      });
+        });
+      }
+
+      return decorations;
     },
     static: false,
   },

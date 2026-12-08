@@ -274,6 +274,39 @@ export const useTableControls = ({
       view.bounds.maxRow > view.bounds.minRow
     );
   });
+  const selectedColumnIndex = useEditorSelector((innerEditor) => {
+    const view = innerEditor.plugin(TablePlugin).read.selection();
+
+    if (
+      !tableNodeKey ||
+      !view?.rectangular ||
+      view.tableKey !== tableNodeKey ||
+      view.cells.length === 0
+    ) {
+      return null;
+    }
+    if (
+      innerEditor.read.selection.nodeMode() !== null &&
+      innerEditor.read.selection
+        .nodes()
+        .every(([, path]) => path.length === view.table[1].length)
+    ) {
+      return null;
+    }
+
+    const totalRows = element.children.length;
+
+    if (
+      totalRows > 0 &&
+      view.bounds.minCol === view.bounds.maxCol &&
+      view.bounds.minRow === 0 &&
+      view.bounds.maxRow === totalRows - 1
+    ) {
+      return view.bounds.minCol;
+    }
+
+    return null;
+  });
   const baseColSizes = usePluginStore(
     TablePlugin,
     () => api.columnWidths(element),
@@ -633,6 +666,31 @@ export const useTableControls = ({
     return info.col + anchor.colOffset;
   };
 
+  const syncSelectedColumnHandle = (colIndex: number) => {
+    const table = tableRef.current;
+    const wrapper = wrapperRef.current;
+    const handle = columnHandleRef.current;
+
+    if (!table || !wrapper || !handle) return false;
+    const widths = getRenderedWidths();
+
+    if (colIndex < 0 || colIndex >= widths.length) return false;
+    const rtl = isRtlTable(table);
+    const origin = wrapper.getBoundingClientRect();
+    const tableRect = table.getBoundingClientRect();
+    const gripMiddle =
+      columnOffset(colIndex, widths) + (widths[colIndex] ?? 0) / 2;
+
+    placeBox(handle, {
+      left:
+        (rtl ? tableRect.right - gripMiddle : tableRect.left + gripMiddle) -
+        origin.left,
+    });
+    handle.dataset.tableColumnSelected = 'true';
+
+    return true;
+  };
+
   const hide = () => {
     placedRef.current = null;
     insertGapRef.current = { column: null, row: null };
@@ -640,7 +698,23 @@ export const useTableControls = ({
     placeBox(rowResizeRef.current, null);
     placeBox(columnInsertRef.current, null);
     placeBox(rowInsertRef.current, null);
-    if (!menuOpenRef.current) placeBox(columnHandleRef.current, null);
+    if (menuOpenRef.current) {
+      if (columnHandleRef.current) {
+        columnHandleRef.current.dataset.tableColumnSelected = 'true';
+      }
+    } else if (
+      selectedColumnIndex !== null &&
+      !resizingRef.current &&
+      !heldRef.current &&
+      syncSelectedColumnHandle(selectedColumnIndex)
+    ) {
+      // Keep the selected column's handle visible and highlighted.
+    } else {
+      if (columnHandleRef.current) {
+        delete columnHandleRef.current.dataset.tableColumnSelected;
+      }
+      placeBox(columnHandleRef.current, null);
+    }
     paintIndicator(hoverIndicatorRef, null);
   };
 
@@ -704,17 +778,30 @@ export const useTableControls = ({
         (!previousRow && beforePageBreak ? TABLE_RESIZE_EDGE / 2 : 0),
       width: rect.width,
     });
-    placeBox(
-      columnHandleRef.current,
-      resizingRef.current
-        ? null
-        : {
-            left:
-              (rtl
-                ? tableRect.right - gripMiddle
-                : tableRect.left + gripMiddle) - origin.left,
-          }
-    );
+    if (menuOpenRef.current) {
+      if (columnHandleRef.current) {
+        columnHandleRef.current.dataset.tableColumnSelected = 'true';
+      }
+    } else {
+      placeBox(
+        columnHandleRef.current,
+        resizingRef.current
+          ? null
+          : {
+              left:
+                (rtl
+                  ? tableRect.right - gripMiddle
+                  : tableRect.left + gripMiddle) - origin.left,
+            }
+      );
+      if (columnHandleRef.current) {
+        if (!resizingRef.current && selectedColumnIndex === gripCol) {
+          columnHandleRef.current.dataset.tableColumnSelected = 'true';
+        } else {
+          delete columnHandleRef.current.dataset.tableColumnSelected;
+        }
+      }
+    }
 
     const showInsertControls =
       !readOnly &&
@@ -798,6 +885,7 @@ export const useTableControls = ({
   };
 
   const selectedTarget = (): TableEdgeTarget | null => {
+    if (hasMultiCellSelection) return null;
     const node = selectedCellKey
       ? editor.read.nodes.get(selectedCellKey)?.[0]
       : null;
@@ -1702,6 +1790,7 @@ export const useTableControls = ({
     resizeEndVersion,
     rowsResizable,
     selectedCellKey,
+    selectedColumnIndex,
   ]);
 
   const setOverlayNode = React.useCallback((node: HTMLDivElement | null) => {
@@ -1761,9 +1850,9 @@ export const useTableControls = ({
         }
         suppressClickRef.current = false;
         const table = tableRef.current;
-        const colIndex = placedRef.current?.gripCol;
+        const colIndex = placedRef.current?.gripCol ?? selectedColumnIndex;
 
-        if (!table || colIndex === undefined) return;
+        if (!table || colIndex === null || colIndex === undefined) return;
         callbacksRef.current.onColumnHandleClick?.({
           anchor: getAxisAnchor('column', colIndex),
           cellPaths: getColumnCellPaths(colIndex),
@@ -1778,12 +1867,13 @@ export const useTableControls = ({
       onLostPointerCapture: (event) => endColumnDrag(event, false),
       onPointerCancel: (event) => endColumnDrag(event, false),
       onPointerDown: (event) => {
-        const from = placedRef.current?.gripCol;
+        const from = placedRef.current?.gripCol ?? selectedColumnIndex;
 
         suppressClickRef.current = false;
         if (
           event.button !== 0 ||
           !event.isPrimary ||
+          from === null ||
           from === undefined ||
           readOnly ||
           authoredPreview ||

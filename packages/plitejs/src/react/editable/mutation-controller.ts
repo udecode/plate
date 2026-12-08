@@ -903,7 +903,7 @@ export const applyEditableCommand = ({
           return true;
         }
 
-        if (SelectionApi.isNode(selection)) {
+        if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
           editor.update((tx) => {
             tx.selection.set(selection);
             tx.command(editorCommands.deleteSlice, {
@@ -998,7 +998,10 @@ export const applyEditableCommand = ({
               : null;
 
           return editor.update((tx) => {
-            if (SelectionApi.isNode(selection)) {
+            if (
+              SelectionApi.isNode(selection) ||
+              SelectionApi.isGrid(selection)
+            ) {
               tx.selection.set(selection);
             } else if (normalizedRange) {
               if (
@@ -1348,7 +1351,10 @@ export const applyModelOwnedTextInput = ({
                   historyCompositionId
                 )
               : undefined;
-            if (SelectionApi.isNode(selection)) {
+            if (
+              SelectionApi.isNode(selection) ||
+              SelectionApi.isGrid(selection)
+            ) {
               editor.update(
                 mergeHistory ? { tags: ['composition'] } : {},
                 (tx) => {

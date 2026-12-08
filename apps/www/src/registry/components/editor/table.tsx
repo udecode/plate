@@ -128,12 +128,15 @@ const TableResizeContext = React.createContext<TableResizeContextValue | null>(
   null
 );
 
+const noopHandleMenuOpenChange = (_open: boolean) => {};
+
 const TablePresentationContext = React.createContext({
   borderless: false,
   compact: false,
   hasControls: false,
   leadingHeaderRows: 0,
   needsCellSelector: true,
+  onHandleMenuOpenChange: noopHandleMenuOpenChange,
   stickyColumn: false,
   stickyHeader: false,
   striped: false,
@@ -671,6 +674,7 @@ export function TableElement({
   const [rowSizeOverrides, setRowSizeOverrides] = React.useState(
     new Map<string, number>()
   );
+  const [handleMenuOpen, setHandleMenuOpen] = React.useState(false);
   const marginLeft = props.element.marginLeft ?? 0;
   const baseColSizes = usePluginStore(
     TablePlugin,
@@ -856,6 +860,7 @@ export function TableElement({
       hasControls,
       leadingHeaderRows,
       needsCellSelector,
+      onHandleMenuOpenChange: setHandleMenuOpen,
       stickyColumn: stickyColumn === true,
       stickyHeader: stickyHeader === true,
       striped: striped === true,
@@ -866,6 +871,7 @@ export function TableElement({
       hasControls,
       leadingHeaderRows,
       needsCellSelector,
+      setHandleMenuOpen,
       stickyColumn,
       stickyHeader,
       striped,
@@ -881,7 +887,7 @@ export function TableElement({
     [controlColumnWidth, columnWidths, expanded, hasAllExplicitWidths]
   );
 
-  const table = (
+  const tableEl = (
     /* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P0 behavior-boundary] A new table interaction collapses the prior expanded cell selection. */
     <table
       ref={tableRef}
@@ -893,13 +899,20 @@ export function TableElement({
       className={cn(
         'me-0 table h-px table-fixed border-collapse',
         hasControls && 'ms-px',
-        hasMultiRowSelection && '[&_.editor-row-drag-handle]:hidden',
+        hasMultiRowSelection &&
+          '[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden',
         blockSelected &&
           '[&_:is(td,th)[data-editor-node-key]]:before:z-10 [&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint)',
         hasExpandedCellSelection && '[&_*::selection]:bg-transparent'
       )}
       style={tableStyle}
-      onMouseDown={() => {
+      onMouseDown={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('[data-table-control-col]')
+        ) {
+          return;
+        }
         if (
           (editor.plugin(TablePlugin).read.selection()?.cells.length ?? 0) > 1
         ) {
@@ -985,11 +998,12 @@ export function TableElement({
             tableNodeKey={tableNodeKey}
             tableRef={tableRef}
             wrapperRef={wrapperRef}
+            onMenuOpenChange={setHandleMenuOpen}
             onResize={previewResize}
             onResizeEnd={clearResize}
             onResizeStart={startResizePreview}
           >
-            {table}
+            {tableEl}
           </TableControls>
         ) : (
           <div
@@ -999,7 +1013,7 @@ export function TableElement({
               hasAllExplicitWidths && !expanded ? 'w-fit' : 'w-full'
             )}
           >
-            {table}
+            {tableEl}
           </div>
         )}
       </TableResizeContext>
@@ -1016,7 +1030,10 @@ export function TableElement({
   }
 
   return (
-    <TableFloatingToolbar tableNodeKey={tableNodeKey}>
+    <TableFloatingToolbar
+      handleMenuOpen={handleMenuOpen}
+      tableNodeKey={tableNodeKey}
+    >
       {content}
     </TableFloatingToolbar>
   );
@@ -1252,6 +1269,7 @@ function TableControls({
   tableNodeKey,
   tableRef,
   wrapperRef,
+  onMenuOpenChange,
   onResize,
   onResizeEnd,
   onResizeStart,
@@ -1265,6 +1283,7 @@ function TableControls({
   tableNodeKey: NodeKey;
   tableRef: React.RefObject<HTMLTableElement | null>;
   wrapperRef: React.RefObject<HTMLDivElement | null>;
+  onMenuOpenChange: (open: boolean) => void;
   onResize: (resize: TableResize) => void;
   onResizeEnd: () => void;
   onResizeStart: (handle: TableResizeHandle) => void;
@@ -1288,6 +1307,16 @@ function TableControls({
     previous: boolean;
     rtl: boolean;
   } | null>(null);
+  const isColumnMenuOpen = columnMenu !== null;
+
+  React.useEffect(() => {
+    if (!isColumnMenuOpen) return undefined;
+    onMenuOpenChange(true);
+
+    return () => {
+      onMenuOpenChange(false);
+    };
+  }, [isColumnMenuOpen, onMenuOpenChange]);
 
   const isAxisLocked = React.useCallback(
     (axis: 'column' | 'row', index: number) => {
@@ -1363,6 +1392,11 @@ function TableControls({
         scope: 'column',
       });
 
+      if (!authoredPreview) {
+        editor
+          .plugin(TablePlugin)
+          .update.select({ at: element, colIndex: event.colIndex });
+      }
       event.setMenuOpen(true);
       setColumnMenu({
         anchor: event.anchor,
@@ -1431,6 +1465,7 @@ function TableControls({
       {...controls.wrapperProps}
       className={cn(
         'group/table relative [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])>[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])>[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100',
+        children === null && 'h-full',
         fitContent ? 'w-fit' : 'w-full'
       )}
     >
@@ -1604,23 +1639,26 @@ function TableControls({
         )}
         <div
           {...controls.columnHandleContainerProps}
-          className="pointer-events-auto absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-1/2"
+          className="group/col-handle pointer-events-auto absolute top-0 hidden h-4 w-6 -translate-x-1/2 -translate-y-1/2"
         >
           <button
             {...controls.columnHandleProps}
             aria-expanded={columnMenu !== null}
             aria-haspopup="menu"
             aria-label="Drag column or open column actions"
+            data-editor-keep-selection-visible=""
             data-table-column-handle="true"
             type="button"
             className={cn(
               buttonVariants({ variant: 'outline' }),
-              'absolute inset-0 h-4 w-6 p-0 has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
+              'absolute inset-0 h-4 w-6 p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0',
               'cursor-grab touch-none active:cursor-grabbing',
-              'opacity-0 transition-opacity duration-100 focus-visible:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100'
+              'opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+              'aria-expanded:border-editor-primary! aria-expanded:bg-editor-primary! aria-expanded:text-primary-foreground! aria-expanded:opacity-100 aria-expanded:hover:bg-editor-primary! aria-expanded:hover:text-primary-foreground!',
+              'group-data-[table-column-selected=true]/col-handle:border-editor-primary! group-data-[table-column-selected=true]/col-handle:bg-editor-primary! group-data-[table-column-selected=true]/col-handle:text-primary-foreground! group-data-[table-column-selected=true]/col-handle:opacity-100 group-data-[table-column-selected=true]/col-handle:hover:bg-editor-primary! group-data-[table-column-selected=true]/col-handle:hover:text-primary-foreground!'
             )}
           >
-            <GripHorizontal className="text-muted-foreground" />
+            <GripHorizontal />
           </button>
           <DropdownMenu
             modal={false}
@@ -1640,7 +1678,9 @@ function TableControls({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="center"
+              data-editor-keep-selection-visible=""
               side="bottom"
+              sideOffset={6}
               onFinalFocus={(event) => {
                 event.preventDefault();
                 editor.api.dom.focus();
@@ -1963,9 +2003,11 @@ function isElementRtl(node: HTMLElement | null | undefined) {
 
 function TableFloatingToolbar({
   children,
+  handleMenuOpen = false,
   tableNodeKey,
   ...props
 }: React.ComponentProps<typeof FloatingPopoverContent> & {
+  handleMenuOpen?: boolean;
   tableNodeKey: NodeKey;
 }) {
   const selectedCellCount = useEditorSelector((innerEditor) => {
@@ -1988,7 +2030,10 @@ function TableFloatingToolbar({
     onOverlayOpenChange,
     open: hasToolbarAccess,
   } = useFloatingToolbarVisibility({
-    active: !authoredPreview && (selected || selectedCellCount > 0),
+    active:
+      !authoredPreview &&
+      !handleMenuOpen &&
+      (selected || selectedCellCount > 0),
     allowReadOnly: true,
     focusMode: 'focused',
   });
@@ -3044,7 +3089,7 @@ function ColorDropdownMenu({
   );
 }
 
-const ROW_DRAG_HANDLE_ICON = <GripVertical className="text-muted-foreground" />;
+const ROW_DRAG_HANDLE_ICON = <GripVertical />;
 const ROW_WITH_CONTROLS_CLASS =
   'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:[&>:not(:first-child)]:opacity-50';
 const ROW_NO_CONTROLS_CLASS =
@@ -3055,11 +3100,15 @@ const CONTROL_TD_STICKY_CLASS =
   'relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100 sticky start-0 bg-background';
 const ROW_DRAG_HANDLE_CLASS = cn(
   buttonVariants({ variant: 'outline' }),
-  '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle opacity-0 transition-opacity duration-100 focus-visible:opacity-100 aria-expanded:opacity-100 group-data-[editor-selected]/row:[@media(hover:none)]:opacity-100'
+  '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:opacity-100 group-data-[editor-selected]/row:[@media(hover:none)]:opacity-100',
+  'aria-expanded:border-editor-primary! aria-expanded:bg-editor-primary! aria-expanded:text-primary-foreground! aria-expanded:opacity-100 aria-expanded:hover:bg-editor-primary! aria-expanded:hover:text-primary-foreground!',
+  'data-[table-row-selected=true]:border-editor-primary! data-[table-row-selected=true]:bg-editor-primary! data-[table-row-selected=true]:text-primary-foreground! data-[table-row-selected=true]:opacity-100 data-[table-row-selected=true]:hover:bg-editor-primary! data-[table-row-selected=true]:hover:text-primary-foreground!',
+  'group-data-[table-row-selected=true]/row:border-editor-primary! group-data-[table-row-selected=true]/row:bg-editor-primary! group-data-[table-row-selected=true]/row:text-primary-foreground! group-data-[table-row-selected=true]/row:opacity-100 group-data-[table-row-selected=true]/row:hover:bg-editor-primary! group-data-[table-row-selected=true]/row:hover:text-primary-foreground!'
 );
 
-const CELL_BASE_CLASS =
-  "h-full overflow-visible border-none p-0 before:size-full data-[table-cell-selected=true]:before:z-10 data-[table-cell-selected=true]:before:bg-editor-primary/5 before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border";
+const CELL_SELECTION_OUTLINE_CLASS =
+  "data-[table-cell-selected=true]:before:z-10 data-[table-cell-selected=true]:before:bg-editor-primary/8 data-[table-cell-selection-edges]:after:pointer-events-none data-[table-cell-selection-edges]:after:absolute data-[table-cell-selection-edges]:after:inset-0 data-[table-cell-selection-edges]:after:z-25 data-[table-cell-selection-edges]:after:box-border data-[table-cell-selection-edges]:after:border-editor-primary data-[table-cell-selection-edges]:after:content-[''] data-[table-cell-selection-edges~=top]:after:border-t-2 data-[table-cell-selection-edges~=bottom]:after:border-b-2 data-[table-cell-selection-edges~=start]:after:border-s-2 data-[table-cell-selection-edges~=end]:after:border-e-2";
+const CELL_BASE_CLASS = `h-full overflow-visible border-none p-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
 const CELL_DEFAULT_NORMAL_CLASS = `relative ${CELL_BASE_CLASS} bg-background before:border-b before:border-b-border before:border-e before:border-e-border`;
 const CELL_DEFAULT_HEADER_CLASS = `relative ${CELL_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border`;
 const CELL_STANDARD_EDGE_WITH_CONTROLS =
@@ -3083,9 +3132,8 @@ export function TableRowElement({
       ? rowSizeOverrides.get(rowNodeKey)
       : undefined) ?? rowSize;
   const pageBreakHeight = useTableRowPageBreak(props.element);
-  const { hasControls, stickyColumn } = React.useContext(
-    TablePresentationContext
-  );
+  const { hasControls, onHandleMenuOpenChange, stickyColumn } =
+    React.useContext(TablePresentationContext);
 
   return (
     <>
@@ -3137,7 +3185,10 @@ export function TableRowElement({
             contentEditable={false}
             data-table-control-col=""
           >
-            <RowDragHandle element={props.element} />
+            <RowDragHandle
+              element={props.element}
+              onMenuOpenChange={onHandleMenuOpenChange}
+            />
           </td>
         )}
         {children}
@@ -3163,12 +3214,27 @@ type RowMenuState = {
 
 function RowDragHandle({
   element,
+  forceVisible = false,
+  onMenuOpenChange,
+  rowSelected = false,
 }: {
   element: EditorElementProps<typeof TableRowPlugin>['element'];
+  forceVisible?: boolean;
+  onMenuOpenChange: (open: boolean) => void;
+  rowSelected?: boolean;
 }) {
   const editor = useEditor();
   const [menuState, setMenuState] = React.useState<RowMenuState | null>(null);
   const open = menuState !== null;
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    onMenuOpenChange(true);
+
+    return () => {
+      onMenuOpenChange(false);
+    };
+  }, [onMenuOpenChange, open]);
 
   const openMenu = (target: HTMLElement) => {
     const key = editor.key(element);
@@ -3224,6 +3290,9 @@ function RowDragHandle({
       rowIndex < safeLeadingHeaderCount &&
       safeLeadingHeaderCount < parentTable.children.length;
 
+    if (!authoredPreview) {
+      editor.plugin(TablePlugin).update.select({ at: element, scope: 'row' });
+    }
     setMenuState({
       canClear: !locked && !authoredPreview,
       canColor: canMutateRow,
@@ -3254,7 +3323,13 @@ function RowDragHandle({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label="Drag row or open row actions"
-        className={ROW_DRAG_HANDLE_CLASS}
+        className={
+          forceVisible
+            ? `${ROW_DRAG_HANDLE_CLASS} opacity-100`
+            : ROW_DRAG_HANDLE_CLASS
+        }
+        data-editor-keep-selection-visible=""
+        data-table-row-selected={rowSelected ? 'true' : undefined}
         draggable
         type="button"
         onClick={(event) => {
@@ -3289,6 +3364,7 @@ function RowDragHandle({
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="center"
+            data-editor-keep-selection-visible=""
             side={menuState.rtl ? 'right' : 'left'}
             onFinalFocus={(event) => {
               event.preventDefault();
@@ -3762,8 +3838,7 @@ export function TableCellElement(
   return <DynamicTableCellElement presentation={presentation} props={props} />;
 }
 
-const CELL_PASSIVE_BASE_CLASS =
-  "relative box-border h-full overflow-visible border-none px-3 py-2 align-top before:pointer-events-none before:inset-0 before:size-full data-[table-cell-selected=true]:before:z-10 data-[table-cell-selected=true]:before:bg-editor-primary/5 before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border";
+const CELL_PASSIVE_BASE_CLASS = `relative box-border h-full overflow-visible border-none px-3 py-2 align-top before:pointer-events-none before:inset-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
 const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-background before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 
@@ -3807,7 +3882,10 @@ function PassiveTableElement(props: EditorElementProps<typeof TablePlugin>) {
       }
       style={marginLeft ? { paddingInlineStart: marginLeft } : undefined}
     >
-      <div className="group/table relative w-full" data-table-wrapper="true">
+      <div
+        className="group/table relative w-full ps-4 [&:hover_[data-table-extend-bar]]:opacity-100 [&:hover_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100"
+        data-table-wrapper="true"
+      >
         <table
           className="ms-px me-0 table h-px w-full table-fixed border-collapse"
           data-table-passive="true"
@@ -3883,17 +3961,28 @@ function PassiveTableCellElement(
 }
 
 function ActivePassiveTableControls({
+  initialHoveredRowKey,
   tableEl,
   tableNodeKey,
   wrapperEl,
 }: {
+  initialHoveredRowKey: NodeKey | null;
   tableEl: HTMLTableElement;
   tableNodeKey: NodeKey;
   wrapperEl: HTMLDivElement;
 }) {
+  const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const tableRef = React.useRef<HTMLTableElement | null>(tableEl);
   const wrapperRef = React.useRef<HTMLDivElement | null>(wrapperEl);
+  const [hoveredRowKey, setHoveredRowKey] = React.useState<NodeKey | null>(
+    initialHoveredRowKey
+  );
+  const [menuOpenRowKey, setMenuOpenRowKey] = React.useState<NodeKey | null>(
+    null
+  );
+  const [isResizing, setIsResizing] = React.useState(false);
+  const rowHandleSlotRef = React.useRef<HTMLDivElement | null>(null);
 
   React.useLayoutEffect(() => {
     tableRef.current = tableEl;
@@ -3905,6 +3994,140 @@ function ActivePassiveTableControls({
       innerEditor.read.nodes.get(tableNodeKey, { type: TablePlugin })?.[0],
     { dependsOn: 'document' }
   );
+
+  const selectedRowKey = useEditorSelector((innerEditor) => {
+    const view = innerEditor.plugin(TablePlugin).read.selection();
+
+    if (
+      !view?.rectangular ||
+      view.tableKey !== tableNodeKey ||
+      view.cells.length === 0
+    ) {
+      return null;
+    }
+    if (
+      innerEditor.read.selection.nodeMode() !== null &&
+      innerEditor.read.selection
+        .nodes()
+        .every(([, path]) => path.length === view.table[1].length)
+    ) {
+      return null;
+    }
+    if (view.bounds.minRow !== view.bounds.maxRow || view.bounds.minCol !== 0) {
+      return null;
+    }
+    const tableNode = view.table[0];
+    const firstRow = tableNode.children[0];
+    const colCount = ElementApi.isElement(firstRow)
+      ? firstRow.children.reduce((sum, child) => {
+          const span = ElementApi.isElement(child)
+            ? (child as { colSpan?: unknown }).colSpan
+            : undefined;
+
+          return sum + (typeof span === 'number' ? span : 1);
+        }, 0)
+      : 0;
+
+    if (colCount <= 0 || view.bounds.maxCol !== colCount - 1) {
+      return null;
+    }
+    const rowNode = tableNode.children[view.bounds.minRow];
+
+    return ElementApi.isElement(rowNode) ? innerEditor.key(rowNode) : null;
+  });
+
+  React.useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      const { target } = event;
+
+      if (!(target instanceof Element)) return;
+      const rowEl = target.closest<HTMLTableRowElement>(
+        'tr[data-editor-node-key]'
+      );
+
+      if (rowEl && tableEl.contains(rowEl)) {
+        const key = rowEl.getAttribute(
+          'data-editor-node-key'
+        ) as NodeKey | null;
+
+        if (key) {
+          setHoveredRowKey((prev) => (prev === key ? prev : key));
+        }
+        return;
+      }
+      if (target.closest('[data-table-row-handle-slot="true"]')) {
+        return;
+      }
+      setHoveredRowKey((prev) => (prev === null ? prev : null));
+    };
+
+    const handlePointerLeave = () => {
+      setHoveredRowKey(null);
+    };
+
+    wrapperEl.addEventListener('pointermove', handlePointerMove, {
+      passive: true,
+    });
+    wrapperEl.addEventListener('pointerover', handlePointerMove, {
+      passive: true,
+    });
+    wrapperEl.addEventListener('pointerleave', handlePointerLeave);
+
+    return () => {
+      wrapperEl.removeEventListener('pointermove', handlePointerMove);
+      wrapperEl.removeEventListener('pointerover', handlePointerMove);
+      wrapperEl.removeEventListener('pointerleave', handlePointerLeave);
+    };
+  }, [tableEl, wrapperEl]);
+
+  const activeRowKey = isResizing
+    ? null
+    : (menuOpenRowKey ?? hoveredRowKey ?? selectedRowKey);
+  const activeRowElement = React.useMemo(() => {
+    if (!element || !activeRowKey) return null;
+
+    for (const child of element.children) {
+      if (ElementApi.isElement(child) && editor.key(child) === activeRowKey) {
+        return child as EditorElementProps<typeof TableRowPlugin>['element'];
+      }
+    }
+
+    return null;
+  }, [activeRowKey, editor, element]);
+
+  React.useLayoutEffect(() => {
+    const slotEl = rowHandleSlotRef.current;
+
+    if (!slotEl || !activeRowKey || !activeRowElement) return undefined;
+
+    const measure = () => {
+      const rows = contentRows(tableEl);
+      const rowEl = rows.find(
+        (candidate) =>
+          candidate.getAttribute('data-editor-node-key') === activeRowKey
+      );
+
+      if (!rowEl) {
+        slotEl.style.visibility = 'hidden';
+        return;
+      }
+      const wrapperRect = wrapperEl.getBoundingClientRect();
+      const rowRect = rowEl.getBoundingClientRect();
+
+      slotEl.style.top = `${rowRect.top - wrapperRect.top + rowRect.height / 2}px`;
+      slotEl.style.visibility = '';
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+
+    observer.observe(tableEl);
+    observer.observe(wrapperEl);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [activeRowElement, activeRowKey, element, tableEl, wrapperEl]);
 
   if (!element || readOnly) return null;
 
@@ -3970,6 +4193,7 @@ function ActivePassiveTableControls({
         tableNodeKey={tableNodeKey}
         tableRef={tableRef}
         wrapperRef={wrapperRef}
+        onMenuOpenChange={noopHandleMenuOpenChange}
         onResize={(resize) => {
           if (resize.rowIndex !== undefined) {
             applyRowResizeDom(resize.rowIndex, resize.height);
@@ -3983,11 +4207,33 @@ function ActivePassiveTableControls({
             );
           }
         }}
-        onResizeEnd={() => {}}
-        onResizeStart={() => {}}
+        onResizeEnd={() => {
+          setIsResizing(false);
+        }}
+        onResizeStart={() => {
+          setIsResizing(true);
+        }}
       >
         {null}
       </TableControls>
+      {activeRowElement && activeRowKey && (
+        <div
+          ref={rowHandleSlotRef}
+          className="pointer-events-auto absolute start-0 z-51 h-6 w-4 -translate-y-1/2"
+          data-table-row-handle-slot="true"
+          style={{ visibility: 'hidden' }}
+        >
+          <RowDragHandle
+            key={activeRowKey}
+            element={activeRowElement}
+            forceVisible={hoveredRowKey === activeRowKey}
+            rowSelected={selectedRowKey === activeRowKey}
+            onMenuOpenChange={(nextOpen) => {
+              setMenuOpenRowKey(nextOpen ? activeRowKey : null);
+            }}
+          />
+        </div>
+      )}
     </div>,
     wrapperEl
   );
@@ -3996,6 +4242,7 @@ function ActivePassiveTableControls({
 function TableActiveOverlay() {
   const editor = useEditor();
   const [active, setActive] = React.useState<{
+    initialHoveredRowKey: NodeKey | null;
     tableEl: HTMLTableElement;
     tableNodeKey: NodeKey;
     wrapperEl: HTMLDivElement;
@@ -4010,9 +4257,14 @@ function TableActiveOverlay() {
       const { target } = event;
 
       if (!(target instanceof Element)) return;
-      const tableEl = target.closest<HTMLTableElement>(
-        'table[data-table-passive="true"]'
-      );
+      const tableEl =
+        target.closest<HTMLTableElement>('table[data-table-passive="true"]') ??
+        target
+          .closest<HTMLDivElement>('[data-table-wrapper="true"]')
+          ?.querySelector<HTMLTableElement>(
+            ':scope > table[data-table-passive="true"]'
+          ) ??
+        null;
 
       if (!tableEl || !root.contains(tableEl)) return;
       const wrapperEl = tableEl.closest<HTMLDivElement>(
@@ -4024,10 +4276,18 @@ function TableActiveOverlay() {
       ) as NodeKey | null;
 
       if (!wrapperEl || !tableNodeKey) return;
+      const rowEl = target.closest<HTMLTableRowElement>(
+        'tr[data-editor-node-key]'
+      );
+      const initialHoveredRowKey =
+        rowEl && tableEl.contains(rowEl)
+          ? (rowEl.getAttribute('data-editor-node-key') as NodeKey | null)
+          : null;
+
       setActive((prev) =>
         prev?.tableNodeKey === tableNodeKey && prev.tableEl === tableEl
           ? prev
-          : { tableEl, tableNodeKey, wrapperEl }
+          : { initialHoveredRowKey, tableEl, tableNodeKey, wrapperEl }
       );
     };
 
@@ -4059,6 +4319,7 @@ function TableActiveOverlay() {
   return (
     <ActivePassiveTableControls
       key={active.tableNodeKey}
+      initialHoveredRowKey={active.initialHoveredRowKey}
       tableEl={active.tableEl}
       tableNodeKey={active.tableNodeKey}
       wrapperEl={active.wrapperEl}
