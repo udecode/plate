@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-focus-callout-workflow-action-input",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-focus-callout-workflow-action-input.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Focus the workflow action label input when opening the callout action form",
+  "targets": [
+    {
+      "name": "callout",
+      "files": ["apps/www/src/registry/components/editor/callout.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-callout-focus-workflow-action-label-980138a2",
+      "kind": "fix",
+      "summary": "Focus the workflow action label input when opening the callout action form",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["callout"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-focus-callout-workflow-action-input",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

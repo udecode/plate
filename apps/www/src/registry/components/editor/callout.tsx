@@ -339,6 +339,7 @@ export function CalloutElement(
   const actionCtx = React.useContext(CalloutActionContext);
   const hideAuthorChrome = readOnly || actionCtx?.mode === 'run';
   const [addingAction, setAddingAction] = React.useState(false);
+  const actionLabelInputRef = React.useRef<HTMLInputElement>(null);
   const { bodyRef, iconRef } = useCalloutFirstLineAlign(element.children[0]);
   const variant = element.variant
     ? VARIANT_BY_NAME.get(element.variant)
@@ -393,6 +394,7 @@ export function CalloutElement(
                 editor={editor}
                 element={element}
                 hideAuthorChrome={hideAuthorChrome}
+                labelInputRef={actionLabelInputRef}
                 setAddingAction={setAddingAction}
               />
             )}
@@ -406,6 +408,7 @@ export function CalloutElement(
           editor={editor}
           element={element}
           onAddAction={() => setAddingAction(true)}
+          onFocusActionInput={() => actionLabelInputRef.current?.focus()}
           variant={variant}
         />
       )}
@@ -471,6 +474,7 @@ function CalloutActionsSection({
   editor,
   element,
   hideAuthorChrome,
+  labelInputRef,
   setAddingAction,
 }: {
   actionCtx: CalloutActionContextValue | null;
@@ -479,6 +483,7 @@ function CalloutActionsSection({
   editor: EditorElementProps<typeof CalloutPlugin>['editor'];
   element: CalloutNode;
   hideAuthorChrome: boolean;
+  labelInputRef: React.RefObject<HTMLInputElement | null>;
   setAddingAction: (value: boolean) => void;
 }) {
   const sectionRef = React.useRef<HTMLDivElement>(null);
@@ -488,6 +493,12 @@ function CalloutActionsSection({
   const [pendingConfirmId, setPendingConfirmId] = React.useState<string | null>(
     null
   );
+
+  React.useEffect(() => {
+    if (addingAction && !hideAuthorChrome) {
+      labelInputRef.current?.focus();
+    }
+  }, [addingAction, hideAuthorChrome, labelInputRef]);
 
   const restoreActionFocus = (actionId: string) => {
     if (!hideAuthorChrome) {
@@ -745,6 +756,7 @@ function CalloutActionsSection({
           onSubmit={handleAddAction}
         >
           <input
+            ref={labelInputRef}
             aria-label="Action label"
             className="h-7 min-w-36 flex-1 rounded border bg-background px-2 text-xs"
             maxLength={MAX_ACTION_LABEL_LEN}
@@ -803,12 +815,14 @@ function CalloutAppearanceMenu({
   editor,
   element,
   onAddAction,
+  onFocusActionInput,
   variant,
 }: {
   actionsCount: number;
   editor: EditorElementProps<typeof CalloutPlugin>['editor'];
   element: CalloutNode;
   onAddAction: () => void;
+  onFocusActionInput: () => void;
   variant: CalloutVariant | undefined;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -922,8 +936,8 @@ function CalloutAppearanceMenu({
 
           <DropdownMenuSeparator />
           <DropdownMenuItem
+            finalFocus={onFocusActionInput}
             onSelect={() => {
-              picked.current = true;
               onAddAction();
               setOpen(false);
             }}
