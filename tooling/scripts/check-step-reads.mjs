@@ -513,31 +513,29 @@ const selectIncrementalSteps = (allKeyed, baseRef) => {
     );
     return allKeyed;
   }
+  const isStepRegistryFile = (file) =>
+    file === 'tooling/scripts/check.mjs' ||
+    /^tooling\/scripts\/check\/steps-(?!formal\.mjs$).+\.mjs$/u.test(file);
   const changedStepNames = new Set();
-  if (changed.includes('tooling/scripts/check.mjs')) {
-    const oldCheck = showAt(root, baseRef, 'tooling/scripts/check.mjs');
+  for (const stepFile of changed.filter(isStepRegistryFile)) {
+    const oldCheck = showAt(root, baseRef, stepFile);
     if (oldCheck.status !== 0) {
       console.info(
-        `[step-reads] tooling/scripts/check.mjs changed since ${baseRef}; tracing all ${allKeyed.length} keyed steps`
+        `[step-reads] ${stepFile} changed since ${baseRef}; tracing all ${allKeyed.length} keyed steps`
       );
       return allKeyed;
     }
-    const newCheck = readFileSync(
-      path.join(root, 'tooling/scripts/check.mjs'),
-      'utf-8'
-    );
+    const newCheck = readFileSync(path.join(root, stepFile), 'utf-8');
     const diffed = changedStepsInCheckMjs(oldCheck.stdout, newCheck);
     if (diffed === null) {
       console.info(
-        `[step-reads] shared logic in tooling/scripts/check.mjs changed since ${baseRef}; tracing all ${allKeyed.length} keyed steps`
+        `[step-reads] shared logic in ${stepFile} changed since ${baseRef}; tracing all ${allKeyed.length} keyed steps`
       );
       return allKeyed;
     }
     for (const name of diffed) changedStepNames.add(name);
   }
-  const otherChanged = changed.filter(
-    (file) => file !== 'tooling/scripts/check.mjs'
-  );
+  const otherChanged = changed.filter((file) => !isStepRegistryFile(file));
   const changedBasenames = new Set(
     otherChanged.map((file) => path.basename(file))
   );
