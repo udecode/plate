@@ -1544,6 +1544,24 @@ export const steps = [
     key: [],
   },
   {
+    name: 'change-requests-quorum-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:change-requests-quorum-invariants',
+    light: 'pnpm check:change-requests-quorum-invariants --light',
+    invariant:
+      'Multi-author either-or conflict algebra, A-B-C doc-order bulk resolve, standing Editing moves (MovedMember), 3-way ConflictHunk rebase, serverless Change Requests, and signed #30 did:key frontier/hash-pinned evaluateQuorum/evaluateSignedQuorum fail closed.',
+    fix: 'Fix packages/plitejs/src/authored/{conflicts,change-requests,quorum}.ts, tree/{marks,record,resolve}.ts, or diff/lib/conflict-hunks.ts; debug with pnpm check:change-requests-quorum-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/change-requests-quorum-invariants.ts',
+      'packages/plitejs/src/authored/',
+      'packages/plitejs/src/diff/',
+      'packages/plitejs/src/sync/wire/did-key.ts',
+      'packages/plitejs/src/sync/wire/coordinates.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'clipboard-invariants',
     cores: 1,
     private: true,

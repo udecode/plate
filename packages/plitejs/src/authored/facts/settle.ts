@@ -409,12 +409,16 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
     isEditingChange(changeOfLink(link)) &&
     !pass.liveLinkByRootWalk(node, site.root, link);
   const claims = claimsOf(node, facts);
+  const movedStanding = new Set(
+    members.flatMap((member) => (member.kind === 'moved' ? [member.of] : []))
+  );
   if (
     isText(node) &&
     claims.some(
       (mark) =>
         mark.kind === 'insert' &&
         mark.move !== undefined &&
+        !movedStanding.has(incarnationOf(mark)) &&
         outcomeOf(facts, mark) === 'reject'
     )
   ) {
@@ -431,19 +435,32 @@ const settleNode = (node: Node, pass: Pass, site: Site): Node | null => {
       : hasAcceptedInsert &&
         pass.liveLinkByRootWalk(node, site.root, member.follows));
   // An accepted insertion leaves the node, whether it is a claim or a member
-  // of the context the node rests on.
+  // of the context the node rests on. A rejected insertion whose content was
+  // moved in Editing also leaves the node while keeping the moved content.
   const inserts = claims.filter(
     (mark) => mark.kind === 'insert' && !follows(mark)
   );
-  const pendingInserts = inserts.filter(
-    (mark) => outcomeOf(facts, mark) !== 'accept'
-  );
+  const pendingInserts = inserts.filter((mark) => {
+    const out = outcomeOf(facts, mark);
+    return (
+      out !== 'accept' &&
+      !(out === 'reject' && movedStanding.has(incarnationOf(mark)))
+    );
+  });
   const insertsSettled = pendingInserts.length < inserts.length;
 
   for (const member of members) {
     if (member.kind === 'format' && dropped.has(member)) continue;
     if (follows(member) || member.kind === 'reserve' || member.kind === 'as') {
       kept.push(member);
+      continue;
+    }
+    if (member.kind === 'moved') {
+      if (facts.hasVerdict(member.of)) {
+        changed = true;
+      } else {
+        kept.push(member);
+      }
       continue;
     }
     if (member.kind === 'in' || member.kind === 'insert') {

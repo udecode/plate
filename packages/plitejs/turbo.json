@@ -477,7 +477,11 @@
     },
     "source-hash:partition:authored": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:diff", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:diff",
+        "source-hash:partition:sync",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/authored/**",
         "!src/**/*.spec.*",
@@ -863,7 +867,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
-        "source-hash:partition:sync",
         "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
@@ -926,7 +929,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
-        "source-hash:partition:sync",
         "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
@@ -1147,7 +1149,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
-        "source-hash:partition:react",
         "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
@@ -1177,7 +1178,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
-        "source-hash:partition:sync",
         "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
@@ -1497,7 +1497,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:testing",
-        "source-hash:partition:timeline",
         "source-hash:test-harness"
       ],
       "inputs": [

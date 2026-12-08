@@ -84,10 +84,19 @@ export type AsMember = Readonly<{
  */
 export type SplitEnd = MarkBase & Readonly<{ key: string; kind: 'end' }>;
 
+/**
+ * Records that an Editing write moved a node carrying another author's pending
+ * insertion (`of` = incarnation key of that insertion). It claims nothing;
+ * rejecting the referenced insertion leaves the moved content in place and
+ * sweeps this member, and review cards report the Editing mover(s).
+ */
+export type MovedMember = MarkBase & Readonly<{ kind: 'moved'; of: string }>;
+
 export type AuthoredMember =
   | AsMember
   | AuthoredMark
   | HeldDeletion
+  | MovedMember
   | ReserveMember
   | RestsOn
   | SplitEnd;
@@ -385,9 +394,28 @@ const isRestsOn = (value: unknown): value is RestsOn =>
 export const isClaim = (member: AuthoredMember): member is AuthoredMark =>
   member.kind !== 'in' &&
   member.kind !== 'held' &&
+  member.kind !== 'moved' &&
   member.kind !== 'reserve' &&
   member.kind !== 'as' &&
   member.kind !== 'end';
+
+export const movedMemberOf = ({
+  at,
+  author,
+  change,
+  inc,
+  of,
+}: MarkBase & Readonly<{ of: string }>): MovedMember => ({
+  at,
+  author,
+  change,
+  ...(inc === undefined ? {} : { inc }),
+  kind: 'moved',
+  of,
+});
+
+export const isMovedMember = (member: AuthoredMember): member is MovedMember =>
+  member.kind === 'moved';
 
 export const splitEndOf = ({
   at,
@@ -615,6 +643,7 @@ export const parseMember = (value: unknown): AuthoredMember | null => {
       (typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 0)) ||
     typeof kind !== 'string' ||
     (kind !== 'held' &&
+      kind !== 'moved' &&
       kind !== 'reserve' &&
       kind !== 'end' &&
       !ELEMENT_KINDS.has(kind as AuthoredMarkKind))
@@ -626,6 +655,14 @@ export const parseMember = (value: unknown): AuthoredMember | null => {
       value.key.length > 0 &&
       Object.keys(value).length === 5 + (inc === undefined ? 0 : 1)
       ? (value as SplitEnd)
+      : null;
+  }
+  if (kind === 'moved') {
+    return typeof value.of === 'string' &&
+      value.of.length > 0 &&
+      isEditingChange(change) &&
+      Object.keys(value).length === 5 + (inc === undefined ? 0 : 1)
+      ? (value as MovedMember)
       : null;
   }
   if (kind === 'reserve') {
@@ -790,6 +827,7 @@ const visitMarks = (
 
         if (
           isEditingChange(member.change) &&
+          member.kind !== 'moved' &&
           !STORED_EDITING_KINDS.has(member.kind) &&
           !follows &&
           !stacked
@@ -799,10 +837,18 @@ const visitMarks = (
             at
           );
         }
+        if (member.kind === 'moved' && !isEditingChange(member.change)) {
+          throw new AuthoredMarkError(
+            'Only an Editing write may store a moved member.',
+            at
+          );
+        }
         if (follows && isText) {
           throw new AuthoredMarkError('Only a block follows a join.', at);
         }
-        if (member.kind === 'reserve' || member.kind === 'end') {
+        if (member.kind === 'moved') {
+          // Valid on both elements and text leaves.
+        } else if (member.kind === 'reserve' || member.kind === 'end') {
           if (isText) {
             throw new AuthoredMarkError(
               member.kind === 'end'

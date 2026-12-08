@@ -154,6 +154,42 @@ Pass `cascade: true` on `at`, `changes`, or `groups` to decide required same-aut
 
 `groups(query?)` returns card summaries in document order: `id`, `authorId`, `createdAt`, `changeCount`, and `revision`. Omit `at` to read every pending card across the document, or pass `{ at?, authorId? }` to narrow by place or author. A card's ID is its oldest change. `groupOf(changeId)` returns the card that holds a change, and `changes({ group: card.id })` pages its changes. `groupDetails(changeId, { limit })` reads a card's first `limit` changes and their parts as a review card shows them (`content`, `move`, `boundary`, `enclosure`, `grid`, and merged `properties`). Paired move suggestions stamp a shared `move` token onto their `delete` and `insert` marks and classify as `{ kind: 'move', content, from, fromRoot, to, toRoot }` (preserving unique element IDs on accept and leaving zero stray `held` marks on reject). For any element whose schema declares `structure: { kind: 'grid' }`, `details` and `groupDetails` emit `{ kind: 'grid', action, count, path, type, unit }` (`action: 'insert' | 'delete' | 'move' | 'merge' | 'split'`, `unit: 'grid' | 'row' | 'column' | 'cell'`) for whole-grid, whole-row, whole-column, row/column move (including column moves around non-crossing spans), and stored-rectangular whole-band cell merge/split changes (folding a column change's matching structural column-size splice into the same part and suppressing inner grid parts already covered by an outer same-action mark in the card), while partial columns and arbitrary resizes fall back to raw content and property parts. A deletion that ends one change and a touching insertion that starts the next read as one `replace` when neither node is the other or holds it, and property changes with the same `before` and the same `after` read as one part. A card decision reads as `stale` once the card's ID or revision moved. `view.api.authored.subscribeChanges(listener)` passes `{ blocks, changed, groups, removed }` for each commit that changes the review; call `read.authored.outcome(id)` for each ID in `delta.removed` to distinguish accepted, rejected, and withdrawn changes. `blocks` names the view's top-level blocks whose reads may differ, which are each block a change reached or left and each block holding a change whose card ID changed. A change to a card's summary alone names no block, so a copy of its `changeCount` or `revision` held per block can trail until it reads again.
 
+## Conflict resolution and standing moves
+
+Read competing cross-author pending suggestions in document order with `editor.read.authored.conflicts(query?)` (`{ changeId?, groupId? }`). Each `AuthoredConflict` names `changeIds` in document order (`changeIds[0]` precedes `changeIds[1]`), `authorIds`, and `kind` (`'content-overlap' | 'move-overlap' | 'format-overlap' | 'structure-overlap'`). Same-author edits, causal nested insertions, adjacent insertions, plain deletions, stacked format tags, and equal-value formats do not conflict.
+
+`update.authored.decide` accepts `onConflict?: 'either-or' | 'block'` (default `'either-or'`):
+
+- Accepting one side of an incompatible text or move pair automatically rejects the competing side in the same atomic commit and reports dropped partners in `result.dropped` (`readonly AuthoredDroppedChange[]`). Undo or `api.authored.rewind()` reverses both the accept and the drop together.
+- Bulk `all: true` accepts resolve conflict graphs (including `A ~ B ~ C` chains) in document order, keeping the first non-conflicting changes and dropping competing partners.
+- Explicitly accepting both sides of a conflict pair, or passing `onConflict: 'block'`, returns `status: 'blocked'` with dry-run verified `options` (`{ kind: 'pick-one', winnerId, droppedIds }` or `{ kind: 'together', decisions }`).
+
+Moving another author's pending insertion in Editing mode attaches an Editing-owned move record so the move stands: rejecting that author's suggestion leaves the moved content at its new position, and `read.authored.details(id).movedInEditing` / `read.authored.groupDetails(id).movedInEditing` list the moving authors.
+
+## Change requests and signed approval quorums
+
+Install `authoredChangeRequestRecords` alongside `authoredRecords` and `authored()` to track GitHub-PR-style Change Requests (`'change-requests'`) and signed approval attestations (`'change-request-approvals'`) inside the document without external infrastructure:
+
+```tsx
+import {
+  authored,
+  authoredChangeRequestRecords,
+  authoredRecords,
+  detectChangeRequestConflicts,
+  evaluateSignedChangeRequestQuorum,
+  mergeSignedChangeRequest,
+  openChangeRequest,
+  recordChangeRequestApproval,
+  signApprovalAttestation,
+} from 'plitejs/authored';
+```
+
+- `openChangeRequest` binds a non-empty list of pending change IDs (enforcing single-request ownership across open requests) and records record-stripped digests (`baseDigest`, `headDigest`, `touchedDigest`, `touchedPaths`) via `computeChangeRequestDigests`.
+- `detectChangeRequestConflicts` reports conflicts on the later open Change Request (`ownerToResolve`, `conflictsWithRequestId`, `conflictingChangeIds`, `partnerChangeIds`) so the later author resolves them.
+- `mergeChangeRequest` and `mergeSignedChangeRequest` verify conflicts and (when a policy is supplied) approval quorum, decide only the request's claimed changes with `onConflict: 'block'`, and derive `'merged'` status from `authored-verdicts`.
+- `rebaseChangeRequestBranch` from `plitejs/diff` rebases a branch snapshot against current head through `merge()` and returns `'rebased'` (`PreparedDiff`), `'conflicted'` (`preview` plus semantic `ConflictHunk`s), or `'blocked'`.
+- `signApprovalAttestation`, `verifyApprovalAttestation`, `evaluateQuorum`, and `evaluateSignedQuorum` implement deterministic `#30` `did:key` Ed25519 approval quorums pinned to `documentId`, `targetId`, `contentDigest`, `policyDigest`, optional `frontiers` and `epoch`, and sequential `priorStageDigest`. Unrelated record writes do not stale a request's `touchedDigest`; editing content under the request invalidates prior approvals. Quorum evaluation enforces distinct-actor bipartite owner matching, subtree `paths` patterns, persistent `request-changes` vetoes, expiration (`expiresAt`), and Separation of Duties (`forbidSelfApproval`, `forbidLastPusherApproval`).
+
 ## Local history
 
 Use local undo and redo from `plitejs/history` for interaction history. They can reverse an authored transaction and restore its mapped selection, but they do not act as collaborative review decisions.
@@ -181,14 +217,18 @@ Install `sync` from `plitejs/sync` on every peer and install `authored` on the s
 | `read.authored.groupOf(changeId)` | Read the card that holds a change. |
 | `read.authored.groupMembers(changeId)` | Read the member summaries of the card that holds a change. |
 | `read.authored.groupDetails(changeId, options?)` | Read a card's changes and parts as a review card shows them. |
+| `read.authored.conflicts(query?)` | Read cross-author pending conflicts in document order, optionally filtered by `{ changeId?, groupId? }`. |
 | `read.authored.outcome(id, incarnation?)` | Read whether a change id is `'pending'`, `'accepted'`, `'rejected'`, `'contested'`, or `null`. |
 | `read.authored.gridLocked(node)` | Return whether a grid element holds a pending structural or format suggestion that locks grid resizing. |
 | `read.authored.reviewOf(node)` | Read a stored node's pending marks. |
-| `update.authored.decide(decision)` | Accept or reject changes, cards, `{ action, at, authorId? }`, or `{ action, all: true, authorId? }`; pass `cascade: true` on `at`, `changes`, or `groups` to include required same-author dependencies atomically. |
+| `update.authored.decide(decision)` | Accept or reject changes, cards, `{ action, at, authorId? }`, or `{ action, all: true, authorId? }`; supports `onConflict?: 'either-or' \| 'block'` and `cascade: true` on `at`, `changes`, or `groups`, returning `dropped` partners on either-or accepts and verified `options` on blocks. |
 | `update.authored.withdraw(changes)` | Remove the writing view's author's own pending changes and record no decision. |
 | `api.authored.proposeComparison(input)` | Import a `plitejs/diff` comparison (or selected `groupIds`) as one proposal (`granularity: 'document'`) or one per changed top-level block (`granularity: 'block'`). |
 | `api.authored.setView(policy)` | Set one view's authored policy. |
 | `api.authored.subscribeChanges(listener)` | Receive one delta for each commit that changes the review. |
 | `api.authored.subscribeRefusals(listener)` | Receive each proposal write or view switch the editor refused. |
 | `authoredRecords` | Schema record set definitions used by `authored()` for review contexts, events, verdicts, and metadata. |
+| `authoredChangeRequestRecords` | Opt-in mutable record set definitions for serverless Change Requests (`'change-requests'`) and approval attestations (`'change-request-approvals'`). |
+| `openChangeRequest` / `mergeChangeRequest` / `mergeSignedChangeRequest` | Open, inspect, conflict-check (`detectChangeRequestConflicts`), and merge Change Requests (use `rebaseChangeRequestBranch` from `plitejs/diff` for branch rebases). |
+| `evaluateQuorum` / `evaluateSignedQuorum` / `signApprovalAttestation` | Evaluate and verify `#30` `did:key` Ed25519 content-hash and frontier-pinned multi-stage approval quorums. |
 | `isAuthoredRefusal(value)` | Type guard identifying an `AuthoredRefusal` from `editor.update.result()` or `subscribeRefusals`. |

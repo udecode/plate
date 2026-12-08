@@ -227,6 +227,11 @@ import {
   proposeAuthoredComparison,
 } from './comparison';
 import {
+  detectAuthoredConflicts,
+  hasPotentialEitherOrConflict,
+  resolveConflictBatch,
+} from './conflicts';
+import {
   claimOf,
   coveredDeletionsOf,
   decide,
@@ -354,12 +359,16 @@ import {
 } from './tree/resolve';
 import { spareBlock, spareRoot } from './tree/spare-lines';
 import type {
+  AuthoredBlockResolutionOption,
   AuthoredChange,
   AuthoredChangeDetails,
   AuthoredChangeGroup,
   AuthoredChangeMember,
   AuthoredChangesDelta,
+  AuthoredConflict,
+  AuthoredConflictPolicy,
   AuthoredDecision,
+  AuthoredDroppedChange,
   AuthoredGroupDetails,
   AuthoredGroupQuery,
   AuthoredOptions,
@@ -437,6 +446,13 @@ type AuthoredRead = {
    * no matching decision step sits on the undo stack.
    */
   canRewind: (target?: AuthoredRewindTarget) => boolean;
+  /**
+   * Cross-author either-or conflict pairs in canonical document order.
+   * Optionally filter to conflicts touching one `changeId` or card `groupId`.
+   */
+  conflicts: (
+    query?: Readonly<{ changeId?: string; groupId?: string }>
+  ) => readonly AuthoredConflict[];
   /**
    * Verified top-level blocks of the active view (composed through active
    * preview and `EditorLens`) showing a pending change, card/group, or stored
@@ -1907,8 +1923,13 @@ export const createAuthoredPlugin = (
     }
     let anyCascade = false;
     let allContributingCascade = true;
+    const explicitAcceptIds = new Set<string>();
+    let onConflict: AuthoredConflictPolicy = 'either-or';
 
     for (const decision of decisionList) {
+      if (decision.onConflict === 'block') {
+        onConflict = 'block';
+      }
       let decided: readonly string[];
 
       if (decision.all === true) {
@@ -1975,10 +1996,16 @@ export const createAuthoredPlugin = (
         allContributingCascade &&= entryCascades;
       }
 
+      const isExplicitSingle =
+        decision.all !== true &&
+        decision.at === undefined &&
+        decision.action === 'accept';
+
       for (const id of decided) {
         conflicting ||=
           (actions.get(id) ?? decision.action) !== decision.action;
         actions.set(id, decision.action);
+        if (isExplicitSingle) explicitAcceptIds.add(id);
       }
     }
 
@@ -2060,6 +2087,78 @@ export const createAuthoredPlugin = (
       return [...ordered, ...[...combined].filter((id) => !seen.has(id))];
     };
 
+    let dropped: readonly AuthoredDroppedChange[] = [];
+
+    const acceptIds = !withdraws
+      ? [...actions.entries()]
+          .filter(([, action]) => action === 'accept')
+          .map(([id]) => id)
+      : [];
+
+    if (acceptIds.length > 0 && hasPotentialEitherOrConflict(book, acceptIds)) {
+      const conflicts = detectAuthoredConflicts(book, value);
+
+      if (conflicts.length > 0) {
+        const pendingOrder = new Map<string, number>();
+        let orderIdx = 0;
+
+        for (const id of book.idsFrom({})) {
+          pendingOrder.set(id, orderIdx);
+          orderIdx += 1;
+        }
+
+        const resolvedBatch = resolveConflictBatch({
+          actions,
+          conflicts,
+          explicitAcceptIds,
+          onConflict,
+          pendingOrder,
+        });
+
+        if (resolvedBatch.kind === 'blocked') {
+          const verifiedOptions: AuthoredBlockResolutionOption[] = [];
+
+          for (const option of resolvedBatch.options) {
+            if (option.kind !== 'pick-one') continue;
+            const dryActions = new Map<string, 'accept' | 'reject'>([
+              [option.winnerId, 'accept'],
+              ...option.droppedIds.map((id) => [id, 'reject'] as const),
+            ]);
+            const dryOutcome = decide(
+              value,
+              {
+                actions: dryActions,
+                token: () => '__dry_run__',
+                withdraws: false,
+              },
+              site
+            );
+
+            if (dryOutcome.status === 'decided') {
+              verifiedOptions.push(option);
+            }
+          }
+
+          return {
+            result: {
+              ids: initialIds,
+              ...(verifiedOptions.length > 0
+                ? { options: Object.freeze(verifiedOptions) }
+                : {}),
+              status: 'blocked',
+              with: resolvedBatch.withIds,
+            },
+          };
+        }
+
+        actions.clear();
+        for (const [id, act] of resolvedBatch.actions) {
+          actions.set(id, act);
+        }
+        ({ dropped } = resolvedBatch);
+      }
+    }
+
     let outcome = decide(value, { actions, token: nextToken, withdraws }, site);
 
     if (cascadeTarget !== null) {
@@ -2093,11 +2192,68 @@ export const createAuthoredPlugin = (
     });
 
     if (outcome.status === 'blocked') {
+      const withIds = orderedBlockers(outcome.with);
+      const verifiedOptions: AuthoredBlockResolutionOption[] = [];
+
+      if (!withdraws && withIds.length > 0) {
+        const requestedActions = new Set(actions.values());
+
+        if (requestedActions.size === 1) {
+          const commonAction = [...requestedActions][0];
+          const candidateActions = new Map(actions);
+          let currentWith = withIds;
+          let candidateStatus: 'blocked' | 'decided' | 'invalid' = 'blocked';
+
+          for (let hop = 0; hop < 8 && currentWith.length > 0; hop += 1) {
+            let addedAny = false;
+
+            for (const blockerId of currentWith) {
+              if (!candidateActions.has(blockerId)) {
+                candidateActions.set(blockerId, commonAction);
+                addedAny = true;
+              }
+            }
+            if (!addedAny) break;
+
+            const dry = decide(
+              value,
+              {
+                actions: candidateActions,
+                token: () => '__dry_run__',
+                withdraws: false,
+              },
+              site
+            );
+
+            candidateStatus = dry.status;
+            if (dry.status !== 'blocked') break;
+            currentWith = dry.with;
+          }
+
+          if (candidateStatus === 'decided') {
+            verifiedOptions.push(
+              Object.freeze({
+                decisions: Object.freeze([
+                  Object.freeze({
+                    action: commonAction,
+                    ids: Object.freeze([...candidateActions.keys()]),
+                  }),
+                ]),
+                kind: 'together',
+              })
+            );
+          }
+        }
+      }
+
       return {
         result: {
           ids: initialIds,
+          ...(verifiedOptions.length > 0
+            ? { options: Object.freeze(verifiedOptions) }
+            : {}),
           status: 'blocked',
-          with: orderedBlockers(outcome.with),
+          with: withIds,
         },
       };
     }
@@ -2129,7 +2285,11 @@ export const createAuthoredPlugin = (
 
     return {
       change,
-      result: { ids: [...outcome.decided], status: 'applied' },
+      result: {
+        ...(dropped.length > 0 ? { dropped } : {}),
+        ids: [...outcome.decided],
+        status: 'applied',
+      },
       settles: settlesTextAlone(
         value,
         change,
@@ -2738,6 +2898,17 @@ export const createAuthoredPlugin = (
         });
 
         return roots !== null && roots !== 'broken' && roots !== 'blocked';
+      },
+      conflicts: (
+        query?: Readonly<{ changeId?: string; groupId?: string }>
+      ): readonly AuthoredConflict[] => {
+        const stored = storedValue(editor);
+
+        return detectAuthoredConflicts(
+          changesOf(editor, stored),
+          stored,
+          query
+        );
       },
       viewBlocks: (
         target: AuthoredViewBlockTarget

@@ -9,7 +9,7 @@ import {
 } from '../../core/change/document-change';
 import type { DocumentIndex } from '../../core/change/document-index';
 import { keptRunsOf, type RootChange } from '../../core/change/root-change';
-import type { JsonEditorValue } from '../../core/change/tokens';
+import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
 import { canonicalJsonKey } from '../../core/change/transform';
 import { touchedDeltaKeys } from '../../core/change/v4/record-steps';
 import { V4_REGISTER_SET } from '../../core/change/v4/types';
@@ -32,8 +32,10 @@ import {
   AuthoredMarkError,
   type HeldDeletion,
   isKeyedSplit,
+  isMovedMember,
   isSplitEnd,
   type MarkBase,
+  type MovedMember,
   parseMember,
   readMembers,
   type ReserveMember,
@@ -165,6 +167,11 @@ export type AuthoredWrite =
       kind: 'end';
       op: 'drop' | 'move' | 'put' | 'stay';
       placed: boolean;
+    }>
+  | Readonly<{
+      kind: 'moved-standing';
+      moved: MovedMember;
+      op: 'drop' | 'put';
     }>
   | (RecordWrite<'context', ContextRecord> &
       Readonly<{
@@ -820,6 +827,7 @@ export const authoredWritesOf = ({
   const recordedBases: MarkBase[] = [];
   const linesLeft = new Map<string, LineLeft>();
   let touchesEnds = false;
+  let touchesMoved = false;
   const vouchers = new Map<string, Voucher[]>();
   const struckVouchers = new Map<string, Voucher[]>();
   const vouched = new Map<string, readonly string[]>();
@@ -1243,6 +1251,7 @@ export const authoredWritesOf = ({
             headClaims.add(claimKeyOf(claim));
           }
           if (membersIn(node).some(isSplitEnd)) touchesEnds = true;
+          if (membersIn(node).some(isMovedMember)) touchesMoved = true;
         }
 
         if (!overlaps(removedAt, entry.from, entry.to)) continue;
@@ -1521,6 +1530,7 @@ export const authoredWritesOf = ({
         const node = result.index.node(entry.path);
 
         if (parsedMembersOf(node).some(isSplitEnd)) touchesEnds = true;
+        if (parsedMembersOf(node).some(isMovedMember)) touchesMoved = true;
         for (const claim of ownClaimsOf(node, resultFacts)) {
           resultClaims.set(claimKeyOf(claim), claim);
         }
@@ -2066,6 +2076,55 @@ export const authoredWritesOf = ({
     })
   );
 
+  const movedStandingWrites = (): readonly AuthoredWrite[] => {
+    if (!touchesMoved) return [];
+
+    const collect = (doc: JsonEditorValue) => {
+      const counts = new Map<string, { count: number; moved: MovedMember }>();
+      const visit = (nodes: readonly JsonNode[]) => {
+        for (const node of nodes) {
+          for (const member of membersIn(node)) {
+            if (!isMovedMember(member)) continue;
+            const key = canonicalJsonKey(member);
+            const entry = counts.get(key);
+            if (entry) {
+              entry.count += 1;
+            } else {
+              counts.set(key, { count: 1, moved: member });
+            }
+          }
+          if (node.children) visit(node.children);
+        }
+      };
+
+      visit(doc.children);
+      for (const rootNodes of Object.values(doc.roots ?? {})) {
+        visit(rootNodes);
+      }
+
+      return counts;
+    };
+
+    const beforeMoved = collect(before);
+    const afterMoved = collect(after);
+    const out: AuthoredWrite[] = [];
+
+    for (const [key, { count, moved }] of afterMoved) {
+      const prev = beforeMoved.get(key)?.count ?? 0;
+      for (let i = prev; i < count; i += 1) {
+        out.push({ kind: 'moved-standing', moved, op: 'put' });
+      }
+    }
+    for (const [key, { count, moved }] of beforeMoved) {
+      const next = afterMoved.get(key)?.count ?? 0;
+      for (let i = next; i < count; i += 1) {
+        out.push({ kind: 'moved-standing', moved, op: 'drop' });
+      }
+    }
+
+    return out;
+  };
+
   return {
     claims: [...resultClaims.values(), ...recordedBases],
     moved: [...removed].flatMap(([key, writes]) =>
@@ -2084,6 +2143,7 @@ export const authoredWritesOf = ({
             results,
           })
         : []),
+      ...movedStandingWrites(),
       ...verdicts,
       ...landed,
       ...meta,

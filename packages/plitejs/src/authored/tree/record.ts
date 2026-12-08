@@ -85,6 +85,8 @@ import {
   isKeyedSplit,
   isSplitEnd,
   joinedOf,
+  type MovedMember,
+  movedMemberOf,
   readAuthoredMarks,
   readMembers,
   type SplitEnd,
@@ -3121,6 +3123,44 @@ class RootRecorder {
     }
   }
 
+  private withEditingMovedMembers(props: Props): Props {
+    if (!this.isEditing) return props;
+
+    const editingBase = this.options.markOf('insert');
+    const marks = this.marks(props);
+    const existing = readMembers(props);
+    const existingKeys = new Set(
+      existing.flatMap((member) =>
+        member.kind === 'moved' ? [`${member.author}:${member.of}`] : []
+      )
+    );
+    const added: MovedMember[] = [];
+
+    for (const mark of marks) {
+      if (mark.kind !== 'insert') continue;
+      if (mark.author === editingBase.author || isEditingChange(mark.change)) {
+        continue;
+      }
+      const of = incarnationOf(mark);
+      const key = `${editingBase.author}:${of}`;
+
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      added.push(
+        movedMemberOf({
+          at: editingBase.at,
+          author: editingBase.author,
+          change: editingBase.change,
+          of,
+        })
+      );
+    }
+
+    return added.length > 0
+      ? withMembers(props, [...existing, ...added])
+      : props;
+  }
+
   private storedMove(
     from: number,
     to: number,
@@ -3138,11 +3178,9 @@ class RootRecorder {
         withoutLinkOutsideCopy(each, EMPTY_LINKS)
       );
       const changed = stripped.some((mark, index) => mark !== marks[index]);
+      const baseProps = changed ? this.withMarks(props, stripped) : props;
 
-      return openToken(
-        token.nodeKind,
-        changed ? this.withMarks(props, stripped) : props
-      );
+      return openToken(token.nodeKind, this.withEditingMovedMembers(baseProps));
     });
   }
 
@@ -4311,14 +4349,16 @@ class RootRecorder {
       token.kind === 'open'
         ? openToken(
             token.nodeKind,
-            this.withMarks(withoutSpares(token.props), [
-              ...this.withoutCuts(token.props).map((each) =>
-                editingCopyKeepsLinks
-                  ? each
-                  : withoutLinkOutsideCopy(each, copied)
-              ),
-              mark,
-            ])
+            this.withEditingMovedMembers(
+              this.withMarks(withoutSpares(token.props), [
+                ...this.withoutCuts(token.props).map((each) =>
+                  editingCopyKeepsLinks
+                    ? each
+                    : withoutLinkOutsideCopy(each, copied)
+                ),
+                mark,
+              ])
+            )
           )
         : token
     );

@@ -653,6 +653,11 @@ const RULES: { [K in OrdinaryKind]: Rule<K> } = {
       (claim.kind !== 'insert' || underOwnInsertion(was, judge)),
   },
   end: { editing: endPlaced, own: endPlaced },
+  'moved-standing': {
+    editing: ({ moved, op }, judge) =>
+      op === 'drop' || (isOwn(moved, judge) && isEditingChange(moved.change)),
+    own: NEVER,
+  },
   event: {
     editing: (write, judge) =>
       eventWriteCovered(write, judge) &&

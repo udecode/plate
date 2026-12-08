@@ -1458,8 +1458,17 @@ const resolveIn = (
     standingClaimsOf(node, facts, dependencies).filter(
       (mark) => mark.kind !== 'joined'
     );
+  const isMovedStanding = (node: unknown, mark: AuthoredMark) =>
+    mark.kind === 'insert' &&
+    readMembers(node).some(
+      (member) => member.kind === 'moved' && member.of === incarnationOf(mark)
+    );
+  const removesOn = (node: unknown, mark: AuthoredMark, result: Result) =>
+    removes(mark, result) && !isMovedStanding(node, mark);
   const isInserted = (node: unknown) =>
-    pending(node).some((mark) => mark.kind === 'insert');
+    pending(node).some(
+      (mark) => mark.kind === 'insert' && !isMovedStanding(node, mark)
+    );
   const keepsRejectedDeletion = (mark: AuthoredMark) =>
     stores &&
     !withdraws &&
@@ -1488,6 +1497,17 @@ const resolveIn = (
         return resting.length > 0 && contextIntact ? [member] : [];
       }
       if (member.kind === 'end') return endStands(member) ? [member] : [];
+      if (member.kind === 'moved') {
+        if (!stores) return [];
+        const stillPending = pendingMarks.some(
+          (mark) =>
+            mark.kind === 'insert' &&
+            incarnationOf(mark) === member.of &&
+            decisionOf(mark) === 'keep'
+        );
+
+        return stillPending ? [member] : [];
+      }
 
       if (isJoinAside(facts, member)) return stores ? [member] : [];
 
@@ -1766,7 +1786,7 @@ const resolveIn = (
           (mark.kind === 'insert' || mark.kind === 'delete') &&
           !isEditingChange(mark.change)
       ) &&
-      !pending(next).some((mark) => removes(mark, resultOf(mark))) &&
+      !pending(next).some((mark) => removesOn(next, mark, resultOf(mark))) &&
       pending(next).some(
         (mark) =>
           mark.kind === 'join' &&
@@ -1781,12 +1801,14 @@ const resolveIn = (
 
     if (value === undefined) {
       value =
-        pending(node).some((mark) => removes(mark, resultOf(mark))) &&
+        pending(node).some((mark) => removesOn(node, mark, resultOf(mark))) &&
         !(
           isTextBlock(node) &&
           keptForPendingJoin(
             node,
-            pending(node).filter((mark) => removes(mark, resultOf(mark)))
+            pending(node).filter((mark) =>
+              removesOn(node, mark, resultOf(mark))
+            )
           )
         );
       ownRemovalMemo.set(node, value);
@@ -2327,7 +2349,7 @@ const resolveIn = (
       (node) =>
         pending(node).some(
           (mark) =>
-            removes(mark, resultOf(mark)) &&
+            removesOn(node, mark, resultOf(mark)) &&
             (mark.kind !== 'delete' || deletesBeforeJoin(mark, join, facts))
         ),
       gridPart
@@ -2370,8 +2392,9 @@ const resolveIn = (
     (node) =>
       pending(node).some(
         (mark) =>
-          removes(mark, decisionOf(mark)) ||
+          removesOn(node, mark, decisionOf(mark)) ||
           ((mark.kind === 'insert' || mark.kind === 'delete') &&
+            !isMovedStanding(node, mark) &&
             decisionOf(mark) === 'keep')
       ),
     wholeGridPart
@@ -2719,7 +2742,7 @@ const resolveIn = (
       : null;
     const rejoins = (candidate: Node) => {
       const removing = pending(candidate).filter((mark) =>
-        removes(mark, resultOf(mark))
+        removesOn(candidate, mark, resultOf(mark))
       );
 
       return (

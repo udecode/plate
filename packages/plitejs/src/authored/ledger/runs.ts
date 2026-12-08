@@ -39,6 +39,7 @@ import {
   followsOf,
   isAuthoredSetValued,
   isKeyedSplit,
+  isMovedMember,
   isSplitEnd,
   readAuthoredMarks,
   readMembers,
@@ -261,7 +262,7 @@ export const combineFacts = (
     settles,
     ownsFirstLine:
       opensWithStructure ||
-      (members.every(isSplitEnd) &&
+      (members.every((member) => isSplitEnd(member) || isMovedMember(member)) &&
         keepsLine.accepted &&
         keepsLine.proposed &&
         settles),

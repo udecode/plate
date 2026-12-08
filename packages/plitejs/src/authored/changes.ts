@@ -19,6 +19,7 @@ import { classifyGridParts } from './tree/grid';
 import {
   type AuthoredMark,
   AUTHORED_MARKS_KEY,
+  isMovedMember,
   isSplitEnd,
   moveOf,
   readMembers,
@@ -396,6 +397,7 @@ const formatReadOf = (
   const relevantOwnMembers = readMembers(node).filter(
     (member) =>
       !isSplitEnd(member) &&
+      !isMovedMember(member) &&
       (member.kind !== 'format' ||
         member.key === mark.key ||
         member.key === 'type')
@@ -493,7 +495,9 @@ const revisionOf = (
 // its decision as it was.
 const unorderedShapeOf = (node: Node): string => {
   const { children, ...own } = node;
-  const kept = readMembers(own).filter((member) => !isSplitEnd(member));
+  const kept = readMembers(own).filter(
+    (member) => !isSplitEnd(member) && !isMovedMember(member)
+  );
 
   return JSON.stringify([
     Object.entries(own).flatMap(([key, value]) =>
@@ -1363,6 +1367,29 @@ const foldParts = (index: AuthoredChangeLookup, ids: readonly string[]) => {
   return parts;
 };
 
+const movedInEditingAuthorsOf = (
+  index: AuthoredChangeLookup,
+  ids: readonly string[]
+): readonly string[] => {
+  const authors = new Set<string>();
+
+  for (const id of ids) {
+    const list = index.occurrences.get(id);
+    if (!list) continue;
+    const incarnations = new Set(list.map(({ mark }) => incarnationOf(mark)));
+
+    for (const { node } of list) {
+      for (const member of readMembers(node)) {
+        if (isMovedMember(member) && incarnations.has(member.of)) {
+          authors.add(member.author);
+        }
+      }
+    }
+  }
+
+  return [...authors].sort();
+};
+
 export const readAuthoredDetails = (
   index: AuthoredChangeLookup,
   id: string
@@ -1371,8 +1398,13 @@ export const readAuthoredDetails = (
 
   if (!change) return null;
 
+  const movedInEditing = movedInEditingAuthorsOf(index, [id]);
+
   return Object.freeze({
     change,
+    ...(movedInEditing.length > 0
+      ? { movedInEditing: Object.freeze(movedInEditing) }
+      : {}),
     parts: Object.freeze(foldParts(index, [id])),
   });
 };
@@ -1398,8 +1430,13 @@ export const readAuthoredGroupDetails = (
     parts.push({ after, before, kind: 'properties' });
   }
 
+  const movedInEditing = movedInEditingAuthorsOf(index, ids);
+
   return Object.freeze({
     changes: Object.freeze(ids.flatMap((id) => index.changes.get(id) ?? [])),
+    ...(movedInEditing.length > 0
+      ? { movedInEditing: Object.freeze(movedInEditing) }
+      : {}),
     parts: Object.freeze(parts),
   });
 };

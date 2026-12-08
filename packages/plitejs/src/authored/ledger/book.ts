@@ -101,6 +101,7 @@ const namedBy = (node: unknown, facts: ReviewFacts, named: Set<string>) => {
     // values belong to no change, and a split's end leaves the card to its
     // split.
     if (
+      member.kind === 'moved' ||
       member.kind === 'reserve' ||
       member.kind === 'as' ||
       member.kind === 'end'

@@ -417,6 +417,10 @@ export const commitAuthoredActors = (
         actors.add(write.end.author);
         break;
       }
+      case 'moved-standing': {
+        actors.add(write.moved.author);
+        break;
+      }
       case 'landed':
       case 'external-record': {
         hasPlainEdit = true;

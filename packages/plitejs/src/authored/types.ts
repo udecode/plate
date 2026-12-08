@@ -108,6 +108,8 @@ export type AuthoredChangePart =
 /** A change's parts, with ranges, points and paths in the stored document. */
 export type AuthoredChangeDetails = Readonly<{
   change: AuthoredChange;
+  /** Authors who moved this suggestion's content in Editing mode (standing move). */
+  movedInEditing?: readonly string[];
   parts: readonly AuthoredChangePart[];
 }>;
 
@@ -131,6 +133,8 @@ export type AuthoredGroupPart =
 export type AuthoredGroupDetails = Readonly<{
   /** The changes read, in document order. */
   changes: readonly AuthoredChange[];
+  /** Authors who moved content of this card in Editing mode (standing move). */
+  movedInEditing?: readonly string[];
   parts: readonly AuthoredGroupPart[];
 }>;
 
@@ -238,6 +242,55 @@ export type AuthoredChangesDelta = Readonly<{
  * dependencies or opposite-verdict requirements still fail closed as `blocked`
  * without mutating the document.
  */
+export type AuthoredConflictKind =
+  | 'content-overlap'
+  | 'format-overlap'
+  | 'move-overlap'
+  | 'structure-overlap';
+
+/** One cross-author either-or conflict pair in canonical document order (`changeIds[0]` precedes `changeIds[1]`). */
+export type AuthoredConflict = Readonly<{
+  authorIds: readonly [string, string];
+  changeIds: readonly [string, string];
+  id: string;
+  kind: AuthoredConflictKind;
+  propertyKey?: string;
+}>;
+
+/** A competing cross-author change automatically rejected when its partner was accepted. */
+export type AuthoredDroppedChange = Readonly<{
+  by: string;
+  id: string;
+  kind: AuthoredConflictKind;
+}>;
+
+/** Verified resolution option surfaced on a `blocked` decision result. */
+export type AuthoredBlockResolutionOption =
+  | Readonly<{
+      decisions: ReadonlyArray<
+        Readonly<{
+          action: 'accept' | 'reject';
+          ids: readonly string[];
+        }>
+      >;
+      kind: 'together';
+    }>
+  | Readonly<{
+      droppedIds: readonly string[];
+      kind: 'pick-one';
+      winnerId: string;
+    }>;
+
+/**
+ * Policy for cross-author either-or conflicts during `decide`:
+ * - `'either-or'` (default): accepting one side rejects its competing partner(s)
+ *   atomically in the same commit & undo step (document order wins on bulk `all`/`at`).
+ * - `'block'`: refuse to auto-reject competing cross-author changes and return
+ *   `blocked` with verified `pick-one` options.
+ */
+export type AuthoredConflictPolicy = 'block' | 'either-or';
+
+/** Target and action specification for accepting or rejecting pending authored changes. */
 export type AuthoredDecision =
   | Readonly<{
       action: 'accept' | 'reject';
@@ -247,6 +300,7 @@ export type AuthoredDecision =
       cascade?: never;
       changes?: never;
       groups?: never;
+      onConflict?: AuthoredConflictPolicy;
     }>
   | Readonly<{
       action: 'accept' | 'reject';
@@ -256,6 +310,7 @@ export type AuthoredDecision =
       cascade?: boolean;
       changes?: never;
       groups?: never;
+      onConflict?: AuthoredConflictPolicy;
     }>
   | Readonly<{
       action: 'accept' | 'reject';
@@ -265,6 +320,7 @@ export type AuthoredDecision =
       cascade?: boolean;
       changes: readonly AuthoredChange[];
       groups?: never;
+      onConflict?: AuthoredConflictPolicy;
     }>
   | Readonly<{
       action: 'accept' | 'reject';
@@ -274,20 +330,29 @@ export type AuthoredDecision =
       cascade?: boolean;
       changes?: never;
       groups: readonly AuthoredChangeGroup[];
+      onConflict?: AuthoredConflictPolicy;
     }>;
 
 /**
- * `stale` names changes whose marks changed or went since they were read;
- * `blocked` names the changes the decision must take with it; `invalid` means
- * the schema refuses the decided document.
+ * `applied` reports decided change IDs (plus any cross-author partners dropped
+ * under either-or conflict resolution); `stale` names changes whose marks
+ * changed or left since they were read; `blocked` names the changes waited on
+ * and optional verified resolution actions; `invalid` means the schema refuses
+ * the decided document.
  */
 export type AuthoredResult =
   | Readonly<{
+      dropped?: readonly AuthoredDroppedChange[];
       ids: readonly string[];
-      status: 'applied' | 'invalid' | 'stale' | 'unchanged';
+      status: 'applied';
     }>
   | Readonly<{
       ids: readonly string[];
+      status: 'invalid' | 'stale' | 'unchanged';
+    }>
+  | Readonly<{
+      ids: readonly string[];
+      options?: readonly AuthoredBlockResolutionOption[];
       status: 'blocked';
       with: readonly string[];
     }>;

@@ -83,6 +83,7 @@ export const createDependencies = (
       : readMembers(target).filter(
           (member) =>
             member.kind === 'held' ||
+            member.kind === 'moved' ||
             member.kind === 'reserve' ||
             member.kind === 'as' ||
             member.kind === 'end'

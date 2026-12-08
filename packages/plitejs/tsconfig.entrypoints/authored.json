@@ -25,6 +25,9 @@
     },
     {
       "path": "./diff.json"
+    },
+    {
+      "path": "./sync.json"
     }
   ]
 }

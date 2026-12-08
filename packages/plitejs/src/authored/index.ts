@@ -1,13 +1,78 @@
 export { AuthoredPlaceError, authored, type AuthoredPlugin } from './authored';
+export {
+  buildChangeRequestApprovalTarget,
+  dismissChangeRequestApproval,
+  evaluateChangeRequestQuorum,
+  evaluateSignedChangeRequestQuorum,
+  listChangeRequestApprovals,
+  mergeChangeRequest,
+  mergeSignedChangeRequest,
+  recordChangeRequestApproval,
+} from './change-request-approvals';
+export {
+  authoredChangeRequestRecords,
+  CHANGE_REQUEST_APPROVAL_RECORDS,
+  CHANGE_REQUEST_RECORDS,
+  type ChangeRequest,
+  type ChangeRequestConflict,
+  type ChangeRequestIntent,
+  type ChangeRequestStatus,
+  computeChangeRequestDigests,
+  detectChangeRequestConflicts,
+  getChangeRequest,
+  listChangeRequests,
+  type MergeChangeRequestResult,
+  type OpenChangeRequestInput,
+  openChangeRequest,
+  type UpdateChangeRequestInput,
+  updateChangeRequest,
+} from './change-requests';
 export { authoredRecords } from './facts/records';
 export type { AuthoredComparisonImportResult } from './comparison';
 export {
   projectAuthoredDocument,
   type AuthoredFormatProjection,
 } from './format';
-export type { AuthoredMark, GaveWrite, SplitGave } from './tree/marks';
+export {
+  APPROVAL_ATTESTATION_DOMAIN,
+  type ApprovalAttestation,
+  type ApprovalGate,
+  type ApprovalPolicy,
+  type ApprovalSignatureStatus,
+  type ApprovalStage,
+  type ApprovalTarget,
+  type ApprovalVerdict,
+  approvalAttestationPayloadBytes,
+  computeApprovalPolicyDigest,
+  computeStageSatisfactionDigest,
+  type EvaluateQuorumInput,
+  type EvaluateSignedQuorumInput,
+  evaluateQuorum,
+  evaluateSignedQuorum,
+  type GateEvaluation,
+  type GateEvaluationStatus,
+  type IneligibleApprovalEntry,
+  type IneligibleApprovalReason,
+  type InvalidSignatureApprovalEntry,
+  matchSubtreePattern,
+  type QuorumEvaluation,
+  type QuorumEvaluationStatus,
+  type QuorumThreshold,
+  type StageEvaluation,
+  type StageEvaluationStatus,
+  signApprovalAttestation,
+  type UnsignedApprovalAttestation,
+  verifyApprovalAttestation,
+} from './quorum';
+export type {
+  AuthoredMark,
+  GaveWrite,
+  MovedMember,
+  SplitGave,
+} from './tree/marks';
 export { isAuthoredRefusal, type AuthoredRefusal } from './refusal';
 export type {
+  AuthoredBlockResolutionOption,
   AuthoredChange,
   AuthoredChangeDetails,
   AuthoredChangeGroup,
@@ -15,8 +80,12 @@ export type {
   AuthoredChangesDelta,
   AuthoredChangeKind,
   AuthoredChangePart,
+  AuthoredConflict,
+  AuthoredConflictKind,
+  AuthoredConflictPolicy,
   AuthoredDecision,
   AuthoredDocumentProjection,
+  AuthoredDroppedChange,
   AuthoredGroupDetails,
   AuthoredGroupPart,
   AuthoredGroupQuery,
