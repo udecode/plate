@@ -1362,13 +1362,17 @@ export const BaseFindPlugin = definePlugin('find', {
   const inRoot = <T>(root: RootKey, fn: () => T) =>
     withEditorUpdateRootScope(editor, root, fn);
 
-  const sendToRoot = (
-    root: RootKey,
-    nodeKeys: DecorationRefresh['nodeKeys']
-  ) => {
+  const sendToRoot = (root: RootKey, nodeKeys: 'all' | readonly NodeKey[]) => {
     const set = refreshers.get(root);
     if (!set || set.size === 0) return;
-    const input = { nodeKeys };
+    const input: DecorationRefresh = { nodeKeys };
+    for (const refresher of set) refresher(input);
+  };
+
+  const sendClearToRoot = (root: RootKey) => {
+    const set = refreshers.get(root);
+    if (!set || set.size === 0) return;
+    const input: DecorationRefresh = { clear: true, nodeKeys: [] };
     for (const refresher of set) refresher(input);
   };
 
@@ -1407,6 +1411,13 @@ export const BaseFindPlugin = definePlugin('find', {
       const cached = search?.byRoot.get(root);
       if (cached && cached.children !== readCommittedChildren(root)) {
         queueHeld(root, cached.children, keys);
+      } else if (
+        !search ||
+        search.failed ||
+        !cached ||
+        cached.matches.length === 0
+      ) {
+        sendClearToRoot(root);
       } else {
         sendToRoot(root, [...keys]);
       }

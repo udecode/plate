@@ -159,6 +159,8 @@ export type Decoration<TWidget = never> =
 
 /** Refresh payload passed by a `DecorationSource` observer to invalidate entries. */
 export type DecorationRefresh = Readonly<{
+  /** Drop cached entries for this source without invoking `read`. */
+  clear?: boolean;
   nodeKeys: 'all' | readonly NodeKey[];
 }>;
 

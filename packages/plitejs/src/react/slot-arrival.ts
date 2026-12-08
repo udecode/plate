@@ -659,8 +659,16 @@ export const createSlotArrivalHost = (
       };
 
       if (ownerDoc && focusInstanceKey) {
-        const handleFocusIn = () => {
+        const handleFocusIn = (event: FocusEvent) => {
           if (applyingFocus) return;
+          const { target } = event;
+
+          if (
+            target instanceof globalThis.Element &&
+            isInactivePageFocus(target, target)
+          ) {
+            return;
+          }
           pending.focusInstanceKey = null;
           stopFocusWatch();
           if (pending.remainingUses.size === 0) {

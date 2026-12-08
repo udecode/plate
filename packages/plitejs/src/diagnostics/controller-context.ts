@@ -430,7 +430,7 @@ export const createControllerContext = (
     return lastTextBlock;
   };
 
-  const paint = (nodeKeys: DecorationRefresh['nodeKeys']) => {
+  const paint = (nodeKeys: 'all' | readonly NodeKey[]) => {
     for (const refresh of painters) refresh({ nodeKeys });
   };
 

@@ -22,6 +22,7 @@ import {
   EDITOR_TO_ELEMENT,
   EDITOR_TO_WINDOW,
   ELEMENT_TO_NODE,
+  focusedElementOnPage,
   getPliteTextHostStrings,
   NODE_TO_ELEMENT,
   resolveDOMTextFlowEntry,
@@ -33,6 +34,7 @@ import {
 } from '../../dom/internal';
 import {
   getEventTargetInRoot,
+  isInactivePageFocus,
   readEditableDOMSelectionEndpoints,
   readEditableDOMSelectionPoints,
 } from '../../dom/plugin/dom-root-runtime';
@@ -43,6 +45,7 @@ import {
 } from '../../dom/utils/dom';
 import { clearDragSession } from '../../dom/utils/drag-session';
 import { publishDropIndicator } from '../../dom/utils/drop-indicator';
+import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import {
   getPliteNodeElementByPath,
   getPliteNodePathFromDOMElement,
@@ -993,6 +996,41 @@ export const useEditableRootRef = ({
       }
     };
   }, [editor, forwardedRef, holder, runtime]);
+
+  const strictRemountFocusRef = useRef<HTMLElement | null>(null);
+
+  // Release focus only on actual unmount while the root is still connected so
+  // React 19 clears SelectEventPlugin.activeElementInst without blurring
+  // reused slots on editor swaps or dropping focus across StrictMode replays.
+  useIsomorphicLayoutEffect(() => {
+    const restore = strictRemountFocusRef.current;
+
+    strictRemountFocusRef.current = null;
+    if (
+      restore?.isConnected &&
+      isInactivePageFocus(restore, focusedElementOnPage(restore))
+    ) {
+      restore.focus({ preventScroll: true });
+    }
+
+    return () => {
+      const prevRoot = lastRootRef.current;
+
+      if (!prevRoot?.isConnected) return;
+
+      const active = focusedElementOnPage(prevRoot);
+
+      if (isDOMHTMLElement(active) && containsShadowAware(prevRoot, active)) {
+        strictRemountFocusRef.current = active;
+        queueMicrotask(() => {
+          if (strictRemountFocusRef.current === active) {
+            strictRemountFocusRef.current = null;
+          }
+        });
+        active.blur();
+      }
+    };
+  }, []);
 
   useEffect(
     () => () => {

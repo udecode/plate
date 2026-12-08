@@ -1439,6 +1439,55 @@ export const isPliteNodeFlowRootBound = (
       (!!root && element.closest('[data-editor="true"]') === root)
   );
 
+export const hasMountedUnretainedPliteNodeKey = (
+  editor: Editor,
+  nodeKeys: readonly NodeKey[],
+  root: HTMLElement | null,
+  isExternallyRetained: (nodeKey: NodeKey) => boolean
+) => {
+  if (!root || nodeKeys.length === 0) return false;
+
+  const owner = getEditorRuntime(editor);
+  const flowByKey = EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner);
+  const runtimeByKey = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
+
+  for (const nodeKey of nodeKeys) {
+    if (isExternallyRetained(nodeKey)) continue;
+
+    const flowElements = flowByKey?.get(nodeKey);
+    let flowRetained = false;
+
+    if (flowElements && flowElements.size > 0) {
+      for (const element of flowElements) {
+        if (
+          element.isConnected &&
+          ELEMENT_TO_EDITOR.get(element) === editor &&
+          root.contains(element)
+        ) {
+          flowRetained = true;
+          break;
+        }
+      }
+    }
+    if (flowRetained) continue;
+
+    const runtimeElements = runtimeByKey?.get(nodeKey);
+
+    if (!runtimeElements || runtimeElements.size === 0) continue;
+    for (const element of runtimeElements) {
+      if (
+        element.isConnected &&
+        ELEMENT_TO_EDITOR.get(element) === editor &&
+        root.contains(element)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+};
+
 /**
  * Return a callback ref that binds a DOM node to a Plite node runtime.
  *

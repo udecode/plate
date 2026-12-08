@@ -437,6 +437,10 @@ export class DOMIntegrityObserver {
 
   private repairScheduled = false;
 
+  private ownedDepth = 0;
+
+  private ownedOwner: DOMIntegrityMutationOwner | null = null;
+
   private root: HTMLElement | null = null;
 
   constructor(options: DOMIntegrityObserverOptions) {
@@ -537,7 +541,14 @@ export class DOMIntegrityObserver {
     }
   }
 
+  isRunningOwned(owner: DOMIntegrityMutationOwner): boolean {
+    return this.ownedDepth > 0 && this.ownedOwner === owner;
+  }
+
   runOwned<T>(owner: DOMIntegrityMutationOwner, callback: () => T): T {
+    if (this.ownedDepth > 0 && this.ownedOwner === owner) {
+      return callback();
+    }
     if (owner === 'composition') {
       this.discardPending(owner);
     } else {
@@ -545,9 +556,14 @@ export class DOMIntegrityObserver {
       this.repairNow();
     }
 
+    const previousOwner = this.ownedOwner;
+    this.ownedDepth += 1;
+    this.ownedOwner = owner;
     try {
       return callback();
     } finally {
+      this.ownedDepth -= 1;
+      this.ownedOwner = previousOwner;
       this.discardPending(owner);
     }
   }

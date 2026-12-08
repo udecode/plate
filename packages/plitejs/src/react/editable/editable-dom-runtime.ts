@@ -96,6 +96,7 @@ import {
 } from '../hooks/focus-plite-editable';
 import {
   getPliteNodePathFromDOMElement,
+  hasMountedUnretainedPliteNodeKey,
   isPliteNodeFlowRootBound,
 } from '../hooks/use-plite-node-ref';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -950,8 +951,24 @@ export class EditableDOMRuntime {
     return this.rootRef.current;
   }
 
+  private disposeDecorationMutationBatcher: (() => void) | null = null;
+
   setDecorationStore(store: PliteDecorationStore | null) {
+    if (this.decorationStoreValue === store) return;
+    this.disposeDecorationMutationBatcher?.();
+    this.disposeDecorationMutationBatcher = null;
     this.decorationStoreValue = store;
+    if (store?.registerMutationBatcher) {
+      this.disposeDecorationMutationBatcher = store.registerMutationBatcher(
+        (run) => {
+          if (!this.connected || !this.rootElement) {
+            run();
+            return;
+          }
+          this.runOwnedDOMMutation('scheduler', run);
+        }
+      );
+    }
   }
 
   getAtomicIntervals(): readonly ResolvedAtomicInterval[] {
@@ -1345,8 +1362,19 @@ export class EditableDOMRuntime {
 
   destroy() {
     this.isSchedulerConnected = false;
+    this.disposeDecorationMutationBatcher?.();
+    this.disposeDecorationMutationBatcher = null;
     supersedeEditableFocusRequests(this.editorValue);
     this.rootRuntime.destroy();
+  }
+
+  hasMountedUnretainedDecorationNodeKey(nodeKeys: readonly NodeKey[]) {
+    return hasMountedUnretainedPliteNodeKey(
+      this.editorValue,
+      nodeKeys,
+      this.rootElement,
+      (nodeKey) => this.externalText.retains(nodeKey)
+    );
   }
 
   retainsEveryTextFlowNodeKey(nodeKeys: readonly NodeKey[]) {
@@ -1602,6 +1630,9 @@ export class EditableDOMRuntime {
     owner: DOMIntegrityMutationOwner,
     callback: () => T
   ): T {
+    if (this.rootRuntime.isRunningOwnedDOMMutation(owner)) {
+      return callback();
+    }
     const imported = this.importUnreadPressCaret();
     const result = this.rootRuntime.runOwnedDOMMutation(owner, callback);
 

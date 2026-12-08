@@ -159,6 +159,7 @@ export type PliteDecorationManager<
   hasTextStructuralDecoration: (nodeKey: NodeKey) => boolean;
   mount: () => () => void;
   notifyOwnerSources: () => void;
+  registerMutationBatcher?: (batcher: (run: () => void) => void) => () => void;
   registerSource: (source: DecorationSource<E, TWidget>) => () => void;
   setOwnerSources: (
     sources: ReadonlyArray<DecorationSource<E, TWidget>> | null
@@ -1013,6 +1014,19 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   const structuralPresenceListeners = new Set<() => void>();
   const ownerSourcesListeners = new Set<() => void>();
   const listeners = new Set<(changedNodeKeys: readonly NodeKey[]) => void>();
+  const mutationBatchers = new Set<(run: () => void) => void>();
+  const runWithMutationBatchers = (callback: () => void) => {
+    if (mutationBatchers.size === 0) {
+      callback();
+      return;
+    }
+    let wrapped = callback;
+    for (const batcher of mutationBatchers) {
+      const next = wrapped;
+      wrapped = () => batcher(next);
+    }
+    wrapped();
+  };
   const allNodeDecorationListeners = new Set<
     (changedNodeKeys: readonly NodeKey[]) => void
   >();
@@ -2643,25 +2657,139 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
   const notifyChangedBuckets = (changed: readonly NodeKey[]) => {
     metrics.changedBucketCount += changed.length;
-    if (changed.length > 0) {
-      version += 1;
+    if (changed.length === 0) return;
+
+    version += 1;
+    runWithMutationBatchers(() => {
       listeners.forEach((listener) => listener(changed));
-    }
-    const nodeListenersToNotify = new Set<() => void>();
+      if (listenersByNodeKey.size === 0) return;
 
-    for (const nodeKey of changed) {
-      const nodeListeners = listenersByNodeKey.get(nodeKey);
+      const nodeListenersToNotify = new Set<() => void>();
 
-      if (typeof nodeListeners === 'function') {
-        nodeListenersToNotify.add(nodeListeners);
-      } else {
-        nodeListeners?.forEach((listener) => {
-          nodeListenersToNotify.add(listener);
-        });
+      for (const nodeKey of changed) {
+        const nodeListeners = listenersByNodeKey.get(nodeKey);
+
+        if (typeof nodeListeners === 'function') {
+          nodeListenersToNotify.add(nodeListeners);
+        } else {
+          nodeListeners?.forEach((listener) => {
+            nodeListenersToNotify.add(listener);
+          });
+        }
       }
+      metrics.wakeCount += nodeListenersToNotify.size;
+      nodeListenersToNotify.forEach((listener) => listener());
+    });
+  };
+
+  const notifyChangedNodeDecorations = (changed: readonly NodeKey[]) => {
+    if (changed.length === 0) return;
+
+    runWithMutationBatchers(() => {
+      const toWake = new Set<() => void>();
+
+      for (const nodeKey of changed) {
+        const entry = nodeDecorationListenersByNodeKey.get(nodeKey);
+
+        if (typeof entry === 'function') {
+          toWake.add(entry);
+        } else {
+          entry?.forEach((listener) => toWake.add(listener));
+        }
+      }
+      metrics.wakeCount += toWake.size;
+      toWake.forEach((listener) => listener());
+      if (allNodeDecorationListeners.size > 0) {
+        const frozenChanged = Object.freeze(changed);
+
+        allNodeDecorationListeners.forEach((listener) =>
+          listener(frozenChanged)
+        );
+      }
+    });
+  };
+
+  const publishClearedSourceBuckets = (
+    clearedState: DecorationSourceState<E, TWidget>,
+    prevBuckets: ReadonlyMap<NodeKey, readonly DecorationSlice[]>
+  ) => {
+    if (activeBatchAffectedNodeKeys) {
+      for (const nodeKey of prevBuckets.keys()) {
+        activeBatchAffectedNodeKeys.add(nodeKey);
+      }
+
+      return;
     }
-    metrics.wakeCount += nodeListenersToNotify.size;
-    nodeListenersToNotify.forEach((listener) => listener());
+
+    const otherActiveSources = sourceStates.filter(
+      (state) =>
+        state !== clearedState && state.snapshot.bucketsByOutputKey.size > 0
+    );
+
+    if (otherActiveSources.length === 0) {
+      const changed = Array.from(prevBuckets.keys());
+
+      mergedByNodeKey.clear();
+      notifyChangedBuckets(changed);
+
+      return;
+    }
+
+    const changed: NodeKey[] = [];
+
+    for (const nodeKey of prevBuckets.keys()) {
+      const previous = mergedByNodeKey.get(nodeKey) ?? EMPTY_DECORATION_SLICES;
+      const slices: DecorationSlice[] = [];
+
+      for (const state of otherActiveSources) {
+        const bucket = state.snapshot.bucketsByOutputKey.get(nodeKey);
+
+        if (bucket) slices.push(...bucket);
+      }
+      const candidate =
+        slices.length === 0 ? EMPTY_DECORATION_SLICES : Object.freeze(slices);
+      const next = areDecorationBucketsEqual(previous, candidate)
+        ? previous
+        : candidate;
+
+      if (next === previous) continue;
+      recordDecorationPaintChange(previous, next);
+      if (next.length === 0) mergedByNodeKey.delete(nodeKey);
+      else mergedByNodeKey.set(nodeKey, next);
+      changed.push(nodeKey);
+    }
+
+    notifyChangedBuckets(changed);
+  };
+
+  const publishClearedSourceNodeDecorations = (
+    clearedState: DecorationSourceState<E, TWidget>,
+    prevNodeBuckets: ReadonlyMap<NodeKey, readonly CompiledNodeDecoration[]>
+  ) => {
+    if (activeBatchAffectedNodeDecorationKeys) {
+      for (const nodeKey of prevNodeBuckets.keys()) {
+        activeBatchAffectedNodeDecorationKeys.add(nodeKey);
+      }
+
+      return;
+    }
+
+    const hasOtherActiveNodeBuckets = sourceStates.some(
+      (state) =>
+        state !== clearedState &&
+        state.snapshot.nodeDecorationBucketsByOutputKey.size > 0
+    );
+
+    if (!hasOtherActiveNodeBuckets) {
+      const changed = Array.from(prevNodeBuckets.keys());
+
+      mergedNodeDecorationsByNodeKey.clear();
+      notifyChangedNodeDecorations(changed);
+
+      return;
+    }
+
+    publishMergedNodeDecorations(prevNodeBuckets.keys());
   };
 
   const publishMergedNodeDecorations = (nodeKeys: Iterable<NodeKey>) => {
@@ -2717,26 +2845,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       changed.push(nodeKey);
     }
 
-    if (changed.length === 0) return;
-
-    const toWake = new Set<() => void>();
-
-    for (const nodeKey of changed) {
-      const entry = nodeDecorationListenersByNodeKey.get(nodeKey);
-
-      if (typeof entry === 'function') {
-        toWake.add(entry);
-      } else {
-        entry?.forEach((listener) => toWake.add(listener));
-      }
-    }
-    metrics.wakeCount += toWake.size;
-    toWake.forEach((listener) => listener());
-    if (allNodeDecorationListeners.size > 0) {
-      const frozenChanged = Object.freeze(changed);
-
-      allNodeDecorationListeners.forEach((listener) => listener(frozenChanged));
-    }
+    notifyChangedNodeDecorations(changed);
   };
 
   const publishMergedBuckets = (
@@ -2884,6 +2993,27 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   ): boolean => {
     const { generation } = state;
 
+    if (input.clear) {
+      const prevSnapshot = state.snapshot;
+      const prevBuckets = prevSnapshot.bucketsByOutputKey;
+      const prevNodeBuckets = prevSnapshot.nodeDecorationBucketsByOutputKey;
+      const hadStructural = prevSnapshot.hasStructural;
+
+      state.snapshot = createEmptyCompiledSourceSnapshot<TWidget>(
+        snapshot.version
+      );
+      recordSourceRefreshed(state, snapshot.version, 'all');
+      if (prevBuckets.size > 0) {
+        publishClearedSourceBuckets(state, prevBuckets);
+      }
+      if (prevNodeBuckets.size > 0) {
+        publishClearedSourceNodeDecorations(state, prevNodeBuckets);
+      }
+      if (hadStructural) publishStructural(snapshot, true);
+
+      return true;
+    }
+
     if (input.nodeKeys === 'all') {
       const result = refreshAll(state, snapshot);
 
@@ -2938,17 +3068,20 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       const cleanup = observe({
         editor,
         refresh: (input) => {
+          const isClear = input.clear === true;
           const isEmptyRefresh =
-            Array.isArray(input.nodeKeys) && input.nodeKeys.length === 0;
+            !isClear &&
+            Array.isArray(input.nodeKeys) &&
+            input.nodeKeys.length === 0;
 
-          if (!isEmptyRefresh) {
+          if (!isClear && !isEmptyRefresh) {
             state.dormant = false;
           }
           const ok = flushObserverRefresh(state, input, observationGeneration);
 
           if (
             ok &&
-            isEmptyRefresh &&
+            (isClear || isEmptyRefresh) &&
             !stateHasActiveDecorations(state.snapshot)
           ) {
             state.dormant = true;
@@ -2956,7 +3089,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
           if (
             ok &&
-            (input.nodeKeys === 'all' ||
+            (isClear ||
+              input.nodeKeys === 'all' ||
               (initializedFromEmpty && isEmptyRefresh))
           ) {
             refreshedSynchronously = true;
@@ -3360,19 +3494,23 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       if (frames.length === 0) activeObserverFrames.delete(state);
     }
 
+    const coveredKeys: 'all' | readonly NodeKey[] = input.clear
+      ? 'all'
+      : input.nodeKeys;
+
     if (ok) {
       for (const enclosing of frames) {
-        if (input.nodeKeys === 'all' || enclosing.covered === 'all') {
+        if (coveredKeys === 'all' || enclosing.covered === 'all') {
           enclosing.covered = 'all';
         } else {
-          for (const key of input.nodeKeys) enclosing.covered.add(key);
+          for (const key of coveredKeys) enclosing.covered.add(key);
         }
       }
       if (pendingRefresh?.snapshot.version === snapshot.version) {
-        prunePendingIn(pendingRefresh, state, input.nodeKeys);
+        prunePendingIn(pendingRefresh, state, coveredKeys);
       }
       if (activePendingFlush?.snapshot.version === snapshot.version) {
-        prunePendingIn(activePendingFlush, state, input.nodeKeys);
+        prunePendingIn(activePendingFlush, state, coveredKeys);
       }
 
       return true;
@@ -3389,9 +3527,9 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       covered !== 'all'
     ) {
       const remaining =
-        input.nodeKeys === 'all'
+        coveredKeys === 'all'
           ? undefined
-          : input.nodeKeys.filter((key) => !covered.has(key));
+          : coveredKeys.filter((key) => !covered.has(key));
 
       if (remaining === undefined || remaining.length > 0) {
         queueSourceRefresh(snapshot, [state], remaining, priorStartedAt);
@@ -3701,6 +3839,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       sourceStates.forEach(stopObservation);
       sourceStates = [];
       listeners.clear();
+      mutationBatchers.clear();
       listenersByNodeKey.clear();
       nodeDecorationListenersByNodeKey.clear();
       textStructuralListenersByNodeKey.clear();
@@ -4099,6 +4238,14 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       for (const listener of [...ownerSourcesListeners]) {
         listener();
       }
+    },
+    registerMutationBatcher(batcher) {
+      if (destroyed) return () => {};
+      mutationBatchers.add(batcher);
+
+      return () => {
+        mutationBatchers.delete(batcher);
+      };
     },
     registerSource(source) {
       if (destroyed) return () => {};

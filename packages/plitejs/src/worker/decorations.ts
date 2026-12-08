@@ -214,7 +214,10 @@ export const createHostDecorationSourceDriver = <
 
   const handleRefresh = (input: DecorationRefresh) => {
     if (disposed) return;
-    if (input.nodeKeys === 'all') {
+    if (input.clear) {
+      entryCache.clear();
+      emitCombined();
+    } else if (input.nodeKeys === 'all') {
       readEntries('all');
     } else {
       readEntries(new Set(input.nodeKeys));

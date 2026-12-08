@@ -23,14 +23,19 @@ export const useDecorationDOMRepairBridge = ({
     if (!decorationStore) return undefined;
 
     const unsubscribe = decorationStore.subscribe((changedNodeKeys) => {
-      const hasStructuralChange = changedNodeKeys.some((key) =>
-        decorationStore.hasTextStructuralDecoration(key)
-      );
+      if (runtime.state.isComposing || changedNodeKeys.length === 0) {
+        return;
+      }
+
+      const hasStructuralChange =
+        decorationStore.hasStructuralDecorations() &&
+        changedNodeKeys.some((key) =>
+          decorationStore.hasTextStructuralDecoration(key)
+        );
 
       if (
-        runtime.state.isComposing ||
-        (!hasStructuralChange &&
-          runtime.retainsEveryTextFlowNodeKey(changedNodeKeys))
+        !hasStructuralChange &&
+        !runtime.hasMountedUnretainedDecorationNodeKey(changedNodeKeys)
       ) {
         return;
       }

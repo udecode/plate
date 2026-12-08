@@ -138,7 +138,8 @@ export const EditableDOMCommitFence = ({
       });
       const unsubscribe = decorationStore.subscribe((changedNodeKeys) => {
         runtime.externalText.decorationsChanged(changedNodeKeys);
-        const retained = runtime.retainsEveryTextFlowNodeKey(changedNodeKeys);
+        const retained =
+          !runtime.hasMountedUnretainedDecorationNodeKey(changedNodeKeys);
 
         recordPliteReactRender({
           id: retained ? 'decoration-fence-skip' : 'decoration-fence-render',

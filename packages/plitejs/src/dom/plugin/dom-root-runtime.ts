@@ -2070,6 +2070,10 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
     dispose();
   }
 
+  isRunningOwnedDOMMutation(owner: DOMIntegrityMutationOwner): boolean {
+    return this.domIntegrityObserver.isRunningOwned(owner);
+  }
+
   runOwnedDOMMutation<T>(
     owner: DOMIntegrityMutationOwner,
     callback: () => T
