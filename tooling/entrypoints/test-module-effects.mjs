@@ -131,6 +131,8 @@ export const testModuleEffects = {
     'serves its WebSocket room on a free local port and reads no repository file',
   'packages/plitejs/test/workspace/workspace-query.spec.ts':
     'opens in-memory bun:sqlite databases and reads no repository file',
+  'packages/plitejs/test/workspace/workspace-search.spec.ts':
+    'opens in-memory bun:sqlite databases and reads no repository file',
   'packages/plitejs/vitest.config.mjs': {
     runs: ['packages/plitejs/test/react/vitest-setup.ts'],
   },
