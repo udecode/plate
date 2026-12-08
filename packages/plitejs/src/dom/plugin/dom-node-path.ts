@@ -15,52 +15,6 @@ import { resolveMountedEditorDOMRoot } from './dom-root-runtime';
 
 const escapeDOMAttrValue = (value: string) => value.replace(/["\\]/g, '\\$&');
 
-type RuntimeNodeElementRegisterListener = (
-  nodeKey: NodeKey,
-  element: HTMLElement
-) => void;
-
-const RUNTIME_NODE_ELEMENT_REGISTER_LISTENERS = new WeakMap<
-  object,
-  Set<RuntimeNodeElementRegisterListener>
->();
-
-export const subscribeRuntimeNodeElementRegistered = (
-  editor: AnyEditor,
-  listener: RuntimeNodeElementRegisterListener
-) => {
-  const owner = getEditorRuntime(editor);
-  let listeners = RUNTIME_NODE_ELEMENT_REGISTER_LISTENERS.get(owner);
-
-  if (!listeners) {
-    listeners = new Set();
-    RUNTIME_NODE_ELEMENT_REGISTER_LISTENERS.set(owner, listeners);
-  }
-  listeners.add(listener);
-
-  return () => {
-    listeners.delete(listener);
-    if (listeners.size === 0) {
-      RUNTIME_NODE_ELEMENT_REGISTER_LISTENERS.delete(owner);
-    }
-  };
-};
-
-export const notifyRuntimeNodeElementRegistered = (
-  editor: AnyEditor,
-  nodeKey: NodeKey,
-  element: HTMLElement
-) => {
-  const listeners = RUNTIME_NODE_ELEMENT_REGISTER_LISTENERS.get(
-    getEditorRuntime(editor)
-  );
-
-  if (!listeners) return;
-  for (const listener of listeners) {
-    listener(nodeKey, element);
-  }
-};
-
 export const registerRuntimeNodeElement = (
   editor: AnyEditor,
   nodeKey: NodeKey,
@@ -81,7 +35,6 @@ export const registerRuntimeNodeElement = (
     runtimeMap.set(nodeKey, elements);
   }
   elements.add(element);
-  notifyRuntimeNodeElementRegistered(editor, nodeKey, element);
 
   return () => {
     elements.delete(element);

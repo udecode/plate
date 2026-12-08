@@ -18,7 +18,7 @@ import type {
 } from '..';
 import { NodeApi } from '..';
 import { valueRootIndex } from '../core/change/document-change';
-import { rootNodesOf } from '../core/change/document-index';
+import { childAtPathIndex, rootNodesOf } from '../core/change/document-index';
 import {
   getCommitDecorationContentKeys,
   getEditorCommitSnapshot,
@@ -827,7 +827,17 @@ const getInputEntries = (
   if (cached) return cached;
 
   const rawEntries = snapshot.index.entries();
-  const { children } = snapshot;
+  const children = rootNodesOf(snapshot, 'children');
+  let lastTopIndex = -1;
+  let lastTopNode: Descendant | null = null;
+  const getTopNode = (index: number) => {
+    if (index !== lastTopIndex) {
+      lastTopIndex = index;
+      lastTopNode = childAtPathIndex(children, index) ?? null;
+    }
+
+    return lastTopNode;
+  };
   const result: SnapshotInputEntry[] = [];
 
   for (const [nodeKey, path] of rawEntries) {
@@ -835,12 +845,12 @@ const getInputEntries = (
     const len = path.length;
 
     if (len === 1) {
-      node = children[path[0]] ?? null;
+      node = getTopNode(path[0]);
     } else if (len === 2) {
-      const parent = children[path[0]];
+      const parent = getTopNode(path[0]);
 
       node =
-        parent && 'children' in parent
+        parent && NodeApi.isElement(parent)
           ? (parent.children[path[1]] ?? null)
           : null;
     } else {

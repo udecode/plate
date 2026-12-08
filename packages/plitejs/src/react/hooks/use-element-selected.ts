@@ -7,14 +7,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import {
-  type NodeKey,
-  type Path,
-  PathApi,
-  RangeApi,
-  SelectionApi,
-} from '../..';
-import { isModelOnlySelection } from '../../core/selection-protocol';
+import type { NodeKey, Path } from '../..';
 import {
   normalizeSelectorDependencies,
   selectorDependenciesSubscriptionKey,
@@ -30,14 +23,14 @@ import {
   getPathByNodeKey as editorGetPathByNodeKey,
   hasPath as editorHasPath,
 } from '../editable/runtime-editor-api';
-import { readRuntimeSelection } from '../editable/runtime-selection-state';
+import {
+  matchesElementSelectedMode,
+  matchPathSelectionMode,
+  resolveProjectedViewSelection,
+  resolveRuntimeViewSelection,
+} from '../editable/runtime-root-selection-attributes';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
-  getPliteViewBoundaryOwnerKey,
-  resolvePliteViewBoundarySegmentEndpoint,
-} from '../view-boundary-graph';
-import {
-  isPliteViewSelectionCollapsed,
   readPliteViewSelection,
   subscribePliteViewSelection,
 } from '../view-selection';
@@ -115,68 +108,35 @@ export const useElementSelected = ({
     (current: AnyEditor) => {
       const runtime = current as ReactRuntimeEditor;
       const selectedPath = resolvePath(runtime);
-      if (!selectedPath) return false;
-      const selection = readRuntimeSelection(runtime);
-      if (!selection) return false;
-      if (mode === 'node' || mode === 'object') {
-        return (
-          SelectionApi.isNode(selection) &&
-          (mode === 'node' || selection.mode === 'object') &&
-          selection.paths.some((candidatePath) =>
-            PathApi.equals(candidatePath, selectedPath)
-          )
-        );
-      }
-      if (
-        (mode === 'text' || mode === 'collapsed') &&
-        isModelOnlySelection(selection)
-      ) {
-        return false;
-      }
-      if (mode === 'collapsed' && !runtime.read.selection.isCollapsed()) {
-        return false;
-      }
 
-      return runtime.read.selection.intersects(selectedPath);
+      if (!selectedPath) return false;
+
+      return matchesElementSelectedMode(
+        matchPathSelectionMode(
+          resolveRuntimeViewSelection(runtime),
+          selectedPath
+        ),
+        mode
+      );
     },
     [mode, resolvePath]
   );
 
   const readProjectedSelection = useCallback(() => {
     const selection = readPliteViewSelection(editor);
+
     if (!selection) return null;
     const selectedPath = resolvePath(editor);
-    if (
-      !selectedPath ||
-      mode === 'node' ||
-      mode === 'object' ||
-      (mode === 'collapsed' && !isPliteViewSelectionCollapsed(selection))
-    ) {
-      return false;
-    }
-    const root = editor.read.view.root() ?? 'main';
-    const ownerKey = owner ? getPliteViewBoundaryOwnerKey(owner) : null;
-    const roots = { [root]: editor.read.children() };
-    return selection.segments.parts.some((segment) => {
-      if (segment.root !== root || segment.ownerKey !== ownerKey) {
-        return false;
-      }
-      const anchor = resolvePliteViewBoundarySegmentEndpoint(
-        roots,
-        segment,
-        segment.start
-      );
-      const focus = resolvePliteViewBoundarySegmentEndpoint(
-        roots,
-        segment,
-        segment.end
-      );
-      return (
-        !!anchor &&
-        !!focus &&
-        RangeApi.includes({ anchor, focus }, selectedPath)
-      );
-    });
+
+    if (!selectedPath) return false;
+
+    return matchesElementSelectedMode(
+      matchPathSelectionMode(
+        resolveProjectedViewSelection(editor, selection, owner),
+        selectedPath
+      ),
+      mode
+    );
   }, [editor, mode, owner, resolvePath]);
   const projected = useSyncExternalStore(
     useCallback(

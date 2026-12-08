@@ -1,32 +1,33 @@
-import { useContext, useRef } from 'react';
+import { useContext } from 'react';
 
 import {
-  type Descendant,
   type EditorCommit,
+  NodeApi,
   type NodeKey,
   type Path,
   PathApi,
-  type Range,
   RangeApi,
   SelectionApi,
 } from '../..';
-import {
-  findRegisteredDOMNode,
-  subscribeRuntimeNodeElementRegistered,
-} from '../../dom/plugin/dom-node-path';
-import {
-  EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
-  EDITOR_TO_RUNTIME_ID_TO_ELEMENTS,
-} from '../../dom/utils/weak-maps';
+import { findRegisteredDOMNode } from '../../dom/plugin/dom-node-path';
+import { containsShadowAware } from '../../dom/utils/dom';
+import { EDITOR_TO_RUNTIME_ID_TO_ELEMENTS } from '../../dom/utils/weak-maps';
 import { PliteContentRootContext } from '../context';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
+import type { ReactRuntimeEditor } from '../plugin/react-editor';
+import { toPublicRootOption } from '../root-key';
 import {
+  getPliteBoundaryPoint,
   getPliteViewBoundaryOwnerKey,
-  resolvePliteViewBoundarySegmentEndpoint,
+  type PliteViewBoundaryOwner,
+  type PliteViewBoundaryRangeEndpoint,
+  type PliteViewBoundaryRangeSegment,
+  rootPlitePoint,
 } from '../view-boundary-graph';
 import {
   isPliteViewSelectionCollapsed,
+  type PliteViewSelection,
   readPliteViewSelection,
   subscribePliteViewSelection,
 } from '../view-selection';
@@ -36,258 +37,269 @@ import {
   getEditorRuntime,
   getSnapshot as getEditorSnapshot,
   subscribeSharedEditorViewState,
+  toInternalRoot,
 } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
 
-const DATA_EDITOR_FOCUSED = 'data-editor-focused';
-const DATA_EDITOR_SELECTED = 'data-editor-selected';
-const DATA_EDITOR_SELECTION_MODE = 'data-editor-selection-mode';
+const ATTR_FOCUSED = 'data-editor-focused';
+const ATTR_SELECTED = 'data-editor-selected';
+const ATTR_MODE = 'data-editor-selection-mode';
 
-const MODE_TEXT_COLLAPSED = 'text collapsed';
-const MODE_TEXT = 'text';
-const MODE_NODE = 'node';
-const MODE_NODE_OBJECT = 'node object';
+export type SelectionMatch =
+  | 'intersects'
+  | 'node'
+  | 'node object'
+  | 'text'
+  | 'text collapsed';
 
-const LARGE_RANGE_TOP_LEVEL_SPAN = 64;
-
-type SnapshotKeyIndex = Readonly<{
-  keyAt: (path: Path) => NodeKey | null;
-  pathOf: (nodeKey: NodeKey) => Path | null;
+export type ResolvedViewSelection = Readonly<{
+  mode: SelectionMatch;
+  nodePaths?: readonly Path[];
+  ranges?: ReadonlyArray<readonly [Path, Path]>;
+  singlePath?: Path | null;
 }>;
 
-type AppliedElementState = {
-  dom: HTMLElement;
-  mode: string | null;
+type Controller = {
+  runtime: EditableDOMRuntime;
+  syncElement: (nodeKey: NodeKey, el: HTMLElement, mounted: boolean) => void;
 };
 
-const isElementNode = (
-  node: unknown
-): node is { children: readonly Descendant[] } =>
-  Boolean(
-    node &&
-    typeof node === 'object' &&
-    'children' in node &&
-    Array.isArray((node as { children?: unknown }).children)
-  );
+const EDITOR_TO_CONTROLLERS = new WeakMap<object, Set<Controller>>();
 
-const mergeMode = (
-  current: string | null | undefined,
-  next: string | null
-): string | null => {
-  if (current === undefined) return next;
-  if (current === next || next === null) return current;
-  if (current === null) return next;
-  if (current === MODE_NODE_OBJECT || next === MODE_NODE_OBJECT) {
-    return MODE_NODE_OBJECT;
-  }
-  if (current === MODE_NODE || next === MODE_NODE) return MODE_NODE;
-  if (current === MODE_TEXT || next === MODE_TEXT) return MODE_TEXT;
-
-  return current;
-};
-
-const setMode = (
-  out: Map<NodeKey, string | null>,
-  key: NodeKey | null | undefined,
-  mode: string | null
-) => {
-  if (!key) return;
-  const existing = out.get(key);
-  const merged = mergeMode(existing, mode);
-
-  if (existing !== merged || !out.has(key)) {
-    out.set(key, merged);
+const setAttr = (el: HTMLElement, name: string, value: string | null) => {
+  if (value === null) {
+    if (el.hasAttribute(name)) el.removeAttribute(name);
+  } else if (el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
   }
 };
 
-const markAncestors = (
-  editor: EditableDOMRuntime['editor'],
-  index: SnapshotKeyIndex,
-  path: Path,
-  maxDepth: number,
-  mode: string | null,
-  out: Map<NodeKey, string | null>
-) => {
-  for (let depth = 1; depth <= maxDepth; depth += 1) {
-    const ancestorPath =
-      depth === path.length ? path : (path.slice(0, depth) as Path);
-    const node = getEditorLiveNode(editor, ancestorPath);
-
-    if (!isElementNode(node)) continue;
-    setMode(out, index.keyAt(ancestorPath), mode);
-  }
+const stampSelection = (el: HTMLElement, match: SelectionMatch | null) => {
+  setAttr(el, ATTR_SELECTED, match ? 'true' : null);
+  setAttr(el, ATTR_MODE, match && match !== 'intersects' ? match : null);
 };
 
-const collectSubtreeElements = (
-  index: SnapshotKeyIndex,
-  nodes: readonly Descendant[],
-  parentPath: Path,
-  startPath: Path,
-  endPath: Path,
-  mode: string | null,
-  out: Map<NodeKey, string | null>
-) => {
-  for (let i = 0; i < nodes.length; i += 1) {
-    const child = nodes[i];
+const isElementHost = (el: HTMLElement) =>
+  el.getAttribute('data-editor-node') === 'element';
 
-    if (!isElementNode(child)) continue;
-
-    const childPath = [...parentPath, i] as Path;
-
-    if (PathApi.compare(childPath, startPath) < 0) continue;
-    if (PathApi.compare(childPath, endPath) > 0) break;
-
-    setMode(out, index.keyAt(childPath), mode);
-
-    if (child.children.length > 0) {
-      collectSubtreeElements(
-        index,
-        child.children,
-        childPath,
-        startPath,
-        endPath,
+const toRangeSelection = (
+  edges: ReadonlyArray<readonly [Path, Path]>,
+  mode: SelectionMatch
+): ResolvedViewSelection | null =>
+  edges.length === 0
+    ? null
+    : {
         mode,
-        out
-      );
-    }
-  }
-};
+        ranges: edges,
+        singlePath:
+          edges.length === 1 && PathApi.equals(edges[0][0], edges[0][1])
+            ? edges[0][0]
+            : null,
+      };
 
-const collectAllDescendantElements = (
-  index: SnapshotKeyIndex,
-  node: Descendant,
-  path: Path,
-  mode: string | null,
-  out: Map<NodeKey, string | null>
+const resolveEndpoint = (
+  editor: ReactRuntimeEditor,
+  seg: PliteViewBoundaryRangeSegment,
+  ep: PliteViewBoundaryRangeEndpoint
 ) => {
-  if (!isElementNode(node)) return;
-
-  for (let i = 0; i < node.children.length; i += 1) {
-    const child = node.children[i];
-
-    if (!isElementNode(child)) continue;
-    const childPath = [...path, i] as Path;
-
-    setMode(out, index.keyAt(childPath), mode);
-    collectAllDescendantElements(index, child, childPath, mode, out);
-  }
-};
-
-const collectMountedElementsInRange = (
-  owner: object,
-  editor: EditableDOMRuntime['editor'],
-  index: SnapshotKeyIndex,
-  startPath: Path,
-  endPath: Path,
-  mode: string | null,
-  out: Map<NodeKey, string | null>
-) => {
-  const visitMap = (map: Map<NodeKey, Set<HTMLElement>> | undefined) => {
-    if (!map) return;
-    for (const key of map.keys()) {
-      const path = index.pathOf(key);
-
-      if (!path || path.length === 0) continue;
-      if (
-        PathApi.compare(path, startPath) < 0 ||
-        PathApi.compare(path, endPath) > 0
-      ) {
-        continue;
-      }
-      if (!isElementNode(getEditorLiveNode(editor, path))) continue;
-      setMode(out, key, mode);
-    }
-  };
-
-  visitMap(EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner));
-  visitMap(EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(owner));
-};
-
-const collectRangeElements = (
-  owner: object,
-  editor: EditableDOMRuntime['editor'],
-  index: SnapshotKeyIndex,
-  range: Range,
-  mode: string | null,
-  out: Map<NodeKey, string | null>
-) => {
-  const [start, end] = RangeApi.edges(range);
-
-  if (PathApi.equals(start.path, end.path)) {
-    markAncestors(editor, index, start.path, start.path.length - 1, mode, out);
-    return;
-  }
-
-  const startTop = start.path[0] ?? 0;
-  const endTop = end.path[0] ?? startTop;
-
-  if (endTop - startTop > LARGE_RANGE_TOP_LEVEL_SPAN) {
-    markAncestors(editor, index, start.path, start.path.length - 1, mode, out);
-    markAncestors(editor, index, end.path, end.path.length - 1, mode, out);
-    collectMountedElementsInRange(
-      owner,
-      editor,
-      index,
-      start.path,
-      end.path,
-      mode,
-      out
+  if (ep.kind === 'point') return rootPlitePoint(ep.point, seg.root);
+  if (ep.node.text) {
+    return rootPlitePoint(
+      { offset: ep.node.text[ep.edge], path: ep.node.path },
+      ep.node.root
     );
-    return;
+  }
+  const node = getEditorLiveNode(editor, ep.node.path);
+  const pt =
+    node &&
+    !NodeApi.isEditor(node) &&
+    getPliteBoundaryPoint(node, [...ep.node.path], ep.edge);
+
+  return pt ? rootPlitePoint(pt, ep.node.root) : null;
+};
+
+export const resolveProjectedViewSelection = (
+  editor: ReactRuntimeEditor,
+  projected: PliteViewSelection,
+  contentRootOwner: PliteViewBoundaryOwner | null
+): ResolvedViewSelection | null => {
+  const rootKey = editor.read.view.root() ?? 'main';
+  const ownerKey = contentRootOwner
+    ? getPliteViewBoundaryOwnerKey(contentRootOwner)
+    : null;
+  const edges: Array<readonly [Path, Path]> = [];
+
+  for (const seg of projected.segments.parts) {
+    if (seg.root !== rootKey || seg.ownerKey !== ownerKey) continue;
+    const anchor = resolveEndpoint(editor, seg, seg.start);
+    const focus = resolveEndpoint(editor, seg, seg.end);
+
+    if (anchor && focus) {
+      const [s, e] = RangeApi.edges({ anchor, focus });
+
+      edges.push([s.path, e.path]);
+    }
   }
 
-  for (let i = Math.max(0, startTop); i <= endTop; i += 1) {
-    const childPath = [i] as Path;
-    const child = getEditorLiveNode(editor, childPath);
+  return toRangeSelection(
+    edges,
+    isPliteViewSelectionCollapsed(projected) ? 'text collapsed' : 'text'
+  );
+};
 
-    if (!child) break;
-    if (!isElementNode(child)) continue;
+export const resolveRuntimeViewSelection = (
+  editor: ReactRuntimeEditor
+): ResolvedViewSelection | null => {
+  const selection = readRuntimeSelection(editor);
 
-    setMode(out, index.keyAt(childPath), mode);
+  if (!selection) return null;
+  if (SelectionApi.isText(selection)) {
+    const [s, e] = RangeApi.edges(selection);
 
-    if (child.children.length > 0) {
-      collectSubtreeElements(
-        index,
-        child.children,
-        childPath,
-        start.path,
-        end.path,
-        mode,
-        out
-      );
+    return toRangeSelection(
+      [[s.path, e.path]],
+      RangeApi.isCollapsed(selection) ? 'text collapsed' : 'text'
+    );
+  }
+  if (SelectionApi.isNode(selection)) {
+    return {
+      mode: selection.mode === 'object' ? 'node object' : 'node',
+      nodePaths: selection.paths,
+    };
+  }
+  const isMulti = SelectionApi.isMultiRange(selection);
+  const ranges = isMulti ? selection.ranges : editor.read.selection.ranges();
+  const mode: SelectionMatch = isMulti
+    ? ranges.length === 1 && RangeApi.isCollapsed(ranges[0])
+      ? 'text collapsed'
+      : 'text'
+    : 'intersects';
+
+  return toRangeSelection(
+    ranges.map((r): readonly [Path, Path] => {
+      const [s, e] = RangeApi.edges(r);
+      return [s.path, e.path];
+    }),
+    mode
+  );
+};
+
+export const matchPathSelectionMode = (
+  resolved: ResolvedViewSelection | null,
+  path: Path
+): SelectionMatch | null => {
+  if (!resolved) return null;
+  if (resolved.nodePaths) {
+    let intersects = false;
+
+    for (const candidate of resolved.nodePaths) {
+      if (PathApi.equals(candidate, path)) return resolved.mode;
+      if (PathApi.compare(path, candidate) === 0) intersects = true;
+    }
+
+    return intersects ? 'intersects' : null;
+  }
+  for (const [startPath, endPath] of resolved.ranges ?? []) {
+    if (
+      PathApi.compare(path, startPath) >= 0 &&
+      PathApi.compare(path, endPath) <= 0
+    ) {
+      return resolved.mode;
+    }
+  }
+
+  return null;
+};
+
+export const matchesElementSelectedMode = (
+  match: SelectionMatch | null,
+  mode: 'collapsed' | 'intersects' | 'node' | 'object' | 'text'
+): boolean => {
+  if (!match) return false;
+  if (mode === 'intersects') return true;
+  if (mode === 'collapsed') return match === 'text collapsed';
+  if (mode === 'text') return match === 'text' || match === 'text collapsed';
+
+  return mode === 'node'
+    ? match === 'node' || match === 'node object'
+    : match === 'node object';
+};
+
+const getSelectionTargetKey = (
+  selection: EditorCommit['selectionAfter'],
+  root: string | undefined
+): string => {
+  if (!selection) return 'null';
+  const p = toInternalRoot(root);
+
+  if (selection.kind === 'node') {
+    return `${p}:n:${selection.mode ?? ''}:${selection.paths.map((x) => x.join('.')).join(';')}`;
+  }
+  if (selection.kind === 'grid') {
+    return `${p}:g:${selection.anchorCellPath.join('.')}:${selection.focusCellPath.join('.')}`;
+  }
+  const ranges = selection.kind === 'text' ? [selection] : selection.ranges;
+  const collapsed =
+    ranges.length === 1 && RangeApi.isCollapsed(ranges[0]) ? 1 : 0;
+
+  return `${p}:r:${collapsed}:${ranges.map((r) => `${r.anchor.path.join('.')}:${r.focus.path.join('.')}`).join(';')}`;
+};
+
+const shouldResyncOnCommit = (root: string, commit?: EditorCommit): boolean => {
+  if (!commit) return true;
+  if (
+    commit.selectionChanged &&
+    ((commit.selectionBefore !== null &&
+      toInternalRoot(commit.selectionBeforeRoot) === root) ||
+      (commit.selectionAfter !== null &&
+        toInternalRoot(commit.selectionAfterRoot) === root)) &&
+    getSelectionTargetKey(
+      commit.selectionBefore,
+      commit.selectionBeforeRoot
+    ) !==
+      getSelectionTargetKey(commit.selectionAfter, commit.selectionAfterRoot)
+  ) {
+    return true;
+  }
+  const publicRoot = toPublicRootOption(root);
+
+  return (
+    commit.changed.has('structure', publicRoot) ||
+    commit.changed.has('root-order', publicRoot) ||
+    commit.changed.has('replace', publicRoot)
+  );
+};
+
+export const syncMountedElementSelectionAttribute = (
+  editor: object,
+  nodeKey: NodeKey,
+  element: HTMLElement,
+  runtime?: EditableDOMRuntime | null,
+  mounted = true
+) => {
+  const controllers = EDITOR_TO_CONTROLLERS.get(editor);
+
+  if (!controllers) return;
+  for (const controller of controllers) {
+    if (runtime) {
+      if (controller.runtime === runtime) {
+        controller.syncElement(nodeKey, element, mounted);
+        return;
+      }
+      continue;
+    }
+    const root = controller.runtime.rootElement;
+
+    if (
+      controllers.size === 1 ||
+      !element.isConnected ||
+      !root ||
+      containsShadowAware(root, element)
+    ) {
+      controller.syncElement(nodeKey, element, mounted);
     }
   }
 };
-
-const applyAttributesToDom = (dom: HTMLElement, mode: string | null) => {
-  if (dom.getAttribute(DATA_EDITOR_SELECTED) !== 'true') {
-    dom.setAttribute(DATA_EDITOR_SELECTED, 'true');
-  }
-  if (mode === null) {
-    if (dom.hasAttribute(DATA_EDITOR_SELECTION_MODE)) {
-      dom.removeAttribute(DATA_EDITOR_SELECTION_MODE);
-    }
-  } else if (dom.getAttribute(DATA_EDITOR_SELECTION_MODE) !== mode) {
-    dom.setAttribute(DATA_EDITOR_SELECTION_MODE, mode);
-  }
-};
-
-const clearAttributesFromDom = (dom: HTMLElement) => {
-  if (dom.hasAttribute(DATA_EDITOR_SELECTED)) {
-    dom.removeAttribute(DATA_EDITOR_SELECTED);
-  }
-  if (dom.hasAttribute(DATA_EDITOR_SELECTION_MODE)) {
-    dom.removeAttribute(DATA_EDITOR_SELECTION_MODE);
-  }
-};
-
-const shouldResyncOnCommit = (commit?: EditorCommit) =>
-  !commit ||
-  commit.selectionChanged ||
-  commit.changed.hasAny('selection') ||
-  commit.changed.hasAny('structure') ||
-  commit.changed.hasAny('root-order') ||
-  commit.changed.hasAny('replace');
 
 export const useEditableRootSelectionAttributes = ({
   runtime,
@@ -298,129 +310,63 @@ export const useEditableRootSelectionAttributes = ({
     useRequiredEditorSelectorContext();
   const { owner: contentRootOwner } = useContext(PliteContentRootContext);
   const { editor } = runtime;
-  const syncRef = useRef<(() => void) | null>(null);
-  const pendingResyncRef = useRef(false);
 
   useIsomorphicLayoutEffect(() => {
-    const applied = new Map<NodeKey, AppliedElementState>();
-    const activeModes = new Map<NodeKey, string | null>();
+    const applied = new Map<HTMLElement, SelectionMatch>();
     const owner = getEditorRuntime(editor);
-    let lastFocused: boolean | null = null;
+    const rootKey = toInternalRoot(editor.read.view.root());
+    let cached: {
+      projected: PliteViewSelection | null;
+      selection: ResolvedViewSelection | null;
+      version: number;
+    } | null = null;
     let lastFocusedRoot: HTMLElement | null = null;
     let disposed = false;
+
+    const getSelection = (version: number) => {
+      const projected = readPliteViewSelection(editor);
+
+      if (cached?.version === version && cached.projected === projected) {
+        return cached.selection;
+      }
+      const selection = projected
+        ? resolveProjectedViewSelection(editor, projected, contentRootOwner)
+        : resolveRuntimeViewSelection(editor);
+
+      cached = { projected, selection, version };
+
+      return selection;
+    };
+
+    const applyDom = (dom: HTMLElement, match: SelectionMatch | null) => {
+      if (!match) {
+        if (applied.delete(dom)) stampSelection(dom, null);
+        return;
+      }
+      if (applied.get(dom) !== match) {
+        stampSelection(dom, match);
+        applied.set(dom, match);
+      }
+    };
+
+    const clearAll = () => {
+      for (const dom of applied.keys()) stampSelection(dom, null);
+      applied.clear();
+    };
 
     const syncFocused = () => {
       if (disposed) return;
       const root = runtime.rootElement;
 
       if (lastFocusedRoot && lastFocusedRoot !== root) {
-        if (lastFocusedRoot.hasAttribute(DATA_EDITOR_FOCUSED)) {
-          lastFocusedRoot.removeAttribute(DATA_EDITOR_FOCUSED);
-        }
-        lastFocusedRoot = null;
-        lastFocused = null;
+        setAttr(lastFocusedRoot, ATTR_FOCUSED, null);
       }
-      if (!root) return;
-
-      const focused = editor.read((state) => state.view.isFocused());
-
-      if (lastFocusedRoot === root && lastFocused === focused) return;
       lastFocusedRoot = root;
-      lastFocused = focused;
-
-      if (focused) {
-        if (root.getAttribute(DATA_EDITOR_FOCUSED) !== 'true') {
-          root.setAttribute(DATA_EDITOR_FOCUSED, 'true');
-        }
-      } else if (root.hasAttribute(DATA_EDITOR_FOCUSED)) {
-        root.removeAttribute(DATA_EDITOR_FOCUSED);
-      }
-    };
-
-    const collectNextSelectionModes = (out: Map<NodeKey, string | null>) => {
-      const snapshot = getEditorSnapshot(editor);
-      const { index } = snapshot;
-      const selection = readRuntimeSelection(editor);
-
-      if (selection) {
-        if (SelectionApi.isText(selection)) {
-          const mode = RangeApi.isCollapsed(selection)
-            ? MODE_TEXT_COLLAPSED
-            : MODE_TEXT;
-
-          collectRangeElements(owner, editor, index, selection, mode, out);
-          return;
-        }
-        if (SelectionApi.isMultiRange(selection)) {
-          const mode =
-            selection.ranges.length === 1 &&
-            RangeApi.isCollapsed(selection.ranges[0])
-              ? MODE_TEXT_COLLAPSED
-              : MODE_TEXT;
-
-          for (const range of selection.ranges) {
-            collectRangeElements(owner, editor, index, range, mode, out);
-          }
-          return;
-        }
-        if (SelectionApi.isNode(selection)) {
-          const directMode =
-            selection.mode === 'object' ? MODE_NODE_OBJECT : MODE_NODE;
-
-          for (const path of selection.paths) {
-            const node = getEditorLiveNode(editor, path);
-
-            if (!node || !isElementNode(node)) continue;
-            setMode(out, index.keyAt(path), directMode);
-            markAncestors(editor, index, path, path.length - 1, null, out);
-            collectAllDescendantElements(index, node, path, null, out);
-          }
-          return;
-        }
-
-        const ranges = editor.read.selection.ranges();
-
-        for (const range of ranges) {
-          collectRangeElements(owner, editor, index, range, null, out);
-        }
-        return;
-      }
-
-      const projected = readPliteViewSelection(editor);
-
-      if (!projected) return;
-      const rootKey = editor.read.view.root() ?? 'main';
-      const ownerKey = contentRootOwner
-        ? getPliteViewBoundaryOwnerKey(contentRootOwner)
-        : null;
-      const roots = { [rootKey]: snapshot.children };
-      const mode = isPliteViewSelectionCollapsed(projected)
-        ? MODE_TEXT_COLLAPSED
-        : MODE_TEXT;
-
-      for (const segment of projected.segments.parts) {
-        if (segment.root !== rootKey || segment.ownerKey !== ownerKey) {
-          continue;
-        }
-        const anchor = resolvePliteViewBoundarySegmentEndpoint(
-          roots,
-          segment,
-          segment.start
-        );
-        const focus = resolvePliteViewBoundarySegmentEndpoint(
-          roots,
-          segment,
-          segment.end
-        );
-
-        if (!anchor || !focus) continue;
-        collectRangeElements(
-          owner,
-          editor,
-          index,
-          { anchor, focus },
-          mode,
-          out
+      if (root) {
+        setAttr(
+          root,
+          ATTR_FOCUSED,
+          editor.read((s) => s.view.isFocused()) ? 'true' : null
         );
       }
     };
@@ -429,57 +375,90 @@ export const useEditableRootSelectionAttributes = ({
       if (disposed) return;
       const root = runtime.rootElement;
 
-      activeModes.clear();
-
+      cached = null;
       if (!root) {
-        for (const state of applied.values()) {
-          clearAttributesFromDom(state.dom);
-        }
-        applied.clear();
-        pendingResyncRef.current = false;
+        clearAll();
         return;
       }
 
-      collectNextSelectionModes(activeModes);
+      const snapshot = getEditorSnapshot(editor);
+      const next = getSelection(snapshot.version);
 
-      let hasUnmountedSelected = false;
-
-      for (const [nodeKey, prev] of applied) {
-        if (!activeModes.has(nodeKey)) {
-          clearAttributesFromDom(prev.dom);
-          applied.delete(nodeKey);
-        }
+      if (!next) {
+        clearAll();
+        return;
       }
 
-      for (const [nodeKey, mode] of activeModes) {
-        const dom = findRegisteredDOMNode(editor, nodeKey, root);
-        const prev = applied.get(nodeKey);
+      const { index } = snapshot;
+      const seen = new Set<HTMLElement>();
+      const mark = (nodeKey: NodeKey | null, match: SelectionMatch) => {
+        const dom = nodeKey
+          ? findRegisteredDOMNode(editor, nodeKey, root)
+          : null;
 
-        if (!dom) {
-          if (prev) {
-            clearAttributesFromDom(prev.dom);
-            applied.delete(nodeKey);
+        if (dom && isElementHost(dom)) {
+          seen.add(dom);
+          applyDom(dom, match);
+        }
+      };
+
+      if (next.singlePath) {
+        for (let d = 1; d < next.singlePath.length; d += 1) {
+          mark(index.keyAt(next.singlePath.slice(0, d)), next.mode);
+        }
+      } else {
+        for (const [nodeKey, elements] of EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(
+          owner
+        ) ?? []) {
+          let hasEl = false;
+
+          for (const el of elements) {
+            if (isElementHost(el)) {
+              hasEl = true;
+              break;
+            }
           }
-          hasUnmountedSelected = true;
-          continue;
-        }
+          if (!hasEl) continue;
+          const path = index.pathOf(nodeKey);
+          const match = path?.length
+            ? matchPathSelectionMode(next, path)
+            : null;
 
-        if (prev && prev.dom !== dom) {
-          clearAttributesFromDom(prev.dom);
-        }
-        if (!prev || prev.dom !== dom || prev.mode !== mode) {
-          applyAttributesToDom(dom, mode);
-          applied.set(nodeKey, { dom, mode });
+          if (match) mark(nodeKey, match);
         }
       }
 
-      pendingResyncRef.current = hasUnmountedSelected;
+      for (const dom of applied.keys()) {
+        if (!seen.has(dom)) {
+          stampSelection(dom, null);
+          applied.delete(dom);
+        }
+      }
     };
 
-    syncRef.current = () => {
-      syncFocused();
-      syncSelectionAttributes();
+    const controller: Controller = {
+      runtime,
+      syncElement(nodeKey, element, mounted) {
+        if (disposed) return;
+        if (!mounted || !isElementHost(element)) {
+          applyDom(element, null);
+          return;
+        }
+        const snapshot = getEditorSnapshot(editor);
+        const selection = getSelection(snapshot.version);
+        const path = selection ? snapshot.index.pathOf(nodeKey) : null;
+        const match = path?.length
+          ? matchPathSelectionMode(selection, path)
+          : null;
+
+        applyDom(element, match);
+      },
     };
+
+    const controllers = EDITOR_TO_CONTROLLERS.get(editor) ?? new Set();
+
+    controllers.add(controller);
+    EDITOR_TO_CONTROLLERS.set(editor, controllers);
 
     syncFocused();
     syncSelectionAttributes();
@@ -489,63 +468,25 @@ export const useEditableRootSelectionAttributes = ({
       'focused',
       syncFocused
     );
-    const stopCommit = addSelectorEventListener(
-      () => {
-        syncSelectionAttributes();
-      },
-      { shouldUpdate: shouldResyncOnCommit }
-    );
+    const stopCommit = addSelectorEventListener(syncSelectionAttributes, {
+      shouldUpdate: (commit) => shouldResyncOnCommit(rootKey, commit),
+    });
     const stopProjected = subscribePliteViewSelection(
       editor,
       syncSelectionAttributes
     );
-    const stopNodeRegister = subscribeRuntimeNodeElementRegistered(
-      editor,
-      (nodeKey) => {
-        if (disposed || !activeModes.has(nodeKey)) return;
-        const root = runtime.rootElement;
 
-        if (!root) return;
-        const dom = findRegisteredDOMNode(editor, nodeKey, root);
-
-        if (!dom) return;
-        const mode = activeModes.get(nodeKey) ?? null;
-        const prev = applied.get(nodeKey);
-
-        if (prev && prev.dom !== dom) {
-          clearAttributesFromDom(prev.dom);
-        }
-        applyAttributesToDom(dom, mode);
-        applied.set(nodeKey, { dom, mode });
-      }
-    );
-
-    const cleanup = () => {
+    return runtime.installDisposable('selection-attributes', () => {
       disposed = true;
-      syncRef.current = null;
-      pendingResyncRef.current = false;
+      controllers.delete(controller);
+      if (controllers.size === 0) EDITOR_TO_CONTROLLERS.delete(editor);
       stopFocus();
       stopCommit();
       stopProjected();
-      stopNodeRegister();
-      for (const state of applied.values()) {
-        clearAttributesFromDom(state.dom);
-      }
-      applied.clear();
-      activeModes.clear();
-      if (lastFocusedRoot?.hasAttribute(DATA_EDITOR_FOCUSED)) {
-        lastFocusedRoot.removeAttribute(DATA_EDITOR_FOCUSED);
-      }
+      clearAll();
+      cached = null;
+      if (lastFocusedRoot) setAttr(lastFocusedRoot, ATTR_FOCUSED, null);
       lastFocusedRoot = null;
-      lastFocused = null;
-    };
-
-    return runtime.installDisposable('selection-attributes', cleanup);
+    });
   }, [addSelectorEventListener, contentRootOwner, editor, runtime]);
-
-  useIsomorphicLayoutEffect(() => {
-    if (pendingResyncRef.current) {
-      syncRef.current?.();
-    }
-  });
 };

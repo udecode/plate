@@ -18,7 +18,6 @@ import {
   registerRuntimeNodeElement,
   unregisterRuntimeNodeElement,
 } from '../../dom/internal';
-import { notifyRuntimeNodeElementRegistered } from '../../dom/plugin/dom-node-path';
 import { isDOMHTMLElement } from '../../dom/utils/dom';
 import {
   EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS,
@@ -40,6 +39,7 @@ import {
   isInline as editorIsInline,
 } from '../editable/runtime-editor-api';
 import { readRuntimeNode } from '../editable/runtime-live-state';
+import { syncMountedElementSelectionAttribute } from '../editable/runtime-root-selection-attributes';
 import { getTextBlockDirection } from '../editable/text-direction';
 import {
   applyNodeDecorationsToElement,
@@ -643,7 +643,6 @@ export const createPliteNodeFlowRootBinding = ({
     }
     elements.add(node);
     flowElements.set(nodeKey, elements);
-    notifyRuntimeNodeElementRegistered(editor, nodeKey, node);
     onBindChange?.(nodeKey);
   };
 
@@ -855,8 +854,21 @@ const bindPliteNodeFromState = (
       ? editableRuntime?.externalText.claimNativeProjection(nodeKey)
       : undefined;
   const isElementHost = dataEditorNode === 'element';
+  const selectionRuntime =
+    editableRuntime ??
+    (isElementHost && (nextNode as HTMLElement).isConnected
+      ? findMountedEditableDOMRuntime(nextNode)
+      : null);
   let unsubscribeNodeDecorations: (() => void) | undefined;
 
+  if (isElementHost) {
+    syncMountedElementSelectionAttribute(
+      editor,
+      nodeKey,
+      nextNode as HTMLElement,
+      selectionRuntime
+    );
+  }
   if (isElementHost && decorationStore) {
     const initialDecorations =
       decorationStore.getNodeDecorationsSnapshot(nodeKey);
@@ -881,6 +893,13 @@ const bindPliteNodeFromState = (
   state.cleanup = () => {
     unsubscribeNodeDecorations?.();
     if (isElementHost) {
+      syncMountedElementSelectionAttribute(
+        editor,
+        nodeKey,
+        nextNode as HTMLElement,
+        selectionRuntime,
+        false
+      );
       clearNodeDecorationsFromElement(nextNode as HTMLElement);
     }
     releaseNativeClaim?.();
@@ -1175,8 +1194,25 @@ export const createNativeNodeBinder = (editor: Editor): NativeNodeBinder => ({
     ELEMENT_TO_EDITOR.set(element, editor);
     element.setAttribute('data-editor-node-key', nodeKey);
     registerRuntimeNodeElement(editor, nodeKey, element);
+    if (!isTextNode(editorNode)) {
+      syncMountedElementSelectionAttribute(
+        editor,
+        nodeKey,
+        element,
+        element.isConnected ? findMountedEditableDOMRuntime(element) : null
+      );
+    }
   },
   unbind(element, editorNode, nodeKey) {
+    if (!isTextNode(editorNode)) {
+      syncMountedElementSelectionAttribute(
+        editor,
+        nodeKey,
+        element,
+        element.isConnected ? findMountedEditableDOMRuntime(element) : null,
+        false
+      );
+    }
     if (ELEMENT_TO_NODE.get(element) === editorNode) {
       ELEMENT_TO_NODE.delete(element);
     }

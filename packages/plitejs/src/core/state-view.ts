@@ -4562,8 +4562,7 @@ export const getSelectionOnlySnapshot = (
   previousSnapshot: EditorSnapshot,
   version = getVersion(editor)
 ): EditorSnapshot => {
-  const snapshot = {
-    children: previousSnapshot.children,
+  const snapshot: Record<string, unknown> = {
     selection: getRootScopedSelection(
       getCurrentSelection(editor),
       getCurrentSelectionRoot(editor),
@@ -4571,6 +4570,8 @@ export const getSelectionOnlySnapshot = (
     ),
     version,
   };
+
+  copyRoot(snapshot, 'children', previousSnapshot, 'children');
 
   // Share the lazy index without retaining a getter chain through every selection.
   Object.defineProperty(

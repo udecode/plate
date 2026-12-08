@@ -8,6 +8,7 @@ import {
   type DecorationSource,
   type MarkDecoration,
 } from '..';
+import { rootNodesOf } from '../core/change/document-index';
 import { subscribeEditorDOMScope } from '../dom/plugin/dom-editor';
 import {
   getSnapshot as editorGetSnapshot,
@@ -17,6 +18,8 @@ import { canUseNativeViewSelection } from './editable/selection-projected-dom';
 import type { ReactRuntimeEditor } from './plugin/react-editor';
 import {
   createPliteViewBoundaryRootMap,
+  getPliteBoundaryPoint,
+  getPliteDescendantAtPath,
   getPliteViewBoundaryOwnerKey,
   resolvePliteViewBoundarySegmentEndpoint,
   type PliteViewBoundaryRangeEndpoint,
@@ -49,14 +52,36 @@ const rootPointForSegment = (
   path: [...point.path],
 });
 
-const resolveEndpoint = (
-  roots: ReturnType<typeof createPliteViewBoundaryRootMap>,
+const resolveEndpoint = <V extends Value>(
+  editor: ReactRuntimeEditor<V>,
+  viewRoot: string,
+  getRoots: () => ReturnType<typeof createPliteViewBoundaryRootMap>,
   segment: PliteViewBoundaryRangeSegment,
   endpoint: PliteViewBoundaryRangeEndpoint
-) =>
-  endpoint.kind === 'point'
-    ? rootPointForSegment(endpoint.point, segment.root)
-    : resolvePliteViewBoundarySegmentEndpoint(roots, segment, endpoint);
+) => {
+  if (endpoint.kind === 'point') {
+    return rootPointForSegment(endpoint.point, segment.root);
+  }
+  if (endpoint.node.text) {
+    return rootPointForSegment(
+      { offset: endpoint.node.text[endpoint.edge], path: endpoint.node.path },
+      endpoint.node.root
+    );
+  }
+  if (endpoint.node.root === viewRoot) {
+    const node = getPliteDescendantAtPath(
+      rootNodesOf(editorGetSnapshot(editor), 'children'),
+      endpoint.node.path
+    );
+    const point =
+      node &&
+      getPliteBoundaryPoint(node, [...endpoint.node.path], endpoint.edge);
+
+    return point ? rootPointForSegment(point, endpoint.node.root) : null;
+  }
+
+  return resolvePliteViewBoundarySegmentEndpoint(getRoots(), segment, endpoint);
+};
 
 const readDecorations = <V extends Value>(
   editor: ReactRuntimeEditor<V>,
@@ -73,17 +98,32 @@ const readDecorations = <V extends Value>(
   }
 
   const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
-  const roots = editor.read((state) => ({
-    ...createPliteViewBoundaryRootMap(state.value()),
-    [viewRoot]: state.children(),
-  }));
+  let cachedRoots: ReturnType<typeof createPliteViewBoundaryRootMap> | null =
+    null;
+  const getRoots = () =>
+    (cachedRoots ??= editor.read((state) => ({
+      ...createPliteViewBoundaryRootMap(state.value()),
+      [viewRoot]: state.children(),
+    })));
   const decorations = selection.segments.parts.flatMap((segment, index) => {
     if (segment.root !== viewRoot || segment.ownerKey !== ownerKey) {
       return [];
     }
 
-    const anchor = resolveEndpoint(roots, segment, segment.start);
-    const focus = resolveEndpoint(roots, segment, segment.end);
+    const anchor = resolveEndpoint(
+      editor,
+      viewRoot,
+      getRoots,
+      segment,
+      segment.start
+    );
+    const focus = resolveEndpoint(
+      editor,
+      viewRoot,
+      getRoots,
+      segment,
+      segment.end
+    );
 
     if (!anchor || !focus) return [];
 
