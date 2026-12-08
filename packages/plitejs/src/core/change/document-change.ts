@@ -4366,7 +4366,7 @@ export const applyDocumentChangeValue = <T extends JsonEditorValue>(
     }
   }
 
-  if (rootsCopied && roots && !hasRootNames(roots)) {
+  if (roots && !hasRootNames(roots)) {
     roots = undefined;
   }
 

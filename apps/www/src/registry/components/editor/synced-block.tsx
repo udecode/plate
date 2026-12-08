@@ -32,10 +32,10 @@ import {
 import {
   createWorkspaceTransclusion,
   type DocId,
-  isValidTransclusionRole,
-  isValidTransclusionScope,
+  mergeTransclusionHosts,
   parseDocUrl,
   parseTransclusionRootKey,
+  readTransclusionPortal,
   toTransclusionRootKey,
   type TransclusionScope,
   type Workspace,
@@ -725,42 +725,6 @@ const TRANSCLUSION_SCOPE_LABELS: Record<TransclusionScope, string> = {
   section: 'Section',
 };
 
-// A freshly pasted embed knows its origin from `docUrl` before any peer tab
-// announces it, so the origin and this page count as hosts right away.
-const withOriginHost = (
-  hosts: readonly SyncedBlockHostInfo[],
-  {
-    activeDocumentId,
-    activeTitle,
-    originDocId,
-    originTitle,
-  }: {
-    activeDocumentId?: string;
-    activeTitle?: string;
-    originDocId?: string;
-    originTitle?: string;
-  }
-): readonly SyncedBlockHostInfo[] => {
-  if (!originDocId) return hosts;
-  const byId = new Map(hosts.map((host) => [host.documentId, host]));
-  const origin = byId.get(originDocId);
-  byId.delete(originDocId);
-  if (activeDocumentId && !byId.has(activeDocumentId)) {
-    byId.set(activeDocumentId, {
-      documentId: activeDocumentId,
-      title: activeTitle || activeDocumentId,
-    });
-  }
-  return [
-    {
-      documentId: originDocId,
-      isOriginal: true,
-      title: origin?.title ?? originTitle ?? originDocId,
-    },
-    ...[...byId.values()].map(({ isOriginal: _isOriginal, ...host }) => host),
-  ];
-};
-
 export function SyncedBlockElement(
   props: EditorElementProps<typeof BaseSyncedBlockPlugin>
 ) {
@@ -782,45 +746,34 @@ export function SyncedBlockElement(
   const [hostsOpen, setHostsOpen] = React.useState(false);
   const [accessOpen, setAccessOpen] = React.useState(false);
 
-  const elementRecord = props.element as Record<string, unknown>;
   const bodyKey = props.element.childRoots?.body;
   const nextVisitedRoots = React.useMemo(
     () =>
       typeof bodyKey === 'string' ? [...visitedRoots, bodyKey] : visitedRoots,
     [bodyKey, visitedRoots]
   );
-  const syncedId =
-    typeof bodyKey === 'string' ? parseTransclusionRootKey(bodyKey) : null;
+  const activeDocumentId = workspace?.activeDocumentId;
+  const portal = readTransclusionPortal(props.element, activeDocumentId);
+  const syncedId = portal?.id ?? null;
   const entry = syncedId ? workspace?.entries.get(syncedId) : undefined;
-
-  const parsedDocUrl =
-    typeof elementRecord.docUrl === 'string'
-      ? parseDocUrl(elementRecord.docUrl)
-      : null;
-  const docUrl = parsedDocUrl ? (elementRecord.docUrl as string) : undefined;
-  const transclusionRole = isValidTransclusionRole(
-    elementRecord.transclusionRole
-  )
-    ? elementRecord.transclusionRole
-    : undefined;
-  const transclusionScope = isValidTransclusionScope(
-    elementRecord.transclusionScope
-  )
-    ? elementRecord.transclusionScope
-    : undefined;
+  const docUrl = portal?.docUrl;
+  const originDocId = portal?.originDocId;
+  const effectiveRole = portal?.role;
+  const transclusionScope = portal?.scope;
+  const isExternalOrigin = Boolean(
+    originDocId && originDocId !== activeDocumentId
+  );
   const sourceDocTitle =
-    (parsedDocUrl && workspace?.workspace
-      ? workspace.workspace.doc(parsedDocUrl.id).summary()?.title
+    (originDocId && workspace?.workspace
+      ? workspace.workspace.doc(originDocId).summary()?.title
       : undefined) ??
-    (typeof elementRecord.sourceTitle === 'string' &&
-    elementRecord.sourceTitle.length > 0
-      ? elementRecord.sourceTitle
-      : parsedDocUrl?.id);
+    portal?.sourceTitle ??
+    originDocId;
 
   const isGraphCycle = Boolean(
     workspace?.workspace &&
     workspace.activeDocumentId &&
-    docUrl &&
+    isExternalOrigin &&
     workspace.workspace.graph.hasCycle(workspace.activeDocumentId as DocId, {
       kind: 'embed',
     })
@@ -854,21 +807,30 @@ export function SyncedBlockElement(
     },
     { dependsOn: 'document' }
   );
-  const activeDocumentId = workspace?.activeDocumentId;
-  // A `docUrl` naming another page makes this portal an embed, whatever role
-  // an older paste left on the node.
-  const isExternalOrigin = Boolean(
-    parsedDocUrl && parsedDocUrl.id !== activeDocumentId
-  );
-  const effectiveRole = isExternalOrigin ? 'embed' : transclusionRole;
-  const hosts = withOriginHost(entry?.hosts ?? [], {
-    activeDocumentId,
-    activeTitle: activeDocumentId
-      ? workspace?.workspace?.doc(activeDocumentId as DocId).summary()?.title
-      : undefined,
-    originDocId: isExternalOrigin ? parsedDocUrl?.id : undefined,
-    originTitle: sourceDocTitle,
-  });
+  const existingHosts = entry?.hosts ?? [];
+  const hosts =
+    isExternalOrigin || existingHosts.length > 0
+      ? mergeTransclusionHosts<string>(existingHosts, {
+          ...(activeDocumentId
+            ? {
+                active: {
+                  documentId: activeDocumentId,
+                  title: workspace?.workspace
+                    ?.doc(activeDocumentId as DocId)
+                    .summary()?.title,
+                },
+              }
+            : {}),
+          ...(isExternalOrigin && originDocId
+            ? {
+                origin: {
+                  documentId: originDocId,
+                  title: sourceDocTitle,
+                },
+              }
+            : {}),
+        })
+      : existingHosts;
   const otherHostCount = Math.max(0, hosts.length - 1);
   const showToolbar = selected || copying || hostsOpen || accessOpen;
 
@@ -989,11 +951,11 @@ export function SyncedBlockElement(
                 >
                   Source
                 </span>
-              ) : parsedDocUrl ? (
+              ) : originDocId ? (
                 <button
                   className="extend-touch-target inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:max-w-44"
                   data-slot="synced-transclusion-origin"
-                  onClick={() => workspace?.onNavigateHost?.(parsedDocUrl.id)}
+                  onClick={() => workspace?.onNavigateHost?.(originDocId)}
                   onPointerDown={(event) => event.preventDefault()}
                   title={`Open source document (${docUrl})`}
                   type="button"

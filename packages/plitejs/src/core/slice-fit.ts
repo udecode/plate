@@ -1018,28 +1018,85 @@ const getWholeBlockReplacements = (
   if (
     inline &&
     NodeApi.isElement(defaultChild) &&
-    inline.every((node) => schema.canContain(defaultChild, node))
+    inline.every(
+      (node) =>
+        schema.canContain(defaultChild, node) ||
+        schema.findWrapping(defaultChild, node) !== null
+    )
   ) {
-    return { replacements: [{ ...defaultChild, children: inline }] };
+    const fitted = schema.fitClosedBlock(
+      { ...defaultChild, children: inline },
+      { at, root }
+    );
+
+    return fitted ? { replacements: [fitted] } : null;
   }
 
-  const blocks = slice.content.filter(
-    (node): node is Element =>
-      NodeApi.isElement(node) &&
-      state.schema.element(node.type) !== null &&
-      state.schema.isBlock(node)
-  );
-
-  if (blocks.length !== slice.content.length) return null;
+  const parentPath = PathApi.parent(at);
   const index = getDefined(at.at(-1));
-  const replacements = blocks.map((node, offset) =>
-    schema.placeElementAt(node, {
-      at: [...PathApi.parent(at), index + offset],
-      root,
-    })
-  );
+  const publicRoot = toPublicRoot(root);
+  const allowMixedInline = slice.openStart === 0 && slice.openEnd === 0;
+  const blocks: Element[] = [];
+  let pendingInlines: Descendant[] = [];
+  const flushInlines = () => {
+    if (pendingInlines.length === 0) return true;
 
-  return replacements.every((node) => node !== null) ? { replacements } : null;
+    const slotPath = [...parentPath, index + blocks.length];
+    const wrapped = schema.tryCreateDefaultChild({
+      at: slotPath,
+      root: publicRoot,
+    });
+
+    if (
+      !NodeApi.isElement(wrapped) ||
+      pendingInlines.some(
+        (child) =>
+          !schema.canContain(wrapped, child) &&
+          schema.findWrapping(wrapped, child) === null
+      )
+    ) {
+      return false;
+    }
+
+    blocks.push({ ...wrapped, children: pendingInlines });
+    pendingInlines = [];
+
+    return true;
+  };
+
+  for (const node of slice.content) {
+    if (
+      allowMixedInline &&
+      (!NodeApi.isElement(node) || state.schema.isInline(node))
+    ) {
+      pendingInlines.push(node);
+      continue;
+    }
+    if (
+      !NodeApi.isElement(node) ||
+      state.schema.element(node.type) === null ||
+      !state.schema.isBlock(node)
+    ) {
+      return null;
+    }
+    if (!flushInlines()) return null;
+    blocks.push(node);
+  }
+  if (!flushInlines()) return null;
+
+  const replacements: Element[] = [];
+
+  for (const [offset, node] of blocks.entries()) {
+    const slotPath = [...parentPath, index + offset];
+    const placed = schema.placeElementAt(node, { at: slotPath, root });
+    const fitted =
+      placed && schema.fitClosedBlock(placed, { at: slotPath, root });
+
+    if (!fitted) return null;
+    replacements.push(fitted);
+  }
+
+  return { replacements };
 };
 
 const refusesEmptyBlockSiteRemoval = (

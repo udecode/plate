@@ -8,13 +8,11 @@ import {
   type ElementOf,
   type Location,
   locateAt,
-  type NodeKey,
   type NodeSelection,
   type Path,
   PathApi,
   PLUGINS,
   property,
-  SelectionApi,
   type StructuralRuleContext,
   TextApi,
   txLocate,
@@ -27,6 +25,11 @@ import {
   vetoesWrite,
 } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
+import {
+  resolveContainerToggleBlocks,
+  resolveContainerWrapBlocks,
+  resolveOuterContainers,
+} from '../../../internal/plugin/containerBlocks';
 import { hasEscapedTextInRange } from '../../../internal/plugin/markdownEscapes';
 import {
   getMarkdownParagraphType,
@@ -619,47 +622,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
     const unwrapCallouts = ({
       at,
     }: { at?: Location | NodeSelection } = {}): boolean => {
-      const selected = at === undefined ? tx.selection.nodes() : [];
-      const target = at ?? tx.selection();
-      let sources: ReturnType<typeof tx.nodes.toArray>;
-
-      if (SelectionApi.isNode(at)) {
-        sources = tx.nodes.toArray({ at });
-      } else if (selected.length > 0) {
-        sources = [...selected];
-      } else if (PathApi.isPath(target)) {
-        const entry = tx.nodes.get(target);
-        sources = entry ? [entry] : [];
-      } else {
-        sources = target ? tx.nodes.blocks({ at: target, mode: 'lowest' }) : [];
-      }
-
-      const calloutPaths = new Map<NodeKey, Path>();
-
-      for (const [node, path] of sources) {
-        if (!ElementApi.isElement(node)) continue;
-
-        const entry = ElementApi.isElementType(node, type)
-          ? tx.nodes.get(path, { type: plugin })
-          : tx.nodes.above({ at: path, type: plugin });
-        const key = entry ? tx.key(entry[1]) : undefined;
-
-        if (entry && key) calloutPaths.set(key, entry[1]);
-      }
-
-      let outer: Path | undefined;
-      const targets = [...calloutPaths]
-        .toSorted(
-          ([, left], [, right]) =>
-            PathApi.compare(left, right) || left.length - right.length
-        )
-        .filter(([, path]) => {
-          if (outer && PathApi.isAncestor(outer, path)) return false;
-
-          outer = path;
-
-          return true;
-        });
+      const targets = resolveOuterContainers(tx, type, at);
 
       if (targets.length === 0) return false;
 
@@ -705,26 +668,12 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
       return changed;
     };
 
-    const getTargetBlocks = (at?: Location | NodeSelection) => {
-      if (PathApi.isPath(at)) {
-        const entry = tx.nodes.get(at);
-
-        return entry &&
-          ElementApi.isElement(entry[0]) &&
-          tx.schema.isBlock(entry[0])
-          ? [[entry[0], entry[1]] as const]
-          : [];
-      }
-
-      return tx.nodes.blocks({ at });
-    };
-
     const wrapCallouts = ({
       at,
       ...rest
     }: CalloutWrapOptions = {}): boolean => {
       const calloutProps = pickCalloutProps(rest);
-      const blocks = getTargetBlocks(at);
+      const blocks = resolveContainerWrapBlocks(tx, at);
 
       if (blocks.length === 0) return false;
 
@@ -801,7 +750,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
 
     return {
       toggle: txLocate(locateAt(0), (options: CalloutWrapOptions = {}) => {
-        const blocks = getTargetBlocks(options.at);
+        const blocks = resolveContainerToggleBlocks(tx, options.at);
 
         if (blocks.length === 0) return false;
 

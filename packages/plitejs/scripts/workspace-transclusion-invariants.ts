@@ -33,9 +33,13 @@ import {
   injectTransclusionRoots,
   isTransclusionRootKey,
   isValidTransclusionId,
+  mergeTransclusionHosts,
+  normalizeTransclusionPasteSlice,
   parseDocId,
   parseTransclusionRootKey,
+  readTransclusionPortal,
   replaceTransclusionSliceRoots,
+  stampTransclusionSliceOrigin,
   stripTransclusionRoots,
   toTransclusionRootKey,
   unwrapTransclusionsInSlice,
@@ -795,8 +799,248 @@ const checkLiveWorkspaceTransclusionInvariants = async (): Promise<void> => {
   );
 };
 
+const checkPortalIdentityHostsAndClipboard = (): void => {
+  const docIdArb = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}$/);
+  const syncedIdArb = fc.stringMatching(/^[a-z][a-z0-9-]{1,12}$/);
+  const titleArb = fc.stringMatching(/^[A-Za-z0-9 ]{1,18}$/);
+  let sawExternalOverride = false;
+  let sawPasteBackRestore = false;
+  let sawLegacyEmbedPreserved = false;
+  let sawSingleOriginalCollapse = false;
+
+  fc.assert(
+    fc.property(
+      docIdArb,
+      docIdArb,
+      docIdArb,
+      syncedIdArb,
+      titleArb,
+      (rawA, rawB, rawC, syncedId, rawTitle) => {
+        const docA = mustDocId(rawA);
+        const docB = mustDocId(rawB === rawA ? `${rawB}-b` : rawB);
+        const docC = mustDocId(
+          rawC === docA || rawC === docB ? `${rawC}-c` : rawC
+        );
+        const titleA = rawTitle.trim() || 'Origin Page';
+        const rootKey = toTransclusionRootKey(syncedId);
+
+        const sourcePortal = {
+          childRoots: { body: rootKey },
+          children: [{ text: '' }],
+          transclusionRole: 'source' as const,
+          type: 'synced_block',
+        };
+        const baseSlice = {
+          content: [sourcePortal],
+          openEnd: 0,
+          openStart: 0,
+          roots: {
+            [rootKey]: [{ children: [{ text: 'hello' }], type: 'paragraph' }],
+          },
+        };
+
+        // 1. Copy on A stamps origin docUrl + sourceTitle without mutating source.
+        const copiedFromA = stampTransclusionSliceOrigin(baseSlice, {
+          documentId: docA,
+          title: titleA,
+        });
+        assert.equal('docUrl' in sourcePortal, false);
+
+        const stampedInfoOnB = mustDefined(
+          readTransclusionPortal(copiedFromA.content[0], docB),
+          'stamped info on B'
+        );
+        assert.equal(stampedInfoOnB.originDocId, docA);
+        assert.equal(stampedInfoOnB.role, 'embed');
+        assert.equal(stampedInfoOnB.sourceTitle, titleA);
+        sawExternalOverride = true;
+
+        // Even with activeDocId undefined (e.g. static render), external docUrl reads as embed.
+        const stampedInfoStatic = mustDefined(
+          readTransclusionPortal(copiedFromA.content[0]),
+          'stamped info static'
+        );
+        assert.equal(stampedInfoStatic.role, 'embed');
+
+        // 2. Paste A -> B normalizes source -> embed even when root already exists.
+        const pastedOnB = normalizeTransclusionPasteSlice(copiedFromA, {
+          activeDocId: docB,
+        });
+        const pastedBNode = pastedOnB.content[0] as Record<string, unknown>;
+        assert.equal(pastedBNode.transclusionRole, 'embed');
+        assert.equal(
+          readTransclusionPortal(pastedBNode, docB)?.originDocId,
+          docA
+        );
+
+        // 3. Copy B -> C preserves A as origin (never rewrites to B).
+        const copiedFromB = stampTransclusionSliceOrigin(pastedOnB, {
+          documentId: docB,
+          title: 'Page B',
+        });
+        const pastedOnC = normalizeTransclusionPasteSlice(copiedFromB, {
+          activeDocId: docC,
+          missingIds: new Set([syncedId]),
+        });
+        const infoOnC = mustDefined(
+          readTransclusionPortal(pastedOnC.content[0], docC),
+          'info on C'
+        );
+        assert.equal(infoOnC.originDocId, docA);
+        assert.equal(infoOnC.role, 'embed');
+
+        // 4. Paste B -> A strips self docUrl + stale sourceTitle and restores 'source'.
+        const pastedBackOnA = normalizeTransclusionPasteSlice(copiedFromB, {
+          activeDocId: docA,
+        });
+        const backNode = pastedBackOnA.content[0] as Record<string, unknown>;
+        assert.equal('docUrl' in backNode, false);
+        assert.equal('sourceTitle' in backNode, false);
+        assert.equal(backNode.transclusionRole, 'source');
+        sawPasteBackRestore = true;
+
+        // 5. Same-page paste A -> A of an un-roled portal strips self docUrl without forcing 'source'.
+        const unroledSlice = stampTransclusionSliceOrigin(
+          {
+            content: [
+              {
+                childRoots: { body: rootKey },
+                children: [{ text: '' }],
+                type: 'synced_block',
+              },
+            ],
+            openEnd: 0,
+            openStart: 0,
+          },
+          { documentId: docA, title: titleA }
+        );
+        const samePageUnroled = normalizeTransclusionPasteSlice(unroledSlice, {
+          activeDocId: docA,
+        });
+        const samePageNode = samePageUnroled.content[0] as Record<
+          string,
+          unknown
+        >;
+        assert.equal('docUrl' in samePageNode, false);
+        assert.equal('sourceTitle' in samePageNode, false);
+        assert.equal(samePageNode.transclusionRole, undefined);
+
+        // 6. Legacy embed without docUrl is never falsely stamped with copying page.
+        const legacyEmbedSlice = {
+          content: [
+            {
+              childRoots: { body: rootKey },
+              children: [{ text: '' }],
+              transclusionRole: 'embed' as const,
+              type: 'synced_block',
+            },
+          ],
+          openEnd: 0,
+          openStart: 0,
+        };
+        const stampedLegacy = stampTransclusionSliceOrigin(legacyEmbedSlice, {
+          documentId: docB,
+          title: 'Page B',
+        });
+        assert.equal(stampedLegacy, legacyEmbedSlice);
+        sawLegacyEmbedPreserved = true;
+
+        // 7. mergeTransclusionHosts guarantees single isOriginal, deduplication, and origin-first order.
+        const merged = mergeTransclusionHosts<string>(
+          [
+            { documentId: docB, isOriginal: true, title: 'Page B' },
+            { documentId: docC, isOriginal: true, title: 'Page C' },
+          ],
+          {
+            active: { documentId: docB, title: 'Page B' },
+            origin: { documentId: docA, title: titleA },
+          }
+        );
+        assert.equal(merged[0]?.documentId, docA);
+        assert.equal(merged[0]?.isOriginal, true);
+        assert.equal(merged.filter((h) => h.isOriginal).length, 1);
+        assert.equal(
+          new Set(merged.map((h) => h.documentId)).size,
+          merged.length
+        );
+
+        const mergedNoOrigin = mergeTransclusionHosts([
+          { documentId: docA, isOriginal: true, title: titleA },
+          { documentId: docB, isOriginal: true, title: 'Page B' },
+        ]);
+        assert.equal(mergedNoOrigin.filter((h) => h.isOriginal).length, 1);
+        assert.equal(mergedNoOrigin[0]?.documentId, docA);
+        sawSingleOriginalCollapse = true;
+      }
+    ),
+    { numRuns: isLight ? 25 : 80, seed }
+  );
+
+  // Verify stale transclusionRole:'source' + external docUrl in rebuildSnapshot never marks embed doc as original.
+  const plugin = createTransclusionTestPlugin();
+  const ws = createWorkspace({
+    createEditor: ({ initialValue }) =>
+      createEditor({ initialValue, plugins: [plugin] }),
+    maxOpenDocs: 4,
+  });
+  const docA = mustDocId('orig-a');
+  const docB = mustDocId('embed-b');
+  const sharedKey = toTransclusionRootKey('stale-role-1');
+  const body = [{ children: [{ text: 'shared' }], type: 'paragraph' }];
+
+  ws.create({
+    id: docA,
+    initialValue: {
+      children: [
+        {
+          childRoots: { body: sharedKey },
+          children: [{ text: '' }],
+          transclusionRole: 'source',
+          type: 'synced_block',
+        },
+      ],
+      roots: { [sharedKey]: body },
+    },
+    summary: { title: 'Origin A' },
+  });
+  ws.create({
+    id: docB,
+    initialValue: {
+      children: [
+        {
+          childRoots: { body: sharedKey },
+          children: [{ text: '' }],
+          docUrl: `doc://${docA}#stale-role-1`,
+          transclusionRole: 'source',
+          type: 'synced_block',
+        },
+      ],
+      roots: { [sharedKey]: body },
+    },
+    summary: { title: 'Embed B' },
+  });
+
+  const ctrl = createWorkspaceTransclusion(ws);
+  const hosts = ctrl.getHosts('stale-role-1');
+  assert.equal(hosts.filter((h) => h.isOriginal).length, 1);
+  assert.equal(hosts.find((h) => h.isOriginal)?.documentId, docA);
+  assert.equal(hosts.find((h) => h.documentId === docB)?.isOriginal, undefined);
+  ctrl.dispose();
+  ws.destroy();
+
+  assertReached(
+    'portal-identity-hosts-clipboard:all-invariants',
+    sawExternalOverride &&
+      sawPasteBackRestore &&
+      sawLegacyEmbedPreserved &&
+      sawSingleOriginalCollapse,
+    `external=${sawExternalOverride}, pasteBack=${sawPasteBackRestore}, legacy=${sawLegacyEmbedPreserved}, singleOrig=${sawSingleOriginalCollapse}`
+  );
+};
+
 const main = async (): Promise<void> => {
   checkIdAndCodecRoundTrips();
+  checkPortalIdentityHostsAndClipboard();
   checkGraphOracleEquivalence();
   checkFlattenBudgetAndBounds();
   await checkLiveWorkspaceTransclusionInvariants();

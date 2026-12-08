@@ -1,9 +1,6 @@
 import { EditorElement, type EditorElementProps } from 'platejs/static';
 import {
-  isValidTransclusionRole,
-  isValidTransclusionScope,
-  parseDocUrl,
-  parseTransclusionRootKey,
+  readTransclusionPortal,
   type TransclusionScope,
 } from 'platejs/workspace';
 import {
@@ -160,28 +157,18 @@ export function SyncedBlockElementStatic(
   props: EditorElementProps<typeof BaseSyncedBlockPlugin>
 ) {
   const visitedRoots = React.useContext(StaticRootStackContext);
-  const record = props.element as Record<string, unknown>;
   const bodyKey = props.element.childRoots?.body;
   const nextVisitedRoots = React.useMemo(
     () =>
       typeof bodyKey === 'string' ? [...visitedRoots, bodyKey] : visitedRoots,
     [bodyKey, visitedRoots]
   );
-  const syncedId =
-    typeof bodyKey === 'string' ? parseTransclusionRootKey(bodyKey) : null;
-  const parsedUrl =
-    typeof record.docUrl === 'string' ? parseDocUrl(record.docUrl) : null;
-  const docUrl = parsedUrl ? (record.docUrl as string) : undefined;
-  const role = isValidTransclusionRole(record.transclusionRole)
-    ? record.transclusionRole
-    : undefined;
-  const scope = isValidTransclusionScope(record.transclusionScope)
-    ? record.transclusionScope
-    : undefined;
-  const sourceTitle =
-    typeof record.sourceTitle === 'string' && record.sourceTitle.length > 0
-      ? record.sourceTitle
-      : parsedUrl?.id;
+  const portal = readTransclusionPortal(props.element);
+  const syncedId = portal?.id ?? null;
+  const docUrl = portal?.docUrl;
+  const role = portal?.role;
+  const scope = portal?.scope;
+  const sourceTitle = portal?.sourceTitle ?? portal?.originDocId;
 
   if (typeof bodyKey === 'string' && visitedRoots.includes(bodyKey)) {
     return (

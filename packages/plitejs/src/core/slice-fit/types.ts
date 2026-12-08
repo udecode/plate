@@ -102,6 +102,10 @@ export type InternalSlicePlacementsFitResult =
 
 export type CompiledSliceFitter = Readonly<{
   fit: (slice: ContentSlice, options: InternalSliceFitOptions) => boolean;
+  fitClosedBlock: (
+    block: Element,
+    options: SliceFitRuntimeTargetOptions
+  ) => Element | null;
   fitDirectContent: (
     schema: CompiledEditorSchema,
     content: CompiledSchemaContentProgram,
@@ -214,7 +218,12 @@ export type SliceFitterDependencies<V extends Value> = Readonly<{
 
 export type SliceFitterDelegate = Pick<
   CompiledSliceFitter,
-  'fit' | 'fitDirectContent' | 'fitPlacements' | 'fitContent' | 'findWrapping'
+  | 'fit'
+  | 'fitClosedBlock'
+  | 'fitDirectContent'
+  | 'fitPlacements'
+  | 'fitContent'
+  | 'findWrapping'
 >;
 
 export type FitToken = DocumentIndex['tokens']['tokens'][number];

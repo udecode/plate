@@ -1236,7 +1236,7 @@ const applyAnchorChange = (
   if (main) setLazyRoot(next, 'children', main);
   if (rootsChanged) {
     if (roots) next.roots = Object.freeze(roots);
-  } else if (before.roots !== undefined) {
+  } else if (before.roots !== undefined && hasRootNames(before.roots)) {
     next.roots = Object.isFrozen(before.roots)
       ? before.roots
       : Object.freeze(copyRoots({}, before.roots));
