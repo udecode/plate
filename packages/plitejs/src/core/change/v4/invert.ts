@@ -544,9 +544,11 @@ const invertV4StepsSparsely = (
   const baseRecords = getValueRecords(before);
   const state: MutableV4State = {
     children: [],
+    dirtyRoots: new Set(['main']),
     idMap: new Map(),
     records: baseRecords,
     roots: {},
+    rootsTopologyChanged: true,
     sourceRecords: baseRecords,
   };
   const loadedTopBlocks = new Set<string>();
@@ -560,6 +562,7 @@ const invertV4StepsSparsely = (
     if (!list) {
       list = [];
       state.roots[root] = list;
+      state.dirtyRoots.add(root);
     }
 
     return list;

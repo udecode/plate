@@ -233,8 +233,10 @@ const checkOutboxStateMachineAndAtomicity = async () => {
     claimExpiresAt: number | null;
     claimToken: string | null;
     consumer: string | null;
+    deadLetteredAt: number | null;
     epoch: string;
     idempotencyKey: string;
+    maxAttempts: number;
     seq: number;
     topic: string;
   };
@@ -369,8 +371,10 @@ const checkOutboxStateMachineAndAtomicity = async () => {
           claimExpiresAt: null,
           claimToken: null,
           consumer: null,
+          deadLetteredAt: null,
           epoch: room.epoch,
           idempotencyKey: op.key,
+          maxAttempts: 5,
           seq: refSeq,
           topic: op.topic,
         });
@@ -384,11 +388,27 @@ const checkOutboxStateMachineAndAtomicity = async () => {
         now: clock,
       });
 
+      for (const r of refRows) {
+        if (
+          r.ackedAt === null &&
+          r.deadLetteredAt === null &&
+          r.claimExpiresAt !== null &&
+          r.claimExpiresAt <= clock &&
+          r.attempts >= r.maxAttempts
+        ) {
+          r.deadLetteredAt = clock;
+          r.claimToken = null;
+          r.claimExpiresAt = null;
+        }
+      }
+
       const eligible = refRows
         .filter(
           (r) =>
             r.ackedAt === null &&
-            (r.claimExpiresAt === null || r.claimExpiresAt <= clock)
+            r.deadLetteredAt === null &&
+            (r.claimExpiresAt === null || r.claimExpiresAt <= clock) &&
+            r.attempts < r.maxAttempts
         )
         .slice(0, op.limit);
 
@@ -413,7 +433,7 @@ const checkOutboxStateMachineAndAtomicity = async () => {
         ref.consumer = op.consumer;
         ref.claimToken = got.claimToken;
         ref.claimExpiresAt = clock + op.leaseMs;
-        assert.equal(got.attempts, ref.attempts);
+        assert.equal(got.attemptCount, ref.attempts);
       }
     } else if (op.kind === 'ack-live') {
       const target = refRows.find(
@@ -623,7 +643,7 @@ const checkOutboxStateMachineAndAtomicity = async () => {
       now: 2000,
     });
 
-    assert.equal(c2[0].attempts, 2);
+    assert.equal(c2[0].attemptCount, 2);
     reachedReclaimed = true;
     const staleRes = await s2.ackOutbox('w', {
       claimToken: c1[0].claimToken,

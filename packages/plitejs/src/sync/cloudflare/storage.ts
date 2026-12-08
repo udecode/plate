@@ -6,11 +6,15 @@ import {
   type ClaimedOutboxIntent,
   collectLeaseReservationConflicts,
   composeLeasePresence,
+  computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
   hasConflictingReservationForBlocks,
+  OUTBOX_DEAD_LETTER_MAX_BYTES,
+  OUTBOX_DEAD_LETTER_MAX_ROWS,
+  OUTBOX_DEFAULT_MAX_ATTEMPTS,
   OUTBOX_MAX_BYTES,
   OUTBOX_MAX_ROWS,
   type OutboxIntent,
@@ -26,6 +30,10 @@ import {
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
   type SyncOutboxAckResult,
+  type SyncOutboxDiscardResult,
+  type SyncOutboxNackEntry,
+  type SyncOutboxNackResult,
+  type SyncOutboxReplayResult,
   type SyncProjectionCursor,
   type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
@@ -38,12 +46,17 @@ import {
 } from '../server/storage';
 import {
   assertValidConsumer,
+  assertValidTimestamp,
   cloneJsonRecord,
   normalizeOutboxAck,
   normalizeOutboxClaim,
+  normalizeOutboxDiscard,
   normalizeOutboxList,
+  normalizeOutboxNack,
+  normalizeOutboxReplay,
   normalizeProjectionLimit,
   prepareOutboxIntents,
+  utf8ByteLength,
 } from '../server/storage-helpers';
 import type {
   SyncLeaseReservation,
@@ -67,7 +80,7 @@ CREATE TABLE IF NOT EXISTS scopes (scope TEXT PRIMARY KEY, writer TEXT, max_coun
 CREATE TABLE IF NOT EXISTS deleted_ids (id TEXT PRIMARY KEY, kind TEXT NOT NULL, node_hash TEXT, target_id TEXT, deleted_by TEXT NOT NULL, version INTEGER NOT NULL, bytes INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS deleted_ids_version_id ON deleted_ids (version, id);
 CREATE TABLE IF NOT EXISTS room_counters (id INTEGER PRIMARY KEY CHECK (id = 0), outbox_seq INTEGER NOT NULL DEFAULT 0, lease_generation INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, origin TEXT NOT NULL, hop_depth INTEGER NOT NULL, actor TEXT NOT NULL, principal TEXT NOT NULL, trigger_id TEXT, tx_id TEXT, payload TEXT NOT NULL, bytes INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, consumer TEXT, claim_token TEXT, claim_expires_at INTEGER, acked_at INTEGER);
+CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, topic TEXT NOT NULL, idempotency_key TEXT NOT NULL, origin TEXT NOT NULL, hop_depth INTEGER NOT NULL, actor TEXT NOT NULL, principal TEXT NOT NULL, trigger_id TEXT, tx_id TEXT, payload TEXT NOT NULL, bytes INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 5, consumer TEXT, claim_token TEXT, claim_expires_at INTEGER, next_attempt_at INTEGER, dead_lettered_at INTEGER, dead_letter_generation INTEGER NOT NULL DEFAULT 0, last_error TEXT, replayed_count INTEGER NOT NULL DEFAULT 0, acked_at INTEGER);
 CREATE INDEX IF NOT EXISTS outbox_claim_idx ON outbox (acked_at, claim_expires_at, seq);
 CREATE TABLE IF NOT EXISTS outbox_keys (epoch TEXT NOT NULL, idempotency_key TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (epoch, idempotency_key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS projection_cursors (consumer TEXT PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, meta TEXT, schema TEXT, updated_at INTEGER NOT NULL) WITHOUT ROWID;
@@ -170,13 +183,30 @@ const outboxOf = (room: string, row: Row): OutboxIntent => ({
   ackedAt: (row.acked_at as number | null) ?? null,
   actor: row.actor as string,
   at: row.at as number,
-  attempts: row.attempts as number,
+  attemptCount: row.attempts as number,
+  claimExpiresAt: (row.claim_expires_at as number | null) ?? null,
+  deadLetteredAt: (row.dead_lettered_at as number | null) ?? null,
+  deadLetterGeneration:
+    row.dead_letter_generation === null ||
+    row.dead_letter_generation === undefined
+      ? 0
+      : (row.dead_letter_generation as number),
   epoch: row.epoch as string,
   hopDepth: row.hop_depth as number,
   idempotencyKey: row.idempotency_key as string,
+  lastError: (row.last_error as string | null) ?? null,
+  maxAttempts:
+    row.max_attempts === null || row.max_attempts === undefined
+      ? OUTBOX_DEFAULT_MAX_ATTEMPTS
+      : (row.max_attempts as number),
+  nextAttemptAt: (row.next_attempt_at as number | null) ?? null,
   origin: row.origin as string,
   payload: JSON.parse(row.payload as string),
   principal: row.principal as string,
+  replayedCount:
+    row.replayed_count === null || row.replayed_count === undefined
+      ? 0
+      : (row.replayed_count as number),
   revision: row.revision as number,
   room,
   seq: row.seq as number,
@@ -259,6 +289,10 @@ export const sqliteStorage = (
   const maxDeletedIdBytes = limits.maxDeletedIdBytes ?? DELETED_IDS_MAX_BYTES;
   const maxOutboxRows = limits.maxOutboxRows ?? OUTBOX_MAX_ROWS;
   const maxOutboxBytes = limits.maxOutboxBytes ?? OUTBOX_MAX_BYTES;
+  const maxDeadLetterRows =
+    limits.maxDeadLetterRows ?? OUTBOX_DEAD_LETTER_MAX_ROWS;
+  const maxDeadLetterBytes =
+    limits.maxDeadLetterBytes ?? OUTBOX_DEAD_LETTER_MAX_BYTES;
   const { sql } = storage;
   const rows = (query: string, ...bindings: SqlValue[]) =>
     sql.exec(query, ...bindings).toArray();
@@ -299,7 +333,7 @@ export const sqliteStorage = (
   };
   const pruneAckedOutbox = () => {
     const [{ count, total }] = rows(
-      'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox'
+      'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE dead_lettered_at IS NULL'
     );
     let remainingRows = count as number;
     let remainingBytes = total as number;
@@ -311,7 +345,7 @@ export const sqliteStorage = (
     const evicted: number[] = [];
 
     for (const row of sql.exec(
-      'SELECT seq, bytes FROM outbox WHERE acked_at IS NOT NULL ORDER BY seq ASC'
+      'SELECT seq, bytes FROM outbox WHERE acked_at IS NOT NULL AND dead_lettered_at IS NULL ORDER BY seq ASC'
     )) {
       if (remainingRows <= maxOutboxRows && remainingBytes <= maxOutboxBytes) {
         break;
@@ -323,6 +357,66 @@ export const sqliteStorage = (
     for (const seq of evicted) {
       sql.exec('DELETE FROM outbox WHERE seq = ?', seq);
     }
+  };
+  const pruneDeadLetterOutbox = () => {
+    const [{ count, total }] = rows(
+      'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE dead_lettered_at IS NOT NULL'
+    );
+    let remainingRows = count as number;
+    let remainingBytes = total as number;
+
+    if (
+      remainingRows <= maxDeadLetterRows &&
+      remainingBytes <= maxDeadLetterBytes
+    ) {
+      return;
+    }
+
+    const evicted: number[] = [];
+
+    for (const row of sql.exec(
+      'SELECT seq, bytes FROM outbox WHERE dead_lettered_at IS NOT NULL ORDER BY dead_lettered_at ASC, seq ASC'
+    )) {
+      if (
+        remainingRows <= maxDeadLetterRows &&
+        remainingBytes <= maxDeadLetterBytes
+      ) {
+        break;
+      }
+      evicted.push(row.seq as number);
+      remainingRows -= 1;
+      remainingBytes -= row.bytes as number;
+    }
+    for (const seq of evicted) {
+      sql.exec('DELETE FROM outbox WHERE seq = ?', seq);
+    }
+  };
+  const quarantineExpiredOutbox = (now: number) => {
+    const expired = rows(
+      'SELECT seq, bytes, last_error, dead_letter_generation FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL AND claim_expires_at IS NOT NULL AND claim_expires_at <= ? AND attempts >= max_attempts ORDER BY seq ASC',
+      now
+    );
+
+    if (expired.length === 0) return;
+
+    for (const row of expired) {
+      const prevError = (row.last_error as string | null) ?? null;
+      const nextError = prevError ?? 'claim-lease-expired';
+      const bytesDelta = prevError === null ? utf8ByteLength(nextError) : 0;
+      const nextBytes = Math.max(0, (row.bytes as number) + bytesDelta);
+      const nextGen = ((row.dead_letter_generation as number | null) ?? 0) + 1;
+
+      sql.exec(
+        'UPDATE outbox SET dead_lettered_at = ?, dead_letter_generation = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = NULL, last_error = ?, bytes = ? WHERE seq = ?',
+        now,
+        nextGen,
+        nextError,
+        nextBytes,
+        row.seq
+      );
+    }
+
+    pruneDeadLetterOutbox();
   };
   const readOutboxBySeqs = (
     seqs: readonly number[]
@@ -599,6 +693,26 @@ export const sqliteStorage = (
   ensureColumn('entries', 'origin', 'TEXT');
   ensureColumn('entries', 'hop_depth', 'INTEGER');
   ensureColumn('actor_leases', 'reservation', 'TEXT');
+  ensureColumn(
+    'outbox',
+    'max_attempts',
+    `INTEGER NOT NULL DEFAULT ${OUTBOX_DEFAULT_MAX_ATTEMPTS}`
+  );
+  ensureColumn('outbox', 'next_attempt_at', 'INTEGER');
+  ensureColumn('outbox', 'dead_lettered_at', 'INTEGER');
+  ensureColumn(
+    'outbox',
+    'dead_letter_generation',
+    'INTEGER NOT NULL DEFAULT 0'
+  );
+  ensureColumn('outbox', 'last_error', 'TEXT');
+  ensureColumn('outbox', 'replayed_count', 'INTEGER NOT NULL DEFAULT 0');
+  sql.exec(
+    'CREATE INDEX IF NOT EXISTS outbox_live_claim_idx ON outbox (next_attempt_at, claim_expires_at, seq) WHERE acked_at IS NULL AND dead_lettered_at IS NULL'
+  );
+  sql.exec(
+    'CREATE INDEX IF NOT EXISTS outbox_dead_letter_idx ON outbox (dead_lettered_at, seq) WHERE dead_lettered_at IS NOT NULL'
+  );
   ensureCounters();
 
   return {
@@ -615,20 +729,21 @@ export const sqliteStorage = (
 
           for (const seq of seqs) {
             const [row] = rows(
-              'SELECT acked_at, consumer, claim_token, claim_expires_at FROM outbox WHERE seq = ?',
+              'SELECT acked_at, dead_lettered_at, consumer, claim_token, claim_expires_at FROM outbox WHERE seq = ?',
               seq
             );
 
             if (
               row &&
               row.acked_at === null &&
+              row.dead_lettered_at === null &&
               row.consumer === consumer &&
               row.claim_token === claimToken &&
               typeof row.claim_expires_at === 'number' &&
               row.claim_expires_at > now
             ) {
               sql.exec(
-                'UPDATE outbox SET acked_at = ?, claim_token = NULL, claim_expires_at = NULL WHERE seq = ?',
+                'UPDATE outbox SET acked_at = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = NULL WHERE seq = ?',
                 now,
                 seq
               );
@@ -674,10 +789,12 @@ export const sqliteStorage = (
         const { consumer, leaseMs, limit, now, topics } =
           normalizeOutboxClaim(options);
 
-        if (topics !== null && topics.length === 0) return [];
-
         return storage.transactionSync((): readonly ClaimedOutboxIntent[] => {
-          const bindings: SqlValue[] = [now];
+          quarantineExpiredOutbox(now);
+
+          if (topics !== null && topics.length === 0) return [];
+
+          const bindings: SqlValue[] = [now, now];
           let topicClause = '';
 
           if (topics !== null) {
@@ -687,7 +804,7 @@ export const sqliteStorage = (
           bindings.push(limit);
 
           const selected = rows(
-            `SELECT * FROM outbox WHERE acked_at IS NULL AND (claim_expires_at IS NULL OR claim_expires_at <= ?)${topicClause} ORDER BY seq ASC LIMIT ?`,
+            `SELECT * FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL AND (claim_expires_at IS NULL OR claim_expires_at <= ?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?) AND attempts < max_attempts${topicClause} ORDER BY seq ASC LIMIT ?`,
             ...bindings
           );
 
@@ -701,7 +818,7 @@ export const sqliteStorage = (
             const nextAttempts = (row.attempts as number) + 1;
 
             sql.exec(
-              'UPDATE outbox SET consumer = ?, claim_token = ?, claim_expires_at = ?, attempts = ? WHERE seq = ?',
+              'UPDATE outbox SET consumer = ?, claim_token = ?, claim_expires_at = ?, next_attempt_at = NULL, attempts = ? WHERE seq = ?',
               consumer,
               claimToken,
               claimExpiresAt,
@@ -715,6 +832,7 @@ export const sqliteStorage = (
                 claim_expires_at: claimExpiresAt,
                 claim_token: claimToken,
                 consumer,
+                next_attempt_at: null,
               })
             );
           }
@@ -868,40 +986,422 @@ export const sqliteStorage = (
           now
         ).map(leaseOf);
       }),
+    discardDeadLetter: (name, options) =>
+      asStorageCall((): SyncOutboxDiscardResult => {
+        own(name);
+        const { epoch, items, limit, now, topics } =
+          normalizeOutboxDiscard(options);
+
+        return storage.transactionSync((): SyncOutboxDiscardResult => {
+          quarantineExpiredOutbox(now);
+
+          if (topics !== null && topics.length === 0) {
+            return {
+              discarded: [],
+              rejected: items ? items.map((item) => item.seq) : [],
+            };
+          }
+
+          const topicSet = topics ? new Set(topics) : null;
+          const discarded: number[] = [];
+          const rejected: number[] = [];
+
+          if (items !== null) {
+            for (const item of items) {
+              const [row] = rows(
+                'SELECT seq, epoch, topic, dead_lettered_at, dead_letter_generation FROM outbox WHERE seq = ?',
+                item.seq
+              );
+
+              if (
+                discarded.length < limit &&
+                row &&
+                row.dead_lettered_at !== null &&
+                (item.deadLetterGeneration === undefined ||
+                  ((row.dead_letter_generation as number | null) ?? 0) ===
+                    item.deadLetterGeneration) &&
+                (epoch === null || row.epoch === epoch) &&
+                (!topicSet || topicSet.has(row.topic as string))
+              ) {
+                sql.exec('DELETE FROM outbox WHERE seq = ?', item.seq);
+                discarded.push(item.seq);
+              } else {
+                rejected.push(item.seq);
+              }
+            }
+          } else {
+            const bindings: SqlValue[] = [];
+            let clause = 'dead_lettered_at IS NOT NULL';
+
+            if (epoch !== null) {
+              clause += ' AND epoch = ?';
+              bindings.push(epoch);
+            }
+            if (topics !== null) {
+              clause += ` AND topic IN (${topics.map(() => '?').join(', ')})`;
+              bindings.push(...topics);
+            }
+            bindings.push(limit);
+
+            const selected = rows(
+              `SELECT seq FROM outbox WHERE ${clause} ORDER BY seq ASC LIMIT ?`,
+              ...bindings
+            );
+
+            for (const row of selected) {
+              const seq = row.seq as number;
+
+              sql.exec('DELETE FROM outbox WHERE seq = ?', seq);
+              discarded.push(seq);
+            }
+          }
+
+          return { discarded, rejected };
+        });
+      }),
     listOutbox: (name, options) =>
       asStorageCall(() => {
         own(name);
-        const { afterSeq, includeAcked, limit, topics } =
+        const { afterSeq, epoch, limit, now, statuses, topics } =
           normalizeOutboxList(options);
 
         if (topics !== null && topics.length === 0) return [];
+        if (statuses.length === 0) return [];
 
-        const bindings: SqlValue[] = [afterSeq];
-        let clause = 'seq > ?';
+        return storage.transactionSync(() => {
+          quarantineExpiredOutbox(now);
 
-        if (!includeAcked) {
-          clause += ' AND acked_at IS NULL';
-        }
-        if (topics !== null) {
-          clause += ` AND topic IN (${topics.map(() => '?').join(', ')})`;
-          bindings.push(...topics);
-        }
-        bindings.push(limit);
+          const bindings: SqlValue[] = [afterSeq];
+          let clause = 'seq > ?';
 
-        return rows(
-          `SELECT * FROM outbox WHERE ${clause} ORDER BY seq ASC LIMIT ?`,
-          ...bindings
-        ).map((row) => outboxOf(room, row));
+          if (epoch !== null) {
+            clause += ' AND epoch = ?';
+            bindings.push(epoch);
+          }
+          if (topics !== null) {
+            clause += ` AND topic IN (${topics.map(() => '?').join(', ')})`;
+            bindings.push(...topics);
+          }
+
+          const statusSet = new Set(statuses);
+          const statusClauses: string[] = [];
+
+          if (statusSet.has('acked')) {
+            statusClauses.push('acked_at IS NOT NULL');
+          }
+          if (statusSet.has('dead-letter')) {
+            statusClauses.push(
+              '(acked_at IS NULL AND dead_lettered_at IS NOT NULL)'
+            );
+          }
+          if (statusSet.has('processing')) {
+            statusClauses.push(
+              '(acked_at IS NULL AND dead_lettered_at IS NULL AND claim_expires_at IS NOT NULL AND claim_expires_at > ?)'
+            );
+            bindings.push(now);
+          }
+          if (statusSet.has('retry-wait')) {
+            statusClauses.push(
+              '(acked_at IS NULL AND dead_lettered_at IS NULL AND claim_expires_at IS NULL AND next_attempt_at IS NOT NULL AND next_attempt_at > ?)'
+            );
+            bindings.push(now);
+          }
+          if (statusSet.has('pending')) {
+            statusClauses.push(
+              '(acked_at IS NULL AND dead_lettered_at IS NULL AND ((claim_expires_at IS NOT NULL AND claim_expires_at <= ?) OR (claim_expires_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?))))'
+            );
+            bindings.push(now, now);
+          }
+
+          clause += ` AND (${statusClauses.join(' OR ')})`;
+          bindings.push(limit);
+
+          return rows(
+            `SELECT * FROM outbox WHERE ${clause} ORDER BY seq ASC LIMIT ?`,
+            ...bindings
+          ).map((row) => outboxOf(room, row));
+        });
       }),
     listOutboxRooms: (now = Date.now(), limit = 100) =>
       asStorageCall(() => {
-        normalizeOutboxList({ limit });
+        const validNow = assertValidTimestamp(now, 'Outbox rooms now');
+
+        normalizeOutboxList({ limit }, validNow);
         const [row] = rows(
-          'SELECT seq FROM outbox WHERE acked_at IS NULL AND (claim_expires_at IS NULL OR claim_expires_at <= ?) ORDER BY seq ASC LIMIT 1',
-          now
+          'SELECT seq FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL AND ((claim_expires_at IS NOT NULL AND claim_expires_at <= ?) OR (claim_expires_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?))) ORDER BY seq ASC LIMIT 1',
+          validNow,
+          validNow
         );
 
         return row ? [room] : [];
+      }),
+    nackOutbox: (name, options) =>
+      asStorageCall((): SyncOutboxNackResult => {
+        own(name);
+        const { backoff, claimToken, consumer, items, now } =
+          normalizeOutboxNack(options);
+
+        if (items.length === 0) {
+          return { entries: [], nextAttemptAt: null };
+        }
+
+        return storage.transactionSync((): SyncOutboxNackResult => {
+          const entries: SyncOutboxNackEntry[] = [];
+          let minNextAttemptAt: number | null = null;
+          let deadLetteredAny = false;
+
+          for (const item of items) {
+            const [row] = rows(
+              'SELECT seq, acked_at, dead_lettered_at, dead_letter_generation, consumer, claim_token, claim_expires_at, attempts, max_attempts, last_error, bytes FROM outbox WHERE seq = ?',
+              item.seq
+            );
+
+            if (
+              !row ||
+              row.acked_at !== null ||
+              row.dead_lettered_at !== null ||
+              row.consumer !== consumer ||
+              row.claim_token !== claimToken ||
+              typeof row.claim_expires_at !== 'number' ||
+              row.claim_expires_at <= now
+            ) {
+              entries.push({ outcome: 'rejected', seq: item.seq });
+              continue;
+            }
+
+            const prevError = (row.last_error as string | null) ?? null;
+            const prevErrBytes = prevError ? utf8ByteLength(prevError) : 0;
+            const nextErrBytes = item.error ? utf8ByteLength(item.error) : 0;
+            const nextBytes = Math.max(
+              0,
+              (row.bytes as number) + (nextErrBytes - prevErrBytes)
+            );
+            const currentAttempts = row.attempts as number;
+            const maxAttempts =
+              (row.max_attempts as number | null) ??
+              OUTBOX_DEFAULT_MAX_ATTEMPTS;
+            const currentGen =
+              (row.dead_letter_generation as number | null) ?? 0;
+
+            if (item.kind === 'dead-letter') {
+              const nextGen = currentGen + 1;
+
+              sql.exec(
+                'UPDATE outbox SET dead_lettered_at = ?, dead_letter_generation = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = NULL, last_error = ?, bytes = ? WHERE seq = ?',
+                now,
+                nextGen,
+                item.error,
+                nextBytes,
+                item.seq
+              );
+              deadLetteredAny = true;
+              entries.push({
+                attemptCount: currentAttempts,
+                deadLetterGeneration: nextGen,
+                maxAttempts,
+                outcome: 'dead-lettered',
+                seq: item.seq,
+              });
+              continue;
+            }
+
+            const effectiveAttempts = item.countAttempt
+              ? currentAttempts
+              : Math.max(0, currentAttempts - 1);
+
+            if (item.countAttempt && effectiveAttempts >= maxAttempts) {
+              const nextGen = currentGen + 1;
+
+              sql.exec(
+                'UPDATE outbox SET attempts = ?, dead_lettered_at = ?, dead_letter_generation = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = NULL, last_error = ?, bytes = ? WHERE seq = ?',
+                effectiveAttempts,
+                now,
+                nextGen,
+                item.error,
+                nextBytes,
+                item.seq
+              );
+              deadLetteredAny = true;
+              entries.push({
+                attemptCount: effectiveAttempts,
+                deadLetterGeneration: nextGen,
+                maxAttempts,
+                outcome: 'dead-lettered',
+                seq: item.seq,
+              });
+              continue;
+            }
+
+            const delayMs =
+              item.retryAfterMs ??
+              computeOutboxBackoffMs(Math.max(1, effectiveAttempts), backoff);
+            const nextAttemptAt = now + delayMs;
+
+            sql.exec(
+              'UPDATE outbox SET attempts = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = ?, last_error = ?, bytes = ? WHERE seq = ?',
+              effectiveAttempts,
+              nextAttemptAt,
+              item.error,
+              nextBytes,
+              item.seq
+            );
+            if (minNextAttemptAt === null || nextAttemptAt < minNextAttemptAt) {
+              minNextAttemptAt = nextAttemptAt;
+            }
+            entries.push({
+              attemptCount: effectiveAttempts,
+              maxAttempts,
+              nextAttemptAt,
+              outcome: 'retried',
+              seq: item.seq,
+            });
+          }
+
+          if (deadLetteredAny) {
+            pruneDeadLetterOutbox();
+          }
+
+          return { entries, nextAttemptAt: minNextAttemptAt };
+        });
+      }),
+    nextOutboxDeadline: (name, now = Date.now()) =>
+      asStorageCall((): number | null => {
+        own(name);
+        const validNow = assertValidTimestamp(now, 'Outbox deadline now');
+        const [dueRow] = rows(
+          'SELECT seq FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL AND ((claim_expires_at IS NOT NULL AND claim_expires_at <= ?) OR (claim_expires_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?))) LIMIT 1',
+          validNow,
+          validNow
+        );
+
+        if (dueRow) return validNow;
+
+        const [futureRow] = rows(
+          'SELECT MIN(CASE WHEN claim_expires_at IS NOT NULL AND claim_expires_at > ? THEN claim_expires_at END) AS min_claim, MIN(CASE WHEN claim_expires_at IS NULL AND next_attempt_at IS NOT NULL AND next_attempt_at > ? THEN next_attempt_at END) AS min_retry FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL',
+          validNow,
+          validNow
+        );
+        const minClaim =
+          futureRow?.min_claim === null || futureRow?.min_claim === undefined
+            ? null
+            : (futureRow.min_claim as number);
+        const minRetry =
+          futureRow?.min_retry === null || futureRow?.min_retry === undefined
+            ? null
+            : (futureRow.min_retry as number);
+
+        if (minClaim === null) return minRetry;
+        if (minRetry === null) return minClaim;
+
+        return Math.min(minClaim, minRetry);
+      }),
+    replayDeadLetter: (name, options) =>
+      asStorageCall((): SyncOutboxReplayResult => {
+        own(name);
+        const { epoch, items, limit, maxAttempts, now, topics } =
+          normalizeOutboxReplay(options);
+
+        return storage.transactionSync((): SyncOutboxReplayResult => {
+          quarantineExpiredOutbox(now);
+
+          if (topics !== null && topics.length === 0) {
+            return {
+              rejected: items ? items.map((item) => item.seq) : [],
+              replayed: [],
+            };
+          }
+
+          const topicSet = topics ? new Set(topics) : null;
+          const replayed: number[] = [];
+          const rejected: number[] = [];
+          const [liveTotals] = rows(
+            'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL'
+          );
+          let liveRows = (liveTotals?.count as number) ?? 0;
+          let liveBytes = (liveTotals?.total as number) ?? 0;
+
+          const tryReviveRow = (row: Row): boolean => {
+            const seq = row.seq as number;
+            const prevError = (row.last_error as string | null) ?? null;
+            const errBytes = prevError ? utf8ByteLength(prevError) : 0;
+            const nextBytes = Math.max(0, (row.bytes as number) - errBytes);
+
+            if (
+              liveRows + 1 > maxOutboxRows ||
+              liveBytes + nextBytes > maxOutboxBytes
+            ) {
+              return false;
+            }
+
+            const nextMaxAttempts =
+              maxAttempts ??
+              (row.max_attempts as number | null) ??
+              OUTBOX_DEFAULT_MAX_ATTEMPTS;
+            const nextReplayed =
+              ((row.replayed_count as number | null) ?? 0) + 1;
+
+            sql.exec(
+              'UPDATE outbox SET dead_lettered_at = NULL, next_attempt_at = NULL, claim_token = NULL, claim_expires_at = NULL, consumer = NULL, attempts = 0, max_attempts = ?, replayed_count = ?, last_error = NULL, bytes = ? WHERE seq = ?',
+              nextMaxAttempts,
+              nextReplayed,
+              nextBytes,
+              seq
+            );
+            liveRows += 1;
+            liveBytes += nextBytes;
+            replayed.push(seq);
+
+            return true;
+          };
+
+          if (items !== null) {
+            for (const item of items) {
+              const [row] = rows(
+                'SELECT seq, epoch, topic, dead_lettered_at, dead_letter_generation, max_attempts, replayed_count, last_error, bytes FROM outbox WHERE seq = ?',
+                item.seq
+              );
+
+              if (
+                replayed.length < limit &&
+                row &&
+                row.dead_lettered_at !== null &&
+                (item.deadLetterGeneration === undefined ||
+                  ((row.dead_letter_generation as number | null) ?? 0) ===
+                    item.deadLetterGeneration) &&
+                (epoch === null || row.epoch === epoch) &&
+                (!topicSet || topicSet.has(row.topic as string)) &&
+                tryReviveRow(row)
+              ) {
+                continue;
+              }
+              rejected.push(item.seq);
+            }
+          } else {
+            const bindings: SqlValue[] = [];
+            let clause = 'dead_lettered_at IS NOT NULL';
+
+            if (epoch !== null) {
+              clause += ' AND epoch = ?';
+              bindings.push(epoch);
+            }
+            if (topics !== null) {
+              clause += ` AND topic IN (${topics.map(() => '?').join(', ')})`;
+              bindings.push(...topics);
+            }
+            bindings.push(limit);
+
+            const selected = rows(
+              `SELECT seq, max_attempts, replayed_count, last_error, bytes FROM outbox WHERE ${clause} ORDER BY seq ASC LIMIT ?`,
+              ...bindings
+            );
+
+            for (const row of selected) {
+              if (!tryReviveRow(row)) break;
+            }
+          }
+
+          return { rejected, replayed };
+        });
       }),
     load: (name, create) =>
       asStorageCall(() => {
@@ -1508,8 +2008,17 @@ export const sqliteStorage = (
           });
 
           if (toInsert.length > 0) {
+            let settleNow = entry?.at ?? 0;
+
+            for (const item of toInsert) {
+              if (item.intent.at > settleNow) settleNow = item.intent.at;
+            }
+            if (settleNow > 0) {
+              quarantineExpiredOutbox(settleNow);
+            }
+
             const [{ count, total }] = rows(
-              'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE acked_at IS NULL'
+              'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL'
             );
             let addedBytes = 0;
 
@@ -1633,7 +2142,7 @@ export const sqliteStorage = (
             const seq = nextOutboxSeq();
 
             sql.exec(
-              'INSERT INTO outbox (seq, epoch, version, revision, at, topic, idempotency_key, origin, hop_depth, actor, principal, trigger_id, tx_id, payload, bytes, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
+              'INSERT INTO outbox (seq, epoch, version, revision, at, topic, idempotency_key, origin, hop_depth, actor, principal, trigger_id, tx_id, payload, bytes, attempts, max_attempts, dead_letter_generation, replayed_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 0)',
               seq,
               item.intent.epoch,
               item.intent.version,
@@ -1648,7 +2157,8 @@ export const sqliteStorage = (
               item.intent.trigger ?? null,
               item.intent.txId ?? null,
               item.json,
-              item.bytes
+              item.bytes,
+              item.maxAttempts
             );
             sql.exec(
               'INSERT INTO outbox_keys (epoch, idempotency_key, seq) VALUES (?, ?, ?)',
@@ -1661,13 +2171,20 @@ export const sqliteStorage = (
               ackedAt: null,
               actor: item.intent.actor,
               at: item.intent.at,
-              attempts: 0,
+              attemptCount: 0,
+              claimExpiresAt: null,
+              deadLetteredAt: null,
+              deadLetterGeneration: 0,
               epoch: item.intent.epoch,
               hopDepth: item.intent.hopDepth,
               idempotencyKey: item.intent.idempotencyKey,
+              lastError: null,
+              maxAttempts: item.maxAttempts,
+              nextAttemptAt: null,
               origin: item.intent.origin,
               payload: cloneValue(item.payload),
               principal: item.intent.principal,
+              replayedCount: 0,
               revision: nextRevision,
               room,
               seq,

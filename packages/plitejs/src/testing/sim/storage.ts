@@ -113,6 +113,8 @@ export const wrapSyncStorage = (
   commitProjectionCursor: (room, consumer, update) =>
     hooks.write(() => backing.commitProjectionCursor(room, consumer, update)),
   deletedIds: (room, ids) => hooks.read(() => backing.deletedIds(room, ids)),
+  discardDeadLetter: (room, options) =>
+    hooks.write(() => backing.discardDeadLetter(room, options)),
   entries: (room, version, throughVersion) =>
     hooks.read(() => backing.entries(room, version, throughVersion)),
   getProjectionCursor: (room, consumer) =>
@@ -127,8 +129,12 @@ export const wrapSyncStorage = (
   load: (room, create) => hooks.write(() => backing.load(room, create)),
   logged: (room, version) => hooks.read(() => backing.logged(room, version)),
   mark: (room, writer) => hooks.read(() => backing.mark(room, writer)),
+  nackOutbox: (room, options) =>
+    hooks.write(() => backing.nackOutbox(room, options)),
   nextLeaseDeadline: (room) =>
     hooks.read(() => backing.nextLeaseDeadline(room)),
+  nextOutboxDeadline: (room, now) =>
+    hooks.read(() => backing.nextOutboxDeadline(room, now)),
   owners: (room, changes) => hooks.read(() => backing.owners(room, changes)),
   peek: (room) => hooks.read(() => backing.peek(room)),
   pruneActorLeases: (room, now) =>
@@ -143,6 +149,8 @@ export const wrapSyncStorage = (
   receipt: (room, key) => hooks.read(() => backing.receipt(room, key)),
   removeActorLease: (room, peer, expectedGeneration) =>
     hooks.write(() => backing.removeActorLease(room, peer, expectedGeneration)),
+  replayDeadLetter: (room, options) =>
+    hooks.write(() => backing.replayDeadLetter(room, options)),
   reset: (room, create, expected) =>
     hooks.write(() => backing.reset(room, create, expected)),
   scopes: (room, scopes) => hooks.read(() => backing.scopes(room, scopes)),

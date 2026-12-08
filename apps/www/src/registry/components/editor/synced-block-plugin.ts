@@ -166,9 +166,10 @@ const cloneJsonValue = <T>(value: T): T => {
 };
 
 /**
- * Structural equality for synced root values. Sync acks and cross-tab replays
- * produce fresh object references for unchanged content, so reference checks
- * cannot tell a real edit from an echo.
+ * Structural equality for synced root values. Fast-paths `a === b` in O(1)
+ * for unchanged named roots preserved across commits, sync acks, and rebases,
+ * while still comparing structurally for deserialized snapshots and cross-tab
+ * `structuredClone` replays.
  */
 export function areSyncedBlockValuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;

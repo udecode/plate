@@ -106,12 +106,14 @@ export class SyncRoomHost<
         onLeaseDeadline: (_room, deadline) => {
           void this.#ensureAlarm(deadline);
         },
+        onOutboxDeadline: (_room, deadline) =>
+          this.#onOutboxPending ? this.#ensureAlarm(deadline) : undefined,
         onOutboxPending: () => {
-          if (this.#onOutboxPending) {
-            this.#outboxConsecutiveStalls = 0;
-            this.#outboxDirty = true;
-            void this.#ensureAlarm(Date.now());
-          }
+          if (!this.#onOutboxPending) return undefined;
+          this.#outboxConsecutiveStalls = 0;
+          this.#outboxDirty = true;
+
+          return this.#ensureAlarm(Date.now());
         },
         registerPruner: (prune) => {
           this.#pruneLeases = prune;
@@ -146,7 +148,9 @@ export class SyncRoomHost<
         if (leaseRows.length > 0) return true;
         if (this.#onOutboxPending) {
           const outboxRows = state.storage.sql
-            .exec('SELECT 1 FROM outbox WHERE acked_at IS NULL LIMIT 1')
+            .exec(
+              'SELECT 1 FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL LIMIT 1'
+            )
             .toArray();
 
           if (outboxRows.length > 0) return true;
@@ -265,7 +269,18 @@ export class SyncRoomHost<
             outboxRan = true;
             this.#outboxDirty = false;
             await this.#onOutboxPending({ room, server: this.server });
-            const after = this.#outboxPendingSnapshot(Date.now());
+            let after = this.#outboxPendingSnapshot(Date.now());
+
+            if (after.claimable > 0) {
+              // Ensure expired exhausted leases are quarantined even if the callback was topic-filtered.
+              await this.#storage.claimOutbox(room, {
+                consumer: 'sync-room-alarm-quarantine',
+                limit: 1,
+                now: Date.now(),
+                topics: [],
+              });
+              after = this.#outboxPendingSnapshot(Date.now());
+            }
 
             outboxMadeProgress =
               after.claimable < before.claimable ||
@@ -614,21 +629,37 @@ export class SyncRoomHost<
   #outboxPendingSnapshot(now: number): Readonly<{
     claimable: number;
     firstSeq: number | null;
-    nextClaimExpiry: number | null;
+    nextDeadline: number | null;
   }> {
     try {
       const [claimableRow] = this.#state.storage.sql
         .exec(
-          'SELECT COUNT(*) AS count, MIN(seq) AS first_seq FROM outbox WHERE acked_at IS NULL AND (claim_expires_at IS NULL OR claim_expires_at <= ?)',
+          'SELECT COUNT(*) AS count, MIN(seq) AS first_seq FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL AND ((claim_expires_at IS NOT NULL AND claim_expires_at <= ?) OR (claim_expires_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?)))',
+          now,
           now
         )
         .toArray();
-      const [expiryRow] = this.#state.storage.sql
+      const [futureRow] = this.#state.storage.sql
         .exec(
-          'SELECT MIN(claim_expires_at) AS next_expiry FROM outbox WHERE acked_at IS NULL AND claim_expires_at > ?',
+          'SELECT MIN(CASE WHEN claim_expires_at IS NOT NULL AND claim_expires_at > ? THEN claim_expires_at END) AS min_claim, MIN(CASE WHEN claim_expires_at IS NULL AND next_attempt_at IS NOT NULL AND next_attempt_at > ? THEN next_attempt_at END) AS min_retry FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL',
+          now,
           now
         )
         .toArray();
+      const minClaim =
+        futureRow?.min_claim === null || futureRow?.min_claim === undefined
+          ? null
+          : Number(futureRow.min_claim);
+      const minRetry =
+        futureRow?.min_retry === null || futureRow?.min_retry === undefined
+          ? null
+          : Number(futureRow.min_retry);
+      const nextDeadline =
+        minClaim === null
+          ? minRetry
+          : minRetry === null
+            ? minClaim
+            : Math.min(minClaim, minRetry);
 
       return {
         claimable: Number(claimableRow?.count ?? 0),
@@ -637,14 +668,10 @@ export class SyncRoomHost<
           claimableRow?.first_seq === undefined
             ? null
             : Number(claimableRow.first_seq),
-        nextClaimExpiry:
-          expiryRow?.next_expiry === null ||
-          expiryRow?.next_expiry === undefined
-            ? null
-            : Number(expiryRow.next_expiry),
+        nextDeadline,
       };
     } catch {
-      return { claimable: 0, firstSeq: null, nextClaimExpiry: null };
+      return { claimable: 0, firstSeq: null, nextDeadline: null };
     }
   }
 
@@ -657,19 +684,18 @@ export class SyncRoomHost<
     }>
   ): number | null {
     if (!this.#onOutboxPending || !this.#storage) return null;
-    if (this.#outboxDirty) {
-      this.#outboxDirty = false;
 
-      return now;
-    }
+    const dirty = this.#outboxDirty;
+
+    this.#outboxDirty = false;
 
     const snap = this.#outboxPendingSnapshot(now);
-    let next: number | null = snap.nextClaimExpiry;
+    let next: number | null = snap.nextDeadline;
 
     if (snap.claimable > 0) {
       let retryAt = now;
 
-      if (alarmInfo?.outboxRan || alarmInfo?.alarmErrored) {
+      if (!dirty && (alarmInfo?.outboxRan || alarmInfo?.alarmErrored)) {
         if (alarmInfo.outboxMadeProgress && !alarmInfo.alarmErrored) {
           this.#outboxConsecutiveStalls = 0;
           retryAt = now + 50;

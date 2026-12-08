@@ -83,6 +83,7 @@ import {
   isValidOrigin,
   isValidOutboxTopic,
   normalizeOutboxPayload,
+  OUTBOX_MAX_ATTEMPTS,
   OUTBOX_MAX_INTENTS_PER_COMMIT,
   TRIGGER_MAX_HOP_DEPTH,
   type CommitOrigin,
@@ -223,7 +224,13 @@ import type {
   SyncOutboxAckOptions,
   SyncOutboxAckResult,
   SyncOutboxClaimOptions,
+  SyncOutboxDiscardOptions,
+  SyncOutboxDiscardResult,
   SyncOutboxListOptions,
+  SyncOutboxNackOptions,
+  SyncOutboxNackResult,
+  SyncOutboxReplayOptions,
+  SyncOutboxReplayResult,
   SyncProjectionCursor,
   SyncProjectionCursorCommit,
   SyncProjectionCursorCommitResult,
@@ -458,8 +465,9 @@ export type SyncTriggerContext<TEditor extends AnyEditor = AnyEditor> =
 
 /** Internal host notification callbacks wired by platform hosts such as `SyncRoomHost`. */
 export type SyncServerHostHooks = Readonly<{
-  onLeaseDeadline?: (room: string, expiresAt: number) => void;
-  onOutboxPending?: (room: string) => void;
+  onLeaseDeadline?: (room: string, expiresAt: number) => Promise<void> | void;
+  onOutboxDeadline?: (room: string, deadline: number) => Promise<void> | void;
+  onOutboxPending?: (room: string) => Promise<void> | void;
   registerPruner?: (
     prune: (room: string, now: number) => Promise<void>
   ) => void;
@@ -667,6 +675,11 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     update: SyncProjectionCursorCommit
   ) => Promise<SyncProjectionCursorCommitResult>;
   connect: SyncConnect;
+  /** Permanently deletes quarantined dead-letter intents in `name` while preserving dedup keys. */
+  discardDeadLetter: (
+    name: string,
+    options?: SyncOutboxDiscardOptions
+  ) => Promise<SyncOutboxDiscardResult>;
   disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;
   getBlocks: (
     name: string,
@@ -697,12 +710,24 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   listOutboxRooms: (limit?: number) => Promise<readonly string[]>;
   /** Returns a frozen snapshot of live joined peers and their grants in `name`. */
   listPeers: (name: string) => readonly SyncConnectedPeer[];
+  /** Negatively acknowledges claimed outbox intents with deterministic backoff or dead-letter quarantine. */
+  nackOutbox: (
+    name: string,
+    options: SyncOutboxNackOptions
+  ) => Promise<SyncOutboxNackResult>;
+  /** Earliest wake timestamp for live outbox work in `name`, or `null` when idle. */
+  nextOutboxDeadline: (name: string, now?: number) => Promise<number | null>;
   /** Atomically reads incremental document deltas or a materialized snapshot fallback for a projection consumer. */
   readProjectionDelta: (
     name: string,
     consumer: string,
     options?: Readonly<{ limit?: number }>
   ) => Promise<SyncProjectionDelta | null>;
+  /** Replays quarantined dead-letter intents in `name` back to `'pending'`. */
+  replayDeadLetter: (
+    name: string,
+    options?: SyncOutboxReplayOptions
+  ) => Promise<SyncOutboxReplayResult>;
   resetEpoch: (name: string) => Promise<StoredRoom>;
   run: {
     <T>(
@@ -3787,6 +3812,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             idempotencyKey:
               item.idempotencyKey ??
               `trigger:${item.trigger}:${room.epoch}:${version}:${idx}`,
+            ...(item.maxAttempts === undefined
+              ? {}
+              : { maxAttempts: item.maxAttempts }),
             origin: item.origin,
             payload: item.payload,
             principal: member.grant.actor,
@@ -3974,6 +4002,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                   'SyncServerOptions.onAdmit emitted an invalid outbox idempotencyKey.'
                 );
               }
+              if (
+                draft.maxAttempts !== undefined &&
+                (typeof draft.maxAttempts !== 'number' ||
+                  !Number.isSafeInteger(draft.maxAttempts) ||
+                  draft.maxAttempts < 1 ||
+                  draft.maxAttempts > OUTBOX_MAX_ATTEMPTS)
+              ) {
+                throw new RangeError(
+                  `SyncServerOptions.onAdmit emitted an invalid outbox maxAttempts (must be an integer between 1 and ${OUTBOX_MAX_ATTEMPTS}).`
+                );
+              }
               if (outboxInputs.length >= OUTBOX_MAX_INTENTS_PER_COMMIT) {
                 throw new RangeError(
                   `Commit exceeded ${OUTBOX_MAX_INTENTS_PER_COMMIT} outbox intents.`
@@ -3989,6 +4028,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 idempotencyKey:
                   draft.idempotencyKey ??
                   `admit:${room.epoch}:${version}:${idx}`,
+                ...(draft.maxAttempts === undefined
+                  ? {}
+                  : { maxAttempts: draft.maxAttempts }),
                 origin: 'admit',
                 payload: normalized.value,
                 principal: member.grant.actor,
@@ -4288,7 +4330,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     if (settled.outbox.length > 0) {
-      hostHooks?.onOutboxPending?.(room.name);
+      void hostHooks?.onOutboxPending?.(room.name);
     }
 
     emitSettled({
@@ -10031,7 +10073,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         slot.serverPresence.set(peerId, nextLease);
         armServerLeaseTimer(name, slot, nextLease, now);
-        hostHooks?.onLeaseDeadline?.(name, nextLease.expiresAt);
+        void hostHooks?.onLeaseDeadline?.(name, nextLease.expiresAt);
         broadcastPresenceToAll(slot, nextLease.presence);
 
         if (
@@ -10063,18 +10105,82 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const listOutbox = (
     name: string,
     options?: SyncOutboxListOptions
-  ): Promise<readonly OutboxIntent[]> => storage.listOutbox(name, options);
+  ): Promise<readonly OutboxIntent[]> =>
+    storage.listOutbox(name, {
+      ...options,
+      now: options?.now ?? nowMs(),
+    });
 
-  const claimOutbox = (
+  const claimOutbox = async (
     name: string,
     options: SyncOutboxClaimOptions
-  ): Promise<readonly ClaimedOutboxIntent[]> =>
-    storage.claimOutbox(name, options);
+  ): Promise<readonly ClaimedOutboxIntent[]> => {
+    const claimed = await storage.claimOutbox(name, {
+      ...options,
+      now: options.now ?? nowMs(),
+    });
+
+    if (claimed.length > 0) {
+      await hostHooks?.onOutboxDeadline?.(name, claimed[0].claimExpiresAt);
+    }
+
+    return claimed;
+  };
 
   const ackOutbox = (
     name: string,
     options: SyncOutboxAckOptions
-  ): Promise<SyncOutboxAckResult> => storage.ackOutbox(name, options);
+  ): Promise<SyncOutboxAckResult> =>
+    storage.ackOutbox(name, {
+      ...options,
+      now: options.now ?? nowMs(),
+    });
+
+  const nackOutbox = async (
+    name: string,
+    options: SyncOutboxNackOptions
+  ): Promise<SyncOutboxNackResult> => {
+    const result = await storage.nackOutbox(name, {
+      ...options,
+      now: options.now ?? nowMs(),
+    });
+
+    if (result.nextAttemptAt !== null) {
+      await hostHooks?.onOutboxDeadline?.(name, result.nextAttemptAt);
+    }
+
+    return result;
+  };
+
+  const replayDeadLetter = async (
+    name: string,
+    options?: SyncOutboxReplayOptions
+  ): Promise<SyncOutboxReplayResult> => {
+    const result = await storage.replayDeadLetter(name, {
+      ...options,
+      now: options?.now ?? nowMs(),
+    });
+
+    if (result.replayed.length > 0) {
+      await hostHooks?.onOutboxPending?.(name);
+    }
+
+    return result;
+  };
+
+  const discardDeadLetter = (
+    name: string,
+    options?: SyncOutboxDiscardOptions
+  ): Promise<SyncOutboxDiscardResult> =>
+    storage.discardDeadLetter(name, {
+      ...options,
+      now: options?.now ?? nowMs(),
+    });
+
+  const nextOutboxDeadline = (
+    name: string,
+    now?: number
+  ): Promise<number | null> => storage.nextOutboxDeadline(name, now ?? nowMs());
 
   const listOutboxRooms = (limit?: number): Promise<readonly string[]> =>
     storage.listOutboxRooms(nowMs(), limit);
@@ -10140,6 +10246,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     claimOutbox,
     commitProjectionCursor,
     connect,
+    discardDeadLetter,
     disconnect,
     getBlocks,
     getDocument,
@@ -10149,7 +10256,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     listOutbox,
     listOutboxRooms,
     listPeers,
+    nackOutbox,
+    nextOutboxDeadline,
     readProjectionDelta,
+    replayDeadLetter,
     resetEpoch,
     run,
     setPresence,

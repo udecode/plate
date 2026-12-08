@@ -6,7 +6,7 @@ import {
   withValueRecords,
 } from '../../record-store';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
-import { visitRootNames } from '../lazy-root';
+import { copyRoot, copyRoots, visitRootNames } from '../lazy-root';
 import {
   isElementNode,
   isTextNode,
@@ -451,10 +451,12 @@ export type LocatedElement = {
 
 export type MutableV4State = {
   children: JsonNode[];
+  dirtyRoots: Set<string>;
   idMap: Map<string, LocatedElement>;
   meta?: unknown;
   records: RecordStore;
   roots: Record<string, JsonNode[]>;
+  rootsTopologyChanged: boolean;
   sourceRecords: RecordStore;
 };
 
@@ -641,25 +643,85 @@ const cloneMutableNodes = (
   return out;
 };
 
+const requireLocated = (
+  state: MutableV4State,
+  id: string,
+  op: string
+): LocatedElement => {
+  const loc = state.idMap.get(id);
+
+  if (!loc) {
+    throw new Error(`Missing v4 ${op} target "${id}".`);
+  }
+
+  return loc;
+};
+
+const ensureRootMutable = (state: MutableV4State, root: string): void => {
+  if (state.dirtyRoots.has(root)) return;
+
+  if (root === 'main') {
+    const prev = state.children;
+    const cloned = cloneJson(prev);
+
+    unindexSubtree(state.idMap, prev);
+    state.children = cloned;
+    indexSubtree(state.idMap, 'main', null, cloned);
+    state.dirtyRoots.add('main');
+
+    return;
+  }
+
+  const nodes = readNamedRootChildren(state.roots, root);
+
+  if (!nodes) {
+    throw new Error(`Missing v4 root "${root}".`);
+  }
+
+  const cloned = cloneJson(nodes);
+
+  unindexSubtree(state.idMap, nodes);
+  state.roots[root] = cloned;
+  indexSubtree(state.idMap, root, null, cloned);
+  state.dirtyRoots.add(root);
+};
+
 export const cloneMutableV4State = (state: MutableV4State): MutableV4State => {
   const idMap = new Map<string, LocatedElement>();
-  const children = cloneMutableNodes(state.children, idMap, 'main', null, null);
+  const dirtyRoots = new Set<string>();
+  let children: JsonNode[];
+
+  if (state.dirtyRoots.has('main')) {
+    children = cloneMutableNodes(state.children, idMap, 'main', null, null);
+    dirtyRoots.add('main');
+  } else {
+    ({ children } = state);
+    indexSubtree(idMap, 'main', null, children);
+  }
+
   const roots: Record<string, JsonNode[]> = {};
 
   for (const root of Object.keys(state.roots)) {
     const nodes = readNamedRootChildren(state.roots, root);
 
-    if (nodes) {
+    if (!nodes) continue;
+    if (state.dirtyRoots.has(root)) {
       roots[root] = cloneMutableNodes(nodes, idMap, root, null, null);
+      dirtyRoots.add(root);
+    } else {
+      roots[root] = nodes;
+      indexSubtree(idMap, root, null, nodes);
     }
   }
 
   return {
     children,
+    dirtyRoots,
     idMap,
     ...(Object.hasOwn(state, 'meta') ? { meta: state.meta } : {}),
     records: state.records,
     roots,
+    rootsTopologyChanged: state.rootsTopologyChanged,
     sourceRecords: state.sourceRecords,
   };
 };
@@ -667,14 +729,14 @@ export const cloneMutableV4State = (state: MutableV4State): MutableV4State => {
 export const createMutableV4State = (
   value: JsonEditorValue
 ): MutableV4State => {
-  const children = cloneJson(value.children) as JsonNode[];
+  const children = value.children as JsonNode[];
   const roots: Record<string, JsonNode[]> = {};
 
   if (value.roots) {
     for (const root of visitRootNames(value.roots)) {
       const nodes = readNamedRootChildren(value.roots, root);
 
-      if (nodes) roots[root] = cloneJson(nodes) as JsonNode[];
+      if (nodes) roots[root] = nodes as JsonNode[];
     }
   }
 
@@ -688,10 +750,12 @@ export const createMutableV4State = (
 
   return {
     children,
+    dirtyRoots: new Set(),
     idMap,
     ...(Object.hasOwn(value, 'meta') ? { meta: value.meta } : {}),
     records: sourceRecords,
     roots,
+    rootsTopologyChanged: false,
     sourceRecords,
   };
 };
@@ -700,12 +764,55 @@ export const finalizeMutableV4State = (
   state: MutableV4State,
   source: JsonEditorValue
 ): JsonEditorValue => {
-  const rootNames = Object.keys(state.roots);
   const out: Record<string, unknown> = {
-    children: state.children,
-    ...(rootNames.length > 0 ? { roots: state.roots } : {}),
     ...(Object.hasOwn(state, 'meta') ? { meta: state.meta } : {}),
   };
+
+  if (state.dirtyRoots.has('main')) {
+    out.children = state.children;
+  } else {
+    copyRoot(out, 'children', source, 'children');
+  }
+
+  let namedRootDirty = state.rootsTopologyChanged;
+
+  if (!namedRootDirty) {
+    for (const root of state.dirtyRoots) {
+      if (root !== 'main') {
+        namedRootDirty = true;
+        break;
+      }
+    }
+  }
+
+  if (!namedRootDirty) {
+    if (source.roots !== undefined) {
+      out.roots = Object.isFrozen(source.roots)
+        ? source.roots
+        : copyRoots({}, source.roots);
+    }
+  } else {
+    const rootNames = Object.keys(state.roots);
+
+    if (rootNames.length > 0) {
+      const outRoots: Record<string, unknown> = {};
+
+      for (const root of rootNames) {
+        if (
+          !state.dirtyRoots.has(root) &&
+          source.roots &&
+          Object.hasOwn(source.roots, root)
+        ) {
+          copyRoot(outRoots, root, source.roots, root);
+        } else {
+          const nextNodes = readNamedRootChildren(state.roots, root);
+
+          if (nextNodes) outRoots[root] = nextNodes;
+        }
+      }
+      out.roots = outRoots;
+    }
+  }
 
   if (state.records === state.sourceRecords) {
     withValueRecords(out, state.sourceRecords);
@@ -847,12 +954,26 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
 
   switch (step.op) {
     case 'insert_text': {
-      const loc = state.idMap.get(step.target);
+      const initialLoc = state.idMap.get(step.target);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 insert_text target "${step.target}".`);
       }
 
+      if (step.text.length === 0) {
+        applyInsertTextToChildren(
+          initialLoc.node.children,
+          step.offset,
+          step.text,
+          step.marks,
+          step.target
+        );
+
+        return;
+      }
+
+      ensureRootMutable(state, initialLoc.root);
+      const loc = requireLocated(state, step.target, 'insert_text');
       const prevChildren = loc.node.children;
       const inserted = applyInsertTextToChildren(
         prevChildren,
@@ -862,7 +983,6 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         step.target
       );
 
-      if (step.text.length === 0) return;
       (loc.node as { children: JsonNode[] }).children = inserted.children;
       if (inserted.hasInlines) {
         reindexChildren(
@@ -878,12 +998,25 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'delete_text': {
-      const loc = state.idMap.get(step.target);
+      const initialLoc = state.idMap.get(step.target);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 delete_text target "${step.target}".`);
       }
 
+      if (step.length === 0) {
+        applyDeleteTextToChildren(
+          initialLoc.node.children,
+          step.offset,
+          step.length,
+          step.target
+        );
+
+        return;
+      }
+
+      ensureRootMutable(state, initialLoc.root);
+      const loc = requireLocated(state, step.target, 'delete_text');
       const prevChildren = loc.node.children;
       const deleted = applyDeleteTextToChildren(
         prevChildren,
@@ -892,7 +1025,6 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         step.target
       );
 
-      if (step.length === 0) return;
       (loc.node as { children: JsonNode[] }).children = deleted.children;
       if (deleted.hasInlines || deleted.removedInline) {
         reindexChildren(
@@ -908,12 +1040,26 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'format_text': {
-      const loc = state.idMap.get(step.target);
+      const initialLoc = state.idMap.get(step.target);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 format_text target "${step.target}".`);
       }
 
+      if (step.length === 0) {
+        const preview = applyFormatTextToChildren(
+          initialLoc.node.children,
+          step.offset,
+          step.length,
+          step,
+          step.target
+        );
+
+        if (preview.noop) return;
+      }
+
+      ensureRootMutable(state, initialLoc.root);
+      const loc = requireLocated(state, step.target, 'format_text');
       const prevChildren = loc.node.children;
       const formatted = applyFormatTextToChildren(
         prevChildren,
@@ -924,6 +1070,7 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
       );
 
       if (formatted.noop) return;
+
       (loc.node as { children: JsonNode[] }).children = formatted.children;
       if (formatted.hasInlines) {
         reindexChildren(
@@ -950,26 +1097,42 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         }
       }
 
+      if ('root' in step.to) {
+        ensureRootMutable(state, step.to.root);
+      } else {
+        const dest = state.idMap.get(step.to.id);
+
+        if (!dest) {
+          throw new Error(`Missing v4 destination element "${step.to.id}".`);
+        }
+        ensureRootMutable(state, dest.root);
+      }
+
       insertAtPlace(state, step.to, node);
       return;
     }
 
     case 'remove_node': {
-      const loc = state.idMap.get(step.id);
+      const initialLoc = state.idMap.get(step.id);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 remove_node target "${step.id}".`);
       }
+      ensureRootMutable(state, initialLoc.root);
+      const loc = requireLocated(state, step.id, 'remove_node');
+
       removeLocated(state, loc);
       return;
     }
 
     case 'move_node': {
-      const loc = state.idMap.get(step.id);
+      const initialLoc = state.idMap.get(step.id);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 move_node target "${step.id}".`);
       }
+
+      let destRoot: string;
 
       if ('id' in step.to) {
         if (step.to.id === step.id) {
@@ -987,8 +1150,14 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
             `Cycle: cannot move element "${step.id}" into its descendant "${step.to.id}".`
           );
         }
+        destRoot = dest.root;
+      } else {
+        destRoot = step.to.root;
       }
 
+      ensureRootMutable(state, initialLoc.root);
+      ensureRootMutable(state, destRoot);
+      const loc = requireLocated(state, step.id, 'move_node');
       const moved = loc.node;
 
       removeLocated(state, loc);
@@ -997,9 +1166,9 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'split_node': {
-      const loc = state.idMap.get(step.id);
+      const initialLoc = state.idMap.get(step.id);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 split_node target "${step.id}".`);
       }
       if (state.idMap.has(step.newId)) {
@@ -1007,6 +1176,9 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
           `Cannot split v4 node with existing live id "${step.newId}".`
         );
       }
+
+      ensureRootMutable(state, initialLoc.root);
+      const loc = requireLocated(state, step.id, 'split_node');
 
       const baseProps = nodeProps(loc.node);
       const { id: _oldId, ...inherited } = cloneJson(baseProps);
@@ -1087,23 +1259,27 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'join_nodes': {
-      const targetLoc = state.idMap.get(step.target);
-      const sourceLoc = state.idMap.get(step.source);
+      const initialTargetLoc = state.idMap.get(step.target);
+      const initialSourceLoc = state.idMap.get(step.source);
 
-      if (!targetLoc || !sourceLoc) {
+      if (!initialTargetLoc || !initialSourceLoc) {
         throw new Error(
           `Missing v4 join_nodes target "${step.target}" or source "${step.source}".`
         );
       }
       if (
-        targetLoc.root !== sourceLoc.root ||
-        targetLoc.parent !== sourceLoc.parent ||
-        sourceLoc.index !== targetLoc.index + 1
+        initialTargetLoc.root !== initialSourceLoc.root ||
+        initialTargetLoc.parent !== initialSourceLoc.parent ||
+        initialSourceLoc.index !== initialTargetLoc.index + 1
       ) {
         throw new Error(
           `v4 join_nodes requires "${step.source}" to immediately follow "${step.target}".`
         );
       }
+
+      ensureRootMutable(state, initialTargetLoc.root);
+      const targetLoc = requireLocated(state, step.target, 'join_nodes');
+      const sourceLoc = requireLocated(state, step.source, 'join_nodes');
 
       if (
         isTextBearingElement(targetLoc.node) &&
@@ -1209,12 +1385,14 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'set_props': {
-      const loc = state.idMap.get(step.id);
+      const initialLoc = state.idMap.get(step.id);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 set_props target "${step.id}".`);
       }
 
+      ensureRootMutable(state, initialLoc.root);
+      const loc = requireLocated(state, step.id, 'set_props');
       const currentProps = nodeProps(loc.node);
       const nextProps = applyPropDeltaToRecord(currentProps, step, {
         forbidIdMutation: true,
@@ -1232,9 +1410,9 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'wrap_inline': {
-      const loc = state.idMap.get(step.target);
+      const initialLoc = state.idMap.get(step.target);
 
-      if (!loc) {
+      if (!initialLoc) {
         throw new Error(`Missing v4 wrap_inline target "${step.target}".`);
       }
 
@@ -1246,6 +1424,9 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
           `Cannot wrap_inline with existing live element id "${wrapperId}".`
         );
       }
+
+      ensureRootMutable(state, initialLoc.root);
+      const loc = requireLocated(state, step.target, 'wrap_inline');
 
       const prevChildren = loc.node.children;
       const stream = toV4TextStream(prevChildren);
@@ -1282,14 +1463,22 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
     }
 
     case 'unwrap_inline': {
-      const loc = state.idMap.get(step.id);
-      const parentLoc = state.idMap.get(step.parent);
+      const initialLoc = state.idMap.get(step.id);
+      const initialParentLoc = state.idMap.get(step.parent);
 
-      if (!loc || !parentLoc || loc.parent !== parentLoc.node) {
+      if (
+        !initialLoc ||
+        !initialParentLoc ||
+        initialLoc.parent !== initialParentLoc.node
+      ) {
         throw new Error(
           `Invalid v4 unwrap_inline: "${step.id}" is not a direct child of "${step.parent}".`
         );
       }
+
+      ensureRootMutable(state, initialParentLoc.root);
+      const loc = requireLocated(state, step.id, 'unwrap_inline');
+      const parentLoc = requireLocated(state, step.parent, 'unwrap_inline');
 
       const prevChildren = parentLoc.node.children;
       const parentStream = toV4TextStream(prevChildren);
@@ -1328,6 +1517,8 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
         throw new Error(`Root "${step.root}" already exists.`);
       }
       state.roots[step.root] = [];
+      state.dirtyRoots.add(step.root);
+      state.rootsTopologyChanged = true;
       return;
     }
 
@@ -1339,6 +1530,8 @@ export const applyV4StepToState = (state: MutableV4State, step: V4Step) => {
       }
 
       delete state.roots[step.root];
+      state.dirtyRoots.delete(step.root);
+      state.rootsTopologyChanged = true;
       unindexSubtree(state.idMap, removed);
       return;
     }

@@ -9,6 +9,23 @@ import {
   type SyncPresencePeerState,
 } from '../wire/presence';
 import type { SyncEntry } from '../wire/protocol';
+import type {
+  ClaimedOutboxIntent,
+  OutboxIntent,
+  OutboxIntentInput,
+  SyncOutboxAckOptions,
+  SyncOutboxAckResult,
+  SyncOutboxClaimOptions,
+  SyncOutboxDiscardOptions,
+  SyncOutboxDiscardResult,
+  SyncOutboxListOptions,
+  SyncOutboxNackOptions,
+  SyncOutboxNackResult,
+  SyncOutboxReplayOptions,
+  SyncOutboxReplayResult,
+} from './outbox-types';
+
+export * from './outbox-types';
 
 export {
   readLeaseReservation,
@@ -182,82 +199,6 @@ export type DeletedIdRecord = Readonly<{
   version: number;
 }>;
 
-/** Immutable outbox intent envelope committed atomically with a room settlement. */
-export type OutboxIntent = Readonly<{
-  ackedAt: number | null;
-  actor: string;
-  at: number;
-  attempts: number;
-  epoch: string;
-  hopDepth: number;
-  idempotencyKey: string;
-  origin: string;
-  payload: unknown;
-  principal: string;
-  revision: number;
-  room: string;
-  seq: number;
-  topic: string;
-  trigger?: string;
-  txId?: string;
-  version: number;
-}>;
-
-/** Claimed outbox intent holding an active visibility lease and fencing `claimToken`. */
-export type ClaimedOutboxIntent = OutboxIntent &
-  Readonly<{
-    claimExpiresAt: number;
-    claimToken: string;
-    consumer: string;
-  }>;
-
-/** Storage input for an outbox intent committed inside `SyncStorage.settle`. */
-export type OutboxIntentInput = Readonly<{
-  actor: string;
-  at: number;
-  epoch: string;
-  hopDepth: number;
-  idempotencyKey: string;
-  origin: string;
-  payload: unknown;
-  principal: string;
-  topic: string;
-  trigger?: string;
-  txId?: string;
-  version: number;
-}>;
-
-/** Options for claiming pending outbox intents with a visibility lease. */
-export type SyncOutboxClaimOptions = Readonly<{
-  consumer: string;
-  leaseMs?: number;
-  limit?: number;
-  now?: number;
-  topics?: readonly string[];
-}>;
-
-/** Options for acknowledging previously claimed outbox intents. */
-export type SyncOutboxAckOptions = Readonly<{
-  claimToken: string;
-  consumer: string;
-  now?: number;
-  seqs: readonly number[];
-}>;
-
-/** Per-sequence outcome of an `ackOutbox` call. */
-export type SyncOutboxAckResult = Readonly<{
-  acked: readonly number[];
-  rejected: readonly number[];
-}>;
-
-/** Options for read-only inspection of room outbox intents. */
-export type SyncOutboxListOptions = Readonly<{
-  afterSeq?: number;
-  includeAcked?: boolean;
-  limit?: number;
-  topics?: readonly string[];
-}>;
-
 /** Durable per-consumer document projection watermark stored in `SyncStorage`. */
 export type SyncProjectionCursor = Readonly<{
   consumer: string;
@@ -429,6 +370,8 @@ export type StoredTurnReceipt = Readonly<{
 
 /** Optional row and byte caps for retained deleted-ID and outbox records in sync storage. */
 export type SyncStorageLimits = Readonly<{
+  maxDeadLetterBytes?: number;
+  maxDeadLetterRows?: number;
   maxDeletedIdBytes?: number;
   maxDeletedIdRows?: number;
   maxOutboxBytes?: number;
@@ -437,13 +380,6 @@ export type SyncStorageLimits = Readonly<{
 
 export const DELETED_IDS_MAX_ROWS = 64_000;
 export const DELETED_IDS_MAX_BYTES = 4 * 1024 * 1024;
-export const OUTBOX_MAX_ROWS = 10_000;
-export const OUTBOX_MAX_BYTES = 16 * 1024 * 1024;
-export const OUTBOX_DEFAULT_LEASE_MS = 30_000;
-export const OUTBOX_MIN_LEASE_MS = 1000;
-export const OUTBOX_MAX_LEASE_MS = 600_000;
-export const OUTBOX_DEFAULT_LIMIT = 100;
-export const OUTBOX_MAX_LIMIT = 500;
 export const PROJECTION_DEFAULT_LIMIT = 256;
 export const PROJECTION_MAX_LIMIT = 1000;
 
@@ -683,6 +619,11 @@ export type SyncStorage = Readonly<{
     room: string,
     ids: readonly string[]
   ) => Promise<readonly DeletedIdRecord[]>;
+  /** Permanently deletes quarantined dead-letter intents while preserving dedup keys. */
+  discardDeadLetter: (
+    room: string,
+    options?: SyncOutboxDiscardOptions
+  ) => Promise<SyncOutboxDiscardResult>;
   /**
    * The entries after `version` (and at or below `throughVersion` when given),
    * oldest first.
@@ -728,8 +669,19 @@ export type SyncStorage = Readonly<{
    */
   logged: (room: string, version: number) => Promise<number>;
   mark: (room: string, writer: string) => Promise<WriterMark | null>;
+  /** Negatively acknowledges claimed outbox intents, scheduling retry backoff or dead-letter quarantine. */
+  nackOutbox: (
+    room: string,
+    options: SyncOutboxNackOptions
+  ) => Promise<SyncOutboxNackResult>;
   /** Earliest `expiresAt` among active actor leases for `room`, or `null` when none exist. */
   nextLeaseDeadline: (room: string) => Promise<number | null>;
+  /**
+   * Earliest wake timestamp for live outbox work in `room`: `now` when any
+   * intent is claimable or an expired exhausted lease needs quarantine, else
+   * the minimum future `nextAttemptAt` / `claimExpiresAt`, else `null`.
+   */
+  nextOutboxDeadline: (room: string, now?: number) => Promise<number | null>;
   owners: (
     room: string,
     changes: readonly string[]
@@ -778,6 +730,11 @@ export type SyncStorage = Readonly<{
     peer: string,
     expectedGeneration?: number
   ) => Promise<SyncActorLeaseRemoveResult>;
+  /** Replays quarantined dead-letter intents back to `'pending'` with fresh attempt budgets. */
+  replayDeadLetter: (
+    room: string,
+    options?: SyncOutboxReplayOptions
+  ) => Promise<SyncOutboxReplayResult>;
   /**
    * Atomically wipes the room's document/oplog state and initializes a fresh
    * epoch with `create`. Outbox rows, outbox counters/dedup keys, projection

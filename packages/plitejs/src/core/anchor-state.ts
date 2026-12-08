@@ -1177,12 +1177,23 @@ const applyAnchorChange = (
   const beforeIndexes = new Map(state.indexes);
   const afterIndexes = new Map(beforeIndexes);
   let main: DocumentIndex | undefined;
-  let roots = before.roots
-    ? (copyRoots({}, before.roots) as Record<
-        string,
-        EditorDocumentValue['children']
-      >)
-    : undefined;
+  let roots: Record<string, EditorDocumentValue['children']> | undefined;
+  let rootsChanged = false;
+  const ensureMutableRoots = () => {
+    if (!rootsChanged) {
+      rootsChanged = true;
+      roots = before.roots
+        ? (copyRoots({}, before.roots) as Record<
+            string,
+            EditorDocumentValue['children']
+          >)
+        : {};
+    } else {
+      roots ??= {};
+    }
+
+    return roots;
+  };
 
   for (const [root, rootChange] of getInternalDocumentChangeEntries(change)) {
     const next =
@@ -1194,27 +1205,28 @@ const applyAnchorChange = (
     if (root === 'main') {
       main = next;
     } else {
-      roots ??= {};
-      setLazyRoot(roots, root, next);
+      setLazyRoot(ensureMutableRoots(), root, next);
     }
   }
 
   for (const root of change.createRoots) {
-    roots ??= {};
+    const targetRoots = ensureMutableRoots();
     const index =
       indexedAfter?.get(root) ??
-      DocumentIndex.fromValue(readNamedRootChildren(roots, root) ?? []);
+      DocumentIndex.fromValue(readNamedRootChildren(targetRoots, root) ?? []);
 
-    roots[root] = index.value as EditorDocumentValue['children'];
+    targetRoots[root] = index.value as EditorDocumentValue['children'];
     afterIndexes.set(root, index);
   }
 
   for (const root of change.deleteRoots) {
-    if (roots) delete roots[root];
+    if (rootsChanged ? roots : before.roots) {
+      delete ensureMutableRoots()[root];
+    }
     afterIndexes.delete(root);
   }
 
-  if (roots && !hasRootNames(roots)) {
+  if (rootsChanged && roots && !hasRootNames(roots)) {
     roots = undefined;
   }
 
@@ -1222,7 +1234,13 @@ const applyAnchorChange = (
   const next = copyFields({}, fields, ['records', 'roots']);
 
   if (main) setLazyRoot(next, 'children', main);
-  if (roots) next.roots = Object.freeze(roots);
+  if (rootsChanged) {
+    if (roots) next.roots = Object.freeze(roots);
+  } else if (before.roots !== undefined) {
+    next.roots = Object.isFrozen(before.roots)
+      ? before.roots
+      : Object.freeze(copyRoots({}, before.roots));
+  }
 
   const after = withValueRecords(
     Object.freeze(next),

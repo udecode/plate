@@ -15,6 +15,10 @@ export const TRIGGER_MAX_HOP_DEPTH = 32;
 export const OUTBOX_MAX_INTENTS_PER_COMMIT = 64;
 /** Maximum serialized UTF-8 byte size of one outbox intent payload (64 KiB). */
 export const OUTBOX_MAX_PAYLOAD_BYTES = 64 * 1024;
+/** Default retry attempt budget before an outbox intent is quarantined to dead-letter. */
+export const OUTBOX_DEFAULT_MAX_ATTEMPTS = 5;
+/** Hard upper bound on `OutboxIntent.maxAttempts`. */
+export const OUTBOX_MAX_ATTEMPTS = 100;
 
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9._:/-]{1,128}$/;
 const ORIGIN_PATTERN_RULE = /^[A-Za-z0-9._:/-]{1,127}\*?$|^\*$/;
@@ -53,6 +57,7 @@ export const commitOrigin: EditorUpdateAnnotation<CommitOrigin> =
 /** Pure intent emitted by a `defineTrigger` evaluator or `SyncServer` `onAdmit` hook. */
 export type OutboxIntentDraft<TPayload = unknown> = Readonly<{
   idempotencyKey?: string;
+  maxAttempts?: number;
   payload: TPayload;
   topic: string;
 }>;
@@ -87,6 +92,7 @@ export type TriggerDefinition<
 export type EvaluatedOutboxIntent = Readonly<{
   hopDepth: number;
   idempotencyKey?: string;
+  maxAttempts?: number;
   origin: string;
   payload: unknown;
   topic: string;
@@ -402,6 +408,17 @@ export const evaluateTriggers = <TContext extends EditorTriggerContext>(
           `Trigger "${trigger.id}" emitted an invalid outbox idempotencyKey.`
         );
       }
+      if (
+        draft.maxAttempts !== undefined &&
+        (typeof draft.maxAttempts !== 'number' ||
+          !Number.isSafeInteger(draft.maxAttempts) ||
+          draft.maxAttempts < 1 ||
+          draft.maxAttempts > OUTBOX_MAX_ATTEMPTS)
+      ) {
+        throw new RangeError(
+          `Trigger "${trigger.id}" emitted an invalid outbox maxAttempts (must be an integer between 1 and ${OUTBOX_MAX_ATTEMPTS}).`
+        );
+      }
 
       const normalized = normalizeOutboxPayload(draft.payload);
 
@@ -417,6 +434,9 @@ export const evaluateTriggers = <TContext extends EditorTriggerContext>(
           ...(draft.idempotencyKey === undefined
             ? {}
             : { idempotencyKey: draft.idempotencyKey }),
+          ...(draft.maxAttempts === undefined
+            ? {}
+            : { maxAttempts: draft.maxAttempts }),
           origin: selfOrigin,
           payload: normalized.value,
           topic: draft.topic,

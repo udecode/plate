@@ -154,6 +154,7 @@ import {
   getEditorRecordsJson,
   getEditorSessionRecords,
   getEditorUpdateRoot,
+  getFrozenNamedRoots,
   getNodeSelectionRoot,
   getOwnerStore,
   getReadProjection,
@@ -520,14 +521,7 @@ export const createEditorDocumentValue = <V extends Value>({
 
   countCoreWork('documentValues');
 
-  const extraRoots: Record<string, readonly Descendant[]> = {};
-  let hasExtraRoots = false;
-
-  for (const root of visitRootNames(roots)) {
-    if (root === MAIN_ROOT_KEY) continue;
-    copyRoot(extraRoots, root, roots, root);
-    hasExtraRoots = true;
-  }
+  const frozenNamedRoots = getFrozenNamedRoots(roots);
   const persistentMetaKeys = Object.keys(meta ?? {}).filter(
     (key) => meta?.[key] !== undefined && savesMetaKey(fields, key)
   );
@@ -547,7 +541,7 @@ export const createEditorDocumentValue = <V extends Value>({
   showValueRecords(value, records, (store) =>
     getEditorRecordsJson(editor, store)
   );
-  if (hasExtraRoots) value.roots = Object.freeze(extraRoots);
+  if (frozenNamedRoots !== null) value.roots = frozenNamedRoots;
 
   const documentValue = Object.freeze(value) as EditorDocumentValue<V>;
 

@@ -728,13 +728,71 @@ export async function openCoordinatedWorkspace(
 - **Leader-ordered offline cohort sync:** Passing `coordinator` to `openWorkspace` without a remote `transport` routes offline tab edits through the elected leader, rebases concurrent same-document commits with canonical document rebase, persists through the leader only, and broadcasts committed cohorts across tabs.
 - **Failover-resilient query store:** `coordinatedWorkspaceQueryStore` proxies `WorkspaceQueryStore` reads, writes, chunked rebuilds, and live `watch(spec)` subscriptions over term-scoped RPC ports, preserving client-monotonic watch sequence numbers across leader transitions.
 
+## Federated sync mounts
+
+Use `platejs/workspace` (`defineFieldOwnershipLedger`, `createExternalEntityState`, `reconcileExternalInbound`, `planExternalOutbound`, `ackExternalPush`, `failExternalPush`, `markExternalLocalDelete`, `reconcileExternalDelete`, `createMemoryExternalMountStateStore`, `createExternalMountTrigger`) paired with `platejs/sync/server` (`applyExternalMountInbound`, `deliverExternalMountOutbox`) to build crash-safe two-way mounts against external SaaS or SQL systems without echo loops.
+
+```ts title="federated-mount.ts"
+import {
+  applyExternalMountInbound,
+  deliverExternalMountOutbox,
+  type SyncServer,
+} from "platejs/sync/server";
+import {
+  createExternalMountTrigger,
+  defineFieldOwnershipLedger,
+  type ExternalMountAdapter,
+} from "platejs/workspace";
+
+const ledger = defineFieldOwnershipLedger({
+  fields: {
+    externalUpdatedAt: "external",
+    notes: "local",
+    status: { authority: "bidirectional", conflictPolicy: "conflict" },
+    title: "bidirectional",
+  },
+});
+
+const mountTrigger = createExternalMountTrigger({
+  adapterId: "jira",
+  extractEntityIds: (ctx) => ctx.changed.records(TaskRecords).map((d) => d.id),
+});
+
+export async function syncFromExternal(
+  server: SyncServer,
+  adapter: ExternalMountAdapter
+) {
+  await applyExternalMountInbound(server, {
+    adapter,
+    binding,
+    grant,
+    ledger,
+    room: "project-1",
+  });
+  await deliverExternalMountOutbox(server, {
+    adapter,
+    binding,
+    consumer: "jira-worker",
+    grant,
+    ledger,
+    room: "project-1",
+  });
+}
+```
+
+Key federated mount contracts:
+
+- **Fail-closed field ownership (`FieldOwnershipLedger`):** Undeclared fields are rejected inbound and omitted outbound. `'local'` fields never leave the document, `'external'` fields never push outbound, and `'bidirectional'` fields use per-field conflict policies (`'conflict'`, `'external-wins'`, `'local-wins'`, or `'defer-to-human'`).
+- **Echo-proof single-in-flight reconciliation:** Inbound events reconcile against per-field baselines, active `inFlightPush` payloads, and bounded `seenVersions` (`EXTERNAL_MOUNT_MAX_SEEN_VERSIONS = 64`), handling webhook-before-HTTP-response races without dropping concurrent local edits. Outbound intents carry entity keys only (`createExternalMountTrigger`) so retries re-plan from live state and never regress remote fields.
+- **Ordering, tombstones, and oscillation halt:** Adapters declare `ordering: 'ordered' | 'unordered'`. Unordered notifications refetch authoritative state through `adapter.fetchEntity`. Persisted deletion tombstones and incarnation IDs prevent stale webhooks from resurrecting deleted entities, and repeated back-and-forth flips halt after `maxOscillations` (default `EXTERNAL_MOUNT_DEFAULT_MAX_OSCILLATIONS = 6`).
+
 ## API Reference
 
 ### Entrypoints
 
 | Entrypoint | Exports |
 | --- | --- |
-| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `coordinatedWorkspaceTransport`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `directoryHandleFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
+| `platejs/workspace` | `createWorkspace`, `openWorkspace`, `coordinatedWorkspaceTransport`, `createPlateDocProjection`, `extractPlateDocProjection`, `defaultDocProjection`, `defineWorkspaceIndex`, `evaluateShapeFilter`, `defineFieldOwnershipLedger`, `createExternalEntityState`, `reconcileExternalInbound`, `planExternalOutbound`, `ackExternalPush`, `failExternalPush`, `markExternalLocalDelete`, `reconcileExternalDelete`, `createMemoryExternalMountStateStore`, `createExternalMountTrigger`, `externalMountOrigin`, `externalMountTopic`, `parseDocId`, `isValidDocId`, `parseDocUrl`, `isDocUrl`, `formatDocUrl`, `openWorkspaceFilesystemBridge`, `memoryFileSystemAdapter`, `directoryHandleFileSystemAdapter`, `normalizeVaultPath`, `isValidVaultPath`, `acquireFolderAuthorityLock`, `CANONICAL_AUTHORITY_LOCK_PATH`, `parseStrictFrontmatter`, `inspectFrontmatterCloudSafe`, `inspectDocumentMetaCloudSafe`, `verifyCloudSafeFile`, `isCloudSafeReceipt`, `assertCloudSafeReceipt`, `DEFAULT_CLOUD_SAFE_POLICY`, `rebindDocumentIds`, `mintRandomElementId`, `WorkspaceError` |
 | `platejs/workspace/blobs` | `createBlobStore`, `createBlobUploadHandler`, `createBlobUrlCache`, `fileSystemBlobStorageAdapter`, `createMemoryBlobRemote`, `scanDocumentBlobRefs`, `collectWorkspaceBlobGarbage`, `syncWorkspaceBlobs`, `isBlobUri`, `parseBlobUri`, `formatBlobUri`, `blobHashFromUri`, `isBlobHash`, `parseBlobHash`, `sniffSafeBlobMimeType`, `deriveBlobSlotId`, `createSha256Hasher`, `BLOB_INLINE_THRESHOLD_BYTES`, `DEFAULT_BLOB_CHUNK_BYTES`, `MIN_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_BYTES`, `MAX_BLOB_CHUNK_INDEX`, `BlobStoreError` |
 | `platejs/workspace/branch-inbox` | `buildBranchFolderTree`, `evaluateBranchWriteSet`, `applyFileDisposition`, `decideAllBranchFiles`, `reconcileBranchFilePins`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`, `countDocumentTextReplacements`, `planWorkspaceRefactor` |
 | `platejs/workspace/document-tabs` | `extractDocumentTabs`, `projectTabDocument`, `planSplitDocumentIntoTabs`, `canReparentTab`, `resolveTabAncestry`, `collectTabSubtreeIds`, `collectTabSubtreeRoots`, `isDocumentTabRoot`, `toDocumentTabRootKey`, `parseDocumentTabIdFromRoot`, `formatTabUrl`, `parseTabIdFromUrl`, `rewriteCrossTabLinksInNodes`, `buildTabBundlePath`, `buildZipArchive` |

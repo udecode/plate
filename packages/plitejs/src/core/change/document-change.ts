@@ -42,6 +42,8 @@ import {
 } from './document-index';
 import { deepFreeze, isRecord, jsonEqual, type JsonRecord } from './json';
 import {
+  copyFields,
+  copyRoot,
   copyRoots,
   hasRootNames,
   lazyRootOf,
@@ -2353,8 +2355,7 @@ export class DocumentChange {
 
       if (!hasRegisterSteps) return applied;
 
-      const { records: _staleRecords, ...withoutStaleRecords } =
-        applied as Record<string, unknown>;
+      const withoutStaleRecords = copyFields({}, applied, ['records']);
       const afterRegisters = applyV4RecordSteps(getValueRecords(value), steps);
       const nextRecords =
         recordOps.size > 0
@@ -2367,7 +2368,14 @@ export class DocumentChange {
         withValueRecords(withoutStaleRecords, nextRecords);
       }
 
-      return deepFreeze(withoutStaleRecords) as T;
+      if (
+        isRecord(withoutStaleRecords.roots) &&
+        !Object.isFrozen(withoutStaleRecords.roots)
+      ) {
+        Object.freeze(withoutStaleRecords.roots);
+      }
+
+      return Object.freeze(withoutStaleRecords) as T;
     }
 
     const applied: Record<string, unknown> = applyDocumentChangeValue(
@@ -2382,7 +2390,27 @@ export class DocumentChange {
         );
         continue;
       }
-      const named = applied.roots;
+      if (applied.roots === value.roots) {
+        if (Object.isFrozen(value.roots)) {
+          continue;
+        }
+        const clonedRoots: Record<string, unknown> = {};
+
+        for (const root of visitRootNames(value.roots)) {
+          if (lazyRootOf(value.roots, root)) {
+            copyRoot(clonedRoots, root, value.roots, root);
+          } else {
+            const sourceRoot = readNamedRootChildren(value.roots, root);
+
+            clonedRoots[root] =
+              sourceRoot && !Object.isFrozen(sourceRoot)
+                ? cloneValue(sourceRoot)
+                : sourceRoot;
+          }
+        }
+        applied.roots = clonedRoots;
+      }
+      const named = applied.roots as Record<string, unknown>;
 
       for (const root of visitRootNames(named)) {
         freezeAppliedRoot(named, root, value.roots, () =>
@@ -2608,17 +2636,65 @@ export const documentChangeBetween = (
     preserveElementIds?: boolean;
   }>
 ) => {
-  const roots = new Set([
-    'main',
-    ...visitRootNames(before.roots),
-    ...visitRootNames(after.roots),
-  ]);
+  const sameRootsContainer = before.roots === after.roots;
+  const roots = sameRootsContainer
+    ? new Set(['main'])
+    : new Set([
+        'main',
+        ...visitRootNames(before.roots),
+        ...visitRootNames(after.roots),
+      ]);
   const changes = new Map<string, RootChange>();
   const classifications = new Map<string, DocumentChangeRootClassification>();
   const createRoots = new Set<string>();
   const deleteRoots = new Set<string>();
 
   for (const root of roots) {
+    if (root === 'main') {
+      const beforeMainLazy = lazyRootOf(before, 'children');
+      const afterMainLazy = lazyRootOf(after, 'children');
+
+      if (
+        (beforeMainLazy !== undefined && beforeMainLazy === afterMainLazy) ||
+        (beforeMainLazy === undefined &&
+          afterMainLazy === undefined &&
+          before.children === after.children) ||
+        (beforeMainLazy !== undefined &&
+          afterMainLazy === undefined &&
+          beforeMainLazy.builtValue === after.children) ||
+        (beforeMainLazy === undefined &&
+          afterMainLazy !== undefined &&
+          afterMainLazy.builtValue === before.children)
+      ) {
+        continue;
+      }
+    } else {
+      const hasBefore = Object.hasOwn(before.roots ?? {}, root);
+      const hasAfter = Object.hasOwn(after.roots ?? {}, root);
+
+      if (hasBefore && hasAfter) {
+        const beforeLazy = lazyRootOf(before.roots, root);
+        const afterLazy = lazyRootOf(after.roots, root);
+
+        if (beforeLazy !== undefined && beforeLazy === afterLazy) {
+          continue;
+        }
+
+        const beforeRoot =
+          beforeLazy === undefined
+            ? readNamedRootChildren(before.roots, root)
+            : beforeLazy.builtValue;
+        const afterRoot =
+          afterLazy === undefined
+            ? readNamedRootChildren(after.roots, root)
+            : afterLazy.builtValue;
+
+        if (beforeRoot !== undefined && beforeRoot === afterRoot) {
+          continue;
+        }
+      }
+    }
+
     const beforeDocument = valueRootIndex(before, root);
     const afterDocument = valueRootIndex(after, root);
     const change = RootChange.betweenChangedBlocks(
@@ -4252,7 +4328,18 @@ export const applyDocumentChangeValue = <T extends JsonEditorValue>(
 ) => {
   let children: DocumentIndex | readonly JsonNode[] =
     lazyRootOf(value, 'children') ?? value.children;
-  let roots = value.roots ? copyRoots({}, value.roots) : undefined;
+  let roots: Record<string, unknown> | undefined = value.roots;
+  let rootsCopied = false;
+  const ensureMutableRoots = (): Record<string, unknown> => {
+    if (!rootsCopied) {
+      rootsCopied = true;
+      roots = value.roots ? copyRoots({}, value.roots) : {};
+    } else {
+      roots ??= {};
+    }
+
+    return roots;
+  };
 
   for (const [root, rootChange] of getInternalDocumentChangeEntries(change)) {
     const next =
@@ -4261,21 +4348,25 @@ export const applyDocumentChangeValue = <T extends JsonEditorValue>(
     if (root === 'main') {
       children = next;
     } else {
-      roots ??= {};
-      setLazyRoot(roots, root, next);
+      setLazyRoot(ensureMutableRoots(), root, next);
     }
   }
 
   for (const root of change.createRoots) {
-    roots ??= {};
-    if (!Object.hasOwn(roots, root)) roots[root] = Object.freeze([]);
+    const targetRoots = ensureMutableRoots();
+
+    if (!Object.hasOwn(targetRoots, root)) {
+      targetRoots[root] = Object.freeze([]);
+    }
   }
 
   for (const root of change.deleteRoots) {
-    if (roots) delete roots[root];
+    if (rootsCopied ? roots : value.roots) {
+      delete ensureMutableRoots()[root];
+    }
   }
 
-  if (roots && !hasRootNames(roots)) {
+  if (rootsCopied && roots && !hasRootNames(roots)) {
     roots = undefined;
   }
 
@@ -4332,7 +4423,17 @@ export const applyDocumentChangeWithIndexes = <T extends JsonEditorValue>(
     recordsAfter
   );
 
-  if (nextValue.roots) Object.freeze(nextValue.roots);
+  if (nextValue.roots) {
+    if (nextValue.roots === value.roots && !Object.isFrozen(value.roots)) {
+      (nextValue as { roots: Record<string, unknown> }).roots = copyRoots(
+        {},
+        value.roots
+      );
+    }
+    if (!Object.isFrozen(nextValue.roots)) {
+      Object.freeze(nextValue.roots);
+    }
+  }
 
   return Object.freeze(nextValue);
 };

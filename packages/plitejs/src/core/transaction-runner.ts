@@ -272,6 +272,7 @@ import {
   getEditorDocumentRecords,
   getEditorSessionRecords,
   getEditorTransactionDepth,
+  getFrozenNamedRoots,
   getMutationVersion,
   getOwnerStore,
   getReadProjectionFrame,
@@ -3809,10 +3810,11 @@ export const getChangeValue = (
     fields.children = EMPTY_CHILDREN;
   }
   if (rootEntries.length > 0) {
-    const named: Record<string, unknown> = {};
+    const frozenNamed = getFrozenNamedRoots(roots);
 
-    for (const [root] of rootEntries) copyRoot(named, root, roots, root);
-    fields.roots = Object.freeze(named);
+    if (frozenNamed !== null) {
+      fields.roots = frozenNamed;
+    }
   }
   const value = withValueRecords(
     Object.freeze(fields) as JsonEditorValue,

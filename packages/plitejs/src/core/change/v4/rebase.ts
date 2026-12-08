@@ -11,7 +11,7 @@ import {
 import { countCoreWork } from '../../work';
 import { rootIndexOf } from '../document-index';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
-import { visitRootNames } from '../lazy-root';
+import { copyRoots, visitRootNames } from '../lazy-root';
 import {
   isElementNode,
   type JsonEditorValue,
@@ -2808,7 +2808,7 @@ const spliceScopedAfterIntoBase = (
     return out;
   };
 
-  let nextMain = base.children;
+  let nextMain: readonly JsonNode[] | undefined;
   const mainPlan = plans.get('main');
 
   if (mainPlan) {
@@ -2818,9 +2818,7 @@ const spliceScopedAfterIntoBase = (
     nextMain = spliced;
   }
 
-  let nextRoots: Record<string, readonly JsonNode[]> | undefined = base.roots
-    ? { ...base.roots }
-    : undefined;
+  let nextRoots: Record<string, readonly JsonNode[]> | undefined;
 
   for (const [root, plan] of plans) {
     if (root === 'main') continue;
@@ -2829,12 +2827,14 @@ const spliceScopedAfterIntoBase = (
     const spliced = spliceRoot(baseRoot, scopedRoot, plan);
 
     if (!spliced) return null;
-    nextRoots ??= {};
+    nextRoots ??= base.roots
+      ? (copyRoots({}, base.roots) as Record<string, readonly JsonNode[]>)
+      : {};
     nextRoots[root] = spliced;
   }
 
   const result = deriveValue(base, {
-    children: nextMain,
+    ...(nextMain !== undefined ? { children: nextMain } : {}),
     ...(nextRoots !== undefined ? { roots: nextRoots } : {}),
   });
   const afterRecords = getValueRecords(scopedAfter);

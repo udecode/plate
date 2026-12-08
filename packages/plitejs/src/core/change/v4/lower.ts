@@ -2354,14 +2354,50 @@ export const lowerV4Steps = (
   // that actually changed, using fast sparse DocumentIndex when available.
   if (nonRegisterSteps.length > 0) {
     const after = applyV4Steps(base, nonRegisterSteps);
-    const touchedRoots = new Set<string>([
-      'main',
-      ...visitRootNames(base.roots),
-      ...visitRootNames(after.roots),
-    ]);
+    const sameRoots = base.roots === after.roots;
+    const touchedRoots = sameRoots
+      ? new Set<string>(['main'])
+      : new Set<string>([
+          'main',
+          ...visitRootNames(base.roots),
+          ...visitRootNames(after.roots),
+        ]);
 
     for (const root of touchedRoots) {
       if (deleteRoots.has(root)) continue;
+      if (root === 'main') {
+        const beforeLazy = lazyRootOf(base, 'children');
+        const afterLazy = lazyRootOf(after, 'children');
+
+        if (
+          (beforeLazy !== undefined && beforeLazy === afterLazy) ||
+          (beforeLazy === undefined &&
+            afterLazy === undefined &&
+            base.children === after.children)
+        ) {
+          continue;
+        }
+      } else {
+        const hasBefore = Object.hasOwn(base.roots ?? {}, root);
+        const hasAfter = Object.hasOwn(after.roots ?? {}, root);
+
+        if (hasBefore && hasAfter) {
+          const beforeLazy = lazyRootOf(base.roots, root);
+          const afterLazy = lazyRootOf(after.roots, root);
+
+          if (beforeLazy !== undefined && beforeLazy === afterLazy) {
+            continue;
+          }
+          if (
+            beforeLazy === undefined &&
+            afterLazy === undefined &&
+            readNamedRootChildren(base.roots, root) ===
+              readNamedRootChildren(after.roots, root)
+          ) {
+            continue;
+          }
+        }
+      }
       const beforeIndex = indexForRoot(base, root);
       const afterNodes = readDocumentRootChildren(after, root) ?? [];
       const afterIndex = DocumentIndex.fromValue(afterNodes);

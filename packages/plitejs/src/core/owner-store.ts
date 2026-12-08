@@ -60,9 +60,11 @@ import { DocumentIndex, type NodeList } from './change/document-index';
 import {
   copyRoot,
   copyRoots,
+  hasRootNames,
   isFrozenWithRoots,
   lazyRootOf,
   setLazyRoot,
+  visitRootNames,
 } from './change/lazy-root';
 import type { JsonEditorValue } from './change/tokens';
 import { applyV4RecordSteps } from './change/v4/apply';
@@ -1228,6 +1230,41 @@ const ROOT_SWAPS = new WeakMap<
   }>
 >();
 
+const NAMED_ROOTS_CACHE = new WeakMap<
+  object,
+  Readonly<Record<string, readonly Descendant[]>> | null
+>();
+
+/**
+ * Returns a frozen named-roots container (excluding `'main'`), or `null` when
+ * `roots` holds no named roots. Cached per frozen `roots` map and propagated in
+ * O(1) across `withRoot` swaps on `'main'`.
+ */
+export const getFrozenNamedRoots = (
+  roots: Readonly<Record<string, readonly Descendant[]>>
+): Readonly<Record<string, readonly Descendant[]>> | null => {
+  const cached = NAMED_ROOTS_CACHE.get(roots);
+
+  if (cached !== undefined) return cached;
+
+  const extraRoots: Record<string, readonly Descendant[]> = {};
+  let hasExtraRoots = false;
+
+  for (const root of visitRootNames(roots)) {
+    if (root === MAIN_ROOT_KEY) continue;
+    copyRoot(extraRoots, root, roots, root);
+    hasExtraRoots = true;
+  }
+
+  const frozen = hasExtraRoots ? Object.freeze(extraRoots) : null;
+
+  if (Object.isFrozen(roots)) {
+    NAMED_ROOTS_CACHE.set(roots, frozen);
+  }
+
+  return frozen;
+};
+
 export const withRoot = (
   roots: Readonly<Record<string, readonly Descendant[]>>,
   root: string,
@@ -1253,6 +1290,15 @@ export const withRoot = (
 
   setRoot(next, root, source);
   Object.freeze(next);
+  if (root === MAIN_ROOT_KEY) {
+    const inheritedNamed = NAMED_ROOTS_CACHE.get(roots);
+
+    if (inheritedNamed !== undefined) {
+      NAMED_ROOTS_CACHE.set(next, inheritedNamed);
+    } else if (Object.isFrozen(roots)) {
+      NAMED_ROOTS_CACHE.set(next, getFrozenNamedRoots(roots));
+    }
+  }
   if (Object.isFrozen(roots)) {
     ROOT_SWAPS.set(roots, { next: new WeakRef(next), root, source });
   }
@@ -1278,7 +1324,22 @@ export const rootsOfValue = (
 
   copyRoots(roots, value.roots ?? {});
 
-  if (isFrozenWithRoots(value)) VALUE_ROOTS.set(value, Object.freeze(roots));
+  if (isFrozenWithRoots(value)) {
+    const frozen = Object.freeze(roots);
+
+    VALUE_ROOTS.set(value, frozen);
+    if (value.roots === undefined || !hasRootNames(value.roots)) {
+      NAMED_ROOTS_CACHE.set(frozen, null);
+    } else if (
+      Object.isFrozen(value.roots) &&
+      !Object.hasOwn(value.roots, MAIN_ROOT_KEY)
+    ) {
+      NAMED_ROOTS_CACHE.set(
+        frozen,
+        value.roots as Readonly<Record<string, readonly Descendant[]>>
+      );
+    }
+  }
 
   return roots;
 };

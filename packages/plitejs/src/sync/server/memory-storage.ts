@@ -8,14 +8,18 @@ import {
   type ClaimedOutboxIntent,
   collectLeaseReservationConflicts,
   composeLeasePresence,
+  computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
   hasConflictingReservationForBlocks,
+  OUTBOX_DEAD_LETTER_MAX_BYTES,
+  OUTBOX_DEAD_LETTER_MAX_ROWS,
   OUTBOX_MAX_BYTES,
   OUTBOX_MAX_ROWS,
   type OutboxIntent,
+  outboxIntentStatus,
   type ReceiptKey,
   type ScopeRecord,
   type StoredEntry,
@@ -27,6 +31,10 @@ import {
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
   type SyncOutboxAckResult,
+  type SyncOutboxDiscardResult,
+  type SyncOutboxNackEntry,
+  type SyncOutboxNackResult,
+  type SyncOutboxReplayResult,
   type SyncProjectionCursor,
   type SyncProjectionCursorCommitResult,
   type SyncRoomUpdateResult,
@@ -40,12 +48,17 @@ import {
 } from './storage';
 import {
   assertValidConsumer,
+  assertValidTimestamp,
   cloneJsonRecord,
   normalizeOutboxAck,
   normalizeOutboxClaim,
+  normalizeOutboxDiscard,
   normalizeOutboxList,
+  normalizeOutboxNack,
+  normalizeOutboxReplay,
   normalizeProjectionLimit,
   prepareOutboxIntents,
+  utf8ByteLength,
 } from './storage-helpers';
 
 type StoredDeletedId = Readonly<{ bytes: number; record: DeletedIdRecord }>;
@@ -59,12 +72,18 @@ type StoredOutboxRow = {
   claimExpiresAt: number | null;
   claimToken: string | null;
   consumer: string | null;
+  deadLetteredAt: number | null;
+  deadLetterGeneration: number;
   epoch: string;
   hopDepth: number;
   idempotencyKey: string;
+  lastError: string | null;
+  maxAttempts: number;
+  nextAttemptAt: number | null;
   origin: string;
   payload: unknown;
   principal: string;
+  replayedCount: number;
   revision: number;
   room: string;
   seq: number;
@@ -269,13 +288,20 @@ const toPublicOutboxIntent = (row: StoredOutboxRow): OutboxIntent => ({
   ackedAt: row.ackedAt,
   actor: row.actor,
   at: row.at,
-  attempts: row.attempts,
+  attemptCount: row.attempts,
+  claimExpiresAt: row.claimExpiresAt,
+  deadLetteredAt: row.deadLetteredAt,
+  deadLetterGeneration: row.deadLetterGeneration,
   epoch: row.epoch,
   hopDepth: row.hopDepth,
   idempotencyKey: row.idempotencyKey,
+  lastError: row.lastError,
+  maxAttempts: row.maxAttempts,
+  nextAttemptAt: row.nextAttemptAt,
   origin: row.origin,
   payload: cloneValue(row.payload),
   principal: row.principal,
+  replayedCount: row.replayedCount,
   revision: row.revision,
   room: row.room,
   seq: row.seq,
@@ -322,6 +348,10 @@ export const createMemoryStorageWithClock = (
   const maxDeletedIdBytes = limits.maxDeletedIdBytes ?? DELETED_IDS_MAX_BYTES;
   const maxOutboxRows = limits.maxOutboxRows ?? OUTBOX_MAX_ROWS;
   const maxOutboxBytes = limits.maxOutboxBytes ?? OUTBOX_MAX_BYTES;
+  const maxDeadLetterRows =
+    limits.maxDeadLetterRows ?? OUTBOX_DEAD_LETTER_MAX_ROWS;
+  const maxDeadLetterBytes =
+    limits.maxDeadLetterBytes ?? OUTBOX_DEAD_LETTER_MAX_BYTES;
 
   const rooms = new Map<string, MemoryRoom>();
   // Persistent per-room tables that survive `reset()` and exist independently of room creation.
@@ -369,27 +399,124 @@ export const createMemoryStorageWithClock = (
 
     if (!rows || rows.length === 0) return;
 
-    let totalRows = rows.length;
-    let totalBytes = 0;
+    let liveAndAckedRows = 0;
+    let liveAndAckedBytes = 0;
 
-    for (const row of rows) totalBytes += row.bytes;
+    for (const row of rows) {
+      if (row.deadLetteredAt === null) {
+        liveAndAckedRows += 1;
+        liveAndAckedBytes += row.bytes;
+      }
+    }
 
-    if (totalRows <= maxOutboxRows && totalBytes <= maxOutboxBytes) return;
+    if (
+      liveAndAckedRows <= maxOutboxRows &&
+      liveAndAckedBytes <= maxOutboxBytes
+    ) {
+      return;
+    }
 
     const kept: StoredOutboxRow[] = [];
 
     for (const row of rows) {
       if (
         row.ackedAt !== null &&
-        (totalRows > maxOutboxRows || totalBytes > maxOutboxBytes)
+        row.deadLetteredAt === null &&
+        (liveAndAckedRows > maxOutboxRows || liveAndAckedBytes > maxOutboxBytes)
       ) {
-        totalRows -= 1;
-        totalBytes -= row.bytes;
+        liveAndAckedRows -= 1;
+        liveAndAckedBytes -= row.bytes;
         continue;
       }
       kept.push(row);
     }
     outboxByRoom.set(name, kept);
+  };
+
+  const pruneDeadLetterOutbox = (name: string) => {
+    const rows = outboxByRoom.get(name);
+
+    if (!rows || rows.length === 0) return;
+
+    const deadLetters: StoredOutboxRow[] = [];
+    let dlqBytes = 0;
+
+    for (const row of rows) {
+      if (row.deadLetteredAt !== null) {
+        deadLetters.push(row);
+        dlqBytes += row.bytes;
+      }
+    }
+
+    let dlqRows = deadLetters.length;
+
+    if (dlqRows <= maxDeadLetterRows && dlqBytes <= maxDeadLetterBytes) {
+      return;
+    }
+
+    deadLetters.sort(
+      (a, b) =>
+        (a.deadLetteredAt as number) - (b.deadLetteredAt as number) ||
+        a.seq - b.seq
+    );
+
+    const dropSeqs = new Set<number>();
+
+    for (const row of deadLetters) {
+      if (dlqRows <= maxDeadLetterRows && dlqBytes <= maxDeadLetterBytes) {
+        break;
+      }
+      dropSeqs.add(row.seq);
+      dlqRows -= 1;
+      dlqBytes -= row.bytes;
+    }
+
+    if (dropSeqs.size > 0) {
+      outboxByRoom.set(
+        name,
+        rows.filter((row) => !dropSeqs.has(row.seq))
+      );
+    }
+  };
+
+  const applyRowError = (row: StoredOutboxRow, nextError: string | null) => {
+    const prevBytes = row.lastError ? utf8ByteLength(row.lastError) : 0;
+    const nextBytes = nextError ? utf8ByteLength(nextError) : 0;
+
+    row.lastError = nextError;
+    row.bytes = Math.max(0, row.bytes + (nextBytes - prevBytes));
+  };
+
+  const quarantineExpiredOutbox = (name: string, now: number) => {
+    const rows = outboxByRoom.get(name);
+
+    if (!rows || rows.length === 0) return;
+
+    let quarantined = false;
+
+    for (const row of rows) {
+      if (
+        row.ackedAt === null &&
+        row.deadLetteredAt === null &&
+        row.claimExpiresAt !== null &&
+        row.claimExpiresAt <= now &&
+        row.attempts >= row.maxAttempts
+      ) {
+        row.deadLetteredAt = now;
+        row.deadLetterGeneration += 1;
+        row.claimToken = null;
+        row.claimExpiresAt = null;
+        row.nextAttemptAt = null;
+        if (row.lastError === null) {
+          applyRowError(row, 'claim-lease-expired');
+        }
+        quarantined = true;
+      }
+    }
+
+    if (quarantined) {
+      pruneDeadLetterOutbox(name);
+    }
   };
 
   const roomOf = (name: string) => {
@@ -454,7 +581,10 @@ export const createMemoryStorageWithClock = (
   return {
     ackOutbox: (name, options) =>
       asStorageCall((): SyncOutboxAckResult => {
-        const { claimToken, consumer, now, seqs } = normalizeOutboxAck(options);
+        const { claimToken, consumer, now, seqs } = normalizeOutboxAck(
+          options,
+          clock.now()
+        );
         const rows = outboxByRoom.get(name);
 
         if (!rows || rows.length === 0 || seqs.length === 0) {
@@ -474,6 +604,7 @@ export const createMemoryStorageWithClock = (
           if (
             row &&
             row.ackedAt === null &&
+            row.deadLetteredAt === null &&
             row.consumer === consumer &&
             row.claimToken === claimToken &&
             row.claimExpiresAt !== null &&
@@ -482,6 +613,7 @@ export const createMemoryStorageWithClock = (
             row.ackedAt = now;
             row.claimToken = null;
             row.claimExpiresAt = null;
+            row.nextAttemptAt = null;
             acked.push(seq);
           } else {
             rejected.push(seq);
@@ -517,8 +649,13 @@ export const createMemoryStorageWithClock = (
       }),
     claimOutbox: (name, options) =>
       asStorageCall((): readonly ClaimedOutboxIntent[] => {
-        const { consumer, leaseMs, limit, now, topics } =
-          normalizeOutboxClaim(options);
+        const { consumer, leaseMs, limit, now, topics } = normalizeOutboxClaim(
+          options,
+          clock.now()
+        );
+
+        quarantineExpiredOutbox(name, now);
+
         const rows = outboxByRoom.get(name);
 
         if (!rows || rows.length === 0) return [];
@@ -531,13 +668,16 @@ export const createMemoryStorageWithClock = (
 
         for (const row of rows) {
           if (claimed.length >= limit) break;
-          if (row.ackedAt !== null) continue;
+          if (row.ackedAt !== null || row.deadLetteredAt !== null) continue;
           if (row.claimExpiresAt !== null && row.claimExpiresAt > now) continue;
+          if (row.nextAttemptAt !== null && row.nextAttemptAt > now) continue;
+          if (row.attempts >= row.maxAttempts) continue;
           if (topicSet && !topicSet.has(row.topic)) continue;
 
           row.consumer = consumer;
           row.claimToken = claimToken;
           row.claimExpiresAt = claimExpiresAt;
+          row.nextAttemptAt = null;
           row.attempts += 1;
           claimed.push(toClaimedOutboxIntent(row));
         }
@@ -692,39 +832,123 @@ export const createMemoryStorageWithClock = (
           a.peer < b.peer ? -1 : a.peer > b.peer ? 1 : 0
         );
       }),
+    discardDeadLetter: (name, options) =>
+      asStorageCall((): SyncOutboxDiscardResult => {
+        const { epoch, items, limit, now, topics } = normalizeOutboxDiscard(
+          options,
+          clock.now()
+        );
+
+        quarantineExpiredOutbox(name, now);
+
+        const rows = outboxByRoom.get(name);
+
+        if (!rows || rows.length === 0) {
+          return {
+            discarded: [],
+            rejected: items ? items.map((item) => item.seq) : [],
+          };
+        }
+        if (topics !== null && topics.length === 0) {
+          return {
+            discarded: [],
+            rejected: items ? items.map((item) => item.seq) : [],
+          };
+        }
+
+        const topicSet = topics ? new Set(topics) : null;
+        const discarded: number[] = [];
+        const rejected: number[] = [];
+        const dropSeqs = new Set<number>();
+
+        if (items !== null) {
+          const bySeq = new Map<number, StoredOutboxRow>();
+
+          for (const row of rows) bySeq.set(row.seq, row);
+
+          for (const item of items) {
+            const row = bySeq.get(item.seq);
+
+            if (
+              discarded.length < limit &&
+              row &&
+              row.deadLetteredAt !== null &&
+              (item.deadLetterGeneration === undefined ||
+                row.deadLetterGeneration === item.deadLetterGeneration) &&
+              (epoch === null || row.epoch === epoch) &&
+              (!topicSet || topicSet.has(row.topic))
+            ) {
+              dropSeqs.add(row.seq);
+              discarded.push(row.seq);
+            } else {
+              rejected.push(item.seq);
+            }
+          }
+        } else {
+          for (const row of rows) {
+            if (discarded.length >= limit) break;
+            if (row.deadLetteredAt === null) continue;
+            if (epoch !== null && row.epoch !== epoch) continue;
+            if (topicSet && !topicSet.has(row.topic)) continue;
+            dropSeqs.add(row.seq);
+            discarded.push(row.seq);
+          }
+        }
+
+        if (dropSeqs.size > 0) {
+          outboxByRoom.set(
+            name,
+            rows.filter((row) => !dropSeqs.has(row.seq))
+          );
+        }
+
+        return { discarded, rejected };
+      }),
     listOutbox: (name, options) =>
       asStorageCall(() => {
-        const { afterSeq, includeAcked, limit, topics } =
-          normalizeOutboxList(options);
+        const { afterSeq, epoch, limit, now, statuses, topics } =
+          normalizeOutboxList(options, clock.now());
+
+        quarantineExpiredOutbox(name, now);
+
         const rows = outboxByRoom.get(name);
 
         if (!rows || rows.length === 0) return [];
         if (topics !== null && topics.length === 0) return [];
+        if (statuses.length === 0) return [];
 
         const topicSet = topics ? new Set(topics) : null;
+        const statusSet = new Set(statuses);
         const result: OutboxIntent[] = [];
 
         for (const row of rows) {
           if (result.length >= limit) break;
           if (row.seq <= afterSeq) continue;
-          if (!includeAcked && row.ackedAt !== null) continue;
+          if (epoch !== null && row.epoch !== epoch) continue;
           if (topicSet && !topicSet.has(row.topic)) continue;
-          result.push(toPublicOutboxIntent(row));
+          const intent = toPublicOutboxIntent(row);
+
+          if (!statusSet.has(outboxIntentStatus(intent, now))) continue;
+          result.push(intent);
         }
 
         return result;
       }),
     listOutboxRooms: (now = clock.now(), limit = 100) =>
       asStorageCall(() => {
-        const validLimit = normalizeOutboxList({ limit }).limit;
+        const validNow = assertValidTimestamp(now, 'Outbox rooms now');
+        const validLimit = normalizeOutboxList({ limit }, validNow).limit;
         const pending: Array<{ earliestSeq: number; room: string }> = [];
 
         for (const [roomName, rows] of outboxByRoom) {
           for (const row of rows) {
-            if (
-              row.ackedAt === null &&
-              (row.claimExpiresAt === null || row.claimExpiresAt <= now)
-            ) {
+            if (row.ackedAt !== null || row.deadLetteredAt !== null) continue;
+            const due =
+              row.claimExpiresAt !== null
+                ? row.claimExpiresAt <= validNow
+                : row.nextAttemptAt === null || row.nextAttemptAt <= validNow;
+
+            if (due) {
               pending.push({ earliestSeq: row.seq, room: roomName });
               break;
             }
@@ -737,6 +961,237 @@ export const createMemoryStorageWithClock = (
         );
 
         return pending.slice(0, validLimit).map((item) => item.room);
+      }),
+    nackOutbox: (name, options) =>
+      asStorageCall((): SyncOutboxNackResult => {
+        const { backoff, claimToken, consumer, items, now } =
+          normalizeOutboxNack(options, clock.now());
+        const rows = outboxByRoom.get(name);
+
+        if (!rows || rows.length === 0 || items.length === 0) {
+          return {
+            entries: items.map((item) => ({
+              outcome: 'rejected' as const,
+              seq: item.seq,
+            })),
+            nextAttemptAt: null,
+          };
+        }
+
+        const bySeq = new Map<number, StoredOutboxRow>();
+
+        for (const row of rows) bySeq.set(row.seq, row);
+
+        const entries: SyncOutboxNackEntry[] = [];
+        let minNextAttemptAt: number | null = null;
+        let deadLetteredAny = false;
+
+        for (const item of items) {
+          const row = bySeq.get(item.seq);
+
+          if (
+            !row ||
+            row.ackedAt !== null ||
+            row.deadLetteredAt !== null ||
+            row.consumer !== consumer ||
+            row.claimToken !== claimToken ||
+            row.claimExpiresAt === null ||
+            row.claimExpiresAt <= now
+          ) {
+            entries.push({ outcome: 'rejected', seq: item.seq });
+            continue;
+          }
+
+          row.claimToken = null;
+          row.claimExpiresAt = null;
+          applyRowError(row, item.error);
+
+          if (item.kind === 'dead-letter') {
+            row.deadLetteredAt = now;
+            row.deadLetterGeneration += 1;
+            row.nextAttemptAt = null;
+            deadLetteredAny = true;
+            entries.push({
+              attemptCount: row.attempts,
+              deadLetterGeneration: row.deadLetterGeneration,
+              maxAttempts: row.maxAttempts,
+              outcome: 'dead-lettered',
+              seq: row.seq,
+            });
+            continue;
+          }
+
+          const effectiveAttempts = item.countAttempt
+            ? row.attempts
+            : Math.max(0, row.attempts - 1);
+
+          row.attempts = effectiveAttempts;
+
+          if (item.countAttempt && effectiveAttempts >= row.maxAttempts) {
+            row.deadLetteredAt = now;
+            row.deadLetterGeneration += 1;
+            row.nextAttemptAt = null;
+            deadLetteredAny = true;
+            entries.push({
+              attemptCount: effectiveAttempts,
+              deadLetterGeneration: row.deadLetterGeneration,
+              maxAttempts: row.maxAttempts,
+              outcome: 'dead-lettered',
+              seq: row.seq,
+            });
+            continue;
+          }
+
+          const delayMs =
+            item.retryAfterMs ??
+            computeOutboxBackoffMs(Math.max(1, effectiveAttempts), backoff);
+          const nextAttemptAt = now + delayMs;
+
+          row.nextAttemptAt = nextAttemptAt;
+          if (minNextAttemptAt === null || nextAttemptAt < minNextAttemptAt) {
+            minNextAttemptAt = nextAttemptAt;
+          }
+          entries.push({
+            attemptCount: effectiveAttempts,
+            maxAttempts: row.maxAttempts,
+            nextAttemptAt,
+            outcome: 'retried',
+            seq: row.seq,
+          });
+        }
+
+        if (deadLetteredAny) {
+          pruneDeadLetterOutbox(name);
+        }
+
+        return { entries, nextAttemptAt: minNextAttemptAt };
+      }),
+    nextOutboxDeadline: (name, now = clock.now()) =>
+      asStorageCall((): number | null => {
+        const validNow = assertValidTimestamp(now, 'Outbox deadline now');
+        const rows = outboxByRoom.get(name);
+
+        if (!rows || rows.length === 0) return null;
+
+        let earliest: number | null = null;
+
+        for (const row of rows) {
+          if (row.ackedAt !== null || row.deadLetteredAt !== null) continue;
+          if (row.claimExpiresAt !== null) {
+            if (row.claimExpiresAt <= validNow) return validNow;
+            if (earliest === null || row.claimExpiresAt < earliest) {
+              earliest = row.claimExpiresAt;
+            }
+            continue;
+          }
+          if (row.nextAttemptAt === null || row.nextAttemptAt <= validNow) {
+            return validNow;
+          }
+          if (earliest === null || row.nextAttemptAt < earliest) {
+            earliest = row.nextAttemptAt;
+          }
+        }
+
+        return earliest;
+      }),
+    replayDeadLetter: (name, options) =>
+      asStorageCall((): SyncOutboxReplayResult => {
+        const { epoch, items, limit, maxAttempts, now, topics } =
+          normalizeOutboxReplay(options, clock.now());
+
+        quarantineExpiredOutbox(name, now);
+
+        const rows = outboxByRoom.get(name);
+
+        if (!rows || rows.length === 0) {
+          return {
+            rejected: items ? items.map((item) => item.seq) : [],
+            replayed: [],
+          };
+        }
+        if (topics !== null && topics.length === 0) {
+          return {
+            rejected: items ? items.map((item) => item.seq) : [],
+            replayed: [],
+          };
+        }
+
+        const topicSet = topics ? new Set(topics) : null;
+        const replayed: number[] = [];
+        const rejected: number[] = [];
+        let liveRows = 0;
+        let liveBytes = 0;
+
+        for (const row of rows) {
+          if (row.ackedAt === null && row.deadLetteredAt === null) {
+            liveRows += 1;
+            liveBytes += row.bytes;
+          }
+        }
+
+        const tryRevive = (row: StoredOutboxRow): boolean => {
+          const prevErrBytes = row.lastError
+            ? utf8ByteLength(row.lastError)
+            : 0;
+          const nextRowBytes = Math.max(0, row.bytes - prevErrBytes);
+
+          if (
+            liveRows + 1 > maxOutboxRows ||
+            liveBytes + nextRowBytes > maxOutboxBytes
+          ) {
+            return false;
+          }
+          row.deadLetteredAt = null;
+          row.nextAttemptAt = null;
+          row.claimToken = null;
+          row.claimExpiresAt = null;
+          row.consumer = null;
+          row.attempts = 0;
+          row.replayedCount += 1;
+          if (maxAttempts !== undefined) {
+            row.maxAttempts = maxAttempts;
+          }
+          applyRowError(row, null);
+          liveRows += 1;
+          liveBytes += row.bytes;
+          replayed.push(row.seq);
+
+          return true;
+        };
+
+        if (items !== null) {
+          const bySeq = new Map<number, StoredOutboxRow>();
+
+          for (const row of rows) bySeq.set(row.seq, row);
+
+          for (const item of items) {
+            const row = bySeq.get(item.seq);
+
+            if (
+              replayed.length < limit &&
+              row &&
+              row.deadLetteredAt !== null &&
+              (item.deadLetterGeneration === undefined ||
+                row.deadLetterGeneration === item.deadLetterGeneration) &&
+              (epoch === null || row.epoch === epoch) &&
+              (!topicSet || topicSet.has(row.topic)) &&
+              tryRevive(row)
+            ) {
+              continue;
+            }
+            rejected.push(item.seq);
+          }
+        } else {
+          for (const row of rows) {
+            if (replayed.length >= limit) break;
+            if (row.deadLetteredAt === null) continue;
+            if (epoch !== null && row.epoch !== epoch) continue;
+            if (topicSet && !topicSet.has(row.topic)) continue;
+            if (!tryRevive(row)) break;
+          }
+        }
+
+        return { rejected, replayed };
       }),
     load: (name, create) =>
       asStorageCall(() => {
@@ -1252,12 +1707,20 @@ export const createMemoryStorageWithClock = (
         );
 
         if (toInsert.length > 0) {
+          let settleNow = clock.now();
+
+          if (entry && entry.at > settleNow) settleNow = entry.at;
+          for (const item of toInsert) {
+            if (item.intent.at > settleNow) settleNow = item.intent.at;
+          }
+          quarantineExpiredOutbox(name, settleNow);
+
           const existingRows = outboxByRoom.get(name) ?? [];
           let unackedRows = 0;
           let unackedBytes = 0;
 
           for (const row of existingRows) {
-            if (row.ackedAt === null) {
+            if (row.ackedAt === null && row.deadLetteredAt === null) {
               unackedRows += 1;
               unackedBytes += row.bytes;
             }
@@ -1328,12 +1791,18 @@ export const createMemoryStorageWithClock = (
               claimExpiresAt: null,
               claimToken: null,
               consumer: null,
+              deadLetteredAt: null,
+              deadLetterGeneration: 0,
               epoch: item.intent.epoch,
               hopDepth: item.intent.hopDepth,
               idempotencyKey: item.intent.idempotencyKey,
+              lastError: null,
+              maxAttempts: item.maxAttempts,
+              nextAttemptAt: null,
               origin: item.intent.origin,
               payload: item.payload,
               principal: item.intent.principal,
+              replayedCount: 0,
               revision: room.revision,
               room: name,
               seq,

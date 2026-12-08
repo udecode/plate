@@ -85,6 +85,7 @@
     "check:spatial-pointer-agent-scale-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/spatial-pointer-agent-scale-invariants.ts",
     "check:viewport-lease-budget-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/viewport-lease-budget-invariants.ts",
     "check:outbox-actor-leases-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/outbox-actor-leases-invariants.ts",
+    "check:federated-mounts-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/federated-mounts-invariants.ts",
     "check:causal-e2ee-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/causal-e2ee-invariants.ts",
     "check:provenance-capabilities-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/provenance-capabilities-invariants.ts",
     "check:local-sync-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/local-sync-invariants.ts",
