@@ -217,7 +217,9 @@ function MountedBookmarkToolbarButton(
           isDropdown
         >
           <BookmarkIcon
-            className={snapshot.currentSlug ? 'text-primary' : undefined}
+            className={
+              snapshot.currentSlug ? 'fill-current text-foreground' : undefined
+            }
           />
         </ToolbarButton>
       </DropdownMenuTrigger>
