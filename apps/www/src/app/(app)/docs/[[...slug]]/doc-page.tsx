@@ -5,6 +5,7 @@ import type { Metadata } from 'next';
 import type { ComponentType } from 'react';
 
 import { frontmatter } from 'fumadocs-core/content/md/frontmatter';
+import { cacheLife } from 'next/cache';
 import { notFound } from 'next/navigation';
 
 import { DocContent } from '@/app/(app)/docs/[[...slug]]/doc-content';
@@ -257,6 +258,7 @@ async function DocPageContent({
   slug?: string[];
 }) {
   'use cache';
+  cacheLife('max');
 
   const category = slugToCategory(slugParam);
   const doc = source.getPage(slugParam ?? [], locale) ?? null;

@@ -71,7 +71,10 @@ export function proxy(request: NextRequest) {
   if (requestPathname === '/dev' || requestPathname.startsWith('/dev/')) {
     if (process.env.NODE_ENV === 'production') {
       return new NextResponse(null, {
-        headers: { 'X-Robots-Tag': 'noindex, nofollow' },
+        headers: {
+          'Cache-Control': 'public, max-age=300, s-maxage=3600',
+          'X-Robots-Tag': 'noindex, nofollow',
+        },
         status: 404,
       });
     }
@@ -102,7 +105,13 @@ export function proxy(request: NextRequest) {
   const url = request.nextUrl.clone();
   url.pathname = pathname;
 
-  return NextResponse.rewrite(url);
+  const response = NextResponse.rewrite(url);
+
+  if (!requestPathname.endsWith('.md')) {
+    response.headers.set('Vary', 'Accept');
+  }
+
+  return response;
 }
 
 export const config = {

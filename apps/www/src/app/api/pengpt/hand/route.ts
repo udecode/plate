@@ -69,6 +69,19 @@ export async function GET() {
     });
   }
 
+  if (
+    process.env.VERCEL_ENV === 'production' ||
+    process.env.NODE_ENV === 'production'
+  ) {
+    return new Response(null, {
+      headers: {
+        'Cache-Control': 'public, max-age=300, s-maxage=3600',
+        Location: HAND_MODEL_URL,
+      },
+      status: 302,
+    });
+  }
+
   try {
     const bytes = await loadHandModel();
 

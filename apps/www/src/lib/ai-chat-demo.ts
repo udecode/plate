@@ -9,6 +9,11 @@ import type {
 
 type DemoRules = NonNullable<AiSeedConfig['rules']>;
 
+const MAX_DEMO_COMMENTS = 12;
+const MAX_DEMO_COMMENT_QUOTE_CHARS = 280;
+const MAX_DEMO_TABLE_CELLS = 24;
+const MAX_DEMO_EDIT_TEXT_CHARS = 4000;
+
 const markdownSample = `Make text **bold**, *italic*, __underlined__, or apply a ***combination*** of these styles for a visually striking effect.
 
 Add ~~strikethrough~~ to indicate deleted or outdated content.
@@ -83,12 +88,20 @@ const copilotCompletions = [
   ' while keeping the original meaning intact.',
 ];
 
+const boundedChunkDelayMs = (contentLength: number, baseDelayMs: number) => {
+  const estimatedChunks = Math.max(1, Math.ceil(contentLength / 4));
+
+  return estimatedChunks * baseDelayMs > 800
+    ? Math.floor(800 / estimatedChunks)
+    : baseDelayMs;
+};
+
 const textRules = (text: string, chunkDelayMs: number): DemoRules => [
   {
     id: 'text',
     match: { stream: true },
     reply: [{ text, type: 'text' }],
-    timing: { chunkDelayMs },
+    timing: { chunkDelayMs: boundedChunkDelayMs(text.length, chunkDelayMs) },
     times: 1,
   },
 ];
@@ -98,7 +111,9 @@ const arrayRules = (id: string, elements: Json[]): DemoRules => [
     id,
     match: { stream: true },
     reply: [{ type: 'object', value: { elements } }],
-    timing: { chunkDelayMs: 40 },
+    timing: {
+      chunkDelayMs: boundedChunkDelayMs(JSON.stringify(elements).length, 40),
+    },
     times: 1,
   },
 ];
@@ -120,31 +135,47 @@ const rewriteLockedSelectionMarkdown = (markdown: string): string => {
   const placeholderRe = new RegExp(
     `^<${LOCKED_BLOCK_PLACEHOLDER_TAG}\\s+ref="[^"]+"\\s*/>$`
   );
+  const rewrittenBlocks: string[] = [];
+  let totalLength = 0;
 
-  return markdown
-    .split(/\n{2,}/)
-    .map((block) => {
-      const trimmed = block.trim();
+  for (const block of markdown.split(/\n{2,}/)) {
+    const trimmed = block.trim();
 
-      if (!trimmed || placeholderRe.test(trimmed)) return trimmed;
-      if (/^#{1,6}\s+/.test(trimmed)) return trimmed;
-      if (/^[-*+]\s+/.test(trimmed)) {
-        const body = trimmed.replace(/^[-*+]\s+/, '');
+    if (!trimmed) continue;
 
-        return `- Updated: ${body}`;
-      }
-      if (/^\d+\.\s+/.test(trimmed)) {
-        const match = /^(\d+\.\s+)(.*)$/.exec(trimmed);
+    const isPlaceholder = placeholderRe.test(trimmed);
+    let nextBlock: string;
 
-        return match ? `${match[1]}Updated: ${match[2]}` : trimmed;
-      }
-
-      return trimmed.startsWith('Updated:')
+    if (isPlaceholder || /^#{1,6}\s+/.test(trimmed)) {
+      nextBlock = trimmed;
+    } else if (/^[-*+]\s+/.test(trimmed)) {
+      const body = trimmed.replace(/^[-*+]\s+/, '');
+      nextBlock = `- Updated: ${body}`;
+    } else if (/^\d+\.\s+/.test(trimmed)) {
+      const match = /^(\d+\.\s+)(.*)$/.exec(trimmed);
+      nextBlock = match ? `${match[1]}Updated: ${match[2]}` : trimmed;
+    } else {
+      nextBlock = trimmed.startsWith('Updated:')
         ? trimmed
         : `Updated: ${trimmed.charAt(0).toLowerCase()}${trimmed.slice(1)}`;
-    })
-    .filter(Boolean)
-    .join('\n\n');
+    }
+
+    const separatorLength = rewrittenBlocks.length > 0 ? 2 : 0;
+    const remaining = MAX_DEMO_EDIT_TEXT_CHARS - totalLength - separatorLength;
+
+    if (remaining <= 0) break;
+
+    if (nextBlock.length > remaining) {
+      if (isPlaceholder) break;
+
+      nextBlock = nextBlock.slice(0, remaining);
+    }
+
+    rewrittenBlocks.push(nextBlock);
+    totalLength += separatorLength + nextBlock.length;
+  }
+
+  return rewrittenBlocks.join('\n\n');
 };
 
 const buildAgentDemoConfig = (
@@ -236,10 +267,12 @@ export function commandDemoConfig(body: AICommandRequestBody): AiSeedConfig {
   let rules: DemoRules;
 
   if (intent === 'table') {
-    const cells = (ctx.tableCells ?? []).map((cell, index) => ({
-      markdown: demoCellTexts[index % demoCellTexts.length],
-      ref: cell.ref,
-    }));
+    const cells = (ctx.tableCells ?? [])
+      .slice(0, MAX_DEMO_TABLE_CELLS)
+      .map((cell, index) => ({
+        markdown: demoCellTexts[index % demoCellTexts.length],
+        ref: cell.ref,
+      }));
 
     rules = arrayRules('table-cells', cells);
   } else if (intent === 'comment') {
@@ -254,12 +287,15 @@ export function commandDemoConfig(body: AICommandRequestBody): AiSeedConfig {
     const comments = sourceBlocks
       .filter((block) => block.markdown.trim().length > 0)
       .filter((_, index) => index % 2 === 0)
+      .slice(0, MAX_DEMO_COMMENTS)
       .map((block, index) => {
         const plain = block.markdown
           .trim()
           .replace(/^(?:#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)/, '');
         const dotIndex = plain.indexOf('.');
-        const sentence = dotIndex > 0 ? plain.slice(0, dotIndex) : plain;
+        const sentence = (
+          dotIndex > 0 ? plain.slice(0, dotIndex) : plain
+        ).slice(0, MAX_DEMO_COMMENT_QUOTE_CHARS);
 
         return {
           blockRef: block.ref,
@@ -280,10 +316,7 @@ export function commandDemoConfig(body: AICommandRequestBody): AiSeedConfig {
       30
     );
   } else if (intent === 'edit' && ctx.lockedContext && ctx.selectionMarkdown) {
-    rules = textRules(
-      rewriteLockedSelectionMarkdown(ctx.selectionMarkdown),
-      15
-    );
+    rules = textRules(rewriteLockedSelectionMarkdown(ctx.selectionMarkdown), 5);
   } else {
     rules = textRules(demoProse, 25);
   }

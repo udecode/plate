@@ -12,7 +12,12 @@ export async function GET(
     style,
   });
 
-  if (!payload) return new Response('Not found', { status: 404 });
+  if (!payload) {
+    return new Response('Not found', {
+      headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
+      status: 404,
+    });
+  }
 
   return Response.json(payload, {
     headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },

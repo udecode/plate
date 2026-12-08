@@ -4,42 +4,60 @@ import * as React from 'react';
 import { siteConfig } from '@/config/site';
 import { verifyOgSignature } from '@/lib/og-signature';
 
+export const maxDuration = 10;
+
 const OG_CACHE_CONTROL = 'public, max-age=86400, s-maxage=31536000, immutable';
+const INVALID_OG_CACHE_CONTROL = 'public, max-age=300, s-maxage=86400';
+const ALLOWED_OG_QUERY_PARAMS = new Set(['description', 'sig', 'title']);
+
+type OgFontAsset = {
+  data: Buffer;
+  name: string;
+  style: 'normal';
+  weight: 400 | 600;
+};
+
 let defaultOgImagePromise: Promise<ArrayBuffer> | null = null;
+let fontAssetsPromise: Promise<OgFontAsset[]> | null = null;
 
-async function loadAssets(): Promise<
-  Array<{ data: Buffer; name: string; style: 'normal'; weight: 400 | 600 }>
-> {
-  const [
-    { base64Font: normal },
-    { base64Font: mono },
-    { base64Font: semibold },
-  ] = await Promise.all([
-    import('./geist-regular-otf.json').then((mod) => mod.default || mod),
-    import('./geistmono-regular-otf.json').then((mod) => mod.default || mod),
-    import('./geist-semibold-otf.json').then((mod) => mod.default || mod),
-  ]);
+function loadAssets(): Promise<OgFontAsset[]> {
+  fontAssetsPromise ??= (async () => {
+    const [
+      { base64Font: normal },
+      { base64Font: mono },
+      { base64Font: semibold },
+    ] = await Promise.all([
+      import('./geist-regular-otf.json').then((mod) => mod.default || mod),
+      import('./geistmono-regular-otf.json').then((mod) => mod.default || mod),
+      import('./geist-semibold-otf.json').then((mod) => mod.default || mod),
+    ]);
 
-  return [
-    {
-      data: Buffer.from(normal, 'base64'),
-      name: 'Geist',
-      style: 'normal' as const,
-      weight: 400 as const,
-    },
-    {
-      data: Buffer.from(mono, 'base64'),
-      name: 'Geist Mono',
-      style: 'normal' as const,
-      weight: 400 as const,
-    },
-    {
-      data: Buffer.from(semibold, 'base64'),
-      name: 'Geist',
-      style: 'normal' as const,
-      weight: 600 as const,
-    },
-  ];
+    return [
+      {
+        data: Buffer.from(normal, 'base64'),
+        name: 'Geist',
+        style: 'normal' as const,
+        weight: 400 as const,
+      },
+      {
+        data: Buffer.from(mono, 'base64'),
+        name: 'Geist Mono',
+        style: 'normal' as const,
+        weight: 400 as const,
+      },
+      {
+        data: Buffer.from(semibold, 'base64'),
+        name: 'Geist',
+        style: 'normal' as const,
+        weight: 600 as const,
+      },
+    ];
+  })().catch((error: unknown) => {
+    fontAssetsPromise = null;
+    throw error;
+  });
+
+  return fontAssetsPromise;
 }
 
 function normalizeText(value: string | null): string {
@@ -171,21 +189,44 @@ function getDefaultOgImageBytes() {
   return defaultOgImagePromise;
 }
 
+function invalidOgRedirect() {
+  return new Response(null, {
+    headers: {
+      'Cache-Control': INVALID_OG_CACHE_CONTROL,
+      Location: '/_og.png',
+    },
+    status: 308,
+  });
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
+  const hasUnexpectedParams = [...searchParams.keys()].some(
+    (key) => !ALLOWED_OG_QUERY_PARAMS.has(key)
+  );
   const hasCustomParams =
     searchParams.has('title') || searchParams.has('description');
+
+  if (hasUnexpectedParams || (!hasCustomParams && searchParams.has('sig'))) {
+    return invalidOgRedirect();
+  }
+
   const titleParam = searchParams.get('title') ?? '';
   const descriptionParam = searchParams.get('description') ?? '';
-  const allowCustomParams =
-    hasCustomParams &&
-    (process.env.NODE_ENV !== 'production' ||
-      verifyOgSignature(titleParam, descriptionParam, searchParams.get('sig')));
+  const isProduction =
+    process.env.VERCEL_ENV === 'production' ||
+    process.env.NODE_ENV === 'production';
 
-  const rawTitle = allowCustomParams ? normalizeText(titleParam) : '';
-  const rawDescription = allowCustomParams
-    ? normalizeText(descriptionParam)
-    : '';
+  if (
+    hasCustomParams &&
+    isProduction &&
+    !verifyOgSignature(titleParam, descriptionParam, searchParams.get('sig'))
+  ) {
+    return invalidOgRedirect();
+  }
+
+  const rawTitle = hasCustomParams ? normalizeText(titleParam) : '';
+  const rawDescription = hasCustomParams ? normalizeText(descriptionParam) : '';
 
   if (!rawTitle && !rawDescription) {
     const bytes = await getDefaultOgImageBytes();

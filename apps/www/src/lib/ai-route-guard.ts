@@ -5,8 +5,11 @@ import { NextRequest, NextResponse } from 'next/server';
 export const AI_COMMAND_MAX_BODY_BYTES = 64 * 1024;
 export const AI_COPILOT_MAX_BODY_BYTES = 16 * 1024;
 export const AI_MAX_MESSAGES = 50;
+export const AI_MAX_PARTS_PER_MESSAGE = 20;
 export const PREPAID_AI_MODEL = 'google/gemini-2.5-flash';
 
+const AI_MAX_INLINE_PNG_URL_LENGTH = 32 * 1024;
+const INLINE_PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 const GATEWAY_MODEL_ID_REGEX = /^[a-z0-9._-]+\/[a-z0-9._:-]+$/;
 const MAX_MODEL_ID_LENGTH = 80;
 const PER_IP_HOURLY_LIMIT = 5;
@@ -15,15 +18,28 @@ const DEFAULT_GLOBAL_DAILY_LIMIT = 2000;
 const HOURLY_TTL_SECONDS = 3700;
 const DAILY_TTL_SECONDS = 86_500;
 const UPSTASH_TIMEOUT_MS = 1500;
+const BLOCKED_IP_TTL_MS = 5 * 60 * 1000;
+const MAX_BLOCKED_IP_CACHE_ENTRIES = 2000;
+const BYOK_PER_IP_PER_MINUTE_LIMIT = 30;
+const BYOK_WINDOW_MS = 60 * 1000;
+const MAX_BYOK_CACHE_ENTRIES = 2000;
+
+let globalExhaustedDayBucket: number | null = null;
+const blockedIpCache = new Map<string, number>();
+const byokRateLimitCache = new Map<
+  string,
+  { count: number; resetAt: number }
+>();
 
 // Atomic check-then-increment so one rate-limited IP never burns the global daily budget.
+// Returns -1 when global daily quota is exhausted, 0 when per-IP quota is exhausted, 1 when allowed.
 const RATE_LIMIT_LUA_SCRIPT = [
+  "local g = tonumber(redis.call('GET', KEYS[3]) or '0')",
+  'if g >= tonumber(ARGV[3]) then return -1 end',
   "local h = tonumber(redis.call('GET', KEYS[1]) or '0')",
   'if h >= tonumber(ARGV[1]) then return 0 end',
   "local d = tonumber(redis.call('GET', KEYS[2]) or '0')",
   'if d >= tonumber(ARGV[2]) then return 0 end',
-  "local g = tonumber(redis.call('GET', KEYS[3]) or '0')",
-  'if g >= tonumber(ARGV[3]) then return 0 end',
   "local nh = redis.call('INCR', KEYS[1])",
   "if nh == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[4])) end",
   "local nd = redis.call('INCR', KEYS[2])",
@@ -32,6 +48,12 @@ const RATE_LIMIT_LUA_SCRIPT = [
   "if ng == 1 then redis.call('EXPIRE', KEYS[3], tonumber(ARGV[5])) end",
   'return 1',
 ].join('\n');
+
+export function resetAiRouteGuardCachesForTesting() {
+  globalExhaustedDayBucket = null;
+  blockedIpCache.clear();
+  byokRateLimitCache.clear();
+}
 
 export function isAiDisabled() {
   return process.env.AI_DISABLED === '1';
@@ -163,13 +185,319 @@ function getGlobalDailyLimit() {
     : DEFAULT_GLOBAL_DAILY_LIMIT;
 }
 
-function getClientIpHash(request: NextRequest) {
-  const forwarded = request.headers.get('x-forwarded-for');
-  const firstIp = forwarded?.split(',')[0]?.trim();
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  const ip = firstIp || realIp || 'unknown';
+function parseIpv4Octets(ip: string): number[] | null {
+  const parts = ip.split('.');
 
-  return createHash('sha256').update(ip).digest('hex').slice(0, 16);
+  if (parts.length !== 4) return null;
+
+  const octets: number[] = [];
+
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+
+    const value = Number.parseInt(part, 10);
+
+    if (value < 0 || value > 255) return null;
+
+    octets.push(value);
+  }
+
+  return octets;
+}
+
+function expandIpv6Hextets(raw: string): number[] | null {
+  const doubleColonParts = raw.split('::');
+
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSegmentList = (segment: string): number[] | null => {
+    if (!segment) return [];
+
+    const items = segment.split(':');
+    const result: number[] = [];
+
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+
+      if (item.includes('.')) {
+        if (index !== items.length - 1) return null;
+
+        const octets = parseIpv4Octets(item);
+
+        if (!octets) return null;
+
+        result.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+        continue;
+      }
+
+      if (!/^[0-9a-f]{1,4}$/.test(item)) return null;
+
+      result.push(Number.parseInt(item, 16));
+    }
+
+    return result;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const groups = parseSegmentList(doubleColonParts[0]);
+
+    return groups && groups.length === 8 ? groups : null;
+  }
+
+  const left = parseSegmentList(doubleColonParts[0]);
+  const right = parseSegmentList(doubleColonParts[1]);
+
+  if (!left || !right) return null;
+
+  const missing = 8 - left.length - right.length;
+
+  if (missing < 1) return null;
+
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
+}
+
+export function normalizeClientIp(rawIp: string): string {
+  let ip = rawIp.trim();
+
+  if (!ip) return 'unknown';
+
+  if (ip.startsWith('[')) {
+    const closingBracket = ip.indexOf(']');
+
+    if (closingBracket > 1) {
+      ip = ip.slice(1, closingBracket);
+    }
+  }
+
+  const zoneIndex = ip.indexOf('%');
+
+  if (zoneIndex !== -1) {
+    ip = ip.slice(0, zoneIndex);
+  }
+
+  const ipv4PortMatch = /^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/.exec(ip);
+
+  if (ipv4PortMatch) {
+    return ipv4PortMatch[1];
+  }
+
+  if (!ip.includes(':')) {
+    return ip;
+  }
+
+  const lowered = ip.toLowerCase();
+  const hextets = expandIpv6Hextets(lowered);
+
+  if (!hextets) {
+    return lowered;
+  }
+
+  // Unwrap IPv4-mapped IPv6 addresses (::ffff:a.b.c.d) to canonical IPv4.
+  if (
+    hextets[0] === 0 &&
+    hextets[1] === 0 &&
+    hextets[2] === 0 &&
+    hextets[3] === 0 &&
+    hextets[4] === 0 &&
+    hextets[5] === 0xff_ff
+  ) {
+    const hi = hextets[6];
+    const lo = hextets[7];
+
+    return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+  }
+
+  // Mask IPv6 addresses to /64 so one /64 allocation cannot rotate host bits to bypass limits.
+  const prefix = hextets
+    .slice(0, 4)
+    .map((group) => group.toString(16).padStart(4, '0'))
+    .join(':');
+
+  return `${prefix}::/64`;
+}
+
+function getClientIp(request: NextRequest): string {
+  const vercelForwarded = request.headers.get('x-vercel-forwarded-for');
+  const vercelIp = vercelForwarded?.split(',')[0]?.trim();
+
+  if (vercelIp) return normalizeClientIp(vercelIp);
+
+  const realIp = request.headers.get('x-real-ip')?.trim();
+
+  if (realIp) return normalizeClientIp(realIp);
+
+  const forwarded = request.headers.get('x-forwarded-for');
+
+  if (forwarded) {
+    const entries = forwarded
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const rightmostIp = entries.at(-1);
+
+    if (rightmostIp) return normalizeClientIp(rightmostIp);
+  }
+
+  return 'unknown';
+}
+
+export function getClientIpHash(request: NextRequest) {
+  return createHash('sha256')
+    .update(getClientIp(request))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+function isIpBlocked(ipHash: string, now: number): boolean {
+  const expiresAt = blockedIpCache.get(ipHash);
+
+  if (expiresAt === undefined) return false;
+
+  if (now >= expiresAt) {
+    blockedIpCache.delete(ipHash);
+
+    return false;
+  }
+
+  // Refresh LRU recency.
+  blockedIpCache.delete(ipHash);
+  blockedIpCache.set(ipHash, expiresAt);
+
+  return true;
+}
+
+function markIpBlocked(ipHash: string, now: number) {
+  blockedIpCache.delete(ipHash);
+
+  if (blockedIpCache.size >= MAX_BLOCKED_IP_CACHE_ENTRIES) {
+    const oldestKey = blockedIpCache.keys().next().value;
+
+    if (oldestKey !== undefined) {
+      blockedIpCache.delete(oldestKey);
+    }
+  }
+
+  blockedIpCache.set(ipHash, now + BLOCKED_IP_TTL_MS);
+}
+
+export function consumeByokAiQuota(request: NextRequest): {
+  allowed: boolean;
+  retryAfterSeconds: number;
+} {
+  const now = Date.now();
+  const ipHash = getClientIpHash(request);
+  const existing = byokRateLimitCache.get(ipHash);
+
+  if (existing && now < existing.resetAt) {
+    byokRateLimitCache.delete(ipHash);
+    byokRateLimitCache.set(ipHash, existing);
+
+    if (existing.count >= BYOK_PER_IP_PER_MINUTE_LIMIT) {
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((existing.resetAt - now) / 1000)
+        ),
+      };
+    }
+
+    existing.count += 1;
+
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+
+  if (existing) {
+    byokRateLimitCache.delete(ipHash);
+  }
+
+  if (byokRateLimitCache.size >= MAX_BYOK_CACHE_ENTRIES) {
+    const oldestKey = byokRateLimitCache.keys().next().value;
+
+    if (oldestKey !== undefined) {
+      byokRateLimitCache.delete(oldestKey);
+    }
+  }
+
+  byokRateLimitCache.set(ipHash, {
+    count: 1,
+    resetAt: now + BYOK_WINDOW_MS,
+  });
+
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function isAllowedPrepaidPart(part: unknown): part is Record<string, unknown> {
+  if (typeof part !== 'object' || part === null || Array.isArray(part)) {
+    return false;
+  }
+
+  const record = part as Record<string, unknown>;
+  const { type } = record;
+
+  if (typeof type !== 'string') return false;
+
+  if (
+    type === 'text' ||
+    type === 'reasoning' ||
+    type === 'step-start' ||
+    type === 'dynamic-tool' ||
+    type.startsWith('tool-')
+  ) {
+    return true;
+  }
+
+  if (type === 'file') {
+    return (
+      record.mediaType === 'image/png' &&
+      typeof record.url === 'string' &&
+      record.url.startsWith(INLINE_PNG_DATA_URL_PREFIX) &&
+      record.url.length <= AI_MAX_INLINE_PNG_URL_LENGTH
+    );
+  }
+
+  return false;
+}
+
+function stripPrepaidPartMetadata(
+  part: Record<string, unknown>
+): Record<string, unknown> {
+  if (!('providerMetadata' in part) && !('callProviderMetadata' in part)) {
+    return part;
+  }
+
+  const {
+    callProviderMetadata: _callProviderMetadata,
+    providerMetadata: _providerMetadata,
+    ...rest
+  } = part;
+
+  return rest;
+}
+
+export function sanitizePrepaidMessages(messages: unknown): unknown {
+  if (!Array.isArray(messages)) return messages;
+
+  return messages.map((message) => {
+    if (
+      typeof message !== 'object' ||
+      message === null ||
+      Array.isArray(message)
+    ) {
+      return message;
+    }
+
+    const record = message as Record<string, unknown>;
+
+    if (!Array.isArray(record.parts)) return message;
+
+    const parts = record.parts
+      .filter(isAllowedPrepaidPart)
+      .slice(0, AI_MAX_PARTS_PER_MESSAGE)
+      .map(stripPrepaidPartMetadata);
+
+    return { ...record, parts };
+  });
 }
 
 export async function consumePrepaidAiQuota(request: NextRequest) {
@@ -185,7 +513,12 @@ export async function consumePrepaidAiQuota(request: NextRequest) {
   const now = Date.now();
   const hourBucket = Math.floor(now / 3_600_000);
   const dayBucket = Math.floor(now / 86_400_000);
+
+  if (globalExhaustedDayBucket === dayBucket) return false;
+
   const ipHash = getClientIpHash(request);
+
+  if (isIpBlocked(ipHash, now)) return false;
 
   const hourKey = `plate:www:ai:ip:h:${ipHash}:${hourBucket}`;
   const dayKey = `plate:www:ai:ip:d:${ipHash}:${dayBucket}`;
@@ -217,6 +550,18 @@ export async function consumePrepaidAiQuota(request: NextRequest) {
     if (!response.ok) return false;
 
     const payload = (await response.json()) as { result?: unknown };
+
+    if (payload.result === -1) {
+      globalExhaustedDayBucket = dayBucket;
+
+      return false;
+    }
+
+    if (payload.result === 0) {
+      markIpBlocked(ipHash, now);
+
+      return false;
+    }
 
     return payload.result === 1;
   } catch {

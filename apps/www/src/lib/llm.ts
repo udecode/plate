@@ -76,7 +76,11 @@ export function estimateMarkdownTokens(markdown: string) {
 export const MARKDOWN_CACHE_CONTROL =
   'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
 
-export function getMarkdownResponseHeaders(markdown: string, docUrl: string) {
+export function getMarkdownResponseHeaders(
+  markdown: string,
+  docUrl: string,
+  { varyAccept = false }: { varyAccept?: boolean } = {}
+): Record<string, string> {
   const alternateUrl = docUrl.endsWith('.txt')
     ? docUrl
     : `${docUrl.replace(TRAILING_SLASH_OR_MD_REGEX, '')}.md`;
@@ -90,7 +94,7 @@ export function getMarkdownResponseHeaders(markdown: string, docUrl: string) {
     'Cache-Control': MARKDOWN_CACHE_CONTROL,
     'Content-Type': 'text/markdown; charset=utf-8',
     Link: links.join(', '),
-    Vary: 'Accept',
+    ...(varyAccept ? { Vary: 'Accept' } : {}),
     'X-Markdown-Tokens': String(estimateMarkdownTokens(markdown)),
   };
 }

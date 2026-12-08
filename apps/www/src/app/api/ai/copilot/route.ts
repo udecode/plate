@@ -5,6 +5,7 @@ import { postWithEmulatedGateway } from '@/lib/ai-gateway-emulator';
 import {
   AI_COPILOT_MAX_BODY_BYTES,
   PREPAID_AI_MODEL,
+  consumeByokAiQuota,
   consumePrepaidAiQuota,
   createJsonPostRequest,
   isAiDisabled,
@@ -12,6 +13,8 @@ import {
   readBoundedJsonBody,
 } from '@/lib/ai-route-guard';
 import { POST as complete } from '@/registry/app/api/ai/copilot/route';
+
+export const maxDuration = 15;
 
 type CopilotRequestBody = {
   apiKey?: string;
@@ -41,6 +44,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const byokQuota = consumeByokAiQuota(request);
+
+    if (!byokQuota.allowed) {
+      return NextResponse.json(
+        { error: 'Too many requests. Please try again shortly.' },
+        {
+          headers: { 'Retry-After': String(byokQuota.retryAfterSeconds) },
+          status: 429,
+        }
+      );
+    }
+
     const requestedModel =
       typeof body.model === 'string' ? body.model.trim() : '';
 
@@ -60,6 +75,9 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Prepaid requests ignore caller-supplied system prompts so anonymous callers
+  // cannot repurpose /api/ai/copilot into a custom-prompt endpoint.
+  const { system: _ignoredSystem, ...prepaidBody } = body;
   const serverApiKey = process.env.AI_GATEWAY_API_KEY?.trim();
 
   if (
@@ -69,7 +87,7 @@ export async function POST(request: NextRequest) {
   ) {
     return complete(
       createJsonPostRequest(request, {
-        ...body,
+        ...prepaidBody,
         apiKey: serverApiKey,
         model: PREPAID_AI_MODEL,
       })
@@ -79,7 +97,7 @@ export async function POST(request: NextRequest) {
   return postWithEmulatedGateway(
     complete,
     request,
-    { ...body, model: undefined },
-    copilotDemoConfig(body)
+    { ...prepaidBody, model: undefined },
+    copilotDemoConfig(prepaidBody)
   );
 }

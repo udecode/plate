@@ -21,7 +21,10 @@ export async function GET(
   if (!changelogEvent) {
     return NextResponse.json(
       { error: `Unknown registry changelog event: ${event}` },
-      { status: 404 }
+      {
+        headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
+        status: 404,
+      }
     );
   }
 

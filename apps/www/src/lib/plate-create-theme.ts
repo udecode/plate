@@ -156,8 +156,13 @@ function parseRetryAfterMs(header: string | null): number | undefined {
     : Math.max(0, timestamp - Date.now());
 }
 
+const SHADCN_FETCH_TIMEOUT_MS = 4000;
+
 async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url, { next: { revalidate: 86_400 } });
+  const response = await fetch(url, {
+    next: { revalidate: 86_400 },
+    signal: AbortSignal.timeout(SHADCN_FETCH_TIMEOUT_MS),
+  });
 
   if (!response.ok) {
     const answer = AnswerSchema.safeParse(

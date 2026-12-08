@@ -6,16 +6,20 @@ import {
   AI_COMMAND_MAX_BODY_BYTES,
   AI_MAX_MESSAGES,
   PREPAID_AI_MODEL,
+  consumeByokAiQuota,
   consumePrepaidAiQuota,
   createJsonPostRequest,
   isAiDisabled,
   isValidGatewayModelId,
   readBoundedJsonBody,
+  sanitizePrepaidMessages,
 } from '@/lib/ai-route-guard';
 import {
   type AICommandRequestBody,
   POST as command,
 } from '@/registry/app/api/ai/command/route';
+
+export const maxDuration = 15;
 
 export async function POST(request: NextRequest) {
   const parsed = await readBoundedJsonBody<
@@ -45,6 +49,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const byokQuota = consumeByokAiQuota(request);
+
+    if (!byokQuota.allowed) {
+      return NextResponse.json(
+        { error: 'Too many requests. Please try again shortly.' },
+        {
+          headers: { 'Retry-After': String(byokQuota.retryAfterSeconds) },
+          status: 429,
+        }
+      );
+    }
+
     const requestedModel =
       typeof body.model === 'string' ? body.model.trim() : '';
 
@@ -64,6 +80,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const sanitizedBody = Array.isArray(body.messages)
+    ? { ...body, messages: sanitizePrepaidMessages(body.messages) }
+    : body;
+
   const serverApiKey = process.env.AI_GATEWAY_API_KEY?.trim();
 
   if (
@@ -73,7 +93,7 @@ export async function POST(request: NextRequest) {
   ) {
     return command(
       createJsonPostRequest(request, {
-        ...body,
+        ...sanitizedBody,
         apiKey: serverApiKey,
         model: PREPAID_AI_MODEL,
       })
@@ -83,7 +103,7 @@ export async function POST(request: NextRequest) {
   return postWithEmulatedGateway(
     command,
     request,
-    { ...body, model: undefined },
-    commandDemoConfig(body)
+    { ...sanitizedBody, model: undefined },
+    commandDemoConfig(sanitizedBody as AICommandRequestBody)
   );
 }

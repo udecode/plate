@@ -5,6 +5,17 @@ import { NextResponse } from 'next/server';
 
 const MAX_MODEL_ID_LENGTH = 80;
 const MODEL_ID_REGEX = /^[a-z0-9._-]+\/[a-z0-9._:-]+$/;
+const PREPAID_NO_THINKING_MODEL = 'google/gemini-2.5-flash';
+const DEFAULT_COPILOT_SYSTEM_PROMPT = `You are an inline AI writing assistant. Predict and stream the immediate next continuation at the cursor.
+
+The prompt wraps text before the cursor in <prefix>...</prefix> and optional following text in <suffix>...</suffix>.
+
+Rules:
+- Continue immediately after the end of <prefix> up to the next punctuation mark (., ,, ;, :, ?, or !).
+- Maintain style, tone, and inline Markdown formatting (bold, italic, inline code, links, inline math) when appropriate.
+- Do not repeat <prefix> or <suffix>, and never output <prefix> or <suffix> tags.
+- CRITICAL: Stay in the same block on a single line. Never output newlines or block syntax (>, #, -, 1., \`\`\`).
+- If no context is provided or no continuation makes sense, return an empty response without explanation.`;
 
 const createErrorResponse = (error: unknown, aborted: boolean) => {
   if (aborted || (error instanceof Error && error.name === 'AbortError')) {
@@ -21,12 +32,7 @@ const createErrorResponse = (error: unknown, aborted: boolean) => {
 
   if (statusCode !== null && statusCode >= 400 && statusCode <= 599) {
     return NextResponse.json(
-      {
-        error:
-          error instanceof Error
-            ? error.message
-            : 'Failed to process AI request',
-      },
+      { error: 'Failed to process AI request' },
       { status: statusCode }
     );
   }
@@ -72,7 +78,14 @@ export async function POST(req: NextRequest) {
     rawModel && rawModel !== 'auto' ? rawModel : 'google/gemini-4-hydrogen';
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const prompt = typeof body.prompt === 'string' ? body.prompt : '';
-  const system = typeof body.system === 'string' ? body.system : undefined;
+  const system =
+    typeof body.system === 'string' && body.system.trim()
+      ? body.system
+      : DEFAULT_COPILOT_SYSTEM_PROMPT;
+  const providerOptions =
+    model === PREPAID_NO_THINKING_MODEL
+      ? { google: { thinkingConfig: { thinkingBudget: 0 } } }
+      : undefined;
 
   if (!apiKey) {
     return NextResponse.json(
@@ -91,6 +104,7 @@ export async function POST(req: NextRequest) {
       model: gateway(model.includes('/') ? model : `openai/${model}`),
       onError: () => {},
       prompt,
+      ...(providerOptions ? { providerOptions } : {}),
       temperature: 0.7,
     });
 

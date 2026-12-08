@@ -4,6 +4,8 @@ import {
 } from '@/lib/plate-create';
 import { getCachedPlateCreateTheme } from '@/lib/plate-create-theme';
 
+export const maxDuration = 10;
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const config = readPlateCreateConfig({

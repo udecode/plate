@@ -40,7 +40,10 @@ const getLocalGateway = () => {
 
 const handle = async (request: Request) => {
   if (process.env.NODE_ENV !== 'development') {
-    return new Response(null, { status: 404 });
+    return new Response(null, {
+      headers: { 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
+      status: 404,
+    });
   }
 
   const method = request.method as 'GET' | 'POST' | 'PUT';

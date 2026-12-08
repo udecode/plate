@@ -68,10 +68,29 @@ export type AICommandRequestBody =
     };
 
 const DEFAULT_MODEL = 'google/gemini-4-hydrogen';
+const PREPAID_NO_THINKING_MODEL = 'google/gemini-2.5-flash';
 const MAX_MESSAGES = 50;
 const MAX_OUTPUT_TOKENS = 4096;
 const MAX_MODEL_ID_LENGTH = 80;
 const MODEL_ID_REGEX = /^[a-z0-9._-]+\/[a-z0-9._:-]+$/;
+
+const stripPartProviderMetadata = <T>(part: T): T => {
+  if (typeof part !== 'object' || part === null) return part;
+
+  const record = part as Record<string, unknown>;
+
+  if (!('providerMetadata' in record) && !('callProviderMetadata' in record)) {
+    return part;
+  }
+
+  const {
+    callProviderMetadata: _callProviderMetadata,
+    providerMetadata: _providerMetadata,
+    ...rest
+  } = record;
+
+  return rest as T;
+};
 
 const agentConfigSchema = z.strictObject({
   access: z.enum(['edit', 'suggest']).optional(),
@@ -322,6 +341,10 @@ export async function POST(req: NextRequest) {
     requestedModel && requestedModel !== 'auto'
       ? requestedModel
       : DEFAULT_MODEL;
+  const providerOptions =
+    modelId === PREPAID_NO_THINKING_MODEL
+      ? { google: { thinkingConfig: { thinkingBudget: 0 } } }
+      : undefined;
 
   try {
     if (body.mode === 'agent') {
@@ -502,22 +525,24 @@ export async function POST(req: NextRequest) {
       const hasTools = Object.keys(tools).length > 0;
       const sanitizedMessages = validated.data.flatMap((message) => {
         if (message.role === 'system') return [];
-        if (message.role !== 'assistant') return [message];
 
-        const parts = message.parts.filter((part) => {
-          if (
-            typeof part === 'object' &&
-            part !== null &&
-            'toolCallId' in part &&
-            'state' in part &&
-            (part.state === 'input-streaming' ||
-              part.state === 'input-available')
-          ) {
-            return false;
-          }
+        const parts = message.parts
+          .filter((part) => {
+            if (
+              message.role === 'assistant' &&
+              typeof part === 'object' &&
+              part !== null &&
+              'toolCallId' in part &&
+              'state' in part &&
+              (part.state === 'input-streaming' ||
+                part.state === 'input-available')
+            ) {
+              return false;
+            }
 
-          return true;
-        });
+            return true;
+          })
+          .map((part) => stripPartProviderMetadata(part));
 
         return parts.length > 0 ? [{ ...message, parts }] : [];
       });
@@ -541,6 +566,7 @@ export async function POST(req: NextRequest) {
         maxOutputTokens: MAX_OUTPUT_TOKENS,
         messages: modelMessages,
         model: gatewayProvider(modelId),
+        ...(providerOptions ? { providerOptions } : {}),
         ...(hasTools ? { tools } : {}),
       });
 
@@ -585,6 +611,7 @@ export async function POST(req: NextRequest) {
             model: gatewayProvider(modelId),
             output: Output.array({ element: tableCellOutputSchema }),
             prompt: userPrompt,
+            ...(providerOptions ? { providerOptions } : {}),
           });
 
           let emitted = 0;
@@ -623,6 +650,7 @@ export async function POST(req: NextRequest) {
             model: gatewayProvider(modelId),
             output: Output.array({ element: commentOutputSchema }),
             prompt: userPrompt,
+            ...(providerOptions ? { providerOptions } : {}),
           });
 
           let emitted = 0;
@@ -666,6 +694,7 @@ export async function POST(req: NextRequest) {
           maxOutputTokens: MAX_OUTPUT_TOKENS,
           model: gatewayProvider(modelId),
           prompt: userPrompt,
+          ...(providerOptions ? { providerOptions } : {}),
         });
 
         writer.merge(
