@@ -401,15 +401,21 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       return true;
     }
 
-    const portalKeys = resolveTextStructuralPortalKeys({
-      canUseReactIslands,
-      decorationStore,
-      drawnChildren,
-      element: nextElement,
-      heldChildKeys,
-      parentPath: rec.path,
-      snapshotIndex,
-    });
+    const compositionPinsFlow = Boolean(
+      rec.textFlow &&
+      (lease?.keepsDrawn(rec.nodeKey) || editableRuntime?.state.isComposing)
+    );
+    const portalKeys = compositionPinsFlow
+      ? null
+      : resolveTextStructuralPortalKeys({
+          canUseReactIslands,
+          decorationStore,
+          drawnChildren,
+          element: nextElement,
+          heldChildKeys,
+          parentPath: rec.path,
+          snapshotIndex,
+        });
 
     if (portalKeys) {
       if (

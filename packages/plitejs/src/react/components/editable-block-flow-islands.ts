@@ -162,6 +162,26 @@ export const mountOrUpdateTextStructuralPortal = ({
   return mutated;
 };
 
+export const collectStructuralPortalForceKeys = (
+  activeTextPortals: readonly NativeTextPortalEntry[],
+  decorationStore: ReturnType<typeof useDecorationManager>
+): NodeKey[] => {
+  const forceList: NodeKey[] = [];
+
+  for (const entry of activeTextPortals) {
+    forceList.push(entry.elementKey);
+  }
+  const structuralTextKeys = decorationStore?.getStructuralTextKeys?.();
+
+  if (structuralTextKeys) {
+    for (const key of structuralTextKeys) {
+      forceList.push(key);
+    }
+  }
+
+  return forceList;
+};
+
 export const collectActiveTextPortals = (
   elementRecordsByKey: ReadonlyMap<NodeKey, NativeElementRecord>,
   prev: readonly NativeTextPortalEntry[]

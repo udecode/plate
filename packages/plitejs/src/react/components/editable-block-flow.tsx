@@ -52,6 +52,7 @@ import {
 import {
   collectActiveTextPortals,
   collectIslandKeys,
+  collectStructuralPortalForceKeys,
   createReactIslandRecord,
   mountInitialNativeRunsAroundIslands,
   type NativeReactIslandRecord,
@@ -764,10 +765,21 @@ export const EditableBlockFlow = ({
         editor,
         (change) => {
           if (disposed || fellBack) return;
+          const forceList =
+            canUseReactIslands &&
+            (change === 'composing' || change === 'composition') &&
+            decorationStore?.hasStructuralDecorations()
+              ? collectStructuralPortalForceKeys(
+                  activeTextPortals,
+                  decorationStore
+                )
+              : undefined;
+
           requestReactReconcile(
             change === 'readOnly' ||
               change === 'authored' ||
-              change === 'admission'
+              change === 'admission',
+            forceList
           );
         }
       );
@@ -782,18 +794,11 @@ export const EditableBlockFlow = ({
             return;
           }
           if (!canUseReactIslands) return;
-          const forceList: NodeKey[] = [];
+          const forceList = collectStructuralPortalForceKeys(
+            activeTextPortals,
+            decorationStore
+          );
 
-          for (const entry of activeTextPortals) {
-            forceList.push(entry.elementKey);
-          }
-          const structuralTextKeys = decorationStore.getStructuralTextKeys?.();
-
-          if (structuralTextKeys) {
-            for (const key of structuralTextKeys) {
-              forceList.push(key);
-            }
-          }
           if (forceList.length > 0) {
             requestReactReconcile(false, forceList);
           }
