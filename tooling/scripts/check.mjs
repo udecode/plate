@@ -3887,8 +3887,6 @@ export const steps = [
   },
   {
     name: 'template-schema-compat',
-    land: true,
-    quick: true,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/potion && node tooling/sync-plate.mjs --local --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts && cd ../paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts"',
@@ -3977,8 +3975,6 @@ export const steps = [
   },
   {
     name: 'private-api',
-    land: true,
-    quick: true,
     cores: 3,
     holds: [
       'packages/plitejs/dist',
@@ -4382,7 +4378,6 @@ export const steps = [
   },
   {
     name: 'www-dev',
-    land: true,
     private: true,
     cores: 2,
     holds: ['apps/www/.next'],
