@@ -16,9 +16,8 @@ import {
   type Editor,
   EditorElement,
   type EditorElementProps,
-  useEditor,
+  useEditorReadOnly,
   useEditorSelector,
-  useElement,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -69,15 +68,7 @@ export type CodeBlockComponent = (
   props: CodeBlockElementProps
 ) => React.ReactElement;
 
-export function CodeBlockContainer({
-  addon,
-  children,
-  elementProps,
-  languageOptions = codeBlockLanguages,
-  lineWrap = false,
-  onLineWrapChange,
-  showLanguageLabel = true,
-}: {
+type CodeBlockContainerProps = {
   children: React.ReactNode;
   elementProps: EditorElementProps<typeof CodeBlockPlugin>;
   addon?: CodeBlockAddon;
@@ -85,13 +76,52 @@ export function CodeBlockContainer({
   lineWrap?: boolean;
   onLineWrapChange?: (wrapped: boolean) => void;
   showLanguageLabel?: boolean;
-}) {
-  const { editor, element, attributes, plugin, ref, slots } = elementProps;
+};
+
+const hasAuthoredPlugin = (editor: Editor): boolean =>
+  editor.read((state) => 'authored' in state);
+
+export function CodeBlockContainer(props: CodeBlockContainerProps) {
+  const [authoredInstalled] = React.useState(() =>
+    hasAuthoredPlugin(props.elementProps.editor)
+  );
+
+  if (authoredInstalled) {
+    return <AuthoredCodeBlockContainer {...props} />;
+  }
+
+  return <StandardCodeBlockContainer {...props} />;
+}
+
+function StandardCodeBlockContainer(props: CodeBlockContainerProps) {
+  const readOnly = useEditorReadOnly();
+
+  return <CodeBlockContainerBody {...props} canEdit={!readOnly} />;
+}
+
+function AuthoredCodeBlockContainer(props: CodeBlockContainerProps) {
+  const { editor, element } = props.elementProps;
   const nodeKey = editor.key(element);
   const canEdit = useEditorSelector(
     (current) => canEditCodeBlock(current, element),
     { dependsOn: ['readOnly', 'authored', { nodeKey }] }
   );
+
+  return <CodeBlockContainerBody {...props} canEdit={canEdit} />;
+}
+
+function CodeBlockContainerBody({
+  addon,
+  canEdit,
+  children,
+  elementProps,
+  languageOptions = codeBlockLanguages,
+  lineWrap = false,
+  onLineWrapChange,
+  showLanguageLabel = true,
+}: CodeBlockContainerProps & { canEdit: boolean }) {
+  const { editor, element, attributes, plugin, ref, slots } = elementProps;
+  const nodeKey = editor.key(element);
   const addedOptions = addon?.languageOptions;
   const options = React.useMemo(
     () =>
@@ -134,11 +164,14 @@ export function CodeBlockContainer({
 
       <CodeBlockCombobox
         canEdit={canEdit}
+        editor={editor}
+        element={element}
         languageOptions={options}
+        nodeKey={nodeKey}
         showLanguageLabel={showLanguageLabel}
       />
 
-      <CodeBlockCopyButton />
+      <CodeBlockCopyButton editor={editor} element={element} />
     </>
   );
 
@@ -188,15 +221,19 @@ export function CodeBlockContainer({
 const canEditCodeBlock = (
   editor: Editor,
   element: Element,
-  path = editor.read.nodes.path(element)
+  path?: readonly number[] | null
 ) => {
-  if (!path || editor.read.view.isReadOnly()) return false;
+  if (editor.read.view.isReadOnly()) return false;
+  if (!hasAuthoredPlugin(editor)) return true;
+
+  const resolvedPath = path ?? editor.read.nodes.path(element);
+  if (!resolvedPath) return false;
 
   const probeLanguage =
     element.language === 'plaintext' ? 'javascript' : 'plaintext';
 
   return editor.can((tx) => {
-    tx.nodes.set({ language: probeLanguage }, { at: path });
+    tx.nodes.set({ language: probeLanguage }, { at: resolvedPath });
   });
 };
 
@@ -302,10 +339,13 @@ function CodeBlockWrapButton({
   );
 }
 
-function CodeBlockCopyButton() {
-  const editor = useEditor();
-  const element = useElement(CodeBlockPlugin);
-
+function CodeBlockCopyButton({
+  editor,
+  element,
+}: {
+  editor: Editor;
+  element: Element;
+}) {
   return (
     <CopyButton
       size="icon"
@@ -322,19 +362,25 @@ function CodeBlockCopyButton() {
 
 function CodeBlockCombobox({
   canEdit,
+  editor,
+  element,
   languageOptions,
+  nodeKey,
   showLanguageLabel,
 }: {
   canEdit: boolean;
+  editor: Editor;
+  element: Element;
   languageOptions: readonly CodeBlockLanguageOption[];
+  nodeKey: string | null;
   showLanguageLabel: boolean;
 }) {
   const [open, setOpen] = React.useState(false);
-  const editor = useEditor();
-  const element = useElement(CodeBlockPlugin);
-  const listId = React.useId();
-  const value = element.language || 'plaintext';
   const [searchValue, setSearchValue] = React.useState('');
+  const listId = nodeKey ? `code-block-lang-${nodeKey}` : 'code-block-lang';
+  const value =
+    (typeof element.language === 'string' ? element.language : undefined) ||
+    'plaintext';
 
   if (!canEdit) {
     if (!showLanguageLabel) return null;
@@ -342,7 +388,9 @@ function CodeBlockCombobox({
     return (
       <CodeBlockLanguageLabel
         languageOptions={languageOptions}
-        lang={element.language}
+        lang={
+          typeof element.language === 'string' ? element.language : undefined
+        }
       />
     );
   }
@@ -464,6 +512,18 @@ function CodeBlockLanguageLabel({
   );
 }
 
+function CopiedResetTimer({ onReset }: { onReset: () => void }) {
+  React.useEffect(() => {
+    const timeout = setTimeout(onReset, 2000);
+
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [onReset]);
+
+  return null;
+}
+
 function CopyButton({
   value,
   ...props
@@ -474,18 +534,6 @@ function CopyButton({
   const [status, setStatus] = React.useState<
     'idle' | 'copying' | 'copied' | 'failed'
   >('idle');
-
-  React.useEffect(() => {
-    if (status !== 'copied') return undefined;
-
-    const timeout = setTimeout(() => {
-      setStatus('idle');
-    }, 2000);
-
-    return () => {
-      clearTimeout(timeout);
-    };
-  }, [status]);
 
   return (
     <Button
@@ -508,6 +556,9 @@ function CopyButton({
       title={status === 'failed' ? 'Copy failed. Try again.' : 'Copy'}
       {...props}
     >
+      {status === 'copied' && (
+        <CopiedResetTimer onReset={() => setStatus('idle')} />
+      )}
       <span
         className="sr-only"
         role={status === 'failed' ? 'alert' : undefined}

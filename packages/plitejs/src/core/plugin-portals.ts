@@ -58,6 +58,18 @@ export const createPluginApiFactoryContext = <TEditor extends Editor>(
 
 const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
 
+const unwrapLazyPluginApi = (value: unknown): unknown => {
+  if (typeof value === 'object' && value !== null) {
+    const materialize = Reflect.get(value, LAZY_PLUGIN_API);
+
+    if (typeof materialize === 'function') {
+      return materialize();
+    }
+  }
+
+  return value;
+};
+
 export const resolvePluginApi = <TEditor extends Editor>(
   plugin: PluginRuntimeDefinition,
   context?: PluginApiFactoryContext<TEditor>
@@ -203,13 +215,13 @@ export const getCandidateEditorApiValue = (
   const owner = getEditorRuntimeOwner(editor);
   const indexed = CANDIDATE_PLUGIN_API_VALUES.get(owner);
 
-  if (indexed) return indexed.get(name);
+  if (indexed) return unwrapLazyPluginApi(indexed.get(name));
 
   const candidateApis = CANDIDATE_PLUGIN_APIS.get(owner);
 
   if (!candidateApis) return undefined;
   for (const api of candidateApis.values()) {
-    if (Object.hasOwn(api, name)) return api[name];
+    if (Object.hasOwn(api, name)) return unwrapLazyPluginApi(api[name]);
   }
 
   return undefined;
@@ -217,21 +229,23 @@ export const getCandidateEditorApiValue = (
 
 const resolveEditorApiCapability = (capabilities: readonly unknown[]) => {
   if (capabilities.length === 1) {
-    return capabilities[0];
+    return unwrapLazyPluginApi(capabilities[0]);
   }
 
+  const unwrapped = capabilities.map(unwrapLazyPluginApi);
+
   if (
-    capabilities.every(
+    unwrapped.every(
       (capability) =>
         typeof capability === 'object' &&
         capability !== null &&
         !Array.isArray(capability)
     )
   ) {
-    return Object.freeze(Object.assign({}, ...capabilities));
+    return Object.freeze(Object.assign({}, ...unwrapped));
   }
 
-  return capabilities.at(-1);
+  return unwrapped.at(-1);
 };
 
 /**
@@ -325,7 +339,7 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
     }
   };
   const resolveValue = (installedName: string, installedApi: PluginApiMap) => {
-    const capability = installedApi[installedName];
+    const capability = unwrapLazyPluginApi(installedApi[installedName]);
 
     if (capability === undefined) {
       throw new Error(

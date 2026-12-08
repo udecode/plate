@@ -113,6 +113,7 @@ const LEADING_SEPARATOR_TRUNCATE_FIX_HINT =
 
 const PASSIVE_NATIVE_BLOCK_FILES = new Set([
   'apps/www/src/registry/components/editor/basic-marks.tsx',
+  'apps/www/src/registry/components/editor/block-list.tsx',
   'apps/www/src/registry/components/editor/blockquote.tsx',
   'apps/www/src/registry/components/editor/heading.tsx',
   'apps/www/src/registry/components/editor/paragraph.tsx',

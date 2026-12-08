@@ -88,13 +88,15 @@ const keepSearchFocus = (event: React.MouseEvent) => event.preventDefault();
  */
 export function EmojiPicker({
   children,
+  defaultOpen = false,
   onEmojiSelect,
 }: {
   children: React.ReactElement;
+  defaultOpen?: boolean;
   onEmojiSelect: (emoji: string) => void;
 }) {
   const editor = useOptionalEditor();
-  const [open, setOpen] = React.useState(false);
+  const [open, setOpen] = React.useState(defaultOpen);
   const picked = React.useRef(false);
 
   const select = (pick: EmojiPick) => {

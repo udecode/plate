@@ -845,6 +845,7 @@ export const scanUnchangedBlockFlowEdges = ({
   const nextCount = nextChildren.length;
   const minCount = Math.min(prevCount, nextCount);
   const nextIsSingleChild = nextCount === 1;
+  const rootPathProbe: [number] = [0];
   let prefixLen = 0;
 
   while (prefixLen < minCount) {
@@ -858,13 +859,15 @@ export const scanUnchangedBlockFlowEdges = ({
     ) {
       break;
     }
-    const childKey = explicitKeys
-      ? explicitKeys[prefixLen]
-      : snapshotIndex.keyAt(
-          isRootLevel
-            ? ([prefixLen] as Path)
-            : ([...parentPath, prefixLen] as Path)
-        );
+    let childKey: NodeKey | null;
+    if (explicitKeys) {
+      childKey = explicitKeys[prefixLen];
+    } else if (isRootLevel) {
+      rootPathProbe[0] = prefixLen;
+      childKey = snapshotIndex.keyAt(rootPathProbe);
+    } else {
+      childKey = snapshotIndex.keyAt([...parentPath, prefixLen] as Path);
+    }
 
     if (
       !childKey ||
@@ -897,11 +900,15 @@ export const scanUnchangedBlockFlowEdges = ({
     ) {
       break;
     }
-    const childKey = explicitKeys
-      ? explicitKeys[nextIdx]
-      : snapshotIndex.keyAt(
-          isRootLevel ? ([nextIdx] as Path) : ([...parentPath, nextIdx] as Path)
-        );
+    let childKey: NodeKey | null;
+    if (explicitKeys) {
+      childKey = explicitKeys[nextIdx];
+    } else if (isRootLevel) {
+      rootPathProbe[0] = nextIdx;
+      childKey = snapshotIndex.keyAt(rootPathProbe);
+    } else {
+      childKey = snapshotIndex.keyAt([...parentPath, nextIdx] as Path);
+    }
 
     if (
       !childKey ||

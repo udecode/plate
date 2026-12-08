@@ -1399,9 +1399,26 @@ export const resolveDOMPointInRoot = (
   let domPoint: DOMPoint | undefined;
 
   const segments = getPliteTextHostSegments(el);
-  const oppositeSideAnchor = el.querySelector(
-    `[data-editor-decoration-anchor="${resolvedPoint.offset}"] [data-editor-zero-width]`
-  ) as HTMLElement | null;
+  let mayHaveDecorationAnchor = false;
+  for (
+    let child = el.firstElementChild;
+    child !== null;
+    child = child.nextElementSibling
+  ) {
+    if (
+      child.hasAttribute('data-editor-decoration-anchor') ||
+      child.getAttribute('data-editor-leaf') !== 'true' ||
+      child.firstElementChild?.nextElementSibling !== null
+    ) {
+      mayHaveDecorationAnchor = true;
+      break;
+    }
+  }
+  const oppositeSideAnchor = mayHaveDecorationAnchor
+    ? (el.querySelector(
+        `[data-editor-decoration-anchor="${resolvedPoint.offset}"] [data-editor-zero-width]`
+      ) as HTMLElement | null)
+    : null;
 
   if (oppositeSideAnchor) {
     const anchorText = oppositeSideAnchor.childNodes[0];

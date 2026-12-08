@@ -385,10 +385,80 @@ const isInsideNestedDecorationHost = (
   return Boolean(host && host !== element && textHost?.contains(host));
 };
 
+const tryCollectSimpleTextHostSegments = (
+  textHost: Element,
+  includeReplace: boolean
+): HTMLElement[] | null => {
+  if (textHost.getAttribute('data-editor-node') !== 'text') return null;
+  let child = textHost.firstElementChild;
+  if (!child) return null;
+
+  const segments: HTMLElement[] = [];
+
+  while (child) {
+    if (child.getAttribute('data-editor-leaf') !== 'true') {
+      if (
+        includeReplace &&
+        child.hasAttribute('data-editor-decoration-replace') &&
+        isDOMHTMLElement(child)
+      ) {
+        segments.push(child);
+        child = child.nextElementSibling;
+        continue;
+      }
+      return null;
+    }
+
+    if (
+      child.firstElementChild === null &&
+      isDOMHTMLElement(child) &&
+      (child.hasAttribute('data-editor-string') ||
+        child.hasAttribute('data-editor-zero-width') ||
+        (includeReplace &&
+          child.hasAttribute('data-editor-decoration-replace')))
+    ) {
+      segments.push(child);
+      child = child.nextElementSibling;
+      continue;
+    }
+
+    let inner: Element | null = child.firstElementChild;
+    let found = false;
+    for (let depth = 0; depth < 3 && inner; depth += 1) {
+      if (inner.nextElementSibling !== null) return null;
+      if (
+        inner.hasAttribute('data-editor-string') ||
+        inner.hasAttribute('data-editor-zero-width') ||
+        (includeReplace && inner.hasAttribute('data-editor-decoration-replace'))
+      ) {
+        if (!isDOMHTMLElement(inner)) return null;
+        segments.push(inner);
+        found = true;
+        break;
+      }
+      if (
+        inner.hasAttribute('data-editor-node') ||
+        inner.hasAttribute('data-editor-decoration-widget') ||
+        inner.hasAttribute('data-editor-decoration-anchor')
+      ) {
+        return null;
+      }
+      inner = inner.firstElementChild;
+    }
+    if (!found) return null;
+    child = child.nextElementSibling;
+  }
+
+  return segments;
+};
+
 export const getPliteTextHostStrings = (textHost: Element): HTMLElement[] => {
   if (isDOMHTMLElement(textHost) && textHost.matches(PLITE_STRING_SELECTOR)) {
     return [textHost];
   }
+  const fast = tryCollectSimpleTextHostSegments(textHost, false);
+  if (fast) return fast;
+
   const owner = textHost.closest('[data-editor-node="text"]');
   return Array.from(
     textHost.querySelectorAll<HTMLElement>(PLITE_STRING_SELECTOR)
@@ -406,6 +476,9 @@ export const getPliteTextHostSegments = (textHost: Element): HTMLElement[] => {
   ) {
     return [textHost];
   }
+  const fast = tryCollectSimpleTextHostSegments(textHost, true);
+  if (fast) return fast;
+
   const owner = textHost.closest('[data-editor-node="text"]');
   return Array.from(
     textHost.querySelectorAll<HTMLElement>(PLITE_TEXT_SEGMENT_SELECTOR)
@@ -417,6 +490,71 @@ export const getPliteTextHostSegments = (textHost: Element): HTMLElement[] => {
 };
 
 export const getPliteTextHostBounds = (textHost: Element) => {
+  if (!textHost.firstElementChild) {
+    return { end: Infinity, start: 0 };
+  }
+
+  if (textHost.getAttribute('data-editor-node') === 'text') {
+    let child: Element | null = textHost.firstElementChild;
+    let firstBounded: Element | null = null;
+    let lastBounded: Element | null = null;
+    let allSimpleLeaves = true;
+
+    while (child) {
+      if (child.getAttribute('data-editor-leaf') !== 'true') {
+        allSimpleLeaves = false;
+        break;
+      }
+      if (
+        child.hasAttribute('data-editor-leaf-start') ||
+        child.hasAttribute('data-editor-replace-start')
+      ) {
+        if (!firstBounded) firstBounded = child;
+        lastBounded = child;
+      }
+      let inner: Element | null = child.firstElementChild;
+      let resolvedInner = false;
+      for (let depth = 0; depth < 3 && inner; depth += 1) {
+        if (
+          inner.nextElementSibling !== null ||
+          inner.hasAttribute('data-editor-leaf-start') ||
+          inner.hasAttribute('data-editor-replace-start') ||
+          inner.hasAttribute('data-editor-node') ||
+          inner.hasAttribute('data-editor-decoration-widget')
+        ) {
+          break;
+        }
+        if (
+          inner.hasAttribute('data-editor-string') ||
+          inner.hasAttribute('data-editor-zero-width')
+        ) {
+          resolvedInner = true;
+          break;
+        }
+        inner = inner.firstElementChild;
+      }
+      if (child.firstElementChild && !resolvedInner) {
+        allSimpleLeaves = false;
+        break;
+      }
+      child = child.nextElementSibling;
+    }
+
+    if (allSimpleLeaves) {
+      const startAttr =
+        firstBounded?.getAttribute('data-editor-leaf-start') ??
+        firstBounded?.getAttribute('data-editor-replace-start');
+      const endAttr =
+        lastBounded?.getAttribute('data-editor-leaf-end') ??
+        lastBounded?.getAttribute('data-editor-replace-end');
+
+      return {
+        end: Number(endAttr ?? Infinity),
+        start: Number(startAttr ?? 0),
+      };
+    }
+  }
+
   const segments = [
     ...textHost.querySelectorAll(
       '[data-editor-leaf-start], [data-editor-replace-start]'

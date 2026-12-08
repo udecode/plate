@@ -1,16 +1,10 @@
 'use client';
 
 import { cn } from 'cn';
+import { CheckIcon } from 'lucide-react';
 import type { ListType } from 'platejs';
-import {
-  ListPlugin,
-  type RenderNodeWrapper,
-  useEditor,
-  useEditorReadOnly,
-} from 'platejs/react';
+import { ListPlugin, type RenderNodeWrapper } from 'platejs/react';
 import React from 'react';
-
-import { Checkbox } from '@/components/ui/checkbox';
 
 type ListWrapper = RenderNodeWrapper<typeof ListPlugin>;
 
@@ -126,33 +120,41 @@ function TodoMarker(
     listType: ListType;
   }
 ) {
-  const editor = useEditor();
-  const readOnly = useEditorReadOnly();
+  const checked = props.element.checked === true;
 
   return (
     <div
       className="absolute -start-6 top-1 flex h-[1lh] items-center select-none"
       contentEditable={false}
     >
-      <Checkbox
-        aria-label={
-          props.element.checked === true
-            ? 'Mark task incomplete'
-            : 'Mark task complete'
-        }
-        className={cn(readOnly && 'pointer-events-none')}
-        checked={props.element.checked === true}
-        onCheckedChange={(value) => {
-          if (readOnly) return;
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={checked}
+        aria-label={checked ? 'Mark task incomplete' : 'Mark task complete'}
+        data-slot="checkbox"
+        data-state={checked ? 'checked' : 'unchecked'}
+        className="peer grid size-4 shrink-0 place-content-center rounded-[4px] border border-input transition-shadow outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 in-[[data-editor=true][contenteditable=false]]:pointer-events-none data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground dark:bg-input/30 dark:data-[state=checked]:bg-primary"
+        onClick={() => {
+          if (props.editor.read.view.isReadOnly()) return;
 
-          editor
+          props.editor
             .update({ history: 'new-batch' })
-            .nodes.set({ checked: value }, { at: props.element });
+            .nodes.set({ checked: !checked }, { at: props.element });
         }}
         onMouseDown={(event) => {
           event.preventDefault();
         }}
-      />
+      >
+        {checked && (
+          <span
+            data-slot="checkbox-indicator"
+            className="grid place-content-center text-current transition-none"
+          >
+            <CheckIcon className="size-3.5" />
+          </span>
+        )}
+      </button>
     </div>
   );
 }

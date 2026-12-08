@@ -83,13 +83,20 @@ export const findMountedDOMNodeByPath = (
   const pathAttr = path.join(',');
   const nodeKey = editor.read((state) => state.key(path));
   const runtime = getEditorRuntime(editor);
-  const bound = nodeKey
-    ? EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(runtime)?.get(nodeKey)
-    : undefined;
-  const flowBound =
-    !bound?.size && nodeKey
-      ? EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(runtime)?.get(nodeKey)
-      : undefined;
+  const runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(runtime);
+  const flowMap = EDITOR_TO_FLOW_RUNTIME_ID_TO_ELEMENTS.get(runtime);
+  const bound = nodeKey ? runtimeMap?.get(nodeKey) : undefined;
+  const flowBound = !bound?.size && nodeKey ? flowMap?.get(nodeKey) : undefined;
+
+  if (
+    !bound?.size &&
+    !flowBound?.size &&
+    nodeKey &&
+    ((runtimeMap?.size ?? 0) > 0 || (flowMap?.size ?? 0) > 0)
+  ) {
+    return null;
+  }
+
   const elements = bound?.size
     ? [...bound]
     : flowBound?.size

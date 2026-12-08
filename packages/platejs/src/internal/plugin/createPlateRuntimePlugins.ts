@@ -72,16 +72,36 @@ export const resolvePlateApiPublication = (
   > = Object.create(null);
   const shortcutApiByPlugin: Record<string, ShortcutApiOwner> =
     Object.create(null);
+  const resolvedCache = new Map<string, Readonly<Record<string, unknown>>>();
 
-  for (const plugin of pluginList) {
-    const candidate = Reflect.get(editor.api, plugin.name);
+  const resolveFor = (name: string): Readonly<Record<string, unknown>> => {
+    const cached = resolvedCache.get(name);
+
+    if (cached) return cached;
+    const candidate = Reflect.get(editor.api, name);
     const api = isApiRecord(candidate)
       ? candidate
-      : (fallbackApiByPlugin.get(plugin.name) ??
+      : (fallbackApiByPlugin.get(name) ??
         failInvariant('Expected value to be defined'));
 
-    apiByPlugin[plugin.name] = api;
-    shortcutApiByPlugin[plugin.name] = Object.freeze({ api });
+    resolvedCache.set(name, api);
+
+    return api;
+  };
+
+  for (const plugin of pluginList) {
+    const { name } = plugin;
+
+    Object.defineProperty(apiByPlugin, name, {
+      configurable: false,
+      enumerable: true,
+      get: () => resolveFor(name),
+    });
+    shortcutApiByPlugin[name] = Object.freeze({
+      get api() {
+        return resolveFor(name);
+      },
+    });
   }
 
   return Object.freeze({
@@ -187,29 +207,14 @@ const isPureFunctionApiRecord = (
 const LAZY_PLUGIN_API = Symbol.for('editor.plugin.lazyApi');
 const LAZY_PLUGIN_READ = Symbol.for('editor.plugin.lazyRead');
 
-const LAZY_API_PROTO = Object.freeze(
-  Object.defineProperty(Object.create(null), LAZY_PLUGIN_API, {
-    value: true,
-  })
-);
-
 const createLazyPluginApi = (
-  keys: readonly PropertyKey[],
   materialize: () => Record<PropertyKey, unknown>
 ): Record<PropertyKey, unknown> => {
-  let resolved: Record<PropertyKey, unknown> | undefined;
-  const getResolved = () => (resolved ??= materialize());
-  const obj = Object.create(LAZY_API_PROTO) as Record<PropertyKey, unknown>;
+  let resolved: Readonly<Record<PropertyKey, unknown>> | undefined;
 
-  for (const key of keys) {
-    Object.defineProperty(obj, key, {
-      configurable: false,
-      enumerable: true,
-      get: () => getResolved()[key],
-    });
-  }
-
-  return Object.freeze(obj);
+  return Object.freeze({
+    [LAZY_PLUGIN_API]: () => (resolved ??= Object.freeze({ ...materialize() })),
+  });
 };
 
 const resolvePluginCapability = (
@@ -464,7 +469,7 @@ export const createPlateRuntimePlugins = (
       canCacheEntry &&
       apiContributions.length > 0 &&
       BUILTIN_LAZY_API_PLUGIN_NAMES.has(plugin.name);
-    let lazyApiKeys: readonly PropertyKey[] | null = null;
+    let lazyApiReady = false;
     const computePluginApi = (context: { editor: Editor }) => {
       let resolvedApi: Record<PropertyKey, unknown> = {};
 
@@ -588,15 +593,13 @@ export const createPlateRuntimePlugins = (
       ...(exposesApi
         ? {
             api: (context) => {
-              if (lazyApiKeys !== null) {
-                return createLazyPluginApi(lazyApiKeys, () =>
-                  computePluginApi(context)
-                );
+              if (lazyApiReady) {
+                return createLazyPluginApi(() => computePluginApi(context));
               }
               const result = computePluginApi(context);
 
               if (canLazyBuildApi && isPureFunctionApiRecord(result)) {
-                lazyApiKeys = Object.freeze(Reflect.ownKeys(result));
+                lazyApiReady = true;
               }
 
               return result;

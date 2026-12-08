@@ -2066,24 +2066,36 @@ export const shiftTextFlowPaths = (
   host.editableRuntime = editableRuntime;
   host.entries = nextEntries;
 
-  for (let i = 0; i < nextEntries.length; i += 1) {
-    state.records[i].path = nextEntries[i].path;
-  }
-
   if (state.records.length === 1) {
-    const singlePath = state.records[0].path;
+    const rec = state.records[0];
+    const prevPath = rec.path;
+    const singlePath = nextEntries[0].path;
+
+    rec.path = singlePath;
 
     if (singlePath) {
-      const nextAttr =
-        singlePath.length === 2
-          ? `${singlePath[0]},${singlePath[1]}`
-          : singlePath.join(',');
+      const alreadySynced =
+        prevPath != null &&
+        prevPath.length === singlePath.length &&
+        prevPath[0] === singlePath[0] &&
+        (prevPath.length === 1 ||
+          (prevPath.length === 2 && prevPath[1] === singlePath[1]));
 
-      setExpectedAttribute(root, 'data-editor-path', nextAttr);
+      if (!alreadySynced) {
+        const nextAttr =
+          singlePath.length === 2
+            ? `${singlePath[0]},${singlePath[1]}`
+            : singlePath.join(',');
+
+        setExpectedAttribute(root, 'data-editor-path', nextAttr);
+      }
     } else {
       removeExpectedAttribute(root, 'data-editor-path');
     }
   } else {
+    for (let i = 0; i < nextEntries.length; i += 1) {
+      state.records[i].path = nextEntries[i].path;
+    }
     syncRecordAttributes(root, state.records);
   }
 
