@@ -11,8 +11,10 @@ import {
   RangeApi,
   type Selection,
 } from '../..';
-import { isDOMElement, isDOMText } from '../../dom';
+import { containsShadowAware, isDOMElement } from '../../dom';
 import { DOMRootRuntime, resolveWritingAxesInRoot } from '../../dom/internal';
+import { closestShadowAware } from '../../dom/utils/dom';
+import { asShadowElement } from '../../internal/shadow-dom';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   type EditableInputController,
@@ -111,12 +113,8 @@ export const isNativeDraggableTarget = (
   editor: ReactRuntimeEditor,
   target: EventTarget | null
 ) => {
-  const element = isDOMElement(target)
-    ? target
-    : isDOMText(target)
-      ? target.parentElement
-      : null;
-  const draggable = element?.closest('[draggable="true"]');
+  const element = asShadowElement(target);
+  const draggable = closestShadowAware(element, '[draggable="true"]');
 
   return Boolean(draggable && ReactEditor.hasDOMNode(editor, draggable));
 };
@@ -167,11 +165,17 @@ export const dispatchEditableSelectStart = (
   root: HTMLElement | null | undefined,
   targetNode?: globalThis.Node | null
 ): boolean => {
-  const target = targetNode && root?.contains(targetNode) ? targetNode : root;
+  const target =
+    targetNode && root && containsShadowAware(root, targetNode)
+      ? targetNode
+      : root;
+  const EventConstructor =
+    target?.ownerDocument?.defaultView?.Event ??
+    (typeof Event === 'function' ? Event : null);
 
-  if (!target || typeof Event !== 'function') return true;
+  if (!target || !EventConstructor) return true;
 
-  const selectStartEvent = new Event('selectstart', {
+  const selectStartEvent = new EventConstructor('selectstart', {
     bubbles: true,
     cancelable: true,
   });

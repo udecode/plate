@@ -35,6 +35,10 @@ import {
 } from '../../dom/plugin/dom-editor';
 import { closestShadowAware, isDOMHTMLElement } from '../../dom/utils/dom';
 import { runEditableKeyDownFallback } from '../../internal/editable-key-down-fallback';
+import {
+  asShadowElement,
+  isNonEditableAttribute,
+} from '../../internal/shadow-dom';
 import type { EditableKeyDownHandler } from '../components/editable';
 import type { AndroidInputManager } from '../hooks/android-input-manager/android-input-manager';
 import { focusPliteEditable } from '../hooks/focus-plite-editable';
@@ -286,11 +290,7 @@ const getNestedEditableSelectionContext = (nested: NestedEditable) => {
 };
 
 const isTargetDOMContentEditable = (target: EventTarget | null) => {
-  const element = isDOMElement(target)
-    ? target
-    : isDOMText(target)
-      ? target.parentElement
-      : null;
+  const element = asShadowElement(target);
 
   if (!element) return false;
   if (
@@ -302,10 +302,7 @@ const isTargetDOMContentEditable = (target: EventTarget | null) => {
 
   const host = closestShadowAware(element, '[contenteditable]');
 
-  return (
-    host !== null &&
-    host.getAttribute('contenteditable')?.toLowerCase() !== 'false'
-  );
+  return host !== null && !isNonEditableAttribute(host);
 };
 
 const isReadOnlyNativeEditingKey = (

@@ -118,6 +118,11 @@ export const useRuntimeInputEvents = ({
       }).result,
     [editor, inputController, trace]
   );
+  const subscribeRootChange = useCallback(
+    (listener: (node: HTMLElement | null) => void) =>
+      runtime.subscribeRootChange(listener),
+    [runtime]
+  );
   const domInput = useEditableDOMInputHandler({
     claimDOMInput,
     deferNativeTextInputRepair,
@@ -132,6 +137,7 @@ export const useRuntimeInputEvents = ({
     rootRef,
     runOwnedDOMMutation,
     shouldRepairDOMInput: () => !androidInputManagerRef.current,
+    subscribeRootChange,
   });
 
   const handleInput = useCallback(

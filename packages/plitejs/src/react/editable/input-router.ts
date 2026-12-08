@@ -1031,6 +1031,7 @@ export const useEditableDOMInputHandler = ({
   rootRef,
   preferRuntimeDOMInputTarget,
   shouldRepairDOMInput,
+  subscribeRootChange,
   runOwnedDOMMutation,
 }: {
   claimDOMInput?: (event: Event) => boolean;
@@ -1045,6 +1046,9 @@ export const useEditableDOMInputHandler = ({
   runOwnedDOMMutation?: (callback: () => void) => void;
   preferRuntimeDOMInputTarget?: (event: InputEvent) => boolean | undefined;
   shouldRepairDOMInput?: (event: InputEvent) => boolean;
+  subscribeRootChange?: (
+    listener: (node: HTMLElement | null) => void
+  ) => () => void;
 }) => {
   const phaseScheduler = domPhaseScheduler;
   const restoreOwnedDOMText = useCallback(
@@ -1347,44 +1351,70 @@ export const useEditableDOMInputHandler = ({
   );
 
   useEffect(() => {
-    const ownerDocument =
-      rootRef.current?.ownerDocument ??
-      (typeof document === 'undefined' ? null : document);
-    const ownerWindow =
-      ownerDocument?.defaultView ??
-      (typeof window === 'undefined' ? null : window);
-    const flushWhenHidden = () => {
-      if (ownerDocument?.visibilityState === 'hidden') {
-        flushDeferredTextInputRepairs();
-      }
+    let boundDocument: Document | null = null;
+    let detachCurrent: (() => void) | null = null;
+
+    const bindForDocument = (ownerDocument: Document | null) => {
+      if (ownerDocument === boundDocument) return;
+
+      detachCurrent?.();
+      detachCurrent = null;
+      boundDocument = ownerDocument;
+
+      if (!ownerDocument) return;
+
+      const ownerWindow =
+        ownerDocument.defaultView ??
+        (typeof window === 'undefined' ? null : window);
+      const flushWhenHidden = () => {
+        if (ownerDocument.visibilityState === 'hidden') {
+          flushDeferredTextInputRepairs();
+        }
+      };
+      const detachVisibility = subscribeSharedTargetEvent(
+        ownerDocument,
+        'visibilitychange',
+        flushWhenHidden,
+        true
+      );
+      const detachBlur = subscribeSharedTargetEvent(
+        ownerWindow,
+        'blur',
+        flushDeferredTextInputRepairs,
+        true
+      );
+      const detachPageHide = subscribeSharedTargetEvent(
+        ownerWindow,
+        'pagehide',
+        flushDeferredTextInputRepairs,
+        true
+      );
+
+      detachCurrent = () => {
+        detachVisibility();
+        detachBlur();
+        detachPageHide();
+      };
     };
 
-    const detachVisibility = subscribeSharedTargetEvent(
-      ownerDocument,
-      'visibilitychange',
-      flushWhenHidden,
-      true
+    const fallbackDocument = typeof document === 'undefined' ? null : document;
+
+    bindForDocument(
+      rootRef.current?.ownerDocument ??
+        (subscribeRootChange ? null : fallbackDocument)
     );
-    const detachBlur = subscribeSharedTargetEvent(
-      ownerWindow,
-      'blur',
-      flushDeferredTextInputRepairs,
-      true
-    );
-    const detachPageHide = subscribeSharedTargetEvent(
-      ownerWindow,
-      'pagehide',
-      flushDeferredTextInputRepairs,
-      true
-    );
+    const unsubscribeRootChange = subscribeRootChange?.((nextRoot) => {
+      bindForDocument(nextRoot?.ownerDocument ?? null);
+    });
 
     return () => {
-      detachVisibility();
-      detachBlur();
-      detachPageHide();
+      unsubscribeRootChange?.();
+      detachCurrent?.();
+      detachCurrent = null;
+      boundDocument = null;
       flushDeferredTextInputRepairs();
     };
-  }, [flushDeferredTextInputRepairs, rootRef]);
+  }, [flushDeferredTextInputRepairs, rootRef, subscribeRootChange]);
   const onDOMInput = useCallback(
     (event: Event) => {
       profilePliteReactDuration('dom-input-total', () => {
@@ -1463,12 +1493,9 @@ export const useEditableDOMInputHandler = ({
             !!target &&
             readRuntimeText(editor, target.path)?.text !== target.text;
           const modelOwnsTextInput =
-            (inputController
-              ? getModelOwnedTextInputGuard(inputController.state)
-              : 0) > 0 ||
-            (authority?.kind === 'model' &&
-              authority.selectionSource === 'model-owned' &&
-              !browserHandleDOMInput);
+            authority?.kind === 'model' &&
+            authority.selectionSource === 'model-owned' &&
+            !browserHandleDOMInput;
 
           if (modelOwnsTextInput) {
             if (inputController) {

@@ -17,7 +17,6 @@ import { toInternalRoot } from '../../core/public-root';
 import {
   applyTransactionSpec,
   continueTransactionSpecOrDiscardPrefix,
-  flushSharedEditorFocusedState,
   getCurrentMarks as getEditorCurrentMarks,
   getCurrentSelectionRoot as getEditorSelectionRoot,
   getEditorRuntimeElementEntries,
@@ -75,7 +74,6 @@ export {
   dispatchCommand,
   evaluateCommandWithState,
   editorCommands,
-  flushSharedEditorFocusedState,
   getEditorCurrentMarks,
   getRestorableMarks,
   getEditorLiveNode,

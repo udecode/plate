@@ -824,6 +824,7 @@ export class EditableDOMRuntime {
         this.pendingDeferredCompositionWrites.clear();
         this.compositionEndListeners.clear();
         this.domSelectionChangeListeners.clear();
+        this.rootChangeListeners.clear();
         this.onComposingChange = () => {};
         this.historyReplayHandler = () => {};
         this.pasteResultHandler = () => {};
@@ -2733,6 +2734,7 @@ export class EditableDOMRuntime {
         this.cancelUserInputFrame();
         this.externalMouseGesture = false;
         this.cancelPressTask?.();
+        this.pressFence.cancel();
         this.unreadPress.reset();
         endSelectionImport(this.inputController);
         this.inputController.state.activeSelectionExport = null;

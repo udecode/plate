@@ -19,6 +19,10 @@ import {
 import type { AnyEditor, Editor, RootKey } from '../../interfaces/editor';
 import type { Range } from '../../interfaces/range';
 import {
+  asShadowElement,
+  hasDirectOwnedEditorNode,
+  isNonEditableAttribute,
+  parentAcrossShadow,
   readComposedSelectionRange,
   shadowRootsAbove,
 } from '../../internal/shadow-dom';
@@ -160,7 +164,6 @@ const DETACHED_DOM_INPUT_RUNTIME_BY_EDITOR = new WeakMap<
   AnyEditor,
   DOMInputRuntime
 >();
-const ELEMENT_NODE = 1;
 
 export const documentOf = (editor: object): object =>
   hasEditorRuntime(editor) ? getEditorRuntimeOwner(editor) : editor;
@@ -277,14 +280,6 @@ export const subscribeDOMReach = (handle: object, listener: () => void) => {
   };
 };
 
-const asElement = (node: Node): Element | null =>
-  node.nodeType === ELEMENT_NODE
-    ? (node as Element)
-    : (node.parentElement ??
-      (node.parentNode && 'host' in node.parentNode
-        ? (node.parentNode as ShadowRoot).host
-        : null));
-
 const runAllDOMRootRuntimeSteps = (steps: ReadonlyArray<() => void>) => {
   let firstError: unknown;
 
@@ -323,24 +318,62 @@ const activateDOMRootRuntimeSteps = (steps: ReadonlyArray<() => void>) => {
 };
 
 /** Resolve the private root runtime that owns a DOM interaction target. */
-const composedParent = (element: Element) => {
-  const rootNode = element.getRootNode();
-
-  return (
-    element.parentElement ??
-    ('host' in rootNode ? (rootNode.host as Element) : null)
-  );
-};
-
 export const findDOMRootRuntime = (node: Node): DOMRootRuntime | null => {
-  let element = asElement(node);
+  let element = asShadowElement(node);
 
   while (element) {
     const runtime = DOM_ROOT_RUNTIME_BY_ROOT.get(element as HTMLElement);
 
     if (runtime) return runtime;
 
-    element = composedParent(element);
+    element = parentAcrossShadow(element);
+  }
+
+  return null;
+};
+
+const collectDocumentNodeSelectionFocusTargets = (
+  root: Element
+): HTMLElement[] => {
+  const ownerRuntime = findDOMRootRuntime(root);
+
+  if (!ownerRuntime) return [];
+
+  const targets: HTMLElement[] = [];
+  const ownFocus = ownerRuntime.nodeSelectionFocus();
+
+  if (ownFocus) targets.push(ownFocus);
+
+  const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(
+    documentOf(ownerRuntime.editor)
+  );
+
+  if (!mounted) return targets;
+
+  for (const runtimes of mounted.topDocuments.values()) {
+    for (const runtime of runtimes) {
+      if (runtime === ownerRuntime) continue;
+
+      const nodeFocus = runtime.nodeSelectionFocus();
+
+      if (
+        nodeFocus &&
+        containsShadowAware(root, nodeFocus) &&
+        !targets.includes(nodeFocus)
+      ) {
+        targets.push(nodeFocus);
+      }
+    }
+  }
+
+  return targets;
+};
+
+export const findFocusedNodeSelectionTarget = (
+  root: Element
+): HTMLElement | null => {
+  for (const nodeFocus of collectDocumentNodeSelectionFocusTargets(root)) {
+    if (isElementFocused(nodeFocus)) return nodeFocus;
   }
 
   return null;
@@ -349,64 +382,19 @@ export const findDOMRootRuntime = (node: Node): DOMRootRuntime | null => {
 export const isNodeSelectionFocusTarget = (
   root: Element,
   target: Element
-): boolean => {
-  const ownerRuntime = findDOMRootRuntime(root);
-
-  if (!ownerRuntime) return false;
-
-  const matches = (nodeFocus: HTMLElement | null) =>
-    !!nodeFocus &&
-    (target === nodeFocus || containsShadowAware(nodeFocus, target));
-
-  if (matches(ownerRuntime.nodeSelectionFocus())) return true;
-
-  const mounted = MOUNTED_VIEWS_BY_DOCUMENT.get(
-    documentOf(ownerRuntime.editor)
+): boolean =>
+  collectDocumentNodeSelectionFocusTargets(root).some(
+    (nodeFocus) =>
+      target === nodeFocus || containsShadowAware(nodeFocus, target)
   );
 
-  if (!mounted) return false;
-
-  for (const runtimes of mounted.topDocuments.values()) {
-    for (const runtime of runtimes) {
-      if (runtime !== ownerRuntime && matches(runtime.nodeSelectionFocus())) {
-        return true;
-      }
-    }
-  }
-
-  return false;
-};
-
-const hasDirectOwnedEditorNode = (container: Element) => {
-  if (container.hasAttribute('data-editor-node')) return true;
-
-  for (const editorNode of container.querySelectorAll('[data-editor-node]')) {
-    let parent = composedParent(editorNode);
-    let insideNestedEditor = false;
-
-    while (parent && parent !== container) {
-      if (parent.hasAttribute('data-editor')) {
-        insideNestedEditor = true;
-        break;
-      }
-      parent = composedParent(parent);
-    }
-
-    if (!insideNestedEditor) return true;
-  }
-
-  return false;
-};
-
 export const isNestedEditableOrInput = (root: Element, node: Node | null) => {
-  const start = node ? asElement(node) : null;
-  let current = start;
+  let current = asShadowElement(node);
   let sawOwnedEditorNode = false;
 
   while (current && current !== root) {
     const tag = current.tagName;
-    const ce = current.getAttribute('contenteditable');
-    const ceLower = ce?.toLowerCase();
+    const ceLower = current.getAttribute('contenteditable')?.toLowerCase();
 
     if (
       tag === 'INPUT' ||
@@ -425,12 +413,12 @@ export const isNestedEditableOrInput = (root: Element, node: Node | null) => {
       ceLower !== 'false' &&
       ceLower !== 'inherit' &&
       !sawOwnedEditorNode &&
-      !(start && hasDirectOwnedEditorNode(start))
+      !hasDirectOwnedEditorNode(current)
     ) {
       return true;
     }
 
-    current = composedParent(current);
+    current = parentAcrossShadow(current);
   }
 
   return false;
@@ -539,7 +527,7 @@ const isReadOnlyRoot = (editable: Element, editor?: object) => {
 
   return (
     (!!owner && hasEditorRuntime(owner) && owner.read.view.isReadOnly()) ||
-    editable.getAttribute('contenteditable') === 'false'
+    isNonEditableAttribute(editable)
   );
 };
 
@@ -860,7 +848,10 @@ export const shouldClearEditableDOMSelection = (
   editable: Element,
   editor?: object
 ) => {
-  const focusElement = findDOMRootRuntime(editable)?.nodeSelectionFocus();
+  const focusElement =
+    findFocusedNodeSelectionTarget(editable) ??
+    findDOMRootRuntime(editable)?.nodeSelectionFocus() ??
+    null;
 
   if (
     !canWriteDOMSelection(editable, editor) &&
@@ -1020,7 +1011,10 @@ export const clearEditableDOMSelection = (
   const isAllowed = () => {
     if (!editable.isConnected || editable.getRootNode() !== tree) return false;
 
-    const focusElement = findDOMRootRuntime(editable)?.nodeSelectionFocus();
+    const focusElement =
+      findFocusedNodeSelectionTarget(editable) ??
+      findDOMRootRuntime(editable)?.nodeSelectionFocus() ??
+      null;
     const selection = getSelection(tree);
 
     return policy === 'owned'
@@ -1133,7 +1127,7 @@ export const focusedElementOnPage = (node: Node) => {
   const element =
     'host' in node && node.nodeType === node.DOCUMENT_FRAGMENT_NODE
       ? (addShadow(node as ShadowRoot), (node as ShadowRoot).host)
-      : asElement(node);
+      : asShadowElement(node);
 
   if (element) {
     for (const shadowRoot of shadowRootsAbove(element)) {
@@ -2240,7 +2234,14 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       MOUNTED_VIEWS_BY_DOCUMENT.set(documentEditor, mounted);
       this.registeredTopDocument = top;
       DETACHED_DOM_INPUT_RUNTIME_BY_EDITOR.delete(this.editor);
-      const markInputRuntimeActive = () => {
+      const markInputRuntimeActive = (event?: Event) => {
+        if (event) {
+          const target = getEventTargetInRoot(root, event);
+
+          if (isDOMNode(target) && isNestedEditableOrInput(root, target)) {
+            return;
+          }
+        }
         LAST_ACTIVE_DOM_ROOT_RUNTIME_BY_EDITOR.set(this.editor, runtime);
         notifyEditorDOMScopeListeners(this.editor);
       };

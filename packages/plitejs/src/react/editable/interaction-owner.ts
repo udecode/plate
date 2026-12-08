@@ -20,11 +20,16 @@ import {
   CHROME_LINK_SELECTOR,
   closestShadowAware,
   containsShadowAware,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
   isDOMHTMLElement,
   NATIVE_INTERACTIVE_CONTROL_SELECTOR,
 } from '../../dom/utils/dom';
 import { getViewPresentation } from '../../editor-runtime-view';
+import {
+  asShadowElement,
+  findForeignContentEditable,
+  isNonEditableAttribute,
+  parentAcrossShadow,
+} from '../../internal/shadow-dom';
 import type {
   EditableHandlerContext,
   EditableKeyDownHandler,
@@ -91,12 +96,6 @@ export type NestedEditable =
     }>
   | Readonly<{ element: HTMLElement; kind: 'foreign' }>;
 
-const parentAcrossShadow = (element: Element): Element | null =>
-  element.parentElement ??
-  (element.parentNode?.nodeType === 11 && 'host' in element.parentNode
-    ? (element.parentNode as ShadowRoot).host
-    : null);
-
 const findInteractiveMatch = (
   start: Element,
   selector: string,
@@ -109,20 +108,6 @@ const findInteractiveMatch = (
   }
 
   return withinElement(match) ? match : null;
-};
-
-const nodeToElement = (target: EventTarget | null): Element | null => {
-  if (!target || !('nodeType' in target)) return null;
-  const node = target as Node;
-
-  if (isDOMElement(node)) return node;
-  if (node.parentElement) return node.parentElement;
-
-  const parent = node.parentNode;
-
-  return parent && parent.nodeType === 11 && 'host' in parent
-    ? (parent as ShadowRoot).host
-    : null;
 };
 
 export const isEditableEventHandled = <
@@ -150,24 +135,13 @@ export const isEditableEventHandled = <
 export const isForeignEditableTarget = (
   target: EventTarget | null,
   root: Element | null | undefined
-) => {
-  const element = nodeToElement(target);
-  const foreignEditable = element
-    ? closestShadowAware(element, FOREIGN_CONTENTEDITABLE_SELECTOR)
-    : null;
-
-  return (
-    foreignEditable !== null &&
-    foreignEditable !== root &&
-    (!root || containsShadowAware(root, foreignEditable))
-  );
-};
+) => findForeignContentEditable(root, target) !== null;
 
 export const findNestedEditable = (
   editorElement: Element,
   target: EventTarget | null
 ): NestedEditable | null => {
-  const element = nodeToElement(target);
+  const element = asShadowElement(target);
   const nested = element
     ? closestShadowAware(element, '[data-editor="true"]')
     : null;
@@ -305,7 +279,7 @@ export const classifyEditableTarget = (
     return { kind: 'nested-editor', nested };
   }
 
-  const element = nodeToElement(node);
+  const element = asShadowElement(node);
 
   if (!element) {
     return { kind: 'outside' };
@@ -329,13 +303,9 @@ export const classifyEditableTarget = (
   }
 
   const isNonEditableSurface =
-    surface === 'chrome' ||
-    root.getAttribute('contenteditable')?.toLowerCase() === 'false';
+    surface === 'chrome' || isNonEditableAttribute(root);
 
-  const foreignEditable = closestShadowAware(
-    element,
-    FOREIGN_CONTENTEDITABLE_SELECTOR
-  );
+  const foreignEditable = findForeignContentEditable(root, element);
   if (withinElement(foreignEditable)) {
     const enclosingChrome = closestShadowAware(
       foreignEditable,
@@ -489,7 +459,7 @@ const findEditorRootForTarget = (
   editor: ReactRuntimeEditor,
   target: EventTarget | null
 ): HTMLElement | null => {
-  let cursor = nodeToElement(target);
+  let cursor = asShadowElement(target);
   let ownerMatch: HTMLElement | null = null;
   const owner = getEditorRuntimeOwner(editor);
 

@@ -48,7 +48,6 @@ import {
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
 } from './interaction-owner';
-import { flushSharedEditorFocusedState } from './runtime-editor-api';
 import type { EditableEventRuntime } from './runtime-event-engine';
 import { readRuntimeSelection } from './runtime-selection-state';
 import {
@@ -272,7 +271,6 @@ export const useRuntimeFocusMouseEvents = ({
         readOnly,
         state,
       });
-      flushSharedEditorFocusedState(editor);
 
       if (
         !readOnly &&
@@ -307,175 +305,173 @@ export const useRuntimeFocusMouseEvents = ({
 
   const handleFocus = useCallback(
     (event: FocusEvent<HTMLDivElement>) => {
-      try {
-        const decision = prepareEditableFocusMouseKernel({
-          editor,
-          event,
+      const decision = prepareEditableFocusMouseKernel({
+        editor,
+        event,
+        inputController,
+      });
+      trace.recordKernelEventTrace({
+        family: 'focus',
+        intent: decision.intent,
+        ownership: decision.ownership,
+        target: event.target,
+      });
+      const eventTarget = resolveEditableEventTarget(event).target;
+      const focusTarget = classifyEditorEditableTarget(
+        editor,
+        eventTarget,
+        event.currentTarget
+      );
+
+      if (
+        focusTarget.kind === 'external-text' ||
+        focusTarget.kind === 'control' ||
+        focusTarget.kind === 'chrome-ignore'
+      ) {
+        setEditableModelSelectionPreference({
           inputController,
+          preferModelSelection: true,
+          selectionSource: 'internal-control',
         });
-        trace.recordKernelEventTrace({
-          family: 'focus',
-          intent: decision.intent,
-          ownership: decision.ownership,
-          target: event.target,
+        return;
+      }
+
+      if (focusTarget.kind === 'nested-editor') {
+        return;
+      }
+
+      const editorElement = ReactEditor.editable(editor);
+      const pressedInteractiveMouseDown =
+        interactiveControlMouseDownRef.current;
+
+      // WebKit skips mouse-focusing buttons and falls through to the enclosing
+      // contenteditable host; deflect that fallback and defer blur until the
+      // press finishes so draggable controls still initiate native drags.
+      if (
+        editorElement &&
+        eventTarget === editorElement &&
+        pressedInteractiveMouseDown &&
+        pressedInteractiveMouseDown.eventPhase === 0 &&
+        !pressedInteractiveMouseDown.defaultPrevented
+      ) {
+        interactiveControlMouseDownRef.current = null;
+        setEditableModelSelectionPreference({
+          inputController,
+          preferModelSelection: true,
+          selectionSource: 'internal-control',
         });
-        const eventTarget = resolveEditableEventTarget(event).target;
-        const focusTarget = classifyEditorEditableTarget(
-          editor,
-          eventTarget,
-          event.currentTarget
-        );
+        if (isElementFocused(editorElement)) {
+          scheduleControlFallbackBlur(editorElement);
+        }
+        return;
+      }
 
-        if (
-          focusTarget.kind === 'external-text' ||
-          focusTarget.kind === 'control' ||
-          focusTarget.kind === 'chrome-ignore'
-        ) {
-          setEditableModelSelectionPreference({
-            inputController,
-            preferModelSelection: true,
-            selectionSource: 'internal-control',
-          });
+      if (
+        editorElement &&
+        eventTarget === editorElement &&
+        findSelectionNestedEditable(editorElement)
+      ) {
+        // While this editor holds the caret, the nested editor's DOM
+        // selection no longer marks where typing goes.
+        if (holdsCaret(editor) && !readPliteViewSelection(editor)) {
+          syncDOMSelectionToEditor();
+        }
+        return;
+      }
+
+      const handled = applyEditableFocus({
+        editor,
+        event,
+        onFocus,
+        readOnly,
+        state,
+      });
+
+      if (handled) {
+        clearControlFallbackBlur();
+        if (editorElement && eventTarget === editorElement) {
+          findMountedEditableDOMRuntime(
+            editorElement
+          )?.externalText.holdRootFocus();
+        }
+      }
+
+      if (
+        handled &&
+        editorElement &&
+        eventTarget === editorElement &&
+        !nativePointerFocusRef.current
+      ) {
+        if (findMountedEditableDOMRuntime(editorElement)?.longPressSelected) {
+          preferNativePressSelection(inputController);
           return;
         }
-
-        if (focusTarget.kind === 'nested-editor') {
-          return;
-        }
-
-        const editorElement = ReactEditor.editable(editor);
-        const pressedInteractiveMouseDown =
-          interactiveControlMouseDownRef.current;
-
-        // WebKit skips mouse-focusing buttons and falls through to the enclosing
-        // contenteditable host; deflect that fallback and defer blur until the
-        // press finishes so draggable controls still initiate native drags.
-        if (
-          editorElement &&
-          eventTarget === editorElement &&
-          pressedInteractiveMouseDown &&
-          pressedInteractiveMouseDown.eventPhase === 0 &&
-          !pressedInteractiveMouseDown.defaultPrevented
-        ) {
-          interactiveControlMouseDownRef.current = null;
-          setEditableModelSelectionPreference({
-            inputController,
-            preferModelSelection: true,
-            selectionSource: 'internal-control',
-          });
-          if (isElementFocused(editorElement)) {
-            scheduleControlFallbackBlur(editorElement);
-          }
-          return;
-        }
-
-        if (
-          editorElement &&
-          eventTarget === editorElement &&
-          findSelectionNestedEditable(editorElement)
-        ) {
-          // While this editor holds the caret, the nested editor's DOM
-          // selection no longer marks where typing goes.
-          if (holdsCaret(editor) && !readPliteViewSelection(editor)) {
+        const syncProgrammaticFocusSelection = () => {
+          if (
+            ReactEditor.isFocused(editor) &&
+            isElementFocused(editorElement) &&
+            !isSelectionHeldForPendingImport(
+              inputController,
+              editor,
+              editorElement
+            )
+          ) {
             syncDOMSelectionToEditor();
           }
-          return;
-        }
-
-        const handled = applyEditableFocus({
-          editor,
-          event,
-          onFocus,
-          readOnly,
-          state,
-        });
-
-        if (handled) {
-          clearControlFallbackBlur();
-          if (editorElement && eventTarget === editorElement) {
-            findMountedEditableDOMRuntime(
-              editorElement
-            )?.externalText.holdRootFocus();
-          }
-        }
-
-        if (
-          handled &&
-          editorElement &&
-          eventTarget === editorElement &&
-          !nativePointerFocusRef.current
-        ) {
-          if (findMountedEditableDOMRuntime(editorElement)?.longPressSelected) {
-            preferNativePressSelection(inputController);
+        };
+        let placedStartCaret = false;
+        let receipt = getPlacementGeneration(editor);
+        const lacksAnyCaret = () =>
+          mayClearCaret(editor) &&
+          !resolveLiveCaret(editor) &&
+          !readPliteViewSelection(editor) &&
+          !hasDOMCaretIn(editorElement);
+        // WebKit puts no caret of its own when the root's first content is
+        // not editable, such as a block's drag handle, and drops the typing.
+        const fillStartCaretOnceFocusSettles = () => {
+          if (!isElementFocused(editorElement)) return;
+          if (
+            getDeferredSelectionWriteStatus({
+              editable: editorElement,
+              editor,
+              inputController,
+              receipt,
+            }) !== 'ready'
+          ) {
             return;
           }
-          const syncProgrammaticFocusSelection = () => {
-            if (
-              ReactEditor.isFocused(editor) &&
-              isElementFocused(editorElement) &&
-              !isSelectionHeldForPendingImport(
-                inputController,
-                editor,
-                editorElement
-              )
-            ) {
-              syncDOMSelectionToEditor();
-            }
-          };
-          let placedStartCaret = false;
-          let receipt = getPlacementGeneration(editor);
-          const lacksAnyCaret = () =>
-            mayClearCaret(editor) &&
-            !resolveLiveCaret(editor) &&
-            !readPliteViewSelection(editor) &&
-            !hasDOMCaretIn(editorElement);
-          // WebKit puts no caret of its own when the root's first content is
-          // not editable, such as a block's drag handle, and drops the typing.
-          const fillStartCaretOnceFocusSettles = () => {
-            if (!isElementFocused(editorElement)) return;
-            if (
-              getDeferredSelectionWriteStatus({
-                editable: editorElement,
-                editor,
-                inputController,
-                receipt,
-              }) !== 'ready'
-            ) {
-              return;
-            }
-            if (!readOnly && !placedStartCaret && lacksAnyCaret()) {
-              receipt = capturePlacement(
-                editor,
-                () => {
-                  editor.update({ tags: 'skip-scroll-into-view' }, () => {
-                    placedStartCaret = !ensureFocusCaret(editor, editorElement);
-                  });
-                },
-                receipt
-              );
-              if (placedSince(editor, receipt)) return;
-            }
-            if (!placedStartCaret || !hasDOMCaretIn(editorElement)) {
-              syncDOMSelectionToEditor();
-            }
-          };
+          if (!readOnly && !placedStartCaret && lacksAnyCaret()) {
+            receipt = capturePlacement(
+              editor,
+              () => {
+                editor.update({ tags: 'skip-scroll-into-view' }, () => {
+                  placedStartCaret =
+                    !ensureFocusCaret(editor, editorElement) &&
+                    Boolean(resolveLiveCaret(editor));
+                });
+              },
+              receipt
+            );
+            if (placedSince(editor, receipt)) return;
+          }
+          if (!placedStartCaret || !hasDOMCaretIn(editorElement)) {
+            syncDOMSelectionToEditor();
+          }
+        };
 
-          syncProgrammaticFocusSelection();
-          domPhaseScheduler.schedule(
-            'selection-repair',
-            'programmatic-focus-selection-microtask',
-            fillStartCaretOnceFocusSettles,
-            { timing: 'microtask' }
-          );
-          domPhaseScheduler.schedule(
-            'selection-repair',
-            'programmatic-focus-selection-timeout',
-            fillStartCaretOnceFocusSettles,
-            { timing: 'timeout' }
-          );
-        }
-      } finally {
-        flushSharedEditorFocusedState(editor);
+        syncProgrammaticFocusSelection();
+        domPhaseScheduler.schedule(
+          'selection-repair',
+          'programmatic-focus-selection-microtask',
+          fillStartCaretOnceFocusSettles,
+          { timing: 'microtask' }
+        );
+        domPhaseScheduler.schedule(
+          'selection-repair',
+          'programmatic-focus-selection-timeout',
+          fillStartCaretOnceFocusSettles,
+          { timing: 'timeout' }
+        );
       }
     },
     [

@@ -64,6 +64,10 @@ import {
 } from '../../interfaces/editor';
 import { failInvariant } from '../../internal/fail-invariant';
 import {
+  asShadowElement,
+  isNonEditableAttribute,
+} from '../../internal/shadow-dom';
+import {
   closestShadowAware,
   containsShadowAware,
   type DOMElement,
@@ -157,6 +161,7 @@ import {
   clearEditableDOMSelection,
   documentOf,
   findDOMRootRuntime,
+  findFocusedNodeSelectionTarget,
   focusedElementOnPage,
   hasMountedDOMRoot,
   hasMountedDocumentView,
@@ -362,10 +367,13 @@ const focusEnclosingFrames = (el: Element) => {
 
 export const focusEditableElement = (editor: EditorType, el: HTMLElement) => {
   if (!focusEnclosingFrames(el)) return false;
-  setEditorFocused(editor, true);
+  setEditorFocused(editor, true, { sync: false });
   el.focus({ preventScroll: true });
-  if (isElementFocused(el)) return true;
-  setEditorFocused(editor, false);
+  if (isElementFocused(el)) {
+    setEditorFocused(editor, true);
+    return true;
+  }
+  setEditorFocused(editor, false, { sync: false });
   return false;
 };
 
@@ -1624,7 +1632,7 @@ const readTextToCaret = (editor: DOMEditor<any>, from: Point) => {
   const contents = range.cloneContents();
 
   for (const hidden of contents.querySelectorAll(
-    '[contenteditable="false"], [data-editor="true"]'
+    '[contenteditable="false" i], [data-editor="true"]'
   )) {
     hidden.remove();
   }
@@ -1766,20 +1774,27 @@ const isTargetInsideVoid = <
 const DOMEditorImpl: DOMEditorInterface = {
   blur: (editor) => {
     supersedeFocusRequest(editor);
-    setEditorFocused(editor, false);
+    setEditorFocused(editor, false, { sync: false });
 
     const el = DOMEditor.editable(editor);
     clearPageFocusRequestOwner(editor, el);
     const root = DOMEditor.resolveDocumentOrShadowRoot(editor);
 
-    if (!el || !root) return;
+    if (el && root) {
+      const focusElement =
+        findFocusedNodeSelectionTarget(el) ??
+        findDOMRootRuntime(el)?.nodeSelectionFocus() ??
+        null;
 
-    const focusElement = findDOMRootRuntime(el)?.nodeSelectionFocus();
+      if (focusElement && isElementFocused(focusElement)) {
+        focusElement.blur();
+      } else if (isElementFocused(el)) {
+        el.blur();
+      }
+    }
 
-    if (focusElement && isElementFocused(focusElement)) {
-      focusElement.blur();
-    } else if (isElementFocused(el)) {
-      el.blur();
+    if (!editor.read.view.isFocused()) {
+      setEditorFocused(editor, false);
     }
   },
 
@@ -2190,14 +2205,7 @@ const DOMEditorImpl: DOMEditorInterface = {
     // stepper arrow on a number input). (2018/05/04)
     // https://github.com/ianstormtaylor/slate/issues/1819
     try {
-      targetEl = (
-        isDOMElement(target)
-          ? target
-          : (target.parentElement ??
-            (target.parentNode?.nodeType === 11 && 'host' in target.parentNode
-              ? (target.parentNode as ShadowRoot).host
-              : null))
-      ) as HTMLElement;
+      targetEl = asShadowElement(target) as HTMLElement | null;
     } catch (error) {
       if (
         error instanceof Error &&
@@ -2224,7 +2232,8 @@ const DOMEditorImpl: DOMEditorInterface = {
     const isContentEditable =
       targetEl.isContentEditable ||
       (typeof targetEl.isContentEditable === 'boolean'
-        ? closestShadowAware(targetEl, '[contenteditable="false"]') === editorEl
+        ? closestShadowAware(targetEl, '[contenteditable="false" i]') ===
+          editorEl
         : closestShadowAware(targetEl, '[contenteditable]') === editorEl);
 
     return (
@@ -2265,15 +2274,9 @@ const DOMEditorImpl: DOMEditorInterface = {
     !getEditorViewState(editor, 'readOnly') &&
     !(
       isDOMNode(target) &&
-      closestShadowAware(
-        isDOMElement(target)
-          ? target
-          : (target.parentElement ??
-              (target.parentNode && 'host' in target.parentNode
-                ? (target.parentNode as ShadowRoot).host
-                : null)),
-        '[data-editor="true"]'
-      )?.getAttribute('contenteditable') === 'false'
+      isNonEditableAttribute(
+        closestShadowAware(asShadowElement(target), '[data-editor="true"]')
+      )
     ) &&
     isTargetInsideVoid(editor, target),
 
@@ -4132,7 +4135,7 @@ export const isTrackedMutation = (
   batch: MutationRecord[]
 ): boolean => {
   const { target } = mutation;
-  if (isDOMElement(target) && target.matches('[contentEditable="false"]')) {
+  if (isDOMElement(target) && isNonEditableAttribute(target)) {
     return false;
   }
 

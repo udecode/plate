@@ -687,7 +687,7 @@ export const useRuntimeBeforeInputEvents = ({
               event,
               webKitProbeActive,
               root,
-              window,
+              window: root.ownerDocument?.defaultView ?? window,
             })
           )
         ) {

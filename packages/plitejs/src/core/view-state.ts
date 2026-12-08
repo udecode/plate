@@ -450,8 +450,18 @@ export const setEditorCompositionPending = (
   recordPresentationComposing(editor);
 };
 
-export const setEditorFocused = (editor: Editor, focused: boolean) => {
-  setEditorViewStateFlag(editor, 'focused', focused);
+export const setEditorFocused = (
+  editor: Editor,
+  focused: boolean,
+  options?: Readonly<{ sync?: boolean }>
+) => {
+  const changed = setEditorViewStateFlag(editor, 'focused', focused);
+
+  if (options?.sync !== false) {
+    flushSharedEditorFocusedState(editor);
+  }
+
+  return changed;
 };
 
 const normalizeEditorMaxLength = (maxLength: number | undefined) => {
@@ -955,15 +965,16 @@ export type SharedViewStateSubscription =
   | EditorViewStateBucket
   | readonly EditorViewStateBucket[];
 
-type SharedViewStateHub = Readonly<{
-  any: Set<() => void>;
-  authored: Set<() => void>;
-  composing: Set<() => void>;
-  editor: Editor;
-  focused: Set<() => void>;
-  readOnly: Set<() => void>;
-  stop: () => void;
-}>;
+type SharedViewStateHub = {
+  readonly any: Set<() => void>;
+  readonly authored: Set<() => void>;
+  readonly composing: Set<() => void>;
+  readonly editor: Editor;
+  readonly focused: Set<() => void>;
+  notifiedFocused: boolean;
+  readonly readOnly: Set<() => void>;
+  readonly stop: () => void;
+};
 
 const SHARED_VIEW_STATE_HUBS = new WeakMap<object, SharedViewStateHub>();
 const SHARED_VIEW_STATE_HUBS_BY_OWNER = new WeakMap<
@@ -971,7 +982,15 @@ const SHARED_VIEW_STATE_HUBS_BY_OWNER = new WeakMap<
   Set<SharedViewStateHub>
 >();
 
-export const flushSharedEditorFocusedState = (editor: Editor) => {
+const isInactiveEditorLifetime = (editor: Editor) => {
+  const lifetime = getEditorLifetime(editor);
+
+  return lifetime === 'destroyed' || lifetime === 'released';
+};
+
+const flushSharedEditorFocusedState = (editor: Editor) => {
+  if (isInactiveEditorLifetime(editor)) return;
+
   const runtime = getEditorRuntime(editor);
   const owner = runtime.ownerRuntime ?? runtime;
   const hubs = SHARED_VIEW_STATE_HUBS_BY_OWNER.get(owner);
@@ -979,8 +998,15 @@ export const flushSharedEditorFocusedState = (editor: Editor) => {
   if (!hubs) return;
 
   for (const hub of [...hubs]) {
-    if (hub.focused.size === 0) continue;
+    if (isInactiveEditorLifetime(hub.editor)) {
+      continue;
+    }
 
+    const now = hub.editor.read.view.isFocused();
+
+    if (now === hub.notifiedFocused) continue;
+    hub.notifiedFocused = now;
+    if (hub.focused.size === 0) continue;
     notifyObservers(hub.editor, hub.focused, 'commit-listener', (notify) => {
       notify();
     });
@@ -1019,6 +1045,7 @@ export const subscribeSharedEditorViewState = <V extends Value>(
         notify();
       });
     };
+    let sharedHub: SharedViewStateHub | null = null;
     const stop = subscribeEditorViewState(editor, (change) => {
       notifyBucket(any);
       if (change === 'admission') {
@@ -1026,12 +1053,30 @@ export const subscribeSharedEditorViewState = <V extends Value>(
         notifyBucket(authored);
         return;
       }
-      notifyBucket(buckets[bucketForViewStateChange(change)]);
+      const bucket = bucketForViewStateChange(change);
+
+      if (bucket === 'focused' && sharedHub) {
+        const now = editor.read.view.isFocused();
+
+        if (now === sharedHub.notifiedFocused) return;
+        sharedHub.notifiedFocused = now;
+      }
+      notifyBucket(buckets[bucket]);
     });
 
     const owner = runtime.ownerRuntime ?? runtime;
 
-    hub = { any, authored, composing, editor, focused, readOnly, stop };
+    hub = {
+      any,
+      authored,
+      composing,
+      editor,
+      focused,
+      notifiedFocused: editor.read.view.isFocused(),
+      readOnly,
+      stop,
+    };
+    sharedHub = hub;
     SHARED_VIEW_STATE_HUBS.set(runtime, hub);
 
     const ownerHubs = SHARED_VIEW_STATE_HUBS_BY_OWNER.get(owner) ?? new Set();
@@ -1051,6 +1096,9 @@ export const subscribeSharedEditorViewState = <V extends Value>(
         ? [shared[kinds]]
         : [...new Set(kinds)].map((kind) => shared[kind]);
 
+  if (shared.focused.size === 0 && targets.includes(shared.focused)) {
+    shared.notifiedFocused = editor.read.view.isFocused();
+  }
   for (const target of targets) target.add(registration);
 
   let active = true;

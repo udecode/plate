@@ -5,10 +5,12 @@ import { isDOMElement, isDOMNode } from '../../dom';
 import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
 import {
   clearEditableDOMSelection,
+  findDOMRootRuntime,
   focusedElementOnPage,
   isInactivePageFocus,
 } from '../../dom/plugin/dom-root-runtime';
 import { closestShadowAware } from '../../dom/utils/dom';
+import { isNonEditableAttribute } from '../../internal/shadow-dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { writePliteViewSelection } from '../view-selection';
@@ -18,7 +20,11 @@ import {
 } from './editable-dom-runtime';
 import type { EditableInputController } from './input-controller';
 import { setEditableSelectionOrigin } from './input-state';
-import { classifyEditableTarget } from './interaction-owner';
+import {
+  classifyEditableTarget,
+  classifyEditorEditableTarget,
+  type EditableTarget,
+} from './interaction-owner';
 import { eventTargetToElement } from './root-interaction-resolver';
 import {
   dispatchCommand,
@@ -86,6 +92,15 @@ export const resolveEditableClickTarget = (
   }
 };
 
+const isNonSelectableClassifiedTarget = (classified: EditableTarget): boolean =>
+  classified.kind === 'outside' ||
+  classified.kind === 'external-text' ||
+  classified.kind === 'nested-editor' ||
+  classified.kind === 'control' ||
+  classified.kind === 'chrome-ignore' ||
+  ((classified.kind === 'chrome' || classified.kind === 'editor') &&
+    classified.selectable === false);
+
 export const isNonSelectableControlOrChrome = (
   target: EventTarget | null,
   editorElement?: HTMLElement | null
@@ -99,16 +114,21 @@ export const isNonSelectableControlOrChrome = (
 
   if (!root) return false;
 
-  const classified = classifyEditableTarget(root, target);
+  return isNonSelectableClassifiedTarget(classifyEditableTarget(root, target));
+};
 
-  return (
-    classified.kind === 'outside' ||
-    classified.kind === 'external-text' ||
-    classified.kind === 'nested-editor' ||
-    classified.kind === 'control' ||
-    classified.kind === 'chrome-ignore' ||
-    ((classified.kind === 'chrome' || classified.kind === 'editor') &&
-      classified.selectable === false)
+const isNonSelectableForEditor = (
+  editor: ReactRuntimeEditor,
+  target: EventTarget | null
+): boolean => {
+  const element = eventTargetToElement(target);
+
+  if (!element || !findDOMRootRuntime(element)) {
+    return false;
+  }
+
+  return isNonSelectableClassifiedTarget(
+    classifyEditorEditableTarget(editor, target)
   );
 };
 
@@ -116,7 +136,7 @@ export const resolveEditableVoidClickTarget = (
   editor: ReactRuntimeEditor,
   target: EventTarget
 ) => {
-  if (isNonSelectableControlOrChrome(target)) {
+  if (isNonSelectableForEditor(editor, target)) {
     return null;
   }
 
@@ -187,7 +207,7 @@ export const resolveEditableSelectableOwnerClickTarget = (
   editor: ReactRuntimeEditor,
   target: EventTarget
 ) => {
-  if (!isDOMNode(target) || isNonSelectableControlOrChrome(target)) {
+  if (!isDOMNode(target) || isNonSelectableForEditor(editor, target)) {
     return null;
   }
 
@@ -197,7 +217,7 @@ export const resolveEditableSelectableOwnerClickTarget = (
     '[contenteditable]'
   );
 
-  if (contentEditableOwner?.getAttribute('contenteditable') !== 'false') {
+  if (!isNonEditableAttribute(contentEditableOwner)) {
     return null;
   }
 
@@ -236,7 +256,7 @@ export const preferModelSelectionForVoidTarget = ({
   inputController: EditableInputController;
   target: EventTarget | null;
 }) => {
-  if (!isDOMNode(target) || isNonSelectableControlOrChrome(target)) {
+  if (!isDOMNode(target) || isNonSelectableForEditor(editor, target)) {
     return false;
   }
 

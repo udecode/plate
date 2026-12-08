@@ -1,6 +1,122 @@
 export const FOREIGN_CONTENTEDITABLE_SELECTOR =
   '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
 
+const ELEMENT_NODE = 1;
+const DOCUMENT_FRAGMENT_NODE = 11;
+
+export const asShadowElement = (
+  target: EventTarget | null | undefined
+): Element | null => {
+  if (!target || typeof target !== 'object' || !('nodeType' in target)) {
+    return null;
+  }
+
+  const node = target as Node;
+
+  if (node.nodeType === ELEMENT_NODE) return node as Element;
+  if (node.parentElement) return node.parentElement;
+
+  const parent = node.parentNode;
+
+  return parent &&
+    parent.nodeType === DOCUMENT_FRAGMENT_NODE &&
+    'host' in parent
+    ? (parent as ShadowRoot).host
+    : null;
+};
+
+export const parentAcrossShadow = (element: Element): Element | null => {
+  if (element.parentElement) return element.parentElement;
+
+  const parent = element.parentNode;
+
+  if (
+    parent &&
+    parent.nodeType === DOCUMENT_FRAGMENT_NODE &&
+    'host' in parent
+  ) {
+    return (parent as ShadowRoot).host;
+  }
+
+  const rootNode = element.getRootNode();
+
+  return rootNode.nodeType === DOCUMENT_FRAGMENT_NODE && 'host' in rootNode
+    ? (rootNode as ShadowRoot).host
+    : null;
+};
+
+export const isNonEditableAttribute = (
+  element: Element | null | undefined
+): boolean =>
+  element?.getAttribute('contenteditable')?.toLowerCase() === 'false';
+
+export const hasDirectOwnedEditorNode = (container: Element): boolean => {
+  if (container.hasAttribute('data-editor-node')) return true;
+  if (!container.querySelector('[data-editor]')) {
+    return container.querySelector('[data-editor-node]') !== null;
+  }
+
+  for (const editorNode of container.querySelectorAll('[data-editor-node]')) {
+    let parent = parentAcrossShadow(editorNode);
+    let insideNestedEditor = false;
+
+    while (parent && parent !== container) {
+      if (parent.hasAttribute('data-editor')) {
+        insideNestedEditor = true;
+        break;
+      }
+      parent = parentAcrossShadow(parent);
+    }
+
+    if (!insideNestedEditor) return true;
+  }
+
+  return false;
+};
+
+/**
+ * Finds the nearest foreign `contenteditable` ancestor strictly inside `root`,
+ * ignoring wrappers that enclose `root`'s own `[data-editor-node]` children
+ * (such as custom checklist items) and stopping at nested `[data-editor]` roots.
+ */
+export const findForeignContentEditable = (
+  root: Element | null | undefined,
+  target: EventTarget | null | undefined
+): Element | null => {
+  let current = asShadowElement(target);
+  let sawOwnedEditorNode = false;
+  let candidate: Element | null = null;
+
+  while (current && current !== root) {
+    if (current.hasAttribute('data-editor')) {
+      return null;
+    }
+
+    if (!candidate) {
+      if (current.hasAttribute('data-editor-node')) {
+        sawOwnedEditorNode = true;
+      }
+
+      const ceLower = current.getAttribute('contenteditable')?.toLowerCase();
+
+      if (
+        ceLower !== undefined &&
+        ceLower !== 'false' &&
+        ceLower !== 'inherit' &&
+        !sawOwnedEditorNode &&
+        !hasDirectOwnedEditorNode(current)
+      ) {
+        candidate = current;
+        if (!root) return candidate;
+      }
+    }
+
+    current = parentAcrossShadow(current);
+  }
+
+  return !root || current === root ? candidate : null;
+};
+
 /**
  * Retrieves the deepest active element in the DOM, considering nested shadow DOMs.
  */

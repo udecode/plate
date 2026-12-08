@@ -13,7 +13,7 @@ import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import { endCutSession } from '../../core/moved-anchors';
 import { hasNonWritableAt } from '../../core/non-writable';
 import { checkTransfer } from '../../core/transfer';
-import { isDOMElement, isDOMNode, isDOMText } from '../../dom';
+import { isDOMElement, isDOMNode } from '../../dom';
 import {
   type DOMCoverageSession,
   domCommands,
@@ -45,6 +45,7 @@ import {
 import { getDragAutoScrollTarget } from '../../dom/plugin/dom-drag-scroll';
 import { writeViewSelectionPart } from '../../dom/plugin/dom-editor';
 import {
+  closestShadowAware,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
   isDOMInputOrTextArea,
 } from '../../dom/utils/dom';
@@ -60,6 +61,10 @@ import {
   takeDragSession,
 } from '../../dom/utils/drag-session';
 import type { AnyEditor } from '../../interfaces/editor';
+import {
+  asShadowElement,
+  hasDirectOwnedEditorNode,
+} from '../../internal/shadow-dom';
 import { getPliteNodePathFromDOMElement } from '../hooks/use-plite-node-ref';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import {
@@ -145,7 +150,8 @@ const NON_DRAG_ARIA_CONTROL_SELECTOR =
 const isTextOrFormControl = (element: Element) =>
   isDOMInputOrTextArea(element) ||
   element.localName === 'select' ||
-  element.matches(FOREIGN_CONTENTEDITABLE_SELECTOR) ||
+  (element.matches(FOREIGN_CONTENTEDITABLE_SELECTOR) &&
+    !hasDirectOwnedEditorNode(element)) ||
   element.matches(NON_DRAG_ARIA_CONTROL_SELECTOR);
 
 const canVoidControlHandleDrag = ({
@@ -163,7 +169,8 @@ const canVoidControlHandleDrag = ({
 }) => {
   if (isTextOrFormControl(element)) return false;
 
-  const voidHost = element.closest(
+  const voidHost = closestShadowAware(
+    element,
     '[data-editor-node][data-editor-void="true"]'
   );
 
@@ -222,12 +229,8 @@ const resolveDragTarget = (editor: ReactRuntimeEditor, target: EventTarget) => {
     return null;
   }
 
-  const targetElement = isDOMText(target)
-    ? target.parentElement
-    : isDOMElement(target)
-      ? target
-      : null;
-  const pliteHost = targetElement?.closest('[data-editor-node]');
+  const targetElement = asShadowElement(target);
+  const pliteHost = closestShadowAware(targetElement, '[data-editor-node]');
   const path = isDOMElement(pliteHost)
     ? getPliteNodePathFromDOMElement(pliteHost)
     : null;
@@ -259,23 +262,19 @@ const resolveTextDropRangeFromEvent = (
   editor: ReactRuntimeEditor,
   event: DragEvent<HTMLDivElement>
 ) => {
-  const target = resolveDragTarget(
-    editor,
-    resolveEditableEventTarget(event).target ?? event.target
-  );
+  const resolvedTarget =
+    resolveEditableEventTarget(event).target ?? event.target;
+  const target = resolveDragTarget(editor, resolvedTarget);
 
   if (!target || !TextApi.isText(target.node)) {
     return null;
   }
 
-  const targetElement = isDOMText(event.nativeEvent.target)
-    ? event.nativeEvent.target.parentElement
-    : isDOMElement(event.nativeEvent.target)
-      ? event.nativeEvent.target
-      : null;
-  const textHost = targetElement?.closest<HTMLElement>(
+  const targetElement = asShadowElement(resolvedTarget);
+  const textHost = closestShadowAware(
+    targetElement,
     '[data-editor-node="text"]'
-  );
+  ) as HTMLElement | null;
 
   if (!textHost) {
     return null;

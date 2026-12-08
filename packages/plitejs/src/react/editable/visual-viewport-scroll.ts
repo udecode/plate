@@ -338,17 +338,20 @@ export const attachEditableVisualViewportResizeListener = ({
     };
   };
 
-  let boundDoc = rootRef.current?.ownerDocument ?? targetDocument;
+  let boundDoc: Document | null =
+    rootRef.current?.ownerDocument ??
+    (subscribeRootChange ? null : targetDocument);
 
-  detachCurrent = bind(boundDoc);
+  detachCurrent = boundDoc ? bind(boundDoc) : null;
 
   const unsubscribeRootChange = subscribeRootChange?.(() => {
-    const nextDoc = rootRef.current?.ownerDocument ?? targetDocument;
+    const nextDoc = rootRef.current?.ownerDocument ?? null;
 
     if (nextDoc === boundDoc) return;
     detachCurrent?.();
+    detachCurrent = null;
     boundDoc = nextDoc;
-    detachCurrent = bind(boundDoc);
+    detachCurrent = boundDoc ? bind(boundDoc) : null;
   });
 
   return () => {

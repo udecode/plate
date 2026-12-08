@@ -1,4 +1,5 @@
 import { DEFAULT_CLIPBOARD_FORMAT_KEY } from '../../internal/clipboard-format-key';
+import { isNonEditableAttribute } from '../../internal/shadow-dom';
 
 /**
  * Types.
@@ -232,7 +233,7 @@ const getEditableChildAndIndex = (
   while (
     isDOMComment(child) ||
     (isDOMElement(child) && child.childNodes.length === 0) ||
-    (isDOMElement(child) && child.getAttribute('contenteditable') === 'false')
+    (isDOMElement(child) && isNonEditableAttribute(child))
   ) {
     if (triedForward && triedBackward) {
       break;

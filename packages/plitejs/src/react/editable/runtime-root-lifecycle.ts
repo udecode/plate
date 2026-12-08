@@ -26,10 +26,7 @@ import {
   getEditableInputTimestamp,
 } from './input-controller';
 import { attachEditableGlobalDragLifecycleListeners } from './input-router';
-import {
-  flushSharedEditorFocusedState,
-  setEditorFocused,
-} from './runtime-editor-api';
+import { setEditorFocused } from './runtime-editor-api';
 import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 import { attachEditableVisualViewportResizeListener } from './visual-viewport-scroll';
 
@@ -81,7 +78,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       // Keep the sibling's native selection, but release this view's focus.
       if (ReactEditor.isFocused(editor)) {
         setEditorFocused(editor, false);
-        flushSharedEditorFocusedState(editor);
       }
       return undefined;
     }
@@ -118,7 +114,6 @@ export const attachEditableOutsideFocusBoundaryListener = ({
     }
 
     setEditorFocused(editor, false);
-    flushSharedEditorFocusedState(editor);
 
     if (holdsReadOnlyCaret) {
       clearCaretUnlessHeldElsewhere(editor);
@@ -191,6 +186,10 @@ export const attachEditableOutsideFocusBoundaryListener = ({
       return;
     }
 
+    if (subscribeRootChange) {
+      return;
+    }
+
     const fallbackMouseDown = (event: MouseEvent) => {
       const rootElement = rootRef.current;
 
@@ -248,20 +247,25 @@ const attachRebindingGlobalDragLifecycleListeners = ({
   subscribeRootChange?: (listener: () => void) => () => void;
   targetDocument: Document;
 }) => {
-  let boundDoc = rootRef.current?.ownerDocument ?? targetDocument;
-  let detachCurrent: (() => void) | null =
-    attachEditableGlobalDragLifecycleListeners({
-      editor,
-      state,
-      targetDocument: boundDoc,
-    });
+  let boundDoc: Document | null =
+    rootRef.current?.ownerDocument ??
+    (subscribeRootChange ? null : targetDocument);
+  let detachCurrent: (() => void) | null = boundDoc
+    ? attachEditableGlobalDragLifecycleListeners({
+        editor,
+        state,
+        targetDocument: boundDoc,
+      })
+    : null;
 
   const unsubscribeRootChange = subscribeRootChange?.(() => {
-    const nextDoc = rootRef.current?.ownerDocument ?? targetDocument;
+    const nextDoc = rootRef.current?.ownerDocument ?? null;
 
     if (nextDoc === boundDoc) return;
     detachCurrent?.();
+    detachCurrent = null;
     boundDoc = nextDoc;
+    if (!boundDoc) return;
     detachCurrent = attachEditableGlobalDragLifecycleListeners({
       editor,
       state,

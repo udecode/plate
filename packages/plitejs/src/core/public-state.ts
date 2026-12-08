@@ -142,7 +142,6 @@ export {
 export { lookupElementId, seedUniqueMaps } from './unique-directory';
 export {
   flushEditorViewState,
-  flushSharedEditorFocusedState,
   getActiveCaretRoot,
   getEditorMaxLength,
   getEditorViewState,

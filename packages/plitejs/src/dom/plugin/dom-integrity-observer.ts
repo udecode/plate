@@ -1,3 +1,4 @@
+import { asShadowElement } from '../../internal/shadow-dom';
 import {
   closestShadowAware,
   containsShadowAware,
@@ -92,14 +93,11 @@ const TEXT_NODE = 3;
 const isElement = (node: Node): node is Element =>
   node.nodeType === ELEMENT_NODE;
 
-const closestElement = (node: Node) =>
-  isElement(node) ? node : node.parentElement;
-
 const nonEditableOwnerOf = (mutation: MutationRecord) => {
-  const targetElement = closestElement(mutation.target);
+  const targetElement = asShadowElement(mutation.target);
 
   return targetElement
-    ? closestShadowAware(targetElement, '[contenteditable="false"]')
+    ? closestShadowAware(targetElement, '[contenteditable="false" i]')
     : null;
 };
 
@@ -111,7 +109,7 @@ const isInsideOwnedRoot = (
 ): boolean => {
   if (seen.has(mutation)) return false;
   seen.add(mutation);
-  const targetElement = closestElement(mutation.target);
+  const targetElement = asShadowElement(mutation.target);
   const nonEditableOwner = nonEditableOwnerOf(mutation);
 
   if (nonEditableOwner && nonEditableOwner !== root) return false;
@@ -155,7 +153,7 @@ const PAGINATION_VIEW_ATTRIBUTES = new Set([
 ]);
 
 const isRootChromeNode = (node: Node) => {
-  const element = closestElement(node);
+  const element = asShadowElement(node);
 
   return (
     !!element &&
@@ -422,6 +420,8 @@ export class DOMIntegrityObserver {
 
   private observer: MutationObserver | null = null;
 
+  private observerDocument: Document | null = null;
+
   private readonly options: Required<
     Pick<DOMIntegrityObserverOptions, 'maxRepairPassesPerFrame'>
   > &
@@ -462,6 +462,7 @@ export class DOMIntegrityObserver {
     if (this.root) observeDOMTextFlowRoot(this.root, null);
     this.observer?.disconnect();
     this.observer = null;
+    this.observerDocument = null;
     this.root = null;
     this.pendingMutations = [];
     this.heldRecords = [];
@@ -564,11 +565,18 @@ export class DOMIntegrityObserver {
   }
 
   setRoot(root: HTMLElement | null) {
-    if (this.root === root && this.observer) return;
+    if (
+      this.root === root &&
+      this.observer &&
+      this.observerDocument === (root?.ownerDocument ?? null)
+    ) {
+      return;
+    }
 
     if (this.root) observeDOMTextFlowRoot(this.root, null);
     this.observer?.disconnect();
     this.observer = null;
+    this.observerDocument = null;
     this.pendingMutations = [];
     this.heldRecords = [];
     this.deferredHostCommitEvidence = [];
@@ -697,7 +705,13 @@ export class DOMIntegrityObserver {
 
     if (!root || !MutationObserverConstructor) return;
 
+    if (this.observer && this.observerDocument !== root.ownerDocument) {
+      this.observer.disconnect();
+      this.observer = null;
+    }
+
     this.observer ??= new MutationObserverConstructor(this.handleMutations);
+    this.observerDocument = root.ownerDocument;
     this.observer.observe(root, OBSERVER_OPTIONS);
     observeDOMTextFlowRoot(root, () => this.flushRecords());
   }
