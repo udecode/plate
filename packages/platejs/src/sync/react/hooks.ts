@@ -6,8 +6,14 @@ import {
   useSyncRemoteCursor as useRuntimeSyncRemoteCursor,
   useSyncRemoteCursorGeometry as useRuntimeSyncRemoteCursorGeometry,
   useSyncRemoteCursorIds as useRuntimeSyncRemoteCursorIds,
+  useSyncRemoteFollowerIds as useRuntimeSyncRemoteFollowerIds,
   useSyncRemotePointer as useRuntimeSyncRemotePointer,
   useSyncRemotePointerIds as useRuntimeSyncRemotePointerIds,
+  useSyncRemoteReservation as useRuntimeSyncRemoteReservation,
+  useSyncRemoteReservationIds as useRuntimeSyncRemoteReservationIds,
+  useSyncRemoteSpotlightIds as useRuntimeSyncRemoteSpotlightIds,
+  useSyncRemoteViewport as useRuntimeSyncRemoteViewport,
+  useSyncRemoteViewportIds as useRuntimeSyncRemoteViewportIds,
   useSyncStatus as useRuntimeSyncStatus,
 } from 'plitejs/sync/react';
 import type { RefObject } from 'react';
@@ -24,6 +30,8 @@ import type {
   SyncKeptItem,
   SyncRemoteCursor,
   SyncRemotePointer,
+  SyncRemoteReservation,
+  SyncRemoteViewport,
   SyncStatus,
 } from '../index';
 
@@ -157,4 +165,97 @@ export function useSyncRemotePointer(
     editor: resolved,
     ...(options?.surface === undefined ? {} : { surface: options.surface }),
   });
+}
+
+/** Options for `useSyncRemoteViewportIds`, `useSyncRemoteViewport`, and `useSyncRemoteSpotlightIds`. */
+export type UseSyncRemoteViewportOptions = Readonly<{
+  editor?: AnyEditor | null;
+  /** Optional surface filter (exact match against `viewport.surface`; omit for all surfaces). */
+  surface?: string;
+}>;
+
+/**
+ * Subscribes to the sorted list of remote peer IDs advertising an active
+ * collaborative viewport (optionally filtered to `surface`), using `editor`
+ * or the enclosing `<EditorRoot>` / `<EditorController>`.
+ */
+export function useSyncRemoteViewportIds(
+  options?: UseSyncRemoteViewportOptions
+): readonly string[] {
+  const resolved = useResolvedSyncEditor(options?.editor);
+
+  return useRuntimeSyncRemoteViewportIds({
+    editor: resolved,
+    ...(options?.surface === undefined ? {} : { surface: options.surface }),
+  });
+}
+
+/**
+ * Subscribes to one remote collaborator's collaborative viewport identified by
+ * `peer` (optionally restricted to `surface`) on `editor` or the enclosing
+ * `<EditorRoot>` / `<EditorController>`.
+ */
+export function useSyncRemoteViewport(
+  peer: string,
+  options?: UseSyncRemoteViewportOptions
+): SyncRemoteViewport | null {
+  const resolved = useResolvedSyncEditor(options?.editor);
+
+  return useRuntimeSyncRemoteViewport(peer, {
+    editor: resolved,
+    ...(options?.surface === undefined ? {} : { surface: options.surface }),
+  });
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs with `viewport.spotlight === true`
+ * (optionally filtered to `surface`).
+ */
+export function useSyncRemoteSpotlightIds(
+  options?: UseSyncRemoteViewportOptions
+): readonly string[] {
+  const resolved = useResolvedSyncEditor(options?.editor);
+
+  return useRuntimeSyncRemoteSpotlightIds({
+    editor: resolved,
+    ...(options?.surface === undefined ? {} : { surface: options.surface }),
+  });
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs currently following `targetPeer`
+ * (defaults to the local peer's own `status.peer` ID).
+ */
+export function useSyncRemoteFollowerIds(
+  targetPeer?: string,
+  editor?: AnyEditor | null
+): readonly string[] {
+  const resolved = useResolvedSyncEditor(editor);
+
+  return useRuntimeSyncRemoteFollowerIds(targetPeer, resolved);
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs holding an active
+ * server-verified soft block/range reservation.
+ */
+export function useSyncRemoteReservationIds(
+  editor?: AnyEditor | null
+): readonly string[] {
+  const resolved = useResolvedSyncEditor(editor);
+
+  return useRuntimeSyncRemoteReservationIds(resolved);
+}
+
+/**
+ * Subscribes to one remote peer's active server-verified soft block/range
+ * reservation without waking on scroll, pointer, or selection changes.
+ */
+export function useSyncRemoteReservation(
+  peer: string,
+  editor?: AnyEditor | null
+): SyncRemoteReservation | null {
+  const resolved = useResolvedSyncEditor(editor);
+
+  return useRuntimeSyncRemoteReservation(peer, resolved);
 }

@@ -194,7 +194,6 @@
     ],
     "packages/plitejs/src/sync/plugin.ts": ["registerSyncTestDrivers"],
     "packages/plitejs/src/sync/wire/multi-tab-mux.ts": ["encodeMuxOpen"],
-    "packages/plitejs/src/sync/wire/presence.ts": ["SYNC_MAX_PRESENCE_BYTES"],
     "packages/plitejs/src/sync/wire/transport.ts": ["readServerMessage"],
     "packages/plitejs/src/transforms-text/insert-text.ts": ["createTypedText"],
     "packages/plitejs/src/utils/node-keys.ts": ["MAX_DEFERRED_NODE_KEY_STEPS"],

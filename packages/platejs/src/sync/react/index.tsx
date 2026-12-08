@@ -1,13 +1,20 @@
 export {
   type UseSyncRemoteCursorGeometryOptions,
   type UseSyncRemotePointerOptions,
+  type UseSyncRemoteViewportOptions,
   useSyncApi,
   useSyncKept,
   useSyncRemoteCursor,
   useSyncRemoteCursorGeometry,
   useSyncRemoteCursorIds,
+  useSyncRemoteFollowerIds,
   useSyncRemotePointer,
   useSyncRemotePointerIds,
+  useSyncRemoteReservation,
+  useSyncRemoteReservationIds,
+  useSyncRemoteSpotlightIds,
+  useSyncRemoteViewport,
+  useSyncRemoteViewportIds,
   useSyncStatus,
 } from './hooks';
 export { SyncReactPlugin } from './SyncReactPlugin';

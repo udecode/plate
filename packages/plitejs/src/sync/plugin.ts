@@ -47,7 +47,12 @@ import {
   SyncOpenCancelledError,
 } from './client/client';
 import type { OutboxStore } from './client/outbox';
-import type { SyncRemoteCursor, SyncRemotePointer } from './client/presence';
+import type {
+  SyncRemoteCursor,
+  SyncRemotePointer,
+  SyncRemoteReservation,
+  SyncRemoteViewport,
+} from './client/presence';
 import {
   refused,
   type SyncKeptAction,
@@ -67,11 +72,15 @@ import {
 } from './wire/delegated';
 import { createMemoryLocks, getBoundStorageLocks } from './wire/locks';
 import {
+  readPresenceFollowPeerId,
   readPresenceMeta,
   readPresencePointer,
+  readPresenceViewport,
   samePresencePointer,
+  samePresenceViewport,
   type SyncPresenceMeta,
   type SyncPresencePointer,
+  type SyncPresenceViewport,
 } from './wire/presence';
 import type { SyncDocumentSnapshot, SyncRoomEvent } from './wire/protocol';
 import type { StorageAdapter } from './wire/storage-adapter';
@@ -133,6 +142,8 @@ export type SyncStatus = Readonly<{
   access?: SyncAccess;
   /** Whether the active room grant allows accepting or rejecting suggestions. */
   decide?: boolean;
+  /** Server-assigned peer ID for this live connection, set on `welcome`. */
+  peer?: string;
   /** True when an in-flight batch went unanswered and has not yet settled. */
   stalled: boolean;
   /** Unconfirmed local batches across this session's own and adopted outboxes. */
@@ -181,14 +192,32 @@ export type SyncApi = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   /** Returns all active remote cursors projected onto the current document. */
   remoteCursors: () => readonly SyncRemoteCursor[];
+  /** Returns the sorted list of remote peer IDs currently following `targetPeer` (defaults to local peer). */
+  remoteFollowerIds: (targetPeer?: string) => readonly string[];
   /** Returns the active spatial pointer for `peer`, or `null` if absent or on a different `surface`. */
   remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
   /** Returns all active remote spatial pointers (or only those on `surface` when provided). */
   remotePointers: (surface?: string) => readonly SyncRemotePointer[];
+  /** Returns the active server-verified soft reservation for `peer`, or `null` if absent. */
+  remoteReservation: (peer: string) => SyncRemoteReservation | null;
+  /** Returns all active server-verified soft reservations in the room. */
+  remoteReservations: () => readonly SyncRemoteReservation[];
+  /** Returns the sorted list of remote peer IDs with active `viewport.spotlight === true` (optionally filtered to `surface`). */
+  remoteSpotlightIds: (surface?: string) => readonly string[];
+  /** Returns the active collaborative viewport for `peer`, or `null` if absent or on a different `surface`. */
+  remoteViewport: (peer: string, surface?: string) => SyncRemoteViewport | null;
+  /** Returns all active remote collaborative viewports (or only those on `surface` when provided). */
+  remoteViewports: (surface?: string) => readonly SyncRemoteViewport[];
   /** Reconnects with a fresh token, or reruns a failed open. No-op on `'epoch'`/`'ahead'`/`'invalid'` stops. */
   restart: () => void;
   /** Switches this sync client offline (`false`) or online (`true`). */
   setOnline: (online: boolean) => void;
+  /**
+   * Advertises a 1-hop `followPeerId` target in this peer's ephemeral presence,
+   * or clears it with `null`. Throws `TypeError` on invalid peer IDs, `RangeError`
+   * on self-follow, and refuses read-only document or authored preview views.
+   */
+  setPresenceFollow: (peer: string | null) => void;
   /**
    * Advertises bounded ephemeral JSON metadata (`<= 256 B`) with this peer's
    * presence, or clears it with `null`. Throws `TypeError` on invalid or
@@ -203,6 +232,12 @@ export type SyncApi = Readonly<{
    * read-only document, preview, or propose-only views.
    */
   setPresencePointer: (pointer: SyncPresencePointer | null) => void;
+  /**
+   * Advertises a collaborative viewport (`{ x?, y?, width?, height?, zoom?, anchorBlockId?, root?, surface?, spotlight? }`)
+   * with this peer's ephemeral presence, or clears it with `null`. Throws `TypeError`
+   * on invalid fields and refuses read-only document or authored preview views.
+   */
+  setPresenceViewport: (viewport: SyncPresenceViewport | null) => void;
   /** Returns the current connection and outbox status snapshot. */
   status: () => SyncStatus;
   /**
@@ -218,6 +253,11 @@ export type SyncApi = Readonly<{
   subscribeRemoteCursors: (listener: () => void) => () => void;
   /** Subscribes to changes in remote collaborator spatial pointers (optionally filtered to `surface`). */
   subscribeRemotePointers: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  /** Subscribes to changes in remote collaborative viewports (optionally filtered to `surface`). */
+  subscribeRemoteViewports: (
     listener: () => void,
     surface?: string
   ) => () => void;
@@ -239,14 +279,27 @@ export type SyncController = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
+  remoteFollowerIds: (targetPeer?: string) => readonly string[];
   remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
   remotePointerIds: (surface?: string) => readonly string[];
   remotePointers: (surface?: string) => readonly SyncRemotePointer[];
+  remoteReservation: (peer: string) => SyncRemoteReservation | null;
+  remoteReservationIds: () => readonly string[];
+  remoteReservations: () => readonly SyncRemoteReservation[];
+  remoteSpotlightIds: (surface?: string) => readonly string[];
+  remoteViewport: (peer: string, surface?: string) => SyncRemoteViewport | null;
+  remoteViewportIds: (surface?: string) => readonly string[];
+  remoteViewports: (surface?: string) => readonly SyncRemoteViewport[];
   restart: (view: AnyEditor) => void;
   setOnline: (online: boolean, view: AnyEditor) => void;
+  setPresenceFollow: (peer: string | null, view: AnyEditor) => void;
   setPresenceMeta: (meta: SyncPresenceMeta | null, view: AnyEditor) => void;
   setPresencePointer: (
     pointer: SyncPresencePointer | null,
+    view: AnyEditor
+  ) => void;
+  setPresenceViewport: (
+    viewport: SyncPresenceViewport | null,
     view: AnyEditor
   ) => void;
   status: () => SyncStatus;
@@ -255,6 +308,10 @@ export type SyncController = Readonly<{
   subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
   subscribeRemoteCursors: (listener: () => void) => () => void;
+  subscribeRemoteFollowerIds: (
+    targetPeer: string,
+    listener: () => void
+  ) => () => void;
   subscribeRemotePointer: (
     peer: string,
     listener: () => void,
@@ -268,7 +325,30 @@ export type SyncController = Readonly<{
     listener: () => void,
     surface?: string
   ) => () => void;
+  subscribeRemoteReservation: (
+    peer: string,
+    listener: () => void
+  ) => () => void;
+  subscribeRemoteReservationIds: (listener: () => void) => () => void;
+  subscribeRemoteReservations: (listener: () => void) => () => void;
   subscribeRemoteSelection: (peer: string, listener: () => void) => () => void;
+  subscribeRemoteSpotlightIds: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteViewport: (
+    peer: string,
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteViewportIds: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteViewports: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
   subscribeStatus: (listener: () => void) => () => void;
   whenSynced: () => Promise<void>;
 }>;
@@ -284,6 +364,8 @@ export const getActiveSyncController = (
 const EMPTY_KEPT: readonly SyncKeptItem[] = Object.freeze([]);
 const EMPTY_CURSORS: readonly SyncRemoteCursor[] = Object.freeze([]);
 const EMPTY_POINTERS: readonly SyncRemotePointer[] = Object.freeze([]);
+const EMPTY_VIEWPORTS: readonly SyncRemoteViewport[] = Object.freeze([]);
+const EMPTY_RESERVATIONS: readonly SyncRemoteReservation[] = Object.freeze([]);
 const EMPTY_IDS: readonly string[] = Object.freeze([]);
 
 /** @internal */
@@ -306,6 +388,7 @@ const statusOfClient = (client: SyncClient): SyncStatus => {
   const s = client.state();
   const base = {
     ...(s.access === undefined ? {} : { access: s.access, decide: s.decide }),
+    ...(s.peer === undefined ? {} : { peer: s.peer }),
     stalled: s.stalled,
     unsent: s.unsent,
     version: s.version,
@@ -338,6 +421,7 @@ const sameStatus = (left: SyncStatus, right: SyncStatus): boolean =>
   left.stoppedReason === right.stoppedReason &&
   left.access === right.access &&
   left.decide === right.decide &&
+  left.peer === right.peer &&
   left.stalled === right.stalled &&
   left.unsent === right.unsent &&
   left.version === right.version;
@@ -360,11 +444,24 @@ export const createViewSyncApi = (
     recover: () => getController().recover(editor),
     remoteCursor: (peer) => getController().remoteCursor(peer),
     remoteCursors: () => getController().remoteCursors(),
+    remoteFollowerIds: (targetPeer) =>
+      getController().remoteFollowerIds(targetPeer),
     remotePointer: (peer, surface) =>
       getController().remotePointer(peer, surface),
     remotePointers: (surface) => getController().remotePointers(surface),
+    remoteReservation: (peer) => getController().remoteReservation(peer),
+    remoteReservations: () => getController().remoteReservations(),
+    remoteSpotlightIds: (surface) =>
+      getController().remoteSpotlightIds(surface),
+    remoteViewport: (peer, surface) =>
+      getController().remoteViewport(peer, surface),
+    remoteViewports: (surface) => getController().remoteViewports(surface),
     restart: () => getController().restart(editor),
     setOnline: (online) => getController().setOnline(online, editor),
+    setPresenceFollow: (peer) => {
+      assertCanPublishViewportPresence(editor, 'sync.setPresenceFollow');
+      getController().setPresenceFollow(peer, editor);
+    },
     setPresenceMeta: (meta) => {
       assertCanPublishPresenceMeta(editor, 'sync.setPresenceMeta');
       getController().setPresenceMeta(meta, editor);
@@ -373,6 +470,10 @@ export const createViewSyncApi = (
       assertCanPublishPresenceMeta(editor, 'sync.setPresencePointer');
       getController().setPresencePointer(pointer, editor);
     },
+    setPresenceViewport: (viewport) => {
+      assertCanPublishViewportPresence(editor, 'sync.setPresenceViewport');
+      getController().setPresenceViewport(viewport, editor);
+    },
     status: () => getController().status(),
     subscribeEvent: (listener) => getController().subscribeEvent(listener),
     subscribeKept: (listener) => getController().subscribeKept(listener),
@@ -380,6 +481,8 @@ export const createViewSyncApi = (
       getController().subscribeRemoteCursors(listener),
     subscribeRemotePointers: (listener, surface) =>
       getController().subscribeRemotePointers(listener, surface),
+    subscribeRemoteViewports: (listener, surface) =>
+      getController().subscribeRemoteViewports(listener, surface),
     subscribeStatus: (listener) => getController().subscribeStatus(listener),
     whenSynced: () => getController().whenSynced(),
   });
@@ -403,6 +506,15 @@ const assertCanPublishPresenceMeta = (
     isAuthoredPreview(view) ||
     isProposeOnlyView(view)
   ) {
+    refuseWritePolicy(operation);
+  }
+};
+
+const assertCanPublishViewportPresence = (
+  view: AnyEditor,
+  operation: string
+): void => {
+  if (isDocumentView(view) || isAuthoredPreview(view)) {
     refuseWritePolicy(operation);
   }
 };
@@ -490,23 +602,41 @@ export const sync = (options: SyncPluginOptions) => {
           remoteCursor: () => null,
           remoteCursorIds: () => EMPTY_IDS,
           remoteCursors: () => EMPTY_CURSORS,
+          remoteFollowerIds: () => EMPTY_IDS,
           remotePointer: () => null,
           remotePointerIds: () => EMPTY_IDS,
           remotePointers: () => EMPTY_POINTERS,
+          remoteReservation: () => null,
+          remoteReservationIds: () => EMPTY_IDS,
+          remoteReservations: () => EMPTY_RESERVATIONS,
+          remoteSpotlightIds: () => EMPTY_IDS,
+          remoteViewport: () => null,
+          remoteViewportIds: () => EMPTY_IDS,
+          remoteViewports: () => EMPTY_VIEWPORTS,
           restart: () => {},
           setOnline: () => {},
+          setPresenceFollow: () => {},
           setPresenceMeta: () => {},
           setPresencePointer: () => {},
+          setPresenceViewport: () => {},
           status: () => branchStatus,
           subscribeEvent: noopUnsubscribe,
           subscribeKept: noopUnsubscribe,
           subscribeRemoteCursor: () => () => {},
           subscribeRemoteCursorIds: noopUnsubscribe,
           subscribeRemoteCursors: noopUnsubscribe,
+          subscribeRemoteFollowerIds: () => () => {},
           subscribeRemotePointer: () => () => {},
           subscribeRemotePointerIds: noopUnsubscribe,
           subscribeRemotePointers: noopUnsubscribe,
+          subscribeRemoteReservation: () => () => {},
+          subscribeRemoteReservationIds: noopUnsubscribe,
+          subscribeRemoteReservations: noopUnsubscribe,
           subscribeRemoteSelection: () => () => {},
+          subscribeRemoteSpotlightIds: noopUnsubscribe,
+          subscribeRemoteViewport: () => () => {},
+          subscribeRemoteViewportIds: noopUnsubscribe,
+          subscribeRemoteViewports: noopUnsubscribe,
           subscribeStatus: noopUnsubscribe,
           whenSynced: () =>
             Promise.reject(new Error('Sync is inactive on a document branch.')),
@@ -529,10 +659,14 @@ export const sync = (options: SyncPluginOptions) => {
 
       let client: SyncClient | null = null;
       let desiredOnline: boolean | null = null;
+      let desiredPresenceFollow: string | undefined;
       let desiredPresenceMeta: SyncPresenceMeta | undefined;
       let desiredPresencePointer: SyncPresencePointer | undefined;
+      let desiredPresenceViewport: SyncPresenceViewport | undefined;
+      let hasDesiredPresenceFollow = false;
       let hasDesiredPresenceMeta = false;
       let hasDesiredPresencePointer = false;
+      let hasDesiredPresenceViewport = false;
       let cachedStatus: SyncStatus = INITIAL_STATUS;
       let cachedDecide = false;
       let cachedDelegatedActors: readonly SyncDelegatedActor[] = Object.freeze(
@@ -563,6 +697,23 @@ export const sync = (options: SyncPluginOptions) => {
         string,
         Map<string | undefined, Set<() => void>>
       >();
+      const viewportListeners = new Map<string | undefined, Set<() => void>>();
+      const viewportIdListeners = new Map<
+        string | undefined,
+        Set<() => void>
+      >();
+      const perPeerViewportListeners = new Map<
+        string,
+        Map<string | undefined, Set<() => void>>
+      >();
+      const spotlightIdListeners = new Map<
+        string | undefined,
+        Set<() => void>
+      >();
+      const followerIdListeners = new Map<string, Set<() => void>>();
+      const reservationListeners = new Set<() => void>();
+      const reservationIdListeners = new Set<() => void>();
+      const perPeerReservationListeners = new Map<string, Set<() => void>>();
       const preOpenSyncWaiters = new Set<
         Readonly<{ reject: (error: Error) => void; resolve: () => void }>
       >();
@@ -571,6 +722,8 @@ export const sync = (options: SyncPluginOptions) => {
       let stopEventSub: (() => void) | null = null;
       let stopCursorsSub: (() => void) | null = null;
       let stopCursorIdsSub: (() => void) | null = null;
+      let stopReservationsSub: (() => void) | null = null;
+      let stopReservationIdsSub: (() => void) | null = null;
       const stopPerPeerSubs = new Map<string, () => void>();
       const stopPerPeerSelectionSubs = new Map<string, () => void>();
       const stopPointerSubs = new Map<string | undefined, () => void>();
@@ -579,6 +732,15 @@ export const sync = (options: SyncPluginOptions) => {
         string,
         Map<string | undefined, () => void>
       >();
+      const stopViewportSubs = new Map<string | undefined, () => void>();
+      const stopViewportIdSubs = new Map<string | undefined, () => void>();
+      const stopPerPeerViewportSubs = new Map<
+        string,
+        Map<string | undefined, () => void>
+      >();
+      const stopSpotlightIdSubs = new Map<string | undefined, () => void>();
+      const stopFollowerIdSubs = new Map<string, () => void>();
+      const stopPerPeerReservationSubs = new Map<string, () => void>();
 
       const notify = (set: ReadonlySet<() => void>) => {
         notifyObservers(editor, set, 'snapshot-listener', (listener) => {
@@ -734,6 +896,86 @@ export const sync = (options: SyncPluginOptions) => {
         bySurface.set(surface, stop);
       };
 
+      const attachViewportSub = (surface: string | undefined) => {
+        if (!client || stopViewportSubs.has(surface)) return;
+        const stop = client.subscribeRemoteViewports(() => {
+          const set = viewportListeners.get(surface);
+
+          if (set) notify(set);
+        }, surface);
+
+        stopViewportSubs.set(surface, stop);
+      };
+
+      const attachViewportIdSub = (surface: string | undefined) => {
+        if (!client || stopViewportIdSubs.has(surface)) return;
+        const stop = client.subscribeRemoteViewportIds(() => {
+          const set = viewportIdListeners.get(surface);
+
+          if (set) notify(set);
+        }, surface);
+
+        stopViewportIdSubs.set(surface, stop);
+      };
+
+      const attachPeerViewportSub = (
+        peer: string,
+        surface: string | undefined
+      ) => {
+        if (!client) return;
+        let bySurface = stopPerPeerViewportSubs.get(peer);
+
+        if (bySurface?.has(surface)) return;
+        if (!bySurface) {
+          bySurface = new Map();
+          stopPerPeerViewportSubs.set(peer, bySurface);
+        }
+        const stop = client.subscribeRemoteViewport(
+          peer,
+          () => {
+            const set = perPeerViewportListeners.get(peer)?.get(surface);
+
+            if (set) notify(set);
+          },
+          surface
+        );
+
+        bySurface.set(surface, stop);
+      };
+
+      const attachSpotlightIdSub = (surface: string | undefined) => {
+        if (!client || stopSpotlightIdSubs.has(surface)) return;
+        const stop = client.subscribeRemoteSpotlightIds(() => {
+          const set = spotlightIdListeners.get(surface);
+
+          if (set) notify(set);
+        }, surface);
+
+        stopSpotlightIdSubs.set(surface, stop);
+      };
+
+      const attachFollowerIdSub = (targetPeer: string) => {
+        if (!client || stopFollowerIdSubs.has(targetPeer)) return;
+        const stop = client.subscribeRemoteFollowerIds(targetPeer, () => {
+          const set = followerIdListeners.get(targetPeer);
+
+          if (set) notify(set);
+        });
+
+        stopFollowerIdSubs.set(targetPeer, stop);
+      };
+
+      const attachPeerReservationSub = (peer: string) => {
+        if (!client || stopPerPeerReservationSubs.has(peer)) return;
+        const stop = client.subscribeRemoteReservation(peer, () => {
+          const set = perPeerReservationListeners.get(peer);
+
+          if (set) notify(set);
+        });
+
+        stopPerPeerReservationSubs.set(peer, stop);
+      };
+
       const controller: SyncController = {
         decide: (id, action, view) => {
           assertCanMutateSync(view, 'sync.decide');
@@ -763,12 +1005,31 @@ export const sync = (options: SyncPluginOptions) => {
         remoteCursor: (peer) => client?.remoteCursor(peer) ?? null,
         remoteCursorIds: () => client?.remoteCursorIds() ?? EMPTY_IDS,
         remoteCursors: () => client?.remoteCursors() ?? EMPTY_CURSORS,
+        remoteFollowerIds: (targetPeer) => {
+          const resolved = targetPeer ?? cachedStatus.peer;
+
+          return resolved !== undefined && client
+            ? client.remoteFollowerIds(resolved)
+            : EMPTY_IDS;
+        },
         remotePointer: (peer, surface) =>
           client?.remotePointer(peer, surface) ?? null,
         remotePointerIds: (surface) =>
           client?.remotePointerIds(surface) ?? EMPTY_IDS,
         remotePointers: (surface) =>
           client?.remotePointers(surface) ?? EMPTY_POINTERS,
+        remoteReservation: (peer) => client?.remoteReservation(peer) ?? null,
+        remoteReservationIds: () => client?.remoteReservationIds() ?? EMPTY_IDS,
+        remoteReservations: () =>
+          client?.remoteReservations() ?? EMPTY_RESERVATIONS,
+        remoteSpotlightIds: (surface) =>
+          client?.remoteSpotlightIds(surface) ?? EMPTY_IDS,
+        remoteViewport: (peer, surface) =>
+          client?.remoteViewport(peer, surface) ?? null,
+        remoteViewportIds: (surface) =>
+          client?.remoteViewportIds(surface) ?? EMPTY_IDS,
+        remoteViewports: (surface) =>
+          client?.remoteViewports(surface) ?? EMPTY_VIEWPORTS,
         restart: (view) => {
           assertCanMutateSync(view, 'sync.restart');
           if (!client) {
@@ -797,6 +1058,31 @@ export const sync = (options: SyncPluginOptions) => {
           }
           client.setOnline(online);
           syncSnapshots();
+        },
+        setPresenceFollow: (peer, view) => {
+          assertCanPublishViewportPresence(view, 'sync.setPresenceFollow');
+          let nextFollow: string | undefined;
+
+          if (peer !== null) {
+            const parsed = readPresenceFollowPeerId(peer);
+
+            if (!parsed) {
+              throw new TypeError('Invalid sync presence followPeerId.');
+            }
+            if (
+              cachedStatus.peer !== undefined &&
+              parsed === cachedStatus.peer
+            ) {
+              throw new RangeError('Cannot follow own sync peer ID.');
+            }
+            nextFollow = parsed;
+          }
+          hasDesiredPresenceFollow = true;
+          if (desiredPresenceFollow === nextFollow) {
+            return;
+          }
+          desiredPresenceFollow = nextFollow;
+          client?.setPresenceFollow(desiredPresenceFollow ?? null);
         },
         setPresenceMeta: (meta, view) => {
           assertCanPublishPresenceMeta(view, 'sync.setPresenceMeta');
@@ -833,6 +1119,25 @@ export const sync = (options: SyncPluginOptions) => {
           }
           desiredPresencePointer = nextPointer;
           client?.setPresencePointer(desiredPresencePointer ?? null);
+        },
+        setPresenceViewport: (viewport, view) => {
+          assertCanPublishViewportPresence(view, 'sync.setPresenceViewport');
+          let nextViewport: SyncPresenceViewport | undefined;
+
+          if (viewport !== null) {
+            const parsed = readPresenceViewport(viewport);
+
+            if (!parsed) {
+              throw new TypeError('Invalid sync presence viewport.');
+            }
+            nextViewport = parsed;
+          }
+          hasDesiredPresenceViewport = true;
+          if (samePresenceViewport(desiredPresenceViewport, nextViewport)) {
+            return;
+          }
+          desiredPresenceViewport = nextViewport;
+          client?.setPresenceViewport(desiredPresenceViewport ?? null);
         },
         status: () => cachedStatus,
         subscribeEvent: (listener) => {
@@ -880,6 +1185,29 @@ export const sync = (options: SyncPluginOptions) => {
 
           return () => {
             cursorListeners.delete(listener);
+          };
+        },
+        subscribeRemoteFollowerIds: (targetPeer, listener) => {
+          let set = followerIdListeners.get(targetPeer);
+
+          if (!set) {
+            set = new Set();
+            followerIdListeners.set(targetPeer, set);
+          }
+          set.add(listener);
+          attachFollowerIdSub(targetPeer);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              followerIdListeners.delete(targetPeer);
+              const stop = stopFollowerIdSubs.get(targetPeer);
+
+              if (stop) {
+                stop();
+                stopFollowerIdSubs.delete(targetPeer);
+              }
+            }
           };
         },
         subscribeRemotePointer: (peer, listener, surface) => {
@@ -980,6 +1308,145 @@ export const sync = (options: SyncPluginOptions) => {
               if (stop) {
                 stop();
                 stopPerPeerSelectionSubs.delete(peer);
+              }
+            }
+          };
+        },
+        subscribeRemoteReservation: (peer, listener) => {
+          let set = perPeerReservationListeners.get(peer);
+
+          if (!set) {
+            set = new Set();
+            perPeerReservationListeners.set(peer, set);
+          }
+          set.add(listener);
+          attachPeerReservationSub(peer);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              perPeerReservationListeners.delete(peer);
+              const stop = stopPerPeerReservationSubs.get(peer);
+
+              if (stop) {
+                stop();
+                stopPerPeerReservationSubs.delete(peer);
+              }
+            }
+          };
+        },
+        subscribeRemoteReservationIds: (listener) => {
+          reservationIdListeners.add(listener);
+
+          return () => {
+            reservationIdListeners.delete(listener);
+          };
+        },
+        subscribeRemoteReservations: (listener) => {
+          reservationListeners.add(listener);
+
+          return () => {
+            reservationListeners.delete(listener);
+          };
+        },
+        subscribeRemoteSpotlightIds: (listener, surface) => {
+          let set = spotlightIdListeners.get(surface);
+
+          if (!set) {
+            set = new Set();
+            spotlightIdListeners.set(surface, set);
+          }
+          set.add(listener);
+          attachSpotlightIdSub(surface);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              spotlightIdListeners.delete(surface);
+              const stop = stopSpotlightIdSubs.get(surface);
+
+              if (stop) {
+                stop();
+                stopSpotlightIdSubs.delete(surface);
+              }
+            }
+          };
+        },
+        subscribeRemoteViewport: (peer, listener, surface) => {
+          let bySurface = perPeerViewportListeners.get(peer);
+
+          if (!bySurface) {
+            bySurface = new Map();
+            perPeerViewportListeners.set(peer, bySurface);
+          }
+
+          let set = bySurface.get(surface);
+
+          if (!set) {
+            set = new Set();
+            bySurface.set(surface, set);
+          }
+          set.add(listener);
+          attachPeerViewportSub(peer, surface);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              bySurface?.delete(surface);
+              const stopMap = stopPerPeerViewportSubs.get(peer);
+              const stop = stopMap?.get(surface);
+
+              if (stop) {
+                stop();
+                stopMap?.delete(surface);
+                if (stopMap?.size === 0) stopPerPeerViewportSubs.delete(peer);
+              }
+              if (bySurface?.size === 0) perPeerViewportListeners.delete(peer);
+            }
+          };
+        },
+        subscribeRemoteViewportIds: (listener, surface) => {
+          let set = viewportIdListeners.get(surface);
+
+          if (!set) {
+            set = new Set();
+            viewportIdListeners.set(surface, set);
+          }
+          set.add(listener);
+          attachViewportIdSub(surface);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              viewportIdListeners.delete(surface);
+              const stop = stopViewportIdSubs.get(surface);
+
+              if (stop) {
+                stop();
+                stopViewportIdSubs.delete(surface);
+              }
+            }
+          };
+        },
+        subscribeRemoteViewports: (listener, surface) => {
+          let set = viewportListeners.get(surface);
+
+          if (!set) {
+            set = new Set();
+            viewportListeners.set(surface, set);
+          }
+          set.add(listener);
+          attachViewportSub(surface);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              viewportListeners.delete(surface);
+              const stop = stopViewportSubs.get(surface);
+
+              if (stop) {
+                stop();
+                stopViewportSubs.delete(surface);
               }
             }
           };
@@ -1184,8 +1651,10 @@ export const sync = (options: SyncPluginOptions) => {
                   ? {}
                   : { initial: options.initial }),
                 initialOnline: () => desiredOnline ?? true,
+                initialPresenceFollow: () => desiredPresenceFollow,
                 initialPresenceMeta: () => desiredPresenceMeta,
                 initialPresencePointer: () => desiredPresencePointer,
+                initialPresenceViewport: () => desiredPresenceViewport,
                 isCancelled: () => released || attemptId !== openAttempt,
                 locks,
                 onReady: () => {
@@ -1233,6 +1702,15 @@ export const sync = (options: SyncPluginOptions) => {
               stopCursorIdsSub = openedClient.subscribeRemoteCursorIds(() => {
                 notify(cursorIdListeners);
               });
+              stopReservationsSub = openedClient.subscribeRemoteReservations(
+                () => {
+                  notify(reservationListeners);
+                }
+              );
+              stopReservationIdsSub =
+                openedClient.subscribeRemoteReservationIds(() => {
+                  notify(reservationIdListeners);
+                });
               for (const peer of perPeerListeners.keys()) {
                 attachPeerSub(peer);
               }
@@ -1250,15 +1728,51 @@ export const sync = (options: SyncPluginOptions) => {
                   attachPeerPointerSub(peer, surface);
                 }
               }
+              for (const surface of viewportListeners.keys()) {
+                attachViewportSub(surface);
+              }
+              for (const surface of viewportIdListeners.keys()) {
+                attachViewportIdSub(surface);
+              }
+              for (const [peer, bySurface] of perPeerViewportListeners) {
+                for (const surface of bySurface.keys()) {
+                  attachPeerViewportSub(peer, surface);
+                }
+              }
+              for (const surface of spotlightIdListeners.keys()) {
+                attachSpotlightIdSub(surface);
+              }
+              for (const targetPeer of followerIdListeners.keys()) {
+                attachFollowerIdSub(targetPeer);
+              }
+              for (const peer of perPeerReservationListeners.keys()) {
+                attachPeerReservationSub(peer);
+              }
 
               if (desiredOnline !== null) {
                 openedClient.setOnline(desiredOnline);
+              }
+              if (hasDesiredPresenceFollow) {
+                const openedPeer = openedClient.state().peer;
+
+                if (
+                  openedPeer !== undefined &&
+                  desiredPresenceFollow === openedPeer
+                ) {
+                  desiredPresenceFollow = undefined;
+                }
+                openedClient.setPresenceFollow(desiredPresenceFollow ?? null);
               }
               if (hasDesiredPresenceMeta) {
                 openedClient.setPresenceMeta(desiredPresenceMeta ?? null);
               }
               if (hasDesiredPresencePointer) {
                 openedClient.setPresencePointer(desiredPresencePointer ?? null);
+              }
+              if (hasDesiredPresenceViewport) {
+                openedClient.setPresenceViewport(
+                  desiredPresenceViewport ?? null
+                );
               }
               syncSnapshots();
               setOpening(false);
@@ -1268,12 +1782,24 @@ export const sync = (options: SyncPluginOptions) => {
               }
               notify(cursorListeners);
               notify(cursorIdListeners);
+              notify(reservationListeners);
+              notify(reservationIdListeners);
               for (const set of perPeerListeners.values()) notify(set);
               for (const set of perPeerSelectionListeners.values()) notify(set);
               for (const set of pointerListeners.values()) notify(set);
               for (const set of pointerIdListeners.values()) notify(set);
               for (const bySurface of perPeerPointerListeners.values()) {
                 for (const set of bySurface.values()) notify(set);
+              }
+              for (const set of viewportListeners.values()) notify(set);
+              for (const set of viewportIdListeners.values()) notify(set);
+              for (const bySurface of perPeerViewportListeners.values()) {
+                for (const set of bySurface.values()) notify(set);
+              }
+              for (const set of spotlightIdListeners.values()) notify(set);
+              for (const set of followerIdListeners.values()) notify(set);
+              for (const set of perPeerReservationListeners.values()) {
+                notify(set);
               }
             })
             .catch((error: unknown) => {
@@ -1318,6 +1844,10 @@ export const sync = (options: SyncPluginOptions) => {
           stopCursorsSub = null;
           stopCursorIdsSub?.();
           stopCursorIdsSub = null;
+          stopReservationsSub?.();
+          stopReservationsSub = null;
+          stopReservationIdsSub?.();
+          stopReservationIdsSub = null;
           notifyObservers(
             editor,
             new Set([
@@ -1328,6 +1858,14 @@ export const sync = (options: SyncPluginOptions) => {
               ...[...stopPerPeerPointerSubs.values()].flatMap((bySurface) => [
                 ...bySurface.values(),
               ]),
+              ...stopViewportSubs.values(),
+              ...stopViewportIdSubs.values(),
+              ...[...stopPerPeerViewportSubs.values()].flatMap((bySurface) => [
+                ...bySurface.values(),
+              ]),
+              ...stopSpotlightIdSubs.values(),
+              ...stopFollowerIdSubs.values(),
+              ...stopPerPeerReservationSubs.values(),
             ]),
             'snapshot-listener',
             (stop) => {
@@ -1339,6 +1877,12 @@ export const sync = (options: SyncPluginOptions) => {
           stopPointerSubs.clear();
           stopPointerIdSubs.clear();
           stopPerPeerPointerSubs.clear();
+          stopViewportSubs.clear();
+          stopViewportIdSubs.clear();
+          stopPerPeerViewportSubs.clear();
+          stopSpotlightIdSubs.clear();
+          stopFollowerIdSubs.clear();
+          stopPerPeerReservationSubs.clear();
           if (client) {
             if (!injected) {
               rememberReopenWriter(options.room, actor, client.state().writer);
@@ -1354,6 +1898,8 @@ export const sync = (options: SyncPluginOptions) => {
           }
           notify(cursorListeners);
           notify(cursorIdListeners);
+          notify(reservationListeners);
+          notify(reservationIdListeners);
           for (const set of perPeerListeners.values()) notify(set);
           for (const set of perPeerSelectionListeners.values()) notify(set);
           for (const set of pointerListeners.values()) notify(set);
@@ -1361,6 +1907,14 @@ export const sync = (options: SyncPluginOptions) => {
           for (const bySurface of perPeerPointerListeners.values()) {
             for (const set of bySurface.values()) notify(set);
           }
+          for (const set of viewportListeners.values()) notify(set);
+          for (const set of viewportIdListeners.values()) notify(set);
+          for (const bySurface of perPeerViewportListeners.values()) {
+            for (const set of bySurface.values()) notify(set);
+          }
+          for (const set of spotlightIdListeners.values()) notify(set);
+          for (const set of followerIdListeners.values()) notify(set);
+          for (const set of perPeerReservationListeners.values()) notify(set);
         };
       });
 

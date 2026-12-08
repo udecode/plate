@@ -218,6 +218,29 @@ const TRANSACTION_SPEC_SESSION_RECORDS = new WeakMap<
   RecordOps
 >();
 
+const TRANSACTION_SPEC_HAS_DIRTY_STATE = new WeakSet<TransactionSpec>();
+
+/**
+ * Returns whether a built `TransactionSpec` carries any document, selection,
+ * effect, tag, annotation, state, or session-record mutation.
+ *
+ * @internal
+ */
+export const hasTransactionSpecMutation = (spec: TransactionSpec): boolean =>
+  !spec.changes.empty ||
+  spec.effects.length > 0 ||
+  spec.selection !== undefined ||
+  spec.tags.length > 0 ||
+  spec.annotations.length > 0 ||
+  TRANSACTION_SPEC_SESSION_RECORDS.has(spec) ||
+  TRANSACTION_SPEC_HAS_DIRTY_STATE.has(spec) ||
+  TRANSACTION_SPEC_DOCUMENT_STATES.has(spec) ||
+  TRANSACTION_SPEC_CONTENT_SLICE_ROOTS.has(spec) ||
+  TRANSACTION_SPEC_DELETED_ROOTS.has(spec) ||
+  TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.has(spec) ||
+  TRANSACTION_SPEC_STAGED_SPECULATIVE.has(spec) ||
+  TRANSACTION_SPEC_STAGED_SHARED_KEYS.has(spec);
+
 const PLACING = new WeakSet<TransactionSpecContext>();
 
 export const setDraftCaret = (editor: Editor, caret: CaretState) => {
@@ -1081,6 +1104,9 @@ const finalizeTransactionSpecContext = (
       document: snapshot.builder.prepare(changes, { classify: false }),
     })
   );
+  if (snapshot.dirtyStateKeys.size > 0) {
+    TRANSACTION_SPEC_HAS_DIRTY_STATE.add(spec);
+  }
   if (
     context.specKeyOverlay &&
     (context.specKeyOverlay.stored.size > 0 ||

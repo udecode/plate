@@ -4,19 +4,24 @@ import {
   type ChangeOwner,
   type Checkpoint,
   type ClaimedOutboxIntent,
+  collectLeaseReservationConflicts,
+  composeLeasePresence,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
+  hasConflictingReservationForBlocks,
   OUTBOX_MAX_BYTES,
   OUTBOX_MAX_ROWS,
   type OutboxIntent,
+  readLeaseReservation,
   type ScopeRecord,
   type StoredEntry,
   type StoredProjectionRead,
   type StoredReceipt,
   type StoredRoom,
   type StoredTurnReceipt,
+  stripPresenceReservation,
   type SyncActorLease,
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
@@ -40,7 +45,10 @@ import {
   normalizeProjectionLimit,
   prepareOutboxIntents,
 } from '../server/storage-helpers';
-import type { SyncPresencePeerState } from '../wire/presence';
+import type {
+  SyncLeaseReservation,
+  SyncPresencePeerState,
+} from '../wire/presence';
 import type { RoomStorage, SqlValue } from './platform';
 
 // An entry's `bytes` comes before its `change`, so reading `bytes` reads no
@@ -63,7 +71,7 @@ CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY, epoch TEXT NOT NULL,
 CREATE INDEX IF NOT EXISTS outbox_claim_idx ON outbox (acked_at, claim_expires_at, seq);
 CREATE TABLE IF NOT EXISTS outbox_keys (epoch TEXT NOT NULL, idempotency_key TEXT NOT NULL, seq INTEGER NOT NULL, PRIMARY KEY (epoch, idempotency_key)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS projection_cursors (consumer TEXT PRIMARY KEY, epoch TEXT NOT NULL, version INTEGER NOT NULL, meta TEXT, schema TEXT, updated_at INTEGER NOT NULL) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS actor_leases (peer TEXT PRIMARY KEY, actor TEXT NOT NULL, lease_id TEXT NOT NULL, epoch TEXT, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL, renewed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, presence TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS actor_leases (peer TEXT PRIMARY KEY, actor TEXT NOT NULL, lease_id TEXT NOT NULL, epoch TEXT, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL, renewed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, presence TEXT NOT NULL, reservation TEXT) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS actor_leases_expires ON actor_leases (expires_at);
 CREATE TABLE IF NOT EXISTS turn_receipts (epoch TEXT NOT NULL, actor TEXT NOT NULL, idempotency_key TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, revision INTEGER NOT NULL, outbox_seqs TEXT NOT NULL, PRIMARY KEY (epoch, actor, idempotency_key)) WITHOUT ROWID;
 `;
@@ -207,18 +215,30 @@ const cursorOf = (room: string, row: Row): SyncProjectionCursor => ({
   version: row.version as number,
 });
 
-const leaseOf = (row: Row): SyncActorLease => ({
-  acquiredAt: row.acquired_at as number,
-  actor: row.actor as string,
-  epoch: (row.epoch as string | null) ?? null,
-  expiresAt: row.expires_at as number,
-  generation: row.generation as number,
-  leaseId: row.lease_id as string,
-  peer: row.peer as string,
-  presence: JSON.parse(row.presence as string) as SyncPresencePeerState,
-  renewedAt: row.renewed_at as number,
-  ttlMs: row.ttl_ms as number,
-});
+const leaseOf = (row: Row): SyncActorLease => {
+  const reservation =
+    row.reservation === null || row.reservation === undefined
+      ? undefined
+      : (JSON.parse(row.reservation as string) as SyncLeaseReservation);
+  const presence = composeLeasePresence(
+    JSON.parse(row.presence as string) as SyncPresencePeerState,
+    reservation
+  );
+
+  return {
+    acquiredAt: row.acquired_at as number,
+    actor: row.actor as string,
+    epoch: (row.epoch as string | null) ?? null,
+    expiresAt: row.expires_at as number,
+    generation: row.generation as number,
+    leaseId: row.lease_id as string,
+    peer: row.peer as string,
+    presence,
+    renewedAt: row.renewed_at as number,
+    ...(reservation === undefined ? {} : { reservation }),
+    ttlMs: row.ttl_ms as number,
+  };
+};
 
 const matchesExpected = (
   current: StoredRoom | null,
@@ -578,6 +598,7 @@ export const sqliteStorage = (
   ensureColumn('entries', 'entry_meta', 'TEXT');
   ensureColumn('entries', 'origin', 'TEXT');
   ensureColumn('entries', 'hop_depth', 'INTEGER');
+  ensureColumn('actor_leases', 'reservation', 'TEXT');
   ensureCounters();
 
   return {
@@ -843,7 +864,7 @@ export const sqliteStorage = (
         own(name);
 
         return rows(
-          'SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence FROM actor_leases WHERE expires_at > ? ORDER BY peer ASC',
+          'SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation FROM actor_leases WHERE expires_at > ? ORDER BY peer ASC',
           now
         ).map(leaseOf);
       }),
@@ -978,13 +999,43 @@ export const sqliteStorage = (
         own(name);
 
         return storage.transactionSync((): SyncActorLeasePutResult => {
-          sql.exec('DELETE FROM actor_leases WHERE expires_at <= ?', input.now);
-
-          const [existingRow] = rows(
-            'SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence FROM actor_leases WHERE peer = ?',
-            input.peer
+          const activeRows = rows(
+            'SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation FROM actor_leases WHERE expires_at > ? ORDER BY peer ASC',
+            input.now
           );
-          const existing = existingRow ? leaseOf(existingRow) : null;
+          const activeLeases = activeRows.map(leaseOf);
+          const existing =
+            activeLeases.find((lease) => lease.peer === input.peer) ?? null;
+
+          if (
+            input.expectedEpoch !== undefined ||
+            input.expectedRevision !== undefined
+          ) {
+            const currentRoom = stored();
+
+            if (input.expectedRevision !== undefined) {
+              if (
+                !currentRoom ||
+                currentRoom.epoch !== input.expectedEpoch ||
+                currentRoom.revision !== input.expectedRevision
+              ) {
+                return {
+                  actualGeneration: existing?.generation ?? null,
+                  ok: false,
+                  reason: 'epoch',
+                };
+              }
+            } else if (
+              currentRoom &&
+              currentRoom.epoch !== input.expectedEpoch
+            ) {
+              return {
+                actualGeneration: existing?.generation ?? null,
+                ok: false,
+                reason: 'epoch',
+              };
+            }
+          }
 
           if (input.expectedGeneration !== undefined) {
             if (input.expectedGeneration === 0) {
@@ -1007,15 +1058,29 @@ export const sqliteStorage = (
             }
           }
 
-          if (!existing) {
-            const [{ count }] = rows(
-              'SELECT COUNT(*) AS count FROM actor_leases'
-            );
+          if (input.reservation !== undefined) {
+            const conflicts = collectLeaseReservationConflicts(activeLeases, {
+              epoch: input.epoch,
+              now: input.now,
+              peer: input.peer,
+              reservation: input.reservation,
+            });
 
-            if ((count as number) >= input.maxLeases) {
-              return { actualGeneration: null, ok: false, reason: 'limit' };
+            if (conflicts.length > 0) {
+              return {
+                actualGeneration: existing?.generation ?? null,
+                conflicts,
+                ok: false,
+                reason: 'conflict',
+              };
             }
           }
+
+          if (!existing && activeLeases.length >= input.maxLeases) {
+            return { actualGeneration: null, ok: false, reason: 'limit' };
+          }
+
+          sql.exec('DELETE FROM actor_leases WHERE expires_at <= ?', input.now);
 
           const isRenewal =
             existing !== null && input.expectedGeneration !== undefined;
@@ -1024,9 +1089,14 @@ export const sqliteStorage = (
             : nextLeaseGeneration();
           const acquiredAt = isRenewal ? existing.acquiredAt : input.now;
           const ttlMs = Math.max(0, input.expiresAt - input.now);
+          const storedPresence = stripPresenceReservation(input.presence);
+          const storedReservation =
+            input.reservation === undefined
+              ? undefined
+              : cloneValue(input.reservation);
 
           sql.exec(
-            'INSERT OR REPLACE INTO actor_leases (peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT OR REPLACE INTO actor_leases (peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             input.peer,
             input.actor,
             input.leaseId,
@@ -1036,7 +1106,10 @@ export const sqliteStorage = (
             input.now,
             input.expiresAt,
             ttlMs,
-            JSON.stringify(input.presence)
+            JSON.stringify(storedPresence),
+            storedReservation === undefined
+              ? null
+              : JSON.stringify(storedReservation)
           );
 
           return {
@@ -1048,8 +1121,14 @@ export const sqliteStorage = (
               generation,
               leaseId: input.leaseId,
               peer: input.peer,
-              presence: cloneValue(input.presence),
+              presence: composeLeasePresence(
+                cloneValue(storedPresence),
+                storedReservation
+              ),
               renewedAt: input.now,
+              ...(storedReservation === undefined
+                ? {}
+                : { reservation: storedReservation }),
               ttlMs,
             },
             ok: true,
@@ -1315,6 +1394,8 @@ export const sqliteStorage = (
         outbox,
         owners,
         receipt,
+        remappedReservations,
+        reservationCheck,
         restoredIds,
         scopes,
         turnIdempotencyKey,
@@ -1371,6 +1452,25 @@ export const sqliteStorage = (
 
           if (!matchesExpected(current, expected)) {
             return { actual: current, ok: false, reason: 'conflict' };
+          }
+          if (reservationCheck && reservationCheck.blocks.length > 0) {
+            const reservedRows = rows(
+              'SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation FROM actor_leases WHERE expires_at > ? AND reservation IS NOT NULL',
+              reservationCheck.now
+            );
+
+            if (
+              hasConflictingReservationForBlocks(reservedRows.map(leaseOf), {
+                blocks: reservationCheck.blocks,
+                epoch: expected.epoch,
+                ...(reservationCheck.excludePeer === undefined
+                  ? {}
+                  : { excludePeer: reservationCheck.excludePeer }),
+                now: reservationCheck.now,
+              })
+            ) {
+              return { ok: false, reason: 'reservation' };
+            }
           }
           if (entry && entry.version !== current.head + 1) {
             return { actual: current, ok: false, reason: 'conflict' };
@@ -1597,6 +1697,24 @@ export const sqliteStorage = (
               nextRevision,
               JSON.stringify(insertedSeqs)
             );
+          }
+
+          if (remappedReservations && remappedReservations.length > 0) {
+            for (const remap of remappedReservations) {
+              const encoded =
+                remap.reservation === null
+                  ? null
+                  : JSON.stringify(
+                      readLeaseReservation(remap.reservation) ?? null
+                    );
+
+              sql.exec(
+                'UPDATE actor_leases SET reservation = ? WHERE peer = ? AND generation = ?',
+                encoded === 'null' ? null : encoded,
+                remap.peer,
+                remap.generation
+              );
+            }
           }
 
           return {

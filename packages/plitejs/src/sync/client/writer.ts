@@ -100,6 +100,7 @@ export type SyncClientState = Readonly<{
   joined: boolean;
   kept: ReadonlyArray<Readonly<{ reason: KeptReason; seq: number }>>;
   offline: boolean;
+  peer?: string;
   saveFailed: boolean;
   stalled: boolean;
   stopped: SyncStop | null;
@@ -629,6 +630,7 @@ export const createWriter = ({
   let helloSentVersionNull = false;
   let maxChangeBytes = SYNC_MAX_MESSAGE_BYTES;
   let joined = false;
+  let peer: string | undefined;
   let target: number | null = null;
   let freezing = false;
   let saveFailed = false;
@@ -3007,6 +3009,7 @@ export const createWriter = ({
                 : Object.freeze([...event.delegatedActors]);
             handedOnConnection = false;
             joined = true;
+            ({ peer } = event);
             target = event.version;
             delegatedRevocationPending = true;
             if (
@@ -3052,6 +3055,7 @@ export const createWriter = ({
             : undefined;
           handedOnConnection = false;
           joined = true;
+          ({ peer } = event);
           target = event.version;
           if (nextProjected) {
             onProjectedGrant?.();
@@ -3777,6 +3781,7 @@ export const createWriter = ({
         batch.state === 'kept' ? [{ reason: batch.reason, seq: batch.seq }] : []
       ),
       offline: record.head.offline,
+      ...(joined && peer !== undefined ? { peer } : {}),
       saveFailed,
       stalled,
       stopped,

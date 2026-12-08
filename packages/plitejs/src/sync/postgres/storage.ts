@@ -6,13 +6,17 @@ import {
   type Checkpoint,
   type CheckpointMeta,
   type ClaimedOutboxIntent,
+  collectLeaseReservationConflicts,
+  composeLeasePresence,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
+  hasConflictingReservationForBlocks,
   OUTBOX_MAX_BYTES,
   OUTBOX_MAX_ROWS,
   type OutboxIntent,
+  readLeaseReservation,
   type ScopeRecord,
   type StoredEntry,
   type StoredProjectionRead,
@@ -20,6 +24,7 @@ import {
   type StoredRoom,
   type StoredSnapshot,
   type StoredTurnReceipt,
+  stripPresenceReservation,
   type SyncActorLease,
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
@@ -34,6 +39,7 @@ import {
   type SyncStorageExpected,
   type SyncStorageInit,
   type SyncStorageLimits,
+  type SyncLeaseReservation,
   type SyncPresencePeerState,
   type WriterMark,
 } from '../server/storage';
@@ -243,8 +249,10 @@ const schemaStatements = (schema: string): readonly string[] => {
   expires_at BIGINT NOT NULL,
   ttl_ms INTEGER NOT NULL,
   presence TEXT NOT NULL,
+  reservation TEXT,
   PRIMARY KEY (room, peer)
 )`,
+    `ALTER TABLE ${t('sync_actor_leases')} ADD COLUMN IF NOT EXISTS reservation TEXT`,
     `CREATE INDEX IF NOT EXISTS sync_actor_leases_room_expires_idx ON ${t('sync_actor_leases')} (room, expires_at ASC)`,
     `CREATE TABLE IF NOT EXISTS ${t('sync_turn_receipts')} (
   room TEXT NOT NULL,
@@ -411,18 +419,30 @@ const cursorOf = (room: string, row: PostgresRow): SyncProjectionCursor => ({
   version: toInt(row.version, 'version'),
 });
 
-const leaseOf = (row: PostgresRow): SyncActorLease => ({
-  acquiredAt: toInt(row.acquired_at, 'acquired_at'),
-  actor: toStr(row.actor, 'actor'),
-  epoch: toNullableStr(row.epoch, 'epoch'),
-  expiresAt: toInt(row.expires_at, 'expires_at'),
-  generation: toInt(row.generation, 'generation'),
-  leaseId: toStr(row.lease_id, 'lease_id'),
-  peer: toStr(row.peer, 'peer'),
-  presence: parseJson<SyncPresencePeerState>(row.presence, 'presence'),
-  renewedAt: toInt(row.renewed_at, 'renewed_at'),
-  ttlMs: toInt(row.ttl_ms, 'ttl_ms'),
-});
+const leaseOf = (row: PostgresRow): SyncActorLease => {
+  const reservation =
+    row.reservation === null || row.reservation === undefined
+      ? undefined
+      : parseJson<SyncLeaseReservation>(row.reservation, 'reservation');
+  const presence = composeLeasePresence(
+    parseJson<SyncPresencePeerState>(row.presence, 'presence'),
+    reservation
+  );
+
+  return {
+    acquiredAt: toInt(row.acquired_at, 'acquired_at'),
+    actor: toStr(row.actor, 'actor'),
+    epoch: toNullableStr(row.epoch, 'epoch'),
+    expiresAt: toInt(row.expires_at, 'expires_at'),
+    generation: toInt(row.generation, 'generation'),
+    leaseId: toStr(row.lease_id, 'lease_id'),
+    peer: toStr(row.peer, 'peer'),
+    presence,
+    renewedAt: toInt(row.renewed_at, 'renewed_at'),
+    ...(reservation === undefined ? {} : { reservation }),
+    ttlMs: toInt(row.ttl_ms, 'ttl_ms'),
+  };
+};
 
 const roomFromRow = (row: PostgresRow, head: number): StoredRoom => {
   const boundaries =
@@ -1196,7 +1216,7 @@ export const postgresStorage = ({
     listActorLeases: (name, now = Date.now()) =>
       inTx(async (tx): Promise<readonly SyncActorLease[]> => {
         const { rows } = await tx.query(
-          `SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence
+          `SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation
            FROM ${t('sync_actor_leases')}
            WHERE room = $1 AND expires_at > $2
            ORDER BY peer COLLATE "C" ASC`,
@@ -1362,20 +1382,44 @@ export const postgresStorage = ({
     putActorLease: (name, input) =>
       inTx(async (tx): Promise<SyncActorLeasePutResult> => {
         await lockRoom(tx, name);
-        await tx.query(
-          `DELETE FROM ${t('sync_actor_leases')}
-           WHERE room = $1 AND expires_at <= $2`,
+
+        const activeRes = await tx.query(
+          `SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation
+           FROM ${t('sync_actor_leases')}
+           WHERE room = $1 AND expires_at > $2
+           ORDER BY peer COLLATE "C" ASC`,
           [name, input.now]
         );
-
-        const existingRes = await tx.query(
-          `SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence
-           FROM ${t('sync_actor_leases')}
-           WHERE room = $1 AND peer = $2`,
-          [name, input.peer]
-        );
+        const activeLeases = activeRes.rows.map(leaseOf);
         const existing =
-          existingRes.rows.length === 0 ? null : leaseOf(existingRes.rows[0]);
+          activeLeases.find((lease) => lease.peer === input.peer) ?? null;
+
+        if (
+          input.expectedEpoch !== undefined ||
+          input.expectedRevision !== undefined
+        ) {
+          const currentRoom = await readRoom(tx, name);
+
+          if (input.expectedRevision !== undefined) {
+            if (
+              !currentRoom ||
+              currentRoom.epoch !== input.expectedEpoch ||
+              currentRoom.revision !== input.expectedRevision
+            ) {
+              return {
+                actualGeneration: existing?.generation ?? null,
+                ok: false,
+                reason: 'epoch',
+              };
+            }
+          } else if (currentRoom && currentRoom.epoch !== input.expectedEpoch) {
+            return {
+              actualGeneration: existing?.generation ?? null,
+              ok: false,
+              reason: 'epoch',
+            };
+          }
+        }
 
         if (input.expectedGeneration !== undefined) {
           if (input.expectedGeneration === 0) {
@@ -1398,16 +1442,33 @@ export const postgresStorage = ({
           }
         }
 
-        if (!existing) {
-          const countRes = await tx.query(
-            `SELECT COUNT(*) AS count FROM ${t('sync_actor_leases')} WHERE room = $1`,
-            [name]
-          );
+        if (input.reservation !== undefined) {
+          const conflicts = collectLeaseReservationConflicts(activeLeases, {
+            epoch: input.epoch,
+            now: input.now,
+            peer: input.peer,
+            reservation: input.reservation,
+          });
 
-          if (toInt(countRes.rows[0]?.count ?? 0, 'count') >= input.maxLeases) {
-            return { actualGeneration: null, ok: false, reason: 'limit' };
+          if (conflicts.length > 0) {
+            return {
+              actualGeneration: existing?.generation ?? null,
+              conflicts,
+              ok: false,
+              reason: 'conflict',
+            };
           }
         }
+
+        if (!existing && activeLeases.length >= input.maxLeases) {
+          return { actualGeneration: null, ok: false, reason: 'limit' };
+        }
+
+        await tx.query(
+          `DELETE FROM ${t('sync_actor_leases')}
+           WHERE room = $1 AND expires_at <= $2`,
+          [name, input.now]
+        );
 
         const isRenewal =
           existing !== null && input.expectedGeneration !== undefined;
@@ -1416,11 +1477,16 @@ export const postgresStorage = ({
           : await nextLeaseGeneration(tx, name);
         const acquiredAt = isRenewal ? existing.acquiredAt : input.now;
         const ttlMs = Math.max(0, input.expiresAt - input.now);
+        const storedPresence = stripPresenceReservation(input.presence);
+        const storedReservation =
+          input.reservation === undefined
+            ? undefined
+            : cloneValue(input.reservation);
 
         await tx.query(
           `INSERT INTO ${t('sync_actor_leases')}
-             (room, peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             (room, peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            ON CONFLICT (room, peer)
            DO UPDATE SET
              actor = EXCLUDED.actor,
@@ -1431,7 +1497,8 @@ export const postgresStorage = ({
              renewed_at = EXCLUDED.renewed_at,
              expires_at = EXCLUDED.expires_at,
              ttl_ms = EXCLUDED.ttl_ms,
-             presence = EXCLUDED.presence`,
+             presence = EXCLUDED.presence,
+             reservation = EXCLUDED.reservation`,
           [
             name,
             input.peer,
@@ -1443,7 +1510,10 @@ export const postgresStorage = ({
             input.now,
             input.expiresAt,
             ttlMs,
-            JSON.stringify(input.presence),
+            JSON.stringify(storedPresence),
+            storedReservation === undefined
+              ? null
+              : JSON.stringify(storedReservation),
           ]
         );
 
@@ -1456,8 +1526,14 @@ export const postgresStorage = ({
             generation,
             leaseId: input.leaseId,
             peer: input.peer,
-            presence: cloneValue(input.presence),
+            presence: composeLeasePresence(
+              cloneValue(storedPresence),
+              storedReservation
+            ),
             renewedAt: input.now,
+            ...(storedReservation === undefined
+              ? {}
+              : { reservation: storedReservation }),
             ttlMs,
           },
           ok: true,
@@ -1816,6 +1892,30 @@ export const postgresStorage = ({
         if (!matchesExpected(current, settlement.expected)) {
           return { actual: current, ok: false, reason: 'conflict' };
         }
+        if (
+          settlement.reservationCheck &&
+          settlement.reservationCheck.blocks.length > 0
+        ) {
+          const reservedRes = await tx.query(
+            `SELECT peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation
+             FROM ${t('sync_actor_leases')}
+             WHERE room = $1 AND expires_at > $2 AND reservation IS NOT NULL`,
+            [name, settlement.reservationCheck.now]
+          );
+
+          if (
+            hasConflictingReservationForBlocks(reservedRes.rows.map(leaseOf), {
+              blocks: settlement.reservationCheck.blocks,
+              epoch: settlement.expected.epoch,
+              ...(settlement.reservationCheck.excludePeer === undefined
+                ? {}
+                : { excludePeer: settlement.reservationCheck.excludePeer }),
+              now: settlement.reservationCheck.now,
+            })
+          ) {
+            return { ok: false, reason: 'reservation' };
+          }
+        }
         if (settlement.entry && settlement.entry.version !== current.head + 1) {
           return { actual: current, ok: false, reason: 'conflict' };
         }
@@ -2110,6 +2210,32 @@ export const postgresStorage = ({
               JSON.stringify(insertedSeqs),
             ]
           );
+        }
+
+        if (
+          settlement.remappedReservations &&
+          settlement.remappedReservations.length > 0
+        ) {
+          for (const remap of settlement.remappedReservations) {
+            const encoded =
+              remap.reservation === null
+                ? null
+                : JSON.stringify(
+                    readLeaseReservation(remap.reservation) ?? null
+                  );
+
+            await tx.query(
+              `UPDATE ${t('sync_actor_leases')}
+               SET reservation = $3
+               WHERE room = $1 AND peer = $2 AND generation = $4`,
+              [
+                name,
+                remap.peer,
+                encoded === 'null' ? null : encoded,
+                remap.generation,
+              ]
+            );
+          }
         }
 
         return {

@@ -61,6 +61,7 @@ export {
   documentReplacement,
   editorCommands,
   editorReads,
+  evaluateMutationBudget,
   evaluateTriggers,
   fractionalKeyBetween,
   fractionalKeysBetween,
@@ -79,9 +80,11 @@ export {
   locateAt,
   mapSelectionBookmark,
   materializeRecordCrdtState,
+  measureMutationBudget,
   mergeORSet,
   mergePNCounter,
   mergeRecordCrdtState,
+  mutationBudgetRefusalCode,
   nodeWriteVeto,
   observeORSetAdds,
   observeRecordSetRemovals,
@@ -102,6 +105,7 @@ export {
   setEditorReadOnly,
   setEditorViewing,
   target,
+  tightestMutationBudget,
   transfer,
   transferVeto,
   translateContentSliceWithSchemaLens,
@@ -110,7 +114,17 @@ export {
   txLocate,
   txOnly,
   txSelection,
+  validateMutationBudget,
   wrapNode,
+} from 'plitejs';
+export type {
+  MeasureMutationBudgetOptions,
+  MutationBudget,
+  MutationBudgetLimit,
+  MutationBudgetResult,
+  MutationBudgetSchema,
+  MutationBudgetUsage,
+  MutationBudgetViolation,
 } from 'plitejs';
 
 export type { Editor, EditorReference } from './lib/editor/Editor';

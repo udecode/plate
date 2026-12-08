@@ -194,6 +194,22 @@ export type {
   RecordCrdtState,
   RecordStamp,
 } from './core/record-crdt';
+export {
+  evaluateMutationBudget,
+  measureMutationBudget,
+  mutationBudgetRefusalCode,
+  tightestMutationBudget,
+  validateMutationBudget,
+} from './core/mutation-budget';
+export type {
+  MeasureMutationBudgetOptions,
+  MutationBudget,
+  MutationBudgetLimit,
+  MutationBudgetResult,
+  MutationBudgetSchema,
+  MutationBudgetUsage,
+  MutationBudgetViolation,
+} from './core/mutation-budget';
 export { screenReaderAnnouncementEffect } from './core/screen-reader-announcement';
 export {
   defineEffect,

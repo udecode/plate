@@ -1,14 +1,18 @@
 import { cloneValue } from '../../core/clone';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
+import { readLeaseReservation } from '../wire/presence';
 import { type SyncClock, systemClock, uuidForClock } from '../wire/transport';
 import {
   type ChangeOwner,
   type Checkpoint,
   type ClaimedOutboxIntent,
+  collectLeaseReservationConflicts,
+  composeLeasePresence,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
+  hasConflictingReservationForBlocks,
   OUTBOX_MAX_BYTES,
   OUTBOX_MAX_ROWS,
   type OutboxIntent,
@@ -288,10 +292,16 @@ const toClaimedOutboxIntent = (row: StoredOutboxRow): ClaimedOutboxIntent => ({
   consumer: row.consumer as string,
 });
 
-const cloneLease = (lease: SyncActorLease): SyncActorLease => ({
-  ...lease,
-  presence: cloneValue(lease.presence),
-});
+const cloneLease = (lease: SyncActorLease): SyncActorLease => {
+  const reservation =
+    lease.reservation === undefined ? undefined : cloneValue(lease.reservation);
+
+  return {
+    ...lease,
+    presence: composeLeasePresence(cloneValue(lease.presence), reservation),
+    ...(reservation === undefined ? {} : { reservation }),
+  };
+};
 
 const cloneCursor = (cursor: SyncProjectionCursor): SyncProjectionCursor => ({
   ...cursor,
@@ -799,20 +809,44 @@ export const createMemoryStorageWithClock = (
       }),
     putActorLease: (name, input) =>
       asStorageCall((): SyncActorLeasePutResult => {
-        let roomLeases = leasesByRoom.get(name);
+        const roomLeases = leasesByRoom.get(name);
+        const activeLeases: SyncActorLease[] = [];
 
-        if (!roomLeases) {
-          roomLeases = new Map();
-          leasesByRoom.set(name, roomLeases);
-        }
-
-        for (const [peer, lease] of roomLeases) {
-          if (lease.expiresAt <= input.now) {
-            roomLeases.delete(peer);
+        if (roomLeases) {
+          for (const lease of roomLeases.values()) {
+            if (lease.expiresAt > input.now) activeLeases.push(lease);
           }
         }
 
-        const existing = roomLeases.get(input.peer) ?? null;
+        const existing =
+          activeLeases.find((lease) => lease.peer === input.peer) ?? null;
+
+        if (
+          input.expectedEpoch !== undefined ||
+          input.expectedRevision !== undefined
+        ) {
+          const room = rooms.get(name);
+
+          if (input.expectedRevision !== undefined) {
+            if (
+              !room ||
+              room.epoch !== input.expectedEpoch ||
+              room.revision !== input.expectedRevision
+            ) {
+              return {
+                actualGeneration: existing?.generation ?? null,
+                ok: false,
+                reason: 'epoch',
+              };
+            }
+          } else if (room && room.epoch !== input.expectedEpoch) {
+            return {
+              actualGeneration: existing?.generation ?? null,
+              ok: false,
+              reason: 'epoch',
+            };
+          }
+        }
 
         if (input.expectedGeneration !== undefined) {
           if (input.expectedGeneration === 0) {
@@ -835,12 +869,42 @@ export const createMemoryStorageWithClock = (
           }
         }
 
-        if (!existing && roomLeases.size >= input.maxLeases) {
+        if (input.reservation !== undefined) {
+          const conflicts = collectLeaseReservationConflicts(activeLeases, {
+            epoch: input.epoch,
+            now: input.now,
+            peer: input.peer,
+            reservation: input.reservation,
+          });
+
+          if (conflicts.length > 0) {
+            return {
+              actualGeneration: existing?.generation ?? null,
+              conflicts,
+              ok: false,
+              reason: 'conflict',
+            };
+          }
+        }
+
+        if (!existing && activeLeases.length >= input.maxLeases) {
           return {
             actualGeneration: null,
             ok: false,
             reason: 'limit',
           };
+        }
+
+        let targetMap = roomLeases;
+
+        if (!targetMap) {
+          targetMap = new Map();
+          leasesByRoom.set(name, targetMap);
+        }
+        for (const [peer, lease] of targetMap) {
+          if (lease.expiresAt <= input.now) {
+            targetMap.delete(peer);
+          }
         }
 
         const counters = countersOf(name);
@@ -849,6 +913,10 @@ export const createMemoryStorageWithClock = (
         const generation = isRenewal
           ? existing.generation
           : (counters.leaseGeneration += 1);
+        const storedReservation =
+          input.reservation === undefined
+            ? undefined
+            : cloneValue(input.reservation);
         const lease: SyncActorLease = {
           acquiredAt: isRenewal ? existing.acquiredAt : input.now,
           actor: input.actor,
@@ -857,12 +925,18 @@ export const createMemoryStorageWithClock = (
           generation,
           leaseId: input.leaseId,
           peer: input.peer,
-          presence: cloneValue(input.presence),
+          presence: composeLeasePresence(
+            cloneValue(input.presence),
+            storedReservation
+          ),
           renewedAt: input.now,
+          ...(storedReservation === undefined
+            ? {}
+            : { reservation: storedReservation }),
           ttlMs: Math.max(0, input.expiresAt - input.now),
         };
 
-        roomLeases.set(input.peer, lease);
+        targetMap.set(input.peer, lease);
 
         return { lease: cloneLease(lease), ok: true };
       }),
@@ -1071,6 +1145,8 @@ export const createMemoryStorageWithClock = (
         outbox,
         owners,
         receipt,
+        remappedReservations,
+        reservationCheck,
         restoredIds,
         scopes,
         turnIdempotencyKey,
@@ -1132,6 +1208,23 @@ export const createMemoryStorageWithClock = (
 
         if (!matchesExpected(room, expected)) {
           return { actual: stored(room), ok: false, reason: 'conflict' };
+        }
+        if (reservationCheck && reservationCheck.blocks.length > 0) {
+          const roomLeases = leasesByRoom.get(name);
+
+          if (
+            roomLeases &&
+            hasConflictingReservationForBlocks([...roomLeases.values()], {
+              blocks: reservationCheck.blocks,
+              epoch: expected.epoch,
+              ...(reservationCheck.excludePeer === undefined
+                ? {}
+                : { excludePeer: reservationCheck.excludePeer }),
+              now: reservationCheck.now,
+            })
+          ) {
+            return { ok: false, reason: 'reservation' };
+          }
         }
         if (entry && entry.version !== headOf(room) + 1) {
           return { actual: stored(room), ok: false, reason: 'conflict' };
@@ -1281,6 +1374,41 @@ export const createMemoryStorageWithClock = (
               revision: room.revision,
             }
           );
+        }
+
+        if (remappedReservations && remappedReservations.length > 0) {
+          const roomLeases = leasesByRoom.get(name);
+
+          if (roomLeases) {
+            for (const remap of remappedReservations) {
+              const existing = roomLeases.get(remap.peer);
+
+              if (!existing || existing.generation !== remap.generation) {
+                continue;
+              }
+              const nextReservation =
+                remap.reservation === null
+                  ? undefined
+                  : (readLeaseReservation(remap.reservation) ?? undefined);
+              const { reservation: _prev, ...basePresence } = existing.presence;
+
+              roomLeases.set(
+                remap.peer,
+                Object.freeze({
+                  ...existing,
+                  presence: Object.freeze({
+                    ...basePresence,
+                    ...(nextReservation === undefined
+                      ? {}
+                      : { reservation: nextReservation }),
+                  }),
+                  ...(nextReservation === undefined
+                    ? {}
+                    : { reservation: nextReservation }),
+                })
+              );
+            }
+          }
         }
 
         return {

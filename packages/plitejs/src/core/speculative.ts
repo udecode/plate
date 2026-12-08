@@ -66,10 +66,18 @@ import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
+  getEditorSchema,
   hasEditorRuntime,
 } from './editor-runtime';
 import { getViewLensSession } from './lens-host';
 import { reportEditorLifecycleError } from './lifecycle-error';
+import {
+  evaluateMutationBudget,
+  type MutationBudget,
+  type MutationBudgetViolation,
+  tightestMutationBudget,
+  validateMutationBudget,
+} from './mutation-budget';
 import {
   documentReplacement,
   getOwnerStore,
@@ -82,9 +90,16 @@ import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
 import {
   getEditorDocumentValue,
   hasOpenDraft,
+  registerEditorAdmissionCheck,
   withEditorUpdateRootScope,
 } from './public-state';
+import { EditorRefusalError } from './refusal';
 import { getSnapshot } from './state-view';
+import {
+  applyTransactionSpec,
+  buildTransactionSpec,
+  hasTransactionSpecMutation,
+} from './transaction-spec';
 import { defineUpdateAnnotation } from './transaction-values';
 import {
   getUpdateViewBinding,
@@ -96,6 +111,10 @@ import { isOwnerComposing, subscribeOwnerComposition } from './view-state';
 const EMPTY_LANES: readonly SpeculativeLaneSnapshot[] = Object.freeze([]);
 const EMPTY_DESCENDANTS: readonly Descendant[] = Object.freeze([]);
 const SNAPSHOT_INSTANCE_IDS = new WeakMap<SpeculativeLaneSnapshot, number>();
+const SPECULATIVE_BUDGET_REFUSALS = new WeakMap<
+  object,
+  MutationBudgetViolation
+>();
 
 /** Commit annotation stamped on commits that promote one or more speculative lanes. */
 export const speculativePromotion = defineUpdateAnnotation<
@@ -181,6 +200,7 @@ type StagedSpeculativeAction =
 
 type LaneRecord = {
   anchor: StoredLaneAnchor | null;
+  budget: MutationBudget | undefined;
   cancelScheduledFlush: (() => void) | null;
   createdAt: number;
   deferDuringComposition: boolean;
@@ -2288,6 +2308,10 @@ export function openSpeculativeLane<
       'SpeculativeLane ttlMs must be a positive finite number.'
     );
   }
+  const laneBudget =
+    options.budget === undefined
+      ? undefined
+      : validateMutationBudget(options.budget);
 
   let stagedBinding: UpdateViewBinding | null = null;
 
@@ -2360,6 +2384,7 @@ export function openSpeculativeLane<
   const resolvedRoot = captured.root;
   const lane: LaneRecord = {
     anchor: captured.stored,
+    budget: laneBudget,
     cancelScheduledFlush: null,
     createdAt: now,
     deferDuringComposition,
@@ -2456,6 +2481,10 @@ export function openSpeculativeLane<
 
     const selectionPolicy = promoteOptions?.selection ?? 'preserve';
     const historyPolicy = promoteOptions?.history ?? 'isolate';
+    const effectiveBudget = tightestMutationBudget(
+      lane.budget,
+      promoteOptions?.budget
+    );
 
     // Transaction-staged promotion (`{ tx }`).
     if (promoteOptions?.tx) {
@@ -2586,39 +2615,122 @@ export function openSpeculativeLane<
 
       let resultValue: unknown;
 
-      if (applyFn) {
-        resultValue = applyFn(promoteOptions.tx, context);
-        if (scope === 'stable' && nextAnchorFn) {
-          landingRef.customAnchor = nextAnchorFn(
-            promoteOptions.tx,
-            context,
-            resultValue
-          );
+      if (effectiveBudget !== undefined) {
+        const beforeDoc = getEditorDocumentValue(binding.editor);
+        let afterDoc = beforeDoc;
+        const spec = buildTransactionSpec(
+          binding.editor,
+          (specTx) => {
+            if (applyFn) {
+              resultValue = applyFn(specTx as SpeculativeTransaction, context);
+              if (scope === 'stable' && nextAnchorFn) {
+                landingRef.customAnchor = nextAnchorFn(
+                  specTx as SpeculativeTransaction,
+                  context,
+                  resultValue
+                );
+              }
+            } else {
+              applyDefaultWrite(
+                specTx as SpeculativeTransaction,
+                targetCheck.target,
+                resolvedAnchor,
+                payload,
+                selectionPolicy,
+                landingRef,
+                false
+              );
+            }
+            afterDoc = getEditorDocumentValue(binding.editor);
+          },
+          undefined,
+          { allowTxOnly: true }
+        );
+
+        if (!hasTransactionSpecMutation(spec)) {
+          return Object.freeze({ status: 'empty' });
+        }
+
+        const budgetCheck = evaluateMutationBudget(
+          spec.changes,
+          effectiveBudget,
+          {
+            after: afterDoc,
+            before: beforeDoc,
+            schema: getEditorSchema(owner),
+          }
+        );
+
+        if (!budgetCheck.ok) {
+          return Object.freeze({
+            budget: Object.freeze({
+              exceeded: budgetCheck.exceeded,
+              limit: budgetCheck.limit,
+              usage: budgetCheck.usage,
+            }),
+            reason: 'mutation-budget',
+            status: 'blocked',
+          });
+        }
+
+        applyTransactionSpec(binding.editor, spec);
+        if (scope === 'stable' && !applyFn) {
+          if (landingRef.point) {
+            landingRef.pointTracker = createAnchor(
+              targetCheck.target,
+              landingRef.point,
+              {
+                association: 'forward',
+                deletion: 'nearest',
+                root: lane.root,
+              }
+            );
+          } else if (landingRef.blockPath) {
+            landingRef.blockTracker = createAnchor(
+              targetCheck.target,
+              landingRef.blockPath,
+              {
+                deletion: 'nearest',
+                root: lane.root,
+              }
+            );
+          }
         }
       } else {
-        applyDefaultWrite(
-          promoteOptions.tx,
-          targetCheck.target,
-          resolvedAnchor,
-          payload,
-          selectionPolicy,
-          landingRef,
-          scope === 'stable'
-        );
-      }
+        if (applyFn) {
+          resultValue = applyFn(promoteOptions.tx, context);
+          if (scope === 'stable' && nextAnchorFn) {
+            landingRef.customAnchor = nextAnchorFn(
+              promoteOptions.tx,
+              context,
+              resultValue
+            );
+          }
+        } else {
+          applyDefaultWrite(
+            promoteOptions.tx,
+            targetCheck.target,
+            resolvedAnchor,
+            payload,
+            selectionPolicy,
+            landingRef,
+            scope === 'stable'
+          );
+        }
 
-      const didMutate =
-        binding.snapshot.builder.draftSteps.length !== beforeSteps ||
-        binding.snapshot.activeChange.change !== beforeChange ||
-        binding.snapshot.effects.length !== beforeEffects ||
-        binding.snapshot.dirtyStateKeys.size !== beforeDirtyKeys ||
-        binding.snapshot.sessionRecordsChanged !== beforeSessionChanged ||
-        getActiveDraftMutationVersion(owner) !== beforeMutationVersion;
+        const didMutate =
+          binding.snapshot.builder.draftSteps.length !== beforeSteps ||
+          binding.snapshot.activeChange.change !== beforeChange ||
+          binding.snapshot.effects.length !== beforeEffects ||
+          binding.snapshot.dirtyStateKeys.size !== beforeDirtyKeys ||
+          binding.snapshot.sessionRecordsChanged !== beforeSessionChanged ||
+          getActiveDraftMutationVersion(owner) !== beforeMutationVersion;
 
-      if (!didMutate) {
-        landingRef.pointTracker?.release();
-        landingRef.blockTracker?.release();
-        return Object.freeze({ status: 'empty' });
+        if (!didMutate) {
+          landingRef.pointTracker?.release();
+          landingRef.blockTracker?.release();
+          return Object.freeze({ status: 'empty' });
+        }
       }
 
       if (!isProposeOnlyEditor(targetCheck.target)) {
@@ -2711,90 +2823,142 @@ export function openSpeculativeLane<
     const receipt: PromoteReceipt = { committedVersion: null };
     let resultValue: unknown;
 
-    const updateResult = targetCheck.target.update.result((tx) => {
-      const binding = validateActiveBinding(tx, owner);
+    let budgetCheckConsumed = false;
+    const unregisterBudgetCheck =
+      effectiveBudget === undefined
+        ? null
+        : registerEditorAdmissionCheck(owner, ({ after, before, change }) => {
+            if (budgetCheckConsumed) return;
+            budgetCheckConsumed = true;
+            const check = evaluateMutationBudget(change, effectiveBudget, {
+              after,
+              before,
+              schema: getEditorSchema(owner),
+            });
 
-      if (!binding) return;
+            if (!check.ok) {
+              const violation: MutationBudgetViolation = Object.freeze({
+                exceeded: check.exceeded,
+                limit: check.limit,
+                usage: check.usage,
+              });
+              const refusalPayload = Object.freeze({
+                code: 'mutation-budget',
+                ...violation,
+              });
 
-      const beforeSteps = binding.snapshot.builder.draftSteps.length;
-      const beforeChange = binding.snapshot.activeChange.change;
-      const beforeEffects = binding.snapshot.effects.length;
-      const beforeDirtyKeys = binding.snapshot.dirtyStateKeys.size;
-      const beforeSessionChanged = binding.snapshot.sessionRecordsChanged;
-      const beforeMutationVersion = getActiveDraftMutationVersion(owner);
+              SPECULATIVE_BUDGET_REFUSALS.set(refusalPayload, violation);
+              throw new EditorRefusalError(
+                refusalPayload,
+                `Speculative promotion exceeded mutation budget (${check.exceeded} > ${check.limit}).`
+              );
+            }
+          });
 
-      const landingRef: PromoteLandingRef = {};
-      const context: SpeculativePromoteContext<any, any> = Object.freeze({
-        anchor: resolvedAnchor,
-        hypothesisTail: lane.hypothesisTail,
-        laneId: lane.id,
-        meta: lane.meta,
-        payload,
-        revision: lane.revision,
-        scope,
-        stablePrefix: lane.stablePrefix,
-      });
+    let updateResult: ReturnType<typeof targetCheck.target.update.result>;
 
-      if (applyFn) {
-        resultValue = applyFn(tx, context);
-        if (scope === 'stable' && nextAnchorFn) {
-          landingRef.customAnchor = nextAnchorFn(tx, context, resultValue);
-        }
-      } else {
-        applyDefaultWrite(
-          tx,
-          targetCheck.target,
-          resolvedAnchor,
-          payload,
-          selectionPolicy,
-          landingRef,
-          scope === 'stable'
-        );
-      }
+    try {
+      updateResult = targetCheck.target.update.result((tx) => {
+        const binding = validateActiveBinding(tx, owner);
 
-      const didMutate =
-        binding.snapshot.builder.draftSteps.length !== beforeSteps ||
-        binding.snapshot.activeChange.change !== beforeChange ||
-        binding.snapshot.effects.length !== beforeEffects ||
-        binding.snapshot.dirtyStateKeys.size !== beforeDirtyKeys ||
-        binding.snapshot.sessionRecordsChanged !== beforeSessionChanged ||
-        getActiveDraftMutationVersion(owner) !== beforeMutationVersion;
+        if (!binding) return;
 
-      if (!didMutate) {
-        landingRef.pointTracker?.release();
-        landingRef.blockTracker?.release();
-        return;
-      }
+        const beforeSteps = binding.snapshot.builder.draftSteps.length;
+        const beforeChange = binding.snapshot.activeChange.change;
+        const beforeEffects = binding.snapshot.effects.length;
+        const beforeDirtyKeys = binding.snapshot.dirtyStateKeys.size;
+        const beforeSessionChanged = binding.snapshot.sessionRecordsChanged;
+        const beforeMutationVersion = getActiveDraftMutationVersion(owner);
 
-      if (!isProposeOnlyEditor(targetCheck.target)) {
-        const tag = historyPolicyToTag(historyPolicy);
-        if (tag) tx.tags.add(tag);
-        appendPromotionAnnotation(tx, {
+        const landingRef: PromoteLandingRef = {};
+        const context: SpeculativePromoteContext<any, any> = Object.freeze({
+          anchor: resolvedAnchor,
+          hypothesisTail: lane.hypothesisTail,
           laneId: lane.id,
+          meta: lane.meta,
+          payload,
           revision: lane.revision,
           scope,
+          stablePrefix: lane.stablePrefix,
+        });
+
+        if (applyFn) {
+          resultValue = applyFn(tx, context);
+          if (scope === 'stable' && nextAnchorFn) {
+            landingRef.customAnchor = nextAnchorFn(tx, context, resultValue);
+          }
+        } else {
+          applyDefaultWrite(
+            tx,
+            targetCheck.target,
+            resolvedAnchor,
+            payload,
+            selectionPolicy,
+            landingRef,
+            scope === 'stable'
+          );
+        }
+
+        const didMutate =
+          binding.snapshot.builder.draftSteps.length !== beforeSteps ||
+          binding.snapshot.activeChange.change !== beforeChange ||
+          binding.snapshot.effects.length !== beforeEffects ||
+          binding.snapshot.dirtyStateKeys.size !== beforeDirtyKeys ||
+          binding.snapshot.sessionRecordsChanged !== beforeSessionChanged ||
+          getActiveDraftMutationVersion(owner) !== beforeMutationVersion;
+
+        if (!didMutate) {
+          landingRef.pointTracker?.release();
+          landingRef.blockTracker?.release();
+          return;
+        }
+
+        if (!isProposeOnlyEditor(targetCheck.target)) {
+          const tag = historyPolicyToTag(historyPolicy);
+          if (tag) tx.tags.add(tag);
+          appendPromotionAnnotation(tx, {
+            laneId: lane.id,
+            revision: lane.revision,
+            scope,
+          });
+        }
+
+        if (scope === 'all') {
+          lane.pendingAllPromoteToken = binding.token;
+        }
+
+        (binding.snapshot.stagedSpeculativeActions ??= []).push({
+          expectedRevision: lane.revision,
+          kind: 'promote',
+          landingRef,
+          lane,
+          promotedHypothesisTail: lane.hypothesisTail,
+          promotedStablePrefix: lane.stablePrefix,
+          receipt,
+          requireCommit: true,
+          scope,
+          targetView: targetCheck.target,
+        } satisfies StagedSpeculativeAction);
+      });
+    } finally {
+      unregisterBudgetCheck?.();
+    }
+
+    if (updateResult.status === 'refused') {
+      const budgetViolation =
+        typeof updateResult.refusal === 'object' &&
+        updateResult.refusal !== null
+          ? SPECULATIVE_BUDGET_REFUSALS.get(updateResult.refusal)
+          : undefined;
+
+      if (budgetViolation) {
+        return Object.freeze({
+          budget: budgetViolation,
+          reason: 'mutation-budget',
+          status: 'blocked',
         });
       }
 
-      if (scope === 'all') {
-        lane.pendingAllPromoteToken = binding.token;
-      }
-
-      (binding.snapshot.stagedSpeculativeActions ??= []).push({
-        expectedRevision: lane.revision,
-        kind: 'promote',
-        landingRef,
-        lane,
-        promotedHypothesisTail: lane.hypothesisTail,
-        promotedStablePrefix: lane.stablePrefix,
-        receipt,
-        requireCommit: true,
-        scope,
-        targetView: targetCheck.target,
-      } satisfies StagedSpeculativeAction);
-    });
-
-    if (updateResult.status === 'refused') {
       return Object.freeze({
         refusal: updateResult.refusal,
         status: 'refused',

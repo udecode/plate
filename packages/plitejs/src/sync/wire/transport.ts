@@ -285,6 +285,10 @@ export const readServerMessage = (data: string): SyncServerMessage | null => {
             isOptionalDelegatedActors(message.delegatedActors) &&
             typeof message.epoch === 'string' &&
             isOptionalExpiresAt(message.expiresAt) &&
+            (message.peer === undefined ||
+              (typeof message.peer === 'string' &&
+                message.peer.length > 0 &&
+                message.peer.length <= 512)) &&
             isOptionalProjected(message.projected) &&
             isOptionalWireToken(message.projectionToken) &&
             (message.chunkBytes === undefined ||

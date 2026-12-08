@@ -312,6 +312,7 @@ export type SyncServerMessage =
       expiresAt?: number;
       maxChangeBytes: number;
       maxDocumentBytes: number;
+      peer?: string;
       projected?: true;
       projectionToken?: string;
       schema: string;

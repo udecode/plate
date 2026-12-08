@@ -1,10 +1,114 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
-import type { SyncPresencePeerState } from '../wire/presence';
+import {
+  doLeaseReservationsConflict,
+  reservationConflictsWithBlocks,
+  type SyncLeaseConflict,
+  type SyncLeaseReservation,
+  type SyncPresencePeerState,
+} from '../wire/presence';
 import type { SyncEntry } from '../wire/protocol';
 
-export type { SyncPresencePeerState } from '../wire/presence';
+export {
+  readLeaseReservation,
+  type SyncLeaseConflict,
+  type SyncLeaseReservation,
+  type SyncPresencePeerState,
+} from '../wire/presence';
+
+/** Strips `reservation` from `presence` so durable storage persists it once in the `reservation` column. */
+export const stripPresenceReservation = (
+  presence: SyncPresencePeerState
+): SyncPresencePeerState => {
+  if (presence.reservation === undefined) return presence;
+  const { reservation: _dropped, ...rest } = presence;
+
+  return rest;
+};
+
+/** Composes a stored `reservation` onto a lease's `presence` snapshot. */
+export const composeLeasePresence = (
+  presence: SyncPresencePeerState,
+  reservation: SyncLeaseReservation | undefined
+): SyncPresencePeerState =>
+  reservation === undefined
+    ? stripPresenceReservation(presence)
+    : { ...stripPresenceReservation(presence), reservation };
+
+/** Computes sorted intersection-only conflicts against active leases in compatible epochs. */
+export const collectLeaseReservationConflicts = (
+  activeLeases: readonly SyncActorLease[],
+  input: Readonly<{
+    epoch: string | null;
+    now: number;
+    peer: string;
+    reservation: SyncLeaseReservation;
+  }>
+): readonly SyncLeaseConflict[] => {
+  const conflicts: SyncLeaseConflict[] = [];
+
+  for (const other of activeLeases) {
+    if (other.peer === input.peer || other.expiresAt <= input.now) continue;
+    if (
+      input.epoch !== null &&
+      other.epoch !== null &&
+      other.epoch !== input.epoch
+    ) {
+      continue;
+    }
+    const overlap = doLeaseReservationsConflict(
+      other.reservation,
+      input.reservation
+    );
+
+    if (!overlap) continue;
+    conflicts.push(
+      Object.freeze({
+        actor: other.actor,
+        ...(overlap.blocks === undefined ? {} : { blocks: overlap.blocks }),
+        expiresAt: other.expiresAt,
+        leaseId: other.leaseId,
+        peer: other.peer,
+        ...(overlap.ranges === undefined ? {} : { ranges: overlap.ranges }),
+      })
+    );
+  }
+
+  conflicts.sort((left, right) =>
+    left.peer < right.peer ? -1 : left.peer > right.peer ? 1 : 0
+  );
+
+  return Object.freeze(conflicts);
+};
+
+/** Checks whether any active exclusive lease of another peer conflicts with `blocks`. */
+export const hasConflictingReservationForBlocks = (
+  activeLeases: readonly SyncActorLease[],
+  check: Readonly<{
+    blocks: readonly string[];
+    epoch: string;
+    excludePeer?: string;
+    now: number;
+  }>
+): boolean => {
+  if (check.blocks.length === 0) return false;
+
+  const blockSet = new Set(check.blocks);
+
+  for (const lease of activeLeases) {
+    if (lease.expiresAt <= check.now) continue;
+    if (check.excludePeer !== undefined && lease.peer === check.excludePeer) {
+      continue;
+    }
+    if (lease.epoch !== null && lease.epoch !== check.epoch) continue;
+    if (reservationConflictsWithBlocks(lease.reservation, blockSet)) {
+      return true;
+    }
+  }
+
+  return false;
+};
 
 /** Logged sync entry persisted with its server commit timestamp `at` and optional provenance. */
 export type StoredEntry = SyncEntry &
@@ -261,6 +365,7 @@ export type SyncActorLease = Readonly<{
   peer: string;
   presence: SyncPresencePeerState;
   renewedAt: number;
+  reservation?: SyncLeaseReservation;
   ttlMs: number;
 }>;
 
@@ -268,13 +373,19 @@ export type SyncActorLease = Readonly<{
 export type SyncActorLeasePutInput = Readonly<{
   actor: string;
   epoch: string | null;
+  /** Optional room epoch verified atomically under storage lock. */
+  expectedEpoch?: string;
   expectedGeneration?: number;
+  /** Optional room revision verified atomically under storage lock (requires `expectedEpoch`). */
+  expectedRevision?: number;
   expiresAt: number;
   leaseId: string;
   maxLeases: number;
   now: number;
   peer: string;
   presence: SyncPresencePeerState;
+  /** Optional soft block/range reservation persisted in the dedicated reservation column. */
+  reservation?: SyncLeaseReservation;
   ttlMs: number;
 }>;
 
@@ -283,8 +394,14 @@ export type SyncActorLeasePutResult =
   | Readonly<{ lease: SyncActorLease; ok: true }>
   | Readonly<{
       actualGeneration: number | null;
+      conflicts: readonly SyncLeaseConflict[];
       ok: false;
-      reason: 'generation' | 'limit';
+      reason: 'conflict';
+    }>
+  | Readonly<{
+      actualGeneration: number | null;
+      ok: false;
+      reason: 'epoch' | 'generation' | 'limit';
     }>;
 
 /** Outcome of `SyncStorage.removeActorLease`. */
@@ -379,6 +496,13 @@ export type SyncStorageConflict = Readonly<{
   reason?: 'conflict';
 }>;
 
+/** Optional opt-in soft reservation conflict check verified atomically inside `SyncStorage.settle`. */
+export type ExpectedReservationCheck = Readonly<{
+  blocks: readonly string[];
+  excludePeer?: string;
+  now: number;
+}>;
+
 /** Outcome of an atomic `SyncStorage.settle` transaction. */
 export type SyncSettleResult =
   | Readonly<{
@@ -393,6 +517,7 @@ export type SyncSettleResult =
       ok: false;
       reason: 'lease';
     }>
+  | Readonly<{ ok: false; reason: 'reservation' }>
   | Readonly<{
       ok: false;
       outbox: readonly OutboxIntent[];
@@ -444,12 +569,21 @@ export type SyncStorageInit = Readonly<{
   scopes?: () => readonly ScopeRecord[];
 }>;
 
+/** Generation-fenced remapped soft reservation written atomically inside `settle`. */
+export type RemappedLeaseReservation = Readonly<{
+  generation: number;
+  peer: string;
+  reservation: SyncLeaseReservation | null;
+}>;
+
 /** Atomic batch settlement payload committed in one storage transaction. */
 export type Settlement = Readonly<{
   expected: SyncStorageExpected;
   expectedLease?: ExpectedActorLease;
   mark: WriterMark;
   outbox?: readonly OutboxIntentInput[];
+  remappedReservations?: readonly RemappedLeaseReservation[];
+  reservationCheck?: ExpectedReservationCheck;
   turnIdempotencyKey?: Readonly<{ actor: string; key: string }>;
 }> &
   (

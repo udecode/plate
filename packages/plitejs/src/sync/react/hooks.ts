@@ -15,7 +15,12 @@ import {
   useRangeGeometryOwner,
 } from '../../react/range-geometry';
 import type { SyncKeptItem } from '../client/client';
-import type { SyncRemoteCursor, SyncRemotePointer } from '../client/presence';
+import type {
+  SyncRemoteCursor,
+  SyncRemotePointer,
+  SyncRemoteReservation,
+  SyncRemoteViewport,
+} from '../client/presence';
 import {
   createViewSyncApi,
   getActiveSyncController,
@@ -34,6 +39,8 @@ const GET_EMPTY_KEPT = () => EMPTY_KEPT;
 const GET_EMPTY_IDS = () => EMPTY_IDS;
 const GET_NULL_CURSOR = (): SyncRemoteCursor | null => null;
 const GET_NULL_POINTER = (): SyncRemotePointer | null => null;
+const GET_NULL_VIEWPORT = (): SyncRemoteViewport | null => null;
+const GET_NULL_RESERVATION = (): SyncRemoteReservation | null => null;
 const IDLE_RANGE_GEOMETRY_OWNER: RangeGeometryOwner = Object.freeze({
   activate: () => () => {},
   getServerSnapshot: () => null,
@@ -254,6 +261,206 @@ export function useSyncRemotePointer(
     () =>
       controller ? controller.remotePointer(peer, surface) : GET_NULL_POINTER(),
     [controller, peer, surface]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Options for `useSyncRemoteViewportIds`, `useSyncRemoteViewport`, and `useSyncRemoteSpotlightIds`. */
+export type UseSyncRemoteViewportOptions = Readonly<{
+  editor?: AnyEditor | null;
+  /** Optional surface filter (exact match against `viewport.surface`; omit for all surfaces). */
+  surface?: string;
+}>;
+
+/**
+ * Subscribes to the sorted list of remote peer IDs advertising an active
+ * collaborative viewport (optionally filtered to `surface`). Scroll/pan/zoom
+ * moves on already-listed peers emit zero notifications.
+ */
+export function useSyncRemoteViewportIds(
+  options?: UseSyncRemoteViewportOptions
+): readonly string[] {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(options?.editor, contextEditor);
+  const surface = options?.surface;
+
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      controller
+        ? controller.subscribeRemoteViewportIds(listener, surface)
+        : () => {},
+    [controller, surface]
+  );
+  const getSnapshot = useCallback(
+    () =>
+      controller ? controller.remoteViewportIds(surface) : GET_EMPTY_IDS(),
+    [controller, surface]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribes to one remote collaborator's collaborative viewport identified by
+ * `peer` (optionally restricted to `surface`), without waking on text selection
+ * or pointer updates.
+ */
+export function useSyncRemoteViewport(
+  peer: string,
+  options?: UseSyncRemoteViewportOptions
+): SyncRemoteViewport | null {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(options?.editor, contextEditor);
+  const surface = options?.surface;
+
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      controller
+        ? controller.subscribeRemoteViewport(peer, listener, surface)
+        : () => {},
+    [controller, peer, surface]
+  );
+  const getSnapshot = useCallback(
+    () =>
+      controller
+        ? controller.remoteViewport(peer, surface)
+        : GET_NULL_VIEWPORT(),
+    [controller, peer, surface]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs with `viewport.spotlight === true`
+ * (optionally filtered to `surface`). Scroll/pan/zoom moves on an already-spotlighting
+ * peer emit zero notifications.
+ */
+export function useSyncRemoteSpotlightIds(
+  options?: UseSyncRemoteViewportOptions
+): readonly string[] {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(options?.editor, contextEditor);
+  const surface = options?.surface;
+
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      controller
+        ? controller.subscribeRemoteSpotlightIds(listener, surface)
+        : () => {},
+    [controller, surface]
+  );
+  const getSnapshot = useCallback(
+    () =>
+      controller ? controller.remoteSpotlightIds(surface) : GET_EMPTY_IDS(),
+    [controller, surface]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs currently following `targetPeer`.
+ * When `targetPeer` is omitted, follows the local peer's own `status.peer` ID.
+ * Emits zero notifications on scroll, pointer, or selection moves.
+ */
+export function useSyncRemoteFollowerIds(
+  targetPeer?: string,
+  editor?: AnyEditor | null
+): readonly string[] {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(editor, contextEditor);
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!controller) return () => {};
+      if (targetPeer !== undefined) {
+        return controller.subscribeRemoteFollowerIds(targetPeer, listener);
+      }
+
+      let currentTarget = controller.status().peer;
+      let stopFollower =
+        currentTarget !== undefined
+          ? controller.subscribeRemoteFollowerIds(currentTarget, listener)
+          : null;
+
+      const stopStatus = controller.subscribeStatus(() => {
+        const nextTarget = controller.status().peer;
+
+        if (nextTarget === currentTarget) return;
+        currentTarget = nextTarget;
+        stopFollower?.();
+        stopFollower =
+          currentTarget !== undefined
+            ? controller.subscribeRemoteFollowerIds(currentTarget, listener)
+            : null;
+        listener();
+      });
+
+      return () => {
+        stopFollower?.();
+        stopStatus();
+      };
+    },
+    [controller, targetPeer]
+  );
+  const getSnapshot = useCallback(
+    () =>
+      controller ? controller.remoteFollowerIds(targetPeer) : GET_EMPTY_IDS(),
+    [controller, targetPeer]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs holding an active
+ * server-verified soft block/range reservation.
+ */
+export function useSyncRemoteReservationIds(
+  editor?: AnyEditor | null
+): readonly string[] {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(editor, contextEditor);
+
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      controller
+        ? controller.subscribeRemoteReservationIds(listener)
+        : () => {},
+    [controller]
+  );
+  const getSnapshot = useCallback(
+    () => (controller ? controller.remoteReservationIds() : GET_EMPTY_IDS()),
+    [controller]
+  );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribes to one remote peer's active server-verified soft block/range
+ * reservation without waking on scroll, pointer, or selection changes.
+ */
+export function useSyncRemoteReservation(
+  peer: string,
+  editor?: AnyEditor | null
+): SyncRemoteReservation | null {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const controller = resolveController(editor, contextEditor);
+
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      controller
+        ? controller.subscribeRemoteReservation(peer, listener)
+        : () => {},
+    [controller, peer]
+  );
+  const getSnapshot = useCallback(
+    () =>
+      controller ? controller.remoteReservation(peer) : GET_NULL_RESERVATION(),
+    [controller, peer]
   );
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);

@@ -648,6 +648,62 @@ export const mapCanonicalOffsetToView = (
   return offset;
 };
 
+/**
+ * Project a canonical text range `[cStart, cEnd]` onto visible view-space
+ * intervals through a multi-stage text-mask stack, clipping out masked spans.
+ * Returns an empty array when the range lies entirely inside masked spans.
+ */
+export const mapCanonicalRangeToView = (
+  stack: ElementTextMaskStack,
+  cStart: number,
+  cEnd: number
+): ReadonlyArray<readonly [number, number]> => {
+  let intervals: Array<readonly [number, number]> = [[cStart, cEnd]];
+
+  for (const stageMask of stack) {
+    const next: Array<readonly [number, number]> = [];
+
+    for (const [a, b] of intervals) {
+      if (a === b) {
+        const mapped = mapCanonicalOffsetToViewSingle(stageMask, a);
+
+        if (mapped !== null) next.push([mapped, mapped]);
+        continue;
+      }
+
+      let cur = a;
+
+      for (const span of stageMask.spans) {
+        if (span.cEnd <= cur) continue;
+        if (span.cStart >= b) break;
+        if (cur < span.cStart) {
+          const vs = mapCanonicalOffsetToViewSingle(stageMask, cur);
+          const ve = mapCanonicalOffsetToViewSingle(stageMask, span.cStart);
+
+          if (vs !== null && ve !== null) {
+            next.push([Math.min(vs, ve), Math.max(vs, ve)]);
+          }
+        }
+        cur = Math.max(cur, span.cEnd);
+      }
+
+      if (cur < b) {
+        const vs = mapCanonicalOffsetToViewSingle(stageMask, cur);
+        const ve = mapCanonicalOffsetToViewSingle(stageMask, b);
+
+        if (vs !== null && ve !== null) {
+          next.push([Math.min(vs, ve), Math.max(vs, ve)]);
+        }
+      }
+    }
+
+    intervals = next;
+    if (intervals.length === 0) break;
+  }
+
+  return intervals;
+};
+
 /** Convert `(childIndex, leafOffset)` inside a text-bearing element's children into V4 stream offset. */
 export const childPointToStreamOffset = (
   children: readonly Descendant[],

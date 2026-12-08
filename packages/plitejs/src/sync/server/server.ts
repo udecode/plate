@@ -26,8 +26,11 @@ import {
 } from '../../core/change/v4/map-point';
 import { cloneValue } from '../../core/clone';
 import { withoutRepairOrphans } from '../../core/document-admission';
-import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import { isEditorLens } from '../../core/lens';
+import {
+  getEditorRuntimeOwner,
+  getEditorSchema,
+} from '../../core/editor-runtime';
+import { getInternalEditorLens, isEditorLens } from '../../core/lens';
 import {
   liftLensChange,
   mapCanonicalPresenceToLens,
@@ -36,7 +39,18 @@ import {
   projectDocumentWithLens,
   verifyLensCanonicalTransition,
 } from '../../core/lens-change-project';
+import {
+  mapCanonicalReservationRangeToLens,
+  mapLensReservationRangeToCanonical,
+  verifyLensWritableBlock,
+} from '../../core/lens-reservation';
 import type { LensProjectionSnapshot } from '../../core/lens-runtime';
+import {
+  collectMutationFootprint,
+  type MutationBudget,
+  mutationBudgetRefusalCode,
+  validateMutationBudget,
+} from '../../core/mutation-budget';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
 import { EditorReadOnlyError } from '../../core/refusal';
@@ -113,13 +127,22 @@ import {
   encodePresenceServerFrame,
   isWireSelection,
   parsePresenceClientFrame,
+  readLeaseReservation,
+  readPresenceFollowPeerId,
   readPresenceMeta,
   readPresencePeerState,
   readPresencePointer,
+  readPresenceViewport,
+  sameLeaseReservation,
+  SYNC_MAX_PRESENCE_STATE_FRAME_BYTES,
   SYNC_PRESENCE_PREFIX,
+  type SyncLeaseConflict,
+  type SyncLeaseRange,
+  type SyncLeaseReservation,
   type SyncPresenceMeta,
   type SyncPresencePeerState,
   type SyncPresencePointer,
+  type SyncPresenceViewport,
   type SyncWireSelection,
 } from '../wire/presence';
 import {
@@ -191,6 +214,7 @@ import type {
   ExpectedActorLease,
   OutboxIntent,
   OutboxIntentInput,
+  RemappedLeaseReservation,
   ScopeRecord,
   StoredEntry,
   StoredReceipt,
@@ -376,15 +400,21 @@ export type { SyncAccess, SyncDelegatedActor, SyncGrant } from './grant';
 export type SyncServerPresenceInput = Readonly<{
   /** Optional room epoch guard; updates for a mismatched loaded epoch return `{ ok: false, reason: 'epoch' }`. */
   epoch?: string;
+  /** Optional 1-hop `followPeerId` target (`1..512` chars; cannot equal own lease peer ID). */
+  followPeerId?: string;
   meta?: SyncPresenceMeta;
   /** Optional spatial pointer coordinate (`{ surface?, x, y }`). Omitting clears any prior pointer on this lease. */
   pointer?: SyncPresencePointer;
+  /** Optional TTL-leased soft block/range reservation (`{ blocks?, ranges?, mode? }`). */
+  reservation?: SyncLeaseReservation;
   /** Optional wire selection (defaults to `null` when omitted). */
   selection?: SyncWireSelection | null;
   /** Lease duration in ms (default 30_000; throws RangeError outside 1_000..300_000; clamped by grant.expiresAt). */
   ttlMs?: number;
   /** Authoritative room version that produced `selection` (required when `selection` is non-null on an unloaded room). */
   version?: number;
+  /** Optional collaborative viewport (`{ x?, y?, width?, height?, zoom?, anchorBlockId?, root?, surface?, spotlight? }`). */
+  viewport?: SyncPresenceViewport;
 }>;
 
 /** Options identifying one durable server presence lease slot and optional fencing generation. */
@@ -404,8 +434,14 @@ export type SyncActorLeaseResult =
   | Readonly<{ lease: SyncActorLease | null; ok: true }>
   | Readonly<{
       actualGeneration: number | null;
+      conflicts: readonly SyncLeaseConflict[];
       ok: false;
-      reason: 'epoch' | 'generation';
+      reason: 'conflict';
+    }>
+  | Readonly<{
+      actualGeneration: number | null;
+      ok: false;
+      reason: 'epoch' | 'generation' | 'grant';
     }>;
 
 /** Trigger context passed to `SyncServerOptions.triggers` on canonical candidate commits. */
@@ -577,6 +613,8 @@ export type SyncGetDocumentOptions =
 
 /** Conditional head, revision, lease, idempotency, and provenance options for `server.run` and `server.update`. */
 export type SyncServerTurnOptions = Readonly<{
+  /** Deterministic per-turn mutation ceiling (`maxBytes`, `maxOps`, `maxTouchedBlocks`) enforced before triggers/settlement. */
+  budget?: MutationBudget;
   /** Outbox intent that triggered this turn; automatically derives `origin`, `hopDepth`, and a default `idempotencyKey`. */
   cause?: Pick<OutboxIntent, 'epoch' | 'hopDepth' | 'origin' | 'seq'>;
   /** Non-negative trigger cascade depth (0..32, default 0 or `cause.hopDepth`). */
@@ -591,6 +629,13 @@ export type SyncServerTurnOptions = Readonly<{
   lease?: Readonly<{ generation: number; leaseId?: string }>;
   /** Mutation origin propagated to `commitOrigin`, `StoredEntry`, triggers, and settled events. */
   origin?: string;
+  /**
+   * Opt-in block-level conflict check against other peers' active exclusive soft
+   * reservations inside `SyncStorage.settle` (refuses with `reason: 'lease'`,
+   * `code: 'lease-conflict'`). Pass `{ leaseId }` to exclude this actor's own
+   * lease slot without requiring a generation fence.
+   */
+  respectReservations?: boolean | Readonly<{ leaseId?: string }>;
 }>;
 
 /** Authoritative sync server returned by `createSyncServer`. */
@@ -2327,12 +2372,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             false
           );
 
-          if (
-            (proj.selection !== null ||
-              proj.meta !== undefined ||
-              proj.pointer !== undefined) &&
-            live(peer, now)
-          ) {
+          if (hasVisiblePresence(proj) && live(peer, now)) {
             peer.sendRaw(
               encodePresenceServerFrame({
                 peer: departedId,
@@ -2351,7 +2391,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             room.name
           );
 
-          if (proj.selection !== null || proj.meta !== undefined) {
+          if (hasVisiblePresence(proj)) {
             peer.lastDeliveredPresence.set(leaseId, presenceDedupKey(proj));
           }
         }
@@ -2748,9 +2788,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   };
 
   type SettleTurnMeta = Readonly<{
+    budget?: MutationBudget;
     expectedLease?: ExpectedActorLease;
     hopDepth: number;
     origin: string;
+    respectReservations?: Readonly<{ excludePeer?: string }>;
     turnIdempotencyKey?: Readonly<{ actor: string; key: string }>;
   }>;
 
@@ -3485,6 +3527,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             ),
           };
         }
+        if (settled.reason === 'reservation') {
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(
+              submit,
+              'lease',
+              receiptHeadVersion(),
+              'lease-conflict'
+            ),
+          };
+        }
 
         return { actual: settled.actual, kind: 'conflict' };
       }
@@ -3645,6 +3699,54 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       renewEditor(room);
 
       return done(null);
+    }
+
+    let reservationBlocks: readonly string[] | undefined;
+
+    if (
+      turnMeta?.budget !== undefined ||
+      turnMeta?.respectReservations !== undefined
+    ) {
+      const footprint = collectMutationFootprint(published, {
+        after: documentOf(headValue),
+        before: documentOf(room.value),
+        schema: getEditorSchema(room.editor),
+      });
+
+      if (turnMeta.budget !== undefined) {
+        const { maxBytes, maxOps, maxTouchedBlocks } = turnMeta.budget;
+        const exceeded =
+          maxBytes !== undefined && footprint.usage.bytes > maxBytes
+            ? 'bytes'
+            : maxOps !== undefined && footprint.usage.ops > maxOps
+              ? 'ops'
+              : maxTouchedBlocks !== undefined &&
+                  footprint.usage.touchedBlocks > maxTouchedBlocks
+                ? 'touchedBlocks'
+                : null;
+
+        if (exceeded !== null) {
+          renewEditor(room);
+
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(
+              submit,
+              'policy',
+              receiptHeadVersion(),
+              mutationBudgetRefusalCode(exceeded)
+            ),
+          };
+        }
+      }
+
+      if (
+        turnMeta.respectReservations !== undefined &&
+        footprint.blockIdsWithAncestors.size > 0
+      ) {
+        reservationBlocks = [...footprint.blockIdsWithAncestors];
+      }
     }
 
     const at = nowMs();
@@ -3971,6 +4073,48 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
       }
 
+      const remapSteps = getV4Steps(admittedCommit);
+      const canAffectReservationRanges =
+        remapSteps !== null &&
+        remapSteps.some(
+          (step) =>
+            step.op === 'insert_text' ||
+            step.op === 'delete_text' ||
+            step.op === 'remove_node' ||
+            step.op === 'split_node' ||
+            step.op === 'join_nodes' ||
+            step.op === 'delete_root'
+        );
+      let remappedReservations: RemappedLeaseReservation[] | undefined;
+
+      if (canAffectReservationRanges && remapSteps) {
+        const storedLeases = await storage.listActorLeases(room.name, nowMs());
+
+        for (const entry of storedLeases) {
+          if (entry.epoch !== null && entry.epoch !== room.epoch) {
+            continue;
+          }
+          const currentReservation =
+            entry.reservation ?? entry.presence.reservation;
+
+          if (!currentReservation?.ranges?.length) continue;
+
+          const remapped = remapReservationThroughSteps(
+            currentReservation,
+            remapSteps,
+            room.value
+          );
+
+          if (!remapped.changed) continue;
+          remappedReservations ??= [];
+          remappedReservations.push({
+            generation: entry.generation,
+            peer: entry.peer,
+            reservation: remapped.next ?? null,
+          });
+        }
+      }
+
       const settleResult = await storage.settle(room.name, {
         ...(due
           ? {
@@ -4019,6 +4163,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           version,
           ...rewritten,
         },
+        ...(remappedReservations && remappedReservations.length > 0
+          ? { remappedReservations }
+          : {}),
+        ...(reservationBlocks !== undefined &&
+        turnMeta?.respectReservations !== undefined
+          ? {
+              reservationCheck: {
+                blocks: reservationBlocks,
+                ...(turnMeta.respectReservations.excludePeer === undefined
+                  ? {}
+                  : { excludePeer: turnMeta.respectReservations.excludePeer }),
+                now: nowMs(),
+              },
+            }
+          : {}),
         ...(v4Check.restoredIds.length > 0
           ? { restoredIds: v4Check.restoredIds }
           : {}),
@@ -4044,6 +4203,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             countAbuse: false,
             kind: 'receipt',
             receipt: refusal(submit, 'lease', receiptHeadVersion()),
+          };
+        }
+        if (settleResult.reason === 'reservation') {
+          return {
+            countAbuse: false,
+            kind: 'receipt',
+            receipt: refusal(
+              submit,
+              'lease',
+              receiptHeadVersion(),
+              'lease-conflict'
+            ),
           };
         }
         if (settleResult.reason === 'outbox-limit') {
@@ -4854,10 +5025,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     version: overrideVersion ?? state.version,
   });
 
-  const stripPresencePointer = (
+  const stripProjectedPresenceFields = (
     state: SyncPresencePeerState
   ): SyncPresencePeerState => {
-    if (state.pointer === undefined) return state;
+    if (
+      state.pointer === undefined &&
+      state.viewport === undefined &&
+      state.followPeerId === undefined &&
+      state.reservation === undefined
+    ) {
+      return state;
+    }
 
     return {
       actor: state.actor,
@@ -4867,6 +5045,47 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       version: state.version,
     };
   };
+
+  const stripSocketReservation = (
+    state: SyncPresencePeerState
+  ): SyncPresencePeerState => {
+    if (state.reservation === undefined) return state;
+    const { reservation: _dropped, ...rest } = state;
+
+    return rest;
+  };
+
+  const hasVisiblePresence = (state: SyncPresencePeerState): boolean =>
+    state.selection !== null ||
+    state.meta !== undefined ||
+    state.pointer !== undefined ||
+    state.viewport !== undefined ||
+    state.followPeerId !== undefined ||
+    state.reservation !== undefined;
+
+  const hasProjectedPresenceFields = (state: SyncPresencePeerState): boolean =>
+    state.pointer !== undefined ||
+    state.viewport !== undefined ||
+    state.followPeerId !== undefined ||
+    state.reservation !== undefined;
+
+  const dropSelectionKeepMetadata = (
+    state: SyncPresencePeerState
+  ): SyncPresencePeerState => ({
+    actor: state.actor,
+    ...(state.followPeerId === undefined
+      ? {}
+      : { followPeerId: state.followPeerId }),
+    ...(state.meta === undefined ? {} : { meta: state.meta }),
+    peer: state.peer,
+    ...(state.pointer === undefined ? {} : { pointer: state.pointer }),
+    ...(state.reservation === undefined
+      ? {}
+      : { reservation: state.reservation }),
+    selection: null,
+    version: state.version,
+    ...(state.viewport === undefined ? {} : { viewport: state.viewport }),
+  });
 
   const presenceForRecipient = (
     state: SyncPresencePeerState,
@@ -4948,14 +5167,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           ) ||
           !hasElementIdInDocument(peerDocRes.document, state.selection.focus.id)
         ) {
-          return {
-            actor: state.actor,
-            ...(state.meta === undefined ? {} : { meta: state.meta }),
-            peer: state.peer,
-            ...(state.pointer === undefined ? {} : { pointer: state.pointer }),
-            selection: null,
-            version: state.version,
-          };
+          return dropSelectionKeepMetadata(state);
         }
       } else if (
         !room &&
@@ -4964,15 +5176,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       ) {
         // While the room is cold and recipient schema differs from the sender
         // or last known room schema, drop selection fail-closed while keeping
-        // schema-independent pointer and meta.
-        return {
-          actor: state.actor,
-          ...(state.meta === undefined ? {} : { meta: state.meta }),
-          peer: state.peer,
-          ...(state.pointer === undefined ? {} : { pointer: state.pointer }),
-          selection: null,
-          version: state.version,
-        };
+        // schema-independent pointer, viewport, followPeerId, reservation, and meta.
+        return dropSelectionKeepMetadata(state);
       }
     }
 
@@ -4981,9 +5186,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const presenceDedupKey = (state: SyncPresencePeerState): string =>
     JSON.stringify({
+      followPeerId: state.followPeerId ?? null,
       meta: state.meta ?? null,
       pointer: state.pointer ?? null,
+      reservation: state.reservation ?? null,
       selection: state.selection,
+      viewport: state.viewport ?? null,
     });
 
   const deliverPresenceFrameToPeer = (
@@ -5011,23 +5219,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
 
     if (recipient.lens !== null) {
-      // Suppress initial empty presence and repeated identical (selection, pointer, meta)
-      // frames (ignoring lensVersion bumps) so hidden cursor/pointer movement emits zero frames.
+      // Suppress initial empty presence and repeated identical visible frames
+      // (ignoring lensVersion bumps) so hidden cursor/pointer/viewport/follow/reservation
+      // updates emit zero frames.
       const key = presenceDedupKey(projectedState);
       const prev = recipient.lastDeliveredPresence.get(state.peer);
 
-      if (
-        prev === undefined &&
-        projectedState.selection === null &&
-        projectedState.meta === undefined &&
-        projectedState.pointer === undefined
-      ) {
+      if (prev === undefined && !hasVisiblePresence(projectedState)) {
         return;
       }
       if (prev === key) return;
       recipient.lastDeliveredPresence.set(state.peer, key);
     } else if (isReadProjected) {
-      // Deduplicate identical masked frames for projectRead recipients so pointer
+      // Deduplicate identical masked frames for projectRead recipients so pointer/viewport
       // movement does not emit redundant frames or reveal activity cadence.
       const key = presenceDedupKey(projectedState);
       const prev = recipient.lastDeliveredPresence.get(state.peer);
@@ -5070,11 +5274,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               false
             );
 
-            if (
-              projected.selection === null &&
-              projected.meta === undefined &&
-              projected.pointer === undefined
-            ) {
+            if (!hasVisiblePresence(projected)) {
               continue;
             }
           }
@@ -5150,10 +5350,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       if (existing && existing.generation === entry.generation) {
         existing.expiresAt = entry.expiresAt;
-        if (entry.renewedAt >= existing.renewedAt) {
+        if (entry.renewedAt > existing.renewedAt) {
           existing.presence = normalizedPresence;
           existing.renewedAt = entry.renewedAt;
-        } else if (normalizedPresence.version > existing.presence.version) {
+        } else if (
+          entry.renewedAt === existing.renewedAt &&
+          normalizedPresence.version >= existing.presence.version
+        ) {
           existing.presence = normalizedPresence;
         }
         armServerLeaseTimer(name, slot, existing, now);
@@ -5257,6 +5460,68 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const remapReservationThroughSteps = (
+    reservation: SyncLeaseReservation,
+    steps: NonNullable<ReturnType<typeof getV4Steps>>,
+    beforeDoc: JsonEditorValue
+  ): Readonly<{ changed: boolean; next: SyncLeaseReservation | undefined }> => {
+    if (!reservation.ranges || reservation.ranges.length === 0) {
+      return { changed: false, next: reservation };
+    }
+
+    const remappedRanges: SyncLeaseRange[] = [];
+
+    for (const range of reservation.ranges) {
+      const { points } = mapV4StreamPoints(
+        steps,
+        [
+          { id: range.blockId, offset: range.start },
+          { id: range.blockId, offset: range.end },
+        ],
+        [SERVER_PRESENCE_POINT_OPTIONS, SERVER_PRESENCE_POINT_OPTIONS],
+        beforeDoc
+      );
+      const [mappedStart, mappedEnd] = points;
+
+      if (
+        mappedStart &&
+        mappedEnd &&
+        mappedStart.id === range.blockId &&
+        mappedEnd.id === range.blockId
+      ) {
+        const start = Math.min(mappedStart.offset, mappedEnd.offset);
+        const end = Math.max(mappedStart.offset, mappedEnd.offset);
+
+        remappedRanges.push(
+          Object.freeze({ blockId: range.blockId, end, start })
+        );
+      }
+    }
+
+    let next: SyncLeaseReservation | undefined;
+
+    if (
+      remappedRanges.length === 0 &&
+      (reservation.blocks === undefined || reservation.blocks.length === 0)
+    ) {
+      next = undefined;
+    } else {
+      next =
+        readLeaseReservation({
+          ...(reservation.blocks === undefined
+            ? {}
+            : { blocks: reservation.blocks }),
+          ...(reservation.mode === undefined ? {} : { mode: reservation.mode }),
+          ...(remappedRanges.length === 0 ? {} : { ranges: remappedRanges }),
+        }) ?? undefined;
+    }
+
+    return {
+      changed: !sameLeaseReservation(reservation, next),
+      next,
+    };
+  };
+
   const advanceServerPresenceLeases = (
     name: string,
     slot: Slot,
@@ -5280,6 +5545,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (lease.presence.version >= version) continue;
 
       let nextSelection = lease.presence.selection;
+      const prevReservation = lease.presence.reservation;
+      let nextReservation = prevReservation;
+      let reservationChanged = false;
 
       if (nextSelection !== null && steps && steps.length > 0) {
         const { points } = mapV4StreamPoints(
@@ -5293,12 +5561,36 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         nextSelection = anchor && focus ? { anchor, focus } : null;
       }
 
+      if (
+        prevReservation?.ranges !== undefined &&
+        prevReservation.ranges.length > 0 &&
+        steps &&
+        steps.length > 0
+      ) {
+        const remapped = remapReservationThroughSteps(
+          prevReservation,
+          steps,
+          beforeDoc
+        );
+
+        nextReservation = remapped.next;
+        reservationChanged = remapped.changed;
+      }
+
       lease.epoch = epoch;
+      const { reservation: _prevReservation, ...basePresence } = lease.presence;
+
       lease.presence = {
-        ...lease.presence,
+        ...basePresence,
+        ...(nextReservation === undefined
+          ? {}
+          : { reservation: nextReservation }),
         selection: nextSelection,
         version,
       };
+      if (reservationChanged) {
+        broadcastPresenceToAll(slot, lease.presence);
+      }
     }
   };
 
@@ -5378,12 +5670,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         targetReadProjected
       );
 
-      if (
-        target.lens !== null &&
-        projectedLease.selection === null &&
-        projectedLease.meta === undefined &&
-        projectedLease.pointer === undefined
-      ) {
+      if (target.lens !== null && !hasVisiblePresence(projectedLease)) {
         continue;
       }
       activePeers.push(projectedLease);
@@ -5405,12 +5692,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           targetReadProjected
         );
 
-        if (
-          target.lens !== null &&
-          projected.selection === null &&
-          projected.meta === undefined &&
-          projected.pointer === undefined
-        ) {
+        if (target.lens !== null && !hasVisiblePresence(projected)) {
           continue;
         }
         activePeers.push(projected);
@@ -5423,12 +5705,42 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       }
     }
     if ((activePeers.length > 0 || forceEmpty) && live(target, now)) {
+      // Bound each `presence_state` frame to <= 256 KiB so rooms with many
+      // leases/reservations never exceed Cloudflare DO's 1 MiB WebSocket cap.
+      // `p:{"peers":[],"type":"presence_state"}` is 38 UTF-8 bytes.
+      const firstBatch: SyncPresencePeerState[] = [];
+      const overflow: SyncPresencePeerState[] = [];
+      let batchBytes = 38;
+
+      for (const peerState of activePeers) {
+        const itemBytes = utf8ByteLength(JSON.stringify(peerState)) + 1;
+
+        if (
+          firstBatch.length === 0 ||
+          batchBytes + itemBytes <= SYNC_MAX_PRESENCE_STATE_FRAME_BYTES
+        ) {
+          firstBatch.push(peerState);
+          batchBytes += itemBytes;
+        } else {
+          overflow.push(peerState);
+        }
+      }
+
       target.sendRaw(
         encodePresenceServerFrame({
-          peers: activePeers,
+          peers: firstBatch,
           type: 'presence_state',
         })
       );
+      for (const extra of overflow) {
+        if (!live(target, now)) break;
+        target.sendRaw(
+          encodePresenceServerFrame({
+            ...extra,
+            type: 'presence',
+          })
+        );
+      }
     }
   };
 
@@ -5636,16 +5948,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         );
 
         if (sanitizedSel === null) {
-          if (
-            peer.presence.selection !== null ||
-            peer.presence.meta !== undefined ||
-            peer.presence.pointer !== undefined
-          ) {
+          if (hasVisiblePresence(peer.presence)) {
             peer.presence = maskProjectedPresence(peer.presence);
             broadcastPresenceState(slot, peer, peer.presence);
           }
-        } else if (peer.presence.pointer !== undefined) {
-          peer.presence = stripPresencePointer(peer.presence);
+        } else if (hasProjectedPresenceFields(peer.presence)) {
+          peer.presence = stripProjectedPresenceFields(peer.presence);
           broadcastPresenceState(slot, peer, peer.presence);
         }
       }
@@ -5702,12 +6010,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer.lastCanonicalProjected = projected.document;
     peer.lastProjected = translated.document;
     peer.sentThrough = activeRoom.head;
-    if (
-      peer.presence &&
-      (peer.presence.selection !== null ||
-        peer.presence.meta !== undefined ||
-        peer.presence.pointer !== undefined)
-    ) {
+    if (peer.presence && hasVisiblePresence(peer.presence)) {
       peer.presence = maskProjectedPresence(peer.presence);
       broadcastPresenceState(slot, peer, peer.presence);
     }
@@ -6147,6 +6450,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         epoch: room.epoch,
         maxChangeBytes,
         maxDocumentBytes: resolvedMaxDocumentBytes,
+        peer: peer.id,
         projected: true,
         projectionToken: nextToken,
         schema: peerSchema,
@@ -6219,6 +6523,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         epoch: room.epoch,
         maxChangeBytes,
         maxDocumentBytes: resolvedMaxDocumentBytes,
+        peer: peer.id,
         projected: true,
         schema: peerSchema,
         type: 'welcome',
@@ -6351,6 +6656,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       epoch: room.epoch,
       maxChangeBytes,
       maxDocumentBytes: resolvedMaxDocumentBytes,
+      peer: peer.id,
       schema: peerSchema,
       type: 'welcome',
       version: room.head,
@@ -6645,16 +6951,27 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         if (!keptJoined || !restoredGrant || keptJoined.presence === null) {
           return null;
         }
-        const sanitized = readPresencePeerState(keptJoined.presence);
+        const sanitizedRaw = readPresencePeerState(keptJoined.presence);
 
-        if (!sanitized) return null;
+        if (!sanitizedRaw) return null;
+
+        // Socket connections never own server-verified reservations or self-follow.
+        const noRes = stripSocketReservation(sanitizedRaw);
+        const sanitized =
+          noRes.followPeerId === peerId
+            ? (() => {
+                const { followPeerId: _self, ...rest } = noRes;
+
+                return rest;
+              })()
+            : noRes;
 
         if (isReadOnlyProjectedGrant(request.room, restoredGrant)) {
           return maskProjectedPresence(sanitized);
         }
 
         return restoredLens !== null
-          ? stripPresencePointer(sanitized)
+          ? stripProjectedPresenceFields(sanitized)
           : sanitized;
       })(),
       projectedToCanonical: restoredProjectedToCanonical,
@@ -7408,9 +7725,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               request.room,
               peer.grant
             );
+            const sanitizedFollow =
+              !projectedSender &&
+              frame.followPeerId !== undefined &&
+              frame.followPeerId !== peer.id
+                ? frame.followPeerId
+                : undefined;
 
             nextPresence = {
               actor: peer.grant.actor,
+              ...(sanitizedFollow === undefined
+                ? {}
+                : { followPeerId: sanitizedFollow }),
               ...(!projectedSender && frame.meta !== undefined
                 ? { meta: frame.meta }
                 : {}),
@@ -7420,6 +7746,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 : {}),
               selection: projectedSender ? null : frame.selection,
               version: frame.version,
+              ...(!projectedSender && frame.viewport !== undefined
+                ? { viewport: frame.viewport }
+                : {}),
             };
           }
 
@@ -7585,6 +7914,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
    * same grant, schema, and broadcast pipeline as a connected peer.
    */
   type ParsedTurnOptions = Readonly<{
+    budget?: MutationBudget;
     hopDepth?: number;
     idempotencyKey?: string;
     ifHead: Readonly<{
@@ -7594,6 +7924,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }> | null;
     lease: Readonly<{ generation: number; leaseId: string }> | null;
     origin?: string;
+    respectReservations?: Readonly<{ leaseId?: string }>;
   }>;
 
   const parseTurnOptions = (
@@ -7604,6 +7935,46 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
     if (!isPlainObject(options)) {
       throw new TypeError('Invalid sync server turn options.');
+    }
+
+    const budget =
+      options.budget === undefined
+        ? undefined
+        : validateMutationBudget(options.budget);
+
+    let respectReservations: Readonly<{ leaseId?: string }> | undefined;
+
+    if (options.respectReservations !== undefined) {
+      if (typeof options.respectReservations === 'boolean') {
+        if (options.respectReservations) {
+          respectReservations = Object.freeze({});
+        }
+      } else if (isPlainObject(options.respectReservations)) {
+        for (const key of Object.keys(options.respectReservations)) {
+          if (key !== 'leaseId') {
+            throw new TypeError(
+              `Unknown sync server respectReservations option "${key}".`
+            );
+          }
+        }
+        const rawLeaseId = options.respectReservations.leaseId;
+
+        if (rawLeaseId !== undefined) {
+          if (
+            typeof rawLeaseId !== 'string' ||
+            !SERVER_LEASE_ID_PATTERN.test(rawLeaseId)
+          ) {
+            throw new TypeError(
+              'Sync server respectReservations.leaseId must be 1 to 64 characters matching [A-Za-z0-9._-].'
+            );
+          }
+          respectReservations = Object.freeze({ leaseId: rawLeaseId });
+        } else {
+          respectReservations = Object.freeze({});
+        }
+      } else {
+        throw new TypeError('Invalid sync server respectReservations option.');
+      }
     }
 
     let ifHead: ParsedTurnOptions['ifHead'] = null;
@@ -7733,11 +8104,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     return {
+      ...(budget === undefined ? {} : { budget }),
       ...(hopDepth === undefined ? {} : { hopDepth }),
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ifHead,
       lease,
       ...(origin === undefined ? {} : { origin }),
+      ...(respectReservations === undefined ? {} : { respectReservations }),
     };
   };
 
@@ -7797,11 +8170,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     const {
+      budget: turnBudget,
       hopDepth: optionHopDepth,
       idempotencyKey,
       ifHead,
       lease,
       origin: optionOrigin,
+      respectReservations: turnRespectReservations,
     } = parsed;
 
     return writeTurn(
@@ -8057,10 +8432,30 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           annotatedOrigin.hopDepth >= 0
             ? Math.min(annotatedOrigin.hopDepth, TRIGGER_MAX_HOP_DEPTH)
             : 0);
+        const resolvedRespectReservations =
+          turnRespectReservations === undefined
+            ? undefined
+            : (() => {
+                const excludeLeaseId =
+                  turnRespectReservations.leaseId ?? lease?.leaseId;
+
+                return excludeLeaseId === undefined
+                  ? {}
+                  : {
+                      excludePeer: serverPresencePeerIdOf(
+                        checkedGrant.actor,
+                        excludeLeaseId
+                      ),
+                    };
+              })();
         const turnMeta: SettleTurnMeta = {
+          ...(turnBudget === undefined ? {} : { budget: turnBudget }),
           ...(expectedLease === undefined ? {} : { expectedLease }),
           hopDepth: resolvedHopDepth,
           origin: resolvedOrigin,
+          ...(resolvedRespectReservations === undefined
+            ? {}
+            : { respectReservations: resolvedRespectReservations }),
           ...(idempotencyKey === undefined
             ? {}
             : {
@@ -9085,6 +9480,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let parsedSelection: SyncWireSelection | null = null;
     let parsedMeta: SyncPresenceMeta | undefined;
     let parsedPointer: SyncPresencePointer | undefined;
+    let parsedViewport: SyncPresenceViewport | undefined;
+    let parsedFollowPeerId: string | undefined;
+    let parsedReservation: SyncLeaseReservation | undefined;
     let ttlMs = DEFAULT_SERVER_PRESENCE_TTL_MS;
     let requestedVersion: number | undefined;
     let requestedEpoch: string | undefined;
@@ -9109,6 +9507,33 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           throw new TypeError('Invalid sync server presence pointer.');
         }
         parsedPointer = checkedPointer;
+      }
+
+      if (presence.viewport !== undefined) {
+        const checkedViewport = readPresenceViewport(presence.viewport);
+
+        if (!checkedViewport) {
+          throw new TypeError('Invalid sync server presence viewport.');
+        }
+        parsedViewport = checkedViewport;
+      }
+
+      if (presence.followPeerId !== undefined) {
+        const checkedFollow = readPresenceFollowPeerId(presence.followPeerId);
+
+        if (!checkedFollow) {
+          throw new TypeError('Invalid sync server presence followPeerId.');
+        }
+        parsedFollowPeerId = checkedFollow;
+      }
+
+      if (presence.reservation !== undefined) {
+        const checkedReservation = readLeaseReservation(presence.reservation);
+
+        if (!checkedReservation) {
+          throw new TypeError('Invalid sync server presence reservation.');
+        }
+        parsedReservation = checkedReservation;
       }
 
       if (presence.meta !== undefined) {
@@ -9158,6 +9583,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     const peerId = serverPresencePeerIdOf(checkedGrant.actor, leaseId);
+
+    if (parsedFollowPeerId !== undefined && parsedFollowPeerId === peerId) {
+      throw new RangeError(
+        'SyncServer.setPresence followPeerId cannot equal own lease peer ID.'
+      );
+    }
+
     const slot = slotOf(name);
 
     return enqueueSlotTurn(
@@ -9230,49 +9662,85 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         let effectiveSelection: SyncWireSelection | null = null;
         let effectiveMeta: SyncPresenceMeta | undefined;
         let effectivePointer: SyncPresencePointer | undefined;
+        let effectiveViewport: SyncPresenceViewport | undefined;
+        let effectiveFollowPeerId: string | undefined;
+        let effectiveReservation: SyncLeaseReservation | undefined;
+        let expectedLeaseEpoch: string | undefined = requestedEpoch;
+        let expectedLeaseRevision: number | undefined;
+        let activeLensSnapshot: LensProjectionSnapshot | null = null;
+        let callerLensReservation: SyncLeaseReservation | undefined;
         let effectiveVersion: number;
 
-        if (activeLens !== null) {
-          if (parsedSelection !== null) {
-            if (!slot.room) {
-              const peeked = await storage.peek(name);
+        const currentGeneration = (): number | null => {
+          const cached = slot.serverPresence.get(peerId);
 
+          return cached && cached.expiresAt > now ? cached.generation : null;
+        };
+
+        if (parsedReservation !== undefined && checkedGrant.access === 'read') {
+          return {
+            actualGeneration: currentGeneration(),
+            ok: false,
+            reason: 'grant',
+          };
+        }
+
+        if (activeLens !== null) {
+          if (parsedReservation !== undefined) {
+            const internalLens = getInternalEditorLens(activeLens);
+
+            if (
+              internalLens.readOnly ||
+              internalLens.stages.some(
+                (stage) => stage.blocks?.readOnly === true
+              )
+            ) {
+              return {
+                actualGeneration: currentGeneration(),
+                ok: false,
+                reason: 'grant',
+              };
+            }
+          }
+
+          if (parsedSelection !== null || parsedReservation !== undefined) {
+            const peeked = await storage.peek(name);
+
+            if (!slot.room) {
               if (!peeked) {
-                throw new TypeError(
-                  'SyncServer.setPresence cannot map a projected lens selection on an absent room.'
-                );
+                if (parsedSelection !== null) {
+                  throw new TypeError(
+                    'SyncServer.setPresence cannot map a projected lens selection on an absent room.'
+                  );
+                }
+
+                return {
+                  actualGeneration: currentGeneration(),
+                  ok: false,
+                  reason: 'grant',
+                };
               }
               slot.room = await load(name);
             } else if (
-              requestedVersion !== undefined &&
-              requestedVersion !== slot.room.head
+              peeked &&
+              (peeked.epoch !== slot.room.epoch ||
+                peeked.head !== slot.room.head ||
+                peeked.revision !== slot.room.revision)
             ) {
-              const peeked = await storage.peek(name);
-
-              if (
-                peeked &&
-                (peeked.epoch !== slot.room.epoch ||
-                  peeked.head !== slot.room.head)
-              ) {
-                slot.room = await load(name);
-              }
+              slot.room = await load(name);
             }
             if (
               requestedEpoch !== undefined &&
               requestedEpoch !== slot.room.epoch
             ) {
-              const currentCached = slot.serverPresence.get(peerId);
-
               return {
-                actualGeneration:
-                  currentCached && currentCached.expiresAt > now
-                    ? currentCached.generation
-                    : null,
+                actualGeneration: currentGeneration(),
                 ok: false,
                 reason: 'epoch',
               };
             }
             if (
+              parsedSelection !== null &&
               requestedVersion !== undefined &&
               requestedVersion !== slot.room.head
             ) {
@@ -9289,29 +9757,124 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             if (!proj.ok) {
               throw proj.error;
             }
-            effectiveSelection = mapLensPresenceToCanonical(
-              proj.snapshot,
-              parsedSelection
-            );
+            activeLensSnapshot = proj.snapshot;
+            if (parsedSelection !== null) {
+              effectiveSelection = mapLensPresenceToCanonical(
+                proj.snapshot,
+                parsedSelection
+              );
+            }
+            if (parsedReservation !== undefined) {
+              if (parsedReservation.blocks) {
+                for (const blockId of parsedReservation.blocks) {
+                  if (
+                    !verifyLensWritableBlock(
+                      slot.room.editor,
+                      activeLens,
+                      proj.snapshot,
+                      blockId
+                    )
+                  ) {
+                    return {
+                      actualGeneration: currentGeneration(),
+                      ok: false,
+                      reason: 'grant',
+                    };
+                  }
+                }
+              }
+
+              let mappedRanges: readonly SyncLeaseRange[] | undefined;
+
+              if (parsedReservation.ranges) {
+                const nextRanges: SyncLeaseRange[] = [];
+
+                for (const range of parsedReservation.ranges) {
+                  const verified = verifyLensWritableBlock(
+                    slot.room.editor,
+                    activeLens,
+                    proj.snapshot,
+                    range.blockId
+                  );
+
+                  if (!verified) {
+                    return {
+                      actualGeneration: currentGeneration(),
+                      ok: false,
+                      reason: 'grant',
+                    };
+                  }
+                  const mapped = mapLensReservationRangeToCanonical(
+                    proj.snapshot,
+                    verified.root,
+                    range
+                  );
+
+                  if (!mapped) {
+                    return {
+                      actualGeneration: currentGeneration(),
+                      ok: false,
+                      reason: 'grant',
+                    };
+                  }
+                  nextRanges.push(mapped);
+                }
+                mappedRanges = nextRanges;
+              }
+
+              effectiveReservation =
+                readLeaseReservation({
+                  ...(parsedReservation.blocks === undefined
+                    ? {}
+                    : { blocks: parsedReservation.blocks }),
+                  ...(parsedReservation.mode === undefined
+                    ? {}
+                    : { mode: parsedReservation.mode }),
+                  ...(mappedRanges === undefined
+                    ? {}
+                    : { ranges: mappedRanges }),
+                }) ?? undefined;
+              if (!effectiveReservation) {
+                return {
+                  actualGeneration: currentGeneration(),
+                  ok: false,
+                  reason: 'grant',
+                };
+              }
+              callerLensReservation = parsedReservation;
+              // Fence lens reservation authorization atomically against concurrent
+              // room resets or edits in storage.putActorLease.
+              expectedLeaseEpoch = slot.room.epoch;
+              expectedLeaseRevision = slot.room.revision;
+            }
             effectiveVersion = slot.room.head;
           } else {
             effectiveSelection = null;
             effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
           }
           effectiveMeta =
-            checkedGrant.access !== 'read' && effectiveSelection !== null
+            checkedGrant.access !== 'read' &&
+            (effectiveSelection !== null || effectiveReservation !== undefined)
               ? parsedMeta
               : undefined;
           effectivePointer = undefined;
+          effectiveViewport = undefined;
+          effectiveFollowPeerId = undefined;
         } else if (projectRead && checkedGrant.access === 'read') {
           effectiveSelection = null;
           effectiveMeta = undefined;
           effectivePointer = undefined;
+          effectiveViewport = undefined;
+          effectiveFollowPeerId = undefined;
+          effectiveReservation = undefined;
           effectiveVersion = requestedVersion ?? slot.room?.head ?? 0;
         } else {
           effectiveSelection = parsedSelection;
           effectiveMeta = parsedMeta;
           effectivePointer = parsedPointer;
+          effectiveViewport = parsedViewport;
+          effectiveFollowPeerId = parsedFollowPeerId;
+          effectiveReservation = parsedReservation;
           if (effectiveSelection !== null) {
             const resolvedVersion = requestedVersion ?? slot.room?.head ?? null;
 
@@ -9328,25 +9891,43 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         const nextPresence: SyncPresencePeerState = {
           actor: checkedGrant.actor,
+          ...(effectiveFollowPeerId === undefined
+            ? {}
+            : { followPeerId: effectiveFollowPeerId }),
           ...(effectiveMeta === undefined ? {} : { meta: effectiveMeta }),
           peer: peerId,
           ...(effectivePointer === undefined
             ? {}
             : { pointer: effectivePointer }),
+          ...(effectiveReservation === undefined
+            ? {}
+            : { reservation: effectiveReservation }),
           selection: effectiveSelection,
           version: effectiveVersion,
+          ...(effectiveViewport === undefined
+            ? {}
+            : { viewport: effectiveViewport }),
         };
         const storedEpoch = requestedEpoch ?? slot.room?.epoch ?? null;
         const putResult = await storage.putActorLease(name, {
           actor: checkedGrant.actor,
           epoch: storedEpoch,
+          ...(expectedLeaseEpoch === undefined
+            ? {}
+            : { expectedEpoch: expectedLeaseEpoch }),
           ...(expectedGeneration === undefined ? {} : { expectedGeneration }),
+          ...(expectedLeaseRevision === undefined
+            ? {}
+            : { expectedRevision: expectedLeaseRevision }),
           expiresAt,
           leaseId,
           maxLeases: maxActorLeases,
           now,
           peer: peerId,
           presence: nextPresence,
+          ...(effectiveReservation === undefined
+            ? {}
+            : { reservation: effectiveReservation }),
           ttlMs,
         });
 
@@ -9355,6 +9936,66 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             throw new RangeError(
               `SyncServer.setPresence supports at most ${maxActorLeases} active leases per room.`
             );
+          }
+          if (putResult.reason === 'conflict') {
+            const lensSnap = activeLensSnapshot;
+            const conflicts: readonly SyncLeaseConflict[] =
+              lensSnap === null
+                ? putResult.conflicts
+                : Object.freeze(
+                    putResult.conflicts.map((conflict) => {
+                      if (!conflict.ranges || conflict.ranges.length === 0) {
+                        return conflict;
+                      }
+                      const blockSet = conflict.blocks
+                        ? new Set(conflict.blocks)
+                        : new Set<string>();
+                      const lensRanges: SyncLeaseRange[] = [];
+
+                      for (const range of conflict.ranges) {
+                        const projected = mapCanonicalReservationRangeToLens(
+                          lensSnap,
+                          range
+                        );
+
+                        if (projected.maskedOnly) {
+                          blockSet.add(range.blockId);
+                        } else {
+                          lensRanges.push(...projected.ranges);
+                        }
+                      }
+
+                      const blocks =
+                        blockSet.size > 0
+                          ? Object.freeze([...blockSet].sort())
+                          : undefined;
+
+                      return Object.freeze({
+                        actor: conflict.actor,
+                        ...(blocks === undefined ? {} : { blocks }),
+                        expiresAt: conflict.expiresAt,
+                        leaseId: conflict.leaseId,
+                        peer: conflict.peer,
+                        ...(lensRanges.length > 0
+                          ? { ranges: Object.freeze(lensRanges) }
+                          : {}),
+                      });
+                    })
+                  );
+
+            return {
+              actualGeneration: putResult.actualGeneration,
+              conflicts,
+              ok: false,
+              reason: 'conflict',
+            };
+          }
+          if (putResult.reason === 'epoch') {
+            return {
+              actualGeneration: putResult.actualGeneration,
+              ok: false,
+              reason: 'epoch',
+            };
           }
 
           return {
@@ -9382,6 +10023,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         armServerLeaseTimer(name, slot, nextLease, now);
         hostHooks?.onLeaseDeadline?.(name, nextLease.expiresAt);
         broadcastPresenceToAll(slot, nextLease.presence);
+
+        if (
+          activeLensSnapshot !== null &&
+          callerLensReservation !== undefined
+        ) {
+          return {
+            lease: Object.freeze({
+              ...putResult.lease,
+              presence: Object.freeze({
+                ...putResult.lease.presence,
+                reservation: callerLensReservation,
+              }),
+              reservation: callerLensReservation,
+            }),
+            ok: true,
+          };
+        }
 
         return { lease: putResult.lease, ok: true };
       },

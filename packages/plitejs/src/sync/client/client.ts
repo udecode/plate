@@ -99,11 +99,15 @@ import {
 import {
   canonicalPresenceMeta,
   encodePresenceClientFrame,
+  readPresenceFollowPeerId,
   readPresenceMeta,
   readPresencePointer,
+  readPresenceViewport,
   samePresencePointer,
+  samePresenceViewport,
   type SyncPresenceMeta,
   type SyncPresencePointer,
+  type SyncPresenceViewport,
 } from '../wire/presence';
 import { uuidForClock } from '../wire/transport';
 import { type Fits, shownValue } from './chain';
@@ -134,6 +138,8 @@ import {
   encodeSelectionToWire,
   type SyncRemoteCursor,
   type SyncRemotePointer,
+  type SyncRemoteReservation,
+  type SyncRemoteViewport,
 } from './presence';
 import { previewOfChange, textOfChange } from './preview';
 import {
@@ -255,20 +261,34 @@ export type SyncClient = Readonly<{
   remoteCursor: (peer: string) => SyncRemoteCursor | null;
   remoteCursorIds: () => readonly string[];
   remoteCursors: () => readonly SyncRemoteCursor[];
+  remoteFollowerIds: (targetPeer: string) => readonly string[];
   remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
   remotePointerIds: (surface?: string) => readonly string[];
   remotePointers: (surface?: string) => readonly SyncRemotePointer[];
+  remoteReservation: (peer: string) => SyncRemoteReservation | null;
+  remoteReservationIds: () => readonly string[];
+  remoteReservations: () => readonly SyncRemoteReservation[];
+  remoteSpotlightIds: (surface?: string) => readonly string[];
+  remoteViewport: (peer: string, surface?: string) => SyncRemoteViewport | null;
+  remoteViewportIds: (surface?: string) => readonly string[];
+  remoteViewports: (surface?: string) => readonly SyncRemoteViewport[];
   recover: () => Promise<void>;
   restart: () => void;
   setOnline: (online: boolean) => void;
+  setPresenceFollow: (peer: string | null) => void;
   setPresenceMeta: (meta: SyncPresenceMeta | null) => void;
   setPresencePointer: (pointer: SyncPresencePointer | null) => void;
+  setPresenceViewport: (viewport: SyncPresenceViewport | null) => void;
   state: () => SyncClientState & Readonly<{ draining: number }>;
   subscribe: (listener: () => void) => () => void;
   subscribeEvent: (listener: (event: SyncRoomEvent) => void) => () => void;
   subscribeRemoteCursor: (peer: string, listener: () => void) => () => void;
   subscribeRemoteCursorIds: (listener: () => void) => () => void;
   subscribeRemoteCursors: (listener: () => void) => () => void;
+  subscribeRemoteFollowerIds: (
+    targetPeer: string,
+    listener: () => void
+  ) => () => void;
   subscribeRemotePointer: (
     peer: string,
     listener: () => void,
@@ -282,7 +302,30 @@ export type SyncClient = Readonly<{
     listener: () => void,
     surface?: string
   ) => () => void;
+  subscribeRemoteReservation: (
+    peer: string,
+    listener: () => void
+  ) => () => void;
+  subscribeRemoteReservationIds: (listener: () => void) => () => void;
+  subscribeRemoteReservations: (listener: () => void) => () => void;
   subscribeRemoteSelection: (peer: string, listener: () => void) => () => void;
+  subscribeRemoteSpotlightIds: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteViewport: (
+    peer: string,
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteViewportIds: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
+  subscribeRemoteViewports: (
+    listener: () => void,
+    surface?: string
+  ) => () => void;
   whenSynced: () => Promise<void>;
 }>;
 
@@ -304,8 +347,10 @@ export type ClientOptions = Readonly<{
   editor: AnyEditor;
   initial?: SyncDocumentSnapshot;
   initialOnline?: () => boolean;
+  initialPresenceFollow?: () => string | undefined;
   initialPresenceMeta?: () => SyncPresenceMeta | undefined;
   initialPresencePointer?: () => SyncPresencePointer | undefined;
+  initialPresenceViewport?: () => SyncPresenceViewport | undefined;
   isCancelled?: () => boolean;
   lifecycleDoc?: SyncDocumentLifecycleTarget | null;
   lifecycleWin?: SyncBrowserLifecycleTarget | null;
@@ -481,8 +526,10 @@ const startClient = (
     delegatedActors,
     editor,
     initialOnline,
+    initialPresenceFollow,
     initialPresenceMeta,
     initialPresencePointer,
+    initialPresenceViewport,
     lifecycleDoc,
     lifecycleWin,
     onReady,
@@ -655,9 +702,12 @@ const startClient = (
   };
 
   const presence = createPresenceTracker();
+  let localPresenceFollow: string | undefined = initialPresenceFollow?.();
   let localPresenceMeta: SyncPresenceMeta | undefined = initialPresenceMeta?.();
   let localPresencePointer: SyncPresencePointer | undefined =
     initialPresencePointer?.();
+  let localPresenceViewport: SyncPresenceViewport | undefined =
+    initialPresenceViewport?.();
   let lastSentPresence: string | null = null;
   let lastPresenceSentAt = Number.NEGATIVE_INFINITY;
   let cancelPresenceThrottle: (() => void) | null = null;
@@ -688,12 +738,16 @@ const startClient = (
   };
   const emitLocalPresenceNow = (force: boolean) => {
     if (destroyed) return;
-    const { joined, offline, stopped } = writer.state();
+    const { joined, offline, peer: ownPeer, stopped } = writer.state();
 
     if (!joined || offline || stopped) {
       lastSentPresence = null;
 
       return;
+    }
+
+    if (ownPeer !== undefined && localPresenceFollow === ownPeer) {
+      localPresenceFollow = undefined;
     }
 
     const version = writer.outbox().confirmed.version ?? 0;
@@ -703,12 +757,18 @@ const startClient = (
       editor.read.view.root()
     );
     const frame = encodePresenceClientFrame({
+      ...(localPresenceFollow === undefined
+        ? {}
+        : { followPeerId: localPresenceFollow }),
       ...(localPresenceMeta === undefined ? {} : { meta: localPresenceMeta }),
       ...(localPresencePointer === undefined
         ? {}
         : { pointer: localPresencePointer }),
       selection: wireSelection,
       version,
+      ...(localPresenceViewport === undefined
+        ? {}
+        : { viewport: localPresenceViewport }),
     });
 
     if (!frame) return;
@@ -880,6 +940,12 @@ const startClient = (
       });
     },
     onPresence: (frame) => {
+      if (!presence.needsCursorProjection(frame)) {
+        presence.handleFrame(frame);
+
+        return;
+      }
+
       const currentDoc = editor.read.value();
       const unsent = unsentOf();
 
@@ -1997,9 +2063,17 @@ const startClient = (
     remoteCursor: presence.remoteCursor,
     remoteCursorIds: presence.remoteCursorIds,
     remoteCursors: presence.remoteCursors,
+    remoteFollowerIds: presence.remoteFollowerIds,
     remotePointer: presence.remotePointer,
     remotePointerIds: presence.remotePointerIds,
     remotePointers: presence.remotePointers,
+    remoteReservation: presence.remoteReservation,
+    remoteReservationIds: presence.remoteReservationIds,
+    remoteReservations: presence.remoteReservations,
+    remoteSpotlightIds: presence.remoteSpotlightIds,
+    remoteViewport: presence.remoteViewport,
+    remoteViewportIds: presence.remoteViewportIds,
+    remoteViewports: presence.remoteViewports,
     recover: () => {
       const recovered = deciding.then(() => writer.recover());
 
@@ -2016,6 +2090,28 @@ const startClient = (
       writer.setOffline(!online);
       if (online) return;
       for (const other of draining.keys()) other.setOffline(true);
+    },
+    setPresenceFollow: (peer) => {
+      let nextFollow: string | undefined;
+
+      if (peer !== null) {
+        const parsed = readPresenceFollowPeerId(peer);
+
+        if (!parsed) {
+          throw new TypeError('Invalid sync presence followPeerId.');
+        }
+        const ownPeer = writer.state().peer;
+
+        if (ownPeer !== undefined && parsed === ownPeer) {
+          throw new RangeError('Cannot follow own sync peer ID.');
+        }
+        nextFollow = parsed;
+      }
+      if (localPresenceFollow === nextFollow) {
+        return;
+      }
+      localPresenceFollow = nextFollow;
+      sendLocalPresence(false);
     },
     setPresenceMeta: (meta) => {
       let nextMeta: SyncPresenceMeta | undefined;
@@ -2056,6 +2152,23 @@ const startClient = (
       localPresencePointer = nextPointer;
       sendLocalPresence(false);
     },
+    setPresenceViewport: (viewport) => {
+      let nextViewport: SyncPresenceViewport | undefined;
+
+      if (viewport !== null) {
+        const parsed = readPresenceViewport(viewport);
+
+        if (!parsed) {
+          throw new TypeError('Invalid sync presence viewport.');
+        }
+        nextViewport = parsed;
+      }
+      if (samePresenceViewport(localPresenceViewport, nextViewport)) {
+        return;
+      }
+      localPresenceViewport = nextViewport;
+      sendLocalPresence(false);
+    },
     state: currentState,
     subscribe: (listener) => {
       listeners.add(listener);
@@ -2070,10 +2183,18 @@ const startClient = (
     subscribeRemoteCursor: presence.subscribeCursor,
     subscribeRemoteCursorIds: presence.subscribeIds,
     subscribeRemoteCursors: presence.subscribeRemoteCursors,
+    subscribeRemoteFollowerIds: presence.subscribeFollowerIds,
     subscribeRemotePointer: presence.subscribePointer,
     subscribeRemotePointerIds: presence.subscribePointerIds,
     subscribeRemotePointers: presence.subscribePointers,
+    subscribeRemoteReservation: presence.subscribeReservation,
+    subscribeRemoteReservationIds: presence.subscribeReservationIds,
+    subscribeRemoteReservations: presence.subscribeReservations,
     subscribeRemoteSelection: presence.subscribeSelection,
+    subscribeRemoteSpotlightIds: presence.subscribeSpotlightIds,
+    subscribeRemoteViewport: presence.subscribeViewport,
+    subscribeRemoteViewportIds: presence.subscribeViewportIds,
+    subscribeRemoteViewports: presence.subscribeViewports,
     whenSynced: () => {
       if (destroyed) {
         return Promise.reject(new Error('Sync session was destroyed.'));

@@ -5,6 +5,10 @@ import type {
 } from '../core/anchor-shared';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import type {
+  MutationBudget,
+  MutationBudgetViolation,
+} from '../core/mutation-budget';
+import type {
   DecorationAttributes,
   DecorationBlockTag,
   DecorationSource,
@@ -162,6 +166,8 @@ export type OpenSpeculativeLaneOptions<
 > = Readonly<
   {
     anchor: SpeculativeAnchorInput;
+    /** Optional per-promotion mutation ceiling enforced on `lane.promote(...)`. */
+    budget?: MutationBudget;
     /** Defer paint/decoration flushes while IME composition is active. Default `true`. */
     deferDuringComposition?: boolean;
     hypothesisTail?: TValue;
@@ -204,6 +210,8 @@ export type SpeculativePromoteBaseOptions<
   TValue extends SpeculativeValue = string,
   TMeta = unknown,
 > = Readonly<{
+  /** Optional per-promotion mutation ceiling (composed with any lane-level `budget` via tightest limit). */
+  budget?: MutationBudget;
   /** History policy tag for the promotion commit (ignored on propose-only views). Default `'isolate'`. */
   history?: EditorUpdatePolicy['history'];
   /** `'all'` promotes `stablePrefix + hypothesisTail` and closes the lane; `'stable'` promotes `stablePrefix` only. */
@@ -242,6 +250,7 @@ export type SpeculativePromoteBlockedReason =
   | 'anchor-hidden'
   | 'editor-destroyed'
   | 'invalid-target'
+  | 'mutation-budget'
   | 'read-only'
   | 'unsupported-payload'
   | 'unsupported-scope'
@@ -253,7 +262,11 @@ export type SpeculativePromoteResult<TResult = void> =
   | Readonly<{ status: 'staged'; value: TResult }>
   | Readonly<{ status: 'aborted' | 'empty' }>
   | Readonly<{ reason: SpeculativeStaleReason; status: 'stale' }>
-  | Readonly<{ reason: SpeculativePromoteBlockedReason; status: 'blocked' }>
+  | Readonly<{
+      budget?: MutationBudgetViolation;
+      reason: SpeculativePromoteBlockedReason;
+      status: 'blocked';
+    }>
   | Readonly<{ refusal: unknown; status: 'refused' }>;
 
 /** Commit annotation payload stamped on commits that promote one or more speculative lanes. */

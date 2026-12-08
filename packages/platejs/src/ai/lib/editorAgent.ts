@@ -7883,6 +7883,7 @@ export type {
   SyncServerAgentPresenceSelection,
   SyncServerAgentReceipt,
   SyncServerAgentRunResult,
+  SyncServerAgentTurnOptions,
 } from './editorAgentSync.internal';
 
 /**

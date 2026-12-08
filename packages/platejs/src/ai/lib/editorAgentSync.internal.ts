@@ -6,7 +6,7 @@ import {
   type Range,
   type RootKey,
 } from '../../core';
-import { snapshotEditorJsonValue } from '../../facade';
+import { type MutationBudget, snapshotEditorJsonValue } from '../../facade';
 import { isEditorVisibilityFilter, isPathVisible } from './aiPolicy.internal';
 import type {
   EditorAgent,
@@ -127,6 +127,12 @@ export type SyncServerAgentRunResult<T> =
       revision?: number;
     }>;
 
+/** Per-turn budget and soft-reservation enforcement options forwarded to `SyncServerAgentHost.run`. */
+export type SyncServerAgentTurnOptions = Readonly<{
+  budget?: MutationBudget;
+  respectReservations?: boolean | Readonly<{ leaseId?: string }>;
+}>;
+
 /**
  * Structural sync server contract satisfied by `createSyncServer` from
  * `platejs/sync/server`.
@@ -135,7 +141,8 @@ export type SyncServerAgentHost = Readonly<{
   run: <T>(
     name: string,
     grant: SyncServerAgentGrant,
-    fn: (view: Editor) => T
+    fn: (view: Editor) => T,
+    options?: SyncServerAgentTurnOptions
   ) => Promise<SyncServerAgentRunResult<T>>;
   setPresence?: (
     name: string,
@@ -152,6 +159,8 @@ export type SyncServerAgentOptions = Readonly<{
   allowRemoteMediaUrl?: EditorAgentOptions['allowRemoteMediaUrl'];
   authorId: string;
   blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
+  /** Optional deterministic per-turn mutation ceiling forwarded to `server.run`. */
+  budget?: MutationBudget;
   debug?: boolean;
   editorId?: string;
   expiresAt?: number;
@@ -161,6 +170,8 @@ export type SyncServerAgentOptions = Readonly<{
   ink?: boolean;
   onTrace?: (event: EditorAgentTraceEvent) => void;
   prefix?: string;
+  /** When `true`, turns refuse with `'stale'` if touching blocks exclusively reserved by another peer's lease. */
+  respectReservations?: boolean;
   room: string;
   root?: RootKey;
 }>;
@@ -211,6 +222,7 @@ const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
     }
     case 'ahead':
     case 'epoch':
+    case 'lease':
     case 'lost':
     case 'room-head': {
       return 'stale';
@@ -247,6 +259,15 @@ export const createSyncServerAgentInternal = (
   const inkEnabled = Boolean(options.ink);
   const prefix = deps.validatePrefix(options.prefix ?? DEFAULT_PREFIX);
   const leaseId = sanitizeLeaseId(options.editorId);
+  const runTurnOptions: SyncServerAgentTurnOptions | undefined =
+    options.budget !== undefined || options.respectReservations === true
+      ? Object.freeze({
+          ...(options.budget === undefined ? {} : { budget: options.budget }),
+          ...(options.respectReservations === true
+            ? { respectReservations: Object.freeze({ leaseId }) }
+            : {}),
+        })
+      : undefined;
   const tools = deps.getEditorTools({
     access,
     ...(options.blocks !== undefined ? { blocks: options.blocks } : {}),
@@ -645,7 +666,8 @@ export const createSyncServerAgentInternal = (
           } finally {
             runtime.agent.dispose();
           }
-        }
+        },
+        runTurnOptions
       );
 
       let result: EditorToolResult;

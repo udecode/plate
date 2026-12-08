@@ -15,6 +15,20 @@ export const webSocketTransport = (
 
 export type { SyncAccess } from '../core/authored-runtime';
 export type { DocumentChangeJson } from '../core/change/document-change';
+export {
+  evaluateMutationBudget,
+  measureMutationBudget,
+  mutationBudgetRefusalCode,
+  tightestMutationBudget,
+  validateMutationBudget,
+  type MeasureMutationBudgetOptions,
+  type MutationBudget,
+  type MutationBudgetLimit,
+  type MutationBudgetResult,
+  type MutationBudgetSchema,
+  type MutationBudgetUsage,
+  type MutationBudgetViolation,
+} from '../core/mutation-budget';
 export type { SyncLocks } from './client/claim';
 export type { SyncKeptItem } from './client/client';
 export {
@@ -22,7 +36,12 @@ export {
   type CoordinatedSyncTransportOptions,
 } from './client/coordinated-transport';
 export type { KeptReason } from './client/outbox';
-export type { SyncRemoteCursor, SyncRemotePointer } from './client/presence';
+export type {
+  SyncRemoteCursor,
+  SyncRemotePointer,
+  SyncRemoteReservation,
+  SyncRemoteViewport,
+} from './client/presence';
 export type {
   SyncKeptAction,
   SyncKeptRefusal,
@@ -43,10 +62,21 @@ export {
   type SyncStoppedReason,
 } from './plugin';
 export {
+  SYNC_MAX_LEASE_BLOCKS,
+  SYNC_MAX_LEASE_RANGES,
+  SYNC_MAX_LEASE_RESERVATION_BYTES,
+  SYNC_MAX_PRESENCE_BYTES,
+  SYNC_MAX_PRESENCE_ID_LENGTH,
   SYNC_MAX_PRESENCE_META_BYTES,
+  SYNC_MAX_PRESENCE_PEER_ID_LENGTH,
   SYNC_MAX_PRESENCE_SURFACE_LENGTH,
+  type SyncLeaseConflict,
+  type SyncLeaseMode,
+  type SyncLeaseRange,
+  type SyncLeaseReservation,
   type SyncPresenceMeta,
   type SyncPresencePointer,
+  type SyncPresenceViewport,
 } from './wire/presence';
 export { createMemoryLocks } from './wire/locks';
 export {

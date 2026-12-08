@@ -595,6 +595,7 @@ const checkTwoWorldWireNonInterference = async () => {
         ? {
             ...m,
             epoch: '<e>',
+            peer: m.peer ? '<peer>' : undefined,
             projectionToken: m.projectionToken ? '<t>' : undefined,
           }
         : m
