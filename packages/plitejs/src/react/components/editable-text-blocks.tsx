@@ -60,6 +60,10 @@ import {
 } from '../decoration-source';
 import { canSkipRendererForRetainedTextFlow } from '../dom-text-sync';
 import {
+  resolveEffectiveRole,
+  resolveVirtualizedFlowItemRole,
+} from '../editable/aria-roles';
+import {
   type EditableDropResult,
   type EditableHistoryReplayEvent,
   type EditablePasteResult,
@@ -2937,6 +2941,10 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     );
   }, [resolvedNativeMode]);
 
+  const effectiveRole = resolveEffectiveRole(callerProps.role);
+  const virtualizedFlowItemRole = resolveVirtualizedFlowItemRole(effectiveRole);
+  const totalTopLevelCount = topLevelNodeKeys.length;
+
   const renderedNodes = useNativeBlockFlow ? (
     <EditableBlockFlow
       editableRootRef={inactiveSelectionEditableRef}
@@ -2951,6 +2959,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   ) : useNativeVirtualizedBlockFlow && viewportPlan ? (
     <EditableVirtualizedBlockFlow
       foldedContinuationKeys={rootBlockIndex.foldedContinuationKeys}
+      itemRole={virtualizedFlowItemRole}
       missingBoundaries={missingBoundaries}
       offscreenLeadingFolds={offscreenLeadingFolds.map((fold) => (
         <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
@@ -2966,6 +2975,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     viewportPlan.coordinateSpace === 'flow' ? (
       <div
         data-editor-virtualized-viewport="true"
+        role={virtualizedFlowItemRole !== null ? 'presentation' : undefined}
         style={{
           height: viewportPlan.totalSize,
           position: 'relative',
@@ -2983,10 +2993,19 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
 
           return (
             <div
+              aria-posinset={
+                virtualizedFlowItemRole !== null ? item.index + 1 : undefined
+              }
+              aria-setsize={
+                virtualizedFlowItemRole !== null
+                  ? totalTopLevelCount
+                  : undefined
+              }
               data-index={item.index}
               data-editor-virtualized-row="true"
               key={item.nodeKey}
               ref={viewportPlan.measureElement}
+              role={virtualizedFlowItemRole ?? undefined}
               style={{
                 left: 0,
                 pointerEvents: 'auto',
@@ -3088,6 +3107,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             className={className}
             deferNativeTextInputRepair={viewportPlan != null}
             disableDefaultStyles={disableDefaultStyles}
+            effectiveRole={effectiveRole}
             viewportRuntime={viewportRuntime}
             id={id}
             ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}

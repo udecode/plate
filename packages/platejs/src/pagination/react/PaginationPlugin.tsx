@@ -15,6 +15,7 @@ import React, {
 } from 'react';
 
 import {
+  DEFAULT_PAGE_SETTINGS,
   type PageLayoutSnapshot,
   type PageSettings,
   type PageSettingsSource,
@@ -33,11 +34,6 @@ import {
 } from '../../react/core';
 
 const DEFAULT_PAGE_GAP = 24;
-
-const DEFAULT_PAGE_SETTINGS: PageSettings = Object.freeze({
-  margins: 72,
-  preset: 'letter',
-});
 
 /** Configurable defaults for `PaginationPlugin` via `.configure({ initialState })`. */
 export type PaginationState = Readonly<{

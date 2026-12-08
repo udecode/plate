@@ -17,6 +17,11 @@ type EditableViewportMissingRange = {
   startIndex: number;
 };
 
+export type EditableViewportVisibleRange = Readonly<{
+  endIndex: number;
+  startIndex: number;
+}>;
+
 export type EditableViewportPlan = {
   coordinateSpace: 'canvas' | 'flow' | 'paged';
   missingRanges: readonly EditableViewportMissingRange[];
@@ -32,6 +37,7 @@ export type EditableViewportPlan = {
   requestMount?: (index: number) => void;
   revealMounted?: (path: Path, align: 'auto') => boolean | void;
   shownTopLevelNodeKeys?: ReadonlySet<NodeKey>;
+  visibleTopLevelRange?: EditableViewportVisibleRange | null;
 };
 
 const coalesceIndexes = (
@@ -112,6 +118,7 @@ export const createEditableViewportPlan = ({
   startAtIndex,
   topLevelNodeKeys,
   totalSize,
+  visibleTopLevelRange,
 }: {
   coordinateSpace: EditableViewportPlan['coordinateSpace'];
   indexes: Iterable<number>;
@@ -124,6 +131,7 @@ export const createEditableViewportPlan = ({
   totalSize: number;
   measureElement?: EditableViewportPlan['measureElement'];
   requestMount?: EditableViewportPlan['requestMount'];
+  visibleTopLevelRange?: EditableViewportVisibleRange | null;
 }): EditableViewportPlan => {
   const mountedIndexes = [...new Set(indexes)]
     .filter((index) => index >= 0 && index < topLevelNodeKeys.length)
@@ -170,6 +178,7 @@ export const createEditableViewportPlan = ({
     requestMount,
     scrollToPath: scrollToPath ?? (() => false),
     totalSize,
+    ...(visibleTopLevelRange !== undefined ? { visibleTopLevelRange } : {}),
   };
 };
 

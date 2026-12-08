@@ -1,4 +1,7 @@
 import {
+  DEFAULT_PAGE_SETTINGS,
+  definePageSettingsIndex,
+  type DefinePageSettingsIndexOptions,
   PAGE_SETTINGS_FIELD_KEY,
   type PageColumnFill,
   type PageColumns,
@@ -13,6 +16,8 @@ import {
   type PagePreset,
   type PageRect,
   type PageSectionBreak,
+  type PageSectionBreakEntry,
+  type PageSectionOverride,
   type PageSectionSettings,
   type PageSettings,
   type PageSettingsJson,
@@ -26,6 +31,9 @@ import {
 import { definePlugin } from '../core';
 
 export {
+  DEFAULT_PAGE_SETTINGS,
+  definePageSettingsIndex,
+  type DefinePageSettingsIndexOptions,
   PAGE_SETTINGS_FIELD_KEY,
   type PageColumnFill,
   type PageColumns,
@@ -40,6 +48,8 @@ export {
   type PagePreset,
   type PageRect,
   type PageSectionBreak,
+  type PageSectionBreakEntry,
+  type PageSectionOverride,
   type PageSectionSettings,
   type PageSettings,
   pageSettingsCodec,
@@ -50,15 +60,10 @@ export {
   paginationPageField,
 };
 
-const DEFAULT_BASE_PAGE_SETTINGS: PageSettings = Object.freeze({
-  margins: 72,
-  preset: 'letter',
-});
-
 /** Headless pagination plugin registering the shared `layout.page` state field for Node/server and DOCX pipelines. */
 export const BasePaginationPlugin = definePlugin('pagination', {
   initialState: {
-    page: DEFAULT_BASE_PAGE_SETTINGS,
+    page: DEFAULT_PAGE_SETTINGS,
   },
   schema: ({ plugins }) => ({
     roots: {

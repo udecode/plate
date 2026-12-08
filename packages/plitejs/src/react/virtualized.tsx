@@ -2,7 +2,7 @@
 
 import React from 'react';
 
-import type { Element, NodeKey, RootKey } from '..';
+import type { Element, NodeKey, Path, RootKey } from '..';
 import type { HeightMapViewportRange } from '../core/height-map';
 import {
   EditableInner,
@@ -21,11 +21,21 @@ import { useIsomorphicLayoutEffect } from './hooks/use-isomorphic-layout-effect'
 import { findScrollableAncestor } from './scroll-root';
 import { PaginationViewportBridgeContext } from './viewport-bridge';
 import { useHeightMapViewport } from './virtualized/use-height-map-viewport';
+import {
+  createBlockViewportJumpController,
+  type VirtualizedViewportJumpEvent,
+} from './virtualized/viewport-a11y.internal';
 
 export type VirtualizedEditorContentProps<
   TElement extends Element = Element,
   TRoot extends RootKey = RootKey,
 > = EditorContentProps<TElement, TRoot> & {
+  /**
+   * Optional formatter for polite screen-reader announcements on discontinuous
+   * viewport jumps (spoken via `EditorAnnouncementLiveRegion`). Silent when
+   * omitted; return `null` to suppress a specific jump.
+   */
+  announceViewportJump?: (event: VirtualizedViewportJumpEvent) => string | null;
   /** Estimated height in CSS pixels for an unmeasured top-level block. */
   estimatedBlockSize?: number;
   /** Optional per-block pixel height hint oracle (e.g. from a document skeleton). */
@@ -103,6 +113,7 @@ const useIsPrinting = (rootElement: HTMLElement | null) => {
 };
 
 const VirtualizedEditorContentInner = <TElement extends Element>({
+  announceViewportJump,
   estimatedBlockSize = 32,
   heightHint,
   onViewportRangeChange,
@@ -284,13 +295,71 @@ const VirtualizedEditorContentInner = <TElement extends Element>({
     });
   }, []);
 
+  const jumpControllerRef = React.useRef<ReturnType<
+    typeof createBlockViewportJumpController
+  > | null>(null);
+
+  if (jumpControllerRef.current === null) {
+    jumpControllerRef.current = createBlockViewportJumpController();
+  }
+
+  React.useEffect(
+    () => () => {
+      jumpControllerRef.current?.dispose();
+    },
+    []
+  );
+
   const activePlan = pagedPlan ?? flowPlan;
+
+  React.useEffect(() => {
+    const visibleRange = activePlan.visibleTopLevelRange;
+
+    jumpControllerRef.current?.recordRange(
+      visibleRange
+        ? {
+            endIndex: visibleRange.endIndex,
+            startIndex: visibleRange.startIndex,
+            totalCount: topLevelNodeKeys.length,
+          }
+        : null,
+      {
+        editor,
+        enabled: !printing && topLevelNodeKeys.length > 0,
+        formatter: announceViewportJump,
+        scrollElements: [scrollElement],
+        sourceElement: rootElement,
+      }
+    );
+  }, [
+    activePlan.visibleTopLevelRange,
+    announceViewportJump,
+    editor,
+    printing,
+    rootElement,
+    scrollElement,
+    topLevelNodeKeys.length,
+  ]);
+
   const viewportPlan = React.useMemo(
     () => ({
       ...activePlan,
       requestMount: (index: number) => {
         requestMount(index);
         activePlan.requestMount?.(index);
+      },
+      scrollToPath: (
+        path: Path,
+        align?: 'auto' | 'center' | 'end' | 'start'
+      ) => {
+        const scrolled = activePlan.scrollToPath(path, align);
+        const targetIndex = path[0];
+
+        if (scrolled && typeof targetIndex === 'number') {
+          jumpControllerRef.current?.noteExplicitJump(targetIndex);
+        }
+
+        return scrolled;
       },
     }),
     [activePlan, requestMount]
@@ -378,8 +447,14 @@ export {
 } from './virtualized/sparse-viewport';
 export {
   type GridCellDOMProps,
+  type GridContainerDOMProps,
+  type GridRowDOMProps,
   type GridSpacerDOMProps,
   useGridWindow,
   type UseGridWindowOptions,
   type UseGridWindowResult,
 } from './virtualized/use-grid-window';
+export type {
+  GridViewportJumpEvent,
+  VirtualizedViewportJumpEvent,
+} from './virtualized/viewport-a11y.internal';

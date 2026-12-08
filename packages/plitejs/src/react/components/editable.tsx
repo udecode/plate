@@ -27,6 +27,11 @@ import {
   cancelDragRest,
   clearDragScrollRepaint,
 } from '../../dom/utils/drag-session';
+import {
+  ARIA_MULTILINE_ROLES,
+  ARIA_READONLY_ROLES,
+  resolveEffectiveRole,
+} from '../editable/aria-roles';
 import type {
   EditableDOMRuntime,
   EditableHistoryReplayEvent,
@@ -84,120 +89,6 @@ import { recordPliteReactRender } from '../render-profiler';
 import { usePliteViewSelectionPresence } from '../view-selection-decoration';
 import type { MountedTopLevelRange } from '../viewport-commands';
 import { EditableDOMCommitFence } from './editable-dom-commit-fence';
-
-const ARIA_MULTILINE_ROLES = new Set(['searchbox', 'textbox']);
-const ARIA_READONLY_ROLES = new Set([
-  'checkbox',
-  'columnheader',
-  'combobox',
-  'grid',
-  'gridcell',
-  'listbox',
-  'radiogroup',
-  'rowheader',
-  'searchbox',
-  'slider',
-  'spinbutton',
-  'switch',
-  'textbox',
-  'treegrid',
-]);
-const WAI_ARIA_CONCRETE_ROLES = new Set([
-  'alert',
-  'alertdialog',
-  'application',
-  'article',
-  'banner',
-  'blockquote',
-  'button',
-  'caption',
-  'cell',
-  'checkbox',
-  'code',
-  'columnheader',
-  'combobox',
-  'complementary',
-  'contentinfo',
-  'definition',
-  'deletion',
-  'dialog',
-  'directory',
-  'document',
-  'emphasis',
-  'feed',
-  'figure',
-  'form',
-  'generic',
-  'grid',
-  'gridcell',
-  'group',
-  'heading',
-  'img',
-  'insertion',
-  'link',
-  'list',
-  'listbox',
-  'listitem',
-  'log',
-  'main',
-  'marquee',
-  'math',
-  'menu',
-  'menubar',
-  'menuitem',
-  'menuitemcheckbox',
-  'menuitemradio',
-  'meter',
-  'navigation',
-  'none',
-  'note',
-  'option',
-  'paragraph',
-  'presentation',
-  'progressbar',
-  'radio',
-  'radiogroup',
-  'region',
-  'row',
-  'rowgroup',
-  'rowheader',
-  'scrollbar',
-  'search',
-  'searchbox',
-  'separator',
-  'slider',
-  'spinbutton',
-  'status',
-  'strong',
-  'subscript',
-  'superscript',
-  'switch',
-  'tab',
-  'table',
-  'tablist',
-  'tabpanel',
-  'term',
-  'textbox',
-  'time',
-  'timer',
-  'toolbar',
-  'tooltip',
-  'tree',
-  'treegrid',
-  'treeitem',
-]);
-
-const resolveEffectiveRole = (role: string | undefined): string | null => {
-  if (role === undefined) return 'textbox';
-
-  for (const token of role.trim().toLowerCase().split(/\s+/)) {
-    if (WAI_ARIA_CONCRETE_ROLES.has(token)) {
-      return token;
-    }
-  }
-
-  return null;
-};
 
 export type EditableViewportScrollAlign = 'auto' | 'center' | 'end' | 'start';
 
@@ -463,6 +354,7 @@ export const EditableDOMRoot = (
   props: {
     children?: React.ReactNode;
     deferNativeTextInputRepair?: boolean;
+    effectiveRole?: string | null;
     viewportRuntime?: EditableViewportRuntime | null;
     ignoreBlankEditableRootClicks?: boolean;
     nodeSelectionFocus?: NodeSelectionFocus;
@@ -489,6 +381,7 @@ export const EditableDOMRoot = (
     autoFocus,
     children: customChildren,
     deferNativeTextInputRepair = false,
+    effectiveRole: precomputedEffectiveRole,
     viewportRuntime = null,
     ignoreBlankEditableRootClicks = false,
     nodeSelectionFocus,
@@ -735,7 +628,10 @@ export const EditableDOMRoot = (
   );
 
   const role = guardedAttributes.role ?? 'textbox';
-  const effectiveRole = resolveEffectiveRole(guardedAttributes.role);
+  const effectiveRole =
+    precomputedEffectiveRole !== undefined
+      ? precomputedEffectiveRole
+      : resolveEffectiveRole(guardedAttributes.role);
   const ariaMultiline =
     guardedAttributes['aria-multiline'] !== undefined
       ? guardedAttributes['aria-multiline']

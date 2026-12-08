@@ -1101,11 +1101,28 @@ export const useHeightMapViewport = ({
     ? Math.max(overscan, TOP_LEVEL_NATIVE_SCROLLBAR_DRAG_OVERSCAN)
     : overscan;
 
-  const visibleIndexes = React.useMemo(() => {
-    if (count === 0) return [] as number[];
+  const visibleSelection = React.useMemo(() => {
+    if (count === 0) {
+      return {
+        visibleIndexes: [] as number[],
+        visibleTopLevelRange: null as Readonly<{
+          endIndex: number;
+          startIndex: number;
+        }> | null,
+      };
+    }
 
     if (!hasActiveScroll) {
-      return createInitialViewportIndexes({ count, retainedIndexes });
+      const initialEnd = Math.min(8, count) - 1;
+
+      return {
+        visibleIndexes: createInitialViewportIndexes({
+          count,
+          retainedIndexes,
+        }),
+        visibleTopLevelRange:
+          initialEnd >= 0 ? { endIndex: initialEnd, startIndex: 0 } : null,
+      };
     }
 
     const startY = Math.max(0, scrollOffset - scrollMargin);
@@ -1127,7 +1144,13 @@ export const useHeightMapViewport = ({
       }
     }
 
-    return Array.from(set).sort((a, b) => a - b);
+    return {
+      visibleIndexes: Array.from(set).sort((a, b) => a - b),
+      visibleTopLevelRange:
+        range.endIndex >= range.startIndex
+          ? { endIndex: range.endIndex, startIndex: range.startIndex }
+          : null,
+    };
   }, [
     count,
     effectiveOverscan,
@@ -1139,6 +1162,7 @@ export const useHeightMapViewport = ({
     scrollOffset,
     viewportHeight,
   ]);
+  const { visibleIndexes, visibleTopLevelRange } = visibleSelection;
 
   useIsomorphicLayoutEffect(() => {
     effectiveOverscanRef.current = effectiveOverscan;
@@ -1287,8 +1311,15 @@ export const useHeightMapViewport = ({
         },
         topLevelNodeKeys,
         totalSize: heightMap.totalHeight('flow'),
+        visibleTopLevelRange,
       }),
-    [estimatedBlockSize, heightMap, topLevelNodeKeys, visibleIndexes]
+    [
+      estimatedBlockSize,
+      heightMap,
+      topLevelNodeKeys,
+      visibleIndexes,
+      visibleTopLevelRange,
+    ]
   );
 
   return React.useMemo(

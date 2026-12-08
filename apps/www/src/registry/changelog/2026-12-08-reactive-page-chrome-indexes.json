@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-reactive-page-chrome-indexes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-reactive-page-chrome-indexes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Derive page chrome sections, story bands, and print CSS from incremental indexes instead of per-commit document scans",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome-static",
+      "files": [
+        "apps/www/src/registry/components/editor/page-chrome-plugin.ts",
+        "apps/www/src/registry/components/editor/page-chrome-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-page-chrome-derive-sections-story-bands-ae5d6b84",
+      "kind": "behavior",
+      "summary": "Derive page chrome sections, story bands, and print CSS from incremental indexes instead of per-commit document scans",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "page-chrome-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-reactive-page-chrome-indexes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

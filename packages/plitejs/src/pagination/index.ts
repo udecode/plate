@@ -1,8 +1,19 @@
 import {
+  defineIndex,
   defineStateField,
+  type EditorIndex,
   type EditorJsonValue,
   type EditorStateField,
+  type Element,
+  type NamedRootKey,
+  type NodeKey,
 } from '..';
+import {
+  DEFAULT_PAGE_SETTINGS,
+  samePageSettings,
+} from './page-slicer.internal';
+
+export { DEFAULT_PAGE_SETTINGS };
 
 /** Shared persisted state-field key for document page layout settings. */
 export const PAGE_SETTINGS_FIELD_KEY = 'layout.page';
@@ -110,10 +121,54 @@ export type PageSettingsJson = Readonly<{
   preset: PagePreset;
 }>;
 
-/** Either a static `PageSettings` value or an editor `EditorStateField` holding it. */
+/**
+ * Static `PageSettings` value, persisted `EditorStateField`, or `#2` singleton
+ * `EditorIndex` supplying effective page settings to `PaginationSurface`.
+ */
 export type PageSettingsSource<TSettings extends PageSettings = PageSettings> =
+  | EditorIndex<TSettings>
+  | EditorIndex<TSettings | null>
   | EditorStateField<TSettings>
+  | EditorStateField<TSettings | null>
   | TSettings;
+
+/** Top-level section-break element resolved by `definePageSettingsIndex`. */
+export type PageSectionBreakEntry = Readonly<{
+  blockIndex: number;
+  key: NodeKey;
+  node: Element;
+}>;
+
+/** Per-section override returned by `definePageSettingsIndex`'s `extractSection` callback (`afterBlockIndex` is derived automatically). */
+export type PageSectionOverride = Omit<PageSectionSettings, 'afterBlockIndex'>;
+
+/** Configuration options for `definePageSettingsIndex`. */
+export type DefinePageSettingsIndexOptions = Readonly<{
+  /**
+   * Persisted base `PageSettings` state field.
+   * When omitted, reads `paginationPageField` if installed on the editor and
+   * falls back to `defaultSettings` otherwise. When explicitly supplied, the
+   * field must be installed on the editor.
+   */
+  baseField?: EditorStateField<PageSettings | null>;
+  /** Fallback settings when `baseField` holds `null` (or is omitted and not installed). Defaults to `DEFAULT_PAGE_SETTINGS`. */
+  defaultSettings?: PageSettings;
+  /**
+   * Project one top-level section-break element into the `PageSectionSettings`
+   * override for the section starting after that break.
+   */
+  extractSection?: (
+    entry: PageSectionBreakEntry,
+    base: PageSettings
+  ) => PageSectionOverride | null | undefined;
+  /** Optional explicit named root to inspect instead of the reading view's active root. */
+  root?: NamedRootKey;
+  /**
+   * Element `type` (or types) marking top-level section breaks. Tracked via `#2`
+   * `ctx.nodes.byType(..., { paths: true })` so non-break edits skip recomputation.
+   */
+  sectionBreakTypes?: string | readonly string[];
+}>;
 
 /** Axis-aligned rectangle in CSS pixels relative to a page's top-left corner. */
 export type PageRect = Readonly<{
@@ -458,3 +513,160 @@ export const paginationPageField: EditorStateField<PageSettings | null> =
       version: 1,
     },
   });
+
+const buildBaseSection = (
+  base: PageSettings,
+  afterBlockIndex?: number
+): PageSectionSettings => ({
+  ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
+  ...(base.columns !== undefined ? { columns: base.columns } : {}),
+  ...(base.differentFirstPage !== undefined
+    ? { differentFirstPage: base.differentFirstPage }
+    : {}),
+  ...(base.footerRoots !== undefined ? { footerRoots: base.footerRoots } : {}),
+  ...(base.headerRoots !== undefined ? { headerRoots: base.headerRoots } : {}),
+  margins: base.margins,
+  ...(base.orientation !== undefined ? { orientation: base.orientation } : {}),
+  ...(base.pageNumbering !== undefined
+    ? { pageNumbering: base.pageNumbering }
+    : {}),
+  preset: base.preset,
+  ...(base.size !== undefined ? { size: base.size } : {}),
+});
+
+const mergeSectionOverride = (
+  base: PageSettings,
+  override: PageSectionOverride | null | undefined,
+  afterBlockIndex?: number
+): PageSectionSettings => {
+  const columns = override?.columns ?? base.columns;
+  const differentFirstPage =
+    override?.differentFirstPage !== undefined
+      ? override.differentFirstPage
+      : base.differentFirstPage;
+  const footerRoots = override?.footerRoots ?? base.footerRoots;
+  const headerRoots = override?.headerRoots ?? base.headerRoots;
+  const margins = override?.margins ?? base.margins;
+  const orientation = override?.orientation ?? base.orientation;
+  const pageNumbering = override?.pageNumbering ?? base.pageNumbering;
+  const preset = override?.preset ?? base.preset;
+  const size = override?.size ?? base.size;
+
+  return {
+    ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
+    breakType: override?.breakType ?? 'nextPage',
+    ...(columns !== undefined ? { columns } : {}),
+    ...(differentFirstPage !== undefined ? { differentFirstPage } : {}),
+    ...(footerRoots !== undefined ? { footerRoots } : {}),
+    ...(headerRoots !== undefined ? { headerRoots } : {}),
+    margins,
+    ...(orientation !== undefined ? { orientation } : {}),
+    ...(pageNumbering !== undefined ? { pageNumbering } : {}),
+    preset,
+    ...(size !== undefined ? { size } : {}),
+  };
+};
+
+const projectSettingsFromBreaks = (
+  base: PageSettings,
+  breaks: readonly PageSectionBreakEntry[],
+  extractSection?: DefinePageSettingsIndexOptions['extractSection']
+): PageSettings => {
+  if (breaks.length === 0) {
+    return base;
+  }
+
+  const sections: PageSectionSettings[] = [
+    buildBaseSection(base, breaks[0].blockIndex),
+  ];
+
+  for (let i = 0; i < breaks.length; i += 1) {
+    const current = breaks[i];
+    const next = breaks[i + 1];
+    const override = extractSection?.(current, base);
+
+    sections.push(mergeSectionOverride(base, override, next?.blockIndex));
+  }
+
+  return {
+    ...base,
+    sections,
+  };
+};
+
+/**
+ * Define a `#2` incremental reactive `EditorIndex<PageSettings>` that derives
+ * effective `PageSettings` (including OOXML N+1 `sections` with `afterBlockIndex`)
+ * from `baseField` and top-level `sectionBreakTypes` elements with structural
+ * Salsa early cutoff (`samePageSettings`).
+ */
+export const definePageSettingsIndex = (
+  name: string,
+  options: DefinePageSettingsIndexOptions = {}
+): EditorIndex<PageSettings> => {
+  const explicitBaseField = options.baseField;
+  const fallbackSettings = options.defaultSettings ?? DEFAULT_PAGE_SETTINGS;
+  const rawBreakTypes = options.sectionBreakTypes;
+  const breakTypes =
+    rawBreakTypes === undefined
+      ? []
+      : typeof rawBreakTypes === 'string'
+        ? [rawBreakTypes]
+        : [...rawBreakTypes];
+  const { extractSection, root } = options;
+
+  return defineIndex<PageSettings>(name, {
+    compute: (ctx) => {
+      let persisted: PageSettings | null;
+
+      if (explicitBaseField) {
+        persisted = ctx.getField(explicitBaseField);
+      } else {
+        try {
+          persisted = ctx.getField(paginationPageField);
+        } catch {
+          persisted = null;
+        }
+      }
+
+      const base = persisted ?? fallbackSettings;
+
+      if (breakTypes.length === 0) {
+        return base;
+      }
+
+      const matched = ctx.nodes.byType(
+        breakTypes,
+        root === undefined ? { paths: true } : { paths: true, root }
+      );
+
+      if (matched.length === 0) {
+        return base;
+      }
+
+      const topLevelBreaks: PageSectionBreakEntry[] = [];
+
+      for (const entry of matched) {
+        if (entry.path.length !== 1) continue;
+        topLevelBreaks.push({
+          blockIndex: entry.path[0],
+          key: entry.key,
+          node: entry.node,
+        });
+      }
+
+      if (topLevelBreaks.length === 0) {
+        return base;
+      }
+
+      if (topLevelBreaks.length > 1) {
+        topLevelBreaks.sort(
+          (left, right) => left.blockIndex - right.blockIndex
+        );
+      }
+
+      return projectSettingsFromBreaks(base, topLevelBreaks, extractSection);
+    },
+    equals: samePageSettings,
+  });
+};

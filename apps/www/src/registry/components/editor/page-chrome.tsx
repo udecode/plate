@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import {
   type PageChromeConfig,
-  type PageChromeNodeLike,
   type PageChromeNumberPosition,
   type PageLineNumbersConfig,
   type PagelessWidthPreset,
@@ -23,17 +22,18 @@ import {
   DEFAULT_LINE_NUMBERS_CONFIG,
   DEFAULT_WATERMARK_CONFIG,
   INLINE_CAPTION_LABELS,
-  PAGE_CHROME_SECTION_BREAK_TYPE,
   PAGELESS_WIDTH_PRESETS,
   PAGELESS_WIDTH_PX,
   UNRESOLVED_CROSS_REF_LABEL,
+  collectPageChromePrintStoryRootKeys,
   compilePageChromeBrowserPrintCss,
   formatCrossRefLabel,
   isInlineCaptionKind,
   isSafeCoverImageUrl,
-  projectPageSettingsFromNodes,
+  projectPageSettingsFromSectionBreaks,
   resolvePageHeaderFooterRoots,
   resolvePageNumberDisplay,
+  type PageChromeSectionBreakEntry,
 } from 'platejs/page-chrome';
 import {
   type PageMargins,
@@ -58,6 +58,7 @@ import {
   EditorElement,
   toReactPlugin,
   useEditor,
+  useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
   useElementSelected,
@@ -116,11 +117,14 @@ import {
   getCaptionNumber,
   hasPageNumberField,
   insertSectionBreak,
+  pageChromePrintRootsIndex,
+  pageChromeSectionBreaksIndex,
+  pageChromeStoryRootIndex,
   readPageChromeIndex,
-  readSectionBreakProps,
   refreshPageChrome,
   removePageNumbers,
   removeStoryArea,
+  sectionLineNumbersFromBreaks,
   transformPageChromeBookmarkProps,
   updateSectionBreak,
 } from './page-chrome-plugin';
@@ -337,21 +341,6 @@ export function ensureStoryRoots(
       })
     );
   });
-}
-
-function sectionLineNumbers(
-  nodes: readonly PageChromeNodeLike[],
-  sectionIndex: number
-): PageLineNumbersConfig | undefined {
-  let section = 0;
-  for (const node of nodes) {
-    if (node.type !== PAGE_CHROME_SECTION_BREAK_TYPE) continue;
-    section += 1;
-    if (section === sectionIndex) {
-      return readSectionBreakProps(node).lineNumbers;
-    }
-  }
-  return undefined;
 }
 
 export function PageChromeStoryEditor({
@@ -651,10 +640,7 @@ export function PageChromeStoryBand({
     sectionPageIndex,
   });
   const rootKey = area === 'header' ? resolved.headerRoot : resolved.footerRoot;
-  const nodes = useEditorSelector(
-    (e) => (rootKey ? e.read.value().roots?.[rootKey] : undefined),
-    { dependsOn: 'document' }
-  );
+  const nodes = useEditorIndex(pageChromeStoryRootIndex, rootKey ?? '');
   const margins = toMargins(section?.margins ?? settings.margins);
   const label =
     resolved.slot === 'first'
@@ -747,21 +733,17 @@ export function PageChromeStoryBand({
   );
 }
 
-function PageSurface(props: ChromeRenderProps) {
+function PageSurface({
+  breaks,
+  props,
+}: {
+  breaks: readonly PageChromeSectionBreakEntry[];
+  props: ChromeRenderProps;
+}) {
   const { chrome } = usePageChrome();
   const { page } = props;
   const sectionIndex = props.sectionIndex ?? 0;
-  const own = useEditorSelector(
-    (e) => sectionLineNumbers(e.read.value().children, sectionIndex),
-    {
-      dependsOn: 'document',
-      equalityFn: (a, b) =>
-        a?.enabled === b?.enabled &&
-        a?.restart === b?.restart &&
-        a?.start === b?.start &&
-        a?.step === b?.step,
-    }
-  );
+  const own = sectionLineNumbersFromBreaks(breaks, sectionIndex);
   const lineNumbers = own ?? chrome.lineNumbers;
   const lines = Math.max(
     0,
@@ -1026,24 +1008,40 @@ export function PageChromeContent({ children }: WrapContentProps) {
 }
 
 function PageChromeMainContent({ children }: WrapContentProps) {
+  const editor = useEditor();
   const { active, chrome } = usePageChrome();
   const base = usePageSettings();
-  const page = useEditorSelector(
-    (e) => projectPageSettingsFromNodes(e.read.value().children, base),
+  const breaks = useEditorSelector(
+    editor,
+    (e) => e.read.index(pageChromeSectionBreaksIndex, 'main'),
     {
-      dependsOn: 'document',
-      equalityFn: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+      dependsOn: { index: pageChromeSectionBreaksIndex, key: 'main' },
+      equalityFn: Object.is,
     }
   );
-  const printCss = useEditorSelector(
-    (e) =>
+  const page = React.useMemo(
+    () => projectPageSettingsFromSectionBreaks(breaks, base),
+    [base, breaks]
+  );
+  const printRootKeys = React.useMemo(
+    () => collectPageChromePrintStoryRootKeys(page).join('\0'),
+    [page]
+  );
+  const printRoots = useEditorSelector(
+    editor,
+    (e) => e.read.index(pageChromePrintRootsIndex, printRootKeys),
+    {
+      dependsOn: { index: pageChromePrintRootsIndex, key: printRootKeys },
+      equalityFn: Object.is,
+    }
+  );
+  const printCss = React.useMemo(
+    () =>
       compilePageChromeBrowserPrintCss({
         pageSettings: page,
-        roots: e.read.value().roots as
-          | Readonly<Record<string, readonly PageChromeNodeLike[]>>
-          | undefined,
+        roots: printRoots,
       }),
-    { dependsOn: 'document' }
+    [page, printRoots]
   );
   const layout = usePageLayout();
   const paged = layout !== null;
@@ -1158,7 +1156,9 @@ function PageChromeMainContent({ children }: WrapContentProps) {
             renderHeader={(props) => (
               <PageChromeStoryBand area="header" props={props} />
             )}
-            renderPage={(props) => <PageSurface {...props} />}
+            renderPage={(props) => (
+              <PageSurface breaks={breaks} props={props} />
+            )}
           >
             {children}
           </PaginationContent>

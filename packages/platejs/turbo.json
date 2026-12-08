@@ -7781,6 +7781,7 @@
     "test:partition:pagination-react": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:page-chrome",
         "source-hash:partition:pagination-react",
         "source-hash:partition:react",
         "source-hash:partition:sync",

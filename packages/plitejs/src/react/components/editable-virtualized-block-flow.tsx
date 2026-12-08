@@ -8,6 +8,7 @@ import {
   markDOMSyncMutationTarget,
 } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
+import type { VirtualizedFlowItemRole } from '../editable/aria-roles';
 import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
@@ -50,8 +51,26 @@ const sameIslandEntries = (
   return true;
 };
 
+const syncVirtualRowAria = (
+  rowEl: HTMLDivElement,
+  index: number,
+  totalCount: number,
+  itemRole: VirtualizedFlowItemRole | null
+) => {
+  if (itemRole !== null) {
+    rowEl.setAttribute('role', itemRole);
+    rowEl.setAttribute('aria-posinset', String(index + 1));
+    rowEl.setAttribute('aria-setsize', String(totalCount));
+  } else {
+    rowEl.removeAttribute('role');
+    rowEl.removeAttribute('aria-posinset');
+    rowEl.removeAttribute('aria-setsize');
+  }
+};
+
 export const EditableVirtualizedBlockFlow = ({
   foldedContinuationKeys,
+  itemRole = null,
   missingBoundaries,
   offscreenLeadingFolds,
   onFallbackToReact,
@@ -62,6 +81,7 @@ export const EditableVirtualizedBlockFlow = ({
   viewportPlan,
 }: Readonly<{
   foldedContinuationKeys: ReadonlySet<NodeKey>;
+  itemRole?: VirtualizedFlowItemRole | null;
   missingBoundaries: React.ReactNode;
   offscreenLeadingFolds: React.ReactNode;
   onFallbackToReact: () => void;
@@ -94,6 +114,7 @@ export const EditableVirtualizedBlockFlow = ({
   });
   const viewportPlanRef = React.useRef(viewportPlan);
   const foldedKeysRef = React.useRef(foldedContinuationKeys);
+  const itemRoleRef = React.useRef<VirtualizedFlowItemRole | null>(itemRole);
   const syncViewportRef = React.useRef<
     ((forceSchema?: boolean) => void) | null
   >(null);
@@ -155,6 +176,8 @@ export const EditableVirtualizedBlockFlow = ({
     const mountedRows = new Map<NodeKey, MountedVirtualRow>();
     let activeIslands: readonly VirtualIslandEntry[] = [];
     let deferredViewportSync = false;
+    let lastTotalCount = -1;
+    let lastItemRole: VirtualizedFlowItemRole | null = null;
 
     const syncIslandEntries = () => {
       if (!host.isActive()) return;
@@ -302,9 +325,12 @@ export const EditableVirtualizedBlockFlow = ({
 
       const plan = viewportPlanRef.current;
       const folded = foldedKeysRef.current;
+      const activeItemRole = itemRoleRef.current;
       const snapshot = editor.read((state) => state.runtime.snapshot());
       const { children } = snapshot;
       const totalCount = children.length;
+      const setSizeOrRoleChanged =
+        totalCount !== lastTotalCount || activeItemRole !== lastItemRole;
       const expandedForceKeys = expandBlockFlowForceKeys(
         snapshot.index,
         forceKeys
@@ -362,6 +388,20 @@ export const EditableVirtualizedBlockFlow = ({
             if (existing.index !== item.index) {
               existing.index = item.index;
               existing.rowEl.setAttribute('data-index', String(item.index));
+              if (activeItemRole !== null) {
+                existing.rowEl.setAttribute(
+                  'aria-posinset',
+                  String(item.index + 1)
+                );
+              }
+            }
+            if (setSizeOrRoleChanged) {
+              syncVirtualRowAria(
+                existing.rowEl,
+                existing.index,
+                totalCount,
+                activeItemRole
+              );
             }
             if (existing.start !== item.start) {
               existing.start = item.start;
@@ -407,6 +447,7 @@ export const EditableVirtualizedBlockFlow = ({
 
           rowEl.setAttribute('data-index', String(item.index));
           rowEl.setAttribute('data-editor-virtualized-row', 'true');
+          syncVirtualRowAria(rowEl, item.index, totalCount, activeItemRole);
           rowEl.style.cssText = `left:0;pointer-events:auto;position:absolute;top:0;width:100%;transform:translateY(${item.start}px)`;
           if (rec.kind !== 'react-island') {
             rowEl.appendChild(rec.dom);
@@ -482,12 +523,16 @@ export const EditableVirtualizedBlockFlow = ({
         return;
       }
 
+      lastTotalCount = totalCount;
+      lastItemRole = activeItemRole;
       if (enteredRows.length > 0 && plan.measureElement) {
         for (const rowEl of enteredRows) {
           plan.measureElement(rowEl);
         }
       }
 
+      lastTotalCount = totalCount;
+      lastItemRole = activeItemRole;
       syncIslandEntries();
       host.syncTextPortals();
       host.finishCommit();
@@ -506,6 +551,9 @@ export const EditableVirtualizedBlockFlow = ({
       const snapshot = editor.read((state) => state.runtime.snapshot());
       const { children } = snapshot;
       const totalCount = children.length;
+      const activeItemRole = itemRoleRef.current;
+      const setSizeOrRoleChanged =
+        totalCount !== lastTotalCount || activeItemRole !== lastItemRole;
       const expandedForceKeys = expandBlockFlowForceKeys(
         snapshot.index,
         forceKeys
@@ -518,7 +566,17 @@ export const EditableVirtualizedBlockFlow = ({
 
       host.runOwned(() => {
         for (const [key, row] of mountedRows) {
-          if (filterToForcedRows && !expandedForceKeys.has(key)) continue;
+          if (filterToForcedRows && !expandedForceKeys.has(key)) {
+            if (setSizeOrRoleChanged) {
+              syncVirtualRowAria(
+                row.rowEl,
+                row.index,
+                totalCount,
+                activeItemRole
+              );
+            }
+            continue;
+          }
           const livePath = snapshot.index.pathOf(key);
 
           if (!livePath || livePath.length !== 1) {
@@ -539,6 +597,17 @@ export const EditableVirtualizedBlockFlow = ({
           if (row.index !== nextIndex) {
             row.index = nextIndex;
             row.rowEl.setAttribute('data-index', String(nextIndex));
+            if (activeItemRole !== null) {
+              row.rowEl.setAttribute('aria-posinset', String(nextIndex + 1));
+            }
+          }
+          if (setSizeOrRoleChanged) {
+            syncVirtualRowAria(
+              row.rowEl,
+              row.index,
+              totalCount,
+              activeItemRole
+            );
           }
           if (
             !reconcileMountedRow(
@@ -564,6 +633,8 @@ export const EditableVirtualizedBlockFlow = ({
         return;
       }
 
+      lastTotalCount = totalCount;
+      lastItemRole = activeItemRole;
       syncIslandEntries();
       host.syncTextPortals();
       host.finishCommit();
@@ -607,13 +678,17 @@ export const EditableVirtualizedBlockFlow = ({
   useIsomorphicLayoutEffect(() => {
     viewportPlanRef.current = viewportPlan;
     foldedKeysRef.current = foldedContinuationKeys;
+    itemRoleRef.current = itemRole;
     syncViewportRef.current?.(false);
-  }, [foldedContinuationKeys, viewportPlan]);
+  }, [foldedContinuationKeys, itemRole, viewportPlan]);
+
+  const presentationRole = itemRole !== null ? 'presentation' : undefined;
 
   return (
     <div
       data-editor-virtualized-viewport="true"
       ref={viewportRef}
+      role={presentationRole}
       style={{
         height: viewportPlan.totalSize,
         position: 'relative',
@@ -625,6 +700,7 @@ export const EditableVirtualizedBlockFlow = ({
       <div
         data-editor-virtualized-rows-host="true"
         ref={rowsHostRef}
+        role={presentationRole}
         style={{ display: 'contents' }}
       />
       {islandEntries.map(({ host, nodeKey }) =>

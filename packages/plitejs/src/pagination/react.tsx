@@ -12,6 +12,7 @@ import React, {
 
 import type {
   Editor as EditorType,
+  EditorIndex,
   EditorStateField,
   Element as EditorElementNode,
   NodeKey,
@@ -23,6 +24,9 @@ import {
   type HeightMap,
   type HeightMapEntryInput,
 } from '../core/height-map';
+import { isEditorIndex } from '../core/index-definition';
+import { pinIndexTarget } from '../core/index-engine';
+import { isDefinedStateField } from '../core/state-handles';
 import { useEditorContext } from '../react';
 import { requestMeasure } from '../react/request-measure';
 import {
@@ -977,8 +981,22 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
 
 const isStateFieldSource = (
   source: PageSettingsSource
-): source is EditorStateField<PageSettings> =>
-  typeof source === 'object' && source !== null && 'key' in source;
+): source is
+  | EditorStateField<PageSettings>
+  | EditorStateField<PageSettings | null> => isDefinedStateField(source);
+
+const isSingletonIndexSource = (
+  source: PageSettingsSource
+): source is EditorIndex<PageSettings> | EditorIndex<PageSettings | null> => {
+  if (!isEditorIndex(source)) return false;
+  if (source.kind !== 'singleton') {
+    throw new TypeError(
+      `PaginationSurface page index "${source.name}" must be a singleton EditorIndex.`
+    );
+  }
+
+  return true;
+};
 
 const resolveZoom = (editable: HTMLElement): number => {
   if (editable.offsetWidth <= 0) return 1;
@@ -2582,16 +2600,31 @@ export function PaginationSurface({
     [reactId]
   );
 
-  const subscribePageField = useCallback(
+  const subscribePageSource = useCallback(
     (onStoreChange: () => void) => {
-      if (!isStateFieldSource(page)) return NOOP_SUBSCRIBE();
+      if (isSingletonIndexSource(page)) {
+        const unpin = pinIndexTarget(editor, page, undefined, onStoreChange);
+        const unsubCommit = editor.subscribeCommit(({ changed }) => {
+          if (changed.hasAny('configuration')) {
+            onStoreChange();
+          }
+        });
 
-      return editor.subscribeCommit(({ changed }) => {
-        if (!changed.hasAny('state') && !changed.hasAny('configuration')) {
-          return;
-        }
-        onStoreChange();
-      });
+        return () => {
+          unsubCommit();
+          unpin();
+        };
+      }
+      if (isStateFieldSource(page)) {
+        return editor.subscribeCommit(({ changed }) => {
+          if (!changed.hasAny('state') && !changed.hasAny('configuration')) {
+            return;
+          }
+          onStoreChange();
+        });
+      }
+
+      return NOOP_SUBSCRIBE();
     },
     [editor, page]
   );
@@ -2599,7 +2632,18 @@ export function PaginationSurface({
   const cachedPageSettingsRef = useRef<PageSettings | null>(null);
 
   const readPageSettings = useCallback(() => {
-    const next = isStateFieldSource(page) ? editor.read.getField(page) : page;
+    let resolved: PageSettings | null;
+
+    if (isSingletonIndexSource(page)) {
+      resolved = editor.read.index(page);
+    } else if (isStateFieldSource(page)) {
+      resolved = editor.read.getField(
+        page as EditorStateField<PageSettings | null>
+      );
+    } else {
+      resolved = page;
+    }
+    const next = resolved ?? DEFAULT_PAGE_SETTINGS;
     const cached = cachedPageSettingsRef.current;
 
     if (cached !== null && samePageSettings(cached, next)) {
@@ -2612,7 +2656,7 @@ export function PaginationSurface({
   }, [editor, page]);
 
   const rawSettings = useSyncExternalStore(
-    subscribePageField,
+    subscribePageSource,
     readPageSettings,
     readPageSettings
   );
@@ -5203,12 +5247,18 @@ export function PaginationSurface({
     const hasScroll = scroller != null || canUseWindowAsScrollRoot(rootEl);
 
     let indexes: number[];
+    let visibleTopLevelRange: Readonly<{
+      endIndex: number;
+      startIndex: number;
+    }> | null = null;
 
     if (!hasScroll || !map) {
       indexes = createInitialViewportIndexes({
         count,
         retainedIndexes: virtualizedChild.retainedIndexes,
       });
+      visibleTopLevelRange =
+        count > 0 ? { endIndex: Math.min(8, count) - 1, startIndex: 0 } : null;
     } else if (sliceState?.hasMultiColumn && sliceState.pages.length > 0) {
       // Multi-column pages have non-monotone Y across sibling columns: window by
       // monotone page bands AND vertical extent overlap so every column of every
@@ -5244,9 +5294,19 @@ export function PaginationSurface({
         ? lastActivePage.top + lastActivePage.height
         : Number.POSITIVE_INFINITY;
       const set = new Set<number>();
+      let visMin = Number.POSITIVE_INFINITY;
+      let visMax = -1;
 
       for (let i = 0; i < count; i += 1) {
         const startPage = sliceState.blockPages[i] ?? 0;
+        const inVisibleBand =
+          startPage >= visiblePagesRange.startIndex &&
+          startPage <= visiblePagesRange.endIndex;
+
+        if (inVisibleBand) {
+          if (i < visMin) visMin = i;
+          if (i > visMax) visMax = i;
+        }
 
         if (activePages.has(startPage)) {
           set.add(i);
@@ -5257,8 +5317,12 @@ export function PaginationSurface({
 
         if (blockTop <= activeBandBottom && blockBottom >= activeBandTop) {
           set.add(i);
+          if (i < visMin) visMin = i;
+          if (i > visMax) visMax = i;
         }
       }
+      visibleTopLevelRange =
+        visMax >= visMin ? { endIndex: visMax, startIndex: visMin } : null;
       indexes = Array.from(set).sort((a, b) => a - b);
     } else {
       const range = map.visibleRange(
@@ -5275,6 +5339,10 @@ export function PaginationSurface({
       for (const idx of virtualizedChild.retainedIndexes) {
         if (idx >= 0 && idx < count) set.add(idx);
       }
+      visibleTopLevelRange =
+        range.endIndex >= range.startIndex
+          ? { endIndex: range.endIndex, startIndex: range.startIndex }
+          : null;
       indexes = Array.from(set).sort((a, b) => a - b);
     }
 
@@ -5448,6 +5516,7 @@ export function PaginationSurface({
         ? totalPagesHeight(sliceState.pages, metrics)
         : (map?.totalHeight('paged') ??
           count * virtualizedChild.estimatedBlockSize),
+      visibleTopLevelRange,
     });
   }, [
     editableRef,

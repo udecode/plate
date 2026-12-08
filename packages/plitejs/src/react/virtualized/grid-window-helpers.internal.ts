@@ -607,12 +607,27 @@ export const registerGridCoverageBoundaries = (params: {
   };
 };
 
+export const buildGridContainerDOMProps = (
+  rowCount: number,
+  colCount: number
+) => ({
+  'aria-colcount': Math.max(0, colCount),
+  'aria-rowcount': Math.max(0, rowCount),
+  'data-editor-grid-virtualized': 'true' as const,
+});
+
+export const buildGridRowDOMProps = (row: number, rowCount: number) =>
+  Number.isInteger(row) && row >= 0 && row < rowCount
+    ? { 'aria-rowindex': row + 1 }
+    : {};
+
 export const buildGridCellDOMProps = (params: {
   activeCell: GridCellCoord | null;
   blurredWhileComposingRef: React.RefObject<boolean>;
   col: number;
   composingCell: GridCellCoord | null;
   isInsideEditableRuntime: boolean;
+  map: GridWindowMap;
   row: number;
   setActiveCell: (cell: GridCellCoord | null) => void;
   setComposingCell: React.Dispatch<React.SetStateAction<GridCellCoord | null>>;
@@ -623,6 +638,7 @@ export const buildGridCellDOMProps = (params: {
     col,
     composingCell,
     isInsideEditableRuntime,
+    map,
     row,
     setActiveCell,
     setComposingCell,
@@ -633,8 +649,34 @@ export const buildGridCellDOMProps = (params: {
     !isInsideEditableRuntime && (isFocused || isComposing);
   const tabIndex: 0 | -1 =
     isFocused || (activeCell === null && row === 0 && col === 0) ? 0 : -1;
+  const validCoords =
+    Number.isInteger(row) &&
+    Number.isInteger(col) &&
+    row >= 0 &&
+    row < map.rowCount &&
+    col >= 0 &&
+    col < map.colCount;
+  const cellRect = validCoords ? map.cellRect(row, col) : null;
+  const ariaRowIndex = cellRect
+    ? cellRect.row + 1
+    : validCoords
+      ? row + 1
+      : undefined;
+  const ariaColIndex = cellRect
+    ? cellRect.col + 1
+    : validCoords
+      ? col + 1
+      : undefined;
+  const ariaRowSpan =
+    cellRect && cellRect.rowSpan > 1 ? cellRect.rowSpan : undefined;
+  const ariaColSpan =
+    cellRect && cellRect.colSpan > 1 ? cellRect.colSpan : undefined;
 
   return {
+    ...(ariaColIndex !== undefined ? { 'aria-colindex': ariaColIndex } : {}),
+    ...(ariaColSpan !== undefined ? { 'aria-colspan': ariaColSpan } : {}),
+    ...(ariaRowIndex !== undefined ? { 'aria-rowindex': ariaRowIndex } : {}),
+    ...(ariaRowSpan !== undefined ? { 'aria-rowspan': ariaRowSpan } : {}),
     ...(!isInsideEditableRuntime
       ? {
           contentEditable: isEditingStandalone,

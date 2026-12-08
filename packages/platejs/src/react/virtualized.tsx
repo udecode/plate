@@ -18,7 +18,11 @@ export type VirtualizedEditorContentProps<
 > = EditorContentProps<TElement, TRoot> &
   Pick<
     PliteVirtualizedEditorContentProps<TElement, TRoot>,
-    'estimatedBlockSize' | 'heightHint' | 'onViewportRangeChange' | 'overscan'
+    | 'announceViewportJump'
+    | 'estimatedBlockSize'
+    | 'heightHint'
+    | 'onViewportRangeChange'
+    | 'overscan'
   >;
 
 /** Render Plate content with explicit top-level viewport virtualization. */
@@ -26,6 +30,7 @@ export const VirtualizedEditorContent = <
   TElement extends Element = Element,
   TRoot extends RootKey = RootKey,
 >({
+  announceViewportJump,
   estimatedBlockSize,
   heightHint,
   onViewportRangeChange,
@@ -36,6 +41,7 @@ export const VirtualizedEditorContent = <
     ...(props as unknown as EditorContentProps),
     editable: PliteVirtualizedEditorContent,
     editableExtra: {
+      announceViewportJump,
       estimatedBlockSize,
       heightHint,
       onViewportRangeChange,
@@ -51,13 +57,16 @@ export {
   type GridCellDOMProps,
   type GridCellRect,
   type GridCellSpan,
+  type GridContainerDOMProps,
   type GridMissingRange,
+  type GridRowDOMProps,
   type GridRowPageBreakPush,
   type GridSpacerDOMProps,
   type GridSpanIntersection,
   type GridTrackInput,
   type GridTrackSegment,
   type GridViewportInput,
+  type GridViewportJumpEvent,
   type GridWindowMap,
   type GridWindowSnapshot,
   type SparseHeightMapViewportController,
@@ -69,4 +78,5 @@ export {
   type UseGridWindowResult,
   useSparseHeightMapViewport,
   type UseSparseHeightMapViewportResult,
+  type VirtualizedViewportJumpEvent,
 } from 'plitejs/react/virtualized';

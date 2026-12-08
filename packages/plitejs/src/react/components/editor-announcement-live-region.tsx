@@ -5,6 +5,8 @@ import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getLastDeliveredCommitVersion } from '../../core/public-state';
 import { getScreenReaderAnnouncements } from '../../core/screen-reader-announcement';
 import {
+  closestShadowAware,
+  containsShadowAware,
   getActiveElement,
   getFlatTreeParentElement,
   pageOf,
@@ -25,9 +27,15 @@ const visuallyHiddenStyle: CSSProperties = {
 
 type RegisterRegion = (region: HTMLElement) => () => void;
 
-const ANNOUNCERS = new WeakMap<Editor, RegisterRegion>();
+type AnnouncerRecord = Readonly<{
+  register: RegisterRegion;
+  speak: (message: string, sourceElement?: HTMLElement | null) => boolean;
+}>;
 
-const isAudible = (region: HTMLElement) => {
+const ANNOUNCERS = new WeakMap<Editor, AnnouncerRecord>();
+
+const isElementAudible = (region: HTMLElement) => {
+  if (!region.isConnected) return false;
   if (
     typeof region.checkVisibility === 'function' &&
     !region.checkVisibility({ visibilityProperty: true })
@@ -52,6 +60,8 @@ const isAudible = (region: HTMLElement) => {
   return true;
 };
 
+const isAudible = isElementAudible;
+
 const focusedDocumentOf = (page: Document): Document => {
   let current = page;
 
@@ -67,12 +77,60 @@ const focusedDocumentOf = (page: Document): Document => {
   }
 };
 
+const buildAncestorDepths = (origin: Element | null): Map<Element, number> => {
+  const depths = new Map<Element, number>();
+  const path: Element[] = [];
+
+  for (
+    let element: Element | null = origin;
+    element;
+    element = getFlatTreeParentElement(element)
+  ) {
+    path.push(element);
+  }
+  path.reverse().forEach((element, depth) => depths.set(element, depth));
+
+  return depths;
+};
+
 /**
  * Ranks regions: audible before hidden, focused browsing context before
  * unfocused frames, then by the depth of the deepest flat-tree ancestor shared
- * with the focused element, then by registration order.
+ * with the focused element (or explicit `sourceElement`), then by registration order.
  */
-const chooseSpeaker = (regions: ReadonlySet<HTMLElement>) => {
+const chooseSpeaker = (
+  regions: ReadonlySet<HTMLElement>,
+  sourceElement?: HTMLElement | null
+) => {
+  if (sourceElement) {
+    const sourceDoc = sourceElement.ownerDocument;
+    const sourceDepths = buildAncestorDepths(sourceElement);
+    let speaker: HTMLElement | null = null;
+    let speakerDepth = -1;
+
+    for (const region of regions) {
+      if (!region.isConnected || region.ownerDocument !== sourceDoc) continue;
+      if (!isAudible(region)) continue;
+
+      let depth = -1;
+
+      for (
+        let element: Element | null = region;
+        element && depth === -1;
+        element = getFlatTreeParentElement(element)
+      ) {
+        depth = sourceDepths.get(element) ?? -1;
+      }
+
+      if (speaker === null || depth > speakerDepth) {
+        speaker = region;
+        speakerDepth = depth;
+      }
+    }
+
+    return speaker;
+  }
+
   const focusDepthsByDocument = new Map<Document, Map<Element, number>>();
   const focusedDocByPage = new Map<Document, Document>();
   const getFocusedDoc = (doc: Document) => {
@@ -91,17 +149,8 @@ const chooseSpeaker = (regions: ReadonlySet<HTMLElement>) => {
 
     if (cached) return cached;
 
-    const depths = new Map<Element, number>();
-    const focusPath: Element[] = [];
+    const depths = buildAncestorDepths(getActiveElement(doc));
 
-    for (
-      let element = getActiveElement(doc);
-      element;
-      element = getFlatTreeParentElement(element)
-    ) {
-      focusPath.push(element);
-    }
-    focusPath.reverse().forEach((element, depth) => depths.set(element, depth));
     focusDepthsByDocument.set(doc, depths);
 
     return depths;
@@ -147,10 +196,30 @@ const chooseSpeaker = (regions: ReadonlySet<HTMLElement>) => {
   return speaker;
 };
 
-const createAnnouncer = (owner: Editor): RegisterRegion => {
+const createAnnouncer = (owner: Editor): AnnouncerRecord => {
   const regions = new Set<HTMLElement>();
   let lastVersion = getLastDeliveredCommitVersion(owner);
   let speaker: HTMLElement | null = null;
+
+  const speak = (text: string, sourceElement?: HTMLElement | null): boolean => {
+    const trimmed = text.trim();
+
+    if (!trimmed) return false;
+    if (sourceElement && !isAudible(sourceElement)) return false;
+
+    const next = chooseSpeaker(regions, sourceElement);
+
+    if (!next) return false;
+    if (speaker !== next) speaker?.replaceChildren();
+
+    const message = next.ownerDocument.createElement('span');
+
+    message.textContent = trimmed;
+    next.replaceChildren(message);
+    speaker = next;
+
+    return true;
+  };
 
   const unsubscribe = owner.subscribeCommit((commit) => {
     if (commit.version <= lastVersion) return;
@@ -160,19 +229,10 @@ const createAnnouncer = (owner: Editor): RegisterRegion => {
 
     if (messages.length === 0) return;
 
-    const next = chooseSpeaker(regions);
-
-    if (!next) return;
-    if (speaker !== next) speaker?.replaceChildren();
-
-    const message = next.ownerDocument.createElement('span');
-
-    message.textContent = messages.join(' ');
-    next.replaceChildren(message);
-    speaker = next;
+    speak(messages.join(' '));
   });
 
-  return (region) => {
+  const register: RegisterRegion = (region) => {
     regions.add(region);
 
     return () => {
@@ -187,6 +247,88 @@ const createAnnouncer = (owner: Editor): RegisterRegion => {
       }
     };
   };
+
+  return { register, speak };
+};
+
+const isWithinAny = (
+  target: Node | null,
+  containers: ReadonlyArray<HTMLElement | null | undefined>
+): boolean => {
+  if (!target) return false;
+  for (const container of containers) {
+    if (container && containsShadowAware(container, target)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+export const canDeliverViewportJump = ({
+  reason,
+  scrollElements,
+  sourceElement,
+}: Readonly<{
+  reason: 'jump' | 'scroll';
+  scrollElements: ReadonlyArray<HTMLElement | null | undefined>;
+  sourceElement: HTMLElement | null;
+}>): boolean => {
+  if (sourceElement) {
+    if (!isElementAudible(sourceElement)) return false;
+
+    const active = getActiveElement(sourceElement.ownerDocument);
+
+    if (reason === 'scroll') {
+      return isWithinAny(active, [sourceElement, ...scrollElements]);
+    }
+    if (!active) return true;
+    if (isWithinAny(active, [sourceElement, ...scrollElements])) return true;
+
+    const activeEditorHost = closestShadowAware(active, '[data-editor="true"]');
+
+    // Explicit jump from external chrome (outline/TOC/Find) is allowed, but
+    // never hijack speech while focus lives inside a different editor view.
+    return (
+      activeEditorHost === null ||
+      containsShadowAware(sourceElement, activeEditorHost) ||
+      containsShadowAware(activeEditorHost, sourceElement)
+    );
+  }
+
+  // Standalone grid without `tableRef`: allow explicit jumps and focused scroll containers.
+  if (reason === 'jump') return true;
+
+  const connectedScrollers = scrollElements.filter(
+    (el): el is HTMLElement => el != null && el.isConnected
+  );
+
+  if (connectedScrollers.length === 0) return true;
+
+  return connectedScrollers.some((scroller) => {
+    const active = getActiveElement(scroller.ownerDocument);
+
+    return active !== null && containsShadowAware(scroller, active);
+  });
+};
+
+/**
+ * Speak a view-local message through the editor's mounted polite live region
+ * without mutating document state or bumping commit versions.
+ */
+export const announceToEditorLiveRegion = <
+  V extends Value,
+  TPlugins extends readonly unknown[],
+>(
+  editor: Editor<V, TPlugins>,
+  message: string,
+  sourceElement?: HTMLElement | null
+): boolean => {
+  const announcer = ANNOUNCERS.get(getEditorRuntimeOwner(editor));
+
+  if (!announcer) return false;
+
+  return announcer.speak(message, sourceElement);
 };
 
 const registerAnnouncementRegion = <
@@ -197,14 +339,14 @@ const registerAnnouncementRegion = <
   region: HTMLElement
 ) => {
   const owner = getEditorRuntimeOwner(editor);
-  let register = ANNOUNCERS.get(owner);
+  let announcer = ANNOUNCERS.get(owner);
 
-  if (!register) {
-    register = createAnnouncer(owner);
-    ANNOUNCERS.set(owner, register);
+  if (!announcer) {
+    announcer = createAnnouncer(owner);
+    ANNOUNCERS.set(owner, announcer);
   }
 
-  return register(region);
+  return announcer.register(region);
 };
 
 /**

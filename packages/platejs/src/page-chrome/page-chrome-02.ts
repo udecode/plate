@@ -189,26 +189,21 @@ export function readDocumentPageSettings(
   return null;
 }
 
+/** Top-level `sectionBreak` block entry used for O(K) section-settings projection. */
+export type PageChromeSectionBreakEntry = Readonly<{
+  index: number;
+  node: PageChromeNodeLike;
+}>;
+
 /**
- * Project document `sectionBreak` nodes into OOXML/Plate N+1 `PageChromeSectionSettings`.
- * If `nodes` contains zero `sectionBreak` blocks and `baseSettings.sections` already
- * exists (such as an imported DOCX), existing `baseSettings.sections` are preserved.
+ * Project pre-indexed top-level `sectionBreak` entries into OOXML/Plate N+1
+ * `PageChromeSectionSettings` in O(K) time without scanning document children.
  */
-export function resolveEffectivePageSections(
-  nodes: readonly PageChromeNodeLike[],
+export function resolveEffectivePageSectionsFromBreaks(
+  breakIndices: readonly PageChromeSectionBreakEntry[],
   baseSettings?: PageChromePageSettings | null
 ): readonly PageChromeSectionSettings[] {
   const effectiveBase = baseSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
-  const breakIndices: Array<
-    Readonly<{ index: number; node: PageChromeNodeLike }>
-  > = [];
-
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    if (node && node.type === PAGE_CHROME_SECTION_BREAK_TYPE) {
-      breakIndices.push({ index: i, node });
-    }
-  }
 
   if (breakIndices.length === 0) {
     if (effectiveBase.sections && effectiveBase.sections.length > 0) {
@@ -275,19 +270,44 @@ export function resolveEffectivePageSections(
   return result;
 }
 
-/** Combines base document page settings with in-document `sectionBreak` nodes into effective settings. */
-export function projectPageSettingsFromNodes(
+/**
+ * Project document `sectionBreak` nodes into OOXML/Plate N+1 `PageChromeSectionSettings`.
+ * If `nodes` contains zero `sectionBreak` blocks and `baseSettings.sections` already
+ * exists (such as an imported DOCX), existing `baseSettings.sections` are preserved.
+ */
+export function resolveEffectivePageSections(
   nodes: readonly PageChromeNodeLike[],
+  baseSettings?: PageChromePageSettings | null
+): readonly PageChromeSectionSettings[] {
+  const breakIndices: PageChromeSectionBreakEntry[] = [];
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (node && node.type === PAGE_CHROME_SECTION_BREAK_TYPE) {
+      breakIndices.push({ index: i, node });
+    }
+  }
+
+  return resolveEffectivePageSectionsFromBreaks(breakIndices, baseSettings);
+}
+
+const stripSectionLineNumbers = (
+  section: PageChromeSectionSettings
+): PageChromeSectionSettings => {
+  const { lineNumbers: _lineNumbers, ...rest } = section;
+  return rest;
+};
+
+/** Combines base document page settings with pre-indexed top-level `sectionBreak` entries in O(K) time. */
+export function projectPageSettingsFromSectionBreaks(
+  breaks: readonly PageChromeSectionBreakEntry[],
   baseSettings?: PageChromePageSettings | null
 ): PageChromePageSettings {
   const effectiveBase = baseSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
-  const sections = resolveEffectivePageSections(nodes, effectiveBase);
-  const stripSectionLineNumbers = (
-    section: PageChromeSectionSettings
-  ): PageChromeSectionSettings => {
-    const { lineNumbers: _lineNumbers, ...rest } = section;
-    return rest;
-  };
+  const sections = resolveEffectivePageSectionsFromBreaks(
+    breaks,
+    effectiveBase
+  );
   return {
     ...effectiveBase,
     ...(sections.length > 1
@@ -296,6 +316,47 @@ export function projectPageSettingsFromNodes(
         ? { sections: effectiveBase.sections.map(stripSectionLineNumbers) }
         : {}),
   };
+}
+
+/** Combines base document page settings with in-document `sectionBreak` nodes into effective settings. */
+export function projectPageSettingsFromNodes(
+  nodes: readonly PageChromeNodeLike[],
+  baseSettings?: PageChromePageSettings | null
+): PageChromePageSettings {
+  const breakIndices: PageChromeSectionBreakEntry[] = [];
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (node && node.type === PAGE_CHROME_SECTION_BREAK_TYPE) {
+      breakIndices.push({ index: i, node });
+    }
+  }
+
+  return projectPageSettingsFromSectionBreaks(breakIndices, baseSettings);
+}
+
+/** Return the sorted unique named story root keys inspected by `compilePageChromeBrowserPrintCss`. */
+export function collectPageChromePrintStoryRootKeys(
+  pageSettings?: PageChromePageSettings | null
+): readonly string[] {
+  const settings = pageSettings ?? DEFAULT_PAGE_CHROME_SETTINGS;
+  const keys = new Set<string>();
+  const add = (key: string | undefined) => {
+    if (key && key.length > 0) keys.add(key);
+  };
+
+  add(settings.headerRoots?.default);
+  add(settings.footerRoots?.default);
+  if (settings.differentFirstPage) {
+    add(settings.headerRoots?.first);
+    add(settings.footerRoots?.first);
+  }
+  if (settings.differentOddEven) {
+    add(settings.headerRoots?.even);
+    add(settings.footerRoots?.even);
+  }
+
+  return [...keys].sort();
 }
 
 /** Maps a top-level block index to the zero-based pagination section index containing it. */

@@ -85,16 +85,45 @@ const grid = useGridWindow({
   mounted tracks and omitted gap ranges (`missingRowRanges` / `missingColRanges`)
   that conserve total pixel height and width across pinned prefixes, retained
   cells, and paged table row breaks.
-- `getCellProps(row, col)` omits `contentEditable` inside a live `EditorContent`
-  so mounted cells inherit the editor's native editing host, and promotes cells
-  to native `contentEditable` on focus in standalone non-editor sheets.
+- `getGridProps()` emits 1-based total `aria-rowcount` and `aria-colcount` plus
+  `data-editor-grid-virtualized="true"` for the `<table>` or `[role="grid"]` host
+  (`rowCount` and `colCount` include header tracks).
+- `getRowProps(row)` emits 1-based `aria-rowindex` on mounted `<tr>` or
+  `[role="row"]` elements.
+- `getCellProps(row, col)` emits 1-based `aria-rowindex`, `aria-colindex`, and
+  optional `aria-rowspan`/`aria-colspan` (resolved to the canonical span origin
+  for merged cells; native `<td>`/`<th>` elements continue using HTML `rowSpan`
+  and `colSpan`). Inside a live `EditorContent`, it omits `contentEditable` so
+  mounted cells inherit the editor's native editing host, and promotes cells to
+  native `contentEditable` on focus in standalone non-editor sheets.
 - `getRowSpacerProps(range)` and `getColSpacerProps(range)` emit valid
-  `data-editor-dom-coverage-boundary` spacer props for omitted runs.
+  `aria-hidden` `data-editor-dom-coverage-boundary` spacer props for omitted runs.
 - `measureRow(row, expectedKey, height)` and `measureCol(col, expectedKey, width)`
   batch measurements with key checks so stale measurements after a splice are
   ignored.
 - `printCellBudget` (default `5_000`) caps synchronous full-grid expansion on
   `beforeprint` and `matchMedia("print")`.
+
+## Accessibility and viewport-jump announcements
+
+- When `VirtualizedEditorContent` uses `role="feed"` or `role="list"`, flow row
+  wrappers emit `role="article"` or `role="listitem"` with 1-based `aria-posinset`
+  and `aria-setsize`, and the internal viewport wrapper sets `role="presentation"`.
+  Default `role="textbox"` editors omit set attributes on generic block wrappers.
+- Pass `announceViewportJump` on `VirtualizedEditorContent` or `useGridWindow`
+  to format polite live-region announcements on discontinuous viewport jumps
+  (trailing-edge coalesced and silent during continuous scrolling, printing, or
+  when omitted):
+
+```tsx
+<VirtualizedEditorContent
+  announceViewportJump={({ endIndex, startIndex, totalCount }) =>
+    `Showing blocks ${startIndex + 1} to ${endIndex + 1} of ${totalCount}`
+  }
+  estimatedBlockSize={32}
+  overscan={4}
+/>
+```
 
 ## Native behavior limits
 

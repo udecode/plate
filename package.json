@@ -63,6 +63,7 @@
     "check:geometry-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/geometry-invariants.ts",
     "check:resilient-range-anchors-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/resilient-range-anchors-invariants.ts",
     "check:grid-window-columns-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/grid-window-columns-invariants.ts",
+    "check:virtualized-a11y-chrome-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/virtualized-a11y-chrome-invariants.ts",
     "check:interchange-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/interchange-invariants.ts",
     "check:heightmap-pagination-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/heightmap-pagination-invariants.ts",
     "check:diff-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diff-invariants.ts",

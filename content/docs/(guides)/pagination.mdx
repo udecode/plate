@@ -173,6 +173,10 @@ editor.plugin(PaginationPlugin).api.setPage({
 - `editor.plugin(PaginationPlugin).api.toggle()`, `api.setEnabled(bool)`, and
   `api.setPageGap(px)` update view-local presentation state without mutating the
   document.
+- `definePageSettingsIndex` from `platejs/pagination` builds an incremental
+  reactive `EditorIndex<PageSettings>` over `paginationPageField` and top-level
+  section-break blocks (`sectionBreakTypes`), skipping full-document scans on
+  unrelated body edits. Pass the index directly to `<PaginationContent page={index} />`.
 
 `usePageLayout()` reads the committed `PageLayoutSnapshot` for the primary
 mounted editable inside `<EditorRoot>`, or pass an explicit `editableRef` to

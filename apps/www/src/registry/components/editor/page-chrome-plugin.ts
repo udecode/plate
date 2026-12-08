@@ -11,6 +11,7 @@ import {
   type EditorUpdateTransaction,
   type Path,
   type RootKey,
+  defineIndex,
   definePlugin,
   property,
   schema,
@@ -22,6 +23,7 @@ import {
   type PageChromeNodeLike,
   type PageChromeNumberPosition,
   type PageChromeNumbering,
+  type PageChromeSectionBreakEntry,
   type PageChromeStoryRoots,
   type PageLineNumbersConfig,
   CROSS_REF_FORMATS,
@@ -1150,3 +1152,134 @@ export function removeStoryArea(
     );
   });
 }
+
+const EMPTY_SECTION_BREAKS: readonly PageChromeSectionBreakEntry[] =
+  Object.freeze([]);
+const EMPTY_PRINT_ROOTS: Readonly<
+  Record<string, readonly PageChromeNodeLike[]>
+> = Object.freeze({});
+
+const sameSectionBreakEntries = (
+  left: readonly PageChromeSectionBreakEntry[],
+  right: readonly PageChromeSectionBreakEntry[]
+): boolean => {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+
+    if (!a || !b || a.index !== b.index) return false;
+    if (a.node !== b.node) return false;
+  }
+
+  return true;
+};
+
+const samePrintRoots = (
+  left: Readonly<Record<string, readonly PageChromeNodeLike[]>>,
+  right: Readonly<Record<string, readonly PageChromeNodeLike[]>>
+): boolean => {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key) || left[key] !== right[key]) return false;
+  }
+
+  return true;
+};
+
+/**
+ * `#2` incremental reactive index over top-level `sectionBreak` blocks for one
+ * root (`'main'` or a `'tab:*'` root). Non-break text edits and structural edits
+ * after the last `sectionBreak` execute zero recomputations.
+ */
+export const pageChromeSectionBreaksIndex = defineIndex<
+  readonly PageChromeSectionBreakEntry[]
+>('page-chrome:section-breaks', {
+  compute: (ctx, rootKey) => {
+    const matched = ctx.nodes.byType(
+      PAGE_CHROME_SECTION_BREAK_TYPE,
+      rootKey === 'main' ? { paths: true } : { paths: true, root: rootKey }
+    );
+
+    if (matched.length === 0) return EMPTY_SECTION_BREAKS;
+
+    const entries: PageChromeSectionBreakEntry[] = [];
+
+    for (const entry of matched) {
+      if (entry.path.length !== 1) continue;
+      entries.push({
+        index: entry.path[0],
+        node: entry.node,
+      });
+    }
+
+    if (entries.length === 0) return EMPTY_SECTION_BREAKS;
+    if (entries.length > 1) {
+      entries.sort((left, right) => left.index - right.index);
+    }
+
+    return Object.freeze(entries);
+  },
+  equals: sameSectionBreakEntries,
+  keyed: true,
+});
+
+/** O(1) lookup of per-section line-number overrides from `pageChromeSectionBreaksIndex`. */
+export function sectionLineNumbersFromBreaks(
+  breaks: readonly PageChromeSectionBreakEntry[],
+  sectionIndex: number
+): PageLineNumbersConfig | undefined {
+  if (sectionIndex <= 0) return undefined;
+  const entry = breaks[sectionIndex - 1];
+
+  return entry ? readSectionBreakProps(entry.node).lineNumbers : undefined;
+}
+
+/**
+ * `#2` incremental reactive index reading one named story root (`header:*`,
+ * `footer:*`, or custom declared story root). Returns `undefined` when absent so
+ * empty bands keep their `"Add Header"` / `"Add Footer"` affordance.
+ */
+export const pageChromeStoryRootIndex = defineIndex<
+  readonly PageChromeNodeLike[] | undefined
+>('page-chrome:story-root', {
+  compute: (ctx, rootKey) => {
+    if (!rootKey) return undefined;
+    if (!ctx.roots().some((entry) => entry.root === rootKey)) return undefined;
+
+    return ctx.nodes.children(rootKey);
+  },
+  keyed: true,
+});
+
+/**
+ * `#2` incremental reactive index reading only the exact story roots referenced
+ * by `compilePageChromeBrowserPrintCss` (`encodedKeys = keys.join('\0')`).
+ */
+export const pageChromePrintRootsIndex = defineIndex<
+  Readonly<Record<string, readonly PageChromeNodeLike[]>>
+>('page-chrome:print-roots', {
+  compute: (ctx, encodedKeys) => {
+    if (!encodedKeys) return EMPTY_PRINT_ROOTS;
+
+    const available = new Set(ctx.roots().map((entry) => entry.root));
+    const out: Record<string, readonly PageChromeNodeLike[]> = {};
+    let count = 0;
+
+    for (const key of encodedKeys.split('\0')) {
+      if (!key || !available.has(key)) continue;
+      out[key] = ctx.nodes.children(key);
+      count += 1;
+    }
+
+    return count === 0 ? EMPTY_PRINT_ROOTS : Object.freeze(out);
+  },
+  equals: samePrintRoots,
+  keyed: true,
+});

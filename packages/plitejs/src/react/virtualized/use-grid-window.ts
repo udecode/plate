@@ -2,18 +2,15 @@
 
 import React from 'react';
 
-import type { NodeKey, Path } from '../..';
+import type { NodeKey } from '../..';
 import {
   createGridWindowMap,
   type GridCellCoord,
-  type GridCellSpan,
   type GridMissingRange,
   type GridRowPageBreakPush,
-  type GridTrackInput,
   type GridWindowMap,
   type GridWindowSnapshot,
 } from '../../core/grid-window-map';
-import type { AnyEditor } from '../../interfaces/editor';
 import {
   useClaimEditableDOMCommit,
   useClaimEditableDOMInsertionCommit,
@@ -29,6 +26,8 @@ import {
 import {
   buildGridCellDOMProps,
   buildGridColSpacerDOMProps,
+  buildGridContainerDOMProps,
+  buildGridRowDOMProps,
   buildGridRowSpacerDOMProps,
   extractSelectionCellsForGrid,
   readEditorRowTracks,
@@ -40,95 +39,24 @@ import {
   sameTrackInputs,
   useGridPrinting,
 } from './grid-window-helpers.internal';
+import type {
+  GridCellDOMProps,
+  GridContainerDOMProps,
+  GridRowDOMProps,
+  GridSpacerDOMProps,
+  UseGridWindowOptions,
+  UseGridWindowResult,
+} from './grid-window-types';
+import { createGridViewportJumpController } from './viewport-a11y.internal';
 
-/** Configuration options for `useGridWindow`. */
-export type UseGridWindowOptions = Readonly<{
-  activeCell?: GridCellCoord | null;
-  colCount?: number;
-  colOverscan?: number;
-  cols?: readonly GridTrackInput[];
-  /** Optional horizontal scroll element when columns scroll independently from vertical scroll. */
-  colScrollElement?: HTMLElement | null;
-  defaultColWidth?: number;
-  defaultRowHeight?: number;
-  /** Optional editor + grid element path for selection retention, nested `DOMCoverage`, and `PaginationSurface` bridging. */
-  editor?: AnyEditor | null;
-  enabled?: boolean;
-  gridPath?: Path | null;
-  onActiveCellChange?: (cell: GridCellCoord | null) => void;
-  onWindowChange?: (snapshot: GridWindowSnapshot) => void;
-  pinnedCols?: number;
-  pinnedRows?: number;
-  /** Maximum total cells expanded synchronously during print (`beforeprint`/`matchMedia('print')`). Default: `5_000`. */
-  printCellBudget?: number;
-  retainedCells?: readonly GridCellCoord[];
-  rowCount?: number;
-  rowOverscan?: number;
-  rows?: readonly GridTrackInput[];
-  /** Optional vertical scroll element; falls back to `scrollElement`. */
-  rowScrollElement?: HTMLElement | null;
-  /** Shared scroll element for both axes when `rowScrollElement`/`colScrollElement` are omitted. */
-  scrollElement?: HTMLElement | null;
-  spans?: readonly GridCellSpan[];
-  tableRef?: React.RefObject<HTMLElement | null>;
-}>;
-
-/** DOM attributes and handlers returned by `useGridWindow().getCellProps(row, col)`. */
-export type GridCellDOMProps = Readonly<{
-  /** Omitted inside a live `<EditorContent />` so cells inherit `[data-editor="true"]`; `true` on focus and `false` when inactive in standalone sheets. */
-  contentEditable?: boolean;
-  'data-editor-grid-cell': string;
-  'data-editor-grid-cell-editing'?: 'true';
-  onBlur: React.FocusEventHandler<HTMLElement>;
-  onCompositionEnd: React.CompositionEventHandler<HTMLElement>;
-  onCompositionStart: React.CompositionEventHandler<HTMLElement>;
-  onFocus: React.FocusEventHandler<HTMLElement>;
-  onKeyDown: React.KeyboardEventHandler<HTMLElement>;
-  onPointerDown: React.PointerEventHandler<HTMLElement>;
-  suppressContentEditableWarning?: boolean;
-  /** Focusable roving tabIndex (`0 | -1`) on standalone sheets; omitted inside `<EditorContent />` so `[data-editor="true"]` keeps native focus. */
-  tabIndex?: 0 | -1;
-}>;
-
-/** DOM attributes returned by `getRowSpacerProps` and `getColSpacerProps` for table/grid spacers. */
-export type GridSpacerDOMProps = Readonly<{
-  'aria-hidden': true;
-  contentEditable: false;
-  'data-editor-dom-coverage-boundary': string;
-  'data-editor-dom-coverage-edge': 'owner';
-  'data-editor-root-chrome-ignore': 'true';
-  'data-editor-viewport-boundary': 'true';
-  'data-editor-viewport-spacer': 'true';
-  style: React.CSSProperties;
-}>;
-
-/** Return value of `useGridWindow`. */
-export type UseGridWindowResult = Readonly<{
-  activeCell: GridCellCoord | null;
-  composingCell: GridCellCoord | null;
-  getCellProps: (row: number, col: number) => GridCellDOMProps;
-  getColSpacerProps: (range: GridMissingRange) => GridSpacerDOMProps;
-  getRowSpacerProps: (range: GridMissingRange) => GridSpacerDOMProps;
-  isCellEditable: (row: number, col: number) => boolean;
-  map: GridWindowMap;
-  measureCol: (col: number, expectedKey: NodeKey, width: number) => void;
-  measureRow: (row: number, expectedKey: NodeKey, height: number) => void;
-  scrollToCell: (
-    row: number,
-    col: number,
-    align?: 'auto' | 'center' | 'end' | 'start'
-  ) => boolean;
-  setActiveCell: (cell: GridCellCoord | null) => void;
-  setScrollWindow: (
-    viewport: Readonly<{
-      scrollLeft: number;
-      scrollTop: number;
-      viewportHeight: number;
-      viewportWidth: number;
-    }>
-  ) => void;
-  window: GridWindowSnapshot;
-}>;
+export type {
+  GridCellDOMProps,
+  GridContainerDOMProps,
+  GridRowDOMProps,
+  GridSpacerDOMProps,
+  UseGridWindowOptions,
+  UseGridWindowResult,
+} from './grid-window-types';
 
 const DEFAULT_PRINT_CELL_BUDGET = 5000;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
@@ -152,6 +80,7 @@ export const useGridWindow = (
 ): UseGridWindowResult => {
   const {
     activeCell: controlledActiveCell,
+    announceViewportJump,
     colCount,
     colOverscan = 1,
     cols,
@@ -712,6 +641,21 @@ export const useGridWindow = (
     [scheduleMeasureFlush]
   );
 
+  const jumpControllerRef = React.useRef<ReturnType<
+    typeof createGridViewportJumpController
+  > | null>(null);
+
+  if (jumpControllerRef.current === null) {
+    jumpControllerRef.current = createGridViewportJumpController();
+  }
+
+  React.useEffect(
+    () => () => {
+      jumpControllerRef.current?.dispose();
+    },
+    []
+  );
+
   const scrollToCell = React.useCallback(
     (
       row: number,
@@ -747,6 +691,7 @@ export const useGridWindow = (
         viewportHeight: scrollState.viewportHeight,
         viewportWidth: scrollState.viewportWidth,
       });
+      jumpControllerRef.current?.noteExplicitJump({ col, row });
 
       return true;
     },
@@ -882,6 +827,52 @@ export const useGridWindow = (
     [activeCell, composingCell, isInsideEditableRuntime]
   );
 
+  React.useEffect(() => {
+    jumpControllerRef.current?.recordRange(
+      {
+        colEnd: snapshot.colEnd,
+        colStart: snapshot.colStart,
+        rowEnd: snapshot.rowEnd,
+        rowStart: snapshot.rowStart,
+        totalCols: snapshot.totalCols,
+        totalRows: snapshot.totalRows,
+      },
+      {
+        editor,
+        enabled: enabled && !printing,
+        formatter: announceViewportJump,
+        scrollElements: [rowScroller, colScroller],
+        sourceElement: tableRef?.current ?? null,
+      }
+    );
+  }, [
+    announceViewportJump,
+    colScroller,
+    editor,
+    enabled,
+    printing,
+    rowScroller,
+    snapshot.colEnd,
+    snapshot.colStart,
+    snapshot.rowEnd,
+    snapshot.rowStart,
+    snapshot.totalCols,
+    snapshot.totalRows,
+    tableRef,
+  ]);
+
+  const getGridProps = React.useCallback(
+    (): GridContainerDOMProps =>
+      buildGridContainerDOMProps(mapState.rowCount, mapState.colCount),
+    [mapState.colCount, mapState.rowCount]
+  );
+
+  const getRowProps = React.useCallback(
+    (row: number): GridRowDOMProps =>
+      buildGridRowDOMProps(row, mapState.rowCount),
+    [mapState.rowCount]
+  );
+
   const getCellProps = React.useCallback(
     (row: number, col: number): GridCellDOMProps =>
       buildGridCellDOMProps({
@@ -890,11 +881,18 @@ export const useGridWindow = (
         col,
         composingCell,
         isInsideEditableRuntime,
+        map: mapState,
         row,
         setActiveCell,
         setComposingCell,
       }),
-    [activeCell, composingCell, isInsideEditableRuntime, setActiveCell]
+    [
+      activeCell,
+      composingCell,
+      isInsideEditableRuntime,
+      mapState,
+      setActiveCell,
+    ]
   );
 
   const getRowSpacerProps = React.useCallback(
@@ -915,6 +913,8 @@ export const useGridWindow = (
       composingCell,
       getCellProps,
       getColSpacerProps,
+      getGridProps,
+      getRowProps,
       getRowSpacerProps,
       isCellEditable,
       map: mapState,
@@ -930,6 +930,8 @@ export const useGridWindow = (
       composingCell,
       getCellProps,
       getColSpacerProps,
+      getGridProps,
+      getRowProps,
       getRowSpacerProps,
       isCellEditable,
       mapState,

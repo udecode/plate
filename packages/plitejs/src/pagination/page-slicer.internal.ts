@@ -20,6 +20,7 @@ import type {
 
 export const DEFAULT_PAGE_GAP = 24;
 
+/** Default page layout settings (`letter` preset with 72px margins). */
 export const DEFAULT_PAGE_SETTINGS: PageSettings = Object.freeze({
   margins: 72,
   preset: 'letter',
