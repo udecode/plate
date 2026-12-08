@@ -29,8 +29,11 @@ import {
   collectAllValueElementIds,
   remintIntroducedV4Steps,
 } from '../../core/change/v4/ids';
+import { isEmptyRecordPropDelta } from '../../core/change/v4/record-delta';
 import {
   applyV4RecordSteps,
+  filterDeltaByExpected,
+  readRecordFieldBaseWriteId,
   readRecordFieldWriteId,
   readRecordWriteId,
 } from '../../core/change/v4/record-steps';
@@ -50,11 +53,15 @@ import {
   createRecordCrdtState,
   createRecordStamp,
   materializeRecordCrdtState,
+  observeRecordSetRemovals,
+  type ObservedRecordSetRemovals,
   type RecordCrdtOp,
   type RecordCrdtState,
 } from '../../core/record-crdt';
 import {
+  getRecordSetVersion,
   getValueRecords,
+  readRecord,
   recordStoreFromJson,
   recordStoreToJson,
   showValueRecords,
@@ -610,8 +617,11 @@ const extractRecordOpsFromChange = (
   const steps = getV4RecordSteps(change);
   let checkedRecords = currentDoc ? getValueRecords(currentDoc) : undefined;
 
-  for (const step of steps) {
+  for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
+    const step = steps[stepIndex];
+
     if (
+      !step ||
       step.recordSet === V4_RECORD_META_SET ||
       step.recordSet === V4_REGISTER_SET ||
       !mutableSets.has(step.recordSet)
@@ -646,62 +656,35 @@ const extractRecordOpsFromChange = (
       let effectiveDelta = step.delta;
 
       if (checkedRecords !== undefined && step.expectedWriteIds !== undefined) {
-        const currentChecked = checkedRecords;
-        const expected = step.expectedWriteIds;
-        const fieldMatches = (field: string): boolean =>
-          !Object.hasOwn(expected, field) ||
-          readRecordFieldWriteId(
-            currentChecked,
-            step.recordSet,
-            step.id,
-            field
-          ) === expected[field];
-        const nextSet: Record<string, unknown> = {};
-        const nextUnset: string[] = [];
-        const nextAdd: Record<string, readonly unknown[]> = {};
-        const nextRemove: Record<string, readonly unknown[]> = {};
+        const targetRecord = readRecord(
+          getRecordSetVersion(checkedRecords, step.recordSet),
+          step.id
+        );
+        const { delta: filtered } = filterDeltaByExpected(
+          checkedRecords,
+          step.recordSet,
+          step.id,
+          step.delta,
+          step.expectedWriteIds,
+          targetRecord
+        );
 
-        if (step.delta.set) {
-          for (const [k, v] of Object.entries(step.delta.set)) {
-            if (fieldMatches(k)) nextSet[k] = v;
-          }
-        }
-        if (step.delta.unset) {
-          for (const k of step.delta.unset) {
-            if (fieldMatches(k)) nextUnset.push(k);
-          }
-        }
-        if (step.delta.add) {
-          for (const [k, v] of Object.entries(step.delta.add)) {
-            if (fieldMatches(k)) nextAdd[k] = v;
-          }
-        }
-        if (step.delta.remove) {
-          for (const [k, v] of Object.entries(step.delta.remove)) {
-            if (fieldMatches(k)) nextRemove[k] = v;
-          }
-        }
-        if (
-          Object.keys(nextSet).length === 0 &&
-          nextUnset.length === 0 &&
-          Object.keys(nextAdd).length === 0 &&
-          Object.keys(nextRemove).length === 0
-        ) {
+        if (isEmptyRecordPropDelta(filtered)) {
           continue;
         }
-        effectiveDelta = {
-          ...(Object.keys(nextSet).length > 0 ? { set: nextSet } : {}),
-          ...(nextUnset.length > 0 ? { unset: nextUnset } : {}),
-          ...(Object.keys(nextAdd).length > 0 ? { add: nextAdd } : {}),
-          ...(Object.keys(nextRemove).length > 0 ? { remove: nextRemove } : {}),
-        };
+        effectiveDelta = filtered;
       }
+      const observedSetRemovals =
+        entry.observedSetRemovals?.[step.recordSet]?.[step.id];
+
       ops.push({
         action: 'patch',
         delta: effectiveDelta,
         id: step.id,
+        ...(observedSetRemovals ? { observedSetRemovals } : {}),
         recordSet: step.recordSet,
         stamp,
+        stepIndex,
       });
       if (checkedRecords !== undefined) {
         checkedRecords = applyV4RecordSteps(checkedRecords, [
@@ -2435,6 +2418,43 @@ export const createLocalOplog = (
     const entrySchema = isSignedOrProvenanced
       ? getSchemaFingerprint()
       : undefined;
+    const observedBySet: Record<
+      string,
+      Record<string, ObservedRecordSetRemovals>
+    > = {};
+
+    for (const step of getV4RecordSteps(change)) {
+      if (
+        step.action !== 'patch' ||
+        !step.delta.remove ||
+        !mutableRecordSets.has(step.recordSet)
+      ) {
+        continue;
+      }
+      const captured = observeRecordSetRemovals(
+        currentRecordCrdt,
+        step.recordSet,
+        step.id,
+        step.delta.remove
+      );
+
+      if (Object.keys(captured).length > 0) {
+        observedBySet[step.recordSet] ??= {};
+        observedBySet[step.recordSet][step.id] = captured;
+      }
+    }
+
+    const observedSetRemovals =
+      Object.keys(observedBySet).length > 0
+        ? Object.freeze(
+            Object.fromEntries(
+              Object.entries(observedBySet)
+                .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+                .map(([setName, byId]) => [setName, Object.freeze(byId)])
+            )
+          )
+        : undefined;
+
     const unsigned: Omit<OplogEntry, 'contentHash'> = {
       ...(commitOptions?.author !== undefined
         ? { author: commitOptions.author }
@@ -2447,6 +2467,7 @@ export const createLocalOplog = (
       deps,
       id,
       lamport: nextLamport,
+      ...(observedSetRemovals !== undefined ? { observedSetRemovals } : {}),
       ...(commitOptions?.origin !== undefined
         ? { origin: commitOptions.origin }
         : {}),
@@ -4349,11 +4370,22 @@ export const createLocalOplog = (
             );
           }
         }
+        if (recStep.delta.increment) {
+          for (const field of Object.keys(recStep.delta.increment)) {
+            reboundExpectedWriteIds[field] = readRecordFieldBaseWriteId(
+              workingStore,
+              recStep.recordSet,
+              recStep.id,
+              field
+            );
+          }
+        }
         if (
           Object.keys(nextSet).length > 0 ||
           nextUnset.length > 0 ||
           recStep.delta.add ||
-          recStep.delta.remove
+          recStep.delta.remove ||
+          recStep.delta.increment
         ) {
           filteredRecordSteps.push({
             ...recStep,
@@ -4361,6 +4393,9 @@ export const createLocalOplog = (
               ...(Object.keys(nextSet).length > 0 ? { set: nextSet } : {}),
               ...(nextUnset.length > 0 ? { unset: nextUnset } : {}),
               ...(recStep.delta.add ? { add: recStep.delta.add } : {}),
+              ...(recStep.delta.increment
+                ? { increment: recStep.delta.increment }
+                : {}),
               ...(recStep.delta.remove ? { remove: recStep.delta.remove } : {}),
             },
             ...(recStep.expectedWriteIds !== undefined

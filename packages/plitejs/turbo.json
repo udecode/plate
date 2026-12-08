@@ -25,6 +25,7 @@
       "cache": true,
       "dependsOn": [
         "lint:partition:authored",
+        "lint:partition:calc",
         "lint:partition:core",
         "lint:partition:diff",
         "lint:partition:dom",
@@ -63,6 +64,13 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:calc": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": ["src/calc/**", "test/calc/**", "test/calc.*", "test/calc-*"],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:core": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -71,6 +79,7 @@
         "src/internal/index.*",
         "src/**",
         "!src/authored/**",
+        "!src/calc/**",
         "!src/diff/**",
         "!src/dom/**",
         "!src/history/**",
@@ -105,6 +114,9 @@
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
+        "!test/calc/**",
+        "!test/calc.*",
+        "!test/calc-*",
         "!test/diff/**",
         "!test/diff.*",
         "!test/diff-*",
@@ -396,6 +408,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:calc": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/calc/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:core": {
       "cache": true,
       "dependsOn": ["source-hash:tsconfig"],
@@ -404,6 +429,7 @@
         "src/internal/index.*",
         "src/**",
         "!src/authored/**",
+        "!src/calc/**",
         "!src/diff/**",
         "!src/dom/**",
         "!src/history/**",
@@ -646,6 +672,7 @@
       "cache": true,
       "dependsOn": [
         "test:partition:authored",
+        "test:partition:calc",
         "test:partition:core",
         "test:partition:diff",
         "test:partition:dom",
@@ -717,6 +744,32 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:calc": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:calc",
+        "source-hash:partition:testing",
+        "source-hash:partition:workspace",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/calc/**",
+        "test/calc/**",
+        "test/calc.*",
+        "test/calc-*",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLITE_*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:core": {
       "cache": true,
       "dependsOn": [
@@ -730,6 +783,7 @@
         "src/internal/index.*",
         "src/**",
         "!src/authored/**",
+        "!src/calc/**",
         "!src/diff/**",
         "!src/dom/**",
         "!src/history/**",
@@ -764,6 +818,9 @@
         "!test/authored/**",
         "!test/authored.*",
         "!test/authored-*",
+        "!test/calc/**",
+        "!test/calc.*",
+        "!test/calc-*",
         "!test/diff/**",
         "!test/diff.*",
         "!test/diff-*",

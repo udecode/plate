@@ -4,6 +4,7 @@ export const plateAdditionalEntries = [
   'src/approvals/index.ts',
   'src/authored/index.ts',
   'src/react/authored/index.ts',
+  'src/calc/index.ts',
   'src/citations/index.ts',
   'src/code-block/codemirror/index.ts',
   'src/ai/index.ts',
@@ -136,6 +137,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/authored/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/calc/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

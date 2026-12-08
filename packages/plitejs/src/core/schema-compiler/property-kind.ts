@@ -6,6 +6,7 @@ import type {
 
 const PROPERTY_VALUE_KINDS = new Set<string>([
   'boolean',
+  'counter',
   'enum',
   'json',
   'number',
@@ -25,6 +26,9 @@ export const matchesPropertyScalarKind = (
   switch (descriptor.kind) {
     case 'boolean': {
       return typeof canonical === 'boolean';
+    }
+    case 'counter': {
+      return typeof canonical === 'number' && Number.isSafeInteger(canonical);
     }
     case 'enum': {
       return (

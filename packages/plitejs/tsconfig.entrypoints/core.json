@@ -13,6 +13,7 @@
   },
   "exclude": [
     "../src/authored/**/*",
+    "../src/calc/**/*",
     "../src/diff/**/*",
     "../src/dom/**/*",
     "../src/history/**/*",

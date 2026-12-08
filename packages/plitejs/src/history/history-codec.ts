@@ -39,6 +39,7 @@ import {
   parseRecordSetMemberKey,
   parseRecordWriteIdToMeta,
   readRecordExpectedKeyWriteId,
+  readRecordFieldBaseWriteId,
   readRecordMeta,
   readRecordWriteId,
 } from '../core/change/v4/record-steps';
@@ -919,6 +920,34 @@ const validateBatches = <V extends Value>(
 
       for (const [k, expected] of Object.entries(step.expectedWriteIds)) {
         if (expected === null) continue;
+        const isIncrementKey = Object.hasOwn(step.delta.increment ?? {}, k);
+
+        if (isIncrementKey) {
+          const curBaseId = readRecordFieldBaseWriteId(
+            docRecords,
+            step.recordSet,
+            step.id,
+            k
+          );
+
+          if (curBaseId === null || curBaseId === expected) continue;
+
+          const counterPrefix = `${k}\u0002`;
+          const curFieldsMap = curMeta.fields ?? {};
+          const hasReplayedLocalInc =
+            replayedRecordWriteIds.has(curBaseId) ||
+            Object.entries(curFieldsMap).some(
+              ([mk, mv]) =>
+                mk.startsWith(counterPrefix) && replayedRecordWriteIds.has(mv)
+            );
+
+          if (hasReplayedLocalInc) {
+            nextExpected[k] = curBaseId;
+            changed = true;
+          }
+          continue;
+        }
+
         const curId = readRecordExpectedKeyWriteId(
           docRecords,
           step.recordSet,

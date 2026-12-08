@@ -113,6 +113,11 @@
       "import": "./dist/react/features/board/index.js",
       "default": "./dist/react/features/board/index.js"
     },
+    "./calc": {
+      "types": "./dist/calc/index.d.ts",
+      "import": "./dist/calc/index.js",
+      "default": "./dist/calc/index.js"
+    },
     "./callout": {
       "types": "./dist/features/callout/index.d.ts",
       "import": "./dist/features/callout/index.js",

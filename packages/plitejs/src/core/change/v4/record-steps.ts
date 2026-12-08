@@ -8,17 +8,20 @@ import {
   type RecordStore,
 } from '../../record-store';
 import { cloneJson, isRecord, jsonEqual, type JsonRecord } from '../json';
-import { stripOverriddenPropDelta } from './text-ot';
 import {
-  applyPropDeltaToRecord,
+  applyRecordPropDelta,
+  composeRecordPropDeltas,
+  isEmptyRecordPropDelta,
+  stripOverriddenRecordPropDelta,
+  touchedRecordDeltaKeys,
+} from './record-delta';
+import {
   assertV4Step,
-  isEmptyPropDelta,
   isSafeV4Key,
-  normalizeV4SetValues,
   subtractV4SetValues,
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
-  type V4PropDelta,
+  type V4RecordPropDelta,
   type V4RecordStep,
   type V4Step,
 } from './types';
@@ -90,6 +93,9 @@ export const readRecordMeta = (
 export const recordSetMemberKey = (field: string, item: unknown): string =>
   `${field}\u0001${canonicalRecordJson(item)}`;
 
+const recordCounterWriteKey = (field: string, writeId: string): string =>
+  `${field}\u0002${writeId}`;
+
 export const parseRecordSetMemberKey = (
   key: string
 ): Readonly<{ field: string; memberJson: string }> | null => {
@@ -147,6 +153,21 @@ export const readRecordWriteId = (
 ): string | null =>
   computeRecordWriteIdFromMeta(readRecordMeta(records, recordSet, id));
 
+export const readRecordFieldBaseWriteId = (
+  records: RecordStore,
+  recordSet: string,
+  id: string,
+  field: string
+): string | null => {
+  const meta = readRecordMeta(records, recordSet, id);
+
+  if (!meta) return null;
+
+  return meta.fields && Object.hasOwn(meta.fields, field)
+    ? (meta.fields[field] ?? meta.baseWriteId)
+    : meta.baseWriteId;
+};
+
 export const readRecordFieldWriteId = (
   records: RecordStore,
   recordSet: string,
@@ -164,19 +185,20 @@ export const readRecordFieldWriteId = (
 
   if (!meta.fields) return baseOrField;
 
-  const prefix = `${field}\u0001`;
-  const memberEntries: Record<string, string> = {};
-  let hasMembers = false;
+  const setPrefix = `${field}\u0001`;
+  const counterPrefix = `${field}\u0002`;
+  const subEntries: Record<string, string> = {};
+  let hasSubs = false;
 
   for (const [k, v] of Object.entries(meta.fields)) {
-    if (k.startsWith(prefix)) {
-      memberEntries[k] = v;
-      hasMembers = true;
+    if (k.startsWith(setPrefix) || k.startsWith(counterPrefix)) {
+      subEntries[k] = v;
+      hasSubs = true;
     }
   }
 
-  return hasMembers
-    ? `${baseOrField}\u0000${canonicalRecordJson(memberEntries)}`
+  return hasSubs
+    ? `${baseOrField}\u0000${canonicalRecordJson(subEntries)}`
     : baseOrField;
 };
 
@@ -321,34 +343,23 @@ const writeRecordMeta = (
   return writeRawRecord(records, V4_RECORD_META_SET, key, payload);
 };
 
-export const touchedDeltaKeys = (delta: V4PropDelta): ReadonlySet<string> => {
-  const keys = new Set<string>();
+export const touchedDeltaKeys = (
+  delta: V4RecordPropDelta
+): ReadonlySet<string> => touchedRecordDeltaKeys(delta);
 
-  if (delta.set) for (const key of Object.keys(delta.set)) keys.add(key);
-  if (delta.unset) for (const key of delta.unset) keys.add(key);
-  if (delta.add) for (const key of Object.keys(delta.add)) keys.add(key);
-  if (delta.remove) for (const key of Object.keys(delta.remove)) keys.add(key);
-
-  return keys;
-};
-
-const RECORD_DELTA_OPTIONS = Object.freeze({
-  allowReservedNodeKeys: true,
-  keepEmptySet: true,
-});
-
-const filterDeltaByExpected = (
+export const filterDeltaByExpected = (
   records: RecordStore,
   recordSet: string,
   id: string,
-  delta: V4PropDelta,
+  delta: V4RecordPropDelta,
   expectedIds: Readonly<Record<string, string | null>> | undefined,
   targetRecord?: Readonly<JsonRecord>
-): Readonly<{ delta: V4PropDelta; dropped: boolean }> => {
+): Readonly<{ delta: V4RecordPropDelta; dropped: boolean }> => {
   const set: JsonRecord = {};
   const unset: string[] = [];
   const add: Record<string, unknown[]> = {};
   const remove: Record<string, unknown[]> = {};
+  const increment: Record<string, number> = {};
   let dropped = false;
 
   const fieldAllowed = (key: string): boolean => {
@@ -356,6 +367,15 @@ const filterDeltaByExpected = (
 
     return (
       readRecordFieldWriteId(records, recordSet, id, key) === expectedIds[key]
+    );
+  };
+
+  const counterBaseAllowed = (key: string): boolean => {
+    if (!expectedIds || !Object.hasOwn(expectedIds, key)) return true;
+
+    return (
+      readRecordFieldBaseWriteId(records, recordSet, id, key) ===
+      expectedIds[key]
     );
   };
 
@@ -368,6 +388,13 @@ const filterDeltaByExpected = (
   if (delta.unset) {
     for (const key of delta.unset) {
       if (fieldAllowed(key)) unset.push(key);
+      else dropped = true;
+    }
+  }
+  if (delta.increment) {
+    for (const [key, amount] of Object.entries(delta.increment)) {
+      if (amount === 0) continue;
+      if (counterBaseAllowed(key)) increment[key] = amount;
       else dropped = true;
     }
   }
@@ -439,6 +466,7 @@ const filterDeltaByExpected = (
   return {
     delta: {
       ...(Object.keys(add).length > 0 ? { add } : {}),
+      ...(Object.keys(increment).length > 0 ? { increment } : {}),
       ...(Object.keys(remove).length > 0 ? { remove } : {}),
       ...(Object.keys(set).length > 0 ? { set } : {}),
       ...(unset.length > 0 ? { unset: unset.sort() } : {}),
@@ -451,10 +479,14 @@ const clearFieldMemberWriteIds = (
   fields: Record<string, string>,
   key: string
 ) => {
-  const prefix = `${key}\u0001`;
+  const setPrefix = `${key}\u0001`;
+  const counterPrefix = `${key}\u0002`;
 
   for (const existingKey of Object.keys(fields)) {
-    if (existingKey.startsWith(prefix)) {
+    if (
+      existingKey.startsWith(setPrefix) ||
+      existingKey.startsWith(counterPrefix)
+    ) {
       delete fields[existingKey];
     }
   }
@@ -576,13 +608,9 @@ export const applyV4RecordStep = (
     currentRecord
   );
 
-  if (isEmptyPropDelta(effectiveDelta)) return records;
+  if (isEmptyRecordPropDelta(effectiveDelta)) return records;
 
-  const nextRecord = applyPropDeltaToRecord(
-    currentRecord,
-    effectiveDelta,
-    RECORD_DELTA_OPTIONS
-  );
+  const nextRecord = applyRecordPropDelta(currentRecord, effectiveDelta);
   const nextFields: Record<string, string> = {
     ...currentMeta?.fields,
   };
@@ -594,6 +622,9 @@ export const applyV4RecordStep = (
   for (const key of effectiveDelta.unset ?? []) {
     clearFieldMemberWriteIds(nextFields, key);
     nextFields[key] = step.writeId;
+  }
+  for (const key of Object.keys(effectiveDelta.increment ?? {})) {
+    nextFields[recordCounterWriteKey(key, step.writeId)] = step.writeId;
   }
   for (const [key, values] of Object.entries(effectiveDelta.add ?? {})) {
     for (const item of values) {
@@ -654,12 +685,14 @@ const fallbackInverseWriteId = (
 const diffRecordsToPropDelta = (
   before: Readonly<JsonRecord>,
   after: Readonly<JsonRecord>,
-  setKeys: ReadonlySet<string>
-): V4PropDelta => {
+  setKeys: ReadonlySet<string>,
+  pureIncrementNets: ReadonlyMap<string, number>
+): V4RecordPropDelta => {
   const set: JsonRecord = {};
   const unset: string[] = [];
   const add: Record<string, unknown[]> = {};
   const remove: Record<string, unknown[]> = {};
+  const increment: Record<string, number> = {};
 
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
 
@@ -668,6 +701,23 @@ const diffRecordsToPropDelta = (
     const hasAfter = Object.hasOwn(after, key);
 
     if (hadBefore && hasAfter && jsonEqual(before[key], after[key])) continue;
+
+    const netInc = pureIncrementNets.get(key);
+
+    if (
+      netInc !== undefined &&
+      netInc !== 0 &&
+      hadBefore &&
+      typeof before[key] === 'number' &&
+      Number.isSafeInteger(before[key]) &&
+      hasAfter &&
+      typeof after[key] === 'number' &&
+      Number.isSafeInteger(after[key]) &&
+      after[key] - before[key] === netInc
+    ) {
+      increment[key] = -netInc;
+      continue;
+    }
 
     if (
       setKeys.has(key) &&
@@ -694,6 +744,7 @@ const diffRecordsToPropDelta = (
 
   return {
     ...(Object.keys(add).length > 0 ? { add } : {}),
+    ...(Object.keys(increment).length > 0 ? { increment } : {}),
     ...(Object.keys(remove).length > 0 ? { remove } : {}),
     ...(Object.keys(set).length > 0 ? { set } : {}),
     ...(unset.length > 0 ? { unset } : {}),
@@ -773,7 +824,12 @@ export const invertV4RecordSteps = (
   const afterRecords = applyV4RecordSteps(beforeRecords, recordSteps);
   const touched = new Map<
     string,
-    { lastStep: V4RecordStep; setKeys: Set<string> }
+    {
+      incBlocked: Set<string>;
+      incNets: Map<string, number>;
+      lastStep: V4RecordStep;
+      setKeys: Set<string>;
+    }
   >();
 
   for (const step of recordSteps) {
@@ -781,21 +837,48 @@ export const invertV4RecordSteps = (
     let entry = touched.get(key);
 
     if (!entry) {
-      entry = { lastStep: step, setKeys: new Set() };
+      entry = {
+        incBlocked: new Set(),
+        incNets: new Map(),
+        lastStep: step,
+        setKeys: new Set(),
+      };
       touched.set(key, entry);
     }
     entry.lastStep = step;
     if (step.action === 'patch') {
-      for (const k of Object.keys(step.delta.add ?? {})) entry.setKeys.add(k);
+      for (const k of Object.keys(step.delta.add ?? {})) {
+        entry.setKeys.add(k);
+        entry.incBlocked.add(k);
+      }
       for (const k of Object.keys(step.delta.remove ?? {})) {
         entry.setKeys.add(k);
+        entry.incBlocked.add(k);
       }
+      for (const k of Object.keys(step.delta.set ?? {})) {
+        entry.incBlocked.add(k);
+      }
+      for (const k of step.delta.unset ?? []) {
+        entry.incBlocked.add(k);
+      }
+      for (const [k, amt] of Object.entries(step.delta.increment ?? {})) {
+        if (!entry.incBlocked.has(k)) {
+          entry.incNets.set(k, (entry.incNets.get(k) ?? 0) + amt);
+        }
+      }
+    } else {
+      entry.incNets.clear();
     }
   }
 
   const result: V4RecordStep[] = [];
 
-  for (const { lastStep, setKeys } of touched.values()) {
+  for (const { incBlocked, incNets, lastStep, setKeys } of touched.values()) {
+    const pureIncNets = new Map<string, number>();
+
+    for (const [k, net] of incNets) {
+      if (!incBlocked.has(k) && net !== 0) pureIncNets.set(k, net);
+    }
     const { id, recordSet } = lastStep;
     const beforeRecord = readRecord(
       getRecordSetVersion(beforeRecords, recordSet),
@@ -868,9 +951,14 @@ export const invertV4RecordSteps = (
       continue;
     }
 
-    const delta = diffRecordsToPropDelta(beforeRecord, afterRecord, setKeys);
+    const delta = diffRecordsToPropDelta(
+      beforeRecord,
+      afterRecord,
+      setKeys,
+      pureIncNets
+    );
 
-    if (isEmptyPropDelta(delta)) continue;
+    if (isEmptyRecordPropDelta(delta)) continue;
 
     const expectedWriteIds: Record<string, string | null> = {};
 
@@ -884,6 +972,14 @@ export const invertV4RecordSteps = (
     }
     for (const key of delta.unset ?? []) {
       expectedWriteIds[key] = readRecordFieldWriteId(
+        afterRecords,
+        recordSet,
+        id,
+        key
+      );
+    }
+    for (const key of Object.keys(delta.increment ?? {})) {
+      expectedWriteIds[key] = readRecordFieldBaseWriteId(
         afterRecords,
         recordSet,
         id,
@@ -917,72 +1013,11 @@ export const invertV4RecordSteps = (
   return result;
 };
 
-/** Compose two sequential `V4PropDelta` objects (`first` followed by `second`). */
+/** Compose two sequential `V4RecordPropDelta` objects (`first` followed by `second`). */
 const composePropDeltas = (
-  first: V4PropDelta,
-  second: V4PropDelta
-): V4PropDelta => {
-  const remainingFirst = stripOverriddenPropDelta(
-    first,
-    second,
-    RECORD_DELTA_OPTIONS
-  );
-  const set: JsonRecord = {
-    ...(remainingFirst.set ? cloneJson(remainingFirst.set) : {}),
-    ...(second.set ? cloneJson(second.set) : {}),
-  };
-  const unset = new Set<string>([
-    ...(remainingFirst.unset ?? []),
-    ...(second.unset ?? []),
-  ]);
-
-  for (const key of Object.keys(second.set ?? {})) unset.delete(key);
-
-  const add: Record<string, unknown[]> = {};
-  const remove: Record<string, unknown[]> = {};
-  const setKeys = new Set([
-    ...Object.keys(remainingFirst.add ?? {}),
-    ...Object.keys(remainingFirst.remove ?? {}),
-    ...Object.keys(second.add ?? {}),
-    ...Object.keys(second.remove ?? {}),
-  ]);
-
-  for (const key of setKeys) {
-    if (
-      Object.hasOwn(set, key) ||
-      unset.has(key) ||
-      Object.hasOwn(second.set ?? {}, key) ||
-      second.unset?.includes(key)
-    ) {
-      continue;
-    }
-
-    const added = normalizeV4SetValues([
-      ...subtractV4SetValues(
-        remainingFirst.add?.[key] ?? [],
-        second.remove?.[key] ?? []
-      ),
-      ...(second.add?.[key] ?? []),
-    ]);
-    const removed = normalizeV4SetValues([
-      ...subtractV4SetValues(
-        remainingFirst.remove?.[key] ?? [],
-        second.add?.[key] ?? []
-      ),
-      ...(second.remove?.[key] ?? []),
-    ]);
-
-    if (added.length > 0) add[key] = added;
-    if (removed.length > 0) remove[key] = removed;
-  }
-
-  return {
-    ...(Object.keys(add).length > 0 ? { add } : {}),
-    ...(Object.keys(remove).length > 0 ? { remove } : {}),
-    ...(Object.keys(set).length > 0 ? { set } : {}),
-    ...(unset.size > 0 ? { unset: [...unset].sort() } : {}),
-  };
-};
+  first: V4RecordPropDelta,
+  second: V4RecordPropDelta
+): V4RecordPropDelta => composeRecordPropDeltas(first, second);
 
 /**
  * Collapse consecutive `patch_record` steps in merged history batches while
@@ -1086,11 +1121,7 @@ export const collapseHistoryRecordSteps = (
     }
 
     if (prev.action === 'put' && step.action === 'patch') {
-      const nextRecord = applyPropDeltaToRecord(
-        prev.record,
-        step.delta,
-        RECORD_DELTA_OPTIONS
-      );
+      const nextRecord = applyRecordPropDelta(prev.record, step.delta);
 
       collapsed[prevIndex] = {
         action: 'put',
@@ -1232,7 +1263,7 @@ const stripRecordStepExpected = (step: V4RecordStep): V4RecordStep => {
 
 const filterExpectedWriteIdsForDelta = (
   expectedIds: Readonly<Record<string, string | null>> | undefined,
-  delta: V4PropDelta
+  delta: V4RecordPropDelta
 ): Record<string, string | null> | undefined => {
   if (!expectedIds) return undefined;
 
@@ -1295,7 +1326,7 @@ const filterActiveRecordStep = (
     currentRecord
   );
 
-  if (isEmptyPropDelta(filteredDelta)) return null;
+  if (isEmptyRecordPropDelta(filteredDelta)) return null;
   if (!expectedIds && !dropped) return step;
 
   const filteredExpected = filterExpectedWriteIdsForDelta(
@@ -1489,7 +1520,7 @@ export const transformV4RecordStepPair = (
 
     const cleanA = stripRecordStepExpected(activeA);
 
-    if (isEmptyPropDelta(bEffectiveDelta)) {
+    if (isEmptyRecordPropDelta(bEffectiveDelta)) {
       return {
         aPrime: [cleanA],
         bOutcome: 'satisfied',
@@ -1539,7 +1570,7 @@ export const transformV4RecordStepPair = (
       afterARecord
     );
 
-  if (isEmptyPropDelta(bEffectiveDelta)) {
+  if (isEmptyRecordPropDelta(bEffectiveDelta)) {
     return {
       aPrime: [restoreStepFromState(afterA, a.recordSet, a.id, patchA.writeId)],
       bOutcome: 'satisfied',
@@ -1565,7 +1596,7 @@ export const transformV4RecordStepPair = (
     recordSet: patchB.recordSet,
     writeId: patchB.writeId,
   };
-  let hasOverlappingSetOp = false;
+  let hasOverlappingNonCommutingOp = false;
 
   for (const key of aKeys) {
     if (!bKeys.has(key)) continue;
@@ -1575,14 +1606,20 @@ export const transformV4RecordStepPair = (
     const bHasSet =
       Object.hasOwn(bEffectiveDelta.add ?? {}, key) ||
       Object.hasOwn(bEffectiveDelta.remove ?? {}, key);
+    const aHasInc = Object.hasOwn(patchA.delta.increment ?? {}, key);
+    const bHasInc = Object.hasOwn(bEffectiveDelta.increment ?? {}, key);
 
     if (aHasSet || bHasSet) {
-      hasOverlappingSetOp = true;
+      hasOverlappingNonCommutingOp = true;
+      break;
+    }
+    if ((aHasInc && !bHasInc) || (!aHasInc && bHasInc)) {
+      hasOverlappingNonCommutingOp = true;
       break;
     }
   }
 
-  if (droppedAnyB || hasOverlappingSetOp) {
+  if (droppedAnyB || hasOverlappingNonCommutingOp) {
     const finalState = applyV4RecordStep(afterA, bPatch);
 
     return {
@@ -1595,11 +1632,11 @@ export const transformV4RecordStepPair = (
     };
   }
 
-  const aRemainingDelta = stripOverriddenPropDelta(
+  const aRemainingDelta = stripOverriddenRecordPropDelta(
     patchA.delta,
     bEffectiveDelta
   );
-  const aPrime: V4RecordStep[] = isEmptyPropDelta(aRemainingDelta)
+  const aPrime: V4RecordStep[] = isEmptyRecordPropDelta(aRemainingDelta)
     ? []
     : [
         {

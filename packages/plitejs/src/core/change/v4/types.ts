@@ -14,6 +14,12 @@ export type V4PropDelta = Readonly<{
   unset?: readonly string[];
 }>;
 
+/** Record-only property delta adding additive `increment` deltas for `PN-Counter` fields. */
+export type V4RecordPropDelta = V4PropDelta &
+  Readonly<{
+    increment?: Readonly<Record<string, number>>;
+  }>;
+
 export type V4Step =
   | Readonly<{
       marks?: JsonRecord;
@@ -69,7 +75,7 @@ export type V4Step =
     }>
   | Readonly<{
       action: 'patch';
-      delta: V4PropDelta;
+      delta: V4RecordPropDelta;
       expectedWriteIds?: Readonly<Record<string, string | null>>;
       id: string;
       op: 'patch_record';
@@ -748,15 +754,42 @@ export const assertV4Step = (step: unknown): V4Step => {
         }
         assertNoExtraKeys(
           step.delta,
-          new Set(['add', 'remove', 'set', 'unset']),
+          new Set(['add', 'increment', 'remove', 'set', 'unset']),
           'patch_record.delta'
         );
         assertV4PropDeltaFields(step.delta, { allowReservedNodeKeys: true });
-        const delta = step.delta as V4PropDelta;
+        if (step.delta.increment !== undefined) {
+          if (!isRecord(step.delta.increment)) {
+            throw new Error(
+              'Invalid v4 patch_record delta: increment must be an object.'
+            );
+          }
+          for (const [key, value] of Object.entries(step.delta.increment)) {
+            assertSafeV4Key(key, 'patch_record.delta.increment key');
+            if (
+              typeof value !== 'number' ||
+              !Number.isSafeInteger(value) ||
+              value === 0
+            ) {
+              throw new Error(
+                `Invalid v4 patch_record delta increment.${key}: expected non-zero safe integer.`
+              );
+            }
+          }
+        }
+        const delta = step.delta as V4RecordPropDelta;
         const seen = new Set<string>();
 
         for (const key of Object.keys(delta.set ?? {})) seen.add(key);
         for (const key of delta.unset ?? []) {
+          if (seen.has(key)) {
+            throw new Error(
+              `Invalid v4 patch_record delta: key "${key}" appears in multiple clauses.`
+            );
+          }
+          seen.add(key);
+        }
+        for (const key of Object.keys(delta.increment ?? {})) {
           if (seen.has(key)) {
             throw new Error(
               `Invalid v4 patch_record delta: key "${key}" appears in multiple clauses.`

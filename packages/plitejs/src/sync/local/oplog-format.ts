@@ -2,7 +2,19 @@ import {
   DocumentChange,
   type DocumentChangeJson,
 } from '../../core/change/document-change';
-import type { RecordCrdtState } from '../../core/record-crdt';
+import {
+  type ORSetEntry,
+  type ORSetState,
+  addORSet,
+  createORSet,
+} from '../../core/crdt-aggregates';
+import type {
+  ObservedRecordSetRemovals,
+  RecordCrdtEntry,
+  RecordCrdtFieldCell,
+  RecordCrdtState,
+  RecordStamp,
+} from '../../core/record-crdt';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import { type CapabilityToken, parseCapabilityToken } from '../wire/capability';
 import { type DidKey, isValidDidKey } from '../wire/did-key';
@@ -69,6 +81,13 @@ export type OplogEntry = Readonly<{
   deps: Frontiers;
   id: OpId;
   lamport: number;
+  /**
+   * Optional causal observed-remove stamps for mutable `#1` record set removals,
+   * keyed by `recordSet -> recordId -> field -> canonicalMemberKey -> writer -> observedAddStamp`.
+   */
+  observedSetRemovals?: Readonly<
+    Record<string, Readonly<Record<string, ObservedRecordSetRemovals>>>
+  >;
   origin?: string;
   provenance?: CommitProvenance;
   reverts?: readonly OpId[];
@@ -130,6 +149,9 @@ export const computeOplogEntryHash = (
       deps: entry.deps,
       id: entry.id,
       lamport: entry.lamport,
+      ...(entry.observedSetRemovals !== undefined
+        ? { observedSetRemovals: entry.observedSetRemovals }
+        : {}),
       ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
       ...(entry.provenance !== undefined
         ? { provenance: entry.provenance }
@@ -209,30 +231,45 @@ export const encodeOplogPayload = async (
 const isValidRecordStampOrNull = (value: unknown): boolean =>
   value === null || typeof value === 'string';
 
-const isValidRecordCrdtFieldCell = (value: unknown): boolean => {
+const isValidNumberBucketMap = (value: unknown): boolean => {
   if (!isPlainObject(value)) return false;
-  if (
-    value.scalar !== undefined &&
-    (!isPlainObject(value.scalar) || typeof value.scalar.stamp !== 'string')
-  ) {
-    return false;
+  for (const count of Object.values(value)) {
+    if (
+      typeof count !== 'number' ||
+      !Number.isSafeInteger(count) ||
+      count < 0
+    ) {
+      return false;
+    }
   }
-  if (
-    value.setResetStamp !== undefined &&
-    !isValidRecordStampOrNull(value.setResetStamp)
-  ) {
-    return false;
+
+  return true;
+};
+
+const isValidStampMap = (value: unknown): boolean => {
+  if (!isPlainObject(value)) return false;
+  for (const stamp of Object.values(value)) {
+    if (typeof stamp !== 'string' || stamp.length === 0) return false;
   }
-  if (value.members !== undefined) {
-    if (!isPlainObject(value.members)) return false;
-    for (const member of Object.values(value.members)) {
-      if (
-        !isPlainObject(member) ||
-        !isValidRecordStampOrNull(member.addStamp) ||
-        !isValidRecordStampOrNull(member.removeStamp) ||
-        !Object.hasOwn(member, 'value')
-      ) {
-        return false;
+
+  return true;
+};
+
+const isValidObservedSetRemovals = (
+  value: unknown
+): value is Readonly<
+  Record<string, Readonly<Record<string, ObservedRecordSetRemovals>>>
+> => {
+  if (!isPlainObject(value)) return false;
+  for (const byRecord of Object.values(value)) {
+    if (!isPlainObject(byRecord)) return false;
+    for (const byField of Object.values(byRecord)) {
+      if (!isPlainObject(byField)) return false;
+      for (const byMember of Object.values(byField)) {
+        if (!isPlainObject(byMember)) return false;
+        for (const writerMap of Object.values(byMember)) {
+          if (!isValidStampMap(writerMap)) return false;
+        }
       }
     }
   }
@@ -240,11 +277,109 @@ const isValidRecordCrdtFieldCell = (value: unknown): boolean => {
   return true;
 };
 
-const isValidRecordCrdtState = (value: unknown): value is RecordCrdtState => {
-  if (!isPlainObject(value)) return false;
-  for (const recordMap of Object.values(value)) {
-    if (!isPlainObject(recordMap)) return false;
-    for (const entry of Object.values(recordMap)) {
+const decodeRecordCrdtFieldCell = (
+  value: unknown
+): RecordCrdtFieldCell | null => {
+  if (!isPlainObject(value)) return null;
+  if (
+    value.scalar !== undefined &&
+    (!isPlainObject(value.scalar) || typeof value.scalar.stamp !== 'string')
+  ) {
+    return null;
+  }
+  if (
+    value.setResetStamp !== undefined &&
+    !isValidRecordStampOrNull(value.setResetStamp)
+  ) {
+    return null;
+  }
+  if (
+    value.counter !== undefined &&
+    (!isPlainObject(value.counter) ||
+      !isValidNumberBucketMap(value.counter.positive) ||
+      !isValidNumberBucketMap(value.counter.negative))
+  ) {
+    return null;
+  }
+  if (
+    value.untaggedRemoves !== undefined &&
+    !isValidStampMap(value.untaggedRemoves)
+  ) {
+    return null;
+  }
+  if (value.set !== undefined) {
+    if (!isPlainObject(value.set)) return null;
+    for (const member of Object.values(value.set)) {
+      if (
+        !isPlainObject(member) ||
+        !isValidStampMap(member.adds) ||
+        !isValidStampMap(member.removed) ||
+        !Object.hasOwn(member, 'value')
+      ) {
+        return null;
+      }
+    }
+  }
+
+  // Upgrade legacy `members` ({ addStamp, removeStamp, value }) shallow snapshots into OR-Set + untaggedRemoves.
+  if (value.members !== undefined) {
+    if (!isPlainObject(value.members)) return null;
+    let upgradedSet: ORSetState = createORSet();
+    const upgradedUntagged: Record<string, RecordStamp> = {};
+
+    for (const [memberKey, member] of Object.entries(value.members)) {
+      if (
+        !isPlainObject(member) ||
+        !isValidRecordStampOrNull(member.addStamp) ||
+        !isValidRecordStampOrNull(member.removeStamp) ||
+        !Object.hasOwn(member, 'value')
+      ) {
+        return null;
+      }
+      if (typeof member.addStamp === 'string') {
+        upgradedSet = addORSet(
+          upgradedSet,
+          member.value as ORSetEntry['value'],
+          member.addStamp
+        );
+      }
+      if (typeof member.removeStamp === 'string') {
+        upgradedUntagged[memberKey] = member.removeStamp;
+      }
+    }
+
+    return Object.freeze({
+      ...(value.counter !== undefined
+        ? { counter: value.counter as RecordCrdtFieldCell['counter'] }
+        : {}),
+      ...(value.scalar !== undefined
+        ? { scalar: value.scalar as RecordCrdtFieldCell['scalar'] }
+        : {}),
+      ...(Object.keys(upgradedSet).length > 0 ? { set: upgradedSet } : {}),
+      ...(value.setResetStamp !== undefined
+        ? { setResetStamp: value.setResetStamp as RecordStamp | null }
+        : {}),
+      ...(Object.keys(upgradedUntagged).length > 0
+        ? { untaggedRemoves: Object.freeze(upgradedUntagged) }
+        : {}),
+    });
+  }
+
+  return value;
+};
+
+const decodeRecordCrdtState = (value: unknown): RecordCrdtState | null => {
+  if (!isPlainObject(value)) return null;
+  const decodedSets: Record<
+    string,
+    Readonly<Record<string, RecordCrdtEntry>>
+  > = {};
+
+  for (const [setName, recordMap] of Object.entries(value)) {
+    if (!isPlainObject(recordMap)) return null;
+    const decodedEntries: Record<string, RecordCrdtEntry> = {};
+
+    for (const [recordId, entry] of Object.entries(recordMap)) {
       if (
         !isPlainObject(entry) ||
         !isValidRecordStampOrNull(entry.dropStamp) ||
@@ -252,15 +387,27 @@ const isValidRecordCrdtState = (value: unknown): value is RecordCrdtState => {
         !isValidRecordStampOrNull(entry.resetStamp) ||
         !isPlainObject(entry.fields)
       ) {
-        return false;
+        return null;
       }
-      for (const cell of Object.values(entry.fields)) {
-        if (!isValidRecordCrdtFieldCell(cell)) return false;
+      const decodedFields: Record<string, RecordCrdtFieldCell> = {};
+
+      for (const [fieldKey, cell] of Object.entries(entry.fields)) {
+        const decodedCell = decodeRecordCrdtFieldCell(cell);
+
+        if (!decodedCell) return null;
+        decodedFields[fieldKey] = decodedCell;
       }
+      decodedEntries[recordId] = Object.freeze({
+        dropStamp: entry.dropStamp as RecordStamp | null,
+        fields: Object.freeze(decodedFields),
+        putStamp: entry.putStamp as RecordStamp | null,
+        resetStamp: entry.resetStamp as RecordStamp | null,
+      });
     }
+    decodedSets[setName] = Object.freeze(decodedEntries);
   }
 
-  return true;
+  return Object.freeze(decodedSets);
 };
 
 const parseWireEntry = (raw: unknown): OplogEntry | null => {
@@ -307,6 +454,12 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
     (typeof raw.schema !== 'string' || raw.schema.length === 0)
   ) {
     return null;
+  }
+  let observedSetRemovals: OplogEntry['observedSetRemovals'];
+
+  if (raw.observedSetRemovals !== undefined) {
+    if (!isValidObservedSetRemovals(raw.observedSetRemovals)) return null;
+    ({ observedSetRemovals } = raw);
   }
   let reverts: readonly OpId[] | undefined;
 
@@ -385,6 +538,7 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
       deps,
       id: Object.freeze({ counter: raw.id.counter, peer: raw.id.peer }),
       lamport: raw.lamport,
+      ...(observedSetRemovals !== undefined ? { observedSetRemovals } : {}),
       ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
       ...(provenance !== undefined ? { provenance } : {}),
       ...(reverts !== undefined ? { reverts } : {}),
@@ -674,13 +828,15 @@ export const decodeOplogPayload = async (
   let shallowRecordCrdt: RecordCrdtState | undefined;
 
   if (parsed.shallowRecordCrdt !== undefined) {
-    if (!isValidRecordCrdtState(parsed.shallowRecordCrdt)) {
+    const decodedCrdt = decodeRecordCrdtState(parsed.shallowRecordCrdt);
+
+    if (!decodedCrdt) {
       return Object.freeze({
         message: 'Malformed shallowRecordCrdt in oplog payload.',
         ok: false,
       });
     }
-    ({ shallowRecordCrdt } = parsed);
+    shallowRecordCrdt = decodedCrdt;
   }
 
   let shallowRootHashes: readonly string[] | undefined;

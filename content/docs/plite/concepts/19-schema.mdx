@@ -185,7 +185,9 @@ lifecycle behavior.
 Property descriptors define JSON value laws. Use `property.boolean()`,
 `property.string()`, `property.number()`, `property.enum(values)`,
 `property.json()`, or
-`property.set(item)`. All values use structural equality. A number in a
+`property.set(item)` on elements, marks, and record fields, plus
+`property.counter()` on record-set fields for commutative integer counters
+updated via `increment`. All values use structural equality. A number in a
 default or any other schema value must be finite and not `-0`, because saved
 JSON cannot tell `-0` from `0`.
 `{ default, omitDefault: true }` leaves the default out of a node until a

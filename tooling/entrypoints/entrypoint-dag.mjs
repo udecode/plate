@@ -419,6 +419,7 @@ export const entrypointDags = {
       ),
       template: headless(directory('template', [], [], { edgeSafe: true })),
       history: headless(directory('history', [], ['plitejs/history'])),
+      calc: headless(directory('calc', [], ['plitejs/calc'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       html: client(
         directory('html', ['core'], [], {
@@ -610,6 +611,7 @@ export const entrypointDags = {
       core: ['core'],
       migrations: ['migrations'],
       proxies: [
+        'calc',
         'diff',
         'dom',
         'history',
@@ -704,6 +706,7 @@ export const entrypointDags = {
   plitejs: {
     entrypoints: {
       authored: headless(directory('authored', ['root', 'diff'])),
+      calc: headless(directory('calc', [])),
       compiler: headless(directory('compiler', ['root'])),
       diff: headless(
         directory('diff', ['root'], [], {
@@ -796,6 +799,7 @@ export const entrypointDags = {
     sourceMarker: '/packages/plitejs/src/',
     taskPartitions: {
       authored: ['authored'],
+      calc: ['calc'],
       core: ['compiler', 'internal', 'root'],
       diff: ['diff'],
       dom: ['dom'],

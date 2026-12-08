@@ -94,6 +94,14 @@ export const compileSchemaPropertiesAndElements = (
       'value' in raw ? raw.value : raw,
       source
     );
+    if (descriptor.kind === 'counter') {
+      compileFailure(
+        'invalid-property-descriptor',
+        `Schema ${placement} property at ${source.path} cannot use kind "counter" (record-set fields only).`,
+        [source],
+        source.path
+      );
+    }
     const role = 'value' in raw ? raw.role : 'content';
     const references =
       'value' in raw && raw.placement === 'element'

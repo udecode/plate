@@ -1176,6 +1176,7 @@ export type EditorTransactionRootsApi<V extends Value = Value> =
 /** Field-level delta applied to a mutable record via `tx.records.patch`. */
 export type RecordPatchDelta = Readonly<{
   add?: Readonly<Record<string, readonly unknown[]>>;
+  increment?: Readonly<Record<string, number>>;
   remove?: Readonly<Record<string, readonly unknown[]>>;
   set?: Readonly<Record<string, unknown>>;
   unset?: readonly string[];

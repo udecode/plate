@@ -1,13 +1,30 @@
 import type { EditorJsonValue } from '../interfaces/json';
 import { cloneJson } from './change/json';
-import { type V4PropDelta, normalizeV4SetValues } from './change/v4/types';
+import {
+  type V4RecordPropDelta,
+  normalizeV4SetValues,
+} from './change/v4/types';
+import {
+  type ORSetState,
+  type RecordCrdtCounterCell,
+  type RecordStamp,
+  addORSet,
+  clampBigIntToSafeNumber,
+  compareRecordStamp,
+  createCounterSlotKey,
+  createORSet,
+  createRecordStamp,
+  maxRecordStamp,
+  mergeORSet,
+  mergeRecordCrdtCounterCell,
+  observeORSetAdds,
+  pruneRecordCrdtCounterCell,
+  removeORSet,
+  sumRecordCrdtCounterCell,
+} from './crdt-aggregates';
 import { canonicalRecordJson } from './record-store';
 
-/**
- * Totally-ordered Lamport stamp string (`<lamport_base36_padded>:<writer>:<seq_base36_padded>`),
- * ordered strictly by UTF-16 code units.
- */
-export type RecordStamp = string;
+export { compareRecordStamp, createRecordStamp, type RecordStamp };
 
 /** Last-write-wins scalar cell holding a stamped JSON value (or `undefined` when unset). */
 export type RecordCrdtScalarCell = Readonly<{
@@ -15,22 +32,28 @@ export type RecordCrdtScalarCell = Readonly<{
   value: EditorJsonValue | undefined;
 }>;
 
-/** Add-wins set member entry tracking its latest add stamp, remove stamp, and JSON value. */
-export type RecordCrdtSetMember = Readonly<{
-  addStamp: RecordStamp | null;
-  removeStamp: RecordStamp | null;
-  value: EditorJsonValue;
-}>;
+/**
+ * Causal observed-remove context for a record set removal, keyed by
+ * `field -> canonicalMemberKey -> writer -> observedAddStamp`.
+ */
+export type ObservedRecordSetRemovals = Readonly<
+  Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, RecordStamp>>>>
+  >
+>;
 
 /**
- * Product-lattice cell combining LWW scalar/unset writes and add-wins set
- * membership so `mergeFieldCells` is unconditionally commutative, associative,
- * and idempotent even when scalar and set operations target the same key.
+ * Product-lattice cell combining LWW scalar/unset writes, stamp-keyed PN-Counter
+ * increments, and `O(writers)` Observed-Remove Set (`OR-Set`) membership so
+ * `mergeFieldCells` is unconditionally commutative, associative, and idempotent.
  */
 export type RecordCrdtFieldCell = Readonly<{
-  members?: Readonly<Record<string, RecordCrdtSetMember>>;
+  counter?: RecordCrdtCounterCell;
   scalar?: RecordCrdtScalarCell;
+  set?: ORSetState;
   setResetStamp?: RecordStamp | null;
+  untaggedRemoves?: Readonly<Record<string, RecordStamp>>;
 }>;
 
 /** CRDT state for a single record, holding lifecycle stamps and per-field cells. */
@@ -61,10 +84,12 @@ export type RecordCrdtOp =
     }>
   | Readonly<{
       action: 'patch';
-      delta: V4PropDelta;
+      delta: V4RecordPropDelta;
       id: string;
+      observedSetRemovals?: ObservedRecordSetRemovals;
       recordSet: string;
       stamp: RecordStamp;
+      stepIndex?: number;
     }>
   | Readonly<{
       action: 'drop';
@@ -72,53 +97,6 @@ export type RecordCrdtOp =
       recordSet: string;
       stamp: RecordStamp;
     }>;
-
-// Number.MAX_SAFE_INTEGER.toString(36) is 11 chars ("2gosa7pa2gv").
-const STAMP_INT_WIDTH = 11;
-
-/** Compare two `RecordStamp` values in total UTF-16 order, treating `null` as less than any stamp. */
-export const compareRecordStamp = (
-  left: RecordStamp | null,
-  right: RecordStamp | null
-): number => {
-  if (left === right) return 0;
-  if (left === null) return -1;
-  if (right === null) return 1;
-
-  return left < right ? -1 : left > right ? 1 : 0;
-};
-
-const maxStamp = (
-  left: RecordStamp | null,
-  right: RecordStamp | null
-): RecordStamp | null => (compareRecordStamp(left, right) >= 0 ? left : right);
-
-/**
- * Create a canonical totally-ordered Lamport `RecordStamp`.
- * Fixed-width base-36 padding guarantees numeric order equals UTF-16 order
- * across all safe non-negative integers.
- */
-export const createRecordStamp = (
-  lamport: number,
-  writer: string,
-  seq = 0
-): RecordStamp => {
-  if (!Number.isSafeInteger(lamport) || lamport < 0) {
-    throw new RangeError(
-      `Invalid RecordStamp lamport "${String(lamport)}": expected non-negative integer.`
-    );
-  }
-  if (typeof writer !== 'string' || writer.length === 0) {
-    throw new TypeError('RecordStamp writer must be a non-empty string.');
-  }
-  if (!Number.isSafeInteger(seq) || seq < 0) {
-    throw new RangeError(
-      `Invalid RecordStamp seq "${String(seq)}": expected non-negative integer.`
-    );
-  }
-
-  return `${lamport.toString(36).padStart(STAMP_INT_WIDTH, '0')}:${writer}:${seq.toString(36).padStart(STAMP_INT_WIDTH, '0')}`;
-};
 
 /** Create an empty frozen `RecordCrdtState`. */
 export const createRecordCrdtState = (): RecordCrdtState => Object.freeze({});
@@ -156,54 +134,59 @@ const mergeScalarCells = (
   return compareOptionalJson(left.value, right.value) >= 0 ? left : right;
 };
 
-const mergeSetMemberMaps = (
-  left: Readonly<Record<string, RecordCrdtSetMember>> | undefined,
-  right: Readonly<Record<string, RecordCrdtSetMember>> | undefined
-): Readonly<Record<string, RecordCrdtSetMember>> | undefined => {
+const mergeUntaggedRemoves = (
+  left: Readonly<Record<string, RecordStamp>> | undefined,
+  right: Readonly<Record<string, RecordStamp>> | undefined
+): Readonly<Record<string, RecordStamp>> | undefined => {
   if (!left) return right;
   if (!right) return left;
 
-  const members: Record<string, RecordCrdtSetMember> = {};
+  const merged: Record<string, RecordStamp> = {};
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
 
   for (const key of [...keys].sort()) {
-    const a = left[key];
-    const b = right[key];
+    const next = maxRecordStamp(left[key] ?? null, right[key] ?? null);
 
-    if (a && b) {
-      members[key] = Object.freeze({
-        addStamp: maxStamp(a.addStamp, b.addStamp),
-        removeStamp: maxStamp(a.removeStamp, b.removeStamp),
-        value: a.value,
-      });
-    } else if (a) {
-      members[key] = a;
-    } else if (b) {
-      members[key] = b;
-    }
+    if (next !== null) merged[key] = next;
   }
 
-  return Object.freeze(members);
+  return Object.keys(merged).length > 0 ? Object.freeze(merged) : undefined;
 };
 
 const mergeFieldCells = (
   left: RecordCrdtFieldCell,
-  right: RecordCrdtFieldCell
+  right: RecordCrdtFieldCell,
+  entryThreshold: RecordStamp | null
 ): RecordCrdtFieldCell => {
   const scalar =
     left.scalar && right.scalar
       ? mergeScalarCells(left.scalar, right.scalar)
       : (left.scalar ?? right.scalar);
-  const members = mergeSetMemberMaps(left.members, right.members);
-  const setResetStamp = maxStamp(
+  const mergedCounter = mergeRecordCrdtCounterCell(left.counter, right.counter);
+  const counterThreshold = maxRecordStamp(
+    entryThreshold,
+    scalar?.stamp ?? null
+  );
+  const counter = pruneRecordCrdtCounterCell(mergedCounter, counterThreshold);
+  const set =
+    left.set && right.set
+      ? mergeORSet(left.set, right.set)
+      : (left.set ?? right.set);
+  const setResetStamp = maxRecordStamp(
     left.setResetStamp ?? null,
     right.setResetStamp ?? null
   );
+  const untaggedRemoves = mergeUntaggedRemoves(
+    left.untaggedRemoves,
+    right.untaggedRemoves
+  );
 
   return Object.freeze({
-    ...(members !== undefined ? { members } : {}),
+    ...(counter !== undefined ? { counter } : {}),
     ...(scalar !== undefined ? { scalar } : {}),
+    ...(set !== undefined && Object.keys(set).length > 0 ? { set } : {}),
     ...(setResetStamp !== null ? { setResetStamp } : {}),
+    ...(untaggedRemoves !== undefined ? { untaggedRemoves } : {}),
   });
 };
 
@@ -211,6 +194,11 @@ const mergeRecordCrdtEntry = (
   left: RecordCrdtEntry,
   right: RecordCrdtEntry
 ): RecordCrdtEntry => {
+  const dropStamp = maxRecordStamp(left.dropStamp, right.dropStamp);
+  const putStamp = maxRecordStamp(left.putStamp, right.putStamp);
+  const resetStamp = maxRecordStamp(left.resetStamp, right.resetStamp);
+  const entryThreshold = maxRecordStamp(dropStamp, resetStamp);
+
   const fields: Record<string, RecordCrdtFieldCell> = {};
   const keys = new Set([
     ...Object.keys(left.fields),
@@ -222,19 +210,58 @@ const mergeRecordCrdtEntry = (
     const b = right.fields[key];
 
     if (a && b) {
-      fields[key] = mergeFieldCells(a, b);
+      fields[key] = mergeFieldCells(a, b, entryThreshold);
     } else if (a) {
-      fields[key] = a;
+      const pruned = pruneRecordCrdtCounterCell(
+        a.counter,
+        maxRecordStamp(entryThreshold, a.scalar?.stamp ?? null)
+      );
+
+      fields[key] =
+        pruned === a.counter
+          ? a
+          : Object.freeze({
+              ...a,
+              ...(pruned !== undefined
+                ? { counter: pruned }
+                : { counter: undefined }),
+            });
     } else if (b) {
-      fields[key] = b;
+      const pruned = pruneRecordCrdtCounterCell(
+        b.counter,
+        maxRecordStamp(entryThreshold, b.scalar?.stamp ?? null)
+      );
+
+      fields[key] =
+        pruned === b.counter
+          ? b
+          : Object.freeze({
+              ...b,
+              ...(pruned !== undefined
+                ? { counter: pruned }
+                : { counter: undefined }),
+            });
+    }
+  }
+
+  // Strip explicit `counter: undefined` keys so structurally identical cells match.
+  const cleanedFields: Record<string, RecordCrdtFieldCell> = {};
+
+  for (const [key, cell] of Object.entries(fields)) {
+    if (cell.counter === undefined && Object.hasOwn(cell, 'counter')) {
+      const { counter: _omitted, ...rest } = cell;
+
+      cleanedFields[key] = Object.freeze(rest);
+    } else {
+      cleanedFields[key] = cell;
     }
   }
 
   return Object.freeze({
-    dropStamp: maxStamp(left.dropStamp, right.dropStamp),
-    fields: Object.freeze(fields),
-    putStamp: maxStamp(left.putStamp, right.putStamp),
-    resetStamp: maxStamp(left.resetStamp, right.resetStamp),
+    dropStamp,
+    fields: Object.freeze(cleanedFields),
+    putStamp,
+    resetStamp,
   });
 };
 
@@ -285,6 +312,78 @@ export const mergeRecordCrdtState = (
   return Object.freeze(merged);
 };
 
+/**
+ * Capture causal per-writer add stamps currently observed in `state` for each
+ * member listed in `removals`. Persist the returned map alongside the change
+ * (e.g. in `OplogEntry.observedSetRemovals`) so concurrent adds survive merges
+ * regardless of Lamport clock skew.
+ */
+export const observeRecordSetRemovals = (
+  state: RecordCrdtState,
+  recordSet: string,
+  id: string,
+  removals: Readonly<Record<string, readonly unknown[]>>
+): ObservedRecordSetRemovals => {
+  const entry = state[recordSet]?.[id];
+  const out: Record<
+    string,
+    Readonly<Record<string, Readonly<Record<string, RecordStamp>>>>
+  > = {};
+
+  for (const [field, items] of Object.entries(removals).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0
+  )) {
+    const cell = entry?.fields[field];
+    const fieldMap: Record<string, Readonly<Record<string, RecordStamp>>> = {};
+
+    for (const item of normalizeV4SetValues(items)) {
+      const memberKey = canonicalRecordJson(item);
+      const observedFromSet = cell?.set
+        ? observeORSetAdds(cell.set, item as EditorJsonValue)
+        : Object.freeze({});
+
+      // Include scalar array origin stamp if the member also came from a scalar array `set`/`put`.
+      const combined: Record<string, RecordStamp> = { ...observedFromSet };
+
+      if (
+        cell?.scalar &&
+        Array.isArray(cell.scalar.value) &&
+        cell.scalar.value.some((v) => canonicalRecordJson(v) === memberKey)
+      ) {
+        const scalarAdds = observeORSetAdds(
+          addORSet(createORSet(), item as EditorJsonValue, cell.scalar.stamp),
+          item as EditorJsonValue
+        );
+
+        for (const [writer, stamp] of Object.entries(scalarAdds)) {
+          const prev = combined[writer] ?? null;
+
+          if (prev === null || compareRecordStamp(stamp, prev) > 0) {
+            combined[writer] = stamp;
+          }
+        }
+      }
+
+      if (Object.keys(combined).length > 0) {
+        const sorted: Record<string, RecordStamp> = {};
+
+        for (const writer of Object.keys(combined).sort()) {
+          const stamp = combined[writer];
+
+          if (stamp) sorted[writer] = stamp;
+        }
+        fieldMap[memberKey] = Object.freeze(sorted);
+      }
+    }
+
+    if (Object.keys(fieldMap).length > 0) {
+      out[field] = Object.freeze(fieldMap);
+    }
+  }
+
+  return Object.freeze(out);
+};
+
 const opToEntry = (op: RecordCrdtOp): RecordCrdtEntry => {
   if (op.action === 'drop') {
     return Object.freeze({
@@ -303,19 +402,13 @@ const opToEntry = (op: RecordCrdtOp): RecordCrdtEntry => {
       a < b ? -1 : a > b ? 1 : 0
     )) {
       if (setFieldNames.has(key) && Array.isArray(value)) {
-        const members: Record<string, RecordCrdtSetMember> = {};
+        let orSet = createORSet();
 
         for (const item of normalizeV4SetValues(value)) {
-          const memberKey = canonicalRecordJson(item);
-
-          members[memberKey] = Object.freeze({
-            addStamp: op.stamp,
-            removeStamp: null,
-            value: cloneJson(item) as EditorJsonValue,
-          });
+          orSet = addORSet(orSet, item as EditorJsonValue, op.stamp);
         }
         fields[key] = Object.freeze({
-          members: Object.freeze(members),
+          ...(Object.keys(orSet).length > 0 ? { set: orSet } : {}),
           setResetStamp: op.stamp,
         });
       } else {
@@ -359,6 +452,33 @@ const opToEntry = (op: RecordCrdtOp): RecordCrdtEntry => {
       });
     }
   }
+  if (delta.increment) {
+    const slotKey = createCounterSlotKey(op.stamp, op.stepIndex ?? 0);
+
+    for (const [key, amount] of Object.entries(delta.increment)) {
+      if (
+        typeof amount !== 'number' ||
+        !Number.isSafeInteger(amount) ||
+        amount === 0
+      ) {
+        continue;
+      }
+
+      const counter: RecordCrdtCounterCell = Object.freeze({
+        negative:
+          amount < 0
+            ? Object.freeze({ [slotKey]: -amount })
+            : Object.freeze({}),
+        positive:
+          amount > 0 ? Object.freeze({ [slotKey]: amount }) : Object.freeze({}),
+      });
+
+      fields[key] = Object.freeze({
+        ...fields[key],
+        counter,
+      });
+    }
+  }
   if (delta.add || delta.remove) {
     const setKeys = new Set([
       ...Object.keys(delta.add ?? {}),
@@ -366,43 +486,46 @@ const opToEntry = (op: RecordCrdtOp): RecordCrdtEntry => {
     ]);
 
     for (const key of setKeys) {
-      const members: Record<string, RecordCrdtSetMember> = {};
+      let orSet = createORSet();
+      const untaggedRemoves: Record<string, RecordStamp> = {};
       const added = normalizeV4SetValues(delta.add?.[key] ?? []);
       const removed = normalizeV4SetValues(delta.remove?.[key] ?? []);
+      const observedForField = op.observedSetRemovals?.[key];
 
       for (const item of added) {
-        const memberKey = canonicalRecordJson(item);
-
-        members[memberKey] = Object.freeze({
-          addStamp: op.stamp,
-          removeStamp: null,
-          value: cloneJson(item) as EditorJsonValue,
-        });
+        orSet = addORSet(orSet, item as EditorJsonValue, op.stamp);
       }
       for (const item of removed) {
         const memberKey = canonicalRecordJson(item);
-        const existingMember = members[memberKey];
+        const observed = observedForField?.[memberKey];
 
-        members[memberKey] = Object.freeze({
-          addStamp: existingMember?.addStamp ?? null,
-          removeStamp: op.stamp,
-          value: existingMember?.value ?? (cloneJson(item) as EditorJsonValue),
-        });
+        if (observed && Object.keys(observed).length > 0) {
+          orSet = removeORSet(orSet, item as EditorJsonValue, observed);
+        } else {
+          untaggedRemoves[memberKey] = op.stamp;
+        }
       }
 
       const existingCell = fields[key];
+      const setProp = Object.keys(orSet).length > 0 ? { set: orSet } : {};
+      const untaggedProp =
+        Object.keys(untaggedRemoves).length > 0
+          ? { untaggedRemoves: Object.freeze(untaggedRemoves) }
+          : {};
 
       if (existingCell?.scalar) {
         if (existingCell.scalar.value === undefined) {
           fields[key] =
             added.length > 0
               ? Object.freeze({
-                  members: Object.freeze(members),
+                  ...setProp,
                   setResetStamp: op.stamp,
+                  ...untaggedProp,
                 })
               : Object.freeze({
-                  members: Object.freeze(members),
+                  ...setProp,
                   scalar: existingCell.scalar,
+                  ...untaggedProp,
                 });
         } else if (Array.isArray(existingCell.scalar.value)) {
           const baseArray =
@@ -419,21 +542,24 @@ const opToEntry = (op: RecordCrdtOp): RecordCrdtEntry => {
               : existingCell.scalar.value;
 
           fields[key] = Object.freeze({
-            members: Object.freeze(members),
+            ...setProp,
             scalar: Object.freeze({
               stamp: existingCell.scalar.stamp,
               value: cloneJson(baseArray) as EditorJsonValue,
             }),
+            ...untaggedProp,
           });
         } else {
           fields[key] = Object.freeze({
-            members: Object.freeze(members),
+            ...setProp,
             scalar: existingCell.scalar,
+            ...untaggedProp,
           });
         }
       } else {
         fields[key] = Object.freeze({
-          members: Object.freeze(members),
+          ...setProp,
+          ...untaggedProp,
         });
       }
     }
@@ -478,6 +604,61 @@ const stampSurvivesDrop = (
   );
 };
 
+const isMemberLiveAfterThresholds = (
+  adds: Readonly<Record<string, RecordStamp>>,
+  removed: Readonly<Record<string, RecordStamp>>,
+  untaggedRemove: RecordStamp | null,
+  entry: RecordCrdtEntry,
+  effectiveSetReset: RecordStamp | null,
+  scalarMinStamp: RecordStamp | null,
+  scalarStrict: boolean
+): Readonly<{
+  hasActivity: boolean;
+  live: boolean;
+  maxLiveAdd: RecordStamp | null;
+}> => {
+  let hasActivity = false;
+  let live = false;
+  let maxLiveAdd: RecordStamp | null = null;
+
+  for (const [writer, addStamp] of Object.entries(adds)) {
+    if (!stampSurvivesDrop(addStamp, entry)) continue;
+    if (
+      effectiveSetReset !== null &&
+      compareRecordStamp(addStamp, effectiveSetReset) < 0
+    ) {
+      continue;
+    }
+    if (scalarMinStamp !== null) {
+      const cmp = compareRecordStamp(addStamp, scalarMinStamp);
+
+      if (scalarStrict ? cmp <= 0 : cmp < 0) continue;
+    }
+
+    hasActivity = true;
+
+    const observedRemoved = removed[writer] ?? null;
+
+    if (
+      observedRemoved !== null &&
+      compareRecordStamp(addStamp, observedRemoved) <= 0
+    ) {
+      continue;
+    }
+    if (
+      untaggedRemove !== null &&
+      compareRecordStamp(addStamp, untaggedRemove) < 0
+    ) {
+      continue;
+    }
+
+    live = true;
+    maxLiveAdd = maxRecordStamp(maxLiveAdd, addStamp);
+  }
+
+  return { hasActivity, live, maxLiveAdd };
+};
+
 const materializeEntry = (
   entry: RecordCrdtEntry
 ): Readonly<Record<string, EditorJsonValue>> | undefined => {
@@ -492,19 +673,56 @@ const materializeEntry = (
   for (const [key, cell] of Object.entries(entry.fields).sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0
   )) {
-    const { scalar } = cell;
+    const { counter, scalar } = cell;
     const scalarLive =
       scalar !== undefined &&
       stampSurvivesDrop(scalar.stamp, entry) &&
       (entry.resetStamp === null ||
         compareRecordStamp(scalar.stamp, entry.resetStamp) >= 0);
-    const effectiveSetReset = maxStamp(
+    const effectiveSetReset = maxRecordStamp(
       entry.resetStamp,
       cell.setResetStamp ?? null
     );
-    const memberMap = cell.members;
+    const orSet = cell.set;
+    const hasSetSurface =
+      (orSet !== undefined && Object.keys(orSet).length > 0) ||
+      (cell.setResetStamp !== null && cell.setResetStamp !== undefined) ||
+      (cell.untaggedRemoves !== undefined &&
+        Object.keys(cell.untaggedRemoves).length > 0);
 
-    if (!memberMap) {
+    // Counter cell (pure increments or scalar base + later increments).
+    // Counter increments never resurrect a dropped record (drop wins over concurrent patch).
+    if (counter && !hasSetSurface) {
+      const threshold = maxRecordStamp(
+        maxRecordStamp(entry.dropStamp, entry.resetStamp),
+        scalar?.stamp ?? null
+      );
+      const { hasLiveSlot, sum } = sumRecordCrdtCounterCell(counter, threshold);
+
+      if (scalarLive && scalar.value !== undefined) {
+        if (
+          typeof scalar.value === 'number' &&
+          Number.isSafeInteger(scalar.value)
+        ) {
+          output[key] = clampBigIntToSafeNumber(BigInt(scalar.value) + sum);
+        } else if (hasLiveSlot) {
+          output[key] = clampBigIntToSafeNumber(sum);
+        } else {
+          output[key] = cloneJson(scalar.value);
+        }
+        if (
+          entry.dropStamp === null ||
+          compareRecordStamp(scalar.stamp, entry.dropStamp) > 0
+        ) {
+          hasLiveFieldAfterDrop = true;
+        }
+      } else if (hasLiveSlot) {
+        output[key] = clampBigIntToSafeNumber(sum);
+      }
+      continue;
+    }
+
+    if (!hasSetSurface) {
       if (!scalarLive || scalar.value === undefined) continue;
       output[key] = cloneJson(scalar.value);
       if (
@@ -531,41 +749,51 @@ const materializeEntry = (
 
       for (const item of normalizeV4SetValues(scalar.value)) {
         const memberKey = canonicalRecordJson(item);
-        const rec = memberMap[memberKey];
-        const removedAfterScalar =
-          rec?.removeStamp !== null &&
-          rec?.removeStamp !== undefined &&
-          compareRecordStamp(rec.removeStamp, scalar.stamp) > 0 &&
-          (rec.addStamp === null ||
-            compareRecordStamp(rec.addStamp, rec.removeStamp) < 0);
+        const orEntry = orSet?.[memberKey];
+        const untaggedRemove = cell.untaggedRemoves?.[memberKey] ?? null;
 
-        if (!removedAfterScalar) {
+        // Check whether scalar.stamp was observed-removed or untagged-removed.
+        const scalarAdds = observeORSetAdds(
+          addORSet(createORSet(), item as EditorJsonValue, scalar.stamp),
+          item as EditorJsonValue
+        );
+        const scalarRemovedByOR =
+          orEntry !== undefined &&
+          Object.entries(scalarAdds).every(([writer, s]) => {
+            const rem = orEntry.removed[writer] ?? null;
+
+            return rem !== null && compareRecordStamp(s, rem) <= 0;
+          });
+        const scalarRemovedByUntagged =
+          untaggedRemove !== null &&
+          compareRecordStamp(untaggedRemove, scalar.stamp) > 0;
+
+        if (!scalarRemovedByOR && !scalarRemovedByUntagged) {
           mergedMembers.set(memberKey, cloneJson(item) as EditorJsonValue);
         }
       }
 
-      for (const [memberKey, member] of Object.entries(memberMap)) {
-        if (member.addStamp === null) continue;
-        if (!stampSurvivesDrop(member.addStamp, entry)) continue;
-        if (
-          effectiveSetReset !== null &&
-          compareRecordStamp(member.addStamp, effectiveSetReset) < 0
-        ) {
-          continue;
-        }
-        if (compareRecordStamp(member.addStamp, scalar.stamp) < 0) continue;
-        if (
-          member.removeStamp !== null &&
-          compareRecordStamp(member.addStamp, member.removeStamp) < 0
-        ) {
-          continue;
-        }
-        mergedMembers.set(memberKey, cloneJson(member.value));
-        if (
-          entry.dropStamp === null ||
-          compareRecordStamp(member.addStamp, entry.dropStamp) > 0
-        ) {
-          hasLiveFieldAfterDrop = true;
+      if (orSet) {
+        for (const [memberKey, member] of Object.entries(orSet)) {
+          const check = isMemberLiveAfterThresholds(
+            member.adds,
+            member.removed,
+            cell.untaggedRemoves?.[memberKey] ?? null,
+            entry,
+            effectiveSetReset,
+            scalar.stamp,
+            false
+          );
+
+          if (!check.live) continue;
+          mergedMembers.set(memberKey, cloneJson(member.value));
+          if (
+            check.maxLiveAdd !== null &&
+            (entry.dropStamp === null ||
+              compareRecordStamp(check.maxLiveAdd, entry.dropStamp) > 0)
+          ) {
+            hasLiveFieldAfterDrop = true;
+          }
         }
       }
 
@@ -600,38 +828,32 @@ const materializeEntry = (
       memberAfterDrop = true;
     }
 
-    for (const member of Object.values(memberMap)) {
-      if (member.addStamp === null) continue;
-      if (!stampSurvivesDrop(member.addStamp, entry)) continue;
-      if (
-        effectiveSetReset !== null &&
-        compareRecordStamp(member.addStamp, effectiveSetReset) < 0
-      ) {
-        continue;
-      }
-      if (
-        scalarLive &&
-        compareRecordStamp(member.addStamp, scalar.stamp) <= 0
-      ) {
-        continue;
-      }
+    if (orSet) {
+      for (const [memberKey, member] of Object.entries(orSet)) {
+        const check = isMemberLiveAfterThresholds(
+          member.adds,
+          member.removed,
+          cell.untaggedRemoves?.[memberKey] ?? null,
+          entry,
+          effectiveSetReset,
+          scalarLive ? scalar.stamp : null,
+          true
+        );
 
-      hasSurvivingSetActivity = true;
-      if (
-        entry.dropStamp === null ||
-        compareRecordStamp(member.addStamp, entry.dropStamp) > 0
-      ) {
-        memberAfterDrop = true;
+        if (check.hasActivity) {
+          hasSurvivingSetActivity = true;
+          if (
+            check.maxLiveAdd !== null &&
+            (entry.dropStamp === null ||
+              compareRecordStamp(check.maxLiveAdd, entry.dropStamp) > 0)
+          ) {
+            memberAfterDrop = true;
+          }
+        }
+        if (check.live) {
+          liveMembers.push(cloneJson(member.value));
+        }
       }
-
-      if (
-        member.removeStamp !== null &&
-        compareRecordStamp(member.addStamp, member.removeStamp) < 0
-      ) {
-        continue;
-      }
-
-      liveMembers.push(cloneJson(member.value));
     }
 
     if (liveMembers.length > 0 || hasSurvivingSetActivity) {

@@ -13,6 +13,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
     name: 'plitejs-test-core',
     ownsPackageManifests: true,
     partitions: [
+      'calc',
       'core',
       'diff',
       'dom',

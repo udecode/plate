@@ -6,6 +6,7 @@ export default defineDirectPackageConfig(
       index: 'src/index.ts',
       'internal/index': 'src/internal/index.ts',
       'authored/index': 'src/authored/index.ts',
+      'calc/index': 'src/calc/index.ts',
       'compiler/index': 'src/compiler/index.ts',
       'diff/index': 'src/diff/index.ts',
       'dom/index': 'src/dom/index.ts',
@@ -39,6 +40,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/authored/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/calc/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

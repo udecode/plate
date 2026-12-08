@@ -55,6 +55,7 @@
     "../src/smart-chip/**/*",
     "../src/template/**/*",
     "../src/history/**/*",
+    "../src/calc/**/*",
     "../src/timeline/**/*",
     "../src/html/**/*",
     "../src/html/server/**/*",

@@ -158,19 +158,39 @@ export {
   isValidFractionalKey,
 } from './core/fractional-index';
 export {
+  addORSet,
+  addPNCounter,
+  createORSet,
+  createPNCounter,
+  hasORSet,
+  mergeORSet,
+  mergePNCounter,
+  observeORSetAdds,
+  readORSet,
+  readPNCounter,
+  removeORSet,
+} from './core/crdt-aggregates';
+export type {
+  ORSetEntry,
+  ORSetState,
+  PNCounterState,
+  RecordCrdtCounterCell,
+} from './core/crdt-aggregates';
+export {
   applyRecordCrdtOp,
   compareRecordStamp,
   createRecordCrdtState,
   createRecordStamp,
   materializeRecordCrdtState,
   mergeRecordCrdtState,
+  observeRecordSetRemovals,
 } from './core/record-crdt';
 export type {
+  ObservedRecordSetRemovals,
   RecordCrdtEntry,
   RecordCrdtFieldCell,
   RecordCrdtOp,
   RecordCrdtScalarCell,
-  RecordCrdtSetMember,
   RecordCrdtState,
   RecordStamp,
 } from './core/record-crdt';

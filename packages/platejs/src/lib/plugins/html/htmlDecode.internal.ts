@@ -519,6 +519,10 @@ const isValidPropertyValue = (
         ).values.includes(value);
       break;
     }
+    case 'counter': {
+      valid = typeof value === 'number' && Number.isSafeInteger(value);
+      break;
+    }
     case 'json': {
       valid = isJsonValue(value);
       break;

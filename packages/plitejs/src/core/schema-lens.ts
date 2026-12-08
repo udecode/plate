@@ -37,6 +37,7 @@ import {
   type JsonTextNode,
   type JsonEditorValue,
 } from './change/tokens';
+import { isEmptyRecordPropDelta } from './change/v4/record-delta';
 import {
   computeRecordWriteIdFromMeta,
   parseRecordMetaKey,
@@ -52,19 +53,26 @@ import {
   V4_RECORD_META_SET,
   type V4Place,
   type V4PropDelta,
+  type V4RecordPropDelta,
   type V4RecordStep,
   type V4Step,
 } from './change/v4/types';
 import { isStructurallyImmutable } from './clone';
 import { ContentSlice } from './content-slice';
+import {
+  type ORSetEntry,
+  type ORSetState,
+  maxRecordStamp,
+  mergeORSet,
+} from './crdt-aggregates';
 import { createDetachedEditorSchema } from './editor-schema';
 import { getCompiledEditorSchema } from './plugin-registry';
 import {
   compareRecordStamp,
   type RecordCrdtEntry,
   type RecordCrdtFieldCell,
-  type RecordCrdtSetMember,
   type RecordCrdtState,
+  type RecordStamp,
 } from './record-crdt';
 import {
   canonicalRecordJson,
@@ -1642,7 +1650,9 @@ const translateRecordCrdtStateOneStage = (
             cell.scalar &&
             cell.scalar.value !== undefined &&
             jsonEqual(cell.scalar.value, stage.value) &&
-            !cell.members
+            !cell.set &&
+            !cell.counter &&
+            !cell.untaggedRemoves
           ) {
             continue;
           }
@@ -1664,31 +1674,73 @@ const translateRecordCrdtStateOneStage = (
               ),
             };
           }
-          let nextMembers: Record<string, RecordCrdtSetMember> | undefined =
-            cell.members;
+          let nextSet: ORSetState | undefined = cell.set;
+          let nextUntaggedRemoves:
+            | Readonly<Record<string, RecordStamp>>
+            | undefined = cell.untaggedRemoves;
 
-          if (stage.set && cell.members) {
-            nextMembers = {};
-            for (const member of Object.values(cell.members)) {
+          if (stage.set && cell.set) {
+            let convertedSet: ORSetState = Object.freeze({});
+
+            for (const member of Object.values(cell.set)) {
               const convertedItem = runConverter(
                 stage.forward,
                 member.value,
                 `${setName}.${fieldName}[]`
               );
               const memberKey = canonicalRecordJson(convertedItem);
+              const singleton: ORSetState = Object.freeze({
+                [memberKey]: Object.freeze({
+                  adds: member.adds,
+                  removed: member.removed,
+                  value: convertedItem,
+                } satisfies ORSetEntry),
+              });
 
-              nextMembers[memberKey] = {
-                addStamp: member.addStamp,
-                removeStamp: member.removeStamp,
-                value: convertedItem,
-              };
+              convertedSet = mergeORSet(convertedSet, singleton);
             }
+            nextSet = convertedSet;
+          }
+          if (stage.set && cell.untaggedRemoves) {
+            const convertedRemoves: Record<string, RecordStamp> = {};
+
+            for (const [rawKey, stamp] of Object.entries(
+              cell.untaggedRemoves
+            )) {
+              let parsedValue: EditorJsonValue;
+
+              try {
+                parsedValue = JSON.parse(rawKey) as EditorJsonValue;
+              } catch {
+                continue;
+              }
+              const convertedItem = runConverter(
+                stage.forward,
+                parsedValue,
+                `${setName}.${fieldName}[]`
+              );
+              const memberKey = canonicalRecordJson(convertedItem);
+
+              convertedRemoves[memberKey] =
+                maxRecordStamp(convertedRemoves[memberKey] ?? null, stamp) ??
+                stamp;
+            }
+            nextUntaggedRemoves =
+              Object.keys(convertedRemoves).length > 0
+                ? Object.freeze(convertedRemoves)
+                : undefined;
           }
           nextCell = {
-            ...(nextMembers ? { members: nextMembers } : {}),
+            ...(cell.counter ? { counter: cell.counter } : {}),
             ...(nextScalar ? { scalar: nextScalar } : {}),
+            ...(nextSet && Object.keys(nextSet).length > 0
+              ? { set: nextSet }
+              : {}),
             ...(cell.setResetStamp !== undefined
               ? { setResetStamp: cell.setResetStamp }
+              : {}),
+            ...(nextUntaggedRemoves
+              ? { untaggedRemoves: nextUntaggedRemoves }
               : {}),
           };
         }
@@ -2140,11 +2192,11 @@ const applyStepToOverlay = (index: OverlayNodeIndex, step: V4Step): void => {
 // Single-stage V4 PropDelta & V4Step Translation
 
 const translatePropDeltaOneStage = (
-  delta: V4PropDelta,
+  delta: V4RecordPropDelta,
   stage: InternalSchemaLensStage,
   kind: 'element' | 'mark' | 'record',
   elementOrSetName: string | null
-): V4PropDelta => {
+): V4RecordPropDelta => {
   const set: JsonRecord = delta.set ? cloneJson(delta.set) : {};
   let unset: string[] = delta.unset ? [...delta.unset] : [];
   const add: Record<string, unknown[]> = delta.add
@@ -2162,6 +2214,9 @@ const translatePropDeltaOneStage = (
           cloneJson(v) as unknown[],
         ])
       )
+    : {};
+  const increment: Record<string, number> = delta.increment
+    ? { ...delta.increment }
     : {};
 
   if (
@@ -2231,6 +2286,16 @@ const translatePropDeltaOneStage = (
         remove[to] = remove[from];
         delete remove[from];
       }
+      if (Object.hasOwn(increment, from)) {
+        if (Object.hasOwn(increment, to)) {
+          throw new SchemaLensError(
+            'field-collision',
+            `Counter-increment collision renaming "${from}" to "${to}".`
+          );
+        }
+        increment[to] = increment[from];
+        delete increment[from];
+      }
       break;
     }
 
@@ -2261,6 +2326,7 @@ const translatePropDeltaOneStage = (
           unset = unset.filter((k) => k !== stage.field);
           delete add[stage.field];
           delete remove[stage.field];
+          delete increment[stage.field];
         } else if (
           stage.backward === 'elide-default' &&
           Object.hasOwn(set, stage.field) &&
@@ -2337,6 +2403,7 @@ const translatePropDeltaOneStage = (
 
   return {
     ...(Object.keys(add).length > 0 ? { add } : {}),
+    ...(Object.keys(increment).length > 0 ? { increment } : {}),
     ...(Object.keys(remove).length > 0 ? { remove } : {}),
     ...(Object.keys(set).length > 0 ? { set } : {}),
     ...(unset.length > 0 ? { unset } : {}),
@@ -2656,10 +2723,10 @@ const buildSelectorCrossingDelta = (
   };
 };
 
-const mergePropDeltas = (
-  base: V4PropDelta,
+const mergePropDeltas = <TDelta extends V4RecordPropDelta>(
+  base: TDelta,
   extra: V4PropDelta
-): V4PropDelta => {
+): TDelta => {
   if (isEmptyPropDelta(extra)) return base;
   const set: JsonRecord = { ...base.set, ...extra.set };
   const unset = [...(base.unset ?? [])];
@@ -2680,12 +2747,15 @@ const mergePropDeltas = (
 
   return {
     ...(base.add && Object.keys(base.add).length > 0 ? { add: base.add } : {}),
+    ...(base.increment && Object.keys(base.increment).length > 0
+      ? { increment: base.increment }
+      : {}),
     ...(base.remove && Object.keys(base.remove).length > 0
       ? { remove: base.remove }
       : {}),
     ...(Object.keys(set).length > 0 ? { set } : {}),
     ...(unset.length > 0 ? { unset } : {}),
-  };
+  } as TDelta;
 };
 
 const translateStepOneStage = (
@@ -2744,7 +2814,7 @@ const translateStepOneStage = (
       }
       const nextDelta = translatePropDeltaOneStage(step, stage, 'mark', null);
 
-      if (isEmptyPropDelta(nextDelta)) return [];
+      if (isEmptyRecordPropDelta(nextDelta)) return [];
 
       return [
         {
@@ -3044,7 +3114,7 @@ const translateStepOneStage = (
       );
       const nextDelta = mergePropDeltas(baseDelta, crossingDelta);
 
-      if (isEmptyPropDelta(nextDelta)) return [];
+      if (isEmptyRecordPropDelta(nextDelta)) return [];
 
       return [{ ...nextDelta, id: step.id, op: 'set_props' }];
     }
@@ -3488,7 +3558,7 @@ const translateRecordStepOneStage = (
       step.recordSet
     );
 
-    if (isEmptyPropDelta(nextDelta)) return [];
+    if (isEmptyRecordPropDelta(nextDelta)) return [];
 
     const nextExpectedWriteIds = translateExpectedWriteIdsMap(
       step.expectedWriteIds,

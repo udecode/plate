@@ -22,6 +22,7 @@
       "platejs/authored/react": ["../platejs/src/react/authored/index.ts"],
       "platejs/board": ["../platejs/src/features/board/index.ts"],
       "platejs/board/react": ["../platejs/src/react/features/board/index.ts"],
+      "platejs/calc": ["../platejs/src/calc/index.ts"],
       "platejs/callout": ["../platejs/src/features/callout/index.ts"],
       "platejs/callout/react": [
         "../platejs/src/react/features/callout/index.ts"
@@ -163,6 +164,7 @@
       ],
       "plitejs": ["./src/index.ts"],
       "plitejs/authored": ["./src/authored/index.ts"],
+      "plitejs/calc": ["./src/calc/index.ts"],
       "plitejs/compiler": ["./src/compiler/index.ts"],
       "plitejs/diff": ["./src/diff/index.ts"],
       "plitejs/dom": ["./src/dom/index.ts"],

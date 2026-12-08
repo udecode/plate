@@ -19,10 +19,14 @@ import { cloneJson, jsonEqual } from './change/json';
 import type { JsonElementNode, JsonEditorValue } from './change/tokens';
 import { applyV4Steps } from './change/v4/apply';
 import {
+  applyRecordPropDelta,
+  touchedRecordDeltaKeys,
+} from './change/v4/record-delta';
+import {
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
   type V4Place,
-  type V4PropDelta,
+  type V4RecordPropDelta,
   type V4RecordStep,
   type V4Step,
 } from './change/v4/types';
@@ -1277,44 +1281,11 @@ export const liftProjectedDocumentChange = (
   };
   const applyDeltaToVisible = (
     before: Readonly<Record<string, EditorJsonValue>>,
-    delta: V4PropDelta
-  ): Readonly<Record<string, EditorJsonValue>> => {
-    const next: Record<string, EditorJsonValue> = { ...before };
-
-    if (delta.set) {
-      for (const [k, v] of Object.entries(delta.set)) {
-        next[k] = cloneJson(v) as EditorJsonValue;
-      }
-    }
-    if (delta.unset) {
-      for (const k of delta.unset) delete next[k];
-    }
-    if (delta.add) {
-      for (const [k, items] of Object.entries(delta.add)) {
-        const cur = Array.isArray(next[k])
-          ? [...(next[k] as EditorJsonValue[])]
-          : [];
-
-        for (const item of items) {
-          if (!cur.some((e) => jsonEqual(e, item))) {
-            cur.push(cloneJson(item) as EditorJsonValue);
-          }
-        }
-        next[k] = cur;
-      }
-    }
-    if (delta.remove) {
-      for (const [k, items] of Object.entries(delta.remove)) {
-        const cur = Array.isArray(next[k])
-          ? (next[k] as EditorJsonValue[])
-          : [];
-
-        next[k] = cur.filter((e) => !items.some((r) => jsonEqual(e, r)));
-      }
-    }
-
-    return Object.freeze(next);
-  };
+    delta: V4RecordPropDelta
+  ): Readonly<Record<string, EditorJsonValue>> =>
+    Object.freeze(
+      applyRecordPropDelta(before, delta) as Record<string, EditorJsonValue>
+    );
 
   for (const step of allRecordSteps) {
     const setName = step.recordSet;
@@ -1411,12 +1382,7 @@ export const liftProjectedDocumentChange = (
           `Record "${step.id}" in "${setName}" is not visible in this lens.`
         );
       }
-      const touched = new Set<string>([
-        ...Object.keys(step.delta.set ?? {}),
-        ...(step.delta.unset ?? []),
-        ...Object.keys(step.delta.add ?? {}),
-        ...Object.keys(step.delta.remove ?? {}),
-      ]);
+      const touched = touchedRecordDeltaKeys(step.delta);
 
       for (const key of touched) {
         if (!session.isFieldWritableInPolicy(setName, key, policy, schema)) {
@@ -1498,7 +1464,7 @@ export const liftProjectedDocumentChange = (
       }
 
       if (changedKeys.length > 0) {
-        const delta: V4PropDelta = {
+        const delta: V4RecordPropDelta = {
           ...(Object.keys(setDelta).length > 0 ? { set: setDelta } : {}),
           ...(unsetKeys.length > 0 ? { unset: unsetKeys } : {}),
         };

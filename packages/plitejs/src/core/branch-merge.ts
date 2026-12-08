@@ -39,6 +39,7 @@ import {
   rebaseV4Changes,
   transformV4StepPair,
 } from './change/v4/rebase';
+import { isEmptyRecordPropDelta } from './change/v4/record-delta';
 import { readRecordMeta, touchedDeltaKeys } from './change/v4/record-steps';
 import {
   isEmptyPropDelta,
@@ -46,6 +47,7 @@ import {
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
   type V4PropDelta,
+  type V4RecordPropDelta,
   type V4RecordStep,
   type V4Step,
 } from './change/v4/types';
@@ -284,6 +286,8 @@ const collectTouchedRecordIds = (
 };
 
 type FieldOpSummary = {
+  netIncrement: number;
+  onlyIncrementOps: boolean;
   onlySetOps: boolean;
   setAdded: unknown[];
   setRemoved: unknown[];
@@ -303,7 +307,13 @@ const collectTouchedFieldsForRecord = (
     let entry = fields.get(key);
 
     if (!entry) {
-      entry = { onlySetOps: true, setAdded: [], setRemoved: [] };
+      entry = {
+        netIncrement: 0,
+        onlyIncrementOps: true,
+        onlySetOps: true,
+        setAdded: [],
+        setRemoved: [],
+      };
       fields.set(key, entry);
     }
 
@@ -319,24 +329,41 @@ const collectTouchedFieldsForRecord = (
       ]);
 
       for (const k of keys) {
-        ensure(k).onlySetOps = false;
+        const s = ensure(k);
+
+        s.onlySetOps = false;
+        s.onlyIncrementOps = false;
       }
     } else if (step.action === 'patch') {
       for (const k of Object.keys(step.delta.set ?? {})) {
-        ensure(k).onlySetOps = false;
+        const s = ensure(k);
+
+        s.onlySetOps = false;
+        s.onlyIncrementOps = false;
       }
       for (const k of step.delta.unset ?? []) {
-        ensure(k).onlySetOps = false;
+        const s = ensure(k);
+
+        s.onlySetOps = false;
+        s.onlyIncrementOps = false;
       }
       for (const [k, vals] of Object.entries(step.delta.add ?? {})) {
         const summary = ensure(k);
 
+        summary.onlyIncrementOps = false;
         summary.setAdded.push(...vals);
       }
       for (const [k, vals] of Object.entries(step.delta.remove ?? {})) {
         const summary = ensure(k);
 
+        summary.onlyIncrementOps = false;
         summary.setRemoved.push(...vals);
+      }
+      for (const [k, amount] of Object.entries(step.delta.increment ?? {})) {
+        const summary = ensure(k);
+
+        summary.onlySetOps = false;
+        summary.netIncrement += amount;
       }
     }
   }
@@ -351,7 +378,9 @@ const collectTouchedFieldsForRecord = (
   for (const mk of metaKeys) {
     const fieldName = mk.includes('\u0001')
       ? mk.slice(0, mk.indexOf('\u0001'))
-      : mk;
+      : mk.includes('\u0002')
+        ? mk.slice(0, mk.indexOf('\u0002'))
+        : mk;
 
     if (baseMeta?.fields?.[mk] !== headMeta?.fields?.[mk]) {
       ensure(fieldName);
@@ -371,7 +400,10 @@ const collectTouchedFieldsForRecord = (
       (bHas !== hHas || !jsonEqual(baseRec?.[k], headRec?.[k])) &&
       !fields.has(k)
     ) {
-      ensure(k).onlySetOps = false;
+      const s = ensure(k);
+
+      s.onlySetOps = false;
+      s.onlyIncrementOps = false;
     }
   }
 
@@ -607,7 +639,7 @@ const mergeRecordsThreeWay = (
             recordSet
           );
 
-          if (!isEmptyPropDelta(delta)) {
+          if (!isEmptyRecordPropDelta(delta)) {
             outSteps.push({
               action: 'patch',
               delta,
@@ -698,6 +730,7 @@ const mergeRecordsThreeWay = (
       const mergedUnset: string[] = [];
       const mergedAdd: Record<string, unknown[]> = {};
       const mergedRemove: Record<string, unknown[]> = {};
+      const mergedIncrement: Record<string, number> = {};
 
       for (const [field, bSummary] of [...branchFields.entries()].sort(
         ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)
@@ -718,7 +751,9 @@ const mergeRecordsThreeWay = (
 
         if (!pSummary) {
           // Disjoint field: auto-merge cleanly!
-          if (bSummary.onlySetOps && baseArr && pArr && bArr) {
+          if (bSummary.onlyIncrementOps && bSummary.netIncrement !== 0) {
+            mergedIncrement[field] = bSummary.netIncrement;
+          } else if (bSummary.onlySetOps && baseArr && pArr && bArr) {
             const added = subtractV4SetValues(bArr, baseArr);
             const removed = subtractV4SetValues(baseArr, bArr);
 
@@ -729,6 +764,15 @@ const mergeRecordsThreeWay = (
           } else if (!pHas || !jsonEqual(pVal, bVal)) {
             mergedSet[field] = cloneJson(bVal);
           }
+          continue;
+        }
+
+        if (
+          pSummary.onlyIncrementOps &&
+          bSummary.onlyIncrementOps &&
+          bSummary.netIncrement !== 0
+        ) {
+          mergedIncrement[field] = bSummary.netIncrement;
           continue;
         }
 
@@ -815,8 +859,11 @@ const mergeRecordsThreeWay = (
         }
       }
 
-      const finalDelta: V4PropDelta = {
+      const finalDelta: V4RecordPropDelta = {
         ...(Object.keys(mergedAdd).length > 0 ? { add: mergedAdd } : {}),
+        ...(Object.keys(mergedIncrement).length > 0
+          ? { increment: mergedIncrement }
+          : {}),
         ...(Object.keys(mergedRemove).length > 0
           ? { remove: mergedRemove }
           : {}),
@@ -824,7 +871,7 @@ const mergeRecordsThreeWay = (
         ...(mergedUnset.length > 0 ? { unset: mergedUnset.sort() } : {}),
       };
 
-      if (!isEmptyPropDelta(finalDelta)) {
+      if (!isEmptyRecordPropDelta(finalDelta)) {
         outSteps.push({
           action: 'patch',
           delta: finalDelta,
@@ -850,11 +897,12 @@ const buildNetRecordFieldDelta = (
   branchFields: ReadonlyMap<string, FieldOpSummary>,
   schema: CompiledEditorSchema,
   recordSet: string
-): V4PropDelta => {
+): V4RecordPropDelta => {
   const set: JsonRecord = {};
   const unset: string[] = [];
   const add: Record<string, unknown[]> = {};
   const remove: Record<string, unknown[]> = {};
+  const increment: Record<string, number> = {};
 
   for (const [field, summary] of [...branchFields.entries()].sort(([a], [b]) =>
     a < b ? -1 : a > b ? 1 : 0
@@ -872,7 +920,9 @@ const buildNetRecordFieldDelta = (
     const pArr = Array.isArray(pVal) ? pVal : isSetField ? [] : null;
     const bArr = Array.isArray(bVal) ? bVal : isSetField ? [] : null;
 
-    if (summary.onlySetOps && baseArr && pArr && bArr) {
+    if (summary.onlyIncrementOps && summary.netIncrement !== 0) {
+      increment[field] = summary.netIncrement;
+    } else if (summary.onlySetOps && baseArr && pArr && bArr) {
       const added = subtractV4SetValues(bArr, baseArr);
       const removed = subtractV4SetValues(baseArr, bArr);
 
@@ -887,6 +937,7 @@ const buildNetRecordFieldDelta = (
 
   return {
     ...(Object.keys(add).length > 0 ? { add } : {}),
+    ...(Object.keys(increment).length > 0 ? { increment } : {}),
     ...(Object.keys(remove).length > 0 ? { remove } : {}),
     ...(Object.keys(set).length > 0 ? { set } : {}),
     ...(unset.length > 0 ? { unset: unset.sort() } : {}),

@@ -13,6 +13,7 @@ import type {
   PropertyJsonOptions,
   PropertyNumberDescriptor,
   PropertyBooleanDescriptor,
+  PropertyCounterDescriptor,
   PropertySetDescriptor,
   PropertySetOptions,
   PropertyStringDescriptor,
@@ -265,6 +266,12 @@ const cloneDescriptorValue = (
       }
       break;
     }
+    case 'counter': {
+      if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+        throw new Error(`${owner} must be a safe integer.`);
+      }
+      break;
+    }
     case 'enum': {
       if (
         typeof value !== 'string' ||
@@ -429,6 +436,9 @@ const defineSet = <
   options: PropertySetOptions<PropertyValueOf<TItemDescriptor>> &
     TOptions = {} as TOptions
 ): PropertySetDescriptor<TItemDescriptor, TOptions> => {
+  if (item.kind === 'counter') {
+    throw new Error('property.set item cannot use kind "counter".');
+  }
   assertPropertyDescriptorValidations(item, 'property.set');
   const { hasDefault } = assertPropertyCommonOptions(options, 'property.set');
 
@@ -591,6 +601,21 @@ export interface PropertyBuilderApi {
   readonly boolean: <const TOptions extends PropertyValueOptions<boolean> = {}>(
     options?: PropertyValueOptions<boolean> & TOptions
   ) => PropertyBooleanDescriptor<TOptions>;
+  /**
+   * Commutative PN-Counter integer field descriptor for mutable `#1` record sets.
+   * Defaults to `default: 0` unless `default`, `required`, or `generate` is specified.
+   */
+  readonly counter: <const TOptions extends PropertyValueOptions<number> = {}>(
+    options?: PropertyValueOptions<number> & TOptions
+  ) => PropertyCounterDescriptor<
+    'default' extends keyof TOptions
+      ? TOptions
+      : 'required' extends keyof TOptions
+        ? TOptions
+        : 'generate' extends keyof TOptions
+          ? TOptions
+          : TOptions & Readonly<{ default: 0 }>
+  >;
   readonly enum: typeof defineEnum;
   readonly json: typeof defineJson;
   readonly number: <const TOptions extends PropertyValueOptions<number> = {}>(
@@ -614,6 +639,20 @@ export const property = Object.freeze({
   boolean: <const TOptions extends PropertyValueOptions<boolean> = {}>(
     options: PropertyValueOptions<boolean> & TOptions = {} as TOptions
   ) => defineValue<boolean, 'boolean', TOptions>('boolean', options),
+  counter: <const TOptions extends PropertyValueOptions<number> = {}>(
+    options: PropertyValueOptions<number> & TOptions = {} as TOptions
+  ) => {
+    const hasExplicitInit =
+      Object.hasOwn(options, 'default') ||
+      options.required === true ||
+      Object.hasOwn(options, 'generate');
+
+    const resolvedOptions: PropertyValueOptions<number> = hasExplicitInit
+      ? options
+      : { ...options, default: 0 };
+
+    return defineValue<number, 'counter', TOptions>('counter', resolvedOptions);
+  },
   enum: defineEnum,
   json: defineJson,
   number: <const TOptions extends PropertyValueOptions<number> = {}>(

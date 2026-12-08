@@ -157,6 +157,7 @@ const setRootImporters = [
 const platePliteBridgePatterns = [
   'packages/platejs/src/authored/AuthoredPlugin.ts',
   'packages/platejs/src/authored/index.ts',
+  'packages/platejs/src/calc/index.ts',
   'packages/platejs/src/compiler/index.tsx',
   'packages/platejs/src/core.tsx',
   'packages/platejs/src/diff/index.ts',

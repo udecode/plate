@@ -308,7 +308,11 @@ const compileRecordFieldMap = (
       continue;
     }
 
-    const descriptor = clonePropertyDescriptor(rawDescriptor, fieldSource);
+    const descriptor = clonePropertyDescriptor(
+      rawDescriptor,
+      fieldSource,
+      true
+    );
 
     compiled.set(
       key,

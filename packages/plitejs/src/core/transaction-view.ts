@@ -116,13 +116,12 @@ import {
   isUnboundV4DocumentChange,
 } from './change/document-change';
 import { cloneJson } from './change/json';
-import { touchedDeltaKeys } from './change/v4/record-steps';
 import {
-  applyPropDeltaToRecord,
-  isEmptyPropDelta,
-  isInternalRecordSet,
-  type V4PropDelta,
-} from './change/v4/types';
+  applyRecordPropDelta,
+  isEmptyRecordPropDelta,
+  touchedRecordDeltaKeys,
+} from './change/v4/record-delta';
+import { isInternalRecordSet, type V4RecordPropDelta } from './change/v4/types';
 import { cloneValue } from './clone';
 import { ContentSlice } from './content-slice';
 import { namesContentRoot } from './content-slice-roots';
@@ -2327,10 +2326,26 @@ export const getUpdateView = <
               );
             }
 
-            const v4Delta = delta as V4PropDelta;
+            const rawDelta = delta as V4RecordPropDelta;
+            const normalizedIncrement: Record<string, number> = {};
 
-            assertNoOverlappingPropDeltaKeys(v4Delta);
-            validateRecordPatchDelta(spec, setName, id, v4Delta);
+            if (rawDelta.increment) {
+              for (const [key, amount] of Object.entries(rawDelta.increment)) {
+                if (amount !== 0) normalizedIncrement[key] = amount;
+              }
+            }
+            const v4Delta: V4RecordPropDelta = {
+              ...(rawDelta.add ? { add: rawDelta.add } : {}),
+              ...(Object.keys(normalizedIncrement).length > 0
+                ? { increment: normalizedIncrement }
+                : {}),
+              ...(rawDelta.remove ? { remove: rawDelta.remove } : {}),
+              ...(rawDelta.set ? { set: rawDelta.set } : {}),
+              ...(rawDelta.unset ? { unset: rawDelta.unset } : {}),
+            };
+
+            assertNoOverlappingPropDeltaKeys(rawDelta);
+            validateRecordPatchDelta(spec, setName, id, rawDelta);
 
             const isSession = spec.scope === 'session';
             const store = isSession
@@ -2344,10 +2359,7 @@ export const getUpdateView = <
               );
             }
 
-            const nextRecord = applyPropDeltaToRecord(current, v4Delta, {
-              allowReservedNodeKeys: true,
-              keepEmptySet: true,
-            });
+            const nextRecord = applyRecordPropDelta(current, v4Delta);
 
             validateRecordAgainstSet(spec, setName, id, nextRecord);
 
@@ -2389,14 +2401,16 @@ export const getUpdateView = <
               ) {
                 refuseWritePolicy('records.patch');
               }
-              for (const key of touchedDeltaKeys(v4Delta)) {
+              for (const key of touchedRecordDeltaKeys(v4Delta)) {
                 if (!isRecordFieldSuggestWritable(spec, key)) {
                   refuseWritePolicy('records.patch');
                 }
               }
             }
 
-            if (isEmptyPropDelta(v4Delta) || beforeText === afterText) return;
+            if (isEmptyRecordPropDelta(v4Delta) || beforeText === afterText) {
+              return;
+            }
 
             const writeId = compiled.elementIdMint.next();
 

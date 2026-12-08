@@ -6,7 +6,7 @@ import type {
 } from '../interfaces/schema';
 import { cloneJson, isRecord, jsonEqual } from './change/json';
 import {
-  type V4PropDelta,
+  type V4RecordPropDelta,
   normalizeV4SetValues,
   isSafeV4Key,
 } from './change/v4/types';
@@ -324,13 +324,23 @@ export const materializeRecordForPut = (
  * `kind: 'set'` for `add`/`remove`, checks field types and `orderField`, and
  * enforces `unknownFields`.
  */
-export const assertNoOverlappingPropDeltaKeys = (delta: V4PropDelta): void => {
+export const assertNoOverlappingPropDeltaKeys = (
+  delta: V4RecordPropDelta
+): void => {
   const seen = new Set<string>();
 
   for (const key of Object.keys(delta.set ?? {})) {
     seen.add(key);
   }
   for (const key of delta.unset ?? []) {
+    if (seen.has(key)) {
+      throw new Error(
+        `Record patch delta cannot specify "${key}" in multiple delta clauses.`
+      );
+    }
+    seen.add(key);
+  }
+  for (const key of Object.keys(delta.increment ?? {})) {
     if (seen.has(key)) {
       throw new Error(
         `Record patch delta cannot specify "${key}" in multiple delta clauses.`
@@ -358,7 +368,7 @@ export const validateRecordPatchDelta = (
   spec: CompiledSchemaRecordSet,
   setName: string,
   id: string,
-  delta: V4PropDelta
+  delta: V4RecordPropDelta
 ): void => {
   assertNoOverlappingPropDeltaKeys(delta);
 
@@ -436,6 +446,35 @@ export const validateRecordPatchDelta = (
 
   checkSetItems('add', delta.add);
   checkSetItems('remove', delta.remove);
+
+  if (delta.increment) {
+    for (const [key, amount] of Object.entries(delta.increment)) {
+      if (!isSafeV4Key(key)) {
+        throw new Error(
+          `Invalid field key "${String(key)}" on record "${id}" in "${setName}".`
+        );
+      }
+      if (typeof amount !== 'number' || !Number.isSafeInteger(amount)) {
+        throw new Error(
+          `Increment for field "${key}" on record "${id}" in "${setName}" must be a safe integer.`
+        );
+      }
+
+      const declared = allFields.get(key);
+
+      if (declared) {
+        if (declared.descriptor.kind !== 'counter') {
+          throw new Error(
+            `Cannot use "increment" on non-counter field "${key}" in record set "${setName}".`
+          );
+        }
+      } else if (hasSchema && spec.unknownFields === 'reject') {
+        throw new Error(
+          `Unknown field "${key}" on record "${id}" in "${setName}".`
+        );
+      }
+    }
+  }
 };
 
 export const isRecordFieldSuggestWritable = (

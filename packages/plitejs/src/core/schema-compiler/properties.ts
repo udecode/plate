@@ -127,10 +127,19 @@ export const canonicalizePropertyValue = (
 
 export const clonePropertyDescriptor = (
   descriptor: PropertyValueDescriptor,
-  source: Source<unknown>
+  source: Source<unknown>,
+  allowCounter = false
 ): PropertyValueDescriptor => {
+  if (descriptor.kind === 'counter' && !allowCounter) {
+    compileFailure(
+      'invalid-property-descriptor',
+      `Schema property at ${source.path} cannot use property.counter() outside record set fields.`,
+      [source],
+      source.path
+    );
+  }
   if (
-    !['boolean', 'enum', 'json', 'number', 'set', 'string'].includes(
+    !['boolean', 'counter', 'enum', 'json', 'number', 'set', 'string'].includes(
       descriptor.kind
     ) ||
     typeof descriptor.omitDefault !== 'boolean' ||
@@ -206,7 +215,7 @@ export const clonePropertyDescriptor = (
         source.path
       );
     }
-    item = clonePropertyDescriptor(getDefined(rawItem), source);
+    item = clonePropertyDescriptor(getDefined(rawItem), source, false);
   } else if (descriptor.kind === 'enum') {
     const rawValues = (
       descriptor as PropertyValueDescriptor & {

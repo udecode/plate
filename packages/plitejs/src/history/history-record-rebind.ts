@@ -8,6 +8,7 @@ import {
   computeRecordWriteIdFromMeta,
   parseRecordSetMemberKey,
   readRecordExpectedKeyWriteId,
+  readRecordFieldBaseWriteId,
   readRecordMeta,
   readRecordWriteId,
   recordMetaKey,
@@ -230,6 +231,50 @@ export const rebindLocalHistoryBranch = <
 
     for (const [key, expected] of Object.entries(step.expectedWriteIds)) {
       if (expected === null) continue;
+      const isIncrementKey = Object.hasOwn(step.delta.increment ?? {}, key);
+
+      if (isIncrementKey) {
+        const baseFieldId = readRecordFieldBaseWriteId(
+          baseRecords,
+          recordSet,
+          id,
+          key
+        );
+        const curFieldId = readRecordFieldBaseWriteId(
+          curRecords,
+          recordSet,
+          id,
+          key
+        );
+
+        if (
+          curFieldId === null ||
+          baseFieldId === curFieldId ||
+          expected !== baseFieldId
+        ) {
+          continue;
+        }
+
+        const counterPrefix = `${key}\u0002`;
+        const curFieldsMap = curMeta.fields ?? {};
+        const hasSurvivingLocalIncrement = Object.entries(curFieldsMap).some(
+          ([mk, mv]) =>
+            mk.startsWith(counterPrefix) && localHistoryWriteIds.has(mv)
+        );
+
+        if (!hasSurvivingLocalIncrement) continue;
+
+        nextExpected[key] = curFieldId;
+        stepChanged = true;
+        anyRebound = true;
+        if (curMeta.fields && Object.hasOwn(curMeta.fields, key)) {
+          nextBaseFields[key] = curMeta.fields[key];
+        } else {
+          nextBaseFields[key] = curFieldId;
+        }
+        continue;
+      }
+
       const baseFieldId = readRecordExpectedKeyWriteId(
         baseRecords,
         recordSet,

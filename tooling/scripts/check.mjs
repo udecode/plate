@@ -2336,6 +2336,28 @@ export const steps = [
     key: [],
   },
   {
+    name: 'calc-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:calc-invariants',
+    light: 'pnpm check:calc-invariants --light',
+    invariant:
+      'PN-Counter and O(writers) OR-Set semilattice laws, V4 record counter TP1 (including record-meta) and drop-wins policy, 3-replica LocalOplog observed-remove and counter convergence, scoped lens ACLs, and CalcGraph range-node compression (>=100x edit work and edge reduction on 50k cells / 100 ranges vs full recompute and uncompressed control, O(N) prefix chaining, 50k iterative chain, IEEE-754 non-drift, dynamic cycle recovery, and cross-doc workspace propagation) hold.',
+    fix: 'Fix packages/plitejs/src/calc/, packages/plitejs/src/core/{crdt-aggregates,record-crdt,change/v4/record-delta,change/v4/record-steps}.ts, or packages/plitejs/src/sync/local/{oplog,oplog-format}.ts; debug with pnpm check:calc-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/calc-invariants.ts',
+      'packages/plitejs/src/calc/',
+      'packages/plitejs/src/core/crdt-aggregates.ts',
+      'packages/plitejs/src/core/record-crdt.ts',
+      'packages/plitejs/src/core/change/v4/record-delta.ts',
+      'packages/plitejs/src/core/change/v4/record-steps.ts',
+      'packages/plitejs/src/sync/local/oplog.ts',
+      'packages/plitejs/src/sync/local/oplog-format.ts',
+      'packages/platejs/src/calc/'
+    ),
+    key: [],
+  },
+  {
     name: 'multi-tab-sync-invariants',
     cores: 2,
     private: true,

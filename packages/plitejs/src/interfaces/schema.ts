@@ -29,6 +29,7 @@ export type EditorSchemaRepairCode =
 
 export type PropertyValueKind =
   | 'boolean'
+  | 'counter'
   | 'enum'
   | 'json'
   | 'number'
@@ -97,6 +98,10 @@ export interface PropertyValueDescriptor<
 export interface PropertyBooleanDescriptor<
   TOptions extends PropertyValueOptions<boolean> | undefined = undefined,
 > extends PropertyValueDescriptor<boolean, 'boolean', TOptions> {}
+/** Safe-integer counter property descriptor for record-set fields with PN-Counter merge semantics. */
+export interface PropertyCounterDescriptor<
+  TOptions extends PropertyValueOptions<number> | undefined = undefined,
+> extends PropertyValueDescriptor<number, 'counter', TOptions> {}
 export interface PropertyEnumDescriptor<
   TValues extends readonly string[] = readonly string[],
   TOptions extends PropertyValueOptions<TValues[number]> | undefined =
@@ -518,6 +523,47 @@ type RecordFieldIsSet<TField> =
     ? true
     : false;
 
+type RecordFieldIsCounter<TField> =
+  RecordFieldDescriptorOf<TField> extends Readonly<{ kind: 'counter' }>
+    ? true
+    : false;
+
+type BaseRecordPatchIncrementMapOf<
+  TFields extends Readonly<Record<string, SchemaRecordField>>,
+> = {
+  [
+    K in keyof TFields as RecordFieldIsCounter<TFields[K]> extends true
+      ? K
+      : never
+  ]?: number;
+};
+
+type MixinCounterFieldsOf<TSpec extends SchemaRecordSet> =
+  TSpec['mixins'] extends Readonly<
+    Record<string, Readonly<Record<string, SchemaRecordField>>>
+  >
+    ? Partial<
+        UnionToIntersection<
+          {
+            [TMixin in keyof TSpec['mixins']]: {
+              [
+                K in keyof TSpec['mixins'][TMixin] as RecordFieldIsCounter<
+                  TSpec['mixins'][TMixin][K]
+                > extends true
+                  ? K
+                  : never
+              ]?: number;
+            };
+          }[keyof TSpec['mixins']]
+        >
+      >
+    : unknown;
+
+type UnknownPreservedCounterFieldsOf<TSpec extends SchemaRecordSet> =
+  TSpec['unknownFields'] extends 'preserve'
+    ? Readonly<Record<string, number | undefined>>
+    : unknown;
+
 type RecordFieldSetItemOf<TField> =
   RecordFieldDescriptorOf<TField> extends Readonly<{
     item: infer TItem extends PropertyValueDescriptor;
@@ -687,6 +733,11 @@ export type RecordPatchDeltaOfSpec<TSpec extends SchemaRecordSet> =
             MixinSetFieldsOf<TSpec> &
             UnknownPreservedSetFieldsOf<TSpec>
         >;
+        increment?: Readonly<
+          BaseRecordPatchIncrementMapOf<TSpec['fields']> &
+            MixinCounterFieldsOf<TSpec> &
+            UnknownPreservedCounterFieldsOf<TSpec>
+        >;
         remove?: Readonly<
           BaseRecordPatchSetFieldMapOf<TSpec['fields']> &
             MixinSetFieldsOf<TSpec> &
@@ -710,6 +761,9 @@ export type RecordPatchDeltaOfSpec<TSpec extends SchemaRecordSet> =
           add?: Readonly<
             MixinSetFieldsOf<TSpec> & UnknownPreservedSetFieldsOf<TSpec>
           >;
+          increment?: Readonly<
+            MixinCounterFieldsOf<TSpec> & UnknownPreservedCounterFieldsOf<TSpec>
+          >;
           remove?: Readonly<
             MixinSetFieldsOf<TSpec> & UnknownPreservedSetFieldsOf<TSpec>
           >;
@@ -724,6 +778,7 @@ export type RecordPatchDeltaOfSpec<TSpec extends SchemaRecordSet> =
         }>
       : Readonly<{
           add?: Readonly<Record<string, readonly EditorJsonValue[]>>;
+          increment?: Readonly<Record<string, number>>;
           remove?: Readonly<Record<string, readonly EditorJsonValue[]>>;
           set?: Readonly<Record<string, EditorJsonValue>>;
           unset?: readonly string[];
