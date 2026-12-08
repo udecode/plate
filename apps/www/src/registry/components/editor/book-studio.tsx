@@ -391,7 +391,7 @@ export function getAdjacentBookTarget(
     return { coverClosed: false, pageIndex: current + 1 };
   }
   if (current === 0) {
-    return { coverClosed: true, pageIndex: 0 };
+    return viewMode === 'scroll' ? null : { coverClosed: true, pageIndex: 0 };
   }
   return { coverClosed: false, pageIndex: current - 1 };
 }
@@ -572,7 +572,7 @@ export function computeBookPageSlices(
   return { chapterPageIndices, slices };
 }
 
-/** O(log P) lookup of the page owning `blockIndex`. */
+/** O(log P) lookup of the page owning `blockIndex`, resilient to empty slices. */
 export function findPageIndexForBlock(
   slices: readonly BookPageSlice[],
   blockIndex: number
@@ -583,13 +583,31 @@ export function findPageIndexForBlock(
   let best = 0;
 
   while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    const slice = slices[mid];
-    if (!slice) break;
-    if (slice.startBlockIndex === -1) {
-      hi = mid - 1;
-      continue;
+    let mid = (lo + hi) >>> 1;
+    let slice = slices[mid];
+
+    if (slice && slice.startBlockIndex === -1) {
+      let left = mid - 1;
+      let right = mid + 1;
+      let probe = -1;
+
+      while (left >= lo || right <= hi) {
+        if (left >= lo && (slices[left]?.startBlockIndex ?? -1) !== -1) {
+          probe = left;
+          break;
+        }
+        if (right <= hi && (slices[right]?.startBlockIndex ?? -1) !== -1) {
+          probe = right;
+          break;
+        }
+        left -= 1;
+        right += 1;
+      }
+      if (probe === -1) break;
+      mid = probe;
+      slice = slices[mid];
     }
+    if (!slice) break;
     if (blockIndex < slice.startBlockIndex) {
       hi = mid - 1;
     } else if (blockIndex > slice.endBlockIndex) {
@@ -874,7 +892,9 @@ function buildRewriteHunk(before: string, after: string): RewriteHunk | null {
   let start = 0;
 
   while (start < before.length && before[start] === after[start]) start += 1;
-  while (start > 0 && !/\s/u.test(before[start - 1] ?? '')) start -= 1;
+  if (start < before.length) {
+    while (start > 0 && !/\s/u.test(before[start - 1] ?? '')) start -= 1;
+  }
 
   let tail = 0;
 
@@ -885,7 +905,9 @@ function buildRewriteHunk(before: string, after: string): RewriteHunk | null {
   ) {
     tail += 1;
   }
-  while (tail > 0 && !/\s/u.test(before.at(-tail) ?? '')) tail -= 1;
+  if (start < before.length - tail) {
+    while (tail > 0 && !/\s/u.test(before.at(-tail) ?? '')) tail -= 1;
+  }
 
   return {
     deleteText: before.slice(start, before.length - tail),
@@ -895,13 +917,17 @@ function buildRewriteHunk(before: string, after: string): RewriteHunk | null {
   };
 }
 
-function decideBookRewrite(editor: PlateEditor, action: 'accept' | 'reject') {
+function decideBookRewrite(
+  editor: PlateEditor,
+  action: 'accept' | 'reject',
+  newBatch = true
+) {
   const change = editor.plugin(AuthoredPlugin).read.change(BOOK_CHANGE_ID);
 
   if (!change) return;
 
   editor.update((tx) => {
-    tx.history.newBatch();
+    if (newBatch) tx.history.newBatch();
     tx.plugin(AuthoredPlugin).decide([{ action, changes: [change] }]);
   });
 }
@@ -961,23 +987,29 @@ function pickRewriteTarget(
   slice: BookPageSlice | undefined,
   preset: BookRewritePreset
 ) {
-  const isParagraph = (index: number) =>
-    (children[index] as { type?: string } | undefined)?.type === 'paragraph';
+  const isProse = (index: number) => {
+    const type = (children[index] as { type?: string } | undefined)?.type;
+
+    return type === 'paragraph' || type === 'blockquote';
+  };
 
   if (preset.matchHint) {
     const hint = preset.matchHint;
-
-    return children.findIndex(
+    const hinted = children.findIndex(
       (node, index) =>
-        isParagraph(index) && extractNodePlainText(node).includes(hint)
+        isProse(index) && extractNodePlainText(node).includes(hint)
     );
+
+    if (hinted !== -1) return hinted;
+
+    return children.findIndex((_, index) => isProse(index));
   }
   if (!slice || slice.startBlockIndex < 0) return -1;
 
   let fallback = -1;
 
   for (let i = slice.startBlockIndex; i <= slice.endBlockIndex; i += 1) {
-    if (!isParagraph(i)) continue;
+    if (!isProse(i)) continue;
     if (fallback < 0) fallback = i;
     if (extractNodePlainText(children[i]).length > 120) return i;
   }
@@ -989,52 +1021,6 @@ type MirrorSource = {
   editable: HTMLElement;
   pages: readonly PageLayoutPage[];
 };
-
-function estimateBlockHeights(nodes: BookDocumentAsset['nodes']): number[] {
-  return nodes.map((node) => {
-    if (node.type === 'heading') return 64;
-    const len = extractNodePlainText(node).length;
-
-    return Math.max(22, Math.ceil(Math.max(1, len) / 46) * 21);
-  });
-}
-
-function estimateBlockTops(
-  nodes: BookDocumentAsset['nodes'],
-  heights: readonly number[],
-  pages: readonly PageLayoutPage[]
-): number[] {
-  if (pages.length === 0) return [];
-  const lastPage = pages.at(-1);
-  const totalSpan = lastPage ? lastPage.top + lastPage.height : 1;
-  const contentH =
-    PAGE_H - BOOK_PAGE_GEOMETRY.margins.top - BOOK_PAGE_GEOMETRY.margins.bottom;
-  const stride = PAGE_H + BOOK_PAGE_GEOMETRY.pageGap;
-
-  let pageIdx = 0;
-  let yInPage = 0;
-  const rawTops = new Array<number>(nodes.length);
-
-  for (let i = 0; i < nodes.length; i += 1) {
-    const node = nodes[i];
-    const h = heights[i] ?? 42;
-
-    if (i > 0 && node?.pageBreakBefore) {
-      pageIdx += 1;
-      yInPage = 0;
-    } else if (yInPage > 0 && yInPage + h > contentH) {
-      pageIdx += 1;
-      yInPage = 0;
-    }
-    rawTops[i] = pageIdx * stride + BOOK_PAGE_GEOMETRY.margins.top + yInPage;
-    yInPage += h;
-  }
-
-  const rawTotal = Math.max(1, (pageIdx + 1) * stride);
-  const ratio = totalSpan / rawTotal;
-
-  return rawTops.map((top) => top * ratio);
-}
 
 function findPageIndexForOffsetTop(
   pages: readonly PageLayoutPage[],
@@ -1125,21 +1111,45 @@ function comparePoints(a: Point, b: Point): number {
 
 function blockCharOffset(block: Element, point: Point): number {
   let total = 0;
-  const leafIndex = point.path[1] ?? 0;
 
-  for (let i = 0; i < block.children.length; i += 1) {
-    const child = block.children[i];
-    const text =
-      child && 'text' in child && typeof child.text === 'string'
-        ? child.text
-        : '';
+  for (const [leaf, relPath] of NodeApi.texts(block)) {
+    const matches =
+      relPath.length === point.path.length - 1 &&
+      relPath.every((part, idx) => part === point.path[idx + 1]);
 
-    if (i === leafIndex) return total + Math.min(point.offset, text.length);
-    total += text.length;
+    if (matches) return total + Math.min(point.offset, leaf.text.length);
+    total += leaf.text.length;
   }
 
   return total;
 }
+
+const isZeroWidthTextNode = (node: Text): boolean =>
+  Boolean(node.parentElement?.closest('[data-editor-zero-width]'));
+
+const visibleTextLength = (text: string): number => {
+  let count = 0;
+
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) !== 0xfe_ff) count += 1;
+  }
+
+  return count;
+};
+
+const visibleIndexToDomOffset = (text: string, visibleIdx: number): number => {
+  if (visibleIdx <= 0) return 0;
+  let seen = 0;
+
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) !== 0xfe_ff) {
+      seen += 1;
+      if (seen === visibleIdx) return i + 1;
+    }
+  }
+
+  return text.length;
+};
 
 function createBlockDomRange(
   blockEl: HTMLElement,
@@ -1155,19 +1165,31 @@ function createBlockDomRange(
   let startOffset = 0;
   let endNode: Text | null = null;
   let endOffset = 0;
+  let lastTextNode: Text | null = null;
   let current = walker.nextNode() as Text | null;
 
   while (current) {
-    const len = current.data.length;
+    if (isZeroWidthTextNode(current)) {
+      current = walker.nextNode() as Text | null;
+      continue;
+    }
+    lastTextNode = current;
+    const len = visibleTextLength(current.data);
     const nextConsumed = consumed + len;
 
     if (!startNode && startChar <= nextConsumed) {
       startNode = current;
-      startOffset = Math.max(0, startChar - consumed);
+      startOffset = visibleIndexToDomOffset(
+        current.data,
+        Math.max(0, startChar - consumed)
+      );
     }
     if (endChar <= nextConsumed) {
       endNode = current;
-      endOffset = Math.max(0, endChar - consumed);
+      endOffset = visibleIndexToDomOffset(
+        current.data,
+        Math.max(0, endChar - consumed)
+      );
       break;
     }
     consumed = nextConsumed;
@@ -1176,8 +1198,10 @@ function createBlockDomRange(
 
   if (!startNode) return null;
   if (!endNode) {
-    endNode = startNode;
-    endOffset = startNode.data.length;
+    const fallback = lastTextNode ?? startNode;
+
+    endNode = fallback;
+    endOffset = fallback.data.length;
   }
   const range = blockEl.ownerDocument.createRange();
 
@@ -1330,12 +1354,22 @@ function resolvePointInBlocksContainer(
     let found = false;
 
     while (current) {
+      if (isZeroWidthTextNode(current)) {
+        if (current === pos.node) {
+          found = true;
+          break;
+        }
+        current = walker.nextNode() as Text | null;
+        continue;
+      }
       if (current === pos.node) {
-        charOffset += Math.min(pos.offset, current.data.length);
+        charOffset += visibleTextLength(
+          current.data.slice(0, Math.min(pos.offset, current.data.length))
+        );
         found = true;
         break;
       }
-      charOffset += current.data.length;
+      charOffset += visibleTextLength(current.data);
       current = walker.nextNode() as Text | null;
     }
 
@@ -1344,7 +1378,7 @@ function resolvePointInBlocksContainer(
 
       before.selectNodeContents(bestBlock);
       before.setEnd(pos.node, pos.offset);
-      charOffset = before.toString().length;
+      charOffset = visibleTextLength(before.toString());
     }
   } else if (clientX >= bestRect.right - 2) {
     charOffset = plainText.length;
@@ -1367,12 +1401,20 @@ type RenderFace = (
 ) => React.ReactNode;
 
 function MirrorSelectionHighlight({
+  editorFocused,
   hostRef,
+  measureRef,
+  pageIndex,
   scale,
+  slice,
   version,
 }: {
+  editorFocused: boolean;
   hostRef: React.RefObject<HTMLDivElement | null>;
+  measureRef: React.RefObject<(() => void) | null>;
+  pageIndex: number;
   scale: number;
+  slice: BookPageSlice | undefined;
   version: number;
 }) {
   const editor = useEditor();
@@ -1381,11 +1423,12 @@ function MirrorSelectionHighlight({
     ReadonlyArray<{ height: number; left: number; top: number; width: number }>
   >([]);
 
-  React.useLayoutEffect(() => {
+  const computeRects = React.useEffectEvent(() => {
     const host = hostRef.current;
 
     if (
       !host ||
+      !editorFocused ||
       !selection ||
       comparePoints(selection.anchor, selection.focus) === 0
     ) {
@@ -1451,7 +1494,16 @@ function MirrorSelectionHighlight({
     }
 
     setRects(next);
-  }, [editor, hostRef, scale, selection, version]);
+  });
+
+  React.useLayoutEffect(() => {
+    measureRef.current = computeRects;
+    computeRects();
+
+    return () => {
+      if (measureRef.current === computeRects) measureRef.current = null;
+    };
+  }, [editorFocused, measureRef, pageIndex, scale, selection, slice, version]);
 
   if (rects.length === 0) return null;
 
@@ -1478,19 +1530,24 @@ function MirrorSelectionHighlight({
 }
 
 function PageMirror({
+  editorFocused = false,
   interactive = false,
+  pageIndex,
   scale = 1,
   slice,
   source,
   version,
 }: {
+  editorFocused?: boolean;
   interactive?: boolean;
+  pageIndex: number;
   scale?: number;
   slice: BookPageSlice | undefined;
   source: React.RefObject<MirrorSource | null>;
   version: number;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
+  const measureSelectionRef = React.useRef<(() => void) | null>(null);
 
   React.useLayoutEffect(() => {
     const host = ref.current;
@@ -1499,7 +1556,8 @@ function PageMirror({
     host.replaceChildren(
       ...(source.current && slice ? cloneBookPage(source.current, slice) : [])
     );
-  }, [slice, source, version]);
+    measureSelectionRef.current?.();
+  }, [pageIndex, slice, source, version]);
 
   return (
     <>
@@ -1516,8 +1574,12 @@ function PageMirror({
       />
       {interactive && (
         <MirrorSelectionHighlight
+          editorFocused={editorFocused}
           hostRef={ref}
+          measureRef={measureSelectionRef}
+          pageIndex={pageIndex}
           scale={scale}
+          slice={slice}
           version={version}
         />
       )}
@@ -1609,7 +1671,7 @@ function Bookplate({
               <PlateAiIcon /> Rewrite Page 1 & watch reflow
             </Button>
             <Button
-              className="rounded-full text-(--book-muted) hover:bg-black/5 hover:text-(--book-ink)"
+              className="rounded-full text-(--book-muted) hover:bg-(--book-ink)/8 hover:text-(--book-ink)"
               disabled={loading}
               size="sm"
               variant="ghost"
@@ -1656,6 +1718,9 @@ function useSettleAnimation(
     frameCbRef.current = onFrame;
   });
 
+  const cancel = () => {
+    cancelAnimationFrame(frameRef.current);
+  };
   const set = (value: number) => {
     progressRef.current = value;
     frameCbRef.current(value);
@@ -1678,7 +1743,7 @@ function useSettleAnimation(
 
   React.useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
-  return { animateTo, progressRef, set };
+  return { animateTo, cancel, progressRef, set };
 }
 
 /** Tracks one pointer drag and releases into a commit-or-snap-back animation. */
@@ -1715,30 +1780,36 @@ function trackDrag(
     cleanup();
     const value = readProgress();
     const forward = startProgress < 0.5;
+    const freshVelocity = performance.now() - lastTime <= 120 ? velocity : 0;
 
     if (!moved) {
       onRelease(true);
     } else if (forward) {
       onRelease(
         value > BOOK_DRAG_COMMIT_THRESHOLD ||
-          velocity > BOOK_DRAG_VELOCITY_THRESHOLD
+          freshVelocity > BOOK_DRAG_VELOCITY_THRESHOLD
       );
     } else {
       onRelease(
         value > 1 - BOOK_DRAG_COMMIT_THRESHOLD &&
-          velocity > -BOOK_DRAG_VELOCITY_THRESHOLD
+          freshVelocity > -BOOK_DRAG_VELOCITY_THRESHOLD
       );
     }
+  };
+  const onCancel = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return;
+    cleanup();
+    onRelease(false);
   };
   const cleanup = () => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', up);
+    window.removeEventListener('pointercancel', onCancel);
   };
 
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
-  window.addEventListener('pointercancel', up);
+  window.addEventListener('pointercancel', onCancel);
 
   return cleanup;
 }
@@ -1869,7 +1940,7 @@ function TurnLayer({
 
   return (
     <div
-      className="pointer-events-none absolute inset-0 z-30"
+      className="pointer-events-none absolute inset-0 z-30 print:hidden"
       data-slot="book-turn"
       style={{ perspective: `${BOOK_3D_PERSPECTIVE_PX}px` }}
     >
@@ -1933,6 +2004,7 @@ function CoverLayer({
   asset,
   bookRef,
   mode,
+  onOpenStart,
   onSettle,
   scale,
   spread,
@@ -1940,6 +2012,7 @@ function CoverLayer({
   asset: BookDocumentAsset;
   bookRef: React.RefObject<HTMLDivElement | null>;
   mode: CoverMode;
+  onOpenStart?: () => void;
   onSettle: (open: boolean) => void;
   scale: number;
   spread: boolean;
@@ -1949,11 +2022,12 @@ function CoverLayer({
   const coverBtnRef = React.useRef<HTMLButtonElement>(null);
   const sheenRef = React.useRef<HTMLSpanElement>(null);
   const tiltRef = React.useRef({ x: 0, y: 0 });
+  const draggingRef = React.useRef(false);
   const dragCleanup = React.useRef<(() => void) | null>(null);
 
   const applyCoverPose = (value: number) => {
     const pose = sampleBookCover3D(value);
-    const resting = mode === 'closed' && value === 0;
+    const resting = mode === 'closed' && value === 0 && !draggingRef.current;
     const tilt = resting ? tiltRef.current : { x: 0, y: 0 };
 
     bookRef.current?.style.setProperty(
@@ -1972,7 +2046,7 @@ function CoverLayer({
     }
   };
 
-  const { animateTo, progressRef, set } = useSettleAnimation(
+  const { animateTo, cancel, progressRef, set } = useSettleAnimation(
     initialProgress,
     onSettle,
     applyCoverPose
@@ -1991,7 +2065,7 @@ function CoverLayer({
 
   return (
     <div
-      className="absolute inset-y-0 z-40"
+      className="absolute inset-y-0 z-40 print:hidden"
       data-slot="book-cover"
       style={{
         left: spread ? PAGE_W : 0,
@@ -2018,28 +2092,44 @@ function CoverLayer({
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
+            onOpenStart?.();
             animateTo(1);
           }
         }}
         onPointerDown={(event) => {
-          if (mode !== 'closed') return;
+          if (mode !== 'closed' || event.button !== 0) return;
           event.preventDefault();
+          dragCleanup.current?.();
+          cancel();
+          draggingRef.current = true;
+          tiltRef.current = { x: 0, y: 0 };
+          onOpenStart?.();
           const startX = event.clientX;
 
           dragCleanup.current = trackDrag(
             event.pointerId,
             (clientX) => clamp01((startX - clientX) / (PAGE_W * scale * 1.3)),
             set,
-            (commit) => animateTo(commit ? 1 : 0),
+            (commit) => {
+              draggingRef.current = false;
+              animateTo(commit ? 1 : 0);
+            },
             () => progressRef.current
           );
         }}
         onPointerLeave={() => {
+          if (draggingRef.current) return;
           tiltRef.current = { x: 0, y: 0 };
           applyCoverPose(progressRef.current);
         }}
         onPointerMove={(event) => {
-          if (mode !== 'closed' || progressRef.current !== 0) return;
+          if (
+            mode !== 'closed' ||
+            draggingRef.current ||
+            progressRef.current !== 0
+          ) {
+            return;
+          }
           const rect = event.currentTarget.getBoundingClientRect();
 
           tiltRef.current = {
@@ -2080,7 +2170,7 @@ function CoverLayer({
           {spread ? (
             <Bookplate asset={asset} loading={false} />
           ) : (
-            <span className="absolute inset-0 bg-[#e9e1cf]" />
+            <span className="absolute inset-0 bg-(--book-paper)" />
           )}
         </span>
       </button>
@@ -2089,12 +2179,14 @@ function CoverLayer({
 }
 
 function PageStack({
+  disabled = false,
   layers,
   onScrub,
   pageCount,
   side,
   width,
 }: {
+  disabled?: boolean;
   layers: number;
   onScrub: (delta: number) => void;
   pageCount: number;
@@ -2107,7 +2199,8 @@ function PageStack({
     <div
       aria-hidden
       className={cn(
-        'absolute top-1 bottom-1 cursor-ns-resize touch-none shadow-[0_6px_14px_rgb(0_0_0/0.14)]',
+        'absolute top-1 bottom-1 touch-none shadow-[0_6px_14px_rgb(0_0_0/0.14)] print:hidden',
+        disabled ? 'pointer-events-none' : 'cursor-ns-resize',
         side === 'left' ? 'rounded-s-[3px]' : 'rounded-e-[3px]'
       )}
       style={{
@@ -2116,28 +2209,47 @@ function PageStack({
         width,
       }}
       onPointerDown={(event) => {
+        if (disabled || event.button !== 0) return;
         event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
+        const { pointerId } = event;
+        const target = event.currentTarget;
+
+        target.setPointerCapture(pointerId);
         const startY = event.clientY;
 
         setDelta(0);
-        const move = (moveEvent: PointerEvent) =>
+        const move = (moveEvent: PointerEvent) => {
+          if (moveEvent.pointerId !== pointerId) return;
           setDelta(Math.round((moveEvent.clientY - startY) / 3));
-        const target = event.currentTarget;
-        const up = (upEvent: PointerEvent) => {
+        };
+        const cleanup = () => {
           target.removeEventListener('pointermove', move);
           target.removeEventListener('pointerup', up);
+          target.removeEventListener('pointercancel', cancel);
+          target.removeEventListener('lostpointercapture', cancel);
           setDelta(null);
-          onScrub(Math.round((upEvent.clientY - startY) / 3));
+        };
+        const cancel = (cancelEvent: PointerEvent) => {
+          if (cancelEvent.pointerId !== pointerId) return;
+          cleanup();
+        };
+        const up = (upEvent: PointerEvent) => {
+          if (upEvent.pointerId !== pointerId) return;
+          const amount = Math.round((upEvent.clientY - startY) / 3);
+
+          cleanup();
+          if (amount !== 0) onScrub(amount);
         };
 
         target.addEventListener('pointermove', move);
         target.addEventListener('pointerup', up);
+        target.addEventListener('pointercancel', cancel);
+        target.addEventListener('lostpointercapture', cancel);
       }}
     >
       {delta !== null && delta !== 0 && (
         <span className="absolute top-1/2 left-1/2 -translate-1/2 rounded-full bg-foreground px-2 py-0.5 font-sans text-[11px] whitespace-nowrap text-background tabular-nums">
-          {`${delta > 0 ? '+' : ''}${Math.max(-pageCount, delta)} pp.`}
+          {`${delta > 0 ? '+' : ''}${Math.min(pageCount, Math.max(-pageCount, delta))} pp.`}
         </span>
       )}
     </div>
@@ -2148,6 +2260,7 @@ function ForeEdgeScrubber({
   activePage,
   chapters,
   chapterPageIndices,
+  dark = false,
   describePage,
   onCommit,
   pageCount,
@@ -2155,6 +2268,7 @@ function ForeEdgeScrubber({
   activePage: number;
   chapterPageIndices: readonly number[];
   chapters: readonly BookChapterMeta[];
+  dark?: boolean;
   describePage: (pageIndex: number) => { text: string; title: string };
   onCommit: (pageIndex: number) => void;
   pageCount: number;
@@ -2173,7 +2287,9 @@ function ForeEdgeScrubber({
 
   const read = (event: React.PointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    const ratio = clamp01((event.clientX - rect.left) / rect.width);
+    const inset = Math.min(8, rect.width * 0.02);
+    const span = Math.max(1, rect.width - inset * 2);
+    const ratio = clamp01((event.clientX - (rect.left + inset)) / span);
 
     return {
       page: resolveScrubberPageIndex(ratio, pageCount),
@@ -2188,14 +2304,32 @@ function ForeEdgeScrubber({
         aria-valuemax={pageCount}
         aria-valuemin={1}
         aria-valuenow={activePage + 1}
-        className="group relative h-6 cursor-ew-resize touch-none rounded-[3px] bg-(--book-paper) bg-[repeating-linear-gradient(90deg,var(--book-edge)_0_1px,transparent_1px_3px)] shadow-[inset_0_1px_2px_rgb(0_0_0/0.12),0_1px_0_rgb(255_255_255/0.5)]"
+        className={cn(
+          'group relative h-6 cursor-ew-resize touch-none rounded-[3px] bg-(--book-paper) bg-[repeating-linear-gradient(90deg,var(--book-edge)_0_1px,transparent_1px_3px)]',
+          dark
+            ? 'shadow-[inset_0_1px_2px_rgb(0_0_0/0.45),0_1px_0_rgb(255_255_255/0.06)]'
+            : 'shadow-[inset_0_1px_2px_rgb(0_0_0/0.12),0_1px_0_rgb(255_255_255/0.5)]'
+        )}
         role="slider"
         tabIndex={0}
         onKeyDown={(event) => {
-          if (event.key === 'ArrowRight') onCommit(activePage + 1);
-          if (event.key === 'ArrowLeft') onCommit(activePage - 1);
+          if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            onCommit(activePage + 1);
+          } else if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            onCommit(activePage - 1);
+          } else if (event.key === 'Home') {
+            event.preventDefault();
+            onCommit(0);
+          } else if (event.key === 'End') {
+            event.preventDefault();
+            onCommit(pageCount - 1);
+          }
         }}
+        onPointerCancel={() => setScrub(null)}
         onPointerDown={(event) => {
+          if (event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           setScrub(read(event));
         }}
@@ -2205,6 +2339,7 @@ function ForeEdgeScrubber({
           }
         }}
         onPointerUp={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
           const next = read(event);
 
           setScrub(null);
@@ -2212,7 +2347,12 @@ function ForeEdgeScrubber({
         }}
       >
         <div
-          className="absolute inset-y-0 left-0 rounded-s-[3px] bg-linear-to-r from-black/[0.04] to-black/[0.09]"
+          className={cn(
+            'absolute inset-y-0 left-0 rounded-s-[3px] bg-linear-to-r',
+            dark
+              ? 'from-white/[0.05] to-white/[0.12]'
+              : 'from-black/[0.04] to-black/[0.09]'
+          )}
           style={{ width: `${thumb}%` }}
         />
         {ticks.map((tick) => (
@@ -2229,7 +2369,10 @@ function ForeEdgeScrubber({
       </div>
       {scrub && preview && (
         <div
-          className="pointer-events-none absolute bottom-full mb-2 w-64 -translate-x-1/2 rounded-lg border bg-popover px-3 py-2 text-popover-foreground shadow-lg"
+          className={cn(
+            'pointer-events-none absolute bottom-full mb-2 w-64 -translate-x-1/2 rounded-lg border bg-popover px-3 py-2 text-popover-foreground shadow-lg',
+            dark && 'dark'
+          )}
           style={{
             left: `clamp(8rem, ${scrub.percent}%, calc(100% - 8rem))`,
           }}
@@ -2252,6 +2395,67 @@ type FindMatch = {
   snippet: [string, string, string];
 };
 
+function findBookMatches(
+  editor: PlateEditor,
+  value: ReturnType<PlateEditor['read']['value']>,
+  query: string,
+  limit = 60
+): { matches: FindMatch[]; needleLength: number; total: number } {
+  const needle = query.trim().toLowerCase();
+
+  if (needle.length < 2) return { matches: [], needleLength: 0, total: 0 };
+
+  const authoredRead = editor.plugin(AuthoredPlugin).read;
+  const matches: FindMatch[] = [];
+  let total = 0;
+
+  valueChildren(value).forEach((node, blockIndex) => {
+    if (!ElementApi.isElement(node)) return;
+
+    let visibleText = '';
+    const offsetMap: number[] = [];
+    let fullOffset = 0;
+
+    for (const [leaf] of NodeApi.texts(node)) {
+      const isDeleted = authoredRead
+        .reviewOf(leaf)
+        .marks.some((mark) => mark.kind === 'delete');
+
+      if (!isDeleted) {
+        for (let i = 0; i < leaf.text.length; i += 1) {
+          offsetMap.push(fullOffset + i);
+        }
+        visibleText += leaf.text;
+      }
+      fullOffset += leaf.text.length;
+    }
+
+    const lower = visibleText.toLowerCase();
+    let visOffset = lower.indexOf(needle);
+
+    while (visOffset >= 0) {
+      total += 1;
+      if (matches.length < limit) {
+        matches.push({
+          blockIndex,
+          offset: offsetMap[visOffset] ?? visOffset,
+          snippet: [
+            visibleText.slice(Math.max(0, visOffset - 48), visOffset),
+            visibleText.slice(visOffset, visOffset + needle.length),
+            visibleText.slice(
+              visOffset + needle.length,
+              visOffset + needle.length + 64
+            ),
+          ],
+        });
+      }
+      visOffset = lower.indexOf(needle, visOffset + needle.length);
+    }
+  });
+
+  return { matches, needleLength: needle.length, total };
+}
+
 function FindResults({
   onPick,
   pageOf,
@@ -2261,38 +2465,12 @@ function FindResults({
   pageOf: (blockIndex: number) => { page: number; title: string };
   query: string;
 }) {
-  const value = useEditorSelector((current) => current.read.value(), {
-    dependsOn: 'document',
-  });
-  const needle = query.trim().toLowerCase();
-  const matches: FindMatch[] = [];
-  let total = 0;
+  const { matches, needleLength, total } = useEditorSelector(
+    (current) => findBookMatches(current, current.read.value(), query),
+    { dependsOn: 'document' }
+  );
 
-  if (needle.length >= 2) {
-    valueChildren(value).forEach((node, blockIndex) => {
-      const text = extractNodePlainText(node);
-      const lower = text.toLowerCase();
-      let offset = lower.indexOf(needle);
-
-      while (offset >= 0) {
-        total += 1;
-        if (matches.length < 60) {
-          matches.push({
-            blockIndex,
-            offset,
-            snippet: [
-              text.slice(Math.max(0, offset - 48), offset),
-              text.slice(offset, offset + needle.length),
-              text.slice(offset + needle.length, offset + needle.length + 64),
-            ],
-          });
-        }
-        offset = lower.indexOf(needle, offset + needle.length);
-      }
-    });
-  }
-
-  if (needle.length < 2) {
+  if (needleLength < 2) {
     return (
       <p className="px-3 py-6 text-center text-xs text-muted-foreground">
         Search all 61 chapters of the live document.
@@ -2316,7 +2494,7 @@ function FindResults({
               className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
               key={`${match.blockIndex}:${match.offset}`}
               type="button"
-              onClick={() => onPick(match, needle.length)}
+              onClick={() => onPick(match, needleLength)}
             >
               <span className="block text-xs text-muted-foreground tabular-nums">
                 {`${where.title} · p. ${where.page + 1}`}
@@ -2371,11 +2549,21 @@ function BookReader({
   const partnerRef = React.useRef<HTMLDivElement>(null);
   const sourceRef = React.useRef<MirrorSource | null>(null);
   const offsetRef = React.useRef(0);
+  const fitZoomRef = React.useRef(1);
   const expectedTopRef = React.useRef(0);
   const isMouseSelectingRef = React.useRef(false);
   const dragCleanupRef = React.useRef<(() => void) | null>(null);
   const lastCaretPageRef = React.useRef(-1);
   const turnIdRef = React.useRef(0);
+  const docEditTimeRef = React.useRef(0);
+  const pulseTimerRef = React.useRef(0);
+  const scrollRafRef = React.useRef(0);
+  const pendingBlockJumpRef = React.useRef<{
+    attempts: number;
+    blockIndex: number;
+    selectLength?: number;
+    selectOffset?: number;
+  } | null>(null);
 
   const [themeId, setThemeId] = React.useState<BookPaperThemeId>('archival');
   const [preferredMode, setPreferredMode] =
@@ -2384,6 +2572,9 @@ function BookReader({
   const [activePageRaw, setActivePage] = React.useState(0);
   const [turn, setTurn] = React.useState<TurnSpec | null>(null);
   const [coverMode, setCoverMode] = React.useState<CoverMode | null>(null);
+  const [coverOpening, setCoverOpening] = React.useState(false);
+  const [editorFocused, setEditorFocused] = React.useState(false);
+  const [printing, setPrinting] = React.useState(false);
   const [geometry, setGeometry] = React.useState<BookGeometry>({
     chapterPageIndices: [],
     slices: [],
@@ -2398,7 +2589,11 @@ function BookReader({
   const [findQuery, setFindQuery] = React.useState('');
   const [jumpOpen, setJumpOpen] = React.useState(false);
   const [rewriteOpen, setRewriteOpen] = React.useState(false);
+  const [exportOpen, setExportOpen] = React.useState(false);
 
+  const dark = themeId === 'night';
+  const anyOverlayOpen =
+    findOpen || tocOpen || jumpOpen || rewriteOpen || exportOpen;
   const deferredQuery = React.useDeferredValue(findQuery);
   const theme = getBookPaperTheme(themeId);
   const pageCount = Math.max(1, layout?.pageCount ?? 1);
@@ -2411,6 +2606,11 @@ function BookReader({
       : preferredMode;
   const paged = mode !== 'scroll';
   const spread = mode === 'spread';
+  const pagedRef = React.useRef(paged);
+
+  React.useLayoutEffect(() => {
+    pagedRef.current = paged;
+  }, [paged]);
   const { chapterPageIndices, slices } = geometry;
   const openingPages = React.useMemo(
     () => new Set(chapterPageIndices),
@@ -2427,7 +2627,7 @@ function BookReader({
   const stacks = getBookStackThickness(activePage, pageCount);
   const pagesWidth = spread ? PAGE_W * 2 : PAGE_W;
   const scale =
-    stage.width > 0
+    stage.width > 0 && stage.height > 0
       ? Math.max(
           0.3,
           Math.min(
@@ -2439,15 +2639,50 @@ function BookReader({
       : 1;
   const chapterTitleFor = (pageIndex: number) =>
     slices[pageIndex]?.chapterTitle ?? 'Chapter I';
-  const blockPreviews = React.useMemo(
-    () => asset.nodes.map((node) => extractNodePlainText(node).slice(0, 160)),
-    [asset]
-  );
-  const blockHeightHints = React.useMemo(
-    () => estimateBlockHeights(asset.nodes),
-    [asset]
+  const liveChaptersRef = React.useRef<readonly BookChapterMeta[]>(
+    asset.chapters
   );
   const measureFrameRef = React.useRef(0);
+
+  React.useEffect(() => {
+    const onBeforePrint = () => setPrinting(true);
+    const onAfterPrint = () => setPrinting(false);
+
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const frame = frameRef.current;
+
+    if (!frame) return undefined;
+    const onFocusIn = () => setEditorFocused(true);
+    const onFocusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget;
+
+      if (next instanceof Node && frame.contains(next)) return;
+      setEditorFocused(false);
+    };
+
+    frame.addEventListener('focusin', onFocusIn);
+    frame.addEventListener('focusout', onFocusOut);
+
+    return () => {
+      frame.removeEventListener('focusin', onFocusIn);
+      frame.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (paged) cancelAnimationFrame(scrollRafRef.current);
+
+    return () => cancelAnimationFrame(scrollRafRef.current);
+  }, [paged]);
 
   React.useLayoutEffect(() => {
     const element = stageRef.current;
@@ -2477,21 +2712,43 @@ function BookReader({
       '[data-editor-paged-id]'
     );
 
-    if (!frame || !editable || !layout) return;
+    if (!frame || !editable || !layout || layout.pages.length === 0) return;
 
-    const blockTops = estimateBlockTops(
-      asset.nodes,
-      blockHeightHints,
-      layout.pages
+    const liveNodes = valueChildren(editor.read.value());
+    const liveCount = liveNodes.length;
+    const livePreviews = liveNodes.map((node) =>
+      extractNodePlainText(node).slice(0, 160)
     );
+
+    // Track live chapter heading block indices so Enter/Backspace never shifts TOC or headers.
+    const headingIndices: number[] = [];
+
+    for (let i = 0; i < liveCount; i += 1) {
+      const node = liveNodes[i] as { type?: string } | undefined;
+
+      if (node?.type === 'heading') headingIndices.push(i);
+    }
+    const liveChapters: readonly BookChapterMeta[] =
+      headingIndices.length === asset.chapters.length
+        ? asset.chapters.map((chapter, idx) => ({
+            ...chapter,
+            blockIndex: headingIndices[idx] ?? chapter.blockIndex,
+          }))
+        : asset.chapters;
+
+    liveChaptersRef.current = liveChapters;
+
+    const lastPage = layout.pages.at(-1);
+    const totalSpan = lastPage ? lastPage.top + lastPage.height : 1;
     const mountedBlocks = Array.from(editable.children).filter(
       (child): child is HTMLElement =>
         child instanceof HTMLElement && child.dataset.editorNode === 'element'
     );
+    const measured = new Map<number, number>();
 
-    if (mountedBlocks.length === asset.nodes.length) {
+    if (mountedBlocks.length === liveCount) {
       for (let i = 0; i < mountedBlocks.length; i += 1) {
-        blockTops[i] = mountedBlocks[i]?.offsetTop ?? blockTops[i] ?? 0;
+        measured.set(i, mountedBlocks[i]?.offsetTop ?? 0);
       }
     } else {
       for (const block of mountedBlocks) {
@@ -2503,19 +2760,81 @@ function BookReader({
           : null;
         const idx = path?.[0];
 
-        if (typeof idx === 'number' && idx >= 0 && idx < blockTops.length) {
-          blockTops[idx] = block.offsetTop;
+        if (typeof idx === 'number' && idx >= 0 && idx < liveCount) {
+          measured.set(idx, block.offsetTop);
         }
+      }
+    }
+
+    // Piecewise-linear interpolation between mounted anchors guarantees strictly monotone blockTops.
+    const anchors: Array<{ idx: number; top: number }> = [
+      { idx: 0, top: measured.get(0) ?? BOOK_PAGE_GEOMETRY.margins.top },
+    ];
+    const sortedMeasured = Array.from(measured.entries()).sort(
+      (a, b) => a[0] - b[0]
+    );
+
+    for (const [idx, top] of sortedMeasured) {
+      if (idx === 0) continue;
+      const prev = anchors.at(-1);
+
+      anchors.push({ idx, top: prev ? Math.max(prev.top, top) : top });
+    }
+    if ((anchors.at(-1)?.idx ?? 0) < liveCount) {
+      const prev = anchors.at(-1);
+
+      anchors.push({
+        idx: liveCount,
+        top: prev ? Math.max(prev.top, totalSpan) : totalSpan,
+      });
+    }
+
+    const blockTops = new Array<number>(liveCount);
+    let anchorCursor = 0;
+
+    for (let i = 0; i < liveCount; i += 1) {
+      while (
+        anchorCursor + 1 < anchors.length &&
+        (anchors[anchorCursor + 1]?.idx ?? liveCount) <= i
+      ) {
+        anchorCursor += 1;
+      }
+      const a0 = anchors[anchorCursor];
+      const a1 = anchors[anchorCursor + 1];
+
+      if (!a0) {
+        blockTops[i] = 0;
+      } else if (!a1 || a1.idx <= a0.idx) {
+        blockTops[i] = a0.top;
+      } else {
+        const t = (i - a0.idx) / (a1.idx - a0.idx);
+
+        blockTops[i] = a0.top + (a1.top - a0.top) * t;
       }
     }
 
     const next = computeBookPageSlices(
       blockTops,
       layout.pages,
-      asset.chapters,
-      blockPreviews
+      liveChapters,
+      livePreviews
     );
-    offsetRef.current = paged ? 0 : editable.offsetTop;
+
+    if (paged) {
+      offsetRef.current = 0;
+      fitZoomRef.current = 1;
+    } else {
+      const frameRect = frame.getBoundingClientRect();
+      const editRect = editable.getBoundingClientRect();
+      const rawOffset = editRect.top - frameRect.top + frame.scrollTop;
+
+      offsetRef.current = Number.isFinite(rawOffset) ? rawOffset : 0;
+      fitZoomRef.current =
+        editable.offsetWidth > 0 && editRect.width > 0
+          ? editRect.width / editable.offsetWidth
+          : 1;
+    }
+
     sourceRef.current = { editable, pages: layout.pages };
     setGeometry((prev) => {
       const sameChapters =
@@ -2532,6 +2851,95 @@ function BookReader({
         version: prev.version + 1,
       };
     });
+
+    // Converge cross-book block jumps (Darcy, TOC, Find) onto the exact mounted page without overwriting returnTo.
+    const pendingJump = coverMode ? null : pendingBlockJumpRef.current;
+
+    if (pendingJump) {
+      const targetKey = editor.read((state) =>
+        state.key([pendingJump.blockIndex])
+      );
+      const targetEl = targetKey
+        ? editable.querySelector<HTMLElement>(
+            `[data-editor-node-key="${targetKey}"]`
+          )
+        : null;
+
+      if (targetEl) {
+        const exactPage = findPageIndexForOffsetTop(
+          layout.pages,
+          targetEl.offsetTop
+        );
+
+        if (exactPage !== activePage) {
+          pendingBlockJumpRef.current =
+            pendingJump.attempts > 1
+              ? { ...pendingJump, attempts: pendingJump.attempts - 1 }
+              : null;
+          setTurn(null);
+          setActivePage(exactPage);
+          if (!paged) {
+            const targetBound = layout.pages[exactPage];
+
+            if (targetBound) {
+              frame.scrollTo({
+                top:
+                  offsetRef.current + targetBound.top * fitZoomRef.current - 16,
+              });
+            }
+          }
+        } else {
+          pendingBlockJumpRef.current = null;
+          if (
+            pendingJump.selectOffset !== undefined &&
+            pendingJump.selectLength !== undefined
+          ) {
+            const block = liveNodes[pendingJump.blockIndex];
+
+            if (block && ElementApi.isElement(block)) {
+              const anchor = blockPoint(
+                block,
+                pendingJump.blockIndex,
+                pendingJump.selectOffset
+              );
+              const focus = blockPoint(
+                block,
+                pendingJump.blockIndex,
+                pendingJump.selectOffset + pendingJump.selectLength
+              );
+
+              if (anchor && focus) {
+                editor.update((tx) => {
+                  tx.selection.set({ anchor, focus });
+                });
+                editor.api.dom.focus();
+              }
+            }
+          }
+        }
+      } else if (pendingJump.attempts > 1) {
+        const estimated = findPageIndexForBlock(
+          next.slices,
+          pendingJump.blockIndex
+        );
+
+        pendingBlockJumpRef.current = {
+          ...pendingJump,
+          attempts: pendingJump.attempts - 1,
+        };
+        if (estimated !== activePage) {
+          setTurn(null);
+          setActivePage(estimated);
+        } else {
+          cancelAnimationFrame(measureFrameRef.current);
+          measureFrameRef.current = requestAnimationFrame(() =>
+            measureRef.current()
+          );
+        }
+      } else {
+        pendingBlockJumpRef.current = null;
+      }
+    }
   };
 
   React.useLayoutEffect(() => {
@@ -2559,7 +2967,13 @@ function BookReader({
     frame.scrollTop = expectedTopRef.current;
   }, [activePage, geometry, layout, liveLeft, paged]);
 
-  React.useEffect(() => () => dragCleanupRef.current?.(), []);
+  React.useEffect(
+    () => () => {
+      dragCleanupRef.current?.();
+      window.clearTimeout(pulseTimerRef.current);
+    },
+    []
+  );
 
   const previousCount = React.useRef({ page: activePage, total: pageCount });
 
@@ -2567,19 +2981,21 @@ function BookReader({
     const before = previousCount.current;
 
     previousCount.current = { page: activePage, total: pageCount };
+    const editedRecently = performance.now() - docEditTimeRef.current < 2500;
+
     if (
       loading ||
       !canUndo ||
+      !editedRecently ||
       before.page !== activePage ||
       before.total === pageCount ||
       before.total <= 1
     ) {
-      return undefined;
+      return;
     }
     setPulse({ from: before.total, to: pageCount });
-    const timer = window.setTimeout(() => setPulse(null), 2200);
-
-    return () => window.clearTimeout(timer);
+    window.clearTimeout(pulseTimerRef.current);
+    pulseTimerRef.current = window.setTimeout(() => setPulse(null), 2200);
   }, [activePage, canUndo, loading, pageCount]);
 
   const pageOf = (blockIndex: number) => {
@@ -2597,16 +3013,27 @@ function BookReader({
     setTurn({ direction, drag, from: activePage, id: turnIdRef.current, to });
   };
 
-  const jumpTo = (pageIndex: number) => {
+  const jumpTo = (
+    pageIndex: number,
+    options?: { clearPendingBlock?: boolean; recordReturn?: boolean }
+  ) => {
     const target = clampPageIndex(pageIndex, pageCount);
 
-    if (Math.abs(target - activePage) > 4) setReturnTo(activePage);
+    if (options?.clearPendingBlock !== false) {
+      pendingBlockJumpRef.current = null;
+    }
+    if (options?.recordReturn !== false && Math.abs(target - activePage) > 4) {
+      setReturnTo(activePage);
+    }
     setCoverMode(null);
+    setCoverOpening(false);
     if (!paged) {
       const page = layout?.pages[target];
 
       if (page) {
-        frameRef.current?.scrollTo({ top: page.top + offsetRef.current - 16 });
+        frameRef.current?.scrollTo({
+          top: offsetRef.current + page.top * fitZoomRef.current - 16,
+        });
       }
       setActivePage(target);
       return;
@@ -2630,6 +3057,32 @@ function BookReader({
     startTurn(target, target > activePage ? 'next' : 'prev');
   };
 
+  const jumpToBlock = (
+    blockIndex: number,
+    options?: {
+      recordReturn?: boolean;
+      selectLength?: number;
+      selectOffset?: number;
+    }
+  ) => {
+    const estimated = findPageIndexForBlock(slices, blockIndex);
+
+    if (
+      options?.recordReturn !== false &&
+      Math.abs(estimated - activePage) > 4
+    ) {
+      setReturnTo(activePage);
+    }
+    pendingBlockJumpRef.current = {
+      attempts: 8,
+      blockIndex,
+      selectLength: options?.selectLength,
+      selectOffset: options?.selectOffset,
+    };
+    jumpTo(estimated, { clearPendingBlock: false, recordReturn: false });
+    scheduleMeasure();
+  };
+
   const blurEditorIfFocused = () => {
     if (
       editor.api.dom.isFocused() &&
@@ -2646,6 +3099,7 @@ function BookReader({
     blurEditorIfFocused();
     if (coverMode) {
       if (direction === 'next' && coverMode === 'closed') {
+        setCoverOpening(true);
         setCoverMode('opening');
       }
       return;
@@ -2655,18 +3109,28 @@ function BookReader({
     const base = turn ? turn.to : activePage;
     const target = getAdjacentBookTarget(base, pageCount, mode, direction);
 
-    if (turn) setActivePage(turn.to);
     if (!target) {
-      setTurn(null);
-      return;
-    }
-    if (target.coverClosed) {
-      setTurn(null);
-      setCoverMode('closing');
+      if (turn) {
+        setActivePage(turn.to);
+        setTurn(null);
+      }
       return;
     }
     if (!paged) {
       jumpTo(target.pageIndex);
+      return;
+    }
+    if (target.coverClosed) {
+      pendingBlockJumpRef.current = null;
+      setTurn(null);
+      setCoverOpening(false);
+      setCoverMode('closing');
+      return;
+    }
+    // On rapid flips while a turn is already in flight, settle directly instead of cloning unmounted pages.
+    if (turn) {
+      setTurn(null);
+      setActivePage(target.pageIndex);
       return;
     }
     turnIdRef.current += 1;
@@ -2679,31 +3143,58 @@ function BookReader({
     });
   };
 
+  const shouldStayOnCurrentPage = (targetPage: number) => {
+    const sel = editor.read.selection();
+
+    if (!sel || comparePoints(sel.anchor, sel.focus) === 0) return false;
+    const aBlock = sel.anchor.path[0] ?? 0;
+    const fBlock = sel.focus.path[0] ?? 0;
+
+    if (
+      Math.min(aBlock, fBlock) === 0 &&
+      Math.max(aBlock, fBlock) >= blockCount - 1
+    ) {
+      return true;
+    }
+    if (spread && (targetPage === activePage || targetPage === partnerIndex)) {
+      return true;
+    }
+
+    return false;
+  };
+
   // Follow the caret when typing, reflow, or arrowing moves the active block onto another page.
   const caretPage =
     caretBlock >= 0 && slices.length > 0
       ? findPageIndexForBlock(slices, caretBlock)
       : -1;
   const followCaret = React.useEffectEvent(() => {
-    const previous = lastCaretPageRef.current;
-
-    lastCaretPageRef.current = caretPage;
     if (
       caretPage < 0 ||
-      caretPage === previous ||
+      caretPage === lastCaretPageRef.current ||
       caretPage === activePage ||
       !paged ||
       turn ||
       coverMode ||
       isMouseSelectingRef.current ||
+      pendingBlockJumpRef.current !== null ||
       !editor.api.dom.isFocused()
     ) {
       return;
     }
+    if (shouldStayOnCurrentPage(caretPage)) {
+      lastCaretPageRef.current = caretPage;
+      return;
+    }
+    lastCaretPageRef.current = caretPage;
     jumpTo(caretPage);
   });
 
-  React.useEffect(() => followCaret(), [caretPage]);
+  React.useEffect(() => {
+    const id = requestAnimationFrame(() => followCaret());
+
+    return () => cancelAnimationFrame(id);
+  }, [caretPage]);
 
   const checkCaretBlockPage = React.useEffectEvent((refreshMirror: boolean) => {
     const editable = frameRef.current?.querySelector<HTMLElement>(
@@ -2719,6 +3210,7 @@ function BookReader({
       turn ||
       coverMode ||
       isMouseSelectingRef.current ||
+      pendingBlockJumpRef.current !== null ||
       !editor.api.dom.isFocused()
     ) {
       return;
@@ -2738,7 +3230,7 @@ function BookReader({
 
     const realPage = findPageIndexForOffsetTop(layout.pages, blockEl.offsetTop);
 
-    if (realPage !== activePage) {
+    if (realPage !== activePage && !shouldStayOnCurrentPage(realPage)) {
       lastCaretPageRef.current = realPage;
       measureRef.current();
       jumpTo(realPage);
@@ -2763,7 +3255,10 @@ function BookReader({
     };
 
     const unsubscribe = editor.subscribeCommit(({ changed }) => {
-      if (changed.has('document') || changed.has('selection')) {
+      if (changed.has('document')) {
+        docEditTimeRef.current = performance.now();
+        scheduleCheck(true);
+      } else if (changed.has('selection')) {
         scheduleCheck(false);
       }
     });
@@ -2811,7 +3306,10 @@ function BookReader({
     const typing =
       editor.api.dom.isFocused() || isEditable(target) || isEditable(activeEl);
     const inBook =
-      !target || target === document.body || rootRef.current?.contains(target);
+      !target ||
+      target === document.body ||
+      rootRef.current?.contains(target) ||
+      Boolean(target.closest('[data-book-portal="true"]'));
 
     if (!inBook) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
@@ -2819,26 +3317,27 @@ function BookReader({
       setFindOpen(true);
       return;
     }
-    if (event.key === 'Escape' && typing) {
+    if (event.key === 'Escape' && typing && !anyOverlayOpen) {
       blurEditorIfFocused();
       return;
     }
-    if (event.key === 'PageDown' && !event.shiftKey && !event.altKey) {
-      event.preventDefault();
-      flip('next');
-      return;
-    }
-    if (event.key === 'PageUp' && !event.shiftKey && !event.altKey) {
-      event.preventDefault();
-      flip('prev');
-      return;
-    }
     if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (target?.closest('[role="dialog"], [role="slider"], button')) return;
+    if (
+      anyOverlayOpen ||
+      target?.closest('[role="dialog"], [role="slider"], button')
+    ) {
+      return;
+    }
 
     const { key } = event;
 
-    if (
+    if (key === 'PageDown' && !event.shiftKey) {
+      event.preventDefault();
+      flip('next');
+    } else if (key === 'PageUp' && !event.shiftKey) {
+      event.preventDefault();
+      flip('prev');
+    } else if (
       !event.shiftKey &&
       (key === 'ArrowRight' || key === 'j' || key === ' ')
     ) {
@@ -2859,13 +3358,18 @@ function BookReader({
   // Wheel and trackpad swipes turn pages instead of scrolling the clipped page.
   const wheelRef = React.useRef({ at: 0, delta: 0 });
   const onWheel = React.useEffectEvent((event: WheelEvent) => {
-    if (!paged) return;
+    if (!paged || event.ctrlKey || anyOverlayOpen) return;
     event.preventDefault();
     const wheel = wheelRef.current;
 
-    if (event.timeStamp - wheel.at > 250) wheel.delta = 0;
+    if (wheel.delta === Number.POSITIVE_INFINITY) {
+      if (event.timeStamp - wheel.at < 260) return;
+      wheel.delta = 0;
+    } else if (event.timeStamp - wheel.at > 250) {
+      wheel.delta = 0;
+    }
     wheel.at = event.timeStamp;
-    if (turn || wheel.delta === Number.POSITIVE_INFINITY) return;
+    if (turn) return;
     wheel.delta += event.deltaY + event.deltaX;
     if (Math.abs(wheel.delta) < 80) return;
     flip(wheel.delta > 0 ? 'next' : 'prev');
@@ -2891,7 +3395,8 @@ function BookReader({
 
   const runRewrite = (preset: BookRewritePreset) => {
     setRewriteOpen(false);
-    decideBookRewrite(editor, 'reject');
+    blurEditorIfFocused();
+    decideBookRewrite(editor, 'reject', false);
     const children = valueChildren(editor.read.value());
     const blockIndex = pickRewriteTarget(children, slices[activePage], preset);
 
@@ -2906,7 +3411,7 @@ function BookReader({
     if (proposeBookRewrite(editor, blockIndex, after, preset.label)) {
       const page = findPageIndexForBlock(slices, blockIndex);
 
-      if (slices.length > 0 && page !== activePage) jumpTo(page);
+      if (slices.length > 0 && page !== activePage) jumpToBlock(blockIndex);
     }
   };
 
@@ -2919,7 +3424,10 @@ function BookReader({
     const anchor = blockPoint(block, match.blockIndex, match.offset);
     const focus = blockPoint(block, match.blockIndex, match.offset + length);
 
-    jumpTo(findPageIndexForBlock(slices, match.blockIndex));
+    jumpToBlock(match.blockIndex, {
+      selectLength: length,
+      selectOffset: match.offset,
+    });
     if (!anchor || !focus) return;
     editor.update((tx) => {
       tx.selection.set({ anchor, focus });
@@ -2948,7 +3456,10 @@ function BookReader({
     return (
       <div className="absolute inset-0 overflow-hidden bg-(--book-paper)">
         <PageMirror
+          editorFocused={editorFocused}
           interactive={interactive}
+          key={pageIndex}
+          pageIndex={pageIndex}
           scale={scale}
           slice={slices[pageIndex]}
           source={sourceRef}
@@ -2959,7 +3470,7 @@ function BookReader({
           hidden={openingPages.has(pageIndex)}
           pageIndex={pageIndex}
         />
-        <div className="absolute inset-x-0 bottom-0 h-[54px]">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[44px]">
           <BookFolio pageIndex={pageIndex} />
         </div>
         {spread && <SpineShade pageIndex={pageIndex} />}
@@ -3039,24 +3550,24 @@ function BookReader({
     if (!resolved) return;
 
     const existingSelection = editor.read.selection();
+    const isShiftExtend = Boolean(event.shiftKey && existingSelection);
     let anchor =
-      event.shiftKey && existingSelection
+      isShiftExtend && existingSelection
         ? existingSelection.anchor
         : resolved.point;
     let focus = resolved.point;
 
-    if (originSide === 'partner') {
-      event.preventDefault();
+    if (!isShiftExtend && event.detail >= 2) {
       const idx = resolved.point.path[0] ?? 0;
       const modelBlock = valueChildren(editor.read.value())[idx];
 
-      if (modelBlock && ElementApi.isElement(modelBlock) && !event.shiftKey) {
+      if (modelBlock && ElementApi.isElement(modelBlock)) {
         const plain = extractNodePlainText(modelBlock);
 
         if (event.detail >= 3) {
           anchor = blockPoint(modelBlock, idx, 0) ?? anchor;
           focus = blockPoint(modelBlock, idx, plain.length) ?? focus;
-        } else if (event.detail === 2) {
+        } else {
           const offset = blockCharOffset(modelBlock, resolved.point);
           const [wStart, wEnd] = expandWordOffsets(plain, offset);
 
@@ -3064,11 +3575,9 @@ function BookReader({
           focus = blockPoint(modelBlock, idx, wEnd) ?? focus;
         }
       }
-      editor.update((tx) => {
-        tx.selection.set({ anchor, focus });
-      });
-      editor.api.dom.focus();
-    } else if (event.shiftKey && existingSelection) {
+    }
+
+    if (originSide === 'partner' || isShiftExtend) {
       event.preventDefault();
       editor.update((tx) => {
         tx.selection.set({ anchor, focus });
@@ -3076,9 +3585,13 @@ function BookReader({
       editor.api.dom.focus();
     }
 
+    const anchorPage = isShiftExtend
+      ? findPageIndexForBlock(slices, anchor.path[0] ?? 0)
+      : resolved.page;
+
     isMouseSelectingRef.current = true;
     const { pointerId } = event;
-    let tookOver = originSide === 'partner' || event.shiftKey;
+    let tookOver = originSide === 'partner' || isShiftExtend;
     let latestPage = resolved.page;
 
     const onMove = (moveEvent: PointerEvent) => {
@@ -3086,13 +3599,15 @@ function BookReader({
       const frameRect = frameRef.current?.getBoundingClientRect();
 
       if (!tookOver && frameRect) {
-        const outsideLive =
-          moveEvent.clientX < frameRect.left ||
-          moveEvent.clientX > frameRect.right ||
-          moveEvent.clientY < frameRect.top + 8 ||
-          moveEvent.clientY > frameRect.bottom - 8;
+        const crossedHorizontally =
+          spread &&
+          (moveEvent.clientX < frameRect.left ||
+            moveEvent.clientX > frameRect.right);
+        const outsideVertically =
+          moveEvent.clientY < frameRect.top ||
+          moveEvent.clientY > frameRect.bottom;
 
-        if (!outsideLive) return;
+        if (!crossedHorizontally && !outsideVertically) return;
         tookOver = true;
       }
 
@@ -3124,7 +3639,9 @@ function BookReader({
           !finalSel || comparePoints(finalSel.anchor, finalSel.focus) === 0;
         const entirelyOnPartner =
           isCollapsed ||
-          (latestPage === partnerIndex && resolved.page === partnerIndex);
+          (anchorPage === partnerIndex &&
+            latestPage === partnerIndex &&
+            resolved.page === partnerIndex);
 
         if (entirelyOnPartner) {
           lastCaretPageRef.current = partnerIndex;
@@ -3132,6 +3649,9 @@ function BookReader({
         }
         editor.api.dom.focus();
       } else if (tookOver) {
+        editor.update((tx) => {
+          tx.selection.set({ anchor, focus });
+        });
         editor.api.dom.focus();
       }
     };
@@ -3167,6 +3687,7 @@ function BookReader({
           )}
           data-book-edge="true"
           onPointerDown={(event) => {
+            if (event.button !== 0) return;
             event.preventDefault();
             flip(direction, {
               pointerId: event.pointerId,
@@ -3188,42 +3709,58 @@ function BookReader({
   };
 
   const activeChapter = slices[activePage]?.chapterNumber ?? 1;
-  const darcyPage = chapterPageIndices[34];
+  const darcyChapter = liveChaptersRef.current[34];
 
   return (
     <div
-      className="flex h-full min-h-0 w-full flex-col bg-(--book-desk) print:block print:h-auto print:bg-white"
+      className={cn(
+        'flex h-full min-h-0 w-full flex-col bg-(--book-desk) print:block print:h-auto print:bg-white',
+        dark && !printing && 'dark'
+      )}
       data-slot="book-studio"
       ref={rootRef}
       style={
         {
-          '--book-accent': theme.accent,
-          '--book-desk': theme.deskBg,
+          '--book-accent': printing ? '#8c3b2b' : theme.accent,
+          '--book-desk': printing ? '#ffffff' : theme.deskBg,
           '--book-edge': theme.edgeLine,
-          '--book-ink': theme.inkText,
-          '--book-muted': theme.inkMuted,
-          '--book-paper': theme.paperBg,
+          '--book-ink': printing ? '#111111' : theme.inkText,
+          '--book-muted': printing ? '#555555' : theme.inkMuted,
+          '--book-paper': printing ? '#ffffff' : theme.paperBg,
           '--book-serif': BOOK_SERIF,
-          ...DIFF_COLORS[themeId],
+          ...DIFF_COLORS[printing ? 'ivory' : themeId],
         } as React.CSSProperties
       }
     >
       <div
         className={cn(
           'flex h-11 shrink-0 items-center gap-1 border-b px-2 sm:px-3 print:hidden',
-          themeId === 'night'
+          dark
             ? 'dark border-[#2d2a26] bg-[#181614] text-[#e8e2d7]'
             : 'bg-background'
         )}
       >
         <Button
-          aria-label="Close the cover"
+          aria-label={
+            coverMode === 'closed' ? 'Open the cover' : 'Close the cover'
+          }
           className={iconButton}
-          disabled={!paged || coverMode !== null}
+          disabled={
+            !paged || coverMode === 'opening' || coverMode === 'closing'
+          }
           size="icon"
           variant="ghost"
           onClick={() => {
+            if (coverMode === 'closed') {
+              setCoverOpening(true);
+              setCoverMode('opening');
+              return;
+            }
+            pendingBlockJumpRef.current = null;
             setTurn(null);
+            if (activePage > 4) setReturnTo(activePage);
+            if (activePage !== 0) setActivePage(0);
+            setCoverOpening(false);
             setCoverMode('closing');
           }}
         >
@@ -3266,7 +3803,11 @@ function BookReader({
               {`p. ${activePage + 1} of ${pageCount}`}
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-56 p-3">
+          <PopoverContent
+            align="start"
+            className={cn('w-56 p-3', dark && 'dark')}
+            data-book-portal="true"
+          >
             <form
               className="flex items-center gap-2"
               onSubmit={(event) => {
@@ -3361,11 +3902,12 @@ function BookReader({
             </PopoverTrigger>
             <PopoverContent
               align="end"
-              className="w-80 p-1"
+              className={cn('w-80 p-1', dark && 'dark')}
+              data-book-portal="true"
               onCloseAutoFocus={(event) => event.preventDefault()}
             >
               <p className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">
-                {`Tracked suggestion on page ${activePage + 1} — accept or reject inline.`}
+                Tracked suggestions — accept or reject inline.
               </p>
               {BOOK_REWRITE_PRESETS.map((preset) => (
                 <button
@@ -3397,7 +3939,8 @@ function BookReader({
             </PopoverTrigger>
             <PopoverContent
               align="end"
-              className="w-[22rem] p-0"
+              className={cn('w-[22rem] p-0', dark && 'dark')}
+              data-book-portal="true"
               onCloseAutoFocus={(event) => event.preventDefault()}
             >
               <div className="p-2">
@@ -3408,6 +3951,20 @@ function BookReader({
                   placeholder="Find in Pride and Prejudice"
                   value={findQuery}
                   onChange={(event) => setFindQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    const found = findBookMatches(
+                      editor,
+                      editor.read.value(),
+                      findQuery,
+                      1
+                    );
+                    const first = found.matches[0];
+
+                    if (!first) return;
+                    event.preventDefault();
+                    pickMatch(first, found.needleLength);
+                  }}
                 />
               </div>
               {findOpen && (
@@ -3460,6 +4017,7 @@ function BookReader({
                   setCoverMode(null);
                   setPreferredMode(id);
                 }}
+                onMouseDown={(event) => event.preventDefault()}
               >
                 {icon}
               </Button>
@@ -3480,10 +4038,11 @@ function BookReader({
                 title={option.label}
                 type="button"
                 onClick={() => setThemeId(option.id)}
+                onMouseDown={(event) => event.preventDefault()}
               />
             ))}
           </div>
-          <Popover>
+          <Popover open={exportOpen} onOpenChange={setExportOpen}>
             <PopoverTrigger asChild>
               <Button
                 aria-label="Export"
@@ -3494,11 +4053,70 @@ function BookReader({
                 <ShareIcon />
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="end" className="w-64 p-1">
+            <PopoverContent
+              align="end"
+              className={cn('w-64 p-1', dark && 'dark')}
+              data-book-portal="true"
+            >
+              <div className="flex items-center justify-between gap-2 border-b px-2 py-2 sm:hidden">
+                <span className="text-xs text-muted-foreground">View</span>
+                <div className="flex items-center gap-0.5 rounded-md border p-0.5">
+                  {(
+                    [
+                      ['single', 'Single'],
+                      ['scroll', 'Scroll'],
+                    ] as ReadonlyArray<[BookViewMode, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      className={cn(
+                        'rounded px-2 py-0.5 text-xs',
+                        mode === id
+                          ? 'bg-accent text-foreground'
+                          : 'text-muted-foreground'
+                      )}
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setTurn(null);
+                        setCoverMode(null);
+                        setPreferredMode(id);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-b px-2 py-2 md:hidden">
+                <span className="text-xs text-muted-foreground">Paper</span>
+                <div className="flex items-center gap-1.5">
+                  {BOOK_PAPER_THEMES.map((option) => (
+                    <button
+                      aria-label={`${option.label} paper`}
+                      aria-pressed={option.id === themeId}
+                      className={cn(
+                        'size-4 rounded-full border shadow-xs',
+                        option.id === themeId &&
+                          'ring-2 ring-ring ring-offset-1 ring-offset-background'
+                      )}
+                      key={option.id}
+                      style={{ backgroundColor: option.swatch }}
+                      type="button"
+                      onClick={() => setThemeId(option.id)}
+                    />
+                  ))}
+                </div>
+              </div>
               <button
                 className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  setExportOpen(false);
+                  setPrinting(true);
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => window.print())
+                  );
+                }}
               >
                 <PrinterIcon className="size-4 text-muted-foreground" /> Print
                 book PDF
@@ -3526,14 +4144,14 @@ function BookReader({
       >
         <div
           className={cn(
-            paged
+            paged && !printing
               ? 'absolute top-1/2 left-1/2 print:static print:transform-none'
               : 'absolute inset-0 print:static'
           )}
-          data-page-zoom={paged ? scale : 1}
+          data-page-zoom={paged && !printing ? scale : 1}
           ref={bookRef}
           style={
-            paged
+            paged && !printing
               ? ({
                   '--cover-shift':
                     spread &&
@@ -3547,8 +4165,9 @@ function BookReader({
               : undefined
           }
         >
-          {paged && (!coverMode || !spread) && (
+          {paged && !printing && (!coverMode || !spread) && (
             <PageStack
+              disabled={coverMode !== null}
               layers={stacks.leftLayers}
               pageCount={pageCount}
               side="left"
@@ -3556,8 +4175,9 @@ function BookReader({
               onScrub={(delta) => jumpTo(activePage + delta)}
             />
           )}
-          {paged && (
+          {paged && !printing && (
             <PageStack
+              disabled={coverMode !== null}
               layers={stacks.rightLayers}
               pageCount={pageCount}
               side="right"
@@ -3565,7 +4185,7 @@ function BookReader({
               onScrub={(delta) => jumpTo(activePage + delta)}
             />
           )}
-          {paged && (
+          {paged && !printing && (
             <div
               className="absolute inset-y-0 shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45),0_2px_6px_rgb(0_0_0/0.12)] print:hidden"
               style={
@@ -3575,9 +4195,12 @@ function BookReader({
               }
             />
           )}
-          {spread && !coverMode && (
+          {spread && !coverMode && !printing && (
             <div
-              className="absolute inset-y-0 cursor-text"
+              className={cn(
+                'absolute inset-y-0 print:hidden',
+                partnerIndex !== null && 'cursor-text'
+              )}
               ref={partnerRef}
               role="presentation"
               style={{ left: PAGE_W - liveLeft, width: PAGE_W }}
@@ -3589,7 +4212,10 @@ function BookReader({
                 <Bookplate
                   asset={asset}
                   loading={loading}
-                  onDarcy={() => darcyPage !== undefined && jumpTo(darcyPage)}
+                  onDarcy={() =>
+                    darcyChapter !== undefined &&
+                    jumpToBlock(darcyChapter.blockIndex)
+                  }
                   onRewrite={() => {
                     const preset = BOOK_REWRITE_PRESETS[0];
 
@@ -3607,35 +4233,40 @@ function BookReader({
           )}
           <div
             className={cn(
-              'print:static print:h-auto print:w-auto print:overflow-visible',
-              paged
+              'print:visible print:static print:h-auto print:w-auto print:overflow-visible',
+              paged && !printing
                 ? 'absolute top-0 h-(--page-h) w-(--page-w) overflow-hidden'
                 : 'absolute inset-0',
               paged &&
-                (coverMode === 'closed' ||
+                !printing &&
+                ((coverMode === 'closed' && !coverOpening) ||
                   (coverMode === 'closing' && spread && liveLeft === 0)) &&
                 'pointer-events-none invisible'
             )}
             role="presentation"
             style={
-              {
-                '--page-h': `${PAGE_H}px`,
-                '--page-w': `${PAGE_W}px`,
-                left: paged ? liveLeft : undefined,
-              } as React.CSSProperties
+              paged && !printing
+                ? ({
+                    '--page-h': `${PAGE_H}px`,
+                    '--page-w': `${PAGE_W}px`,
+                    left: liveLeft,
+                  } as React.CSSProperties)
+                : undefined
             }
             onPointerDown={(event) => handleSpreadPointerDown(event, 'live')}
           >
             <EditorContainer
               className={cn(
                 'print:static print:h-auto print:w-auto print:overflow-visible',
-                paged
+                paged && !printing
                   ? 'h-(--page-h) flex-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
                   : 'h-full w-full overflow-y-auto py-8'
               )}
               ref={frameRef}
               style={
-                paged ? { marginInline: -8, width: PAGE_W + 16 } : undefined
+                paged && !printing
+                  ? { marginInline: -8, width: PAGE_W + 16 }
+                  : undefined
               }
               onScroll={(event) => {
                 const frame = event.currentTarget;
@@ -3647,11 +4278,15 @@ function BookReader({
                   return;
                 }
 
-                requestAnimationFrame(() => {
+                cancelAnimationFrame(scrollRafRef.current);
+                scrollRafRef.current = requestAnimationFrame(() => {
+                  if (pagedRef.current) return;
+                  const zoom = fitZoomRef.current > 0 ? fitZoomRef.current : 1;
                   const probe =
-                    frame.scrollTop -
-                    offsetRef.current +
-                    frame.clientHeight * 0.3;
+                    (frame.scrollTop -
+                      offsetRef.current +
+                      frame.clientHeight * 0.3) /
+                    zoom;
                   const pages = layout?.pages ?? [];
                   let found = 0;
 
@@ -3674,15 +4309,19 @@ function BookReader({
                 )}
                 disableDefaultStyles
                 spellCheck={false}
-                virtualized={{
-                  estimatedBlockSize: 135,
-                  onViewportRangeChange: scheduleMeasure,
-                  overscan: 20,
-                }}
+                virtualized={
+                  printing
+                    ? undefined
+                    : {
+                        estimatedBlockSize: 135,
+                        onViewportRangeChange: scheduleMeasure,
+                        overscan: 45,
+                      }
+                }
               />
             </EditorContainer>
           </div>
-          {paged && coverMode !== 'closed' && (
+          {paged && !printing && (coverMode !== 'closed' || coverOpening) && (
             <div
               className={cn(
                 'pointer-events-none absolute top-0 z-[5] h-(--page-h) w-(--page-w) print:hidden',
@@ -3707,10 +4346,15 @@ function BookReader({
               {spread && <SpineShade pageIndex={activePage} />}
             </div>
           )}
-          {paged && spread && !coverMode && (
-            <div className="pointer-events-none absolute inset-y-0 left-1/2 z-[6] w-px -translate-x-1/2 bg-black/10" />
+          {paged && spread && !coverMode && !printing && (
+            <div
+              className={cn(
+                'pointer-events-none absolute inset-y-0 left-1/2 z-[6] w-px -translate-x-1/2 print:hidden',
+                dark ? 'bg-white/10' : 'bg-black/10'
+              )}
+            />
           )}
-          {paged && !turn && !coverMode && (
+          {paged && !turn && !coverMode && !printing && (
             <>
               <div
                 className="pointer-events-none absolute inset-y-0 left-0 z-10 *:pointer-events-auto print:hidden"
@@ -3726,7 +4370,7 @@ function BookReader({
               </div>
             </>
           )}
-          {paged && turn && (
+          {paged && turn && !printing && (
             <TurnLayer
               key={turn.id}
               pageCount={pageCount}
@@ -3740,7 +4384,7 @@ function BookReader({
               }}
             />
           )}
-          {paged && coverMode && (
+          {paged && coverMode && !printing && (
             <CoverLayer
               asset={asset}
               bookRef={bookRef}
@@ -3748,7 +4392,11 @@ function BookReader({
               mode={coverMode}
               scale={scale}
               spread={spread}
-              onSettle={(open) => setCoverMode(open ? null : 'closed')}
+              onOpenStart={() => setCoverOpening(true)}
+              onSettle={(open) => {
+                setCoverOpening(false);
+                setCoverMode(open ? null : 'closed');
+              }}
             />
           )}
         </div>
@@ -3758,6 +4406,7 @@ function BookReader({
         activePage={activePage}
         chapterPageIndices={chapterPageIndices}
         chapters={asset.chapters}
+        dark={dark}
         describePage={describePage}
         pageCount={pageCount}
         onCommit={jumpTo}
@@ -3765,7 +4414,8 @@ function BookReader({
 
       <Sheet open={tocOpen} onOpenChange={setTocOpen}>
         <SheetContent
-          className="w-[340px] gap-0 p-0 sm:max-w-[340px]"
+          className={cn('w-[340px] gap-0 p-0 sm:max-w-[340px]', dark && 'dark')}
+          data-book-portal="true"
           side="left"
         >
           <SheetHeader className="border-b">
@@ -3791,7 +4441,10 @@ function BookReader({
                     type="button"
                     onClick={() => {
                       setTocOpen(false);
-                      jumpTo(page);
+                      jumpToBlock(
+                        liveChaptersRef.current[index]?.blockIndex ??
+                          chapter.blockIndex
+                      );
                     }}
                   >
                     <span className="w-12 shrink-0 font-serif text-xs text-muted-foreground">
@@ -3817,14 +4470,18 @@ let bookAssetPromise: Promise<BookDocumentAsset> | null = null;
 
 function loadBookAsset(): Promise<BookDocumentAsset> {
   if (!bookAssetPromise) {
-    bookAssetPromise = fetch(BOOK_ASSET_URL).then((response) => {
-      if (!response.ok) {
-        bookAssetPromise = null;
-        throw new Error(`Book request failed (${response.status})`);
-      }
+    bookAssetPromise = fetch(BOOK_ASSET_URL)
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`Book request failed (${response.status})`);
+        }
 
-      return response.json() as Promise<BookDocumentAsset>;
-    });
+        return response.json() as Promise<BookDocumentAsset>;
+      })
+      .catch((error: unknown) => {
+        bookAssetPromise = null;
+        throw error;
+      });
   }
 
   return bookAssetPromise;
@@ -3868,6 +4525,7 @@ export function BookStudioWorkspace() {
     <EditorRoot editor={editor}>
       <BookReader
         asset={asset}
+        key={asset === BOOK_INITIAL_EXCERPT ? 'seed' : 'full'}
         loadError={loadError}
         loading={asset === BOOK_INITIAL_EXCERPT && !loadError}
       />
