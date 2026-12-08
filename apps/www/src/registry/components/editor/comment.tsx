@@ -589,6 +589,9 @@ function CommentInput({
       formRef.current,
       document.activeElement
     );
+    if (shouldRestoreFocus) {
+      formRef.current?.focus({ preventScroll: true });
+    }
     submitting.current = true;
     setSaving(true);
     setFailure(null);
@@ -637,11 +640,13 @@ function CommentInput({
       autoComplete="off"
       autoFocus={autoFocus}
       enterKeyHint="send"
-      className={
+      className={cn(
         showAvatar
           ? 'min-h-[24px] w-full py-0.5 leading-5 **:data-editor-placeholder:top-0.5! **:data-editor-placeholder:translate-y-0!'
-          : 'min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5'
-      }
+          : 'min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5',
+        saving &&
+          '**:data-editor-inactive-selection-caret:hidden **:data-editor-inactive-selection:bg-transparent'
+      )}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && onCancel && !submitting.current) {
           event.preventDefault();
@@ -670,7 +675,7 @@ function CommentInput({
       ref={formRef}
       aria-busy={saving}
       className={cn(
-        'flex w-full items-center gap-2',
+        'flex w-full items-center gap-2 outline-none',
         !showAvatar &&
           'rounded-lg border border-border/80 bg-muted/30 px-2.5 py-1.5 transition-colors focus-within:border-foreground/20',
         showAvatar &&
@@ -680,8 +685,10 @@ function CommentInput({
         className
       )}
       data-editor-keep-selection-visible
+      data-saving={saving ? '' : undefined}
       data-slot="comment-composer"
       data-variant={showAvatar ? variant : 'edit'}
+      tabIndex={-1}
       onKeyDown={(event) => {
         if (
           event.key !== 'Escape' ||
@@ -731,12 +738,21 @@ function CommentInput({
                   {currentUser?.name?.[0] ?? '?'}
                 </AvatarFallback>
               </Avatar>
-              <EditorContainer className="min-w-0 flex-1 p-0" variant="comment">
+              <EditorContainer
+                className={cn(
+                  'min-w-0 flex-1 p-0 transition-opacity',
+                  saving && 'opacity-65'
+                )}
+                variant="comment"
+              >
                 {editorField}
               </EditorContainer>
             </div>
           ) : (
-            <EditorContainer variant="comment">
+            <EditorContainer
+              className={cn('transition-opacity', saving && 'opacity-65')}
+              variant="comment"
+            >
               {editorField}
 
               {onCancel && (
@@ -756,7 +772,14 @@ function CommentInput({
                   </Button>
                   <Button
                     aria-label="Send comment"
-                    className="extend-touch-target size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                    className={cn(
+                      'extend-touch-target size-6 rounded-full disabled:opacity-100',
+                      saving
+                        ? 'cursor-default bg-primary/80 text-primary-foreground'
+                        : canSubmit
+                          ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                          : 'bg-muted text-muted-foreground'
+                    )}
                     data-ink-passthrough=""
                     disabled={!canSubmit || saving}
                     size="icon"
@@ -776,7 +799,12 @@ function CommentInput({
 
           {showAvatar && (
             <div className="mt-0.5 flex items-center justify-between gap-1 ps-8">
-              <div className="flex items-center gap-0.5">
+              <div
+                className={cn(
+                  'flex items-center gap-0.5 transition-opacity',
+                  saving && 'pointer-events-none opacity-40'
+                )}
+              >
                 <input
                   aria-hidden="true"
                   className="hidden"
@@ -865,7 +893,14 @@ function CommentInput({
               </div>
               <Button
                 aria-label="Send comment"
-                className="extend-touch-target size-6 rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+                className={cn(
+                  'extend-touch-target size-6 rounded-full disabled:opacity-100',
+                  saving
+                    ? 'cursor-default bg-primary/80 text-primary-foreground'
+                    : canSubmit
+                      ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                      : 'bg-muted text-muted-foreground'
+                )}
                 data-ink-passthrough=""
                 disabled={!canSubmit || saving}
                 size="icon"

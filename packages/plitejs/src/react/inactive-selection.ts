@@ -186,6 +186,10 @@ const getPliteDocumentFocusCoordinator = (
       relatedTarget: EventTarget | null
     ) {
       if (keepsSelectionVisibleAfterBlur(relatedTarget)) {
+        // Keep an enclosing host editor's inactive highlight when a secondary
+        // editor inside `[data-editor-keep-selection-visible]` shifts focus
+        // within that same marked container.
+        if (activeStore && activeStore !== store) return;
         activate(store);
 
         return;
