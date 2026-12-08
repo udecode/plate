@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-deck-offline-agent-and-remove-layout-panel",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-deck-offline-agent-and-remove-layout-panel.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Remove DeckLayoutPanel modal and hide offline Slide Agent prompt form",
+  "targets": [
+    {
+      "name": "deck",
+      "files": [
+        "apps/www/src/registry/components/editor/deck-design.ts",
+        "apps/www/src/registry/components/editor/deck-lenses.ts",
+        "apps/www/src/registry/components/editor/deck-presenter.tsx",
+        "apps/www/src/registry/components/editor/deck-toolbar-button.tsx",
+        "apps/www/src/registry/components/editor/deck-workbench.tsx",
+        "apps/www/src/registry/components/editor/deck.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-deck-remove-decklayoutpanel-modal-offline-ac154ed6",
+      "kind": "behavior",
+      "summary": "Remove DeckLayoutPanel modal and hide offline Slide Agent prompt form",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deck"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-deck-offline-agent-and-remove-layout-panel",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

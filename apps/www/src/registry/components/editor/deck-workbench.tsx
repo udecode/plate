@@ -1637,9 +1637,6 @@ function DeckWorkbenchInner({
       if (slide.kind !== 'document') {
         return `Slide ${slideNumber} is a whiteboard frame. Edit its stickies directly on the stage.`;
       }
-      if (/kpi|metric|chart/i.test(promptText)) {
-        return 'KPI conversion needs a connected AI model. Try "Tighten to 3 short bullets" or "Add speaker notes".';
-      }
       if (/overflow|split/i.test(promptText)) {
         const didSplit = splitDeckSlide(editor, slide, options);
 
@@ -2729,15 +2726,17 @@ function DeckSlidesWorkspace({
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
-                    Slide {activeIndex + 1} passes layout and readability
-                    checks. Pick a quick action or describe the change you want.
+                    {hasAiHandler
+                      ? `Slide ${activeIndex + 1} passes layout and readability checks. Pick a quick action or describe the change you want.`
+                      : `Slide ${activeIndex + 1} passes layout and readability checks. Run a local quick fix below.`}
                   </p>
                 )}
 
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    'Tighten to 3 short bullets',
-                    ...(hasAiHandler ? ['Convert to KPI metrics'] : []),
+                    ...(hasAiHandler
+                      ? ['Tighten to 3 short bullets', 'Convert to KPI metrics']
+                      : ['Tighten long lines']),
                     'Add speaker notes',
                     ...(overflowPx > 0 ? ['Fix vertical overflow'] : []),
                   ].map((quickPrompt) => (
@@ -2755,38 +2754,44 @@ function DeckSlidesWorkspace({
                   ))}
                 </div>
 
-                <form
-                  className="mt-auto flex flex-col gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const text = agentPrompt.trim();
+                {hasAiHandler ? (
+                  <form
+                    className="mt-auto flex flex-col gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const text = agentPrompt.trim();
 
-                    if (!text) return;
-                    setAgentPrompt('');
-                    void runSlideAgent(text);
-                  }}
-                >
-                  <Textarea
-                    aria-label="Ask Slide Agent"
-                    className="min-h-20 resize-none px-2 py-1.5 text-base shadow-none md:text-xs"
-                    onChange={(event) => setAgentPrompt(event.target.value)}
-                    placeholder={
-                      hasAiHandler
-                        ? 'Make this headline punchier or split into two columns...'
-                        : 'Try "tighten" or "add speaker notes"...'
-                    }
-                    value={agentPrompt}
-                  />
-                  <Button
-                    className="w-full gap-1.5 text-xs"
-                    disabled={!agentPrompt.trim() || agentBusy}
-                    size="sm"
-                    type="submit"
+                      if (!text) return;
+                      setAgentPrompt('');
+                      void runSlideAgent(text);
+                    }}
                   >
-                    <SendIcon className="size-3.5" />
-                    Run on slide
-                  </Button>
-                </form>
+                    <Textarea
+                      aria-label="Ask Slide Agent"
+                      className="min-h-20 resize-none px-2 py-1.5 text-base shadow-none md:text-xs"
+                      onChange={(event) => setAgentPrompt(event.target.value)}
+                      placeholder="Make this headline punchier or split into two columns..."
+                      value={agentPrompt}
+                    />
+                    <Button
+                      className="w-full gap-1.5 text-xs"
+                      disabled={!agentPrompt.trim() || agentBusy}
+                      size="sm"
+                      type="submit"
+                    >
+                      <SendIcon className="size-3.5" />
+                      Run on slide
+                    </Button>
+                  </form>
+                ) : (
+                  <p
+                    className="mt-auto rounded-md border bg-muted/40 px-2.5 py-2 text-muted-foreground"
+                    data-slot="deck-agent-offline-note"
+                  >
+                    Connect <code>onRequestSlideAi</code> to enable custom slide
+                    prompts.
+                  </p>
+                )}
               </div>
             )}
           </aside>

@@ -12,10 +12,6 @@ import { useModelEditor } from 'platejs/react';
 import * as React from 'react';
 
 import {
-  DeckLayoutPanel,
-  type DeckOutlineAiGenerator,
-} from '@/registry/components/editor/deck';
-import {
   DEFAULT_DECK_PRESENTATION,
   DeckPresenter,
   type DeckSlideAiContext,
@@ -31,7 +27,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 
 export type DeckToolbarButtonProps = DeckSlideClassNames &
@@ -43,7 +38,6 @@ export type DeckToolbarButtonProps = DeckSlideClassNames &
     children?: React.ReactNode;
     editable?: boolean;
     isDropdown?: boolean;
-    layoutGenerator?: DeckOutlineAiGenerator;
     mode?: DeckSlideRenderMode;
     /** Controls the presenter's open state with `open`. */
     onOpenChange?: (open: boolean) => void;
@@ -60,8 +54,7 @@ export type DeckToolbarButtonProps = DeckSlideClassNames &
 
 /**
  * Toolbar menu to launch full-screen presentation mode over headings and board
- * frames, present board frames only, generate slide layouts from an outline,
- * or print slides to 16:9 PDF.
+ * frames, present board frames only, or print slides to 16:9 PDF.
  */
 export function DeckToolbarButton({
   buttonClassName,
@@ -71,7 +64,6 @@ export function DeckToolbarButton({
   contentClassName,
   editable,
   isDropdown = true,
-  layoutGenerator,
   mode,
   onOpenChange,
   onRequestSlideAi,
@@ -93,7 +85,6 @@ export function DeckToolbarButton({
     setOpenState(next);
     onOpenChange?.(next);
   };
-  const [layoutOpen, setLayoutOpen] = React.useState(false);
   const [splitBy, setSplitBy] = React.useState<DeckSplitMode>(
     options?.splitBy ?? 'auto'
   );
@@ -141,14 +132,6 @@ export function DeckToolbarButton({
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
-              setLayoutOpen(true);
-            }}
-          >
-            <PlateAiIcon className="mr-2 size-4" />
-            Generate slides from outline
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={() => {
               void printDeck(editor, {
                 ...options,
                 presentation,
@@ -163,13 +146,6 @@ export function DeckToolbarButton({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-
-      <DeckLayoutPanel
-        editor={editor}
-        generator={layoutGenerator}
-        onOpenChange={setLayoutOpen}
-        open={layoutOpen}
-      />
 
       <DeckPresenter
         channelId={channelId}
