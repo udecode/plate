@@ -75,9 +75,7 @@ type MarkdownRuntimeEditorState = EditorCoreStateView;
 type MarkdownRuntimeOptions = Readonly<{
   plainMarks: readonly string[] | null;
   remarkPlugins: NonNullable<MarkdownRuntimeState['remarkPlugins']>;
-  remarkStringifyOptions: NonNullable<
-    MarkdownRuntimeState['remarkStringifyOptions']
-  > | null;
+  remarkStringifyOptions: MarkdownRuntimeState['remarkStringifyOptions'];
 }>;
 
 export type MarkdownRuntime = Readonly<{
@@ -830,6 +828,7 @@ const buildMarkdownStringifier = (
   unwritable?: MarkdownWriterExtension
 ) => {
   const { remarkStringify, unified } = getMarkdownPeers();
+  const { marksEscaping, ...options } = remarkStringifyOptions ?? {};
   const processor = unified()
     .use(remarkMarkdownTagWriter)
     .use(wikilinks ? [remarkMarkdownWikilinkWriter] : [])
@@ -849,14 +848,46 @@ const buildMarkdownStringifier = (
     });
   }
 
+  if (marksEscaping === 'literal') {
+    processor.use(remarkLiteralTextWriter);
+  }
+
   return processor
     .use(remarkStringify, {
       emphasis: '*',
       resourceLink: false,
-      ...remarkStringifyOptions,
+      ...options,
     })
     .freeze();
 };
+
+/**
+ * Writes literal text characters instead of CommonMark backslash escapes.
+ *
+ * Text is written as-is, because a dialect such as Slack mrkdwn shows the
+ * backslash literally and has no escape of its own. A code span still needs its
+ * own backtick kept, so it uses one more backtick than its longest run.
+ */
+const remarkLiteralTextWriter: UnifiedPlugin<[], Root> = function (
+  this: Processor
+) {
+  const data = this.data() as { toMarkdownExtensions?: unknown[] };
+
+  (data.toMarkdownExtensions ??= []).push({
+    handlers: {
+      inlineCode: (node: { value: string }) => {
+        const longest = Math.max(
+          0,
+          ...(node.value.match(/`+/g) ?? []).map((run) => run.length)
+        );
+
+        return `${'`'.repeat(longest + 1)}${node.value}${'`'.repeat(longest + 1)}`;
+      },
+      text: (node: { value: string }) => node.value,
+    },
+  });
+};
+
 
 export type FrozenMarkdownStringifier = ReturnType<
   typeof buildMarkdownStringifier

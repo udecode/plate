@@ -1,4 +1,3 @@
-import type { Options as RemarkStringifyOptions } from 'remark-stringify';
 
 import {
   ContentSlice,
@@ -65,6 +64,7 @@ import type {
   MarkdownSliceParseResult,
   MarkdownStream,
   MarkdownStreamOptions,
+  MarkdownStringifyOptions,
   MarkdownSyncPluggable,
 } from './types';
 
@@ -73,8 +73,8 @@ export type MarkdownPluginState = {
   plainMarks: readonly string[] | null;
   /** Remark plugins used for parsing and serialization. */
   remarkPlugins: readonly MarkdownSyncPluggable[];
-  /** Options passed to `remark-stringify`. */
-  remarkStringifyOptions: RemarkStringifyOptions | null;
+  /** Options passed to `remark-stringify`, plus Plate's dialect escaping rule. */
+  remarkStringifyOptions: MarkdownStringifyOptions | null;
 };
 
 export type MarkdownApi<V extends Value = Value> = Readonly<{

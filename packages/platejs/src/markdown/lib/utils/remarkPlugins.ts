@@ -24,11 +24,17 @@ const materializeConstructs = (
     ? constructs
     : [...constructs];
 
+/**
+ * Copies settings into the mutable shape `remark-stringify` expects.
+ *
+ * Plate's own `marksEscaping` key stays in the copy and is removed where the
+ * stringifier is built, so the reader of that setting lives in one place.
+ */
 export const materializeMarkdownSettings = ({
   join,
   unsafe,
   ...rest
-}: MaterializableSettings): Settings => ({
+}: MaterializableSettings & Readonly<{ marksEscaping?: unknown }>): Settings => ({
   ...rest,
   ...(join !== undefined ? { join: join ? [...join] : join } : {}),
   ...(unsafe !== undefined

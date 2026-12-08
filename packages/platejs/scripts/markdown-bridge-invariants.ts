@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import fc from 'fast-check';
+import type { Handle } from 'mdast-util-to-markdown';
 import remarkGfm from 'remark-gfm';
 
 import {
@@ -16,6 +17,7 @@ import {
   schema,
 } from '../src/core';
 import {
+  BaseBoldPlugin,
   BaseCodePlugin,
   BaseHeadingPlugin,
   BaseItalicPlugin,
@@ -784,11 +786,99 @@ const checkAuthorityAndCloudSafeInvariants = async (): Promise<void> => {
   );
 };
 
+// 5. Dialect marks escaping: literal text for dialects without a backslash escape
+const checkDialectMarksEscapingInvariants = (): void => {
+  const dialectPlugins = [...BRIDGE_PLUGINS, BaseBoldPlugin];
+  const body = (children: readonly unknown[]) => ({
+    children: [{ children, type: 'paragraph' }],
+  });
+  const serialize = (children: readonly unknown[], dialect: object) => {
+    const out = serializeMarkdown(body(children) as never, {
+      ...dialect,
+      plugins: dialectPlugins,
+    } as never);
+
+    if (!out.ok) {
+      throw new Error(`dialect-serialize failed: ${out.diagnostics[0]?.message}`);
+    }
+
+    return out.data;
+  };
+
+  const escaped = serialize([{ bold: true, text: 'a*b' }], {});
+  const literal = serialize([{ bold: true, text: 'a*b' }], {
+    remarkStringifyOptions: { marksEscaping: 'literal' } as never,
+  });
+
+  assert(
+    escaped === '**a\\*b**\n',
+    `escape mode must keep the CommonMark backslash, got ${JSON.stringify(escaped)}`
+  );
+  assert(
+    literal === '**a*b**\n',
+    `literal mode must drop the backslash, got ${JSON.stringify(literal)}`
+  );
+
+  // A dialect handler and literal escaping compose, which is the documented recipe.
+  const slackBold: Handle = (node, _parent, state, info) =>
+    `*${state.containerPhrasing(node, { ...info, after: '*', before: '*' })}*`;
+  const slackBoldText = serialize([{ bold: true, text: 'a*b' }], {
+    remarkStringifyOptions: {
+      handlers: { strong: slackBold },
+      marksEscaping: 'literal',
+    } as never,
+  });
+
+  assert(
+    slackBoldText === '*a*b*\n',
+    `dialect handler with literal escaping must emit Slack bold, got ${JSON.stringify(slackBoldText)}`
+  );
+
+  // Plain text keeps its characters, but a real delimiter pair still reads as a mark.
+  const plain = serialize([{ text: '2 * 3' }], {
+    remarkStringifyOptions: { marksEscaping: 'literal' } as never,
+  });
+
+  assert(
+    plain === '2 * 3\n',
+    `literal mode must not escape arithmetic, got ${JSON.stringify(plain)}`
+  );
+
+  const reparsed = parseMarkdown(plain, { plugins: BRIDGE_PLUGINS } as never);
+
+  assert(reparsed.ok, 'literal-mode arithmetic must reparse');
+  assert(
+    JSON.stringify(reparsed.ok ? reparsed.document.children[0]?.children : null) ===
+      JSON.stringify([{ text: '2 * 3' }]),
+    'literal-mode arithmetic must reparse as plain text, not a mark'
+  );
+
+  // A code span still protects its own backtick in literal mode.
+  const code = serialize([{ code: true, text: 'a`b' }], {
+    remarkStringifyOptions: { marksEscaping: 'literal' } as never,
+  });
+
+  assert(
+    code === '``a`b``\n',
+    `literal mode must widen a code span's fence, got ${JSON.stringify(code)}`
+  );
+
+  // The custom key is Plate's, so it must never reach remark-stringify settings.
+  const explicit = serialize([{ text: 'x' }], {
+    remarkStringifyOptions: { marksEscaping: 'escape' } as never,
+  });
+
+  assert(explicit === 'x\n', `explicit escape mode must serialize, got ${explicit}`);
+
+  assertReached('dialect-marks-escaping:modes', true);
+};
+
 const main = async (): Promise<void> => {
   checkWikilinkDialectInvariants();
   checkSpanPreservationInvariants();
   await checkThreeWayBridgeInvariants();
   await checkAuthorityAndCloudSafeInvariants();
+  checkDialectMarksEscapingInvariants();
 
   console.log(
     `[markdown-bridge-invariants] PASS (${isLight ? 'light' : 'full'}, seed=${SEED})`

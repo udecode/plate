@@ -36,6 +36,30 @@ import type {
 } from './mdast';
 import 'mdast-util-mdx';
 
+/**
+ * How Markdown serialization writes literal text characters.
+ *
+ * - `'escape'` (default) writes the CommonMark backslash escape, such as
+ *   `a\*b`.
+ * - `'literal'` writes the characters as they are, such as `a*b`, for dialects
+ *   that show a backslash literally, such as Slack mrkdwn.
+ */
+export type MarkdownMarksEscaping = 'escape' | 'literal';
+
+/** Options for `remark-stringify`, plus Plate's dialect escaping rule. */
+export type MarkdownStringifyOptions = Readonly<RemarkStringifyOptions> &
+  Readonly<{
+    /**
+     * How literal text characters are written. Defaults to `'escape'`.
+     *
+     * Choose `'literal'` for a dialect with no backslash escape, such as Slack
+     * mrkdwn. Text then keeps its delimiters, so a `*` in plain text can read as
+     * a mark in the target. Markdown link and code syntax in the raw text is
+     * written as-is.
+     */
+    marksEscaping?: MarkdownMarksEscaping;
+  }>;
+
 export type MarkdownParseLimits = Readonly<{
   maxBytes: number;
   maxDepth: number;
@@ -358,7 +382,7 @@ export type MarkdownSerializePolicy = Readonly<{
    * plugin (a document with pending changes then fails schema validation).
    */
   projection?: 'accepted' | 'proposed';
-  remarkStringifyOptions?: Readonly<RemarkStringifyOptions> | null;
+  remarkStringifyOptions?: MarkdownStringifyOptions | null;
   spread?: boolean;
 }>;
 
