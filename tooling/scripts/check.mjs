@@ -3898,8 +3898,6 @@ export const steps = [
   },
   {
     name: 'private-potion',
-    land: true,
-    quick: true,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/potion && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
@@ -3917,8 +3915,6 @@ export const steps = [
   },
   {
     name: 'private-paper',
-    land: true,
-    quick: true,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/paper && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
@@ -3938,8 +3934,6 @@ export const steps = [
   },
   {
     name: 'private-agent',
-    land: true,
-    quick: true,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'sh -c "cd private-apps/agent && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
@@ -3960,8 +3954,6 @@ export const steps = [
   },
   {
     name: 'private-templates-typecheck',
-    land: true,
-    quick: true,
     cores: 2,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
@@ -4759,14 +4751,26 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
   }
   let sectionDir = '';
   let isolatedFile = null;
+  let isolatedPendingError = null;
+  let isolatedSawFail = false;
   let currentBunFile = null;
   let inBunSummary = false;
+  let seenNodeFailure = false;
+  const flushIsolated = () => {
+    if (isolatedPendingError) {
+      failing.add(isolatedPendingError);
+      isolatedPendingError = null;
+    }
+    isolatedSawFail = false;
+  };
   for (const raw of output.split('\n')) {
     const line = stripVTControlCharacters(raw);
     const banner = /^\[test\] bun (.+)$/u.exec(line);
     if (banner) {
+      flushIsolated();
       currentBunFile = null;
       inBunSummary = false;
+      seenNodeFailure = false;
       const target = banner[1].trim();
       const batch = /^(\S+) \(\d+ files?\)(?:\s+\[\d+\/\d+\])?$/u.exec(target);
       if (batch) {
@@ -4781,14 +4785,17 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
       continue;
     }
     if (line.startsWith('[test] node ')) {
+      flushIsolated();
       sectionDir = '';
       isolatedFile = null;
       currentBunFile = null;
       inBunSummary = false;
+      seenNodeFailure = false;
       continue;
     }
     if (line.startsWith('bun test v')) {
       inBunSummary = false;
+      seenNodeFailure = false;
       continue;
     }
     if (/^\d+ tests? failed:$/u.test(line)) {
@@ -4807,11 +4814,36 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
     }
     if (line.startsWith('(fail) ')) {
       if (!inBunSummary && currentBunFile) failing.add(currentBunFile);
-      else if (isolatedFile) failing.add(isolatedFile);
+      else if (isolatedFile) {
+        failing.add(isolatedFile);
+        isolatedSawFail = true;
+      }
+      continue;
+    }
+    if (/^# Unhandled error\b/u.test(line)) {
+      if (currentBunFile) failing.add(currentBunFile);
+      else if (isolatedFile) {
+        failing.add(isolatedFile);
+        isolatedSawFail = true;
+      }
+      continue;
+    }
+    if (isolatedFile && /^\s*0 fail$/u.test(line) && !isolatedSawFail) {
+      isolatedPendingError = null;
+      continue;
+    }
+    if (isolatedFile && /^\s*[1-9]\d*\s+errors?$/u.test(line)) {
+      failing.add(isolatedFile);
+      isolatedSawFail = true;
+      continue;
+    }
+    if (/^\s*✖ /u.test(line)) {
+      seenNodeFailure = true;
       continue;
     }
     const nodeAt = /^test at (\S+?):\d+:\d+$/u.exec(line);
     if (nodeAt) {
+      seenNodeFailure = true;
       const resolved = toRepoRelativeTestPath(
         nodeAt[1],
         repoRoot,
@@ -4822,7 +4854,7 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
       continue;
     }
     const nodePropFile = /^\s*file:\s*['"]([^'"]+)['"]/u.exec(line);
-    if (nodePropFile) {
+    if (nodePropFile && seenNodeFailure) {
       const resolved = toRepoRelativeTestPath(
         nodePropFile[1],
         repoRoot,
@@ -4836,23 +4868,11 @@ export const extractFailingTestFiles = (output, repoRoot = root) => {
       isolatedFile &&
       /^(?:error:|SyntaxError:|ReferenceError:|TypeError:)/u.test(line)
     ) {
-      failing.add(isolatedFile);
+      isolatedPendingError = isolatedFile;
       continue;
     }
-    const stackPath =
-      /(?:at\s+(?:[^()\n]+\()?|from\s+['"]?)((?:file:\/\/)?[^\s)'":]+\.(?:spec|test)\.[cm]?[jt]sx?):\d+/u.exec(
-        line
-      );
-    if (stackPath && !line.trimStart().startsWith('(')) {
-      const resolved = toRepoRelativeTestPath(
-        stackPath[1],
-        repoRoot,
-        sectionDir,
-        workspaces
-      );
-      if (resolved) failing.add(resolved);
-    }
   }
+  flushIsolated();
   return [...failing].sort((a, b) => a.localeCompare(b));
 };
 
@@ -4866,6 +4886,7 @@ export const computeTestShadowSelection = (
   const shadowTotal = fastFiles.length;
   if (files.length === 0) {
     return {
+      reachedFiles: [],
       selectedFiles: [],
       shadowFallback: null,
       shadowSelected: 0,
@@ -4877,6 +4898,7 @@ export const computeTestShadowSelection = (
     : [];
   if (manifests === null) {
     return {
+      reachedFiles: null,
       selectedFiles: null,
       shadowFallback: 'lockfile',
       shadowSelected: shadowTotal,
@@ -4888,6 +4910,7 @@ export const computeTestShadowSelection = (
     reached.some((file) => GLOBAL_PATHS.some((path) => matches(path, file)))
   ) {
     return {
+      reachedFiles: null,
       selectedFiles: null,
       shadowFallback: 'global',
       shadowSelected: shadowTotal,
@@ -4905,6 +4928,7 @@ export const computeTestShadowSelection = (
     for (const script of called) {
       if (tokens.has(script)) {
         return {
+          reachedFiles: null,
           selectedFiles: null,
           shadowFallback: 'runner',
           shadowSelected: shadowTotal,
@@ -4916,6 +4940,7 @@ export const computeTestShadowSelection = (
   const detail = reachesTestsDetail(reached);
   if (detail.fallback) {
     return {
+      reachedFiles: null,
       selectedFiles: null,
       shadowFallback: detail.fallback,
       shadowSelected: shadowTotal,
@@ -4923,10 +4948,10 @@ export const computeTestShadowSelection = (
     };
   }
   const fastSet = new Set(fastFiles);
-  const selectedFiles = detail.tests
-    .filter((file) => fastSet.has(file))
-    .sort((a, b) => a.localeCompare(b));
+  const reachedFiles = [...detail.tests].sort((a, b) => a.localeCompare(b));
+  const selectedFiles = reachedFiles.filter((file) => fastSet.has(file));
   return {
+    reachedFiles,
     selectedFiles,
     shadowFallback: null,
     shadowSelected: selectedFiles.length,
@@ -4954,12 +4979,59 @@ export const detectShadowMissedFailures = (
   if (failing.length === 0) {
     return { shadowMissed: [], shadowUnattributed: true };
   }
-  const selected = new Set(shadow.selectedFiles);
+  const covered = new Set(shadow.reachedFiles ?? shadow.selectedFiles);
   return {
-    shadowMissed: failing.filter((file) => !selected.has(file)),
+    shadowMissed: failing.filter((file) => !covered.has(file)),
     shadowUnattributed: false,
   };
 };
+
+/**
+ * Resolves a compact base identifier for `test` step shadow selection telemetry.
+ */
+export const resolveShadowBase = (
+  repoRoot = root,
+  { affected = false, base = null, baseRef = null } = {}
+) => {
+  if (affected) {
+    if (!base) return null;
+    if (base.kind === 'merge-base') {
+      const target = baseRef ?? 'refs/remotes/origin/next';
+      const result = spawnSync('git', ['merge-base', 'HEAD', target], {
+        cwd: repoRoot,
+        encoding: 'utf-8',
+      });
+      const sha = result.status === 0 ? result.stdout.trim() : '';
+      return sha ? `merge-base:${sha}` : (base.label ?? 'merge-base');
+    }
+    return base.label ? `${base.kind}:${base.label}` : (base.kind ?? null);
+  }
+  const result = spawnSync('git', ['rev-parse', 'HEAD~1'], {
+    cwd: repoRoot,
+    encoding: 'utf-8',
+  });
+  const sha = result.status === 0 ? result.stdout.trim() : '';
+  return sha ? `HEAD~1:${sha}` : 'HEAD~1';
+};
+
+/**
+ * Formats compact shadow selection telemetry for `plate-check-steps.jsonl`.
+ */
+export const formatShadowTelemetry = (
+  shadow,
+  output,
+  { exit = 0, root: repoRoot = root } = {}
+) => ({
+  shadowBase: shadow.shadowBase ?? null,
+  shadowEligibleCount: shadow.shadowEligibleCount ?? shadow.shadowTotal,
+  shadowFallback: shadow.shadowFallback,
+  ...detectShadowMissedFailures(output, shadow, {
+    exit,
+    root: repoRoot,
+  }),
+  shadowSelected: shadow.shadowSelected,
+  shadowTotal: shadow.shadowTotal,
+});
 
 /** The base that covers `step`, or else the narrowest need its bases leave. */
 const planStep = (step, bases) => {
@@ -5360,8 +5432,12 @@ const main = async () => {
     let shadow = null;
     if (step.name === 'test' && !writing) {
       const fastFiles = fastTestSuiteFiles();
+      const shadowEligibleCount = fastFiles.length;
       const noBase = () => ({
+        reachedFiles: null,
         selectedFiles: null,
+        shadowBase: null,
+        shadowEligibleCount,
         shadowFallback: 'no-base',
         shadowSelected: fastFiles.length,
         shadowTotal: fastFiles.length,
@@ -5369,11 +5445,15 @@ const main = async () => {
       if (affected) {
         if (Array.isArray(need)) {
           const fastSet = new Set(fastFiles);
-          const selectedFiles = need
-            .filter((file) => fastSet.has(file))
-            .sort((a, b) => a.localeCompare(b));
+          const reachedFiles = [...need].sort((a, b) => a.localeCompare(b));
+          const selectedFiles = reachedFiles.filter((file) =>
+            fastSet.has(file)
+          );
           shadow = {
+            reachedFiles,
             selectedFiles,
+            shadowBase: resolveShadowBase(root, { affected, base, baseRef }),
+            shadowEligibleCount,
             shadowFallback: null,
             shadowSelected: selectedFiles.length,
             shadowTotal: fastFiles.length,
@@ -5383,7 +5463,18 @@ const main = async () => {
             fastFiles,
             versions: base.versions,
           });
-          shadow = computed.shadowFallback === null ? noBase() : computed;
+          shadow =
+            computed.shadowFallback === null
+              ? noBase()
+              : {
+                  ...computed,
+                  shadowBase: resolveShadowBase(root, {
+                    affected,
+                    base,
+                    baseRef,
+                  }),
+                  shadowEligibleCount,
+                };
         } else {
           shadow = noBase();
         }
@@ -5392,7 +5483,11 @@ const main = async () => {
         shadow =
           diffFiles === null
             ? noBase()
-            : computeTestShadowSelection(diffFiles, { fastFiles });
+            : {
+                ...computeTestShadowSelection(diffFiles, { fastFiles }),
+                shadowBase: resolveShadowBase(root, { affected }),
+                shadowEligibleCount,
+              };
       }
     }
     selected.push({
@@ -5485,15 +5580,7 @@ const main = async () => {
     const exit = interrupted ? INTERRUPTED : result.status;
     const shadowTelemetry =
       shadow && step.name === 'test'
-        ? {
-            shadowFallback: shadow.shadowFallback,
-            ...detectShadowMissedFailures(logOutput, shadow, {
-              exit,
-              root,
-            }),
-            shadowSelected: shadow.shadowSelected,
-            shadowTotal: shadow.shadowTotal,
-          }
+        ? formatShadowTelemetry(shadow, logOutput, { exit, root })
         : {};
     logStep({
       cores: Math.min(step.cores ?? 1, budget),
