@@ -61,6 +61,8 @@ const plainBunMembers = new Set([
   'gc',
   'main',
   'nanoseconds',
+  'sleep',
+  'sleepSync',
   'version',
 ]);
 
