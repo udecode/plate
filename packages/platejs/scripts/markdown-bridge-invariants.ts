@@ -949,6 +949,78 @@ const checkDialectDelimiterConflictInvariants = (): void => {
   assertReached('dialect-delimiter-conflict:named-marks', true);
 };
 
+// 7. Declarative dialect: delimiters as data, nesting correct, collisions rejected
+const checkMarkdownDialectApiInvariants = (): void => {
+  const dialectPlugins = [...BRIDGE_PLUGINS, BaseBoldPlugin];
+  const serialize = (children: readonly unknown[], remarkStringifyOptions: object) => {
+    const out = serializeMarkdown(
+      { children: [{ children, type: 'paragraph' }] } as never,
+      { plugins: dialectPlugins, remarkStringifyOptions } as never
+    );
+
+    if (!out.ok) {
+      throw new Error(`dialect-api-serialize failed: ${out.diagnostics[0]?.message}`);
+    }
+
+    return out.data.trim();
+  };
+
+  const slack = { dialect: { emphasis: '_', strong: '*' }, marksEscaping: 'literal' } as const;
+  const cases: ReadonlyArray<readonly [string, readonly unknown[], string]> = [
+    ['bold', [{ bold: true, text: 'b' }], '*b*'],
+    ['italic', [{ italic: true, text: 'i' }], '_i_'],
+    ['nested', [{ bold: true, italic: true, text: 'x' }], '_*x*_'],
+    ['adjacent bold', [{ bold: true, text: 'a' }, { bold: true, text: 'b' }], '*ab*'],
+    ['bold with star', [{ bold: true, text: 'a*b' }], '*a*b*'],
+    ['italic with underscore', [{ italic: true, text: 'a_b' }], '_a_b_'],
+  ];
+
+  for (const [label, children, expected] of cases) {
+    const actual = serialize(children, slack);
+
+    assert(
+      actual === expected,
+      `dialect-api: ${label} must serialize to ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
+    );
+  }
+
+  // A repeat count expresses CommonMark bold without a custom handler.
+  const commonmark = serialize([{ bold: true, text: 'b' }], {
+    dialect: { strong: { marker: '*', size: 2 } },
+  });
+
+  assert(
+    commonmark === '**b**',
+    `dialect-api: a size-2 strong delimiter must write "**b**", got ${JSON.stringify(commonmark)}`
+  );
+
+  // Two marks on one delimiter must fail before any output is written.
+  let collided = false;
+
+  try {
+    serialize([{ bold: true, text: 'b' }], {
+      dialect: { emphasis: '*', strong: '*' },
+    });
+  } catch {
+    collided = true;
+  }
+
+  assert(collided, 'dialect-api: a shared delimiter must be rejected');
+
+  // A malformed delimiter is a configuration error, not silent output.
+  let rejectedMarker = false;
+
+  try {
+    serialize([{ bold: true, text: 'b' }], { dialect: { strong: 'abc' } });
+  } catch {
+    rejectedMarker = true;
+  }
+
+  assert(rejectedMarker, 'dialect-api: a non-punctuation delimiter must be rejected');
+
+  assertReached('dialect-api:nesting-and-collisions', true);
+};
+
 const main = async (): Promise<void> => {
   checkWikilinkDialectInvariants();
   checkSpanPreservationInvariants();
@@ -956,6 +1028,7 @@ const main = async (): Promise<void> => {
   await checkAuthorityAndCloudSafeInvariants();
   checkDialectMarksEscapingInvariants();
   checkDialectDelimiterConflictInvariants();
+  checkMarkdownDialectApiInvariants();
 
   console.log(
     `[markdown-bridge-invariants] PASS (${isLight ? 'light' : 'full'}, seed=${SEED})`

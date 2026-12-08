@@ -1,7 +1,8 @@
 import type { Root } from 'mdast';
 
 import type { NormalizePluginState } from '../../../lib/plugin/PluginDefinition';
-import type { MarkdownStringifyOptions } from '../types';
+import type { MarkdownDialect, MarkdownStringifyOptions } from '../types';
+import { compileMarkdownDialect } from './markdownDialect';
 import { getMarkdownPeers } from './markdownPeers';
 
 /** A stringify options bag as plugin state holds it, with readonly arrays. */
@@ -33,15 +34,25 @@ const renderDelimiter = (
   options: DialectSettings,
   mark: DialectMark
 ): RenderedDelimiter | null => {
-  const { marksEscaping: _marksEscaping, ...settings } = options;
+  const { dialect, marksEscaping: _marksEscaping, ...settings } = options;
+  const dialectHandlers = dialect
+    ? compileMarkdownDialect(dialect as MarkdownDialect)
+    : null;
   const { remarkStringify, unified } = getMarkdownPeers();
-  const processor = unified()
-    .use(remarkStringify, {
-      emphasis: '*',
-      resourceLink: false,
-      ...(settings as MarkdownStringifyOptions),
-    })
-    .freeze();
+  const processor = unified().use(remarkStringify, {
+    emphasis: '*',
+    resourceLink: false,
+    ...(settings as MarkdownStringifyOptions),
+  });
+
+  if (dialectHandlers) {
+    processor.use(function remarkDialectProbe(this: { data: () => unknown }) {
+      const data = this.data() as { toMarkdownExtensions?: unknown[] };
+
+      (data.toMarkdownExtensions ??= []).push({ handlers: dialectHandlers });
+    });
+  }
+  processor.freeze();
   const tree: Root = {
     children: [
       {

@@ -46,9 +46,15 @@ import 'mdast-util-mdx';
  */
 export type MarkdownMarksEscaping = 'escape' | 'literal';
 
-/** Options for `remark-stringify`, plus Plate's dialect escaping rule. */
+/** Options for `remark-stringify`, plus Plate's dialect escaping and marks rules. */
 export type MarkdownStringifyOptions = Readonly<RemarkStringifyOptions> &
   Readonly<{
+    /**
+     * Delimiters for built-in emphasis marks, such as Slack's `*bold*` and
+     * `_italic_`. The dialect's handlers merge over any `handlers` you set, so
+     * the two compose. A delimiter two marks write the same is rejected.
+     */
+    dialect?: MarkdownDialect;
     /**
      * How literal text characters are written. Defaults to `'escape'`.
      *
@@ -59,6 +65,27 @@ export type MarkdownStringifyOptions = Readonly<RemarkStringifyOptions> &
      */
     marksEscaping?: MarkdownMarksEscaping;
   }>;
+
+/** One delimiter: its marker characters, or the marker and how often it repeats. */
+export type MarkdownDialectDelimiter =
+  | Readonly<{ marker: string; size?: number }>
+  | string;
+
+/**
+ * Delimiters for built-in bold and italic in a target dialect.
+ *
+ * Each delimiter is ASCII punctuation, optionally with a repeat count. Slack
+ * mrkdwn is `{ strong: '*', emphasis: '_' }` and CommonMark is
+ * `{ strong: { marker: '*', size: 2 }, emphasis: '*' }`.
+ *
+ * A dialect is export-only. It changes the bytes a mark writes, not how a parse
+ * reads a mark, so a document read back through the default CommonMark parser
+ * sees the dialect's delimiters as CommonMark marks.
+ */
+export type MarkdownDialect = Readonly<{
+  emphasis?: MarkdownDialectDelimiter;
+  strong?: MarkdownDialectDelimiter;
+}>;
 
 export type MarkdownParseLimits = Readonly<{
   maxBytes: number;

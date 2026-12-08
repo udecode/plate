@@ -14,6 +14,8 @@ export {
 export type {
   MarkdownBridgeCodecOptions,
   MarkdownDiagnostic,
+  MarkdownDialect,
+  MarkdownDialectDelimiter,
   MarkdownDocumentParseResult,
   MarkdownEditorSerializeOptions,
   MarkdownErrorDiagnostic,
@@ -32,6 +34,7 @@ export type {
   MarkdownSourceLocation,
   MarkdownSpanParseResult,
   MarkdownSpanSerializeResult,
+  MarkdownMarksEscaping,
   MarkdownStream,
   MarkdownStreamOptions,
   MarkdownStreamSnapshot,

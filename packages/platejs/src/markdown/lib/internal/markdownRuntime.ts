@@ -37,6 +37,7 @@ import {
   remarkBareLinkWriter,
 } from './markdownBareLinks';
 import { createMarkdownModelLocator, createMarkdownSourceLocation, MarkdownDiagnostics } from './markdownDiagnostics';
+import { compileMarkdownDialect } from './markdownDialect';
 import { assertDialectDelimiters } from './markdownDialectRules';
 import type { MarkdownSerializeDocumentValue } from './markdownDocument';
 import { remarkFootnoteDefinitionWriter } from './markdownFootnoteWriter';
@@ -827,7 +828,8 @@ const buildMarkdownStringifier = (
   unwritable?: MarkdownWriterExtension
 ) => {
   const { remarkStringify, unified } = getMarkdownPeers();
-  const { marksEscaping, ...options } = remarkStringifyOptions ?? {};
+  const { dialect, marksEscaping, ...options } = remarkStringifyOptions ?? {};
+  const dialectHandlers = dialect ? compileMarkdownDialect(dialect) : null;
   const processor = unified()
     .use(remarkMarkdownTagWriter)
     .use(wikilinks ? [remarkMarkdownWikilinkWriter] : [])
@@ -837,6 +839,14 @@ const buildMarkdownStringifier = (
     .use(remarkEscapeWwwAutolinks, { force: escapeWwwAutolinks })
     .use(escapes ? [remarkEscapeEmojiShortcodes] : [])
     .use(remarkFootnoteDefinitionWriter, { read: readCommonMark });
+
+  if (dialectHandlers) {
+    processor.use(function remarkMarkdownDialectWriter(this: Processor) {
+      const data = this.data() as { toMarkdownExtensions?: unknown[] };
+
+      (data.toMarkdownExtensions ??= []).push({ handlers: dialectHandlers });
+    });
+  }
 
   if (unwritable) {
     processor.use(function remarkUnwritableNodeWriter(this: Processor) {
