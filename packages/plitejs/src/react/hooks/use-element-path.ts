@@ -1,4 +1,5 @@
 import {
+  use,
   useCallback,
   useContext,
   useMemo,
@@ -15,7 +16,7 @@ import {
 } from '../../core/selector-dependencies';
 import { createEditorSelectorStore } from '../../core/selector-store';
 import type { AnyEditor } from '../../interfaces/editor';
-import { ElementContext } from '../context';
+import { ElementContext, ElementNodeKeyContext } from '../context';
 import { readPathByNodeKey } from '../editable/runtime-live-state';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { useOptionalEditorContext } from './use-editor-context';
@@ -47,9 +48,12 @@ export function usePath<T>(
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | Path | null {
   const editor = useOptionalEditorContext();
-  const element = useContext(ElementContext);
-  const renderedPath = element?.path ?? null;
-  const nodeKey = editor ? (element?.nodeKey ?? null) : null;
+  const contextNodeKey = useContext(ElementNodeKeyContext);
+  const fallbackElement = contextNodeKey === null ? use(ElementContext) : null;
+  const renderedPath = fallbackElement?.path ?? null;
+  const nodeKey = editor
+    ? (contextNodeKey ?? fallbackElement?.nodeKey ?? null)
+    : null;
   const customEqualityFn = options?.equalityFn;
 
   const normalizedDeps = useMemo(

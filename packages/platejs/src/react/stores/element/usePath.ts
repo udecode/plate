@@ -3,11 +3,6 @@ import React from 'react';
 import type { Path } from '../../../facade';
 import { PathApi, sameResult } from '../../../facade';
 import { usePlitePath } from '../../plite-react';
-import { useElementStoreContext } from './useElementStore';
-import {
-  MISSING_ELEMENT_STORE_VALUE,
-  useElementStoreSelector,
-} from './useElementStoreSelector.internal';
 
 type BoxedPathValue<T> = Readonly<{ value: T }>;
 
@@ -22,7 +17,6 @@ export function usePath<T>(
   selector?: (path: Path) => T,
   options?: { equalityFn?: (left: T, right: T) => boolean }
 ): T | Path {
-  const context = useElementStoreContext();
   const customEqualityFn = options?.equalityFn;
   const projectPlite = React.useCallback(
     (path: Path): BoxedPathValue<T | Path> => ({
@@ -30,38 +24,21 @@ export function usePath<T>(
     }),
     [selector]
   );
-  const projectStored = React.useCallback(
-    (path: Path): T | Path => (selector ? selector([...path]) : [...path]),
-    [selector]
-  );
-  const equal = React.useCallback(
-    (left: T | Path, right: T | Path) => {
+  const equalBoxed = React.useCallback(
+    (left: BoxedPathValue<T | Path>, right: BoxedPathValue<T | Path>) => {
       if (selector) {
         return customEqualityFn
-          ? customEqualityFn(left as T, right as T)
-          : sameResult(left, right);
+          ? customEqualityFn(left.value as T, right.value as T)
+          : sameResult(left.value, right.value);
       }
 
-      return PathApi.equals(left as Path, right as Path);
+      return PathApi.equals(left.value as Path, right.value as Path);
     },
     [customEqualityFn, selector]
   );
-  const equalBoxed = React.useCallback(
-    (left: BoxedPathValue<T | Path>, right: BoxedPathValue<T | Path>) =>
-      equal(left.value, right.value),
-    [equal]
-  );
   const live = usePlitePath(projectPlite, { equalityFn: equalBoxed });
-  const hasPliteElement = live !== null;
-  const stored = useElementStoreSelector(
-    hasPliteElement ? null : context,
-    'path',
-    projectStored,
-    equal
-  );
 
-  if (hasPliteElement) return live.value;
-  if (stored !== MISSING_ELEMENT_STORE_VALUE) return stored;
+  if (live !== null) return live.value;
 
   throw new Error('usePath() must be used inside a rendered element provider.');
 }

@@ -41,6 +41,7 @@ import {
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
 import {
   ElementContext,
+  ElementNodeKeyContext,
   PliteContentRootContext,
   PliteEditableRootContext,
   PliteEditingAreaContext,
@@ -1435,24 +1436,29 @@ const EditableFallbackElementContext = ({
   parent: Ancestor | undefined;
   parentPath: Path;
 }) => {
-  if (React.use(ElementContext) !== null) {
+  if (React.use(ElementNodeKeyContext) !== null) {
     return children;
   }
 
+  const parentNodeKey =
+    parent && NodeApi.isElement(parent) ? editor.key(parent) : null;
+
   return (
-    <ElementContext
-      value={
-        parent && NodeApi.isElement(parent)
-          ? {
-              element: parent,
-              nodeKey: editor.key(parent),
-              path: parentPath,
-            }
-          : null
-      }
-    >
-      {children}
-    </ElementContext>
+    <ElementNodeKeyContext value={parentNodeKey}>
+      <ElementContext
+        value={
+          parent && NodeApi.isElement(parent) && parentNodeKey
+            ? {
+                element: parent,
+                nodeKey: parentNodeKey,
+                path: parentPath,
+              }
+            : null
+        }
+      >
+        {children}
+      </ElementContext>
+    </ElementNodeKeyContext>
   );
 };
 
@@ -1792,19 +1798,21 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     const children = renderChildren();
 
     return (
-      <ElementContext
+      <ElementNodeKeyContext
         key={`${nodeKey}:${ownRenderRevision}`}
-        value={{ element: node, nodeKey, path }}
+        value={nodeKey}
       >
-        <EditableRenderedVoid
-          element={node as TElement}
-          isInline={inline}
-          renderVoid={renderVoid}
-          slots={{ contentRoot: slots.contentRoot }}
-        >
-          {children}
-        </EditableRenderedVoid>
-      </ElementContext>
+        <ElementContext value={{ element: node, nodeKey, path }}>
+          <EditableRenderedVoid
+            element={node as TElement}
+            isInline={inline}
+            renderVoid={renderVoid}
+            slots={{ contentRoot: slots.contentRoot }}
+          >
+            {children}
+          </EditableRenderedVoid>
+        </ElementContext>
+      </ElementNodeKeyContext>
     );
   }
 
@@ -1830,17 +1838,22 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     } as unknown as RenderElementProps<TElement>;
 
     return (
-      <ElementContext
+      <ElementNodeKeyContext
         key={`${nodeKey}:${ownRenderRevision}`}
-        value={{ element: node, nodeKey, path }}
+        value={nodeKey}
       >
-        {usesElementFactory
-          ? nodeRenderElement(renderElementProps)
-          : React.createElement(getEditableElementRenderer(nodeRenderElement), {
-              path,
-              props: renderElementProps,
-            })}
-      </ElementContext>
+        <ElementContext value={{ element: node, nodeKey, path }}>
+          {usesElementFactory
+            ? nodeRenderElement(renderElementProps)
+            : React.createElement(
+                getEditableElementRenderer(nodeRenderElement),
+                {
+                  path,
+                  props: renderElementProps,
+                }
+              )}
+        </ElementContext>
+      </ElementNodeKeyContext>
     );
   }
 
@@ -1852,31 +1865,35 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     const children = renderChildren();
 
     return (
-      <ElementContext
+      <ElementNodeKeyContext
         key={`${nodeKey}:${ownRenderRevision}`}
-        value={{ element: node, nodeKey, path }}
+        value={nodeKey}
       >
-        <EditableRenderedVoid element={node as TElement} isInline={inline}>
-          {children}
-        </EditableRenderedVoid>
-      </ElementContext>
+        <ElementContext value={{ element: node, nodeKey, path }}>
+          <EditableRenderedVoid element={node as TElement} isInline={inline}>
+            {children}
+          </EditableRenderedVoid>
+        </ElementContext>
+      </ElementNodeKeyContext>
     );
   }
 
   return (
-    <ElementContext
+    <ElementNodeKeyContext
       key={`${nodeKey}:${ownRenderRevision}`}
-      value={{ element: node, nodeKey, path }}
+      value={nodeKey}
     >
-      <EditorElement
-        style={inline ? undefined : { position: 'relative' }}
-        as={inline ? 'span' : 'div'}
-        dir={direction}
-        isInline={inline}
-      >
-        {renderChildren()}
-      </EditorElement>
-    </ElementContext>
+      <ElementContext value={{ element: node, nodeKey, path }}>
+        <EditorElement
+          style={inline ? undefined : { position: 'relative' }}
+          as={inline ? 'span' : 'div'}
+          dir={direction}
+          isInline={inline}
+        >
+          {renderChildren()}
+        </EditorElement>
+      </ElementContext>
+    </ElementNodeKeyContext>
   );
 };
 

@@ -1,7 +1,9 @@
 import type { Element } from '../../../facade';
 import type { ElementDescriptor, ElementForDescriptor } from './useElement';
-import { useResolvedElementSelector } from './useElementStore';
-import { MISSING_ELEMENT_STORE_VALUE } from './useElementStoreSelector.internal';
+import {
+  MISSING_ELEMENT_STORE_VALUE,
+  useResolvedElementSelector,
+} from './useElementStore';
 
 type UseElementSelectorOptions<T> = {
   equalityFn?: (a: T, b: T) => boolean;

@@ -1,5 +1,6 @@
 import React, {
   Component,
+  use,
   useCallback,
   useContext,
   useInsertionEffect,
@@ -64,6 +65,7 @@ import {
 import type { AnyEditor } from '../../interfaces/editor';
 import {
   ElementContext,
+  ElementNodeKeyContext,
   PliteContentRootContext,
   PliteEditingAreaContext,
 } from '../context';
@@ -476,7 +478,8 @@ const useEditorRuntimeViewRender = <
   } = runtimeContext;
   const parentViewContext = useOptionalPliteViewContext();
   const parentEditor = useOptionalEditorContext();
-  const inheritedElement = useContext(ElementContext);
+  const inheritedElement =
+    useContext(ElementNodeKeyContext) ?? use(ElementContext);
   const inheritedEditingArea = useContext(PliteEditingAreaContext);
   const inheritedExplicitReadOnly = useExplicitReadOnlyOverride();
   const inheritedHydration = useContext(PliteHydrationContext);
@@ -707,7 +710,9 @@ const useEditorRuntimeViewRender = <
 
   if (resetsElementContext) {
     scopedChildren = (
-      <ElementContext value={null}>{scopedChildren}</ElementContext>
+      <ElementNodeKeyContext value={null}>
+        <ElementContext value={null}>{scopedChildren}</ElementContext>
+      </ElementNodeKeyContext>
     );
   }
 

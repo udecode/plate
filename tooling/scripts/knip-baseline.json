@@ -40,9 +40,6 @@
       "getInkPlacementMetrics"
     ],
     "packages/platejs/src/react/plite-react.ts": ["useRootEditor"],
-    "packages/platejs/src/react/stores/element/useElementStore.tsx": [
-      "ElementProvider"
-    ],
     "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
       "createTabIndexRestorationQueue",
       "findTabDestination"

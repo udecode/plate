@@ -9,7 +9,7 @@ import {
   TextApi,
 } from '../..';
 import { keyMovedAt } from '../../core/commit';
-import { ElementContext } from '../context';
+import { ElementContext, ElementNodeKeyContext } from '../context';
 import { getNodeKey as editorGetNodeKey } from '../editable/runtime-editor-api';
 import { readNodeByKey } from '../editable/runtime-live-state';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
@@ -165,7 +165,9 @@ function useRuntimeNodeSelector<T>(
 ): T {
   const editor = useEditorContext();
   const contextNodeKey =
-    nodeKeyProp == null ? (use(ElementContext)?.nodeKey ?? null) : null;
+    nodeKeyProp == null
+      ? (use(ElementNodeKeyContext) ?? use(ElementContext)?.nodeKey ?? null)
+      : null;
   const nodeKey = nodeKeyProp ?? contextNodeKey;
   const nodeSelector = useCallback(
     (innerEditor: ReactRuntimeEditor) => {

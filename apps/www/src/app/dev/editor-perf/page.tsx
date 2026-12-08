@@ -74,7 +74,6 @@ import {
 } from '../../../../../../packages/platejs/src/internal/plugin/compilePlateModel';
 import { createZustandStore } from '../../../../../../packages/platejs/src/lib/libs/zustand';
 import { createPluginContext } from '../../../../../../packages/platejs/src/react/plugin/createPluginContext.internal';
-import { ElementProvider } from '../../../../../../packages/platejs/src/react/stores/element/useElementStore';
 import { getRenderNodeProps } from '../../../../../../packages/platejs/src/react/utils/getRenderNodeProps.internal';
 import { pipeRenderElement } from '../../../../../../packages/platejs/src/react/utils/pipeRenderElement.internal';
 import { pipeRenderLeaf } from '../../../../../../packages/platejs/src/react/utils/pipeRenderLeaf.internal';
@@ -3112,16 +3111,7 @@ function BenchmarkEditableMount({
       }
 
       if (elementBenchmarkMode === 'provider-only') {
-        return (
-          <ElementProvider
-            element={element}
-            entry={[element, path]}
-            path={path}
-            scope={element.type ?? 'bench'}
-          >
-            <div {...props.attributes}>{props.children}</div>
-          </ElementProvider>
-        );
+        return <div {...props.attributes}>{props.children}</div>;
       }
 
       if (elementBenchmarkMode === 'intrinsic-provider') {
@@ -3137,18 +3127,11 @@ function BenchmarkEditableMount({
         } as any;
 
         return (
-          <ElementProvider
-            element={element}
-            entry={[element, path]}
-            path={path}
-            scope={elementPlugin?.name ?? element.type ?? 'bench'}
-          >
-            <EditorElement {...ctxProps}>
-              {props.children}
+          <EditorElement {...ctxProps}>
+            {props.children}
 
-              <AfterNodeChildren {...ctxProps} />
-            </EditorElement>
-          </ElementProvider>
+            <AfterNodeChildren {...ctxProps} />
+          </EditorElement>
         );
       }
 
@@ -3272,18 +3255,11 @@ function BenchmarkEditableMount({
         });
 
         return (
-          <ElementProvider
-            element={element}
-            entry={[element, path]}
-            path={path}
-            scope={elementPlugin?.name ?? element.type ?? 'bench'}
-          >
-            <EditorElement {...ctxProps}>
-              {props.children}
+          <EditorElement {...ctxProps}>
+            {props.children}
 
-              <AfterNodeChildren {...ctxProps} />
-            </EditorElement>
-          </ElementProvider>
+            <AfterNodeChildren {...ctxProps} />
+          </EditorElement>
         );
       }
 
@@ -3303,21 +3279,14 @@ function BenchmarkEditableMount({
         });
 
         return (
-          <ElementProvider
-            element={element}
-            entry={[element, path]}
-            path={path}
-            scope={elementPlugin?.name ?? element.type ?? 'bench'}
+          <BenchRenderNodeHookElement
+            attributes={ctxProps.attributes}
+            source="element-provider"
           >
-            <BenchRenderNodeHookElement
-              attributes={ctxProps.attributes}
-              source="element-provider"
-            >
-              {props.children}
+            {props.children}
 
-              <AfterNodeChildren {...ctxProps} />
-            </BenchRenderNodeHookElement>
-          </ElementProvider>
+            <AfterNodeChildren {...ctxProps} />
+          </BenchRenderNodeHookElement>
         );
       }
 
@@ -3476,21 +3445,14 @@ function BenchmarkEditableMount({
         });
 
         return (
-          <ElementProvider
-            element={element}
-            entry={[element, path]}
-            path={path}
-            scope={elementPlugin?.name ?? element.type ?? 'bench'}
+          <BenchRenderNodeSelectorElement
+            attributes={ctxProps.attributes}
+            source="element-provider"
           >
-            <BenchRenderNodeSelectorElement
-              attributes={ctxProps.attributes}
-              source="element-provider"
-            >
-              {props.children}
+            {props.children}
 
-              <AfterNodeChildren {...ctxProps} />
-            </BenchRenderNodeSelectorElement>
-          </ElementProvider>
+            <AfterNodeChildren {...ctxProps} />
+          </BenchRenderNodeSelectorElement>
         );
       }
 
@@ -3578,18 +3540,11 @@ function BenchmarkEditableMount({
         } as any;
 
         return (
-          <ElementProvider
-            element={element}
-            entry={[element, path]}
-            path={path}
-            scope={elementPlugin?.name ?? element.type ?? 'bench'}
-          >
-            <EditorElement {...ctxProps}>
-              {props.children}
+          <EditorElement {...ctxProps}>
+            {props.children}
 
-              <AfterNodeChildren {...ctxProps} />
-            </EditorElement>
-          </ElementProvider>
+            <AfterNodeChildren {...ctxProps} />
+          </EditorElement>
         );
       }
 
@@ -3756,22 +3711,15 @@ function BenchmarkEditableMount({
 
       if (elementBenchmarkMode === 'provider-plate-element') {
         return (
-          <ElementProvider
-            element={element}
-            entry={[element, path]}
-            path={path}
-            scope={element.type ?? 'bench'}
-          >
-            <EditorElement
-              {...({
-                attributes: props.attributes,
-                children: props.children,
-                editor,
-                element,
-                path,
-              } as any)}
-            />
-          </ElementProvider>
+          <EditorElement
+            {...({
+              attributes: props.attributes,
+              children: props.children,
+              editor,
+              element,
+              path,
+            } as any)}
+          />
         );
       }
 

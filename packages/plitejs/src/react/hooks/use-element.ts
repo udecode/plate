@@ -2,6 +2,8 @@ import { createContext, useContext } from 'react';
 
 import type { Element, NodeKey, Path } from '../..';
 
+export const ElementNodeKeyContext = createContext<NodeKey | null>(null);
+
 export const ElementContext = createContext<{
   element: Element;
   nodeKey: NodeKey;
