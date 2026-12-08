@@ -197,6 +197,60 @@ export class ResolvedTokenCursor {
     return Object.freeze(entries);
   }
 
+  forEachNodeTouching(
+    from: number,
+    to: number,
+    visitNode: (
+      path: readonly number[],
+      nodeFrom: number,
+      nodeTo: number,
+      node: JsonNode
+    ) => boolean | void
+  ): void {
+    if (from < 0 || to < from || to > this.tree.totalLength) {
+      throw new RangeError(`Invalid document range ${from}..${to}.`);
+    }
+
+    const path: number[] = [];
+
+    const visit = (children: TreeIndexChildren, contentFrom: number) => {
+      let first = Math.max(0, children.locate(from - contentFrom));
+
+      while (first > 0) {
+        const previousStart = contentFrom + children.startOf(first - 1);
+
+        if (previousStart + getDefined(children.at(first - 1)).length < from) {
+          break;
+        }
+
+        first -= 1;
+      }
+
+      children.forEach(first, (child, index, start) => {
+        const childFrom = contentFrom + start;
+        const childTo = childFrom + child.length;
+
+        countCoreWork('tokenRangeVisits');
+        if (childFrom > to) return false;
+        if (childTo < from) return true;
+
+        path.push(index);
+
+        const descend = visitNode(path, childFrom, childTo, child.node);
+
+        if (descend !== false && child.children) {
+          visit(child.children, childFrom + 1);
+        }
+
+        path.pop();
+
+        return true;
+      });
+    };
+
+    visit(this.tree, 0);
+  }
+
   nodeRangesTouching(from: number, to = from): readonly ResolvedTokenEntry[] {
     if (from < 0 || to < from || to > this.tree.totalLength) {
       throw new RangeError(`Invalid document range ${from}..${to}.`);

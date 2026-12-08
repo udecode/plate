@@ -1345,10 +1345,15 @@ export const applyEditableKeyDown = ({
         keyDownCommand
       );
 
+      const focusEditor = getSelectionFocusEditor({
+        editor,
+        getMountedViewEditor,
+      });
+
       return keyDownHandled(
         {
           focus: true,
-          forceRender: true,
+          forceRender: isInVoid || focusEditor !== editor,
           kind: 'repair-caret',
           selectionSourceTransition: {
             preferModelSelection: true,
@@ -1356,10 +1361,7 @@ export const applyEditableKeyDown = ({
             selectionSource: 'model-owned',
           },
         },
-        getSelectionFocusEditor({
-          editor,
-          getMountedViewEditor,
-        })
+        focusEditor
       );
     }
 

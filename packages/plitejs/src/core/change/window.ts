@@ -1,5 +1,4 @@
 import { type DocumentChange, valueRootIndex } from './document-change';
-import type { DocumentIndex } from './document-index';
 import type { JsonEditorValue } from './tokens';
 
 export type LaterEntry = Readonly<{
@@ -32,40 +31,22 @@ type Span = Readonly<{
 
 const rootOf = (root: string | null) => root ?? 'main';
 
-const blockAt = (index: DocumentIndex, position: number) => {
-  let low = 0;
-  let high = index.size;
-
-  while (low < high) {
-    const middle = Math.ceil((low + high) / 2);
-
-    if (index.childPosition([], middle) <= position) low = middle;
-    else high = middle - 1;
-  }
-
-  return low;
-};
-
-// A range inside a block covers that block; a range between two blocks
-// covers none, so an insert there spans no block before it.
-const blocksOf = (
-  index: DocumentIndex,
-  from: number,
-  to: number
-): readonly [number, number] => {
-  const last = blockAt(index, to);
-
-  return [
-    blockAt(index, from),
-    to === index.childPosition([], last) ? last : last + 1,
-  ];
-};
+const SPANS_CACHE = new WeakMap<
+  DocumentChange,
+  WeakMap<JsonEditorValue, WeakMap<JsonEditorValue, Map<string, Span[]>>>
+>();
 
 const spansOf = (
   change: DocumentChange,
   before: JsonEditorValue,
   after: JsonEditorValue
 ) => {
+  const byBefore = SPANS_CACHE.get(change) ?? new WeakMap();
+  const byAfter = byBefore.get(before) ?? new WeakMap();
+  const cached = byAfter.get(after);
+
+  if (cached) return cached;
+
   const spans = new Map<string, Span[]>();
 
   change.iterChangedRanges(
@@ -74,13 +55,14 @@ const spansOf = (
       const list = spans.get(root) ?? [];
 
       list.push({
-        after: blocksOf(valueRootIndex(after, root), fromB, toB),
-        before: blocksOf(valueRootIndex(before, root), fromA, toA),
+        after: valueRootIndex(after, root).topBlockSpan(fromB, toB),
+        before: valueRootIndex(before, root).topBlockSpan(fromA, toA),
       });
       spans.set(root, list);
     },
     { base: before }
   );
+  SPANS_CACHE.set(change, byBefore.set(before, byAfter.set(after, spans)));
 
   return spans;
 };

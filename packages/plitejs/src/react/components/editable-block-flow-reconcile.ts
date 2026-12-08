@@ -1,6 +1,7 @@
 import type React from 'react';
 
 import type { Descendant, Element as ElementNode, NodeKey, Path } from '../..';
+import type { DocumentIndex } from '../../core/change/document-index';
 import { markDOMSyncMutationTarget } from '../../dom/internal';
 import type {
   NativeDOMElementSpec,
@@ -16,6 +17,11 @@ import {
   type NativeNodeBinder,
 } from '../hooks/use-plite-node-ref';
 import { applyNodeDecorationsToElement } from '../node-decoration-host';
+import {
+  reconcileBlockFlowRootDelta,
+  removeBlockFlowRecordRange,
+  type RootDeltaReconcileResult,
+} from './editable-block-flow-delta';
 import {
   alignBlockFlowChildNodes,
   applyElementSpec,
@@ -773,18 +779,22 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     }
     const nextKeySet = new Set<NodeKey>(middleNextKeys);
 
-    for (let i = prefixLen; i < prevMiddleEnd; i += 1) {
-      const rec = prevRecords[i];
-
-      if (!nextKeySet.has(rec.nodeKey)) {
-        unbindSubtree(rec);
-        if (rec.kind !== 'react-island' && rec.dom.parentNode === contentHost) {
-          markDOMSyncMutationTarget(contentHost, 'childList');
-          rec.dom.remove();
-        }
+    removeBlockFlowRecordRange({
+      contentHost,
+      doc,
+      end: prevMiddleEnd,
+      lease,
+      markNeedsSelectionExport: () => {
         needsSelectionExport = true;
-      }
-    }
+      },
+      nextKeySet,
+      prevRecords,
+      runUnobserved: editableRuntime
+        ? (fn) => editableRuntime.runUnobservedDOMMutation(fn)
+        : undefined,
+      start: prefixLen,
+      unbindSubtree,
+    });
 
     for (let i = prefixLen; i < nextMiddleEnd; i += 1) {
       const child = nextChildren[i];
@@ -841,6 +851,97 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     return nextRecords;
   };
 
+  const tryReconcileRootByDelta = ({
+    forceCheckSchema,
+    forceKeys,
+    isProjected,
+    nextDocIndex,
+    prevDocIndex,
+    prevRecords,
+    rootEl,
+    snapshotIndex,
+    tailAnchor,
+  }: Readonly<{
+    forceCheckSchema: boolean;
+    forceKeys: ReadonlySet<NodeKey> | null;
+    isProjected: boolean;
+    nextDocIndex: DocumentIndex | null;
+    prevDocIndex: DocumentIndex | null;
+    prevRecords: NativeChildRecord[];
+    rootEl: HTMLElement;
+    snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+    tailAnchor: ChildNode | null;
+  }>): RootDeltaReconcileResult | null => {
+    if (
+      forceCheckSchema ||
+      isProjected ||
+      !prevDocIndex ||
+      !nextDocIndex ||
+      prevDocIndex.size !== prevRecords.length ||
+      prevDocIndex.size <= 1 ||
+      nextDocIndex.size <= 1 ||
+      (forceKeys && forceKeys.size > 0)
+    ) {
+      return null;
+    }
+
+    for (const rec of islandRecordsByKey.values()) {
+      if (!rec.dom) return null;
+    }
+
+    const lease = editableRuntime?.compositionLease;
+
+    if (lease?.held) return null;
+
+    const revisionMap = getEditorTextRenderRevisionMap(editor);
+
+    if (revisionMap && revisionMap.size > 0) return null;
+
+    return reconcileBlockFlowRootDelta({
+      doc,
+      lease,
+      markNeedsSelectionExport: () => {
+        needsSelectionExport = true;
+      },
+      nextDocIndex,
+      prevDocIndex,
+      prevRecords,
+      reconcileRecord: ({
+        child,
+        childKey,
+        childPath,
+        isLast,
+        isSingleChild,
+        prevRec,
+      }) =>
+        reconcileSingleRecord({
+          child,
+          childKey,
+          childPath,
+          contentHost: rootEl,
+          curRenderRevision: 0,
+          forceCheckSchema: false,
+          forceKeys: null,
+          isForced: false,
+          isHeldDetached: false,
+          isLast,
+          isRootLevel: true,
+          isSingleChild,
+          lease,
+          parentElement: null,
+          prevRec,
+          snapshotIndex,
+        }),
+      rootEl,
+      runUnobserved: editableRuntime
+        ? (fn) => editableRuntime.runUnobservedDOMMutation(fn)
+        : undefined,
+      snapshotIndex,
+      tailAnchor,
+      unbindSubtree,
+    });
+  };
+
   return {
     buildRecord,
     consumeNeedsSelectionExport: () => {
@@ -864,6 +965,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     setInBatchedInitialMount: (value: boolean) => {
       inBatchedInitialMount = value;
     },
+    tryReconcileRootByDelta,
     unbindSubtree,
   };
 };

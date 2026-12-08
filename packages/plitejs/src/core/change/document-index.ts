@@ -986,6 +986,22 @@ export class DocumentIndex {
   }
 
   /** @internal */
+  topBlockSpan(from: number, to: number): readonly [number, number] {
+    const { tree } = this;
+    const locateBlock = (position: number) => {
+      if (position <= 0) return 0;
+      if (position >= tree.totalLength) return tree.size;
+
+      return tree.locate(position);
+    };
+    const last = locateBlock(to);
+    const lastStart =
+      last === tree.size ? tree.totalLength : tree.startOf(last);
+
+    return [locateBlock(from), to === lastStart ? last : last + 1];
+  }
+
+  /** @internal */
   changedChildren(other: DocumentIndex) {
     return this.tree.changedRanges(
       other.tree,
@@ -1030,6 +1046,20 @@ export class DocumentIndex {
     visit: (node: JsonNode, from: number) => void
   ) {
     this.cursor().elementsOpeningIn(from, to, visit);
+  }
+
+  /** @internal */
+  forEachNodeTouching(
+    from: number,
+    to: number,
+    visit: (
+      path: readonly number[],
+      nodeFrom: number,
+      nodeTo: number,
+      node: JsonNode
+    ) => boolean | void
+  ) {
+    this.cursor().forEachNodeTouching(from, to, visit);
   }
 
   nodeSlice(path: readonly number[]) {

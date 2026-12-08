@@ -680,6 +680,9 @@ export class EditableDOMRuntime {
   private cancelSelectionExportFrameTask: (() => void) | null = null;
 
   private isSchedulerConnected = false;
+  private imperativeRootCommitHandler:
+    | ((commit: EditorCommit) => boolean)
+    | null = null;
 
   private cancelSelectionExportMicrotask: (() => void) | null = null;
 
@@ -1368,6 +1371,7 @@ export class EditableDOMRuntime {
 
   destroy() {
     this.isSchedulerConnected = false;
+    this.imperativeRootCommitHandler = null;
     this.disposeDecorationMutationBatcher?.();
     this.disposeDecorationMutationBatcher = null;
     supersedeEditableFocusRequests(this.editorValue);
@@ -1392,6 +1396,24 @@ export class EditableDOMRuntime {
           isPliteNodeFlowRootBound(this.editorValue, nodeKey, this.rootElement)
       )
     );
+  }
+
+  registerImperativeRootCommitHandler(
+    handler: (commit: EditorCommit) => boolean
+  ) {
+    this.imperativeRootCommitHandler = handler;
+
+    return () => {
+      if (this.imperativeRootCommitHandler === handler) {
+        this.imperativeRootCommitHandler = null;
+      }
+    };
+  }
+
+  tryImperativeRootCommit(commit: EditorCommit): boolean {
+    const handler = this.imperativeRootCommitHandler;
+
+    return handler ? handler(commit) : false;
   }
 
   requiresReactCommit(commit: EditorCommit) {
@@ -1443,6 +1465,15 @@ export class EditableDOMRuntime {
   completeReactCommit() {
     this.compositionLease.completeRender();
     this.rootRuntime.completeHostCommit();
+    IS_NODE_MAP_DIRTY.set(this.editorValue, false);
+  }
+
+  prepareImperativeRootCommit() {
+    this.importUnreadPressCaret();
+  }
+
+  completeImperativeRootCommit() {
+    this.compositionLease.completeRender();
     IS_NODE_MAP_DIRTY.set(this.editorValue, false);
   }
 

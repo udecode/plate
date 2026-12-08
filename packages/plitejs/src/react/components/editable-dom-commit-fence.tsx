@@ -94,6 +94,13 @@ export const EditableDOMCommitFence = ({
       );
       const deliverCommit = (commit: EditorCommit) => {
         runtime.externalText.commit(commit);
+        if (runtime.tryImperativeRootCommit(commit)) {
+          recordPliteReactRender({
+            id: 'commit-fence-skip',
+            kind: 'runtime-time',
+          });
+          return;
+        }
         const requiresReactCommit = runtime.requiresReactCommit(commit);
 
         recordPliteReactRender({

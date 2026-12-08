@@ -496,9 +496,7 @@ const PaginationTableRow = ({
   rowHeight: number;
 }) => {
   const editor = useEditor();
-  const path = editor.read(
-    (state) => state.nodes.get(attributes['data-editor-node-key'] as never)?.[1]
-  );
+  const path = editor.read((state) => state.nodes.path(element));
   const pageBreakHeight = useTableRowPageBreak(element);
 
   return (

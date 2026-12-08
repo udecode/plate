@@ -1729,24 +1729,26 @@ const mapChangedNodeKeys = (
     boundaries = false
   ) => {
     if (!boundaries) {
-      for (const { path } of document.nodeRangesTouching(from, to)) {
+      document.forEachNodeTouching(from, to, (path) => {
         const key = pathKey(path);
 
         if (!paths.has(key)) {
+          countCoreWork('pathComponents', path.length);
           paths.set(key, [...path] as Path);
         }
-      }
+      });
 
       return;
     }
     for (const position of from === to ? [from] : [from, to]) {
-      for (const { path } of document.nodeRangesTouching(position)) {
+      document.forEachNodeTouching(position, position, (path) => {
         const key = pathKey(path);
 
         if (!paths.has(key)) {
+          countCoreWork('pathComponents', path.length);
           paths.set(key, [...path] as Path);
         }
-      }
+      });
     }
   };
 
@@ -1974,24 +1976,62 @@ const mapChangedNodeKeys = (
 
   // Exact subtree relocations own their source identities before positional
   // survivors compete for the same target paths.
-  for (const relocation of relocations) {
+  if (relocations.length > 0) {
+    const relocationsByTargetKey = new Map<
+      string,
+      Array<
+        Readonly<{ order: number; relocation: (typeof relocations)[number] }>
+      >
+    >();
+
+    for (let order = 0; order < relocations.length; order += 1) {
+      const relocation = relocations[order];
+      const key = pathKey(relocation.targetPath);
+      const bucket = relocationsByTargetKey.get(key);
+
+      if (bucket) {
+        bucket.push({ order, relocation });
+      } else {
+        relocationsByTargetKey.set(key, [{ order, relocation }]);
+      }
+    }
+
     for (const targetPath of orderedTargets) {
-      if (
-        targetPath.length < relocation.targetPath.length ||
-        !relocation.targetPath.every(
-          (part, depth) => targetPath[depth] === part
-        )
-      ) {
-        continue;
+      const targetKey = pathKey(targetPath);
+
+      if (usedTargetPaths.has(targetKey)) continue;
+
+      let matched: Array<
+        Readonly<{ order: number; relocation: (typeof relocations)[number] }>
+      > | null = null;
+      let prefixKey = '';
+
+      for (let depth = 0; depth < targetPath.length; depth += 1) {
+        prefixKey =
+          depth === 0
+            ? String(targetPath[0])
+            : `${prefixKey}.${targetPath[depth]}`;
+        const bucket = relocationsByTargetKey.get(prefixKey);
+
+        if (bucket) {
+          matched ??= [];
+          for (const item of bucket) matched.push(item);
+        }
       }
 
-      const sourcePath = [
-        ...relocation.path,
-        ...targetPath.slice(relocation.targetPath.length),
-      ] as Path;
-      const nodeKey = index.keyAt(sourcePath);
+      if (!matched) continue;
+      if (matched.length > 1) {
+        matched.sort((left, right) => left.order - right.order);
+      }
+      for (const { relocation } of matched) {
+        const sourcePath = [
+          ...relocation.path,
+          ...targetPath.slice(relocation.targetPath.length),
+        ] as Path;
+        const nodeKey = index.keyAt(sourcePath);
 
-      if (nodeKey) claim(nodeKey, targetPath);
+        if (nodeKey && claim(nodeKey, targetPath, targetKey)) break;
+      }
     }
   }
 
@@ -2094,28 +2134,31 @@ const childWindowOf = (
   let hi = Number.NEGATIVE_INFINITY;
   let boundary: number | null = null;
 
-  for (const range of document.nodeRangesTouching(from, to)) {
-    if (
-      range.path.length !== parent.length + 1 ||
-      !startsWith(range.path, parent)
-    ) {
-      continue;
-    }
-    const index = range.path[parent.length];
-    const overlaps =
-      from === to
-        ? range.from < from && from < range.to
-        : range.from < to && range.to > from;
+  const targetDepth = parent.length + 1;
 
-    if (overlaps) {
-      lo = Math.min(lo, index);
-      hi = Math.max(hi, index);
-    } else if (range.to <= from) {
-      boundary = Math.max(boundary ?? 0, index + 1);
-    } else if (range.from >= to && boundary === null) {
-      boundary = index;
+  document.forEachNodeTouching(from, to, (path, nodeFrom, nodeTo) => {
+    if (path.length <= parent.length) {
+      return path.at(-1) === parent[path.length - 1];
     }
-  }
+    if (path.length === targetDepth) {
+      const index = path[parent.length];
+      const overlaps =
+        from === to
+          ? nodeFrom < from && from < nodeTo
+          : nodeFrom < to && nodeTo > from;
+
+      if (overlaps) {
+        lo = Math.min(lo, index);
+        hi = Math.max(hi, index);
+      } else if (nodeTo <= from) {
+        boundary = Math.max(boundary ?? 0, index + 1);
+      } else if (nodeFrom >= to && boundary === null) {
+        boundary = index;
+      }
+    }
+
+    return false;
+  });
   if (lo <= hi) return [lo, hi];
   const at = boundary ?? 0;
 

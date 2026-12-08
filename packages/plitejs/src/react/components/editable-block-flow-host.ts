@@ -1,6 +1,7 @@
 import type React from 'react';
 
 import type { Descendant, EditorSnapshot, NodeKey } from '../..';
+import { lazyRootOf } from '../../core/change/lazy-root';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import { DOMEditor, IS_NODE_MAP_DIRTY } from '../../dom/internal';
 import {
@@ -87,18 +88,31 @@ export const expandBlockFlowForceKeys = (
   return expanded;
 };
 
+const readSnapshotRootChild = (
+  snapshot: EditorSnapshot,
+  index: number
+): Descendant | undefined => {
+  const lazyIndex = lazyRootOf(snapshot, 'children');
+
+  return lazyIndex
+    ? (lazyIndex.child(index) as Descendant | undefined)
+    : snapshot.children[index];
+};
+
 const updateAncestorDirectionFromSnapshot = (
   editor: ReturnType<typeof useEditorContext>,
   parentEl: NativeElementRecord | null,
-  snapshotIndex: EditorSnapshot['index'],
-  snapshotChildren: readonly Descendant[]
+  snapshot: EditorSnapshot
 ) => {
   if (!parentEl || parentEl.isInline) return;
-  const parentPath = snapshotIndex.pathOf(parentEl.nodeKey);
+  const parentPath = snapshot.index.pathOf(parentEl.nodeKey);
 
   if (!parentPath || parentPath.length === 0) return;
 
-  let cur: Descendant | undefined = snapshotChildren[parentPath[0]];
+  let cur: Descendant | undefined = readSnapshotRootChild(
+    snapshot,
+    parentPath[0]
+  );
 
   for (
     let d = 1;
@@ -194,6 +208,10 @@ export const createBlockFlowHostController = ({
   let hostCleanup: (() => void) | null = null;
 
   const isActive = () => !disposed && !fellBack;
+  const hasPendingReconcile = () =>
+    pendingSchemaChanged ||
+    pendingDocCommit ||
+    (pendingForceKeys !== null && pendingForceKeys.size > 0);
 
   const runOwned = <T>(fn: () => T): T =>
     editableRuntime
@@ -220,13 +238,13 @@ export const createBlockFlowHostController = ({
     decorationStore?.hasStructuralDecorations() ??
     false;
 
-  const syncTextPortals = () => {
+  const syncTextPortals = (): boolean => {
     if (
       !isActive() ||
       (activeTextPortals.length === 0 &&
         !decorationStore?.hasStructuralDecorations())
     ) {
-      return;
+      return false;
     }
     const nextPortals = collectActiveTextPortals(
       elementRecordsByKey,
@@ -236,7 +254,11 @@ export const createBlockFlowHostController = ({
     if (nextPortals) {
       activeTextPortals = nextPortals;
       onTextPortalsChange(nextPortals);
+
+      return true;
     }
+
+    return false;
   };
 
   const clearRecordMaps = () => {
@@ -360,16 +382,87 @@ export const createBlockFlowHostController = ({
     return true;
   };
 
-  const finishCommit = (exportSelection = true) => {
+  const finishCommit = (
+    exportSelection = true,
+    forceSelectionExport = false
+  ) => {
     IS_NODE_MAP_DIRTY.set(editor, false);
     editableRuntime?.claimReactCommit();
     if (exportSelection) {
-      if (reconciler.consumeNeedsSelectionExport()) {
+      if (reconciler.consumeNeedsSelectionExport() || forceSelectionExport) {
         editableRuntime?.requestSelectionExportAfterDOMCommit();
       }
     } else {
       reconciler.resetNeedsSelectionExport();
     }
+  };
+
+  const collectPureTextFlows = (
+    commit: NonNullable<RuntimeCommit>,
+    snapshot: RuntimeSnapshot
+  ): Set<NativeTextFlowRecord> | null => {
+    const isPureTextCommit =
+      !commit.changed.hasAny('configuration') &&
+      commit.changed.has('text', publicRoot) &&
+      !commit.changed.has('structure', publicRoot) &&
+      !commit.changed.has('properties', publicRoot) &&
+      !commit.changed.has('root-order', publicRoot);
+
+    if (!isPureTextCommit) return null;
+
+    const textKeys = commit.changed.nodeKeys('text', publicRoot);
+
+    if (textKeys.length === 0) return null;
+
+    const touchedFlows = new Set<NativeTextFlowRecord>();
+
+    for (const key of textKeys) {
+      const tf = textFlowByNodeKey.get(key);
+
+      if (!tf) return null;
+      const nextPath = snapshot.index.pathOf(key);
+
+      if (!nextPath) return null;
+      let cur: Descendant | undefined = readSnapshotRootChild(
+        snapshot,
+        nextPath[0]
+      );
+
+      for (
+        let d = 1;
+        d < nextPath.length && cur && !isTextDescendant(cur);
+        d += 1
+      ) {
+        cur = cur.children[nextPath[d]];
+      }
+      if (!cur || !isTextDescendant(cur) || cur.text.length === 0) {
+        return null;
+      }
+      touchedFlows.add(tf);
+    }
+
+    return touchedFlows;
+  };
+
+  const tryPureTextCommit = (
+    commit: NonNullable<RuntimeCommit>,
+    snapshot: RuntimeSnapshot
+  ): boolean => {
+    const touchedFlows = collectPureTextFlows(commit, snapshot);
+
+    if (!touchedFlows) return false;
+
+    runOwned(() => {
+      for (const tf of touchedFlows) {
+        updateAncestorDirectionFromSnapshot(editor, tf.parentElement, snapshot);
+      }
+    });
+    for (const tf of touchedFlows) {
+      scheduleImperativeTextFlowReconcile(tf.host, false, true);
+    }
+    IS_NODE_MAP_DIRTY.set(editor, false);
+
+    return true;
   };
 
   const setHostCleanup = (cleanup: () => void) => {
@@ -378,14 +471,22 @@ export const createBlockFlowHostController = ({
 
   const attachSubscriptions = ({
     onBeforeDocCommit,
+    onCommit,
   }: Readonly<{
     onBeforeDocCommit?: (snapshot: RuntimeSnapshot) => void;
+    onCommit?: (
+      commit: RuntimeCommit | undefined,
+      snapshot: RuntimeSnapshot
+    ) => boolean;
   }> = {}) => {
     const unsubscribeCommit = attachBlockFlowCommitListener(
       editor,
       selectorContext,
       (commit, snapshot) => {
         if (!isActive()) return;
+        if (onCommit?.(commit, snapshot)) {
+          return;
+        }
         if (!commit) {
           requestReconcile({ docCommit: true });
 
@@ -404,65 +505,8 @@ export const createBlockFlowHostController = ({
           return;
         }
 
-        const isPureTextCommit =
-          !schemaChanged &&
-          commit.changed.has('text', publicRoot) &&
-          !commit.changed.has('structure', publicRoot) &&
-          !commit.changed.has('properties', publicRoot) &&
-          !commit.changed.has('root-order', publicRoot);
-
-        if (isPureTextCommit) {
-          const textKeys = commit.changed.nodeKeys('text', publicRoot);
-          let allInTextFlow = textKeys.length > 0;
-          const touchedFlows = new Set<NativeTextFlowRecord>();
-
-          for (const key of textKeys) {
-            const tf = textFlowByNodeKey.get(key);
-
-            if (!tf) {
-              allInTextFlow = false;
-              break;
-            }
-            const nextPath = snapshot.index.pathOf(key);
-
-            if (!nextPath) {
-              allInTextFlow = false;
-              break;
-            }
-            let cur: Descendant | undefined = snapshot.children[nextPath[0]];
-
-            for (
-              let d = 1;
-              d < nextPath.length && cur && !isTextDescendant(cur);
-              d += 1
-            ) {
-              cur = cur.children[nextPath[d]];
-            }
-            if (!cur || !isTextDescendant(cur) || cur.text.length === 0) {
-              allInTextFlow = false;
-              break;
-            }
-            touchedFlows.add(tf);
-          }
-
-          if (allInTextFlow) {
-            runOwned(() => {
-              for (const tf of touchedFlows) {
-                updateAncestorDirectionFromSnapshot(
-                  editor,
-                  tf.parentElement,
-                  snapshot.index,
-                  snapshot.children
-                );
-              }
-            });
-            for (const tf of touchedFlows) {
-              scheduleImperativeTextFlowReconcile(tf.host, false, true);
-            }
-            IS_NODE_MAP_DIRTY.set(editor, false);
-
-            return;
-          }
+        if (!hasPendingReconcile() && tryPureTextCommit(commit, snapshot)) {
+          return;
         }
 
         onBeforeDocCommit?.(snapshot);
@@ -629,9 +673,12 @@ export const createBlockFlowHostController = ({
     deferFallbackAfterComposition,
     elementRecordsByKey,
     finishCommit,
+    hasActiveTextPortals: () => activeTextPortals.length > 0,
     hasBlockingStructuralDecorations,
+    hasPendingReconcile,
     isActive,
     islandRecordsByKey,
+    publicRoot,
     reconciler,
     requestReconcile,
     runOwned,
@@ -640,5 +687,6 @@ export const createBlockFlowHostController = ({
     textFlowByNodeKey,
     textLeafRecordsByKey,
     triggerFallback,
+    tryPureTextCommit,
   };
 };

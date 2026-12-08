@@ -354,7 +354,10 @@ export const applyModelOwnedBeforeInputMutation = ({
       }
       return {
         focus: true,
-        forceRender: true,
+        forceRender:
+          native ||
+          type === 'deleteByComposition' ||
+          ReactEditor.isComposing(editor),
         kind: 'repair-caret',
         selectionSourceTransition: {
           preferModelSelection: true,
@@ -371,7 +374,7 @@ export const applyModelOwnedBeforeInputMutation = ({
       }
       return {
         focus: true,
-        forceRender: true,
+        forceRender: native || ReactEditor.isComposing(editor),
         kind: 'repair-caret',
         selectionSourceTransition: {
           preferModelSelection: true,
