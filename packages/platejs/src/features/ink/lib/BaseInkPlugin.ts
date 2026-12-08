@@ -63,6 +63,20 @@ import {
 } from './inkPlaces.internal';
 import { classifyInkMark } from './inkReflow.internal';
 import {
+  encodeInkStrokePayload,
+  type InkPlaybackStroke,
+  type InkStrokePlaybackPayload,
+  type InkStrokeTextBinding,
+  type InkStrokeTextBindingInput,
+  type InkStrokeTextMode,
+  inkStrokeTextBindingIndex,
+  inkStrokeTextBindingsIndex,
+  inkStrokeTextByBlockIndex,
+  inkStrokeTextRecordSet,
+  inkStrokeTextRecords,
+  isInkStrokeBlobUri,
+} from './inkStrokeText.internal';
+import {
   type InkPassageSvg,
   type InkPassageSvgBlockLayout,
   type InkPassageSvgLineBox,
@@ -92,12 +106,19 @@ const getDocumentValueNode = (
   return current ?? null;
 };
 
+export { encodeInkStrokePayload };
+
 export type {
   InkPassageSvg,
   InkPassageSvgBlockLayout,
   InkPassageSvgLineBox,
   InkPassageSvgOptions,
   InkPassageSvgSuggestion,
+  InkPlaybackStroke,
+  InkStrokePlaybackPayload,
+  InkStrokeTextBinding,
+  InkStrokeTextBindingInput,
+  InkStrokeTextMode,
 };
 
 /** Which way a mark's text runs. */
@@ -1326,7 +1347,7 @@ export const BaseInkPlugin = definePlugin('ink', {
       },
     },
   ],
-  dependencies: [inkRecords],
+  dependencies: [inkRecords, inkStrokeTextRecords],
   initialViewState: (): InkViewState => ({
     digitizedMode: 'hide',
     fingerDraws: false,
@@ -2013,6 +2034,12 @@ export const BaseInkPlugin = definePlugin('ink', {
           )
         );
       },
+      /** Resolved stroke-backed editable text binding for `blockId`, or `null`. */
+      strokeText: (blockId: string): InkStrokeTextBinding | null =>
+        state.index(inkStrokeTextBindingIndex, blockId),
+      /** Every active stroke-backed editable text binding in the document. */
+      strokeTexts: (): readonly InkStrokeTextBinding[] =>
+        state.index(inkStrokeTextBindingsIndex),
     };
 
     return read;
@@ -2251,6 +2278,69 @@ export const BaseInkPlugin = definePlugin('ink', {
         });
       }
     ),
+    /** Bind content-addressed stroke-playback geometry to an editable text block. */
+    bindStrokeText: txLocate(
+      false,
+      (input: InkStrokeTextBindingInput): string => {
+        if (!isInkStrokeBlobUri(input.blobUri)) {
+          throw new TypeError(
+            `bindStrokeText expected a blob:<64-hex> URI, received "${input.blobUri}".`
+          );
+        }
+        if (!Number.isFinite(input.startMs) || !Number.isFinite(input.endMs)) {
+          throw new RangeError(
+            'bindStrokeText requires finite startMs and endMs.'
+          );
+        }
+
+        const entry = tx.nodes.byId(input.blockId);
+
+        if (!entry) {
+          throw new Error(
+            `bindStrokeText could not find block "${input.blockId}".`
+          );
+        }
+
+        const textSnapshot = input.textSnapshot ?? NodeApi.string(entry.node);
+        const id = input.id ?? input.blockId;
+
+        tx.records.put(inkStrokeTextRecordSet, id, {
+          blockId: input.blockId,
+          blobUri: input.blobUri,
+          endMs: input.endMs,
+          mode: input.mode ?? 'stroke',
+          startMs: input.startMs,
+          textSnapshot,
+        });
+
+        return id;
+      }
+    ),
+    /** Switch a bound text block between `'stroke'` and `'text'` display modes. */
+    setStrokeTextMode: txLocate(
+      false,
+      (blockId: string, mode: InkStrokeTextMode): boolean => {
+        const ids = tx.index(inkStrokeTextByBlockIndex, blockId);
+        const recordId = ids[0];
+
+        if (!recordId) return false;
+
+        tx.records.patch(inkStrokeTextRecordSet, recordId, {
+          set: { mode },
+        });
+
+        return true;
+      }
+    ),
+    /** Remove every stroke-backed text binding attached to `blockId`. */
+    unbindStrokeText: txLocate(false, (blockId: string): boolean => {
+      const ids = tx.index(inkStrokeTextByBlockIndex, blockId);
+
+      if (ids.length === 0) return false;
+      for (const id of ids) tx.records.drop(inkStrokeTextRecordSet, id);
+
+      return true;
+    }),
   }),
 });
 

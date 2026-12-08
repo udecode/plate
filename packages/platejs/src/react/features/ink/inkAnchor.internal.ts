@@ -2,11 +2,9 @@ import {
   captureTextQuoteAnchor,
   type EditorUpdatePolicy,
   ElementApi,
-  getInternalEditorRuntimeOwner,
   isRelativeAnchorOffset,
   type Node,
   type Path,
-  PathApi,
   type Point,
   type Range,
   RangeApi,
@@ -31,6 +29,7 @@ import { roundSample } from '../../../features/ink/lib/inkCodec.internal';
 import {
   inkTouchedWords,
   inkWords,
+  pointOffsetInBlock,
 } from '../../../features/ink/lib/inkMatch.internal';
 import type { Editor } from '../../core';
 import {
@@ -43,6 +42,7 @@ import {
   type RangeAnchorGeometry,
   resolveAnchorElement,
 } from '../../plite-react';
+import { registerInkLayerHost, resolveInkHost } from './inkLayerHost.internal';
 import {
   type InkMeasuredBlock,
   inkElementSpans,
@@ -136,69 +136,7 @@ export type InkAnchoredMarkInput =
       >;
     }>;
 
-type InkLayerHost = Readonly<{
-  editable: HTMLElement | null;
-  layer: HTMLElement | null;
-  view?: Editor | null;
-}>;
-
-const INK_LAYER_HOSTS = new WeakMap<object, InkLayerHost>();
-
-const ownerKeyOf = (editor: Editor): object =>
-  getInternalEditorRuntimeOwner(editor) ?? editor;
-
-/**
- * Synchronously register or clear the mounted ink layer and editable host for
- * `view` (and its model owner fallback) so `measureAnchor` and `addAnchoredMark`
- * work immediately on mount without waiting for an effect commit.
- */
-export const registerInkLayerHost = (
-  view: Editor,
-  modelEditor: Editor,
-  host: InkLayerHost | null,
-  expectedLayer?: HTMLElement | null
-): void => {
-  const keys = new Set<object>([view, modelEditor, ownerKeyOf(view)]);
-
-  if (host) {
-    for (const key of keys) INK_LAYER_HOSTS.set(key, host);
-
-    return;
-  }
-  for (const key of keys) {
-    const current = INK_LAYER_HOSTS.get(key);
-
-    if (
-      current &&
-      (expectedLayer === undefined || current.layer === expectedLayer)
-    ) {
-      INK_LAYER_HOSTS.delete(key);
-    }
-  }
-};
-
-const resolveInkHost = (editor: Editor): InkLayerHost => {
-  const registered =
-    INK_LAYER_HOSTS.get(editor) ?? INK_LAYER_HOSTS.get(ownerKeyOf(editor));
-
-  if (registered?.layer?.isConnected) {
-    return {
-      editable: registered.editable?.isConnected
-        ? registered.editable
-        : (registered.view ?? editor).api.dom.editable(),
-      layer: registered.layer,
-      view: registered.view ?? editor,
-    };
-  }
-
-  const editable = editor.api.dom.editable();
-
-  return {
-    editable: editable?.isConnected ? editable : null,
-    layer: null,
-    view: editor,
-  };
-};
+export { registerInkLayerHost };
 
 type MeasuredInkAnchorInternal = InkAnchorLayout &
   Readonly<{
@@ -282,63 +220,6 @@ const blockOffsetsToRange = (
   }
 
   return anchor && focus ? { anchor, focus } : null;
-};
-
-const pointOffsetInBlock = (
-  schema: Editor['read']['schema'],
-  block: Node,
-  blockPath: Path,
-  point: Point
-): number | null => {
-  if (!PathApi.isDescendant(point.path, blockPath)) return null;
-
-  const relPath = point.path.slice(blockPath.length);
-  let offset = 0;
-  let found: number | null = null;
-
-  const walk = (node: Node, path: readonly number[]) => {
-    if (found !== null) return;
-    if (TextApi.isText(node)) {
-      if (
-        path.length === relPath.length &&
-        path.every((step, idx) => step === relPath[idx])
-      ) {
-        found = offset + Math.max(0, Math.min(node.text.length, point.offset));
-
-        return;
-      }
-      offset += node.text.length;
-
-      return;
-    }
-    if (!ElementApi.isElement(node)) return;
-    if (schema.isInline(node) && schema.isVoid(node)) {
-      if (
-        relPath.length >= path.length &&
-        path.every((step, idx) => step === relPath[idx])
-      ) {
-        found = offset;
-
-        return;
-      }
-      offset += 1;
-
-      return;
-    }
-    for (let index = 0; index < node.children.length; index++) {
-      walk(node.children[index], [...path, index]);
-      if (found !== null) return;
-    }
-  };
-
-  if (ElementApi.isElement(block)) {
-    for (let index = 0; index < block.children.length; index++) {
-      walk(block.children[index], [index]);
-      if (found !== null) return found;
-    }
-  }
-
-  return found;
 };
 
 const linesFromLineBoxAnchors = (

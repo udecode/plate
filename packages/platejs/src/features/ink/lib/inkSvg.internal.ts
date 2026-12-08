@@ -5,8 +5,6 @@ import {
   isRelativeAnchorOffset,
   type Node,
   type Path,
-  PathApi,
-  type Point,
   type Range,
   RangeApi,
   readShownElementById,
@@ -34,6 +32,7 @@ import {
   lineOf,
   lineStart,
   placeMark,
+  pointOffsetInBlock,
 } from './inkMatch.internal';
 
 const INK_THINNING = 0.25;
@@ -260,10 +259,17 @@ const measuredLinesOf = (
   if (!layout || layout.lines.length === 0) return null;
   if (layout.text !== undefined && layout.text !== text) return null;
 
-  const blockRect =
-    layout.blockGeometry?.relativeRect ?? layout.blockGeometry?.viewportRect;
-  const rects = layout.lines.map(
-    (line) => line.relativeRect ?? line.viewportRect
+  const useRelative =
+    (layout.blockGeometry === undefined ||
+      layout.blockGeometry.relativeRect !== null) &&
+    layout.lines.every((line) => line.relativeRect !== null);
+  const blockRect = layout.blockGeometry
+    ? useRelative
+      ? (layout.blockGeometry.relativeRect ?? layout.blockGeometry.viewportRect)
+      : layout.blockGeometry.viewportRect
+    : undefined;
+  const rects = layout.lines.map((line) =>
+    useRelative ? (line.relativeRect ?? line.viewportRect) : line.viewportRect
   );
   const originLeft =
     blockRect?.left ?? Math.min(...rects.map((rect) => rect.left));
@@ -369,66 +375,6 @@ const deriveBlockMetrics = (
         );
 
   return { charWidth, lineHeight, width };
-};
-
-const pointOffsetInBlock = (
-  schema: Readonly<{
-    isInline: (node: Node) => boolean;
-    isVoid: (node: Node) => boolean;
-  }>,
-  block: Node,
-  blockPath: Path,
-  point: Point
-): number | null => {
-  if (!PathApi.isDescendant(point.path, blockPath)) return null;
-
-  const relPath = point.path.slice(blockPath.length);
-  let offset = 0;
-  let found: number | null = null;
-
-  const walk = (node: Node, path: readonly number[]) => {
-    if (found !== null) return;
-    if (TextApi.isText(node)) {
-      if (
-        path.length === relPath.length &&
-        path.every((step, idx) => step === relPath[idx])
-      ) {
-        found = offset + Math.max(0, Math.min(node.text.length, point.offset));
-
-        return;
-      }
-      offset += node.text.length;
-
-      return;
-    }
-    if (!ElementApi.isElement(node)) return;
-    if (schema.isInline(node) && schema.isVoid(node)) {
-      if (
-        relPath.length >= path.length &&
-        path.every((step, idx) => step === relPath[idx])
-      ) {
-        found = offset;
-
-        return;
-      }
-      offset += 1;
-
-      return;
-    }
-    for (let index = 0; index < node.children.length; index++) {
-      walk(node.children[index], [...path, index]);
-      if (found !== null) return;
-    }
-  };
-
-  if (ElementApi.isElement(block)) {
-    for (let index = 0; index < block.children.length; index++) {
-      walk(block.children[index], [index]);
-      if (found !== null) return found;
-    }
-  }
-
-  return found;
 };
 
 const relocateMarkViaTextQuote = (

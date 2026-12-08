@@ -1,7 +1,12 @@
 'use client';
 
 import type { Editor } from 'platejs';
-import { BaseInkPlugin, type InkBrush, type InkSample } from 'platejs/ink';
+import {
+  BaseInkPlugin,
+  type InkBrush,
+  type InkMark,
+  type InkSample,
+} from 'platejs/ink';
 import {
   definePlugin,
   EditorElement,
@@ -54,13 +59,21 @@ export const PenSheetPlugin = definePlugin('penSheet', {
 export type PenLiveStroke = Readonly<{
   brush: InkBrush;
   points: readonly PenPoint[];
+  sheetId: string;
   visibleCount: number;
 }>;
+
+const isMarkOnBlock = (
+  readCopy: (id: string) => Readonly<{ block: string }> | undefined,
+  mark: InkMark,
+  blockId: string
+): boolean =>
+  mark.blocks.some((block) => readCopy(block.copy)?.block === blockId);
 
 type LiveOverlayListener = () => void;
 
 type LiveOverlayState = {
-  active: PenLiveStroke | null;
+  activeBySheet: Map<string, PenLiveStroke>;
   listeners: Set<LiveOverlayListener>;
 };
 
@@ -70,21 +83,29 @@ function getLiveOverlay(editor: Editor): LiveOverlayState {
   let state = liveOverlays.get(editor);
 
   if (!state) {
-    state = { active: null, listeners: new Set() };
+    state = { activeBySheet: new Map(), listeners: new Set() };
     liveOverlays.set(editor, state);
   }
 
   return state;
 }
 
-function setLiveOverlay(editor: Editor, active: PenLiveStroke | null): void {
+function setLiveOverlay(
+  editor: Editor,
+  sheetId: string,
+  active: PenLiveStroke | null
+): void {
   const state = getLiveOverlay(editor);
 
-  state.active = active;
+  if (active) {
+    state.activeBySheet.set(sheetId, active);
+  } else {
+    state.activeBySheet.delete(sheetId);
+  }
   for (const listener of state.listeners) listener();
 }
 
-function useLiveOverlay(editor: Editor): PenLiveStroke | null {
+function useLiveOverlay(editor: Editor, sheetId: string): PenLiveStroke | null {
   const subscribe = React.useCallback(
     (listener: () => void) => {
       const state = getLiveOverlay(editor);
@@ -98,8 +119,8 @@ function useLiveOverlay(editor: Editor): PenLiveStroke | null {
     [editor]
   );
   const getSnapshot = React.useCallback(
-    () => getLiveOverlay(editor).active,
-    [editor]
+    () => getLiveOverlay(editor).activeBySheet.get(sheetId) ?? null,
+    [editor, sheetId]
   );
 
   return React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -134,13 +155,18 @@ export function PenSheetElement(
   props: EditorElementProps<typeof PenSheetPlugin>
 ) {
   const editor = useEditor();
-  const liveStroke = useLiveOverlay(editor);
   const elementId =
     typeof props.element.id === 'string' ? props.element.id : 'pengpt-sheet';
+  const liveStroke = useLiveOverlay(editor, elementId);
   const hasInk = useEditorSelector((current) => {
     const ink = current.plugin(BaseInkPlugin);
 
-    return ink.installed && ink.read.shownMarks().length > 0;
+    return (
+      ink.installed &&
+      ink.read
+        .shownMarks()
+        .some((mark) => isMarkOnBlock(ink.read.copy, mark, elementId))
+    );
   });
 
   const tip =
@@ -430,8 +456,8 @@ export function usePenGpt({
     strokeQueueRef.current = [];
     activeStrokeRef.current = null;
     workerDoneRef.current = null;
-    setLiveOverlay(editor, null);
-  }, [editor]);
+    setLiveOverlay(editor, sheetId, null);
+  }, [editor, sheetId]);
 
   const flushAndAdvance = React.useCallback(
     function step(now: number) {
@@ -454,7 +480,7 @@ export function usePenGpt({
 
       if (!active) {
         rafRef.current = 0;
-        setLiveOverlay(editor, null);
+        setLiveOverlay(editor, sheetId, null);
         if (workerDoneRef.current) {
           const done = workerDoneRef.current;
 
@@ -503,15 +529,16 @@ export function usePenGpt({
       }
 
       if (active) {
-        setLiveOverlay(editor, {
+        setLiveOverlay(editor, sheetId, {
           brush: active.brush,
           points: active.points,
+          sheetId,
           visibleCount: active.visibleCount,
         });
         rafRef.current = requestAnimationFrame(step);
       } else {
         rafRef.current = 0;
-        setLiveOverlay(editor, null);
+        setLiveOverlay(editor, sheetId, null);
         if (workerDoneRef.current) {
           const done = workerDoneRef.current;
 
@@ -731,9 +758,10 @@ export function usePenGpt({
       stopAnimation();
 
       if (clearSheet) {
-        const markIds = editor
-          .plugin(BaseInkPlugin)
-          .read.marks()
+        const inkRead = editor.plugin(BaseInkPlugin).read;
+        const markIds = inkRead
+          .marks()
+          .filter((mark) => isMarkOnBlock(inkRead.copy, mark, sheetId))
           .map((mark) => mark.id);
 
         if (markIds.length > 0) {
@@ -745,14 +773,19 @@ export function usePenGpt({
       } else {
         // Place the new reply cleanly below existing marks on the sheet.
         const box = measureSheetBox(sheetId);
-        const existingMarks = editor.plugin(BaseInkPlugin).read.shownMarks();
+        const inkRead = editor.plugin(BaseInkPlugin).read;
+        const existingMarks = inkRead
+          .shownMarks()
+          .filter((mark) => isMarkOnBlock(inkRead.copy, mark, sheetId));
 
         if (box && existingMarks.length > 0) {
           let maxLocalY = 0;
 
           for (const mark of existingMarks) {
-            const firstBlock = mark.blocks[0];
-            const blockTop = firstBlock?.top ?? box.top;
+            const matchedBlock = mark.blocks.find(
+              (block) => inkRead.copy(block.copy)?.block === sheetId
+            );
+            const blockTop = matchedBlock?.top ?? box.top;
 
             for (const [, y] of mark.samples) {
               const localY = y - blockTop;

@@ -450,7 +450,7 @@ export function InkDock() {
 
     return {
       hasDigitized: allMarks.length > shownMarks.length,
-      ownLiveCount: liveMarks.filter((mark) => mark.author === editor.userId)
+      ownLiveCount: liveMarks.filter((mark) => mark.author === current.userId)
         .length,
       pickedDeletable: deletableIds,
       pickedDigitized: digitizedIds,

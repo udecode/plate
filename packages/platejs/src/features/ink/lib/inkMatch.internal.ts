@@ -1,4 +1,12 @@
-import { type Element, ElementApi, type Node, TextApi } from '../../../facade';
+import {
+  type Element,
+  ElementApi,
+  type Node,
+  type Path,
+  PathApi,
+  type Point as DocPoint,
+  TextApi,
+} from '../../../facade';
 import type {
   InkBox,
   InkCopy,
@@ -695,4 +703,64 @@ export const placeMark = ({
   const shift = consistentShift(multiShiftsX, multiShiftsY);
 
   return shift ? { dx: shift.dx, dy: shift.dy, type: 'ink' } : fallback();
+};
+
+export const pointOffsetInBlock = (
+  schema: Readonly<{
+    isInline: (node: Node) => boolean;
+    isVoid: (node: Node) => boolean;
+  }>,
+  block: Node,
+  blockPath: Path,
+  point: DocPoint
+): number | null => {
+  if (!PathApi.isDescendant(point.path, blockPath)) return null;
+
+  const relPath = point.path.slice(blockPath.length);
+  let offset = 0;
+  let found: number | null = null;
+
+  const walk = (node: Node, path: readonly number[]) => {
+    if (found !== null) return;
+    if (TextApi.isText(node)) {
+      if (
+        path.length === relPath.length &&
+        path.every((step, idx) => step === relPath[idx])
+      ) {
+        found = offset + Math.max(0, Math.min(node.text.length, point.offset));
+
+        return;
+      }
+      offset += node.text.length;
+
+      return;
+    }
+    if (!ElementApi.isElement(node)) return;
+    if (schema.isInline(node) && schema.isVoid(node)) {
+      if (
+        relPath.length >= path.length &&
+        path.every((step, idx) => step === relPath[idx])
+      ) {
+        found = offset;
+
+        return;
+      }
+      offset += 1;
+
+      return;
+    }
+    for (let index = 0; index < node.children.length; index++) {
+      walk(node.children[index], [...path, index]);
+      if (found !== null) return;
+    }
+  };
+
+  if (ElementApi.isElement(block)) {
+    for (let index = 0; index < block.children.length; index++) {
+      walk(block.children[index], [index]);
+      if (found !== null) return found;
+    }
+  }
+
+  return found;
 };

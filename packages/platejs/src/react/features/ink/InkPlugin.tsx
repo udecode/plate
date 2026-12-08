@@ -1,9 +1,14 @@
-import { txLocate } from '../../../core';
-import { NodeApi, readShownPreview } from '../../../facade';
+import { readShownPreview } from '../../../facade';
 import {
   BaseInkPlugin,
+  encodeInkStrokePayload,
   type InkDigitizedMode,
   type InkPassage,
+  type InkPlaybackStroke,
+  type InkStrokePlaybackPayload,
+  type InkStrokeTextBinding,
+  type InkStrokeTextBindingInput,
+  type InkStrokeTextMode,
   type InkTool,
 } from '../../../features/ink/lib';
 import { isComposingKeyEvent, toReactPlugin } from '../../core';
@@ -21,25 +26,20 @@ import {
   createInkStrokeTextDecoration,
   type InkStrokeBlobStore,
   type InkStrokePlaybackOptions,
-  type InkStrokePlaybackPayload,
-  type InkStrokeTextBinding,
-  type InkStrokeTextBindingInput,
-  type InkStrokeTextMode,
+  type InkStrokeTextPaintContext,
+  type InkStrokeTextPainter,
   type InkStrokeTimeline,
+  type InkStrokeTimelineSnapshot,
   type InkStrokeTipAnchor,
-  inkStrokeTextBindingIndex,
-  inkStrokeTextBindingsIndex,
-  inkStrokeTextByBlockIndex,
-  inkStrokeTextRecordSet,
-  inkStrokeTextRecords,
-  isInkStrokeBlobUri,
   registerInkStrokePayload,
   resolveInkStrokeTipAnchor,
   setInkStrokeBlobStore,
   setInkStrokePlaybackTime,
   setInkStrokePlaybackTimeline,
   storeInkStrokePayload,
-} from './InkStrokeText';
+} from './inkStrokeText.internal';
+
+export { encodeInkStrokePayload };
 
 export type {
   InkAnchoredMarkInput,
@@ -47,6 +47,18 @@ export type {
   InkAnchorLayout,
   InkAnchorMeasureOptions,
   InkAnchorTarget,
+  InkPlaybackStroke,
+  InkStrokeBlobStore,
+  InkStrokePlaybackOptions,
+  InkStrokePlaybackPayload,
+  InkStrokeTextBinding,
+  InkStrokeTextBindingInput,
+  InkStrokeTextMode,
+  InkStrokeTextPaintContext,
+  InkStrokeTextPainter,
+  InkStrokeTimeline,
+  InkStrokeTimelineSnapshot,
+  InkStrokeTipAnchor,
 };
 
 /** Options for `InkPlugin`'s `api.images(passages, options)`. */
@@ -86,7 +98,6 @@ const heldKeys = new WeakMap<object, string>();
  * held after the press that acted stay out of the handler.
  */
 export const InkPlugin = toReactPlugin(BaseInkPlugin, {
-  dependencies: [inkStrokeTextRecords],
   decorate: createInkStrokeTextDecoration(),
   api: ({ editor, viewStore }) => ({
     /**
@@ -227,79 +238,6 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
 
       return true;
     },
-  }),
-  read: ({ state }) => ({
-    /** Resolved stroke-backed editable text binding for `blockId`, or `null`. */
-    strokeText: (blockId: string): InkStrokeTextBinding | null =>
-      state.index(inkStrokeTextBindingIndex, blockId),
-    /** Every active stroke-backed editable text binding in the document. */
-    strokeTexts: (): readonly InkStrokeTextBinding[] =>
-      state.index(inkStrokeTextBindingsIndex),
-  }),
-  update: ({ tx }) => ({
-    /** Bind content-addressed stroke-playback geometry to an editable text block. */
-    bindStrokeText: txLocate(
-      false,
-      (input: InkStrokeTextBindingInput): string => {
-        if (!isInkStrokeBlobUri(input.blobUri)) {
-          throw new TypeError(
-            `bindStrokeText expected a blob:<64-hex> URI, received "${input.blobUri}".`
-          );
-        }
-        if (!Number.isFinite(input.startMs) || !Number.isFinite(input.endMs)) {
-          throw new RangeError(
-            'bindStrokeText requires finite startMs and endMs.'
-          );
-        }
-
-        const entry = tx.nodes.byId(input.blockId);
-
-        if (!entry) {
-          throw new Error(
-            `bindStrokeText could not find block "${input.blockId}".`
-          );
-        }
-
-        const textSnapshot = input.textSnapshot ?? NodeApi.string(entry.node);
-        const id = input.id ?? input.blockId;
-
-        tx.records.put(inkStrokeTextRecordSet, id, {
-          blockId: input.blockId,
-          blobUri: input.blobUri,
-          endMs: input.endMs,
-          mode: input.mode ?? 'stroke',
-          startMs: input.startMs,
-          textSnapshot,
-        });
-
-        return id;
-      }
-    ),
-    /** Switch a bound text block between `'stroke'` and `'text'` display modes. */
-    setStrokeTextMode: txLocate(
-      false,
-      (blockId: string, mode: InkStrokeTextMode): boolean => {
-        const ids = tx.index(inkStrokeTextByBlockIndex, blockId);
-        const recordId = ids[0];
-
-        if (!recordId) return false;
-
-        tx.records.patch(inkStrokeTextRecordSet, recordId, {
-          set: { mode },
-        });
-
-        return true;
-      }
-    ),
-    /** Remove every stroke-backed text binding attached to `blockId`. */
-    unbindStrokeText: txLocate(false, (blockId: string): boolean => {
-      const ids = tx.index(inkStrokeTextByBlockIndex, blockId);
-
-      if (ids.length === 0) return false;
-      for (const id of ids) tx.records.drop(inkStrokeTextRecordSet, id);
-
-      return true;
-    }),
   }),
 }).extend(({ viewStoreOf }) => ({
   on: {

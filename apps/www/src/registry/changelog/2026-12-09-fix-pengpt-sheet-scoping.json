@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-fix-pengpt-sheet-scoping",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-fix-pengpt-sheet-scoping.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Scope PenGPT sheet ink reads and overlay state to each sheet block",
+  "targets": [
+    {
+      "name": "pengpt",
+      "files": [
+        "apps/www/src/registry/components/editor/pengpt-engine.ts",
+        "apps/www/src/registry/components/editor/pengpt-sheet.tsx",
+        "apps/www/src/registry/components/editor/pengpt-worker.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-pengpt-scope-sheet-ink-reads-ea81dc8a",
+      "kind": "fix",
+      "summary": "Scope PenGPT sheet ink reads and overlay state to each sheet block",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["pengpt", "ink-dock"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-fix-pengpt-sheet-scoping",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
