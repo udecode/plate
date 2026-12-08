@@ -390,6 +390,13 @@ const VIRAL_BLOCKS = [
   },
   {
     description:
+      'Flip and edit all 61 chapters of Pride and Prejudice in one live 700-page Plate document with 3D corner drag, fore-edge page scrubber, and live cross-book reflow.',
+    docHref: '/docs/pagination',
+    slug: 'book-demo',
+    title: 'Live Book Studio',
+  },
+  {
+    description:
       'Scrub, bookmark and diff an AI artifact, share a redacted link, and remix any version in one click.',
     docHref: '/docs/diff',
     slug: 'artifact-fork-remix-demo',

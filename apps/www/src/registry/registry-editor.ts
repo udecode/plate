@@ -975,6 +975,27 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
+      'Live editable 700-page flippable book studio over one Plate PaginationPlugin document: verso/recto spread with 3D corner-drag page turns, physical page-stack scrubber across 61 chapters, full-book search, inline tracked-diff rewrites with live cross-book reflow, and continuous scroll toggle.',
+    files: [
+      {
+        path: 'components/editor/book-studio.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [
+        { route: '/docs/pagination', title: 'Pagination' },
+        { route: '/docs/suggestion', title: 'Suggestion' },
+      ],
+      examples: ['book-demo'],
+      label: 'New',
+    },
+    name: 'book-studio',
+    title: 'Live Book Studio',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Forkable artifact card beside a chat: scrub and bookmark revisions, flash tracked word diffs between any two versions, share a redacted #fork= link that strips internal notes, and remix any revision into an editable local copy.',
     files: [
       {

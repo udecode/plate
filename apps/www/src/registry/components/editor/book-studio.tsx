@@ -1,0 +1,3339 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  BookIcon,
+  BookOpenIcon,
+  CheckIcon,
+  CornerUpLeftIcon,
+  FileTextIcon,
+  ListIcon,
+  PrinterIcon,
+  ScrollTextIcon,
+  SearchIcon,
+  ShareIcon,
+  Undo2Icon,
+  XIcon,
+} from 'lucide-react';
+import {
+  createEditorView,
+  ElementApi,
+  NodeApi,
+  type Element,
+  type Path,
+  type Point,
+} from 'platejs';
+import { AuthoredPlugin } from 'platejs/authored';
+import { AuthoredReactPlugin } from 'platejs/authored/react';
+import type { PageLayoutPage } from 'platejs/pagination';
+import {
+  PaginationContent,
+  PaginationPlugin,
+  usePageLayout,
+} from 'platejs/pagination/react';
+import {
+  BlockquotePlugin,
+  type Editor as PlateEditor,
+  EditorRoot,
+  HeadingPlugin,
+  PageFlowPlugin,
+  ParagraphPlugin,
+  useCreateEditor,
+  useEditor,
+  useEditorHistory,
+  useEditorSelector,
+} from 'platejs/react';
+import { VirtualizedEditorContent } from 'platejs/react/virtualized';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
+import { EditorContainer } from '@/registry/components/editor/editor';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+
+export type BookViewMode = 'scroll' | 'single' | 'spread';
+export type BookPaperThemeId = 'archival' | 'ivory' | 'night';
+export type BookFlipDirection = 'next' | 'prev';
+
+export type BookPageGeometry = Readonly<{
+  height: number;
+  margins: Readonly<{
+    bottom: number;
+    left: number;
+    right: number;
+    top: number;
+  }>;
+  pageGap: number;
+  width: number;
+}>;
+
+/** Classic ~2:3 trade-book proportion (5.5" x 8.1" at 1:1 desktop pixels). */
+export const BOOK_PAGE_GEOMETRY: BookPageGeometry = {
+  height: 590,
+  margins: {
+    bottom: 48,
+    left: 38,
+    right: 38,
+    top: 48,
+  },
+  pageGap: 24,
+  width: 400,
+};
+
+export const BOOK_3D_PERSPECTIVE_PX = 1800;
+export const BOOK_DRAG_COMMIT_THRESHOLD = 0.35;
+export const BOOK_DRAG_VELOCITY_THRESHOLD = 0.45;
+export const BOOK_ASSET_URL = '/books/pride-and-prejudice.json';
+
+export type BookPaperTheme = Readonly<{
+  accent: string;
+  deskBg: string;
+  edgeLine: string;
+  id: BookPaperThemeId;
+  inkMuted: string;
+  inkText: string;
+  label: string;
+  paperBg: string;
+  paperBorder: string;
+  swatch: string;
+}>;
+
+export const BOOK_PAPER_THEMES: readonly BookPaperTheme[] = [
+  {
+    accent: '#8c3b2b',
+    deskBg: '#ebe6dc',
+    edgeLine: '#d6cebe',
+    id: 'archival',
+    inkMuted: '#6b6358',
+    inkText: '#231f1a',
+    label: 'Archival',
+    paperBg: '#faf7f0',
+    paperBorder: '#e2dacb',
+    swatch: '#faf7f0',
+  },
+  {
+    accent: '#1d4e4f',
+    deskBg: '#e8eaed',
+    edgeLine: '#d2d5da',
+    id: 'ivory',
+    inkMuted: '#5b616a',
+    inkText: '#181a1f',
+    label: 'Press White',
+    paperBg: '#ffffff',
+    paperBorder: '#dfe2e7',
+    swatch: '#ffffff',
+  },
+  {
+    accent: '#d69866',
+    deskBg: '#121110',
+    edgeLine: '#2d2a26',
+    id: 'night',
+    inkMuted: '#9a9286',
+    inkText: '#e8e2d7',
+    label: 'Night Folio',
+    paperBg: '#1c1a17',
+    paperBorder: '#312d27',
+    swatch: '#1c1a17',
+  },
+];
+
+export function getBookPaperTheme(id: BookPaperThemeId): BookPaperTheme {
+  return (
+    BOOK_PAPER_THEMES.find((theme) => theme.id === id) ?? BOOK_PAPER_THEMES[0]
+  );
+}
+
+export type BookChapterMeta = Readonly<{
+  blockIndex: number;
+  id: string;
+  number: number;
+  preview: string;
+  roman: string;
+  title: string;
+  wordCount: number;
+}>;
+
+export type BookTextLeaf = Readonly<{
+  bold?: boolean;
+  italic?: boolean;
+  text: string;
+}>;
+
+export type BookBlockNode = Readonly<{
+  bookChapter?: number;
+  bookChapterRoman?: string;
+  children: readonly BookTextLeaf[];
+  id?: string;
+  level?: number;
+  pageBreakBefore?: boolean;
+  type: string;
+}>;
+
+export type BookDocumentAsset = Readonly<{
+  author: string;
+  chapters: readonly BookChapterMeta[];
+  edition: string;
+  license: string;
+  nodes: readonly BookBlockNode[];
+  subtitle: string;
+  title: string;
+  totalWords: number;
+}>;
+
+export type BookPageLayoutBound = Readonly<{
+  height: number;
+  index: number;
+  top: number;
+}>;
+
+export type BookPageSlice = Readonly<{
+  chapterNumber: number;
+  chapterRoman: string;
+  chapterTitle: string;
+  endBlockIndex: number;
+  pageIndex: number;
+  preview: string;
+  startBlockIndex: number;
+}>;
+
+export type BookSpreadState = Readonly<{
+  /** True when the hardcover front cover is closed over Page 1. */
+  coverClosed: boolean;
+  /** 0-based page index on the left (verso) face, or null for the inside half-title page. */
+  leftPageIndex: number | null;
+  /** 0-based page index on the right (recto) face, or null past the final page. */
+  rightPageIndex: number | null;
+  /** Spread ordinal (0 = [Half-Title | Page 1], 1 = [Page 2 | Page 3], ...). */
+  spreadIndex: number;
+}>;
+
+export type BookStackThickness = Readonly<{
+  leftLayers: number;
+  leftWidthPx: number;
+  rightLayers: number;
+  rightWidthPx: number;
+}>;
+
+export type BookScrubberTick = Readonly<{
+  chapterNumber: number;
+  chapterTitle: string;
+  pageIndex: number;
+  percent: number;
+}>;
+
+export type BookLeafTurn3D = Readonly<{
+  backHighlight: number;
+  castShadowOpacity: number;
+  castShadowWidthPct: number;
+  direction: BookFlipDirection;
+  edgeGlintOpacity: number;
+  frontShade: number;
+  liftZPx: number;
+  origin: 'left' | 'right';
+  rotateYDeg: number;
+}>;
+
+export type BookCoverTurn3D = Readonly<{
+  castShadowOpacity: number;
+  castShadowReachPct: number;
+  rotateYDeg: number;
+  sheenOpacity: number;
+  sheenXPercent: number;
+}>;
+
+export type BookRewritePreset = Readonly<{
+  description: string;
+  id: string;
+  label: string;
+  /** Optional substring match to pick the target paragraph cleanly on the active page. */
+  matchHint?: string;
+  replacement: string;
+}>;
+
+export const BOOK_REWRITE_PRESETS: readonly BookRewritePreset[] = [
+  {
+    description:
+      'Rewrite the famous opening into crisp modern prose that expands and pushes downstream lines to Page 2.',
+    id: 'modernize',
+    label: 'Modernize opening',
+    matchHint: 'truth universally acknowledged',
+    replacement:
+      'Everyone knows the unspoken rule of our neighborhood: the moment a wealthy, unmarried founder buys the biggest house on the block, every ambitious family within ten miles quietly starts penciling him into their daughter’s calendar. Before he has even unpacked his boxes or learned a single local name, half the county already treats his fortune as shared community property, debating which dinner invitation will lock in the first introduction.',
+  },
+  {
+    description:
+      'Insert an expanded Victorian editorial paragraph that visibly overflows the current page onto the facing page.',
+    id: 'expand-reflow',
+    label: 'Expand & watch reflow',
+    replacement:
+      'Yet no sooner had the news travelled down the lanes of Hertfordshire than every drawing-room conversation bent toward Netherfield Park. Carriages paused longer at the gate, letters grew twice their customary length, and even the quietest neighbours began calculating the distance from Longbourn to the ballroom floor. A single paragraph inserted on this page proves the entire four-hundred-page edition is live: every line below shifts downstream in one continuous Plate document, pushing overflow onto the facing page and updating chapter page numbers automatically.',
+  },
+  {
+    description:
+      'Tighten the active paragraph into a sharp one-sentence summary to pull lines backward from the next page.',
+    id: 'tighten',
+    label: 'Tighten prose',
+    replacement:
+      'News of a wealthy newcomer at Netherfield instantly turned the whole neighbourhood into a matchmaking syndicate.',
+  },
+];
+
+const clamp01 = (value: number): number =>
+  Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+
+const lerp = (from: number, to: number, amount: number): number =>
+  from + (to - from) * amount;
+
+const smooth = (amount: number): number => {
+  const t = clamp01(amount);
+  return t * t * (3 - 2 * t);
+};
+
+const arch = (amount: number): number => Math.sin(Math.PI * clamp01(amount));
+
+const toRadians = (deg: number): number => (deg * Math.PI) / 180;
+
+export function clampPageIndex(pageIndex: number, pageCount: number): number {
+  if (pageCount <= 0) return 0;
+  if (!Number.isFinite(pageIndex)) return 0;
+  return Math.min(pageCount - 1, Math.max(0, Math.trunc(pageIndex)));
+}
+
+/**
+ * Resolve classic physical-book verso (even) / recto (odd) spread pairing.
+ *
+ * Spread 0 shows [Half-Title (null) | Page 1 (index 0)].
+ * Spread 1 shows [Page 2 (index 1) | Page 3 (index 2)], and so on.
+ */
+export function resolveBookSpread(
+  activePageIndex: number,
+  pageCount: number,
+  coverClosed = false
+): BookSpreadState {
+  if (coverClosed) {
+    return {
+      coverClosed: true,
+      leftPageIndex: null,
+      rightPageIndex: 0,
+      spreadIndex: -1,
+    };
+  }
+  const safeCount = Math.max(1, pageCount);
+  const clamped = clampPageIndex(activePageIndex, safeCount);
+  if (clamped === 0) {
+    return {
+      coverClosed: false,
+      leftPageIndex: null,
+      rightPageIndex: 0,
+      spreadIndex: 0,
+    };
+  }
+  // Odd 0-based index (1, 3, 5...) is an even 1-based page (2, 4, 6...) -> left verso face.
+  const leftPageIndex = clamped % 2 === 1 ? clamped : clamped - 1;
+  const rightCandidate = leftPageIndex + 1;
+  return {
+    coverClosed: false,
+    leftPageIndex,
+    rightPageIndex: rightCandidate < safeCount ? rightCandidate : null,
+    spreadIndex: Math.floor((leftPageIndex + 1) / 2),
+  };
+}
+
+/** Compute the target active page index when flipping forward or backward. */
+export function getAdjacentBookTarget(
+  activePageIndex: number,
+  pageCount: number,
+  viewMode: BookViewMode,
+  direction: BookFlipDirection,
+  coverClosed = false
+): Readonly<{ coverClosed: boolean; pageIndex: number }> | null {
+  const safeCount = Math.max(1, pageCount);
+
+  if (coverClosed) {
+    return direction === 'next' ? { coverClosed: false, pageIndex: 0 } : null;
+  }
+
+  const current = clampPageIndex(activePageIndex, safeCount);
+
+  if (viewMode === 'spread') {
+    const spread = resolveBookSpread(current, safeCount, false);
+    if (direction === 'next') {
+      const nextLeft =
+        spread.rightPageIndex !== null ? spread.rightPageIndex + 1 : safeCount;
+      if (nextLeft >= safeCount) return null;
+      return { coverClosed: false, pageIndex: nextLeft };
+    }
+    if (spread.spreadIndex === 0) {
+      return { coverClosed: true, pageIndex: 0 };
+    }
+    if (spread.spreadIndex === 1) {
+      return { coverClosed: false, pageIndex: 0 };
+    }
+    const prevLeft = Math.max(1, (spread.leftPageIndex ?? 1) - 2);
+    return { coverClosed: false, pageIndex: prevLeft };
+  }
+
+  if (direction === 'next') {
+    if (current + 1 >= safeCount) return null;
+    return { coverClosed: false, pageIndex: current + 1 };
+  }
+  if (current === 0) {
+    return { coverClosed: true, pageIndex: 0 };
+  }
+  return { coverClosed: false, pageIndex: current - 1 };
+}
+
+/**
+ * Sample 3D leaf-turn pose from `progress` (0 flat to 1 laid across spine).
+ * Ported from `apps/www/src/app/dev/plate-note/book-3d.ts` and generalized for
+ * bidirectional next/prev turns.
+ */
+export function sampleBookLeafTurn3D(
+  progress: number,
+  direction: BookFlipDirection
+): BookLeafTurn3D {
+  const amount = clamp01(progress);
+  const turn = amount - (0.18 * Math.sin(2 * Math.PI * amount)) / (2 * Math.PI);
+  const absDeg = lerp(0, 180, turn);
+  const rotateYDeg = absDeg === 0 ? 0 : direction === 'next' ? -absDeg : absDeg;
+  const swing = arch(amount);
+  const footprint = Math.max(0, Math.cos(toRadians(absDeg)));
+
+  return {
+    backHighlight: 0.36 * arch((absDeg - 90) / 60),
+    castShadowOpacity: 0.42 * swing,
+    castShadowWidthPct: Math.min(100, 100 * footprint + 22 * swing),
+    direction,
+    edgeGlintOpacity: 0.68 * swing,
+    frontShade: 0.32 * smooth(absDeg / 90),
+    liftZPx: 14 * swing,
+    origin: direction === 'next' ? 'left' : 'right',
+    rotateYDeg,
+  };
+}
+
+/** Sample 3D front-cover pose from `openProgress` (0 closed to 1 open). */
+export function sampleBookCover3D(openProgress: number): BookCoverTurn3D {
+  const amount = clamp01(openProgress);
+  const eased = amount - 0.1 * amount * (1 - amount);
+  const rotateYDeg = lerp(0, -172, eased);
+  const openDeg = -rotateYDeg;
+  const swing = arch(amount);
+
+  return {
+    castShadowOpacity: 0.56 * swing,
+    castShadowReachPct: 12 + 88 * (1 - openDeg / 172),
+    rotateYDeg,
+    sheenOpacity: 0.42 * arch(clamp01((90 - openDeg) / 90)),
+    sheenXPercent: -70 + 140 * clamp01((90 - openDeg) / 90),
+  };
+}
+
+/** Proportional physical page-stack thickness along left/right book edges. */
+export function getBookStackThickness(
+  pageIndex: number,
+  pageCount: number
+): BookStackThickness {
+  const safeCount = Math.max(1, pageCount);
+  const progress =
+    safeCount <= 1
+      ? 0
+      : clamp01(clampPageIndex(pageIndex, safeCount) / (safeCount - 1));
+  const minWidth = 4;
+  const maxWidth = 18;
+  const leftWidthPx = Math.round(lerp(minWidth, maxWidth, progress));
+  const rightWidthPx = Math.round(lerp(maxWidth, minWidth, progress));
+
+  return {
+    leftLayers: Math.max(2, Math.round(lerp(2, 9, progress))),
+    leftWidthPx,
+    rightLayers: Math.max(2, Math.round(lerp(9, 2, progress))),
+    rightWidthPx,
+  };
+}
+
+/**
+ * Map every PaginationPlugin page to its exact `[startBlockIndex, endBlockIndex]`
+ * range and owning chapter using measured top-level block `offsetTop` values.
+ *
+ * Runs in O(blocks + pages) with a monotone pointer sweep.
+ */
+export function computeBookPageSlices(
+  blockTops: readonly number[],
+  pages: readonly BookPageLayoutBound[],
+  chapters: readonly BookChapterMeta[],
+  blockPreviews: readonly string[]
+): Readonly<{
+  chapterPageIndices: readonly number[];
+  slices: readonly BookPageSlice[];
+}> {
+  if (pages.length === 0) {
+    return { chapterPageIndices: [], slices: [] };
+  }
+
+  const blockCount = blockTops.length;
+  const pageCount = pages.length;
+  const blockToPage = new Int32Array(blockCount);
+
+  let pageCursor = 0;
+  for (let b = 0; b < blockCount; b += 1) {
+    const top = blockTops[b] ?? 0;
+    while (pageCursor + 1 < pageCount) {
+      const nextPage = pages[pageCursor + 1];
+      if (!nextPage) break;
+      const curPage = pages[pageCursor];
+      const boundary = curPage
+        ? curPage.top + curPage.height - 2
+        : nextPage.top;
+      if (top + 2 >= Math.min(boundary, nextPage.top)) {
+        pageCursor += 1;
+      } else {
+        break;
+      }
+    }
+    blockToPage[b] = pageCursor;
+  }
+
+  const startBlocks = new Int32Array(pageCount).fill(-1);
+  const endBlocks = new Int32Array(pageCount).fill(-1);
+
+  for (let b = 0; b < blockCount; b += 1) {
+    const p = blockToPage[b] ?? 0;
+    if (startBlocks[p] === -1) startBlocks[p] = b;
+    endBlocks[p] = b;
+  }
+
+  // Resolve exact live page index for every chapter heading block.
+  const chapterPageIndices = chapters.map((chapter) => {
+    const idx = Math.min(
+      Math.max(0, chapter.blockIndex),
+      Math.max(0, blockCount - 1)
+    );
+    return blockCount > 0 ? (blockToPage[idx] ?? 0) : 0;
+  });
+
+  // Track active chapter per block index via monotone pointer.
+  const slices: BookPageSlice[] = [];
+  let chapterCursor = 0;
+  let lastKnownStart = 0;
+
+  for (let p = 0; p < pageCount; p += 1) {
+    const startBlock = startBlocks[p] ?? -1;
+    const endBlock = endBlocks[p] ?? -1;
+    const anchorBlock = startBlock >= 0 ? startBlock : lastKnownStart;
+    if (startBlock >= 0) lastKnownStart = startBlock;
+
+    while (
+      chapterCursor + 1 < chapters.length &&
+      (chapters[chapterCursor + 1]?.blockIndex ?? Number.POSITIVE_INFINITY) <=
+        anchorBlock
+    ) {
+      chapterCursor += 1;
+    }
+
+    const chapter = chapters[chapterCursor];
+    const firstPreview =
+      startBlock >= 0 ? (blockPreviews[startBlock] ?? '') : '';
+    const isChapterHeading =
+      firstPreview.length > 0 &&
+      (firstPreview === chapter?.title ||
+        (chapter !== undefined && startBlock === chapter.blockIndex));
+    const preview =
+      startBlock >= 0
+        ? isChapterHeading
+          ? (blockPreviews[startBlock + 1] ?? chapter?.preview ?? firstPreview)
+          : firstPreview || (blockPreviews[startBlock + 1] ?? '')
+        : '';
+
+    slices.push({
+      chapterNumber: chapter?.number ?? 1,
+      chapterRoman: chapter?.roman ?? 'I',
+      chapterTitle: chapter?.title ?? 'Chapter I',
+      endBlockIndex: endBlock,
+      pageIndex: p,
+      preview,
+      startBlockIndex: startBlock,
+    });
+  }
+
+  return { chapterPageIndices, slices };
+}
+
+/** O(log P) lookup of the page owning `blockIndex`. */
+export function findPageIndexForBlock(
+  slices: readonly BookPageSlice[],
+  blockIndex: number
+): number {
+  if (slices.length === 0) return 0;
+  let lo = 0;
+  let hi = slices.length - 1;
+  let best = 0;
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const slice = slices[mid];
+    if (!slice) break;
+    if (slice.startBlockIndex === -1) {
+      hi = mid - 1;
+      continue;
+    }
+    if (blockIndex < slice.startBlockIndex) {
+      hi = mid - 1;
+    } else if (blockIndex > slice.endBlockIndex) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      return slice.pageIndex;
+    }
+  }
+  return best;
+}
+
+export function resolveScrubberPageIndex(
+  ratio: number,
+  pageCount: number
+): number {
+  if (pageCount <= 1) return 0;
+  return clampPageIndex(
+    Math.round(clamp01(ratio) * (pageCount - 1)),
+    pageCount
+  );
+}
+
+export function buildScrubberChapterTicks(
+  chapters: readonly BookChapterMeta[],
+  chapterPageIndices: readonly number[],
+  pageCount: number
+): readonly BookScrubberTick[] {
+  if (pageCount <= 1 || chapters.length === 0) return [];
+  const denom = pageCount - 1;
+  return chapters.map((chapter, i) => {
+    const pageIndex = clampPageIndex(chapterPageIndices[i] ?? 0, pageCount);
+    return {
+      chapterNumber: chapter.number,
+      chapterTitle: chapter.title,
+      pageIndex,
+      percent: (pageIndex / denom) * 100,
+    };
+  });
+}
+
+export function extractNodePlainText(node: unknown): string {
+  if (!node || typeof node !== 'object') return '';
+  const record = node as { children?: unknown[]; text?: unknown };
+  if (typeof record.text === 'string') return record.text;
+  if (!Array.isArray(record.children)) return '';
+  let out = '';
+  for (const child of record.children) {
+    out += extractNodePlainText(child);
+  }
+  return out;
+}
+
+/** Tiny Chapter I seed rendered immediately while the full 248 KiB JSON loads. */
+export const BOOK_INITIAL_EXCERPT: BookDocumentAsset = {
+  author: 'Jane Austen',
+  chapters: [
+    {
+      blockIndex: 0,
+      id: 'chapter-1',
+      number: 1,
+      preview:
+        'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.',
+      roman: 'I',
+      title: 'Chapter I',
+      wordCount: 230,
+    },
+  ],
+  edition: '1813 · Standard Ebooks CC0',
+  license: 'CC0-1.0',
+  nodes: [
+    {
+      bookChapter: 1,
+      bookChapterRoman: 'I',
+      children: [{ text: 'Chapter I' }],
+      id: 'chapter-1',
+      level: 2,
+      type: 'heading',
+    },
+    {
+      children: [
+        {
+          text: 'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.',
+        },
+      ],
+      type: 'paragraph',
+    },
+    {
+      children: [
+        {
+          text: 'However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.',
+        },
+      ],
+      type: 'paragraph',
+    },
+    {
+      children: [
+        {
+          text: '“My dear Mr. Bennet,” said his lady to him one day, “have you heard that Netherfield Park is let at last?”',
+        },
+      ],
+      type: 'paragraph',
+    },
+    {
+      children: [{ text: 'Mr. Bennet replied that he had not.' }],
+      type: 'paragraph',
+    },
+    {
+      children: [
+        {
+          text: '“But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”',
+        },
+      ],
+      type: 'paragraph',
+    },
+    {
+      children: [{ text: 'Mr. Bennet made no answer.' }],
+      type: 'paragraph',
+    },
+    {
+      children: [
+        {
+          text: '“Do you not want to know who has taken it?” cried his wife impatiently.',
+        },
+      ],
+      type: 'paragraph',
+    },
+    {
+      children: [
+        { text: '“' },
+        { italic: true, text: 'You' },
+        { text: ' want to tell me, and I have no objection to hearing it.”' },
+      ],
+      type: 'paragraph',
+    },
+  ],
+  subtitle: 'A Novel · Unabridged 61-Chapter Edition',
+  title: 'Pride and Prejudice',
+  totalWords: 121_497,
+};
+
+const PAGE_W = BOOK_PAGE_GEOMETRY.width;
+const PAGE_H = BOOK_PAGE_GEOMETRY.height;
+const SPREAD_MIN_WIDTH = 960;
+const TURN_MS = 340;
+const BOOK_AUTHOR_ID = 'book-studio-ai';
+const BOOK_CHANGE_ID = 'book-studio-rewrite';
+const BOOK_SERIF = 'Georgia, "Iowan Old Style", "Palatino Linotype", serif';
+
+// Shared by the live editable and every cloned page so both set type identically.
+const BOOK_TYPE_CLASS = cn(
+  'text-[13.5px] leading-[1.54] text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal]',
+  '[&_h2+p]:indent-0 [&_h2+p]:first-letter:float-left [&_h2+p]:first-letter:pe-1.5 [&_h2+p]:first-letter:pt-1 [&_h2+p]:first-letter:text-[42px] [&_h2+p]:first-letter:leading-[0.8] [&_h2+p]:first-letter:text-(--book-accent)'
+);
+
+// Tailwind only sees literal class strings, so each selector is spelled out.
+const BOOK_DIFF_CLASS = [
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:rounded-xs',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:bg-(--book-del-bg)',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:text-(--book-del)',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=delete]]:line-through',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:rounded-xs',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:bg-(--book-ins-bg)',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:text-(--book-ins)',
+  '[&_[data-editor-node=text][data-editor-authored-kind~=insert]]:shadow-[inset_0_-1.5px_0_var(--book-ins)]',
+].join(' ');
+
+const DIFF_COLORS: Record<BookPaperThemeId, Record<string, string>> = {
+  archival: {
+    '--book-del': '#a5281b',
+    '--book-del-bg': 'rgb(190 40 30 / 0.09)',
+    '--book-ins': '#13613d',
+    '--book-ins-bg': 'rgb(20 140 80 / 0.12)',
+  },
+  ivory: {
+    '--book-del': '#b42318',
+    '--book-del-bg': 'rgb(220 38 38 / 0.08)',
+    '--book-ins': '#0f6b45',
+    '--book-ins-bg': 'rgb(16 185 129 / 0.12)',
+  },
+  night: {
+    '--book-del': '#f0a197',
+    '--book-del-bg': 'rgb(240 120 100 / 0.14)',
+    '--book-ins': '#8fdbb2',
+    '--book-ins-bg': 'rgb(80 200 140 / 0.16)',
+  },
+};
+
+function BookFolio({ pageIndex }: { pageIndex: number }) {
+  return (
+    <div
+      className={cn(
+        'flex h-full items-end bg-(--book-paper) px-9 pb-4 text-[11px] text-(--book-muted) tabular-nums [font-family:var(--book-serif)]',
+        pageIndex % 2 === 1 ? 'justify-start' : 'justify-end'
+      )}
+    >
+      {pageIndex + 1}
+    </div>
+  );
+}
+
+const BookPaginationContent = (
+  props: React.ComponentProps<typeof PaginationContent>
+) => (
+  <PaginationContent
+    {...props}
+    fitToContainer
+    renderFooter={({ page }) => <BookFolio pageIndex={page.index} />}
+    renderPage={() => <div className="size-full bg-(--book-paper)" />}
+  />
+);
+
+// Intrinsic HTML tags keep all 2,277 blocks on Plite's native BlockFlow path
+// (zero React element fibers per paragraph/heading/blockquote).
+const BOOK_PLUGINS = [
+  ParagraphPlugin.configure({
+    component: 'p',
+    render: {
+      attributes: {
+        className: 'm-0 text-justify indent-[1.4em] hyphens-auto',
+      },
+    },
+  }),
+  HeadingPlugin.configure({
+    component: 'h2',
+    render: {
+      attributes: {
+        className:
+          'm-0 pt-6 pb-4 text-center text-[12px] font-normal tracking-[0.34em] text-(--book-muted) uppercase after:mx-auto after:mt-3 after:block after:h-px after:w-8 after:bg-(--book-accent)',
+        'data-editor-keep-with-next': 'true',
+      },
+    },
+  }),
+  BlockquotePlugin.configure({
+    component: 'blockquote',
+    render: {
+      attributes: {
+        className: 'm-0 py-0.5 ps-7 pe-4 italic',
+      },
+    },
+  }),
+  PageFlowPlugin,
+  ...BasicMarksKit,
+  AuthoredReactPlugin.configure(() => ({
+    render: { contentAttributes: { className: BOOK_DIFF_CLASS } },
+  })),
+  PaginationPlugin.configure({
+    initialState: {
+      enabled: true,
+      page: {
+        margins: { ...BOOK_PAGE_GEOMETRY.margins },
+        preset: 'letter',
+        size: { heightPx: PAGE_H, widthPx: PAGE_W },
+      },
+      pageGap: BOOK_PAGE_GEOMETRY.pageGap,
+    },
+    slots: { wrapContent: BookPaginationContent },
+  }),
+];
+
+// Chapter metadata lives in `asset.chapters`; the editor holds only content.
+const toEditorValue = (asset: BookDocumentAsset) =>
+  asset.nodes.map(
+    ({ bookChapter: _chapter, bookChapterRoman: _roman, id: _id, ...node }) =>
+      node
+  );
+
+const valueChildren = (value: ReturnType<PlateEditor['read']['value']>) =>
+  Array.isArray(value) ? value : value.children;
+
+type RewriteHunk = {
+  deleteText: string;
+  end: number;
+  insertText: string;
+  start: number;
+};
+
+/** One word-aligned hunk: shared prefix and suffix stay, the middle is tracked. */
+function buildRewriteHunk(before: string, after: string): RewriteHunk | null {
+  if (before === after) return null;
+
+  let start = 0;
+
+  while (start < before.length && before[start] === after[start]) start += 1;
+  while (start > 0 && !/\s/u.test(before[start - 1] ?? '')) start -= 1;
+
+  let tail = 0;
+
+  while (
+    tail < before.length - start &&
+    tail < after.length - start &&
+    before.at(-1 - tail) === after.at(-1 - tail)
+  ) {
+    tail += 1;
+  }
+  while (tail > 0 && !/\s/u.test(before.at(-tail) ?? '')) tail -= 1;
+
+  return {
+    deleteText: before.slice(start, before.length - tail),
+    end: before.length - tail,
+    insertText: after.slice(start, after.length - tail),
+    start,
+  };
+}
+
+function decideBookRewrite(editor: PlateEditor, action: 'accept' | 'reject') {
+  const change = editor.plugin(AuthoredPlugin).read.change(BOOK_CHANGE_ID);
+
+  if (!change) return;
+
+  editor.update((tx) => {
+    tx.history.newBatch();
+    tx.plugin(AuthoredPlugin).decide([{ action, changes: [change] }]);
+  });
+}
+
+/** Proposes `after` over block `blockIndex` as one tracked AI suggestion. */
+/** Text offset inside top-level block `blockIndex` to a leaf point, clamped to its end. */
+function blockPoint(block: Element, blockIndex: number, offset: number) {
+  let remaining = offset;
+  let lastPoint: Point | null = null;
+
+  for (const [leaf, relPath] of NodeApi.texts(block)) {
+    const path: Path = [blockIndex, ...relPath];
+
+    if (remaining <= leaf.text.length) return { offset: remaining, path };
+
+    remaining -= leaf.text.length;
+    lastPoint = { offset: leaf.text.length, path };
+  }
+
+  return lastPoint;
+}
+
+function proposeBookRewrite(
+  editor: PlateEditor,
+  blockIndex: number,
+  after: string,
+  reason: string
+) {
+  const block = valueChildren(editor.read.value())[blockIndex];
+
+  if (!block || !ElementApi.isElement(block)) return false;
+
+  const hunk = buildRewriteHunk(NodeApi.string(block), after);
+
+  if (!hunk) return false;
+
+  createEditorView(editor, { authorId: BOOK_AUTHOR_ID }).update((tx) => {
+    tx.history.newBatch();
+    tx.plugin(AuthoredPlugin).propose({
+      changeId: BOOK_CHANGE_ID,
+      data: { reason },
+    });
+
+    const anchor = blockPoint(block, blockIndex, hunk.start);
+    const focus = blockPoint(block, blockIndex, hunk.end);
+
+    if (!anchor || !focus) return;
+    if (hunk.deleteText) tx.text.delete({ at: { anchor, focus } });
+    if (hunk.insertText) tx.text.insert(hunk.insertText, { at: anchor });
+  });
+
+  return true;
+}
+
+function pickRewriteTarget(
+  children: readonly unknown[],
+  slice: BookPageSlice | undefined,
+  preset: BookRewritePreset
+) {
+  const isParagraph = (index: number) =>
+    (children[index] as { type?: string } | undefined)?.type === 'paragraph';
+
+  if (preset.matchHint) {
+    const hint = preset.matchHint;
+
+    return children.findIndex(
+      (node, index) =>
+        isParagraph(index) && extractNodePlainText(node).includes(hint)
+    );
+  }
+  if (!slice || slice.startBlockIndex < 0) return -1;
+
+  let fallback = -1;
+
+  for (let i = slice.startBlockIndex; i <= slice.endBlockIndex; i += 1) {
+    if (!isParagraph(i)) continue;
+    if (fallback < 0) fallback = i;
+    if (extractNodePlainText(children[i]).length > 120) return i;
+  }
+
+  return fallback;
+}
+
+type MirrorSource = {
+  editable: HTMLElement;
+  pages: readonly PageLayoutPage[];
+};
+
+function estimateBlockHeights(nodes: BookDocumentAsset['nodes']): number[] {
+  return nodes.map((node) => {
+    if (node.type === 'heading') return 64;
+    const len = extractNodePlainText(node).length;
+
+    return Math.max(22, Math.ceil(Math.max(1, len) / 46) * 21);
+  });
+}
+
+function estimateBlockTops(
+  nodes: BookDocumentAsset['nodes'],
+  heights: readonly number[],
+  pages: readonly PageLayoutPage[]
+): number[] {
+  if (pages.length === 0) return [];
+  const lastPage = pages.at(-1);
+  const totalSpan = lastPage ? lastPage.top + lastPage.height : 1;
+  const contentH =
+    PAGE_H - BOOK_PAGE_GEOMETRY.margins.top - BOOK_PAGE_GEOMETRY.margins.bottom;
+  const stride = PAGE_H + BOOK_PAGE_GEOMETRY.pageGap;
+
+  let pageIdx = 0;
+  let yInPage = 0;
+  const rawTops = new Array<number>(nodes.length);
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    const h = heights[i] ?? 42;
+
+    if (i > 0 && node?.pageBreakBefore) {
+      pageIdx += 1;
+      yInPage = 0;
+    } else if (yInPage > 0 && yInPage + h > contentH) {
+      pageIdx += 1;
+      yInPage = 0;
+    }
+    rawTops[i] = pageIdx * stride + BOOK_PAGE_GEOMETRY.margins.top + yInPage;
+    yInPage += h;
+  }
+
+  const rawTotal = Math.max(1, (pageIdx + 1) * stride);
+  const ratio = totalSpan / rawTotal;
+
+  return rawTops.map((top) => top * ratio);
+}
+
+function findPageIndexForOffsetTop(
+  pages: readonly PageLayoutPage[],
+  offsetTop: number
+): number {
+  if (pages.length === 0) return 0;
+
+  let lo = 0;
+  let hi = pages.length - 1;
+  let best = 0;
+
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const cur = pages[mid];
+    const next = pages[mid + 1];
+
+    if (!cur) break;
+    const boundary = next
+      ? Math.min(cur.top + cur.height - 2, next.top)
+      : Number.POSITIVE_INFINITY;
+
+    if (offsetTop + 2 >= boundary) {
+      lo = mid + 1;
+      best = Math.min(pages.length - 1, mid + 1);
+    } else if (offsetTop + 2 < cur.top) {
+      hi = mid - 1;
+    } else {
+      return mid;
+    }
+  }
+
+  return best;
+}
+
+/** Clones the mounted live blocks of one page at their exact measured positions. */
+function cloneBookPage(source: MirrorSource, slice: BookPageSlice) {
+  const page = source.pages[slice.pageIndex];
+  const nextPage = source.pages[slice.pageIndex + 1];
+  const clones: HTMLElement[] = [];
+
+  if (!page) return clones;
+
+  const minTop = page.top - 2;
+  const maxTop = nextPage
+    ? Math.min(page.top + page.height - 2, nextPage.top - 2)
+    : page.top + page.height - 2;
+
+  for (const child of Array.from(source.editable.children)) {
+    if (
+      !(child instanceof HTMLElement) ||
+      child.dataset.editorNode !== 'element'
+    ) {
+      continue;
+    }
+
+    const top = child.offsetTop;
+
+    if (top < minTop || top >= maxTop) continue;
+
+    const clone = child.cloneNode(true) as HTMLElement;
+
+    clone.removeAttribute('contenteditable');
+    Object.assign(clone.style, {
+      left: `${child.offsetLeft}px`,
+      margin: '0',
+      position: 'absolute',
+      top: `${top - page.top}px`,
+      width: `${child.offsetWidth}px`,
+    });
+    clones.push(clone);
+  }
+
+  return clones;
+}
+
+/** Puts the caret under a viewport point once the live page has moved there. */
+function placeCaretAtPoint(
+  editor: PlateEditor,
+  editable: HTMLElement,
+  x: number,
+  y: number
+) {
+  const target = editable.ownerDocument.elementFromPoint(x, y);
+  const range =
+    target && editable.contains(target)
+      ? editor.api.dom.resolveEventRange({ clientX: x, clientY: y, target })
+      : null;
+
+  if (range) {
+    editor.update((tx) => {
+      tx.selection.set(range);
+    });
+  }
+  editor.api.dom.focus();
+}
+
+type BookGeometry = Readonly<{
+  chapterPageIndices: readonly number[];
+  slices: readonly BookPageSlice[];
+  version: number;
+}>;
+
+type PageSlot = 'left' | 'right' | 'single';
+type RenderFace = (pageIndex: number | null, slot: PageSlot) => React.ReactNode;
+
+function PageMirror({
+  slice,
+  source,
+  version,
+}: {
+  slice: BookPageSlice | undefined;
+  source: React.RefObject<MirrorSource | null>;
+  version: number;
+}) {
+  const ref = React.useRef<HTMLDivElement>(null);
+
+  React.useLayoutEffect(() => {
+    const host = ref.current;
+
+    if (!host) return;
+    host.replaceChildren(
+      ...(source.current && slice ? cloneBookPage(source.current, slice) : [])
+    );
+  }, [slice, source, version]);
+
+  return (
+    <div
+      aria-hidden
+      className={cn('absolute inset-0', BOOK_TYPE_CLASS, BOOK_DIFF_CLASS)}
+      inert
+      ref={ref}
+    />
+  );
+}
+
+function RunningHead({
+  chapterTitle,
+  hidden,
+  pageIndex,
+}: {
+  chapterTitle: string;
+  hidden: boolean;
+  pageIndex: number;
+}) {
+  const verso = pageIndex % 2 === 1;
+
+  return (
+    <div
+      className={cn(
+        'pointer-events-none absolute inset-x-0 top-0 flex h-[44px] items-start bg-(--book-paper) px-9 pt-5 text-[9.5px] tracking-[0.28em] text-(--book-muted) uppercase [font-family:var(--book-serif)]',
+        verso ? 'justify-start' : 'justify-end'
+      )}
+    >
+      {hidden ? null : verso ? 'Jane Austen' : chapterTitle}
+    </div>
+  );
+}
+
+function SpineShade({ pageIndex }: { pageIndex: number }) {
+  return (
+    <div
+      className={cn(
+        'pointer-events-none absolute inset-y-0 w-14',
+        pageIndex % 2 === 1
+          ? 'right-0 bg-linear-to-l from-black/[0.07] to-transparent'
+          : 'left-0 bg-linear-to-r from-black/[0.06] to-transparent'
+      )}
+    />
+  );
+}
+
+function Bookplate({
+  asset,
+  loading,
+  onDarcy,
+  onRewrite,
+}: {
+  asset: BookDocumentAsset;
+  loading: boolean;
+  onDarcy?: () => void;
+  onRewrite?: () => void;
+}) {
+  return (
+    <div className="absolute inset-0 flex flex-col items-center justify-center bg-(--book-paper) px-12 text-center [font-family:var(--book-serif)] text-(--book-ink)">
+      <SpineShade pageIndex={1} />
+      <p className="text-[10px] tracking-[0.36em] text-(--book-muted) uppercase">
+        Jane Austen · 1813
+      </p>
+      <h1 className="mt-5 text-[34px] leading-[1.1] font-normal tracking-tight italic">
+        {asset.title}
+      </h1>
+      <div className="my-6 flex items-center gap-2 text-(--book-accent)">
+        <span className="h-px w-10 bg-current opacity-60" />
+        <span className="size-1 rotate-45 bg-current" />
+        <span className="h-px w-10 bg-current opacity-60" />
+      </div>
+      <p className="text-[13px] text-(--book-muted) tabular-nums">
+        {loading
+          ? 'Opening the full edition…'
+          : `${asset.chapters.length} Chapters · ${asset.totalWords.toLocaleString('en-US')} Words`}
+      </p>
+      <p className="mt-2 text-[9.5px] tracking-[0.26em] text-(--book-muted) uppercase">
+        Public Domain · Live Plate Document
+      </p>
+      <div
+        aria-hidden={!(onRewrite && onDarcy) || undefined}
+        className="mt-10 flex flex-col items-center gap-2 font-sans"
+      >
+        {onRewrite && onDarcy ? (
+          <>
+            <Button
+              className="rounded-full bg-(--book-ink) px-4 text-(--book-paper) hover:bg-(--book-ink)/90"
+              size="sm"
+              onClick={onRewrite}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <PlateAiIcon /> Rewrite Page 1 & watch reflow
+            </Button>
+            <Button
+              className="rounded-full text-(--book-muted) hover:bg-black/5 hover:text-(--book-ink)"
+              disabled={loading}
+              size="sm"
+              variant="ghost"
+              onClick={onDarcy}
+            >
+              Jump to Darcy’s Letter (Ch. XXXV)
+            </Button>
+          </>
+        ) : (
+          <>
+            <span className="inline-flex h-8 items-center justify-center gap-1.5 rounded-full bg-(--book-ink) px-4 text-xs font-medium text-(--book-paper) [&_svg]:size-4">
+              <PlateAiIcon /> Rewrite Page 1 & watch reflow
+            </span>
+            <span className="inline-flex h-8 items-center justify-center rounded-full px-3 text-xs font-medium text-(--book-muted)">
+              Jump to Darcy’s Letter (Ch. XXXV)
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type TurnSpec = Readonly<{
+  direction: BookFlipDirection;
+  drag: Readonly<{ pointerId: number; startX: number }> | null;
+  from: number;
+  id: number;
+  to: number;
+}>;
+
+function useSettleAnimation(
+  initial: number,
+  onSettle: (committed: boolean) => void,
+  onFrame: (progress: number) => void
+) {
+  const progressRef = React.useRef(initial);
+  const frameRef = React.useRef(0);
+  const settleRef = React.useRef(onSettle);
+  const frameCbRef = React.useRef(onFrame);
+
+  React.useLayoutEffect(() => {
+    settleRef.current = onSettle;
+    frameCbRef.current = onFrame;
+  });
+
+  const set = (value: number) => {
+    progressRef.current = value;
+    frameCbRef.current(value);
+  };
+  const animateTo = (target: 0 | 1) => {
+    cancelAnimationFrame(frameRef.current);
+    const from = progressRef.current;
+    const start = performance.now();
+    const duration = Math.max(140, TURN_MS * Math.abs(target - from));
+    const tick = (now: number) => {
+      const k = Math.min(1, (now - start) / duration);
+
+      set(from + (target - from) * (1 - (1 - k) ** 3));
+      if (k < 1) frameRef.current = requestAnimationFrame(tick);
+      else settleRef.current(target === 1);
+    };
+
+    frameRef.current = requestAnimationFrame(tick);
+  };
+
+  React.useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
+
+  return { animateTo, progressRef, set };
+}
+
+/** Tracks one pointer drag and releases into a commit-or-snap-back animation. */
+function trackDrag(
+  pointerId: number,
+  toProgress: (clientX: number) => number,
+  onProgress: (value: number) => void,
+  onRelease: (commit: boolean) => void,
+  readProgress: () => number
+) {
+  let lastX = Number.NaN;
+  let lastTime = performance.now();
+  let velocity = 0;
+  let moved = false;
+  const startProgress = readProgress();
+
+  const move = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return;
+    const now = performance.now();
+    const value = toProgress(event.clientX);
+
+    if (!Number.isNaN(lastX)) {
+      velocity =
+        (toProgress(event.clientX) - toProgress(lastX)) *
+        (PAGE_W / Math.max(1, now - lastTime));
+    }
+    if (Math.abs(value - startProgress) > 0.01) moved = true;
+    lastX = event.clientX;
+    lastTime = now;
+    onProgress(value);
+  };
+  const up = (event: PointerEvent) => {
+    if (event.pointerId !== pointerId) return;
+    cleanup();
+    const value = readProgress();
+    const forward = startProgress < 0.5;
+
+    if (!moved) {
+      onRelease(true);
+    } else if (forward) {
+      onRelease(
+        value > BOOK_DRAG_COMMIT_THRESHOLD ||
+          velocity > BOOK_DRAG_VELOCITY_THRESHOLD
+      );
+    } else {
+      onRelease(
+        value > 1 - BOOK_DRAG_COMMIT_THRESHOLD &&
+          velocity > -BOOK_DRAG_VELOCITY_THRESHOLD
+      );
+    }
+  };
+  const cleanup = () => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', up);
+    window.removeEventListener('pointercancel', up);
+  };
+
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', up);
+
+  return cleanup;
+}
+
+function TurnLayer({
+  onSettle,
+  pageCount,
+  renderFace,
+  scale,
+  spread,
+  turn,
+}: {
+  onSettle: (committed: boolean) => void;
+  pageCount: number;
+  renderFace: RenderFace;
+  scale: number;
+  spread: boolean;
+  turn: TurnSpec;
+}) {
+  const castShadowRef = React.useRef<HTMLDivElement>(null);
+  const leafRef = React.useRef<HTMLDivElement>(null);
+  const frontShadeRef = React.useRef<HTMLDivElement>(null);
+  const glintRef = React.useRef<HTMLDivElement>(null);
+  const backHighlightRef = React.useRef<HTMLDivElement>(null);
+
+  const next = turn.direction === 'next';
+  const leafLeft = spread && next ? PAGE_W : 0;
+  const poseDirection = spread ? turn.direction : 'next';
+
+  const applyPose = (value: number) => {
+    const pose = sampleBookLeafTurn3D(
+      spread || next ? value : 1 - value,
+      poseDirection
+    );
+    const { origin } = pose;
+    const shadowWidth = (PAGE_W * pose.castShadowWidthPct) / 100;
+
+    if (castShadowRef.current) {
+      castShadowRef.current.style.background = `linear-gradient(${origin === 'left' ? 'to right' : 'to left'}, rgb(0 0 0 / ${pose.castShadowOpacity}), transparent)`;
+      castShadowRef.current.style.left = `${origin === 'left' ? leafLeft : PAGE_W - shadowWidth}px`;
+      castShadowRef.current.style.width = `${shadowWidth}px`;
+    }
+    if (leafRef.current) {
+      leafRef.current.style.transform = `translateZ(${pose.liftZPx}px) rotateY(${pose.rotateYDeg}deg)`;
+    }
+    if (frontShadeRef.current) {
+      frontShadeRef.current.style.background = `linear-gradient(${origin === 'left' ? 'to left' : 'to right'}, rgb(0 0 0 / ${pose.frontShade}), rgb(0 0 0 / ${pose.frontShade * 0.25}))`;
+    }
+    if (glintRef.current) {
+      glintRef.current.style.opacity = String(pose.edgeGlintOpacity);
+    }
+    if (backHighlightRef.current) {
+      backHighlightRef.current.style.background = `linear-gradient(${origin === 'left' ? 'to left' : 'to right'}, rgb(255 255 255 / ${pose.backHighlight}), transparent 65%)`;
+    }
+  };
+
+  const { animateTo, progressRef, set } = useSettleAnimation(
+    0,
+    onSettle,
+    applyPose
+  );
+  const start = React.useEffectEvent(() => {
+    applyPose(0);
+    if (!turn.drag) {
+      animateTo(1);
+
+      return undefined;
+    }
+
+    const { pointerId, startX } = turn.drag;
+    const span = PAGE_W * scale * (spread ? 1.6 : 1.1);
+    const sign = turn.direction === 'next' ? -1 : 1;
+
+    return trackDrag(
+      pointerId,
+      (clientX) => clamp01(((clientX - startX) * sign) / span),
+      set,
+      (commit) => animateTo(commit ? 1 : 0),
+      () => progressRef.current
+    );
+  });
+
+  React.useEffect(() => start(), []);
+
+  const from = resolveBookSpread(turn.from, pageCount);
+  const to = resolveBookSpread(turn.to, pageCount);
+  const initialPose = sampleBookLeafTurn3D(
+    spread || next ? 0 : 1,
+    poseDirection
+  );
+  const { origin } = initialPose;
+  const initialShadowWidth = (PAGE_W * initialPose.castShadowWidthPct) / 100;
+
+  let underlay: React.ReactNode;
+  let front: React.ReactNode;
+  let back: React.ReactNode;
+
+  if (spread) {
+    underlay = (
+      <>
+        <div className="absolute inset-y-0 left-0 w-1/2">
+          {renderFace(next ? from.leftPageIndex : to.leftPageIndex, 'left')}
+        </div>
+        <div className="absolute inset-y-0 right-0 w-1/2">
+          {renderFace(next ? to.rightPageIndex : from.rightPageIndex, 'right')}
+        </div>
+      </>
+    );
+    front = renderFace(
+      next ? from.rightPageIndex : from.leftPageIndex,
+      next ? 'right' : 'left'
+    );
+    back = renderFace(
+      next ? to.leftPageIndex : to.rightPageIndex,
+      next ? 'left' : 'right'
+    );
+  } else {
+    underlay = renderFace(next ? turn.to : turn.from, 'single');
+    front = renderFace(next ? turn.from : turn.to, 'single');
+    back = (
+      <div className="absolute inset-0 bg-(--book-paper)">
+        <div className="absolute inset-0 -scale-x-100 opacity-[0.06]">
+          {front}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="pointer-events-none absolute inset-0 z-30"
+      data-slot="book-turn"
+      style={{ perspective: `${BOOK_3D_PERSPECTIVE_PX}px` }}
+    >
+      {underlay}
+      <div
+        className="absolute inset-y-0"
+        ref={castShadowRef}
+        style={{
+          background: `linear-gradient(${origin === 'left' ? 'to right' : 'to left'}, rgb(0 0 0 / ${initialPose.castShadowOpacity}), transparent)`,
+          left: origin === 'left' ? leafLeft : PAGE_W - initialShadowWidth,
+          width: initialShadowWidth,
+        }}
+      />
+      <div
+        className="absolute top-0 transform-3d"
+        ref={leafRef}
+        style={{
+          height: PAGE_H,
+          left: leafLeft,
+          transform: `translateZ(${initialPose.liftZPx}px) rotateY(${initialPose.rotateYDeg}deg)`,
+          transformOrigin: origin === 'left' ? '0 50%' : '100% 50%',
+          width: PAGE_W,
+        }}
+      >
+        <div className="absolute inset-0 overflow-hidden backface-hidden">
+          {front}
+          <div
+            className="absolute inset-0"
+            ref={frontShadeRef}
+            style={{
+              background: `linear-gradient(${origin === 'left' ? 'to left' : 'to right'}, rgb(0 0 0 / ${initialPose.frontShade}), rgb(0 0 0 / ${initialPose.frontShade * 0.25}))`,
+            }}
+          />
+          <div
+            className={cn(
+              'absolute inset-y-0 w-px bg-white',
+              origin === 'left' ? 'right-0' : 'left-0'
+            )}
+            ref={glintRef}
+            style={{ opacity: initialPose.edgeGlintOpacity }}
+          />
+        </div>
+        <div className="absolute inset-0 [transform:rotateY(180deg)] overflow-hidden backface-hidden">
+          {back}
+          <div
+            className="absolute inset-0"
+            ref={backHighlightRef}
+            style={{
+              background: `linear-gradient(${origin === 'left' ? 'to left' : 'to right'}, rgb(255 255 255 / ${initialPose.backHighlight}), transparent 65%)`,
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type CoverMode = 'closed' | 'closing' | 'opening';
+
+function CoverLayer({
+  asset,
+  bookRef,
+  mode,
+  onSettle,
+  scale,
+  spread,
+}: {
+  asset: BookDocumentAsset;
+  bookRef: React.RefObject<HTMLDivElement | null>;
+  mode: CoverMode;
+  onSettle: (open: boolean) => void;
+  scale: number;
+  spread: boolean;
+}) {
+  const initialProgress = mode === 'closing' ? 1 : 0;
+  const castShadowRef = React.useRef<HTMLDivElement>(null);
+  const coverBtnRef = React.useRef<HTMLButtonElement>(null);
+  const sheenRef = React.useRef<HTMLSpanElement>(null);
+  const tiltRef = React.useRef({ x: 0, y: 0 });
+  const dragCleanup = React.useRef<(() => void) | null>(null);
+
+  const applyCoverPose = (value: number) => {
+    const pose = sampleBookCover3D(value);
+    const resting = mode === 'closed' && value === 0;
+    const tilt = resting ? tiltRef.current : { x: 0, y: 0 };
+
+    bookRef.current?.style.setProperty(
+      '--cover-shift',
+      spread ? `${(-PAGE_W / 2) * (1 - value)}px` : '0px'
+    );
+    if (castShadowRef.current) {
+      castShadowRef.current.style.background = `linear-gradient(to right, rgb(0 0 0 / ${pose.castShadowOpacity}), transparent ${pose.castShadowReachPct}%)`;
+    }
+    if (coverBtnRef.current) {
+      coverBtnRef.current.style.transform = `rotateY(${pose.rotateYDeg + tilt.y}deg) rotateX(${tilt.x}deg)`;
+    }
+    if (sheenRef.current) {
+      sheenRef.current.style.left = `${pose.sheenXPercent}%`;
+      sheenRef.current.style.opacity = String(pose.sheenOpacity);
+    }
+  };
+
+  const { animateTo, progressRef, set } = useSettleAnimation(
+    initialProgress,
+    onSettle,
+    applyCoverPose
+  );
+  const start = React.useEffectEvent(() => {
+    applyCoverPose(initialProgress);
+    if (mode === 'opening') animateTo(1);
+    if (mode === 'closing') animateTo(0);
+
+    return () => dragCleanup.current?.();
+  });
+
+  React.useEffect(() => start(), []);
+
+  const initialPose = sampleBookCover3D(initialProgress);
+
+  return (
+    <div
+      className="absolute inset-y-0 z-40"
+      data-slot="book-cover"
+      style={{
+        left: spread ? PAGE_W : 0,
+        perspective: `${BOOK_3D_PERSPECTIVE_PX}px`,
+        width: PAGE_W,
+      }}
+    >
+      <div
+        className="pointer-events-none absolute inset-0"
+        ref={castShadowRef}
+        style={{
+          background: `linear-gradient(to right, rgb(0 0 0 / ${initialPose.castShadowOpacity}), transparent ${initialPose.castShadowReachPct}%)`,
+        }}
+      />
+      <button
+        aria-label="Open the book"
+        className="absolute -inset-y-1.5 -right-1.5 left-0 cursor-grab touch-none outline-none transform-3d focus-visible:ring-2 focus-visible:ring-[#c9a85c] active:cursor-grabbing"
+        ref={coverBtnRef}
+        style={{
+          transform: `rotateY(${initialPose.rotateYDeg}deg) rotateX(0deg)`,
+          transformOrigin: '0 50%',
+        }}
+        type="button"
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            animateTo(1);
+          }
+        }}
+        onPointerDown={(event) => {
+          if (mode !== 'closed') return;
+          event.preventDefault();
+          const startX = event.clientX;
+
+          dragCleanup.current = trackDrag(
+            event.pointerId,
+            (clientX) => clamp01((startX - clientX) / (PAGE_W * scale * 1.3)),
+            set,
+            (commit) => animateTo(commit ? 1 : 0),
+            () => progressRef.current
+          );
+        }}
+        onPointerLeave={() => {
+          tiltRef.current = { x: 0, y: 0 };
+          applyCoverPose(progressRef.current);
+        }}
+        onPointerMove={(event) => {
+          if (mode !== 'closed' || progressRef.current !== 0) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+
+          tiltRef.current = {
+            x: ((event.clientY - rect.top) / rect.height - 0.5) * -5,
+            y: ((event.clientX - rect.left) / rect.width - 0.5) * 6,
+          };
+          applyCoverPose(0);
+        }}
+      >
+        <span className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden rounded-e-[5px] bg-[#1c2e2a] bg-[repeating-linear-gradient(0deg,rgb(255_255_255/0.025)_0_1px,transparent_1px_3px),repeating-linear-gradient(90deg,rgb(0_0_0/0.08)_0_1px,transparent_1px_3px)] [font-family:var(--book-serif)] text-[#d8bd7a] shadow-[inset_6px_0_10px_rgb(0_0_0/0.35),0_18px_40px_rgb(0_0_0/0.35)] backface-hidden">
+          <span className="absolute inset-5 rounded-[3px] border border-[#c9a85c]/60" />
+          <span className="absolute inset-7 rounded-[2px] border border-[#c9a85c]/30" />
+          <span className="text-xs tracking-[0.5em] uppercase opacity-80">
+            A Novel
+          </span>
+          <span className="mt-6 text-center text-[34px] leading-[1.15] tracking-[0.12em] uppercase [text-shadow:0_1px_0_rgb(0_0_0/0.55),0_-1px_0_rgb(255_255_255/0.08)]">
+            Pride
+            <br />
+            <span className="text-[16px] tracking-[0.4em]">and</span>
+            <br />
+            Prejudice
+          </span>
+          <span className="my-7 h-px w-16 bg-[#c9a85c]/70" />
+          <span className="text-[12px] tracking-[0.42em] uppercase [text-shadow:0_1px_0_rgb(0_0_0/0.55)]">
+            Jane Austen
+          </span>
+          <span
+            className="pointer-events-none absolute inset-y-0 w-2/3 bg-linear-to-r from-transparent via-white to-transparent mix-blend-soft-light"
+            ref={sheenRef}
+            style={{
+              left: `${initialPose.sheenXPercent}%`,
+              opacity: initialPose.sheenOpacity,
+            }}
+          />
+          <span className="absolute inset-y-0 left-0 w-3 bg-linear-to-r from-black/40 to-transparent" />
+        </span>
+        <span className="absolute inset-0 [transform:rotateY(180deg)] overflow-hidden rounded-s-[5px] backface-hidden">
+          {spread ? (
+            <Bookplate asset={asset} loading={false} />
+          ) : (
+            <span className="absolute inset-0 bg-[#e9e1cf]" />
+          )}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+function PageStack({
+  layers,
+  onScrub,
+  pageCount,
+  side,
+  width,
+}: {
+  layers: number;
+  onScrub: (delta: number) => void;
+  pageCount: number;
+  side: 'left' | 'right';
+  width: number;
+}) {
+  const [delta, setDelta] = React.useState<number | null>(null);
+
+  return (
+    <div
+      aria-hidden
+      className={cn(
+        'absolute top-1 bottom-1 cursor-ns-resize touch-none shadow-[0_6px_14px_rgb(0_0_0/0.14)]',
+        side === 'left' ? 'rounded-s-[3px]' : 'rounded-e-[3px]'
+      )}
+      style={{
+        background: `repeating-linear-gradient(90deg, var(--book-paper) 0 ${Math.max(1.2, width / layers - 0.6)}px, var(--book-edge) ${Math.max(1.2, width / layers - 0.6)}px ${width / layers}px)`,
+        [side === 'left' ? 'right' : 'left']: '100%',
+        width,
+      }}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        const startY = event.clientY;
+
+        setDelta(0);
+        const move = (moveEvent: PointerEvent) =>
+          setDelta(Math.round((moveEvent.clientY - startY) / 3));
+        const target = event.currentTarget;
+        const up = (upEvent: PointerEvent) => {
+          target.removeEventListener('pointermove', move);
+          target.removeEventListener('pointerup', up);
+          setDelta(null);
+          onScrub(Math.round((upEvent.clientY - startY) / 3));
+        };
+
+        target.addEventListener('pointermove', move);
+        target.addEventListener('pointerup', up);
+      }}
+    >
+      {delta !== null && delta !== 0 && (
+        <span className="absolute top-1/2 left-1/2 -translate-1/2 rounded-full bg-foreground px-2 py-0.5 font-sans text-[11px] whitespace-nowrap text-background tabular-nums">
+          {`${delta > 0 ? '+' : ''}${Math.max(-pageCount, delta)} pp.`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ForeEdgeScrubber({
+  activePage,
+  chapters,
+  chapterPageIndices,
+  describePage,
+  onCommit,
+  pageCount,
+}: {
+  activePage: number;
+  chapterPageIndices: readonly number[];
+  chapters: readonly BookChapterMeta[];
+  describePage: (pageIndex: number) => { text: string; title: string };
+  onCommit: (pageIndex: number) => void;
+  pageCount: number;
+}) {
+  const [scrub, setScrub] = React.useState<{
+    page: number;
+    percent: number;
+  } | null>(null);
+  const ticks = buildScrubberChapterTicks(
+    chapters,
+    chapterPageIndices,
+    pageCount
+  );
+  const thumb = pageCount > 1 ? (activePage / (pageCount - 1)) * 100 : 0;
+  const preview = scrub ? describePage(scrub.page) : null;
+
+  const read = (event: React.PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const ratio = clamp01((event.clientX - rect.left) / rect.width);
+
+    return {
+      page: resolveScrubberPageIndex(ratio, pageCount),
+      percent: ratio * 100,
+    };
+  };
+
+  return (
+    <div className="relative mx-auto w-full max-w-[920px] px-4 pt-1 pb-3 print:hidden">
+      <div
+        aria-label="Scrub through the book"
+        aria-valuemax={pageCount}
+        aria-valuemin={1}
+        aria-valuenow={activePage + 1}
+        className="group relative h-6 cursor-ew-resize touch-none rounded-[3px] bg-(--book-paper) bg-[repeating-linear-gradient(90deg,var(--book-edge)_0_1px,transparent_1px_3px)] shadow-[inset_0_1px_2px_rgb(0_0_0/0.12),0_1px_0_rgb(255_255_255/0.5)]"
+        role="slider"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowRight') onCommit(activePage + 1);
+          if (event.key === 'ArrowLeft') onCommit(activePage - 1);
+        }}
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setScrub(read(event));
+        }}
+        onPointerMove={(event) => {
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            setScrub(read(event));
+          }
+        }}
+        onPointerUp={(event) => {
+          const next = read(event);
+
+          setScrub(null);
+          onCommit(next.page);
+        }}
+      >
+        <div
+          className="absolute inset-y-0 left-0 rounded-s-[3px] bg-linear-to-r from-black/[0.04] to-black/[0.09]"
+          style={{ width: `${thumb}%` }}
+        />
+        {ticks.map((tick) => (
+          <span
+            className="absolute top-0 h-2 w-px bg-(--book-accent)/70"
+            key={tick.chapterNumber}
+            style={{ left: `${tick.percent}%` }}
+          />
+        ))}
+        <span
+          className="absolute -top-1 -bottom-1 w-[3px] -translate-x-1/2 rounded-full bg-(--book-accent) shadow-[0_0_0_2px_var(--book-paper)] transition-[left] duration-150"
+          style={{ left: `${scrub ? scrub.percent : thumb}%` }}
+        />
+      </div>
+      {scrub && preview && (
+        <div
+          className="pointer-events-none absolute bottom-full mb-2 w-64 -translate-x-1/2 rounded-lg border bg-popover px-3 py-2 text-popover-foreground shadow-lg"
+          style={{
+            left: `clamp(8rem, ${scrub.percent}%, calc(100% - 8rem))`,
+          }}
+        >
+          <p className="text-xs font-medium text-muted-foreground tabular-nums">
+            {`${preview.title} · Page ${scrub.page + 1} of ${pageCount}`}
+          </p>
+          <p className="mt-1 line-clamp-2 font-serif text-[12.5px] leading-snug">
+            {preview.text}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+type FindMatch = {
+  blockIndex: number;
+  offset: number;
+  snippet: [string, string, string];
+};
+
+function FindResults({
+  onPick,
+  pageOf,
+  query,
+}: {
+  onPick: (match: FindMatch, length: number) => void;
+  pageOf: (blockIndex: number) => { page: number; title: string };
+  query: string;
+}) {
+  const value = useEditorSelector((current) => current.read.value(), {
+    dependsOn: 'document',
+  });
+  const needle = query.trim().toLowerCase();
+  const matches: FindMatch[] = [];
+  let total = 0;
+
+  if (needle.length >= 2) {
+    valueChildren(value).forEach((node, blockIndex) => {
+      const text = extractNodePlainText(node);
+      const lower = text.toLowerCase();
+      let offset = lower.indexOf(needle);
+
+      while (offset >= 0) {
+        total += 1;
+        if (matches.length < 60) {
+          matches.push({
+            blockIndex,
+            offset,
+            snippet: [
+              text.slice(Math.max(0, offset - 48), offset),
+              text.slice(offset, offset + needle.length),
+              text.slice(offset + needle.length, offset + needle.length + 64),
+            ],
+          });
+        }
+        offset = lower.indexOf(needle, offset + needle.length);
+      }
+    });
+  }
+
+  if (needle.length < 2) {
+    return (
+      <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+        Search all 61 chapters of the live document.
+      </p>
+    );
+  }
+
+  return (
+    <div>
+      <p className="border-b px-3 py-1.5 text-xs text-muted-foreground tabular-nums">
+        {total === 0
+          ? 'No matches'
+          : `${total.toLocaleString('en-US')} matches${total > matches.length ? ` · first ${matches.length}` : ''}`}
+      </p>
+      <div className="max-h-80 overflow-y-auto p-1">
+        {matches.map((match) => {
+          const where = pageOf(match.blockIndex);
+
+          return (
+            <button
+              className="block w-full rounded-md px-2 py-1.5 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+              key={`${match.blockIndex}:${match.offset}`}
+              type="button"
+              onClick={() => onPick(match, needle.length)}
+            >
+              <span className="block text-xs text-muted-foreground tabular-nums">
+                {`${where.title} · p. ${where.page + 1}`}
+              </span>
+              <span className="line-clamp-2 font-serif text-[12.5px] leading-snug">
+                {match.snippet[0]}
+                <mark className="rounded-xs bg-amber-200/80 px-px text-foreground dark:bg-amber-400/40">
+                  {match.snippet[1]}
+                </mark>
+                {match.snippet[2]}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+const iconButton =
+  'size-8 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground';
+
+function BookReader({
+  asset,
+  loadError,
+  loading,
+}: {
+  asset: BookDocumentAsset;
+  loadError: string | null;
+  loading: boolean;
+}) {
+  const editor = useEditor();
+  const layout = usePageLayout();
+  const blockCount = useEditorSelector(
+    (current) => valueChildren(current.read.value()).length,
+    { dependsOn: 'document' }
+  );
+  const caretBlock = useEditorSelector(
+    (current) => current.read.selection()?.focus.path[0] ?? -1
+  );
+  const pending = useEditorSelector(
+    (current) =>
+      Boolean(current.plugin(AuthoredPlugin).read.change(BOOK_CHANGE_ID)),
+    { dependsOn: 'document' }
+  );
+  const { canUndo, undo } = useEditorHistory({ editor });
+
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const bookRef = React.useRef<HTMLDivElement>(null);
+  const frameRef = React.useRef<HTMLDivElement>(null);
+  const sourceRef = React.useRef<MirrorSource | null>(null);
+  const offsetRef = React.useRef(0);
+  const expectedTopRef = React.useRef(0);
+  const pendingCaretRef = React.useRef<{ x: number; y: number } | null>(null);
+  const lastCaretPageRef = React.useRef(-1);
+  const turnIdRef = React.useRef(0);
+
+  const [themeId, setThemeId] = React.useState<BookPaperThemeId>('archival');
+  const [preferredMode, setPreferredMode] =
+    React.useState<BookViewMode>('spread');
+  const [stage, setStage] = React.useState({ height: 0, width: 0 });
+  const [activePageRaw, setActivePage] = React.useState(0);
+  const [turn, setTurn] = React.useState<TurnSpec | null>(null);
+  const [coverMode, setCoverMode] = React.useState<CoverMode | null>(null);
+  const [geometry, setGeometry] = React.useState<BookGeometry>({
+    chapterPageIndices: [],
+    slices: [],
+    version: 0,
+  });
+  const [returnTo, setReturnTo] = React.useState<number | null>(null);
+  const [pulse, setPulse] = React.useState<{ from: number; to: number } | null>(
+    null
+  );
+  const [tocOpen, setTocOpen] = React.useState(false);
+  const [findOpen, setFindOpen] = React.useState(false);
+  const [findQuery, setFindQuery] = React.useState('');
+  const [jumpOpen, setJumpOpen] = React.useState(false);
+  const [rewriteOpen, setRewriteOpen] = React.useState(false);
+
+  const deferredQuery = React.useDeferredValue(findQuery);
+  const theme = getBookPaperTheme(themeId);
+  const pageCount = Math.max(1, layout?.pageCount ?? 1);
+  const activePage = clampPageIndex(activePageRaw, pageCount);
+  const mode: BookViewMode =
+    preferredMode === 'spread' &&
+    stage.width > 0 &&
+    stage.width < SPREAD_MIN_WIDTH
+      ? 'single'
+      : preferredMode;
+  const paged = mode !== 'scroll';
+  const spread = mode === 'spread';
+  const { chapterPageIndices, slices } = geometry;
+  const openingPages = React.useMemo(
+    () => new Set(chapterPageIndices),
+    [chapterPageIndices]
+  );
+  const spreadState = resolveBookSpread(activePage, pageCount);
+  const liveLeft =
+    spread && spreadState.rightPageIndex === activePage ? PAGE_W : 0;
+  const partnerIndex = spread
+    ? liveLeft === 0
+      ? spreadState.rightPageIndex
+      : spreadState.leftPageIndex
+    : null;
+  const stacks = getBookStackThickness(activePage, pageCount);
+  const pagesWidth = spread ? PAGE_W * 2 : PAGE_W;
+  const scale =
+    stage.width > 0
+      ? Math.max(
+          0.3,
+          Math.min(
+            1,
+            (stage.width - 32) / (pagesWidth + 44),
+            (stage.height - 28) / (PAGE_H + 12)
+          )
+        )
+      : 1;
+  const chapterTitleFor = (pageIndex: number) =>
+    slices[pageIndex]?.chapterTitle ?? 'Chapter I';
+  const blockPreviews = React.useMemo(
+    () => asset.nodes.map((node) => extractNodePlainText(node).slice(0, 160)),
+    [asset]
+  );
+  const blockHeightHints = React.useMemo(
+    () => estimateBlockHeights(asset.nodes),
+    [asset]
+  );
+  const measureFrameRef = React.useRef(0);
+
+  React.useLayoutEffect(() => {
+    const element = stageRef.current;
+
+    if (!element) return undefined;
+    const update = () =>
+      setStage((prev) =>
+        prev.width === element.clientWidth &&
+        prev.height === element.clientHeight
+          ? prev
+          : { height: element.clientHeight, width: element.clientWidth }
+      );
+    const observer = new ResizeObserver(update);
+
+    observer.observe(element);
+    update();
+
+    return () => observer.disconnect();
+  }, []);
+
+  // Map pages to block ranges using fast height estimates overlaid with mounted DOM positions.
+  const measureRef = React.useRef<() => void>(() => {});
+
+  const runMeasure = () => {
+    const frame = frameRef.current;
+    const editable = frame?.querySelector<HTMLElement>(
+      '[data-editor-paged-id]'
+    );
+
+    if (!frame || !editable || !layout) return;
+
+    const blockTops = estimateBlockTops(
+      asset.nodes,
+      blockHeightHints,
+      layout.pages
+    );
+    const mountedBlocks = Array.from(editable.children).filter(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement && child.dataset.editorNode === 'element'
+    );
+
+    if (mountedBlocks.length === asset.nodes.length) {
+      for (let i = 0; i < mountedBlocks.length; i += 1) {
+        blockTops[i] = mountedBlocks[i]?.offsetTop ?? blockTops[i] ?? 0;
+      }
+    } else {
+      for (const block of mountedBlocks) {
+        const nodeKey = block.dataset.editorNodeKey;
+        const path = nodeKey
+          ? editor.read.nodes.path(
+              nodeKey as Parameters<PlateEditor['read']['nodes']['path']>[0]
+            )
+          : null;
+        const idx = path?.[0];
+
+        if (typeof idx === 'number' && idx >= 0 && idx < blockTops.length) {
+          blockTops[idx] = block.offsetTop;
+        }
+      }
+    }
+
+    const next = computeBookPageSlices(
+      blockTops,
+      layout.pages,
+      asset.chapters,
+      blockPreviews
+    );
+    offsetRef.current = paged ? 0 : editable.offsetTop;
+    sourceRef.current = { editable, pages: layout.pages };
+    setGeometry((prev) => {
+      const sameChapters =
+        prev.chapterPageIndices.length === next.chapterPageIndices.length &&
+        prev.chapterPageIndices.every(
+          (pageIdx, idx) => pageIdx === next.chapterPageIndices[idx]
+        );
+
+      return {
+        chapterPageIndices: sameChapters
+          ? prev.chapterPageIndices
+          : next.chapterPageIndices,
+        slices: next.slices,
+        version: prev.version + 1,
+      };
+    });
+  };
+
+  React.useLayoutEffect(() => {
+    measureRef.current = runMeasure;
+  });
+
+  const scheduleMeasure = React.useCallback(() => {
+    cancelAnimationFrame(measureFrameRef.current);
+    measureFrameRef.current = requestAnimationFrame(() => measureRef.current());
+  }, []);
+
+  React.useLayoutEffect(() => {
+    scheduleMeasure();
+
+    return () => cancelAnimationFrame(measureFrameRef.current);
+  }, [layout, blockCount, mode, scale, scheduleMeasure]);
+
+  // Lock the clipped frame onto the active page; read caret clicks after the move.
+  React.useLayoutEffect(() => {
+    const frame = frameRef.current;
+    const page = layout?.pages[activePage];
+
+    if (!frame || !page || !paged) return;
+    expectedTopRef.current = page.top + offsetRef.current;
+    frame.scrollTop = expectedTopRef.current;
+
+    const caret = pendingCaretRef.current;
+    const editable = frame.querySelector<HTMLElement>('[data-editor-paged-id]');
+
+    pendingCaretRef.current = null;
+    if (caret && editable) {
+      placeCaretAtPoint(editor, editable, caret.x, caret.y);
+    }
+  }, [activePage, editor, geometry, layout, liveLeft, paged]);
+
+  const previousCount = React.useRef({ page: activePage, total: pageCount });
+
+  React.useEffect(() => {
+    const before = previousCount.current;
+
+    previousCount.current = { page: activePage, total: pageCount };
+    if (
+      loading ||
+      !canUndo ||
+      before.page !== activePage ||
+      before.total === pageCount ||
+      before.total <= 1
+    ) {
+      return undefined;
+    }
+    setPulse({ from: before.total, to: pageCount });
+    const timer = window.setTimeout(() => setPulse(null), 2200);
+
+    return () => window.clearTimeout(timer);
+  }, [activePage, canUndo, loading, pageCount]);
+
+  const pageOf = (blockIndex: number) => {
+    const page = findPageIndexForBlock(slices, blockIndex);
+
+    return { page, title: chapterTitleFor(page) };
+  };
+
+  const startTurn = (
+    to: number,
+    direction: BookFlipDirection,
+    drag: TurnSpec['drag'] = null
+  ) => {
+    turnIdRef.current += 1;
+    setTurn({ direction, drag, from: activePage, id: turnIdRef.current, to });
+  };
+
+  const jumpTo = (pageIndex: number) => {
+    const target = clampPageIndex(pageIndex, pageCount);
+
+    if (Math.abs(target - activePage) > 4) setReturnTo(activePage);
+    setCoverMode(null);
+    if (!paged) {
+      const page = layout?.pages[target];
+
+      if (page) {
+        frameRef.current?.scrollTo({ top: page.top + offsetRef.current - 16 });
+      }
+      setActivePage(target);
+      return;
+    }
+
+    const sameSpread =
+      spread &&
+      resolveBookSpread(target, pageCount).spreadIndex ===
+        spreadState.spreadIndex;
+
+    if (
+      target === activePage ||
+      sameSpread ||
+      coverMode ||
+      Math.abs(target - activePage) > 4
+    ) {
+      setTurn(null);
+      setActivePage(target);
+      return;
+    }
+    startTurn(target, target > activePage ? 'next' : 'prev');
+  };
+
+  const blurEditorIfFocused = () => {
+    if (
+      editor.api.dom.isFocused() &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
+  };
+
+  const flip = (
+    direction: BookFlipDirection,
+    drag: TurnSpec['drag'] = null
+  ) => {
+    blurEditorIfFocused();
+    if (coverMode) {
+      if (direction === 'next' && coverMode === 'closed') {
+        setCoverMode('opening');
+      }
+      return;
+    }
+    if (turn?.drag) return;
+
+    const base = turn ? turn.to : activePage;
+    const target = getAdjacentBookTarget(base, pageCount, mode, direction);
+
+    if (turn) setActivePage(turn.to);
+    if (!target) {
+      setTurn(null);
+      return;
+    }
+    if (target.coverClosed) {
+      setTurn(null);
+      setCoverMode('closing');
+      return;
+    }
+    if (!paged) {
+      jumpTo(target.pageIndex);
+      return;
+    }
+    turnIdRef.current += 1;
+    setTurn({
+      direction,
+      drag,
+      from: base,
+      id: turnIdRef.current,
+      to: target.pageIndex,
+    });
+  };
+
+  // Follow the caret when typing, reflow, or arrowing moves the active block onto another page.
+  const caretPage =
+    caretBlock >= 0 && slices.length > 0
+      ? findPageIndexForBlock(slices, caretBlock)
+      : -1;
+  const followCaret = React.useEffectEvent(() => {
+    const previous = lastCaretPageRef.current;
+
+    lastCaretPageRef.current = caretPage;
+    if (
+      caretPage < 0 ||
+      caretPage === previous ||
+      caretPage === activePage ||
+      !paged ||
+      turn ||
+      coverMode ||
+      !editor.api.dom.isFocused()
+    ) {
+      return;
+    }
+    jumpTo(caretPage);
+  });
+
+  React.useEffect(() => followCaret(), [caretPage]);
+
+  const checkCaretBlockPage = React.useEffectEvent((refreshMirror: boolean) => {
+    const editable = frameRef.current?.querySelector<HTMLElement>(
+      '[data-editor-paged-id]'
+    );
+
+    if (!editable || !layout || !paged) return;
+
+    if (refreshMirror) {
+      measureRef.current();
+    }
+    if (turn || coverMode || !editor.api.dom.isFocused()) return;
+
+    const idx = editor.read.selection()?.focus.path[0];
+    const blockKey =
+      typeof idx === 'number' ? editor.read((state) => state.key([idx])) : null;
+
+    if (!blockKey) return;
+
+    const blockEl = editable.querySelector<HTMLElement>(
+      `[data-editor-node-key="${blockKey}"]`
+    );
+
+    if (!blockEl) return;
+
+    const realPage = findPageIndexForOffsetTop(layout.pages, blockEl.offsetTop);
+
+    if (realPage !== activePage) {
+      lastCaretPageRef.current = realPage;
+      measureRef.current();
+      jumpTo(realPage);
+    }
+  });
+
+  React.useEffect(() => {
+    if (!paged) return undefined;
+
+    let rafId = 0;
+    let pendingRefresh = false;
+
+    const scheduleCheck = (refreshMirror: boolean) => {
+      pendingRefresh ||= refreshMirror;
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const shouldRefresh = pendingRefresh;
+
+        pendingRefresh = false;
+        checkCaretBlockPage(shouldRefresh);
+      });
+    };
+
+    const unsubscribe = editor.subscribeCommit(({ changed }) => {
+      if (changed.has('document') || changed.has('selection')) {
+        scheduleCheck(false);
+      }
+    });
+
+    const editable = frameRef.current?.querySelector<HTMLElement>(
+      '[data-editor-paged-id]'
+    );
+    const observer =
+      editable && typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => scheduleCheck(true))
+        : null;
+
+    if (editable && observer) {
+      observer.observe(editable, {
+        attributeFilter: ['data-editor-page-gap'],
+        attributes: true,
+        subtree: true,
+      });
+    }
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      unsubscribe();
+      observer?.disconnect();
+    };
+  }, [editor, layout, paged]);
+
+  const onKey = React.useEffectEvent((event: KeyboardEvent) => {
+    const target =
+      event.target instanceof HTMLElement
+        ? event.target
+        : event.target instanceof Node
+          ? event.target.parentElement
+          : null;
+    const activeEl =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const isEditable = (el: HTMLElement | null) =>
+      Boolean(
+        el &&
+        (el.isContentEditable ||
+          el.closest('[contenteditable], input, textarea, select'))
+      );
+    const typing =
+      editor.api.dom.isFocused() || isEditable(target) || isEditable(activeEl);
+    const inBook =
+      !target || target === document.body || rootRef.current?.contains(target);
+
+    if (!inBook) return;
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+      event.preventDefault();
+      setFindOpen(true);
+      return;
+    }
+    if (event.key === 'Escape' && typing) {
+      blurEditorIfFocused();
+      return;
+    }
+    if (event.key === 'PageDown' && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      flip('next');
+      return;
+    }
+    if (event.key === 'PageUp' && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      flip('prev');
+      return;
+    }
+    if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (target?.closest('[role="dialog"], [role="slider"], button')) return;
+
+    const { key } = event;
+
+    if (
+      !event.shiftKey &&
+      (key === 'ArrowRight' || key === 'j' || key === ' ')
+    ) {
+      event.preventDefault();
+      flip('next');
+    } else if (
+      (!event.shiftKey && (key === 'ArrowLeft' || key === 'k')) ||
+      (event.shiftKey && key === ' ')
+    ) {
+      event.preventDefault();
+      flip('prev');
+    } else if (!event.shiftKey && key === 'g') {
+      event.preventDefault();
+      setJumpOpen(true);
+    }
+  });
+
+  // Wheel and trackpad swipes turn pages instead of scrolling the clipped page.
+  const wheelRef = React.useRef({ at: 0, delta: 0 });
+  const onWheel = React.useEffectEvent((event: WheelEvent) => {
+    if (!paged) return;
+    event.preventDefault();
+    const wheel = wheelRef.current;
+
+    if (event.timeStamp - wheel.at > 250) wheel.delta = 0;
+    wheel.at = event.timeStamp;
+    if (turn || wheel.delta === Number.POSITIVE_INFINITY) return;
+    wheel.delta += event.deltaY + event.deltaX;
+    if (Math.abs(wheel.delta) < 80) return;
+    flip(wheel.delta > 0 ? 'next' : 'prev');
+    wheel.delta = Number.POSITIVE_INFINITY;
+  });
+
+  React.useEffect(() => {
+    const stageElement = stageRef.current;
+    const handler = (event: WheelEvent) => onWheel(event);
+
+    stageElement?.addEventListener('wheel', handler, { passive: false });
+
+    return () => stageElement?.removeEventListener('wheel', handler);
+  }, []);
+
+  React.useEffect(() => {
+    const handler = (event: KeyboardEvent) => onKey(event);
+
+    window.addEventListener('keydown', handler);
+
+    return () => window.removeEventListener('keydown', handler);
+  }, []);
+
+  const runRewrite = (preset: BookRewritePreset) => {
+    setRewriteOpen(false);
+    decideBookRewrite(editor, 'reject');
+    const children = valueChildren(editor.read.value());
+    const blockIndex = pickRewriteTarget(children, slices[activePage], preset);
+
+    if (blockIndex < 0) return;
+
+    const before = extractNodePlainText(children[blockIndex]);
+    const after =
+      preset.id === 'expand-reflow'
+        ? `${before} ${preset.replacement}`
+        : preset.replacement;
+
+    if (proposeBookRewrite(editor, blockIndex, after, preset.label)) {
+      const page = findPageIndexForBlock(slices, blockIndex);
+
+      if (slices.length > 0 && page !== activePage) jumpTo(page);
+    }
+  };
+
+  const pickMatch = (match: FindMatch, length: number) => {
+    setFindOpen(false);
+    const block = valueChildren(editor.read.value())[match.blockIndex];
+
+    if (!block || !ElementApi.isElement(block)) return;
+
+    const anchor = blockPoint(block, match.blockIndex, match.offset);
+    const focus = blockPoint(block, match.blockIndex, match.offset + length);
+
+    jumpTo(findPageIndexForBlock(slices, match.blockIndex));
+    if (!anchor || !focus) return;
+    editor.update((tx) => {
+      tx.selection.set({ anchor, focus });
+    });
+    editor.api.dom.focus();
+  };
+
+  const describePage = (pageIndex: number) => {
+    const slice = slices[pageIndex];
+
+    return {
+      text: slice?.preview ?? '',
+      title: chapterTitleFor(pageIndex),
+    };
+  };
+
+  const renderFace: RenderFace = (pageIndex, slot) => {
+    if (pageIndex === null) {
+      return slot === 'left' ? (
+        <Bookplate asset={asset} loading={loading} />
+      ) : (
+        <div className="absolute inset-0 bg-(--book-paper)" />
+      );
+    }
+
+    return (
+      <div className="absolute inset-0 overflow-hidden bg-(--book-paper)">
+        <PageMirror
+          slice={slices[pageIndex]}
+          source={sourceRef}
+          version={geometry.version}
+        />
+        <RunningHead
+          chapterTitle={chapterTitleFor(pageIndex)}
+          hidden={openingPages.has(pageIndex)}
+          pageIndex={pageIndex}
+        />
+        <div className="absolute inset-x-0 bottom-0 h-[54px]">
+          <BookFolio pageIndex={pageIndex} />
+        </div>
+        {spread && <SpineShade pageIndex={pageIndex} />}
+      </div>
+    );
+  };
+
+  const edgeStrip = (side: 'left' | 'right') => {
+    const direction: BookFlipDirection = side === 'left' ? 'prev' : 'next';
+
+    return (
+      <>
+        <button
+          aria-label={direction === 'next' ? 'Next page' : 'Previous page'}
+          className={cn(
+            'absolute top-0 bottom-14 z-10 w-6 cursor-pointer outline-none',
+            side === 'left' ? 'left-0' : 'right-0'
+          )}
+          tabIndex={-1}
+          type="button"
+          onClick={() => flip(direction)}
+          onMouseDown={(event) => event.preventDefault()}
+        />
+        <div
+          aria-hidden
+          className={cn(
+            'group absolute bottom-0 z-10 size-14 cursor-grab touch-none active:cursor-grabbing',
+            side === 'left' ? 'left-0' : 'right-0'
+          )}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            flip(direction, {
+              pointerId: event.pointerId,
+              startX: event.clientX,
+            });
+          }}
+        >
+          <span
+            className={cn(
+              'absolute bottom-0 size-0 shadow-[0_0_6px_rgb(0_0_0/0.18)] transition-[width,height] duration-200 group-hover:size-4',
+              side === 'left'
+                ? 'left-0 bg-[linear-gradient(45deg,var(--book-desk)_50%,color-mix(in_oklab,var(--book-paper),black_9%)_50%)]'
+                : 'right-0 bg-[linear-gradient(315deg,var(--book-desk)_50%,color-mix(in_oklab,var(--book-paper),black_9%)_50%)]'
+            )}
+          />
+        </div>
+      </>
+    );
+  };
+
+  const activeChapter = slices[activePage]?.chapterNumber ?? 1;
+  const darcyPage = chapterPageIndices[34];
+
+  return (
+    <div
+      className="flex h-full min-h-0 w-full flex-col bg-(--book-desk) print:block print:h-auto print:bg-white"
+      data-slot="book-studio"
+      ref={rootRef}
+      style={
+        {
+          '--book-accent': theme.accent,
+          '--book-desk': theme.deskBg,
+          '--book-edge': theme.edgeLine,
+          '--book-ink': theme.inkText,
+          '--book-muted': theme.inkMuted,
+          '--book-paper': theme.paperBg,
+          '--book-serif': BOOK_SERIF,
+          ...DIFF_COLORS[themeId],
+        } as React.CSSProperties
+      }
+    >
+      <div
+        className={cn(
+          'flex h-11 shrink-0 items-center gap-1 border-b px-2 sm:px-3 print:hidden',
+          themeId === 'night'
+            ? 'dark border-[#2d2a26] bg-[#181614] text-[#e8e2d7]'
+            : 'bg-background'
+        )}
+      >
+        <Button
+          aria-label="Close the cover"
+          className={iconButton}
+          disabled={!paged || coverMode !== null}
+          size="icon"
+          variant="ghost"
+          onClick={() => {
+            setTurn(null);
+            setCoverMode('closing');
+          }}
+        >
+          <BookIcon />
+        </Button>
+        <div className="hidden min-w-0 flex-col leading-none md:flex">
+          <span
+            className={cn(
+              'truncate font-serif text-sm',
+              themeId === 'night' && 'text-[#e8e2d7]'
+            )}
+          >
+            {asset.title}
+          </span>
+          <span
+            className={cn(
+              'mt-0.5 text-[10px]',
+              themeId === 'night' ? 'text-[#9a9286]' : 'text-muted-foreground',
+              loadError && 'text-destructive'
+            )}
+          >
+            {loadError
+              ? `${loadError}, showing Chapter I only`
+              : loading
+                ? 'Loading 61 chapters…'
+                : 'Jane Austen · live Plate document'}
+          </span>
+        </div>
+        <Popover open={jumpOpen} onOpenChange={setJumpOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              className={cn(
+                'ms-1 h-7 rounded-full px-2.5 text-xs font-medium tabular-nums',
+                themeId === 'night' &&
+                  'border-[#3a352e] bg-[#24211d] text-[#e8e2d7] hover:bg-[#2d2924] hover:text-[#e8e2d7]'
+              )}
+              size="sm"
+              variant="outline"
+            >
+              {`p. ${activePage + 1} of ${pageCount}`}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-56 p-3">
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const input = new FormData(event.currentTarget).get('page');
+
+                setJumpOpen(false);
+                jumpTo(Number(input) - 1);
+              }}
+            >
+              <Input
+                aria-label="Page number"
+                autoFocus
+                className="h-8"
+                defaultValue={activePage + 1}
+                max={pageCount}
+                min={1}
+                name="page"
+                type="number"
+              />
+              <Button size="sm" type="submit">
+                Go
+              </Button>
+            </form>
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              Press <kbd className="font-mono">G</kbd> anywhere to jump.
+            </p>
+          </PopoverContent>
+        </Popover>
+        {pulse && (
+          <span className="hidden shrink-0 animate-in rounded-full bg-(--book-accent)/10 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-(--book-accent) tabular-nums fade-in-0 zoom-in-95 sm:inline-flex">
+            {`${pulse.from} → ${pulse.to} pages`}
+          </span>
+        )}
+        {returnTo !== null && returnTo !== activePage && (
+          <Button
+            className="h-7 rounded-full px-2 text-xs text-muted-foreground"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              jumpTo(returnTo);
+              setReturnTo(null);
+            }}
+          >
+            <CornerUpLeftIcon /> {`Back to p. ${returnTo + 1}`}
+          </Button>
+        )}
+        <div className="ms-auto flex items-center gap-0.5">
+          {pending && (
+            <div className="me-1 flex items-center gap-0.5 rounded-full border bg-background p-0.5">
+              <Button
+                className="h-6 rounded-full px-2 text-xs"
+                size="sm"
+                onClick={() => decideBookRewrite(editor, 'accept')}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                <CheckIcon /> Accept
+              </Button>
+              <Button
+                className="h-6 rounded-full px-2 text-xs"
+                size="sm"
+                variant="ghost"
+                onClick={() => decideBookRewrite(editor, 'reject')}
+                onMouseDown={(event) => event.preventDefault()}
+              >
+                <XIcon /> Reject
+              </Button>
+            </div>
+          )}
+          <Button
+            aria-label="Undo"
+            className={iconButton}
+            disabled={!canUndo}
+            size="icon"
+            variant="ghost"
+            onClick={() => undo()}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            <Undo2Icon />
+          </Button>
+          <Popover open={rewriteOpen} onOpenChange={setRewriteOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                aria-label="Rewrite with AI"
+                className="h-8 gap-1.5 px-2.5 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent"
+                size="sm"
+                variant="ghost"
+              >
+                <PlateAiIcon />
+                <span className="hidden sm:inline">Rewrite</span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="w-80 p-1"
+              onCloseAutoFocus={(event) => event.preventDefault()}
+            >
+              <p className="px-2 pt-1.5 pb-1 text-[11px] text-muted-foreground">
+                {`Tracked suggestion on page ${activePage + 1} — accept or reject inline.`}
+              </p>
+              {BOOK_REWRITE_PRESETS.map((preset) => (
+                <button
+                  className="block w-full rounded-md px-2 py-2 text-left hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
+                  key={preset.id}
+                  type="button"
+                  onClick={() => runRewrite(preset)}
+                >
+                  <span className="block text-sm font-medium">
+                    {preset.label}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {preset.description}
+                  </span>
+                </button>
+              ))}
+            </PopoverContent>
+          </Popover>
+          <Popover open={findOpen} onOpenChange={setFindOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                aria-label="Find in book"
+                className={iconButton}
+                size="icon"
+                variant="ghost"
+              >
+                <SearchIcon />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              className="w-[22rem] p-0"
+              onCloseAutoFocus={(event) => event.preventDefault()}
+            >
+              <div className="p-2">
+                <Input
+                  aria-label="Find in book"
+                  autoFocus
+                  className="h-8"
+                  placeholder="Find in Pride and Prejudice"
+                  value={findQuery}
+                  onChange={(event) => setFindQuery(event.target.value)}
+                />
+              </div>
+              {findOpen && (
+                <FindResults
+                  onPick={pickMatch}
+                  pageOf={pageOf}
+                  query={deferredQuery}
+                />
+              )}
+            </PopoverContent>
+          </Popover>
+          <Button
+            aria-label="Contents"
+            className={iconButton}
+            size="icon"
+            variant="ghost"
+            onClick={() => setTocOpen(true)}
+          >
+            <ListIcon />
+          </Button>
+          <div className="mx-1 hidden items-center rounded-md border p-0.5 sm:flex">
+            {(
+              [
+                ['spread', <BookOpenIcon key="spread" />, 'Two-page spread'],
+                ['single', <FileTextIcon key="single" />, 'Single page'],
+                [
+                  'scroll',
+                  <ScrollTextIcon key="scroll" />,
+                  'Continuous scroll',
+                ],
+              ] as ReadonlyArray<[BookViewMode, React.ReactNode, string]>
+            ).map(([id, icon, label]) => (
+              <Button
+                aria-label={label}
+                aria-pressed={mode === id}
+                className={cn(
+                  'size-7 text-muted-foreground',
+                  mode === id && 'bg-accent text-foreground'
+                )}
+                disabled={
+                  id === 'spread' &&
+                  stage.width > 0 &&
+                  stage.width < SPREAD_MIN_WIDTH
+                }
+                key={id}
+                size="icon"
+                variant="ghost"
+                onClick={() => {
+                  setTurn(null);
+                  setCoverMode(null);
+                  setPreferredMode(id);
+                }}
+              >
+                {icon}
+              </Button>
+            ))}
+          </div>
+          <div className="hidden items-center gap-1 px-1 md:flex">
+            {BOOK_PAPER_THEMES.map((option) => (
+              <button
+                aria-label={`${option.label} paper`}
+                aria-pressed={option.id === themeId}
+                className={cn(
+                  'size-4 rounded-full border shadow-xs outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring',
+                  option.id === themeId &&
+                    'ring-2 ring-ring ring-offset-1 ring-offset-background'
+                )}
+                key={option.id}
+                style={{ backgroundColor: option.swatch }}
+                title={option.label}
+                type="button"
+                onClick={() => setThemeId(option.id)}
+              />
+            ))}
+          </div>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                aria-label="Export"
+                className={iconButton}
+                size="icon"
+                variant="ghost"
+              >
+                <ShareIcon />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-64 p-1">
+              <button
+                className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
+                type="button"
+                onClick={() => window.print()}
+              >
+                <PrinterIcon className="size-4 text-muted-foreground" /> Print
+                book PDF
+              </button>
+              <p className="border-t px-2 pt-2 pb-1.5 text-xs text-muted-foreground">
+                Self-hosted, zero-network PDF export ships with{' '}
+                <a
+                  className="font-medium text-foreground underline-offset-2 hover:underline"
+                  href="https://platejs.org/pricing"
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  Plate Business
+                </a>
+                .
+              </p>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+
+      <div
+        className="relative min-h-0 flex-1 overflow-hidden print:static print:overflow-visible"
+        ref={stageRef}
+      >
+        <div
+          className={cn(
+            paged
+              ? 'absolute top-1/2 left-1/2 print:static print:transform-none'
+              : 'absolute inset-0 print:static'
+          )}
+          data-page-zoom={paged ? scale : 1}
+          ref={bookRef}
+          style={
+            paged
+              ? ({
+                  '--cover-shift':
+                    spread &&
+                    (coverMode === 'closed' || coverMode === 'opening')
+                      ? `${-PAGE_W / 2}px`
+                      : '0px',
+                  height: PAGE_H,
+                  transform: `translate(-50%, -50%) scale(${scale}) translateX(var(--cover-shift))`,
+                  width: pagesWidth,
+                } as React.CSSProperties)
+              : undefined
+          }
+        >
+          {paged && (!coverMode || !spread) && (
+            <PageStack
+              layers={stacks.leftLayers}
+              pageCount={pageCount}
+              side="left"
+              width={stacks.leftWidthPx}
+              onScrub={(delta) => jumpTo(activePage + delta)}
+            />
+          )}
+          {paged && (
+            <PageStack
+              layers={stacks.rightLayers}
+              pageCount={pageCount}
+              side="right"
+              width={stacks.rightWidthPx}
+              onScrub={(delta) => jumpTo(activePage + delta)}
+            />
+          )}
+          {paged && (
+            <div
+              className="absolute inset-y-0 shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45),0_2px_6px_rgb(0_0_0/0.12)] print:hidden"
+              style={
+                spread && coverMode === 'closed'
+                  ? { left: PAGE_W, width: PAGE_W }
+                  : { insetInline: 0 }
+              }
+            />
+          )}
+          {spread && !coverMode && (
+            <div
+              className="absolute inset-y-0 cursor-text"
+              role="presentation"
+              style={{ left: PAGE_W - liveLeft, width: PAGE_W }}
+              onPointerUp={(event) => {
+                if (partnerIndex === null) return;
+                pendingCaretRef.current = {
+                  x: event.clientX,
+                  y: event.clientY,
+                };
+                setActivePage(partnerIndex);
+              }}
+              onMouseDown={(event) => {
+                if (partnerIndex !== null) event.preventDefault();
+              }}
+            >
+              {partnerIndex === null && spreadState.spreadIndex === 0 ? (
+                <Bookplate
+                  asset={asset}
+                  loading={loading}
+                  onDarcy={() => darcyPage !== undefined && jumpTo(darcyPage)}
+                  onRewrite={() => {
+                    const preset = BOOK_REWRITE_PRESETS[0];
+
+                    if (preset) runRewrite(preset);
+                  }}
+                />
+              ) : (
+                renderFace(partnerIndex, liveLeft === 0 ? 'right' : 'left')
+              )}
+            </div>
+          )}
+          <div
+            className={cn(
+              'print:static print:h-auto print:w-auto print:overflow-visible',
+              paged
+                ? 'absolute top-0 h-(--page-h) w-(--page-w) overflow-hidden'
+                : 'absolute inset-0',
+              paged &&
+                (coverMode === 'closed' ||
+                  (coverMode === 'closing' && spread && liveLeft === 0)) &&
+                'pointer-events-none invisible'
+            )}
+            style={
+              {
+                '--page-h': `${PAGE_H}px`,
+                '--page-w': `${PAGE_W}px`,
+                left: paged ? liveLeft : undefined,
+              } as React.CSSProperties
+            }
+          >
+            <EditorContainer
+              className={cn(
+                'print:static print:h-auto print:w-auto print:overflow-visible',
+                paged
+                  ? 'h-(--page-h) flex-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden'
+                  : 'h-full w-full overflow-y-auto py-8'
+              )}
+              ref={frameRef}
+              style={
+                paged ? { marginInline: -8, width: PAGE_W + 16 } : undefined
+              }
+              onScroll={(event) => {
+                const frame = event.currentTarget;
+
+                requestAnimationFrame(() => {
+                  if (paged) {
+                    if (
+                      Math.abs(frame.scrollTop - expectedTopRef.current) > 1
+                    ) {
+                      frame.scrollTop = expectedTopRef.current;
+                    }
+                    return;
+                  }
+
+                  const probe =
+                    frame.scrollTop -
+                    offsetRef.current +
+                    frame.clientHeight * 0.3;
+                  const pages = layout?.pages ?? [];
+                  let found = 0;
+
+                  while (
+                    found + 1 < pages.length &&
+                    (pages[found + 1]?.top ?? 0) <= probe
+                  ) {
+                    found += 1;
+                  }
+                  if (found !== activePage) setActivePage(found);
+                });
+              }}
+            >
+              <VirtualizedEditorContent
+                aria-label={`${asset.title} by ${asset.author}`}
+                className={cn(
+                  'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words focus-visible:outline-none [&_strong]:font-bold [print-color-adjust:exact]',
+                  BOOK_TYPE_CLASS,
+                  'caret-(--book-accent)'
+                )}
+                disableDefaultStyles
+                estimatedBlockSize={135}
+                overscan={20}
+                spellCheck={false}
+                onViewportRangeChange={scheduleMeasure}
+              />
+            </EditorContainer>
+          </div>
+          {paged && coverMode !== 'closed' && (
+            <div
+              className={cn(
+                'pointer-events-none absolute top-0 z-[5] h-(--page-h) w-(--page-w) print:hidden',
+                coverMode === 'closing' &&
+                  spread &&
+                  liveLeft === 0 &&
+                  'invisible'
+              )}
+              style={
+                {
+                  '--page-h': `${PAGE_H}px`,
+                  '--page-w': `${PAGE_W}px`,
+                  left: liveLeft,
+                } as React.CSSProperties
+              }
+            >
+              <RunningHead
+                chapterTitle={chapterTitleFor(activePage)}
+                hidden={openingPages.has(activePage)}
+                pageIndex={activePage}
+              />
+              {spread && <SpineShade pageIndex={activePage} />}
+            </div>
+          )}
+          {paged && spread && !coverMode && (
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 z-[6] w-px -translate-x-1/2 bg-black/10" />
+          )}
+          {paged && !turn && !coverMode && (
+            <>
+              <div
+                className="pointer-events-none absolute inset-y-0 left-0 z-10 *:pointer-events-auto print:hidden"
+                style={{ width: PAGE_W }}
+              >
+                {edgeStrip('left')}
+              </div>
+              <div
+                className="pointer-events-none absolute inset-y-0 right-0 z-10 *:pointer-events-auto print:hidden"
+                style={{ width: PAGE_W }}
+              >
+                {edgeStrip('right')}
+              </div>
+            </>
+          )}
+          {paged && turn && (
+            <TurnLayer
+              key={turn.id}
+              pageCount={pageCount}
+              renderFace={renderFace}
+              scale={scale}
+              spread={spread}
+              turn={turn}
+              onSettle={(committed) => {
+                if (committed) setActivePage(turn.to);
+                setTurn(null);
+              }}
+            />
+          )}
+          {paged && coverMode && (
+            <CoverLayer
+              asset={asset}
+              bookRef={bookRef}
+              key={coverMode}
+              mode={coverMode}
+              scale={scale}
+              spread={spread}
+              onSettle={(open) => setCoverMode(open ? null : 'closed')}
+            />
+          )}
+        </div>
+      </div>
+
+      <ForeEdgeScrubber
+        activePage={activePage}
+        chapterPageIndices={chapterPageIndices}
+        chapters={asset.chapters}
+        describePage={describePage}
+        pageCount={pageCount}
+        onCommit={jumpTo}
+      />
+
+      <Sheet open={tocOpen} onOpenChange={setTocOpen}>
+        <SheetContent
+          className="w-[340px] gap-0 p-0 sm:max-w-[340px]"
+          side="left"
+        >
+          <SheetHeader className="border-b">
+            <SheetTitle className="font-serif text-lg font-normal">
+              Contents
+            </SheetTitle>
+            <SheetDescription className="tabular-nums">
+              {`${asset.chapters.length} chapters · ${pageCount} pages · live page numbers`}
+            </SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+            {tocOpen &&
+              asset.chapters.map((chapter, index) => {
+                const page = chapterPageIndices[index] ?? 0;
+
+                return (
+                  <button
+                    aria-current={
+                      chapter.number === activeChapter ? 'true' : undefined
+                    }
+                    className="flex w-full items-baseline gap-3 rounded-md px-2.5 py-2 text-left hover:bg-accent aria-[current=true]:bg-accent"
+                    key={chapter.id}
+                    type="button"
+                    onClick={() => {
+                      setTocOpen(false);
+                      jumpTo(page);
+                    }}
+                  >
+                    <span className="w-12 shrink-0 font-serif text-xs text-muted-foreground">
+                      {chapter.roman}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-serif text-[13px]">
+                      {chapter.preview}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                      {page + 1}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
+        </SheetContent>
+      </Sheet>
+    </div>
+  );
+}
+
+let bookAssetPromise: Promise<BookDocumentAsset> | null = null;
+
+function loadBookAsset(): Promise<BookDocumentAsset> {
+  if (!bookAssetPromise) {
+    bookAssetPromise = fetch(BOOK_ASSET_URL).then((response) => {
+      if (!response.ok) {
+        bookAssetPromise = null;
+        throw new Error(`Book request failed (${response.status})`);
+      }
+
+      return response.json() as Promise<BookDocumentAsset>;
+    });
+  }
+
+  return bookAssetPromise;
+}
+
+/** Live, editable 400+ page book: one paginated Plate document read as a physical spread. */
+export function BookStudioWorkspace() {
+  const [asset, setAsset] =
+    React.useState<BookDocumentAsset>(BOOK_INITIAL_EXCERPT);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+
+    loadBookAsset()
+      .then((loaded) => {
+        if (!cancelled) setAsset(loaded);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setLoadError(
+          error instanceof Error ? error.message : 'Book request failed'
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const editor = useCreateEditor(
+    {
+      initialValue: toEditorValue(asset),
+      plugins: BOOK_PLUGINS,
+      userId: 'book-reader',
+    },
+    [asset]
+  );
+
+  return (
+    <EditorRoot editor={editor}>
+      <BookReader
+        asset={asset}
+        loadError={loadError}
+        loading={asset === BOOK_INITIAL_EXCERPT && !loadError}
+      />
+    </EditorRoot>
+  );
+}

@@ -1545,6 +1545,32 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
+        'Flip and edit all 61 chapters of Pride and Prejudice in one live paginated Plate document: drag page corners in 3D, fan through 700+ pages with the physical fore-edge scrubber, search the entire novel, and run tracked-diff rewrites that reflow downstream pages live.',
+      files: [
+        {
+          path: 'examples/book-demo.tsx',
+          type: 'registry:example',
+        },
+      ],
+      meta: {
+        containerClassName: 'h-dvh',
+        docs: [
+          {
+            route: '/docs/pagination',
+            title: 'Pagination',
+          },
+          {
+            route: '/docs/suggestion',
+            title: 'Suggestion',
+          },
+        ],
+      },
+      name: 'book-demo',
+      title: 'Live book studio',
+      type: 'registry:example',
+    },
+    {
+      description:
         'Open a shared launch brief beside the chat that wrote it: scrub v1 to v3, bookmark the version that mattered, flash word diffs between any two revisions, share a link that strips the internal note, and remix any version into your own editable copy.',
       files: [
         {

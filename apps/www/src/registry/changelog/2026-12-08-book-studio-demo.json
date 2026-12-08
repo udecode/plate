@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-book-studio-demo",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-book-studio-demo.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add Live Book Studio for flipping and editing a 700-page paginated novel in 3D",
+  "targets": [
+    {
+      "name": "book-studio",
+      "files": ["apps/www/src/registry/components/editor/book-studio.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "book-demo",
+      "files": ["apps/www/src/registry/examples/book-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-book-studio-live-flipping-editing-700-df020375",
+      "kind": "new",
+      "summary": "Add Live Book Studio for flipping and editing a 700-page paginated novel in 3D",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["book-studio", "book-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-book-studio-demo",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

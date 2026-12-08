@@ -192,12 +192,26 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiBold',
     tabler: 'IconBold',
   },
+  Book: {
+    hugeicons: 'BookBookmark01Icon',
+    lucide: 'BookIcon',
+    phosphor: 'BookBookmarkIcon',
+    remixicon: 'RiBookMarkedLine',
+    tabler: 'IconBook',
+  },
   Bookmark: {
     hugeicons: 'Bookmark01Icon',
     lucide: 'BookmarkIcon',
     phosphor: 'BookmarkSimpleIcon',
     remixicon: 'RiBookmarkLine',
     tabler: 'IconBookmark',
+  },
+  BookOpen: {
+    hugeicons: 'BookOpen02Icon',
+    lucide: 'BookOpenIcon',
+    phosphor: 'BookOpenIcon',
+    remixicon: 'RiBookOpenLine',
+    tabler: 'IconBook',
   },
   BookOpenCheck: {
     hugeicons: 'BookOpen02Icon',
