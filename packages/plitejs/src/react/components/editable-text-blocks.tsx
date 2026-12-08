@@ -2720,6 +2720,30 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   const hydrated = useRootHydrated();
   const canRenderImperativeTextFlow = useImperativeTextFlow();
   const decorationStore = useDecorationManager();
+  const visibleNodeKeys = viewportPlan?.mountedTopLevelNodeKeys ?? null;
+  const initialVisibleNodeKeysRef = React.useRef(visibleNodeKeys);
+  const visibleScopeMountedRef = React.useRef(false);
+
+  React.useInsertionEffect(() => {
+    if (initialVisibleNodeKeysRef.current) {
+      decorationStore?.setVisibleNodeKeys?.(initialVisibleNodeKeysRef.current);
+    }
+  }, [decorationStore]);
+  useIsomorphicLayoutEffect(() => {
+    visibleScopeMountedRef.current = true;
+    decorationStore?.setVisibleNodeKeys?.(visibleNodeKeys);
+  }, [decorationStore, visibleNodeKeys]);
+  useIsomorphicLayoutEffect(
+    () => () => {
+      visibleScopeMountedRef.current = false;
+      queueMicrotask(() => {
+        if (!visibleScopeMountedRef.current) {
+          decorationStore?.setVisibleNodeKeys?.(null);
+        }
+      });
+    },
+    [decorationStore]
+  );
   const subscribeStructuralPresence = React.useCallback(
     (listener: () => void) =>
       decorationStore

@@ -48,6 +48,7 @@ export type PliteDecorationStore = Readonly<{
   hasTextStructuralDecoration: (nodeKey: NodeKey) => boolean;
   registerMutationBatcher?: (batcher: (run: () => void) => void) => () => void;
   registerSource: (source: DecorationSource<unknown, ReactNode>) => () => void;
+  setVisibleNodeKeys?: (keys: ReadonlySet<NodeKey> | null) => void;
   subscribe: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;

@@ -1,26 +1,24 @@
 import type { ReactNode } from 'react';
 
 import type {
-  Descendant,
-  Editor as EditorType,
-  EditorSnapshot,
-  MarkDecoration,
-  NodeDecoration,
-  NodeDecorationAttributes,
-  NodeKey,
-  Path,
-  Point,
   Decoration,
   DecorationAttributes,
   DecorationRefresh,
   DecorationSource,
+  Descendant,
   EditorCommit,
+  EditorSnapshot,
+  Editor as EditorType,
+  MarkDecoration,
+  NodeDecoration,
+  NodeKey,
+  Path,
   Range,
   RootKey,
 } from '..';
-import { NodeApi, PathApi, PointApi, RangeApi } from '..';
+import { NodeApi } from '..';
 import { valueRootIndex } from '../core/change/document-change';
-import { childAtPathIndex, rootNodesOf } from '../core/change/document-index';
+import { rootNodesOf } from '../core/change/document-index';
 import {
   getCommitDecorationContentKeys,
   getEditorCommitSnapshot,
@@ -32,30 +30,43 @@ import { toPublicRoot } from '../core/public-root';
 import { getSnapshotVersion } from '../core/public-state';
 import { getReaderRange } from '../internal/root-location';
 import {
-  type ArbitratedStructuralDecorations,
-  type CompiledAtomicRange,
-  type CompiledBlockReplace,
-  type CompiledBlockWidget,
-  type CompiledInlineReplaceRecord,
-  type CompiledInlineReplaceSegment,
-  type CompiledInlineWidget,
   type CompiledNodeDecoration,
+  type CompiledStructuralInput,
   type ContainerBlockDecorations,
   type DecorationContainerKey,
+  type DecorationStructuralEngine,
   EMPTY_ARBITRATED_STRUCTURAL,
   EMPTY_CONTAINER_BLOCK_DECORATIONS,
   EMPTY_NODE_DECORATIONS,
   EMPTY_TEXT_STRUCTURAL_DECORATIONS,
-  RESERVED_DECORATION_HOST_ATTRIBUTES,
-  ROOT_CONTAINER_KEY,
   type ResolvedAtomicInterval,
   type ResolvedBlockFold,
+  type ReverseDepIndex,
+  type StructuralInputAccumulator,
+  type StructuralSourceState,
   type TextStructuralDecorations,
-  VALID_DECORATION_BLOCK_TAGS,
-  arbitrateStructuralDecorations,
-  areContainerBlockDecorationsEqual,
   areNodeDecorationsEqual,
-  areTextStructuralDecorationsEqual,
+  areOptionalDecorationAttributesEqual,
+  arePathsEqual,
+  cloneDecorationAttributes,
+  cloneNodeDecorationAttributes,
+  comparePaths,
+  compileStructuralDecoration,
+  createDecorationStructuralEngine,
+  createKeyedListenerRegistry,
+  createReverseDepIndex,
+  createStructuralSourceState,
+  expandStructuralReverseDeps,
+  finalizeStructuralAccumulator,
+  getDescendantAtPath,
+  immutableDecorationAttributes,
+  isDecorationPath,
+  isDecorationRange,
+  makeDecorationIdentity,
+  setInputStructural,
+  structuralHasInputKey,
+  structuralTracksInputKey,
+  touchesStructuralTextKeys,
 } from './decoration-structural';
 import {
   getSnapshot as editorGetSnapshot,
@@ -107,7 +118,7 @@ const createDecorationSlice = (sourceId: string, slice: DecorationSlice) => {
 
   DECORATION_SLICE_IDENTITIES.set(
     result,
-    JSON.stringify([sourceId, slice.key])
+    makeDecorationIdentity(sourceId, slice.key)
   );
 
   return result;
@@ -165,13 +176,13 @@ export type PliteDecorationManager<
     sources: ReadonlyArray<DecorationSource<E, TWidget>> | null
   ) => void;
   setSources: (sources: ReadonlyArray<DecorationSource<E, TWidget>>) => void;
+  setVisibleNodeKeys: (keys: ReadonlySet<NodeKey> | null) => void;
   subscribe: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;
   subscribeAllNodeDecorations?: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;
-  subscribeOwnerSources: (listener: () => void) => () => void;
   subscribeBlockContainer: (
     containerKey: DecorationContainerKey,
     listener: () => void
@@ -181,6 +192,7 @@ export type PliteDecorationManager<
     listener: () => void
   ) => () => void;
   subscribeNodeKey: (nodeKey: NodeKey, listener: () => void) => () => void;
+  subscribeOwnerSources: (listener: () => void) => () => void;
   subscribeStructural: (listener: () => void) => () => void;
   subscribeStructuralPresence: (listener: () => void) => () => void;
   subscribeTextStructural: (
@@ -189,86 +201,199 @@ export type PliteDecorationManager<
   ) => () => void;
 }>;
 
-type DecorationOutputPart = Readonly<{
+type BucketInputPart<TItem> = Readonly<{
+  items: readonly TItem[];
+  nodeKey: NodeKey;
+}>;
+
+type BucketOutputPart<TItem> = Readonly<{
   inputKey: NodeKey;
-  slices: readonly DecorationSlice[];
+  items: readonly TItem[];
 }>;
 
-type CompiledDecorationInputPart = Readonly<{
-  nodeKey: NodeKey;
-  slices: readonly DecorationSlice[];
-}>;
+type BucketStore<TItem> = {
+  bucketsByOutputKey: Map<NodeKey, readonly TItem[]>;
+  outputKeysByInputKey: Map<NodeKey, readonly NodeKey[]>;
+  partsByOutputKey: Map<NodeKey, Array<BucketOutputPart<TItem>>>;
+};
 
-type DecorationSourceBucketChange = Readonly<{
-  next: readonly DecorationSlice[];
-  nodeKey: NodeKey;
-  previous: readonly DecorationSlice[];
-}>;
+const createBucketStore = <TItem>(): BucketStore<TItem> => ({
+  bucketsByOutputKey: new Map(),
+  outputKeysByInputKey: new Map(),
+  partsByOutputKey: new Map(),
+});
+
+const freezeBucketParts = <TItem>(
+  parts: ReadonlyArray<BucketOutputPart<TItem>>,
+  snapshot: EditorSnapshot,
+  empty: readonly TItem[]
+): readonly TItem[] => {
+  if (parts.length === 0) return empty;
+  if (parts.length === 1) return parts[0].items;
+
+  const ordered = [...parts].sort((left, right) => {
+    const leftPath = snapshot.index.pathOf(left.inputKey);
+    const rightPath = snapshot.index.pathOf(right.inputKey);
+
+    if (!leftPath) {
+      return rightPath ? 1 : left.inputKey.localeCompare(right.inputKey);
+    }
+    if (!rightPath) return -1;
+
+    return comparePaths(leftPath, rightPath);
+  });
+  const bucket: TItem[] = [];
+
+  for (const part of ordered) {
+    for (const item of part.items) {
+      bucket.push(item);
+    }
+  }
+
+  return bucket.length === 0 ? empty : Object.freeze(bucket);
+};
+
+const addBucketStoreInput = <TItem>(
+  store: BucketStore<TItem>,
+  inputKey: NodeKey,
+  inputParts: ReadonlyArray<BucketInputPart<TItem>>,
+  affectedOutputKeys?: Set<NodeKey>
+) => {
+  if (inputParts.length === 0) return;
+  const outputKeys: NodeKey[] = new Array(inputParts.length);
+
+  for (let index = 0; index < inputParts.length; index++) {
+    const { items, nodeKey: outputKey } = inputParts[index];
+
+    outputKeys[index] = outputKey;
+    const parts = store.partsByOutputKey.get(outputKey);
+    const entry: BucketOutputPart<TItem> = { inputKey, items };
+
+    if (parts) parts.push(entry);
+    else store.partsByOutputKey.set(outputKey, [entry]);
+    affectedOutputKeys?.add(outputKey);
+  }
+  store.outputKeysByInputKey.set(inputKey, outputKeys);
+};
+
+const updateBucketStoreInput = <TItem>(
+  store: BucketStore<TItem>,
+  inputKey: NodeKey,
+  nextParts: ReadonlyArray<BucketInputPart<TItem>>,
+  affectedOutputKeys: Set<NodeKey>
+) => {
+  const previousOutputKeys = store.outputKeysByInputKey.get(inputKey);
+
+  if (!previousOutputKeys && nextParts.length === 0) return;
+
+  if (
+    previousOutputKeys?.length === 1 &&
+    nextParts.length === 1 &&
+    previousOutputKeys[0] === nextParts[0].nodeKey
+  ) {
+    const outputKey = nextParts[0].nodeKey;
+    const parts = store.partsByOutputKey.get(outputKey);
+    const nextPart: BucketOutputPart<TItem> = {
+      inputKey,
+      items: nextParts[0].items,
+    };
+
+    if (!parts) {
+      store.partsByOutputKey.set(outputKey, [nextPart]);
+    } else if (parts.length === 1) {
+      parts[0] = nextPart;
+    } else {
+      const partIndex = parts.findIndex((part) => part.inputKey === inputKey);
+
+      if (partIndex !== -1) parts[partIndex] = nextPart;
+      else parts.push(nextPart);
+    }
+    affectedOutputKeys.add(outputKey);
+
+    return;
+  }
+
+  if (previousOutputKeys) {
+    for (const outputKey of previousOutputKeys) {
+      affectedOutputKeys.add(outputKey);
+      const parts = store.partsByOutputKey.get(outputKey);
+
+      if (!parts) continue;
+      if (parts.length === 1) {
+        store.partsByOutputKey.delete(outputKey);
+        continue;
+      }
+      const partIndex = parts.findIndex((part) => part.inputKey === inputKey);
+
+      if (partIndex !== -1) parts.splice(partIndex, 1);
+    }
+    store.outputKeysByInputKey.delete(inputKey);
+  }
+
+  addBucketStoreInput(store, inputKey, nextParts, affectedOutputKeys);
+};
+
+const finalizeBucketStoreAffected = <TItem>(
+  store: BucketStore<TItem>,
+  snapshot: EditorSnapshot,
+  affectedOutputKeys: Iterable<NodeKey>,
+  empty: readonly TItem[],
+  equals: (left: readonly TItem[], right: readonly TItem[]) => boolean,
+  changed: NodeKey[]
+) => {
+  for (const outputKey of affectedOutputKeys) {
+    const parts = store.partsByOutputKey.get(outputKey);
+    const previousBucket = store.bucketsByOutputKey.get(outputKey) ?? empty;
+    const candidate = parts ? freezeBucketParts(parts, snapshot, empty) : empty;
+    const nextBucket = equals(previousBucket, candidate)
+      ? previousBucket
+      : candidate;
+
+    if (nextBucket.length === 0) {
+      store.bucketsByOutputKey.delete(outputKey);
+    } else {
+      store.bucketsByOutputKey.set(outputKey, nextBucket);
+    }
+    if (nextBucket !== previousBucket) {
+      changed.push(outputKey);
+    }
+  }
+};
 
 type DecorationKeyOwners = {
   has: (key: string) => boolean;
   set: (key: string, owner: NodeKey) => void;
 };
 
-type CompiledNodeDecorationInputPart = Readonly<{
-  decorations: readonly CompiledNodeDecoration[];
-  nodeKey: NodeKey;
-}>;
+type NodeDecorationSourceState = {
+  reverseDeps: ReverseDepIndex<NodeKey>;
+  store: BucketStore<CompiledNodeDecoration>;
+};
 
-type NodeDecorationOutputPart = Readonly<{
-  decorations: readonly CompiledNodeDecoration[];
-  inputKey: NodeKey;
-}>;
-
-type CompiledStructuralInput<TWidget = unknown> = Readonly<{
-  atomicRanges: readonly CompiledAtomicRange[];
-  blockReplaces: ReadonlyArray<CompiledBlockReplace<TWidget>>;
-  blockWidgets: ReadonlyArray<CompiledBlockWidget<TWidget>>;
-  containerDeps: readonly DecorationContainerKey[];
-  inlineReplaces: ReadonlyArray<CompiledInlineReplaceRecord<TWidget>>;
-  inlineWidgets: ReadonlyArray<CompiledInlineWidget<TWidget>>;
-  reverseDeps: readonly NodeKey[];
-}>;
+const createNodeDecorationSourceState = (): NodeDecorationSourceState => ({
+  reverseDeps: createReverseDepIndex(),
+  store: createBucketStore(),
+});
 
 type CompiledDecorationSourceSnapshot<TWidget = unknown> = {
-  atomicRangesByInputKey: Map<NodeKey, readonly CompiledAtomicRange[]>;
-  blockReplacesByInputKey: Map<
-    NodeKey,
-    ReadonlyArray<CompiledBlockReplace<TWidget>>
-  >;
-  blockWidgetsByInputKey: Map<
-    NodeKey,
-    ReadonlyArray<CompiledBlockWidget<TWidget>>
-  >;
-  bucketsByOutputKey: Map<NodeKey, readonly DecorationSlice[]>;
-  containerDepsByInputKey: Map<NodeKey, readonly DecorationContainerKey[]>;
-  containerFoldInputs: Map<DecorationContainerKey, Set<NodeKey>>;
-  hasNodeDecorations: boolean;
-  hasStructural: boolean;
-  inlineReplacesByInputKey: Map<
-    NodeKey,
-    ReadonlyArray<CompiledInlineReplaceRecord<TWidget>>
-  >;
-  inlineWidgetsByInputKey: Map<
-    NodeKey,
-    ReadonlyArray<CompiledInlineWidget<TWidget>>
-  >;
-  keysByInputKey: Map<NodeKey, readonly string[]>;
-  nodeDecorationBucketsByOutputKey: Map<
-    NodeKey,
-    readonly CompiledNodeDecoration[]
-  >;
-  nodeDecorationOutputKeysByInputKey: Map<NodeKey, readonly NodeKey[]>;
-  nodeDecorationPartsByOutputKey: Map<NodeKey, NodeDecorationOutputPart[]>;
-  nodeReverseDepsByInputKey: Map<NodeKey, readonly NodeKey[]>;
-  nodeReverseDepsByNodeKey: Map<NodeKey, Set<NodeKey>>;
-  outputKeysByInputKey: Map<NodeKey, readonly NodeKey[]>;
-  partsByOutputKey: Map<NodeKey, DecorationOutputPart[]>;
-  reverseDepsByInputKey: Map<NodeKey, readonly NodeKey[]>;
-  reverseDepsByNodeKey: Map<NodeKey, Set<NodeKey>>;
   keyOwners: Map<string, NodeKey>;
+  keysByInputKey: Map<NodeKey, readonly string[]>;
+  marks: BucketStore<DecorationSlice>;
+  nodeDecorations: NodeDecorationSourceState | null;
+  structural: StructuralSourceState<TWidget> | null;
   version: number;
 };
+
+const createEmptyCompiledSourceSnapshot = <TWidget = unknown>(
+  version = -1
+): CompiledDecorationSourceSnapshot<TWidget> => ({
+  keyOwners: new Map(),
+  keysByInputKey: new Map(),
+  marks: createBucketStore(),
+  nodeDecorations: null,
+  structural: null,
+  version,
+});
 
 type DecorationSourceFaultBoundary = {
   activate: () => void;
@@ -315,10 +440,13 @@ const isIdleDecorationSource = (definition: object): boolean => {
 
 type DecorationSourceState<E, TWidget = ReactNode> = {
   cleanup: (() => void) | null;
+  deferredInputKeys: Set<NodeKey> | null;
   definition: DecorationSource<E, TWidget>;
   dormant: boolean;
-  faultBoundary: ReturnType<typeof createDecorationSourceFaultBoundary>;
+  evaluatedVisibleTopKeys: Set<NodeKey> | null;
+  faultBoundary: DecorationSourceFaultBoundary;
   generation: number;
+  needsFullScanWhenUnnarrowed: boolean;
   observationGeneration: number;
   refreshedAtVersion: number;
   refreshedKeysAtVersion: Set<NodeKey> | 'all' | null;
@@ -326,33 +454,6 @@ type DecorationSourceState<E, TWidget = ReactNode> = {
 };
 
 const EMPTY_DECORATION_SLICES = Object.freeze([]) as readonly DecorationSlice[];
-
-const createEmptyCompiledSourceSnapshot = <TWidget = unknown>(
-  version = -1
-): CompiledDecorationSourceSnapshot<TWidget> => ({
-  atomicRangesByInputKey: new Map(),
-  blockReplacesByInputKey: new Map(),
-  blockWidgetsByInputKey: new Map(),
-  bucketsByOutputKey: new Map(),
-  containerDepsByInputKey: new Map(),
-  containerFoldInputs: new Map(),
-  hasNodeDecorations: false,
-  hasStructural: false,
-  inlineReplacesByInputKey: new Map(),
-  inlineWidgetsByInputKey: new Map(),
-  keysByInputKey: new Map(),
-  nodeDecorationBucketsByOutputKey: new Map(),
-  nodeDecorationOutputKeysByInputKey: new Map(),
-  nodeDecorationPartsByOutputKey: new Map(),
-  nodeReverseDepsByInputKey: new Map(),
-  nodeReverseDepsByNodeKey: new Map(),
-  outputKeysByInputKey: new Map(),
-  partsByOutputKey: new Map(),
-  reverseDepsByInputKey: new Map(),
-  reverseDepsByNodeKey: new Map(),
-  keyOwners: new Map(),
-  version,
-});
 
 const sameOwnElementProps = (left: Descendant, right: Descendant): boolean => {
   if (!NodeApi.isElement(left) || !NodeApi.isElement(right)) return false;
@@ -380,51 +481,20 @@ const sameOwnElementProps = (left: Descendant, right: Descendant): boolean => {
 const stateHasActiveDecorations = <TWidget>(
   snap: CompiledDecorationSourceSnapshot<TWidget>
 ): boolean =>
-  snap.bucketsByOutputKey.size > 0 ||
-  snap.nodeDecorationBucketsByOutputKey.size > 0 ||
-  snap.hasStructural ||
-  snap.outputKeysByInputKey.size > 0 ||
-  snap.nodeDecorationOutputKeysByInputKey.size > 0;
+  snap.marks.bucketsByOutputKey.size > 0 ||
+  snap.marks.outputKeysByInputKey.size > 0 ||
+  snap.structural !== null ||
+  (snap.nodeDecorations !== null &&
+    (snap.nodeDecorations.store.bucketsByOutputKey.size > 0 ||
+      snap.nodeDecorations.store.outputKeysByInputKey.size > 0));
 
 const stateTracksInputKey = <TWidget>(
   snap: CompiledDecorationSourceSnapshot<TWidget>,
   key: NodeKey
 ): boolean =>
-  snap.outputKeysByInputKey.has(key) ||
-  snap.nodeDecorationOutputKeysByInputKey.has(key) ||
-  snap.inlineWidgetsByInputKey.has(key) ||
-  snap.inlineReplacesByInputKey.has(key) ||
-  snap.blockWidgetsByInputKey.has(key) ||
-  snap.blockReplacesByInputKey.has(key) ||
-  snap.atomicRangesByInputKey.has(key) ||
-  snap.containerDepsByInputKey.has(key);
-
-const getDescendantAtPath = (
-  snapshot: Readonly<{ children: readonly Descendant[] }>,
-  path: Path
-): Descendant | null => {
-  if (path.length === 0) return null;
-
-  let node =
-    childAtPathIndex(rootNodesOf(snapshot, 'children'), path[0]) ?? null;
-
-  for (const index of path.slice(1)) {
-    if (!node || !NodeApi.isElement(node)) return null;
-    node = node.children[index] ?? null;
-  }
-
-  return node;
-};
-
-const comparePaths = (left: Path, right: Path) => {
-  for (let index = 0; index < Math.min(left.length, right.length); index++) {
-    const difference = left[index] - right[index];
-
-    if (difference !== 0) return difference;
-  }
-
-  return left.length - right.length;
-};
+  snap.marks.outputKeysByInputKey.has(key) ||
+  (snap.nodeDecorations?.store.outputKeysByInputKey.has(key) ?? false) ||
+  (snap.structural !== null && structuralTracksInputKey(snap.structural, key));
 
 const frozenDataRecords = new WeakSet<object>();
 const isFrozenDataRecord = (
@@ -448,6 +518,7 @@ const isFrozenDataRecord = (
     }
     frozenDataRecords.add(value);
   }
+
   return required.every((name) => Object.hasOwn(value, name));
 };
 
@@ -473,168 +544,8 @@ const isFrozenPath = (path: Path) => {
     }
   }
   frozenPaths.add(path);
-  return true;
-};
-
-const immutableAttributes = new WeakSet<DecorationAttributes>();
-const cloneDecorationAttributes = (
-  attributes: DecorationAttributes
-): DecorationAttributes => {
-  if (immutableAttributes.has(attributes)) {
-    return attributes;
-  }
-  const cloned: Record<string, unknown> = {};
-
-  for (const name of Object.keys(attributes)) {
-    const value = Reflect.get(attributes, name) as unknown;
-
-    if (RESERVED_DECORATION_HOST_ATTRIBUTES.has(name.toLowerCase())) {
-      throw new Error(
-        `Decoration host attribute "${name}" is reserved by the editor.`
-      );
-    }
-    if (name === 'className') {
-      if (value !== undefined && typeof value !== 'string') {
-        throw new Error('Decoration className must be a string.');
-      }
-    } else if (name === 'style') {
-      if (
-        value !== undefined &&
-        (typeof value !== 'object' || value === null || Array.isArray(value))
-      ) {
-        throw new Error('Decoration style must be an object.');
-      }
-    } else if (!name.startsWith('aria-') && !name.startsWith('data-')) {
-      throw new Error(`Unsupported Decoration attribute "${name}".`);
-    } else if (
-      value !== undefined &&
-      typeof value !== 'boolean' &&
-      typeof value !== 'number' &&
-      typeof value !== 'string'
-    ) {
-      throw new Error(
-        `Decoration attribute "${name}" must be a primitive value.`
-      );
-    }
-
-    cloned[name] =
-      name === 'style' && value
-        ? Object.freeze({ ...(value as Record<string, unknown>) })
-        : value;
-  }
-
-  return Object.freeze(cloned) as DecorationAttributes;
-};
-
-const cloneNodeDecorationAttributes = (
-  attributes: NodeDecorationAttributes
-): NodeDecorationAttributes => {
-  if (
-    !attributes ||
-    typeof attributes !== 'object' ||
-    Array.isArray(attributes)
-  ) {
-    throw new Error('Node decoration attributes must be an object.');
-  }
-  const cloned: Record<string, unknown> = {};
-
-  for (const name of Object.keys(attributes)) {
-    const value = Reflect.get(attributes, name) as unknown;
-
-    if (RESERVED_DECORATION_HOST_ATTRIBUTES.has(name.toLowerCase())) {
-      throw new Error(
-        `Decoration host attribute "${name}" is reserved by the editor.`
-      );
-    }
-    if (name === 'className') {
-      throw new Error(
-        'Node decoration does not support className; use data-*, aria-*, or style.'
-      );
-    }
-    if (name === 'style') {
-      if (
-        value !== undefined &&
-        (typeof value !== 'object' || value === null || Array.isArray(value))
-      ) {
-        throw new Error('Decoration style must be an object.');
-      }
-      cloned[name] = value
-        ? Object.freeze({ ...(value as Record<string, unknown>) })
-        : value;
-      continue;
-    }
-    if (!name.startsWith('aria-') && !name.startsWith('data-')) {
-      throw new Error(`Unsupported NodeDecoration attribute "${name}".`);
-    }
-    if (
-      value !== undefined &&
-      typeof value !== 'boolean' &&
-      typeof value !== 'number' &&
-      typeof value !== 'string'
-    ) {
-      throw new Error(
-        `Decoration attribute "${name}" must be a primitive value.`
-      );
-    }
-    cloned[name] = value;
-  }
-
-  return Object.freeze(cloned) as NodeDecorationAttributes;
-};
-
-const isDecorationPath = (value: unknown): value is Path => {
-  if (!Array.isArray(value) || value.length === 0) return false;
-  for (const index of value) {
-    if (!Number.isInteger(index) || index < 0) return false;
-  }
 
   return true;
-};
-
-const getReaderPoint = (point: Point, root: string): Point | null => {
-  if (point.root === undefined) return point;
-  if (point.root !== root) return null;
-  const { root: _root, ...rest } = point;
-
-  return rest;
-};
-
-const arePathsEqual = (left: Path, right: Path) => {
-  if (left === right) return true;
-  if (left.length !== right.length) return false;
-
-  for (let index = 0; index < left.length; index++) {
-    if (left[index] !== right[index]) return false;
-  }
-
-  return true;
-};
-
-const isDecorationPoint = (value: unknown): value is Range['anchor'] => {
-  if (typeof value !== 'object' || value === null) return false;
-
-  const point = value as Range['anchor'];
-
-  if (
-    typeof point.offset !== 'number' ||
-    (point.root !== undefined && typeof point.root !== 'string') ||
-    !Array.isArray(point.path)
-  ) {
-    return false;
-  }
-  for (const index of point.path) {
-    if (typeof index !== 'number') return false;
-  }
-
-  return true;
-};
-
-const isDecorationRange = (value: unknown): value is Range => {
-  if (typeof value !== 'object' || value === null) return false;
-
-  const range = value as Range;
-
-  return isDecorationPoint(range.anchor) && isDecorationPoint(range.focus);
 };
 
 const areDecorationSlicesEqual = (
@@ -645,42 +556,7 @@ const areDecorationSlicesEqual = (
   (getDecorationSliceIdentity(left) === getDecorationSliceIdentity(right) &&
     left.start === right.start &&
     left.end === right.end &&
-    areDecorationAttributesEqual(left.attributes, right.attributes));
-
-const areDecorationStylesEqual = (
-  left: Readonly<Record<string, unknown>>,
-  right: Readonly<Record<string, unknown>>
-) => {
-  if (left === right) return true;
-  const leftNames = Object.keys(left);
-
-  return (
-    leftNames.length === Object.keys(right).length &&
-    leftNames.every((name) => Object.is(left[name], right[name]))
-  );
-};
-
-const areDecorationAttributesEqual = (
-  left: DecorationAttributes,
-  right: DecorationAttributes
-) => {
-  if (left === right) return true;
-  const leftNames = Object.keys(left);
-
-  if (leftNames.length !== Object.keys(right).length) return false;
-
-  return leftNames.every((name) => {
-    const leftValue = (left as Record<string, unknown>)[name];
-    const rightValue = (right as Record<string, unknown>)[name];
-
-    return name === 'style' && leftValue && rightValue
-      ? areDecorationStylesEqual(
-          leftValue as Readonly<Record<string, unknown>>,
-          rightValue as Readonly<Record<string, unknown>>
-        )
-      : Object.is(leftValue, rightValue);
-  });
-};
+    areOptionalDecorationAttributesEqual(left.attributes, right.attributes));
 
 const areDecorationBucketsEqual = (
   left: readonly DecorationSlice[],
@@ -714,6 +590,7 @@ const getDecorationBucketIdentity = (bucket: readonly DecorationSlice[]) => {
     change = { identity: {} };
     decorationBucketChanges.set(bucket, change);
   }
+
   return change.identity;
 };
 
@@ -915,6 +792,19 @@ const validateDecorationSources = <E, TWidget = ReactNode>(
   }
 };
 
+const areNodeKeySetsEqual = (
+  left: ReadonlySet<NodeKey> | null,
+  right: ReadonlySet<NodeKey> | null
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right || left.size !== right.size) return false;
+  for (const key of left) {
+    if (!right.has(key)) return false;
+  }
+
+  return true;
+};
+
 type SnapshotInputEntry = Readonly<{
   node: Descendant;
   nodeKey: NodeKey;
@@ -964,28 +854,33 @@ const getInputEntries = (
   return result;
 };
 
-const freezeSourceBucket = (
-  parts: readonly DecorationOutputPart[],
-  snapshot: EditorSnapshot
+const visitSubtreeEntries = (
+  snapshot: EditorSnapshot,
+  rootKey: NodeKey,
+  seen: Set<NodeKey>,
+  entries?: SnapshotInputEntry[]
 ) => {
-  if (parts.length === 1) {
-    return parts[0].slices;
-  }
+  const path = snapshot.index.pathOf(rootKey);
 
-  const ordered = [...parts].sort((left, right) => {
-    const leftPath = snapshot.index.pathOf(left.inputKey);
-    const rightPath = snapshot.index.pathOf(right.inputKey);
+  if (!path) return;
+  const rootNode = getDescendantAtPath(snapshot, path);
 
-    if (!leftPath) {
-      return rightPath ? 1 : left.inputKey.localeCompare(right.inputKey);
+  if (!rootNode) return;
+
+  const visit = (node: Descendant, nodeKey: NodeKey, currentPath: Path) => {
+    if (seen.has(nodeKey)) return;
+    seen.add(nodeKey);
+    entries?.push({ node, nodeKey, path: currentPath });
+    if (!NodeApi.isElement(node)) return;
+    for (let index = 0; index < node.children.length; index++) {
+      const childPath = [...currentPath, index];
+      const childKey = snapshot.index.keyAt(childPath);
+
+      if (childKey) visit(node.children[index], childKey, childPath);
     }
-    if (!rightPath) return -1;
+  };
 
-    return comparePaths(leftPath, rightPath);
-  });
-  const bucket = ordered.flatMap(({ slices: partSlices }) => partSlices);
-
-  return bucket.length === 0 ? EMPTY_DECORATION_SLICES : Object.freeze(bucket);
+  visit(rootNode, rootKey, path);
 };
 
 export const createPliteDecorationManager = <E, TWidget = ReactNode>(
@@ -1000,20 +895,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   const readerRoot = getEditorRuntimeRoot(runtimeEditor);
   const readerPublicRoot = toPublicRoot(readerRoot);
 
-  const listenersByNodeKey = new Map<NodeKey, (() => void) | Set<() => void>>();
-  const nodeDecorationListenersByNodeKey = new Map<
-    NodeKey,
-    (() => void) | Set<() => void>
-  >();
-  const textStructuralListenersByNodeKey = new Map<NodeKey, Set<() => void>>();
-  const blockListenersByContainerKey = new Map<
-    DecorationContainerKey,
-    Set<() => void>
-  >();
-  const structuralListeners = new Set<() => void>();
-  const structuralPresenceListeners = new Set<() => void>();
+  const markListeners = createKeyedListenerRegistry<NodeKey>();
+  const nodeDecorationListeners = createKeyedListenerRegistry<NodeKey>();
   const ownerSourcesListeners = new Set<() => void>();
   const listeners = new Set<(changedNodeKeys: readonly NodeKey[]) => void>();
+  const allNodeDecorationListeners = new Set<
+    (changedNodeKeys: readonly NodeKey[]) => void
+  >();
   const mutationBatchers = new Set<(run: () => void) => void>();
   const runWithMutationBatchers = (callback: () => void) => {
     if (mutationBatchers.size === 0) {
@@ -1021,22 +909,26 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       return;
     }
     let wrapped = callback;
+
     for (const batcher of mutationBatchers) {
       const next = wrapped;
+
       wrapped = () => batcher(next);
     }
     wrapped();
   };
-  const allNodeDecorationListeners = new Set<
-    (changedNodeKeys: readonly NodeKey[]) => void
-  >();
+
   const mergedByNodeKey = new Map<NodeKey, readonly DecorationSlice[]>();
   const mergedNodeDecorationsByNodeKey = new Map<
     NodeKey,
     readonly CompiledNodeDecoration[]
   >();
-  let arbitratedStructural: ArbitratedStructuralDecorations<TWidget> =
-    EMPTY_ARBITRATED_STRUCTURAL;
+  let structuralEngine: DecorationStructuralEngine<TWidget> | null = null;
+  const ensureStructuralEngine = (): DecorationStructuralEngine<TWidget> =>
+    (structuralEngine ??= createDecorationStructuralEngine<TWidget>());
+  const getArbitratedStructural = () =>
+    structuralEngine?.getArbitrated() ?? EMPTY_ARBITRATED_STRUCTURAL;
+
   let destroyed = false;
   let mounted = false;
   let unsubscribeEditor: (() => void) | null = null;
@@ -1051,6 +943,41 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   let activeBatchAffectedNodeKeys: Set<NodeKey> | null = null;
   let activeBatchAffectedNodeDecorationKeys: Set<NodeKey> | null = null;
   let activeBatchStructuralDirty = false;
+  let visibleNodeKeys: ReadonlySet<NodeKey> | null = null;
+  let cachedVisibleScope: {
+    entries: readonly SnapshotInputEntry[];
+    inputKeySet: ReadonlySet<NodeKey>;
+    snapshot: EditorSnapshot;
+    visibleKeys: ReadonlySet<NodeKey>;
+  } | null = null;
+
+  const getVisibleScope = (
+    snapshot: EditorSnapshot,
+    keys: ReadonlySet<NodeKey>
+  ) => {
+    if (
+      cachedVisibleScope &&
+      cachedVisibleScope.snapshot === snapshot &&
+      cachedVisibleScope.visibleKeys === keys
+    ) {
+      return cachedVisibleScope;
+    }
+    const entries: SnapshotInputEntry[] = [];
+    const inputKeySet = new Set<NodeKey>();
+
+    for (const topKey of keys) {
+      visitSubtreeEntries(snapshot, topKey, inputKeySet, entries);
+    }
+    cachedVisibleScope = {
+      entries,
+      inputKeySet,
+      snapshot,
+      visibleKeys: keys,
+    };
+
+    return cachedVisibleScope;
+  };
+
   const metrics = {
     bucketReadCount: 0,
     changedBucketCount: 0,
@@ -1082,50 +1009,40 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     decorations: ReadonlyArray<Decoration<TWidget>>
   ) => {
     const keys: string[] = [];
-    const slicesByOutputKey = new Map<NodeKey, DecorationSlice[]>();
+    let singleMarkKey: NodeKey | null = null;
+    let singleMarkSlices: DecorationSlice[] | null = null;
+    let slicesByOutputKey: Map<NodeKey, DecorationSlice[]> | null = null;
     let nodeDecorationsByOutputKey:
       | Map<NodeKey, CompiledNodeDecoration[]>
       | undefined;
     let nodeReverseDepSet: Set<NodeKey> | undefined;
-    let inlineWidgets: Array<CompiledInlineWidget<TWidget>> | undefined;
-    let inlineReplaces: Array<CompiledInlineReplaceRecord<TWidget>> | undefined;
-    let blockWidgets: Array<CompiledBlockWidget<TWidget>> | undefined;
-    let blockReplaces: Array<CompiledBlockReplace<TWidget>> | undefined;
-    let atomicRanges: CompiledAtomicRange[] | undefined;
-    let reverseDepSet: Set<NodeKey> | undefined;
-    let containerDepSet: Set<DecorationContainerKey> | undefined;
-    const addReverseDep = (nodeKey: NodeKey) => {
-      if (nodeKey === input.nodeKey) return;
-      reverseDepSet ??= new Set();
-      reverseDepSet.add(nodeKey);
-    };
-    const addNodeReverseDep = (nodeKey: NodeKey) => {
-      if (nodeKey === input.nodeKey) return;
-      nodeReverseDepSet ??= new Set();
-      nodeReverseDepSet.add(nodeKey);
-    };
-    const addNodeDecoration = (
-      nodeKey: NodeKey,
-      decoration: CompiledNodeDecoration
-    ) => {
-      nodeDecorationsByOutputKey ??= new Map();
-      const list = nodeDecorationsByOutputKey.get(nodeKey) ?? [];
+    let structuralAcc: StructuralInputAccumulator<TWidget> | undefined;
 
-      list.push(decoration);
-      nodeDecorationsByOutputKey.set(nodeKey, list);
-    };
-    const addContainerDep = (containerKey: DecorationContainerKey) => {
-      containerDepSet ??= new Set();
-      containerDepSet.add(containerKey);
-    };
     const addSlice = (nodeKey: NodeKey, slice: DecorationSlice) => {
-      const slices = slicesByOutputKey.get(nodeKey) ?? [];
+      if (slicesByOutputKey) {
+        const slices = slicesByOutputKey.get(nodeKey);
 
-      slices.push(slice);
-      slicesByOutputKey.set(nodeKey, slices);
+        if (slices) slices.push(slice);
+        else slicesByOutputKey.set(nodeKey, [slice]);
+        return;
+      }
+      if (singleMarkKey === null || singleMarkSlices === null) {
+        singleMarkKey = nodeKey;
+        singleMarkSlices = [slice];
+        return;
+      }
+      if (singleMarkKey === nodeKey) {
+        singleMarkSlices.push(slice);
+        return;
+      }
+      slicesByOutputKey = new Map<NodeKey, DecorationSlice[]>([
+        [singleMarkKey, singleMarkSlices],
+        [nodeKey, [slice]],
+      ]);
+      singleMarkKey = null;
+      singleMarkSlices = null;
     };
-    // One remembered text serves a code block's syntax ranges, which all sit
-    // on the block's one text.
+
     let targetPath: Path | null = null;
     let targetText: Readonly<{ key: NodeKey; length: number }> | null = null;
     const getTargetText = (path: Path) => {
@@ -1150,7 +1067,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
           `Decoration source "${source.id}" returned an invalid value.`
         );
       }
-      const decoration = rawDecoration as Decoration<unknown>;
+      const decoration = rawDecoration;
 
       if (typeof decoration.key !== 'string' || decoration.key.length === 0) {
         throw new Error(
@@ -1165,14 +1082,125 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
       const kind = decoration.kind ?? 'mark';
 
-      if (kind === 'node') {
-        const nodeDec = decoration as NodeDecoration;
+      if (kind === 'mark') {
+        const markDecoration = decoration as MarkDecoration;
+        const cached = compiledInputs.get(markDecoration);
+        const range =
+          isDecorationRange(markDecoration.range) &&
+          getReaderRange(markDecoration.range, readerRoot);
 
-        if ((nodeDec.root ?? readerRoot) !== readerRoot) {
+        if (!range) {
           metrics.invalidRangeDropCount += 1;
           continue;
         }
-        if (!isDecorationPath(nodeDec.at)) {
+        const { anchor, focus } = range;
+
+        if (arePathsEqual(anchor.path, focus.path)) {
+          const text = getTargetText(anchor.path);
+
+          if (
+            anchor.offset === focus.offset ||
+            !text ||
+            anchor.offset < 0 ||
+            anchor.offset > text.length ||
+            focus.offset < 0 ||
+            focus.offset > text.length
+          ) {
+            metrics.invalidRangeDropCount += 1;
+            continue;
+          }
+
+          keyOwners.set(markDecoration.key, input.nodeKey);
+          keys.push(markDecoration.key);
+          if (
+            cached &&
+            'source' in cached &&
+            cached.source === source &&
+            cached.sourceId === source.id
+          ) {
+            metrics.reusedRangeCount += 1;
+            addSlice(text.key, cached.slice);
+            continue;
+          }
+          const attributes = cloneDecorationAttributes(
+            markDecoration.attributes
+          );
+          const compiledSlice = createDecorationSlice(source.id, {
+            attributes,
+            end: Math.max(anchor.offset, focus.offset),
+            key: markDecoration.key,
+            start: Math.min(anchor.offset, focus.offset),
+          });
+          const slice =
+            cached && areDecorationSlicesEqual(cached.slice, compiledSlice)
+              ? cached.slice
+              : compiledSlice;
+
+          addSlice(text.key, slice);
+          if (
+            cached !== undefined &&
+            isFrozenDataRecord(markDecoration, [
+              'key',
+              'range',
+              'attributes',
+            ]) &&
+            isFrozenDataRecord(markDecoration.range, ['anchor', 'focus']) &&
+            isFrozenDataRecord(anchor, ['path', 'offset']) &&
+            isFrozenDataRecord(focus, ['path', 'offset']) &&
+            isFrozenPath(anchor.path) &&
+            isFrozenPath(focus.path) &&
+            Number.isFinite(slice.start) &&
+            Number.isFinite(slice.end) &&
+            isFrozenDataRecord(markDecoration.attributes) &&
+            (markDecoration.attributes.style === undefined ||
+              isFrozenDataRecord(markDecoration.attributes.style))
+          ) {
+            immutableDecorationAttributes.add(markDecoration.attributes);
+            compiledInputs.set(markDecoration, {
+              slice,
+              source,
+              sourceId: source.id,
+            });
+          } else {
+            compiledInputs.set(markDecoration, { slice });
+          }
+          continue;
+        }
+
+        let segments;
+
+        try {
+          segments = projectRangeInSnapshot(snapshot, range);
+        } catch {
+          metrics.invalidRangeDropCount += 1;
+          continue;
+        }
+
+        const attributes = cloneDecorationAttributes(markDecoration.attributes);
+
+        keyOwners.set(markDecoration.key, input.nodeKey);
+        keys.push(markDecoration.key);
+        for (const segment of segments) {
+          addSlice(
+            segment.key,
+            createDecorationSlice(source.id, {
+              attributes,
+              end: segment.end,
+              key: markDecoration.key,
+              start: segment.start,
+            })
+          );
+        }
+        continue;
+      }
+
+      if (kind === 'node') {
+        const nodeDec = decoration as NodeDecoration;
+
+        if (
+          (nodeDec.root ?? readerRoot) !== readerRoot ||
+          !isDecorationPath(nodeDec.at)
+        ) {
           metrics.invalidRangeDropCount += 1;
           continue;
         }
@@ -1187,744 +1215,104 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
         keyOwners.set(nodeDec.key, input.nodeKey);
         keys.push(nodeDec.key);
-        addNodeReverseDep(targetKey);
-        addNodeDecoration(
-          targetKey,
+        if (targetKey !== input.nodeKey) {
+          (nodeReverseDepSet ??= new Set()).add(targetKey);
+        }
+        nodeDecorationsByOutputKey ??= new Map();
+        const list = nodeDecorationsByOutputKey.get(targetKey) ?? [];
+
+        list.push(
           Object.freeze({
             attributes,
-            identity: JSON.stringify([source.id, nodeDec.key]),
+            identity: makeDecorationIdentity(source.id, nodeDec.key),
             key: nodeDec.key,
             nodeKey: targetKey,
             sourceId: source.id,
             sourceOrder: 0,
           })
         );
+        nodeDecorationsByOutputKey.set(targetKey, list);
         continue;
       }
 
-      if (kind === 'atomic') {
-        const atomicDec = decoration as Extract<
-          Decoration<unknown>,
-          { kind: 'atomic' }
-        >;
-        const range =
-          isDecorationRange(atomicDec.range) &&
-          getReaderRange(atomicDec.range, readerRoot);
-
-        if (!range) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-        const [start, end] = RangeApi.edges(range);
-
-        if (PointApi.equals(start, end)) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-        const startText = getTargetText(start.path);
-        const endText = getTargetText(end.path);
-
-        if (
-          !startText ||
-          !endText ||
-          start.offset < 0 ||
-          start.offset > startText.length ||
-          end.offset < 0 ||
-          end.offset > endText.length
-        ) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-
-        let coveredNodeKeys: NodeKey[];
-
-        if (arePathsEqual(start.path, end.path)) {
-          coveredNodeKeys = [startText.key];
-        } else {
-          try {
-            const segments = projectRangeInSnapshot(snapshot, {
-              anchor: start,
-              focus: end,
-            });
-
-            if (segments.length === 0) {
-              metrics.invalidRangeDropCount += 1;
-              continue;
-            }
-            coveredNodeKeys = segments.map((segment) => segment.key);
-          } catch {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-        }
-
-        keyOwners.set(decoration.key, input.nodeKey);
-        keys.push(decoration.key);
-        for (const coveredKey of coveredNodeKeys) addReverseDep(coveredKey);
-        atomicRanges ??= [];
-        atomicRanges.push(
-          Object.freeze({
-            coveredNodeKeys: Object.freeze(coveredNodeKeys),
-            endNodeKey: endText.key,
-            endOffset: end.offset,
-            identity: JSON.stringify([source.id, decoration.key]),
-            key: decoration.key,
-            sourceId: source.id,
-            sourceOrder: 0,
-            startNodeKey: startText.key,
-            startOffset: start.offset,
-          })
-        );
-        continue;
-      }
-
-      if (kind === 'widget') {
-        const widgetDec = decoration as Extract<
-          Decoration<TWidget>,
-          { kind: 'widget' }
-        >;
-
-        if (typeof widgetDec.render !== 'function') {
-          throw new Error(
-            `Widget decoration "${widgetDec.key}" in source "${source.id}" must provide a render function.`
-          );
-        }
-        const side = widgetDec.side ?? 1;
-
-        if (typeof side !== 'number' || !Number.isFinite(side)) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-        const attributes = widgetDec.attributes
-          ? cloneDecorationAttributes(widgetDec.attributes)
-          : undefined;
-
-        if (widgetDec.block === true) {
-          if ((widgetDec.root ?? readerRoot) !== readerRoot) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-          const tag = widgetDec.as ?? 'div';
-
-          if (!VALID_DECORATION_BLOCK_TAGS.has(tag)) {
-            throw new Error(
-              `Block widget "${widgetDec.key}" in source "${source.id}" has unsupported tag "${String(tag)}".`
-            );
-          }
-          if (!isDecorationPath(widgetDec.at)) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-          const targetNode = getDescendantAtPath(snapshot, widgetDec.at);
-          const targetKey = snapshot.index.keyAt(widgetDec.at);
-
-          if (
-            !targetNode ||
-            !NodeApi.isElement(targetNode) ||
-            !targetKey ||
-            isInlineElementNode(targetNode)
-          ) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-          const parentPath = widgetDec.at.slice(0, -1);
-          const containerKey: DecorationContainerKey =
-            parentPath.length === 0
-              ? ROOT_CONTAINER_KEY
-              : (snapshot.index.keyAt(parentPath) ?? ROOT_CONTAINER_KEY);
-
-          if (parentPath.length > 0 && containerKey === ROOT_CONTAINER_KEY) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-
-          keyOwners.set(widgetDec.key, input.nodeKey);
-          keys.push(widgetDec.key);
-          addReverseDep(targetKey);
-          blockWidgets ??= [];
-          blockWidgets.push(
-            Object.freeze({
-              as: tag,
-              attributes,
-              containerKey,
-              identity: JSON.stringify([source.id, widgetDec.key]),
-              key: widgetDec.key,
-              render: widgetDec.render,
-              side,
-              sourceId: source.id,
-              sourceOrder: 0,
-              targetNodeKey: targetKey,
-              value: widgetDec.value,
-            })
-          );
-          continue;
-        }
-
-        const point =
-          isDecorationPoint(widgetDec.at) &&
-          getReaderPoint(widgetDec.at, readerRoot);
-
-        if (!point) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-        const text = getTargetText(point.path);
-
-        if (
-          !text ||
-          !Number.isInteger(point.offset) ||
-          point.offset < 0 ||
-          point.offset > text.length
-        ) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-
-        keyOwners.set(widgetDec.key, input.nodeKey);
-        keys.push(widgetDec.key);
-        addReverseDep(text.key);
-        inlineWidgets ??= [];
-        inlineWidgets.push(
-          Object.freeze({
-            attributes,
-            identity: JSON.stringify([source.id, widgetDec.key]),
-            key: widgetDec.key,
-            nodeKey: text.key,
-            offset: point.offset,
-            render: widgetDec.render,
-            side,
-            sourceId: source.id,
-            sourceOrder: 0,
-            value: widgetDec.value,
-          })
-        );
-        continue;
-      }
-
-      if (kind === 'replace') {
-        const replaceDec = decoration as Extract<
-          Decoration<TWidget>,
-          { kind: 'replace' }
-        >;
-
-        if (
-          replaceDec.render !== undefined &&
-          typeof replaceDec.render !== 'function'
-        ) {
-          throw new Error(
-            `Replace decoration "${replaceDec.key}" in source "${source.id}" render must be a function.`
-          );
-        }
-        const attributes = replaceDec.attributes
-          ? cloneDecorationAttributes(replaceDec.attributes)
-          : undefined;
-
-        if (replaceDec.block === true) {
-          if ((replaceDec.root ?? readerRoot) !== readerRoot) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-          const tag = replaceDec.as ?? 'div';
-
-          if (!VALID_DECORATION_BLOCK_TAGS.has(tag)) {
-            throw new Error(
-              `Block replace "${replaceDec.key}" in source "${source.id}" has unsupported tag "${String(tag)}".`
-            );
-          }
-          const { from } = replaceDec;
-          const to = replaceDec.to ?? from;
-
-          if (
-            !isDecorationPath(from) ||
-            !isDecorationPath(to) ||
-            from.length !== to.length ||
-            !PathApi.equals(from.slice(0, -1), to.slice(0, -1))
-          ) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-          const fromIndex = from.at(-1) as number;
-          const toIndex = to.at(-1) as number;
-
-          if (fromIndex > toIndex) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-          const parentPath = from.slice(0, -1);
-          const containerKey: DecorationContainerKey =
-            parentPath.length === 0
-              ? ROOT_CONTAINER_KEY
-              : (snapshot.index.keyAt(parentPath) ?? ROOT_CONTAINER_KEY);
-
-          if (parentPath.length > 0 && containerKey === ROOT_CONTAINER_KEY) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-          const coveredNodeKeys: NodeKey[] = [];
-          let validBlocks = true;
-
-          for (let index = fromIndex; index <= toIndex; index++) {
-            const childPath = [...parentPath, index];
-            const childNode = getDescendantAtPath(snapshot, childPath);
-            const childKey = snapshot.index.keyAt(childPath);
-
-            if (
-              !childNode ||
-              !NodeApi.isElement(childNode) ||
-              !childKey ||
-              isInlineElementNode(childNode)
-            ) {
-              validBlocks = false;
-              break;
-            }
-            coveredNodeKeys.push(childKey);
-          }
-          if (!validBlocks || coveredNodeKeys.length === 0) {
-            metrics.invalidRangeDropCount += 1;
-            continue;
-          }
-
-          keyOwners.set(replaceDec.key, input.nodeKey);
-          keys.push(replaceDec.key);
-          for (const coveredKey of coveredNodeKeys) addReverseDep(coveredKey);
-          addContainerDep(containerKey);
-          blockReplaces ??= [];
-          blockReplaces.push(
-            Object.freeze({
-              as: tag,
-              attributes,
-              containerKey,
-              coveredNodeKeys: Object.freeze(coveredNodeKeys),
-              fromNodeKey: coveredNodeKeys[0],
-              identity: JSON.stringify([source.id, replaceDec.key]),
-              key: replaceDec.key,
-              render: replaceDec.render,
-              sourceId: source.id,
-              sourceOrder: 0,
-              toNodeKey: coveredNodeKeys.at(-1) as NodeKey,
-              value: replaceDec.value,
-            })
-          );
-          continue;
-        }
-
-        // Inline replace: must be non-collapsed within a single parent element
-        // covering contiguous Text siblings only (no cross-block or inline void splits).
-        const range =
-          isDecorationRange(replaceDec.range) &&
-          getReaderRange(replaceDec.range, readerRoot);
-
-        if (!range) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-        const [start, end] = RangeApi.edges(range);
-
-        if (PointApi.equals(start, end)) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-        if (
-          start.path.length !== end.path.length ||
-          start.path.length < 2 ||
-          !PathApi.equals(start.path.slice(0, -1), end.path.slice(0, -1))
-        ) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-        const parentPath = start.path.slice(0, -1);
-        const startChildIndex = start.path.at(-1) as number;
-        const endChildIndex = end.path.at(-1) as number;
-        const segments: CompiledInlineReplaceSegment[] = [];
-        let validTextRun = true;
-
-        for (
-          let childIndex = startChildIndex;
-          childIndex <= endChildIndex;
-          childIndex++
-        ) {
-          const childPath = [...parentPath, childIndex];
-          const childNode = getDescendantAtPath(snapshot, childPath);
-          const childKey = snapshot.index.keyAt(childPath);
-
-          if (!childNode || !NodeApi.isText(childNode) || !childKey) {
-            validTextRun = false;
-            break;
-          }
-          const segStart = childIndex === startChildIndex ? start.offset : 0;
-          const segEnd =
-            childIndex === endChildIndex ? end.offset : childNode.text.length;
-
-          if (
-            !Number.isInteger(segStart) ||
-            !Number.isInteger(segEnd) ||
-            segStart < 0 ||
-            segEnd > childNode.text.length ||
-            segEnd < segStart
-          ) {
-            validTextRun = false;
-            break;
-          }
-          if (segEnd > segStart) {
-            segments.push(
-              Object.freeze({
-                end: segEnd,
-                nodeKey: childKey,
-                start: segStart,
-              })
-            );
-          }
-        }
-        if (!validTextRun || segments.length === 0) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-
-        const startKey = segments[0].nodeKey;
-        const endKey = segments.at(-1)?.nodeKey as NodeKey;
-
-        keyOwners.set(replaceDec.key, input.nodeKey);
-        keys.push(replaceDec.key);
-        for (const seg of segments) addReverseDep(seg.nodeKey);
-        inlineReplaces ??= [];
-        inlineReplaces.push(
-          Object.freeze({
-            attributes,
-            endNodeKey: endKey,
-            endOffset: segments.at(-1)?.end as number,
-            identity: JSON.stringify([source.id, replaceDec.key]),
-            key: replaceDec.key,
-            render: replaceDec.render,
-            segments: Object.freeze(segments),
-            sourceId: source.id,
-            sourceOrder: 0,
-            startNodeKey: startKey,
-            startOffset: segments[0].start,
-            value: replaceDec.value,
-          })
-        );
-        continue;
-      }
-
-      if (kind !== 'mark') {
-        throw new Error(
-          `Unknown Decoration kind "${String(kind)}" in source "${source.id}".`
-        );
-      }
-
-      const markDecoration = decoration as MarkDecoration;
-      const cached = compiledInputs.get(markDecoration);
-      const range =
-        isDecorationRange(markDecoration.range) &&
-        getReaderRange(markDecoration.range, readerRoot);
-
-      if (!range) {
-        metrics.invalidRangeDropCount += 1;
-        continue;
-      }
-      const { anchor, focus } = range;
-      if (arePathsEqual(anchor.path, focus.path)) {
-        const text = getTargetText(anchor.path);
-
-        if (
-          anchor.offset === focus.offset ||
-          !text ||
-          anchor.offset < 0 ||
-          anchor.offset > text.length ||
-          focus.offset < 0 ||
-          focus.offset > text.length
-        ) {
-          metrics.invalidRangeDropCount += 1;
-          continue;
-        }
-
-        keyOwners.set(markDecoration.key, input.nodeKey);
-        keys.push(markDecoration.key);
-        if (
-          cached &&
-          'source' in cached &&
-          cached.source === source &&
-          cached.sourceId === source.id
-        ) {
-          metrics.reusedRangeCount += 1;
-          addSlice(text.key, cached.slice);
-          continue;
-        }
-        const attributes = cloneDecorationAttributes(markDecoration.attributes);
-        const compiledSlice = createDecorationSlice(source.id, {
-          attributes,
-          end: Math.max(anchor.offset, focus.offset),
-          key: markDecoration.key,
-          start: Math.min(anchor.offset, focus.offset),
+      if (kind === 'atomic' || kind === 'widget' || kind === 'replace') {
+        structuralAcc ??= {};
+        const accepted = compileStructuralDecoration({
+          acc: structuralAcc,
+          decoration,
+          getTargetText,
+          inputKey: input.nodeKey,
+          isInlineElementNode,
+          onAcceptKey: (key) => {
+            keyOwners.set(key, input.nodeKey);
+            keys.push(key);
+          },
+          readerRoot,
+          snapshot,
+          sourceId: source.id,
         });
 
-        const slice =
-          cached && areDecorationSlicesEqual(cached.slice, compiledSlice)
-            ? cached.slice
-            : compiledSlice;
-        addSlice(text.key, slice);
-        if (
-          cached !== undefined &&
-          isFrozenDataRecord(markDecoration, ['key', 'range', 'attributes']) &&
-          isFrozenDataRecord(markDecoration.range, ['anchor', 'focus']) &&
-          isFrozenDataRecord(anchor, ['path', 'offset']) &&
-          isFrozenDataRecord(focus, ['path', 'offset']) &&
-          isFrozenPath(anchor.path) &&
-          isFrozenPath(focus.path) &&
-          Number.isFinite(slice.start) &&
-          Number.isFinite(slice.end) &&
-          isFrozenDataRecord(markDecoration.attributes) &&
-          (markDecoration.attributes.style === undefined ||
-            isFrozenDataRecord(markDecoration.attributes.style))
-        ) {
-          immutableAttributes.add(markDecoration.attributes);
-          compiledInputs.set(markDecoration, {
-            slice,
-            source,
-            sourceId: source.id,
-          });
-        } else {
-          compiledInputs.set(markDecoration, { slice });
-        }
+        if (!accepted) metrics.invalidRangeDropCount += 1;
         continue;
       }
 
-      let segments;
-
-      try {
-        segments = projectRangeInSnapshot(snapshot, range);
-      } catch {
-        metrics.invalidRangeDropCount += 1;
-        continue;
-      }
-
-      const attributes = cloneDecorationAttributes(markDecoration.attributes);
-
-      keyOwners.set(markDecoration.key, input.nodeKey);
-      keys.push(markDecoration.key);
-      for (const segment of segments) {
-        addSlice(
-          segment.key,
-          createDecorationSlice(source.id, {
-            attributes,
-            end: segment.end,
-            key: markDecoration.key,
-            start: segment.start,
-          })
-        );
-      }
+      throw new Error(
+        `Unknown Decoration kind "${String(kind)}" in source "${source.id}".`
+      );
     }
 
-    const structural: CompiledStructuralInput<TWidget> | null =
-      inlineWidgets ||
-      inlineReplaces ||
-      blockWidgets ||
-      blockReplaces ||
-      atomicRanges
-        ? {
-            atomicRanges: atomicRanges ? Object.freeze(atomicRanges) : [],
-            blockReplaces: blockReplaces ? Object.freeze(blockReplaces) : [],
-            blockWidgets: blockWidgets ? Object.freeze(blockWidgets) : [],
-            containerDeps: containerDepSet ? [...containerDepSet] : [],
-            inlineReplaces: inlineReplaces ? Object.freeze(inlineReplaces) : [],
-            inlineWidgets: inlineWidgets ? Object.freeze(inlineWidgets) : [],
-            reverseDeps: reverseDepSet ? [...reverseDepSet] : [],
-          }
-        : null;
+    const parts: Array<BucketInputPart<DecorationSlice>> = slicesByOutputKey
+      ? Array.from(
+          slicesByOutputKey,
+          ([nodeKey, items]): BucketInputPart<DecorationSlice> => ({
+            items,
+            nodeKey,
+          })
+        )
+      : singleMarkKey !== null && singleMarkSlices !== null
+        ? [{ items: singleMarkSlices, nodeKey: singleMarkKey }]
+        : [];
 
-    return {
-      keys,
-      nodeParts: nodeDecorationsByOutputKey
+    const nodeParts: Array<BucketInputPart<CompiledNodeDecoration>> =
+      nodeDecorationsByOutputKey
         ? Array.from(
             nodeDecorationsByOutputKey,
-            ([nodeKey, list]): CompiledNodeDecorationInputPart => ({
-              decorations: Object.freeze(list),
+            ([nodeKey, list]): BucketInputPart<CompiledNodeDecoration> => ({
+              items: Object.freeze(list),
               nodeKey,
             })
           )
-        : [],
+        : [];
+
+    return {
+      keys,
+      nodeParts,
       nodeReverseDeps: nodeReverseDepSet ? [...nodeReverseDepSet] : [],
-      parts: Array.from(
-        slicesByOutputKey,
-        ([nodeKey, slices]): CompiledDecorationInputPart => ({
-          nodeKey,
-          slices,
-        })
-      ),
-      structural,
+      parts,
+      structural: finalizeStructuralAccumulator(structuralAcc),
     };
   };
 
-  const freezeNodeDecorationBucket = (
-    parts: readonly NodeDecorationOutputPart[],
-    snapshot: EditorSnapshot
-  ): readonly CompiledNodeDecoration[] => {
-    if (parts.length === 0) return EMPTY_NODE_DECORATIONS;
-    if (parts.length === 1) return parts[0].decorations;
-
-    const ordered = parts
-      .map((part) => ({
-        part,
-        path: snapshot.index.pathOf(part.inputKey),
-      }))
-      .sort((left, right) => {
-        if (left.path && right.path) return comparePaths(left.path, right.path);
-        if (left.path) return -1;
-        if (right.path) return 1;
-
-        return left.part.inputKey.localeCompare(right.part.inputKey);
-      });
-    const bucket: CompiledNodeDecoration[] = [];
-
-    for (const { part } of ordered) bucket.push(...part.decorations);
-
-    return bucket.length === 0 ? EMPTY_NODE_DECORATIONS : Object.freeze(bucket);
-  };
-
-  const setInputNodeReverseDeps = (
-    compiled: CompiledDecorationSourceSnapshot<TWidget>,
-    inputKey: NodeKey,
-    reverseDeps: readonly NodeKey[]
-  ) => {
-    const previous = compiled.nodeReverseDepsByInputKey.get(inputKey);
-
-    if (previous) {
-      for (const depKey of previous) {
-        const set = compiled.nodeReverseDepsByNodeKey.get(depKey);
-
-        set?.delete(inputKey);
-        if (set?.size === 0) compiled.nodeReverseDepsByNodeKey.delete(depKey);
-      }
-      compiled.nodeReverseDepsByInputKey.delete(inputKey);
-    }
-
-    if (reverseDeps.length > 0) {
-      compiled.nodeReverseDepsByInputKey.set(inputKey, reverseDeps);
-      for (const depKey of reverseDeps) {
-        let set = compiled.nodeReverseDepsByNodeKey.get(depKey);
-
-        if (!set) {
-          set = new Set();
-          compiled.nodeReverseDepsByNodeKey.set(depKey, set);
-        }
-        set.add(inputKey);
-      }
-    }
-  };
-
-  const setInputStructural = (
+  const applyInputStructural = (
     compiled: CompiledDecorationSourceSnapshot<TWidget>,
     inputKey: NodeKey,
     structural: CompiledStructuralInput<TWidget> | null
   ) => {
-    const previousReverseDeps = compiled.reverseDepsByInputKey.get(inputKey);
+    if (!structural && !compiled.structural) return;
+    const state = compiled.structural ?? createStructuralSourceState<TWidget>();
 
-    if (previousReverseDeps) {
-      for (const depKey of previousReverseDeps) {
-        const set = compiled.reverseDepsByNodeKey.get(depKey);
+    compiled.structural = state;
 
-        set?.delete(inputKey);
-        if (set?.size === 0) compiled.reverseDepsByNodeKey.delete(depKey);
-      }
-      compiled.reverseDepsByInputKey.delete(inputKey);
+    if (!setInputStructural(state, inputKey, structural)) {
+      compiled.structural = null;
     }
-
-    const previousContainerDeps =
-      compiled.containerDepsByInputKey.get(inputKey);
-
-    if (previousContainerDeps) {
-      for (const containerKey of previousContainerDeps) {
-        const set = compiled.containerFoldInputs.get(containerKey);
-
-        set?.delete(inputKey);
-        if (set?.size === 0) compiled.containerFoldInputs.delete(containerKey);
-      }
-      compiled.containerDepsByInputKey.delete(inputKey);
-    }
-
-    if (!structural) {
-      compiled.inlineWidgetsByInputKey.delete(inputKey);
-      compiled.inlineReplacesByInputKey.delete(inputKey);
-      compiled.blockWidgetsByInputKey.delete(inputKey);
-      compiled.blockReplacesByInputKey.delete(inputKey);
-      compiled.atomicRangesByInputKey.delete(inputKey);
-    } else {
-      if (structural.inlineWidgets.length > 0) {
-        compiled.inlineWidgetsByInputKey.set(
-          inputKey,
-          structural.inlineWidgets
-        );
-      } else {
-        compiled.inlineWidgetsByInputKey.delete(inputKey);
-      }
-      if (structural.inlineReplaces.length > 0) {
-        compiled.inlineReplacesByInputKey.set(
-          inputKey,
-          structural.inlineReplaces
-        );
-      } else {
-        compiled.inlineReplacesByInputKey.delete(inputKey);
-      }
-      if (structural.blockWidgets.length > 0) {
-        compiled.blockWidgetsByInputKey.set(inputKey, structural.blockWidgets);
-      } else {
-        compiled.blockWidgetsByInputKey.delete(inputKey);
-      }
-      if (structural.blockReplaces.length > 0) {
-        compiled.blockReplacesByInputKey.set(
-          inputKey,
-          structural.blockReplaces
-        );
-      } else {
-        compiled.blockReplacesByInputKey.delete(inputKey);
-      }
-      if (structural.atomicRanges.length > 0) {
-        compiled.atomicRangesByInputKey.set(inputKey, structural.atomicRanges);
-      } else {
-        compiled.atomicRangesByInputKey.delete(inputKey);
-      }
-      if (structural.reverseDeps.length > 0) {
-        compiled.reverseDepsByInputKey.set(inputKey, structural.reverseDeps);
-        for (const depKey of structural.reverseDeps) {
-          let set = compiled.reverseDepsByNodeKey.get(depKey);
-
-          if (!set) {
-            set = new Set();
-            compiled.reverseDepsByNodeKey.set(depKey, set);
-          }
-          set.add(inputKey);
-        }
-      }
-      if (structural.containerDeps.length > 0) {
-        compiled.containerDepsByInputKey.set(
-          inputKey,
-          structural.containerDeps
-        );
-        for (const containerKey of structural.containerDeps) {
-          let set = compiled.containerFoldInputs.get(containerKey);
-
-          if (!set) {
-            set = new Set();
-            compiled.containerFoldInputs.set(containerKey, set);
-          }
-          set.add(inputKey);
-        }
-      }
-    }
-
-    compiled.hasStructural =
-      compiled.inlineWidgetsByInputKey.size > 0 ||
-      compiled.inlineReplacesByInputKey.size > 0 ||
-      compiled.blockWidgetsByInputKey.size > 0 ||
-      compiled.blockReplacesByInputKey.size > 0 ||
-      compiled.atomicRangesByInputKey.size > 0;
   };
 
   const addInput = (
     compiled: CompiledDecorationSourceSnapshot<TWidget>,
     source: ExactSource,
     snapshot: EditorSnapshot,
-    input: Readonly<{ node: Descendant; nodeKey: NodeKey; path: Path }>
+    input: SnapshotInputEntry
   ) => {
     metrics.sourceReadCount += 1;
     const decorations = source.read({
@@ -1937,69 +1325,50 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     }
     if (decorations.length === 0) return;
 
-    const {
-      keys,
-      nodeParts,
-      nodeReverseDeps,
-      parts: inputParts,
-      structural,
-    } = compileInput(source, snapshot, input, compiled.keyOwners, decorations);
+    const { keys, nodeParts, nodeReverseDeps, parts, structural } =
+      compileInput(source, snapshot, input, compiled.keyOwners, decorations);
 
     if (keys.length > 0) compiled.keysByInputKey.set(input.nodeKey, keys);
-    if (structural) setInputStructural(compiled, input.nodeKey, structural);
-    if (nodeReverseDeps.length > 0) {
-      setInputNodeReverseDeps(compiled, input.nodeKey, nodeReverseDeps);
-    }
-    if (nodeParts.length > 0) {
-      compiled.hasNodeDecorations = true;
-      compiled.nodeDecorationOutputKeysByInputKey.set(
-        input.nodeKey,
-        nodeParts.map(({ nodeKey }) => nodeKey)
-      );
-      for (const { decorations: list, nodeKey: outputKey } of nodeParts) {
-        const existingParts =
-          compiled.nodeDecorationPartsByOutputKey.get(outputKey) ?? [];
+    if (structural) applyInputStructural(compiled, input.nodeKey, structural);
+    if (nodeReverseDeps.length > 0 || nodeParts.length > 0) {
+      const nodeState =
+        compiled.nodeDecorations ?? createNodeDecorationSourceState();
 
-        existingParts.push({
-          decorations: list,
-          inputKey: input.nodeKey,
-        });
-        compiled.nodeDecorationPartsByOutputKey.set(outputKey, existingParts);
+      compiled.nodeDecorations = nodeState;
+
+      if (nodeReverseDeps.length > 0) {
+        nodeState.reverseDeps.set(input.nodeKey, nodeReverseDeps);
       }
+      addBucketStoreInput(nodeState.store, input.nodeKey, nodeParts);
     }
-    if (inputParts.length === 0) return;
-
-    compiled.outputKeysByInputKey.set(
-      input.nodeKey,
-      inputParts.map(({ nodeKey }) => nodeKey)
-    );
-    for (const { nodeKey: outputKey, slices } of inputParts) {
-      const parts = compiled.partsByOutputKey.get(outputKey) ?? [];
-
-      parts.push({
-        inputKey: input.nodeKey,
-        slices,
-      });
-      compiled.partsByOutputKey.set(outputKey, parts);
-    }
+    addBucketStoreInput(compiled.marks, input.nodeKey, parts);
   };
+
+  const canNarrowState = (state: DecorationSourceState<E, TWidget>): boolean =>
+    visibleNodeKeys !== null && state.snapshot.structural === null;
 
   const compileAll = (
     state: DecorationSourceState<E, TWidget>,
     snapshot: EditorSnapshot,
-    inputs = getInputEntries(snapshot)
+    inputs?: readonly SnapshotInputEntry[]
   ) => {
+    const resolvedInputs =
+      inputs ??
+      (visibleNodeKeys !== null && state.snapshot.structural === null
+        ? getVisibleScope(snapshot, visibleNodeKeys).entries
+        : getInputEntries(snapshot));
     const { generation } = state;
+
     state.faultBoundary.activate();
     const result = state.faultBoundary.run('read', () =>
-      withDocumentViewRead(editor as unknown as EditorType, () => {
+      withDocumentViewRead(runtimeEditor, () => {
         const compiled = createEmptyCompiledSourceSnapshot<TWidget>(
           snapshot.version
         );
         const startBaseVersion = getSnapshotVersion(runtimeEditor);
         const startViewEpoch = viewStateEpoch;
 
-        for (const input of inputs) {
+        for (const input of resolvedInputs) {
           addInput(compiled, state.definition, snapshot, input);
           if (
             destroyed ||
@@ -2011,20 +1380,20 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
             return null;
           }
         }
-        for (const [outputKey, parts] of compiled.partsByOutputKey) {
-          compiled.bucketsByOutputKey.set(
+        for (const [outputKey, parts] of compiled.marks.partsByOutputKey) {
+          compiled.marks.bucketsByOutputKey.set(
             outputKey,
-            freezeSourceBucket(parts, snapshot)
+            freezeBucketParts(parts, snapshot, EMPTY_DECORATION_SLICES)
           );
         }
-        for (const [
-          outputKey,
-          parts,
-        ] of compiled.nodeDecorationPartsByOutputKey) {
-          compiled.nodeDecorationBucketsByOutputKey.set(
-            outputKey,
-            freezeNodeDecorationBucket(parts, snapshot)
-          );
+        if (compiled.nodeDecorations) {
+          for (const [outputKey, parts] of compiled.nodeDecorations.store
+            .partsByOutputKey) {
+            compiled.nodeDecorations.store.bucketsByOutputKey.set(
+              outputKey,
+              freezeBucketParts(parts, snapshot, EMPTY_NODE_DECORATIONS)
+            );
+          }
         }
 
         return compiled;
@@ -2040,13 +1409,28 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     return result.value;
   };
 
+  const markFullCoverage = (
+    state: DecorationSourceState<E, TWidget>,
+    narrowed: boolean
+  ) => {
+    state.deferredInputKeys = null;
+    if (narrowed && visibleNodeKeys !== null) {
+      state.needsFullScanWhenUnnarrowed = true;
+      state.evaluatedVisibleTopKeys = new Set(visibleNodeKeys);
+    } else {
+      state.needsFullScanWhenUnnarrowed = false;
+      state.evaluatedVisibleTopKeys = null;
+    }
+  };
+
   const refreshAll = (
     state: DecorationSourceState<E, TWidget>,
     snapshot: EditorSnapshot,
-    inputs?: ReturnType<typeof getInputEntries>
+    explicitInputs?: readonly SnapshotInputEntry[]
   ) => {
-    const hadStructural = state.snapshot.hasStructural;
-    const next = compileAll(state, snapshot, inputs);
+    const hadStructural = state.snapshot.structural !== null;
+    const narrowed = explicitInputs === undefined && canNarrowState(state);
+    const next = compileAll(state, snapshot, explicitInputs);
 
     if (!next) {
       return {
@@ -2058,16 +1442,25 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     }
 
     const affected = new Set<NodeKey>([
-      ...state.snapshot.bucketsByOutputKey.keys(),
-      ...next.bucketsByOutputKey.keys(),
+      ...state.snapshot.marks.bucketsByOutputKey.keys(),
+      ...next.marks.bucketsByOutputKey.keys(),
     ]);
-    const affectedNodeDecorations = new Set<NodeKey>([
-      ...state.snapshot.nodeDecorationBucketsByOutputKey.keys(),
-      ...next.nodeDecorationBucketsByOutputKey.keys(),
-    ]);
-    const structuralDirty = hadStructural || next.hasStructural;
+    const affectedNodeDecorations = new Set<NodeKey>();
+
+    if (state.snapshot.nodeDecorations) {
+      for (const key of state.snapshot.nodeDecorations.store.bucketsByOutputKey.keys()) {
+        affectedNodeDecorations.add(key);
+      }
+    }
+    if (next.nodeDecorations) {
+      for (const key of next.nodeDecorations.store.bucketsByOutputKey.keys()) {
+        affectedNodeDecorations.add(key);
+      }
+    }
+    const structuralDirty = hadStructural || next.structural !== null;
 
     state.snapshot = next;
+    markFullCoverage(state, narrowed);
 
     return {
       affected: [...affected] as readonly NodeKey[],
@@ -2086,16 +1479,16 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   ) => {
     if (inputKeys.length === 0) {
       return {
-        affectedNodeDecorationKeys: new Set<NodeKey>(),
-        affectedOutputKeys: new Set<NodeKey>(),
-        changes: [] as readonly DecorationSourceBucketChange[],
+        affectedNodeDecorationKeys: [] as readonly NodeKey[],
+        changedMarkKeys: [] as readonly NodeKey[],
         ok: true,
         structuralDirty: false,
       };
     }
 
     const { generation } = state;
-    const hadStructural = state.snapshot.hasStructural;
+    const hadStructural = state.snapshot.structural !== null;
+
     state.faultBoundary.activate();
     const result = state.faultBoundary.run('read', () => {
       const previous = state.snapshot;
@@ -2116,66 +1509,57 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       const nextInputs = new Array<ReturnType<typeof compileInput> | null>(
         inputKeys.length
       );
-      const affectedOutputKeys = new Set<NodeKey>();
-      const affectedNodeDecorationOutputKeys = new Set<NodeKey>();
-      const changedNodeDecorationKeys = new Set<NodeKey>();
-      const changes: DecorationSourceBucketChange[] = [];
+      const affectedMarkKeys = new Set<NodeKey>();
+      let affectedNodeDecorationKeys: Set<NodeKey> | null = null;
       let structuralChanged = false;
 
       const startBaseVersion = getSnapshotVersion(runtimeEditor);
       const startViewEpoch = viewStateEpoch;
-      const aborted = withDocumentViewRead(
-        editor as unknown as EditorType,
-        () => {
-          for (
-            let inputIndex = 0;
-            inputIndex < inputKeys.length;
-            inputIndex++
+      const aborted = withDocumentViewRead(runtimeEditor, () => {
+        for (let inputIndex = 0; inputIndex < inputKeys.length; inputIndex++) {
+          const inputKey = inputKeys[inputIndex];
+          const path = snapshot.index.pathOf(inputKey);
+          const node = path && getDescendantAtPath(snapshot, path);
+
+          if (!path || !node) {
+            nextInputs[inputIndex] = null;
+            continue;
+          }
+          metrics.sourceReadCount += 1;
+          const decorations = state.definition.read({
+            editor,
+            entry: [node, path],
+          });
+
+          if (
+            destroyed ||
+            state.generation !== generation ||
+            ((getSnapshotVersion(runtimeEditor) !== startBaseVersion ||
+              viewStateEpoch !== startViewEpoch) &&
+              editorGetSnapshot(runtimeEditor).version !== snapshot.version)
           ) {
-            const inputKey = inputKeys[inputIndex];
-            const path = snapshot.index.pathOf(inputKey);
-            const node = path && getDescendantAtPath(snapshot, path);
-
-            if (!path || !node) {
-              nextInputs[inputIndex] = null;
-              continue;
-            }
-            metrics.sourceReadCount += 1;
-            const decorations = state.definition.read({
-              editor,
-              entry: [node, path],
-            });
-
-            if (
-              destroyed ||
-              state.generation !== generation ||
-              ((getSnapshotVersion(runtimeEditor) !== startBaseVersion ||
-                viewStateEpoch !== startViewEpoch) &&
-                editorGetSnapshot(runtimeEditor).version !== snapshot.version)
-            ) {
-              return true;
-            }
-
-            if (!Array.isArray(decorations)) {
-              throw new Error(
-                `Decoration source "${state.definition.id}" must return an array.`
-              );
-            }
-            nextInputs[inputIndex] =
-              decorations.length === 0
-                ? null
-                : compileInput(
-                    state.definition,
-                    snapshot,
-                    { node, nodeKey: inputKey, path },
-                    keyOwners,
-                    decorations
-                  );
+            return true;
           }
 
-          return false;
+          if (!Array.isArray(decorations)) {
+            throw new Error(
+              `Decoration source "${state.definition.id}" must return an array.`
+            );
+          }
+          nextInputs[inputIndex] =
+            decorations.length === 0
+              ? null
+              : compileInput(
+                  state.definition,
+                  snapshot,
+                  { node, nodeKey: inputKey, path },
+                  keyOwners,
+                  decorations
+                );
         }
-      );
+
+        return false;
+      });
 
       if (aborted) return null;
 
@@ -2183,64 +1567,43 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         const inputKey = inputKeys[inputIndex];
         const nextInput = nextInputs[inputIndex];
         const hadInputStructural =
-          previous.inlineWidgetsByInputKey.has(inputKey) ||
-          previous.inlineReplacesByInputKey.has(inputKey) ||
-          previous.blockWidgetsByInputKey.has(inputKey) ||
-          previous.blockReplacesByInputKey.has(inputKey) ||
-          previous.atomicRangesByInputKey.has(inputKey);
+          previous.structural !== null &&
+          structuralHasInputKey(previous.structural, inputKey);
         const nextStructural = nextInput?.structural ?? null;
 
         if (hadInputStructural || nextStructural) {
-          setInputStructural(previous, inputKey, nextStructural);
+          applyInputStructural(previous, inputKey, nextStructural);
           structuralChanged = true;
         }
-        const hadNodeReverseDeps =
-          previous.nodeReverseDepsByInputKey.has(inputKey);
-        const nextNodeReverseDeps = nextInput?.nodeReverseDeps ?? [];
 
-        if (hadNodeReverseDeps || nextNodeReverseDeps.length > 0) {
-          setInputNodeReverseDeps(previous, inputKey, nextNodeReverseDeps);
-        }
-        const previousNodeOutputKeys =
-          previous.nodeDecorationOutputKeysByInputKey.get(inputKey) ?? [];
-        const nextNodeParts = nextInput?.nodeParts ?? [];
+        const nextNodeReverseDeps = nextInput?.nodeReverseDeps;
+        const nextNodeParts = nextInput?.nodeParts;
 
-        if (previousNodeOutputKeys.length > 0 || nextNodeParts.length > 0) {
-          for (const outputKey of previousNodeOutputKeys) {
-            affectedNodeDecorationOutputKeys.add(outputKey);
-            const parts =
-              previous.nodeDecorationPartsByOutputKey.get(outputKey);
+        if (
+          previous.nodeDecorations !== null ||
+          (nextNodeReverseDeps && nextNodeReverseDeps.length > 0) ||
+          (nextNodeParts && nextNodeParts.length > 0)
+        ) {
+          const nodeState =
+            previous.nodeDecorations ?? createNodeDecorationSourceState();
 
-            if (!parts) continue;
-            if (parts.length === 1) {
-              previous.nodeDecorationPartsByOutputKey.delete(outputKey);
-              continue;
-            }
-            const partIndex = parts.findIndex(
-              (part) => part.inputKey === inputKey
-            );
+          previous.nodeDecorations = nodeState;
 
-            if (partIndex !== -1) parts.splice(partIndex, 1);
+          if (
+            nodeState.reverseDeps.byInput.has(inputKey) ||
+            (nextNodeReverseDeps && nextNodeReverseDeps.length > 0)
+          ) {
+            nodeState.reverseDeps.set(inputKey, nextNodeReverseDeps);
           }
-          previous.nodeDecorationOutputKeysByInputKey.delete(inputKey);
-          if (nextNodeParts.length > 0) {
-            previous.nodeDecorationOutputKeysByInputKey.set(
-              inputKey,
-              nextNodeParts.map(({ nodeKey }) => nodeKey)
-            );
-            for (const {
-              decorations: list,
-              nodeKey: outputKey,
-            } of nextNodeParts) {
-              const parts =
-                previous.nodeDecorationPartsByOutputKey.get(outputKey) ?? [];
-
-              parts.push({ decorations: list, inputKey });
-              previous.nodeDecorationPartsByOutputKey.set(outputKey, parts);
-              affectedNodeDecorationOutputKeys.add(outputKey);
-            }
-          }
+          affectedNodeDecorationKeys ??= new Set();
+          updateBucketStoreInput(
+            nodeState.store,
+            inputKey,
+            nextNodeParts ?? [],
+            affectedNodeDecorationKeys
+          );
         }
+
         const previousKeys = previous.keysByInputKey.get(inputKey);
         let keysUnchanged = false;
 
@@ -2259,138 +1622,65 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         }
         if (keysUnchanged && previousKeys) {
           for (const key of previousKeys) addedKeyOwners.delete(key);
-        } else if (previousKeys) {
-          for (const key of previousKeys) previous.keyOwners.delete(key);
-          previous.keysByInputKey.delete(inputKey);
-        }
-        const previousOutputKeys =
-          previous.outputKeysByInputKey.get(inputKey) ?? [];
-        const nextParts = nextInput?.parts ?? [];
-        const nextOutputKeys = nextParts.map(({ nodeKey }) => nodeKey);
-
-        if (
-          nextInput &&
-          previousOutputKeys.length === 1 &&
-          nextOutputKeys.length === 1 &&
-          previousOutputKeys[0] === nextOutputKeys[0]
-        ) {
-          if (!keysUnchanged && nextInput.keys.length > 0) {
+        } else {
+          if (previousKeys) {
+            for (const key of previousKeys) previous.keyOwners.delete(key);
+            previous.keysByInputKey.delete(inputKey);
+          }
+          if (nextInput && nextInput.keys.length > 0) {
             previous.keysByInputKey.set(inputKey, nextInput.keys);
           }
-          previous.outputKeysByInputKey.set(inputKey, nextOutputKeys);
-          const outputKey = nextOutputKeys[0];
-          const parts = previous.partsByOutputKey.get(outputKey);
-          const nextPart = { inputKey, slices: nextParts[0].slices };
-
-          if (!parts) {
-            previous.partsByOutputKey.set(outputKey, [nextPart]);
-          } else if (parts.length === 1) {
-            parts[0] = nextPart;
-          } else {
-            const partIndex = parts.findIndex(
-              (part) => part.inputKey === inputKey
-            );
-
-            if (partIndex !== -1) parts[partIndex] = nextPart;
-            else parts.push(nextPart);
-          }
-          affectedOutputKeys.add(outputKey);
-
-          continue;
         }
 
-        for (const outputKey of previousOutputKeys) {
-          affectedOutputKeys.add(outputKey);
-          const parts = previous.partsByOutputKey.get(outputKey);
-
-          if (!parts) continue;
-          if (parts.length === 1) {
-            previous.partsByOutputKey.delete(outputKey);
-            continue;
-          }
-          const partIndex = parts.findIndex(
-            (part) => part.inputKey === inputKey
-          );
-
-          if (partIndex !== -1) parts.splice(partIndex, 1);
-        }
-        previous.outputKeysByInputKey.delete(inputKey);
-
-        if (!nextInput) continue;
-        if (!keysUnchanged && nextInput.keys.length > 0) {
-          previous.keysByInputKey.set(inputKey, nextInput.keys);
-        }
-        if (nextParts.length === 0) continue;
-        previous.outputKeysByInputKey.set(inputKey, nextOutputKeys);
-        for (const { nodeKey: outputKey, slices } of nextParts) {
-          const parts = previous.partsByOutputKey.get(outputKey) ?? [];
-
-          parts.push({ inputKey, slices });
-          previous.partsByOutputKey.set(outputKey, parts);
-          affectedOutputKeys.add(outputKey);
-        }
+        updateBucketStoreInput(
+          previous.marks,
+          inputKey,
+          nextInput?.parts ?? [],
+          affectedMarkKeys
+        );
       }
 
       for (const [key, owner] of addedKeyOwners) {
         previous.keyOwners.set(key, owner);
       }
 
-      for (const outputKey of affectedOutputKeys) {
-        const parts = previous.partsByOutputKey.get(outputKey);
-        const previousBucket =
-          previous.bucketsByOutputKey.get(outputKey) ?? EMPTY_DECORATION_SLICES;
-        const candidate = parts
-          ? freezeSourceBucket(parts, snapshot)
-          : EMPTY_DECORATION_SLICES;
-        const nextBucket = areDecorationBucketsEqual(previousBucket, candidate)
-          ? previousBucket
-          : candidate;
+      const changedMarkKeys: NodeKey[] = [];
 
-        if (nextBucket.length === 0) {
-          previous.bucketsByOutputKey.delete(outputKey);
-        } else {
-          previous.bucketsByOutputKey.set(outputKey, nextBucket);
-        }
-        if (nextBucket !== previousBucket) {
-          changes.push({
-            next: nextBucket,
-            nodeKey: outputKey,
-            previous: previousBucket,
-          });
+      finalizeBucketStoreAffected(
+        previous.marks,
+        snapshot,
+        affectedMarkKeys,
+        EMPTY_DECORATION_SLICES,
+        areDecorationBucketsEqual,
+        changedMarkKeys
+      );
+
+      const changedNodeDecorationKeys: NodeKey[] = [];
+
+      if (previous.nodeDecorations && affectedNodeDecorationKeys) {
+        finalizeBucketStoreAffected(
+          previous.nodeDecorations.store,
+          snapshot,
+          affectedNodeDecorationKeys,
+          EMPTY_NODE_DECORATIONS,
+          areNodeDecorationsEqual,
+          changedNodeDecorationKeys
+        );
+        if (
+          previous.nodeDecorations.store.bucketsByOutputKey.size === 0 &&
+          previous.nodeDecorations.store.outputKeysByInputKey.size === 0 &&
+          previous.nodeDecorations.reverseDeps.byInput.size === 0
+        ) {
+          previous.nodeDecorations = null;
         }
       }
-
-      for (const outputKey of affectedNodeDecorationOutputKeys) {
-        const parts = previous.nodeDecorationPartsByOutputKey.get(outputKey);
-        const previousBucket =
-          previous.nodeDecorationBucketsByOutputKey.get(outputKey) ??
-          EMPTY_NODE_DECORATIONS;
-        const candidate = parts
-          ? freezeNodeDecorationBucket(parts, snapshot)
-          : EMPTY_NODE_DECORATIONS;
-        const nextBucket = areNodeDecorationsEqual(previousBucket, candidate)
-          ? previousBucket
-          : candidate;
-
-        if (nextBucket.length === 0) {
-          previous.nodeDecorationBucketsByOutputKey.delete(outputKey);
-        } else {
-          previous.nodeDecorationBucketsByOutputKey.set(outputKey, nextBucket);
-        }
-        if (nextBucket !== previousBucket) {
-          changedNodeDecorationKeys.add(outputKey);
-        }
-      }
-      previous.hasNodeDecorations =
-        previous.nodeDecorationBucketsByOutputKey.size > 0;
 
       return {
         affectedNodeDecorationKeys: changedNodeDecorationKeys,
-        affectedOutputKeys,
-        changes,
+        changedMarkKeys,
         snapshot: previous,
         structuralChanged:
-          structuralChanged || hadStructural !== previous.hasStructural,
+          structuralChanged || hadStructural !== (previous.structural !== null),
       };
     });
 
@@ -2398,9 +1688,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       metrics.failureCount += 1;
 
       return {
-        affectedNodeDecorationKeys: new Set<NodeKey>(),
-        affectedOutputKeys: new Set<NodeKey>(),
-        changes: [] as readonly DecorationSourceBucketChange[],
+        affectedNodeDecorationKeys: [] as readonly NodeKey[],
+        changedMarkKeys: [] as readonly NodeKey[],
         ok: false,
         structuralDirty: false,
       };
@@ -2408,9 +1697,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
     if (!result.value) {
       return {
-        affectedNodeDecorationKeys: new Set<NodeKey>(),
-        affectedOutputKeys: new Set<NodeKey>(),
-        changes: [] as readonly DecorationSourceBucketChange[],
+        affectedNodeDecorationKeys: [] as readonly NodeKey[],
+        changedMarkKeys: [] as readonly NodeKey[],
         ok: false,
         structuralDirty: false,
       };
@@ -2420,94 +1708,68 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
     return {
       affectedNodeDecorationKeys: result.value.affectedNodeDecorationKeys,
-      affectedOutputKeys: result.value.affectedOutputKeys,
-      changes: result.value.changes,
+      changedMarkKeys: result.value.changedMarkKeys,
       ok: true,
       structuralDirty: result.value.structuralChanged,
     };
   };
 
-  const recomputeArbitratedStructural = (
-    snapshot: EditorSnapshot
-  ): ArbitratedStructuralDecorations<TWidget> => {
-    const anySourceHasStructural = sourceStates.some(
-      (state) => state.snapshot.hasStructural
-    );
+  const targetsVisibleOutput = (
+    snap: CompiledDecorationSourceSnapshot<TWidget>,
+    inputKey: NodeKey,
+    visibleSet: ReadonlySet<NodeKey>
+  ): boolean => {
+    const markOutputs = snap.marks.outputKeysByInputKey.get(inputKey);
 
-    if (!anySourceHasStructural) {
-      return EMPTY_ARBITRATED_STRUCTURAL;
+    if (markOutputs) {
+      for (const out of markOutputs) {
+        if (visibleSet.has(out)) return true;
+      }
+    }
+    const nodeOutputs =
+      snap.nodeDecorations?.store.outputKeysByInputKey.get(inputKey);
+
+    if (nodeOutputs) {
+      for (const out of nodeOutputs) {
+        if (visibleSet.has(out)) return true;
+      }
     }
 
-    const inlineWidgets: Array<CompiledInlineWidget<TWidget>> = [];
-    const inlineReplaces: Array<CompiledInlineReplaceRecord<TWidget>> = [];
-    const blockWidgets: Array<CompiledBlockWidget<TWidget>> = [];
-    const blockReplaces: Array<CompiledBlockReplace<TWidget>> = [];
-    const atomicRanges: CompiledAtomicRange[] = [];
+    return false;
+  };
 
-    for (
-      let sourceOrder = 0;
-      sourceOrder < sourceStates.length;
-      sourceOrder++
+  const refreshInputsNarrowed = (
+    state: DecorationSourceState<E, TWidget>,
+    snapshot: EditorSnapshot,
+    inputKeys: readonly NodeKey[]
+  ) => {
+    if (
+      inputKeys.length === 0 ||
+      visibleNodeKeys === null ||
+      state.snapshot.structural !== null
     ) {
-      const snap = sourceStates[sourceOrder].snapshot;
-
-      if (!snap.hasStructural) continue;
-      for (const list of snap.inlineWidgetsByInputKey.values()) {
-        for (const item of list) {
-          inlineWidgets.push(
-            item.sourceOrder === sourceOrder
-              ? item
-              : Object.freeze({ ...item, sourceOrder })
-          );
-        }
-      }
-      for (const list of snap.inlineReplacesByInputKey.values()) {
-        for (const item of list) {
-          inlineReplaces.push(
-            item.sourceOrder === sourceOrder
-              ? item
-              : Object.freeze({ ...item, sourceOrder })
-          );
-        }
-      }
-      for (const list of snap.blockWidgetsByInputKey.values()) {
-        for (const item of list) {
-          blockWidgets.push(
-            item.sourceOrder === sourceOrder
-              ? item
-              : Object.freeze({ ...item, sourceOrder })
-          );
-        }
-      }
-      for (const list of snap.blockReplacesByInputKey.values()) {
-        for (const item of list) {
-          blockReplaces.push(
-            item.sourceOrder === sourceOrder
-              ? item
-              : Object.freeze({ ...item, sourceOrder })
-          );
-        }
-      }
-      for (const list of snap.atomicRangesByInputKey.values()) {
-        for (const item of list) {
-          atomicRanges.push(
-            item.sourceOrder === sourceOrder
-              ? item
-              : Object.freeze({ ...item, sourceOrder })
-          );
-        }
-      }
+      return refreshInputs(state, snapshot, inputKeys);
     }
 
-    return arbitrateStructuralDecorations<TWidget>({
-      atomicRanges,
-      blockReplaces,
-      blockWidgets,
-      inlineReplaces,
-      inlineWidgets,
-      publicRoot: readerPublicRoot,
-      snapshot,
-    });
+    const { inputKeySet } = getVisibleScope(snapshot, visibleNodeKeys);
+    const immediate: NodeKey[] = [];
+    let deferred: Set<NodeKey> | null = state.deferredInputKeys;
+
+    for (const key of inputKeys) {
+      if (
+        inputKeySet.has(key) ||
+        targetsVisibleOutput(state.snapshot, key, inputKeySet)
+      ) {
+        immediate.push(key);
+        deferred?.delete(key);
+      } else {
+        deferred ??= new Set();
+        deferred.add(key);
+      }
+    }
+    state.deferredInputKeys = deferred && deferred.size > 0 ? deferred : null;
+
+    return refreshInputs(state, snapshot, immediate);
   };
 
   const publishStructural = (
@@ -2515,144 +1777,61 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     force = false
   ) => {
     if (activeBatchAffectedNodeKeys) {
-      if (force || arbitratedStructural.hasAnyStructural) {
+      if (force || getArbitratedStructural().hasAnyStructural) {
         activeBatchStructuralDirty = true;
       }
 
       return;
     }
     const anySourceHasStructural = sourceStates.some(
-      (state) => state.snapshot.hasStructural
+      (state) => state.snapshot.structural !== null
     );
 
     if (
       !force &&
       !anySourceHasStructural &&
-      !arbitratedStructural.hasAnyStructural
+      !getArbitratedStructural().hasAnyStructural
     ) {
       return;
     }
+    if (!anySourceHasStructural && !structuralEngine) return;
 
-    const previous = arbitratedStructural;
-    const next = recomputeArbitratedStructural(snapshot);
-
-    if (previous === next) return;
-
-    const changedTextKeys: NodeKey[] = [];
-    const allTextKeys = new Set<NodeKey>([
-      ...previous.textByNodeKey.keys(),
-      ...next.textByNodeKey.keys(),
-    ]);
-
-    for (const nodeKey of allTextKeys) {
-      const prevBucket =
-        previous.textByNodeKey.get(nodeKey) ??
-        EMPTY_TEXT_STRUCTURAL_DECORATIONS;
-      const nextBucket =
-        next.textByNodeKey.get(nodeKey) ?? EMPTY_TEXT_STRUCTURAL_DECORATIONS;
-
-      if (!areTextStructuralDecorationsEqual(prevBucket, nextBucket)) {
-        changedTextKeys.push(nodeKey);
+    ensureStructuralEngine().publish(
+      sourceStates.map((state) => state.snapshot.structural),
+      snapshot,
+      readerPublicRoot,
+      {
+        onTextKeysChanged: (changedTextKeys) => {
+          listeners.forEach((listener) => listener(changedTextKeys));
+        },
+        onVersionBump: () => {
+          version += 1;
+        },
+        onWakeCount: (count) => {
+          metrics.wakeCount += count;
+        },
       }
-    }
+    );
+  };
 
-    const changedContainers: DecorationContainerKey[] = [];
-    const allContainers = new Set<DecorationContainerKey>([
-      ...previous.blockByContainerKey.keys(),
-      ...next.blockByContainerKey.keys(),
-    ]);
+  const publishEffects = (
+    affectedMarks: Iterable<NodeKey>,
+    affectedNodes: Iterable<NodeKey>,
+    structuralDirty: boolean,
+    snapshot: EditorSnapshot
+  ) => {
+    publishMergedBuckets(affectedMarks);
+    publishMergedNodeDecorations(affectedNodes);
+    if (structuralDirty) publishStructural(snapshot, true);
+  };
 
-    for (const containerKey of allContainers) {
-      const prevBucket =
-        previous.blockByContainerKey.get(containerKey) ??
-        EMPTY_CONTAINER_BLOCK_DECORATIONS;
-      const nextBucket =
-        next.blockByContainerKey.get(containerKey) ??
-        EMPTY_CONTAINER_BLOCK_DECORATIONS;
+  const subscribeSet = <T>(set: Set<T>, listener: T): (() => void) => {
+    if (destroyed) return () => {};
+    set.add(listener);
 
-      if (!areContainerBlockDecorationsEqual(prevBucket, nextBucket)) {
-        changedContainers.push(containerKey);
-      }
-    }
-
-    const presenceChanged =
-      previous.hasAnyStructural !== next.hasAnyStructural ||
-      previous.structuralTextKeys.size !== next.structuralTextKeys.size ||
-      [...previous.structuralTextKeys].some(
-        (key) => !next.structuralTextKeys.has(key)
-      );
-
-    const atomicChanged =
-      previous.atomicIntervals.length !== next.atomicIntervals.length ||
-      previous.atomicIntervals.some((interval, index) => {
-        const other = next.atomicIntervals[index];
-
-        return (
-          !other ||
-          interval.kind !== other.kind ||
-          !PointApi.equals(interval.start, other.start) ||
-          !PointApi.equals(interval.end, other.end)
-        );
-      });
-
-    const foldsChanged =
-      previous.blockFolds.length !== next.blockFolds.length ||
-      previous.blockFolds.some((fold, index) => {
-        const other = next.blockFolds[index];
-
-        return (
-          !other ||
-          fold.boundaryId !== other.boundaryId ||
-          fold.fromIndex !== other.fromIndex ||
-          fold.toIndex !== other.toIndex ||
-          !PathApi.equals(fold.parentPath, other.parentPath)
-        );
-      });
-
-    arbitratedStructural = next;
-
-    if (
-      changedTextKeys.length === 0 &&
-      changedContainers.length === 0 &&
-      !presenceChanged &&
-      !atomicChanged &&
-      !foldsChanged
-    ) {
-      return;
-    }
-
-    version += 1;
-
-    if (changedTextKeys.length > 0) {
-      listeners.forEach((listener) => listener(changedTextKeys));
-    }
-
-    const toWake = new Set<() => void>();
-
-    for (const nodeKey of changedTextKeys) {
-      textStructuralListenersByNodeKey
-        .get(nodeKey)
-        ?.forEach((listener) => toWake.add(listener));
-    }
-    for (const containerKey of changedContainers) {
-      blockListenersByContainerKey
-        .get(containerKey)
-        ?.forEach((listener) => toWake.add(listener));
-    }
-    if (presenceChanged) {
-      structuralPresenceListeners.forEach((listener) => toWake.add(listener));
-    }
-    if (
-      atomicChanged ||
-      foldsChanged ||
-      changedContainers.length > 0 ||
-      changedTextKeys.length > 0
-    ) {
-      structuralListeners.forEach((listener) => toWake.add(listener));
-    }
-
-    metrics.wakeCount += toWake.size;
-    toWake.forEach((listener) => listener());
+    return () => {
+      set.delete(listener);
+    };
   };
 
   const notifyChangedBuckets = (changed: readonly NodeKey[]) => {
@@ -2662,23 +1841,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     version += 1;
     runWithMutationBatchers(() => {
       listeners.forEach((listener) => listener(changed));
-      if (listenersByNodeKey.size === 0) return;
+      if (markListeners.size() === 0) return;
 
-      const nodeListenersToNotify = new Set<() => void>();
+      const toWake = new Set<() => void>();
 
-      for (const nodeKey of changed) {
-        const nodeListeners = listenersByNodeKey.get(nodeKey);
-
-        if (typeof nodeListeners === 'function') {
-          nodeListenersToNotify.add(nodeListeners);
-        } else {
-          nodeListeners?.forEach((listener) => {
-            nodeListenersToNotify.add(listener);
-          });
-        }
-      }
-      metrics.wakeCount += nodeListenersToNotify.size;
-      nodeListenersToNotify.forEach((listener) => listener());
+      markListeners.collect(changed, toWake);
+      metrics.wakeCount += toWake.size;
+      toWake.forEach((listener) => listener());
     });
   };
 
@@ -2688,15 +1857,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     runWithMutationBatchers(() => {
       const toWake = new Set<() => void>();
 
-      for (const nodeKey of changed) {
-        const entry = nodeDecorationListenersByNodeKey.get(nodeKey);
-
-        if (typeof entry === 'function') {
-          toWake.add(entry);
-        } else {
-          entry?.forEach((listener) => toWake.add(listener));
-        }
-      }
+      nodeDecorationListeners.collect(changed, toWake);
       metrics.wakeCount += toWake.size;
       toWake.forEach((listener) => listener());
       if (allNodeDecorationListeners.size > 0) {
@@ -2709,172 +1870,42 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     });
   };
 
-  const publishClearedSourceBuckets = (
-    clearedState: DecorationSourceState<E, TWidget>,
-    prevBuckets: ReadonlyMap<NodeKey, readonly DecorationSlice[]>
-  ) => {
-    if (activeBatchAffectedNodeKeys) {
-      for (const nodeKey of prevBuckets.keys()) {
-        activeBatchAffectedNodeKeys.add(nodeKey);
-      }
-
-      return;
-    }
-
-    const otherActiveSources = sourceStates.filter(
-      (state) =>
-        state !== clearedState && state.snapshot.bucketsByOutputKey.size > 0
-    );
-
-    if (otherActiveSources.length === 0) {
-      const changed = Array.from(prevBuckets.keys());
-
-      mergedByNodeKey.clear();
-      notifyChangedBuckets(changed);
-
-      return;
-    }
-
-    const changed: NodeKey[] = [];
-
-    for (const nodeKey of prevBuckets.keys()) {
-      const previous = mergedByNodeKey.get(nodeKey) ?? EMPTY_DECORATION_SLICES;
-      const slices: DecorationSlice[] = [];
-
-      for (const state of otherActiveSources) {
-        const bucket = state.snapshot.bucketsByOutputKey.get(nodeKey);
-
-        if (bucket) slices.push(...bucket);
-      }
-      const candidate =
-        slices.length === 0 ? EMPTY_DECORATION_SLICES : Object.freeze(slices);
-      const next = areDecorationBucketsEqual(previous, candidate)
-        ? previous
-        : candidate;
-
-      if (next === previous) continue;
-      recordDecorationPaintChange(previous, next);
-      if (next.length === 0) mergedByNodeKey.delete(nodeKey);
-      else mergedByNodeKey.set(nodeKey, next);
-      changed.push(nodeKey);
-    }
-
-    notifyChangedBuckets(changed);
-  };
-
-  const publishClearedSourceNodeDecorations = (
-    clearedState: DecorationSourceState<E, TWidget>,
-    prevNodeBuckets: ReadonlyMap<NodeKey, readonly CompiledNodeDecoration[]>
-  ) => {
-    if (activeBatchAffectedNodeDecorationKeys) {
-      for (const nodeKey of prevNodeBuckets.keys()) {
-        activeBatchAffectedNodeDecorationKeys.add(nodeKey);
-      }
-
-      return;
-    }
-
-    const hasOtherActiveNodeBuckets = sourceStates.some(
-      (state) =>
-        state !== clearedState &&
-        state.snapshot.nodeDecorationBucketsByOutputKey.size > 0
-    );
-
-    if (!hasOtherActiveNodeBuckets) {
-      const changed = Array.from(prevNodeBuckets.keys());
-
-      mergedNodeDecorationsByNodeKey.clear();
-      notifyChangedNodeDecorations(changed);
-
-      return;
-    }
-
-    publishMergedNodeDecorations(prevNodeBuckets.keys());
-  };
-
-  const publishMergedNodeDecorations = (nodeKeys: Iterable<NodeKey>) => {
-    if (activeBatchAffectedNodeDecorationKeys) {
-      for (const nodeKey of nodeKeys) {
-        activeBatchAffectedNodeDecorationKeys.add(nodeKey);
-      }
-
-      return;
-    }
-
-    const changed: NodeKey[] = [];
-    const uniqueNodeKeys =
-      nodeKeys instanceof Set ? nodeKeys : new Set(nodeKeys);
-
-    for (const nodeKey of uniqueNodeKeys) {
-      const previous =
-        mergedNodeDecorationsByNodeKey.get(nodeKey) ?? EMPTY_NODE_DECORATIONS;
-      const decorations: CompiledNodeDecoration[] = [];
-
-      for (
-        let sourceOrder = 0;
-        sourceOrder < sourceStates.length;
-        sourceOrder++
-      ) {
-        const bucket =
-          sourceStates[
-            sourceOrder
-          ].snapshot.nodeDecorationBucketsByOutputKey.get(nodeKey);
-
-        if (bucket) {
-          for (const item of bucket) {
-            decorations.push(
-              item.sourceOrder === sourceOrder
-                ? item
-                : Object.freeze({ ...item, sourceOrder })
-            );
-          }
-        }
-      }
-
-      const candidate =
-        decorations.length === 0
-          ? EMPTY_NODE_DECORATIONS
-          : Object.freeze(decorations);
-      const next = areNodeDecorationsEqual(previous, candidate)
-        ? previous
-        : candidate;
-
-      if (next === previous) continue;
-      if (next.length === 0) mergedNodeDecorationsByNodeKey.delete(nodeKey);
-      else mergedNodeDecorationsByNodeKey.set(nodeKey, next);
-      changed.push(nodeKey);
-    }
-
-    notifyChangedNodeDecorations(changed);
-  };
-
   const publishMergedBuckets = (
     nodeKeys: Iterable<NodeKey>,
     insertionByNodeKey?: ReadonlyMap<NodeKey, NativeTextInsertion>
   ) => {
     if (activeBatchAffectedNodeKeys) {
-      for (const nodeKey of nodeKeys) {
-        activeBatchAffectedNodeKeys.add(nodeKey);
-      }
-
+      for (const nodeKey of nodeKeys) activeBatchAffectedNodeKeys.add(nodeKey);
       return;
     }
 
-    const changed: NodeKey[] = [];
     const uniqueNodeKeys =
       nodeKeys instanceof Set ? nodeKeys : new Set(nodeKeys);
 
+    if (uniqueNodeKeys.size === 0) return;
+
+    const changed: NodeKey[] = [];
+
     for (const nodeKey of uniqueNodeKeys) {
       const previous = mergedByNodeKey.get(nodeKey) ?? EMPTY_DECORATION_SLICES;
-      const slices: DecorationSlice[] = [];
+      let firstBucket: readonly DecorationSlice[] | null = null;
+      let merged: DecorationSlice[] | null = null;
 
       for (const state of sourceStates) {
-        const bucket = state.snapshot.bucketsByOutputKey.get(nodeKey);
+        const bucket = state.snapshot.marks.bucketsByOutputKey.get(nodeKey);
 
-        if (bucket) slices.push(...bucket);
+        if (!bucket || bucket.length === 0) continue;
+        if (firstBucket === null) {
+          firstBucket = bucket;
+        } else {
+          if (merged === null) merged = [...firstBucket];
+          for (const slice of bucket) merged.push(slice);
+        }
       }
       const candidate =
-        slices.length === 0 ? EMPTY_DECORATION_SLICES : Object.freeze(slices);
+        merged !== null
+          ? Object.freeze(merged)
+          : (firstBucket ?? EMPTY_DECORATION_SLICES);
       const next = areDecorationBucketsEqual(previous, candidate)
         ? previous
         : candidate;
@@ -2895,15 +1926,86 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     notifyChangedBuckets(changed);
   };
 
-  const areAllPopulatedSourcesMapped = (
-    nodeKey: NodeKey,
-    mappedSources: ReadonlySet<DecorationSourceState<E, TWidget>>
-  ) =>
-    sourceStates.every(
-      (state) =>
-        mappedSources.has(state) ||
-        (state.snapshot.bucketsByOutputKey.get(nodeKey)?.length ?? 0) === 0
-    );
+  const publishMergedNodeDecorations = (nodeKeys: Iterable<NodeKey>) => {
+    if (activeBatchAffectedNodeDecorationKeys) {
+      for (const nodeKey of nodeKeys) {
+        activeBatchAffectedNodeDecorationKeys.add(nodeKey);
+      }
+
+      return;
+    }
+
+    const uniqueNodeKeys =
+      nodeKeys instanceof Set ? nodeKeys : new Set(nodeKeys);
+
+    if (uniqueNodeKeys.size === 0) return;
+
+    const changed: NodeKey[] = [];
+
+    for (const nodeKey of uniqueNodeKeys) {
+      const previous =
+        mergedNodeDecorationsByNodeKey.get(nodeKey) ?? EMPTY_NODE_DECORATIONS;
+      const decorations: CompiledNodeDecoration[] = [];
+
+      for (
+        let sourceOrder = 0;
+        sourceOrder < sourceStates.length;
+        sourceOrder++
+      ) {
+        const bucket =
+          sourceStates[
+            sourceOrder
+          ].snapshot.nodeDecorations?.store.bucketsByOutputKey.get(nodeKey);
+
+        if (!bucket) continue;
+        for (const item of bucket) {
+          decorations.push(
+            item.sourceOrder === sourceOrder
+              ? item
+              : Object.freeze({ ...item, sourceOrder })
+          );
+        }
+      }
+
+      const candidate =
+        decorations.length === 0
+          ? EMPTY_NODE_DECORATIONS
+          : Object.freeze(decorations);
+      const next = areNodeDecorationsEqual(previous, candidate)
+        ? previous
+        : candidate;
+
+      if (next === previous) continue;
+      if (next.length === 0) mergedNodeDecorationsByNodeKey.delete(nodeKey);
+      else mergedNodeDecorationsByNodeKey.set(nodeKey, next);
+      changed.push(nodeKey);
+    }
+
+    notifyChangedNodeDecorations(changed);
+  };
+
+  const publishClearedChannel = <T>(
+    prevBuckets: ReadonlyMap<NodeKey, readonly T[]>,
+    activeBatch: Set<NodeKey> | null,
+    hasOtherActive: boolean,
+    mergedMap: Map<NodeKey, readonly T[]>,
+    notify: (changed: readonly NodeKey[]) => void,
+    publishMerged: (keys: Iterable<NodeKey>) => void
+  ) => {
+    if (prevBuckets.size === 0) return;
+    if (activeBatch) {
+      for (const nodeKey of prevBuckets.keys()) activeBatch.add(nodeKey);
+      return;
+    }
+    if (!hasOtherActive) {
+      const changed = Array.from(prevBuckets.keys());
+
+      mergedMap.clear();
+      notify(changed);
+      return;
+    }
+    publishMerged(prevBuckets.keys());
+  };
 
   const mapNativeTextChanges = (
     snapshot: EditorSnapshot,
@@ -2919,28 +2021,33 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       mappedSources.add(state);
 
       for (const [nodeKey, textChanges] of changesByNodeKey) {
-        const previousParts = state.snapshot.partsByOutputKey.get(nodeKey);
+        const previousParts =
+          state.snapshot.marks.partsByOutputKey.get(nodeKey);
 
         if (!previousParts) continue;
         const nextParts = previousParts.map((part) => {
-          const slices = mapDecorationSlicesThroughChanges(
-            part.slices,
+          const items = mapDecorationSlicesThroughChanges(
+            part.items,
             textChanges
           );
 
-          return slices === part.slices ? part : { ...part, slices };
+          return items === part.items ? part : { ...part, items };
         });
 
         if (nextParts.every((part, index) => part === previousParts[index])) {
           continue;
         }
-        const next = freezeSourceBucket(nextParts, snapshot);
+        const next = freezeBucketParts(
+          nextParts,
+          snapshot,
+          EMPTY_DECORATION_SLICES
+        );
 
-        state.snapshot.partsByOutputKey.set(nodeKey, nextParts);
+        state.snapshot.marks.partsByOutputKey.set(nodeKey, nextParts);
         if (next.length === 0) {
-          state.snapshot.bucketsByOutputKey.delete(nodeKey);
+          state.snapshot.marks.bucketsByOutputKey.delete(nodeKey);
         } else {
-          state.snapshot.bucketsByOutputKey.set(nodeKey, next);
+          state.snapshot.marks.bucketsByOutputKey.set(nodeKey, next);
         }
         affectedNodeKeys.add(nodeKey);
       }
@@ -2958,7 +2065,15 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         ? getNativeTextInsertion(textChanges)
         : undefined;
 
-      if (insertion && areAllPopulatedSourcesMapped(nodeKey, mappedSources)) {
+      if (
+        insertion &&
+        sourceStates.every(
+          (state) =>
+            mappedSources.has(state) ||
+            (state.snapshot.marks.bucketsByOutputKey.get(nodeKey)?.length ??
+              0) === 0
+        )
+      ) {
         insertionByNodeKey.set(nodeKey, insertion);
       }
     }
@@ -2982,6 +2097,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       return;
     }
     const keys = state.refreshedKeysAtVersion ?? new Set<NodeKey>();
+
     state.refreshedKeysAtVersion = keys;
     for (const key of nodeKeys) keys.add(key);
   };
@@ -2995,19 +2111,41 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
     if (input.clear) {
       const prevSnapshot = state.snapshot;
-      const prevBuckets = prevSnapshot.bucketsByOutputKey;
-      const prevNodeBuckets = prevSnapshot.nodeDecorationBucketsByOutputKey;
-      const hadStructural = prevSnapshot.hasStructural;
+      const prevBuckets = prevSnapshot.marks.bucketsByOutputKey;
+      const prevNodeBuckets =
+        prevSnapshot.nodeDecorations?.store.bucketsByOutputKey;
+      const hadStructural = prevSnapshot.structural !== null;
 
       state.snapshot = createEmptyCompiledSourceSnapshot<TWidget>(
         snapshot.version
       );
+      markFullCoverage(state, false);
       recordSourceRefreshed(state, snapshot.version, 'all');
-      if (prevBuckets.size > 0) {
-        publishClearedSourceBuckets(state, prevBuckets);
-      }
-      if (prevNodeBuckets.size > 0) {
-        publishClearedSourceNodeDecorations(state, prevNodeBuckets);
+      publishClearedChannel(
+        prevBuckets,
+        activeBatchAffectedNodeKeys,
+        sourceStates.some(
+          (other) =>
+            other !== state && other.snapshot.marks.bucketsByOutputKey.size > 0
+        ),
+        mergedByNodeKey,
+        notifyChangedBuckets,
+        publishMergedBuckets
+      );
+      if (prevNodeBuckets) {
+        publishClearedChannel(
+          prevNodeBuckets,
+          activeBatchAffectedNodeDecorationKeys,
+          sourceStates.some(
+            (other) =>
+              other !== state &&
+              (other.snapshot.nodeDecorations?.store.bucketsByOutputKey.size ??
+                0) > 0
+          ),
+          mergedNodeDecorationsByNodeKey,
+          notifyChangedNodeDecorations,
+          publishMergedNodeDecorations
+        );
       }
       if (hadStructural) publishStructural(snapshot, true);
 
@@ -3023,14 +2161,17 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         state.refreshedAtVersion = -1;
         state.refreshedKeysAtVersion = null;
       }
-      publishMergedBuckets(result.affected);
-      publishMergedNodeDecorations(result.affectedNodeDecorations);
-      if (result.structuralDirty) publishStructural(snapshot, true);
+      publishEffects(
+        result.affected,
+        result.affectedNodeDecorations,
+        result.structuralDirty,
+        snapshot
+      );
 
       return result.ok;
     }
 
-    const result = refreshInputs(state, snapshot, input.nodeKeys);
+    const result = refreshInputsNarrowed(state, snapshot, input.nodeKeys);
 
     if (result.ok) {
       recordSourceRefreshed(state, snapshot.version, input.nodeKeys);
@@ -3038,13 +2179,12 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       state.refreshedAtVersion = -1;
       state.refreshedKeysAtVersion = null;
     }
-    if (result.changes.length > 0) {
-      publishMergedBuckets(result.changes.map(({ nodeKey }) => nodeKey));
-    }
-    if (result.affectedNodeDecorationKeys.size > 0) {
-      publishMergedNodeDecorations(result.affectedNodeDecorationKeys);
-    }
-    if (result.structuralDirty) publishStructural(snapshot, true);
+    publishEffects(
+      result.changedMarkKeys,
+      result.affectedNodeDecorationKeys,
+      result.structuralDirty,
+      snapshot
+    );
 
     return result.ok;
   };
@@ -3057,12 +2197,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     if (!observe || state.cleanup || destroyed || !mounted) return false;
 
     let refreshedSynchronously = false;
-    const initializedFromEmpty =
-      state.snapshot.bucketsByOutputKey.size === 0 &&
-      state.snapshot.nodeDecorationBucketsByOutputKey.size === 0 &&
-      !state.snapshot.hasStructural;
+    const initializedFromEmpty = !stateHasActiveDecorations(state.snapshot);
     const { observationGeneration } = state;
     const startReconcile = reconcileGeneration;
+
     state.faultBoundary.activate();
     const result = state.faultBoundary.run('resolve', () => {
       const cleanup = observe({
@@ -3082,7 +2220,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
           if (
             ok &&
             (isClear || isEmptyRefresh) &&
-            !stateHasActiveDecorations(state.snapshot)
+            !stateHasActiveDecorations(state.snapshot) &&
+            state.deferredInputKeys === null
           ) {
             state.dormant = true;
           }
@@ -3159,31 +2298,41 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   const createState = (
     definition: ExactSource,
     snapshot: EditorSnapshot,
-    inputs?: ReturnType<typeof getInputEntries>,
+    inputs?: readonly SnapshotInputEntry[],
     compile = definition.observe === undefined
   ) => {
     const state: DecorationSourceState<E, TWidget> = {
       cleanup: null,
+      deferredInputKeys: null,
       definition,
       dormant: false,
+      evaluatedVisibleTopKeys: null,
       faultBoundary: createDecorationSourceFaultBoundary({
         id: definition.id,
       }),
       generation: 0,
+      needsFullScanWhenUnnarrowed: false,
       observationGeneration: 0,
       refreshedAtVersion: -1,
       refreshedKeysAtVersion: null,
       snapshot: createEmptyCompiledSourceSnapshot<TWidget>(),
     };
-    const compiled = compile ? compileAll(state, snapshot, inputs) : null;
 
-    if (compiled) state.snapshot = compiled;
+    if (compile) {
+      const narrowed = inputs === undefined && visibleNodeKeys !== null;
+      const compiled = compileAll(state, snapshot, inputs);
+
+      if (compiled) {
+        state.snapshot = compiled;
+        markFullCoverage(state, narrowed);
+      }
+    }
 
     return state;
   };
 
   const initialSnapshot = editorGetSnapshot(runtimeEditor);
-  let initialInputs: ReturnType<typeof getInputEntries> | undefined;
+  let initialInputs: readonly SnapshotInputEntry[] | undefined;
 
   sourceStates = initialSources.map((source) =>
     createState(
@@ -3199,7 +2348,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   const initialMergedBuckets = new Map<NodeKey, DecorationSlice[]>();
 
   for (const state of sourceStates) {
-    for (const [nodeKey, bucket] of state.snapshot.bucketsByOutputKey) {
+    for (const [nodeKey, bucket] of state.snapshot.marks.bucketsByOutputKey) {
       const merged = initialMergedBuckets.get(nodeKey) ?? [];
 
       merged.push(...bucket);
@@ -3212,19 +2361,42 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   const initialNodeDecorationKeys = new Set<NodeKey>();
 
   for (const state of sourceStates) {
-    for (const nodeKey of state.snapshot.nodeDecorationBucketsByOutputKey.keys()) {
+    if (!state.snapshot.nodeDecorations) continue;
+    for (const nodeKey of state.snapshot.nodeDecorations.store.bucketsByOutputKey.keys()) {
       initialNodeDecorationKeys.add(nodeKey);
     }
   }
   if (initialNodeDecorationKeys.size > 0) {
     publishMergedNodeDecorations(initialNodeDecorationKeys);
   }
-  if (sourceStates.some((state) => state.snapshot.hasStructural)) {
-    arbitratedStructural = recomputeArbitratedStructural(initialSnapshot);
+  if (sourceStates.some((state) => state.snapshot.structural !== null)) {
+    ensureStructuralEngine().recompute(
+      sourceStates.map((state) => state.snapshot.structural),
+      initialSnapshot,
+      readerPublicRoot
+    );
   }
-  if (initialMergedBuckets.size > 0 || arbitratedStructural.hasAnyStructural) {
+  if (
+    initialMergedBuckets.size > 0 ||
+    getArbitratedStructural().hasAnyStructural
+  ) {
     version += 1;
   }
+
+  const collectSourceBucketKeys = (
+    state: DecorationSourceState<E, TWidget>,
+    markTarget: Set<NodeKey>,
+    nodeTarget: Set<NodeKey>
+  ) => {
+    for (const nodeKey of state.snapshot.marks.bucketsByOutputKey.keys()) {
+      markTarget.add(nodeKey);
+    }
+    if (state.snapshot.nodeDecorations) {
+      for (const nodeKey of state.snapshot.nodeDecorations.store.bucketsByOutputKey.keys()) {
+        nodeTarget.add(nodeKey);
+      }
+    }
+  };
 
   const reconcileSources = (nextSources: readonly ExactSource[]) => {
     validateDecorationSources(nextSources);
@@ -3232,8 +2404,14 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     const currentReconcile = reconcileGeneration;
 
     const snapshot = editorGetSnapshot(runtimeEditor);
-    let inputs: ReturnType<typeof getInputEntries> | undefined;
-    const getInputs = () => (inputs ??= getInputEntries(snapshot));
+    let fullInputs: readonly SnapshotInputEntry[] | undefined;
+    const getInputsFor = (state?: DecorationSourceState<E, TWidget>) => {
+      if (visibleNodeKeys !== null && (!state || !state.snapshot.structural)) {
+        return undefined;
+      }
+
+      return (fullInputs ??= getInputEntries(snapshot));
+    };
     const previousStates = new Map(
       sourceStates.map((state) => [state.definition.id, state])
     );
@@ -3247,7 +2425,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         const created = createState(
           definition,
           snapshot,
-          definition.observe ? undefined : getInputs()
+          definition.observe ? undefined : getInputsFor()
         );
 
         if (mounted && definition.observe) {
@@ -3258,20 +2436,17 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
             created.cleanup &&
             !refreshedSynchronously
           ) {
-            const refreshed = refreshAll(created, snapshot, getInputs());
+            const refreshed = refreshAll(
+              created,
+              snapshot,
+              getInputsFor(created)
+            );
 
             if (refreshed.ok) prunePendingSourceKeys(created, 'all');
           }
         }
 
-        created.snapshot.bucketsByOutputKey.forEach((_bucket, nodeKey) => {
-          affected.add(nodeKey);
-        });
-        created.snapshot.nodeDecorationBucketsByOutputKey.forEach(
-          (_bucket, nodeKey) => {
-            affectedNodeDecorations.add(nodeKey);
-          }
-        );
+        collectSourceBucketKeys(created, affected, affectedNodeDecorations);
 
         return created;
       }
@@ -3297,7 +2472,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         (!definition.observe || (mounted && current.cleanup)) &&
         !refreshedSynchronously
       ) {
-        const refreshed = refreshAll(current, snapshot, getInputs());
+        const refreshed = refreshAll(current, snapshot, getInputsFor(current));
 
         if (refreshed.ok) {
           prunePendingSourceKeys(current, 'all');
@@ -3307,12 +2482,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
             for (const enclosing of frames) enclosing.covered = 'all';
           }
         }
-        refreshed.affected.forEach((nodeKey) => {
-          affected.add(nodeKey);
-        });
-        refreshed.affectedNodeDecorations.forEach((nodeKey) => {
-          affectedNodeDecorations.add(nodeKey);
-        });
+        refreshed.affected.forEach((nodeKey) => affected.add(nodeKey));
+        refreshed.affectedNodeDecorations.forEach((nodeKey) =>
+          affectedNodeDecorations.add(nodeKey)
+        );
       }
 
       return current;
@@ -3329,14 +2502,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     previousStates.forEach((state) => {
       stopObservation(state);
       pendingRefresh?.sources.delete(state);
-      state.snapshot.bucketsByOutputKey.forEach((_bucket, nodeKey) => {
-        affected.add(nodeKey);
-      });
-      state.snapshot.nodeDecorationBucketsByOutputKey.forEach(
-        (_bucket, nodeKey) => {
-          affectedNodeDecorations.add(nodeKey);
-        }
-      );
+      collectSourceBucketKeys(state, affected, affectedNodeDecorations);
     });
     sourceStates = nextStates;
     metrics.sourceCount = sourceStates.length;
@@ -3351,21 +2517,12 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       mergedNodeDecorationsByNodeKey.forEach((_bucket, nodeKey) =>
         affectedNodeDecorations.add(nodeKey)
       );
-      sourceStates.forEach((state) => {
-        state.snapshot.bucketsByOutputKey.forEach((_bucket, nodeKey) => {
-          affected.add(nodeKey);
-        });
-        state.snapshot.nodeDecorationBucketsByOutputKey.forEach(
-          (_bucket, nodeKey) => {
-            affectedNodeDecorations.add(nodeKey);
-          }
-        );
-      });
+      sourceStates.forEach((state) =>
+        collectSourceBucketKeys(state, affected, affectedNodeDecorations)
+      );
     }
 
-    publishMergedBuckets(affected);
-    publishMergedNodeDecorations(affectedNodeDecorations);
-    publishStructural(snapshot, true);
+    publishEffects(affected, affectedNodeDecorations, true, snapshot);
   };
 
   const reconcileAllSources = () =>
@@ -3373,6 +2530,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
   let pendingRefresh:
     | {
+        snapshot: EditorSnapshot;
         sources: Map<
           DecorationSourceState<E, TWidget>,
           {
@@ -3380,7 +2538,6 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
             inputKeys: Set<NodeKey> | null;
           }
         >;
-        snapshot: EditorSnapshot;
         startedAt: number;
         structuralDirty?: boolean;
       }
@@ -3463,11 +2620,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         : activeFlushRequest && activePendingFlush
           ? activePendingFlush.startedAt
           : undefined;
+
     state.generation += 1;
     const { generation } = state;
 
-    // Keep prior deferred typing keys and in-flight flush entries aligned with
-    // this generation so an observer push on other keys cannot drop them.
     if (priorRequest && priorPending) {
       priorPending.sources.set(state, {
         generation,
@@ -3483,6 +2639,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
     const frame = createObserverFrame();
     const frames = activeObserverFrames.get(state) ?? [];
+
     frames.push(frame);
     activeObserverFrames.set(state, frames);
 
@@ -3595,14 +2752,14 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
               affectedNodeDecorationKeys.add(nodeKey);
             }
           } else {
-            const result = refreshInputs(state, readSnapshot, [
+            const result = refreshInputsNarrowed(state, readSnapshot, [
               ...request.inputKeys,
             ]);
 
             ({ ok } = result);
             if (result.structuralDirty) activeBatchStructuralDirty = true;
-            for (const change of result.changes) {
-              affectedNodeKeys.add(change.nodeKey);
+            for (const nodeKey of result.changedMarkKeys) {
+              affectedNodeKeys.add(nodeKey);
             }
             for (const nodeKey of result.affectedNodeDecorationKeys) {
               affectedNodeDecorationKeys.add(nodeKey);
@@ -3646,18 +2803,18 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       const shouldPublishStructural =
         snapshotCurrent &&
         (activeBatchStructuralDirty || Boolean(pending.structuralDirty));
+
       activePendingFlush = previousFlush;
       activeBatchAffectedNodeKeys = previousBatch;
       activeBatchAffectedNodeDecorationKeys = previousNodeDecorationBatch;
       activeBatchStructuralDirty = false;
-      if (!destroyed && affectedNodeKeys.size > 0) {
-        publishMergedBuckets(affectedNodeKeys);
-      }
-      if (!destroyed && affectedNodeDecorationKeys.size > 0) {
-        publishMergedNodeDecorations(affectedNodeDecorationKeys);
-      }
-      if (!destroyed && shouldPublishStructural) {
-        publishStructural(pending.snapshot, true);
+      if (!destroyed) {
+        publishEffects(
+          affectedNodeKeys,
+          affectedNodeDecorationKeys,
+          shouldPublishStructural,
+          pending.snapshot
+        );
       }
     }
   };
@@ -3761,68 +2918,134 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     snapshot: EditorSnapshot,
     baseKeys: readonly NodeKey[]
   ): readonly NodeKey[] => {
-    const snap = state.snapshot;
+    const { nodeDecorations, structural } = state.snapshot;
 
-    if (!snap.hasStructural && !snap.hasNodeDecorations) return baseKeys;
+    if (!structural && !nodeDecorations) return baseKeys;
     let expanded: Set<NodeKey> | undefined;
     const addKey = (key: NodeKey) => {
       expanded ??= new Set(baseKeys);
       expanded.add(key);
     };
 
-    for (const key of baseKeys) {
-      const reverseOwners = snap.reverseDepsByNodeKey.get(key);
-
-      if (reverseOwners) {
-        for (const owner of reverseOwners) addKey(owner);
-      }
-      const nodeReverseOwners = snap.nodeReverseDepsByNodeKey.get(key);
-
-      if (nodeReverseOwners) {
-        for (const owner of nodeReverseOwners) addKey(owner);
-      }
+    if (structural) {
+      expandStructuralReverseDeps(
+        structural,
+        change,
+        snapshot,
+        readerPublicRoot,
+        baseKeys,
+        addKey
+      );
     }
-    if (change.changed.hasAny('structure')) {
-      for (const [depKey, owners] of snap.reverseDepsByNodeKey) {
-        if (!snapshot.index.pathOf(depKey)) {
+    if (nodeDecorations) {
+      for (const key of baseKeys) {
+        const owners = nodeDecorations.reverseDeps.byDep.get(key);
+
+        if (owners) {
           for (const owner of owners) addKey(owner);
         }
       }
-      for (const [depKey, owners] of snap.nodeReverseDepsByNodeKey) {
-        if (!snapshot.index.pathOf(depKey)) {
-          for (const owner of owners) addKey(owner);
-        }
-      }
-      const rootFolds = snap.containerFoldInputs.get(ROOT_CONTAINER_KEY);
-
-      if (rootFolds) {
-        for (const owner of rootFolds) addKey(owner);
-      }
-      for (const changedKey of change.changed.nodeKeys(
-        'node',
-        readerPublicRoot
-      )) {
-        const containerOwners = snap.containerFoldInputs.get(changedKey);
-
-        if (containerOwners) {
-          for (const owner of containerOwners) addKey(owner);
-        }
-        const path = snapshot.index.pathOf(changedKey);
-
-        if (path && path.length > 1) {
-          const parentKey = snapshot.index.keyAt(path.slice(0, -1));
-          const parentOwners = parentKey
-            ? snap.containerFoldInputs.get(parentKey)
-            : undefined;
-
-          if (parentOwners) {
-            for (const owner of parentOwners) addKey(owner);
+      if (change.changed.hasAny('structure')) {
+        for (const [depKey, owners] of nodeDecorations.reverseDeps.byDep) {
+          if (!snapshot.index.pathOf(depKey)) {
+            for (const owner of owners) addKey(owner);
           }
         }
       }
     }
 
     return expanded ? [...expanded] : baseKeys;
+  };
+
+  const flushVisibleScopeUpdate = (nextKeys: ReadonlySet<NodeKey> | null) => {
+    const snapshot = editorGetSnapshot(runtimeEditor);
+    const affectedMarks = new Set<NodeKey>();
+    const affectedNodes = new Set<NodeKey>();
+    let structuralDirty = false;
+
+    if (nextKeys === null) {
+      for (const state of sourceStates) {
+        if (state.needsFullScanWhenUnnarrowed) {
+          const refreshed = refreshAll(state, snapshot);
+
+          if (refreshed.structuralDirty) structuralDirty = true;
+          for (const key of refreshed.affected) affectedMarks.add(key);
+          for (const key of refreshed.affectedNodeDecorations) {
+            affectedNodes.add(key);
+          }
+        } else if (
+          state.deferredInputKeys &&
+          state.deferredInputKeys.size > 0
+        ) {
+          const deferred = [...state.deferredInputKeys];
+
+          state.deferredInputKeys = null;
+          const refreshed = refreshInputs(state, snapshot, deferred);
+
+          if (refreshed.structuralDirty) structuralDirty = true;
+          for (const key of refreshed.changedMarkKeys) affectedMarks.add(key);
+          for (const key of refreshed.affectedNodeDecorationKeys) {
+            affectedNodes.add(key);
+          }
+        }
+      }
+    } else {
+      let visibleSet: ReadonlySet<NodeKey> | null = null;
+
+      for (const state of sourceStates) {
+        if (
+          state.dormant &&
+          !state.needsFullScanWhenUnnarrowed &&
+          !state.deferredInputKeys
+        ) {
+          continue;
+        }
+        const toEvaluate = new Set<NodeKey>();
+
+        if (state.needsFullScanWhenUnnarrowed) {
+          const evaluated = state.evaluatedVisibleTopKeys ?? new Set<NodeKey>();
+
+          state.evaluatedVisibleTopKeys = evaluated;
+          for (const topKey of nextKeys) {
+            if (evaluated.has(topKey)) continue;
+            evaluated.add(topKey);
+            visitSubtreeEntries(snapshot, topKey, toEvaluate);
+          }
+        }
+        if (state.deferredInputKeys && state.deferredInputKeys.size > 0) {
+          visibleSet ??= getVisibleScope(snapshot, nextKeys).inputKeySet;
+          if (state.deferredInputKeys.size <= visibleSet.size) {
+            for (const key of state.deferredInputKeys) {
+              if (visibleSet.has(key)) {
+                toEvaluate.add(key);
+                state.deferredInputKeys.delete(key);
+              }
+            }
+          } else {
+            for (const key of visibleSet) {
+              if (state.deferredInputKeys.has(key)) {
+                toEvaluate.add(key);
+                state.deferredInputKeys.delete(key);
+              }
+            }
+          }
+          if (state.deferredInputKeys.size === 0) {
+            state.deferredInputKeys = null;
+          }
+        }
+        if (toEvaluate.size === 0) continue;
+
+        const refreshed = refreshInputs(state, snapshot, [...toEvaluate]);
+
+        if (refreshed.structuralDirty) structuralDirty = true;
+        for (const key of refreshed.changedMarkKeys) affectedMarks.add(key);
+        for (const key of refreshed.affectedNodeDecorationKeys) {
+          affectedNodes.add(key);
+        }
+      }
+    }
+
+    publishEffects(affectedMarks, affectedNodes, structuralDirty, snapshot);
   };
 
   const manager: PliteDecorationManager<E, TWidget> = {
@@ -3839,28 +3062,28 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       sourceStates.forEach(stopObservation);
       sourceStates = [];
       listeners.clear();
+      allNodeDecorationListeners.clear();
       mutationBatchers.clear();
-      listenersByNodeKey.clear();
-      nodeDecorationListenersByNodeKey.clear();
-      textStructuralListenersByNodeKey.clear();
-      blockListenersByContainerKey.clear();
-      structuralListeners.clear();
-      structuralPresenceListeners.clear();
+      markListeners.clear();
+      nodeDecorationListeners.clear();
       ownerSourcesListeners.clear();
       mergedByNodeKey.clear();
       mergedNodeDecorationsByNodeKey.clear();
-      arbitratedStructural = EMPTY_ARBITRATED_STRUCTURAL;
+      structuralEngine?.clear();
+      structuralEngine = null;
+      visibleNodeKeys = null;
+      cachedVisibleScope = null;
       metrics.downstreamNodeSubscriptionCount = 0;
       metrics.sourceCount = 0;
     },
-    getAtomicIntervals: () => arbitratedStructural.atomicIntervals,
+    getAtomicIntervals: () => getArbitratedStructural().atomicIntervals,
     getBlockDecorationsSnapshot(containerKey) {
       return (
-        arbitratedStructural.blockByContainerKey.get(containerKey) ??
+        getArbitratedStructural().blockByContainerKey.get(containerKey) ??
         EMPTY_CONTAINER_BLOCK_DECORATIONS
       );
     },
-    getBlockFolds: () => arbitratedStructural.blockFolds,
+    getBlockFolds: () => getArbitratedStructural().blockFolds,
     getMetrics() {
       return Object.freeze({ ...metrics });
     },
@@ -3875,78 +3098,22 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       return mergedByNodeKey.get(nodeKey) ?? EMPTY_DECORATION_SLICES;
     },
     getOwnerSources: () => ownerSources,
+    getStructuralTextKeys: () => getArbitratedStructural().structuralTextKeys,
     getTextStructuralSnapshot(nodeKey) {
       return (
-        arbitratedStructural.textByNodeKey.get(nodeKey) ??
+        getArbitratedStructural().textByNodeKey.get(nodeKey) ??
         EMPTY_TEXT_STRUCTURAL_DECORATIONS
       );
     },
     getVersion: () => version,
-    hasReplacedRange(range) {
-      if (arbitratedStructural.inlineReplaceRanges.length === 0) {
-        return false;
-      }
-      const readerRange = getReaderRange(range, readerRoot);
-
-      if (!readerRange) return false;
-      const [start, end] = RangeApi.edges(readerRange);
-
-      for (const replaceRange of arbitratedStructural.inlineReplaceRanges) {
-        const repStart =
-          replaceRange.start.root !== undefined
-            ? {
-                offset: replaceRange.start.offset,
-                path: replaceRange.start.path,
-              }
-            : replaceRange.start;
-        const repEnd =
-          replaceRange.end.root !== undefined
-            ? { offset: replaceRange.end.offset, path: replaceRange.end.path }
-            : replaceRange.end;
-
-        if (
-          PointApi.compare(start, repEnd) < 0 &&
-          PointApi.compare(repStart, end) < 0
-        ) {
-          return true;
-        }
-      }
-
-      return false;
-    },
-    getStructuralTextKeys: () => arbitratedStructural.structuralTextKeys,
-    hasNonRootWidgetStructuralDecorations: (options) => {
-      if (!arbitratedStructural.hasAnyStructural) return false;
-      if (arbitratedStructural.blockFolds.length > 0) {
-        return true;
-      }
-      if (
-        !options?.allowTextStructural &&
-        (arbitratedStructural.structuralTextKeys.size > 0 ||
-          arbitratedStructural.inlineReplaceRanges.length > 0)
-      ) {
-        return true;
-      }
-      for (const [
-        containerKey,
-        container,
-      ] of arbitratedStructural.blockByContainerKey) {
-        if (container.folds.length > 0) return true;
-        if (
-          (options?.allowRootBlockWidgets === false ||
-            containerKey !== ROOT_CONTAINER_KEY) &&
-          container.widgetsByTargetKey.size > 0
-        ) {
-          return true;
-        }
-      }
-
-      return false;
-    },
+    hasNonRootWidgetStructuralDecorations: (options) =>
+      structuralEngine?.hasNonRootWidgetStructuralDecorations(options) ?? false,
+    hasReplacedRange: (range) =>
+      structuralEngine?.hasReplacedRange(range, readerRoot) ?? false,
     hasSources: () => sourceStates.length > 0,
-    hasStructuralDecorations: () => arbitratedStructural.hasAnyStructural,
+    hasStructuralDecorations: () => getArbitratedStructural().hasAnyStructural,
     hasTextStructuralDecoration: (nodeKey) =>
-      arbitratedStructural.structuralTextKeys.has(nodeKey),
+      getArbitratedStructural().structuralTextKeys.has(nodeKey),
     mount() {
       if (destroyed) return () => {};
       if (!mounted) {
@@ -3960,9 +3127,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
               if (activePendingFlush) activePendingFlush.snapshot = snapshot;
               return;
             }
-            if (sourceStates.length === 0) {
-              return;
-            }
+            if (sourceStates.length === 0) return;
 
             let activeStates: Array<DecorationSourceState<E, TWidget>> | null =
               null;
@@ -3970,14 +3135,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
             for (const state of sourceStates) {
               if (
                 stateHasActiveDecorations(state.snapshot) ||
+                state.deferredInputKeys !== null ||
                 (!state.dormant && !isIdleDecorationSource(state.definition))
               ) {
                 (activeStates ??= []).push(state);
               }
             }
-            if (!activeStates) {
-              return;
-            }
+            if (!activeStates) return;
 
             let contentInputKeys = getCommitDecorationContentKeys(
               change,
@@ -4105,11 +3269,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
               if (state.refreshedAtVersion === snapshot.version) {
                 const refreshedKeys = state.refreshedKeysAtVersion;
+
                 if (refreshedKeys === 'all') continue;
                 if (stateKeys !== undefined && refreshedKeys) {
                   const remaining = stateKeys.filter(
                     (key) => !refreshedKeys.has(key)
                   );
+
                   if (remaining.length === 0) continue;
                   queueSourceRefresh(snapshot, [state], remaining);
                   continue;
@@ -4117,9 +3283,11 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
               }
               queueSourceRefresh(snapshot, [state], stateKeys);
             }
+            const arbitrated = getArbitratedStructural();
+
             if (
               pendingRefresh &&
-              arbitratedStructural.hasAnyStructural &&
+              arbitrated.hasAnyStructural &&
               change.changed.hasAny('structure')
             ) {
               pendingRefresh.structuralDirty = true;
@@ -4137,20 +3305,18 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
                 readerPublicRoot
               );
               const touchesEditedStructural =
-                textKeys.some(
-                  (key) =>
-                    arbitratedStructural.structuralTextKeys.has(key) ||
-                    arbitratedStructural.foldedNodeKeys.has(key)
-                ) ||
+                (arbitrated.hasAnyStructural &&
+                  textKeys.some(
+                    (key) =>
+                      arbitrated.structuralTextKeys.has(key) ||
+                      arbitrated.foldedNodeKeys.has(key)
+                  )) ||
                 sourceStates.some(
                   (state) =>
-                    state.snapshot.hasStructural &&
-                    textKeys.some(
-                      (key) =>
-                        state.snapshot.inlineWidgetsByInputKey.has(key) ||
-                        state.snapshot.inlineReplacesByInputKey.has(key) ||
-                        state.snapshot.atomicRangesByInputKey.has(key) ||
-                        state.snapshot.reverseDepsByNodeKey.has(key)
+                    state.snapshot.structural !== null &&
+                    touchesStructuralTextKeys(
+                      state.snapshot.structural,
+                      textKeys
                     )
                 );
 
@@ -4186,34 +3352,37 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
           refreshOnMount ||
           snapshot.version !== lastEditorVersion ||
           rootNodesOf(snapshot, 'children') !== lastEditorChildren;
+
         refreshOnMount = false;
         lastEditorVersion = snapshot.version;
         lastEditorChildren = rootNodesOf(snapshot, 'children');
-        let inputs: ReturnType<typeof getInputEntries> | undefined;
-        const getInputs = () => (inputs ??= getInputEntries(snapshot));
+        let fullInputs: readonly SnapshotInputEntry[] | undefined;
         let structuralDirty = false;
 
         sourceStates.forEach((state) => {
           const refreshedSynchronously = startObservation(state);
-          if (!state.cleanup && !editorChangedBeforeObservation) return;
-          if (refreshedSynchronously && !editorChangedBeforeObservation) {
-            return;
-          }
 
-          const refreshed = refreshAll(state, snapshot, getInputs());
+          if (!state.cleanup && !editorChangedBeforeObservation) return;
+          if (refreshedSynchronously && !editorChangedBeforeObservation) return;
+
+          const explicitInputs = canNarrowState(state)
+            ? undefined
+            : (fullInputs ??= getInputEntries(snapshot));
+          const refreshed = refreshAll(state, snapshot, explicitInputs);
 
           if (refreshed.ok) prunePendingSourceKeys(state, 'all');
           if (refreshed.structuralDirty) structuralDirty = true;
-          refreshed.affected.forEach((nodeKey) => {
-            affected.add(nodeKey);
-          });
-          refreshed.affectedNodeDecorations.forEach((nodeKey) => {
-            affectedNodeDecorations.add(nodeKey);
-          });
+          refreshed.affected.forEach((nodeKey) => affected.add(nodeKey));
+          refreshed.affectedNodeDecorations.forEach((nodeKey) =>
+            affectedNodeDecorations.add(nodeKey)
+          );
         });
-        publishMergedBuckets(affected);
-        publishMergedNodeDecorations(affectedNodeDecorations);
-        if (structuralDirty) publishStructural(snapshot, true);
+        publishEffects(
+          affected,
+          affectedNodeDecorations,
+          structuralDirty,
+          snapshot
+        );
       }
 
       let active = true;
@@ -4239,14 +3408,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         listener();
       }
     },
-    registerMutationBatcher(batcher) {
-      if (destroyed) return () => {};
-      mutationBatchers.add(batcher);
-
-      return () => {
-        mutationBatchers.delete(batcher);
-      };
-    },
+    registerMutationBatcher: (batcher) =>
+      subscribeSet(mutationBatchers, batcher),
     registerSource(source) {
       if (destroyed) return () => {};
 
@@ -4279,149 +3442,48 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       providerSources = nextSources;
       reconcileAllSources();
     },
-    subscribe(listener) {
-      if (destroyed) return () => {};
-
-      listeners.add(listener);
-
-      return () => listeners.delete(listener);
+    setVisibleNodeKeys(nextKeys) {
+      if (destroyed) return;
+      if (areNodeKeySetsEqual(visibleNodeKeys, nextKeys)) return;
+      visibleNodeKeys = nextKeys;
+      cachedVisibleScope = null;
+      if (!mounted) return;
+      flushVisibleScopeUpdate(nextKeys);
     },
-    subscribeOwnerSources(listener) {
-      if (destroyed) return () => {};
-
-      ownerSourcesListeners.add(listener);
-
-      return () => ownerSourcesListeners.delete(listener);
-    },
-    subscribeBlockContainer(containerKey, listener) {
-      if (destroyed) return () => {};
-
-      const containerListeners =
-        blockListenersByContainerKey.get(containerKey) ?? new Set();
-
-      containerListeners.add(listener);
-      blockListenersByContainerKey.set(containerKey, containerListeners);
-      let active = true;
-
-      return () => {
-        if (!active) return;
-
-        active = false;
-        containerListeners.delete(listener);
-        if (containerListeners.size === 0) {
-          blockListenersByContainerKey.delete(containerKey);
-        }
-      };
-    },
-    subscribeAllNodeDecorations(listener) {
-      if (destroyed) return () => {};
-      allNodeDecorationListeners.add(listener);
-
-      return () => {
-        allNodeDecorationListeners.delete(listener);
-      };
-    },
-    subscribeNodeDecorations(nodeKey, listener) {
-      if (destroyed) return () => {};
-
-      const existing = nodeDecorationListenersByNodeKey.get(nodeKey);
-
-      if (!existing) {
-        nodeDecorationListenersByNodeKey.set(nodeKey, listener);
-      } else if (typeof existing === 'function') {
-        if (existing !== listener) {
-          nodeDecorationListenersByNodeKey.set(
-            nodeKey,
-            new Set([existing, listener])
-          );
-        }
-      } else {
-        existing.add(listener);
-      }
-      let active = true;
-
-      return () => {
-        if (!active) return;
-
-        active = false;
-        const current = nodeDecorationListenersByNodeKey.get(nodeKey);
-
-        if (current === listener) {
-          nodeDecorationListenersByNodeKey.delete(nodeKey);
-        } else if (current && typeof current !== 'function') {
-          current.delete(listener);
-          if (current.size === 0) {
-            nodeDecorationListenersByNodeKey.delete(nodeKey);
-          }
-        }
-      };
-    },
-    subscribeNodeKey(nodeKey, listener) {
-      if (destroyed) return () => {};
-
-      const existing = listenersByNodeKey.get(nodeKey);
-
-      if (!existing) {
-        listenersByNodeKey.set(nodeKey, listener);
-      } else if (typeof existing === 'function') {
-        if (existing !== listener) {
-          listenersByNodeKey.set(nodeKey, new Set([existing, listener]));
-        }
-      } else {
-        existing.add(listener);
-      }
-      metrics.downstreamNodeSubscriptionCount += 1;
-      let active = true;
-
-      return () => {
-        if (!active) return;
-
-        active = false;
-        metrics.downstreamNodeSubscriptionCount -= 1;
-        const current = listenersByNodeKey.get(nodeKey);
-
-        if (current === listener) {
-          listenersByNodeKey.delete(nodeKey);
-        } else if (current && typeof current !== 'function') {
-          current.delete(listener);
-          if (current.size === 0) listenersByNodeKey.delete(nodeKey);
-        }
-      };
-    },
-    subscribeStructural(listener) {
-      if (destroyed) return () => {};
-
-      structuralListeners.add(listener);
-
-      return () => structuralListeners.delete(listener);
-    },
-    subscribeStructuralPresence(listener) {
-      if (destroyed) return () => {};
-
-      structuralPresenceListeners.add(listener);
-
-      return () => structuralPresenceListeners.delete(listener);
-    },
-    subscribeTextStructural(nodeKey, listener) {
-      if (destroyed) return () => {};
-
-      const nodeListeners =
-        textStructuralListenersByNodeKey.get(nodeKey) ?? new Set();
-
-      nodeListeners.add(listener);
-      textStructuralListenersByNodeKey.set(nodeKey, nodeListeners);
-      let active = true;
-
-      return () => {
-        if (!active) return;
-
-        active = false;
-        nodeListeners.delete(listener);
-        if (nodeListeners.size === 0) {
-          textStructuralListenersByNodeKey.delete(nodeKey);
-        }
-      };
-    },
+    subscribe: (listener) => subscribeSet(listeners, listener),
+    subscribeAllNodeDecorations: (listener) =>
+      subscribeSet(allNodeDecorationListeners, listener),
+    subscribeBlockContainer: (containerKey, listener) =>
+      destroyed
+        ? () => {}
+        : ensureStructuralEngine().subscribeBlockContainer(
+            containerKey,
+            listener
+          ),
+    subscribeNodeDecorations: (nodeKey, listener) =>
+      destroyed
+        ? () => {}
+        : nodeDecorationListeners.subscribe(nodeKey, listener),
+    subscribeNodeKey: (nodeKey, listener) =>
+      destroyed
+        ? () => {}
+        : markListeners.subscribe(nodeKey, listener, (delta) => {
+            metrics.downstreamNodeSubscriptionCount += delta;
+          }),
+    subscribeOwnerSources: (listener) =>
+      subscribeSet(ownerSourcesListeners, listener),
+    subscribeStructural: (listener) =>
+      destroyed
+        ? () => {}
+        : ensureStructuralEngine().subscribeStructural(listener),
+    subscribeStructuralPresence: (listener) =>
+      destroyed
+        ? () => {}
+        : ensureStructuralEngine().subscribeStructuralPresence(listener),
+    subscribeTextStructural: (nodeKey, listener) =>
+      destroyed
+        ? () => {}
+        : ensureStructuralEngine().subscribeTextStructural(nodeKey, listener),
   };
 
   return manager;
