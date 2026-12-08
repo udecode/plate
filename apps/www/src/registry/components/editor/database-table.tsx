@@ -64,8 +64,18 @@ import {
   repairCell,
   repairRange,
   startCell,
-  TABLE_PAGE_SIZE,
 } from 'platejs/database';
+import { isComposingKeyEvent } from 'platejs/dom';
+import {
+  type GridCellCoord,
+  type GridCellDOMProps,
+  type GridMissingRange,
+  type GridRowDOMProps,
+  type GridSpacerDOMProps,
+  type GridTrackInput,
+  type GridTrackSegment,
+  useGridWindow,
+} from 'platejs/react/virtualized';
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -125,7 +135,7 @@ const GUTTER_WIDTH = 'w-6 sm:w-15';
 const TITLE_LEFT = 'left-6 sm:left-15';
 
 const cellClassName =
-  'border-border border-b border-r px-2 py-1.5 align-top break-words';
+  'border-border border-b border-r px-2 py-1.5 align-top break-words scroll-mt-10';
 const focusRing =
   'outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset';
 const inputClassName =
@@ -247,7 +257,7 @@ function SelectPicker({
         onKeyDown={(event) => {
           event.stopPropagation();
 
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) {
+          if (event.key !== 'Enter' || isComposingKeyEvent(event)) {
             return;
           }
 
@@ -280,7 +290,7 @@ function SelectPicker({
                 }
                 onKeyDown={(event) => {
                   event.stopPropagation();
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
                     event.preventDefault();
                     commitOptionEdit();
                   } else if (event.key === 'Escape') {
@@ -469,7 +479,7 @@ export function SelectCell({
           ) {
             return;
           }
-          if (event.key === 'Tab' && !event.nativeEvent.isComposing) {
+          if (event.key === 'Tab' && !isComposingKeyEvent(event)) {
             event.preventDefault();
             onClose(event.shiftKey ? 'left' : 'right');
           } else {
@@ -1134,15 +1144,54 @@ export const isTyping = (target: EventTarget | null) =>
     target.closest('[contenteditable]')?.getAttribute('contenteditable') ===
       'true');
 
-const focusCell = (table: HTMLTableElement | null, cell: GridCell) => {
+const DEFAULT_ROW_HEIGHT = 37;
+const DEFAULT_COL_WIDTH = 160;
+const ROW_OVERSCAN = 4;
+const COL_OVERSCAN = 2;
+const HEADER_ROW_KEY = '__database_header__' as GridTrackInput['key'];
+
+const toTrackKey = (id: string): GridTrackInput['key'] =>
+  id as GridTrackInput['key'];
+
+type GridCellAriaProps = Pick<
+  GridCellDOMProps,
+  | 'aria-colindex'
+  | 'aria-colspan'
+  | 'aria-rowindex'
+  | 'aria-rowspan'
+  | 'data-editor-grid-cell'
+>;
+
+const pickGridCellAriaProps = (props: GridCellDOMProps): GridCellAriaProps => ({
+  ...(props['aria-colindex'] !== undefined
+    ? { 'aria-colindex': props['aria-colindex'] }
+    : {}),
+  ...(props['aria-colspan'] !== undefined
+    ? { 'aria-colspan': props['aria-colspan'] }
+    : {}),
+  ...(props['aria-rowindex'] !== undefined
+    ? { 'aria-rowindex': props['aria-rowindex'] }
+    : {}),
+  ...(props['aria-rowspan'] !== undefined
+    ? { 'aria-rowspan': props['aria-rowspan'] }
+    : {}),
+  'data-editor-grid-cell': props['data-editor-grid-cell'],
+});
+
+const focusCell = (
+  table: HTMLTableElement | null,
+  cell: GridCell,
+  preventScroll = false
+) => {
   const element = table?.querySelector<HTMLElement>(
     `[data-row="${CSS.escape(cell.rowId ?? '')}"][data-column="${CSS.escape(
       cell.columnId
     )}"]`
   );
 
-  if (element) element.focus();
-  else {
+  if (element) {
+    element.focus(preventScroll ? { preventScroll: true } : undefined);
+  } else {
     const database = table?.closest('[data-database-boundary]');
     const fallback =
       database?.querySelector<HTMLElement>('[data-database-add]') ??
@@ -1230,11 +1279,16 @@ const MAX_BULK_DUPLICATE = 20;
 const MAX_BULK_ARCHIVE = 100;
 
 function TableRow({
+  autofill,
   canReorder,
+  colSegments,
   cursorColumnId,
   dropPosition,
   edit,
   editing,
+  getCellAriaProps,
+  getColSpacerProps,
+  gridRowIndex,
   hasRowSelection,
   isRowSelected,
   onArchive,
@@ -1254,19 +1308,21 @@ function TableRow({
   people,
   properties,
   row,
-  rowIndex,
   rowMenuOpen,
+  rowProps,
   selectedFrom,
   selectedTo,
-  autofill,
 }: {
   autofill: DatabaseAutofill;
-  people?: readonly DatabasePerson[];
   canReorder: boolean;
+  colSegments: readonly GridTrackSegment[];
   cursorColumnId: string | null;
   dropPosition: 'above' | 'below' | null;
   edit: DatabaseEdit | null;
   editing: Editing | null;
+  getCellAriaProps: (colIndex: number) => GridCellAriaProps;
+  getColSpacerProps: (range: GridMissingRange) => GridSpacerDOMProps;
+  gridRowIndex: number;
   hasRowSelection: boolean;
   isRowSelected: boolean;
   onArchive: () => void;
@@ -1283,14 +1339,14 @@ function TableRow({
   onSelectCheckboxClick: (shiftKey: boolean) => void;
   onToggleRowSelect: (checked: boolean) => void;
   openPage: (pageId: string) => void;
+  people?: readonly DatabasePerson[];
   properties: DatabaseSnapshot['properties'];
   row: DatabaseRow;
-  rowIndex: number;
   rowMenuOpen: boolean;
+  rowProps: GridRowDOMProps;
   selectedFrom: number | null;
   selectedTo: number | null;
 }) {
-  const [title, ...columns] = properties;
   const dropLineClassName =
     dropPosition === 'above'
       ? 'shadow-[inset_0_2px_0_0_var(--editor-primary,_var(--primary))]'
@@ -1298,6 +1354,7 @@ function TableRow({
         ? 'shadow-[inset_0_-2px_0_0_var(--editor-primary,_var(--primary))]'
         : undefined;
   const cellProps = (columnId: string, index: number) => ({
+    ...getCellAriaProps(index),
     'aria-selected':
       selectedFrom !== null &&
       selectedTo !== null &&
@@ -1333,15 +1390,16 @@ function TableRow({
 
   return (
     <tr
-      aria-rowindex={rowIndex}
+      {...rowProps}
       className="group/row"
+      data-grid-row-index={gridRowIndex}
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
       {edit && (
         <td
           className={cn(
-            'sticky left-0 z-20 bg-background pr-0.5 align-middle sm:pr-1',
+            'sticky left-0 z-10 bg-background pr-0.5 align-middle sm:pr-1',
             GUTTER_WIDTH
           )}
         >
@@ -1392,29 +1450,50 @@ function TableRow({
           </div>
         </td>
       )}
-      <td {...cellProps(title.id, 0)}>
-        <TitleCell
-          edit={edit}
-          editing={editingAt(title.id)}
-          onEnd={(end) => onEnd(at(title.id), end)}
-          openPage={openPage}
-          row={row}
-        />
-      </td>
-      {columns.map((property, index) => (
-        <td {...cellProps(property.id, index + 1)} key={property.id}>
-          <TableCell
-            autofill={autofill}
-            edit={edit}
-            editing={editingAt(property.id)}
-            people={people}
-            onEdit={() => onEdit(at(property.id), null)}
-            onEnd={(end) => onEnd(at(property.id), end)}
-            property={property}
-            row={row}
-          />
-        </td>
-      ))}
+      {colSegments.map((colSeg) => {
+        if (colSeg.kind === 'missing') {
+          return (
+            <td
+              className="border-0 p-0"
+              key={`col-spacer:${colSeg.start}-${colSeg.end}`}
+              {...getColSpacerProps(colSeg)}
+            />
+          );
+        }
+
+        const property = properties[colSeg.index];
+
+        if (!property) return null;
+
+        if (colSeg.index === 0 || property.type === 'title') {
+          return (
+            <td {...cellProps(property.id, colSeg.index)} key={property.id}>
+              <TitleCell
+                edit={edit}
+                editing={editingAt(property.id)}
+                onEnd={(end) => onEnd(at(property.id), end)}
+                openPage={openPage}
+                row={row}
+              />
+            </td>
+          );
+        }
+
+        return (
+          <td {...cellProps(property.id, colSeg.index)} key={property.id}>
+            <TableCell
+              autofill={autofill}
+              edit={edit}
+              editing={editingAt(property.id)}
+              onEdit={() => onEdit(at(property.id), null)}
+              onEnd={(end) => onEnd(at(property.id), end)}
+              people={people}
+              property={property}
+              row={row}
+            />
+          </td>
+        );
+      })}
       <td
         aria-label="Row trailing spacer"
         className={cn(
@@ -1424,40 +1503,6 @@ function TableRow({
         )}
       />
     </tr>
-  );
-}
-
-function GroupRows({
-  children,
-  collapsed,
-  columnCount,
-  group,
-  onAdd,
-  onToggle,
-}: {
-  children: ReactNode;
-  collapsed: boolean;
-  columnCount: number;
-  group: DatabaseRowGroup;
-  onToggle: () => void;
-  onAdd?: () => void;
-}) {
-  return (
-    <>
-      <tr data-database-group={group.key ?? ''}>
-        <td className="border-b border-border p-0" colSpan={columnCount}>
-          <div className="sticky left-0 inline-flex max-w-full px-1 pt-2">
-            <GroupHeader
-              collapsed={collapsed}
-              group={group}
-              onAdd={onAdd}
-              onToggle={onToggle}
-            />
-          </div>
-        </td>
-      </tr>
-      {children}
-    </>
   );
 }
 
@@ -1623,7 +1668,9 @@ export function DatabaseTable({
   view: DatabaseView;
   autoUpdating?: Readonly<Record<string, readonly string[]>>;
 }) {
-  const [limit, setLimit] = useState(TABLE_PAGE_SIZE);
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
+    null
+  );
   const [newRowId, setNewRowId] = useState<string | null>(null);
   const [handledNewRowId, setHandledNewRowId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -1717,17 +1764,13 @@ export function DatabaseTable({
   const tableRef = useRef<HTMLTableElement>(null);
   const focusCursor = useRef(false);
   const lastGridFocus = useRef(false);
+  const lastScrolledEditRef = useRef<string | null>(null);
   const visProperties = visibleProperties(database.properties, view);
-  const [title, ...columns] = visProperties;
-  const shown = rows.slice(0, limit);
-  const remaining = Math.max(0, rows.length - shown.length);
+  const [title] = visProperties;
 
   const table = {
     properties: visProperties,
     rows,
-  };
-  const reveal = (rendered: number) => {
-    if (rendered > limit) setLimit(rendered);
   };
   const shape: GridShape = {
     columns: visProperties.map((property) => ({
@@ -1735,7 +1778,7 @@ export function DatabaseTable({
       toggles: property.type === 'checkbox',
     })),
     editable: edit !== null,
-    limit: shown.length,
+    limit: rows.length,
     rowIds: rows.map((row) => row.id),
   };
   const signature = [
@@ -1760,7 +1803,6 @@ export function DatabaseTable({
     const cell = { columnId: title.id, rowId: pendingNewRowId };
 
     setHandledNewRowId(pendingNewRowId);
-    reveal(rows.length);
     setGrid({
       cell,
       range: null,
@@ -1788,7 +1830,6 @@ export function DatabaseTable({
         (cell.rowId !== grid.cell.rowId ||
           cell.columnId !== grid.cell.columnId),
     });
-    reveal(repaired.limit);
     if (added) {
       setNewRowId(null);
       setEditing({ cell, text: null });
@@ -1807,6 +1848,143 @@ export function DatabaseTable({
 
   const cursor = grid.cell;
 
+  type DatabaseGridRow =
+    | { key: GridTrackInput['key']; kind: 'header' }
+    | { group: DatabaseRowGroup; key: GridTrackInput['key']; kind: 'group' }
+    | {
+        dataRowIndex: number;
+        key: GridTrackInput['key'];
+        kind: 'row';
+        row: DatabaseRow;
+      };
+
+  const gridRows: DatabaseGridRow[] = [{ key: HEADER_ROW_KEY, kind: 'header' }];
+  const rowTrackIndexById = new Map<string, number>();
+
+  if (groups) {
+    let dataRowIndex = 0;
+
+    for (const group of groups) {
+      gridRows.push({
+        group,
+        key: toTrackKey(`group:${group.key ?? '\u0000none'}`),
+        kind: 'group',
+      });
+      if (!isCollapsed(group)) {
+        for (const row of group.rows) {
+          rowTrackIndexById.set(row.id, gridRows.length);
+          gridRows.push({
+            dataRowIndex,
+            key: toTrackKey(`row:${row.id}`),
+            kind: 'row',
+            row,
+          });
+          dataRowIndex += 1;
+        }
+      }
+    }
+  } else {
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+
+      rowTrackIndexById.set(row.id, gridRows.length);
+      gridRows.push({
+        dataRowIndex: index,
+        key: toTrackKey(`row:${row.id}`),
+        kind: 'row',
+        row,
+      });
+    }
+  }
+
+  const colIndexById = new Map<string, number>();
+  const gridColTracks: GridTrackInput[] = visProperties.map(
+    (property, index) => {
+      colIndexById.set(property.id, index);
+
+      return {
+        key: toTrackKey(property.id),
+        measured: true,
+        size: dragWidths[property.id] ?? columnWidth(property.id, view),
+      };
+    }
+  );
+  const gridRowTracks: GridTrackInput[] = gridRows.map((entry) => ({
+    key: entry.key,
+  }));
+
+  const toGridCoord = (cell: GridCell | null): GridCellCoord | null => {
+    if (!cell) return null;
+
+    const col = colIndexById.get(cell.columnId);
+
+    if (col === undefined) return null;
+    if (cell.rowId === null) return { col, row: 0 };
+
+    const row = rowTrackIndexById.get(cell.rowId);
+
+    return row === undefined ? null : { col, row };
+  };
+
+  const activeCell = toGridCoord(cursor);
+  const editingCoord = toGridCoord(editing?.cell ?? null);
+  const retainedCells: GridCellCoord[] = [
+    editingCoord,
+    menu ? { col: colIndexById.get(menu) ?? -1, row: 0 } : null,
+    rowMenuId ? { col: 0, row: rowTrackIndexById.get(rowMenuId) ?? -1 } : null,
+    overRow ? { col: 0, row: rowTrackIndexById.get(overRow.id) ?? -1 } : null,
+    dragColId ? { col: colIndexById.get(dragColId) ?? -1, row: 0 } : null,
+    overColId ? { col: colIndexById.get(overColId) ?? -1, row: 0 } : null,
+  ].filter(
+    (coord): coord is GridCellCoord =>
+      coord !== null && coord.row >= 0 && coord.col >= 0
+  );
+
+  const gridWindow = useGridWindow({
+    activeCell,
+    colOverscan: COL_OVERSCAN,
+    cols: gridColTracks,
+    defaultColWidth: DEFAULT_COL_WIDTH,
+    defaultRowHeight: DEFAULT_ROW_HEIGHT,
+    pinnedCols: 1,
+    pinnedRows: 1,
+    retainedCells,
+    rowOverscan: ROW_OVERSCAN,
+    rows: gridRowTracks,
+    scrollElement,
+    tableRef,
+  });
+
+  const {
+    map: gridMap,
+    measureRow,
+    scrollToCell,
+    window: { colSegments, mountedRows, rowSegments },
+  } = gridWindow;
+  const renderedColCount = (edit ? 1 : 0) + colSegments.length + 1;
+
+  useLayoutEffect(() => {
+    const tableEl = tableRef.current;
+
+    if (!tableEl) return;
+
+    for (const rowEl of tableEl.querySelectorAll<HTMLTableRowElement>(
+      'tr[data-grid-row-index]'
+    )) {
+      const index = Number(rowEl.dataset.gridRowIndex);
+      const key = gridMap.rowKeyAt(index);
+
+      if (!key) continue;
+
+      const { height } = rowEl.getBoundingClientRect();
+
+      if (height > 0) measureRow(index, key, height);
+    }
+  }, [gridMap, measureRow, mountedRows]);
+
+  const activeRow = activeCell?.row ?? null;
+  const activeCol = activeCell?.col ?? null;
+
   useLayoutEffect(() => {
     memory.write(cursor);
     const repairFocus =
@@ -1815,10 +1993,59 @@ export function DatabaseTable({
       (document.activeElement === null ||
         document.activeElement === document.body);
     if (!focusCursor.current && !repairFocus) return;
+    if (
+      (activeRow !== null && activeRow >= gridMap.rowCount) ||
+      (activeCol !== null && activeCol >= gridMap.colCount)
+    ) {
+      return;
+    }
 
     focusCursor.current = false;
-    focusCell(tableRef.current, cursor);
-  }, [cursor, memory, grid.repaired]);
+    const scrolled =
+      activeRow !== null && activeCol !== null
+        ? scrollToCell(activeRow, activeCol, 'auto')
+        : false;
+
+    focusCell(tableRef.current, cursor, scrolled);
+  }, [
+    activeCol,
+    activeRow,
+    cursor,
+    grid.repaired,
+    gridMap.colCount,
+    gridMap.rowCount,
+    memory,
+    scrollToCell,
+  ]);
+
+  const editingRow = editingCoord?.row ?? null;
+  const editingCol = editingCoord?.col ?? null;
+
+  useLayoutEffect(() => {
+    const editKey =
+      editingRow === null || editingCol === null
+        ? null
+        : `${editingRow}:${editingCol}`;
+
+    if (editKey === lastScrolledEditRef.current) return;
+    if (editingRow === null || editingCol === null) {
+      lastScrolledEditRef.current = null;
+
+      return;
+    }
+    if (editingRow >= gridMap.rowCount || editingCol >= gridMap.colCount) {
+      return;
+    }
+
+    lastScrolledEditRef.current = editKey;
+    scrollToCell(editingRow, editingCol, 'auto');
+  }, [
+    editingCol,
+    editingRow,
+    gridMap.colCount,
+    gridMap.rowCount,
+    scrollToCell,
+  ]);
 
   const select = (cell: GridCell, focus: boolean) => {
     focusCursor.current = focus;
@@ -1866,7 +2093,6 @@ export function DatabaseTable({
           });
 
     if (command?.type === 'move') {
-      reveal(command.limit);
       select(command.cell, true);
     } else {
       select(cell, true);
@@ -1911,7 +2137,7 @@ export function DatabaseTable({
 
     if (
       event.defaultPrevented ||
-      event.nativeEvent.isComposing ||
+      isComposingKeyEvent(event) ||
       !hit ||
       isTyping(event.target)
     ) {
@@ -1948,12 +2174,10 @@ export function DatabaseTable({
 
     switch (command.type) {
       case 'move': {
-        reveal(command.limit);
         select(command.cell, true);
         break;
       }
       case 'extend': {
-        reveal(command.limit);
         selectRange(command.range, command.range.focus, true);
         break;
       }
@@ -2043,13 +2267,7 @@ export function DatabaseTable({
     }));
 
     if (edit.write(plan.rows, { added, options: plan.options })) {
-      const targetBottom = Math.max(
-        pasteBounds.bottom + 1,
-        pasteBounds.top + clip.length
-      );
-
       onPinRows(added.map((row) => row.rowId));
-      reveal(targetBottom);
     }
   };
 
@@ -2080,7 +2298,6 @@ export function DatabaseTable({
         rowEdit.reorderRows(rowId, afterRowId);
       }
       onPinRows([rowId]);
-      reveal(rows.length + 1);
       setNewRowId(rowId);
     }
   };
@@ -2218,13 +2435,13 @@ export function DatabaseTable({
     let afterRowId: string | null;
 
     if (position === 'above') {
-      const prev = targetIndex > 0 ? shown[targetIndex - 1] : null;
+      const prev = targetIndex > 0 ? rows[targetIndex - 1] : null;
 
       if (prev?.id === sourceId) return;
 
       afterRowId = prev ? prev.id : null;
     } else {
-      if (shown[targetIndex + 1]?.id === sourceId) return;
+      if (rows[targetIndex + 1]?.id === sourceId) return;
 
       afterRowId = targetRowId;
     }
@@ -2239,11 +2456,10 @@ export function DatabaseTable({
 
     if (created.length > 0) {
       onPinRows(created);
-      reveal(rows.length + created.length);
     }
   };
 
-  const header = (property: Property) => {
+  const header = (property: Property, colIndex: number) => {
     const width = dragWidths[property.id] ?? columnWidth(property.id, view);
     const isValue = property.type !== 'title';
     const leftTarget = isValue
@@ -2265,13 +2481,10 @@ export function DatabaseTable({
 
     return (
       <th
+        {...pickGridCellAriaProps(gridWindow.getCellProps(0, colIndex))}
         className={cn(
-          'group/col relative border-b border-border px-2 py-1.5 text-left font-normal',
-          !isValue &&
-            cn(
-              'sticky z-20 border-r bg-background',
-              edit ? TITLE_LEFT : 'left-0'
-            ),
+          'group/col sticky top-0 border-b border-border bg-background px-2 py-1.5 text-left font-normal',
+          isValue ? 'z-20' : cn('z-30 border-r', edit ? TITLE_LEFT : 'left-0'),
           overColId === property.id &&
             dragColId !== property.id &&
             'border-l-2 border-l-editor-primary',
@@ -2398,19 +2611,30 @@ export function DatabaseTable({
     );
   };
 
-  const shownIndex = new Map(shown.map((row, index) => [row.id, index]));
-  const renderRow = (row: DatabaseRow, index: number) => {
+  const renderRow = (
+    row: DatabaseRow,
+    dataRowIndex: number,
+    gridRowIndex: number
+  ) => {
     const covered =
-      bounds !== null && index >= bounds.top && index <= bounds.bottom;
+      bounds !== null &&
+      dataRowIndex >= bounds.top &&
+      dataRowIndex <= bounds.bottom;
 
     return (
       <TableRow
         autofill={autofill}
         canReorder={canReorderRows}
+        colSegments={colSegments}
         cursorColumnId={cursor.rowId === row.id ? cursor.columnId : null}
         dropPosition={overRow?.id === row.id ? overRow.position : null}
         edit={edit}
         editing={editing?.cell.rowId === row.id ? editing : null}
+        getCellAriaProps={(colIndex) =>
+          pickGridCellAriaProps(gridWindow.getCellProps(gridRowIndex, colIndex))
+        }
+        getColSpacerProps={gridWindow.getColSpacerProps}
+        gridRowIndex={gridRowIndex}
         hasRowSelection={hasRowSelection}
         isRowSelected={activeSelectedSet.has(row.id)}
         key={row.id}
@@ -2423,7 +2647,7 @@ export function DatabaseTable({
         }}
         onDragOver={(event) => handleRowDragOver(event, row.id)}
         onDragStart={(event) => handleRowDragStart(event, row.id)}
-        onDrop={(event) => handleRowDrop(event, row.id, index)}
+        onDrop={(event) => handleRowDrop(event, row.id, dataRowIndex)}
         onDuplicate={() => {
           void duplicateRows([row.id]);
         }}
@@ -2442,8 +2666,8 @@ export function DatabaseTable({
         people={database.people}
         properties={visProperties}
         row={row}
-        rowIndex={index + 2}
         rowMenuOpen={rowMenuId === row.id}
+        rowProps={gridWindow.getRowProps(gridRowIndex)}
         selectedFrom={covered ? bounds.left : null}
         selectedTo={covered ? bounds.right : null}
       />
@@ -2525,13 +2749,15 @@ export function DatabaseTable({
       )}
       <div
         className={cn(
-          'relative z-50 overflow-x-auto pb-3',
+          'relative z-50 max-h-[min(70vh,40rem)] overflow-auto pb-3',
           edit && '-ml-6 sm:-ml-15'
         )}
+        data-database-table-scroll=""
+        ref={setScrollElement}
       >
         <table
+          {...gridWindow.getGridProps()}
           aria-readonly={edit ? undefined : true}
-          aria-rowcount={rows.length + 1}
           className="w-max min-w-full table-fixed border-separate border-spacing-0 text-sm"
           onBlur={(event) => {
             lastGridFocus.current =
@@ -2594,23 +2820,42 @@ export function DatabaseTable({
         >
           <colgroup>
             {edit && <col className={GUTTER_WIDTH} />}
-            {visProperties.map((property) => (
-              <col
-                key={property.id}
-                style={{
-                  width:
-                    dragWidths[property.id] ?? columnWidth(property.id, view),
-                }}
-              />
-            ))}
+            {colSegments.map((colSeg) => {
+              if (colSeg.kind === 'missing') {
+                return (
+                  <col
+                    key={`col-spacer:${colSeg.start}-${colSeg.end}`}
+                    style={{ width: colSeg.size }}
+                  />
+                );
+              }
+
+              const property = visProperties[colSeg.index];
+
+              if (!property) return null;
+
+              return (
+                <col
+                  key={property.id}
+                  style={{
+                    width:
+                      dragWidths[property.id] ?? columnWidth(property.id, view),
+                  }}
+                />
+              );
+            })}
             <col />
           </colgroup>
           <thead className="text-muted-foreground">
-            <tr aria-rowindex={1} className="group/header">
+            <tr
+              {...gridWindow.getRowProps(0)}
+              className="group/header"
+              data-grid-row-index={0}
+            >
               {edit && (
                 <th
                   className={cn(
-                    'sticky left-0 z-20 bg-background pr-0.5 text-left font-normal sm:pr-1',
+                    'sticky top-0 left-0 z-30 bg-background pr-0.5 text-left font-normal sm:pr-1',
                     GUTTER_WIDTH
                   )}
                 >
@@ -2645,9 +2890,22 @@ export function DatabaseTable({
                   </div>
                 </th>
               )}
-              {header(title)}
-              {columns.map((property) => header(property))}
-              <th className="min-w-10 border-b border-border px-1 text-left font-normal">
+              {colSegments.map((colSeg) => {
+                if (colSeg.kind === 'missing') {
+                  return (
+                    <th
+                      className="sticky top-0 z-20 border-0 bg-background p-0"
+                      key={`col-spacer:${colSeg.start}-${colSeg.end}`}
+                      {...gridWindow.getColSpacerProps(colSeg)}
+                    />
+                  );
+                }
+
+                const property = visProperties[colSeg.index];
+
+                return property ? header(property, colSeg.index) : null;
+              })}
+              <th className="sticky top-0 z-20 min-w-10 border-b border-border bg-background px-1 text-left font-normal">
                 {edit && (
                   <AddPropertyMenu edit={edit}>
                     <button
@@ -2664,13 +2922,13 @@ export function DatabaseTable({
             </tr>
           </thead>
           <tbody>
-            {viewRows.length === 0 && (
+            {viewRows.length === 0 ? (
               <tr>
                 {edit && (
                   <td
                     aria-label="Empty row gutter"
                     className={cn(
-                      'sticky left-0 z-20 bg-background',
+                      'sticky left-0 z-10 bg-background',
                       GUTTER_WIDTH
                     )}
                   />
@@ -2681,7 +2939,7 @@ export function DatabaseTable({
                     'border-r-0 text-muted-foreground',
                     !hasActiveQuery && edit && 'cursor-pointer hover:bg-muted'
                   )}
-                  colSpan={columns.length + 2}
+                  colSpan={colSegments.length + 1}
                   onClick={
                     !hasActiveQuery && edit ? () => addRow(edit) : undefined
                   }
@@ -2702,32 +2960,69 @@ export function DatabaseTable({
                   )}
                 </td>
               </tr>
-            )}
-            {groups
-              ? groups.map((group) => (
-                  <GroupRows
-                    collapsed={isCollapsed(group)}
-                    columnCount={visProperties.length + (edit ? 2 : 1)}
-                    group={group}
-                    key={group.key ?? '\u0000none'}
-                    onAdd={
-                      edit && groupBy
-                        ? () =>
-                            addRow(edit, undefined, {
-                              [groupBy.id]: group.valueForNewRow,
-                            })
-                        : undefined
-                    }
-                    onToggle={() => toggleGroup(group)}
-                  >
-                    {group.rows.flatMap((row) => {
-                      const index = shownIndex.get(row.id);
+            ) : (
+              rowSegments.map((rowSeg) => {
+                if (rowSeg.kind === 'missing') {
+                  const spacerProps = gridWindow.getRowSpacerProps(rowSeg);
 
-                      return index === undefined ? [] : [renderRow(row, index)];
-                    })}
-                  </GroupRows>
-                ))
-              : shown.map(renderRow)}
+                  return (
+                    <tr
+                      key={`row-spacer:${rowSeg.start}-${rowSeg.end}`}
+                      {...spacerProps}
+                    >
+                      <td
+                        aria-hidden="true"
+                        className="border-0 p-0"
+                        colSpan={renderedColCount}
+                        style={{ height: spacerProps.style.height }}
+                      />
+                    </tr>
+                  );
+                }
+
+                if (rowSeg.index === 0) return null;
+
+                const entry = gridRows[rowSeg.index];
+
+                if (!entry || entry.kind === 'header') return null;
+
+                if (entry.kind === 'group') {
+                  const { group } = entry;
+
+                  return (
+                    <tr
+                      {...gridWindow.getRowProps(rowSeg.index)}
+                      data-database-group={group.key ?? ''}
+                      data-grid-row-index={rowSeg.index}
+                      key={entry.key}
+                    >
+                      <td
+                        className="border-b border-border p-0"
+                        colSpan={renderedColCount}
+                      >
+                        <div className="sticky left-0 inline-flex max-w-full px-1 pt-2">
+                          <GroupHeader
+                            collapsed={isCollapsed(group)}
+                            group={group}
+                            onAdd={
+                              edit && groupBy
+                                ? () =>
+                                    addRow(edit, undefined, {
+                                      [groupBy.id]: group.valueForNewRow,
+                                    })
+                                : undefined
+                            }
+                            onToggle={() => toggleGroup(group)}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+
+                return renderRow(entry.row, entry.dataRowIndex, rowSeg.index);
+              })
+            )}
           </tbody>
           {viewRows.length > 0 && (
             <tfoot>
@@ -2736,46 +3031,53 @@ export function DatabaseTable({
                   <td
                     aria-label="Calculation gutter"
                     className={cn(
-                      'sticky left-0 z-20 bg-background',
+                      'sticky left-0 z-10 bg-background',
                       GUTTER_WIDTH
                     )}
                   />
                 )}
-                {visProperties.map((property, index) => (
-                  <td
-                    className={cn(
-                      'px-1 py-0.5 align-top',
-                      index === 0 &&
-                        cn(
-                          'sticky z-10 bg-background',
-                          edit ? TITLE_LEFT : 'left-0'
-                        )
-                    )}
-                    key={property.id}
-                  >
-                    <CalculationCell
-                      onPatchConfig={onPatchConfig}
-                      property={property}
-                      rows={viewRows}
-                      view={view}
-                    />
-                  </td>
-                ))}
+                {colSegments.map((colSeg) => {
+                  if (colSeg.kind === 'missing') {
+                    return (
+                      <td
+                        className="border-0 p-0"
+                        key={`col-spacer:${colSeg.start}-${colSeg.end}`}
+                        {...gridWindow.getColSpacerProps(colSeg)}
+                      />
+                    );
+                  }
+
+                  const property = visProperties[colSeg.index];
+
+                  if (!property) return null;
+
+                  return (
+                    <td
+                      className={cn(
+                        'px-1 py-0.5 align-top',
+                        colSeg.index === 0 &&
+                          cn(
+                            'sticky z-10 bg-background',
+                            edit ? TITLE_LEFT : 'left-0'
+                          )
+                      )}
+                      key={property.id}
+                    >
+                      <CalculationCell
+                        onPatchConfig={onPatchConfig}
+                        property={property}
+                        rows={viewRows}
+                        view={view}
+                      />
+                    </td>
+                  );
+                })}
                 <td aria-label="Calculation trailing spacer" />
               </tr>
             </tfoot>
           )}
         </table>
       </div>
-      {remaining > 0 && (
-        <button
-          className="w-full px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-muted"
-          onClick={() => reveal(shown.length + TABLE_PAGE_SIZE)}
-          type="button"
-        >
-          Show more (<span className="tabular-nums">{remaining}</span>)
-        </button>
-      )}
       {edit && (
         <button
           className="flex w-full items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted"
