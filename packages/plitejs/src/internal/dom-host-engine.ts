@@ -61,29 +61,36 @@ const WEBKIT_USER_AGENT_RE = /\bAppleWebKit\//i;
 
 const DOM_ROOT_FACTS_BY_REALM = new WeakMap<object, ResolvedDOMRootFacts>();
 
-const throwImmutableFacts = () => {
+const throwImmutableFacts = (): never => {
   throw new TypeError('DOM root facts are immutable.');
 };
 
-const createReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
-  const set = new Set(values);
-  const readonlySet = Object.create(Set.prototype) as Set<T>;
+class ReadonlyDOMRootFactsSet<T> extends Set<T> {
+  constructor(values: Iterable<T>) {
+    super();
 
-  Object.defineProperties(readonlySet, {
-    add: { value: throwImmutableFacts },
-    clear: { value: throwImmutableFacts },
-    delete: { value: throwImmutableFacts },
-    entries: { value: set.entries.bind(set) },
-    forEach: { value: set.forEach.bind(set) },
-    has: { value: set.has.bind(set) },
-    keys: { value: set.keys.bind(set) },
-    size: { get: () => set.size },
-    values: { value: set.values.bind(set) },
-    [Symbol.iterator]: { value: set[Symbol.iterator].bind(set) },
-  });
+    for (const value of values) {
+      Set.prototype.add.call(this, value);
+    }
 
-  return Object.freeze(readonlySet);
-};
+    Object.freeze(this);
+  }
+
+  override add(): never {
+    return throwImmutableFacts();
+  }
+
+  override clear(): never {
+    return throwImmutableFacts();
+  }
+
+  override delete(): never {
+    return throwImmutableFacts();
+  }
+}
+
+const createReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> =>
+  new ReadonlyDOMRootFactsSet(values);
 
 const freezeDOMRootFacts = ({
   beforeInput,
