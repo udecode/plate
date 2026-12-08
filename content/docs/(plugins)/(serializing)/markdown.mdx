@@ -807,6 +807,43 @@ non-CJK CommonMark readers leave `*` literal when CJK punctuation precedes the
 closing delimiter. To emit underscores instead, pass
 `remarkStringifyOptions: { emphasis: '_' }`.
 
+### Dialects
+
+Pass `remarkStringifyOptions.dialect` to write bold and italic with the delimiters a target app expects. Slack mrkdwn is `*bold*` and `_italic_`:
+
+```ts
+MarkdownPlugin.configure({
+  initialState: {
+    remarkStringifyOptions: {
+      dialect: { emphasis: '_', strong: '*' },
+      marksEscaping: 'literal',
+    },
+  },
+});
+```
+
+A document with plain text, bold, italic, and both nested exports as:
+
+```md
+Deploy *staging* is _ready_ now.
+
+*staging* and _ready_ can be _*both*_.
+```
+
+Each delimiter is one or more ASCII punctuation characters. A repeat count writes CommonMark's `**` without a custom handler, and `size` defaults to `1`:
+
+```ts
+remarkStringifyOptions: {
+  dialect: { strong: { marker: '*', size: 2 }, emphasis: '*' },
+}
+```
+
+`marksEscaping: 'literal'` writes text characters as they are. A dialect such as Slack has no backslash escape, so the default `'escape'` would write `a\*b` and the reader would see the backslash. Leave it at `'escape'` for CommonMark.
+
+Two marks that write the same delimiter are rejected when the editor is created, naming both marks. Without that check, `bold + italic` writes bytes no reader can split and one mark reads back as the other.
+
+A dialect is export only. It changes how a mark is written, not how a parse reads one. Reading `*bold*` back as bold needs a remark plugin of your own that maps the dialect's delimiters to marks, because CommonMark reads `*text*` as italic.
+
 ## Results and diagnostics
 
 Parse success contains warnings and exactly one carrier. Failure contains a
@@ -888,7 +925,7 @@ and option types from `platejs/markdown`.
 | `plainMarks` | Mark keys written as plain text without Markdown formatting. Defaults to `MarkdownPlugin`'s `plainMarks`. |
 | `preserveEmptyParagraphs` | Keep empty paragraphs. Defaults to `true`. |
 | `projection` | `'accepted'` or `'proposed'`. Required when the document has pending suggestions. |
-| `remarkStringifyOptions` | Options passed to `remark-stringify`. |
+| `remarkStringifyOptions` | Options passed to `remark-stringify`, plus `dialect` for bold and italic delimiters and `marksEscaping` for literal text. |
 | `spread` | Write loose lists. Defaults to `false`. |
 
 Standalone functions also require `plugins` and accept `schema`. Installed

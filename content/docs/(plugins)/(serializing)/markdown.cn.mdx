@@ -711,6 +711,43 @@ Serialize 运行同一组 plugin，因此 CJK 文本旁的粗体、斜体与删�
 与粗体 `**` 相同，当闭合分隔符前紧邻 CJK 标点时，非 CJK CommonMark reader 会把 `*` 保留为字面字符。
 如需改用下划线写出斜体，传入 `remarkStringifyOptions: { emphasis: '_' }`。
 
+### 方言
+
+传入 `remarkStringifyOptions.dialect`，用目标应用期望的分隔符写出粗体与斜体。Slack mrkdwn 是 `*bold*` 与 `_italic_`：
+
+```ts
+MarkdownPlugin.configure({
+  initialState: {
+    remarkStringifyOptions: {
+      dialect: { emphasis: '_', strong: '*' },
+      marksEscaping: 'literal',
+    },
+  },
+});
+```
+
+包含普通文本、粗体、斜体以及两者嵌套的文档导出为：
+
+```md
+Deploy *staging* is _ready_ now.
+
+*staging* and _ready_ can be _*both*_.
+```
+
+每个分隔符是一个或多个 ASCII 标点字符。重复次数可在不写自定义 handler 的情况下写出 CommonMark 的 `**`，`size` 默认为 `1`：
+
+```ts
+remarkStringifyOptions: {
+  dialect: { strong: { marker: '*', size: 2 }, emphasis: '*' },
+}
+```
+
+`marksEscaping: 'literal'` 按原样写出文本字符。Slack 这类方言没有反斜杠转义，默认的 `'escape'` 会写出 `a\*b`，reader 会看到反斜杠。CommonMark 保持默认的 `'escape'`。
+
+两个 mark 写出相同分隔符时，创建 editor 会抛出错误并指出这两个 mark。没有该检查时，`bold + italic` 会写出 reader 无法切分的字节，其中一个 mark 会被读成另一个。
+
+方言只作用于导出。它改变 mark 如何被写出，不改变 parse 如何读取 mark。要把 `*bold*` 读回粗体，需要你自己写 remark plugin 把方言的分隔符映射到 mark，因为 CommonMark 会把 `*text*` 读作斜体。
+
 ## Result 与 diagnostics
 
 Parse success 包含 warning 与唯一 carrier。Failure 包含非空、error-first 的
@@ -790,7 +827,7 @@ node/depth admission 在 parser 返回后执行。
 | `plainMarks` | 以纯文本写出、不带 Markdown 格式的 mark key。默认为 `MarkdownPlugin` 的 `plainMarks`。 |
 | `preserveEmptyParagraphs` | 保留空 paragraph。默认为 `true`。 |
 | `projection` | `'accepted'` 或 `'proposed'`。Document 含有待处理建议时必须提供。 |
-| `remarkStringifyOptions` | 传给 `remark-stringify` 的 options。 |
+| `remarkStringifyOptions` | 传给 `remark-stringify` 的 options，外加用于粗体与斜体分隔符的 `dialect` 与用于字面文本的 `marksEscaping`。 |
 | `spread` | 写出 loose list。默认为 `false`。 |
 
 Standalone function 还必须包含 `plugins`，并可包含 `schema`。editor method 从

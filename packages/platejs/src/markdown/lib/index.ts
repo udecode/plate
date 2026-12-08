@@ -35,6 +35,7 @@ export type {
   MarkdownSpanParseResult,
   MarkdownSpanSerializeResult,
   MarkdownMarksEscaping,
+  MarkdownStringifyOptions,
   MarkdownStream,
   MarkdownStreamOptions,
   MarkdownStreamSnapshot,
