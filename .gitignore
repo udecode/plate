@@ -166,3 +166,7 @@ packages/platejs/docs/
 
 .claude/*.local.md
 .agents/*.local.json
+
+# Materialized on demand in monorepo worktrees from business/src/registry/security-kernel;
+# standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/server/plate-security/security-kernel/
