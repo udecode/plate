@@ -16,6 +16,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
       'core',
       'diff',
       'dom',
+      'interchange',
       'pagination',
       'react-virtualized',
       'testing',

@@ -82,6 +82,7 @@ export const plateAdditionalEntries = [
   'src/html/index.ts',
   'src/html/server/index.ts',
   'src/hyperscript/index.ts',
+  'src/interchange/index.ts',
   'src/markdown/index.ts',
   'src/math/index.ts',
   'src/math/react/index.ts',

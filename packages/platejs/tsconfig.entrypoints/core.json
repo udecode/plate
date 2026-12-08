@@ -59,6 +59,7 @@
     "../src/html/**/*",
     "../src/html/server/**/*",
     "../src/hyperscript/**/*",
+    "../src/interchange/**/*",
     "../src/markdown/**/*",
     "../src/math/**/*",
     "../src/math/react/**/*",

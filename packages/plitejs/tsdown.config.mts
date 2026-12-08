@@ -11,6 +11,7 @@ export default defineDirectPackageConfig(
       'dom/index': 'src/dom/index.ts',
       'history/index': 'src/history/index.ts',
       'hyperscript/index': 'src/hyperscript/index.ts',
+      'interchange/index': 'src/interchange/index.ts',
       'pagination/index': 'src/pagination/index.ts',
       'pagination/react': 'src/pagination/react.tsx',
       'react/index': 'src/react/index.ts',
@@ -74,6 +75,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/sync/postgres/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/interchange/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

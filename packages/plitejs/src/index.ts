@@ -68,15 +68,20 @@ export type {
 } from './core/anchor';
 export {
   captureTextQuoteAnchor,
+  captureTextQuoteAnchorInNodes,
   isRelativeAnchorOffset,
   isTextQuoteAnchor,
   relocateTextQuoteAnchor,
+  relocateTextQuoteAnchorInNodes,
+  type CaptureTextQuoteInNodesOptions,
   type CaptureTextQuoteOptions,
   type RelativeAnchorOffset,
+  type RelocateTextQuoteInNodesOptions,
   type RelocateTextQuoteOptions,
   type TextQuoteAnchor,
   type TextQuoteEndpointHint,
   type TextQuoteHint,
+  type TextQuoteNodesSchema,
   type TextQuoteRelocation,
   type TextQuoteSelector,
 } from './core/text-quote-anchor';
@@ -472,6 +477,7 @@ export {
   renameField,
   renameRecordSet,
   SchemaLensError,
+  translateContentSliceWithSchemaLens,
   translateDocumentChangeWithSchemaLens,
   translateDocumentWithSchemaLens,
   wrapNode,

@@ -323,7 +323,7 @@ export const entrypointDags = {
       ),
       core: headless(
         privateRoot(
-          ['dom', 'history'],
+          ['dom', 'history', 'interchange'],
           ['plitejs', 'plitejs/compiler', 'plitejs/internal']
         )
       ),
@@ -433,6 +433,9 @@ export const entrypointDags = {
       ),
       hyperscript: headless(
         directory('hyperscript', [], ['plitejs/hyperscript'])
+      ),
+      interchange: headless(
+        directory('interchange', [], ['plitejs/interchange'])
       ),
       markdown: headless(
         directory(
@@ -606,7 +609,14 @@ export const entrypointDags = {
     taskPartitions: {
       core: ['core'],
       migrations: ['migrations'],
-      proxies: ['diff', 'dom', 'history', 'hyperscript', 'timeline'],
+      proxies: [
+        'diff',
+        'dom',
+        'history',
+        'hyperscript',
+        'interchange',
+        'timeline',
+      ],
       pagination: ['pagination'],
       'pagination-react': ['pagination/react'],
       react: ['react'],
@@ -754,6 +764,7 @@ export const entrypointDags = {
       testing: headless(
         directory('testing', ['root', 'hyperscript', 'authored'])
       ),
+      interchange: headless(directory('interchange', ['root'])),
       timeline: headless(directory('timeline', ['root'])),
       workspace: headless(directory('workspace', ['root', 'sync-wire'])),
       'workspace/blobs': headless(
@@ -789,6 +800,7 @@ export const entrypointDags = {
       diff: ['diff'],
       dom: ['dom'],
       history: ['history'],
+      interchange: ['interchange'],
       pagination: ['pagination', 'pagination/react'],
       react: ['react'],
       'react-virtualized': ['react/virtualized', 'react-virtualized-core'],

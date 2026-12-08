@@ -151,6 +151,9 @@
       "platejs/ink/react": [
         "../../packages/platejs/src/react/features/ink/index.ts"
       ],
+      "platejs/interchange": [
+        "../../packages/platejs/src/interchange/index.ts"
+      ],
       "platejs/lint": ["../../packages/platejs/src/features/lint/index.ts"],
       "platejs/lock": ["../../packages/platejs/src/features/lock/index.ts"],
       "platejs/lock/react": [
@@ -272,6 +275,9 @@
       "plitejs/history": ["../../packages/plitejs/src/history/index.ts"],
       "plitejs/hyperscript": [
         "../../packages/plitejs/src/hyperscript/index.ts"
+      ],
+      "plitejs/interchange": [
+        "../../packages/plitejs/src/interchange/index.ts"
       ],
       "plitejs/internal": ["../../packages/plitejs/src/internal/index.ts"],
       "plitejs/pagination": ["../../packages/plitejs/src/pagination/index.ts"],

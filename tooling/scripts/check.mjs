@@ -2250,6 +2250,27 @@ export const steps = [
     key: [],
   },
   {
+    name: 'interchange-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:interchange-invariants',
+    light: 'pnpm check:interchange-invariants --light',
+    invariant:
+      'Pure-TS InterchangeTree allowlist sanitizer idempotence and round-trip mXSS safety against parse5 oracle, URL/CSS safety floor, open ContentSlice and #18 SchemaLens wrapNode bijection, headless #22 TextQuoteAnchor capture/relocation, fail-closed #24 authored review admission, transactional Consumable rollback, and post-bag re-sanitized unknown-attribute preservation hold.',
+    fix: 'Fix packages/plitejs/src/interchange/, packages/plitejs/src/core/{text-quote-anchor,schema-lens}.ts; debug with pnpm check:interchange-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/interchange-invariants.ts',
+      'packages/plitejs/src/interchange/',
+      'packages/plitejs/src/core/text-quote-anchor.ts',
+      'packages/plitejs/src/core/schema-lens.ts',
+      'packages/platejs/src/interchange/',
+      'packages/platejs/src/internal/utils/urlPolicy.ts',
+      'packages/platejs/src/lib/plugins/html/cssSafety.internal.ts',
+      'packages/platejs/src/lib/plugins/html/cssLexer.internal.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'heightmap-pagination-invariants',
     cores: 2,
     private: true,

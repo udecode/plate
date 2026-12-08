@@ -1,3 +1,7 @@
+import type {
+  ContentSlice as ContentSliceValue,
+  Descendant,
+} from '../interfaces';
 import type { AnyEditor } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
@@ -52,6 +56,7 @@ import {
   type V4Step,
 } from './change/v4/types';
 import { isStructurallyImmutable } from './clone';
+import { ContentSlice } from './content-slice';
 import { createDetachedEditorSchema } from './editor-schema';
 import { getCompiledEditorSchema } from './plugin-registry';
 import {
@@ -1433,6 +1438,128 @@ export const translateDocumentWithSchemaLens = (
   }
 
   return current;
+};
+
+const countWrapMatchesAlongEdge = (
+  nodes: readonly JsonNode[],
+  openDepth: number,
+  edge: 'end' | 'start',
+  matchType: string
+): number => {
+  let matches = 0;
+  let children = nodes;
+
+  for (let level = 0; level < openDepth; level += 1) {
+    const node = edge === 'start' ? children[0] : children.at(-1);
+
+    if (!node || !isElementNode(node)) break;
+    if (node.type === matchType) matches += 1;
+    ({ children } = node);
+  }
+
+  return matches;
+};
+
+const maxElementDepthAlongEdge = (
+  nodes: readonly JsonNode[],
+  edge: 'end' | 'start'
+): number => {
+  let depth = 0;
+  let children = nodes;
+
+  while (true) {
+    const node = edge === 'start' ? children[0] : children.at(-1);
+
+    if (!node || !isElementNode(node)) break;
+    depth += 1;
+    ({ children } = node);
+  }
+
+  return depth;
+};
+
+/**
+ * Translates an open or closed `ContentSlice` through a `SchemaLens`,
+ * mapping `openStart`/`openEnd` across `wrapNode` and inverse unwrap stages
+ * and preserving named roots.
+ */
+export const translateContentSliceWithSchemaLens = (
+  slice: ContentSliceValue,
+  lens: SchemaLens
+): ContentSliceValue => {
+  const validated = ContentSlice.fromJSON(slice);
+  const internal = unwrapSchemaLens(lens);
+
+  if (internal.stages.length === 0) return validated;
+
+  let currentDoc: JsonEditorValue = {
+    children: validated.content,
+    ...(validated.roots
+      ? {
+          roots: validated.roots,
+        }
+      : {}),
+  };
+  let { openStart } = validated;
+  let { openEnd } = validated;
+
+  for (const stage of internal.stages) {
+    if (stage.kind === 'wrap-node') {
+      if (stage.direction === 'wrap') {
+        openStart += countWrapMatchesAlongEdge(
+          currentDoc.children,
+          openStart,
+          'start',
+          stage.element
+        );
+        openEnd += countWrapMatchesAlongEdge(
+          currentDoc.children,
+          openEnd,
+          'end',
+          stage.element
+        );
+      } else {
+        openStart = Math.max(
+          0,
+          openStart -
+            countWrapMatchesAlongEdge(
+              currentDoc.children,
+              openStart,
+              'start',
+              stage.wrapper
+            )
+        );
+        openEnd = Math.max(
+          0,
+          openEnd -
+            countWrapMatchesAlongEdge(
+              currentDoc.children,
+              openEnd,
+              'end',
+              stage.wrapper
+            )
+        );
+      }
+    }
+
+    currentDoc = translateDocumentOneStage(currentDoc, stage);
+  }
+
+  const maxStart = maxElementDepthAlongEdge(currentDoc.children, 'start');
+  const maxEnd = maxElementDepthAlongEdge(currentDoc.children, 'end');
+
+  return ContentSlice.fromJSON({
+    content: currentDoc.children as unknown as readonly Descendant[],
+    openEnd: Math.min(openEnd, maxEnd),
+    openStart: Math.min(openStart, maxStart),
+    ...(currentDoc.roots
+      ? {
+          roots: currentDoc.roots as unknown as Readonly<
+            Record<string, readonly Descendant[]>
+          >,
+        }
+      : {}),
+  });
 };
 
 /**

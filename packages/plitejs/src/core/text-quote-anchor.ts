@@ -45,6 +45,26 @@ export type TextQuoteAnchor = Readonly<{
   root?: NamedRootKey;
 }>;
 
+/** Minimal schema hooks for detached `TextQuoteAnchor` capture/relocation. */
+export type TextQuoteNodesSchema = Readonly<{
+  isInline?: (element: any) => boolean;
+  isVoid?: (element: any) => boolean;
+}>;
+
+/** Options controlling detached `captureTextQuoteAnchorInNodes`. */
+export type CaptureTextQuoteInNodesOptions = CaptureTextQuoteOptions &
+  Readonly<{
+    roots?: Readonly<Record<string, readonly Descendant[]>>;
+    schema?: TextQuoteNodesSchema;
+  }>;
+
+/** Options controlling detached `relocateTextQuoteAnchorInNodes`. */
+export type RelocateTextQuoteInNodesOptions = RelocateTextQuoteOptions &
+  Readonly<{
+    roots?: Readonly<Record<string, readonly Descendant[]>>;
+    schema?: TextQuoteNodesSchema;
+  }>;
+
 /** Options controlling `captureTextQuoteAnchor`. */
 export type CaptureTextQuoteOptions = Readonly<{
   /** UTF-16 prefix/suffix context characters captured around `exact`. Defaults to `32` (clamped `0..256`). */
@@ -1568,42 +1588,28 @@ const readScopedRootChildren = (
   });
 };
 
-/**
- * Capture a serializable, edit- and round-trip-resilient `TextQuoteAnchor` for
- * `range` inside `editor`'s active view root. Returns `null` for collapsed,
- * cross-root, or hidden ranges. Positional `fill.*` IDs are omitted from hints.
- */
-export const captureTextQuoteAnchor = (
-  editor: Editor,
+const DEFAULT_DETACHED_SCHEMA: StreamSchemaApi = Object.freeze({
+  isInline: () => false,
+  isVoid: () => false,
+});
+
+const toStreamSchemaApi = (
+  schema: TextQuoteNodesSchema | undefined
+): StreamSchemaApi => {
+  if (!schema) return DEFAULT_DETACHED_SCHEMA;
+
+  return {
+    isInline: schema.isInline ?? DEFAULT_DETACHED_SCHEMA.isInline,
+    isVoid: schema.isVoid ?? DEFAULT_DETACHED_SCHEMA.isVoid,
+  };
+};
+
+const captureTextQuoteAnchorInStream = (
+  stream: RootTextStream,
   range: Range,
+  outputRoot: NamedRootKey | undefined,
   options?: CaptureTextQuoteOptions
 ): TextQuoteAnchor | null => {
-  if (!RangeApi.isRange(range) || RangeApi.isCollapsed(range)) return null;
-
-  const anchorRoot = range.anchor.root;
-  const focusRoot = range.focus.root;
-
-  if (
-    anchorRoot !== undefined &&
-    focusRoot !== undefined &&
-    anchorRoot !== focusRoot
-  ) {
-    return null;
-  }
-
-  const explicitRoot = anchorRoot ?? focusRoot;
-
-  if (explicitRoot === (MAIN_ROOT_KEY as string)) return null;
-
-  const scoped = readScopedRootChildren(editor, explicitRoot);
-
-  if (!scoped) return null;
-
-  const stream = getRootTextStream(
-    scoped.children,
-    scoped.compiledSchema,
-    scoped.schemaApi
-  );
   const [startPoint, endPoint] = RangeApi.edges(range);
   const encodedStart = encodePointInStream(stream, startPoint, 'start');
   const encodedEnd = encodePointInStream(stream, endPoint, 'end');
@@ -1670,8 +1676,102 @@ export const captureTextQuoteAnchor = (
   return Object.freeze({
     ...(hint ? { hint } : {}),
     quote,
-    ...(scoped.outputRoot !== undefined ? { root: scoped.outputRoot } : {}),
+    ...(outputRoot !== undefined ? { root: outputRoot } : {}),
   });
+};
+
+/**
+ * Capture a serializable `TextQuoteAnchor` directly against detached document
+ * nodes without requiring a live `Editor`.
+ */
+export const captureTextQuoteAnchorInNodes = (
+  nodes: readonly Descendant[],
+  range: Range,
+  options?: CaptureTextQuoteInNodesOptions
+): TextQuoteAnchor | null => {
+  if (
+    !Array.isArray(nodes) ||
+    !RangeApi.isRange(range) ||
+    RangeApi.isCollapsed(range)
+  ) {
+    return null;
+  }
+
+  const anchorRoot = range.anchor.root;
+  const focusRoot = range.focus.root;
+
+  if (
+    anchorRoot !== undefined &&
+    focusRoot !== undefined &&
+    anchorRoot !== focusRoot
+  ) {
+    return null;
+  }
+
+  const explicitRoot = anchorRoot ?? focusRoot;
+
+  if (explicitRoot === (MAIN_ROOT_KEY as string)) return null;
+
+  const targetNodes =
+    explicitRoot === undefined
+      ? nodes
+      : options?.roots && Object.hasOwn(options.roots, explicitRoot)
+        ? options.roots[explicitRoot]
+        : undefined;
+
+  if (!targetNodes) return null;
+
+  const stream = buildRootTextStream(
+    targetNodes,
+    toStreamSchemaApi(options?.schema)
+  );
+
+  return captureTextQuoteAnchorInStream(stream, range, explicitRoot, options);
+};
+
+/**
+ * Capture a serializable, edit- and round-trip-resilient `TextQuoteAnchor` for
+ * `range` inside `editor`'s active view root. Returns `null` for collapsed,
+ * cross-root, or hidden ranges. Positional `fill.*` IDs are omitted from hints.
+ */
+export const captureTextQuoteAnchor = (
+  editor: Editor,
+  range: Range,
+  options?: CaptureTextQuoteOptions
+): TextQuoteAnchor | null => {
+  if (!RangeApi.isRange(range) || RangeApi.isCollapsed(range)) return null;
+
+  const anchorRoot = range.anchor.root;
+  const focusRoot = range.focus.root;
+
+  if (
+    anchorRoot !== undefined &&
+    focusRoot !== undefined &&
+    anchorRoot !== focusRoot
+  ) {
+    return null;
+  }
+
+  const explicitRoot = anchorRoot ?? focusRoot;
+
+  if (explicitRoot === (MAIN_ROOT_KEY as string)) return null;
+
+  const scoped = readScopedRootChildren(editor, explicitRoot);
+
+  if (!scoped) return null;
+
+  const stream = getRootTextStream(
+    scoped.children,
+    scoped.compiledSchema,
+    scoped.schemaApi
+  );
+
+  return captureTextQuoteAnchorInStream(
+    stream,
+    range,
+    scoped.outputRoot,
+    options
+  );
 };
 
 const pickUniqueExactHit = (
@@ -1746,6 +1846,71 @@ const pickUniqueExactHit = (
   );
 };
 
+const parseAnchorInput = (
+  anchor: TextQuoteAnchor | TextQuoteSelector
+): Readonly<{
+  hint?: TextQuoteHint;
+  quote: TextQuoteSelector;
+  requestedRoot?: NamedRootKey;
+}> | null => {
+  if (isPlainRecord(anchor) && Object.hasOwn(anchor, 'quote')) {
+    if (!isTextQuoteAnchor(anchor)) return null;
+
+    return {
+      hint: anchor.hint,
+      quote: anchor.quote,
+      requestedRoot: anchor.root,
+    };
+  }
+  if (!isValidQuoteSelector(anchor)) return null;
+
+  return { quote: anchor };
+};
+
+/**
+ * Relocate a serializable `TextQuoteAnchor` or bare W3C `TextQuoteSelector`
+ * directly against detached document nodes without requiring a live `Editor`.
+ */
+export const relocateTextQuoteAnchorInNodes = (
+  nodes: readonly Descendant[],
+  anchor: TextQuoteAnchor | TextQuoteSelector,
+  options?: RelocateTextQuoteInNodesOptions
+): TextQuoteRelocation => {
+  if (!Array.isArray(nodes)) return Object.freeze({ status: 'orphaned' });
+
+  const parsed = parseAnchorInput(anchor);
+
+  if (!parsed) return Object.freeze({ status: 'orphaned' });
+
+  const { hint, quote, requestedRoot } = parsed;
+
+  if (requestedRoot === (MAIN_ROOT_KEY as string)) {
+    return Object.freeze({ status: 'orphaned' });
+  }
+
+  const targetNodes =
+    requestedRoot === undefined
+      ? nodes
+      : options?.roots && Object.hasOwn(options.roots, requestedRoot)
+        ? options.roots[requestedRoot]
+        : undefined;
+
+  if (!targetNodes) return Object.freeze({ status: 'orphaned' });
+
+  const stream = buildRootTextStream(
+    targetNodes,
+    toStreamSchemaApi(options?.schema)
+  );
+
+  return relocateTextQuoteAnchorInStream(
+    stream,
+    quote,
+    hint,
+    requestedRoot,
+    options
+  );
+};
+
 /**
  * Relocate a serializable `TextQuoteAnchor` or bare W3C `TextQuoteSelector`
  * against `editor`'s active view root.
@@ -1759,30 +1924,40 @@ export const relocateTextQuoteAnchor = (
   anchor: TextQuoteAnchor | TextQuoteSelector,
   options?: RelocateTextQuoteOptions
 ): TextQuoteRelocation => {
-  let quote: TextQuoteSelector;
-  let hint: TextQuoteHint | undefined;
-  let requestedRoot: NamedRootKey | undefined;
+  const parsed = parseAnchorInput(anchor);
 
-  if (isPlainRecord(anchor) && Object.hasOwn(anchor, 'quote')) {
-    if (!isTextQuoteAnchor(anchor)) return { status: 'orphaned' };
-    ({ hint, quote, root: requestedRoot } = anchor);
-  } else {
-    if (!isValidQuoteSelector(anchor)) return { status: 'orphaned' };
-    quote = anchor;
-  }
+  if (!parsed) return Object.freeze({ status: 'orphaned' });
 
+  const { hint, quote, requestedRoot } = parsed;
   const scoped = readScopedRootChildren(editor, requestedRoot);
 
-  if (!scoped) return { status: 'orphaned' };
+  if (!scoped) return Object.freeze({ status: 'orphaned' });
 
   const stream = getRootTextStream(
     scoped.children,
     scoped.compiledSchema,
     scoped.schemaApi
   );
-  const { exact, prefix, suffix } = quote;
   const outputRoot =
     requestedRoot !== undefined ? scoped.outputRoot : undefined;
+
+  return relocateTextQuoteAnchorInStream(
+    stream,
+    quote,
+    hint,
+    outputRoot,
+    options
+  );
+};
+
+const relocateTextQuoteAnchorInStream = (
+  stream: RootTextStream,
+  quote: TextQuoteSelector,
+  hint: TextQuoteHint | undefined,
+  outputRoot: NamedRootKey | undefined,
+  options?: RelocateTextQuoteOptions
+): TextQuoteRelocation => {
+  const { exact, prefix, suffix } = quote;
 
   // Resolve valid non-fill hint block if unique in root.
   let hintBlock: StreamBlock | null = null;

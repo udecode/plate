@@ -338,6 +338,11 @@
       "import": "./dist/hyperscript/index.js",
       "default": "./dist/hyperscript/index.js"
     },
+    "./interchange": {
+      "types": "./dist/interchange/index.d.ts",
+      "import": "./dist/interchange/index.js",
+      "default": "./dist/interchange/index.js"
+    },
     "./ink": {
       "types": "./dist/features/ink/index.d.ts",
       "import": "./dist/features/ink/index.js",

@@ -374,6 +374,7 @@ export const isAuthoredFormatOnlyPropertyWrite = (
 
 export {
   captureTextQuoteAnchor,
+  captureTextQuoteAnchorInNodes,
   ContentSlice,
   createEditor,
   createEditorView,
@@ -403,6 +404,7 @@ export {
   property,
   RangeApi,
   relocateTextQuoteAnchor,
+  relocateTextQuoteAnchorInNodes,
   schema,
   SelectionApi,
   setEditorReadOnly,
@@ -410,6 +412,7 @@ export {
   target,
   TextApi,
   transfer,
+  translateContentSliceWithSchemaLens,
   translateDocumentWithSchemaLens,
   txLocate,
 } from 'plitejs';

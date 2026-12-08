@@ -23,6 +23,7 @@
     "../src/dom/**/*",
     "../src/history/**/*",
     "../src/hyperscript/**/*",
+    "../src/interchange/**/*",
     "../src/timeline/**/*"
   ],
   "references": [
@@ -34,6 +35,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/history.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/interchange.json"
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/testing.json"

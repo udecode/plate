@@ -5918,6 +5918,160 @@ const substituteReviewBindings = (
     }
   }
 
+  const storedToDecodedListId = new Map<string, string | null>();
+  const recordListIdPair = (storedId: unknown, decodedId: unknown) => {
+    if (
+      typeof storedId !== 'string' ||
+      storedId.length === 0 ||
+      typeof decodedId !== 'string' ||
+      decodedId.length === 0 ||
+      storedId === decodedId
+    ) {
+      return;
+    }
+    const existing = storedToDecodedListId.get(storedId);
+
+    if (existing === undefined) {
+      storedToDecodedListId.set(storedId, decodedId);
+    } else if (existing !== decodedId) {
+      storedToDecodedListId.set(storedId, null);
+    }
+  };
+
+  for (const group of groups) {
+    const replacedNodes = decoded.nodes.slice(group.from, group.to + 1);
+
+    if (group.nodes.length === replacedNodes.length) {
+      for (let i = 0; i < group.nodes.length; i += 1) {
+        const storedNode = group.nodes[i] as Readonly<Record<string, unknown>>;
+        const decodedNode = replacedNodes[i] as Readonly<
+          Record<string, unknown>
+        >;
+
+        if (
+          typeof storedNode.listType === 'string' &&
+          storedNode.listType === decodedNode.listType
+        ) {
+          recordListIdPair(storedNode.listId, decodedNode.listId);
+        }
+      }
+    } else {
+      for (const storedRaw of group.nodes) {
+        const storedNode = storedRaw as Readonly<Record<string, unknown>>;
+
+        if (typeof storedNode.listType !== 'string') continue;
+        const matchingDecoded = replacedNodes.filter((candidateRaw) => {
+          const candidate = candidateRaw as Readonly<Record<string, unknown>>;
+
+          return (
+            candidate.listType === storedNode.listType &&
+            typeof candidate.listId === 'string' &&
+            candidate.listId.length > 0
+          );
+        });
+        const uniqueDecodedIds = new Set(
+          matchingDecoded.map(
+            (candidate) =>
+              (candidate as Readonly<Record<string, unknown>>).listId as string
+          )
+        );
+
+        if (uniqueDecodedIds.size === 1) {
+          recordListIdPair(storedNode.listId, [...uniqueDecodedIds][0]);
+        }
+      }
+    }
+  }
+
+  const listIdRemap = new Map<string, string>();
+
+  for (const [storedId, decodedId] of storedToDecodedListId) {
+    if (decodedId !== null) listIdRemap.set(storedId, decodedId);
+  }
+
+  const remapAuthoredListId = (rawAuthored: unknown): unknown => {
+    if (!Array.isArray(rawAuthored)) return rawAuthored;
+    let changed = false;
+    const mapped = rawAuthored.map((member) => {
+      if (
+        typeof member !== 'object' ||
+        member === null ||
+        Array.isArray(member)
+      ) {
+        return member;
+      }
+      const record = member as Readonly<Record<string, unknown>>;
+
+      if (record.kind !== 'format' || record.key !== 'listId') return member;
+
+      let memberChanged = false;
+      const next: Record<string, unknown> = { ...record };
+
+      if (typeof record.before === 'string') {
+        const mappedBefore = listIdRemap.get(record.before);
+
+        if (mappedBefore) {
+          next.before = mappedBefore;
+          memberChanged = true;
+        }
+      }
+      if (
+        typeof record.write === 'object' &&
+        record.write !== null &&
+        !Array.isArray(record.write)
+      ) {
+        const writeRec = record.write as Readonly<Record<string, unknown>>;
+
+        if (typeof writeRec.value === 'string') {
+          const mappedWrite = listIdRemap.get(writeRec.value);
+
+          if (mappedWrite) {
+            next.write = { ...writeRec, value: mappedWrite };
+            memberChanged = true;
+          }
+        }
+      }
+      if (!memberChanged) return member;
+      changed = true;
+
+      return next;
+    });
+
+    return changed ? mapped : rawAuthored;
+  };
+
+  const remapRestoredListIds = (
+    nodes: readonly Descendant[]
+  ): readonly Descendant[] => {
+    if (listIdRemap.size === 0) return nodes;
+
+    return nodes.map((node) => {
+      if (!ElementApi.isElement(node)) return node;
+      const record = node as Readonly<Record<string, unknown>>;
+      const mappedListId =
+        typeof record.listId === 'string'
+          ? listIdRemap.get(record.listId)
+          : undefined;
+      const nextAuthored = remapAuthoredListId(record.authored);
+      const nextChildren = remapRestoredListIds(node.children);
+
+      if (
+        mappedListId === undefined &&
+        nextAuthored === record.authored &&
+        nextChildren === node.children
+      ) {
+        return node;
+      }
+
+      return {
+        ...node,
+        ...(mappedListId !== undefined ? { listId: mappedListId } : {}),
+        ...(nextAuthored !== record.authored ? { authored: nextAuthored } : {}),
+        children: nextChildren,
+      };
+    });
+  };
+
   const resultNodes: Descendant[] = [];
   const blockIndexMap = new Map<number, number>();
   const groupRecords: Array<{
@@ -5939,9 +6093,10 @@ const substituteReviewBindings = (
     }
     const resultStart = resultNodes.length;
     const replacedNodes = decoded.nodes.slice(group.from, group.to + 1);
+    const restoredNodes = remapRestoredListIds(group.nodes);
 
     if (
-      nodesHoldPendingAuthoredMarks(group.nodes, true) &&
+      nodesHoldPendingAuthoredMarks(restoredNodes, true) &&
       !nodesHoldPendingAuthoredMarks(replacedNodes)
     ) {
       hasUnbackedPendingMarks = true;
@@ -5960,7 +6115,7 @@ const substituteReviewBindings = (
 
       return { ...entry, start };
     });
-    const rawTargetLeaves = collectTextLeavesWithPaths(group.nodes).map(
+    const rawTargetLeaves = collectTextLeavesWithPaths(restoredNodes).map(
       (entry) => ({
         ...entry,
         path: [entry.path[0] + resultStart, ...entry.path.slice(1)],
@@ -5984,7 +6139,7 @@ const substituteReviewBindings = (
       targetText: targetLeaves.map((l) => l.text).join(''),
       to: group.to,
     });
-    resultNodes.push(...group.nodes);
+    resultNodes.push(...restoredNodes);
     cursor = group.to + 1;
   }
   for (let i = cursor; i < decoded.nodes.length; i += 1) {
