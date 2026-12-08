@@ -309,7 +309,44 @@ export function checkUiOverlaySource(
     }
 
     if (
+      DISCUSSION_FILES.has(normalized) &&
+      ts.isIdentifier(node) &&
+      (node.text === 'resolveDiscussionAnchorTop' ||
+        node.text === 'layoutDiscussionMarginCards')
+    ) {
+      violations.push({
+        file: normalized,
+        fix: 'Remove superseded margin-layout helpers from discussion.tsx; floating-discussion-layout.ts owns margin anchor measurement and positioning.',
+        invariant: 'discussion-no-dead-margin-helpers',
+        line: lineOf(sourceFile, node),
+      });
+    }
+
+    if (
       FLOATING_DISCUSSION_FILES.has(normalized) &&
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'RESERVE_MARGIN' &&
+      node.initializer &&
+      (ts.isNoSubstitutionTemplateLiteral(node.initializer) ||
+        ts.isStringLiteral(node.initializer))
+    ) {
+      const css = node.initializer.text;
+      for (const variant of ['select', 'ai', 'aiChat', 'none']) {
+        if (!css.includes(`:not([data-variant="${variant}"])`)) {
+          violations.push({
+            file: normalized,
+            fix: `Exclude [data-variant="${variant}"] in RESERVE_MARGIN to match DISCUSSION_MARGIN_STYLE.`,
+            invariant: 'floating-discussion-reserve-margin-variants',
+            line: lineOf(sourceFile, node),
+          });
+        }
+      }
+    }
+
+    if (
+      (FLOATING_DISCUSSION_FILES.has(normalized) ||
+        DISCUSSION_FILES.has(normalized)) &&
       (((ts.isStringLiteral(node) ||
         ts.isNoSubstitutionTemplateLiteral(node) ||
         ts.isTemplateHead(node) ||

@@ -743,6 +743,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const lastLiveRanges = new Map<string, Range>();
   // Last valid encoded anchor per live thread/orphan so locally emptied text still saves.
   const lastEncodedAnchors = new Map<string, CommentAnchor>();
+  // Last CRDT thread-record anchor observed or written locally so metadata updates skip re-resolution.
+  const lastReconciledCrdtAnchors = new Map<string, CommentAnchor>();
   const rangesAwaitingMutate = new Map<string, Anchor<Range>>();
   const deletedVersions = new Map<string, number>();
   const localUndoTombstones = new Map<string, number>();
@@ -831,7 +833,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   };
 
   // Fill IDs only resolve at Tier 1 under a matching revision, so other anchors skip the whole-document content hash.
-  const encodeLiveRange = (range: Range): CommentAnchor | null => {
+  const encodeLiveRange = (
+    range: Range,
+    readRevision: () => string = storedRevision
+  ): CommentAnchor | null => {
     const root = SelectionApi.root(range);
     const encoded = withStoredAuthoredRead(editor, () => {
       const children = storedRootChildren(root);
@@ -848,7 +853,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     ) {
       return encoded;
     }
-    return Object.freeze({ ...encoded, revision: storedRevision() });
+    return Object.freeze({ ...encoded, revision: readRevision() });
   };
 
   const recordTombstone = (id: string, version: number) => {
@@ -2006,6 +2011,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         reconcileCrdtRecordsFromCommit(
           commit,
           isSnapshotCommit || isReplaceCommit,
+          isSnapshotCommit,
           snapshotDetachedIds
         );
       }
@@ -2120,6 +2126,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     if (anchorCandidates.size === 0) return;
 
     const patches: Array<Readonly<{ anchor: CommentAnchor; id: string }>> = [];
+    let cachedRevision: string | undefined;
+    const readRevision = () => {
+      cachedRevision ??= storedRevision();
+      return cachedRevision;
+    };
 
     for (const id of anchorCandidates) {
       if (!crdtThreadIds.has(id)) continue;
@@ -2132,7 +2143,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           : null;
       });
       if (!range) continue;
-      const fresh = encodeLiveRange(range);
+      const fresh = encodeLiveRange(range, readRevision);
       if (!fresh) continue;
       const existingRec = editor.read.records.get(commentThreadsRecordSet, id);
       if (!existingRec) continue;
@@ -2146,6 +2157,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         continue;
       }
       lastEncodedAnchors.set(id, fresh);
+      lastReconciledCrdtAnchors.set(id, fresh);
       patches.push({ anchor: fresh, id });
     }
     if (patches.length === 0) return;
@@ -2170,19 +2182,28 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   const reconcileCrdtRecordsFromCommit = (
     commit: EditorCommit,
     fullSync: boolean,
+    isSnapshotCommit: boolean,
     snapshotDetachedIds: ReadonlySet<string>
   ) => {
     const affectedThreadIds = new Set<string>();
+    const threadRecordChangedIds = new Set<string>();
     if (fullSync) {
       for (const id of editor.read.records.ids(commentThreadsRecordSet)) {
         affectedThreadIds.add(id);
+        if (isSnapshotCommit) threadRecordChangedIds.add(id);
       }
       for (const id of crdtThreadIds) {
         affectedThreadIds.add(id);
       }
+      if (!isSnapshotCommit) {
+        for (const delta of commit.changed.records(commentThreadsRecordSet)) {
+          threadRecordChangedIds.add(delta.id);
+        }
+      }
     } else {
       for (const delta of commit.changed.records(commentThreadsRecordSet)) {
         affectedThreadIds.add(delta.id);
+        threadRecordChangedIds.add(delta.id);
       }
       for (const delta of commit.changed.records(commentMessagesRecordSet)) {
         if (delta.action === 'drop') {
@@ -2232,6 +2253,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         lastLiveRanges.delete(id);
         deleteUnresolvedAnchor(id);
         lastEncodedAnchors.delete(id);
+        lastReconciledCrdtAnchors.delete(id);
         if (queues.has(id)) {
           generations.set(id, (generations.get(id) ?? 0) + 1);
         }
@@ -2275,7 +2297,52 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         } else if (hasLiveAnchor) {
           orphans.delete(id);
           deleteUnresolvedAnchor(id);
+          if (
+            rawAnchor &&
+            threadRecordChangedIds.has(id) &&
+            !isEqual(lastReconciledCrdtAnchors.get(id), rawAnchor)
+          ) {
+            const rev = readRevision();
+            const stream = getRootStream(rawAnchor.root, streamCache);
+            const resolved = stream
+              ? resolveCommentAnchor(stream, rawAnchor, {
+                  allowTier3: false,
+                  currentRevision: rev,
+                  root: rawAnchor.root,
+                })
+              : null;
+            lastReconciledCrdtAnchors.set(id, rawAnchor);
+            if (resolved) {
+              const currentRange = previousAnchor
+                ? withStoredAuthoredRead(editor, () =>
+                    resolveStoredAnchor(previousAnchor)
+                  )
+                : null;
+              if (
+                !currentRange ||
+                !RangeApi.equals(currentRange, resolved.range)
+              ) {
+                const live = anchorAt(resolved.range);
+                anchors.set(id, live);
+                trackLiveRange(id, live);
+                if (previousAnchor && previousAnchor !== live) {
+                  releaseIfUnheld(id, previousAnchor);
+                }
+                anchorTouched = true;
+              }
+              lastEncodedAnchors.set(
+                id,
+                (stream &&
+                  encodeCommentAnchorFromStream(stream, resolved.range, {
+                    revision: rev,
+                    root: rawAnchor.root,
+                  })) ??
+                  rawAnchor
+              );
+            }
+          }
         } else if (rawAnchor) {
+          lastReconciledCrdtAnchors.set(id, rawAnchor);
           const preservedCollapsedAnchor = previousAnchor ?? previousOrphan;
           const rev = readRevision();
           const stream = getRootStream(rawAnchor.root, streamCache);
@@ -2330,6 +2397,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         lastLiveRanges.delete(id);
         deleteUnresolvedAnchor(id);
         lastEncodedAnchors.delete(id);
+        lastReconciledCrdtAnchors.delete(id);
         releaseIfUnheld(id, previousAnchor);
         releaseIfUnheld(id, previousOrphan);
         anchorTouched = true;
@@ -2488,6 +2556,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         }
         threads.set(thread.id, thread);
         if (thread.target.type === 'range' && rawAnchor) {
+          lastReconciledCrdtAnchors.set(thread.id, rawAnchor);
           const stream = getRootStream(rawAnchor.root, streamCache);
           const resolved = stream
             ? resolveCommentAnchor(stream, rawAnchor, {
@@ -2895,6 +2964,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         orphans.delete(id);
         deleteUnresolvedAnchor(id);
         lastEncodedAnchors.delete(id);
+        lastReconciledCrdtAnchors.delete(id);
       }
 
       const hadThread = Boolean(existing);
@@ -3180,7 +3250,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       canonical: CommentThread
     ) => CommentCreationHistoryTransition | null;
     operation: CommentOperation;
-    restoreActiveIds?: () => () => void;
   }>;
 
   const commitCrdtMutation = (
@@ -3496,21 +3565,24 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       announce = refreshViews([id]);
     }
 
-    const restoreActive =
-      handoff && activateHandoff && canonical && !canonical.resolution
-        ? crdtWrite.restoreActiveIds?.()
-        : undefined;
-    if (handoff && activateHandoff && canonical && !canonical.resolution) {
-      runEditorObserver(editor, 'after-commit', activateHandoff, 'comments');
-    }
-
     const rollbackMemory = () => {
+      if (anchor && anchor !== prevAnchor && anchor !== prevOrphan) {
+        trackedAnchorIds.delete(anchor);
+      }
       if (prevThread !== undefined) threads.set(id, prevThread);
       else threads.delete(id);
-      if (prevAnchor !== undefined) anchors.set(id, prevAnchor);
-      else anchors.delete(id);
-      if (prevOrphan !== undefined) orphans.set(id, prevOrphan);
-      else orphans.delete(id);
+      if (prevAnchor !== undefined) {
+        anchors.set(id, prevAnchor);
+        trackedAnchorIds.set(prevAnchor, id);
+      } else {
+        anchors.delete(id);
+      }
+      if (prevOrphan !== undefined) {
+        orphans.set(id, prevOrphan);
+        trackedAnchorIds.set(prevOrphan, id);
+      } else {
+        orphans.delete(id);
+      }
       if (prevUnresolved !== undefined) setUnresolvedAnchor(id, prevUnresolved);
       else deleteUnresolvedAnchor(id);
       if (prevLastEncoded !== undefined) {
@@ -3525,7 +3597,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
       composer = prevComposer;
       snapshot = prevSnapshot;
-      restoreActive?.();
       if (anchorChanged) {
         syncSource();
         refreshViews([id]);
@@ -3609,9 +3680,13 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (nextGeneration !== undefined) {
         threadGenerations.set(id, nextGeneration);
       }
+      if (encodedAnchor) {
+        lastReconciledCrdtAnchors.set(id, encodedAnchor);
+      }
     } else {
       crdtThreadIds.delete(id);
       threadGenerations.delete(id);
+      lastReconciledCrdtAnchors.delete(id);
     }
     for (const key of droppedMessageKeys) {
       messageThreadIds.delete(key);
@@ -3629,6 +3704,9 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
     releaseIfUnheld(id, prevOrphan);
     releaseIfUnheld(id, retiredComposer?.anchor);
+    if (handoff && activateHandoff && canonical && !canonical.resolution) {
+      runEditorObserver(editor, 'after-commit', activateHandoff, 'comments');
+    }
     if (afterWrite) {
       runEditorObserver(editor, 'after-commit', afterWrite, 'comments');
     }
@@ -4450,6 +4528,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     orphans.clear();
     unresolvedAnchors.clear();
     lastEncodedAnchors.clear();
+    lastReconciledCrdtAnchors.clear();
     deletedVersions.clear();
     localUndoTombstones.clear();
     lastSettledMutationByThread.clear();
@@ -4706,18 +4785,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                             commandEditor,
                             createHistoryStep: buildCreationHistoryStep,
                             operation: 'createThread',
-                            restoreActiveIds: () => {
-                              const prevActive = activeIdsOf(
-                                commandEditor,
-                                viewStore
-                              );
-                              return () =>
-                                setActiveFor(
-                                  commandEditor,
-                                  prevActive,
-                                  viewStore
-                                );
-                            },
                           },
                         }
                       : {

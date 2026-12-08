@@ -13,6 +13,7 @@ import {
   type Descendant,
   type Element as EditorElementNode,
   ElementApi,
+  getEditorRuntimeOwner,
   type NamedRootKey,
   type NodeKey,
   PLUGINS,
@@ -159,87 +160,141 @@ export const compareDiscussionOrder = (
   return left.createdAt.getTime() - right.createdAt.getTime();
 };
 
-const isPainted = ({ height, width }: DOMRect) => height > 0 || width > 0;
-
-/**
- * How far below `origin` a margin card for `range` belongs: `anchorOffset`
- * above the range's first painted line, or above its top-level block when the
- * range paints nothing, such as text a block replaced. Never above `origin`;
- * `null` when neither paints.
- */
-export const resolveDiscussionAnchorTop = (
-  editor: RuntimeEditor,
-  range: Range,
-  origin: number,
-  anchorOffset = 16
-): number | null => {
-  const domRange = editor.api.dom.resolveDOMRange(range);
-  const rangeRect = domRange
-    ? (Array.from(domRange.getClientRects()).find(isPainted) ??
-      domRange.getBoundingClientRect())
-    : null;
-  const readBlockRect = () => {
-    const start = RangeApi.start(range);
-
-    if (start.root !== editor.read.view.root()) return null;
-
-    const key = editor.key([start.path[0]]);
-
-    return key
-      ? (editor.api.dom.resolveDOMNode(key)?.getBoundingClientRect() ?? null)
-      : null;
-  };
-  const rect = rangeRect && isPainted(rangeRect) ? rangeRect : readBlockRect();
-
-  if (!rect || !isPainted(rect)) return null;
-
-  return Math.max(rect.top - origin - anchorOffset, 0);
+type CommentsPanelState = Readonly<{ composer: boolean; open: boolean }>;
+type CommentsPanelClaim = { composer: boolean };
+type CommentsPanelRegistry = {
+  claims: Set<CommentsPanelClaim>;
+  listeners: Set<() => void>;
+  snapshot: CommentsPanelState;
 };
 
-/** One margin card: its preferred top and its measured height. */
-export type DiscussionMarginPlacement = Readonly<{
-  anchor: number;
-  height: number;
-  id: string;
-}>;
+const EMPTY_COMMENTS_PANEL_STATE: CommentsPanelState = Object.freeze({
+  composer: false,
+  open: false,
+});
+
+const commentsPanelByOwner = new WeakMap<object, CommentsPanelRegistry>();
+
+const getCommentsPanelOwner = (editor: RuntimeEditor): object => {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+};
+
+const getOrCreateCommentsPanelRegistry = (
+  owner: object
+): CommentsPanelRegistry => {
+  let registry = commentsPanelByOwner.get(owner);
+  if (!registry) {
+    registry = {
+      claims: new Set(),
+      listeners: new Set(),
+      snapshot: EMPTY_COMMENTS_PANEL_STATE,
+    };
+    commentsPanelByOwner.set(owner, registry);
+  }
+  return registry;
+};
+
+const syncCommentsPanelSnapshot = (
+  owner: object,
+  registry: CommentsPanelRegistry
+) => {
+  const open = registry.claims.size > 0;
+  let composer = false;
+  for (const claim of registry.claims) {
+    if (claim.composer) {
+      composer = true;
+      break;
+    }
+  }
+  const changed =
+    registry.snapshot.open !== open || registry.snapshot.composer !== composer;
+  if (changed) {
+    registry.snapshot = open
+      ? Object.freeze({ composer, open })
+      : EMPTY_COMMENTS_PANEL_STATE;
+    for (const listener of [...registry.listeners]) {
+      listener();
+    }
+  }
+  if (registry.claims.size === 0 && registry.listeners.size === 0) {
+    commentsPanelByOwner.delete(owner);
+  }
+};
 
 /**
- * Places margin cards, given in document order, as close to their anchors as
- * they fit. The active card keeps its anchor when it can; cards before it
- * move up and cards after it move down only as far as an overlap needs. Cards
- * never overlap, never start above 0, and stay in the order given, even when
- * a later card's anchor is higher.
+ * Registers an application Comments sidebar panel for the current editor's
+ * runtime owner so `DiscussionKit` and `FloatingDiscussionKit` yield margin
+ * cards, comment-only block triggers, and duplicate comment popovers strictly
+ * for that editor.
  */
-export const layoutDiscussionMarginCards = (
-  placements: readonly DiscussionMarginPlacement[],
-  activeId: string | null,
-  cardGap = 10
-): ReadonlyMap<string, number> => {
-  const tops = placements.map(({ anchor }) => anchor);
-  const pushDown = (from: number) => {
-    for (let index = from + 1; index < placements.length; index++) {
-      const below = tops[index - 1] + placements[index - 1].height + cardGap;
+export const useRegisterCommentsPanel = (
+  options?: Readonly<{ composer?: boolean }>
+) => {
+  const editor = useEditor();
+  const owner = getCommentsPanelOwner(editor);
+  const composer = Boolean(options?.composer);
+  const claimRef = React.useRef<CommentsPanelClaim | null>(null);
 
-      tops[index] = Math.max(tops[index], below);
+  useIsomorphicLayoutEffect(() => {
+    const claim: CommentsPanelClaim = { composer };
+    claimRef.current = claim;
+    const registry = getOrCreateCommentsPanelRegistry(owner);
+    registry.claims.add(claim);
+    syncCommentsPanelSnapshot(owner, registry);
+
+    return () => {
+      if (claimRef.current === claim) {
+        claimRef.current = null;
+      }
+      registry.claims.delete(claim);
+      syncCommentsPanelSnapshot(owner, registry);
+    };
+  }, [owner]);
+
+  useIsomorphicLayoutEffect(() => {
+    const claim = claimRef.current;
+    if (!claim || claim.composer === composer) return;
+    claim.composer = composer;
+    const registry = commentsPanelByOwner.get(owner);
+    if (registry) {
+      syncCommentsPanelSnapshot(owner, registry);
     }
-  };
-  const pivot = Math.max(
-    placements.findIndex(({ id }) => id === activeId),
-    0
+  }, [composer, owner]);
+};
+
+/** Whether an application Comments panel is registered for this editor's runtime owner. */
+export const useCommentsPanelState = (
+  editor: RuntimeEditor
+): CommentsPanelState => {
+  const owner = getCommentsPanelOwner(editor);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const registry = getOrCreateCommentsPanelRegistry(owner);
+      registry.listeners.add(listener);
+      return () => {
+        registry.listeners.delete(listener);
+        if (registry.claims.size === 0 && registry.listeners.size === 0) {
+          commentsPanelByOwner.delete(owner);
+        }
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () =>
+      commentsPanelByOwner.get(owner)?.snapshot ?? EMPTY_COMMENTS_PANEL_STATE,
+    [owner]
   );
 
-  pushDown(pivot);
-  for (let index = pivot - 1; index >= 0; index--) {
-    const above = tops[index + 1] - placements[index].height - cardGap;
-
-    tops[index] = Math.min(tops[index], above);
-  }
-  if (tops.length > 0 && tops[0] < 0) {
-    tops[0] = 0;
-    pushDown(0);
-  }
-
-  return new Map(placements.map(({ id }, index) => [id, tops[index]]));
+  return React.useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    () => EMPTY_COMMENTS_PANEL_STATE
+  );
 };
 
 /** The document point a comment thread's live attachment starts at. */
@@ -1293,6 +1348,8 @@ function DiscussionBlockContent({
   cards: number;
   threads: number;
 }>) {
+  const editor = useEditor();
+  const commentsPanel = useCommentsPanelState(editor);
   const store = useDiscussionStore();
   const subscribe = React.useCallback(
     (listener: () => void) => store.subscribeBlock(blockKey, listener),
@@ -1311,8 +1368,9 @@ function DiscussionBlockContent({
   );
 
   const isActive = block.active;
-  const hasComments = block.comments > 0 || threads > 0;
-  const totalCount = block.comments + cards + threads;
+  const visibleComments = commentsPanel.open ? 0 : block.comments + threads;
+  const hasComments = visibleComments > 0;
+  const totalCount = visibleComments + cards;
   const icon =
     hasComments && cards > 0 ? (
       <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0" />
@@ -1501,6 +1559,7 @@ function DiscussionPopover({
   // the popover until the pointer is released.
   const pressingRef = React.useRef(false);
   const releasedPendingRef = React.useRef<typeof rawPending>(null);
+  const commentsPanel = useCommentsPanelState(editor);
   const rawActiveCommentIds = useActiveCommentIds();
   const activeCommentIds = isPrimaryForRoot ? rawActiveCommentIds : NO_IDS;
   const suggestions = React.useContext(SuggestionsInstalledContext);
@@ -1510,7 +1569,7 @@ function DiscussionPopover({
   // anchor reads each range through its own selector.
   const commentAnchor = useEditorSelector(
     (current) => {
-      if (!isPrimaryForRoot) return null;
+      if (!isPrimaryForRoot || commentsPanel.open) return null;
 
       const authored = current.plugin(AuthoredPlugin);
 
@@ -1570,7 +1629,9 @@ function DiscussionPopover({
       equalityFn: sameCommentAnchor,
     }
   );
-  const changeId = commentAnchor?.changeId ?? null;
+  const changeId = commentsPanel.open
+    ? null
+    : (commentAnchor?.changeId ?? null);
   // Open cards read their summaries after each commit, so the revision a
   // decision sends stays current when another block changes the card. A
   // thread opened alone, such as from a list, opens its change's card.
@@ -1742,7 +1803,24 @@ function DiscussionPopover({
     }
   );
   const pending = pendingRange ? rawPending : null;
-  const pendingId = pending?.id ?? null;
+  const effectivePending =
+    commentsPanel.open && commentsPanel.composer ? null : pending;
+  const effectivePendingRange = effectivePending ? pendingRange : null;
+  const visibleActiveItems = React.useMemo(
+    () =>
+      commentsPanel.open
+        ? activeItems.filter((item) => item.kind !== 'comment')
+        : activeItems,
+    [activeItems, commentsPanel.open]
+  );
+  const visibleTargetItems = React.useMemo(
+    () =>
+      commentsPanel.open
+        ? targetItems.filter((item) => item.kind !== 'comment')
+        : targetItems,
+    [commentsPanel.open, targetItems]
+  );
+  const pendingId = effectivePending?.id ?? null;
   const submitTokenRef = React.useRef(0);
   const [submitHandoff, setSubmitHandoff] = React.useState<{
     focusPending: boolean;
@@ -1753,7 +1831,7 @@ function DiscussionPopover({
     token: number;
   } | null>(null);
   const activeHandoffThreadId =
-    !pending && submitHandoff
+    !effectivePending && submitHandoff
       ? submitHandoff.threadId !== null
         ? activeCommentIds.includes(submitHandoff.threadId)
           ? submitHandoff.threadId
@@ -1762,7 +1840,10 @@ function DiscussionPopover({
             (id) => !submitHandoff.knownThreadIds.has(id)
           ) ?? null)
       : null;
-  const target = !pending && activeItems.length === 0 ? snapshot.target : null;
+  const target =
+    !effectivePending && visibleActiveItems.length === 0
+      ? snapshot.target
+      : null;
   const [pagination, setPagination] = React.useState<{
     count: number;
     targetKey: NodeKey | null;
@@ -1772,7 +1853,9 @@ function DiscussionPopover({
       ? pagination.count
       : DISCUSSION_PAGE_SIZE;
   const shownItems =
-    activeItems.length > 0 ? activeItems : targetItems.slice(0, visibleCount);
+    visibleActiveItems.length > 0
+      ? visibleActiveItems
+      : visibleTargetItems.slice(0, visibleCount);
   const view = useEditorSelector(readAuthoredViewMode, {
     dependsOn: 'authored',
   });
@@ -1782,8 +1865,8 @@ function DiscussionPopover({
   // block still maps to the open card in the active view.
   const previewHidesRange =
     preview &&
-    !pendingRange &&
-    (commentAnchor
+    !effectivePendingRange &&
+    (!commentsPanel.open && commentAnchor
       ? commentAnchor.changeId !== null
       : Boolean(activeSuggestionRange));
   const shownTrigger = useEditorSelector(
@@ -1819,11 +1902,15 @@ function DiscussionPopover({
 
   const anchorRange = previewHidesRange
     ? null
-    : (pendingRange ?? commentAnchor?.range ?? activeSuggestionRange ?? null);
+    : (effectivePendingRange ??
+      (commentsPanel.open ? null : commentAnchor?.range) ??
+      activeSuggestionRange ??
+      null);
   const wantsMargin =
+    !commentsPanel.open &&
     anchorRange !== null &&
     RangeApi.start(anchorRange).root === viewRoot &&
-    (Boolean(pending) ||
+    (Boolean(effectivePending) ||
       (Boolean(submitHandoff?.keepMargin) && activeHandoffThreadId !== null));
   const { margin: marginAnchor, reserve: reserveMargin } = useMarginAnchor(
     editableRef,
@@ -1960,7 +2047,10 @@ function DiscussionPopover({
       const focusedControl = focusedControlRef.current;
 
       if (pressingRef.current) return true;
-      if (Boolean(pending) && releasedPendingRef.current !== pending) {
+      if (
+        Boolean(effectivePending) &&
+        releasedPendingRef.current !== effectivePending
+      ) {
         return true;
       }
       if (!focusedControl) return false;
@@ -1977,17 +2067,19 @@ function DiscussionPopover({
   });
   const open = Boolean(
     anchorElement &&
-    (pending || activeItems.length > 0 || targetItems.length > 0)
+    (effectivePending ||
+      visibleActiveItems.length > 0 ||
+      visibleTargetItems.length > 0)
   );
   const openRef = React.useRef(open);
   const blockedInteractionsRef = React.useRef<Set<string>>(new Set());
   const [placedAnchor, setPlacedAnchor] = React.useState<object | null>(null);
   const handledFocusThreadRef = React.useRef<string | null>(null);
   const autoFocusThreadId =
-    !pending &&
+    !effectivePending &&
     submitHandoff?.focusPending &&
     activeHandoffThreadId !== null &&
-    activeItems.some(
+    visibleActiveItems.some(
       (item) => item.kind === 'comment' && item.id === activeHandoffThreadId
     )
       ? activeHandoffThreadId
@@ -2000,8 +2092,8 @@ function DiscussionPopover({
 
     if (
       !targetThreadId ||
-      pending ||
-      activeItems.some(
+      effectivePending ||
+      visibleActiveItems.some(
         (item) => item.kind === 'comment' && item.id === targetThreadId
       ) ||
       handledFocusThreadRef.current === targetThreadId
@@ -2015,7 +2107,13 @@ function DiscussionPopover({
     if (isFocusLostOrOnAncestor(popoverRef.current, active)) {
       focusEditor();
     }
-  }, [activeItems, editableRef, focusEditor, pending, submitHandoff]);
+  }, [
+    editableRef,
+    effectivePending,
+    focusEditor,
+    submitHandoff,
+    visibleActiveItems,
+  ]);
 
   React.useEffect(() => {
     const clearIfEnded = () => {
@@ -2072,27 +2170,42 @@ function DiscussionPopover({
   React.useEffect(() => {
     if (
       snapshot.target &&
-      (pending || activeItems.length > 0 || targetItems.length === 0)
+      (effectivePending ||
+        visibleActiveItems.length > 0 ||
+        visibleTargetItems.length === 0)
     ) {
       store.clearTarget();
     }
-  }, [activeItems.length, pending, snapshot.target, store, targetItems.length]);
+  }, [
+    effectivePending,
+    snapshot.target,
+    store,
+    visibleActiveItems.length,
+    visibleTargetItems.length,
+  ]);
 
   React.useEffect(() => {
     store.setPrepareSelection(() => {
       if (blockedInteractionsRef.current.size > 0) return false;
       setSubmitHandoff(null);
       setPlacedAnchor(null);
-      if (pending) comments.cancel();
-      if (activeItems.length > 0) comments.setActive([]);
+      if (effectivePending) comments.cancel();
+      if (!commentsPanel.open && activeItems.length > 0) comments.setActive([]);
       setActiveSuggestionId?.(null);
       return true;
     });
 
     return () => store.setPrepareSelection(null);
-  }, [activeItems.length, comments, pending, setActiveSuggestionId, store]);
+  }, [
+    activeItems.length,
+    comments,
+    commentsPanel.open,
+    effectivePending,
+    setActiveSuggestionId,
+    store,
+  ]);
 
-  const editorDecidesOpen = !pending && activeItems.length > 0;
+  const editorDecidesOpen = !effectivePending && visibleActiveItems.length > 0;
   const isBlockTrigger = React.useCallback(
     (element: Element) => store.isBlockTrigger(element),
     [store]
@@ -2121,8 +2234,8 @@ function DiscussionPopover({
           setSubmitHandoff(null);
           setPlacedAnchor(null);
           store.clearTarget();
-          if (pending) comments.cancel();
-          if (activeItems.length > 0) {
+          if (effectivePending) comments.cancel();
+          if (!commentsPanel.open && activeItems.length > 0) {
             comments.setActive([]);
           }
           setActiveSuggestionId?.(null);
@@ -2133,7 +2246,7 @@ function DiscussionPopover({
           align={marginAnchor ? 'start' : 'center'}
           alignOffset={marginAnchor ? -12 : undefined}
           anchorHidden={hidden}
-          aria-label={pending ? 'New comment' : 'Discussion items'}
+          aria-label={effectivePending ? 'New comment' : 'Discussion items'}
           boundary={marginAnchor ? undefined : editableElement}
           className={cn(
             'max-h-[min(50dvh,calc(-24px+var(--floating-popover-available-height)))] gap-0 overflow-y-auto overscroll-contain rounded-xl p-0 data-[state=closed]:opacity-0',
@@ -2162,8 +2275,10 @@ function DiscussionPopover({
             const onControl = event.target !== event.currentTarget;
 
             focusedControlRef.current = onControl ? event.target : null;
-            if (onControl && pending) releasedPendingRef.current = pending;
-            if (onControl && !pending && submitHandoff?.focusPending) {
+            if (onControl && effectivePending) {
+              releasedPendingRef.current = effectivePending;
+            }
+            if (onControl && !effectivePending && submitHandoff?.focusPending) {
               setSubmitHandoff((previous) =>
                 previous ? { ...previous, focusPending: false } : null
               );
@@ -2191,7 +2306,7 @@ function DiscussionPopover({
           side={marginAnchor ? 'right' : 'bottom'}
           sideOffset={marginAnchor ? 0 : undefined}
         >
-          {pending && pendingId !== null ? (
+          {effectivePending && pendingId !== null ? (
             <NewComment
               autoFocus={placedAnchor === anchorElement}
               focusEditor={focusEditor}
@@ -2235,15 +2350,17 @@ function DiscussionPopover({
                   focusPending: true,
                   keepMargin: marginAnchor,
                   knownThreadIds: new Set(comments.getSnapshot().threadIds),
-                  pending,
+                  pending: effectivePending,
                   threadId: null,
                   token,
                 });
                 return token;
               }}
-              pending={pending}
+              pending={effectivePending}
               pendingRoot={
-                pendingRange ? RangeApi.start(pendingRange).root : undefined
+                effectivePendingRange
+                  ? RangeApi.start(effectivePendingRange).root
+                  : undefined
               }
             />
           ) : (
@@ -2316,13 +2433,14 @@ function DiscussionPopover({
                     />
                   </div>
                   {(index < shownItems.length - 1 ||
-                    shownItems.length < targetItems.length) && (
+                    (visibleActiveItems.length === 0 &&
+                      shownItems.length < visibleTargetItems.length)) && (
                     <Separator data-discussion-separator="" />
                   )}
                 </React.Fragment>
               ))}
-              {activeItems.length === 0 &&
-                shownItems.length < targetItems.length && (
+              {visibleActiveItems.length === 0 &&
+                shownItems.length < visibleTargetItems.length && (
                   <div className="p-3">
                     <Button
                       className="w-full"
@@ -2330,7 +2448,7 @@ function DiscussionPopover({
                         setPagination({
                           count: Math.min(
                             visibleCount + DISCUSSION_PAGE_SIZE,
-                            targetItems.length
+                            visibleTargetItems.length
                           ),
                           targetKey,
                         })

@@ -19,7 +19,10 @@ export const isCommentId = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0;
 
 export const isVersion = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  typeof value === 'number' &&
+  Number.isSafeInteger(value) &&
+  value >= 0 &&
+  value < Number.MAX_SAFE_INTEGER;
 
 const timestamp = (value: unknown) =>
   typeof value === 'string' &&

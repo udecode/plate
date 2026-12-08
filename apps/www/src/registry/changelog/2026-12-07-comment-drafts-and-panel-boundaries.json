@@ -68,7 +68,7 @@
     {
       "id": "2026-12-07-discussion-popover-boundary-8b3d1e4f",
       "kind": "fix",
-      "summary": "Keep non-margin discussion popovers inside the editable element's bounds, support paged layouts in `floating-discussion`, and replace global DOM panel polling with runtime-owner-scoped `useRegisterCommentsPanel({ composer })`.",
+      "summary": "Keep non-margin discussion popovers inside the editable element's bounds, support paged layouts and Escape dismissal in `floating-discussion`, move `useRegisterCommentsPanel({ composer })` to `discussion` so open comment panels suppress comment-only block triggers and duplicate popovers without unmounting, and remove unused margin-layout helpers from `discussion`.",
       "details": [],
       "migrationNotes": [],
       "targets": ["discussion", "floating-discussion"],

@@ -1,7 +1,7 @@
 'use client';
 
 import { cn } from 'cn';
-import { getEditorRuntimeOwner, type Range, RangeApi } from 'platejs';
+import { type Range, RangeApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { AuthoredReactPlugin, useActiveAuthored } from 'platejs/authored/react';
 import { BaseCommentsPlugin } from 'platejs/comments';
@@ -17,7 +17,6 @@ import {
   requestMeasure,
   useEditor,
   useEditorSelector,
-  useIsomorphicLayoutEffect,
 } from 'platejs/react';
 import * as React from 'react';
 import { toast } from 'sonner';
@@ -35,6 +34,8 @@ import {
   type DiscussionOrderKey,
   DiscussionSlots,
   SuggestionDiscussionCard,
+  useCommentsPanelState,
+  useRegisterCommentsPanel,
 } from '@/registry/components/editor/discussion';
 import {
   buildFloatingDiscussionHoverRule,
@@ -54,110 +55,7 @@ const PENDING_ID = FLOATING_DISCUSSION_PENDING_ID;
 
 type RuntimeEditor = ReturnType<typeof useEditor>;
 
-type CommentsPanelState = Readonly<{ composer: boolean; open: boolean }>;
-type CommentsPanelClaim = { composer: boolean };
-type CommentsPanelRegistry = {
-  claims: Set<CommentsPanelClaim>;
-  listeners: Set<() => void>;
-  snapshot: CommentsPanelState;
-};
-
-const EMPTY_COMMENTS_PANEL_STATE: CommentsPanelState = Object.freeze({
-  composer: false,
-  open: false,
-});
-
-const commentsPanelByOwner = new WeakMap<object, CommentsPanelRegistry>();
-
-const getCommentsPanelOwner = (editor: RuntimeEditor): object => {
-  try {
-    return getEditorRuntimeOwner(editor);
-  } catch {
-    return editor;
-  }
-};
-
-const getOrCreateCommentsPanelRegistry = (
-  owner: object
-): CommentsPanelRegistry => {
-  let registry = commentsPanelByOwner.get(owner);
-  if (!registry) {
-    registry = {
-      claims: new Set(),
-      listeners: new Set(),
-      snapshot: EMPTY_COMMENTS_PANEL_STATE,
-    };
-    commentsPanelByOwner.set(owner, registry);
-  }
-  return registry;
-};
-
-const syncCommentsPanelSnapshot = (
-  owner: object,
-  registry: CommentsPanelRegistry
-) => {
-  const open = registry.claims.size > 0;
-  let composer = false;
-  for (const claim of registry.claims) {
-    if (claim.composer) {
-      composer = true;
-      break;
-    }
-  }
-  const changed =
-    registry.snapshot.open !== open || registry.snapshot.composer !== composer;
-  if (changed) {
-    registry.snapshot = open
-      ? Object.freeze({ composer, open })
-      : EMPTY_COMMENTS_PANEL_STATE;
-    for (const listener of [...registry.listeners]) {
-      listener();
-    }
-  }
-  if (registry.claims.size === 0 && registry.listeners.size === 0) {
-    commentsPanelByOwner.delete(owner);
-  }
-};
-
-/**
- * Registers an application Comments sidebar panel for the current editor's
- * runtime owner so `FloatingDiscussion` yields margin cards (and pending
- * popovers when `composer` is true) strictly for that editor.
- */
-export const useRegisterCommentsPanel = (
-  options?: Readonly<{ composer?: boolean }>
-) => {
-  const editor = useEditor();
-  const owner = getCommentsPanelOwner(editor);
-  const composer = Boolean(options?.composer);
-  const claimRef = React.useRef<CommentsPanelClaim | null>(null);
-
-  useIsomorphicLayoutEffect(() => {
-    const claim: CommentsPanelClaim = { composer };
-    claimRef.current = claim;
-    const registry = getOrCreateCommentsPanelRegistry(owner);
-    registry.claims.add(claim);
-    syncCommentsPanelSnapshot(owner, registry);
-
-    return () => {
-      if (claimRef.current === claim) {
-        claimRef.current = null;
-      }
-      registry.claims.delete(claim);
-      syncCommentsPanelSnapshot(owner, registry);
-    };
-  }, [owner]);
-
-  useIsomorphicLayoutEffect(() => {
-    const claim = claimRef.current;
-    if (!claim || claim.composer === composer) return;
-    claim.composer = composer;
-    const registry = commentsPanelByOwner.get(owner);
-    if (registry) {
-      syncCommentsPanelSnapshot(owner, registry);
-    }
-  }, [composer, owner]);
-};
+export { useRegisterCommentsPanel };
 
 /** Offers a one-click undo after a thread is resolved. */
 export const announceCommentThreadAction = (
@@ -175,35 +73,6 @@ export const announceCommentThreadAction = (
       },
     },
   });
-};
-
-/** Whether an application Comments panel is registered for this editor's runtime owner. */
-const useCommentsPanelState = (editor: RuntimeEditor): CommentsPanelState => {
-  const owner = getCommentsPanelOwner(editor);
-  const subscribe = React.useCallback(
-    (listener: () => void) => {
-      const registry = getOrCreateCommentsPanelRegistry(owner);
-      registry.listeners.add(listener);
-      return () => {
-        registry.listeners.delete(listener);
-        if (registry.claims.size === 0 && registry.listeners.size === 0) {
-          commentsPanelByOwner.delete(owner);
-        }
-      };
-    },
-    [owner]
-  );
-  const getSnapshot = React.useCallback(
-    () =>
-      commentsPanelByOwner.get(owner)?.snapshot ?? EMPTY_COMMENTS_PANEL_STATE,
-    [owner]
-  );
-
-  return React.useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    () => EMPTY_COMMENTS_PANEL_STATE
-  );
 };
 
 type PendingComment = NonNullable<ReturnType<typeof usePendingComment>>;
@@ -789,12 +658,40 @@ function FloatingColumn({
   };
 
   return (
+    // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keyboard shortcut container: Escape dismisses the active discussion card from any control inside the margin column.
     <div
+      aria-label="Discussions"
       className="pointer-events-none absolute top-0 z-10"
       contentEditable={false}
       data-editor-keep-selection-visible=""
       data-floating-discussion=""
+      onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.key !== 'Escape' ||
+          event.nativeEvent.isComposing ||
+          // oxlint-disable-next-line typescript/no-deprecated -- Safari sends keyCode 229 for IME Escape cancellation.
+          event.keyCode === 229 ||
+          activeId === null ||
+          activeId === PENDING_ID ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target) ||
+          (event.target instanceof Element &&
+            Boolean(
+              event.target.closest(
+                '[data-slot="comment-composer"][aria-busy="true"]'
+              )
+            ))
+        ) {
+          return;
+        }
+        event.preventDefault();
+        if (activeCommentIds.length > 0) comments.setActive([]);
+        setActiveSuggestionId?.(null);
+        editableRef.current?.focus({ preventScroll: true });
+      }}
       ref={columnRef}
+      role="region"
       style={{ left: column.left, width: column.width }}
     >
       {hoverRule && <style>{hoverRule}</style>}
@@ -918,7 +815,7 @@ const RESERVE_MARGIN = `
 [data-document-surface]:not([data-editor-paged]):has([data-floating-discussion-margin="true"]) > [data-node-selection-start],
 *:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="default"]:not([data-floating-discussion] *):not([data-editor-paged]):not([data-editor-paged] *),
 *:has(> [data-floating-discussion-margin="true"]) [data-editor="true"][data-variant="demo"]:not([data-floating-discussion] *):not([data-editor-paged]):not([data-editor-paged] *),
-*:has(> [data-floating-discussion-margin="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]):not([data-editor-paged]) {
+*:has(> [data-floating-discussion-margin="true"]) > [contenteditable="true"]:not([data-variant="comment"]):not([data-variant="fullWidth"]):not([data-variant="select"]):not([data-variant="ai"]):not([data-variant="aiChat"]):not([data-variant="none"]):not([data-editor-paged]) {
   padding-inline-start: max(64px, calc(100% - 700px - max(284px, calc(50% - 350px)))) !important;
   padding-inline-end: max(284px, calc(50% - 350px)) !important;
 }`;
@@ -942,16 +839,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
   const reserveMargin =
     !commentsPanel.open && canReserveMargin && items.length > 0;
   const column = useMarginColumn(editor, editableRef, reserveMargin);
-  const pending = usePendingComment();
-  const activeCommentIds = useActiveCommentIds();
   const PopoverDiscussion = DiscussionSlots.afterEditable;
-  // A registered Comments panel already lists threads (and composes new
-  // comments when registered with `composer: true`), so hide duplicate
-  // floating cards and popovers while it is open.
-  const suppressPopover =
-    commentsPanel.open &&
-    ((Boolean(pending) && commentsPanel.composer) ||
-      (!pending && activeCommentIds.length > 0));
   const showColumn = !commentsPanel.open && column !== null;
 
   return (
@@ -965,7 +853,7 @@ function FloatingDiscussion({ editableRef }: EditableSiblingProps) {
         </>
       )}
       {!showColumn ? (
-        !suppressPopover && <PopoverDiscussion editableRef={editableRef} />
+        <PopoverDiscussion editableRef={editableRef} />
       ) : (
         <>
           <style href="floating-discussion" precedence="default">
