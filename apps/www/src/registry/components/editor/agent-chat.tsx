@@ -129,6 +129,182 @@ const isInkUserMessage = (message: UIMessage): boolean =>
       (part) => part.type === 'text' && isInkContextPart(part.text)
     ));
 
+const HOSTED_CHAT_MAX_MESSAGES = 50;
+const HOSTED_CHAT_PREPAID_BODY_LIMIT_BYTES = 128 * 1024;
+const HOSTED_CHAT_BYOK_BODY_LIMIT_BYTES = 512 * 1024;
+const HOSTED_CHAT_PREPAID_MAX_BYTES = 112 * 1024;
+const HOSTED_CHAT_BYOK_MAX_BYTES = 480 * 1024;
+const HOSTED_CHAT_ENVELOPE_SAFETY_BYTES = 1024;
+
+const utf8ByteLength = (value: string): number =>
+  new TextEncoder().encode(value).byteLength;
+
+const truncateTextToMaxJsonBytes = (
+  text: string,
+  maxJsonBytes: number
+): string => {
+  const suffix = '… [truncated]';
+  if (utf8ByteLength(JSON.stringify(text)) <= maxJsonBytes) return text;
+  if (maxJsonBytes <= utf8ByteLength(JSON.stringify(suffix))) return '';
+
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    // Avoid splitting a UTF-16 surrogate pair.
+    const safeMid =
+      mid > 0 &&
+      text.charCodeAt(mid - 1) >= 0xd8_00 &&
+      text.charCodeAt(mid - 1) <= 0xdb_ff
+        ? mid - 1
+        : mid;
+    const candidate = `${text.slice(0, safeMid)}${suffix}`;
+    if (utf8ByteLength(JSON.stringify(candidate)) <= maxJsonBytes) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  const end =
+    low > 0 &&
+    text.charCodeAt(low - 1) >= 0xd8_00 &&
+    text.charCodeAt(low - 1) <= 0xdb_ff
+      ? low - 1
+      : low;
+
+  return `${text.slice(0, end)}${suffix}`;
+};
+
+const findLastUserIndex = (messages: readonly UIMessage[]): number => {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.role === 'user') return i;
+  }
+
+  return -1;
+};
+
+/**
+ * Windows chat history by complete user turns, preserving the active user turn,
+ * and shrinks attachments or text parts when needed to fit server byte limits.
+ */
+export const windowAgentChatMessages = (
+  messages: readonly UIMessage[],
+  options: { maxBytes?: number; maxMessages?: number } = {}
+): UIMessage[] => {
+  const maxMessages = options.maxMessages ?? HOSTED_CHAT_MAX_MESSAGES;
+  const maxBytes = options.maxBytes ?? HOSTED_CHAT_PREPAID_MAX_BYTES;
+  let windowed = [...messages];
+
+  if (windowed.length > maxMessages) {
+    const lastUserIdx = findLastUserIndex(windowed);
+    const maxStart = lastUserIdx >= 0 ? lastUserIdx : windowed.length - 1;
+    let start = Math.min(windowed.length - maxMessages, maxStart);
+    while (start < maxStart && windowed[start]?.role !== 'user') {
+      start += 1;
+    }
+    windowed = windowed.slice(start);
+  }
+
+  let lastUserIdx = findLastUserIndex(windowed);
+  while (
+    lastUserIdx > 0 &&
+    utf8ByteLength(JSON.stringify(windowed)) > maxBytes
+  ) {
+    let nextStart = 1;
+    while (nextStart < lastUserIdx && windowed[nextStart]?.role !== 'user') {
+      nextStart += 1;
+    }
+    windowed = windowed.slice(nextStart);
+    lastUserIdx -= nextStart;
+  }
+
+  if (
+    windowed.length > 0 &&
+    utf8ByteLength(JSON.stringify(windowed)) > maxBytes
+  ) {
+    // Drop secondary ink-alone PNGs first across the retained turn.
+    windowed = windowed.map((message) => ({
+      ...message,
+      parts: message.parts.filter(
+        (part) =>
+          !(
+            part.type === 'file' &&
+            typeof part.filename === 'string' &&
+            part.filename.endsWith('-ink-alone.png')
+          )
+      ),
+    }));
+  }
+
+  if (
+    windowed.length > 0 &&
+    utf8ByteLength(JSON.stringify(windowed)) > maxBytes
+  ) {
+    // Drop remaining image attachments if still over budget.
+    windowed = windowed.map((message) => ({
+      ...message,
+      parts: message.parts.filter(
+        (part) =>
+          !(
+            part.type === 'file' &&
+            typeof part.mediaType === 'string' &&
+            part.mediaType.startsWith('image/')
+          )
+      ),
+    }));
+  }
+
+  if (
+    windowed.length > 0 &&
+    utf8ByteLength(JSON.stringify(windowed)) > maxBytes
+  ) {
+    // Truncate oversized text parts starting with the largest until serialized
+    // JSON fits within maxBytes.
+    let currentBytes = utf8ByteLength(JSON.stringify(windowed));
+    const candidates: Array<{
+      bytes: number;
+      msgIdx: number;
+      partIdx: number;
+    }> = [];
+
+    windowed.forEach((message, msgIdx) => {
+      message.parts.forEach((part, partIdx) => {
+        if (part.type === 'text' && part.text.length > 0) {
+          candidates.push({
+            bytes: utf8ByteLength(JSON.stringify(part.text)),
+            msgIdx,
+            partIdx,
+          });
+        }
+      });
+    });
+
+    candidates.sort((a, b) => b.bytes - a.bytes);
+
+    for (const item of candidates) {
+      if (currentBytes <= maxBytes) break;
+      const excess = currentBytes - maxBytes;
+      const msg = windowed[item.msgIdx];
+      const part = msg?.parts[item.partIdx];
+      if (!msg || !part || part.type !== 'text') continue;
+
+      const targetJsonBytes = Math.max(0, item.bytes - excess);
+      const nextText = truncateTextToMaxJsonBytes(part.text, targetJsonBytes);
+      const nextParts = [...msg.parts];
+      nextParts[item.partIdx] = { ...part, text: nextText };
+      windowed = [
+        ...windowed.slice(0, item.msgIdx),
+        { ...msg, parts: nextParts },
+        ...windowed.slice(item.msgIdx + 1),
+      ];
+      currentBytes = utf8ByteLength(JSON.stringify(windowed));
+    }
+  }
+
+  return windowed;
+};
+
 const prunePriorInkMessages = (messages: readonly UIMessage[]): UIMessage[] => {
   let lastInkUserIndex = -1;
 
@@ -872,34 +1048,55 @@ function AgentChatSession({
       new DefaultChatTransport<UIMessage>({
         prepareSendMessagesRequest: ({ body, id, messages }) => {
           const { api, apiKey, model } = getAIConfig();
+          const envelope = {
+            ...body,
+            agent: {
+              access: agent.access,
+              comments: agent.comments,
+              debug: agent.debug,
+              ink: agent.ink,
+              prefix: agent.prefix,
+            },
+            apiKey: apiKey || undefined,
+            id,
+            messages: [] as UIMessage[],
+            mode: 'agent',
+            model: model || undefined,
+          };
+          const bodyLimit = apiKey
+            ? HOSTED_CHAT_BYOK_BODY_LIMIT_BYTES
+            : HOSTED_CHAT_PREPAID_BODY_LIMIT_BYTES;
+          const envelopeBytes = utf8ByteLength(JSON.stringify(envelope));
+          const maxBytes = Math.min(
+            apiKey ? HOSTED_CHAT_BYOK_MAX_BYTES : HOSTED_CHAT_PREPAID_MAX_BYTES,
+            Math.max(
+              8 * 1024,
+              bodyLimit - envelopeBytes - HOSTED_CHAT_ENVELOPE_SAFETY_BYTES
+            )
+          );
 
           return {
             api,
             body: {
-              ...body,
-              agent: {
-                access: agent.access,
-                comments: agent.comments,
-                debug: agent.debug,
-                ink: agent.ink,
-                prefix: agent.prefix,
-              },
-              apiKey: apiKey || undefined,
-              id,
-              messages: prunePriorInkMessages(messages).map((msg) =>
-                msg.role === 'user'
-                  ? {
-                      ...msg,
-                      parts: msg.parts.map((part) =>
-                        part.type === 'text'
-                          ? { ...part, text: expandPromptCitations(part.text) }
-                          : part
-                      ),
-                    }
-                  : msg
+              ...envelope,
+              messages: windowAgentChatMessages(
+                prunePriorInkMessages(messages).map((msg) =>
+                  msg.role === 'user'
+                    ? {
+                        ...msg,
+                        parts: msg.parts.map((part) =>
+                          part.type === 'text'
+                            ? {
+                                ...part,
+                                text: expandPromptCitations(part.text),
+                              }
+                            : part
+                        ),
+                      }
+                    : msg
+                ),
+                { maxBytes }
               ),
-              mode: 'agent',
-              model: model || undefined,
             },
           };
         },

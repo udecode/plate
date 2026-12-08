@@ -29,18 +29,25 @@ export function signOgParams(title: string, description: string) {
     .slice(0, 32);
 }
 
+const OG_SIGNATURE_HEX_REGEX = /^[0-9a-f]{32}$/;
+
 export function verifyOgSignature(
   title: string,
   description: string,
   signature: string | null
 ) {
-  if (!signature) return false;
+  if (!signature || !OG_SIGNATURE_HEX_REGEX.test(signature)) return false;
 
   const expected = signOgParams(title, description);
 
-  if (!expected || signature.length !== expected.length) return false;
+  if (!expected) return false;
 
-  return timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
+  const sigBuf = Buffer.from(signature, 'utf-8');
+  const expectedBuf = Buffer.from(expected, 'utf-8');
+
+  if (sigBuf.length !== expectedBuf.length) return false;
+
+  return timingSafeEqual(sigBuf, expectedBuf);
 }
 
 export function createOgImageUrl(title: string, description = '') {

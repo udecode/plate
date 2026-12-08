@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { NextRequest, NextResponse } from 'next/server';
 
-export const AI_COMMAND_MAX_BODY_BYTES = 64 * 1024;
+export const AI_COMMAND_MAX_BODY_BYTES = 128 * 1024;
 export const AI_COMMAND_BYOK_MAX_BODY_BYTES = 512 * 1024;
 export const AI_COPILOT_MAX_BODY_BYTES = 16 * 1024;
 export const AI_MAX_MESSAGES = 50;

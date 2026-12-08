@@ -1,11 +1,6 @@
 name: CI Templates
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'templates/**'
   pull_request:
     types:
       - opened
