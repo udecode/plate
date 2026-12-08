@@ -57,6 +57,48 @@ export const getRenderOnlyBasePlugin = (
   plugin: AnyBasePlugin
 ): AnyBasePlugin | undefined => RENDER_ONLY_BASE_PLUGIN.get(plugin);
 
+export type PublishedBaseDescriptorEntry = Readonly<{
+  enumerable: boolean | undefined;
+  isRenderKey: boolean;
+  isTopologyKey: boolean;
+  key: PropertyKey;
+  value: unknown;
+}>;
+
+const PUBLISHED_BASE_DESCRIPTOR_ENTRIES = new WeakMap<
+  AnyBasePlugin,
+  readonly PublishedBaseDescriptorEntry[]
+>();
+
+export const getPublishedBaseDescriptorEntries = (
+  basePublished: AnyBasePlugin,
+  renderOnlySnapshotKeys: ReadonlySet<PropertyKey>
+): readonly PublishedBaseDescriptorEntry[] => {
+  let entries = PUBLISHED_BASE_DESCRIPTOR_ENTRIES.get(basePublished);
+
+  if (entries) return entries;
+
+  const keys = Reflect.ownKeys(basePublished);
+  const built: PublishedBaseDescriptorEntry[] = [];
+
+  for (const key of keys) {
+    const desc = Object.getOwnPropertyDescriptor(basePublished, key);
+
+    if (!desc) continue;
+    built.push({
+      enumerable: desc.enumerable,
+      isRenderKey: renderOnlySnapshotKeys.has(key),
+      isTopologyKey: key === 'dependencies' || key === 'conflicts',
+      key,
+      value: desc.value,
+    });
+  }
+  entries = built;
+  PUBLISHED_BASE_DESCRIPTOR_ENTRIES.set(basePublished, entries);
+
+  return entries;
+};
+
 export const markRenderOnlyBasePlugin = (
   plugin: AnyBasePlugin,
   base: AnyBasePlugin
@@ -82,8 +124,12 @@ const hasMatchingBaseDescriptor = (
     baseDescriptor !== descriptor &&
     baseDescriptor.name === descriptor.name &&
     isStaticPluginDescriptor(baseDescriptor) &&
-    baseMeta.stages.length === descriptorMeta.stages.length &&
     baseMeta.configurationLayers.length === 0 &&
+    baseMeta.stages.length === descriptorMeta.stages.length &&
+    baseMeta.stages.every(
+      (stage, index) => stage === descriptorMeta.stages[index]
+    ) &&
+    descriptorMeta.configurationLayers.length > 0 &&
     baseDescriptor.dependencies.length === descriptor.dependencies.length &&
     baseDescriptor.dependencies.every(
       (dep, index) => dep === descriptor.dependencies[index]
@@ -173,13 +219,7 @@ export const tryResolveRenderOnlyConfiguredPlugin = <P extends AnyBasePlugin>(
     configurations.push({ ...value });
   }
 
-  const effectiveBase =
-    descriptor.component !== baseDescriptor.component
-      ? reapply(editor, baseResolved.plugin as P, [
-          { component: descriptor.component },
-        ])
-      : (baseResolved.plugin as P);
-  const configured = reapply(editor, effectiveBase, configurations);
+  const configured = reapply(editor, baseResolved.plugin as P, configurations);
   const configuredMeta = getPluginDescriptorMetadata(configured);
 
   setPluginDescriptorMetadata(configured, {

@@ -4,15 +4,17 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
+import {
+  NO_PLATE_MODEL_REVISION,
+  PlateModelRevisionContext,
+} from '../internal/plate-context';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { useEditor } from '../stores';
 import { ViewElementAttributesEffect } from './EditorRefEffect.internal';
 
-export function EditorRefEffect() {
+function EditorRefEffectList() {
   const editor = useEditor();
-
-  usePlateModelRevision(editor);
 
   return (
     <>
@@ -33,4 +35,22 @@ export function EditorRefEffect() {
       )}
     </>
   );
+}
+
+function StandaloneEditorRefEffect() {
+  const editor = useEditor();
+
+  usePlateModelRevision(editor);
+
+  return <EditorRefEffectList />;
+}
+
+export function EditorRefEffect() {
+  const modelRevision = React.use(PlateModelRevisionContext);
+
+  if (modelRevision === NO_PLATE_MODEL_REVISION) {
+    return <StandaloneEditorRefEffect />;
+  }
+
+  return <EditorRefEffectList />;
 }

@@ -1,5 +1,11 @@
 import type { NodeKey } from '../../interfaces/editor';
 import { getDefined } from '../../internal/get-defined';
+import {
+  freezeInternal as freeze,
+  freezeInternalCopy,
+  freezeInternalPathList,
+  freezeInternalRecordList,
+} from '../freeze-collections';
 import { profileCoreDuration } from '../profiling';
 import * as storedIds from '../stored-element-id';
 import { assertEditorJsonValue } from '../value-codec';
@@ -456,13 +462,11 @@ export const propertyDeltaFromModifications = (
     }
   }
 
-  return Object.freeze({
-    ...(Object.keys(add).length > 0 ? { add: Object.freeze(add) } : {}),
-    ...(Object.keys(remove).length > 0
-      ? { remove: Object.freeze(remove) }
-      : {}),
-    ...(Object.keys(set).length > 0 ? { set: Object.freeze(set) } : {}),
-    ...(unset.length > 0 ? { unset: Object.freeze(unset) } : {}),
+  return freeze({
+    ...(Object.keys(add).length > 0 ? { add: freeze(add) } : {}),
+    ...(Object.keys(remove).length > 0 ? { remove: freeze(remove) } : {}),
+    ...(Object.keys(set).length > 0 ? { set: freeze(set) } : {}),
+    ...(unset.length > 0 ? { unset: freeze(unset) } : {}),
   });
 };
 
@@ -1668,15 +1672,13 @@ export const getDocumentPropertyContext = (
 
   const placement = isTextNode(node) ? 'text' : 'element';
   const parent = ancestorTypes[0] ?? null;
-
-  return Object.freeze({
+  return freeze({
     ancestors: placement === 'text' ? ancestorTypes.slice(1) : ancestorTypes,
     parent,
-    path: Object.freeze(
+    path:
       offset === 0 || path.length === 0
-        ? [...path]
-        : [getDefined(path[0]) + offset, ...path.slice(1)]
-    ),
+        ? freezeInternalCopy(path)
+        : freeze([getDefined(path[0]) + offset, ...path.slice(1)]),
     placement,
     root,
     type: placement === 'text' ? (parent ?? 'text') : ancestorType(node.type),
@@ -4001,11 +4003,11 @@ export class RootChange {
       newLength += sections[i + 1] < 0 ? sections[i] : sections[i + 1];
     }
 
-    this.sections = Object.freeze(sections);
-    this.data = Object.freeze(data);
+    this.sections = freeze(sections);
+    this.data = freeze(data);
     this.length = length;
     this.newLength = newLength;
-    Object.freeze(this);
+    freeze(this);
   }
 
   static create(
@@ -6212,13 +6214,9 @@ export class RootChange {
     const recordStats = (usedTokenFallback: boolean) => {
       CHANGE_SET_APPLY_STATS.set(
         this,
-        Object.freeze({
-          ancestorPaths: Object.freeze(
-            work.ancestorPaths.map((path) => Object.freeze([...path]))
-          ),
-          changedRanges: Object.freeze(
-            changedRanges.map((range) => Object.freeze({ ...range }))
-          ),
+        freeze({
+          ancestorPaths: freezeInternalPathList(work.ancestorPaths),
+          changedRanges: freezeInternalRecordList(changedRanges),
           fallbackReason: work.fallbackReason,
           localizedReplacements: work.localizedReplacements,
           propertyChanges: propertyChanges.length,

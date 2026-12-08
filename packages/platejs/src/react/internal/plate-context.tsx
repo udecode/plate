@@ -243,6 +243,11 @@ type PlateModel = Readonly<{
   containerRef: React.RefObject<HTMLDivElement | null>;
 }>;
 export const PlateModelContext = React.createContext<PlateModel | null>(null);
+export const NO_PLATE_MODEL_REVISION = Symbol('noEditorModelRevision');
+
+export const PlateModelRevisionContext = React.createContext<unknown>(
+  NO_PLATE_MODEL_REVISION
+);
 export const PlateMountedViewContext = React.createContext<Editor | null>(null);
 export const PlateReadOnlyContext = React.createContext(false);
 export const PlateEditorPlaceholderContext = React.createContext(false);

@@ -1,10 +1,11 @@
 'use client';
 
 import { clsx } from 'clsx';
-import omit from 'lodash/omit.js';
+import { dequal } from 'dequal';
 import React, { useRef } from 'react';
 
 import {
+  type DecorationAttributes,
   type Element,
   isAuthoredPreview,
   type Range,
@@ -21,6 +22,7 @@ import type { Editor } from '../editor/Editor';
 import {
   PlateCaretSlots,
   PlateEditorPlaceholderContext,
+  PlateModelRevisionContext,
   PlateMountedViewContext,
   PlateReadOnlyContext,
   usePlateModel,
@@ -39,15 +41,12 @@ import {
   createPlateRenderedAttributeStore,
   PlateRenderedAttributeContext,
 } from '../internal/rendered-attributes';
-import { useDeepCompareMemo } from '../internal/useDeepCompareMemo';
-import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import { EditorReadOnlyProvider } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { useEditor } from '../stores';
 import { dispatchPlateShortcut } from '../utils/dispatchPlateShortcut.internal';
 import {
   DOM_HANDLER_PROP_SET,
-  DOM_HANDLERS,
   type DOMHandlerProp,
 } from '../utils/dom-attributes.internal';
 import {
@@ -220,6 +219,89 @@ export function useEditorContentView<TExtra extends object>({
   );
 }
 
+const FIRST_BLOCK_PATH = [0] as const;
+
+const shallowEqualPlainRecord = (
+  left: Record<string, unknown>,
+  right: Record<string, unknown>
+): boolean => {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key) || !Object.is(left[key], right[key])) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const shallowEqualAttributes = (
+  left: Record<string, unknown>,
+  right: Record<string, unknown>
+): boolean => {
+  if (left === right) return true;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key)) return false;
+    const lv = left[key];
+    const rv = right[key];
+
+    if (Object.is(lv, rv)) continue;
+    if (
+      key === 'style' &&
+      lv !== null &&
+      rv !== null &&
+      typeof lv === 'object' &&
+      typeof rv === 'object' &&
+      shallowEqualPlainRecord(
+        lv as Record<string, unknown>,
+        rv as Record<string, unknown>
+      )
+    ) {
+      continue;
+    }
+    if (
+      key === 'placeholder' &&
+      lv !== null &&
+      rv !== null &&
+      typeof lv === 'object' &&
+      typeof rv === 'object' &&
+      dequal(lv, rv)
+    ) {
+      continue;
+    }
+
+    return false;
+  }
+
+  return true;
+};
+
+const useStableRecord = <T extends Record<string, unknown>>(
+  value: T,
+  equals: (
+    left: Record<string, unknown>,
+    right: Record<string, unknown>
+  ) => boolean
+): T => {
+  const [stable, setStable] = React.useState<T>(value);
+
+  if (!equals(stable, value)) {
+    setStable(value);
+
+    return value;
+  }
+
+  return stable;
+};
+
 function EditorContentBranch<TExtra extends object>({
   autoFocusOnEditable,
   editable: Editable,
@@ -235,11 +317,37 @@ function EditorContentBranch<TExtra extends object>({
   plateReadOnly: boolean;
 }) {
   const editor = useEditor();
-  const { disabled, root, virtualized, ...editableInput } = {
-    ...props,
+  const {
+    disabled,
+    root,
+    scrollSelectionIntoView: scrollSelectionIntoViewProp,
+    virtualized,
+    ...restProps
+  } = props;
+  const rawHandlerProps: Record<string, unknown> = {};
+  const rawAttributeProps: Record<string, unknown> = {
     readOnly: plateReadOnly,
   };
-  const modelRevision = usePlateModelRevision(editor);
+
+  for (const key of Object.keys(restProps)) {
+    const value = (restProps as Record<string, unknown>)[key];
+
+    if (DOM_HANDLER_PROP_SET.has(key) || key === 'onPointerSelectionEnd') {
+      rawHandlerProps[key] = value;
+    } else if (key !== 'readOnly') {
+      rawAttributeProps[key] = value;
+    }
+  }
+
+  const handlerInput = useStableRecord(
+    rawHandlerProps,
+    shallowEqualPlainRecord
+  );
+  const attributeInput = useStableRecord(
+    rawAttributeProps,
+    shallowEqualAttributes
+  );
+  const modelRevision = React.use(PlateModelRevisionContext);
   const { pluginCache, shortcutTable } = getPlateRuntime(editor);
   const domHandlerCache = pluginCache.on.dom;
   const pointerSelectionEndListeners = pluginCache.on.pointerSelectionEnd;
@@ -263,7 +371,6 @@ function EditorContentBranch<TExtra extends object>({
 
     return pipeRenderText(editor);
   }, [editor, modelRevision]);
-  const scrollSelectionIntoViewProp = editableInput.scrollSelectionIntoView;
   const scrollSelectionIntoView = React.useMemo<
     RuntimeEditableProps['scrollSelectionIntoView']
   >(() => {
@@ -273,7 +380,7 @@ function EditorContentBranch<TExtra extends object>({
       scrollSelectionIntoViewProp(editor, domRange);
     };
   }, [editor, scrollSelectionIntoViewProp]);
-  const pipedProps: RuntimeEditableProps = useDeepCompareMemo(() => {
+  const pipedProps: RuntimeEditableProps = React.useMemo(() => {
     const nextProps: RuntimeEditableProps = {
       renderElement,
       renderLeaf,
@@ -285,9 +392,9 @@ function EditorContentBranch<TExtra extends object>({
       Object.keys(domHandlerCache) as DOMHandlerProp[]
     );
 
-    for (const [propKey, propValue] of Object.entries(editableInput)) {
+    for (const propKey of Object.keys(handlerInput)) {
       if (
-        typeof propValue === 'function' &&
+        typeof handlerInput[propKey] === 'function' &&
         DOM_HANDLER_PROP_SET.has(propKey)
       ) {
         activeHandlerKeys.add(propKey as DOMHandlerProp);
@@ -296,7 +403,7 @@ function EditorContentBranch<TExtra extends object>({
 
     const assignPipedHandler = <K extends DOMHandlerProp>(handlerKey: K) => {
       const handler = pipeHandler(editor, {
-        editableProps: editableInput,
+        editableProps: handlerInput as Partial<Record<DOMHandlerProp, unknown>>,
         handlerKey,
       });
 
@@ -327,7 +434,9 @@ function EditorContentBranch<TExtra extends object>({
       };
     }
 
-    const propsListener = editableInput.onPointerSelectionEnd;
+    const propsListener = handlerInput.onPointerSelectionEnd as
+      | EditorContentProps['onPointerSelectionEnd']
+      | undefined;
 
     if (pointerSelectionEndListeners.length > 0 || propsListener) {
       nextProps.onPointerSelectionEnd = (selection, context) => {
@@ -386,8 +495,8 @@ function EditorContentBranch<TExtra extends object>({
     return nextProps;
   }, [
     domHandlerCache,
-    editableInput,
     editor,
+    handlerInput,
     pointerSelectionEndListeners,
     renderElement,
     renderLeaf,
@@ -395,14 +504,10 @@ function EditorContentBranch<TExtra extends object>({
     scrollSelectionIntoView,
     shortcutTable,
   ]);
-  const editableProps = useDeepCompareMemo(() => {
+  const editableProps = React.useMemo(() => {
     const attributes = mergePlateRenderedAttributes(
       contentAttributes,
-      omit(editableInput, [
-        ...DOM_HANDLERS,
-        'onPointerSelectionEnd',
-        'scrollSelectionIntoView',
-      ])
+      attributeInput as DecorationAttributes
     );
 
     return {
@@ -413,12 +518,10 @@ function EditorContentBranch<TExtra extends object>({
       'data-readonly': plateReadOnly ? 'true' : undefined,
       readOnly: plateReadOnly,
     };
-  }, [contentAttributes, disabled, editableInput, pipedProps, plateReadOnly]);
-
-  const children = editor.read.children();
+  }, [attributeInput, contentAttributes, disabled, pipedProps, plateReadOnly]);
 
   // Don't render if editor is not ready (e.g., async value still loading)
-  if (children.length === 0) {
+  if (!editor.read.nodes.get(FIRST_BLOCK_PATH)) {
     return null;
   }
 
@@ -478,6 +581,8 @@ function EditorContentBranch<TExtra extends object>({
     }
   );
 
+  const hasViewElementAttributes =
+    pluginCache.useViewElementAttributes.length > 0;
   let content: React.ReactNode = (
     <PlateRenderedAttributeContext value={renderedAttributeStore}>
       <Editable
@@ -487,9 +592,13 @@ function EditorContentBranch<TExtra extends object>({
         virtualized={virtualized}
       />
 
-      <PlateEditorPlaceholderContext value={Boolean(editableProps.placeholder)}>
-        <EditorRefEffect />
-      </PlateEditorPlaceholderContext>
+      {hasViewElementAttributes ? (
+        <PlateEditorPlaceholderContext
+          value={Boolean(editableProps.placeholder)}
+        >
+          <EditorRefEffect />
+        </PlateEditorPlaceholderContext>
+      ) : null}
       <TapOrderEffect editableRef={editableRef} />
     </PlateRenderedAttributeContext>
   );

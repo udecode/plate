@@ -31,6 +31,7 @@ import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey
 import {
   PlateCaretScope,
   PlateModelContext,
+  PlateModelRevisionContext,
   PlateReadOnlyContext,
 } from '../internal/plate-context';
 import { EditorRoot as RuntimeEditorRoot } from '../internal/plite-components';
@@ -346,16 +347,26 @@ function PlateInner({
     [containerRef, currentEditor]
   );
 
+  const hasObservers = Boolean(
+    onCommit ||
+    onNodeChange ||
+    onSelectionChange ||
+    onTextChange ||
+    onValueChange
+  );
+
   return (
     <>
-      <PlateEditorObservers
-        editor={currentEditor}
-        onCommit={onCommit}
-        onNodeChange={onNodeChange}
-        onSelectionChange={onSelectionChange}
-        onTextChange={onTextChange}
-        onValueChange={onValueChange}
-      />
+      {hasObservers ? (
+        <PlateEditorObservers
+          editor={currentEditor}
+          onCommit={onCommit}
+          onNodeChange={onNodeChange}
+          onSelectionChange={onSelectionChange}
+          onTextChange={onTextChange}
+          onValueChange={onValueChange}
+        />
+      ) : null}
       <RuntimeEditorRoot
         authored={authored}
         decorations={decorations}
@@ -364,9 +375,11 @@ function PlateInner({
       >
         <PlateReadOnlyContext value={plateReadOnly}>
           <PlateModelContext value={model}>
-            <PlateCaretScope primary={primary ?? true}>
-              {children}
-            </PlateCaretScope>
+            <PlateModelRevisionContext value={modelRevision}>
+              <PlateCaretScope primary={primary ?? true}>
+                {children}
+              </PlateCaretScope>
+            </PlateModelRevisionContext>
           </PlateModelContext>
         </PlateReadOnlyContext>
       </RuntimeEditorRoot>

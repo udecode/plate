@@ -27,6 +27,10 @@ import {
   txLocate,
 } from '../../../core';
 import {
+  getPluginDescriptorMetadata,
+  markStaticPluginStage,
+} from '../../../internal/utils/mergePlugins';
+import {
   decideUrl,
   encodeSafeUrlInput,
   isStoredUrl,
@@ -614,260 +618,259 @@ export const BaseLinkPlugin = definePlugin('link', {
   render: {
     attributes: ({ element, store }) => getLinkAttributes(store.get(), element),
   },
-})
-  .extend(({ plugin, schema: { type }, store }) => ({
-    update: ({ tx }) => ({
-      unwrap: txLocate(
-        locateAt(0),
-        (options?: {
-          at?: Location;
-          mode?: MaximizeMode;
-          split?: boolean;
-        }): true | undefined =>
-          tx.nodes.unwrap({ type: plugin, ...options }) || undefined
-      ),
-      upsert: txLocate(
-        locateAt(0),
-        (options: {
-          url: string;
-          at?: Location;
-          target?: string | null;
-          text?: string;
-        }): true | undefined => {
-          const { at, target, text, url: inputUrl } = options;
-          const hasTarget = 'target' in options;
-          const normalizedTarget = target ?? undefined;
-          const targetLocation = at ?? tx.selection();
+  update: ({ plugin, schema: { type }, store, tx }) => ({
+    unwrap: txLocate(
+      locateAt(0),
+      (options?: {
+        at?: Location;
+        mode?: MaximizeMode;
+        split?: boolean;
+      }): true | undefined =>
+        tx.nodes.unwrap({ type: plugin, ...options }) || undefined
+    ),
+    upsert: txLocate(
+      locateAt(0),
+      (options: {
+        url: string;
+        at?: Location;
+        target?: string | null;
+        text?: string;
+      }): true | undefined => {
+        const { at, target, text, url: inputUrl } = options;
+        const hasTarget = 'target' in options;
+        const normalizedTarget = target ?? undefined;
+        const targetLocation = at ?? tx.selection();
 
-          if (
-            !targetLocation ||
-            (at === undefined && tx.selection.nodes().length > 0)
-          ) {
-            return undefined;
-          }
+        if (
+          !targetLocation ||
+          (at === undefined && tx.selection.nodes().length > 0)
+        ) {
+          return undefined;
+        }
 
-          const liveSelection = at === undefined ? null : tx.selection();
-          const savedSelection = liveSelection
-            ? tx.anchor(liveSelection, {
-                association: RangeApi.isCollapsed(liveSelection)
-                  ? 'forward'
-                  : 'inward',
-                deletion: 'nearest',
-              })
-            : null;
-          const restoreSelection = () => {
-            if (!savedSelection) return;
+        const liveSelection = at === undefined ? null : tx.selection();
+        const savedSelection = liveSelection
+          ? tx.anchor(liveSelection, {
+              association: RangeApi.isCollapsed(liveSelection)
+                ? 'forward'
+                : 'inward',
+              deletion: 'nearest',
+            })
+          : null;
+        const restoreSelection = () => {
+          if (!savedSelection) return;
 
-            const next = savedSelection.resolve();
+          const next = savedSelection.resolve();
 
-            if (next) tx.selection.set(next);
-          };
+          if (next) tx.selection.set(next);
+        };
 
-          const linkAbove =
-            (LocationApi.isPath(targetLocation)
-              ? tx.nodes.get(targetLocation, { type: plugin })
-              : undefined) ??
-            tx.nodes.above({
-              at: targetLocation,
-              type: plugin,
-            });
+        const linkAbove =
+          (LocationApi.isPath(targetLocation)
+            ? tx.nodes.get(targetLocation, { type: plugin })
+            : undefined) ??
+          tx.nodes.above({
+            at: targetLocation,
+            type: plugin,
+          });
 
-          if (linkAbove) {
-            const [link, linkPath] = linkAbove;
-            const url =
-              inputUrl === link.url
-                ? link.url
-                : admitLinkInput(store.get().allowedSchemes, inputUrl);
-
-            if (url === undefined) return undefined;
-
-            const nextText = isDefined(text) && text.length === 0 ? url : text;
-            let changed = false;
-
-            if (url !== link.url) {
-              tx.nodes.set({ url }, { at: linkPath });
-              changed = true;
-            }
-            if (hasTarget && normalizedTarget !== link.target) {
-              if (normalizedTarget === undefined) {
-                tx.nodes.unset('target', { at: linkPath });
-              } else {
-                tx.nodes.set({ target: normalizedTarget }, { at: linkPath });
-              }
-              changed = true;
-            }
-            let replacedLiveLinkText = false;
-
-            if (nextText?.length && nextText !== tx.text.string(linkPath)) {
-              const liveSelectionInLink =
-                liveSelection !== null &&
-                PathApi.isAncestor(linkPath, liveSelection.anchor.path) &&
-                PathApi.isAncestor(linkPath, liveSelection.focus.path);
-
-              tx.nodes.replaceChildren(
-                [{ ...link.children[0], text: nextText }],
-                { at: linkPath }
-              );
-              changed = true;
-
-              if (at === undefined || liveSelectionInLink) {
-                const end = tx.points.end(linkPath);
-
-                if (end) {
-                  tx.selection.set(end);
-                  replacedLiveLinkText = true;
-                }
-              }
-            }
-
-            if (!replacedLiveLinkText) {
-              restoreSelection();
-            }
-
-            return changed ? true : undefined;
-          }
-
-          const url = admitLinkInput(store.get().allowedSchemes, inputUrl);
+        if (linkAbove) {
+          const [link, linkPath] = linkAbove;
+          const url =
+            inputUrl === link.url
+              ? link.url
+              : admitLinkInput(store.get().allowedSchemes, inputUrl);
 
           if (url === undefined) return undefined;
 
           const nextText = isDefined(text) && text.length === 0 ? url : text;
-          const targetRange = RangeApi.isRange(targetLocation)
-            ? targetLocation
-            : LocationApi.isPath(targetLocation)
-              ? tx.ranges.get(targetLocation)
-              : undefined;
+          let changed = false;
 
-          if (targetRange && RangeApi.isExpanded(targetRange)) {
-            const anchorBlock = tx.nodes.block({ at: targetRange.anchor });
-            const focusBlock = tx.nodes.block({ at: targetRange.focus });
-            const isSingleBlock =
-              anchorBlock !== undefined &&
-              focusBlock !== undefined &&
-              PathApi.equals(anchorBlock[1], focusBlock[1]);
-            const wrapAnchor =
-              nextText?.length && isSingleBlock
-                ? tx.anchor(targetRange, {
-                    association: 'inward',
-                    deletion: 'nearest',
-                  })
-                : null;
-
-            if (
-              !tx.nodes.wrap(
-                {
-                  children: [],
-                  ...(normalizedTarget === undefined
-                    ? {}
-                    : { target: normalizedTarget }),
-                  type,
-                  url,
-                },
-                {
-                  ...(at === undefined ? {} : { at: targetRange }),
-                  replace: true,
-                  split: true,
-                }
-              )
-            ) {
-              return undefined;
+          if (url !== link.url) {
+            tx.nodes.set({ url }, { at: linkPath });
+            changed = true;
+          }
+          if (hasTarget && normalizedTarget !== link.target) {
+            if (normalizedTarget === undefined) {
+              tx.nodes.unset('target', { at: linkPath });
+            } else {
+              tx.nodes.set({ target: normalizedTarget }, { at: linkPath });
             }
+            changed = true;
+          }
+          let replacedLiveLinkText = false;
 
-            if (wrapAnchor && nextText?.length) {
-              const wrappedRange = wrapAnchor.resolve();
-              const wrappedLink = wrappedRange
-                ? tx.nodes.above({ at: wrappedRange, type: plugin })
-                : undefined;
+          if (nextText?.length && nextText !== tx.text.string(linkPath)) {
+            const liveSelectionInLink =
+              liveSelection !== null &&
+              PathApi.isAncestor(linkPath, liveSelection.anchor.path) &&
+              PathApi.isAncestor(linkPath, liveSelection.focus.path);
 
-              if (wrappedLink) {
-                const [linkNode, linkPath] = wrappedLink;
+            tx.nodes.replaceChildren(
+              [{ ...link.children[0], text: nextText }],
+              { at: linkPath }
+            );
+            changed = true;
 
-                if (nextText !== tx.text.string(linkPath)) {
-                  tx.nodes.replaceChildren(
-                    [{ ...linkNode.children[0], text: nextText }],
-                    { at: linkPath }
-                  );
+            if (at === undefined || liveSelectionInLink) {
+              const end = tx.points.end(linkPath);
 
-                  if (at === undefined) {
-                    const end = tx.points.end(linkPath);
-
-                    if (end) tx.selection.set(end);
-                  }
-                }
+              if (end) {
+                tx.selection.set(end);
+                replacedLiveLinkText = true;
               }
             }
-
-            restoreSelection();
-
-            return true;
           }
 
-          const point = tx.points.start(targetLocation);
-          const leaf = point && tx.nodes.leaf(point.path);
+          if (!replacedLiveLinkText) {
+            restoreSelection();
+          }
 
-          if (!leaf) return undefined;
+          return changed ? true : undefined;
+        }
 
-          const inserted = tx.slice.replace(
-            ContentSlice.closed([
+        const url = admitLinkInput(store.get().allowedSchemes, inputUrl);
+
+        if (url === undefined) return undefined;
+
+        const nextText = isDefined(text) && text.length === 0 ? url : text;
+        const targetRange = RangeApi.isRange(targetLocation)
+          ? targetLocation
+          : LocationApi.isPath(targetLocation)
+            ? tx.ranges.get(targetLocation)
+            : undefined;
+
+        if (targetRange && RangeApi.isExpanded(targetRange)) {
+          const anchorBlock = tx.nodes.block({ at: targetRange.anchor });
+          const focusBlock = tx.nodes.block({ at: targetRange.focus });
+          const isSingleBlock =
+            anchorBlock !== undefined &&
+            focusBlock !== undefined &&
+            PathApi.equals(anchorBlock[1], focusBlock[1]);
+          const wrapAnchor =
+            nextText?.length && isSingleBlock
+              ? tx.anchor(targetRange, {
+                  association: 'inward',
+                  deletion: 'nearest',
+                })
+              : null;
+
+          if (
+            !tx.nodes.wrap(
               {
-                children: [
-                  { ...leaf[0], text: nextText?.length ? nextText : url },
-                ],
+                children: [],
                 ...(normalizedTarget === undefined
                   ? {}
                   : { target: normalizedTarget }),
                 type,
                 url,
               },
-            ]),
-            at === undefined ? undefined : { at: targetLocation }
-          );
+              {
+                ...(at === undefined ? {} : { at: targetRange }),
+                replace: true,
+                split: true,
+              }
+            )
+          ) {
+            return undefined;
+          }
 
-          if (!inserted) return undefined;
+          if (wrapAnchor && nextText?.length) {
+            const wrappedRange = wrapAnchor.resolve();
+            const wrappedLink = wrappedRange
+              ? tx.nodes.above({ at: wrappedRange, type: plugin })
+              : undefined;
+
+            if (wrappedLink) {
+              const [linkNode, linkPath] = wrappedLink;
+
+              if (nextText !== tx.text.string(linkPath)) {
+                tx.nodes.replaceChildren(
+                  [{ ...linkNode.children[0], text: nextText }],
+                  { at: linkPath }
+                );
+
+                if (at === undefined) {
+                  const end = tx.points.end(linkPath);
+
+                  if (end) tx.selection.set(end);
+                }
+              }
+            }
+          }
 
           restoreSelection();
 
           return true;
         }
-      ),
+
+        const point = tx.points.start(targetLocation);
+        const leaf = point && tx.nodes.leaf(point.path);
+
+        if (!leaf) return undefined;
+
+        const inserted = tx.slice.replace(
+          ContentSlice.closed([
+            {
+              children: [
+                { ...leaf[0], text: nextText?.length ? nextText : url },
+              ],
+              ...(normalizedTarget === undefined
+                ? {}
+                : { target: normalizedTarget }),
+              type,
+              url,
+            },
+          ]),
+          at === undefined ? undefined : { at: targetLocation }
+        );
+
+        if (!inserted) return undefined;
+
+        restoreSelection();
+
+        return true;
+      }
+    ),
+  }),
+}).extend(({ plugin, schema: { type } }) => ({
+  commands: ({ around }) => [
+    around(editorCommands.insertText, ({ input, state, next }) => {
+      const { at, ...options } = input.options ?? {};
+      const selection = state.selection();
+
+      if (
+        at &&
+        (!selection || !RangeApi.isRange(at) || !RangeApi.equals(at, selection))
+      ) {
+        return next();
+      }
+
+      if (!selection || !state.selection.isCollapsed()) {
+        return next();
+      }
+
+      const link = state.nodes.above({
+        at: selection,
+        type: plugin,
+      });
+
+      if (!link || !state.points.isEnd(selection.focus, link[1])) {
+        return next();
+      }
+
+      const prefix = state.transaction((tx) => {
+        exitLinkEnd(tx, type);
+      });
+
+      return next.after(prefix, { ...input, options });
     }),
-  }))
-  .extend(({ plugin, schema: { type } }) => ({
-    commands: ({ around }) => [
-      around(editorCommands.insertText, ({ input, state, next }) => {
-        const { at, ...options } = input.options ?? {};
-        const selection = state.selection();
+  ],
+}));
 
-        if (
-          at &&
-          (!selection ||
-            !RangeApi.isRange(at) ||
-            !RangeApi.equals(at, selection))
-        ) {
-          return next();
-        }
-
-        if (!selection || !state.selection.isCollapsed()) {
-          return next();
-        }
-
-        const link = state.nodes.above({
-          at: selection,
-          type: plugin,
-        });
-
-        if (!link || !state.points.isEnd(selection.focus, link[1])) {
-          return next();
-        }
-
-        const prefix = state.transaction((tx) => {
-          exitLinkEnd(tx, type);
-        });
-
-        return next.after(prefix, { ...input, options });
-      }),
-    ],
-  }));
+for (const stage of getPluginDescriptorMetadata(BaseLinkPlugin).stages) {
+  markStaticPluginStage(stage);
+}
 
 export type LinkElement = ElementOf<typeof BaseLinkPlugin>;
 

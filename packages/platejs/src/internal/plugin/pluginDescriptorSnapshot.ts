@@ -11,6 +11,7 @@ import {
 } from '../utils/mergePlugins';
 import type { CompiledPlateModel } from './compilePlateModel';
 import {
+  getPublishedBaseDescriptorEntries,
   getRenderOnlyBasePlugin,
   getRenderOnlyStaticBaseDescriptor,
 } from './pluginResolutionCache.internal';
@@ -485,10 +486,25 @@ export const snapshotPlatePluginSources = (
   return result;
 };
 
+const RENDER_ONLY_SNAPSHOT_KEYS = new Set<PropertyKey>([
+  'component',
+  'decorate',
+  'render',
+  'shortcuts',
+  'slots',
+]);
+
 const SNAPSHOT_FROZEN_PLUGIN_CACHE = new WeakMap<
   AnyBasePlugin,
   AnyBasePlugin
 >();
+
+export const isSnapshotOfPluginDescriptor = (
+  candidate: AnyBasePlugin,
+  original: AnyBasePlugin
+): boolean =>
+  candidate === original ||
+  SNAPSHOT_FROZEN_PLUGIN_CACHE.get(original) === candidate;
 
 type PublishedDescriptorsTrieNode = {
   byBindings?: WeakMap<object, readonly AnyBasePlugin[]>;
@@ -625,14 +641,6 @@ export const publishPlatePluginDescriptors = (
     }
   }
 
-  const RENDER_ONLY_SNAPSHOT_KEYS = new Set<PropertyKey>([
-    'component',
-    'decorate',
-    'render',
-    'shortcuts',
-    'slots',
-  ]);
-
   const findMatchingCachedPublished = (
     source: AnyBasePlugin,
     propertyKey: string | null | undefined
@@ -743,29 +751,27 @@ export const publishPlatePluginDescriptors = (
       );
 
       if (basePublished) {
-        const baseKeys = Reflect.ownKeys(basePublished);
+        const baseEntries = getPublishedBaseDescriptorEntries(
+          basePublished,
+          RENDER_ONLY_SNAPSHOT_KEYS
+        );
 
-        if (hasOnlyRenderKeyDiff(plugin, renderBase, baseKeys.length)) {
-          for (const key of baseKeys) {
-            const baseDesc = Object.getOwnPropertyDescriptor(
-              basePublished,
-              key
-            );
-
-            if (!baseDesc) continue;
+        if (hasOnlyRenderKeyDiff(plugin, renderBase, baseEntries.length)) {
+          for (const entry of baseEntries) {
+            const { key } = entry;
             let nextValue: unknown;
 
-            if (key === 'dependencies' || key === 'conflicts') {
+            if (entry.isTopologyKey) {
               nextValue = resolveTopologyReferences(
                 plugin.name,
-                key,
+                key as 'conflicts' | 'dependencies',
                 Reflect.get(plugin, key),
                 publishedByName
               );
             } else if (
-              RENDER_ONLY_SNAPSHOT_KEYS.has(key) &&
+              entry.isRenderKey &&
               (Reflect.get(plugin, key) !== Reflect.get(renderBase, key) ||
-                baseDesc.value === RENDER_ONLY_OMITTED)
+                entry.value === RENDER_ONLY_OMITTED)
             ) {
               const rawValue = Reflect.get(plugin, key);
 
@@ -782,13 +788,13 @@ export const publishPlatePluginDescriptors = (
                       publishedByName
                     );
             } else {
-              nextValue = baseDesc.value;
+              nextValue = entry.value;
             }
 
             assignPublishedProperty(
               published,
               key,
-              baseDesc.enumerable,
+              entry.enumerable,
               nextValue
             );
           }

@@ -9,12 +9,12 @@ import {
 import { getPlateDecorationSources } from '../../internal/plugin/getPlateDecorationSources';
 import { getPlateEditorInstanceKey } from '../internal/getPlateEditorInstanceKey';
 import {
+  PlateModelRevisionContext,
   PlateMountedView,
   PlateReadOnlyContext,
   usePlateModel,
 } from '../internal/plate-context';
 import { EditorRoot, useEditorContext } from '../internal/plite-components';
-import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 
 /**
  * Plite runtime with Plate plugins.
@@ -48,7 +48,7 @@ export function PlateRoot({
       canReuseOuterRoot ? rootView : withMountedPresentation(editor, rootView),
     [canReuseOuterRoot, editor, rootView]
   );
-  const modelRevision = usePlateModelRevision(editor);
+  const modelRevision = React.use(PlateModelRevisionContext);
   const decorations = React.useMemo(() => {
     void modelRevision;
 

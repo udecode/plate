@@ -33,6 +33,7 @@ import { assertEditorJsonValue } from '../value-codec';
 import {
   classifyRootChange,
   type DocumentChangeRootClassification,
+  isTrustedRootClassification,
 } from './classification';
 import {
   DocumentIndex,
@@ -210,6 +211,8 @@ const readStructuralSet = (value: unknown): readonly unknown[] | null => {
   }
 };
 
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
 class FrozenDocumentChangeMap<K, V> extends Map<K, V> {
   override clear(): void {
     throw new TypeError('Cannot mutate a published DocumentChange map.');
@@ -222,16 +225,47 @@ class FrozenDocumentChangeMap<K, V> extends Map<K, V> {
   }
 }
 
-export const freezeReadonlyMap = <K, V>(
-  entries: Iterable<readonly [K, V]>
+const createFrozenReadonlyMapProxy = <K, V>(
+  source: Map<K, V>
 ): ReadonlyMap<K, V> => {
-  const map = new Map(entries);
-  Object.setPrototypeOf(map, FrozenDocumentChangeMap.prototype);
-  return Object.freeze(map);
+  Object.freeze(source);
+  const view: ReadonlyMap<K, V> = new Proxy(source, {
+    defineProperty() {
+      throw new TypeError('Cannot mutate a published DocumentChange map.');
+    },
+    deleteProperty() {
+      throw new TypeError('Cannot mutate a published DocumentChange map.');
+    },
+    get(target, property) {
+      if (property === 'clear' || property === 'delete' || property === 'set') {
+        return () => {
+          throw new TypeError('Cannot mutate a published DocumentChange map.');
+        };
+      }
+      if (property === 'forEach') {
+        return (
+          callback: (value: V, key: K, map: ReadonlyMap<K, V>) => void,
+          thisArg?: unknown
+        ) => {
+          target.forEach((value, key) => {
+            callback.call(thisArg, value, key, view);
+          });
+        };
+      }
+
+      const value = Reflect.get(target, property, target);
+
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+    set() {
+      throw new TypeError('Cannot mutate a published DocumentChange map.');
+    },
+  });
+
+  return view;
 };
 
-const freezeReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
-  const source = new Set(values);
+const createFrozenReadonlySetProxy = <T>(source: Set<T>): ReadonlySet<T> => {
   Object.freeze(source);
   const view: ReadonlySet<T> = new Proxy(source, {
     defineProperty() {
@@ -269,10 +303,48 @@ const freezeReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
   return view;
 };
 
+const EMPTY_FROZEN_DOCUMENT_CHANGE_MAP: ReadonlyMap<never, never> =
+  createFrozenReadonlyMapProxy(new Map<never, never>());
+
+const EMPTY_FROZEN_DOCUMENT_CHANGE_SET: ReadonlySet<never> =
+  createFrozenReadonlySetProxy(new Set<never>());
+
+export const freezeReadonlyMap = <K, V>(
+  entries: Iterable<readonly [K, V]>
+): ReadonlyMap<K, V> => {
+  if (Array.isArray(entries) && entries.length === 0) {
+    return EMPTY_FROZEN_DOCUMENT_CHANGE_MAP;
+  }
+  const map = new Map(entries);
+  if (map.size === 0) {
+    return EMPTY_FROZEN_DOCUMENT_CHANGE_MAP;
+  }
+  Object.setPrototypeOf(map, FrozenDocumentChangeMap.prototype);
+  return Object.freeze(map);
+};
+
+const freezeReadonlySet = <T>(values: Iterable<T>): ReadonlySet<T> => {
+  if (
+    (Array.isArray(values) && values.length === 0) ||
+    (values instanceof Set && values.size === 0)
+  ) {
+    return EMPTY_FROZEN_DOCUMENT_CHANGE_SET;
+  }
+  const source = new Set(values);
+  if (source.size === 0) {
+    return EMPTY_FROZEN_DOCUMENT_CHANGE_SET;
+  }
+
+  return createFrozenReadonlySetProxy(source);
+};
+
 const freezeRootClassification = (
   root: string,
   classification: DocumentChangeRootClassification
 ): DocumentChangeRootClassification => {
+  if (IS_PRODUCTION && isTrustedRootClassification(classification)) {
+    return classification;
+  }
   assertEditorJsonValue(
     classification,
     `Document change classification for root "${root}"`
@@ -672,7 +744,7 @@ export const attachV4Steps = (
 ): DocumentChange => {
   const state = requireDocumentChangeState(change);
 
-  state.steps = Object.freeze([...steps]);
+  state.steps = IS_PRODUCTION ? [...steps] : Object.freeze([...steps]);
   state.lazySteps = null;
   state.authoritative = true;
   if (options?.fromLoweredV4) {

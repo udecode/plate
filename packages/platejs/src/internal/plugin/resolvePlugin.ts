@@ -526,6 +526,7 @@ const applyStage = (
         }),
       ]);
     } else {
+      onSchemaFormatRead?.();
       const apiValue = Reflect.apply(api, undefined, [
         withPluginViewStore(pluginContext, editor, plugin),
       ]);
@@ -570,6 +571,7 @@ const applyStage = (
       }),
     ]);
     if (!isRawPliteDescriptor) {
+      if (!deferDefinitionApi) onSchemaFormatRead?.();
       Reflect.set(
         next,
         'read',
@@ -593,6 +595,7 @@ const applyStage = (
       }),
     ]);
     if (!isRawPliteDescriptor) {
+      if (!deferDefinitionApi) onSchemaFormatRead?.();
       Reflect.set(
         next,
         'update',

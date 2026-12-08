@@ -3,6 +3,7 @@ import {
   getPluginDescriptorMetadata,
   isNominalPluginDescriptor,
 } from '../utils/mergePlugins';
+import { isSnapshotOfPluginDescriptor } from './pluginDescriptorSnapshot';
 import { getRenderOnlyStaticBaseDescriptor } from './pluginResolutionCache.internal';
 import {
   getRenderOnlyBasePlugin,
@@ -57,7 +58,6 @@ export const lookupGraphTrieNode = (
   baseCore: readonly AnyBasePlugin[],
   user: readonly AnyBasePlugin[]
 ): GraphTrieNode | null => {
-  const seenUserNames = new Set<string>();
   let node = GRAPH_TRIE_ROOT;
   const step = (key: object) => {
     let { children } = node;
@@ -84,8 +84,6 @@ export const lookupGraphTrieNode = (
   }
   step(GRAPH_TRIE_ROLE_SEP);
   for (const plugin of user) {
-    if (seenUserNames.has(plugin.name)) return null;
-    seenUserNames.add(plugin.name);
     const entry = getNormalizedGraphTrieKey(plugin);
 
     if (!entry) return null;
@@ -125,18 +123,30 @@ export const buildGraphTemplate = (
 
   const userByName = new Map<
     string,
-    Readonly<{ descriptor: AnyBasePlugin; index: number }>
+    Array<Readonly<{ descriptor: AnyBasePlugin; index: number }>>
   >();
   const baseCoreByName = new Map<
     string,
-    Readonly<{ descriptor: AnyBasePlugin; index: number }>
+    Array<Readonly<{ descriptor: AnyBasePlugin; index: number }>>
   >();
 
   normalized.user.forEach((descriptor, index) => {
-    userByName.set(descriptor.name, { descriptor, index });
+    const list = userByName.get(descriptor.name);
+
+    if (list) {
+      list.push({ descriptor, index });
+    } else {
+      userByName.set(descriptor.name, [{ descriptor, index }]);
+    }
   });
   normalized.baseCore.forEach((descriptor, index) => {
-    baseCoreByName.set(descriptor.name, { descriptor, index });
+    const list = baseCoreByName.get(descriptor.name);
+
+    if (list) {
+      list.push({ descriptor, index });
+    } else {
+      baseCoreByName.set(descriptor.name, [{ descriptor, index }]);
+    }
   });
 
   const overriddenNames = new Set<string>();
@@ -150,14 +160,66 @@ export const buildGraphTemplate = (
   const slots: GraphTemplateSlot[] = [];
 
   for (const plugin of ordered) {
-    const userEntry = userByName.get(plugin.name);
-    const baseEntry = baseCoreByName.get(plugin.name);
+    const userEntries = userByName.get(plugin.name);
+    const baseEntries = baseCoreByName.get(plugin.name);
+
+    if (baseEntries && baseEntries.length > 1) {
+      return null;
+    }
+
+    const isOverridden = overriddenNames.has(plugin.name);
+
+    if (userEntries && userEntries.length > 1) {
+      const last = userEntries.at(-1);
+
+      if (!last) return null;
+      const renderBase = getRenderOnlyStaticBaseDescriptor(last.descriptor);
+
+      if (renderBase) {
+        if (isOverridden || !getRenderOnlyBasePlugin(plugin)) {
+          return null;
+        }
+        for (let i = 0; i < userEntries.length - 1; i += 1) {
+          const prior = userEntries[i].descriptor;
+
+          if (
+            !isSnapshotOfPluginDescriptor(prior, renderBase) ||
+            prior.enabled === false ||
+            getPluginDescriptorMetadata(prior).configurationLayers.length > 0
+          ) {
+            return null;
+          }
+        }
+        slots.push({
+          inputIndex: last.index,
+          kind: 'render-only',
+          role: 'user',
+        });
+        continue;
+      }
+
+      if (
+        !userEntries.every(
+          (entry) =>
+            entry.descriptor === last.descriptor &&
+            isStaticPluginDescriptor(entry.descriptor)
+        ) ||
+        !staticNodeNames.has(plugin.name)
+      ) {
+        return null;
+      }
+
+      slots.push({ kind: 'static', plugin });
+      continue;
+    }
+
+    const userEntry = userEntries?.[0];
+    const baseEntry = baseEntries?.[0];
     const inputEntry = userEntry
       ? { ...userEntry, role: 'user' as const }
       : baseEntry
         ? { ...baseEntry, role: 'baseCore' as const }
         : null;
-    const isOverridden = overriddenNames.has(plugin.name);
 
     if (
       inputEntry &&

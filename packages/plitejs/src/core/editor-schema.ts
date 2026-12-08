@@ -7060,7 +7060,7 @@ export const createEditorSchema = <V extends Value = Value>(
         const key = pathId(path);
         const entry = parentIndexes.get(key) ?? {
           indexes: new Set<number>(),
-          path: Object.freeze([...path]),
+          path: [...path],
         };
 
         if (index !== undefined && index >= 0) entry.indexes.add(index);
@@ -7068,7 +7068,7 @@ export const createEditorSchema = <V extends Value = Value>(
         if (path.length > 0) ownPaths.set(key, entry.path);
       };
       const addOwnPath = (path: readonly number[]) => {
-        ownPaths.set(pathId(path), Object.freeze([...path]));
+        ownPaths.set(pathId(path), [...path]);
         const index = path.at(-1);
 
         if (index !== undefined) addParentIndex(path.slice(0, -1), index);
@@ -7087,10 +7087,7 @@ export const createEditorSchema = <V extends Value = Value>(
                 beforeEntry.from === fromBefore &&
                 afterEntry.from === fromAfter
               ) {
-                ownPaths.set(
-                  pathId(afterEntry.path),
-                  Object.freeze([...afterEntry.path])
-                );
+                ownPaths.set(pathId(afterEntry.path), afterEntry.path);
                 return;
               }
             }

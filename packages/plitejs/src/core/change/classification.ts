@@ -17,6 +17,13 @@ import {
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
+const TRUSTED_ROOT_CLASSIFICATIONS =
+  new WeakSet<DocumentChangeRootClassification>();
+
+export const isTrustedRootClassification = (
+  value: DocumentChangeRootClassification
+): boolean => TRUSTED_ROOT_CLASSIFICATIONS.has(value);
+
 const freezeInternal = <T>(value: T): T =>
   IS_PRODUCTION ? value : Object.freeze(value);
 
@@ -236,13 +243,17 @@ export const classifyRootChangeWithRuntimeCandidates = (
     }
   }
 
+  const classification = freezeInternal({
+    paths: freezeInternal([...paths.values()]),
+    properties,
+    structure,
+    text,
+  });
+
+  TRUSTED_ROOT_CLASSIFICATIONS.add(classification);
+
   return freezeInternal({
-    classification: freezeInternal({
-      paths: freezeInternal([...paths.values()]),
-      properties,
-      structure,
-      text,
-    }),
+    classification,
     nonSectionProperties,
     propertyTargetCandidates: freezeInternal([
       ...propertyTargetCandidates.values(),

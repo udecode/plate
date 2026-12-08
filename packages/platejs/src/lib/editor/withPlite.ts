@@ -420,6 +420,7 @@ type CachedBlueprintPluginKey =
 type CompiledPlateBlueprintEntry = {
   applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>;
   applicationSchemaPlugin?: RuntimePluginReference;
+  cachedDynamicHasUpdate?: boolean;
   cachedDynamicIndices?: readonly number[];
   cachedFormatPlugins?: readonly RuntimePluginReference[];
   cachedRuntimeEntryOffset?: number;
@@ -743,7 +744,12 @@ const createPlateSchemaPlugins = (
               nextFallbackApi.set(plugin.name, compiled.frozenPluginApi);
             }
           }
-          if (dynamicIndices.length > 0) {
+          if (
+            cachedBlueprint.cachedDynamicHasUpdate ||
+            dynamicIndices.some(
+              (index) => pluginList[index]?.update !== undefined
+            )
+          ) {
             updateMethods = inspectPluginUpdateMethods(
               editor,
               pluginList,
@@ -890,6 +896,9 @@ const createPlateSchemaPlugins = (
           })()
         : runtime.fallbackApiByPlugin;
 
+    cachedBlueprint.cachedDynamicHasUpdate = runtime.dynamicIndices.some(
+      (index) => pluginList[index]?.update !== undefined
+    );
     cachedBlueprint.cachedDynamicIndices = runtime.dynamicIndices;
     cachedBlueprint.cachedFormatPlugins = formatPlugins;
     cachedBlueprint.cachedRuntimeEntryOffset = offset;

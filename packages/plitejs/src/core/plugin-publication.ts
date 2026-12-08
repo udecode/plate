@@ -52,7 +52,7 @@ import {
   type InternalEditorSchemaApi,
 } from './editor-schema';
 import { loadElementIds } from './element-id';
-import { freezeMap as freezeImmutableMap } from './freeze-collections';
+import { freezeOwnMap as freezeOwnImmutableMap } from './freeze-collections';
 import { runEditorObserver } from './lifecycle-error';
 import {
   getPluginCompartmentInput,
@@ -785,11 +785,11 @@ const buildConfiguredRegistry = <TEditor extends Editor>(
         dependencyOrder.push(record.descriptor);
       }
 
-      const frozenPlugins = freezeImmutableMap(
+      const frozenPlugins = freezeOwnImmutableMap(
         plugins,
         IMMUTABLE_BLUEPRINT_REGISTRY_MESSAGE
       ) as PluginRegistry<TEditor>['plugins'];
-      const frozenPluginsByDescriptor = freezeImmutableMap(
+      const frozenPluginsByDescriptor = freezeOwnImmutableMap(
         pluginsByDescriptor,
         IMMUTABLE_BLUEPRINT_REGISTRY_MESSAGE
       ) as PluginRegistry<TEditor>['pluginsByDescriptor'];

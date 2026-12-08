@@ -1,4 +1,25 @@
 const DEFAULT_IMMUTABLE_MESSAGE = 'Compiled editor schemas are immutable.';
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
+export const freezeInternal = <T extends object>(value: T): T =>
+  IS_PRODUCTION ? value : Object.freeze(value);
+
+export const freezeInternalCopy = <T>(values: readonly T[]): readonly T[] =>
+  IS_PRODUCTION ? values : Object.freeze([...values]);
+
+export const freezeInternalPathList = (
+  paths: ReadonlyArray<readonly number[]>
+): ReadonlyArray<readonly number[]> =>
+  IS_PRODUCTION
+    ? paths
+    : Object.freeze(paths.map((path) => Object.freeze([...path])));
+
+export const freezeInternalRecordList = <T extends object>(
+  records: readonly T[]
+): readonly T[] =>
+  IS_PRODUCTION
+    ? records
+    : Object.freeze(records.map((record) => Object.freeze({ ...record })));
 
 const FROZEN_MAP_CLASSES = new Map<string, typeof Map>();
 const FROZEN_SET_CLASSES = new Map<string, typeof Set>();
@@ -83,6 +104,22 @@ export const freezeMap = <TKey, TValue>(
   Object.setPrototypeOf(map, FrozenMapClass.prototype);
 
   return Object.freeze(map);
+};
+
+export const freezeOwnMap = <TKey, TValue>(
+  map: Map<TKey, TValue>,
+  message = DEFAULT_IMMUTABLE_MESSAGE
+): ReadonlyMap<TKey, TValue> => {
+  const FrozenMapClass = getFrozenMapClass(message);
+
+  Object.setPrototypeOf(map, FrozenMapClass.prototype);
+  Object.freeze(map);
+
+  if (map.size === 0) {
+    return freezeMap(map, message);
+  }
+
+  return map;
 };
 
 export const freezeSet = <TValue>(

@@ -1171,7 +1171,7 @@ const addChildWindow = (
     current.window.to = Math.max(current.window.to, to);
   } else {
     windows.set(key, {
-      path: Object.freeze([...path]),
+      path: [...path],
       window: { from, to },
     });
   }
