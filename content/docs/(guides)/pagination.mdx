@@ -136,12 +136,17 @@ npx shadcn@latest add @plate/page-chrome @plate/page-chrome-static
 ```
 
 Mount `PageChromeKit` from `@/components/editor/page-chrome` in interactive
-editors and `PageChromeStatic` from `@/components/editor/page-chrome-static`
-for zero-JS static or server-rendered page chrome.
+editors (which renders `PageChromeContent`, `PageNumbersDialog`, and
+`PageSetupPopover`, deriving section breaks incrementally via
+`pageChromeSectionBreaksIndex`), and `PageChromeStatic` from
+`@/components/editor/page-chrome-static` for zero-JS static or server-rendered
+page chrome. For interactive margin and paragraph indent drag handles above the
+page canvas, add `@plate/page-ruler` (`PageRuler`).
 
 ## Page settings and persistence
 
-`PaginationPlugin` persists `page` (`preset`, `margins`, `orientation`, and
+`PaginationPlugin` persists `page` (`preset`, `margins`, `orientation`,
+`pageNumbering` with `position`, `showOnFirstPage`, and `startAt`, and
 optional per-section `sections`) in a shared, undoable `layout.page` state
 field using `pageSettingsCodec` from `platejs/pagination`. Built-in presets are
 `"letter"` and `"a4"`; `margins` accepts a uniform pixel number or
@@ -260,27 +265,34 @@ measurement activates after hydration without swapping the editable DOM node.
 
 - `BasePaginationPlugin`: headless pagination plugin registering `layout.page`
   and `header:*` / `footer:*` roots for server and DOCX pipelines.
-- `PAGE_SETTINGS_FIELD_KEY`, `paginationPageField`, `pageSettingsCodec`: state
-  field and codec for persisting validated `PageSettings` values.
-- `PagePreset`, `PageOrientation`, `PageMargins`, `PageSectionBreak`,
-  `PageSectionSettings`, `PageColumnFill`, `PageColumns`, `PageLayoutColumn`,
-  `PageLayoutColumnSeparator`, `PageStoryRoots`, `PageSizePx`,
-  `PageSettings`, `PageSettingsJson`, `PageSettingsSource`, `PageRect`,
-  `PageLayoutPage`, `PageLayoutSnapshot`.
+- `DEFAULT_PAGE_SETTINGS`, `PAGE_SETTINGS_FIELD_KEY`, `paginationPageField`,
+  `pageSettingsCodec`, `definePageSettingsIndex`: default page settings, state
+  field, codec, and incremental section-settings index.
+- `DefinePageSettingsIndexOptions`, `PagePreset`, `PageOrientation`,
+  `PageMargins`, `PageNumbering`, `PageNumberPosition`, `PageSectionBreak`,
+  `PageSectionBreakEntry`, `PageSectionOverride`, `PageSectionSettings`,
+  `PageColumnFill`, `PageColumns`, `PageLayoutColumn`,
+  `PageLayoutColumnSeparator`, `PageStoryRoots`, `PageSizePx`, `PageSettings`,
+  `PageSettingsJson`, `PageSettingsSource`, `PageRect`, `PageLayoutPage`,
+  `PageLayoutSnapshot`.
 
 ### `platejs/pagination/react`
 
 - `PaginationPlugin`: plugin installing `layout.page` state, view toggles, and
   default `PaginationContent` wrapper.
 - `PaginationContent`: `slots.wrapContent` component accepting `renderPage`,
-  `renderHeader`, `renderFooter`, `page`, `matchRoot`, `enabled`, `className`,
-  and `style`.
+  `renderHeader`, `renderFooter`, `page`, `matchRoot`, `enabled`,
+  `fitToContainer`, `className`, and `style`. Set `fitToContainer` as a static
+  mount-time prop to scale paged sheets to narrow viewports without remounting
+  `<EditorContent />` across `Paged <-> Pageless` toggles.
 - `PaginationRenderPageProps`: render prop payload
   `{ page, pageCount, section, sectionIndex, sectionPageIndex, settings }`.
 - `usePageLayout(editableRef?)`: subscribes to the host's committed
   `PageLayoutSnapshot` (or `null` when disabled).
 - `useTableRowPageBreak(element)`: returns the spacer height in pixels for a
   table row element starting on a new page.
+- Re-exports all data, codec, and index symbols from `platejs/pagination`
+  (excluding `BasePaginationPlugin`).
 
 ## Pro and Business
 

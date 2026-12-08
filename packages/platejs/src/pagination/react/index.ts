@@ -1,4 +1,7 @@
 export {
+  DEFAULT_PAGE_SETTINGS,
+  definePageSettingsIndex,
+  type DefinePageSettingsIndexOptions,
   PAGE_SETTINGS_FIELD_KEY,
   type PageColumnFill,
   type PageColumns,
@@ -13,6 +16,8 @@ export {
   type PagePreset,
   type PageRect,
   type PageSectionBreak,
+  type PageSectionBreakEntry,
+  type PageSectionOverride,
   type PageSectionSettings,
   type PageSettings,
   pageSettingsCodec,

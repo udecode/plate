@@ -775,7 +775,7 @@ export function indexPageChromeDocument(
 // Repeating Table Header detection and Structural Block-Line Seal
 
 /** Checks whether a table row is marked as a repeating print header row. */
-export function isRepeatingHeaderRow(row: PageChromeNodeLike): boolean {
+function isRepeatingHeaderRow(row: PageChromeNodeLike): boolean {
   if (row.header === true) return true;
   if (!Array.isArray(row.children) || row.children.length === 0) return false;
   return row.children.every(

@@ -115,102 +115,15 @@ export function useDocumentTabs(): DocumentTabsContextValue {
 export function DocumentTabPaginationContent(props: WrapContentProps) {
   const tabsCtx = React.useContext(DocumentTabsContext);
   const activeTab = tabsCtx?.activeTab;
-  const layout = usePageLayout();
-  const paged = activeTab ? activeTab.layout === 'paged' : layout !== null;
-  const containerRef = React.useRef<HTMLDivElement>(null);
-  const contentRef = React.useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = React.useState(0);
-  const [contentHeight, setContentHeight] = React.useState(0);
-
-  const pageWidth =
-    layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
-    (activeTab?.page?.preset === 'a4' ? 794 : 816);
-  const fitZoom =
-    paged && containerWidth > 0 && containerWidth < pageWidth + 16
-      ? Math.min(1, Math.max(0.2, (containerWidth - 16) / pageWidth))
-      : 1;
-  const isZoomed = paged && Math.abs(fitZoom - 1) > 1e-4;
-  const unscaledWidth = isZoomed
-    ? Math.max(pageWidth, Math.floor((containerWidth - 0.5) / fitZoom))
-    : pageWidth;
-  const scaledHeight =
-    isZoomed && contentHeight > 0 ? Math.ceil(contentHeight * fitZoom) : 0;
-
-  React.useLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container) return undefined;
-
-    const update = () => {
-      const next = container.clientWidth;
-      setContainerWidth((prev) => (prev === next ? prev : next));
-    };
-
-    const observer = new ResizeObserver(update);
-    observer.observe(container);
-    update();
-
-    return () => observer.disconnect();
-  }, []);
-
-  React.useLayoutEffect(() => {
-    if (!isZoomed) return undefined;
-
-    const content = contentRef.current;
-    if (!content) return undefined;
-
-    const update = () => {
-      const next = content.offsetHeight;
-      setContentHeight((prev) => (prev === next ? prev : next));
-    };
-
-    const observer = new ResizeObserver(update);
-    observer.observe(content);
-    update();
-
-    return () => observer.disconnect();
-  }, [isZoomed, layout?.pageCount, unscaledWidth]);
 
   return (
-    <div className="relative mx-auto w-full min-w-0" ref={containerRef}>
-      <div
-        className="relative print:static! print:h-auto! print:w-full!"
-        data-page-fit-sizer=""
-        style={
-          isZoomed
-            ? {
-                height: scaledHeight > 0 ? `${scaledHeight}px` : undefined,
-                width: '100%',
-              }
-            : undefined
-        }
-      >
-        <div
-          className="print:static! print:w-full! print:transform-none!"
-          data-page-fit-content=""
-          data-page-zoom={String(fitZoom)}
-          ref={contentRef}
-          style={
-            isZoomed
-              ? {
-                  left: 0,
-                  position: 'absolute',
-                  top: 0,
-                  transform: `scale(${fitZoom})`,
-                  transformOrigin: 'top left',
-                  width: `${unscaledWidth}px`,
-                }
-              : undefined
-          }
-        >
-          <PaginationContent
-            {...props}
-            enabled={activeTab ? activeTab.layout === 'paged' : undefined}
-            matchRoot={isDocumentTabRoot}
-            page={activeTab?.page}
-          />
-        </div>
-      </div>
-    </div>
+    <PaginationContent
+      {...props}
+      enabled={activeTab ? activeTab.layout === 'paged' : undefined}
+      fitToContainer
+      matchRoot={isDocumentTabRoot}
+      page={activeTab?.page}
+    />
   );
 }
 

@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-pagination-fit-and-page-chrome-shell",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-pagination-fit-and-page-chrome-shell.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Use PaginationContent fitToContainer in page-chrome and document-tabs and fix header/footer story dimming",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-page-chrome-paginationcontent-fittocontainer-document-tabs-29c021e5",
+      "kind": "fix",
+      "summary": "Use PaginationContent fitToContainer in page-chrome and document-tabs and fix header/footer story dimming",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome", "document-tabs"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-pagination-fit-and-page-chrome-shell",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

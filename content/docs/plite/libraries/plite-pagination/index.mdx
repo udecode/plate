@@ -124,19 +124,28 @@ route clicks back to the real Page 1 header cell. In `@media print`, native
 
 ## Page settings and persistence
 
-`page` accepts either a `PageSettings` object or an
-`EditorStateField<PageSettings>` persisted with `pageSettingsCodec`:
+`page` accepts a static `PageSettings` object, an `EditorStateField<PageSettings>` persisted with `pageSettingsCodec`, or an `EditorIndex<PageSettings>` created with `definePageSettingsIndex`:
 
 ```ts
 import { defineStateField } from "plitejs";
-import { pageSettingsCodec, type PageSettings } from "plitejs/pagination";
+import {
+  DEFAULT_PAGE_SETTINGS,
+  definePageSettingsIndex,
+  pageSettingsCodec,
+  type PageSettings,
+} from "plitejs/pagination";
 
 const pageSettings = defineStateField<PageSettings>({
   collab: "shared",
   history: "push",
-  initial: () => ({ margins: 72, preset: "letter" }),
+  initial: () => DEFAULT_PAGE_SETTINGS,
   key: "layout.page",
   persist: { ...pageSettingsCodec, version: 1 },
+});
+
+const sectionPageSettings = definePageSettingsIndex("app:page-settings", {
+  baseField: pageSettings,
+  sectionBreakTypes: "sectionBreak",
 });
 ```
 

@@ -43,6 +43,7 @@ import {
   paginationPageField,
 } from 'platejs/pagination';
 import {
+  type PaginationContentProps,
   type PaginationRenderPageProps,
   PaginationContent,
   PaginationPlugin,
@@ -53,7 +54,6 @@ import {
   PageFlowPlugin as PlatePageFlowPlugin,
   type Editor,
   type EditorElementProps,
-  type WrapContentProps,
   EditorContent,
   EditorElement,
   toReactPlugin,
@@ -192,62 +192,6 @@ const DEFAULT_CHROME: ChromeState = {
   watermark: DEFAULT_WATERMARK_CONFIG,
 };
 const LINE_PITCH_PX = 24;
-const FIT_HORIZONTAL_GUTTER = 16;
-const MIN_FIT_ZOOM = 0.2;
-const ZOOM_EPSILON = 1e-4;
-
-function fallbackPageWidth(page: PageSettings): number {
-  const baseWidth = page.preset === 'a4' ? 794 : 816;
-  const baseHeight = page.preset === 'a4' ? 1123 : 1056;
-  const hasLandscape =
-    page.orientation === 'landscape' ||
-    page.sections?.some((section) => section.orientation === 'landscape') ===
-      true;
-
-  return hasLandscape ? baseHeight : baseWidth;
-}
-
-function resolvePagedFitLayout({
-  containerWidth,
-  contentHeight,
-  isPaged,
-  pageWidth,
-}: {
-  containerWidth: number;
-  contentHeight: number;
-  isPaged: boolean;
-  pageWidth: number;
-}) {
-  const normalizedPageWidth = pageWidth > 0 ? pageWidth : 816;
-  const fitZoom =
-    isPaged &&
-    containerWidth > 0 &&
-    containerWidth < normalizedPageWidth + FIT_HORIZONTAL_GUTTER
-      ? Math.min(
-          1,
-          Math.max(
-            MIN_FIT_ZOOM,
-            (containerWidth - FIT_HORIZONTAL_GUTTER) / normalizedPageWidth
-          )
-        )
-      : 1;
-  const isZoomed = isPaged && Math.abs(fitZoom - 1) > ZOOM_EPSILON;
-  const unscaledWidth = isZoomed
-    ? Math.max(
-        normalizedPageWidth,
-        Math.floor((containerWidth - 0.5) / fitZoom)
-      )
-    : normalizedPageWidth;
-  const scaledHeight =
-    isZoomed && contentHeight > 0 ? Math.ceil(contentHeight * fitZoom) : 0;
-
-  return {
-    fitZoom,
-    isZoomed,
-    scaledHeight,
-    unscaledWidth,
-  };
-}
 
 const PageChromeContext = React.createContext<{
   active: ActiveStory | null;
@@ -735,10 +679,17 @@ export function PageChromeStoryBand({
 
 function PageSurface({
   breaks,
+  pageColor,
   props,
+  surfaceClassName,
+  surfaceProps,
 }: {
   breaks: readonly PageChromeSectionBreakEntry[];
+  pageColor?: string | null;
   props: ChromeRenderProps;
+  surfaceClassName?: string;
+  surfaceProps?: React.HTMLAttributes<HTMLDivElement> &
+    Readonly<Record<`data-${string}`, string | undefined>>;
 }) {
   const { chrome } = usePageChrome();
   const { page } = props;
@@ -757,9 +708,26 @@ function PageSurface({
         : 0;
   const first = lineNumbers.start + pageInRun * lines;
   const watermark = watermarkImageSrc(chrome.watermark);
+  const {
+    className: surfacePropsClassName,
+    style: surfacePropsStyle,
+    ...restSurfaceProps
+  } = surfaceProps ?? {};
 
   return (
-    <div className="relative size-full overflow-hidden rounded-[3px] bg-background shadow-sm ring-1 ring-border/80 dark:bg-card dark:shadow-md dark:shadow-black/30 dark:ring-border">
+    <div
+      {...restSurfaceProps}
+      className={cn(
+        'relative size-full overflow-hidden',
+        surfaceClassName ??
+          'rounded-[3px] bg-background shadow-sm ring-1 ring-border/80 dark:bg-card dark:shadow-md dark:shadow-black/30 dark:ring-border',
+        surfacePropsClassName
+      )}
+      style={{
+        ...surfacePropsStyle,
+        ...(pageColor ? { backgroundColor: pageColor } : undefined),
+      }}
+    >
       {watermark && (
         // oxlint-disable-next-line nextjs/no-img-element -- Engine-escaped watermark SVG travels only as a data: URL, never inline markup.
         <img
@@ -992,30 +960,76 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
   );
 }
 
+export type PageChromeContentProps = PaginationContentProps &
+  Readonly<{
+    constrainPagelessWidth?: boolean;
+    extraStyle?: string;
+    pageColor?: string | null;
+    pageSurfaceClassName?: string;
+    pageSurfaceProps?: React.HTMLAttributes<HTMLDivElement> &
+      Readonly<Record<`data-${string}`, string | undefined>>;
+  }>;
+
 /**
  * `PaginationPlugin` `wrapContent` slot: Paged headers/footers with one
  * editable story at a time, watermark, line numbers, and Pageless width and
  * cover. Sections re-derive from `sectionBreak` blocks on every edit.
  */
-export function PageChromeContent({ children }: WrapContentProps) {
+export function PageChromeContent({
+  children,
+  constrainPagelessWidth = true,
+  extraStyle,
+  fitToContainer = true,
+  matchRoot,
+  pageColor,
+  pageSurfaceClassName,
+  pageSurfaceProps,
+  ...rest
+}: PageChromeContentProps) {
   const currentRoot = useEditorSelector((e) => e.read.view.root() ?? 'main');
+  const isMatched = matchRoot ? matchRoot(currentRoot) : currentRoot === 'main';
 
-  if (currentRoot !== 'main') {
+  if (!isMatched) {
     return <>{children}</>;
   }
 
-  return <PageChromeMainContent>{children}</PageChromeMainContent>;
+  return (
+    <PageChromeMainContent
+      {...rest}
+      constrainPagelessWidth={constrainPagelessWidth}
+      currentRoot={currentRoot}
+      extraStyle={extraStyle}
+      fitToContainer={fitToContainer}
+      matchRoot={matchRoot}
+      pageColor={pageColor}
+      pageSurfaceClassName={pageSurfaceClassName}
+      pageSurfaceProps={pageSurfaceProps}
+    >
+      {children}
+    </PageChromeMainContent>
+  );
 }
 
-function PageChromeMainContent({ children }: WrapContentProps) {
+function PageChromeMainContent({
+  children,
+  constrainPagelessWidth = true,
+  currentRoot,
+  extraStyle,
+  fitToContainer = true,
+  matchRoot,
+  pageColor,
+  pageSurfaceClassName,
+  pageSurfaceProps,
+  ...rest
+}: PageChromeContentProps & { currentRoot: string }) {
   const editor = useEditor();
   const { active, chrome } = usePageChrome();
   const base = usePageSettings();
   const breaks = useEditorSelector(
     editor,
-    (e) => e.read.index(pageChromeSectionBreaksIndex, 'main'),
+    (e) => e.read.index(pageChromeSectionBreaksIndex, currentRoot),
     {
-      dependsOn: { index: pageChromeSectionBreaksIndex, key: 'main' },
+      dependsOn: { index: pageChromeSectionBreaksIndex, key: currentRoot },
       equalityFn: Object.is,
     }
   );
@@ -1047,123 +1061,64 @@ function PageChromeMainContent({ children }: WrapContentProps) {
   const paged = layout !== null;
   const width = PAGELESS_WIDTH_PX[chrome.pagelessWidth];
   const { cover } = chrome;
-  const containerRef = React.useRef<HTMLDivElement>(null);
-  const contentRef = React.useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = React.useState(0);
-  const [contentHeight, setContentHeight] = React.useState(0);
 
-  const pageWidth =
-    layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
-    fallbackPageWidth(page);
-  const { fitZoom, isZoomed, scaledHeight, unscaledWidth } =
-    resolvePagedFitLayout({
-      containerWidth,
-      contentHeight,
-      isPaged: paged,
-      pageWidth,
-    });
-
-  React.useLayoutEffect(() => {
-    const container = containerRef.current;
-    if (!container) return undefined;
-
-    const update = () => {
-      const next = container.clientWidth;
-      setContainerWidth((prev) => (prev === next ? prev : next));
-    };
-
-    const observer = new ResizeObserver(update);
-    observer.observe(container);
-    update();
-
-    return () => observer.disconnect();
-  }, []);
-
-  React.useLayoutEffect(() => {
-    if (!isZoomed) return undefined;
-
-    const content = contentRef.current;
-    if (!content) return undefined;
-
-    const update = () => {
-      const next = content.offsetHeight;
-      setContentHeight((prev) => (prev === next ? prev : next));
-    };
-
-    const observer = new ResizeObserver(update);
-    observer.observe(content);
-    update();
-
-    return () => observer.disconnect();
-  }, [isZoomed, layout?.pageCount, unscaledWidth]);
+  const containerStyle = React.useMemo<React.CSSProperties | undefined>(() => {
+    if (paged || width === null) return undefined;
+    if (constrainPagelessWidth) return { maxWidth: width };
+    return {
+      '--page-chrome-pageless-width': `${width}px`,
+    } as React.CSSProperties;
+  }, [constrainPagelessWidth, paged, width]);
 
   return (
     <div
       className="relative mx-auto w-full min-w-0"
       data-layout={paged ? 'paged' : 'pageless'}
+      data-pageless-width={chrome.pagelessWidth}
       data-slot="page-chrome-content"
       data-story-editing={active ? active.area : undefined}
-      ref={containerRef}
-      style={paged || width === null ? undefined : { maxWidth: width }}
+      style={containerStyle}
     >
       <style>{PAGE_CHROME_PRINT_CSS}</style>
-      <style>{`@media screen { [data-slot="page-chrome-content"][data-story-editing] [data-editor-paged="true"] { opacity: 0.72; transition: opacity 150ms ease; } }`}</style>
+      <style>{`@media screen { [data-slot="page-chrome-content"][data-story-editing] [data-editor-paged-id] { opacity: 0.55; transition: opacity 150ms ease; } }${extraStyle ? `\n${extraStyle}` : ''}`}</style>
       <style data-slot="page-chrome-print-style">{printCss}</style>
       {!paged && cover && isSafeCoverImageUrl(cover.url) ? (
         // oxlint-disable-next-line nextjs/no-img-element -- Copied UI renders the vetted cover URL without the Next image loader.
         <img
           alt={cover.alt ?? ''}
-          className="mb-6 h-44 w-full rounded-xl object-cover"
+          className="mx-auto mb-6 h-44 w-full rounded-xl object-cover"
           src={cover.url}
-          style={{ objectPosition: `50% ${(cover.focalY ?? 0.5) * 100}%` }}
+          style={{
+            ...(!constrainPagelessWidth && width !== null
+              ? { maxWidth: width }
+              : undefined),
+            objectPosition: `50% ${(cover.focalY ?? 0.5) * 100}%`,
+          }}
         />
       ) : null}
-      <div
-        className="relative print:static! print:h-auto! print:w-full!"
-        data-page-fit-sizer=""
-        style={
-          isZoomed
-            ? {
-                height: scaledHeight > 0 ? `${scaledHeight}px` : undefined,
-                width: '100%',
-              }
-            : undefined
-        }
+      <PaginationContent
+        {...rest}
+        fitToContainer={fitToContainer}
+        matchRoot={matchRoot}
+        page={page}
+        renderFooter={(props) => (
+          <PageChromeStoryBand area="footer" props={props} />
+        )}
+        renderHeader={(props) => (
+          <PageChromeStoryBand area="header" props={props} />
+        )}
+        renderPage={(props) => (
+          <PageSurface
+            breaks={breaks}
+            pageColor={pageColor}
+            props={props}
+            surfaceClassName={pageSurfaceClassName}
+            surfaceProps={pageSurfaceProps}
+          />
+        )}
       >
-        <div
-          className="print:static! print:w-full! print:transform-none!"
-          data-page-fit-content=""
-          data-page-zoom={String(fitZoom)}
-          ref={contentRef}
-          style={
-            isZoomed
-              ? {
-                  left: 0,
-                  position: 'absolute',
-                  top: 0,
-                  transform: `scale(${fitZoom})`,
-                  transformOrigin: 'top left',
-                  width: `${unscaledWidth}px`,
-                }
-              : undefined
-          }
-        >
-          <PaginationContent
-            page={page}
-            renderFooter={(props) => (
-              <PageChromeStoryBand area="footer" props={props} />
-            )}
-            renderHeader={(props) => (
-              <PageChromeStoryBand area="header" props={props} />
-            )}
-            renderPage={(props) => (
-              <PageSurface breaks={breaks} props={props} />
-            )}
-          >
-            {children}
-          </PaginationContent>
-        </div>
-      </div>
+        {children}
+      </PaginationContent>
       <PageNumbersDialog />
     </div>
   );

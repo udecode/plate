@@ -91,32 +91,7 @@ import {
   withEffectiveChromeMargins,
 } from './page-slicer.internal';
 
-export type {
-  PageColumnFill,
-  PageColumns,
-  PageLayoutColumn,
-  PageLayoutColumnSeparator,
-  PageLayoutPage,
-  PageLayoutSnapshot,
-  PageMargins,
-  PageNumbering,
-  PageNumberPosition,
-  PageOrientation,
-  PagePreset,
-  PageRect,
-  PageSectionBreak,
-  PageSectionSettings,
-  PageSettings,
-  PageSettingsJson,
-  PageSettingsSource,
-  PageSizePx,
-  PageStoryRoots,
-} from './index';
-export {
-  PAGE_SETTINGS_FIELD_KEY,
-  pageSettingsCodec,
-  paginationPageField,
-} from './index';
+export * from './index';
 
 /** Props passed to page sheet, header, and footer renderers inside `PaginationSurface`. */
 export type PaginationRenderPageProps = Readonly<{
@@ -399,7 +374,125 @@ const BASE_PAGINATION_CSS = `@media screen {
     orphans: 1 !important;
     widows: 1 !important;
   }
+  [data-page-fit-sizer] {
+    position: static !important;
+    height: auto !important;
+    width: 100% !important;
+  }
+  [data-page-fit-content] {
+    position: static !important;
+    width: 100% !important;
+    transform: none !important;
+  }
 }`;
+
+// WebKit never fires `loadingdone`; subscribe to `loading -> fonts.ready`
+// alongside `loadingdone` and coalesce each load cycle so Chromium/Firefox
+// never double-invalidate font caches or fire on already-loaded scroll updates.
+const subscribeFontLoads = (
+  doc: Document,
+  onLoad: () => void,
+  options?: Readonly<{ awaitUnsetStatus?: boolean }>
+): (() => void) => {
+  const { fonts } = doc;
+
+  if (!fonts) return () => {};
+
+  let disposed = false;
+  let pendingReady = false;
+  let cycleSettled = false;
+
+  const fireOnceForCycle = () => {
+    if (disposed || cycleSettled) return;
+    cycleSettled = true;
+    pendingReady = false;
+    onLoad();
+  };
+
+  const armReady = () => {
+    if (disposed || pendingReady) return;
+    pendingReady = true;
+    void fonts.ready?.then(() => {
+      if (!disposed && pendingReady) {
+        fireOnceForCycle();
+      }
+    });
+  };
+
+  const onLoading = () => {
+    if (disposed) return;
+    cycleSettled = false;
+    armReady();
+  };
+
+  const onLoadingDone = () => {
+    if (disposed) return;
+    if (pendingReady) {
+      fireOnceForCycle();
+    } else if (!cycleSettled) {
+      onLoad();
+    }
+  };
+
+  fonts.addEventListener?.('loading', onLoading);
+  fonts.addEventListener?.('loadingdone', onLoadingDone);
+
+  if (
+    fonts.status === 'loading' ||
+    (options?.awaitUnsetStatus && fonts.status === undefined)
+  ) {
+    armReady();
+  }
+
+  return () => {
+    disposed = true;
+    pendingReady = false;
+    fonts.removeEventListener?.('loading', onLoading);
+    fonts.removeEventListener?.('loadingdone', onLoadingDone);
+  };
+};
+
+const collectMountedBreakState = (
+  state: PageSliceState,
+  blockByKey: ReadonlyMap<string, HTMLElement>,
+  existingMountedSet?: ReadonlySet<number>
+): Readonly<{
+  activeBreakMargins: Map<string, number>;
+  breakIndexByKey: Map<string, number>;
+  mountedSet: ReadonlySet<number>;
+}> => {
+  let mountedSet: ReadonlySet<number>;
+
+  if (existingMountedSet) {
+    mountedSet = existingMountedSet;
+  } else {
+    const built = new Set<number>();
+
+    for (let i = 0; i < state.keys.length; i += 1) {
+      const key = state.keys[i];
+
+      if (key && blockByKey.has(key)) {
+        built.add(i);
+      }
+    }
+    mountedSet = built;
+  }
+
+  const activeBreakMargins = new Map<string, number>();
+  const breakIndexByKey = new Map<string, number>();
+
+  for (const [key, entry] of state.breaksByKey) {
+    if (
+      mountedSet.has(entry.index) &&
+      (entry.index === 0 || mountedSet.has(entry.index - 1))
+    ) {
+      activeBreakMargins.set(key, entry.appliedMarginTop);
+      breakIndexByKey.set(key, entry.index);
+    }
+  }
+
+  return { activeBreakMargins, breakIndexByKey, mountedSet };
+};
 
 type PendingBreakMarginCheck = Readonly<{
   el: HTMLElement;
@@ -2553,7 +2646,7 @@ const attachChromeBandObservers = ({
   const win = doc.defaultView;
 
   win?.addEventListener('resize', scheduleMeasure);
-  doc.fonts?.addEventListener?.('loadingdone', scheduleMeasure);
+  const unsubscribeFonts = subscribeFontLoads(doc, scheduleMeasure);
 
   syncBandObservers();
   measureNow();
@@ -2570,7 +2663,7 @@ const attachChromeBandObservers = ({
     resizeObserver?.disconnect();
     observedBandChildren.clear();
     win?.removeEventListener('resize', scheduleMeasure);
-    doc.fonts?.removeEventListener?.('loadingdone', scheduleMeasure);
+    unsubscribeFonts();
   };
 };
 
@@ -3155,6 +3248,31 @@ export function PaginationSurface({
       return readBreakMarginSignature(el, prevEl) !== prevSig;
     };
 
+    const resolveDirectBlockGap = (
+      key: string,
+      el: HTMLElement | null | undefined,
+      prevEl: HTMLElement | null | undefined,
+      rawGap: number,
+      prev: PageSliceState | null
+    ): Readonly<{
+      collapsedMarginTop: number;
+      existingBreak: PageBreakEntry | undefined;
+      marginChanged: boolean;
+    }> => {
+      const existingBreak =
+        el && el.hasAttribute('data-editor-page-gap')
+          ? prev?.breaksByKey.get(key)
+          : undefined;
+      const collapsedMarginTop = existingBreak
+        ? rawGap - existingBreak.extraPush
+        : rawGap;
+      const marginChanged = Boolean(
+        existingBreak && el && prevEl && hasBreakMarginChanged(key, el, prevEl)
+      );
+
+      return { collapsedMarginTop, existingBreak, marginChanged };
+    };
+
     const syncBreakMarginSignatures = (
       breaksByKey: ReadonlyMap<string, PageBreakEntry>,
       resolveEl: (key: string, index: number) => HTMLElement | undefined,
@@ -3458,27 +3576,16 @@ export function PaginationSurface({
                   const rawGap =
                     (rect.top - prevEl.getBoundingClientRect().bottom) / zoom;
                   const blockKey = prev.keys[idx] ?? '';
-                  const existingBreak = el.hasAttribute('data-editor-page-gap')
-                    ? prev.breaksByKey.get(blockKey)
-                    : undefined;
+                  const { collapsedMarginTop, marginChanged } =
+                    resolveDirectBlockGap(blockKey, el, prevEl, rawGap, prev);
 
                   if (
-                    existingBreak &&
-                    hasBreakMarginChanged(blockKey, el, prevEl)
+                    marginChanged ||
+                    Math.abs(
+                      collapsedMarginTop - (prev.collapsedMargins[idx] ?? 0)
+                    ) > 0.5
                   ) {
                     marginsMatch = false;
-                  } else {
-                    const naturalMargin = existingBreak
-                      ? rawGap - existingBreak.extraPush
-                      : rawGap;
-
-                    if (
-                      Math.abs(
-                        naturalMargin - (prev.collapsedMargins[idx] ?? 0)
-                      ) > 0.5
-                    ) {
-                      marginsMatch = false;
-                    }
                   }
                 }
               }
@@ -3490,30 +3597,16 @@ export function PaginationSurface({
                   const rawGap =
                     (nextEl.getBoundingClientRect().top - rect.bottom) / zoom;
                   const nextKey = prev.keys[idx + 1] ?? '';
-                  const existingNextBreak = nextEl.hasAttribute(
-                    'data-editor-page-gap'
-                  )
-                    ? prev.breaksByKey.get(nextKey)
-                    : undefined;
+                  const { collapsedMarginTop, marginChanged } =
+                    resolveDirectBlockGap(nextKey, nextEl, el, rawGap, prev);
 
                   if (
-                    existingNextBreak &&
-                    hasBreakMarginChanged(nextKey, nextEl, el)
+                    marginChanged ||
+                    Math.abs(
+                      collapsedMarginTop - (prev.collapsedMargins[idx + 1] ?? 0)
+                    ) > 0.5
                   ) {
                     marginsMatch = false;
-                  } else {
-                    const naturalNextMargin = existingNextBreak
-                      ? rawGap - existingNextBreak.extraPush
-                      : rawGap;
-
-                    if (
-                      Math.abs(
-                        naturalNextMargin -
-                          (prev.collapsedMargins[idx + 1] ?? 0)
-                      ) > 0.5
-                    ) {
-                      marginsMatch = false;
-                    }
                   }
                 }
               }
@@ -3613,27 +3706,23 @@ export function PaginationSurface({
 
               if (rect && prevRect) {
                 const rawGap = (rect.top - prevRect.bottom) / zoom;
-                const existingBreak =
-                  targetEl instanceof HTMLElement &&
-                  targetEl.hasAttribute('data-editor-page-gap')
-                    ? prev.breaksByKey.get(key)
-                    : undefined;
+                const el = targetEl instanceof HTMLElement ? targetEl : null;
                 const prevTargetEl = editable.children[i - 1];
+                const prevEl =
+                  prevTargetEl instanceof HTMLElement ? prevTargetEl : null;
+                const {
+                  collapsedMarginTop: nextCollapsedMarginTop,
+                  existingBreak,
+                  marginChanged,
+                } = resolveDirectBlockGap(key, el, prevEl, rawGap, prev);
 
-                collapsedMarginTop = existingBreak
-                  ? rawGap - existingBreak.extraPush
-                  : rawGap;
-                if (
-                  existingBreak &&
-                  targetEl instanceof HTMLElement &&
-                  prevTargetEl instanceof HTMLElement &&
-                  hasBreakMarginChanged(key, targetEl, prevTargetEl)
-                ) {
+                collapsedMarginTop = nextCollapsedMarginTop;
+                if (marginChanged && existingBreak && el && prevEl) {
                   sparseBreakChecks.push({
-                    el: targetEl,
+                    el,
                     existingBreak,
                     index: i,
-                    prevEl: prevTargetEl,
+                    prevEl,
                     rawGap,
                   });
                 }
@@ -3943,19 +4032,15 @@ export function PaginationSurface({
 
               if (prevRect) {
                 const rawGap = (rect.top - prevRect.bottom) / zoom;
-                const existingBreak = el.hasAttribute('data-editor-page-gap')
-                  ? prev?.breaksByKey.get(key)
-                  : undefined;
                 const prevEl = prevKey ? blockByKey.get(prevKey) : undefined;
+                const {
+                  collapsedMarginTop: nextCollapsedMarginTop,
+                  existingBreak,
+                  marginChanged,
+                } = resolveDirectBlockGap(key, el, prevEl, rawGap, prev);
 
-                collapsedMarginTop = existingBreak
-                  ? rawGap - existingBreak.extraPush
-                  : rawGap;
-                if (
-                  existingBreak &&
-                  prevEl &&
-                  hasBreakMarginChanged(key, el, prevEl)
-                ) {
+                collapsedMarginTop = nextCollapsedMarginTop;
+                if (marginChanged && existingBreak && prevEl) {
                   virtualizedBreakChecks.push({
                     el,
                     existingBreak,
@@ -3968,6 +4053,7 @@ export function PaginationSurface({
             }
 
             const flowHints = readBlockFlowHints(el);
+            const isOwnedTable = Boolean(findOwnedTable(el));
             const view = el.ownerDocument.defaultView;
             const computed = view ? view.getComputedStyle(el) : null;
             const marginBottom = computed
@@ -3999,6 +4085,7 @@ export function PaginationSurface({
 
             items[i] = {
               ...flowHints,
+              ...(isOwnedTable ? { columnSpan: 'all' as const } : {}),
               collapsedMarginTop,
               height,
               key,
@@ -4219,18 +4306,8 @@ export function PaginationSurface({
 
         // Emit `gapSheet` rules ONLY for mounted blocks whose immediate predecessor is ALSO mounted
         // (run-edge blocks after spacers get their vertical push absorbed by the spacer itself).
-        const nextBreakMargins = new Map<string, number>();
-        const breakIndexByKey = new Map<string, number>();
-
-        for (const [key, entry] of nextState.breaksByKey) {
-          if (
-            mountedIndexSet.has(entry.index) &&
-            (entry.index === 0 || mountedIndexSet.has(entry.index - 1))
-          ) {
-            nextBreakMargins.set(key, entry.appliedMarginTop);
-            breakIndexByKey.set(key, entry.index);
-          }
-        }
+        const { activeBreakMargins: nextBreakMargins, breakIndexByKey } =
+          collectMountedBreakState(nextState, blockByKey, mountedIndexSet);
 
         applyRootMetrics(totalPagesHeight(nextState.pages, metrics));
         gapSheet.syncColumnAssignments(
@@ -4468,20 +4545,15 @@ export function PaginationSurface({
           const prevRect = rects[i - 1];
           const rawGap =
             rect && prevRect ? (rect.top - prevRect.bottom) / zoom : 0;
-          const existingBreak = blockEl?.hasAttribute('data-editor-page-gap')
-            ? prev?.breaksByKey.get(key)
-            : undefined;
           const prevBlockEl = elements[i - 1];
+          const {
+            collapsedMarginTop: nextCollapsedMarginTop,
+            existingBreak,
+            marginChanged,
+          } = resolveDirectBlockGap(key, blockEl, prevBlockEl, rawGap, prev);
 
-          collapsedMarginTop = existingBreak
-            ? rawGap - existingBreak.extraPush
-            : rawGap;
-          if (
-            existingBreak &&
-            blockEl &&
-            prevBlockEl &&
-            hasBreakMarginChanged(key, blockEl, prevBlockEl)
-          ) {
+          collapsedMarginTop = nextCollapsedMarginTop;
+          if (marginChanged && existingBreak && blockEl && prevBlockEl) {
             fullPassBreakChecks.push({
               el: blockEl,
               existingBreak,
@@ -5045,9 +5117,8 @@ export function PaginationSurface({
     printMedia?.addEventListener?.('change', onPrintMediaChange);
     editable.addEventListener('load', onAsyncContentChange, true);
     editable.addEventListener('toggle', onAsyncContentChange, true);
-    doc.fonts?.addEventListener?.('loadingdone', onFonts);
-    void doc.fonts?.ready.then(() => {
-      if (!disposed) onFonts();
+    const unsubscribeFonts = subscribeFontLoads(doc, onFonts, {
+      awaitUnsetStatus: true,
     });
 
     const unsubGridHosts = subscribeVirtualizedGridHostRegistrations(
@@ -5085,25 +5156,10 @@ export function PaginationSurface({
         pendingResidualSync = false;
         virtualConvergenceRef.current = 0;
         const state = sliceStateRef.current;
-        const mountedSet = new Set<number>();
-
-        for (let i = 0; i < state.keys.length; i += 1) {
-          const key = state.keys[i];
-
-          if (key && blockByKey.has(key)) {
-            mountedSet.add(i);
-          }
-        }
-        const activeBreaks = new Map<string, number>();
-
-        for (const [key, entry] of state.breaksByKey) {
-          if (
-            mountedSet.has(entry.index) &&
-            (entry.index === 0 || mountedSet.has(entry.index - 1))
-          ) {
-            activeBreaks.set(key, entry.appliedMarginTop);
-          }
-        }
+        const { activeBreakMargins, mountedSet } = collectMountedBreakState(
+          state,
+          blockByKey
+        );
         const zoom = resolveZoom(editable);
         const styleHash = computeStyleHash(
           editable,
@@ -5116,7 +5172,7 @@ export function PaginationSurface({
         applyVirtualizedResidualCorrections(
           state,
           mountedSet,
-          activeBreaks,
+          activeBreakMargins,
           blockByKey,
           measuredKeysRef.current,
           styleHash,
@@ -5125,15 +5181,8 @@ export function PaginationSurface({
         reconcilePendingScrollTo(state, mountedSet, blockByKey, true);
       } else if (pendingScrollToRef.current && sliceStateRef.current) {
         const state = sliceStateRef.current;
-        const mountedSet = new Set<number>();
+        const { mountedSet } = collectMountedBreakState(state, blockByKey);
 
-        for (let i = 0; i < state.keys.length; i += 1) {
-          const key = state.keys[i];
-
-          if (key && blockByKey.has(key)) {
-            mountedSet.add(i);
-          }
-        }
         reconcilePendingScrollTo(state, mountedSet, blockByKey, true);
       }
     };
@@ -5185,7 +5234,7 @@ export function PaginationSurface({
       printMedia?.removeEventListener?.('change', onPrintMediaChange);
       editable.removeEventListener('load', onAsyncContentChange, true);
       editable.removeEventListener('toggle', onAsyncContentChange, true);
-      doc.fonts?.removeEventListener?.('loadingdone', onFonts);
+      unsubscribeFonts();
       gapSheet.detach();
       rowGapManager.clearAll();
       headerMirrorManager.clearAll();

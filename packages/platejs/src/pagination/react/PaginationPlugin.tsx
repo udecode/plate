@@ -11,6 +11,8 @@ import React, {
   useCallback,
   useContext,
   useLayoutEffect,
+  useRef,
+  useState,
   useSyncExternalStore,
 } from 'react';
 
@@ -34,6 +36,171 @@ import {
 } from '../../react/core';
 
 const DEFAULT_PAGE_GAP = 24;
+const FIT_HORIZONTAL_GUTTER = 16;
+const MIN_FIT_ZOOM = 0.2;
+const FIT_ZOOM_EPSILON = 1e-4;
+
+const resolveFallbackPageWidth = (source: PageSettingsSource): number => {
+  if (typeof source !== 'object' || source === null || !('preset' in source)) {
+    return 816;
+  }
+
+  const rawW = source.size
+    ? source.size.widthPx
+    : source.preset === 'a4'
+      ? 794
+      : 816;
+  const rawH = source.size
+    ? source.size.heightPx
+    : source.preset === 'a4'
+      ? 1123
+      : 1056;
+
+  const isLandscape =
+    source.orientation === 'landscape' ||
+    source.sections?.some((section) => section.orientation === 'landscape') ===
+      true;
+
+  return isLandscape ? Math.max(rawW, rawH) : Math.min(rawW, rawH);
+};
+
+function PaginationFitContainer({
+  children,
+  editableRef,
+  enabled,
+  page,
+}: Readonly<{
+  children: React.ReactNode;
+  editableRef: React.RefObject<HTMLElement | null>;
+  enabled: boolean;
+  page: PageSettingsSource;
+}>) {
+  const layout = usePlitePageLayout(editableRef);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const [contentHeight, setContentHeight] = useState(0);
+
+  const isPaged = enabled && layout !== null;
+  const pageWidth =
+    layout?.pages.reduce((max, item) => Math.max(max, item.width), 0) ||
+    resolveFallbackPageWidth(page);
+  const fitZoom =
+    isPaged &&
+    containerWidth > 0 &&
+    containerWidth < pageWidth + FIT_HORIZONTAL_GUTTER
+      ? Math.min(
+          1,
+          Math.max(
+            MIN_FIT_ZOOM,
+            (containerWidth - FIT_HORIZONTAL_GUTTER) / pageWidth
+          )
+        )
+      : 1;
+  const isZoomed = isPaged && Math.abs(fitZoom - 1) > FIT_ZOOM_EPSILON;
+  const unscaledWidth = isZoomed
+    ? Math.max(pageWidth, Math.floor((containerWidth - 0.5) / fitZoom))
+    : pageWidth;
+  const scaledHeight =
+    isZoomed && contentHeight > 0 ? Math.ceil(contentHeight * fitZoom) : 0;
+
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+
+    if (!container) return undefined;
+
+    const update = () => {
+      const next = container.clientWidth;
+
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+
+    if (typeof ResizeObserver === 'undefined') {
+      update();
+
+      return undefined;
+    }
+
+    const observer = new ResizeObserver(update);
+
+    observer.observe(container);
+    update();
+
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isZoomed) return undefined;
+
+    const content = contentRef.current;
+
+    if (!content) return undefined;
+
+    const update = () => {
+      const next = content.offsetHeight;
+
+      setContentHeight((prev) => (prev === next ? prev : next));
+    };
+
+    if (typeof ResizeObserver === 'undefined') {
+      update();
+
+      return undefined;
+    }
+
+    const observer = new ResizeObserver(update);
+
+    observer.observe(content);
+    update();
+
+    return () => observer.disconnect();
+  }, [isZoomed, layout?.pageCount, unscaledWidth]);
+
+  return (
+    <div
+      ref={containerRef}
+      style={{
+        marginInline: 'auto',
+        minWidth: 0,
+        position: 'relative',
+        width: '100%',
+      }}
+    >
+      <div
+        data-page-fit-sizer=""
+        style={
+          isZoomed
+            ? {
+                height: scaledHeight > 0 ? `${scaledHeight}px` : undefined,
+                position: 'relative',
+                width: '100%',
+              }
+            : { position: 'relative' }
+        }
+      >
+        <div
+          data-page-fit-content=""
+          data-page-zoom={String(fitZoom)}
+          ref={contentRef}
+          style={
+            isZoomed
+              ? {
+                  left: 0,
+                  position: 'absolute',
+                  top: 0,
+                  transform: `scale(${fitZoom})`,
+                  transformOrigin: 'top left',
+                  width: `${unscaledWidth}px`,
+                }
+              : undefined
+          }
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** Configurable defaults for `PaginationPlugin` via `.configure({ initialState })`. */
 export type PaginationState = Readonly<{
@@ -54,6 +221,12 @@ export type PaginationContentProps = WrapContentProps &
     className?: string;
     /** Controlled override for paged vs pageless layout on this matched root (keeps `<Editable>` mounted). */
     enabled?: boolean;
+    /**
+     * Scale paged sheets to fit narrow containers on screen while keeping
+     * `<Editable>` mounted across `Paged <-> Pageless` toggles. Treat as a
+     * mount-time setting (defaults to `false`).
+     */
+    fitToContainer?: boolean;
     /** Select which top-level roots mount `<PaginationSurface>`. Defaults to `root === 'main'`. */
     matchRoot?: (root: RootKey) => boolean;
     page?: PageSettingsSource;
@@ -126,6 +299,7 @@ export function PaginationContent({
   children,
   className,
   enabled: enabledOverride,
+  fitToContainer = false,
   matchRoot,
   page: pageOverride,
   renderFooter,
@@ -171,21 +345,35 @@ export function PaginationContent({
   const pageGap = viewPageGap ?? defaultPageGap;
   const effectivePage = pageOverride ?? persistedPage ?? defaultPage;
 
+  const surface = (
+    <PaginationSurface
+      className={className}
+      editableRef={editableRef}
+      enabled={enabled}
+      page={effectivePage}
+      pageGap={pageGap}
+      renderFooter={renderFooter}
+      renderHeader={renderHeader}
+      renderPage={renderPage}
+      style={style}
+    >
+      {children}
+    </PaginationSurface>
+  );
+
   return (
     <PaginationContentNestingContext value={true}>
-      <PaginationSurface
-        className={className}
-        editableRef={editableRef}
-        enabled={enabled}
-        page={effectivePage}
-        pageGap={pageGap}
-        renderFooter={renderFooter}
-        renderHeader={renderHeader}
-        renderPage={renderPage}
-        style={style}
-      >
-        {children}
-      </PaginationSurface>
+      {fitToContainer ? (
+        <PaginationFitContainer
+          editableRef={editableRef}
+          enabled={enabled}
+          page={effectivePage}
+        >
+          {surface}
+        </PaginationFitContainer>
+      ) : (
+        surface
+      )}
     </PaginationContentNestingContext>
   );
 }

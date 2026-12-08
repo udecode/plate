@@ -471,6 +471,17 @@ export const checkMobileSourceInvariants = (
       if (tag === 'PaginationContent' || tag === 'PaginationSurface') {
         mountsPagedSurface = true;
         if (!firstPagedNode) firstPagedNode = node;
+        const fitAttr = node.attributes.properties.find(
+          (attr): attr is ts.JsxAttribute =>
+            ts.isJsxAttribute(attr) &&
+            attr.name.getText(sourceFile) === 'fitToContainer'
+        );
+        if (fitAttr) {
+          const initText = fitAttr.initializer?.getText(sourceFile)?.trim();
+          if (initText !== '{false}') {
+            hasFitWiring = true;
+          }
+        }
       }
 
       if (

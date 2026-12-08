@@ -493,25 +493,6 @@ export function isCrossRefFormat(value: unknown): value is CrossRefFormat {
   );
 }
 
-/** Type guard checking whether an unknown value is a supported `PagelessWidthPreset`. */
-export function isPagelessWidthPreset(
-  value: unknown
-): value is PagelessWidthPreset {
-  return (
-    value === 'narrow' ||
-    value === 'medium' ||
-    value === 'wide' ||
-    value === 'full'
-  );
-}
-
-/** Normalizes an unknown width preset to a valid `PagelessWidthPreset`, defaulting to `medium`. */
-export function normalizePagelessWidthPreset(
-  value: unknown
-): PagelessWidthPreset {
-  return isPagelessWidthPreset(value) ? value : 'medium';
-}
-
 /** Validates a cover image URL against safe scheme allowlists before rendering or export. */
 export function isSafeCoverImageUrl(
   url: unknown,
