@@ -271,176 +271,125 @@ export const removeHtmlNodesBetweenComments = (
 export const postCleanHtml = (html: string): string =>
   `<body>${html.trim().replaceAll('\u200B', '')}</body>`;
 
-const readIntrinsicGetter = <TObject extends object, TResult>(
-  proto: object | undefined,
+const PROTOTYPE_GETTER_MISS = Symbol('prototypeGetterMiss');
+
+const readPrototypeGetter = <TObject extends object, TResult>(
+  target: TObject,
   key: string
-): ((target: TObject) => TResult) | null => {
-  if (!proto) return null;
-  const descriptor = Object.getOwnPropertyDescriptor(proto, key);
-  const getter: unknown = descriptor ? Reflect.get(descriptor, 'get') : null;
+): TResult | typeof PROTOTYPE_GETTER_MISS => {
+  for (
+    let proto = Object.getPrototypeOf(target) as object | null;
+    proto !== null;
+    proto = Object.getPrototypeOf(proto) as object | null
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, key);
 
-  return typeof getter === 'function'
-    ? (target: TObject) => Reflect.apply(getter, target, []) as TResult
-    : null;
-};
+    if (!descriptor) continue;
+    const getter: unknown = Reflect.get(descriptor, 'get');
 
-const getGlobalNodeCtor = () => (globalThis as { Node?: typeof Node }).Node;
-
-let cachedNodeFirstChild: ((node: Node) => ChildNode | null) | null | undefined;
-let cachedNodeNextSibling:
-  | ((node: Node) => ChildNode | null)
-  | null
-  | undefined;
-let cachedNodeChildNodes:
-  | ((node: Node) => NodeListOf<ChildNode>)
-  | null
-  | undefined;
-let cachedElementAttributes:
-  | ((element: Element) => NamedNodeMap)
-  | null
-  | undefined;
-let cachedDocumentBody:
-  | ((doc: Document) => HTMLElement | null)
-  | null
-  | undefined;
-let cachedDocumentHead:
-  | ((doc: Document) => HTMLHeadElement | null)
-  | null
-  | undefined;
-let cachedDocumentElement:
-  | ((doc: Document) => HTMLElement | null)
-  | null
-  | undefined;
-
-const getNodeFirstChildGetter = () => {
-  if (cachedNodeFirstChild === undefined) {
-    const nodeCtor = getGlobalNodeCtor();
-
-    cachedNodeFirstChild =
-      typeof nodeCtor === 'function'
-        ? readIntrinsicGetter<Node, ChildNode | null>(
-            nodeCtor.prototype,
-            'firstChild'
-          )
-        : null;
+    return typeof getter === 'function'
+      ? (Reflect.apply(getter, target, []) as TResult)
+      : PROTOTYPE_GETTER_MISS;
   }
 
-  return cachedNodeFirstChild;
+  return PROTOTYPE_GETTER_MISS;
 };
 
-const getNodeNextSiblingGetter = () => {
-  if (cachedNodeNextSibling === undefined) {
-    const nodeCtor = getGlobalNodeCtor();
+const isClobberableFormElement = (node: Node): boolean => {
+  const formCtor = (globalThis as { HTMLFormElement?: typeof HTMLFormElement })
+    .HTMLFormElement;
 
-    cachedNodeNextSibling =
-      typeof nodeCtor === 'function'
-        ? readIntrinsicGetter<Node, ChildNode | null>(
-            nodeCtor.prototype,
-            'nextSibling'
-          )
-        : null;
-  }
-
-  return cachedNodeNextSibling;
+  return typeof formCtor === 'function' && node instanceof formCtor;
 };
 
-const getNodeChildNodesGetter = () => {
-  if (cachedNodeChildNodes === undefined) {
-    const nodeCtor = getGlobalNodeCtor();
+const isClobberableNode = (node: Node): boolean => {
+  if (isClobberableFormElement(node)) return true;
+  const docCtor = (globalThis as { Document?: typeof Document }).Document;
 
-    cachedNodeChildNodes =
-      typeof nodeCtor === 'function'
-        ? readIntrinsicGetter<Node, NodeListOf<ChildNode>>(
-            nodeCtor.prototype,
-            'childNodes'
-          )
-        : null;
-  }
-
-  return cachedNodeChildNodes;
-};
-
-const getElementAttributesGetter = () => {
-  if (cachedElementAttributes === undefined) {
-    cachedElementAttributes =
-      typeof Element === 'function'
-        ? readIntrinsicGetter<Element, NamedNodeMap>(
-            Element.prototype,
-            'attributes'
-          )
-        : null;
-  }
-
-  return cachedElementAttributes;
+  return typeof docCtor === 'function' && node instanceof docCtor;
 };
 
 /**
- * Read `node.firstChild` via the intrinsic `Node.prototype` getter so named
- * `<form>` controls cannot shadow DOM traversal.
+ * Read `node.firstChild` via its prototype getter when `node` can shadow DOM
+ * traversal with named elements (`<form>` or `Document`).
  */
 export const getDomFirstChild = (node: Node): ChildNode | null => {
-  const getter = getNodeFirstChildGetter();
+  if (isClobberableNode(node)) {
+    const value = readPrototypeGetter<Node, ChildNode | null>(
+      node,
+      'firstChild'
+    );
 
-  if (getter && typeof Node === 'function' && node instanceof Node) {
-    return getter(node);
+    if (value !== PROTOTYPE_GETTER_MISS) return value;
   }
 
   return node.firstChild;
 };
 
 /**
- * Read `node.nextSibling` via the intrinsic `Node.prototype` getter so named
- * `<form>` controls cannot shadow DOM traversal.
+ * Read `node.nextSibling` via its prototype getter when `node` can shadow DOM
+ * traversal with named elements (`<form>` or `Document`).
  */
 export const getDomNextSibling = (node: Node): ChildNode | null => {
-  const getter = getNodeNextSiblingGetter();
+  if (isClobberableNode(node)) {
+    const value = readPrototypeGetter<Node, ChildNode | null>(
+      node,
+      'nextSibling'
+    );
 
-  if (getter && typeof Node === 'function' && node instanceof Node) {
-    return getter(node);
+    if (value !== PROTOTYPE_GETTER_MISS) return value;
   }
 
   return node.nextSibling;
 };
 
 /**
- * Read `node.childNodes` via the intrinsic `Node.prototype` getter so named
- * `<form>` controls cannot shadow child iteration.
+ * Read `node.childNodes` via its prototype getter when `node` can shadow child
+ * iteration with named elements (`<form>` or `Document`).
  */
 export const getDomChildNodes = (node: Node): NodeListOf<ChildNode> => {
-  const getter = getNodeChildNodesGetter();
+  if (isClobberableNode(node)) {
+    const value = readPrototypeGetter<Node, NodeListOf<ChildNode>>(
+      node,
+      'childNodes'
+    );
 
-  if (getter && typeof Node === 'function' && node instanceof Node) {
-    return getter(node);
+    if (value !== PROTOTYPE_GETTER_MISS) return value;
   }
 
   return node.childNodes;
 };
 
 /**
- * Read `element.attributes` via the intrinsic `Element.prototype` getter so
- * named `<form>` controls cannot shadow attribute inspection.
+ * Read `element.attributes` via its prototype getter when `element` is a
+ * `<form>` whose named controls can shadow attribute inspection.
  */
 export const getDomAttributes = (element: Element): NamedNodeMap => {
-  const getter = getElementAttributesGetter();
+  if (isClobberableFormElement(element)) {
+    const value = readPrototypeGetter<Element, NamedNodeMap>(
+      element,
+      'attributes'
+    );
 
-  if (getter && typeof Element === 'function' && element instanceof Element) {
-    return getter(element);
+    if (value !== PROTOTYPE_GETTER_MISS) return value;
   }
 
   return element.attributes;
 };
 
 /**
- * Read attribute names via the intrinsic `Element.prototype.getAttributeNames`
- * or `getDomAttributes`, immune to `<form>` control clobbering.
+ * Read attribute names via `Element.prototype.getAttributeNames` or
+ * `getDomAttributes`, immune to `<form>` control clobbering.
  */
 export const getDomAttributeNames = (element: Element): string[] => {
+  const elementCtor = (globalThis as { Element?: typeof Element }).Element;
+
   if (
-    typeof Element === 'function' &&
-    element instanceof Element &&
-    typeof Element.prototype.getAttributeNames === 'function'
+    typeof elementCtor === 'function' &&
+    element instanceof elementCtor &&
+    typeof elementCtor.prototype.getAttributeNames === 'function'
   ) {
-    return Element.prototype.getAttributeNames.call(element);
+    return elementCtor.prototype.getAttributeNames.call(element);
   }
 
   const attrs = getDomAttributes(element);
@@ -454,69 +403,27 @@ export const getDomAttributeNames = (element: Element): string[] => {
 };
 
 export const getDomDocumentBody = (doc: Document): HTMLElement | null => {
-  if (cachedDocumentBody === undefined) {
-    cachedDocumentBody =
-      typeof Document === 'function'
-        ? readIntrinsicGetter<Document, HTMLElement | null>(
-            Document.prototype,
-            'body'
-          )
-        : null;
-  }
+  const value = readPrototypeGetter<Document, HTMLElement | null>(doc, 'body');
 
-  if (
-    cachedDocumentBody &&
-    typeof Document === 'function' &&
-    doc instanceof Document
-  ) {
-    return cachedDocumentBody(doc);
-  }
-
-  return doc.body;
+  return value === PROTOTYPE_GETTER_MISS ? doc.body : value;
 };
 
 export const getDomDocumentHead = (doc: Document): HTMLHeadElement | null => {
-  if (cachedDocumentHead === undefined) {
-    cachedDocumentHead =
-      typeof Document === 'function'
-        ? readIntrinsicGetter<Document, HTMLHeadElement | null>(
-            Document.prototype,
-            'head'
-          )
-        : null;
-  }
+  const value = readPrototypeGetter<Document, HTMLHeadElement | null>(
+    doc,
+    'head'
+  );
 
-  if (
-    cachedDocumentHead &&
-    typeof Document === 'function' &&
-    doc instanceof Document
-  ) {
-    return cachedDocumentHead(doc);
-  }
-
-  return doc.head;
+  return value === PROTOTYPE_GETTER_MISS ? doc.head : value;
 };
 
 export const getDomDocumentElement = (doc: Document): HTMLElement | null => {
-  if (cachedDocumentElement === undefined) {
-    cachedDocumentElement =
-      typeof Document === 'function'
-        ? readIntrinsicGetter<Document, HTMLElement | null>(
-            Document.prototype,
-            'documentElement'
-          )
-        : null;
-  }
+  const value = readPrototypeGetter<Document, HTMLElement | null>(
+    doc,
+    'documentElement'
+  );
 
-  if (
-    cachedDocumentElement &&
-    typeof Document === 'function' &&
-    doc instanceof Document
-  ) {
-    return cachedDocumentElement(doc);
-  }
-
-  return doc.documentElement;
+  return value === PROTOTYPE_GETTER_MISS ? doc.documentElement : value;
 };
 
 const APPLE_SPACE_HINT_RE = /apple|&#/i;
