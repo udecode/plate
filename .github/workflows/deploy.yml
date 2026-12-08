@@ -179,10 +179,55 @@ jobs:
         shell: bash
         env:
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
         run: |
           set -euo pipefail
           tmp_dir="$(mktemp -d)"
           trap 'rm -rf "$tmp_dir"' EXIT
+
+          curl_config="$tmp_dir/curl.cfg"
+          (
+            umask 077
+            : > "$curl_config"
+          )
+
+          bypass_secret="${VERCEL_AUTOMATION_BYPASS_SECRET:-}"
+          if [[ -z "$bypass_secret" ]]; then
+            for env_file in .vercel/.env.preview.local .vercel/.env.production.local; do
+              if [[ -f "$env_file" ]]; then
+                candidate="$(sed -n 's/^VERCEL_AUTOMATION_BYPASS_SECRET=//p' "$env_file" | head -n 1 | tr -d "\r\"'" || true)"
+                if [[ -n "$candidate" ]]; then
+                  bypass_secret="$candidate"
+                  break
+                fi
+              fi
+            done
+          fi
+
+          if [[ -z "$bypass_secret" ]]; then
+            project_json="$(curl --fail --silent --show-error --max-time 30 \
+              --header "Authorization: Bearer $VERCEL_TOKEN" \
+              "https://api.vercel.com/v9/projects/$VERCEL_PROJECT_ID?teamId=$VERCEL_ORG_ID")"
+            bypass_secret="$(jq --raw-output '(.protectionBypass // {}) | to_entries | map(select(.value.scope == "automation-bypass")) | .[0].key // empty' <<< "$project_json")"
+            if [[ -z "$bypass_secret" ]] && jq --exit-status '.ssoProtection != null' <<< "$project_json" > /dev/null; then
+              bypass_json="$(curl --fail --silent --show-error --max-time 30 \
+                --request PATCH \
+                --header "Authorization: Bearer $VERCEL_TOKEN" \
+                --json '{}' \
+                "https://api.vercel.com/v1/projects/$VERCEL_PROJECT_ID/protection-bypass?teamId=$VERCEL_ORG_ID")"
+              bypass_secret="$(jq --raw-output '(.protectionBypass // {}) | to_entries | map(select(.value.scope == "automation-bypass")) | .[0].key // empty' <<< "$bypass_json")"
+            fi
+          fi
+
+          if [[ -n "$bypass_secret" ]]; then
+            printf '::add-mask::%s\n' "$bypass_secret"
+            (
+              umask 077
+              printf 'header = %s\n' "$(jq -Rn --arg v "x-vercel-protection-bypass: $bypass_secret" '$v')" > "$curl_config"
+            )
+          fi
+          export CURL_CONFIG="$curl_config"
 
           run_probe() {
             local name="$1"
@@ -200,17 +245,17 @@ jobs:
           }
 
           pids=()
-          run_probe "home" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/" > /dev/null' &
+          run_probe "home" bash -euo pipefail -c 'status="$(curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 --output /dev/null --write-out "%{http_code}" "$DEPLOYMENT_URL/")"; [[ "$status" == 200 ]] || { echo "Expected HTTP 200 for /, got $status" >&2; exit 1; }' &
           pids+=($!)
-          run_probe "docs-react" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/docs/installation/react" > /dev/null' &
+          run_probe "docs-react" bash -euo pipefail -c 'status="$(curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 --output /dev/null --write-out "%{http_code}" "$DEPLOYMENT_URL/docs/installation/react")"; [[ "$status" == 200 ]] || { echo "Expected HTTP 200 for /docs/installation/react, got $status" >&2; exit 1; }' &
           pids+=($!)
-          run_probe "api-search" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/api/search?query=controlled&locale=en" | jq --exit-status "type == \"array\" and length > 0" > /dev/null' &
+          run_probe "api-search" bash -euo pipefail -c 'curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/api/search?query=controlled&locale=en" | jq --exit-status "type == \"array\" and length > 0" > /dev/null' &
           pids+=($!)
-          run_probe "registry-basic" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/r/editor-basic.json" | jq --exit-status ".files | length > 0" > /dev/null' &
+          run_probe "registry-basic" bash -euo pipefail -c 'curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 "$DEPLOYMENT_URL/r/editor-basic.json" | jq --exit-status ".files | length > 0" > /dev/null' &
           pids+=($!)
-          run_probe "ai-copilot" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 --json "{\"prompt\":\"Plate is\"}" "$DEPLOYMENT_URL/api/ai/copilot" | grep "[^[:space:]]" > /dev/null' &
+          run_probe "ai-copilot" bash -euo pipefail -c 'curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 --json "{\"prompt\":\"Plate is\"}" "$DEPLOYMENT_URL/api/ai/copilot" | grep "[^[:space:]]" > /dev/null' &
           pids+=($!)
-          run_probe "ai-command" bash -euo pipefail -c 'curl --fail --silent --show-error --retry 2 --max-time 180 --json "{\"ctx\":{\"children\":[{\"type\":\"paragraph\",\"children\":[{\"text\":\"\"}]}],\"nodeSelection\":null,\"refs\":{\"blocks\":[{\"path\":[0],\"ref\":\"b1\"}],\"tableCells\":[]},\"selection\":null,\"toolName\":\"generate\"},\"messages\":[{\"id\":\"m1\",\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"text\":\"Continue writing\"}]}]}" "$DEPLOYMENT_URL/api/ai/command" | grep --fixed-strings "\"type\":\"text-delta\"" > /dev/null' &
+          run_probe "ai-command" bash -euo pipefail -c 'curl --config "$CURL_CONFIG" --fail --silent --show-error --retry 2 --max-time 180 --json "{\"ctx\":{\"children\":[{\"type\":\"paragraph\",\"children\":[{\"text\":\"\"}]}],\"nodeSelection\":null,\"refs\":{\"blocks\":[{\"path\":[0],\"ref\":\"b1\"}],\"tableCells\":[]},\"selection\":null,\"toolName\":\"generate\"},\"messages\":[{\"id\":\"m1\",\"role\":\"user\",\"parts\":[{\"type\":\"text\",\"text\":\"Continue writing\"}]}]}" "$DEPLOYMENT_URL/api/ai/command" | grep --fixed-strings "\"type\":\"text-delta\"" > /dev/null' &
           pids+=($!)
 
           failed=0

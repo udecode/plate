@@ -141,7 +141,11 @@ const nextConfig = (_phase: string) => {
     },
     outputFileTracingIncludes: {
       '/api/registry-source/\\[name\\]': REGISTRY_SOURCE_INCLUDES,
-      '/api/search': ['../../content/docs/**/*'],
+      '/api/search': [
+        './src/generated/docs-search-index-en.json',
+        './src/generated/docs-search-index-cn.json',
+        './src/generated/docs-search-api-anchors.json',
+      ],
       '/blocks/\\[name\\]': REGISTRY_SOURCE_INCLUDES,
       // Keys are globs matched against the route, so route brackets are escaped.
       // This matches both /docs/[[...slug]] and /cn/docs/[[...slug]].

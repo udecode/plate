@@ -31,6 +31,9 @@ const SHARED_DIST_DIR_NAME = '.next-plite-browser';
 const REQUIRED_GENERATED_MANIFESTS = [
   'src/generated/api-reference-manifest.json',
   'src/generated/component-props-manifest.json',
+  'src/generated/docs-search-index-en.json',
+  'src/generated/docs-search-index-cn.json',
+  'src/generated/docs-search-api-anchors.json',
 ];
 const SPEC_ROUTE_PATTERN =
   /['"`](\/(?:(?:blocks|docs|cn\/docs|create)(?:\/[a-zA-Z0-9_-]+)*|(?:view|examples\/plite)(?:\/[a-zA-Z0-9_-]+)+))(?=['"`?#])/gu;

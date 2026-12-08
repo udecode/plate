@@ -3644,6 +3644,9 @@ export const steps = [
       'apps/www/src/__registry__/',
       'apps/www/src/generated/api-reference-manifest.json',
       'apps/www/src/generated/component-props-manifest.json',
+      'apps/www/src/generated/docs-search-index-en.json',
+      'apps/www/src/generated/docs-search-index-cn.json',
+      'apps/www/src/generated/docs-search-api-anchors.json',
     ],
   },
   {
@@ -3961,6 +3964,9 @@ export const steps = [
       'apps/www/src/__registry__/',
       'apps/www/src/generated/api-reference-manifest.json',
       'apps/www/src/generated/component-props-manifest.json',
+      'apps/www/src/generated/docs-search-index-en.json',
+      'apps/www/src/generated/docs-search-index-cn.json',
+      'apps/www/src/generated/docs-search-api-anchors.json',
     ],
     write:
       'pnpm turbo run build --filter=@platejs/cli && pnpm --filter www editor:generate && pnpm --filter www api-reference && pnpm --filter www build:registry',

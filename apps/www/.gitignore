@@ -10,5 +10,8 @@ public/r
 src/__registry__
 src/generated/api-reference-manifest.json
 src/generated/component-props-manifest.json
+src/generated/docs-search-index-en.json
+src/generated/docs-search-index-cn.json
+src/generated/docs-search-api-anchors.json
 src/registry/changelog/index.json
 src/registry/changelog/components.json

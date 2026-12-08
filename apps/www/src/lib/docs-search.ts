@@ -1,5 +1,25 @@
 import type { StructuredData } from 'fumadocs-core/mdx-plugins';
 
+export type DocsSearchLocale = 'cn' | 'en';
+
+export type DocsSearchApiAnchorsArtifact = {
+  inputSha256: string;
+  urls: string[];
+};
+
+export const DOCS_SEARCH_LOCALES = ['en', 'cn'] as const;
+
+export const DOCS_SEARCH_INDEX_FILES: Record<DocsSearchLocale, string> = {
+  cn: 'docs-search-index-cn.json',
+  en: 'docs-search-index-en.json',
+};
+
+export const DOCS_SEARCH_API_ANCHORS_FILE = 'docs-search-api-anchors.json';
+
+export function isDocsSearchLocale(value: string): value is DocsSearchLocale {
+  return value === 'en' || value === 'cn';
+}
+
 const FENCE_OPEN_REGEX = /^\s*(`{3,}|~{3,})/;
 const MARKDOWN_HEADING_REGEX = /^(#{1,6})\s+(.+?)\s*#*\s*$/;
 const MARKDOWN_LINE_BREAK_REGEX = /\r?\n/;

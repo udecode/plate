@@ -30,7 +30,12 @@ if (
   !existsSync(
     path.join(appRoot, 'src/generated/api-reference-manifest.json')
   ) ||
-  !existsSync(path.join(appRoot, 'src/generated/component-props-manifest.json'))
+  !existsSync(
+    path.join(appRoot, 'src/generated/component-props-manifest.json')
+  ) ||
+  !existsSync(path.join(appRoot, 'src/generated/docs-search-index-en.json')) ||
+  !existsSync(path.join(appRoot, 'src/generated/docs-search-index-cn.json')) ||
+  !existsSync(path.join(appRoot, 'src/generated/docs-search-api-anchors.json'))
 ) {
   runPnpm(['run', 'build:manifests']);
 }
