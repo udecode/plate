@@ -7,8 +7,10 @@ import * as React from 'react';
 
 import {
   aiVisibilityFilter,
+  DEFAULT_AI_MODEL_ID,
   getAIConfig,
   resolveAiGatewayModelId,
+  setAIConfig,
 } from './ai-config';
 
 export function GhostText() {
@@ -326,7 +328,24 @@ export function createCopilotRateLimitController({
 
         const response = await (baseFetch ?? globalThis.fetch)(input, init);
 
-        if (response.status === 429 || response.status === 503) {
+        if (
+          response.status === 400 ||
+          response.status === 429 ||
+          response.status === 503
+        ) {
+          if (
+            response.status === 400 &&
+            getAIConfig().model !== DEFAULT_AI_MODEL_ID
+          ) {
+            const errText = await response
+              .clone()
+              .text()
+              .catch(() => '');
+
+            if (/not allowed|model/i.test(errText)) {
+              setAIConfig({ model: DEFAULT_AI_MODEL_ID });
+            }
+          }
           recordRateLimit(response);
           void response.body?.cancel().catch(() => {});
 

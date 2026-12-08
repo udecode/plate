@@ -17,6 +17,7 @@ import { MarkdownPlugin } from 'platejs/markdown';
 import * as React from 'react';
 
 export type AIModelOption = Readonly<{
+  adminOnly?: boolean;
   badge?: string;
   description: string;
   /** The AI Gateway slug requests send for this option. */
@@ -39,6 +40,7 @@ export const AI_MODEL_CATALOG: readonly AIModelOption[] = [
     label: 'Auto',
   },
   {
+    adminOnly: true,
     badge: 'Frontier',
     description: 'Balanced writing and reasoning',
     gatewayModelId: 'anthropic/claude-sonnet-5.5',
@@ -46,6 +48,7 @@ export const AI_MODEL_CATALOG: readonly AIModelOption[] = [
     label: 'Claude Sonnet 5.5',
   },
   {
+    adminOnly: true,
     badge: 'Reasoning',
     description: 'Deep analysis and long-form edits',
     gatewayModelId: 'anthropic/claude-opus-5.5',
@@ -53,12 +56,14 @@ export const AI_MODEL_CATALOG: readonly AIModelOption[] = [
     label: 'Claude Opus 5.5',
   },
   {
+    adminOnly: true,
     description: 'Fast structured drafts and edits',
     gatewayModelId: 'openai/gpt-6.2-sol',
     id: 'openai/gpt-6.2-sol',
     label: 'GPT-6.2 Sol',
   },
   {
+    adminOnly: true,
     description: 'Strong multimodal and page reasoning',
     gatewayModelId: 'google/gemini-4-neon',
     id: 'google/gemini-4-neon',
@@ -71,6 +76,22 @@ export const AI_MODEL_CATALOG: readonly AIModelOption[] = [
     label: 'Gemini 4 Hydrogen',
   },
 ];
+
+export const getAvailableAiModels = (options?: {
+  isAdmin?: boolean;
+}): readonly AIModelOption[] =>
+  options?.isAdmin
+    ? AI_MODEL_CATALOG
+    : AI_MODEL_CATALOG.filter((option) => !option.adminOnly);
+
+export const isAllowedClientAiModel = (
+  modelId: string | undefined,
+  options?: { isAdmin?: boolean }
+): boolean => {
+  if (!modelId || modelId === DEFAULT_AI_MODEL_ID) return true;
+
+  return getAvailableAiModels(options).some((option) => option.id === modelId);
+};
 
 /** Model ids earlier versions stored, mapped to their current gateway slug. */
 const LEGACY_GATEWAY_MODEL_IDS: Readonly<Record<string, string>> = {
