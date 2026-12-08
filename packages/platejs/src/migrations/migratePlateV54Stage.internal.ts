@@ -1,4 +1,5 @@
 import {
+  deriveDocumentValue,
   type Descendant,
   type EditorDocumentValue,
   ElementApi,
@@ -174,7 +175,7 @@ export const mapDocumentRoots = (
 
   return children === document.children && roots === document.roots
     ? document
-    : { ...document, children, ...(roots ? { roots } : {}) };
+    : deriveDocumentValue(document, { children, ...(roots ? { roots } : {}) });
 };
 
 export const createRangeMapper =

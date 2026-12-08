@@ -1,4 +1,5 @@
 import {
+  deriveDocumentValue,
   MAIN_ROOT_KEY,
   projectEditorView,
   type EditorDocumentValue,
@@ -472,11 +473,10 @@ const withReusedStaticBlocks = (
 
   if (children === document.children && !rootsChanged) return document;
 
-  return {
-    ...document,
+  return deriveDocumentValue(document, {
     children: children as EditorDocumentValue['children'],
     ...(roots ? { roots: roots as EditorDocumentValue['roots'] } : {}),
-  };
+  });
 };
 
 const attachStaticViewMetadata = (

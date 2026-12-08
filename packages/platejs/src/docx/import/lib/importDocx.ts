@@ -20,9 +20,11 @@ import {
 } from '../../../core';
 import {
   type CompiledEditorSchema,
+  deriveDocumentValue,
   EditorSchemaValidationError,
   type InternalEditorSchemaApi,
   mapDetachedSelectionThroughChange,
+  readAttachedDocumentRecords,
   type RuntimePluginReference,
 } from '../../../facade';
 import { getPlateNodeMappingContributions } from '../../../internal/plugin/collectPlateNodeMappings';
@@ -5323,10 +5325,12 @@ const compileDocxImportTarget = <V extends Value>(
               endpoints
             );
             const internalSchema = editorSchema as InternalEditorSchemaApi;
-            const inputDoc: EditorDocumentValue = {
-              ...document,
-              children: coalesced.nodes as Value,
-            };
+            const inputDoc: EditorDocumentValue = deriveDocumentValue(
+              document,
+              {
+                children: coalesced.nodes as Value,
+              }
+            );
             const commentRanges = new Map<string, Range>();
 
             if (coalesced.ranges.length > 0) {
@@ -7468,22 +7472,24 @@ const importBoundedDocx = async <V extends Value>(
               ...importedStoryRoots,
             }
           : resultDocument.roots;
+      const existingRecords = readAttachedDocumentRecords(resultDocument);
       const nextRecords = pageSettings
         ? {
-            ...resultDocument.records,
+            ...existingRecords,
             [SHARED_STATE_RECORD_SET]: {
-              ...resultDocument.records?.[SHARED_STATE_RECORD_SET],
+              ...existingRecords?.[SHARED_STATE_RECORD_SET],
               [PAGE_SETTINGS_FIELD_KEY]:
                 encodeDocumentPageSettingsRecord(pageSettings),
             },
           }
-        : resultDocument.records;
+        : existingRecords;
 
-      resultDocument = {
-        ...resultDocument,
+      resultDocument = deriveDocumentValue(resultDocument, {
         ...(nextRecords ? { records: nextRecords } : {}),
-        ...(nextRoots ? { roots: nextRoots } : {}),
-      } as EditorDocumentValue<V>;
+        ...(nextRoots
+          ? { roots: nextRoots as EditorDocumentValue<V>['roots'] }
+          : {}),
+      });
 
       if (storyCommentRanges.size > 0) {
         const mergedRanges = new Map(resultCommentRanges);

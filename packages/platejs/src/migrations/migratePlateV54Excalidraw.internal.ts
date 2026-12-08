@@ -2,6 +2,7 @@ import { BASE_62_DIGITS, generateNKeysBetween } from 'fractional-indexing';
 
 import type { AuthoredMark } from '../authored';
 import {
+  deriveDocumentValue,
   type Descendant,
   type EditorDocumentValue,
   type Element,
@@ -814,11 +815,10 @@ export const migratePlateV54Excalidraw = ({
     return { document };
   }
 
-  const nextDocument: EditorDocumentValue = {
-    ...document,
+  const nextDocument: EditorDocumentValue = deriveDocumentValue(document, {
     children: nextChildren,
     roots: { ...nextRoots, ...addedRoots },
-  };
+  });
 
   const clampPoint = (point: Point): Point => {
     const root = point.root ?? MAIN_ROOT_KEY;

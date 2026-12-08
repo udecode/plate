@@ -265,18 +265,27 @@ export const steps = [
   },
   {
     name: 'value-records',
+    cores: 2,
     run: 'node tooling/scripts/check-value-records.mjs',
-    fix: 'Preserve document records via deriveValue, withValueRecords, showValueRecords, or explicit records forwarding',
+    fix: 'Preserve document records via deriveValue, deriveDocumentValue, withValueRecords, showValueRecords, or explicit records forwarding',
     invariant:
       'Value transforms never silently drop attached document records.',
-    affected: touches(
-      'packages/plitejs/package.json',
-      'packages/plitejs/src/',
-      'packages/plitejs/tsconfig.json',
-      'tooling/config/global.d.ts',
-      'tooling/config/tsconfig.base.json',
-      'tooling/scripts/check-value-records.mjs'
-    ),
+    affected: (files) =>
+      touches(
+        'packages/platejs/package.json',
+        'packages/platejs/tsconfig.json',
+        'packages/plitejs/package.json',
+        'packages/plitejs/tsconfig.json',
+        'tooling/config/global.d.ts',
+        'tooling/config/tsconfig.base.json',
+        'tooling/scripts/check-value-records.mjs'
+      )(files) ||
+      files.filter(
+        (file) =>
+          /^packages\/(?:plitejs|platejs)\/src\/.+\.[cm]?[jt]sx?$/u.test(
+            file
+          ) && !/(?:^|\/)(?:__tests__|test)\/|\.(?:spec|test)\./u.test(file)
+      ),
     key: [],
   },
   {

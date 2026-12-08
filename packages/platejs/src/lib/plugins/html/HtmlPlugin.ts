@@ -6,6 +6,7 @@ import type {
 import {
   ContentSlice,
   createDetachedContentSlice,
+  deriveDocumentValue,
   getCompiledEditorSchemaFromApi,
   type EditorCoreStateView,
   type EditorDocumentValue,
@@ -780,10 +781,9 @@ export const serializeHtmlDocumentWithState = (
     artifact.serializerIndex,
     state,
     {
-      document: {
-        ...outputDocument,
+      document: deriveDocumentValue(outputDocument, {
         children: slice.content as Value,
-      },
+      }),
       getFormatContext: getEditorHtmlFormatContext(editor),
       onLoss: (loss) => losses.push(loss),
       onUnsafe: (removal) =>

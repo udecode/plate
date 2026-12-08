@@ -27,6 +27,7 @@ import {
 } from '../../core';
 import {
   createAuthoredEditorView,
+  deriveDocumentValue,
   EditorRefusalError,
   getCompiledEditorSchema,
   getEditorAuthoredDocumentCapability,
@@ -1522,26 +1523,24 @@ const getProposedBlock = (
     filter === 'allow-all' || pruned === block
       ? rawValue
       : targetRoot === 'main'
-        ? {
-            ...rawValue,
+        ? deriveDocumentValue(rawValue, {
             children: replaceNodeAtPath(
               rawValue.children,
               path,
               pruned
             ) as typeof rawValue.children,
-          }
+          })
         : rawValue.roots && Object.hasOwn(rawValue.roots, targetRoot)
-          ? {
-              ...rawValue,
+          ? deriveDocumentValue(rawValue, {
               roots: {
                 ...rawValue.roots,
                 [targetRoot]: replaceNodeAtPath(
                   rawValue.roots[targetRoot] ?? [],
                   path,
                   pruned
-                ) as Element[],
+                ) as typeof rawValue.children,
               },
-            }
+            })
           : rawValue;
   const projected = capability.projectBlocks(
     docForProjection,

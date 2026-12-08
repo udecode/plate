@@ -1,4 +1,9 @@
-import type { EditorDocumentValue, Path, Value } from '../../../facade';
+import {
+  deriveDocumentValue,
+  type EditorDocumentValue,
+  type Path,
+  type Value,
+} from '../../../facade';
 import type {
   FieldElement,
   FieldKind,
@@ -684,8 +689,7 @@ const buildFilledDocument = <D extends EditorDocumentValue | Value>(
   const children = fillNodes(document.children, type, held) as Value;
   const filled = isChildren(template)
     ? children
-    : {
-        ...document,
+    : deriveDocumentValue(document, {
         children,
         ...(document.roots
           ? {
@@ -697,7 +701,7 @@ const buildFilledDocument = <D extends EditorDocumentValue | Value>(
               ),
             }
           : {}),
-      };
+      });
 
   return filled as D extends Value ? Value : EditorDocumentValue;
 };

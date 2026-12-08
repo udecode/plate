@@ -37,6 +37,7 @@ import {
   type PersistedDocument,
   type PersistedSelection,
   projectEditorView,
+  readAttachedDocumentRecords,
   readDocumentRecord,
   readEditorOptions,
   readingCovered,
@@ -388,12 +389,24 @@ const resolveBaseInitialValue = (
     typeof initialValue === 'function' ? initialValue({ editor }) : initialValue
   );
 
+  if ('document' in nextValue) {
+    return {
+      ...nextValue,
+      selection:
+        initialSelection === undefined
+          ? (nextValue.selection ?? null)
+          : (initialSelection ?? null),
+    };
+  }
+
+  const records = readAttachedDocumentRecords(nextValue);
+
   return {
-    ...nextValue,
-    selection:
-      initialSelection === undefined && 'document' in nextValue
-        ? (nextValue.selection ?? null)
-        : (initialSelection ?? null),
+    children: nextValue.children,
+    ...(nextValue.meta !== undefined ? { meta: nextValue.meta } : {}),
+    ...(records !== undefined ? { records } : {}),
+    ...(nextValue.roots !== undefined ? { roots: nextValue.roots } : {}),
+    selection: initialSelection ?? null,
   };
 };
 

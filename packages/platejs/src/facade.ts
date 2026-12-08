@@ -7,6 +7,7 @@ import {
   type Descendant,
   type Editor,
   type EditorCommit,
+  type EditorDocumentRecords,
   type EditorDocumentValue,
   type NamedRootKey,
   type NodeEntry,
@@ -25,12 +26,16 @@ import {
   getEditorCommitSnapshot,
   getEditorCommitValue,
   getPluginContributions,
+  getRecordSetVersion,
+  getValueRecords,
   isDocumentView,
   isTextRun,
   nonWritableContent,
   nonWritableRoot,
   readAuthoredView,
   readDocumentRecord,
+  readRecord,
+  recordSetChanges,
 } from 'plitejs/internal';
 
 export const MAIN_ROOT_KEY = 'main';
@@ -41,6 +46,63 @@ export const EDITOR_DOCUMENT_FIELDS = Object.freeze({
   records: 'optional',
   roots: 'optional',
 } satisfies Record<keyof EditorDocumentValue, 'optional' | 'required'>);
+
+export const readAttachedDocumentRecords = (
+  document: Readonly<{ records?: EditorDocumentRecords }>
+): EditorDocumentRecords | undefined => {
+  if (document.records !== undefined) return document.records;
+
+  const store = getValueRecords(document);
+  const sets = Object.keys(store);
+
+  if (sets.length === 0) return undefined;
+
+  const records: Record<
+    string,
+    Record<string, Readonly<Record<string, unknown>>>
+  > = {};
+
+  for (const set of sets) {
+    const version = getRecordSetVersion(store, set);
+    const entries: Record<string, Readonly<Record<string, unknown>>> = {};
+
+    for (const id of recordSetChanges(null, version)) {
+      const record = readRecord(version, id);
+
+      if (record !== undefined) entries[id] = record;
+    }
+    if (Object.keys(entries).length > 0) records[set] = entries;
+  }
+
+  return Object.keys(records).length > 0 ? records : undefined;
+};
+
+export const deriveDocumentValue = <
+  V extends Readonly<{
+    children: readonly unknown[];
+    records?: EditorDocumentRecords;
+  }>,
+>(
+  document: V,
+  fields: Partial<V>
+): V => {
+  const next: Record<string, unknown> = {};
+
+  for (const [key, value] of Object.entries(document)) {
+    next[key] = value;
+  }
+  if (!Object.hasOwn(fields, 'records')) {
+    const records = readAttachedDocumentRecords(document);
+
+    if (records !== undefined) next.records = records;
+  }
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined) delete next[key];
+    else next[key] = value;
+  }
+
+  return next as V;
+};
 
 export const readNamedRootChildren = <TChildren extends readonly unknown[]>(
   roots: Readonly<Record<string, TChildren | undefined>> | undefined,

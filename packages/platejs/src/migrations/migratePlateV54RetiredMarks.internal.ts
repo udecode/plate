@@ -1,4 +1,5 @@
 import {
+  deriveDocumentValue,
   type EditorDocumentValue,
   type EditorStateSchemaApi,
   getCompiledEditorSchemaFromApi,
@@ -145,7 +146,10 @@ export const migratePlateV54RetiredMarks = ({
     return document;
   }
 
-  return { ...document, children, ...(roots ? { roots } : {}) };
+  return deriveDocumentValue(document, {
+    children,
+    ...(roots ? { roots } : {}),
+  });
 };
 
 export const retainedSelectionMarks = (

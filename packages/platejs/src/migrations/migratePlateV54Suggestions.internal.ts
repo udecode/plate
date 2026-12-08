@@ -6,7 +6,7 @@ import type {
   Element,
   Text,
 } from '../facade';
-import { ElementApi } from '../facade';
+import { deriveDocumentValue, ElementApi } from '../facade';
 
 type LegacySuggestionData = Readonly<{
   createdAt: number;
@@ -482,20 +482,21 @@ export const migratePlateV54Suggestions = (
 
   return Object.freeze({
     changes: records.size,
-    review: {
-      ...document,
-      children: reviewChildren(document.children),
+    review: deriveDocumentValue(document, {
+      children: reviewChildren(
+        document.children
+      ) as EditorDocumentValue['children'],
       ...(document.roots
         ? {
             roots: Object.fromEntries(
               Object.entries(document.roots).map(([root, children]) => [
                 root,
-                reviewChildren(children),
+                reviewChildren(children) as EditorDocumentValue['children'],
               ])
             ),
           }
         : {}),
-    } as EditorDocumentValue,
+    }),
   });
 };
 

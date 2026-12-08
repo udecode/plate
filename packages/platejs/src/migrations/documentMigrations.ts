@@ -3,6 +3,7 @@ import {
   assertEditorDocumentContainers,
   completePersistedDocumentFields,
   createDetachedEditorSchema,
+  deriveDocumentValue,
   type Descendant,
   DocumentChange,
   EDITOR_DOCUMENT_FIELDS,
@@ -715,8 +716,7 @@ const tagDocumentElementsForLensTracking = (
       };
     });
 
-  return {
-    ...doc,
+  return deriveDocumentValue(doc, {
     children: tagNodes(doc.children) as EditorDocumentValue['children'],
     ...(doc.roots
       ? {
@@ -728,7 +728,7 @@ const tagDocumentElementsForLensTracking = (
           ),
         }
       : {}),
-  };
+  });
 };
 
 const buildElementIdPathsByRoot = (
@@ -1094,7 +1094,7 @@ export const migrateDocument = <
       const translated = translateDocumentWithSchemaLens(before, migration);
       const merged =
         before.meta !== undefined
-          ? { ...translated, meta: before.meta }
+          ? deriveDocumentValue(translated, { meta: before.meta })
           : translated;
 
       document = readStoredEditorDocument(

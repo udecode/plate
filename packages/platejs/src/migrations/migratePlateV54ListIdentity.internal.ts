@@ -1,5 +1,6 @@
 import type { AuthoredMark } from '../authored';
 import {
+  deriveDocumentValue,
   type Descendant,
   type EditorDocumentValue,
   type Element,
@@ -364,9 +365,8 @@ export const assignPlateV54ListIdentity = (
     return document;
   }
 
-  return {
-    ...document,
+  return deriveDocumentValue(document, {
     children,
     ...(roots ? { roots } : {}),
-  };
+  });
 };
