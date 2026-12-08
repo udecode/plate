@@ -1570,6 +1570,19 @@ function HandleActionsMenuContent({
   );
 }
 
+const preventGutterCopyFlash = (event: React.DragEvent<HTMLDivElement>) => {
+  if (
+    event.defaultPrevented ||
+    !event.dataTransfer?.types.includes('application/x-editor-drag-session')
+  ) {
+    return;
+  }
+
+  event.preventDefault();
+  event.dataTransfer.dropEffect =
+    event.altKey || event.ctrlKey ? 'copy' : 'move';
+};
+
 function DndBlockGutterOverlay({
   activeMenu,
   editableRef,
@@ -1782,14 +1795,13 @@ function DndBlockGutterOverlay({
       aria-haspopup="menu"
       aria-label={ownLocked ? 'Locked block actions' : 'Drag block'}
       className={cn(
-        'pointer-events-auto absolute start-0 top-(--editor-gutter-top) flex h-6 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
+        'flex h-6 w-4.5 cursor-grab items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent aria-expanded:text-foreground in-data-dnd-inside-cell:w-3',
         ownLocked && 'text-muted-foreground/70 [&_svg]:size-3.5'
       )}
       data-editor-prevent-deselect
       data-editor-selectable
       draggable
       type="button"
-      onBlur={() => onGutterButtonActive(nodeKey, false)}
       onClick={(event) => {
         openMenu(event, editor, element, nodeKey, menuExtension);
       }}
@@ -1818,10 +1830,11 @@ function DndBlockGutterOverlay({
           event.preventDefault();
         }
       }}
-      onDragStart={(event) => startBlockDrag(editor, event, element)}
-      onFocus={() => onGutterButtonActive(nodeKey, true)}
-      onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
-      onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
+      onDragStart={(event) => {
+        setTooltipOpen(false);
+        onGutterButtonActive(nodeKey, false);
+        startBlockDrag(editor, event, element);
+      }}
     >
       {ownLocked ? LOCK_HANDLE_ICON : DRAG_HANDLE_ICON}
     </button>
@@ -1844,33 +1857,46 @@ function DndBlockGutterOverlay({
         onGutterPointerLeave(nodeKey, event.relatedTarget)
       }
     >
-      {topLevel && (
-        <button
-          aria-label="Add block below"
-          className={cn(
-            'pointer-events-auto absolute end-full top-(--editor-gutter-top) hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden',
-            ownLocked && !isHovered && 'opacity-0 focus-visible:opacity-100'
-          )}
-          data-editor-prevent-deselect
-          data-editor-selectable
-          type="button"
-          onBlur={() => onGutterButtonActive(nodeKey, false)}
-          onClick={() => addBlockBelow(editor, element)}
-          onFocus={() => onGutterButtonActive(nodeKey, true)}
-          onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
-          onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
-        >
-          {ADD_BLOCK_ICON}
-        </button>
-      )}
-      <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
-        <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
-        <TooltipContent>
-          {ownLocked
-            ? 'Locked block, Option/Alt-drag to copy, click for actions'
-            : 'Drag to move, click for actions'}
-        </TooltipContent>
-      </Tooltip>
+      <div
+        className="pointer-events-auto absolute end-1 top-(--editor-gutter-top) flex items-center in-data-dnd-inside-cell:end-0"
+        onBlur={(event) => {
+          if (
+            !(event.relatedTarget instanceof Node) ||
+            !event.currentTarget.contains(event.relatedTarget)
+          ) {
+            onGutterButtonActive(nodeKey, false);
+          }
+        }}
+        onDragEnter={preventGutterCopyFlash}
+        onDragOver={preventGutterCopyFlash}
+        onFocus={() => onGutterButtonActive(nodeKey, true)}
+        onPointerEnter={() => onGutterButtonActive(nodeKey, true)}
+        onPointerLeave={() => onGutterButtonActive(nodeKey, false)}
+      >
+        {topLevel && (
+          <button
+            aria-label="Add block below"
+            className={cn(
+              'hidden h-6 w-4.5 cursor-pointer items-center justify-center rounded-sm p-0 text-muted-foreground/55 transition-colors hover:bg-accent hover:text-foreground sm:flex [@media(hover:none)]:hidden',
+              ownLocked && !isHovered && 'opacity-0 focus-visible:opacity-100'
+            )}
+            data-editor-prevent-deselect
+            data-editor-selectable
+            type="button"
+            onClick={() => addBlockBelow(editor, element)}
+          >
+            {ADD_BLOCK_ICON}
+          </button>
+        )}
+        <Tooltip open={tooltipOpen} onOpenChange={setTooltipOpen}>
+          <TooltipTrigger asChild>{handleButton}</TooltipTrigger>
+          <TooltipContent>
+            {ownLocked
+              ? 'Locked block, Option/Alt-drag to copy, click for actions'
+              : 'Drag to move, click for actions'}
+          </TooltipContent>
+        </Tooltip>
+      </div>
       {actionsOpen && activeMenu && (
         <HandleActionsMenuContent
           editor={activeMenu.editor}

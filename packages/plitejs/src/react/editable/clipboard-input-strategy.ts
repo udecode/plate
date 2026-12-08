@@ -817,6 +817,32 @@ const resolveSessionTextDropPoint = (
   resolveTextDropRangeFromEvent(editor, event)?.anchor ??
   pointAt(editor, dropInputOf(event));
 
+export const applyEditableDragEnter = ({
+  editor,
+  event,
+  readOnly = false,
+}: {
+  editor: ReactRuntimeEditor;
+  event: DragEvent<HTMLDivElement>;
+  readOnly?: boolean;
+}) => {
+  if (event.defaultPrevented) return;
+
+  const doc = dragEventDocument(event);
+  const session = doc ? readDragSession(doc, event.dataTransfer) : null;
+
+  if (!session?.draggedBlock) return;
+
+  // native-override: prevent Chrome from flashing a default copy (+) dropEffect
+  // on dragenter before dragover sets the resolved move/copy effect.
+  event.preventDefault();
+  event.dataTransfer.dropEffect = dropsNativeEdits(editor, readOnly)
+    ? 'none'
+    : copyIntentOf(dropInputOf(event), session)
+      ? 'copy'
+      : 'move';
+};
+
 export const applyEditableDragOver = ({
   editor,
   event,

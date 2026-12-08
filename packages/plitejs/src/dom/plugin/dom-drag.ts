@@ -491,6 +491,29 @@ type BandHit = Readonly<{
   width: number;
 }>;
 
+const containerEdgeBands = (host: HTMLElement | null, rect: DOMRect) => {
+  const fallback = Math.min(BAND, rect.height / 4);
+  const style = host?.ownerDocument.defaultView?.getComputedStyle(host);
+
+  if (!host || !style) return { bottom: fallback, top: fallback };
+
+  const maxBand = rect.height / 3;
+  const scaleY = host.offsetHeight > 0 ? rect.height / host.offsetHeight : 1;
+  const topInset =
+    ((Number.parseFloat(style.borderTopWidth) || 0) +
+      (Number.parseFloat(style.paddingTop) || 0)) *
+    scaleY;
+  const bottomInset =
+    ((Number.parseFloat(style.borderBottomWidth) || 0) +
+      (Number.parseFloat(style.paddingBottom) || 0)) *
+    scaleY;
+
+  return {
+    bottom: Math.min(Math.max(fallback, bottomInset), maxBand),
+    top: Math.min(Math.max(fallback, topInset), maxBand),
+  };
+};
+
 const bandsAt = (
   containers: readonly Candidate[],
   input: DOMDropTargetInput
@@ -500,29 +523,32 @@ const bandsAt = (
 
     if (!rect) return [];
 
-    const band = Math.min(BAND, rect.height / 4);
+    const { bottom: bottomBand, top: topBand } = containerEdgeBands(
+      candidate.host,
+      rect
+    );
     const top = input.clientY - rect.top;
     const bottom = rect.bottom - input.clientY;
 
-    if (top >= 0 && top <= band) {
+    if (top >= 0 && top <= topBand) {
       return [
         {
           candidate,
           distance: top,
           edge: 'before' as const,
           line: rect.top,
-          width: band,
+          width: topBand,
         },
       ];
     }
-    if (bottom >= 0 && bottom <= band) {
+    if (bottom >= 0 && bottom <= bottomBand) {
       return [
         {
           candidate,
           distance: bottom,
           edge: 'after' as const,
           line: rect.bottom,
-          width: band,
+          width: bottomBand,
         },
       ];
     }
@@ -921,13 +947,25 @@ export const resolveDOMDropTarget = (
     );
 
     for (const other of shared) grouped.add(other);
-    const admitted = shared.flatMap((other) => {
-      const check = checkEdge({ edge: other.edge, key: other.candidate.key });
+    const checked = shared.map((other) => ({
+      check: checkEdge({ edge: other.edge, key: other.candidate.key }),
+      other,
+    }));
+    const admitted = checked.filter(({ check }) => check.admitted);
 
-      return check.admitted ? [{ check, other }] : [];
-    });
+    if (admitted.length === 0) {
+      if (
+        checked.some(
+          ({ check }) =>
+            !check.admitted &&
+            (check.reason === 'no-op' || check.reason === 'inside-source')
+        )
+      ) {
+        return null;
+      }
 
-    if (admitted.length === 0) continue;
+      continue;
+    }
 
     const width = Math.min(...shared.map((other) => other.width));
     const slice = Math.min(
@@ -958,7 +996,17 @@ export const resolveDOMDropTarget = (
     }
   }
 
-  for (const candidate of [...(anchor ? [anchor] : []), ...containers]) {
+  const anchorRect = anchor ? rectOf(anchor.host) : null;
+  const inContainerChrome =
+    found.anchor === null &&
+    containers.length > 0 &&
+    anchorRect !== null &&
+    (input.clientX < anchorRect.left || input.clientX > anchorRect.right);
+  const orderedCandidates = inContainerChrome
+    ? [...containers, ...(anchor ? [anchor] : [])]
+    : [...(anchor ? [anchor] : []), ...containers];
+
+  for (const candidate of orderedCandidates) {
     const axis = axisOf(editor, candidate.node, candidate.host);
     const check = checkEdge({
       edge: edgeOf(editor, candidate, axis, input, pointOf),
@@ -1079,15 +1127,51 @@ export const indicateDOMDropTarget = (
   publishDropIndicator(editor, { ...target, edge: visualEdge, line });
 };
 
+const PREVIEW_STYLE_PROPS = [
+  'color',
+  'direction',
+  'fontFamily',
+  'fontSize',
+  'fontStyle',
+  'fontWeight',
+  'letterSpacing',
+  'lineHeight',
+  'paddingBottom',
+  'paddingLeft',
+  'paddingRight',
+  'paddingTop',
+  'textAlign',
+  'textTransform',
+] as const;
+
+const TRANSIENT_PREVIEW_ATTRS = new Set([
+  'data-actions-open',
+  'data-gutter-active',
+  'data-hovered',
+  'data-hover-grace',
+]);
+
 const previewOf = (host: HTMLElement) => {
   const preview = host.cloneNode(true) as HTMLElement;
+  const computed = host.ownerDocument.defaultView?.getComputedStyle(host);
+
+  if (computed) {
+    for (const prop of PREVIEW_STYLE_PROPS) {
+      const value = computed[prop];
+
+      if (value) preview.style[prop] = value;
+    }
+  }
 
   for (const media of preview.querySelectorAll('iframe, embed, object')) {
     media.remove();
   }
   for (const element of [preview, ...preview.querySelectorAll('*')]) {
     for (const attribute of Array.from(element.attributes)) {
-      if (attribute.name.startsWith('data-editor')) {
+      if (
+        attribute.name.startsWith('data-editor') ||
+        TRANSIENT_PREVIEW_ATTRS.has(attribute.name)
+      ) {
         element.removeAttribute(attribute.name);
       }
     }
@@ -1130,6 +1214,18 @@ export const startDOMDrag = (
   }
 
   const previews = hosts.map(previewOf);
+  const firstPreview = previews[0];
+  const lastPreview = previews.at(-1);
+
+  if (firstPreview) {
+    firstPreview.style.marginTop = '0';
+    firstPreview.style.marginLeft = '0';
+    firstPreview.style.marginRight = '0';
+  }
+  if (lastPreview) {
+    lastPreview.style.marginBottom = '0';
+  }
+
   const first = hosts[0].getBoundingClientRect();
   const session = beginDragSession({
     copyOnly,

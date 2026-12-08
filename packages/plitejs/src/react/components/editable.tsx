@@ -32,6 +32,7 @@ import {
   ARIA_READONLY_ROLES,
   resolveEffectiveRole,
 } from '../editable/aria-roles';
+import { applyEditableDragEnter } from '../editable/clipboard-input-strategy';
 import type {
   EditableDOMRuntime,
   EditableHistoryReplayEvent,
@@ -399,6 +400,7 @@ export const EditableDOMRoot = (
     style: userStyle = {},
     as: Component = 'div',
     disableDefaultStyles = false,
+    onDragEnter: propsOnDragEnter,
     onDragLeave: propsOnDragLeave,
     onFocusCapture: propsOnFocusCapture,
     onInputCapture: propsOnInputCapture,
@@ -490,6 +492,10 @@ export const EditableDOMRoot = (
     onDragEnd: (event: React.DragEvent<HTMLDivElement>) => {
       editableEventBindings.onDragEnd?.(event);
       clearEditableDropCursor(event.currentTarget);
+    },
+    onDragEnter: (event: React.DragEvent<HTMLDivElement>) => {
+      propsOnDragEnter?.(event);
+      applyEditableDragEnter({ editor, event, readOnly });
     },
     onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
       const { relatedTarget } = event;
