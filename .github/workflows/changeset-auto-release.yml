@@ -12,6 +12,7 @@ jobs:
   sync-auto-release-checkbox:
     name: Sync auto-release checkbox
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: >-
       github.repository == 'udecode/plate' && github.base_ref != 'next' && github.event.pull_request.head.repo.full_name == github.repository
 

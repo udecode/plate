@@ -10,7 +10,7 @@ import {
   realpathSync,
   rmSync,
 } from 'node:fs';
-import { constants as osConstants, tmpdir } from 'node:os';
+import { constants as osConstants, cpus, loadavg, tmpdir } from 'node:os';
 import {
   basename,
   dirname,
@@ -3728,6 +3728,34 @@ export const steps = [
     key: [],
   },
   {
+    name: 'bill-security',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/check-bill-security.mjs',
+    fix: 'Fix the reported bill-protection or security invariant above (or add an expiring allowlist entry in .bill-guard.json) and rerun node tooling/scripts/check-bill-security.mjs',
+    invariant:
+      'Deployed apps, Workers, auth configs, AI/PDF/Upstash guards, and GitHub workflows satisfy static bill-protection and anti-abuse invariants (<300ms).',
+    affected: touches(
+      '.agents/skills/bill-guard/',
+      '.bill-guard.json',
+      '.github/workflows/',
+      'api/',
+      'apps/www/next.config',
+      'apps/www/src/app/(app)/og/',
+      'apps/www/src/app/api/',
+      'apps/www/src/app/rd/',
+      'apps/www/src/lib/',
+      'apps/www/src/proxy.ts',
+      'apps/www/src/server/',
+      'apps/www/vercel.json',
+      'apps/www/wrangler.',
+      'private-apps/',
+      'tooling/scripts/check-bill-security.mjs',
+      'vercel.json'
+    ),
+    key: [],
+  },
+  {
     name: 'agent-contracts',
     land: true,
     private: true,
@@ -3759,6 +3787,8 @@ export const steps = [
         'skills/plate/',
         'tooling/scripts/ceo/',
         'tooling/scripts/check-agent-contracts',
+        'tooling/scripts/check-land-speed.mjs',
+        'tooling/scripts/land-speed-baseline.json',
         'tooling/scripts/fix-red-first.mjs',
         'tooling/scripts/notify.mjs',
         'tooling/scripts/private-files.mjs',
@@ -4945,6 +4975,57 @@ export const planAffected = (files, retargeted = [], versions = () => null) => {
     });
 };
 
+const LAND_SPEED_WARN_MS = 5000;
+const LAND_SPEED_FAIL_MS = 15_000;
+
+const legacyHeavyLandSteps = (repoRoot = root) => {
+  const file = join(repoRoot, 'tooling/scripts/land-speed-baseline.json');
+  if (!existsSync(file)) return null;
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf-8'));
+    const list =
+      data?.['land-speed/heavy-land-step']?.['tooling/scripts/check.mjs'];
+    return new Set(Array.isArray(list) ? list : []);
+  } catch {
+    return null;
+  }
+};
+
+export const evaluateLandSpeedGuard = ({
+  affected,
+  elapsedMs,
+  isLoaded,
+  legacyHeavy,
+  light,
+  seconds = Math.round(elapsedMs / 1000),
+  status,
+  step,
+}) => {
+  if (
+    !affected ||
+    light ||
+    status !== 0 ||
+    !step?.land ||
+    legacyHeavy.has(step.name) ||
+    isLoaded
+  ) {
+    return { level: 'ok', message: null };
+  }
+  if (elapsedMs > LAND_SPEED_FAIL_MS) {
+    return {
+      level: 'fail',
+      message: `[check] land-speed budget exceeded: ${step.name} took ${seconds}s (>15s limit for new land: true checks). Move it to async Local CI (land: false) or optimize under 5s.`,
+    };
+  }
+  if (elapsedMs > LAND_SPEED_WARN_MS) {
+    return {
+      level: 'warn',
+      message: `[check] land-speed warning: ${step.name} took ${seconds}s (>5s target for new land: true checks). Optimize under 5s or move to async Local CI (land: false).`,
+    };
+  }
+  return { level: 'ok', message: null };
+};
+
 const FRESH_ENV = {
   PLITE_BROWSER_FORCE_PROOF: '1',
   PLITE_PROOF_FORCE_BUILD: '1',
@@ -4990,8 +5071,10 @@ const runStep = (
         );
         status = 1;
       }
+      const elapsedMs = Date.now() - started;
       resolveStep({
-        seconds: Math.round((Date.now() - started) / 1000),
+        elapsedMs,
+        seconds: Math.round(elapsedMs / 1000),
         status,
       });
     };
@@ -5334,6 +5417,9 @@ const main = async () => {
   if (recordsPasses) cache.watch();
   let firstFailure = null;
   let forcedPliteBuild = false;
+  const legacyHeavy =
+    affected && !light && !writing ? legacyHeavyLandSteps(root) : null;
+  const enforceLandSpeed = legacyHeavy !== null;
   const start = async ({ command, scope, shadow, step }) => {
     console.info(`[check] ${step.name} started`);
     const log = join(logs, `${step.name}.log`);
@@ -5351,6 +5437,21 @@ const main = async () => {
       writing,
     });
     const reason = cache.end(step.name);
+    const landSpeedGuard = interrupted
+      ? { level: 'ok', message: null }
+      : evaluateLandSpeedGuard({
+          affected: enforceLandSpeed,
+          elapsedMs: result.elapsedMs,
+          isLoaded: loadavg()[0] >= cpus().length,
+          legacyHeavy,
+          light,
+          seconds: result.seconds,
+          status: result.status,
+          step,
+        });
+    if (landSpeedGuard.level === 'fail') {
+      result.status = 1;
+    }
     results.set(step.name, result);
     const logOutput = readFileSync(log, 'utf-8');
     const exit = interrupted ? INTERRUPTED : result.status;
@@ -5390,6 +5491,11 @@ const main = async () => {
         ? 'ok'
         : `failed (exit ${result.status})`;
     console.info(`[check] ${step.name} ${state} in ${result.seconds}s`);
+    if (landSpeedGuard.level === 'fail') {
+      console.error(landSpeedGuard.message);
+    } else if (landSpeedGuard.level === 'warn') {
+      console.warn(landSpeedGuard.message);
+    }
     if (!interrupted && result.status !== 0) {
       for (const line of formatStepFailure(step, { writing })) {
         console.info(line);

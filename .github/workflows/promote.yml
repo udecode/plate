@@ -19,6 +19,7 @@ jobs:
   promote:
     name: Promote next to main
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.ref == 'refs/heads/next'
     permissions:
       contents: write

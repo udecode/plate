@@ -136,7 +136,10 @@ vitest.config.*
 /tooling/scripts/browse-reference.*
 /tooling/scripts/ceo/
 /tooling/scripts/check-agent-contracts.*
+/tooling/scripts/check-bill-security.*
 /tooling/scripts/check-declaration-consumer.*
+/tooling/scripts/check-land-speed.*
+/tooling/scripts/land-speed-baseline.json
 /tooling/scripts/check-plite.*
 /tooling/scripts/check-plite-docs.*
 /tooling/scripts/check-plite-release-artifacts.test.mjs
