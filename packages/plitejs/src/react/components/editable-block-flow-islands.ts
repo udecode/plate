@@ -16,17 +16,23 @@ import {
 import type { useDecorationManager } from '../decoration-context';
 import type { ContainerBlockDecorations } from '../decoration-source';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
+import { readNodeByKey } from '../editable/runtime-live-state';
 import type { useEditorContext } from '../hooks/use-editor-context';
-import type {
-  NativeChildRecord,
-  NativeElementRecord,
-  NativeTextFlowRecord,
+import {
+  type BlockFlowRenderers,
+  EMPTY_DECORATION_SLICES,
+  type NativeChildRecord,
+  type NativeElementRecord,
+  type NativeTextFlowRecord,
+  type NativeTextLeafRecord,
+  populateTextSpan,
 } from './editable-block-flow-dom';
 import { isTextDescendant } from './editable-block-flow-probe';
 import {
   createEditableTextFlowHost,
   type EditableTextFlowEntry,
   runTextFlowReconcile,
+  scheduleImperativeTextFlowReconcile,
   syncTextFlowHostInputs,
 } from './editable-text-flow';
 
@@ -599,5 +605,100 @@ export const mountInitialNativeRunsAroundIslands = (
     markDOMSyncMutationTarget(rootEl, 'childList');
     if (tailAnchor) tailAnchor.before(runFragment);
     else rootEl.append(runFragment);
+  }
+};
+
+export const applyBlockFlowMarkDecorations = ({
+  changedNodeKeys,
+  decorationStore,
+  doc,
+  editableRuntime,
+  editor,
+  isActive,
+  renderersRef,
+  resolveLeafSpec,
+  runOwned,
+  textFlowByNodeKey,
+  textLeafRecordsByKey,
+  triggerFallback,
+}: Readonly<{
+  changedNodeKeys: readonly NodeKey[];
+  decorationStore: ReturnType<typeof useDecorationManager>;
+  doc: Document;
+  editableRuntime: EditableDOMRuntime | null;
+  editor: ReturnType<typeof useEditorContext>;
+  isActive: () => boolean;
+  renderersRef: React.RefObject<BlockFlowRenderers>;
+  resolveLeafSpec: (
+    text: TextNode
+  ) => import('../../internal/dom-text-sync').NativeDOMLeafSpec | null;
+  runOwned: <T>(fn: () => T) => T;
+  textFlowByNodeKey: ReadonlyMap<NodeKey, NativeTextFlowRecord>;
+  textLeafRecordsByKey: ReadonlyMap<NodeKey, NativeTextLeafRecord>;
+  triggerFallback: () => void;
+}>): void => {
+  const touchedFlows = new Set<NativeTextFlowRecord>();
+  const immediateApplies: Array<() => void> = [];
+
+  for (const key of changedNodeKeys) {
+    const tf = textFlowByNodeKey.get(key);
+
+    if (tf) {
+      touchedFlows.add(tf);
+      continue;
+    }
+
+    const rec = textLeafRecordsByKey.get(key);
+
+    if (!rec) continue;
+    const applyDecoration = () => {
+      if (!isActive()) return;
+      const live = readNodeByKey(editor, key).node;
+      const liveText =
+        live && 'text' in live && typeof live.text === 'string'
+          ? (live as TextNode)
+          : rec.node;
+      const leafSpec = resolveLeafSpec(liveText);
+
+      if (!leafSpec) {
+        triggerFallback();
+
+        return;
+      }
+      const decorations =
+        decorationStore?.getNodeSnapshot(key) ?? EMPTY_DECORATION_SLICES;
+
+      rec.node = liveText;
+      rec.fastTextNode = populateTextSpan(
+        doc,
+        renderersRef.current,
+        rec.dom,
+        liveText,
+        leafSpec,
+        decorations,
+        rec.isLast,
+        rec.isSingleChild,
+        rec.parentIsInline,
+        true
+      );
+    };
+
+    if (
+      !editableRuntime?.deferCompositionDOMWrite(rec.dom, () => {
+        runOwned(applyDecoration);
+      })
+    ) {
+      immediateApplies.push(applyDecoration);
+    }
+  }
+
+  if (immediateApplies.length > 0) {
+    runOwned(() => {
+      for (const apply of immediateApplies) apply();
+    });
+  }
+
+  for (const tf of touchedFlows) {
+    scheduleImperativeTextFlowReconcile(tf.host, true);
   }
 };

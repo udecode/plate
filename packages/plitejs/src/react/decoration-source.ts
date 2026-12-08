@@ -911,12 +911,54 @@ const validateDecorationSources = <E, TWidget = ReactNode>(
   }
 };
 
-const getInputEntries = (snapshot: EditorSnapshot) =>
-  snapshot.index.entries().flatMap(([nodeKey, path]) => {
-    const node = getDescendantAtPath(snapshot, path);
+type SnapshotInputEntry = Readonly<{
+  node: Descendant;
+  nodeKey: NodeKey;
+  path: Path;
+}>;
 
-    return node ? [{ node, nodeKey, path }] : [];
-  });
+const SNAPSHOT_INPUT_ENTRIES_CACHE = new WeakMap<
+  EditorSnapshot,
+  readonly SnapshotInputEntry[]
+>();
+
+const getInputEntries = (
+  snapshot: EditorSnapshot
+): readonly SnapshotInputEntry[] => {
+  const cached = SNAPSHOT_INPUT_ENTRIES_CACHE.get(snapshot);
+
+  if (cached) return cached;
+
+  const rawEntries = snapshot.index.entries();
+  const { children } = snapshot;
+  const result: SnapshotInputEntry[] = [];
+
+  for (const [nodeKey, path] of rawEntries) {
+    let node: Descendant | null = null;
+    const len = path.length;
+
+    if (len === 1) {
+      node = children[path[0]] ?? null;
+    } else if (len === 2) {
+      const parent = children[path[0]];
+
+      node =
+        parent && 'children' in parent
+          ? (parent.children[path[1]] ?? null)
+          : null;
+    } else {
+      node = getDescendantAtPath(snapshot, path);
+    }
+
+    if (node) {
+      result.push({ node, nodeKey, path });
+    }
+  }
+
+  SNAPSHOT_INPUT_ENTRIES_CACHE.set(snapshot, result);
+
+  return result;
+};
 
 const freezeSourceBucket = (
   parts: readonly DecorationOutputPart[],

@@ -824,6 +824,14 @@ export class EditableDOMRuntime {
         this.pendingDeferredCompositionWrites.clear();
         this.compositionEndListeners.clear();
         this.domSelectionChangeListeners.clear();
+        this.onComposingChange = () => {};
+        this.historyReplayHandler = () => {};
+        this.pasteResultHandler = () => {};
+        this.dropResultHandler = () => {};
+        this.pointerSelectionEndHandler = undefined;
+        this.onViewportBackedSelectionChange = () => {};
+        this.onDOMSelectionChange = null;
+        this.scheduleOnDOMSelectionChange = null;
         runAllRuntimeSteps([
           () => {
             this.disposeExternalTextScroll?.();

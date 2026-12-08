@@ -82,6 +82,8 @@ const retireAndRearmOnScopeChange = (
     queue.activeReadBatch.length === 0 &&
     queue.nextFrame.size === 0
   ) {
+    queue.armedRoot = null;
+    queue.armedScheduler = null;
     return;
   }
 
@@ -102,6 +104,8 @@ const retireAndRearmOnScopeChange = (
   queue.cancelRead = null;
   queue.cancelWrite = null;
   queue.armed = false;
+  queue.armedRoot = null;
+  queue.armedScheduler = null;
   queue.armedRoot = null;
   queue.armedScheduler = null;
   queue.readDoneForCurrentBatch = false;
@@ -315,6 +319,8 @@ const drainReadPhase = (editor: Editor, queue: EditorMeasureQueue) => {
     queue.readView = buildMeasureView(editor);
     if (!queue.cancelWrite) {
       queue.armed = false;
+      queue.armedRoot = null;
+      queue.armedScheduler = null;
       queue.cancelRead = null;
       queue.readDoneForCurrentBatch = false;
       queue.readView = null;
@@ -364,6 +370,8 @@ const drainReadPhase = (editor: Editor, queue: EditorMeasureQueue) => {
         queue.readView = view;
       } else {
         queue.armed = false;
+        queue.armedRoot = null;
+        queue.armedScheduler = null;
         queue.cancelRead = null;
         queue.readDoneForCurrentBatch = false;
         queue.readView = null;
@@ -397,6 +405,8 @@ const drainWritePhase = (editor: Editor, queue: EditorMeasureQueue) => {
 
   queue.completed = [];
   queue.armed = false;
+  queue.armedRoot = null;
+  queue.armedScheduler = null;
   queue.cancelRead = null;
   queue.cancelWrite = null;
   queue.readDoneForCurrentBatch = false;
@@ -520,6 +530,8 @@ export function requestMeasure<T, TEditor extends Editor = Editor>(
       queue.cancelRead = null;
       queue.cancelWrite = null;
       queue.armed = false;
+      queue.armedRoot = null;
+      queue.armedScheduler = null;
       queue.readDoneForCurrentBatch = false;
     }
   };
@@ -546,6 +558,8 @@ export function flushMeasure(editor: Editor): void {
   queue.cancelRead = null;
   queue.cancelWrite = null;
   queue.armed = false;
+  queue.armedRoot = null;
+  queue.armedScheduler = null;
 
   let readError: unknown;
   let hasReadError = false;

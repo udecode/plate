@@ -952,14 +952,20 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
 
       return value;
     },
+    markNeedsSelectionExport: () => {
+      needsSelectionExport = true;
+    },
     reconcileChildren,
+    reconcileElementInterior,
     resetNeedsSelectionExport: () => {
       needsSelectionExport = false;
     },
+    resolveElementSpec,
     resolveLeafSpec,
     setInBatchedInitialMount: (value: boolean) => {
       inBatchedInitialMount = value;
     },
+    shiftSubtreePaths,
     unbindSubtree,
   };
 };

@@ -231,6 +231,7 @@ const EDITOR_DOM_ATTRIBUTES = new Set([
   'data-editor-viewport-selection',
   'data-editor-viewport-spacer',
   'data-editor-virtualized-row',
+  'data-editor-virtualized-rows-host',
   'data-editor-virtualized-viewport',
   'data-editor-void',
   'data-editor-zero-width',

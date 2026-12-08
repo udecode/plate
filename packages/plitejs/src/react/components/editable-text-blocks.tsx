@@ -193,6 +193,7 @@ import {
   EditableTextFlow,
   type EditableTextFlowEntry,
 } from './editable-text-flow';
+import { EditableVirtualizedBlockFlow } from './editable-virtualized-block-flow';
 import { SurfaceRoot } from './plite';
 import { EditorElement } from './plite-element';
 import { EditorSpacer } from './plite-spacer';
@@ -2889,11 +2890,10 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   const hasActiveCompositionLease = Boolean(
     getMountedEditableDOMRuntime(editor)?.compositionLease?.held
   );
-  const useNativeBlockFlow =
+  const canUseNativeBlockFlow =
     hydrated &&
     !mountedFromSSR &&
     canRenderImperativeTextFlow &&
-    !viewportPlan &&
     rootBlockIndex.foldByStartKey.size === 0 &&
     (!hasStructuralDecorations || hasActiveCompositionLease) &&
     fallbackScope !== nativeScope &&
@@ -2905,6 +2905,11 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       renderText,
       renderVoid,
     });
+  const useNativeBlockFlow = canUseNativeBlockFlow && !viewportPlan;
+  const useNativeVirtualizedBlockFlow =
+    canUseNativeBlockFlow &&
+    viewportPlan?.coordinateSpace === 'flow' &&
+    !rootBlockIndex.hasAny;
 
   const renderedNodes = useNativeBlockFlow ? (
     <EditableBlockFlow
@@ -2916,6 +2921,20 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       renderReactBlock={descendant}
       renderText={renderText}
       rootBlockWidgets={rootBlockIndex.widgetsByTargetKey}
+    />
+  ) : useNativeVirtualizedBlockFlow && viewportPlan ? (
+    <EditableVirtualizedBlockFlow
+      foldedContinuationKeys={rootBlockIndex.foldedContinuationKeys}
+      missingBoundaries={missingBoundaries}
+      offscreenLeadingFolds={offscreenLeadingFolds.map((fold) => (
+        <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
+      ))}
+      onFallbackToReact={handleNativeBlockFlowFallback}
+      renderElement={renderElement}
+      renderLeaf={renderLeaf}
+      renderReactBlock={descendant}
+      renderText={renderText}
+      viewportPlan={viewportPlan}
     />
   ) : viewportPlan ? (
     viewportPlan.coordinateSpace === 'flow' ? (

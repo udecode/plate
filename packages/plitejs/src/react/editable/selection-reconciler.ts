@@ -1357,6 +1357,14 @@ export const useEditableSelectionReconciler = ({
 }) => {
   const { androidInputManagerRef, editor, rootRef, state } = runtime;
   const reconciledRuntime = useRef<EditableDOMRuntime | null>(null);
+  const lastViewportSyncRef = useRef<{
+    anchorMounted: boolean;
+    focusMounted: boolean;
+    hadCleanup: boolean;
+    rootEl: HTMLElement | null;
+    selection: Range | null;
+    version: number;
+  } | null>(null);
   useIsomorphicLayoutEffect(() => {
     // Update element-related weak maps with the DOM element ref.
     const editorWindow = rootRef.current
@@ -1454,6 +1462,75 @@ export const useEditableSelectionReconciler = ({
       return undefined;
     }
 
+    let viewportSyncState: {
+      anchorMounted: boolean;
+      focusMounted: boolean;
+      rootEl: HTMLElement;
+      selection: Range;
+      version: number;
+    } | null = null;
+
+    if (viewportBackedSelection && selection && RangeApi.isRange(selection)) {
+      const snapshot = editor.read((s) => s.runtime.snapshot());
+      const curVersion = snapshot.version;
+      const anchorBlock =
+        selection.anchor.path.length > 0
+          ? snapshot.children[selection.anchor.path[0]]
+          : null;
+      const focusBlock =
+        selection.focus.path.length > 0
+          ? snapshot.children[selection.focus.path[0]]
+          : null;
+      const anchorMounted = Boolean(
+        anchorBlock && NODE_TO_ELEMENT.get(anchorBlock)?.isConnected
+      );
+      const focusMounted = Boolean(
+        focusBlock && NODE_TO_ELEMENT.get(focusBlock)?.isConnected
+      );
+      const prev = lastViewportSyncRef.current;
+
+      if (
+        prev &&
+        !prev.hadCleanup &&
+        prev.rootEl === editorElementForActiveTarget &&
+        prev.selection === selection &&
+        prev.version === curVersion &&
+        prev.anchorMounted === anchorMounted &&
+        prev.focusMounted === focusMounted
+      ) {
+        if (!anchorMounted && !focusMounted) {
+          return undefined;
+        }
+        if (
+          anchorMounted &&
+          focusMounted &&
+          domSelection.rangeCount > 0 &&
+          domSelection.anchorNode !== null &&
+          domSelection.focusNode !== null &&
+          containsShadowAware(
+            editorElementForActiveTarget,
+            domSelection.anchorNode
+          ) &&
+          containsShadowAware(
+            editorElementForActiveTarget,
+            domSelection.focusNode
+          )
+        ) {
+          return undefined;
+        }
+      }
+
+      viewportSyncState = {
+        anchorMounted,
+        focusMounted,
+        rootEl: editorElementForActiveTarget,
+        selection,
+        version: curVersion,
+      };
+    } else {
+      lastViewportSyncRef.current = null;
+    }
+
     let cleanup: (() => void) | undefined;
 
     syncEditableDOMSelectionToEditor({
@@ -1470,6 +1547,13 @@ export const useEditableSelectionReconciler = ({
       state,
       viewportBackedSelection,
     });
+
+    if (viewportSyncState) {
+      lastViewportSyncRef.current = {
+        ...viewportSyncState,
+        hadCleanup: Boolean(cleanup),
+      };
+    }
 
     return cleanup;
   });
