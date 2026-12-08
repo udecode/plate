@@ -2005,140 +2005,25 @@ const TABLE_TOOLBAR_MENU_SELECTOR =
 const TABLE_INTERACTIVE_CHROME_SELECTOR =
   '[data-table-row-handle-slot="true"], [data-table-column-handle="true"], [data-table-overlay="true"], [data-table-extend-bar]';
 
-type DismissedTableToolbarRecord = {
-  listeners: Set<() => void>;
-  outsidePress: boolean;
-  releaseTimer: ReturnType<typeof globalThis.setTimeout> | null;
-  stopCommit: (() => void) | null;
-  stopListeners: (() => void) | null;
-  tableNodeKey: NodeKey | null;
-};
-
-const dismissedTableToolbars = new WeakMap<
-  Editor,
-  DismissedTableToolbarRecord
->();
-
-function getDismissedTableToolbarRecord(
-  editor: Editor
-): DismissedTableToolbarRecord {
-  let record = dismissedTableToolbars.get(editor);
-
-  if (!record) {
-    record = {
-      listeners: new Set(),
-      outsidePress: false,
-      releaseTimer: null,
-      stopCommit: null,
-      stopListeners: null,
-      tableNodeKey: null,
-    };
-    dismissedTableToolbars.set(editor, record);
-  }
-
-  return record;
-}
-
-function notifyDismissedTableToolbar(record: DismissedTableToolbarRecord) {
-  for (const listener of record.listeners) {
-    listener();
-  }
-}
-
-function stopDismissedTableToolbarPress(record: DismissedTableToolbarRecord) {
-  record.outsidePress = false;
-  if (record.releaseTimer !== null) {
-    globalThis.clearTimeout(record.releaseTimer);
-    record.releaseTimer = null;
-  }
-  record.stopListeners?.();
-  record.stopListeners = null;
-}
-
-function clearDismissedTableToolbar(editor: Editor, tableNodeKey?: NodeKey) {
-  const record = dismissedTableToolbars.get(editor);
-
-  if (!record || record.tableNodeKey === null) return;
-  if (tableNodeKey !== undefined && record.tableNodeKey !== tableNodeKey) {
-    return;
-  }
-
-  stopDismissedTableToolbarPress(record);
-  record.stopCommit?.();
-  record.stopCommit = null;
-  record.tableNodeKey = null;
-  notifyDismissedTableToolbar(record);
-}
-
-function setDismissedTableToolbar(
+function isInsideTableTarget(
   editor: Editor,
   tableNodeKey: NodeKey,
-  doc?: Document
+  target: Element
 ) {
-  const record = getDismissedTableToolbarRecord(editor);
+  const tableNode = editor.read.nodes.get(tableNodeKey, {
+    type: TablePlugin,
+  })?.[0];
+  const tableHostEl = tableNode
+    ? editor.api.dom.resolveDOMNode(tableNode)
+    : null;
 
-  stopDismissedTableToolbarPress(record);
-  record.stopCommit?.();
-  record.tableNodeKey = tableNodeKey;
-  record.outsidePress = Boolean(doc);
-  record.stopCommit = editor.subscribeCommit(() => {
-    if (record.outsidePress || record.tableNodeKey !== tableNodeKey) return;
-    if (
-      editor.plugin(TablePlugin).read.selection()?.tableKey !== tableNodeKey
-    ) {
-      clearDismissedTableToolbar(editor, tableNodeKey);
-    }
-  });
-  notifyDismissedTableToolbar(record);
+  if (!tableHostEl?.contains(target)) return false;
 
-  if (!doc) return;
+  const tableEl = tableHostEl.querySelector('table');
 
-  const win = doc.defaultView;
-  const listenerTarget = win ?? doc;
-  const release = () => {
-    record.stopListeners?.();
-    record.stopListeners = null;
-
-    // Outside side clicks run NodeSelectionDrag.finishGesture() on pointerup,
-    // which briefly clears selection before placing the caret back in a cell.
-    record.releaseTimer = globalThis.setTimeout(() => {
-      record.releaseTimer = null;
-      record.outsidePress = false;
-      if (record.tableNodeKey !== tableNodeKey) return;
-      if (
-        editor.plugin(TablePlugin).read.selection()?.tableKey !== tableNodeKey
-      ) {
-        clearDismissedTableToolbar(editor, tableNodeKey);
-      }
-    }, 0);
-  };
-
-  listenerTarget.addEventListener('pointerup', release, true);
-  listenerTarget.addEventListener('pointercancel', release, true);
-  win?.addEventListener('blur', release);
-  record.stopListeners = () => {
-    listenerTarget.removeEventListener('pointerup', release, true);
-    listenerTarget.removeEventListener('pointercancel', release, true);
-    win?.removeEventListener('blur', release);
-  };
-}
-
-function useTableToolbarDismissed(editor: Editor, tableNodeKey: NodeKey) {
-  return React.useSyncExternalStore(
-    React.useCallback(
-      (onChange) => {
-        const record = getDismissedTableToolbarRecord(editor);
-
-        record.listeners.add(onChange);
-
-        return () => {
-          record.listeners.delete(onChange);
-        };
-      },
-      [editor]
-    ),
-    () => dismissedTableToolbars.get(editor)?.tableNodeKey === tableNodeKey,
-    () => false
+  return (
+    Boolean(tableEl?.contains(target)) ||
+    Boolean(target.closest(TABLE_INTERACTIVE_CHROME_SELECTOR))
   );
 }
 
@@ -2168,8 +2053,16 @@ function TableFloatingToolbarBase({
     },
     { dependsOn: 'authored' }
   );
-  const dismissed = useTableToolbarDismissed(editor, tableNodeKey);
   const isInTable = !authoredPreview && (selected || selectedCellCount > 0);
+  const [dismissState, setDismissState] = React.useState<
+    'dismissed' | 'open' | 'outside-press'
+  >('open');
+
+  if (!isInTable && dismissState === 'dismissed') {
+    setDismissState('open');
+  }
+
+  const dismissed = dismissState !== 'open';
   const {
     barRef,
     onOverlayOpenChange,
@@ -2187,64 +2080,6 @@ function TableFloatingToolbarBase({
   const isToolbarOpen = isSingleCellToolbarOpen || isExpandedSelectionPending;
 
   React.useEffect(() => {
-    if (!isToolbarOpen) return undefined;
-
-    const doc =
-      barRef.current?.ownerDocument ??
-      editor.api.dom.editable()?.ownerDocument ??
-      (typeof document === 'undefined' ? null : document);
-
-    if (!doc) return undefined;
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.key !== 'Escape' ||
-        event.isComposing ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey
-      ) {
-        return;
-      }
-      const NodeCtor = doc.defaultView?.Node ?? Node;
-
-      if (
-        ownedOverlayOpen &&
-        (event.defaultPrevented ||
-          Boolean(doc.querySelector(TABLE_TOOLBAR_MENU_SELECTOR)) ||
-          (event.target instanceof NodeCtor && !event.target.isConnected))
-      ) {
-        return;
-      }
-      if (selectedCellCount > 1 && event.defaultPrevented) return;
-
-      const returningFocus =
-        doc.activeElement instanceof NodeCtor &&
-        Boolean(barRef.current?.contains(doc.activeElement));
-
-      setDismissedTableToolbar(editor, tableNodeKey);
-
-      if (returningFocus) {
-        editor.api.dom.focus();
-      }
-    };
-
-    doc.addEventListener('keydown', onKeyDown);
-
-    return () => {
-      doc.removeEventListener('keydown', onKeyDown);
-    };
-  }, [
-    barRef,
-    editor,
-    isToolbarOpen,
-    ownedOverlayOpen,
-    selectedCellCount,
-    tableNodeKey,
-  ]);
-
-  React.useEffect(() => {
     if (!isInTable && !dismissed) return undefined;
 
     const doc =
@@ -2254,15 +2089,21 @@ function TableFloatingToolbarBase({
 
     if (!doc) return undefined;
 
-    const listenerTarget = doc.defaultView ?? doc;
+    const win = doc.defaultView;
+    const listenerTarget = win ?? doc;
+    const endOutsidePress = () => {
+      setDismissState((state) =>
+        state === 'outside-press' ? 'dismissed' : state
+      );
+    };
 
     const onPointerDown = (event: Event) => {
       const pointerEvent = event as PointerEvent;
 
       if (pointerEvent.button !== 0 || pointerEvent.ctrlKey) return;
 
-      const NodeCtor = doc.defaultView?.Node ?? Node;
-      const ElementCtor = doc.defaultView?.Element ?? Element;
+      const NodeCtor = win?.Node ?? Node;
+      const ElementCtor = win?.Element ?? Element;
       const targetNode = event.target instanceof NodeCtor ? event.target : null;
 
       if (!targetNode) return;
@@ -2280,35 +2121,27 @@ function TableFloatingToolbarBase({
         return;
       }
 
-      const tableNode = editor.read.nodes.get(tableNodeKey, {
-        type: TablePlugin,
-      })?.[0];
-      const tableHostEl = tableNode
-        ? editor.api.dom.resolveDOMNode(tableNode)
-        : null;
-      const tableEl =
-        tableHostEl instanceof ElementCtor
-          ? tableHostEl.querySelector('table')
-          : null;
-
-      const insideTable =
-        Boolean(tableEl?.contains(targetNode)) ||
-        (Boolean(tableHostEl?.contains(targetNode)) &&
-          Boolean(targetEl?.closest(TABLE_INTERACTIVE_CHROME_SELECTOR)));
-
-      if (insideTable) {
-        clearDismissedTableToolbar(editor, tableNodeKey);
+      if (targetEl && isInsideTableTarget(editor, tableNodeKey, targetEl)) {
+        setDismissState('open');
         return;
       }
 
-      setDismissedTableToolbar(editor, tableNodeKey, doc);
+      setDismissState('outside-press');
     };
 
-    // Capture on window so dismissal runs before NodeSelectionDrag's document capture stopPropagation.
+    // NodeSelectionDrag stops empty-area pointerdown in document capture phase
+    // before FloatingPopover's bubble listener runs; document capture pointerup
+    // runs after NodeSelectionDrag's earlier capture handler restores the caret.
     listenerTarget.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('pointerup', endOutsidePress, true);
+    doc.addEventListener('pointercancel', endOutsidePress, true);
+    win?.addEventListener('blur', endOutsidePress);
 
     return () => {
       listenerTarget.removeEventListener('pointerdown', onPointerDown, true);
+      doc.removeEventListener('pointerup', endOutsidePress, true);
+      doc.removeEventListener('pointercancel', endOutsidePress, true);
+      win?.removeEventListener('blur', endOutsidePress);
     };
   }, [
     barRef,
@@ -2321,7 +2154,16 @@ function TableFloatingToolbarBase({
   ]);
 
   return (
-    <FloatingPopover open={isToolbarOpen} modal={false}>
+    <FloatingPopover
+      isInside={(target) => isInsideTableTarget(editor, tableNodeKey, target)}
+      modal={false}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          setDismissState((state) => (state === 'open' ? 'dismissed' : state));
+        }
+      }}
+      open={isToolbarOpen}
+    >
       <FloatingPopoverAnchor element={children as React.ReactElement} />
       {isSingleCellToolbarOpen && (
         <TableFloatingToolbarContent
