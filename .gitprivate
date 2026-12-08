@@ -78,6 +78,7 @@ vitest.config.*
 /packages/plitejs/scripts/check-harness.ts
 /packages/plitejs/scripts/letter-commands.ts
 /packages/plitejs/scripts/sync-drive*
+/packages/plitejs/scripts/sync-reconciliation-tla/
 /packages/plitejs/scripts/sync-simulation*
 /packages/platejs/scripts/table-grid-commands*
 /packages/platejs/scripts/agent-invariants*
