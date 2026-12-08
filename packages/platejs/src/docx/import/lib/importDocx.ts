@@ -5918,7 +5918,7 @@ const substituteReviewBindings = (
     }
   }
 
-  const storedToDecodedListId = new Map<string, string | null>();
+  const decodedToStoredListId = new Map<string, string | null>();
   const recordListIdPair = (storedId: unknown, decodedId: unknown) => {
     if (
       typeof storedId !== 'string' ||
@@ -5929,12 +5929,12 @@ const substituteReviewBindings = (
     ) {
       return;
     }
-    const existing = storedToDecodedListId.get(storedId);
+    const existing = decodedToStoredListId.get(decodedId);
 
     if (existing === undefined) {
-      storedToDecodedListId.set(storedId, decodedId);
-    } else if (existing !== decodedId) {
-      storedToDecodedListId.set(storedId, null);
+      decodedToStoredListId.set(decodedId, storedId);
+    } else if (existing !== storedId) {
+      decodedToStoredListId.set(decodedId, null);
     }
   };
 
@@ -5983,93 +5983,64 @@ const substituteReviewBindings = (
     }
   }
 
-  const listIdRemap = new Map<string, string>();
+  const unreplacedDecodedListIds = new Set<string>();
+  const collectDecodedListIds = (node: Descendant): void => {
+    if (!ElementApi.isElement(node)) return;
+    const record = node as Readonly<Record<string, unknown>>;
 
-  for (const [storedId, decodedId] of storedToDecodedListId) {
-    if (decodedId !== null) listIdRemap.set(storedId, decodedId);
-  }
-
-  const remapAuthoredListId = (rawAuthored: unknown): unknown => {
-    if (!Array.isArray(rawAuthored)) return rawAuthored;
-    let changed = false;
-    const mapped = rawAuthored.map((member) => {
-      if (
-        typeof member !== 'object' ||
-        member === null ||
-        Array.isArray(member)
-      ) {
-        return member;
-      }
-      const record = member as Readonly<Record<string, unknown>>;
-
-      if (record.kind !== 'format' || record.key !== 'listId') return member;
-
-      let memberChanged = false;
-      const next: Record<string, unknown> = { ...record };
-
-      if (typeof record.before === 'string') {
-        const mappedBefore = listIdRemap.get(record.before);
-
-        if (mappedBefore) {
-          next.before = mappedBefore;
-          memberChanged = true;
-        }
-      }
-      if (
-        typeof record.write === 'object' &&
-        record.write !== null &&
-        !Array.isArray(record.write)
-      ) {
-        const writeRec = record.write as Readonly<Record<string, unknown>>;
-
-        if (typeof writeRec.value === 'string') {
-          const mappedWrite = listIdRemap.get(writeRec.value);
-
-          if (mappedWrite) {
-            next.write = { ...writeRec, value: mappedWrite };
-            memberChanged = true;
-          }
-        }
-      }
-      if (!memberChanged) return member;
-      changed = true;
-
-      return next;
-    });
-
-    return changed ? mapped : rawAuthored;
+    if (typeof record.listId === 'string' && record.listId.length > 0) {
+      unreplacedDecodedListIds.add(record.listId);
+    }
+    for (const child of node.children) {
+      collectDecodedListIds(child);
+    }
   };
 
-  const remapRestoredListIds = (
-    nodes: readonly Descendant[]
-  ): readonly Descendant[] => {
-    if (listIdRemap.size === 0) return nodes;
+  {
+    let scanCursor = 0;
 
-    return nodes.map((node) => {
-      if (!ElementApi.isElement(node)) return node;
-      const record = node as Readonly<Record<string, unknown>>;
-      const mappedListId =
-        typeof record.listId === 'string'
-          ? listIdRemap.get(record.listId)
-          : undefined;
-      const nextAuthored = remapAuthoredListId(record.authored);
-      const nextChildren = remapRestoredListIds(node.children);
-
-      if (
-        mappedListId === undefined &&
-        nextAuthored === record.authored &&
-        nextChildren === node.children
-      ) {
-        return node;
+    for (const group of groups) {
+      for (let i = scanCursor; i < group.from; i += 1) {
+        collectDecodedListIds(decoded.nodes[i]);
       }
+      scanCursor = group.to + 1;
+    }
+    for (let i = scanCursor; i < decoded.nodes.length; i += 1) {
+      collectDecodedListIds(decoded.nodes[i]);
+    }
+  }
 
-      return {
-        ...node,
-        ...(mappedListId !== undefined ? { listId: mappedListId } : {}),
-        ...(nextAuthored !== record.authored ? { authored: nextAuthored } : {}),
-        children: nextChildren,
-      };
+  const listIdRemap = new Map<string, string>();
+
+  for (const [decodedId, storedId] of decodedToStoredListId) {
+    if (storedId !== null && !unreplacedDecodedListIds.has(storedId)) {
+      listIdRemap.set(decodedId, storedId);
+    }
+  }
+
+  const remapUnreplacedNodeListId = (node: Descendant): Descendant => {
+    if (listIdRemap.size === 0 || !ElementApi.isElement(node)) return node;
+    const record = node as Readonly<Record<string, unknown>>;
+    const mappedListId =
+      typeof record.listId === 'string'
+        ? listIdRemap.get(record.listId)
+        : undefined;
+    let childrenChanged = false;
+    const nextChildren = node.children.map((child) => {
+      const mappedChild = remapUnreplacedNodeListId(child);
+
+      if (mappedChild !== child) childrenChanged = true;
+
+      return mappedChild;
     });
+
+    if (mappedListId === undefined && !childrenChanged) return node;
+
+    return {
+      ...node,
+      ...(mappedListId !== undefined ? { listId: mappedListId } : {}),
+      children: nextChildren,
+    };
   };
 
   const resultNodes: Descendant[] = [];
@@ -6089,11 +6060,11 @@ const substituteReviewBindings = (
   for (const group of groups) {
     for (let i = cursor; i < group.from; i += 1) {
       blockIndexMap.set(i, resultNodes.length);
-      resultNodes.push(decoded.nodes[i]);
+      resultNodes.push(remapUnreplacedNodeListId(decoded.nodes[i]));
     }
     const resultStart = resultNodes.length;
     const replacedNodes = decoded.nodes.slice(group.from, group.to + 1);
-    const restoredNodes = remapRestoredListIds(group.nodes);
+    const restoredNodes = group.nodes;
 
     if (
       nodesHoldPendingAuthoredMarks(restoredNodes, true) &&
@@ -6144,7 +6115,7 @@ const substituteReviewBindings = (
   }
   for (let i = cursor; i < decoded.nodes.length; i += 1) {
     blockIndexMap.set(i, resultNodes.length);
-    resultNodes.push(decoded.nodes[i]);
+    resultNodes.push(remapUnreplacedNodeListId(decoded.nodes[i]));
   }
 
   const pathEquals = (left: Path, right: Path) =>
