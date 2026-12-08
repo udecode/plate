@@ -80,3 +80,8 @@ export {
   sha256HexUtf8,
   summarizeDocComparison,
 } from './doc-share-03';
+export {
+  createDocShareClient,
+  type DocShareClient,
+  type DocShareClientOptions,
+} from './doc-share-04';

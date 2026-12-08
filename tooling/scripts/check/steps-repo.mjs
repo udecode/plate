@@ -626,8 +626,6 @@ export const steps = [
     affected: touches(
       'private-apps/paper/',
       'api/pro/registry/floating-discussion/',
-      'api/pro/registry/change-requests/',
-      'api/pro/registry/format-blocks/',
       'api/pro/registry/doc-share/',
       'business/src/registry/security-kernel/'
     ),

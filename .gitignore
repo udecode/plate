@@ -170,3 +170,9 @@ packages/platejs/docs/
 # Materialized on demand in monorepo worktrees from business/src/registry/security-kernel;
 # standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
 /private-apps/*/src/server/plate-security/security-kernel/
+
+# Materialized on demand in monorepo worktrees from api/pro/registry/doc-share;
+# standalone buyer mirrors (plate-plus/{space,paper}) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/lib/doc-share/doc-share-store.ts
+/private-apps/*/src/lib/doc-share/doc-share-worker.ts
+/private-apps/*/src/lib/doc-share/README.md
