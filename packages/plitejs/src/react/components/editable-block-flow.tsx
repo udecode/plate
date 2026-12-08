@@ -109,7 +109,6 @@ export const EditableBlockFlow = ({
   const decorationStore = useDecorationManager();
   const selectorContext = useRequiredEditorSelectorContext();
 
-  useClaimEditableDOMCommit();
   const [commitTick, setCommitTick] = React.useState(0);
   const [rootIslands, setRootIslands] = React.useState<
     readonly RootIslandEntry[]
@@ -390,6 +389,7 @@ export const EditableBlockFlow = ({
         forceSelectionExport = false
       ): Readonly<{ handledWithoutReact: boolean }> => {
         const plan = viewportPlanRef.current;
+        const refreshedIslands = host.refreshDetachedIslands(mountedEntries);
         const result = reconcileWindowedTopLevel({
           activeItemRole: itemRoleRef.current,
           canUseReactIslands,
@@ -427,7 +427,8 @@ export const EditableBlockFlow = ({
         const nestedChanged = host.syncNestedIslands();
         const textPortalsChanged = host.syncTextPortals();
 
-        if (rootIslandsChanged || nestedChanged) {
+        host.alignRefreshedIslands(refreshedIslands);
+        if (host.needsIslandSync(rootIslandsChanged, nestedChanged)) {
           setIslandSyncTick((n) => n + 1);
 
           return { handledWithoutReact: false };
@@ -504,6 +505,8 @@ export const EditableBlockFlow = ({
         );
         const forcePlaceholderZero = placeholderActiveRef.current;
 
+        const refreshedIslands = host.refreshDetachedIslands();
+
         reconciler.resetNeedsSelectionExport();
         const tailAnchor = getTailAnchor(rootEl);
         let updated: NativeChildRecord[] | null = null;
@@ -565,6 +568,8 @@ export const EditableBlockFlow = ({
         topRecords = updated;
         lastDocIndex = nextDocIndex;
 
+        host.alignRefreshedIslands(refreshedIslands, topRecords);
+
         const needIslandCheck =
           !usedDelta ||
           activeRootIslands.length > 0 ||
@@ -582,7 +587,7 @@ export const EditableBlockFlow = ({
 
           rootIslandsChanged = updateRootIslands(nextEntries);
           nestedChanged = host.syncNestedIslands();
-          if (rootIslandsChanged || nestedChanged) {
+          if (host.needsIslandSync(rootIslandsChanged, nestedChanged)) {
             setIslandSyncTick((n) => n + 1);
             host.syncTextPortals();
 
@@ -634,7 +639,8 @@ export const EditableBlockFlow = ({
             const orderedDOM = buildOrderedRootElements(
               plan,
               orderedEntries,
-              activeSpacerEls
+              activeSpacerEls,
+              rootEl
             );
 
             alignOrderedRootChildren(

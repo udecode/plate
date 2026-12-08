@@ -958,9 +958,14 @@ export const alignBlockFlowChildNodes = (
   let moved = false;
 
   for (let i = startIndex; i >= prefixLen; i -= 1) {
-    const el = nextRecords[i].dom;
+    const rec = nextRecords[i];
+    const el = rec.dom;
 
     if (!el) continue;
+    // React owns mounting and unmounting island roots; never re-attach a detached island DOM node.
+    if (rec.kind === 'react-island' && el.parentNode !== contentHost) {
+      continue;
+    }
     if (el.parentNode !== contentHost || el.nextSibling !== cursor) {
       markDOMSyncMutationTarget(contentHost, 'childList');
       if (cursor) cursor.before(el);

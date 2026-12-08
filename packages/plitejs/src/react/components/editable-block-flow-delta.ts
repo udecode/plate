@@ -210,9 +210,13 @@ const alignDeltaSlice = (
   let moved = false;
 
   for (let i = builtRecords.length - 1; i >= 0; i -= 1) {
-    const el = builtRecords[i].dom;
+    const rec = builtRecords[i];
+    const el = rec.dom;
 
     if (!el) continue;
+    if (rec.kind === 'react-island' && el.parentNode !== contentHost) {
+      continue;
+    }
     if (el.parentNode !== contentHost || el.nextSibling !== cursor) {
       markDOMSyncMutationTarget(contentHost, 'childList');
       if (cursor) cursor.before(el);
@@ -510,7 +514,7 @@ export const canRunRootDeltaReconcile = ({
   }
 
   for (const rec of islandRecordsByKey.values()) {
-    if (!rec.dom) return false;
+    if (!rec.dom || !rec.dom.isConnected) return false;
   }
 
   return true;

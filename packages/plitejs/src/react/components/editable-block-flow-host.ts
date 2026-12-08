@@ -15,6 +15,7 @@ import type { useEditorContext } from '../hooks/use-editor-context';
 import type { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import {
   createNativeNodeBinder,
+  findDirectRootChildForNodeKey,
   type NativeNodeBinder,
 } from '../hooks/use-plite-node-ref';
 import {
@@ -23,7 +24,10 @@ import {
 } from '../node-decoration-host';
 import { toPublicRootOption } from '../root-key';
 import {
+  alignBlockFlowChildNodes,
   type BlockFlowRenderers,
+  getTailAnchor,
+  type NativeChildRecord,
   type NativeElementRecord,
   type NativeTextFlowRecord,
   type NativeTextLeafRecord,
@@ -695,7 +699,93 @@ export const createBlockFlowHostController = ({
     };
   };
 
+  const needsIslandSync = (
+    rootIslandsChanged: boolean,
+    nestedChanged: boolean
+  ): boolean => {
+    if (rootIslandsChanged || nestedChanged) return true;
+    for (const rec of islandRecordsByKey.values()) {
+      if (!rec.dom) return true;
+    }
+
+    return false;
+  };
+
+  const refreshDetachedIslands = (
+    mountedEntries?: ReadonlyMap<
+      NodeKey,
+      { measured: boolean; rowEl: HTMLDivElement | null }
+    > | null
+  ): Readonly<{
+    rootIslandDomChanged: boolean;
+    touchedNestedParents: Set<NativeElementRecord> | null;
+  }> | null => {
+    if (islandRecordsByKey.size === 0) return null;
+
+    let touchedNestedParents: Set<NativeElementRecord> | null = null;
+    let rootIslandDomChanged = false;
+
+    for (const rec of islandRecordsByKey.values()) {
+      const entry = !rec.parentElement
+        ? mountedEntries?.get(rec.nodeKey)
+        : undefined;
+      const container = rec.parentElement
+        ? rec.parentElement.contentHost
+        : (entry?.rowEl ?? rootEl);
+
+      if (rec.dom && rec.dom.parentNode !== container) {
+        rec.dom = findDirectRootChildForNodeKey(editor, container, rec.nodeKey);
+        if (rec.parentElement) {
+          touchedNestedParents ??= new Set<NativeElementRecord>();
+          touchedNestedParents.add(rec.parentElement);
+        } else {
+          rootIslandDomChanged = true;
+          if (entry) entry.measured = false;
+        }
+      }
+    }
+
+    return touchedNestedParents || rootIslandDomChanged
+      ? { rootIslandDomChanged, touchedNestedParents }
+      : null;
+  };
+
+  const alignRefreshedIslands = (
+    refreshed: Readonly<{
+      rootIslandDomChanged: boolean;
+      touchedNestedParents: ReadonlySet<NativeElementRecord> | null;
+    }> | null,
+    topRecords?: readonly NativeChildRecord[]
+  ) => {
+    if (!refreshed) return;
+    runOwned(() => {
+      if (refreshed.touchedNestedParents) {
+        for (const parent of refreshed.touchedNestedParents) {
+          if (elementRecordsByKey.get(parent.nodeKey) === parent) {
+            alignBlockFlowChildNodes(
+              parent.contentHost,
+              parent.children,
+              0,
+              0,
+              null
+            );
+          }
+        }
+      }
+      if (refreshed.rootIslandDomChanged && topRecords) {
+        alignBlockFlowChildNodes(
+          rootEl,
+          topRecords,
+          0,
+          0,
+          getTailAnchor(rootEl as HTMLDivElement)
+        );
+      }
+    });
+  };
+
   return {
+    alignRefreshedIslands,
     attachSubscriptions,
     binder,
     consumePendingReconcile,
@@ -708,8 +798,10 @@ export const createBlockFlowHostController = ({
     hasPendingReconcile,
     isActive,
     islandRecordsByKey,
+    needsIslandSync,
     publicRoot,
     reconciler,
+    refreshDetachedIslands,
     requestReconcile,
     runOwned,
     setHostCleanup,

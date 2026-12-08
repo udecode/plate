@@ -302,16 +302,31 @@ export const syncDirectBlockIndexAttr = (
   }
 };
 
+const getMountedRootElement = (
+  entry: MountedTopLevelEntry,
+  rootEl: HTMLDivElement
+): HTMLElement | null => {
+  if (entry.rowEl) return entry.rowEl;
+  const { rec } = entry;
+
+  if (rec.kind === 'react-island' && rec.dom && rec.dom.parentNode !== rootEl) {
+    return null;
+  }
+
+  return rec.dom;
+};
+
 export const buildOrderedRootElements = (
   plan: EditableViewportPlan | null,
   entries: readonly MountedTopLevelEntry[],
-  spacers: readonly HTMLDivElement[]
+  spacers: readonly HTMLDivElement[],
+  rootEl: HTMLDivElement
 ): HTMLElement[] => {
   const result: HTMLElement[] = [];
 
   if (!plan) {
     for (const entry of entries) {
-      const dom = entry.rowEl ?? entry.rec.dom;
+      const dom = getMountedRootElement(entry, rootEl);
 
       if (dom) result.push(dom);
     }
@@ -332,7 +347,7 @@ export const buildOrderedRootElements = (
       if (spacer) result.push(spacer);
       missingIdx += 1;
     } else if (entry) {
-      const dom = entry.rowEl ?? entry.rec.dom;
+      const dom = getMountedRootElement(entry, rootEl);
 
       if (dom) result.push(dom);
       itemIdx += 1;
@@ -553,6 +568,19 @@ export const reconcileWindowedTopLevel = ({
           existing.measured = false;
         }
 
+        if (existing.rec.kind === 'react-island') {
+          const container = existing.rowEl ?? rootEl;
+
+          if (existing.rec.dom && existing.rec.dom.parentNode !== container) {
+            existing.rec.dom = findDirectRootChildForNodeKey(
+              editor,
+              container,
+              existing.rec.nodeKey
+            );
+            existing.measured = false;
+          }
+        }
+
         existing.index = index;
         if (existing.rowEl && activeItemRole !== null) {
           syncItemRoleWrapper(
@@ -716,7 +744,8 @@ export const reconcileWindowedTopLevel = ({
     const orderedDOM = buildOrderedRootElements(
       plan,
       nextOrdered,
-      activeSpacerEls
+      activeSpacerEls,
+      rootEl
     );
 
     if (
