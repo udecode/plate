@@ -2256,7 +2256,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Interactive horizontal page ruler subscribing to usePageLayout() for dragging page margins and paragraph indents (coupled left + first-line, independent first-line, and right) with live guide lines, in/cm snap units, and single-step undo.',
+      'Horizontal and vertical page rulers subscribing to usePageLayout(): drag or key page margins, paragraph indents (coupled left + first-line, independent first-line, and right), and left/center/right tab stops, with live guide lines, in/cm snap units, and single-step undo.',
     files: [
       {
         path: 'components/editor/page-ruler.tsx',

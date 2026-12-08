@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-page-chrome-change-callback",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-page-chrome-change-callback.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add a chrome change callback and Enter-to-apply page numbers",
+  "targets": [
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-page-chrome-change-callback-enter-apply-aea79360",
+      "kind": "new",
+      "summary": "Add `onChromeChange` to `PageChromeWorkspace`, apply page numbers with Enter in Start at, and disable the position toggle in read-only editors.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-chrome"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-page-chrome-change-callback",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

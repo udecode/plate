@@ -22,9 +22,6 @@
   "references": [
     {
       "path": "../../plitejs/tsconfig.entrypoints/react-virtualized.json"
-    },
-    {
-      "path": "./react-core.json"
     }
   ]
 }

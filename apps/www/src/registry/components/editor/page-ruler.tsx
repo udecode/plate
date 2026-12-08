@@ -4,6 +4,9 @@ import { cn } from 'cn';
 import {
   ElementApi,
   type NodeKey,
+  normalizeParagraphTabStops,
+  type ParagraphTabStop,
+  type ParagraphTabStopAlignment,
   PLUGINS,
   type Element as PlateElement,
 } from 'platejs';
@@ -23,6 +26,12 @@ import {
 import * as React from 'react';
 import { createPortal } from 'react-dom';
 
+import {
+  FloatingPopover,
+  FloatingPopoverAnchor,
+  FloatingPopoverContent,
+} from '@/registry/components/editor/floating-popover';
+
 export type RulerUnit = 'cm' | 'in';
 
 export type RulerHandleKind =
@@ -30,7 +39,15 @@ export type RulerHandleKind =
   | 'left-indent'
   | 'left-margin'
   | 'right-indent'
-  | 'right-margin';
+  | 'right-margin'
+  | 'tab-stop';
+
+export type RulerTabStopAlignment = ParagraphTabStopAlignment;
+
+export type RulerTabStop = ParagraphTabStop;
+
+/** Sorts tab stops by position and merges stops closer than 2px. */
+export const normalizeRulerTabStops = normalizeParagraphTabStops;
 
 export type PageRulerProps = Readonly<{
   className?: string;
@@ -42,9 +59,32 @@ export type PageRulerProps = Readonly<{
   zoom?: number;
 }>;
 
+export type PageVerticalRulerProps = Readonly<{
+  className?: string;
+  minContentHeightPx?: number;
+  scrollContainerRef?: React.RefObject<HTMLElement | null>;
+  snapPx?: number;
+  unit?: RulerUnit;
+  zoom?: number;
+}>;
+
 export const RULER_PX_PER_INCH = 96;
 export const RULER_PX_PER_CM = 96 / 2.54;
 export const DEFAULT_RULER_MIN_CONTENT_WIDTH_PX = 96;
+/** Vertical pointer travel that turns a tab-stop drag into a removal. */
+export const RULER_TAB_STOP_REMOVE_DISTANCE_PX = 24;
+
+const TAB_STOP_ALIGNMENTS: readonly RulerTabStopAlignment[] = [
+  'left',
+  'center',
+  'right',
+];
+
+const TAB_STOP_LABELS: Readonly<Record<RulerTabStopAlignment, string>> = {
+  center: 'Center',
+  left: 'Left',
+  right: 'Right',
+};
 
 type NormalizedMargins = Readonly<{
   bottom: number;
@@ -54,6 +94,8 @@ type NormalizedMargins = Readonly<{
 }>;
 
 type ParagraphIndentSnapshot = Readonly<{
+  /** Stored `tabStops` reference, normalized at render so the selector stays stable. */
+  rawTabStops: unknown;
   firstLineOffsetPx: number;
   indentMax: number | null;
   isInTableCell: boolean;
@@ -80,8 +122,11 @@ type DragPreview = Readonly<{
   leftMarginPx: number;
   listLevel: number;
   readout: string;
+  removingTabStop?: boolean;
   rightIndentPx: number;
   rightMarginPx: number;
+  tabStopIndex?: number;
+  tabStopPositionPx?: number;
 }>;
 
 type TrackGeometry = Readonly<{
@@ -154,6 +199,72 @@ export function clampRulerMarginPx({
   const snapped = snapRulerPx(rawPx, snapPx, free);
 
   return Math.max(0, Math.min(maxMargin, snapped));
+}
+
+/**
+ * Maps a ruler key press to a position delta in page pixels. Arrows move
+ * spatially (`Shift` = 4 steps); `PageUp`/`PageDown` move one unit and
+ * `Home`/`End` jump to the value's minimum/maximum, where `valueDirection` is
+ * `-1` for handles whose value grows against the axis (right/bottom margins).
+ */
+export function getRulerKeyDeltaPx(
+  event: Readonly<{ key: string; shiftKey?: boolean }>,
+  {
+    axis = 'x',
+    extentPx,
+    majorPx,
+    stepPx,
+    valueDirection = 1,
+  }: Readonly<{
+    axis?: 'x' | 'y';
+    extentPx: number;
+    majorPx: number;
+    stepPx: number;
+    valueDirection?: -1 | 1;
+  }>
+): number | null {
+  const step = stepPx * (event.shiftKey ? 4 : 1);
+
+  if (event.key === (axis === 'x' ? 'ArrowRight' : 'ArrowDown')) return step;
+  if (event.key === (axis === 'x' ? 'ArrowLeft' : 'ArrowUp')) return -step;
+  if (event.key === 'PageUp') return majorPx * valueDirection;
+  if (event.key === 'PageDown') return -majorPx * valueDirection;
+  if (event.key === 'Home') return -extentPx * valueDirection;
+  if (event.key === 'End') return extentPx * valueDirection;
+
+  return null;
+}
+
+/** Moves, re-aligns, or removes the tab stop at `index` and returns the normalized list. */
+export function updateRulerTabStops(
+  stops: readonly RulerTabStop[],
+  index: number,
+  change: Readonly<
+    | { alignment?: RulerTabStopAlignment; positionPx?: number; type: 'set' }
+    | { type: 'cycle' }
+    | { type: 'remove' }
+  >
+): readonly RulerTabStop[] {
+  const current = stops[index];
+
+  if (!current) return normalizeRulerTabStops(stops);
+  const others = stops.filter((_, idx) => idx !== index);
+
+  if (change.type === 'remove') return normalizeRulerTabStops(others);
+
+  const alignment =
+    change.type === 'cycle'
+      ? (TAB_STOP_ALIGNMENTS[
+          (TAB_STOP_ALIGNMENTS.indexOf(current.alignment) + 1) %
+            TAB_STOP_ALIGNMENTS.length
+        ] ?? 'left')
+      : (change.alignment ?? current.alignment);
+  const positionPx =
+    change.type === 'set' && change.positionPx !== undefined
+      ? change.positionPx
+      : current.positionPx;
+
+  return normalizeRulerTabStops([...others, { alignment, positionPx }]);
 }
 
 export function computeParagraphIndentDrag({
@@ -367,7 +478,87 @@ const HANDLE_LABELS: Readonly<Record<RulerHandleKind, string>> = {
   'left-margin': 'Left margin',
   'right-indent': 'Right indent',
   'right-margin': 'Right margin',
+  'tab-stop': 'Tab stop',
 };
+
+type PageMarginSide = 'bottom' | 'left' | 'right' | 'top';
+
+const commitPageMargin = (
+  editor: ReturnType<typeof useEditor>,
+  sectionIndex: number,
+  side: PageMarginSide,
+  nextMarginPx: number
+) => {
+  const rounded = Math.round(nextMarginPx * 100) / 100;
+  const currentPage = editor.plugin(PaginationPlugin).api.getPage();
+  const section = currentPage.sections?.[sectionIndex];
+  const nextPage: PageSettings =
+    section?.margins !== undefined && currentPage.sections
+      ? {
+          ...currentPage,
+          sections: currentPage.sections.map((entry, idx) =>
+            idx === sectionIndex
+              ? {
+                  ...entry,
+                  margins: {
+                    ...normalizeMargins(section.margins),
+                    [side]: rounded,
+                  },
+                }
+              : entry
+          ),
+        }
+      : {
+          ...currentPage,
+          margins: {
+            ...normalizeMargins(currentPage.margins),
+            [side]: rounded,
+          },
+        };
+  const validated = pageSettingsCodec.decode(nextPage);
+
+  editor.update({ history: 'new-batch' }, (tx) => {
+    tx.setField(paginationPageField, validated);
+  });
+};
+
+const focusEditorFromRuler = (
+  editor: ReturnType<typeof useEditor>,
+  target: HTMLElement
+) => {
+  target.blur();
+  editor.api.dom.focus();
+};
+
+function TabStopGlyph({
+  alignment,
+  className,
+}: {
+  alignment: RulerTabStopAlignment;
+  className?: string;
+}) {
+  return (
+    <svg
+      aria-hidden="true"
+      className={cn(
+        'size-2.5 fill-none stroke-current stroke-[1.6]',
+        className
+      )}
+      viewBox="0 0 10 10"
+    >
+      <path
+        d={
+          alignment === 'left'
+            ? 'M2 1v8h7'
+            : alignment === 'right'
+              ? 'M8 1v8H1'
+              : 'M5 1v8M1 9h8'
+        }
+        strokeLinecap="square"
+      />
+    </svg>
+  );
+}
 
 const formatHandleReadout = (
   handle: RulerHandleKind,
@@ -472,6 +663,11 @@ export function PageRuler({
   const [hoveredMargin, setHoveredMargin] = React.useState<
     'left' | 'right' | null
   >(null);
+  const [tabMenuPositionPx, setTabMenuPositionPx] = React.useState<
+    number | null
+  >(null);
+  const [tabMenuAnchor, setTabMenuAnchor] =
+    React.useState<HTMLSpanElement | null>(null);
   const [activePageIndex, setActivePageIndex] = React.useState(0);
   const [measuredBand, setMeasuredBand] = React.useState<BandMetrics | null>(
     null
@@ -517,6 +713,7 @@ export function PageRuler({
 
       if (!targetBlock || !ElementApi.isElement(targetBlock)) {
         return {
+          rawTabStops: undefined,
           firstLineOffsetPx: 0,
           indentMax,
           isInTableCell: Boolean(tableCellKey),
@@ -556,6 +753,7 @@ export function PageRuler({
           : 0;
 
       return {
+        rawTabStops: targetBlock.tabStops,
         firstLineOffsetPx,
         indentMax,
         isInTableCell: Boolean(tableCellKey),
@@ -825,40 +1023,7 @@ export function PageRuler({
 
   const commitMargin = (side: 'left' | 'right', nextMarginPx: number) => {
     if (readOnly || !paginationInstalled) return;
-    const rounded = Math.round(nextMarginPx * 100) / 100;
-    const currentPage = editor.plugin(PaginationPlugin).api.getPage();
-    const { sectionIndex } = activePage;
-    const section = currentPage.sections?.[sectionIndex];
-    let nextPage: PageSettings;
-
-    if (section?.margins !== undefined && currentPage.sections) {
-      const nextSectionMargins = {
-        ...normalizeMargins(section.margins),
-        [side]: rounded,
-      };
-
-      nextPage = {
-        ...currentPage,
-        sections: currentPage.sections.map((entry, idx) =>
-          idx === sectionIndex
-            ? { ...entry, margins: nextSectionMargins }
-            : entry
-        ),
-      };
-    } else {
-      const nextMargins = {
-        ...normalizeMargins(currentPage.margins),
-        [side]: rounded,
-      };
-
-      nextPage = { ...currentPage, margins: nextMargins };
-    }
-
-    const validated = pageSettingsCodec.decode(nextPage);
-
-    editor.update({ history: 'new-batch' }, (tx) => {
-      tx.setField(paginationPageField, validated);
-    });
+    commitPageMargin(editor, activePage.sectionIndex, side, nextMarginPx);
   };
 
   const commitParagraphIndent = (
@@ -925,7 +1090,7 @@ export function PageRuler({
   };
 
   const beginDrag = (
-    handle: RulerHandleKind,
+    handle: Exclude<RulerHandleKind, 'tab-stop'>,
     event: React.PointerEvent<HTMLElement>
   ) => {
     if (readOnly || event.button !== 0) return;
@@ -1127,21 +1292,56 @@ export function PageRuler({
     window.addEventListener('keydown', onKeyDown);
   };
 
+  const majorPx = unit === 'cm' ? RULER_PX_PER_CM : RULER_PX_PER_INCH;
+  const committedTabStops = normalizeRulerTabStops(paragraph.rawTabStops);
+  const renderedTabStops =
+    dragPreview?.handle === 'tab-stop' && dragPreview.tabStopIndex !== undefined
+      ? committedTabStops.flatMap((stop, index) =>
+          index !== dragPreview.tabStopIndex
+            ? [{ index, stop }]
+            : dragPreview.removingTabStop
+              ? []
+              : [
+                  {
+                    index,
+                    stop: {
+                      ...stop,
+                      positionPx: dragPreview.tabStopPositionPx ?? 0,
+                    },
+                  },
+                ]
+        )
+      : committedTabStops.map((stop, index) => ({ index, stop }));
+
   const handleSliderKeyDown = (
-    handle: RulerHandleKind,
+    handle: Exclude<RulerHandleKind, 'tab-stop'>,
     event: React.KeyboardEvent<HTMLElement>
   ) => {
+    if (event.key === 'Escape') {
+      if (dragPreview) return;
+      event.preventDefault();
+      focusEditorFromRuler(editor, event.currentTarget);
+      return;
+    }
     if (readOnly) return;
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
 
+    const isMargin = handle === 'left-margin' || handle === 'right-margin';
+    const isListLevelStep =
+      handle === 'left-indent' &&
+      paragraph.isList &&
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight');
+    const deltaPx = isListLevelStep
+      ? (event.key === 'ArrowRight' ? 1 : -1) * paragraph.offsetPx
+      : getRulerKeyDeltaPx(event, {
+          extentPx: isMargin ? pageWidthPx : bandWidthPx,
+          majorPx,
+          stepPx: snapPx,
+          valueDirection:
+            handle === 'right-margin' || handle === 'right-indent' ? -1 : 1,
+        });
+
+    if (deltaPx === null) return;
     event.preventDefault();
-    const direction = event.key === 'ArrowRight' ? 1 : -1;
-    const stepMultiplier = event.shiftKey ? 4 : 1;
-    const stepPx =
-      handle === 'left-indent' && paragraph.isList
-        ? paragraph.offsetPx
-        : snapPx * stepMultiplier;
-    const deltaPx = direction * stepPx;
 
     if (handle === 'left-margin') {
       const next = clampRulerMarginPx({
@@ -1188,6 +1388,247 @@ export function PageRuler({
     commitParagraphIndent(handle, next, paragraph.listLevel, targetAt);
   };
 
+  const commitTabStops = (next: readonly RulerTabStop[]) => {
+    if (readOnly || !indentInstalled) return;
+    const targetAt =
+      editor.read.selection() ??
+      (editor.read.children().length > 0 ? ([0] as [number]) : undefined);
+
+    if (!targetAt) return;
+    editor.update({ history: 'new-batch' }, (tx) => {
+      tx.plugin(IndentPlugin).setTabStops(next, { at: targetAt });
+    });
+  };
+
+  const clampTabPosition = (positionPx: number, free = false) =>
+    Math.max(0, Math.min(bandWidthPx, snapRulerPx(positionPx, snapPx, free)));
+
+  const beginTabStopDrag = (
+    index: number,
+    event: React.PointerEvent<HTMLElement>
+  ) => {
+    const start = committedTabStops[index];
+
+    if (readOnly || !indentInstalled || event.button !== 0 || !start) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Synthetic pointer events in unit tests do not register active pointers.
+    }
+
+    cleanupDragRef.current?.();
+
+    const editableRect = editor.api.dom.editable()?.getBoundingClientRect();
+    const dragScale =
+      editableRect && editableRect.width > 0 && pageWidthPx > 0
+        ? Math.max(0.1, Math.min(4, editableRect.width / pageWidthPx))
+        : scale;
+    const startClientX = event.clientX;
+    const startClientY = event.clientY;
+    const label = `${TAB_STOP_LABELS[start.alignment]} tab stop`;
+
+    const computePreview = (
+      clientX: number,
+      clientY: number,
+      free: boolean
+    ): DragPreview => {
+      const removing =
+        Math.abs(clientY - startClientY) > RULER_TAB_STOP_REMOVE_DISTANCE_PX;
+      const positionPx = clampTabPosition(
+        start.positionPx + (clientX - startClientX) / dragScale,
+        free
+      );
+
+      return {
+        firstLineOffsetPx: paragraph.firstLineOffsetPx,
+        guidePageX: bandLeftPx + positionPx,
+        handle: 'tab-stop',
+        leftIndentPx: paragraph.leftIndentPx,
+        leftMarginPx: pageMarginLeftPx,
+        listLevel: paragraph.listLevel,
+        readout: removing
+          ? `Release to remove ${label.toLowerCase()}`
+          : `${label}: ${formatRulerMeasurement(positionPx, unit)}`,
+        removingTabStop: removing,
+        rightIndentPx: paragraph.rightIndentPx,
+        rightMarginPx: pageMarginRightPx,
+        tabStopIndex: index,
+        tabStopPositionPx: positionPx,
+      };
+    };
+
+    let latestPreview = computePreview(
+      startClientX,
+      startClientY,
+      event.altKey
+    );
+
+    setDragPreview(latestPreview);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      latestPreview = computePreview(
+        moveEvent.clientX,
+        moveEvent.clientY,
+        moveEvent.altKey
+      );
+      setDragPreview(latestPreview);
+    };
+
+    const finish = (commit: boolean) => {
+      cleanup();
+      setDragPreview(null);
+      if (!commit) return;
+
+      if (latestPreview.removingTabStop) {
+        commitTabStops(
+          updateRulerTabStops(committedTabStops, index, { type: 'remove' })
+        );
+      } else if (
+        Math.abs((latestPreview.tabStopPositionPx ?? 0) - start.positionPx) >
+        0.01
+      ) {
+        commitTabStops(
+          updateRulerTabStops(committedTabStops, index, {
+            positionPx: latestPreview.tabStopPositionPx,
+            type: 'set',
+          })
+        );
+      }
+    };
+
+    const onPointerUp = (upEvent: PointerEvent) => {
+      latestPreview = computePreview(
+        upEvent.clientX,
+        upEvent.clientY,
+        upEvent.altKey
+      );
+      finish(true);
+    };
+
+    const onPointerCancel = () => {
+      finish(false);
+    };
+
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') {
+        keyEvent.preventDefault();
+        finish(false);
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      if (cleanupDragRef.current === cleanup) {
+        cleanupDragRef.current = null;
+      }
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
+  };
+
+  const handleTabStopKeyDown = (
+    index: number,
+    event: React.KeyboardEvent<HTMLElement>
+  ) => {
+    if (event.key === 'Escape') {
+      if (dragPreview) return;
+      event.preventDefault();
+      focusEditorFromRuler(editor, event.currentTarget);
+      return;
+    }
+
+    const stop = committedTabStops[index];
+
+    if (readOnly || !stop) return;
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault();
+      commitTabStops(
+        updateRulerTabStops(committedTabStops, index, { type: 'remove' })
+      );
+      editor.api.dom.focus();
+      return;
+    }
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      commitTabStops(
+        updateRulerTabStops(committedTabStops, index, { type: 'cycle' })
+      );
+      return;
+    }
+
+    const deltaPx = getRulerKeyDeltaPx(event, {
+      extentPx: bandWidthPx,
+      majorPx,
+      stepPx: snapPx,
+    });
+
+    if (deltaPx === null) return;
+    event.preventDefault();
+    const positionPx = clampTabPosition(stop.positionPx + deltaPx);
+
+    if (Math.abs(positionPx - stop.positionPx) > 0.01) {
+      commitTabStops(
+        updateRulerTabStops(committedTabStops, index, {
+          positionPx,
+          type: 'set',
+        })
+      );
+    }
+  };
+
+  const openTabMenuAt = (positionPx: number) => {
+    if (readOnly || !indentInstalled) return;
+    setTabMenuPositionPx(clampTabPosition(positionPx));
+  };
+
+  const handleTrackClick = (event: React.MouseEvent<HTMLElement>) => {
+    if (
+      (event.target as Element).closest(
+        '[data-ruler-handle], [data-slot="page-ruler-tab-stop"]'
+      )
+    ) {
+      return;
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const pagePx = (event.clientX - rect.left) / scale;
+
+    if (pagePx < bandLeftPx || pagePx > bandRightPx) return;
+    openTabMenuAt(pagePx - bandLeftPx);
+  };
+
+  const nextDefaultTabPx = (() => {
+    const stepPx = unit === 'cm' ? RULER_PX_PER_CM : RULER_PX_PER_INCH / 2;
+    const fromPx = Math.max(
+      leftIndentPx,
+      committedTabStops.at(-1)?.positionPx ?? 0
+    );
+
+    return Math.min(bandWidthPx, (Math.floor(fromPx / stepPx) + 1) * stepPx);
+  })();
+
+  const addTabStop = (alignment: RulerTabStopAlignment) => {
+    if (tabMenuPositionPx === null) return;
+    commitTabStops(
+      normalizeRulerTabStops([
+        ...committedTabStops,
+        { alignment, positionPx: tabMenuPositionPx },
+      ])
+    );
+    setTabMenuPositionPx(null);
+  };
+
   const toggleUnit = () => {
     const next: RulerUnit = unit === 'in' ? 'cm' : 'in';
 
@@ -1200,25 +1641,117 @@ export function PageRuler({
   const leftMarginScaled = leftMarginPx * scale;
   const rightMarginScaled = rightMarginPx * scale;
   const rightEdgeScaled = scaledPageWidth - rightMarginScaled;
-  const leftMarginHandleLeft =
-    leftMarginScaled >= 12 ? leftMarginScaled - 12 : 0;
-  const leftMarginHandleCompact = leftMarginScaled < 12;
-  const rightMarginHandleLeft =
-    rightMarginScaled >= 12
-      ? rightEdgeScaled + 5
-      : Math.max(0, scaledPageWidth - 7);
-  const rightMarginHandleCompact = rightMarginScaled < 12;
+  const canEditIndents = !readOnly && indentInstalled;
 
   const guideViewportX =
     dragPreview && geometry.trackLeftPx !== null
       ? geometry.barLeft + geometry.trackLeftPx + dragPreview.guidePageX * scale
       : null;
 
+  const marginHandle = (side: 'left' | 'right') => {
+    const handle = side === 'left' ? 'left-margin' : 'right-margin';
+    const valuePx = side === 'left' ? leftMarginPx : rightMarginPx;
+    const otherPx = side === 'left' ? rightMarginPx : leftMarginPx;
+    const edgeScaled = side === 'left' ? leftMarginScaled : rightEdgeScaled;
+    const active = hoveredMargin === side || dragPreview?.handle === handle;
+
+    return (
+      <div
+        aria-disabled={readOnly || undefined}
+        aria-label={HANDLE_LABELS[handle]}
+        aria-orientation="horizontal"
+        aria-valuemax={Math.round(
+          Math.max(0, pageWidthPx - otherPx - minContentWidthPx)
+        )}
+        aria-valuemin={0}
+        aria-valuenow={Math.round(valuePx)}
+        aria-valuetext={formatRulerMeasurement(valuePx, unit)}
+        className={cn(
+          'group absolute inset-y-0 z-20 flex w-2.5 -translate-x-1/2 justify-center outline-none',
+          readOnly ? 'cursor-default' : 'cursor-ew-resize'
+        )}
+        data-ruler-handle={handle}
+        data-slot="page-ruler-handle"
+        data-state={dragPreview?.handle === handle ? 'dragging' : 'idle'}
+        onKeyDown={(event) => handleSliderKeyDown(handle, event)}
+        onMouseDown={(event) => event.preventDefault()}
+        onPointerDown={(event) => beginDrag(handle, event)}
+        onPointerEnter={() => setHoveredMargin(side)}
+        onPointerLeave={() =>
+          setHoveredMargin((prev) => (prev === side ? null : prev))
+        }
+        role="slider"
+        style={{ left: `${Math.max(0, edgeScaled)}px` }}
+        tabIndex={readOnly ? -1 : 0}
+        title={`${HANDLE_LABELS[handle]} (${formatRulerMeasurement(valuePx, unit)})`}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'h-full w-px transition-colors group-focus-visible:w-0.5 group-focus-visible:bg-ring',
+            active ? 'bg-primary' : 'bg-border'
+          )}
+        />
+      </div>
+    );
+  };
+
+  const indentHandle = (
+    handle: 'first-line' | 'left-indent' | 'right-indent',
+    pageX: number,
+    valuePx: number
+  ) => {
+    const disabled = readOnly || (handle === 'first-line' && paragraph.isList);
+
+    return (
+      <div
+        aria-disabled={disabled || undefined}
+        aria-label={
+          handle === 'first-line' ? 'First-line indent' : HANDLE_LABELS[handle]
+        }
+        aria-orientation="horizontal"
+        aria-valuemax={Math.round(bandWidthPx)}
+        aria-valuemin={0}
+        aria-valuenow={Math.round(valuePx)}
+        aria-valuetext={formatRulerMeasurement(Math.max(0, valuePx), unit)}
+        className={cn(
+          'group absolute z-30 flex w-2.5 -translate-x-1/2 justify-center rounded-[2px] text-primary outline-none focus-visible:ring-1 focus-visible:ring-ring',
+          handle === 'first-line'
+            ? 'top-0 h-[7px] items-start pt-[1.5px]'
+            : 'top-[7px] h-[9px] items-start',
+          disabled ? 'cursor-default opacity-60' : 'cursor-ew-resize'
+        )}
+        data-ruler-handle={handle}
+        data-slot="page-ruler-handle"
+        data-state={dragPreview?.handle === handle ? 'dragging' : 'idle'}
+        onKeyDown={(event) => handleSliderKeyDown(handle, event)}
+        onMouseDown={(event) => event.preventDefault()}
+        onPointerDown={(event) => beginDrag(handle, event)}
+        role="slider"
+        style={{ left: `${pageX * scale}px` }}
+        tabIndex={disabled ? -1 : 0}
+        title={`${handle === 'first-line' ? 'First-line indent' : HANDLE_LABELS[handle]} (${formatRulerMeasurement(Math.max(0, valuePx), unit)})`}
+      >
+        {handle === 'first-line' ? (
+          <span className="block h-[4px] w-[10px] rounded-[1px] bg-current ring-1 ring-background/80 transition-transform group-hover:scale-110" />
+        ) : (
+          <svg
+            aria-hidden="true"
+            className="h-2 w-2.5 fill-current stroke-background stroke-[0.8] transition-transform group-hover:scale-110"
+            viewBox="0 0 10 8"
+          >
+            <polygon points="0.5,0.5 9.5,0.5 5,7.5" />
+          </svg>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div
       aria-label="Page ruler"
       className={cn(
-        'relative z-20 flex h-7 shrink-0 items-center border-b border-border/80 bg-muted/40 select-none print:hidden dark:bg-muted/20',
+        'relative z-20 flex h-6 shrink-0 items-center border-b border-border/80 bg-muted/40 select-none print:hidden dark:bg-muted/20',
         className
       )}
       data-ruler-band-scope={measuredBand?.scope ?? 'page'}
@@ -1236,7 +1769,8 @@ export function PageRuler({
         <div
           className={cn(
             'relative h-full bg-background dark:bg-card',
-            geometry.trackLeftPx === null && 'mx-auto'
+            geometry.trackLeftPx === null && 'mx-auto',
+            canEditIndents && 'cursor-default'
           )}
           data-slot="page-ruler-track"
           style={{
@@ -1251,6 +1785,17 @@ export function PageRuler({
             width: `${scaledPageWidth}px`,
           }}
         >
+          {canEditIndents && (
+            <button
+              aria-label="Click ruler to add tab stop"
+              className="absolute inset-0 z-10 cursor-default bg-transparent outline-none"
+              data-slot="page-ruler-track-surface"
+              onClick={handleTrackClick}
+              onMouseDown={(event) => event.preventDefault()}
+              tabIndex={-1}
+              type="button"
+            />
+          )}
           {/* Shaded page margin zones */}
           <div
             aria-hidden="true"
@@ -1287,29 +1832,6 @@ export function PageRuler({
             </>
           )}
 
-          {/* Crisp margin boundary hairlines */}
-          <div
-            aria-hidden="true"
-            className={cn(
-              'pointer-events-none absolute inset-y-0 w-px transition-colors',
-              hoveredMargin === 'left' || dragPreview?.handle === 'left-margin'
-                ? 'bg-primary'
-                : 'bg-border'
-            )}
-            style={{ left: `${leftMarginScaled}px` }}
-          />
-          <div
-            aria-hidden="true"
-            className={cn(
-              'pointer-events-none absolute inset-y-0 w-px transition-colors',
-              hoveredMargin === 'right' ||
-                dragPreview?.handle === 'right-margin'
-                ? 'bg-primary'
-                : 'bg-border'
-            )}
-            style={{ left: `${rightEdgeScaled}px` }}
-          />
-
           {/* Tick marks and unit numbers */}
           <div
             aria-hidden="true"
@@ -1323,7 +1845,7 @@ export function PageRuler({
                 style={{ left: `${tick.xPx * scale}px` }}
               >
                 {tick.label && (
-                  <span className="absolute -top-[16px] left-1/2 -translate-x-1/2 text-[9px] leading-none font-medium text-muted-foreground tabular-nums">
+                  <span className="absolute -top-[13px] left-1/2 -translate-x-1/2 text-[9px] leading-none font-medium text-muted-foreground tabular-nums">
                     {tick.label}
                   </span>
                 )}
@@ -1331,9 +1853,9 @@ export function PageRuler({
                   className={cn(
                     'w-px bg-border/90',
                     tick.kind === 'major'
-                      ? 'h-2.5 bg-muted-foreground/45'
+                      ? 'h-2 bg-muted-foreground/45'
                       : tick.kind === 'half'
-                        ? 'h-2 bg-muted-foreground/35'
+                        ? 'h-1.5 bg-muted-foreground/35'
                         : 'h-1'
                   )}
                 />
@@ -1341,199 +1863,132 @@ export function PageRuler({
             ))}
           </div>
 
-          {/* Left page margin boundary handle */}
-          {paginationInstalled && (
-            <div
-              aria-disabled={readOnly || undefined}
-              aria-label="Left margin"
-              aria-valuemax={Math.round(
-                Math.max(0, pageWidthPx - rightMarginPx - minContentWidthPx)
-              )}
-              aria-valuemin={0}
-              aria-valuenow={Math.round(leftMarginPx)}
-              aria-valuetext={formatRulerMeasurement(leftMarginPx, unit)}
-              className={cn(
-                'absolute z-20 flex items-center justify-end outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                leftMarginHandleCompact ? 'bottom-0 h-1.5' : 'inset-y-0',
-                readOnly ? 'cursor-default' : 'cursor-ew-resize'
-              )}
-              data-ruler-handle="left-margin"
-              data-slot="page-ruler-handle"
-              data-state={
-                dragPreview?.handle === 'left-margin' ? 'dragging' : 'idle'
-              }
-              onKeyDown={(event) => handleSliderKeyDown('left-margin', event)}
-              onMouseDown={(event) => event.preventDefault()}
-              onPointerDown={(event) => beginDrag('left-margin', event)}
-              onPointerEnter={() => setHoveredMargin('left')}
-              onPointerLeave={() =>
-                setHoveredMargin((prev) => (prev === 'left' ? null : prev))
-              }
-              role="slider"
-              style={{
-                left: `${leftMarginHandleLeft}px`,
-                width: '7px',
-              }}
-              tabIndex={readOnly ? -1 : 0}
-              title={`Left margin (${formatRulerMeasurement(leftMarginPx, unit)})`}
-            />
-          )}
+          {paginationInstalled && marginHandle('left')}
+          {paginationInstalled && marginHandle('right')}
 
-          {/* Right page margin boundary handle */}
-          {paginationInstalled && (
-            <div
-              aria-disabled={readOnly || undefined}
-              aria-label="Right margin"
-              aria-valuemax={Math.round(
-                Math.max(0, pageWidthPx - leftMarginPx - minContentWidthPx)
-              )}
-              aria-valuemin={0}
-              aria-valuenow={Math.round(rightMarginPx)}
-              aria-valuetext={formatRulerMeasurement(rightMarginPx, unit)}
-              className={cn(
-                'absolute z-20 flex items-center justify-start outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                rightMarginHandleCompact ? 'bottom-0 h-1.5' : 'inset-y-0',
-                readOnly ? 'cursor-default' : 'cursor-ew-resize'
-              )}
-              data-ruler-handle="right-margin"
-              data-slot="page-ruler-handle"
-              data-state={
-                dragPreview?.handle === 'right-margin' ? 'dragging' : 'idle'
-              }
-              onKeyDown={(event) => handleSliderKeyDown('right-margin', event)}
-              onMouseDown={(event) => event.preventDefault()}
-              onPointerDown={(event) => beginDrag('right-margin', event)}
-              onPointerEnter={() => setHoveredMargin('right')}
-              onPointerLeave={() =>
-                setHoveredMargin((prev) => (prev === 'right' ? null : prev))
-              }
-              role="slider"
-              style={{
-                left: `${rightMarginHandleLeft}px`,
-                width: '7px',
-              }}
-              tabIndex={readOnly ? -1 : 0}
-              title={`Right margin (${formatRulerMeasurement(rightMarginPx, unit)})`}
-            />
-          )}
-
-          {/* Paragraph-level handles */}
           {indentInstalled && (
             <>
-              {/* First-line indent bar (top lane) */}
-              <div
-                aria-disabled={readOnly || paragraph.isList || undefined}
-                aria-label="First-line indent"
-                aria-valuemax={Math.round(bandWidthPx)}
-                aria-valuemin={0}
-                aria-valuenow={Math.round(leftIndentPx + firstLineOffsetPx)}
-                aria-valuetext={formatRulerMeasurement(
-                  Math.max(0, leftIndentPx + firstLineOffsetPx),
-                  unit
-                )}
-                className={cn(
-                  'group absolute top-0.5 z-30 flex h-2.5 w-2.5 -translate-x-1/2 items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                  readOnly || paragraph.isList
-                    ? 'cursor-default opacity-60'
-                    : 'cursor-ew-resize'
-                )}
-                data-ruler-handle="first-line"
-                data-slot="page-ruler-handle"
-                data-state={
-                  dragPreview?.handle === 'first-line' ? 'dragging' : 'idle'
-                }
-                onKeyDown={(event) => handleSliderKeyDown('first-line', event)}
-                onMouseDown={(event) => event.preventDefault()}
-                onPointerDown={(event) => beginDrag('first-line', event)}
-                role="slider"
-                style={{ left: `${firstLinePageX * scale}px` }}
-                tabIndex={readOnly || paragraph.isList ? -1 : 0}
-                title={`First-line indent (${formatRulerMeasurement(
-                  Math.max(0, leftIndentPx + firstLineOffsetPx),
-                  unit
-                )})`}
-              >
-                <span className="block h-[4px] w-[10px] rounded-[1px] bg-primary ring-1 ring-background/80 transition-transform group-hover:scale-110" />
-              </div>
+              {indentHandle(
+                'first-line',
+                firstLinePageX,
+                leftIndentPx + firstLineOffsetPx
+              )}
+              {indentHandle('left-indent', leftIndentPageX, leftIndentPx)}
+              {indentHandle('right-indent', rightIndentPageX, rightIndentPx)}
 
-              {/* Left indent triangle (bottom lane; drags coupled with first-line) */}
-              <div
-                aria-disabled={readOnly || undefined}
-                aria-label="Left indent"
-                aria-valuemax={Math.round(bandWidthPx)}
-                aria-valuemin={0}
-                aria-valuenow={Math.round(leftIndentPx)}
-                aria-valuetext={formatRulerMeasurement(leftIndentPx, unit)}
-                className={cn(
-                  'group absolute top-[12px] z-30 flex h-3 w-2.5 -translate-x-1/2 items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                  readOnly ? 'cursor-default opacity-60' : 'cursor-ew-resize'
-                )}
-                data-ruler-handle="left-indent"
-                data-slot="page-ruler-handle"
-                data-state={
-                  dragPreview?.handle === 'left-indent' ? 'dragging' : 'idle'
-                }
-                onKeyDown={(event) => handleSliderKeyDown('left-indent', event)}
-                onMouseDown={(event) => event.preventDefault()}
-                onPointerDown={(event) => beginDrag('left-indent', event)}
-                role="slider"
-                style={{ left: `${leftIndentPageX * scale}px` }}
-                tabIndex={readOnly ? -1 : 0}
-                title={`Left indent (${formatRulerMeasurement(leftIndentPx, unit)})`}
-              >
-                <svg
-                  aria-hidden="true"
-                  className="size-2.5 fill-primary stroke-background stroke-[0.8] transition-transform group-hover:scale-110"
-                  viewBox="0 0 10 8"
-                >
-                  <polygon points="5,0.5 9.5,7.5 0.5,7.5" />
-                </svg>
-              </div>
+              {renderedTabStops.map(({ index, stop }) => {
+                const label = `${TAB_STOP_LABELS[stop.alignment]} tab stop`;
+                const isDragging =
+                  dragPreview?.handle === 'tab-stop' &&
+                  dragPreview.tabStopIndex === index;
 
-              {/* Right indent triangle (bottom lane) */}
-              <div
-                aria-disabled={readOnly || undefined}
-                aria-label="Right indent"
-                aria-valuemax={Math.round(bandWidthPx)}
-                aria-valuemin={0}
-                aria-valuenow={Math.round(rightIndentPx)}
-                aria-valuetext={formatRulerMeasurement(rightIndentPx, unit)}
-                className={cn(
-                  'group absolute top-[12px] z-30 flex h-3 w-2.5 -translate-x-1/2 items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                  readOnly ? 'cursor-default opacity-60' : 'cursor-ew-resize'
-                )}
-                data-ruler-handle="right-indent"
-                data-slot="page-ruler-handle"
-                data-state={
-                  dragPreview?.handle === 'right-indent' ? 'dragging' : 'idle'
-                }
-                onKeyDown={(event) =>
-                  handleSliderKeyDown('right-indent', event)
-                }
-                onMouseDown={(event) => event.preventDefault()}
-                onPointerDown={(event) => beginDrag('right-indent', event)}
-                role="slider"
-                style={{ left: `${rightIndentPageX * scale}px` }}
-                tabIndex={readOnly ? -1 : 0}
-                title={`Right indent (${formatRulerMeasurement(rightIndentPx, unit)})`}
-              >
-                <svg
-                  aria-hidden="true"
-                  className="size-2.5 fill-primary stroke-background stroke-[0.8] transition-transform group-hover:scale-110"
-                  viewBox="0 0 10 8"
+                return (
+                  <div
+                    key={index}
+                    aria-disabled={readOnly || undefined}
+                    aria-label={label}
+                    aria-orientation="horizontal"
+                    aria-roledescription="tab stop"
+                    aria-valuemax={Math.round(bandWidthPx)}
+                    aria-valuemin={0}
+                    aria-valuenow={Math.round(stop.positionPx)}
+                    aria-valuetext={`${label} at ${formatRulerMeasurement(stop.positionPx, unit)}`}
+                    className={cn(
+                      'group absolute bottom-0 z-30 flex h-3 w-3 -translate-x-1/2 items-end justify-center rounded-[2px] text-foreground/80 outline-none hover:text-primary focus-visible:ring-1 focus-visible:ring-ring',
+                      isDragging && 'text-primary',
+                      readOnly ? 'cursor-default' : 'cursor-ew-resize'
+                    )}
+                    data-slot="page-ruler-tab-stop"
+                    data-state={isDragging ? 'dragging' : 'idle'}
+                    data-tab-stop-alignment={stop.alignment}
+                    onKeyDown={(event) => handleTabStopKeyDown(index, event)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onPointerDown={(event) => beginTabStopDrag(index, event)}
+                    role="slider"
+                    style={{
+                      left: `${(bandLeftPx + Math.min(bandWidthPx, stop.positionPx)) * scale}px`,
+                    }}
+                    tabIndex={readOnly ? -1 : 0}
+                    title={`${label} (${formatRulerMeasurement(stop.positionPx, unit)}). Drag down to remove.`}
+                  >
+                    <TabStopGlyph alignment={stop.alignment} />
+                  </div>
+                );
+              })}
+
+              {canEditIndents && (
+                <button
+                  aria-haspopup="menu"
+                  aria-label="Add tab stop"
+                  className="sr-only absolute bottom-0 z-40 h-4 rounded-sm bg-popover px-1 text-[10px] leading-none text-popover-foreground outline-none focus-visible:not-sr-only focus-visible:ring-1 focus-visible:ring-ring"
+                  data-slot="page-ruler-add-tab-stop"
+                  onClick={() => openTabMenuAt(nextDefaultTabPx)}
+                  onMouseDown={(event) => event.preventDefault()}
+                  style={{
+                    left: `${(bandLeftPx + nextDefaultTabPx) * scale}px`,
+                  }}
+                  type="button"
                 >
-                  <polygon points="5,0.5 9.5,7.5 0.5,7.5" />
-                </svg>
-              </div>
+                  Add tab stop
+                </button>
+              )}
+
+              {tabMenuPositionPx !== null && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-0 h-px w-px"
+                  data-slot="page-ruler-tab-menu-anchor"
+                  ref={setTabMenuAnchor}
+                  style={{
+                    left: `${(bandLeftPx + tabMenuPositionPx) * scale}px`,
+                  }}
+                />
+              )}
             </>
           )}
         </div>
       </div>
 
+      <FloatingPopover
+        onOpenChange={(open) => {
+          if (!open) setTabMenuPositionPx(null);
+        }}
+        open={tabMenuPositionPx !== null && tabMenuAnchor !== null}
+      >
+        <FloatingPopoverAnchor element={tabMenuAnchor} />
+        <FloatingPopoverContent
+          align="start"
+          aria-label="Add tab stop"
+          className="w-52 p-1"
+          data-slot="page-ruler-tab-menu"
+          role="menu"
+        >
+          <div className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground tabular-nums">
+            {formatRulerMeasurement(tabMenuPositionPx ?? 0, unit)}
+          </div>
+          {TAB_STOP_ALIGNMENTS.map((alignment) => (
+            <button
+              key={alignment}
+              className="flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-sm text-popover-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground"
+              data-tab-stop-alignment={alignment}
+              onClick={() => addTabStop(alignment)}
+              role="menuitem"
+              type="button"
+            >
+              <TabStopGlyph
+                alignment={alignment}
+                className="size-3 text-muted-foreground"
+              />
+              Add {TAB_STOP_LABELS[alignment].toLowerCase()} tab stop
+            </button>
+          ))}
+        </FloatingPopoverContent>
+      </FloatingPopover>
+
       {/* Compact unit toggle chip pinned at right edge */}
       <button
         aria-label={`Ruler units: ${unit}. Switch to ${unit === 'in' ? 'cm' : 'in'}`}
-        className="absolute right-1.5 z-30 hidden h-4.5 cursor-pointer items-center rounded border border-border/70 bg-background/90 px-1 text-[10px] leading-none font-medium text-muted-foreground uppercase transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring sm:inline-flex"
+        className="absolute right-1.5 z-30 hidden h-4 cursor-pointer items-center rounded border border-border/70 bg-background/90 px-1 text-[10px] leading-none font-medium text-muted-foreground uppercase transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring sm:inline-flex"
         data-slot="page-ruler-unit-toggle"
         onClick={toggleUnit}
         onMouseDown={(event) => event.preventDefault()}
@@ -1558,12 +2013,471 @@ export function PageRuler({
               top: `${geometry.barTop}px`,
             }}
           >
-            <div className="h-full w-px border-l border-dashed border-primary/80" />
+            <div
+              className={cn(
+                'h-full w-px border-l border-dashed',
+                dragPreview.removingTabStop
+                  ? 'border-muted-foreground/50'
+                  : 'border-primary/80'
+              )}
+            />
             <div
               className="absolute top-7 left-2 rounded-md border border-border bg-popover px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-popover-foreground tabular-nums shadow-sm"
               data-slot="page-ruler-readout"
             >
               {dragPreview.readout}
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+}
+
+type VerticalHandle = 'bottom-margin' | 'top-margin';
+
+const getVerticalHandleLabel = (handle: VerticalHandle) =>
+  handle === 'top-margin' ? 'Top margin' : 'Bottom margin';
+
+type VerticalGeometry = Readonly<{
+  clipHeight: number;
+  clipTop: number;
+  pageIndex: number;
+  pageTop: number;
+  rootLeft: number;
+  rootTop: number;
+  scale: number;
+}>;
+
+/**
+ * Vertical page ruler for paged layouts: shades the active page's top and
+ * bottom margins, draws in/cm ticks, and drags or keys the top and bottom
+ * margin handles into `paginationPageField`. Position it inside a relative
+ * container that overlays the editor's scroll area.
+ */
+export function PageVerticalRuler({
+  className,
+  minContentHeightPx = DEFAULT_RULER_MIN_CONTENT_WIDTH_PX,
+  scrollContainerRef,
+  snapPx: snapPxOverride,
+  unit = 'in',
+  zoom: zoomProp,
+}: PageVerticalRulerProps) {
+  const editor = useEditor();
+  const readOnly = useEditorReadOnly();
+  const layout = usePageLayout();
+  const paginationInstalled = editor.plugin(PaginationPlugin).installed;
+  const snapPx = snapPxOverride ?? getDefaultRulerSnapPx(unit);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const cleanupDragRef = React.useRef<(() => void) | null>(null);
+  const [geometry, setGeometry] = React.useState<VerticalGeometry | null>(null);
+  const [drag, setDrag] = React.useState<Readonly<{
+    handle: VerticalHandle;
+    marginPx: number;
+    readout: string;
+  }> | null>(null);
+
+  React.useLayoutEffect(() => {
+    if (!layout || layout.pages.length === 0) return undefined;
+
+    const measure = () => {
+      const root = rootRef.current;
+      const editable = editor.api.dom.editable();
+
+      if (!root || !editable) {
+        setGeometry((prev) => (prev === null ? prev : null));
+        return;
+      }
+
+      const rootRect = root.getBoundingClientRect();
+      const editableRect = editable.getBoundingClientRect();
+      const basePageWidth = layout.pages[0]?.width ?? 816;
+      const fallbackScale =
+        zoomProp && Number.isFinite(zoomProp) && zoomProp > 0 ? zoomProp : 1;
+      const nextScale =
+        editableRect.width > 0 && basePageWidth > 0
+          ? Math.max(0.1, Math.min(4, editableRect.width / basePageWidth))
+          : fallbackScale;
+      const scrollEl = scrollContainerRef?.current ?? editor.api.dom.scroll();
+      const clipRect = scrollEl?.getBoundingClientRect() ?? rootRect;
+      const clipTopPx = Math.max(clipRect.top, rootRect.top);
+      const clipBottomPx =
+        rootRect.height > 0
+          ? Math.min(clipRect.bottom, rootRect.bottom)
+          : clipRect.bottom;
+      let pageIndex = 0;
+      let bestOverlap = Number.NEGATIVE_INFINITY;
+
+      layout.pages.forEach((page, idx) => {
+        const top = editableRect.top + page.top * nextScale;
+        const overlap =
+          Math.min(top + page.height * nextScale, clipBottomPx) -
+          Math.max(top, clipTopPx);
+
+        if (overlap > bestOverlap + 0.5) {
+          bestOverlap = overlap;
+          pageIndex = idx;
+        }
+      });
+
+      const page = layout.pages[pageIndex];
+      const next: VerticalGeometry = {
+        clipHeight: Math.max(0, clipBottomPx - clipTopPx),
+        clipTop: clipTopPx - rootRect.top,
+        pageIndex,
+        pageTop: editableRect.top + (page?.top ?? 0) * nextScale - rootRect.top,
+        rootLeft: rootRect.left,
+        rootTop: rootRect.top,
+        scale: nextScale,
+      };
+
+      setGeometry((prev) =>
+        prev &&
+        prev.pageIndex === next.pageIndex &&
+        Math.abs(prev.scale - next.scale) < 1e-4 &&
+        Math.abs(prev.pageTop - next.pageTop) < 0.5 &&
+        Math.abs(prev.clipTop - next.clipTop) < 0.5 &&
+        Math.abs(prev.clipHeight - next.clipHeight) < 0.5 &&
+        Math.abs(prev.rootLeft - next.rootLeft) < 0.5 &&
+        Math.abs(prev.rootTop - next.rootTop) < 0.5
+          ? prev
+          : next
+      );
+    };
+
+    let rafId: number | null = null;
+    const scheduleMeasure = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+
+    measure();
+
+    const unsubscribe = subscribeRulerObservers({
+      bar: rootRef.current,
+      editable: editor.api.dom.editable(),
+      measure,
+      scheduleMeasure,
+      scrollContainer:
+        scrollContainerRef?.current ?? editor.api.dom.scroll() ?? null,
+    });
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      unsubscribe();
+    };
+  }, [editor, layout, scrollContainerRef, zoomProp]);
+
+  React.useEffect(
+    () => () => {
+      cleanupDragRef.current?.();
+    },
+    []
+  );
+
+  const page =
+    layout && layout.pages.length > 0
+      ? (layout.pages[
+          Math.min(geometry?.pageIndex ?? 0, layout.pages.length - 1)
+        ] ?? null)
+      : null;
+
+  if (!layout || !page || !paginationInstalled) return null;
+
+  const scale = geometry?.scale ?? 1;
+  const pageHeightPx = page.height;
+  const topMarginPx = page.contentRect.top;
+  const bottomMarginPx = Math.max(
+    0,
+    page.height - (page.contentRect.top + page.contentRect.height)
+  );
+  const shownTop = drag?.handle === 'top-margin' ? drag.marginPx : topMarginPx;
+  const shownBottom =
+    drag?.handle === 'bottom-margin' ? drag.marginPx : bottomMarginPx;
+  const ticks = buildRulerTicks(pageHeightPx, shownTop, unit);
+  const majorPx = unit === 'cm' ? RULER_PX_PER_CM : RULER_PX_PER_INCH;
+
+  const clampMargin = (handle: VerticalHandle, rawPx: number, free = false) =>
+    clampRulerMarginPx({
+      free,
+      minContentWidthPx: minContentHeightPx,
+      otherMarginPx: handle === 'top-margin' ? bottomMarginPx : topMarginPx,
+      pageWidthPx: pageHeightPx,
+      rawPx,
+      snapPx,
+    });
+
+  const commit = (handle: VerticalHandle, nextPx: number) => {
+    const current = handle === 'top-margin' ? topMarginPx : bottomMarginPx;
+
+    if (readOnly || Math.abs(nextPx - current) <= 0.01) return;
+    commitPageMargin(
+      editor,
+      page.sectionIndex,
+      handle === 'top-margin' ? 'top' : 'bottom',
+      nextPx
+    );
+  };
+
+  const beginDrag = (
+    handle: VerticalHandle,
+    event: React.PointerEvent<HTMLElement>
+  ) => {
+    if (readOnly || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Synthetic pointer events in unit tests do not register active pointers.
+    }
+
+    cleanupDragRef.current?.();
+
+    const startClientY = event.clientY;
+    const startPx = handle === 'top-margin' ? topMarginPx : bottomMarginPx;
+    const direction = handle === 'top-margin' ? 1 : -1;
+    const compute = (clientY: number, free: boolean) => {
+      const marginPx = clampMargin(
+        handle,
+        startPx + (direction * (clientY - startClientY)) / scale,
+        free
+      );
+
+      return {
+        handle,
+        marginPx,
+        readout: `${getVerticalHandleLabel(handle)}: ${formatRulerMeasurement(marginPx, unit)}`,
+      };
+    };
+    let latest = compute(startClientY, event.altKey);
+
+    setDrag(latest);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      latest = compute(moveEvent.clientY, moveEvent.altKey);
+      setDrag(latest);
+    };
+    const finish = (shouldCommit: boolean) => {
+      cleanup();
+      setDrag(null);
+      if (shouldCommit) commit(handle, latest.marginPx);
+    };
+    const onPointerUp = (upEvent: PointerEvent) => {
+      latest = compute(upEvent.clientY, upEvent.altKey);
+      finish(true);
+    };
+    const onPointerCancel = () => finish(false);
+    const onKeyDown = (keyEvent: KeyboardEvent) => {
+      if (keyEvent.key === 'Escape') {
+        keyEvent.preventDefault();
+        finish(false);
+      }
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      if (cleanupDragRef.current === cleanup) cleanupDragRef.current = null;
+    };
+
+    cleanupDragRef.current = cleanup;
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
+  };
+
+  const handleKeyDown = (
+    handle: VerticalHandle,
+    event: React.KeyboardEvent<HTMLElement>
+  ) => {
+    if (event.key === 'Escape') {
+      if (drag) return;
+      event.preventDefault();
+      focusEditorFromRuler(editor, event.currentTarget);
+      return;
+    }
+    if (readOnly) return;
+
+    const deltaPx = getRulerKeyDeltaPx(event, {
+      axis: 'y',
+      extentPx: pageHeightPx,
+      majorPx,
+      stepPx: snapPx,
+      valueDirection: handle === 'top-margin' ? 1 : -1,
+    });
+
+    if (deltaPx === null) return;
+    event.preventDefault();
+    const current = handle === 'top-margin' ? topMarginPx : bottomMarginPx;
+
+    commit(
+      handle,
+      clampMargin(
+        handle,
+        current + (handle === 'top-margin' ? deltaPx : -deltaPx)
+      )
+    );
+  };
+
+  const handleSlider = (handle: VerticalHandle) => {
+    const valuePx = handle === 'top-margin' ? shownTop : shownBottom;
+    const otherPx = handle === 'top-margin' ? shownBottom : shownTop;
+    const edgePx =
+      handle === 'top-margin' ? shownTop : pageHeightPx - shownBottom;
+
+    return (
+      <div
+        aria-disabled={readOnly || undefined}
+        aria-label={getVerticalHandleLabel(handle)}
+        aria-orientation="vertical"
+        aria-valuemax={Math.round(
+          Math.max(0, pageHeightPx - otherPx - minContentHeightPx)
+        )}
+        aria-valuemin={0}
+        aria-valuenow={Math.round(valuePx)}
+        aria-valuetext={formatRulerMeasurement(valuePx, unit)}
+        className={cn(
+          'group absolute inset-x-0 z-20 flex h-2.5 -translate-y-1/2 items-center outline-none',
+          readOnly ? 'cursor-default' : 'cursor-ns-resize'
+        )}
+        data-ruler-handle={handle}
+        data-slot="page-vertical-ruler-handle"
+        data-state={drag?.handle === handle ? 'dragging' : 'idle'}
+        onKeyDown={(event) => handleKeyDown(handle, event)}
+        onMouseDown={(event) => event.preventDefault()}
+        onPointerDown={(event) => beginDrag(handle, event)}
+        role="slider"
+        style={{ top: `${edgePx * scale}px` }}
+        tabIndex={readOnly ? -1 : 0}
+        title={`${getVerticalHandleLabel(handle)} (${formatRulerMeasurement(valuePx, unit)})`}
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'h-px w-full bg-border transition-colors group-hover:bg-primary group-focus-visible:h-0.5 group-focus-visible:bg-ring',
+            drag?.handle === handle && 'bg-primary'
+          )}
+        />
+      </div>
+    );
+  };
+
+  const guideViewportY =
+    drag && geometry
+      ? geometry.rootTop +
+        geometry.pageTop +
+        (drag.handle === 'top-margin'
+          ? drag.marginPx
+          : pageHeightPx - drag.marginPx) *
+          scale
+      : null;
+
+  return (
+    <div
+      aria-label="Vertical page ruler"
+      className={cn(
+        'pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-5 select-none md:flex print:hidden',
+        className
+      )}
+      data-ruler-dragging={drag?.handle}
+      data-ruler-unit={unit}
+      data-slot="page-vertical-ruler"
+      ref={rootRef}
+      role="region"
+    >
+      <div
+        className="absolute inset-x-0 overflow-hidden"
+        data-slot="page-vertical-ruler-viewport"
+        style={
+          geometry
+            ? {
+                height: `${geometry.clipHeight}px`,
+                top: `${geometry.clipTop}px`,
+              }
+            : { inset: 0 }
+        }
+      >
+        <div
+          className="pointer-events-auto absolute inset-x-0 border-r border-border/80 bg-background dark:bg-card"
+          data-slot="page-vertical-ruler-track"
+          style={{
+            height: `${pageHeightPx * scale}px`,
+            top: `${(geometry?.pageTop ?? 0) - (geometry?.clipTop ?? 0)}px`,
+          }}
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 bg-muted/80 dark:bg-muted/45"
+            data-slot="page-vertical-ruler-top-margin-zone"
+            style={{ height: `${shownTop * scale}px` }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 bg-muted/80 dark:bg-muted/45"
+            data-slot="page-vertical-ruler-bottom-margin-zone"
+            style={{ height: `${shownBottom * scale}px` }}
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            data-slot="page-vertical-ruler-ticks"
+          >
+            {ticks.map((tick, index) => (
+              <div
+                key={`${tick.kind}-${index}`}
+                className="absolute right-0 -translate-y-1/2"
+                style={{ top: `${tick.xPx * scale}px` }}
+              >
+                {tick.label && (
+                  <span className="absolute top-1/2 right-[11px] -translate-y-1/2 text-[9px] leading-none font-medium text-muted-foreground tabular-nums">
+                    {tick.label}
+                  </span>
+                )}
+                <div
+                  className={cn(
+                    'h-px bg-border/90',
+                    tick.kind === 'major'
+                      ? 'w-2 bg-muted-foreground/45'
+                      : tick.kind === 'half'
+                        ? 'w-1.5 bg-muted-foreground/35'
+                        : 'w-1'
+                  )}
+                />
+              </div>
+            ))}
+          </div>
+          {handleSlider('top-margin')}
+          {handleSlider('bottom-margin')}
+        </div>
+      </div>
+
+      {drag &&
+        guideViewportY !== null &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed right-0 z-50"
+            data-ruler-guide={drag.handle}
+            data-slot="page-vertical-ruler-guide"
+            style={{
+              left: `${geometry?.rootLeft ?? 0}px`,
+              top: `${guideViewportY}px`,
+            }}
+          >
+            <div className="h-px w-full border-t border-dashed border-primary/80" />
+            <div
+              className="absolute top-2 left-6 rounded-md border border-border bg-popover px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap text-popover-foreground tabular-nums shadow-sm"
+              data-slot="page-vertical-ruler-readout"
+            >
+              {drag.readout}
             </div>
           </div>,
           document.body

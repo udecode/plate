@@ -13,6 +13,8 @@ import type { PageSettings } from '../../../pagination';
 import { throwIfDocxAborted } from '../../internal/abort';
 import { writeDocxPackage } from '../../internal/docxPackage';
 import {
+  type PageLineNumbersConfig,
+  type PageWatermarkConfig,
   PX_TO_TWIPS,
   resolveDocxSectionsFromPageSettings,
   type ResolvedDocxSection,
@@ -174,6 +176,93 @@ const DEFAULT_MARGINS: ResolvedMargins = {
 const pixelToEmu = (px: number) => Math.round(px * 9525);
 const twipToEmu = (twip: number) => Math.round(twip * 635);
 const pixelToTwip = (px: number) => Math.round(px * 15);
+
+// Word's built-in text-watermark shape type (`o:spt="136"`, WordArt plain text).
+const WATERMARK_SHAPETYPE_XML =
+  '<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e">' +
+  '<v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/>' +
+  '<v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/>' +
+  '<v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/><v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/>' +
+  '<v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas>' +
+  '<v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/>' +
+  '<v:textpath on="t" fitshape="t"/><v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>' +
+  '<o:lock v:ext="edit" text="t" shapetype="t"/></v:shapetype>';
+
+/** Prefix Word gives text-watermark shapes; import keys on it. */
+const DOCX_WATERMARK_SHAPE_PREFIX = 'PowerPlusWaterMarkObject';
+
+const isActiveWatermark = (
+  watermark: PageWatermarkConfig | undefined
+): watermark is PageWatermarkConfig =>
+  Boolean(watermark?.enabled && watermark.text.trim());
+
+const buildWatermarkParagraphXml = (
+  watermark: PageWatermarkConfig,
+  shapeIndex: number
+): XmlRaw => {
+  const text = watermark.text.trim();
+  const fill = parseCssColorToHex(watermark.color) ?? 'C0C0C0';
+  const opacity = Number.isFinite(watermark.opacity)
+    ? Math.min(1, Math.max(0.05, watermark.opacity))
+    : 0.5;
+  const rotation =
+    watermark.layout === 'banner' || !Number.isFinite(watermark.angleDeg)
+      ? 0
+      : ((Math.round(watermark.angleDeg) % 360) + 360) % 360;
+  const widthPt = 468;
+  const heightPt = Math.round(
+    Math.min(180, Math.max(48, (widthPt / Math.max(1, text.length)) * 1.8))
+  );
+
+  return el('w:p', undefined, [
+    el('w:pPr', undefined, [
+      el('w:spacing', { 'w:after': '0', 'w:before': '0' }),
+    ]),
+    el('w:r', undefined, [
+      el('w:rPr', undefined, [el('w:noProof')]),
+      el('w:pict', undefined, [
+        raw(WATERMARK_SHAPETYPE_XML),
+        el(
+          'v:shape',
+          {
+            fillcolor: `#${fill}`,
+            id: `${DOCX_WATERMARK_SHAPE_PREFIX}${shapeIndex}`,
+            'o:allowincell': 'f',
+            'o:spid': `_x0000_s${2048 + shapeIndex}`,
+            stroked: 'f',
+            style: `position:absolute;margin-left:0;margin-top:0;width:${widthPt}pt;height:${heightPt}pt;rotation:${rotation};z-index:-251657216;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:center;mso-position-vertical-relative:margin`,
+            type: '#_x0000_t136',
+          },
+          [
+            el('v:fill', {
+              opacity: String(Math.round(opacity * 1000) / 1000),
+            }),
+            el('v:textpath', {
+              string: text,
+              style: 'font-family:"Calibri";font-size:1pt',
+            }),
+            el('w10:wrap', { anchorx: 'margin', anchory: 'margin' }),
+          ]
+        ),
+      ]),
+    ]),
+  ]);
+};
+
+const buildLineNumbersXml = (
+  lineNumbers: PageLineNumbersConfig | undefined
+): XmlRaw | null => {
+  if (!lineNumbers?.enabled) return null;
+  const step = Math.max(1, Math.min(100, Math.round(lineNumbers.step) || 1));
+  const start = Math.max(1, Math.round(lineNumbers.start) || 1);
+
+  // Word stores the starting line number zero-based (`w:start="0"` displays 1).
+  return el('w:lnNumType', {
+    'w:countBy': step,
+    'w:restart': lineNumbers.restart,
+    ...(start > 1 ? { 'w:start': start - 1 } : {}),
+  });
+};
 const pointToEighthPt = (pt: number) => Math.round(pt * 8);
 
 const narrowedWidth = (width: number, less: number) =>
@@ -814,6 +903,7 @@ export type BuildOoxmlIdSeeds = Readonly<{
 export type BuildOoxmlOptions = Readonly<{
   fontFamily?: string;
   idSeeds?: BuildOoxmlIdSeeds;
+  lineNumbers?: PageLineNumbersConfig;
   margins?: Margins;
   orientation?: 'landscape' | 'portrait';
   pageNumber?: boolean;
@@ -823,6 +913,7 @@ export type BuildOoxmlOptions = Readonly<{
   skipReviewPart?: boolean;
   styles?: DocxExportStyles;
   title?: string;
+  watermark?: PageWatermarkConfig;
 }>;
 
 export type BuiltOoxmlPackage = Readonly<{
@@ -2223,6 +2314,20 @@ export const buildOoxmlPackage = (
           }),
         ]),
         el('w:shd', { 'w:fill': codeBg, 'w:val': 'clear' })
+      );
+    }
+    if (block.tabStops && block.tabStops.length > 0) {
+      pPrChildren.push(
+        el(
+          'w:tabs',
+          undefined,
+          block.tabStops.map((stop) =>
+            el('w:tab', {
+              'w:val': stop.alignment,
+              'w:pos': pixelToTwip(stop.positionPx),
+            })
+          )
+        )
       );
     }
 
@@ -4155,6 +4260,10 @@ export const buildOoxmlPackage = (
   let nextFooterIndex = options.pageNumber ? 2 : 1;
   const hasEvenHeaderOrFooter = Boolean(options.pageSettings?.differentOddEven);
 
+  const activeWatermark = isActiveWatermark(options.watermark)
+    ? options.watermark
+    : undefined;
+  let watermarkShapeCount = 0;
   const buildHeaderFooterXml = (
     rootTag: 'w:ftr' | 'w:hdr',
     partFileName: string,
@@ -4166,6 +4275,14 @@ export const buildOoxmlPackage = (
       maximumWidth: sectionWidthTwips,
       relTarget: partFileName,
     });
+
+    // Word draws a watermark from every header part, so each one carries it.
+    if (rootTag === 'w:hdr' && activeWatermark) {
+      watermarkShapeCount += 1;
+      storyBlocksXml.unshift(
+        buildWatermarkParagraphXml(activeWatermark, watermarkShapeCount)
+      );
+    }
 
     return xmlDocument(
       el(
@@ -4235,6 +4352,33 @@ export const buildOoxmlPackage = (
     return relId;
   };
 
+  let watermarkHeaderRelId: string | undefined;
+  const ensureWatermarkHeaderRelId = (
+    sectionWidthTwips: number
+  ): string | undefined => {
+    if (!activeWatermark) return undefined;
+    if (watermarkHeaderRelId) return watermarkHeaderRelId;
+    const partFileName = 'headerWatermark.xml';
+
+    headerFooterParts.set(
+      `word/${partFileName}`,
+      buildHeaderFooterXml('w:hdr', partFileName, [], sectionWidthTwips)
+    );
+    watermarkHeaderRelId = addRel(
+      'document',
+      NS.headers,
+      partFileName,
+      'Internal'
+    );
+    extraOverrides.push({
+      contentType:
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml',
+      partName: `/word/${partFileName}`,
+    });
+
+    return watermarkHeaderRelId;
+  };
+
   const buildSectionPrXml = (section: ResolvedDocxSection): XmlRaw => {
     const sectionContentWidth = Math.max(
       MIN_NARROWED_WIDTH,
@@ -4246,31 +4390,36 @@ export const buildOoxmlPackage = (
     for (const slot of ['default', 'first', 'even'] as const) {
       const hRoot = section.headerRoots?.[slot];
 
-      if (hRoot) {
-        const relId = ensureStoryHeaderFooterRel(
-          'header',
-          hRoot,
-          sectionContentWidth
-        );
+      const slotShown =
+        slot === 'default' ||
+        (slot === 'first' && section.differentFirstPage) ||
+        (slot === 'even' && hasEvenHeaderOrFooter);
+      const relId = hRoot
+        ? ensureStoryHeaderFooterRel('header', hRoot, sectionContentWidth)
+        : slotShown
+          ? ensureWatermarkHeaderRelId(sectionContentWidth)
+          : undefined;
 
-        if (relId) {
-          headerRefs.push(
-            el('w:headerReference', { 'r:id': relId, 'w:type': slot })
-          );
-        }
+      if (relId) {
+        headerRefs.push(
+          el('w:headerReference', { 'r:id': relId, 'w:type': slot })
+        );
       }
       const fRoot = section.footerRoots?.[slot];
 
       if (fRoot) {
-        const relId = ensureStoryHeaderFooterRel(
+        const storyFooterRelId = ensureStoryHeaderFooterRel(
           'footer',
           fRoot,
           sectionContentWidth
         );
 
-        if (relId) {
+        if (storyFooterRelId) {
           footerRefs.push(
-            el('w:footerReference', { 'r:id': relId, 'w:type': slot })
+            el('w:footerReference', {
+              'r:id': storyFooterRelId,
+              'w:type': slot,
+            })
           );
         }
       }
@@ -4308,6 +4457,7 @@ export const buildOoxmlPackage = (
         'w:right': section.margins.right,
         'w:top': section.margins.top,
       }),
+      buildLineNumbersXml(options.lineNumbers),
       section.pageNumbering?.startAt !== undefined
         ? el('w:pgNumType', { 'w:start': section.pageNumbering.startAt })
         : null,
@@ -4458,7 +4608,17 @@ export const buildOoxmlPackage = (
       bodyChildMainBlockIndices.push(...nextMainBlockIndices);
     }
   } else {
+    const watermarkRelId = ensureWatermarkHeaderRelId(
+      pageWidth - margins.left - margins.right
+    );
+
     sectPr = el('w:sectPr', undefined, [
+      watermarkRelId
+        ? el('w:headerReference', {
+            'r:id': watermarkRelId,
+            'w:type': 'default',
+          })
+        : null,
       ensureGeneratedFooterRelId()
         ? el('w:footerReference', {
             'r:id': ensureGeneratedFooterRelId(),
@@ -4479,6 +4639,7 @@ export const buildOoxmlPackage = (
         'w:right': margins.right,
         'w:top': margins.top,
       }),
+      buildLineNumbersXml(options.lineNumbers),
     ]);
   }
 

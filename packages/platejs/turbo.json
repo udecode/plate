@@ -4477,7 +4477,6 @@
       "cache": true,
       "dependsOn": [
         "plitejs#source-hash:partition:react-virtualized",
-        "source-hash:partition:react-core",
         "source-hash:tsconfig"
       ],
       "inputs": [

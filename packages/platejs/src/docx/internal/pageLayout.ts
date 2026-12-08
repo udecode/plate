@@ -1,7 +1,10 @@
 import type { EditorDocumentValue } from '../../core';
 import {
+  normalizeWatermarkConfig,
   PAGE_CHROME_SECTION_BREAK_TYPE,
   type PageChromeNodeLike,
+  type PageLineNumbersConfig,
+  type PageWatermarkConfig,
   projectPageSettingsFromNodes,
 } from '../../page-chrome';
 import {
@@ -21,6 +24,12 @@ import {
   pageSettingsCodec,
 } from '../../pagination';
 import { xmlChildElements, xmlGetAttribute, type XmlElement } from './xmlTree';
+
+export {
+  normalizeWatermarkConfig,
+  type PageLineNumbersConfig,
+  type PageWatermarkConfig,
+};
 
 export const PX_TO_TWIPS = 15;
 const A4_WIDTH_PX = 794;
@@ -61,6 +70,7 @@ export type ParsedWordSection = Readonly<{
   footerParts: Readonly<{ default?: string; even?: string; first?: string }>;
   hasSectPrChange: boolean;
   headerParts: Readonly<{ default?: string; even?: string; first?: string }>;
+  lineNumbers?: PageLineNumbersConfig;
   margins: PageMargins;
   orientation: PageOrientation;
   pageNumbering?: PageNumbering;
@@ -433,6 +443,32 @@ const matchesDimensions = (
     Math.abs(hPx - targetW) <= PRESET_TOLERANCE_PX);
 
 /** Parse one Word `<w:sectPr>` element into normalized layout metrics and part targets. */
+const readWordLineNumbers = (
+  lnNumType: XmlElement | undefined
+): PageLineNumbersConfig | undefined => {
+  if (!lnNumType) return undefined;
+  const countBy = Number.parseInt(wordAttr(lnNumType, 'countBy') ?? '1', 10);
+  // Word stores the starting line number zero-based (`w:start="0"` displays 1).
+  const start = Number.parseInt(wordAttr(lnNumType, 'start') ?? '0', 10);
+  const restartRaw = wordAttr(lnNumType, 'restart');
+
+  return {
+    enabled: true,
+    restart:
+      restartRaw === 'continuous' || restartRaw === 'newSection'
+        ? restartRaw
+        : 'newPage',
+    start:
+      Number.isSafeInteger(start) && start >= 0
+        ? Math.min(start + 1, 99_999)
+        : 1,
+    step:
+      Number.isSafeInteger(countBy) && countBy >= 1
+        ? Math.min(countBy, 100)
+        : 1,
+  };
+};
+
 export const parseWordSectionProperties = (
   sectPr: XmlElement,
   relTargetById: ReadonlyMap<string, string>,
@@ -547,13 +583,7 @@ export const parseWordSectionProperties = (
       message: 'DOCX section page borders were omitted.',
     });
   }
-  if (findWordChild(sectPr, 'lnNumType')) {
-    unsupportedFeatures.push({
-      feature: 'line-numbering',
-      lossy: false,
-      message: 'DOCX section line numbering was omitted.',
-    });
-  }
+  const lineNumbers = readWordLineNumbers(findWordChild(sectPr, 'lnNumType'));
   const pgNumType = findWordChild(sectPr, 'pgNumType');
   const pgNumStartRaw = wordAttr(pgNumType, 'start');
   const pgNumStart =
@@ -624,6 +654,7 @@ export const parseWordSectionProperties = (
     footerParts,
     hasSectPrChange,
     headerParts,
+    ...(lineNumbers ? { lineNumbers } : {}),
     margins,
     orientation,
     ...(pageNumbering ? { pageNumbering } : {}),

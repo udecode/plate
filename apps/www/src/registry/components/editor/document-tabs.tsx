@@ -8,6 +8,7 @@ import {
   DownloadIcon,
   FileCodeIcon,
   FileTextIcon,
+  OutdentIcon,
   Link2Icon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -15,6 +16,7 @@ import {
   ScissorsIcon,
   SquareSplitHorizontal,
   Trash2Icon,
+  XIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue, Value } from 'platejs';
 import { BaseDetailsPlugin } from 'platejs/details';
@@ -876,8 +878,8 @@ export function DocumentTabsWorkspace({
           className={cn(
             'group flex h-8 items-center gap-1 rounded-md pr-1 text-sm transition-colors',
             isActive
-              ? 'bg-background font-medium text-foreground shadow-xs ring-1 ring-border/70 dark:bg-accent dark:ring-0'
-              : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+              ? 'bg-accent font-medium text-accent-foreground'
+              : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
           )}
           data-active={isActive ? 'true' : undefined}
           data-nesting-level={node.nestingLevel}
@@ -969,13 +971,17 @@ export function DocumentTabsWorkspace({
             <DropdownMenuTrigger>
               <button
                 aria-label={`Tab actions for ${node.title}`}
-                className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100"
+                className={cn(
+                  'extend-touch-target flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(pointer:coarse)]:opacity-100',
+                  isActive ? 'opacity-70 hover:opacity-100' : 'opacity-0'
+                )}
+                data-slot="document-tab-actions"
                 type="button"
               >
                 <MoreHorizontalIcon className="size-3.5" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
+            <DropdownMenuContent align="start" className="w-52">
               {canAddSubtab && (
                 <DropdownMenuItem onClick={() => handleAddTab(node.tabId)}>
                   <PlusIcon className="mr-2 size-3.5" />
@@ -983,9 +989,15 @@ export function DocumentTabsWorkspace({
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem
+                finalFocus={false}
                 onClick={() => {
-                  setRenamingId(node.tabId);
-                  setRenameDraft(node.title);
+                  // Mount the rename field only after the menu has closed, or
+                  // the menu's focus handling pulls focus back and the field
+                  // commits on blur before the user types.
+                  window.setTimeout(() => {
+                    setRenamingId(node.tabId);
+                    setRenameDraft(node.title);
+                  }, 0);
                 }}
               >
                 <PencilIcon className="mr-2 size-3.5" />
@@ -1002,7 +1014,7 @@ export function DocumentTabsWorkspace({
               </DropdownMenuItem>
               <DropdownMenuItem onClick={() => void handleCopyLink(node.tabId)}>
                 <Link2Icon className="mr-2 size-3.5" />
-                Copy link
+                Copy link to tab
               </DropdownMenuItem>
               {canOutdent && (
                 <DropdownMenuItem
@@ -1016,6 +1028,7 @@ export function DocumentTabsWorkspace({
                     });
                   }}
                 >
+                  <OutdentIcon className="mr-2 size-3.5" />
                   Promote up one level
                 </DropdownMenuItem>
               )}
@@ -1023,11 +1036,21 @@ export function DocumentTabsWorkspace({
               <DropdownMenuLabel className="text-[11px] font-normal text-muted-foreground">
                 Tab icon
               </DropdownMenuLabel>
-              <div className="flex flex-wrap gap-1 px-2 py-1">
+              <div
+                aria-label="Tab icon"
+                className="grid grid-cols-8 gap-0.5 px-1.5 pb-1"
+                data-slot="document-tab-icon-grid"
+                role="group"
+              >
                 {QUICK_EMOJIS.map((emoji) => (
                   <button
                     key={emoji}
-                    className="rounded p-1 text-xs hover:bg-accent"
+                    aria-label={`Set tab icon ${emoji}`}
+                    aria-pressed={node.iconEmoji === emoji}
+                    className={cn(
+                      'flex size-6 items-center justify-center rounded-md text-sm outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring',
+                      node.iconEmoji === emoji && 'bg-accent ring-1 ring-border'
+                    )}
                     onClick={() => setDocumentTabIcon(model, node.tabId, emoji)}
                     type="button"
                   >
@@ -1035,6 +1058,16 @@ export function DocumentTabsWorkspace({
                   </button>
                 ))}
               </div>
+              {node.iconEmoji && (
+                <DropdownMenuItem
+                  onClick={() =>
+                    setDocumentTabIcon(model, node.tabId, undefined)
+                  }
+                >
+                  <XIcon className="mr-2 size-3.5" />
+                  Clear icon
+                </DropdownMenuItem>
+              )}
               {node.tabId !== 'main' && (
                 <>
                   <DropdownMenuSeparator />
@@ -1090,7 +1123,15 @@ export function DocumentTabsWorkspace({
           )}
 
         {hasChildren && !isCollapsed && (
-          <div className="space-y-0.5">
+          <div
+            className="relative space-y-0.5 before:pointer-events-none before:absolute before:inset-y-0.5 before:left-(--tab-rail-left) before:w-px before:bg-border/70"
+            data-slot="document-tab-children"
+            style={
+              {
+                '--tab-rail-left': `${14 + node.nestingLevel * 14}px`,
+              } as React.CSSProperties
+            }
+          >
             {node.children.map((child) => renderTreeNode(child))}
           </div>
         )}
@@ -1379,7 +1420,7 @@ export function DocumentTabsWorkspace({
                 </div>
               </div>
 
-              <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+              <div className="flex-1 space-y-0.5 overflow-y-auto overscroll-contain px-2 pb-3">
                 {extracted.tree.map((node) => renderTreeNode(node))}
               </div>
             </aside>

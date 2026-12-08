@@ -53,6 +53,11 @@ import {
   isPositiveSafeInteger,
   toIndentLevel,
 } from './indentLevel.internal';
+import {
+  applyParagraphTabStops,
+  isParagraphTabStops,
+  TAB_STOPS_DOCX_MAPPING,
+} from './paragraphTabStops';
 
 /** Options for increasing, decreasing, setting, or clearing block indentation. */
 export type IndentChangeOptions = {
@@ -119,7 +124,13 @@ const resolveOffsetPx = (offset = 24, unit = 'px'): number =>
 const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
   contributions: [
     formatting.of({
-      block: ['indent', 'indentStart', 'indentEnd', 'firstLineIndent'],
+      block: [
+        'indent',
+        'indentStart',
+        'indentEnd',
+        'firstLineIndent',
+        'tabStops',
+      ],
     }),
   ],
   initialState,
@@ -161,6 +172,17 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
       indentStart: schema.elementProperty(
         property.number({
           validate: isPositiveIndentPx,
+          validationVersion: 1,
+        }),
+        {
+          landing: 'rebase',
+          target: target.types(targetElementTypes),
+          typeChange: 'preserve-if-allowed',
+        }
+      ),
+      tabStops: schema.elementProperty(
+        property.json({
+          validate: isParagraphTabStops,
           validationVersion: 1,
         }),
         {
@@ -620,6 +642,27 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
       return true;
     };
 
+    const setTabStops = (
+      stops: unknown,
+      options: IndentChangeOptions = {}
+    ): boolean => {
+      const root = resolveTargetRoot(
+        options.at,
+        tx.view.root(),
+        tx.selection()
+      );
+
+      return applyParagraphTabStops(readEntries(options), stops, {
+        getTabStops: (node) => node.tabStops,
+        isElement: ElementApi.isElement,
+        isWritable: (path) =>
+          !hasNonWritableBlock(editor, path, root, { descendants: true }),
+        keyOf: (node) => tx.key(node),
+        set: (key, tabStops) => tx.nodes.set({ tabStops }, { at: key }),
+        unset: (key) => tx.nodes.unset('tabStops', { at: key }),
+      });
+    };
+
     return {
       clear: txLocate(locateAt(0), clear),
       decrease: txLocate(locateAt(0), (options?: IndentChangeOptions) =>
@@ -630,6 +673,8 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
       ),
       set: txLocate(locateAt(1), set),
       setParagraphIndent: txLocate(locateAt(1), setParagraphIndent),
+      /** Replaces custom tab stops on the target blocks; an empty list removes them. */
+      setTabStops: txLocate(locateAt(1), setTabStops),
     };
   },
   formats: ({ defineFormats }) =>
@@ -721,6 +766,7 @@ const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
               : null,
           property: 'firstLineIndent',
         },
+        TAB_STOPS_DOCX_MAPPING,
       ],
       html: {
         decode: ({ element, pluginState, preserve, registry }) =>

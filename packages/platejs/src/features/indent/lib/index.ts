@@ -3,3 +3,4 @@
  */
 
 export * from './BaseIndentPlugin';
+export * from './paragraphTabStops';

@@ -43,6 +43,12 @@ export type DocxBorder = Readonly<{
   style?: 'dashed' | 'dotted' | 'double' | 'none' | 'single';
 }>;
 
+/** Paragraph tab stop in CSS pixels from the paragraph's leading content edge (`w:tabs/w:tab`). */
+export type DocxTabStop = Readonly<{
+  alignment: 'center' | 'left' | 'right';
+  positionPx: number;
+}>;
+
 /** Paragraph-level properties produced by element-property DOCX mappings. */
 export type DocxBlockProps = Readonly<{
   /** Horizontal paragraph alignment. */
@@ -67,6 +73,8 @@ export type DocxBlockProps = Readonly<{
   spaceAfterPx?: number;
   /** Vertical spacing before the paragraph in CSS pixels (`px`, `w:spacing/@w:before`). */
   spaceBeforePx?: number;
+  /** Custom paragraph tab stops (`w:tabs`), sorted by position. */
+  tabStops?: readonly DocxTabStop[];
   /** Control widow/orphan lines (`w:widowControl`; `false` emits `w:val="0"`). */
   widowControl?: boolean;
 }>;
@@ -248,6 +256,8 @@ export type DocxBlock =
         | 'Heading6'
         | 'Normal'
         | 'Quote';
+      /** Custom paragraph tab stops (`w:tabs`), sorted by position. */
+      tabStops?: readonly DocxTabStop[];
       /** Control widow/orphan lines (`w:widowControl`; `false` emits `w:val="0"`). */
       widowControl?: boolean;
     }>
@@ -354,6 +364,7 @@ export type DocxImportBlockProps = Readonly<{
   pageBreakBefore?: boolean;
   spaceAfterPx?: number;
   spaceBeforePx?: number;
+  tabStops?: readonly DocxTabStop[];
   widowControl?: boolean;
 }>;
 

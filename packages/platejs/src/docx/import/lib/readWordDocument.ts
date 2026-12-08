@@ -5,6 +5,7 @@ import type {
   DocxImportBlockProps,
   DocxImportListInfo,
   DocxRunMarks,
+  DocxTabStop,
   DocxTableCell,
 } from '../../../lib/plugin';
 import {
@@ -630,16 +631,49 @@ const readWordOnOff = (
   return undefined;
 };
 
+const WORD_TAB_ALIGNMENTS = new Map<string, DocxTabStop['alignment']>([
+  ['center', 'center'],
+  ['end', 'right'],
+  ['left', 'left'],
+  ['right', 'right'],
+  ['start', 'left'],
+]);
+
+// Direct `w:tabs` only; `clear`, `bar`, `decimal`, and `num` stops are skipped.
+const readParagraphTabStops = (
+  pPr: XmlElement | undefined
+): readonly DocxTabStop[] => {
+  const tabs = wordChild(pPr, 'tabs');
+
+  if (!tabs) return [];
+  const stops: DocxTabStop[] = [];
+
+  for (const tab of xmlChildElements(tabs)) {
+    if (!isWordElement(tab, 'tab')) continue;
+    const alignment = WORD_TAB_ALIGNMENTS.get(
+      wordAttr(tab, 'val')?.toLowerCase() ?? ''
+    );
+    const pos = Number.parseInt(wordAttr(tab, 'pos') ?? '', 10);
+
+    if (!alignment || !Number.isFinite(pos) || pos < 0) continue;
+    stops.push({ alignment, positionPx: pos / 15 });
+  }
+
+  return stops;
+};
+
 const readParagraphFlowProps = (pPr: XmlElement | undefined) => {
   const keepLines = readWordOnOff(pPr, 'keepLines');
   const keepNext = readWordOnOff(pPr, 'keepNext');
   const pageBreakBefore = readWordOnOff(pPr, 'pageBreakBefore');
+  const tabStops = readParagraphTabStops(pPr);
   const widowControl = readWordOnOff(pPr, 'widowControl');
 
   return {
     ...(keepLines !== undefined ? { keepLines } : {}),
     ...(keepNext !== undefined ? { keepNext } : {}),
     ...(pageBreakBefore !== undefined ? { pageBreakBefore } : {}),
+    ...(tabStops.length > 0 ? { tabStops } : {}),
     ...(widowControl !== undefined ? { widowControl } : {}),
   };
 };

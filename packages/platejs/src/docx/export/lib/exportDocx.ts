@@ -59,6 +59,8 @@ import { readBoundedDocxPackage } from '../../internal/docxPackage';
 import {
   collectPageLayoutStoryRoots,
   hasTopLevelSectionBreakNodes,
+  type PageLineNumbersConfig,
+  type PageWatermarkConfig,
   readDocumentPageSettings,
   resolveDocxPageSettingsForNodes,
 } from '../../internal/pageLayout';
@@ -156,6 +158,11 @@ export type DocxExportOptions = Readonly<{
    * @default 'reject'
    */
   lossPolicy?: 'allow' | 'reject';
+  /**
+   * Legal line numbering written as `w:lnNumType` on every section when
+   * `enabled`. Setting it rebuilds an unchanged `source`.
+   */
+  lineNumbers?: PageLineNumbersConfig;
   /** Page margins in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`). */
   margins?: Margins;
   /** Page orientation. @default 'portrait' */
@@ -189,6 +196,12 @@ export type DocxExportOptions = Readonly<{
   styles?: DocxExportStyles;
   /** Document metadata title. */
   title?: string;
+  /**
+   * Text watermark written as Word's VML watermark shape into every header
+   * part when `enabled` with non-blank `text`, adding a default header where
+   * a section has none. Setting it rebuilds an unchanged `source`.
+   */
+  watermark?: PageWatermarkConfig;
 }>;
 
 /** Options for detached `exportDocx(document, options)` without a live editor. */
@@ -207,6 +220,7 @@ type CapturedOutputOptions = Readonly<{
   getAuthor:
     | ((userId: string) => DocxCommentAuthor | null | undefined)
     | undefined;
+  lineNumbers: PageLineNumbersConfig | undefined;
   lossPolicy: 'allow' | 'reject';
   margins: Margins | undefined;
   orientation: 'landscape' | 'portrait' | undefined;
@@ -217,6 +231,7 @@ type CapturedOutputOptions = Readonly<{
   source: DocxSource | null | undefined;
   styles: DocxExportStyles | undefined;
   title: string | undefined;
+  watermark: PageWatermarkConfig | undefined;
 }>;
 
 const snapshotOutputOptions = (
@@ -227,6 +242,9 @@ const snapshotOutputOptions = (
     blobs: options.blobs,
     fontFamily: options.fontFamily,
     getAuthor: options.getAuthor,
+    lineNumbers: options.lineNumbers?.enabled
+      ? Object.freeze({ ...options.lineNumbers })
+      : undefined,
     lossPolicy: options.lossPolicy ?? 'reject',
     margins:
       options.margins === undefined
@@ -246,6 +264,10 @@ const snapshotOutputOptions = (
         ? undefined
         : cloneEditorJsonValue(options.styles),
     title: options.title,
+    watermark:
+      options.watermark?.enabled && options.watermark.text.trim()
+        ? Object.freeze({ ...options.watermark })
+        : undefined,
   });
 
 const getCompiledElementType = (
@@ -1180,6 +1202,8 @@ const resolveSourceExport = (
     options.margins !== undefined ||
     options.orientation !== undefined ||
     options.pageNumber ||
+    options.lineNumbers?.enabled ||
+    (options.watermark?.enabled && options.watermark.text.trim()) ||
     options.pageSize !== undefined ||
     options.styles !== undefined ||
     options.fontFamily !== undefined
@@ -1649,6 +1673,7 @@ export async function exportDocx(
     try {
       const ooxmlOptions = {
         fontFamily: captured.fontFamily,
+        lineNumbers: captured.lineNumbers,
         margins: captured.margins,
         orientation: captured.orientation,
         pageNumber: captured.pageNumber,
@@ -1657,6 +1682,7 @@ export async function exportDocx(
         signal: captured.signal,
         styles: captured.styles,
         title: captured.title,
+        watermark: captured.watermark,
       };
 
       if (lease) {
@@ -1691,7 +1717,11 @@ export async function exportDocx(
           }
         });
         const hasLayoutOrStoryEdit =
-          hasPageSettingsChange || hasStoryEdit || hasStoryComment;
+          hasPageSettingsChange ||
+          hasStoryEdit ||
+          hasStoryComment ||
+          captured.lineNumbers !== undefined ||
+          captured.watermark !== undefined;
         const canAttemptEnvelope = Boolean(
           lease.envelope &&
           !lease.envelope.isStrict &&

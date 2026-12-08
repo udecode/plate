@@ -80,6 +80,9 @@ import {
 import {
   buildPageSettingsFromWordSections,
   encodeDocumentPageSettingsRecord,
+  normalizeWatermarkConfig,
+  type PageLineNumbersConfig,
+  type PageWatermarkConfig,
   type ParsedWordSection,
   parseWordSectionProperties,
   SHARED_STATE_RECORD_SET,
@@ -262,6 +265,14 @@ type DocxImportFailure = Readonly<{
   ok: false;
 }>;
 
+/** View-level page chrome read from Word section and header markup. */
+export type DocxImportPageChrome = Readonly<{
+  /** Section line numbering (`w:lnNumType`). */
+  lineNumbers?: PageLineNumbersConfig;
+  /** Word text watermark (`PowerPlusWaterMarkObject` header shape). */
+  watermark?: PageWatermarkConfig;
+}>;
+
 type DocxImportSuccess<
   TRetainSource extends boolean,
   V extends Value,
@@ -270,6 +281,8 @@ type DocxImportSuccess<
   diagnostics: readonly DocxWarningDiagnostic[];
   document: EditorDocumentValue<V>;
   ok: true;
+  /** Present when page layout import found line numbering or a watermark. */
+  pageChrome?: DocxImportPageChrome;
 }> &
   (TRetainSource extends true ? Readonly<{ source: DocxSource | null }> : {});
 
@@ -5413,6 +5426,66 @@ const compileDocxImportTarget = <V extends Value>(
   );
 };
 
+const VML_NAMESPACE = 'urn:schemas-microsoft-com:vml';
+const WORD_WATERMARK_SHAPE_PREFIX = 'PowerPlusWaterMarkObject';
+
+const readVmlOpacity = (raw: string | undefined): number | undefined => {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  // VML fixed-point fractions end in `f` and scale by 65536.
+  const value = trimmed.endsWith('f')
+    ? Number.parseFloat(trimmed.slice(0, -1)) / 65_536
+    : Number.parseFloat(trimmed);
+
+  return Number.isFinite(value) ? value : undefined;
+};
+
+const readWordWatermark = (
+  doc: XmlDocument | undefined
+): PageWatermarkConfig | undefined => {
+  if (!doc) return undefined;
+  const shape = xmlElements(doc).find(
+    (element) =>
+      element.uri === VML_NAMESPACE &&
+      element.local === 'shape' &&
+      (xmlGetAttribute(element, 'id') ?? '').startsWith(
+        WORD_WATERMARK_SHAPE_PREFIX
+      )
+  );
+
+  if (!shape) return undefined;
+  const children = xmlChildElements(shape);
+  const textpath = children.find(
+    (child) => child.uri === VML_NAMESPACE && child.local === 'textpath'
+  );
+  const text = xmlGetAttribute(textpath, 'string')?.trim();
+
+  if (!text) return undefined;
+  const fill = children.find(
+    (child) => child.uri === VML_NAMESPACE && child.local === 'fill'
+  );
+  const fillColor = xmlGetAttribute(shape, 'fillcolor')?.trim();
+  const rotationMatch = /(?:^|;)\s*rotation\s*:\s*(-?[\d.]+)/u.exec(
+    xmlGetAttribute(shape, 'style') ?? ''
+  );
+  const rotation = rotationMatch?.[1] ? Number.parseFloat(rotationMatch[1]) : 0;
+  const angleDeg = Number.isFinite(rotation)
+    ? ((((rotation + 180) % 360) + 360) % 360) - 180
+    : 0;
+  const opacity = readVmlOpacity(xmlGetAttribute(fill, 'opacity'));
+
+  return normalizeWatermarkConfig({
+    angleDeg,
+    ...(fillColor && /^#[\da-f]{6}$/iu.test(fillColor)
+      ? { color: fillColor.toLowerCase() }
+      : {}),
+    enabled: true,
+    layout: angleDeg === 0 ? 'banner' : 'diagonal',
+    ...(opacity !== undefined ? { opacity } : {}),
+    text,
+  });
+};
+
 const parseOptionalXml = (
   entries: ReadonlyMap<string, Uint8Array>,
   part: string | undefined
@@ -7113,6 +7186,7 @@ const importBoundedDocx = async <V extends Value>(
   // Decode multi-section page layout (`w:sectPr`) and editable header/footer stories
   // into `layout.page` + named `roots` when `BasePaginationPlugin` / `PaginationPlugin` is installed.
   const decodedHeaderFooterParts = new Set<string>();
+  let importedPageChrome: DocxImportPageChrome | undefined;
 
   if (target.hasPageLayout) {
     const mainRelTargetById = new Map<string, string>();
@@ -7163,6 +7237,25 @@ const importBoundedDocx = async <V extends Value>(
           parseWordSectionProperties(child, mainRelTargetById)
         );
       }
+    }
+
+    const importedLineNumbers = parsedSections.findLast(
+      (section) => section.lineNumbers
+    )?.lineNumbers;
+    let importedWatermark: PageWatermarkConfig | undefined;
+
+    for (const section of parsedSections) {
+      for (const part of Object.values(section.headerParts)) {
+        importedWatermark ??= readWordWatermark(
+          parseOptionalXml(pkg.entries, part)
+        );
+      }
+    }
+    if (importedLineNumbers || importedWatermark) {
+      importedPageChrome = Object.freeze({
+        ...(importedLineNumbers ? { lineNumbers: importedLineNumbers } : {}),
+        ...(importedWatermark ? { watermark: importedWatermark } : {}),
+      });
     }
 
     const importedStoryRoots: Record<string, Value> = {};
@@ -7764,6 +7857,7 @@ const importBoundedDocx = async <V extends Value>(
     document: resultDocument,
     envelope,
     ok: true,
+    ...(importedPageChrome ? { pageChrome: importedPageChrome } : {}),
   });
 };
 

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-page-ruler-tab-stops-vertical",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-page-ruler-tab-stops-vertical.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add tab stops, full keyboard control, and a vertical ruler to the page ruler",
+  "targets": [
+    {
+      "name": "page-ruler",
+      "files": ["apps/www/src/registry/components/editor/page-ruler.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-page-ruler-tab-stops-full-keyboard-09cee278",
+      "kind": "new",
+      "summary": "Add left, center, and right tab stops: click the ruler or press the Add tab stop button, drag to move or off the ruler to remove, and press Enter to change alignment. Add `PageVerticalRuler` for top and bottom margins, and Home/End, PageUp/PageDown, and Escape on every ruler handle.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["page-ruler"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-page-ruler-tab-stops-vertical",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

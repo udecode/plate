@@ -1241,7 +1241,6 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:pagination",
-        "source-hash:partition:react-virtualized",
         "source-hash:partition:testing",
         "source-hash:test-harness"
       ],

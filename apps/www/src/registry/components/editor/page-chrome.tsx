@@ -177,6 +177,8 @@ type ChromeState = Readonly<{
   pagelessWidth: PagelessWidthPreset;
   watermark: NonNullable<PageChromeConfig['watermark']>;
 }>;
+/** View-only chrome held by `PageChromeWorkspace`. */
+export type PageChromeState = ChromeState;
 type ChromeRenderProps = PaginationRenderPageProps &
   Readonly<{
     section?: PageSectionSettings;
@@ -210,13 +212,18 @@ const PageChromeContext = React.createContext<{
 
 export const usePageChrome = () => React.use(PageChromeContext);
 
-/** Holds view-only chrome (watermark, Pageless width, cover, line numbers). */
+/**
+ * Holds view-only chrome (watermark, Pageless width, cover, line numbers).
+ * `onChromeChange` receives each committed change, e.g. to persist it.
+ */
 export function PageChromeWorkspace({
   children,
   initialChrome,
+  onChromeChange,
 }: {
   children: React.ReactNode;
   initialChrome?: PageChromeConfig;
+  onChromeChange?: (chrome: PageChromeState) => void;
 }) {
   const [chrome, setChromeState] = React.useState<ChromeState>(() => ({
     cover: initialChrome?.cover ?? null,
@@ -226,6 +233,19 @@ export function PageChromeWorkspace({
   }));
   const [active, setActive] = React.useState<ActiveStory | null>(null);
   const [pageNumbersOpen, setPageNumbersOpen] = React.useState(false);
+  const onChromeChangeRef = React.useRef(onChromeChange);
+  const notifiedChromeRef = React.useRef(chrome);
+
+  React.useLayoutEffect(() => {
+    onChromeChangeRef.current = onChromeChange;
+  });
+
+  React.useEffect(() => {
+    if (notifiedChromeRef.current === chrome) return;
+    notifiedChromeRef.current = chrome;
+    onChromeChangeRef.current?.(chrome);
+  }, [chrome]);
+
   const value = React.useMemo(
     () => ({
       active,
@@ -451,7 +471,13 @@ export function PageChromeStoryEditor({
           className="truncate text-xs leading-4 font-medium text-muted-foreground select-none"
           data-slot="page-chrome-story-label"
         >
-          {label} · Esc to return
+          {label}
+          <span className="ml-1.5 text-muted-foreground/80">
+            <kbd className="rounded border bg-muted px-1 font-sans text-[10px] leading-none">
+              Esc
+            </kbd>{' '}
+            to return
+          </span>
         </span>
         <div
           aria-label={`${area === 'header' ? 'Header' : 'Footer'} controls`}
@@ -853,7 +879,9 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
         <div className="space-y-1.5">
           <Label className="text-xs font-medium">Position</Label>
           <ToggleGroup
+            aria-label="Page number position"
             className="w-full"
+            disabled={readOnly}
             size="sm"
             type="single"
             value={position}
@@ -891,6 +919,11 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
             type="number"
             value={startAtInput}
             onChange={(event) => setStartAtInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter') return;
+              event.preventDefault();
+              handleApply();
+            }}
           />
         </Row>
         {!validStartAt && (

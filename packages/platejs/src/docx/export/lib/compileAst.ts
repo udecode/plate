@@ -53,6 +53,7 @@ import type {
   DocxMarkEncodeContext,
   DocxPropertyEncodeContext,
   DocxRunMarks,
+  DocxTabStop,
   DocxTableCell,
   DocxTableRow,
 } from '../../../lib/plugin/DocxNodeMapping';
@@ -280,6 +281,7 @@ export type CompiledParagraph = CompiledBlockCommon &
       | 'Quote';
     spaceAfterPx?: number;
     spaceBeforePx?: number;
+    tabStops?: readonly DocxTabStop[];
     widowControl?: boolean;
   }>;
 
@@ -559,6 +561,7 @@ type PendingBlock =
       spaceBeforePx?: number;
       structureRevision?: DocxRevision;
       style?: CompiledParagraph['style'];
+      tabStops?: readonly DocxTabStop[];
       widowControl?: boolean;
     })
   | (PendingBlockBase & {
@@ -1165,6 +1168,7 @@ const mergeBlockProps = (
     ...(extra.spaceBeforePx !== undefined
       ? { spaceBeforePx: extra.spaceBeforePx }
       : {}),
+    ...(extra.tabStops !== undefined ? { tabStops: extra.tabStops } : {}),
     ...(extra.widowControl !== undefined
       ? { widowControl: extra.widowControl }
       : {}),
@@ -2060,6 +2064,9 @@ const compileStorySync = (
             ...(block.preserveWhitespace ? { preserveWhitespace: true } : {}),
             roots: blockRoots,
             ...(block.style !== undefined ? { style: block.style } : {}),
+            ...(block.tabStops !== undefined
+              ? { tabStops: block.tabStops }
+              : {}),
             ...(block.widowControl !== undefined
               ? { widowControl: block.widowControl }
               : {}),
@@ -2338,6 +2345,9 @@ const compileStorySync = (
           block.spaceBeforePx === undefined
         ) {
           block.spaceBeforePx = props.spaceBeforePx;
+        }
+        if (props.tabStops !== undefined && block.tabStops === undefined) {
+          block.tabStops = props.tabStops;
         }
         if (
           props.widowControl !== undefined &&
@@ -4448,6 +4458,7 @@ const resolveBlocksAsync = async (
             ? { structureRevision: block.structureRevision }
             : {}),
           ...(block.style !== undefined ? { style: block.style } : {}),
+          ...(block.tabStops !== undefined ? { tabStops: block.tabStops } : {}),
           ...(block.widowControl !== undefined
             ? { widowControl: block.widowControl }
             : {}),
