@@ -320,6 +320,18 @@ const canonicalizeDirectChildren = (
   completeDirectChildren(editor, parent, source, root, options, ancestors)
     .children;
 
+const isCanonicalNonEmptyTextRun = (source: readonly Descendant[]): boolean => {
+  let prev: Extract<Descendant, { text: string }> | null = null;
+
+  for (const child of source) {
+    if (!TextApi.isText(child) || child.text.length === 0) return false;
+    if (prev !== null && textPropertiesEqual(prev, child)) return false;
+    prev = child;
+  }
+
+  return true;
+};
+
 const completeDirectChildren = (
   editor: Editor,
   parent: Editor | Element,
@@ -341,16 +353,17 @@ const completeDirectChildren = (
   );
   if (
     element &&
-    source.length === 1 &&
-    TextApi.isText(source[0]) &&
-    source[0].text.length > 0 &&
+    source.length > 0 &&
     !occupant &&
     !take &&
     (!contentSpec ||
       (contentSpec.allowsText &&
         !contentSpec.prefix?.length &&
-        contentSpec.min <= 1 &&
-        (contentSpec.max === null || contentSpec.max >= 1)))
+        contentSpec.min <= source.length &&
+        (contentSpec.max === null || contentSpec.max >= source.length))) &&
+    (source.length === 1
+      ? TextApi.isText(source[0]) && source[0].text.length > 0
+      : !schema.isVoid(parent) && isCanonicalNonEmptyTextRun(source))
   ) {
     return { built: [], children: source };
   }

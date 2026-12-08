@@ -342,75 +342,19 @@ const wrapCachedEntryWithConfiguredSources = (
   });
 };
 
-export const compilePlateRuntimePluginEntry = (
-  editor: Editor,
-  plugin: AnyBasePlugin,
-  model: CompiledPlateModel,
-  lowerNodeType: (type: unknown) => unknown,
-  includeSchema: boolean,
-  apiSnapshots = new WeakMap<object, unknown>()
-): Readonly<{
-  canCacheEntry: boolean;
-  entry: InternalCompiledPluginPublicationEntry;
-  frozenPluginApi: Readonly<Record<string, unknown>>;
-}> => {
-  if (plugin.api !== undefined && !isApiRecord(plugin.api)) {
-    throw new Error(
-      `Plate plugin "${plugin.name}" API must resolve to an object before lowering.`
-    );
-  }
-  const entryCacheRoot = includeSchema
-    ? COMPILED_RUNTIME_ENTRY_CACHE_WITH_SCHEMA
-    : COMPILED_RUNTIME_ENTRY_CACHE_NO_SCHEMA;
-  const capabilities = getResolvedPluginCapabilities(plugin);
+const buildPlateRuntimePluginRecord = (
+  compilationSource: AnyBasePlugin,
+  capabilities: ReturnType<typeof getResolvedPluginCapabilities>,
+  binding: CompiledPlateModel['byName'][string] | undefined,
+  schemaContribution: CompiledPlateModel['contributions'][string] | undefined,
+  canCacheEntry: boolean,
+  hasEagerDefinitionApi: boolean,
+  sharedSources: readonly RuntimePluginReference[],
+  boundEditor?: Editor,
+  lowerNodeType?: (type: unknown) => unknown,
+  apiSnapshots?: WeakMap<object, unknown>
+): CachedCompiledRuntimeEntry => {
   const apiContributions = capabilities.api;
-  const hasEagerDefinitionApi = apiContributions.some(
-    (c) => c.kind === 'definition' && c.value !== undefined
-  );
-  const binding = model.byName[plugin.name];
-  const cacheSchemaKey = includeSchema
-    ? (model.contributions[plugin.name] ?? binding ?? NO_BINDING_KEY)
-    : (binding ?? NO_BINDING_KEY);
-  const hasDynamicCorrectionTypes = Boolean(
-    plugin.corrections &&
-    (plugin.corrections as ReadonlyArray<Readonly<{ query?: unknown }>>).some(
-      (correction) => {
-        const { query } = correction;
-
-        return (
-          query !== null &&
-          typeof query === 'object' &&
-          'type' in query &&
-          typeof (query as { type?: unknown }).type !== 'string'
-        );
-      }
-    )
-  );
-  const canCacheEntry = !hasEagerDefinitionApi && !hasDynamicCorrectionTypes;
-  const renderBase = getRenderOnlyBasePlugin(plugin);
-  const runtimeOwner =
-    canCacheEntry && renderBase && plugin.on === renderBase.on
-      ? renderBase
-      : plugin;
-
-  if (canCacheEntry) {
-    const cached = entryCacheRoot.get(runtimeOwner)?.get(cacheSchemaKey);
-
-    if (cached) {
-      return {
-        canCacheEntry: true,
-        entry: wrapCachedEntryWithConfiguredSources(
-          plugin,
-          runtimeOwner,
-          cached
-        ),
-        frozenPluginApi: cached.frozenPluginApi,
-      };
-    }
-  }
-
-  const compilationSource = canCacheEntry ? runtimeOwner : plugin;
-  const boundEditor = canCacheEntry ? undefined : editor;
   const authoredApi = (compilationSource.api ?? {}) as Record<string, unknown>;
   const frozenPluginApi = snapshotApiValue(
     authoredApi,
@@ -468,8 +412,9 @@ export const compilePlateRuntimePluginEntry = (
 
     if (apiContributions.length === 0) {
       return frozenPluginApi;
-    } else if (apiContributions.length === 1) {
-      const contribution = apiContributions[0];
+    }
+    for (let i = 0; i < apiContributions.length; i += 1) {
+      const contribution = apiContributions[i];
       const value =
         contribution.kind === 'definition'
           ? boundEditor &&
@@ -478,7 +423,12 @@ export const compilePlateRuntimePluginEntry = (
             ? contribution.value
             : Reflect.apply(contribution.factory, undefined, [
                 Object.create(getRuntimePluginContext(context.editor), {
-                  api: { value: Object.freeze({}) },
+                  api: {
+                    value:
+                      i === 0
+                        ? Object.freeze({})
+                        : snapshotApiValue(resolvedApi),
+                  },
                 }),
               ])
           : Reflect.apply(contribution.factory, undefined, [context]);
@@ -488,27 +438,8 @@ export const compilePlateRuntimePluginEntry = (
           `Plate plugin "${compilationSource.name}" API factories must return an object.`
         );
       }
-
-      return snapshotApiValue(value, callSnapshots);
-    }
-    for (const contribution of apiContributions) {
-      const value =
-        contribution.kind === 'definition'
-          ? boundEditor &&
-            context.editor === boundEditor &&
-            contribution.value !== undefined
-            ? contribution.value
-            : Reflect.apply(contribution.factory, undefined, [
-                Object.create(getRuntimePluginContext(context.editor), {
-                  api: { value: snapshotApiValue(resolvedApi) },
-                }),
-              ])
-          : Reflect.apply(contribution.factory, undefined, [context]);
-
-      if (!isApiRecord(value)) {
-        throw new Error(
-          `Plate plugin "${compilationSource.name}" API factories must return an object.`
-        );
+      if (apiContributions.length === 1) {
+        return snapshotApiValue(value, callSnapshots);
       }
       resolvedApi = mergePluginCapabilities(
         { kind: 'api', owner: compilationSource.name },
@@ -577,7 +508,7 @@ export const compilePlateRuntimePluginEntry = (
   }
 
   const definition: RuntimePluginDefinitionInput<Editor> = {
-    ...(plugin.enabled === false ? { enabled: false } : {}),
+    ...(compilationSource.enabled === false ? { enabled: false } : {}),
     ...(dependencies.length > 0 ? { dependencies: runtimeDependencies } : {}),
     ...(conflicts.length > 0 ? { conflicts: runtimeConflicts } : {}),
     ...(exposesApi
@@ -600,21 +531,21 @@ export const compilePlateRuntimePluginEntry = (
     ...(elementType ||
     markKey ||
     capabilities.update.length > 0 ||
-    typeof plugin.update === 'function'
+    typeof compilationSource.update === 'function'
       ? {
           update: (context) => {
             const activePluginContext = getRuntimePluginContext(context.editor);
             const authoredSource =
               capabilities.update.length > 0
                 ? resolvePluginCapability(
-                    plugin.name,
+                    compilationSource.name,
                     'update',
                     activePluginContext,
                     capabilities.update,
                     context
                   )
-                : typeof plugin.update === 'function'
-                  ? Reflect.apply(plugin.update, undefined, [
+                : typeof compilationSource.update === 'function'
+                  ? Reflect.apply(compilationSource.update, undefined, [
                       Object.assign(
                         Object.create(activePluginContext),
                         context
@@ -624,14 +555,14 @@ export const compilePlateRuntimePluginEntry = (
 
             if (!isApiRecord(authoredSource)) {
               throw new Error(
-                `Plate plugin "${plugin.name}" update factories must return an object.`
+                `Plate plugin "${compilationSource.name}" update factories must return an object.`
               );
             }
             const authoredUpdate =
               capabilities.update.length > 0
                 ? authoredSource
                 : (mergePluginCapabilities(
-                    { kind: 'update', owner: plugin.name },
+                    { kind: 'update', owner: compilationSource.name },
                     authoredSource
                   ) as Record<string, unknown>);
             const hasAuthoredToggle =
@@ -641,7 +572,8 @@ export const compilePlateRuntimePluginEntry = (
             const hasGenericToggle =
               getPlateModelPublication(
                 context.editor
-              )?.genericElementToggles.includes(plugin.name) === true;
+              )?.genericElementToggles.includes(compilationSource.name) ===
+              true;
 
             const applyGeneratedInsert = (
               mode: 'insert' | 'upsert',
@@ -685,7 +617,7 @@ export const compilePlateRuntimePluginEntry = (
                 matches: (source) =>
                   matchesGeneratedBlockInsertion({
                     editor: context.editor,
-                    pluginName: plugin.name,
+                    pluginName: compilationSource.name,
                     properties,
                     source,
                     target: element,
@@ -805,7 +737,7 @@ export const compilePlateRuntimePluginEntry = (
                     toggle: txLocate(false, (value?: unknown) => {
                       if (!markIsBoolean && value === undefined) {
                         throw new TypeError(
-                          `Plate mark plugin "${plugin.name}" requires a value to toggle.`
+                          `Plate mark plugin "${compilationSource.name}" requires a value to toggle.`
                         );
                       }
 
@@ -826,28 +758,29 @@ export const compilePlateRuntimePluginEntry = (
           },
         }
       : {}),
-    ...(plugin.readMiddleware
+    ...(compilationSource.readMiddleware
       ? {
           readMiddleware:
-            plugin.readMiddleware as RuntimePluginDefinitionInput<Editor>['readMiddleware'],
+            compilationSource.readMiddleware as RuntimePluginDefinitionInput<Editor>['readMiddleware'],
         }
       : {}),
-    ...(plugin.commands
+    ...(compilationSource.commands
       ? {
           commands:
-            plugin.commands as RuntimePluginDefinitionInput<Editor>['commands'],
+            compilationSource.commands as RuntimePluginDefinitionInput<Editor>['commands'],
         }
       : {}),
-    ...(plugin.corrections
+    ...(compilationSource.corrections
       ? {
           corrections: (
-            plugin.corrections as NonNullable<
+            compilationSource.corrections as NonNullable<
               RuntimePluginDefinitionInput<Editor>['corrections']
             >
           ).map((correction) => {
             const { query } = correction;
 
             if (
+              !lowerNodeType ||
               !query ||
               query === 'root' ||
               typeof query !== 'object' ||
@@ -875,44 +808,124 @@ export const compilePlateRuntimePluginEntry = (
             effectTypes as RuntimePluginDefinitionInput<Editor>['effectTypes'],
         }
       : {}),
-    ...(plugin.contributions
+    ...(compilationSource.contributions
       ? {
           contributions:
-            plugin.contributions as RuntimePluginDefinitionInput<Editor>['contributions'],
+            compilationSource.contributions as RuntimePluginDefinitionInput<Editor>['contributions'],
         }
       : {}),
     ...(Reflect.ownKeys(on).length > 0 ? { on } : {}),
-    ...(plugin.activate
+    ...(compilationSource.activate
       ? {
           activate:
-            plugin.activate as RuntimePluginDefinitionInput<Editor>['activate'],
+            compilationSource.activate as RuntimePluginDefinitionInput<Editor>['activate'],
         }
       : {}),
-    ...(plugin.validate
+    ...(compilationSource.validate
       ? {
-          validate: plugin.validate,
+          validate: compilationSource.validate,
         }
       : {}),
-    ...(includeSchema && model.contributions[plugin.name]
-      ? { schema: model.contributions[plugin.name] }
-      : {}),
+    ...(schemaContribution ? { schema: schemaContribution } : {}),
   };
-  // The resolved graph has no static tuple; its authoring contracts are checked before lowering.
+  const sharedEntry = compilePluginInput(compilationSource, definition, {
+    createPortal: createPlatePluginPortal,
+    ...(boundEditor ? { editor: boundEditor } : {}),
+    sources: sharedSources,
+  });
+
+  return Object.freeze({
+    definition,
+    entry: sharedEntry,
+    frozenPluginApi,
+  });
+};
+
+export const compilePlateRuntimePluginEntry = (
+  editor: Editor,
+  plugin: AnyBasePlugin,
+  model: CompiledPlateModel,
+  lowerNodeType: (type: unknown) => unknown,
+  includeSchema: boolean,
+  apiSnapshots = new WeakMap<object, unknown>()
+): Readonly<{
+  canCacheEntry: boolean;
+  entry: InternalCompiledPluginPublicationEntry;
+  frozenPluginApi: Readonly<Record<string, unknown>>;
+}> => {
+  if (plugin.api !== undefined && !isApiRecord(plugin.api)) {
+    throw new Error(
+      `Plate plugin "${plugin.name}" API must resolve to an object before lowering.`
+    );
+  }
+  const entryCacheRoot = includeSchema
+    ? COMPILED_RUNTIME_ENTRY_CACHE_WITH_SCHEMA
+    : COMPILED_RUNTIME_ENTRY_CACHE_NO_SCHEMA;
+  const capabilities = getResolvedPluginCapabilities(plugin);
+  const apiContributions = capabilities.api;
+  const hasEagerDefinitionApi = apiContributions.some(
+    (c) => c.kind === 'definition' && c.value !== undefined
+  );
+  const binding = model.byName[plugin.name];
+  const cacheSchemaKey = includeSchema
+    ? (model.contributions[plugin.name] ?? binding ?? NO_BINDING_KEY)
+    : (binding ?? NO_BINDING_KEY);
+  const hasDynamicCorrectionTypes = Boolean(
+    plugin.corrections &&
+    (plugin.corrections as ReadonlyArray<Readonly<{ query?: unknown }>>).some(
+      (correction) => {
+        const { query } = correction;
+
+        return (
+          query !== null &&
+          typeof query === 'object' &&
+          'type' in query &&
+          typeof (query as { type?: unknown }).type !== 'string'
+        );
+      }
+    )
+  );
+  const canCacheEntry = !hasEagerDefinitionApi && !hasDynamicCorrectionTypes;
+  const renderBase = getRenderOnlyBasePlugin(plugin);
+  const runtimeOwner =
+    canCacheEntry && renderBase && plugin.on === renderBase.on
+      ? renderBase
+      : plugin;
+
+  if (canCacheEntry) {
+    const cached = entryCacheRoot.get(runtimeOwner)?.get(cacheSchemaKey);
+
+    if (cached) {
+      return {
+        canCacheEntry: true,
+        entry: wrapCachedEntryWithConfiguredSources(
+          plugin,
+          runtimeOwner,
+          cached
+        ),
+        frozenPluginApi: cached.frozenPluginApi,
+      };
+    }
+  }
+
+  const compilationSource = canCacheEntry ? runtimeOwner : plugin;
   const sharedSources = buildSharedSourceReferences(
     plugin,
     runtimeOwner,
     capabilities.nativeSources
   );
-  const sharedEntry = compilePluginInput(runtimeOwner, definition, {
-    createPortal: createPlatePluginPortal,
-    ...(canCacheEntry ? {} : { editor }),
-    sources: sharedSources,
-  });
-  const cachedRecord = Object.freeze({
-    definition,
-    entry: sharedEntry,
-    frozenPluginApi,
-  });
+  const cachedRecord = buildPlateRuntimePluginRecord(
+    compilationSource,
+    capabilities,
+    binding,
+    includeSchema ? model.contributions[plugin.name] : undefined,
+    canCacheEntry,
+    hasEagerDefinitionApi,
+    sharedSources,
+    canCacheEntry ? undefined : editor,
+    canCacheEntry ? undefined : lowerNodeType,
+    canCacheEntry ? undefined : apiSnapshots
+  );
 
   if (canCacheEntry) {
     let bySchema = entryCacheRoot.get(runtimeOwner);
@@ -928,8 +941,8 @@ export const compilePlateRuntimePluginEntry = (
     canCacheEntry,
     entry: canCacheEntry
       ? wrapCachedEntryWithConfiguredSources(plugin, runtimeOwner, cachedRecord)
-      : sharedEntry,
-    frozenPluginApi,
+      : cachedRecord.entry,
+    frozenPluginApi: cachedRecord.frozenPluginApi,
   };
 };
 

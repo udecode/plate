@@ -15,7 +15,6 @@ import {
   assertErrorFirstDiagnostics,
   repairLocation,
 } from '../../../internal/plugin/conversionLaws';
-import type { createPluginFormatOperationContext } from '../../../internal/plugin/pluginFormatOperation';
 import {
   getHtmlMappingSchemaFamilies,
   getPluginSchemaFamily,
@@ -28,6 +27,12 @@ import type {
   HtmlMatcher,
 } from '../../plugin';
 import { createPluginContext } from '../../plugin/createPluginContext.internal';
+import {
+  getDomAttributes,
+  getDomChildNodes,
+  getDomFirstChild,
+  getDomNextSibling,
+} from './htmlDom';
 import {
   compileMatcher,
   isRecord,
@@ -99,8 +104,6 @@ export type CompiledHtmlSerializerIndex = Readonly<{
 }>;
 
 export type CompiledPlateHtmlArtifact = Readonly<{
-  editor: Editor;
-  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>;
   matcherIndex: CompiledHtmlMatcherIndex;
   prepareDocument: readonly CompiledHtmlRule[];
   rules: readonly CompiledHtmlRule[];
@@ -623,8 +626,9 @@ export const getMatchedRules = (
   element: HTMLElement
 ): readonly CompiledHtmlRule[] => {
   const tagRules = index.tags.get(element.tagName.toLowerCase());
+  const attrs = getDomAttributes(element);
 
-  if (element.attributes.length === 0) {
+  if (attrs.length === 0) {
     if (!tagRules || tagRules.length === 0) return EMPTY_MATCHED_RULES;
     if (tagRules.length === 1) {
       return ruleMatches(tagRules[0], element) ? tagRules : EMPTY_MATCHED_RULES;
@@ -649,17 +653,30 @@ export const getMatchedRules = (
 
   add(tagRules);
 
-  for (const attr of Array.from(element.attributes)) {
-    add(index.attributes.get(attr.name.toLowerCase()));
+  let hasClass = false;
+  let hasStyle = false;
+
+  for (const attr of attrs) {
+    const name = attr.name.toLowerCase();
+
+    if (name === 'class') hasClass = true;
+    else if (name === 'style') hasStyle = true;
+    add(index.attributes.get(name));
   }
-  if (index.classes.size > 0 && element.hasAttribute('class')) {
-    element.classList.forEach((className) => {
+  if (hasClass && index.classes.size > 0) {
+    for (const className of element.classList) {
       add(index.classes.get(className));
-    });
+    }
   }
-  if (index.styles.size > 0 && element.hasAttribute('style')) {
-    for (const styleName of Array.from(element.style)) {
-      add(index.styles.get(normalizeStyleName(styleName)));
+  if (hasStyle && index.styles.size > 0) {
+    const { style } = element;
+
+    for (let i = 0; i < style.length; i += 1) {
+      const styleName = style.item(i);
+
+      if (styleName) {
+        add(index.styles.get(normalizeStyleName(styleName)));
+      }
     }
   }
 
@@ -865,11 +882,13 @@ const childIndexCache = new WeakMap<Node, number>();
 const childIndex = (parent: ParentNode, child: Node) => {
   const known = childIndexCache.get(child);
 
-  if (known !== undefined && parent.childNodes[known] === child) return known;
+  if (known !== undefined && getDomChildNodes(parent)[known] === child) {
+    return known;
+  }
 
   let index = 0;
 
-  for (let at = parent.firstChild; at; at = at.nextSibling) {
+  for (let at = getDomFirstChild(parent); at; at = getDomNextSibling(at)) {
     childIndexCache.set(at, index);
     index += 1;
   }

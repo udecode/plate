@@ -343,13 +343,35 @@ export const areEditorJsonValuesEqual = (
 type Text = Extract<Descendant, { text: string }>;
 
 export const textPropertiesEqual = (left: Text, right: Text) => {
-  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  let leftCount = 0;
 
-  keys.delete('text');
+  for (const key in left) {
+    if (key === 'text' || !Object.hasOwn(left, key)) continue;
+    const leftValue = left[key];
 
-  return [...keys].every((key) =>
-    areEditorJsonValuesEqual(left[key], right[key])
-  );
+    if (leftValue === undefined) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, key)) return false;
+    const rightValue = right[key];
+
+    if (
+      !Object.is(leftValue, rightValue) &&
+      !areEditorJsonValuesEqual(leftValue, rightValue)
+    ) {
+      return false;
+    }
+  }
+
+  let rightCount = 0;
+
+  for (const key in right) {
+    if (key === 'text' || !Object.hasOwn(right, key)) continue;
+    if (right[key] === undefined) continue;
+    rightCount += 1;
+    if (rightCount > leftCount) return false;
+  }
+
+  return leftCount === rightCount;
 };
 
 export const cloneEditorJsonValue = <T>(value: T): T => cloneValue(value);

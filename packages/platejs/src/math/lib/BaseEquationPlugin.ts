@@ -244,7 +244,7 @@ const prepareEquationHtml = ({
       el.tagName === 'IMG' ||
       el.tagName === 'HR' ||
       el.tagName === 'TABLE' ||
-      el.tagName === 'MATH' ||
+      el.localName === 'math' ||
       el.tagName === 'VIDEO' ||
       el.tagName === 'AUDIO' ||
       el.tagName === 'IFRAME' ||
@@ -376,7 +376,7 @@ const prepareEquationHtml = ({
       outer = outer.parentElement?.closest(EQUATION_SELECTOR);
     }
     if (outer) continue;
-    const isMath = element.tagName === 'MATH';
+    const isMath = element.localName === 'math';
     const refused = refusals.get(element);
     const reason = isTaken(element)
       ? readEquationTex(element) === undefined

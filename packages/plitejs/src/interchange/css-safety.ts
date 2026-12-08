@@ -677,11 +677,33 @@ export const isResourceBearingCss = (value: string): boolean => {
   return CSS_UNSAFE_FUNCTION_RE.test(decodeCssEscapes(unquoted));
 };
 
+const SAFE_STYLE_VALUE_CACHE_LIMIT = 512;
+const SAFE_STYLE_VALUE_CACHE_MAX_LENGTH = 256;
+const safeStyleValueCache = new Map<string, boolean>();
+
 /**
  * Return `true` when a single CSS property value is safe to persist and
  * serialize into inline `style` attributes.
  */
 export const isSafeStyleValue = (value: string): boolean => {
+  if (value.length > SAFE_STYLE_VALUE_CACHE_MAX_LENGTH) {
+    return computeIsSafeStyleValue(value);
+  }
+  const cached = safeStyleValueCache.get(value);
+
+  if (cached !== undefined) return cached;
+
+  const result = computeIsSafeStyleValue(value);
+
+  if (safeStyleValueCache.size >= SAFE_STYLE_VALUE_CACHE_LIMIT) {
+    safeStyleValueCache.clear();
+  }
+  safeStyleValueCache.set(value, result);
+
+  return result;
+};
+
+const computeIsSafeStyleValue = (value: string): boolean => {
   if (value.trim().length === 0) return false;
   if (hasControlCharacter(value)) return false;
   if (value.includes('<') || value.includes('>')) return false;

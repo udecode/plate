@@ -270,3 +270,344 @@ export const removeHtmlNodesBetweenComments = (
 /** Trim HTML, remove zero-width spaces, and wrap it with a body element. */
 export const postCleanHtml = (html: string): string =>
   `<body>${html.trim().replaceAll('\u200B', '')}</body>`;
+
+const readIntrinsicGetter = <TObject extends object, TResult>(
+  proto: object | undefined,
+  key: string
+): ((target: TObject) => TResult) | null => {
+  if (!proto) return null;
+  const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+  const getter: unknown = descriptor ? Reflect.get(descriptor, 'get') : null;
+
+  return typeof getter === 'function'
+    ? (target: TObject) => Reflect.apply(getter, target, []) as TResult
+    : null;
+};
+
+const getGlobalNodeCtor = () => (globalThis as { Node?: typeof Node }).Node;
+
+let cachedNodeFirstChild: ((node: Node) => ChildNode | null) | null | undefined;
+let cachedNodeNextSibling:
+  | ((node: Node) => ChildNode | null)
+  | null
+  | undefined;
+let cachedNodeChildNodes:
+  | ((node: Node) => NodeListOf<ChildNode>)
+  | null
+  | undefined;
+let cachedElementAttributes:
+  | ((element: Element) => NamedNodeMap)
+  | null
+  | undefined;
+let cachedDocumentBody:
+  | ((doc: Document) => HTMLElement | null)
+  | null
+  | undefined;
+let cachedDocumentHead:
+  | ((doc: Document) => HTMLHeadElement | null)
+  | null
+  | undefined;
+let cachedDocumentElement:
+  | ((doc: Document) => HTMLElement | null)
+  | null
+  | undefined;
+
+const getNodeFirstChildGetter = () => {
+  if (cachedNodeFirstChild === undefined) {
+    const nodeCtor = getGlobalNodeCtor();
+
+    cachedNodeFirstChild =
+      typeof nodeCtor === 'function'
+        ? readIntrinsicGetter<Node, ChildNode | null>(
+            nodeCtor.prototype,
+            'firstChild'
+          )
+        : null;
+  }
+
+  return cachedNodeFirstChild;
+};
+
+const getNodeNextSiblingGetter = () => {
+  if (cachedNodeNextSibling === undefined) {
+    const nodeCtor = getGlobalNodeCtor();
+
+    cachedNodeNextSibling =
+      typeof nodeCtor === 'function'
+        ? readIntrinsicGetter<Node, ChildNode | null>(
+            nodeCtor.prototype,
+            'nextSibling'
+          )
+        : null;
+  }
+
+  return cachedNodeNextSibling;
+};
+
+const getNodeChildNodesGetter = () => {
+  if (cachedNodeChildNodes === undefined) {
+    const nodeCtor = getGlobalNodeCtor();
+
+    cachedNodeChildNodes =
+      typeof nodeCtor === 'function'
+        ? readIntrinsicGetter<Node, NodeListOf<ChildNode>>(
+            nodeCtor.prototype,
+            'childNodes'
+          )
+        : null;
+  }
+
+  return cachedNodeChildNodes;
+};
+
+const getElementAttributesGetter = () => {
+  if (cachedElementAttributes === undefined) {
+    cachedElementAttributes =
+      typeof Element === 'function'
+        ? readIntrinsicGetter<Element, NamedNodeMap>(
+            Element.prototype,
+            'attributes'
+          )
+        : null;
+  }
+
+  return cachedElementAttributes;
+};
+
+/**
+ * Read `node.firstChild` via the intrinsic `Node.prototype` getter so named
+ * `<form>` controls cannot shadow DOM traversal.
+ */
+export const getDomFirstChild = (node: Node): ChildNode | null => {
+  const getter = getNodeFirstChildGetter();
+
+  if (getter && typeof Node === 'function' && node instanceof Node) {
+    return getter(node);
+  }
+
+  return node.firstChild;
+};
+
+/**
+ * Read `node.nextSibling` via the intrinsic `Node.prototype` getter so named
+ * `<form>` controls cannot shadow DOM traversal.
+ */
+export const getDomNextSibling = (node: Node): ChildNode | null => {
+  const getter = getNodeNextSiblingGetter();
+
+  if (getter && typeof Node === 'function' && node instanceof Node) {
+    return getter(node);
+  }
+
+  return node.nextSibling;
+};
+
+/**
+ * Read `node.childNodes` via the intrinsic `Node.prototype` getter so named
+ * `<form>` controls cannot shadow child iteration.
+ */
+export const getDomChildNodes = (node: Node): NodeListOf<ChildNode> => {
+  const getter = getNodeChildNodesGetter();
+
+  if (getter && typeof Node === 'function' && node instanceof Node) {
+    return getter(node);
+  }
+
+  return node.childNodes;
+};
+
+/**
+ * Read `element.attributes` via the intrinsic `Element.prototype` getter so
+ * named `<form>` controls cannot shadow attribute inspection.
+ */
+export const getDomAttributes = (element: Element): NamedNodeMap => {
+  const getter = getElementAttributesGetter();
+
+  if (getter && typeof Element === 'function' && element instanceof Element) {
+    return getter(element);
+  }
+
+  return element.attributes;
+};
+
+/**
+ * Read attribute names via the intrinsic `Element.prototype.getAttributeNames`
+ * or `getDomAttributes`, immune to `<form>` control clobbering.
+ */
+export const getDomAttributeNames = (element: Element): string[] => {
+  if (
+    typeof Element === 'function' &&
+    element instanceof Element &&
+    typeof Element.prototype.getAttributeNames === 'function'
+  ) {
+    return Element.prototype.getAttributeNames.call(element);
+  }
+
+  const attrs = getDomAttributes(element);
+  const names: string[] = [];
+
+  for (const attr of attrs) {
+    names.push(attr.name);
+  }
+
+  return names;
+};
+
+export const getDomDocumentBody = (doc: Document): HTMLElement | null => {
+  if (cachedDocumentBody === undefined) {
+    cachedDocumentBody =
+      typeof Document === 'function'
+        ? readIntrinsicGetter<Document, HTMLElement | null>(
+            Document.prototype,
+            'body'
+          )
+        : null;
+  }
+
+  if (
+    cachedDocumentBody &&
+    typeof Document === 'function' &&
+    doc instanceof Document
+  ) {
+    return cachedDocumentBody(doc);
+  }
+
+  return doc.body;
+};
+
+export const getDomDocumentHead = (doc: Document): HTMLHeadElement | null => {
+  if (cachedDocumentHead === undefined) {
+    cachedDocumentHead =
+      typeof Document === 'function'
+        ? readIntrinsicGetter<Document, HTMLHeadElement | null>(
+            Document.prototype,
+            'head'
+          )
+        : null;
+  }
+
+  if (
+    cachedDocumentHead &&
+    typeof Document === 'function' &&
+    doc instanceof Document
+  ) {
+    return cachedDocumentHead(doc);
+  }
+
+  return doc.head;
+};
+
+export const getDomDocumentElement = (doc: Document): HTMLElement | null => {
+  if (cachedDocumentElement === undefined) {
+    cachedDocumentElement =
+      typeof Document === 'function'
+        ? readIntrinsicGetter<Document, HTMLElement | null>(
+            Document.prototype,
+            'documentElement'
+          )
+        : null;
+  }
+
+  if (
+    cachedDocumentElement &&
+    typeof Document === 'function' &&
+    doc instanceof Document
+  ) {
+    return cachedDocumentElement(doc);
+  }
+
+  return doc.documentElement;
+};
+
+const APPLE_SPACE_HINT_RE = /apple|&#/i;
+const SIMPLE_BODY_DOCUMENT_RE =
+  /^\s*(?:<!doctype\s+html\s*>\s*)?(?:<html\s*>\s*)?(?:<head\s*>\s*(?:<meta\b[^>]*>\s*)*<\/head>\s*)?<body\s*>([\s\S]*)<\/body>\s*(?:<\/html>\s*)?$/i;
+
+export const DOCUMENT_WRAPPER_HTML_RE = /<(?:!doctype|html|head|body)\b/i;
+
+export const restoreAppleConvertedSpaces = (
+  root: HTMLElement,
+  sourceHtml?: string
+) => {
+  if (sourceHtml !== undefined && !APPLE_SPACE_HINT_RE.test(sourceHtml)) {
+    return;
+  }
+  root.querySelectorAll('span.Apple-converted-space').forEach((span) => {
+    if (getDomChildNodes(span).length !== 1 || span.textContent !== '\u00A0') {
+      return;
+    }
+
+    span.replaceWith(root.ownerDocument.createTextNode(' '));
+  });
+};
+
+export const unwrapSimpleBodyHtml = (html: string): string | null => {
+  if (!DOCUMENT_WRAPPER_HTML_RE.test(html)) return html;
+
+  const match = SIMPLE_BODY_DOCUMENT_RE.exec(html);
+
+  if (!match || DOCUMENT_WRAPPER_HTML_RE.test(match[1])) return null;
+
+  return match[1];
+};
+
+export const withinDomParseLimits = (
+  roots: ReadonlyArray<Node | null>,
+  maxNodes: number,
+  maxDepth: number
+): boolean => {
+  let nodes = 1;
+
+  if (nodes > maxNodes) return false;
+  const walk = (parent: Node, depth: number): boolean => {
+    if (depth > maxDepth) return false;
+
+    for (
+      let child = getDomFirstChild(parent);
+      child;
+      child = getDomNextSibling(child)
+    ) {
+      nodes += 1;
+      if (nodes > maxNodes) return false;
+
+      if (child.nodeType === 1) {
+        const nextDepth = depth + 1;
+
+        if (!walk(child, nextDepth)) return false;
+        if ((child as Element).localName === 'template' && 'content' in child) {
+          nodes += 1;
+          if (
+            nodes > maxNodes ||
+            !walk((child as HTMLTemplateElement).content, nextDepth + 1)
+          ) {
+            return false;
+          }
+        }
+      }
+    }
+
+    return true;
+  };
+
+  for (const root of roots) {
+    if (root && !walk(root, 0)) return false;
+  }
+
+  return true;
+};
+
+export const getDomPlainText = (root: HTMLElement): string | null => {
+  let text = '';
+
+  for (
+    let child = getDomFirstChild(root);
+    child;
+    child = getDomNextSibling(child)
+  ) {
+    if (child.nodeType === 8) continue;
+    if (child.nodeType !== 3) return null;
+    text += child.nodeValue ?? '';
+  }
+
+  return text;
+};

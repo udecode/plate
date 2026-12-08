@@ -19,6 +19,7 @@ import type {
   CompiledPlateModel,
   CompiledModelBinding,
 } from './compilePlateModel';
+import { getPlateRuntimeOwner } from './plateRuntime';
 import { createPluginFormatOperationContext } from './pluginFormatOperation';
 import { getPlateStateViewEditor } from './stateViewEditor.internal';
 
@@ -338,7 +339,10 @@ export const compilePlateFormats = (
     plugins
   );
 
-  FORMAT_OPERATION_CONTEXT_BY_EDITOR.set(editor, getEditorFormatContext);
+  FORMAT_OPERATION_CONTEXT_BY_EDITOR.set(
+    getPlateRuntimeOwner(editor),
+    getEditorFormatContext
+  );
 
   let customPlugins = trieNode.byBindings?.get(model.bindings);
 
@@ -349,10 +353,17 @@ export const compilePlateFormats = (
       operationKey: object
     ) => {
       const activeEditor = getPlateStateViewEditor(state);
-      const resolver =
-        (activeEditor &&
-          FORMAT_OPERATION_CONTEXT_BY_EDITOR.get(activeEditor)) ??
-        getEditorFormatContext;
+      const resolver = activeEditor
+        ? FORMAT_OPERATION_CONTEXT_BY_EDITOR.get(
+            getPlateRuntimeOwner(activeEditor)
+          )
+        : undefined;
+
+      if (!resolver) {
+        throw new Error(
+          `Plate format owner "${plugin.name}" has no active editor format context.`
+        );
+      }
 
       return resolver(plugin, state, operationKey);
     };

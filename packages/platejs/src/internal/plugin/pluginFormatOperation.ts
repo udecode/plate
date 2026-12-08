@@ -153,7 +153,7 @@ type CapturedPluginFormatContext = PluginFormatContext &
 
 const capturedPluginStatesByEditor = new WeakMap<
   object,
-  WeakMap<object, ReadonlyMap<string, unknown>>
+  WeakMap<object, Map<string, unknown>>
 >();
 
 /** Capture one immutable plugin/registry/schema view for each format operation. */
@@ -169,7 +169,11 @@ export const createPluginFormatOperationContext = (
   );
   const operationContexts = new WeakMap<
     object,
-    ReadonlyMap<string, CapturedPluginFormatContext>
+    {
+      contexts: Map<string, CapturedPluginFormatContext>;
+      pluginStates: Map<string, unknown>;
+      schema: PluginFormatSchemaView;
+    }
   >();
 
   return (
@@ -177,9 +181,9 @@ export const createPluginFormatOperationContext = (
     state: EditorCoreStateView,
     operationKey: object
   ): CapturedPluginFormatContext => {
-    let contexts = operationContexts.get(operationKey);
+    let operation = operationContexts.get(operationKey);
 
-    if (!contexts) {
+    if (!operation) {
       let editorOperations = capturedPluginStatesByEditor.get(editor);
 
       if (!editorOperations) {
@@ -189,13 +193,14 @@ export const createPluginFormatOperationContext = (
       let pluginStates = editorOperations.get(operationKey);
 
       if (!pluginStates) {
-        pluginStates = new Map(
-          plugins.map((candidate) => [
+        pluginStates = new Map();
+        for (const candidate of plugins) {
+          pluginStates.set(
             candidate.name,
             getPluginStore(editor, candidate.name)?.public.get() ??
-              candidate.initialState,
-          ])
-        );
+              candidate.initialState
+          );
+        }
         editorOperations.set(operationKey, pluginStates);
       }
       const schema = Object.freeze({
@@ -209,26 +214,45 @@ export const createPluginFormatOperationContext = (
 
       registerPlateStateViewEditor(schema, editor as unknown as Editor);
 
-      contexts = new Map(
-        plugins.map((candidate) => [
-          candidate.name,
-          Object.freeze({
-            name: candidate.name,
-            pluginState: freezePluginDescriptorValue({
-              ...(pluginStates.get(candidate.name) as Record<string, unknown>),
-            }),
-            registry,
-            schema,
-          }),
-        ])
-      );
-      operationContexts.set(operationKey, contexts);
+      operation = {
+        contexts: new Map(),
+        pluginStates,
+        schema,
+      };
+      operationContexts.set(operationKey, operation);
     }
 
-    const context = contexts.get(plugin.name);
+    let context = operation.contexts.get(plugin.name);
 
     if (!context) {
-      throw new Error(`Plate format owner "${plugin.name}" is not installed.`);
+      const candidate = pluginsByName.get(plugin.name);
+
+      if (!candidate) {
+        throw new Error(
+          `Plate format owner "${plugin.name}" is not installed.`
+        );
+      }
+
+      let rawState: unknown;
+
+      if (operation.pluginStates.has(candidate.name)) {
+        rawState = operation.pluginStates.get(candidate.name);
+      } else {
+        rawState =
+          getPluginStore(editor, candidate.name)?.public.get() ??
+          candidate.initialState;
+        operation.pluginStates.set(candidate.name, rawState);
+      }
+
+      context = Object.freeze({
+        name: candidate.name,
+        pluginState: freezePluginDescriptorValue({
+          ...(rawState as Record<string, unknown>),
+        }),
+        registry,
+        schema: operation.schema,
+      });
+      operation.contexts.set(candidate.name, context);
     }
 
     return context;

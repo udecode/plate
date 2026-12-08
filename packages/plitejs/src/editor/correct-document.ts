@@ -174,7 +174,28 @@ const readTargetState = (
   };
 };
 
+const INDEXED_CORRECTIONS_BY_REGISTRY = new WeakMap<
+  object,
+  ReadonlyMap<EditorCorrectionEvent, IndexedCorrectionBucket>
+>();
+
+const isImmutableCorrection = (correction: EditorCorrection): boolean => {
+  if (!Object.isFrozen(correction)) return false;
+  const { query } = correction;
+
+  if (typeof query !== 'object' || query === null) return true;
+  if (!Object.isFrozen(query)) return false;
+
+  return !Array.isArray(query.type) || Object.isFrozen(query.type);
+};
+
 const indexCorrections = (editor: Editor) => {
+  const registry = getPluginRegistry(editor);
+  const cached = INDEXED_CORRECTIONS_BY_REGISTRY.get(registry);
+
+  if (cached) return cached;
+
+  let canCache = Object.isFrozen(registry);
   const byEvent = new Map<
     EditorCorrectionEvent,
     {
@@ -189,7 +210,10 @@ const indexCorrections = (editor: Editor) => {
     ])
   );
 
-  for (const [id, correction] of getPluginRegistry(editor).corrections) {
+  for (const [id, correction] of registry.corrections) {
+    if (canCache && !isImmutableCorrection(correction)) {
+      canCache = false;
+    }
     const bucket = getDefined(byEvent.get(correction.event));
     const indexed: IndexedCorrection = { correction, id };
     const { query } = correction;
@@ -227,7 +251,16 @@ const indexCorrections = (editor: Editor) => {
     }
   }
 
-  return byEvent as ReadonlyMap<EditorCorrectionEvent, IndexedCorrectionBucket>;
+  const indexedMap = byEvent as ReadonlyMap<
+    EditorCorrectionEvent,
+    IndexedCorrectionBucket
+  >;
+
+  if (canCache) {
+    INDEXED_CORRECTIONS_BY_REGISTRY.set(registry, indexedMap);
+  }
+
+  return indexedMap;
 };
 
 const readDescendantAtPath = (

@@ -13,6 +13,7 @@ import {
   stripCssComments,
 } from './cssLexer.internal';
 import { isResourceBearingCss } from './cssSafety.internal';
+import { getDomFirstChild, getDomNextSibling } from './htmlDom';
 import type { HtmlParseLimits } from './htmlTypes';
 
 type HtmlAstElement = DefaultTreeAdapterTypes.Element;
@@ -1198,10 +1199,18 @@ const createAstWalkerAdapter = (): TreeWalkerAdapter<
   };
 };
 
-const DOM_WALKER_ADAPTER: TreeWalkerAdapter<Document, Element> = {
+const DOM_WALKER_ADAPTER_BASE: Omit<
+  TreeWalkerAdapter<Document, Element>,
+  'removeStyleNode'
+> = {
   forEachChildElement: (parent, visit) => {
-    for (const child of Array.from(parent.childNodes)) {
+    let child = getDomFirstChild(parent);
+
+    while (child) {
+      const next = getDomNextSibling(child);
+
       if (child.nodeType === 1) visit(child as Element);
+      child = next;
     }
   },
   getAttr: (node, name) => node.getAttribute(name) ?? undefined,
@@ -1211,11 +1220,15 @@ const DOM_WALKER_ADAPTER: TreeWalkerAdapter<Document, Element> = {
   getTagName: (node) => node.tagName.toLowerCase(),
   isHtmlElement: (node) =>
     node.namespaceURI === null || node.namespaceURI === HTML_NAMESPACE_URI,
-  removeStyleNode: (node) => {
-    node.remove();
-  },
   setStyle: (node, value) => {
     node.setAttribute('style', value);
+  },
+};
+
+const DOM_WALKER_ADAPTER: TreeWalkerAdapter<Document, Element> = {
+  ...DOM_WALKER_ADAPTER_BASE,
+  removeStyleNode: (node) => {
+    node.remove();
   },
 };
 
@@ -1234,13 +1247,20 @@ export const inlineHtmlAstStyleSheets = (
 
 /**
  * Inline safe CSS rules from `<style>` elements in a DOM `Document` onto
- * matching elements and remove the `<style>` elements, preserving raw
+ * matching elements and optionally remove the `<style>` elements, preserving raw
  * `mso-*` declarations for Word paste normalization.
  *
  * @internal
  */
 export const inlineHtmlDocumentStyleRules = (
   document: Document,
-  limits?: Partial<HtmlParseLimits>
+  limits?: Partial<HtmlParseLimits>,
+  options?: Readonly<{ removeStyleNodes?: boolean }>
 ): InlineStyleSheetStats =>
-  inlineStyleSheetsInTree(document, DOM_WALKER_ADAPTER, limits);
+  inlineStyleSheetsInTree(
+    document,
+    options?.removeStyleNodes === false
+      ? DOM_WALKER_ADAPTER_BASE
+      : DOM_WALKER_ADAPTER,
+    limits
+  );

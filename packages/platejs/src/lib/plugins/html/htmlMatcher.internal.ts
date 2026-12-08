@@ -1,6 +1,7 @@
 import isEqual from 'lodash/isEqual.js';
 
 import type { HtmlMatcher } from '../../plugin';
+import { getDomAttributes } from './htmlDom';
 
 const HTML_MATCHER_FIELDS = new Set([
   'attributes',
@@ -14,10 +15,25 @@ const HTML_CLASS_WHITESPACE_RE = /\s/;
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-export const normalizeStyleName = (name: string) =>
-  name.startsWith('--')
-    ? name
-    : name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+const UPPERCASE_ASCII_RE = /[A-Z]/;
+const NORMALIZED_STYLE_NAMES = new Map<string, string>();
+
+export const normalizeStyleName = (name: string) => {
+  if (name.startsWith('--') || !UPPERCASE_ASCII_RE.test(name)) return name;
+  let normalized = NORMALIZED_STYLE_NAMES.get(name);
+
+  if (normalized === undefined) {
+    normalized = name.replaceAll(
+      /[A-Z]/g,
+      (letter) => `-${letter.toLowerCase()}`
+    );
+    if (NORMALIZED_STYLE_NAMES.size < 256) {
+      NORMALIZED_STYLE_NAMES.set(name, normalized);
+    }
+  }
+
+  return normalized;
+};
 
 const normalizeMatchValues = (
   value: unknown,
@@ -143,12 +159,15 @@ const matchValue = (actual: string, expected: unknown) =>
   Array.isArray(expected) && expected.includes(actual);
 
 const getStyleValue = (element: ElementCSSInlineStyle, key: string) => {
-  const value =
-    element.style.getPropertyValue(key) ||
-    Reflect.get(element.style, key) ||
-    '';
+  const { style } = element;
+  const value = style.getPropertyValue(key);
 
-  return String(value).trim();
+  if (value) return value.trim();
+  if (key.startsWith('--') || key.includes('-')) return '';
+
+  const fallback = Reflect.get(style, key);
+
+  return fallback ? String(fallback).trim() : '';
 };
 
 /** @internal */
@@ -167,7 +186,7 @@ export const matches = (
     return false;
   }
   if (matcher.attributes) {
-    if (element.attributes.length === 0) return false;
+    if (getDomAttributes(element).length === 0) return false;
     for (const [name, expected] of Object.entries(matcher.attributes)) {
       if (expected === true) {
         if (!element.hasAttribute(name)) return false;

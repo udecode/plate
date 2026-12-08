@@ -22,7 +22,14 @@ import type {
   HtmlMappingDiagnosticInput,
   HtmlPrepareDiagnosticInput,
 } from '../../plugin';
-import { isHtmlBlockElement, isHtmlElement } from './htmlDom';
+import {
+  getDomAttributes,
+  getDomChildNodes,
+  getDomFirstChild,
+  getDomNextSibling,
+  isHtmlBlockElement,
+  isHtmlElement,
+} from './htmlDom';
 import { withHtmlDocumentQuery } from './htmlMatcher.internal';
 import {
   type CompiledHtmlProperty,
@@ -75,7 +82,7 @@ type ShallowElementSnapshot = Readonly<{
 }>;
 
 const shallowElementState = (element: HTMLElement): ShallowElementSnapshot => {
-  const attrs = element.attributes;
+  const attrs = getDomAttributes(element);
   const attrLen = attrs.length;
   let attributes: string[] | null = null;
 
@@ -89,7 +96,7 @@ const shallowElementState = (element: HTMLElement): ShallowElementSnapshot => {
     }
   }
 
-  const { childNodes } = element;
+  const childNodes = getDomChildNodes(element);
   const childLen = childNodes.length;
   const children = new Array<Node>(childLen);
 
@@ -104,7 +111,7 @@ const sameShallowElementState = (
   before: ShallowElementSnapshot,
   element: HTMLElement
 ): boolean => {
-  const attrs = element.attributes;
+  const attrs = getDomAttributes(element);
   const attrLen = attrs.length;
   const beforeAttrs = before.attributes;
 
@@ -124,7 +131,7 @@ const sameShallowElementState = (
     }
   }
 
-  const { childNodes } = element;
+  const childNodes = getDomChildNodes(element);
   const beforeChildren = before.children;
 
   if (childNodes.length !== beforeChildren.length) return false;
@@ -734,14 +741,16 @@ const shouldBrBecomeEmptyParagraph = (node: HTMLElement) => {
 };
 
 type HtmlDecodeOperation = Readonly<{
+  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>;
   onLoss?: (loss: HtmlMappingLoss) => void;
   operationKey: object;
   reportMappingErrors?: boolean;
 }>;
 
 type HtmlDecodedContent = Readonly<{
-  children: Descendant[];
-  roots: Readonly<Record<RootKey, Descendant[]>>;
+  children: readonly Descendant[];
+  hasExplicitForeignChildren: boolean;
+  roots: Readonly<Record<RootKey, readonly Descendant[]>>;
 }>;
 
 const COLLAPSIBLE_SPACE_RE = /^[ \t\r\f]+$/;
@@ -750,6 +759,7 @@ const LEADING_COLLAPSIBLE_SPACE_RE = /^[ \t\r\f]+/;
 
 const createHtmlDocumentQuery = (
   artifact: CompiledPlateHtmlArtifact,
+  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>,
   state: EditorCoreStateView,
   operationKey: object
 ) => {
@@ -764,7 +774,7 @@ const createHtmlDocumentQuery = (
       const plugin = pluginsByName.get(pluginName);
 
       if (!plugin) return undefined;
-      const context = artifact.getFormatContext(plugin, state, operationKey);
+      const context = getFormatContext(plugin, state, operationKey);
 
       return isRecord(context.pluginState) ? context.pluginState : undefined;
     },
@@ -809,7 +819,7 @@ const createHtmlDocumentQuery = (
         try {
           const decoded = rule.declaration.decode(
             Object.freeze({
-              ...artifact.getFormatContext(rule.plugin, state, operationKey),
+              ...getFormatContext(rule.plugin, state, operationKey),
               element: element as HTMLElement,
               preserve: noop,
               report: noop,
@@ -848,9 +858,15 @@ export const decodeCompiledHtml = (
 ): HtmlDecodedContent =>
   withHtmlDocumentQuery(
     root.ownerDocument,
-    createHtmlDocumentQuery(artifact, state, operation.operationKey),
+    createHtmlDocumentQuery(
+      artifact,
+      operation.getFormatContext,
+      state,
+      operation.operationKey
+    ),
     () => {
       const reportMappingErrors = operation.reportMappingErrors ?? true;
+      let hasExplicitForeignChildren = false;
       const roots: Record<RootKey, Descendant[]> = {};
       const contentRootContainers = new Set<Node>();
       // Attributes each source element's kept results represent.
@@ -939,7 +955,7 @@ export const decodeCompiledHtml = (
             rule,
             element,
             state,
-            artifact.getFormatContext,
+            operation.getFormatContext,
             operation.operationKey,
             source,
             lossAt(element),
@@ -976,30 +992,31 @@ export const decodeCompiledHtml = (
         parent: HTMLElement,
         parentType: string | null,
         preservesWhiteSpace: boolean
-      ): Descendant[] =>
-        contentRootContainers.has(parent)
-          ? []
-          : Array.from(parent.childNodes).flatMap((child) => {
-              if (contentRootContainers.has(child)) return [];
-              const decoded = decodeNode(
-                child,
-                parentType,
-                preservesWhiteSpace
-              );
+      ): Descendant[] => {
+        if (contentRootContainers.has(parent)) return [];
+        const result: Descendant[] = [];
+        for (
+          let child = getDomFirstChild(parent);
+          child;
+          child = getDomNextSibling(child)
+        ) {
+          if (contentRootContainers.has(child)) continue;
+          const decoded = decodeNode(child, parentType, preservesWhiteSpace);
 
-              if (isHtmlElement(child)) {
-                for (const item of decoded) {
-                  if (
-                    ElementApi.isElement(item) &&
-                    !blockOriginElement.has(item)
-                  ) {
-                    blockOriginElement.set(item, child as HTMLElement);
-                  }
-                }
+          if (isHtmlElement(child)) {
+            for (const item of decoded) {
+              if (ElementApi.isElement(item) && !blockOriginElement.has(item)) {
+                blockOriginElement.set(item, child as HTMLElement);
               }
+            }
+          }
+          for (const item of decoded) {
+            result.push(item);
+          }
+        }
 
-              return decoded;
-            });
+        return result;
+      };
       const decodeContentRoots = (
         type: string,
         decoded: Readonly<Record<string, unknown>>,
@@ -1020,7 +1037,7 @@ export const decodeCompiledHtml = (
             const name = `${type}:${nanoid()}`;
 
             roots[name] = isContainerElement(container)
-              ? Array.from(container.childNodes).flatMap((child) =>
+              ? Array.from(getDomChildNodes(container)).flatMap((child) =>
                   decodeNode(child, null, preservesWhiteSpace)
                 )
               : [];
@@ -1111,7 +1128,7 @@ export const decodeCompiledHtml = (
               rule,
               element,
               state,
-              artifact.getFormatContext,
+              operation.getFormatContext,
               operation.operationKey,
               source,
               lossAt(element),
@@ -1164,6 +1181,10 @@ export const decodeCompiledHtml = (
         const hasExplicitChildren =
           structural !== undefined &&
           Object.hasOwn(structural.result, 'children');
+
+        if (hasExplicitChildren) {
+          hasExplicitForeignChildren = true;
+        }
         const decodedChildren = hasExplicitChildren
           ? (structural?.result.children as Descendant[])
           : decodeChildren(element, childParentType, preservesWhiteSpace);
@@ -1199,7 +1220,7 @@ export const decodeCompiledHtml = (
               rule,
               element,
               state,
-              artifact.getFormatContext,
+              operation.getFormatContext,
               operation.operationKey,
               source,
               lossAt(element),
@@ -1520,7 +1541,7 @@ export const decodeCompiledHtml = (
                     firstBlock,
                     candidateProperties,
                     state,
-                    artifact.getFormatContext,
+                    operation.getFormatContext,
                     operation.operationKey,
                     source,
                     lossAt(element),
@@ -1584,7 +1605,7 @@ export const decodeCompiledHtml = (
               block,
               headProperties,
               state,
-              artifact.getFormatContext,
+              operation.getFormatContext,
               operation.operationKey,
               source,
               lossAt(element),
@@ -1749,6 +1770,7 @@ export const decodeCompiledHtml = (
 
       return Object.freeze({
         children: coalesceAdjacentText(marked),
+        hasExplicitForeignChildren,
         roots: Object.fromEntries(
           Object.entries(roots).map(([name, blocks]) => [
             name,
@@ -1769,16 +1791,21 @@ const dropOmittedTextDefaults = (
   state: EditorCoreStateView,
   cache = new Map<string, CachedOmitDefault>()
 ): readonly Descendant[] => {
-  let changed = false;
-  const next = descendants.map((node) => {
+  let next: Descendant[] | null = null;
+
+  for (let index = 0; index < descendants.length; index += 1) {
+    const node = descendants[index];
     const dropped = dropOmittedTextDefault(node, state, cache);
 
-    changed ||= dropped !== node;
+    if (dropped !== node) {
+      next ??= descendants.slice(0, index);
+      next.push(dropped);
+    } else if (next) {
+      next.push(node);
+    }
+  }
 
-    return dropped;
-  });
-
-  return changed ? next : descendants;
+  return next ?? descendants;
 };
 
 const dropOmittedTextDefault = (
@@ -1834,33 +1861,41 @@ const reportUnclaimedAttributes = (
 ) => {
   if (!onLoss) return;
   const visit = (element: Element) => {
-    const claimed = claimedAttributes.get(element);
-    const attributes = lostElements.has(element)
-      ? []
-      : element.getAttributeNames();
+    const attrs = getDomAttributes(element);
 
-    for (const attribute of attributes) {
-      if (
-        !attribute.startsWith('data-editor-html-') ||
-        claimed?.has(attribute)
-      ) {
-        continue;
+    if (attrs.length > 0 && !lostElements.has(element)) {
+      const claimed = claimedAttributes.get(element);
+      for (const attr of attrs) {
+        const attribute = attr.name.toLowerCase();
+
+        if (
+          !attribute.startsWith('data-editor-html-') ||
+          claimed?.has(attribute)
+        ) {
+          continue;
+        }
+
+        onLoss(
+          Object.freeze({
+            action: 'dropped' as const,
+            kind: 'attribute' as const,
+            message: `No HTML mapping represents attribute "${attribute}" on <${element.tagName.toLowerCase()}>; it was omitted.`,
+            owner: 'core:html',
+            source: Object.freeze({
+              ...htmlTreeLocation(root, element),
+              attribute,
+            }),
+          })
+        );
       }
-
-      onLoss(
-        Object.freeze({
-          action: 'dropped' as const,
-          kind: 'attribute' as const,
-          message: `No HTML mapping represents attribute "${attribute}" on <${element.tagName.toLowerCase()}>; it was omitted.`,
-          owner: 'core:html',
-          source: Object.freeze({
-            ...htmlTreeLocation(root, element),
-            attribute,
-          }),
-        })
-      );
     }
-    for (const child of Array.from(element.children)) visit(child);
+    for (
+      let child = getDomFirstChild(element);
+      child;
+      child = getDomNextSibling(child)
+    ) {
+      if (isHtmlElement(child)) visit(child);
+    }
   };
 
   visit(root);
@@ -1868,6 +1903,7 @@ const reportUnclaimedAttributes = (
 
 export const prepareHtmlDocument = (
   artifact: CompiledPlateHtmlArtifact,
+  getFormatContext: ReturnType<typeof createPluginFormatOperationContext>,
   root: Element,
   state: EditorCoreStateView,
   operationKey: object,
@@ -1875,7 +1911,7 @@ export const prepareHtmlDocument = (
 ) =>
   withHtmlDocumentQuery(
     root.ownerDocument,
-    createHtmlDocumentQuery(artifact, state, operationKey),
+    createHtmlDocumentQuery(artifact, getFormatContext, state, operationKey),
     () => {
       const occurrences = new Map<Element, number>();
       const locate = (element: Element) => {
@@ -1912,7 +1948,7 @@ export const prepareHtmlDocument = (
 
         prepare(
           Object.freeze({
-            ...artifact.getFormatContext(rule.plugin, state, operationKey),
+            ...getFormatContext(rule.plugin, state, operationKey),
             document: root.ownerDocument,
             report,
           })

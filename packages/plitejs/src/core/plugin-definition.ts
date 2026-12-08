@@ -317,6 +317,40 @@ type NoExtraPluginProperties<TInput> = Record<
   never
 >;
 
+const freezeCorrectionDescriptor = (correction: unknown): unknown => {
+  if (typeof correction !== 'object' || correction === null) return correction;
+  const record = correction as Record<string, unknown>;
+  const { query } = record;
+  let frozenQuery = query;
+
+  if (typeof query === 'object' && query !== null) {
+    const queryRecord = query as Record<string, unknown>;
+    const queryType = queryRecord.type;
+
+    if (Array.isArray(queryType)) {
+      const frozenType = Object.isFrozen(queryType)
+        ? queryType
+        : Object.freeze(Array.from(queryType));
+
+      frozenQuery =
+        Object.isFrozen(queryRecord) && frozenType === queryType
+          ? queryRecord
+          : Object.freeze({ ...queryRecord, type: frozenType });
+    } else if (!Object.isFrozen(queryRecord)) {
+      frozenQuery = Object.freeze({ ...queryRecord });
+    }
+  }
+
+  if (Object.isFrozen(record) && frozenQuery === query) {
+    return record;
+  }
+
+  return Object.freeze({
+    ...record,
+    ...(frozenQuery !== query ? { query: frozenQuery } : {}),
+  });
+};
+
 const normalizePluginDefinition = <
   TEditor extends BaseEditor<any, any> = Editor,
 >(
@@ -350,7 +384,9 @@ const normalizePluginDefinition = <
       canonical[key] = Object.freeze(
         key === 'stateFields'
           ? value.map((field) => (field === plugin ? canonical : field))
-          : Array.from(value)
+          : key === 'corrections'
+            ? value.map(freezeCorrectionDescriptor)
+            : Array.from(value)
       );
     }
   }
