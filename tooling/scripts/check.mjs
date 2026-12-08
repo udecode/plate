@@ -4516,9 +4516,6 @@ export const manualOnly = {
 export const activeFormalSteps = steps.filter(
   (step) => Boolean(step.light) && !step.optIn
 );
-export const auditFormalSteps = steps.filter(
-  (step) => Boolean(step.light) && step.optIn === '--audit'
-);
 
 /**
  * Active Local CI formal checks in `check.mjs` whose script or import closure
@@ -4537,7 +4534,7 @@ export const matchingFormalChecks = (files) => {
   return matched;
 };
 
-export const resolveStepFix = (step, { writing = false } = {}) => {
+const resolveStepFix = (step, { writing = false } = {}) => {
   if (writing) return null;
   if (step.write) return `${step.write} (or pnpm generate)`;
   if (step.fix) return step.fix;

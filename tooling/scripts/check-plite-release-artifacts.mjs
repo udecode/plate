@@ -123,7 +123,7 @@ export const PLITE_RELEASE_PACKAGES = [
 
 const PLITE_PACKAGE_BOUNDARY_NAMES = new Set(['plitejs', 'platejs']);
 
-export const getPlitePackageBoundaryContracts = () =>
+const getPlitePackageBoundaryContracts = () =>
   PLITE_RELEASE_PACKAGES.filter(({ name }) =>
     PLITE_PACKAGE_BOUNDARY_NAMES.has(name)
   );
@@ -159,7 +159,7 @@ const getEntrypointRuntimeMetadata = (specifier) => {
   };
 };
 
-export function assertPackedRuntimeCoverage(packedPackages) {
+function assertPackedRuntimeCoverage(packedPackages) {
   const expected = getPublicEntrypointRuntimeRows().map(
     ({ specifier }) => specifier
   );
@@ -494,7 +494,7 @@ export function createPackedHeadlessRuntimeProofs(
   );
 }
 
-export function filterTypeScriptConsumerDiagnostics(
+function filterTypeScriptConsumerDiagnostics(
   output,
   consumerDirectory,
   packageNames
@@ -622,7 +622,7 @@ function collectAstImportSpecifiers(source, plugins = []) {
   return [...imports].sort(compareStrings);
 }
 
-export function collectImportSpecifiers(source) {
+function collectImportSpecifiers(source) {
   return collectAstImportSpecifiers(source);
 }
 
@@ -2058,7 +2058,7 @@ async function packConsumer(workDirectory, packageContracts) {
   };
 }
 
-export async function checkPliteReleaseArtifacts({
+async function checkPliteReleaseArtifacts({
   keep = false,
   packageBoundariesOnly = false,
 } = {}) {
