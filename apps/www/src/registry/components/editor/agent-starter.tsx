@@ -60,14 +60,17 @@ import {
   InputGroupButton,
 } from '@/components/ui/input-group';
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from '@/components/ui/native-select';
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
@@ -1473,29 +1476,45 @@ export function AgentStarterWorkspace({
               ))}
             </nav>
             <div className="flex shrink-0 flex-col gap-3 border-t p-3">
-              <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">
-                Model
-                <NativeSelect
-                  aria-label="Model"
-                  className="w-full"
-                  size="sm"
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-muted-foreground">
+                  Model
+                </span>
+                <Select
                   value={thread.modelId}
-                  onChange={(event) =>
+                  onValueChange={(next) => {
+                    if (!next) return;
                     apply({
-                      modelId: event.target.value,
+                      modelId: next,
                       threadId: thread.id,
                       type: 'set-thread-model',
                       updatedAtMs: clockNow(),
-                    })
-                  }
+                    });
+                  }}
                 >
-                  {models.map((item) => (
-                    <NativeSelectOption key={item.id} value={item.id}>
-                      {item.label}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
-              </label>
+                  <SelectTrigger
+                    aria-label="Model"
+                    className="w-full text-xs"
+                    size="sm"
+                  >
+                    <SelectValue>
+                      {models.find((item) => item.id === thread.modelId)
+                        ?.label ?? thread.modelId}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {models.map((item) => (
+                      <SelectItem
+                        key={item.id}
+                        className="text-xs"
+                        value={item.id}
+                      >
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs font-medium text-muted-foreground">
                   Agent access
