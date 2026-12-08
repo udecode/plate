@@ -266,7 +266,7 @@ const writeHookAtomically = (file, content) => {
   }
 };
 
-// Subpackages such as private-apps/{paper,potion} ship lefthook for standalone
+// Subpackages such as private-apps/{paper,space} ship lefthook for standalone
 // buyer repos; if lefthook install runs inside Plate's monorepo, it writes a
 // shared prepare-commit-msg hook that races across worktrees and breaks commits.
 const removeStrayLefthookPrepareCommitMsg = (root, folder) => {

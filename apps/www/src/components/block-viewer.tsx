@@ -438,11 +438,11 @@ function BlockViewerToolbar({ block }: { block: boolean }) {
                 'h-[26px] px-2 text-xs'
               )}
               href={toLinkHref(
-                item.meta?.descriptionSrc ?? siteConfig.links.potionTemplate
+                item.meta?.descriptionSrc ?? siteConfig.links.spaceTemplate
               )}
               target={
                 (
-                  item.meta?.descriptionSrc ?? siteConfig.links.potionTemplate
+                  item.meta?.descriptionSrc ?? siteConfig.links.spaceTemplate
                 ).startsWith('/')
                   ? undefined
                   : '_blank'
@@ -561,10 +561,10 @@ function InlineBlockViewerToolbar() {
   const previewUrl =
     item.meta?.src?.replace('?iframe=true', '') ??
     (item.meta?.isPro
-      ? siteConfig.links.potionIframe.replace('?iframe=true', '')
+      ? siteConfig.links.spaceIframe.replace('?iframe=true', '')
       : `/blocks/${item.name}`);
   const proCtaHref =
-    item.meta?.descriptionSrc ?? siteConfig.links.potionTemplate;
+    item.meta?.descriptionSrc ?? siteConfig.links.spaceTemplate;
 
   return (
     <div className="flex w-full items-center justify-between gap-2 border-b bg-muted/30 px-3 py-1.5">

@@ -20,7 +20,7 @@ export const RELEASE_CHANNELS = Object.freeze({
     pnpmDlxCli: 'pnpm dlx @platejs/cli@beta',
     registryUrl: 'https://beta.platejs.org/r/{style}/{name}.json',
     siteOrigin: 'https://beta.platejs.org',
-    spaceOrigin: 'https://potion.ziad-beyens.workers.dev',
+    spaceOrigin: 'https://space.platejs.org',
   }),
   ga: Object.freeze({
     apiOrigin: 'https://api.platejs.org',

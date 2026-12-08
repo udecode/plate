@@ -306,14 +306,14 @@ export const BUSINESS_CANARY_COUNT = BUSINESS_CANARY_GROUPS.reduce(
 export const PRO_TEMPLATES: readonly ProTemplateItem[] = [
   {
     availability: 'available',
-    cloneCommand: 'git clone https://github.com/plate-plus/potion.git',
-    demoHref: 'https://potion.platejs.org',
+    cloneCommand: 'git clone https://github.com/plate-plus/space.git',
+    demoHref: 'https://space.platejs.org',
     description:
       'Notion-style collaborative workspace template on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync.',
     docsHref: '/docs/pro/templates',
-    name: 'potion',
-    repoUrl: 'https://github.com/plate-plus/potion',
-    title: 'Potion',
+    name: 'space',
+    repoUrl: 'https://github.com/plate-plus/space',
+    title: 'Plate Space',
   },
   {
     availability: 'early-access',
@@ -645,7 +645,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     category: 'collaboration',
     demoHref: '/blocks/doc-share-demo',
     description:
-      'Self-hosted Cloudflare Worker for Viewer, Commenter, and Editor roles, expiring guest share links, server-enforced export blocks, comment tasks, named version history, two-doc compare, and a Paper/Potion client.',
+      'Self-hosted Cloudflare Worker for Viewer, Commenter, and Editor roles, expiring guest share links, server-enforced export blocks, comment tasks, named version history, two-doc compare, and a Paper/Space client.',
     docHref: '/docs/pro/slices/doc-share',
     files: [
       '@lib/doc-share/doc-share-store.ts',
@@ -940,27 +940,6 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     title: 'Playwright UI & IME Proof Suite',
   },
   {
-    category: 'workspace',
-    description:
-      'Expo + react-native-webview mobile companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, and native tabs.',
-    docHref: '/docs/pro/slices/potion-mobile',
-    files: [
-      '@lib/mobile/mobile-auth.ts',
-      '@lib/mobile/offline-sqlite-store.ts',
-      '@lib/mobile/mobile-sync-gateway.ts',
-      '@lib/mobile/potion-mobile-shell.ts',
-      '@lib/mobile/README.md',
-    ],
-    infra: 'Expo + react-native-webview + Cloudflare DO sync',
-    name: 'potion-mobile',
-    registryDependencies: [
-      '@plate/mobile-webview-bridge',
-      '@plate-pro/collab-do',
-    ],
-    relatedPluginHref: '/docs/mobile',
-    title: 'Potion Mobile Companion (Expo)',
-  },
-  {
     category: 'governance',
     demoHref: '/blocks/procedure-demo',
     description:
@@ -1012,6 +991,27 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     registryDependencies: [],
     relatedPluginHref: '/docs/reference',
     title: 'Backlink Index & Transclusion',
+  },
+  {
+    category: 'workspace',
+    description:
+      'Expo + react-native-webview mobile companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, and native tabs.',
+    docHref: '/docs/pro/slices/space-mobile',
+    files: [
+      '@lib/mobile/mobile-auth.ts',
+      '@lib/mobile/offline-sqlite-store.ts',
+      '@lib/mobile/mobile-sync-gateway.ts',
+      '@lib/mobile/space-mobile-shell.ts',
+      '@lib/mobile/README.md',
+    ],
+    infra: 'Expo + react-native-webview + Cloudflare DO sync',
+    name: 'space-mobile',
+    registryDependencies: [
+      '@plate/mobile-webview-bridge',
+      '@plate-pro/collab-do',
+    ],
+    relatedPluginHref: '/docs/mobile',
+    title: 'Space Mobile Companion (Expo)',
   },
   {
     category: 'collaboration',
@@ -1131,10 +1131,10 @@ export const PRO_SKILLS: readonly SkillCatalogItem[] = [
   },
   {
     description:
-      'Build, validate, and submit a self-hosted Expo + react-native-webview Potion Mobile companion with EAS.',
+      'Build, validate, and submit a self-hosted Expo + react-native-webview Space Mobile companion with EAS.',
     name: 'plate-deploy-expo',
     tier: 'pro',
-    title: 'Deploy Potion Mobile with Expo EAS',
+    title: 'Deploy Space Mobile with Expo EAS',
   },
   {
     description:

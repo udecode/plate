@@ -82,11 +82,11 @@ const TIERS: ReadonlyArray<{
     bullets: {
       cn: [
         <>
-          <Product>Potion</Product>、<Product>Paper</Product> 与{' '}
+          <Product>Space</Product>、<Product>Paper</Product> 与{' '}
           <Product>Plate Agent</Product> 旗舰应用
         </>,
         <>
-          <Product>Potion Mobile</Product>（Expo）应用
+          <Product>Space Mobile</Product>（Expo）应用
         </>,
         <>
           {PRO_SLICE_COUNT} 个 <Code>@plate-pro/*</Code> 模块：Live Blocks、MCP
@@ -96,11 +96,11 @@ const TIERS: ReadonlyArray<{
       ],
       en: [
         <>
-          <Product>Potion</Product>, <Product>Paper</Product> &{' '}
+          <Product>Space</Product>, <Product>Paper</Product> &{' '}
           <Product>Plate Agent</Product> flagship apps
         </>,
         <>
-          <Product>Potion Mobile</Product> (Expo) app
+          <Product>Space Mobile</Product> (Expo) app
         </>,
         <>
           {PRO_SLICE_COUNT} <Code>@plate-pro/*</Code> modules: Live Blocks, MCP
@@ -113,8 +113,8 @@ const TIERS: ReadonlyArray<{
     cta: { href: '/pricing', label: { cn: '了解 Pro', en: 'Explore Pro' } },
     id: 'pro',
     note: {
-      cn: 'Potion、Paper 与 Agent 演示已上线 · 模块早期访问',
-      en: 'Potion, Paper & Agent demos live · Modules early access',
+      cn: 'Space、Paper 与 Agent 演示已上线 · 模块早期访问',
+      en: 'Space, Paper & Agent demos live · Modules early access',
     },
   },
   {

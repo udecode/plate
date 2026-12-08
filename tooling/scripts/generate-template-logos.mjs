@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generates canonical PlateAiIcon (2 dots + plate) SVG, PNG, and ICO brand
-// assets for all Plate templates (`private-apps/{potion,paper,agent}`) from
+// assets for all Plate templates (`private-apps/{space,paper,agent}`) from
 // `apps/www/src/registry/components/editor/plate-ai-icon.tsx`.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -166,7 +166,7 @@ const main = async () => {
   const assets = await buildAssets();
 
   const targets = [
-    ...['private-apps/potion', 'private-apps/paper'].flatMap((dir) =>
+    ...['private-apps/space', 'private-apps/paper'].flatMap((dir) =>
       existsSync(path.join(REPO_ROOT, dir))
         ? [
             [`${dir}/public/favicon.svg`, assets.adaptiveFaviconSvg],

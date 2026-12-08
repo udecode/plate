@@ -1,6 +1,6 @@
 ---
 title: Plate Pro
-description: 使用 Potion、Paper、Plate Agent、41 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
+description: 使用 Space、Paper、Plate Agent、41 个自有源码 @plate-pro/* 模块与部署技能快速交付生产级工作区。
 ---
 
 Plate Pro（按年 `$1,490/年`，折合 `$124/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）提供自有源码的全栈模板、41 个 `@plate-pro/*` 模块以及 4 个面向自托管部署与持续升级的编程智能体技能。
@@ -15,9 +15,9 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 
 | 模板 | 定位 | 交付方式 | 当前状态 |
 | --- | --- | --- | --- |
-| **Potion** | 基于 Plate beta + TanStack Start + Cloudflare Workers/D1/DO 实时同步的 Notion 风格协作工作区 | `plate-plus/potion` GitHub 仓库 + `plate-deploy-cloudflare` | 现已可用（[在线演示](https://potion.platejs.org)） |
+| **Plate Space** | 基于 Plate beta + TanStack Start + Cloudflare Workers/D1/DO 实时同步的 Notion 风格协作工作区 | `plate-plus/space` GitHub 仓库 + `plate-deploy-cloudflare` | 现已可用（[在线演示](https://space.platejs.org)） |
 | **Paper** | 支持分页排版、追踪修订、页边评论与 DOCX 往返的长文档审阅工作区 | `plate-plus/paper` GitHub 仓库 + `plate-deploy-cloudflare` | 早期访问（[在线演示](https://paper.platejs.org)） |
-| **Potion Mobile** | 自托管 Expo + `react-native-webview` 移动端伴侣应用，支持 Better Auth Bearer 会话、SQLite 离线发件箱与 DO 同步 | `@plate-pro/potion-mobile` + `plate-deploy-expo` | 早期访问 |
+| **Space Mobile** | 自托管 Expo + `react-native-webview` 移动端伴侣应用，支持 Better Auth Bearer 会话、SQLite 离线发件箱与 DO 同步 | `@plate-pro/space-mobile` + `plate-deploy-expo` | 早期访问 |
 | **Plate Agent** | Next.js 16 + AI SDK v7 智能体工作区，内置富文本 `PromptEditor`、实时 Docs/Board/Ink/Table 产物、Better Auth、D1/Postgres 持久化与升级套件 | `plate-plus/agent` GitHub 仓库 + `@plate-pro/agent-starter` + `plate-deploy-{cloudflare,vercel}` | 早期访问（[在线演示](https://agent.platejs.org)） |
 
 ## 自有源码 `@plate-pro/*` 模块
@@ -56,14 +56,14 @@ Plate Pro 包含四个全栈模板，架构与部署方式详见 [Pro 模板](/c
 | `@plate-pro/meeting-docs` | 无机器人浏览器/Electron 音频与 VAD 适配器、D1/内存 CAS 会话存储、防崩溃零留存 R2 音频销毁 Worker 及可溯源 EmailPress/Deck 后续包 | [文档](/cn/docs/pro/slices/meeting-docs)、[演示](/blocks/meeting-to-spec-demo) | `npx shadcn@latest add @plate-pro/meeting-docs` |
 | `@plate-pro/playbooks` | 版本化法务条款手册评估、无标记 DOCX 重锚定、带 SHA-256 回执的红线导出与 Worker API | [文档](/cn/docs/pro/slices/playbooks)、[演示](/blocks/playbook-demo) | `npx shadcn@latest add @plate-pro/playbooks` |
 | `@plate-pro/playwright-suite` | 可直接运行的 Playwright 浏览器测试套件，覆盖输入、IME 组合输入、斜杠命令、表格、双标签同步、Ink 与移动端 | [文档](/cn/docs/pro/slices/playwright-suite) | `npx shadcn@latest add @plate-pro/playwright-suite` |
-| `@plate-pro/potion-mobile` | Expo + `react-native-webview` 伴侣应用，含 Better Auth Bearer 会话、SQLite 离线发件箱、DO 同步与原生标签栏 | [文档](/cn/docs/pro/slices/potion-mobile) | `npx shadcn@latest add @plate-pro/potion-mobile` |
+| `@plate-pro/space-mobile` | Expo + `react-native-webview` 伴侣应用，含 Better Auth Bearer 会话、SQLite 离线发件箱、DO 同步与原生标签栏 | [文档](/cn/docs/pro/slices/space-mobile) | `npx shadcn@latest add @plate-pro/space-mobile` |
 | `@plate-pro/procedures` | 支持 SHA-256 修订锁定的流程模板编译器、Stop-Step DAG 强制执行、字段分支与人机协作工具 | [文档](/cn/docs/pro/slices/procedures)、[演示](/blocks/procedure-demo) | `npx shadcn@latest add @plate-pro/procedures` |
 | `@plate-pro/smart-chips` | 同构智能卡片 URL/字段引擎、GitHub/Linear/HubSpot/Salesforce OAuth 连接器、受控写回、Webhook HMAC 验签与 Worker 处理器 | [文档](/cn/docs/pro/slices/smart-chips)、[演示](/blocks/smart-chip-demo) | `npx shadcn@latest add @plate-pro/smart-chips` |
 | `@plate-pro/sources` | 仅存位置的 D1 反向链接索引（带世代守卫）、环路受限跨文档嵌入解析器与工作区引用漂移扫描器 | [文档](/cn/docs/pro/slices/sources)、[演示](/blocks/reference-demo) | `npx shadcn@latest add @plate-pro/sources` |
 | `@plate-pro/synced-block` | 双向同步区块与 Loop 组件引擎、共享根插件、带 CAS 修订版的 D1 枢纽、投票与 DO 扇出 | [文档](/cn/docs/pro/slices/synced-block)、[演示](/blocks/synced-block-demo) | `npx shadcn@latest add @plate-pro/synced-block` |
 | `@plate-pro/templates` | 冻结态模板编译器（`if`/`else` 条款、重复行、CSV 批量套打）以及表单与签署 D1 Workers | [文档](/cn/docs/pro/slices/templates)、[演示](/blocks/template-demo) | `npx shadcn@latest add @plate-pro/templates` |
 | `@plate-pro/vault-mcp` | 16 工具多库 MCP 服务端、ACP 客户端桥、CloudSafe FTS5/BM25 跨库记忆路由、Node/OPFS 适配器、AutoGit 与 D1 Worker | [文档](/cn/docs/pro/slices/vault-mcp)、[演示](/blocks/vault-bridge-workbench-demo) | `npx shadcn@latest add @plate-pro/vault-mcp` |
-| `@plate-pro/workspace-ai` | 自托管 Cloudflare D1 与 Cron Worker，支持伴随式工作区 AI 对话、页面级指令、工作区技能、共享弹窗页面级智能体访问控制、定时 AI 任务与通用 Potion 就绪客户端 | [文档](/cn/docs/pro/slices/workspace-ai)、[演示](/blocks/workspace-ai-chat-demo) | `npx shadcn@latest add @plate-pro/workspace-ai` |
+| `@plate-pro/workspace-ai` | 自托管 Cloudflare D1 与 Cron Worker，支持伴随式工作区 AI 对话、页面级指令、工作区技能、共享弹窗页面级智能体访问控制、定时 AI 任务与通用 Space 就绪客户端 | [文档](/cn/docs/pro/slices/workspace-ai)、[演示](/blocks/workspace-ai-chat-demo) | `npx shadcn@latest add @plate-pro/workspace-ai` |
 | `@plate-pro/workspace-migrator` | 无 `platejs` 依赖的批量工作区迁移器，支持 Notion（`2025-09-03` API 与 ZIP）、Obsidian、Logseq、Evernote `.enex`、Confluence、GitBook、Mintlify 与 `.docx`，含 `[[wikilink]]` 重写、`.base` 记录提取、R2 资源转存与 `CloudSafe` 隔离 | [文档](/cn/docs/pro/slices/workspace-migrator)、[演示](/blocks/workspace-migrator-demo) | `npx shadcn@latest add @plate-pro/workspace-migrator` |
 | `@plate-pro/doc-share` | 自托管 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持按角色划分的过期访客分享链接、原子兑换计数、服务端导出拦截、评论任务、命名版本历史与双文档对比 | [文档](/docs/pro/slices/doc-share)、[演示](/blocks/doc-share-demo) | `npx shadcn@latest add @plate-pro/doc-share` |
 | `@plate-pro/workspace-types` | 超级标签模式继承、基于 Cloudflare Workers 与 D1 的实时 `.base` 表格与看板查询、行内公式与操作按钮 | [文档](/cn/docs/pro/slices/workspace-types)、[演示](/blocks/supertags-demo) | `npx shadcn@latest add @plate-pro/workspace-types` |
@@ -85,7 +85,7 @@ npx skills add plate-plus/pro-skills -y
 | 技能 | 自动化内容 |
 | --- | --- |
 | `plate-deploy-cloudflare` | 一键部署 Cloudflare Workers、Durable Objects、D1、R2 与 Browser Rendering 拓扑，并执行在线冒烟验证。 |
-| `plate-deploy-expo` | 通过 EAS 构建、校验并提交自托管的 Expo + `react-native-webview` Potion Mobile 应用。 |
+| `plate-deploy-expo` | 通过 EAS 构建、校验并提交自托管的 Expo + `react-native-webview` Space Mobile 应用。 |
 | `plate-deploy-vercel` | 将 Next.js Plate 应用部署到 Vercel，并配套 Cloudflare DO 或 Postgres WebSocket 同步旁路服务。 |
 | `plate-upgrade` | 使用 `plate deps`、三方 `plate sync`、codemod、迁移脚本与 Playwright 验证，跨版本升级定制后的 Plate 应用。 |
 

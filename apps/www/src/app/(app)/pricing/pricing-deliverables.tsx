@@ -209,11 +209,11 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
     infra: 'Playwright 测试运行器（本地或 CI）',
     title: 'Playwright UI 与 IME 验证套件',
   },
-  'potion-mobile': {
+  'space-mobile': {
     description:
       'Expo + react-native-webview 移动端伴侣应用，支持 Better Auth Bearer 会话、SQLite 离线发件箱、DO 同步与原生标签栏。',
     infra: 'Expo + react-native-webview + Cloudflare DO 同步',
-    title: 'Potion Mobile 伴侣应用（Expo）',
+    title: 'Space Mobile 伴侣应用（Expo）',
   },
   procedures: {
     description:
@@ -253,7 +253,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
   },
   'workspace-ai': {
     description:
-      '独立 Cloudflare Worker（无需编辑器运行时）、D1/Cron 原子日配额与租约围栏定时 AI 任务、定时 AI Block 刷新提案与审批引擎、页面级指令与工作区技能上下文编译、共享弹窗页面级智能体访问控制、防 SSRF 自带密钥 LLM 出站，以及通用的 Potion 就绪辅助函数（Workspace AI 客户端与 createPotionPageAiActions）。',
+      '独立 Cloudflare Worker（无需编辑器运行时）、D1/Cron 原子日配额与租约围栏定时 AI 任务、定时 AI Block 刷新提案与审批引擎、页面级指令与工作区技能上下文编译、共享弹窗页面级智能体访问控制、防 SSRF 自带密钥 LLM 出站，以及通用的 Space 就绪辅助函数（Workspace AI 客户端与 createSpacePageAiActions）。',
     infra: 'Cloudflare Workers + D1 + Cron 触发器（无需 platejs 运行时）',
     title: '工作区伴随 AI 对话与定时任务 Worker',
   },
@@ -290,7 +290,7 @@ const PRO_SLICE_COPY_CN: Readonly<Record<string, SliceCopy>> = {
   },
   'doc-share': {
     description:
-      '独立 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持查看/批注/编辑成员权限、256 位随机过期访客链接与原子兑换、服务端禁止导出门禁、评论任务、自动分组命名版本历史、零泄露双文档对比以及通用 Paper/Potion 客户端。',
+      '独立 Cloudflare D1 与 Durable Object 房间令牌 Worker，支持查看/批注/编辑成员权限、256 位随机过期访客链接与原子兑换、服务端禁止导出门禁、评论任务、自动分组命名版本历史、零泄露双文档对比以及通用 Paper/Space 客户端。',
     infra:
       'Cloudflare Workers + D1 + Durable Object 房间令牌（无需 platejs 运行时）',
     title: '角色权限分享链接、评论任务与命名版本对比 Worker',
@@ -307,7 +307,7 @@ const PRO_SKILL_DESC_CN: Readonly<Record<string, string>> = {
   'plate-deploy-cloudflare':
     '一条命令部署 Cloudflare Workers、Durable Objects、D1、R2、Cron 触发器与 Browser Rendering（v1.44.0），并执行 deep-research、agent-automations、agent-memory、doc-audio、format-blocks、/press/page-chrome/* 与工作区在线冒烟验证。',
   'plate-deploy-expo':
-    '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Potion Mobile 伴侣应用。',
+    '通过 Expo EAS 构建、校验并提交自托管的 Expo + react-native-webview Space Mobile 伴侣应用。',
   'plate-deploy-vercel':
     '将 Next.js Plate 前端部署到 Vercel，并配套 Cloudflare DO 或 Postgres WebSocket 同步旁路服务。',
   'plate-upgrade':
@@ -557,13 +557,13 @@ const COPY = {
       heading: 'Plate Pro 包含什么',
       mobile: {
         description:
-          'Potion 的 Expo + react-native-webview 移动端伴侣应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
+          'Space 的 Expo + react-native-webview 移动端伴侣应用，支持 Bearer 会话、SQLite 离线发件箱与 DO 同步。',
         docs: '模块文档',
         status: '早期访问',
         templates: '模板文档',
       },
       paperActions: ['打开 Paper 在线演示', '模板文档'],
-      potionActions: ['打开 Potion 在线演示', '模板文档'],
+      spaceActions: ['打开 Space 在线演示', '模板文档'],
       skillsDescription: '用组织密钥同步的部署与升级智能体手册。',
       skillsLink: '在 Pro 安装指南中配置',
       skillsTitle: '编程智能体技能',
@@ -727,13 +727,13 @@ const COPY = {
       heading: 'What ships with Plate Pro',
       mobile: {
         description:
-          'Expo + react-native-webview companion for Potion with Bearer sessions, an offline SQLite outbox, and Durable Object sync.',
+          'Expo + react-native-webview companion for Plate Space with Bearer sessions, an offline SQLite outbox, and Durable Object sync.',
         docs: 'Module docs',
         status: 'Early access',
         templates: 'Template docs',
       },
       paperActions: ['Open live Paper', 'Template docs'],
-      potionActions: ['Open live Potion', 'Template docs'],
+      spaceActions: ['Open live Space', 'Template docs'],
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
       skillsLink: 'Setup in Pro Installation',
@@ -1067,9 +1067,7 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
   const { labels } = COPY[locale];
   const [tab, setTab] = React.useState<SliceTab>('governance');
   const templatesHref = hrefWithLocale('/docs/pro/templates', locale);
-  const mobileSlice = PRO_SLICES.find(
-    (slice) => slice.name === 'potion-mobile'
-  );
+  const mobileSlice = PRO_SLICES.find((slice) => slice.name === 'space-mobile');
   const agentSlice = PRO_SLICES.find((slice) => slice.name === 'agent-starter');
   const agentTemplate = PRO_TEMPLATES.find(
     (template) => template.name === 'agent'
@@ -1111,16 +1109,16 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
                 },
                 { href: templatesHref, label: t.paperActions[1] },
               ],
-              potion: [
+              space: [
                 {
-                  href: 'https://potion.platejs.org',
-                  label: t.potionActions[0],
+                  href: 'https://space.platejs.org',
+                  label: t.spaceActions[0],
                 },
-                { href: templatesHref, label: t.potionActions[1] },
+                { href: templatesHref, label: t.spaceActions[1] },
               ],
             }}
             locale={locale}
-            templates={['potion', 'paper']}
+            templates={['space', 'paper']}
           />
         </div>
 
@@ -1167,9 +1165,9 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
               codes={[`@plate-pro/${mobileSlice.name}`, 'plate-deploy-expo']}
               description={t.mobile.description}
               icon={SmartphoneIcon}
-              slot="potion-mobile-card"
+              slot="space-mobile-card"
               status={t.mobile.status}
-              title="Potion Mobile"
+              title="Space Mobile"
             />
           )}
         </div>

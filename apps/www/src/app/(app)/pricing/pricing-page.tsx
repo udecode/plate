@@ -84,7 +84,7 @@ const COPY = {
       },
       {
         answer:
-          'Pro（$1,490/年，折合 $124/月）与 Business（$4,990/年，折合 $416/月）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，同时保留已安装代码的永久使用权。数字源码授权一经访问不予退款，建议先用 MIT 核心和 Potion 在线演示完成评估。',
+          'Pro（$1,490/年，折合 $124/月）与 Business（$4,990/年，折合 $416/月）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，同时保留已安装代码的永久使用权。数字源码授权一经访问不予退款，建议先用 MIT 核心和 Space 在线演示完成评估。',
         question: '为什么仅按年计费？不续费会怎样？',
       },
       {
@@ -206,11 +206,11 @@ const COPY = {
       },
       pro: {
         badge: 'Beta 价',
-        cardAvailabilityNote: 'Potion 已上线 · 模块早期访问',
+        cardAvailabilityNote: 'Space 已上线 · 模块早期访问',
         cardDescription: '全栈应用模板，配套自托管部署与持续升级技能。',
         cardHighlights: [
-          'Potion、Paper 与 Plate Agent',
-          'Potion Mobile（Expo）应用',
+          'Plate Space、Paper 与 Plate Agent',
+          'Space Mobile（Expo）应用',
           `${PRO_SLICE_COUNT} 个 @plate-pro/* 模块`,
           '随附模块私有 README',
           '4 个部署与升级技能',

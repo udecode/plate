@@ -21,10 +21,10 @@ const FLOATING_TOOLBAR_YIELD_FILES = new Set([
   'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
   'private-apps/paper/src/registry/components/editor/media-toolbar.tsx',
   'private-apps/paper/src/registry/components/editor/table.tsx',
-  'private-apps/potion/src/registry/components/editor/column.tsx',
-  'private-apps/potion/src/registry/components/editor/floating-toolbar.tsx',
-  'private-apps/potion/src/registry/components/editor/media-toolbar.tsx',
-  'private-apps/potion/src/registry/components/editor/table.tsx',
+  'private-apps/space/src/registry/components/editor/column.tsx',
+  'private-apps/space/src/registry/components/editor/floating-toolbar.tsx',
+  'private-apps/space/src/registry/components/editor/media-toolbar.tsx',
+  'private-apps/space/src/registry/components/editor/table.tsx',
 ]);
 
 const UI_SDK_MENU_PORTAL_FILES = new Set([
@@ -33,15 +33,15 @@ const UI_SDK_MENU_PORTAL_FILES = new Set([
   'private-apps/agent/src/registry/components/editor/dropdown-menu.tsx',
   'private-apps/paper/src/registry/components/editor/context-menu.tsx',
   'private-apps/paper/src/registry/components/editor/dropdown-menu.tsx',
-  'private-apps/potion/src/registry/components/editor/context-menu.tsx',
-  'private-apps/potion/src/registry/components/editor/dropdown-menu.tsx',
+  'private-apps/space/src/registry/components/editor/context-menu.tsx',
+  'private-apps/space/src/registry/components/editor/dropdown-menu.tsx',
 ]);
 
 const UI_SDK_TOOLTIP_PORTAL_FILES = new Set([
   'apps/www/src/registry/bases/ui-sdk/tooltip.tsx',
   'private-apps/agent/src/registry/components/editor/tooltip.tsx',
   'private-apps/paper/src/registry/components/editor/tooltip.tsx',
-  'private-apps/potion/src/registry/components/editor/tooltip.tsx',
+  'private-apps/space/src/registry/components/editor/tooltip.tsx',
 ]);
 
 const DROPDOWN_DISABLED_CLOSE_FILES = new Set([
@@ -50,14 +50,14 @@ const DROPDOWN_DISABLED_CLOSE_FILES = new Set([
   'apps/www/src/registry/bases/ui-sdk/dropdown-menu.tsx',
   'private-apps/agent/src/registry/components/editor/dropdown-menu.tsx',
   'private-apps/paper/src/registry/components/editor/dropdown-menu.tsx',
-  'private-apps/potion/src/registry/components/editor/dropdown-menu.tsx',
+  'private-apps/space/src/registry/components/editor/dropdown-menu.tsx',
 ]);
 
 const MENU_CLOSE_FOCUS_FILES = new Set([
   'apps/www/src/registry/components/editor/menu-close-focus.tsx',
   'private-apps/agent/src/registry/components/editor/menu-close-focus.tsx',
   'private-apps/paper/src/registry/components/editor/menu-close-focus.tsx',
-  'private-apps/potion/src/registry/components/editor/menu-close-focus.tsx',
+  'private-apps/space/src/registry/components/editor/menu-close-focus.tsx',
 ]);
 
 const RADIX_CLOSE_FOCUS_FILES = new Set([
@@ -81,16 +81,16 @@ const UNIFIED_PORTAL_OVERLAY_FILES = new Set([
   'private-apps/paper/src/registry/components/editor/floating-popover.tsx',
   'private-apps/paper/src/registry/components/editor/floating-toolbar.tsx',
   'private-apps/paper/src/registry/components/editor/inline-combobox.tsx',
-  'private-apps/potion/src/registry/components/editor/floating-popover.tsx',
-  'private-apps/potion/src/registry/components/editor/floating-toolbar.tsx',
-  'private-apps/potion/src/registry/components/editor/inline-combobox.tsx',
+  'private-apps/space/src/registry/components/editor/floating-popover.tsx',
+  'private-apps/space/src/registry/components/editor/floating-toolbar.tsx',
+  'private-apps/space/src/registry/components/editor/inline-combobox.tsx',
 ]);
 
 const FLOATING_RECT_HOOK_FILES = new Set([
   'apps/www/src/registry/hooks/use-floating-rect.ts',
   'private-apps/agent/src/registry/hooks/use-floating-rect.ts',
   'private-apps/paper/src/registry/hooks/use-floating-rect.ts',
-  'private-apps/potion/src/registry/hooks/use-floating-rect.ts',
+  'private-apps/space/src/registry/hooks/use-floating-rect.ts',
 ]);
 
 const HTML_EXPORT_CALLER_FILES = new Set([
@@ -98,38 +98,38 @@ const HTML_EXPORT_CALLER_FILES = new Set([
   'apps/www/src/registry/components/editor/export-toolbar-button.tsx',
   'private-apps/paper/src/components/navbar/export-dialog.tsx',
   'private-apps/paper/src/registry/components/editor/export-toolbar-button.tsx',
-  'private-apps/potion/src/components/navbar/export-dialog.tsx',
-  'private-apps/potion/src/registry/components/editor/export-toolbar-button.tsx',
+  'private-apps/space/src/components/navbar/export-dialog.tsx',
+  'private-apps/space/src/registry/components/editor/export-toolbar-button.tsx',
 ]);
 
 const DISCUSSION_FILES = new Set([
   'apps/www/src/registry/components/editor/discussion.tsx',
   'private-apps/paper/src/registry/components/editor/discussion.tsx',
-  'private-apps/potion/src/registry/components/editor/discussion.tsx',
+  'private-apps/space/src/registry/components/editor/discussion.tsx',
 ]);
 
 const COMMENT_DRAFT_FILES = new Set([
   'apps/www/src/registry/components/editor/comment.tsx',
   'private-apps/paper/src/registry/components/editor/comment.tsx',
-  'private-apps/potion/src/registry/components/editor/comment.tsx',
+  'private-apps/space/src/registry/components/editor/comment.tsx',
 ]);
 
 const FLOATING_DISCUSSION_FILES = new Set([
   'apps/www/src/registry/components/editor/floating-discussion.tsx',
   'private-apps/paper/src/registry/components/editor/floating-discussion.tsx',
-  'private-apps/potion/src/registry/components/editor/floating-discussion.tsx',
+  'private-apps/space/src/registry/components/editor/floating-discussion.tsx',
 ]);
 
 const DISCUSSION_PANEL_FILES = new Set([
   'private-apps/paper/src/components/context-panel/discussion-panel.tsx',
-  'private-apps/potion/src/components/context-panel/discussion-panel.tsx',
+  'private-apps/space/src/components/context-panel/discussion-panel.tsx',
 ]);
 
 const FLOATING_DISCUSSION_LAYOUT_MIT =
   'apps/www/src/registry/components/editor/floating-discussion-layout.ts';
 const FLOATING_DISCUSSION_LAYOUT_TEMPLATE_MIRRORS = [
   'private-apps/paper/src/registry/components/editor/floating-discussion-layout.ts',
-  'private-apps/potion/src/registry/components/editor/floating-discussion-layout.ts',
+  'private-apps/space/src/registry/components/editor/floating-discussion-layout.ts',
 ];
 const FLOATING_DISCUSSION_LAYOUT_PRO =
   'api/pro/registry/floating-discussion/floating-discussion-layout.ts';
@@ -138,7 +138,7 @@ const TW_ANIMATE_STYLESHEET_FILES = new Set([
   'apps/www/src/app/globals.css',
   'private-apps/agent/src/app/globals.css',
   'private-apps/paper/src/styles/globals.css',
-  'private-apps/potion/src/styles/globals.css',
+  'private-apps/space/src/styles/globals.css',
 ]);
 
 const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
@@ -153,9 +153,9 @@ const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
   'private-apps/paper/src/components/ui/tooltip.tsx',
   'private-apps/paper/src/registry/components/editor/toolbar.tsx',
   'private-apps/paper/src/registry/components/editor/tooltip.tsx',
-  'private-apps/potion/src/components/ui/tooltip.tsx',
-  'private-apps/potion/src/registry/components/editor/toolbar.tsx',
-  'private-apps/potion/src/registry/components/editor/tooltip.tsx',
+  'private-apps/space/src/components/ui/tooltip.tsx',
+  'private-apps/space/src/registry/components/editor/toolbar.tsx',
+  'private-apps/space/src/registry/components/editor/tooltip.tsx',
 ]);
 
 const DATA_CLOSED_HIDDEN_RE = /\bdata-(?:closed|\[state=closed\]):hidden\b/u;
@@ -188,7 +188,7 @@ function isRegistryBaseAdapter(normalizedPath: string): boolean {
       normalizedPath
     ) &&
       !normalizedPath.includes('/ui/')) ||
-    /^private-apps\/(?:agent|paper|potion)\/src\/registry\/components\/editor\/(?:context-menu|dropdown-menu|toolbar|tooltip)\.tsx$/u.test(
+    /^private-apps\/(?:agent|paper|space)\/src\/registry\/components\/editor\/(?:context-menu|dropdown-menu|toolbar|tooltip)\.tsx$/u.test(
       normalizedPath
     )
   );
@@ -196,7 +196,7 @@ function isRegistryBaseAdapter(normalizedPath: string): boolean {
 
 function isRegistryEditorComponent(normalizedPath: string): boolean {
   return (
-    /^(?:apps\/www|private-apps\/(?:agent|paper|potion))\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
+    /^(?:apps\/www|private-apps\/(?:agent|paper|space))\/src\/registry\/components\/editor\/[^/]+\.tsx$/u.test(
       normalizedPath
     ) &&
     !normalizedPath.endsWith('.spec.tsx') &&
@@ -695,7 +695,7 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
     'apps/www/src/registry/components/editor',
     'private-apps/agent/src/registry/components/editor',
     'private-apps/paper/src/registry/components/editor',
-    'private-apps/potion/src/registry/components/editor',
+    'private-apps/space/src/registry/components/editor',
   ]) {
     const editorDir = path.join(rootDir, relDir);
     if (!fs.existsSync(editorDir)) continue;

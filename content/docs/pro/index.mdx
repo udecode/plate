@@ -1,6 +1,6 @@
 ---
 title: Plate Pro
-description: Ship production workspaces with Potion, Paper, Plate Agent, 41 copy-owned @plate-pro/* modules, and deploy skills.
+description: Ship production workspaces with Space, Paper, Plate Agent, 41 copy-owned @plate-pro/* modules, and deploy skills.
 ---
 
 Plate Pro (`$1,490/yr` annual, `$124/mo` equiv, Beta rate locked for early organizations, no monthly plan, flat per organization with unlimited developers and own apps) delivers copy-owned full-stack templates, 41 `@plate-pro/*` modules, and 4 coding-agent skills for self-hosted deployment and upgrades.
@@ -15,9 +15,9 @@ Plate Pro includes four full-stack templates documented in [Pro Templates](/docs
 
 | Template | Focus | Delivery | Availability |
 | --- | --- | --- | --- |
-| **Potion** | Notion-style collaborative workspace on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync | `plate-plus/potion` GitHub repo + `plate-deploy-cloudflare` | Available now ([Live demo](https://potion.platejs.org)) |
+| **Plate Space** | Notion-style collaborative workspace on Plate, TanStack Start, Cloudflare Workers, D1, and Durable Object sync | `plate-plus/space` GitHub repo + `plate-deploy-cloudflare` | Available now ([Live demo](https://space.platejs.org)) |
 | **Paper** | Paginated document and review workspace with tracked suggestions, margin comments, and DOCX round-trip | `plate-plus/paper` GitHub repo + `plate-deploy-cloudflare` | Early access ([Live demo](https://paper.platejs.org)) |
-| **Potion Mobile** | Self-hosted Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, and DO sync | `@plate-pro/potion-mobile` + `plate-deploy-expo` | Early access |
+| **Space Mobile** | Self-hosted Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, and DO sync | `@plate-pro/space-mobile` + `plate-deploy-expo` | Early access |
 | **Plate Agent** | Next.js 16 + AI SDK v7 agent workspace with rich `PromptEditor`, live Docs/Board/Ink/Table artifacts, Better Auth, D1/Postgres persistence, and upgrade kit | `plate-plus/agent` GitHub repo + `@plate-pro/agent-starter` + `plate-deploy-{cloudflare,vercel}` | Early access ([Live demo](https://agent.platejs.org)) |
 
 ## Copy-owned `@plate-pro/*` modules
@@ -57,14 +57,14 @@ Configure `@plate-pro` in `components.json` per [Pro Installation](/docs/pro/ins
 | `@plate-pro/meeting-docs` | Botless browser and Electron audio capture, a D1 session store, a Worker that never retains audio, and grounded EmailPress and Deck follow-ups | [Docs](/docs/pro/slices/meeting-docs), [Demo](/blocks/meeting-to-spec-demo) | `npx shadcn@latest add @plate-pro/meeting-docs` |
 | `@plate-pro/playbooks` | Versioned legal clause playbook evaluation, stripped-DOCX re-anchoring, redline export with SHA-256 receipts, Worker API | [Docs](/docs/pro/slices/playbooks), [Demo](/blocks/playbook-demo) | `npx shadcn@latest add @plate-pro/playbooks` |
 | `@plate-pro/playwright-suite` | 16 runnable Playwright browser suites covering typing, IME composition, slash commands, tables, two-tab sync, Ink, document sharing, Page Chrome, Format Blocks, document audio, agent project memory, agent automations, deep research, and mobile | [Docs](/docs/pro/slices/playwright-suite) | `npx shadcn@latest add @plate-pro/playwright-suite` |
-| `@plate-pro/potion-mobile` | Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, native tabs | [Docs](/docs/pro/slices/potion-mobile) | `npx shadcn@latest add @plate-pro/potion-mobile` |
+| `@plate-pro/space-mobile` | Expo + `react-native-webview` companion with Better Auth Bearer sessions, SQLite offline outbox, DO sync, native tabs | [Docs](/docs/pro/slices/space-mobile) | `npx shadcn@latest add @plate-pro/space-mobile` |
 | `@plate-pro/procedures` | Procedure template compiler with SHA-256 revision pinning, Stop-Step DAG enforcement, field branching, human+agent run tools | [Docs](/docs/pro/slices/procedures), [Demo](/blocks/procedure-demo) | `npx shadcn@latest add @plate-pro/procedures` |
 | `@plate-pro/smart-chips` | Isomorphic smart-chip URL/field engine, GitHub/Linear/HubSpot/Salesforce OAuth connectors, guarded write-back, webhook HMAC verification, Worker handlers | [Docs](/docs/pro/slices/smart-chips), [Demo](/blocks/smart-chip-demo) | `npx shadcn@latest add @plate-pro/smart-chips` |
 | `@plate-pro/sources` | Location-only D1 backlink index with epoch guards, cycle-bounded transclusion resolver, workspace citation drift scanner | [Docs](/docs/pro/slices/sources), [Demo](/blocks/reference-demo) | `npx shadcn@latest add @plate-pro/sources` |
 | `@plate-pro/synced-block` | Two-way synced-block and Loop component engine, shared-root plugin, D1 hub with conflict-safe revisions, voting, and Durable Object fan-out | [Docs](/docs/pro/slices/synced-block), [Demo](/blocks/synced-block-demo) | `npx shadcn@latest add @plate-pro/synced-block` |
 | `@plate-pro/templates` | Freeze-time template compiler (`if`/`else` clauses, repeating rows, CSV mail-merge) plus D1 Workers for forms and signing | [Docs](/docs/pro/slices/templates), [Demo](/blocks/template-demo) | `npx shadcn@latest add @plate-pro/templates` |
 | `@plate-pro/vault-mcp` | 16-tool multi-vault MCP server, ACP client bridge, CloudSafe FTS5/BM25 memory router, Node/OPFS FS adapters, AutoGit, D1 Worker | [Docs](/docs/pro/slices/vault-mcp), [Demo](/blocks/vault-bridge-workbench-demo) | `npx shadcn@latest add @plate-pro/vault-mcp` |
-| `@plate-pro/workspace-ai` | Self-hosted Cloudflare D1 and Cron Worker for docked workspace AI chat, scheduled AI Block refreshes, Page-as-Instructions, Workspace Skills, Share-modal agent access ACLs, and Potion-ready client helpers | [Docs](/docs/pro/slices/workspace-ai), [Demo](/blocks/workspace-ai-chat-demo) | `npx shadcn@latest add @plate-pro/workspace-ai` |
+| `@plate-pro/workspace-ai` | Self-hosted Cloudflare D1 and Cron Worker for docked workspace AI chat, scheduled AI Block refreshes, Page-as-Instructions, Workspace Skills, Share-modal agent access ACLs, and Space-ready client helpers | [Docs](/docs/pro/slices/workspace-ai), [Demo](/blocks/workspace-ai-chat-demo) | `npx shadcn@latest add @plate-pro/workspace-ai` |
 | `@plate-pro/workspace-migrator` | Batch workspace migrator for Notion (`2025-09-03` API & ZIP), Obsidian, Logseq, `.enex`, Confluence, GitBook, Mintlify, and `.docx` with R2 asset re-hosting and CloudSafe quarantine | [Docs](/docs/pro/slices/workspace-migrator), [Demo](/blocks/workspace-migrator-demo) | `npx shadcn@latest add @plate-pro/workspace-migrator` |
 | `@plate-pro/workspace-types` | Supertag schema inheritance, live `.base` table and board queries on Cloudflare Workers and D1, inline formulas, and action buttons | [Docs](/docs/pro/slices/workspace-types), [Demo](/blocks/supertags-demo) | `npx shadcn@latest add @plate-pro/workspace-types` |
 
@@ -85,7 +85,7 @@ npx skills add plate-plus/pro-skills -y
 | Skill | What it automates |
 | --- | --- |
 | `plate-deploy-cloudflare` | Deploys Cloudflare Workers, Durable Objects, D1, R2, and Browser Rendering topologies with live smoke checks. |
-| `plate-deploy-expo` | Builds, validates, and submits a self-hosted Expo + `react-native-webview` Potion Mobile app with EAS. |
+| `plate-deploy-expo` | Builds, validates, and submits a self-hosted Expo + `react-native-webview` Space Mobile app with EAS. |
 | `plate-deploy-vercel` | Deploys a Next.js Plate app to Vercel paired with a Cloudflare DO or Postgres WebSocket sync sidecar. |
 | `plate-upgrade` | Upgrades customized Plate apps across releases using `plate deps`, 3-way `plate sync`, codemods, migrations, and Playwright proof. |
 

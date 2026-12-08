@@ -31,7 +31,7 @@ const STEP_ROOTS = {
   'private-agent': 'private-apps/agent',
   'private-api': 'api',
   'private-paper': 'private-apps/paper',
-  'private-potion': 'private-apps/potion',
+  'private-space': 'private-apps/space',
   www: 'apps/www',
 };
 

@@ -1,9 +1,9 @@
 ---
-title: Potion Mobile
+title: Space Mobile
 description: 交付基于 Expo 的移动端伴侣应用，支持 Better Auth Bearer 会话、SQLite 离线同步、生物识别锁与 WebView 崩溃恢复。
 ---
 
-<ProSliceInfo name="potion-mobile" />
+<ProSliceInfo name="space-mobile" />
 
 ## 解决的问题
 
@@ -17,24 +17,24 @@ description: 交付基于 Expo 的移动端伴侣应用，支持 Better Auth Bea
 ```ts
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
-import { createPotionMobileAuthClient } from '@/lib/mobile/mobile-auth';
-import { createPotionOfflineStore } from '@/lib/mobile/offline-sqlite-store';
-import { createPotionMobileShellController } from '@/lib/mobile/potion-mobile-shell';
+import { createSpaceMobileAuthClient } from '@/lib/mobile/mobile-auth';
+import { createSpaceOfflineStore } from '@/lib/mobile/offline-sqlite-store';
+import { createSpaceMobileShellController } from '@/lib/mobile/space-mobile-shell';
 
-const db = await SQLite.openDatabaseAsync('potion.db');
-const offlineStore = createPotionOfflineStore(db);
+const db = await SQLite.openDatabaseAsync('space.db');
+const offlineStore = createSpaceOfflineStore(db);
 await offlineStore.init();
-const auth = createPotionMobileAuthClient({
+const auth = createSpaceMobileAuthClient({
   apiBaseUrl: 'https://api.example.com',
-  scheme: 'potion',
+  scheme: 'space',
   secureStore: SecureStore,
 });
-const shell = createPotionMobileShellController({ auth, getWebView: () => webViewRef.current, offlineStore });
+const shell = createSpaceMobileShellController({ auth, getWebView: () => webViewRef.current, offlineStore });
 ```
 
 ## 内置私有参考文档
 
-通过 `npx shadcn@latest add @plate-pro/potion-mobile` 安装或通过 `npx @platejs/cli@beta sync @plate-pro/potion-mobile` 更新时，还会将 `README.md` 复制到你的代码库。该私有参考文档记录了 SQLite 表结构、Worker 网关路由、WebView 桥接选项以及 Expo 部署说明。
+通过 `npx shadcn@latest add @plate-pro/space-mobile` 安装或通过 `npx @platejs/cli@beta sync @plate-pro/space-mobile` 更新时，还会将 `README.md` 复制到你的代码库。该私有参考文档记录了 SQLite 表结构、Worker 网关路由、WebView 桥接选项以及 Expo 部署说明。
 
 ## 相关文档
 

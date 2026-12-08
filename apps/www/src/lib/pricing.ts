@@ -173,12 +173,12 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     annualPriceUsd: 1490,
     audience: 'Solo builders, indie founders, and B2B startups shipping fast',
     badge: 'Beta rate',
-    cardAvailabilityNote: 'Potion live · Modules early access',
+    cardAvailabilityNote: 'Space live · Modules early access',
     cardDescription:
       'Full-stack app templates plus self-host deploy and upgrade skills.',
     cardHighlights: [
-      'Potion, Paper & Plate Agent',
-      'Potion Mobile (Expo) app',
+      'Plate Space, Paper & Plate Agent',
+      'Space Mobile (Expo) app',
       `${PRO_SLICE_COUNT} @plate-pro/* modules`,
       'Bundled module READMEs',
       '4 deploy & upgrade skills',
@@ -197,11 +197,11 @@ export const PRICING_TIERS: readonly PricingTier[] = [
       {
         availability: 'available',
         label:
-          'Potion full-stack template (Plate beta + Cloudflare SSR/DO sync)',
+          'Plate Space full-stack template (Plate beta + Cloudflare SSR/DO sync)',
       },
       {
         availability: 'early-access',
-        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-automations, agent-memory, agent-starter, agent-workspace, approvals, board-workspace, branch-review, change-requests, citations, collab-do, context-chips, database-block, deck, deep-research, disclosure, doc-audio, doc-share, docs-press, document-tabs, e2ee-vault, emailpress, floating-discussion, format-blocks, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, meeting-docs, playbooks, playwright-suite, potion-mobile, procedures, smart-chips, sources, synced-block, templates, vault-mcp, workspace-ai, workspace-migrator, workspace-types)`,
+        label: `Paper flagship app, Plate Agent starter & ${PRO_SLICE_COUNT} @plate-pro/* modules (agent-automations, agent-memory, agent-starter, agent-workspace, approvals, board-workspace, branch-review, change-requests, citations, collab-do, context-chips, database-block, deck, deep-research, disclosure, doc-audio, doc-share, docs-press, document-tabs, e2ee-vault, emailpress, floating-discussion, format-blocks, gitsync, guardrails, ink-loop, live-blocks, mcp-apps, meeting-docs, playbooks, playwright-suite, procedures, smart-chips, sources, space-mobile, synced-block, templates, vault-mcp, workspace-ai, workspace-migrator, workspace-types)`,
       },
       {
         availability: 'early-access',
@@ -387,8 +387,8 @@ const MATRIX_PERPETUAL: PricingMatrixCell = {
 const MATRIX_BLUEPRINTS: PricingMatrixCell = {
   label: { cn: '已上线 + 早期', en: 'Live + early' },
   note: {
-    cn: `Potion 已上线；Paper、Agent 与 ${PRO_SLICE_COUNT} 个模块为早期访问`,
-    en: `Potion live; Paper, Agent & ${PRO_SLICE_COUNT} modules in early access`,
+    cn: `Space 已上线；Paper、Agent 与 ${PRO_SLICE_COUNT} 个模块为早期访问`,
+    en: `Space live; Paper, Agent & ${PRO_SLICE_COUNT} modules in early access`,
   },
   tone: 'early',
 };
@@ -502,8 +502,8 @@ export const PRICING_MATRIX_GROUPS: readonly PricingMatrixGroup[] = [
         },
         id: 'blueprints',
         label: {
-          cn: `全栈模板（Potion、Paper、Agent、${PRO_SLICE_COUNT} 个模块）`,
-          en: `Full-stack templates (Potion, Paper, Agent, ${PRO_SLICE_COUNT} modules)`,
+          cn: `全栈模板（Space、Paper、Agent、${PRO_SLICE_COUNT} 个模块）`,
+          en: `Full-stack templates (Space, Paper, Agent, ${PRO_SLICE_COUNT} modules)`,
         },
       },
       {
@@ -629,7 +629,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because templates and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new modules, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Potion demo.',
+      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because templates and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new modules, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Space demo.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
@@ -742,7 +742,7 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Potion and Paper flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
+    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space and Paper flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
     `- **Pick Business ($4,990/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
     ''
   );

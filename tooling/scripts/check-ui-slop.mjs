@@ -7,7 +7,7 @@ import { findVoidChildrenInFlexGapContainers } from './check-ui-slop-void-flex.m
 const SCAN_ROOTS = [
   'apps/www/src',
   'apps/plite/src',
-  'private-apps/potion/src',
+  'private-apps/space/src',
   'private-apps/paper/src',
   'private-apps/agent/src',
 ];

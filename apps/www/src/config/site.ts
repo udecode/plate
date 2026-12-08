@@ -5,8 +5,8 @@ export const siteConfig = {
     discord: 'https://discord.gg/mAZRuBzGM3',
     github: 'https://github.com/udecode/plate',
     // Quick fix: playground crashes on iOS
-    potionIframe: 'https://potion.platejs.org/ai?iframe=true',
-    potionTemplate: '/pricing',
+    spaceIframe: 'https://space.platejs.org/ai?iframe=true',
+    spaceTemplate: '/pricing',
     profile: 'https://github.com/zbeyens',
     twitter: 'https://twitter.com/zbeyens',
   },

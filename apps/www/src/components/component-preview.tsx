@@ -172,7 +172,7 @@ function ComponentPreviewInner({
     );
   }
 
-  if (name === 'potion-iframe-demo') {
+  if (name === 'space-iframe-demo') {
     item = {
       ...item,
       meta: {

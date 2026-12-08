@@ -1379,7 +1379,7 @@ const SLICE_VISUALS: Partial<
       </Sheet>
     );
   },
-  'potion-mobile': (locale) => {
+  'space-mobile': (locale) => {
     const cnMode = locale === 'cn';
 
     return (

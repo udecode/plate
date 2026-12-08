@@ -53,7 +53,7 @@ const COPY = {
     templateDocs: '模板文档',
     templates: '模板',
     templatesDescription:
-      '三个可直接克隆上线的完整应用模板：Potion、Paper 与 Plate Agent。',
+      '三个可直接克隆上线的完整应用模板：Plate Space、Paper 与 Plate Agent。',
   },
   en: {
     clear: 'Clear',
@@ -73,14 +73,14 @@ const COPY = {
     templateDocs: 'Template docs',
     templates: 'Templates',
     templatesDescription:
-      'Three full app templates (Potion, Paper, and Plate Agent) you can clone and ship.',
+      'Three full app templates (Space, Paper, and Plate Agent) you can clone and ship.',
   },
 } as const;
 
 type BlocksLocale = keyof typeof COPY;
 
 function getTemplateActions(
-  name: 'agent' | 'paper' | 'potion',
+  name: 'agent' | 'paper' | 'space',
   locale: BlocksLocale
 ) {
   const copy = COPY[locale];
@@ -403,7 +403,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
                 actions={{
                   agent: getTemplateActions('agent', locale),
                   paper: getTemplateActions('paper', locale),
-                  potion: getTemplateActions('potion', locale),
+                  space: getTemplateActions('space', locale),
                 }}
                 locale={locale}
               />

@@ -65,9 +65,9 @@ const COPY = {
         { id: 'export', label: '导出' },
       ],
     },
-    potion: {
+    space: {
       actions: [
-        { href: 'https://potion.platejs.org', label: '在线演示' },
+        { href: 'https://space.platejs.org', label: '在线演示' },
         { href: '/cn/pricing', label: 'Pro 定价' },
       ],
       status: '在线演示 · 现已可用',
@@ -127,9 +127,9 @@ const COPY = {
         { id: 'export', label: 'Export' },
       ],
     },
-    potion: {
+    space: {
       actions: [
-        { href: 'https://potion.platejs.org', label: 'Live demo' },
+        { href: 'https://space.platejs.org', label: 'Live demo' },
         { href: '/pricing', label: 'Pro pricing' },
       ],
       status: 'Live demo · Available now',
@@ -152,13 +152,13 @@ const COPY = {
 
 const ABSOLUTE_HREF_REGEX = /^https?:\/\//;
 
-type PotionView = 'ai' | 'database' | 'workspace';
+type SpaceView = 'ai' | 'database' | 'workspace';
 type PaperView = 'export' | 'paginated' | 'suggestions';
 type AgentView = 'artifacts' | 'live' | 'mcp';
-type TemplateId = 'agent' | 'paper' | 'potion';
+type TemplateId = 'agent' | 'paper' | 'space';
 type TemplateActions = ReadonlyArray<{ href: string; label: string }>;
 
-const ALL_TEMPLATES: readonly TemplateId[] = ['potion', 'paper', 'agent'];
+const ALL_TEMPLATES: readonly TemplateId[] = ['space', 'paper', 'agent'];
 
 export function HomeTemplatesPreview({
   actions,
@@ -170,7 +170,7 @@ export function HomeTemplatesPreview({
   templates?: readonly TemplateId[];
 }) {
   const copy = COPY[locale];
-  const [potionView, setPotionView] = React.useState<PotionView>('workspace');
+  const [spaceView, setSpaceView] = React.useState<SpaceView>('workspace');
   const [paperView, setPaperView] = React.useState<PaperView>('paginated');
   const [agentView, setAgentView] = React.useState<AgentView>('artifacts');
 
@@ -181,22 +181,22 @@ export function HomeTemplatesPreview({
         templates.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-2'
       )}
     >
-      {templates.includes('potion') && (
+      {templates.includes('space') && (
         <TemplateCard
-          actions={actions?.potion ?? copy.potion.actions}
-          canvas={<PotionCanvas view={potionView} />}
-          features={copy.potion.features}
-          name="Potion"
-          status={copy.potion.status}
-          subtitle={copy.potion.subtitle}
+          actions={actions?.space ?? copy.space.actions}
+          canvas={<SpaceCanvas view={spaceView} />}
+          features={copy.space.features}
+          name="Space"
+          status={copy.space.status}
+          subtitle={copy.space.subtitle}
           switcher={
             <PillSwitch
-              options={copy.potion.views}
-              value={potionView}
-              onChange={setPotionView}
+              options={copy.space.views}
+              value={spaceView}
+              onChange={setSpaceView}
             />
           }
-          windowTitle="potion / Product roadmap"
+          windowTitle="space / Product roadmap"
         />
       )}
       {templates.includes('paper') && (
@@ -378,7 +378,7 @@ function Line({ className }: { className?: string }) {
   );
 }
 
-function PotionCanvas({ view }: { view: PotionView }) {
+function SpaceCanvas({ view }: { view: SpaceView }) {
   return (
     <div className="flex h-full">
       <aside className="hidden w-36 shrink-0 flex-col gap-0.5 border-r bg-muted/40 p-2 text-xs @lg:flex">
@@ -413,15 +413,15 @@ function PotionCanvas({ view }: { view: PotionView }) {
         key={view}
         className="relative min-w-0 flex-1 animate-in p-4 fade-in-0 @lg:p-5"
       >
-        {view === 'workspace' && <PotionWorkspace />}
-        {view === 'ai' && <PotionAiDraft />}
-        {view === 'database' && <PotionDatabase />}
+        {view === 'workspace' && <SpaceWorkspace />}
+        {view === 'ai' && <SpaceAiDraft />}
+        {view === 'database' && <SpaceDatabase />}
       </div>
     </div>
   );
 }
 
-function PotionWorkspace() {
+function SpaceWorkspace() {
   return (
     <>
       <div className="flex items-start justify-between gap-2">
@@ -478,7 +478,7 @@ function PotionWorkspace() {
   );
 }
 
-function PotionAiDraft() {
+function SpaceAiDraft() {
   return (
     <>
       <div className="text-base font-semibold tracking-tight">Launch brief</div>
@@ -516,7 +516,7 @@ const ROADMAP_ROWS = [
   { owner: 'bg-sky-500/70', status: 'Planned', task: 'Mobile editor' },
 ];
 
-function PotionDatabase() {
+function SpaceDatabase() {
   return (
     <>
       <div className="text-base font-semibold tracking-tight">Roadmap</div>

@@ -124,7 +124,7 @@ function main() {
   }
   // A symlink's tracked content is its target path, so lint skips it like an
   // ignored path; a link into an ignored directory dangles in a worktree.
-  // private-apps/* run their own isolated linters via private-potion/private-paper.
+  // private-apps/* run their own isolated linters via private-space/private-paper.
   const files = paths.filter(
     (path) =>
       !lstatSync(path).isSymbolicLink() &&

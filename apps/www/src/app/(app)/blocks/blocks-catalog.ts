@@ -586,7 +586,7 @@ export function getTabCount(tab: BlockTab) {
     : getBlocksForTab(tab).length;
 }
 
-export function getBlockTemplate(name: 'agent' | 'paper' | 'potion') {
+export function getBlockTemplate(name: 'agent' | 'paper' | 'space') {
   const template = PRO_TEMPLATES.find((item) => item.name === name);
 
   if (!template) throw new Error(`Missing Pro template: ${name}`);

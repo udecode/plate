@@ -3,14 +3,14 @@
 // 1. Plite/plitejs belongs in /docs/plite (and explicit engine-comparison or
 //    benchmark caveats), never in homepage, pricing, account, sink, registry
 //    demos, or general Plate docs.
-// 2. Internal codenames ("Plate v2", "Potion v2", "Paper v2", "v2 beta") belong
+// 2. Internal codenames ("Plate v2", "Space v2", "Potion v2", "Paper v2", "v2 beta") belong
 //    only in release/changelog history, never in live product UI, docs, or skills.
 // 3. Public Pro/Business docs (`content/docs/{pro,business}/`, `skills/plate/`)
 //    stay buyer-facing (outcomes + short quickstart) and never leak internal
 //    implementation blueprints (SQL table names, receipt prefixes, probe IDs,
 //    sub-policy/hook internals, internal Worker routes/filenames, or low-level
 //    recipes), which belong in paid private README.md manuals behind PLATE_API_KEY.
-// 4. Template apps (`private-apps/{potion,paper,agent}`) reuse Plate's canonical
+// 4. Template apps (`private-apps/{space,paper,agent}`) reuse Plate's canonical
 //    `PlateAiIcon` (2 dots + plate) for brand logos, headers, login screens, and
 //    favicons; legacy rainbow gradients, flask SVGs, and bespoke template logos
 //    are banned.
@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const PLITE_MENTION_RE = /\bplite(?:js)?\b/iu;
-const V2_CODENAME_RE = /\b(?:plate|potion|paper)\s+v2\b|\bv2\s+beta\b/iu;
+const V2_CODENAME_RE = /\b(?:plate|space|potion|paper)\s+v2\b|\bv2\s+beta\b/iu;
 const MAX_COMMERCIAL_BULLET_WORDS = 55;
 const MAX_COMMERCIAL_BULLET_COMMAS = 8;
 const CODE_SPAN_RE = /\\.|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/gu;
@@ -290,7 +290,7 @@ export const scanTemplateLogoText = (file, source) => {
     }
   }
   if (
-    (file === 'private-apps/potion/src/components/ui/icons.tsx' ||
+    (file === 'private-apps/space/src/components/ui/icons.tsx' ||
       file === 'private-apps/paper/src/components/ui/icons.tsx') &&
     !/\blogo\s*:\s*PlateAiIcon\b/u.test(source)
   ) {
@@ -315,7 +315,7 @@ export const scanTemplateLogoText = (file, source) => {
     }
   }
   if (
-    (file === 'private-apps/potion/src/routes/__root.tsx' ||
+    (file === 'private-apps/space/src/routes/__root.tsx' ||
       file === 'private-apps/paper/src/routes/__root.tsx') &&
     !source.includes("href: '/favicon.svg'")
   ) {
@@ -333,7 +333,7 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
   const findings = [];
   let filesChecked = 0;
 
-  for (const app of ['potion', 'paper']) {
+  for (const app of ['space', 'paper']) {
     const appDir = `private-apps/${app}`;
     if (!existsSync(path.join(root, appDir))) continue;
 
@@ -386,15 +386,15 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
     }
   }
 
-  const potionExists = existsSync(path.join(root, 'private-apps/potion'));
+  const spaceExists = existsSync(path.join(root, 'private-apps/space'));
   const paperExists = existsSync(path.join(root, 'private-apps/paper'));
-  if (potionExists && paperExists) {
+  if (spaceExists && paperExists) {
     for (const asset of SHARED_TEMPLATE_BRAND_ASSETS) {
-      const potionFile = path.join(root, 'private-apps/potion', asset);
+      const spaceFile = path.join(root, 'private-apps/space', asset);
       const paperFile = path.join(root, 'private-apps/paper', asset);
-      if (!existsSync(potionFile) || !existsSync(paperFile)) {
+      if (!existsSync(spaceFile) || !existsSync(paperFile)) {
         findings.push({
-          file: `private-apps/{potion,paper}/${asset}`,
+          file: `private-apps/{space,paper}/${asset}`,
           line: 1,
           rule: 'template-brand-parity',
           text: `Missing shared template brand asset: ${asset}`,
@@ -402,12 +402,12 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
         continue;
       }
       filesChecked += 1;
-      if (!readFileSync(potionFile).equals(readFileSync(paperFile))) {
+      if (!readFileSync(spaceFile).equals(readFileSync(paperFile))) {
         findings.push({
           file: `private-apps/paper/${asset}`,
           line: 1,
           rule: 'template-brand-parity',
-          text: `Paper and Potion brand asset diverged (${asset}). Run node tooling/scripts/generate-template-logos.mjs.`,
+          text: `Paper and Space brand asset diverged (${asset}). Run node tooling/scripts/generate-template-logos.mjs.`,
         });
       }
     }
@@ -427,20 +427,20 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
       filesChecked += 1;
       const agentIcon = readFileSync(agentIconAbs, 'utf-8');
       findings.push(...scanTemplateLogoText(agentIconRel, agentIcon));
-      if (potionExists) {
-        const potionFavicon = path.join(
+      if (spaceExists) {
+        const spaceFavicon = path.join(
           root,
-          'private-apps/potion/public/favicon.svg'
+          'private-apps/space/public/favicon.svg'
         );
         if (
-          existsSync(potionFavicon) &&
-          !readFileSync(potionFavicon).equals(Buffer.from(agentIcon, 'utf-8'))
+          existsSync(spaceFavicon) &&
+          !readFileSync(spaceFavicon).equals(Buffer.from(agentIcon, 'utf-8'))
         ) {
           findings.push({
             file: agentIconRel,
             line: 1,
             rule: 'template-brand-parity',
-            text: 'Agent icon.svg diverged from Potion/Paper favicon.svg. Run node tooling/scripts/generate-template-logos.mjs.',
+            text: 'Agent icon.svg diverged from Space/Paper favicon.svg. Run node tooling/scripts/generate-template-logos.mjs.',
           });
         }
       }
@@ -481,7 +481,7 @@ const main = () => {
       );
     }
     console.error(
-      `Found ${findings.length} brand or commercial-copy finding(s) across public Plate surfaces. Keep Plate / Potion / Paper brand clean, keep internal blueprints inside paid private README.md files, avoid corporate jargon ("production blueprint", "composable slice"), keep commercial bullets concise (<= ${MAX_COMMERCIAL_BULLET_WORDS} words, <= ${MAX_COMMERCIAL_BULLET_COMMAS} commas), and pass writing-check.mjs.`
+      `Found ${findings.length} brand or commercial-copy finding(s) across public Plate surfaces. Keep Plate / Space / Paper brand clean, keep internal blueprints inside paid private README.md files, avoid corporate jargon ("production blueprint", "composable slice"), keep commercial bullets concise (<= ${MAX_COMMERCIAL_BULLET_WORDS} words, <= ${MAX_COMMERCIAL_BULLET_COMMAS} commas), and pass writing-check.mjs.`
     );
     return 1;
   }

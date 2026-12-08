@@ -1,9 +1,9 @@
 ---
-title: Potion Mobile
+title: Space Mobile
 description: Ship an Expo mobile companion with Better Auth Bearer sessions, SQLite offline sync, biometric locks, and WebView crash recovery.
 ---
 
-<ProSliceInfo name="potion-mobile" />
+<ProSliceInfo name="space-mobile" />
 
 ## What it solves
 
@@ -17,24 +17,24 @@ description: Ship an Expo mobile companion with Better Auth Bearer sessions, SQL
 ```ts
 import * as SecureStore from 'expo-secure-store';
 import * as SQLite from 'expo-sqlite';
-import { createPotionMobileAuthClient } from '@/lib/mobile/mobile-auth';
-import { createPotionOfflineStore } from '@/lib/mobile/offline-sqlite-store';
-import { createPotionMobileShellController } from '@/lib/mobile/potion-mobile-shell';
+import { createSpaceMobileAuthClient } from '@/lib/mobile/mobile-auth';
+import { createSpaceOfflineStore } from '@/lib/mobile/offline-sqlite-store';
+import { createSpaceMobileShellController } from '@/lib/mobile/space-mobile-shell';
 
-const db = await SQLite.openDatabaseAsync('potion.db');
-const offlineStore = createPotionOfflineStore(db);
+const db = await SQLite.openDatabaseAsync('space.db');
+const offlineStore = createSpaceOfflineStore(db);
 await offlineStore.init();
-const auth = createPotionMobileAuthClient({
+const auth = createSpaceMobileAuthClient({
   apiBaseUrl: 'https://api.example.com',
-  scheme: 'potion',
+  scheme: 'space',
   secureStore: SecureStore,
 });
-const shell = createPotionMobileShellController({ auth, getWebView: () => webViewRef.current, offlineStore });
+const shell = createSpaceMobileShellController({ auth, getWebView: () => webViewRef.current, offlineStore });
 ```
 
 ## Private reference included
 
-Installing with `npx shadcn@latest add @plate-pro/potion-mobile` or updating with `npx @platejs/cli@beta sync @plate-pro/potion-mobile` also copies `README.md` into your repository. That private reference documents the SQLite schema, Worker gateway routes, WebView bridge options, and Expo deployment notes.
+Installing with `npx shadcn@latest add @plate-pro/space-mobile` or updating with `npx @platejs/cli@beta sync @plate-pro/space-mobile` also copies `README.md` into your repository. That private reference documents the SQLite schema, Worker gateway routes, WebView bridge options, and Expo deployment notes.
 
 ## Related
 

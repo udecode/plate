@@ -445,7 +445,7 @@ const SYSTEM_PROMPT = [
   '1. Preserve every placeholder token matching @@PLATE_CODE_<n>@@ or @@PLATE_JSX_<n>@@ verbatim, on its own line, in the exact same order.',
   '2. Preserve all MDX/JSX tags (<Steps>, <PackageInfo>, <Callout>, etc.), Markdown table columns, headings hierarchy, inline `code` identifiers, CLI commands, package names, and URLs verbatim.',
   '3. In YAML frontmatter (--- ... ---), translate only title and description values (and docs[*].title if present). Never change YAML keys, route values, or links.',
-  '4. Keep brand names exact: Plate, Plate Pro, Plate Business, Potion, Paper. Never introduce "Plite", "plitejs", or "Plate Plus".',
+  '4. Keep brand names exact: Plate, Plate Pro, Plate Business, Space, Paper. Never introduce "Plite", "plitejs", or "Plate Plus".',
   '5. Return ONLY the translated MDX document with no outer markdown fence or commentary.',
 ].join('\n');
 

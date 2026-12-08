@@ -1,23 +1,23 @@
 ---
 title: Pro 模板
-description: 克隆并部署 Potion、Paper、Potion Mobile 与 Plate Agent 全栈模板。
+description: 克隆并部署 Space、Paper、Space Mobile 与 Plate Agent 全栈模板。
 ---
 
 Plate Pro 提供四个全栈编辑器模板，全部构建在公开 MIT `platejs` API 与自托管基础设施之上（各方案当前开放状态见[定价](/cn/pricing)）。克隆模板仓库前，请先在 [/cn/account](/cn/account) 将团队开发者邀请至 `plate-plus` GitHub 组织。
 
-## Potion
+## Plate Space
 
-**当前状态：** 现已可用（[在线演示](https://potion.platejs.org)）
+**当前状态：** 现已可用（[在线演示](https://space.platejs.org)）
 
-Potion 是一款基于 Plate beta、TanStack Start、Cloudflare Workers、D1 与 Durable Object 实时同步构建的 Notion 风格协作工作区。
+Space 是一款基于 Plate beta、TanStack Start、Cloudflare Workers、D1 与 Durable Object 实时同步构建的 Notion 风格协作工作区。
 
 - **技术栈：** Plate beta、复制式 `@plate/*` shadcn UI、TanStack Start、Cloudflare Workers + Durable Objects（`platejs/sync/cloudflare`）+ D1 + Browser Rendering。
 - **内置工作流：** 层级工作区侧边栏、斜杠命令、AI 菜单与副驾驶、区块拖拽排序、表格、媒体、评论、修订建议与多标签页实时协作。
 - **克隆与部署：**
 
 ```bash
-git clone https://github.com/plate-plus/potion.git
-cd potion
+git clone https://github.com/plate-plus/space.git
+cd space
 ```
 
 配合 `plate-deploy-cloudflare` 技能即可一次性完成 Workers、Durable Objects、D1、R2 配置与在线冒烟验证。
@@ -39,17 +39,17 @@ cd paper
 
 使用 `plate-deploy-cloudflare` 部署到 Cloudflare，或使用 `plate-deploy-vercel` 将前端适配至 Vercel。
 
-## Potion Mobile
+## Space Mobile
 
 **当前状态：** 早期访问
 
-Potion Mobile 是自托管的 Expo + `react-native-webview` 移动端伴侣应用，以 `@plate-pro/potion-mobile` 模块交付并构建在 MIT `@plate/mobile-webview-bridge` 之上。底层桥接契约见 [移动端 WebView](/cn/docs/mobile)。
+Space Mobile 是自托管的 Expo + `react-native-webview` 移动端伴侣应用，以 `@plate-pro/space-mobile` 模块交付并构建在 MIT `@plate/mobile-webview-bridge` 之上。底层桥接契约见 [移动端 WebView](/cn/docs/mobile)。
 
 - **技术栈：** Expo Router 原生标签栏、`react-native-webview`、`@better-auth/expo` Bearer + SecureStore 会话（不依赖 `file://` Cookie）、`expo-sqlite` 离线文档缓存与带全文检索的变更发件箱、Cloudflare DO `Origin: null` 同步网关、生物识别锁以及 iOS `WKWebView` `onContentProcessDidTerminate` 进程恢复。
 - **安装与部署：**
 
 ```bash
-npx shadcn@latest add @plate-pro/potion-mobile
+npx shadcn@latest add @plate-pro/space-mobile
 npx @platejs/cli@beta skills sync --registry https://api.platejs.org/skills/pro --token-env PLATE_API_KEY --skills plate-deploy-expo
 ```
 

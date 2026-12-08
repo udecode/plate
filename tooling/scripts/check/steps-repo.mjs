@@ -317,7 +317,7 @@ export const steps = [
     affected: touches(
       'apps/www/src/',
       'apps/plite/src/',
-      'private-apps/potion/src/',
+      'private-apps/space/src/',
       'private-apps/paper/src/',
       'private-apps/agent/src/',
       'tooling/scripts/check-ui-slop.mjs',
@@ -347,7 +347,7 @@ export const steps = [
     run: 'node tooling/scripts/check-plate-brand.mjs',
     fix: 'Remove leaked Plite/v2 codenames, internal blueprints, jargon, or writing-check slop from the flagged public Plate surface',
     invariant:
-      'Public Plate surfaces keep clean Plate/Potion/Paper branding, no internal blueprints or jargon, concise commercial bullets, and writing-check compliance.',
+      'Public Plate surfaces keep clean Plate/Space/Paper branding, no internal blueprints or jargon, concise commercial bullets, and writing-check compliance.',
     affected: touches(
       'apps/www/src/app/(app)/page.tsx',
       'apps/www/src/app/(app)/_components/',
@@ -368,7 +368,7 @@ export const steps = [
       'content/docs/',
       'private-apps/agent/',
       'private-apps/paper/',
-      'private-apps/potion/',
+      'private-apps/space/',
       'skills/plate/',
       'tooling/scripts/check-plate-brand.mjs',
       'tooling/scripts/generate-template-logos.mjs'
@@ -572,31 +572,31 @@ export const steps = [
     name: 'template-schema-compat',
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
-    run: 'sh -c "cd private-apps/potion && node tooling/sync-plate.mjs --local --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts && cd ../paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts"',
-    fix: 'Bump POTION_SCHEMA or PAPER_SCHEMA, add a migration step, refresh potion.schema.json / paper.schema.json, and rerun pnpm check template-schema-compat',
+    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts && cd ../paper && node tooling/sync-plate.mjs --local --no-build --packages-only && bun test --conditions=production src/components/editor/document-migrations.test.ts"',
+    fix: 'Bump SPACE_SCHEMA or PAPER_SCHEMA, add a migration step, refresh space.schema.json / paper.schema.json, and rerun pnpm check template-schema-compat',
     invariant:
-      'Paper named schemas allow additive evolution while failing CI on unbumped breaking changes; Potion enforces browser/room parity and guards live SyncServer rooms against unbumped fingerprint drift.',
+      'Paper named schemas allow additive evolution while failing CI on unbumped breaking changes; Space enforces browser/room parity and guards live SyncServer rooms against unbumped fingerprint drift.',
     affected: touches(
       'packages/platejs/src/',
       'packages/platejs/package.json',
       'packages/plitejs/src/',
       'packages/plitejs/package.json',
-      'private-apps/potion/',
+      'private-apps/space/',
       'private-apps/paper/'
     ),
     key: [],
     filesOnly: true,
   },
   {
-    name: 'private-potion',
+    name: 'private-space',
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
-    run: 'sh -c "cd private-apps/potion && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
-    fix: 'Fix private-apps/potion type/test errors and rerun pnpm check private-potion',
+    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run check && bun run test"',
+    fix: 'Fix private-apps/space type/test errors and rerun pnpm check private-space',
     invariant:
-      'private-apps/potion builds, typechecks, and passes tests against local Plate packages.',
+      'private-apps/space builds, typechecks, and passes tests against local Plate packages.',
     affected: touches(
-      'private-apps/potion/',
+      'private-apps/space/',
       'api/pro/registry/floating-discussion/',
       'api/pro/registry/doc-share/',
       'business/src/registry/security-kernel/'

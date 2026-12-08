@@ -68,7 +68,7 @@ const SECTIONS = [
           <strong>
             Pro ($1,490/yr annual, $124/mo equiv, Beta rate, 1 org):
           </strong>{' '}
-          Potion, Paper, Potion Mobile, Plate Agent, 41 copy-owned{' '}
+          Plate Space, Paper, Space Mobile, Plate Agent, 41 copy-owned{' '}
           <code>@plate-pro/*</code> slices and 4 Pro skills (
           <code>plate-deploy-cloudflare</code>, <code>plate-deploy-expo</code>,{' '}
           <code>plate-deploy-vercel</code>, <code>plate-upgrade</code>). Annual

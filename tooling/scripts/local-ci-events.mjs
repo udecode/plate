@@ -1117,7 +1117,7 @@ const STEP_AREAS = {
   'sync-simulation': ['packages/plitejs'],
   'sync-template-agent': ['private-apps/agent'],
   'sync-template-paper': ['private-apps/paper'],
-  'sync-template-potion': ['private-apps/potion'],
+  'sync-template-space': ['private-apps/space'],
   'table-grid': ['packages/platejs'],
   'test-package-test': ['packages/test'],
   ...Object.fromEntries(
