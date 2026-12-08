@@ -291,6 +291,7 @@ export const useWorkspaceShape = <
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 };
 
+export { useWorkspaceProblems } from './diagnostics';
 export {
   createMultiBufferDecorationSource,
   type MultiBufferDecorationOptions,

@@ -67,6 +67,7 @@ export const plateAdditionalEntries = [
   'src/react/virtualized.tsx',
   'src/compiler/index.tsx',
   'src/deck/index.ts',
+  'src/diagnostics/index.ts',
   'src/diff/index.ts',
   'src/doc-audio/index.ts',
   'src/doc-share/index.ts',
@@ -142,6 +143,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/calc/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/diagnostics/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

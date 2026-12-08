@@ -193,6 +193,11 @@
       "import": "./dist/deck/index.js",
       "default": "./dist/deck/index.js"
     },
+    "./diagnostics": {
+      "types": "./dist/diagnostics/index.d.ts",
+      "import": "./dist/diagnostics/index.js",
+      "default": "./dist/diagnostics/index.js"
+    },
     "./details": {
       "types": "./dist/features/details/index.d.ts",
       "import": "./dist/features/details/index.js",

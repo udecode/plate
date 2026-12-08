@@ -27,6 +27,7 @@
         "lint:partition:authored",
         "lint:partition:calc",
         "lint:partition:core",
+        "lint:partition:diagnostics",
         "lint:partition:diff",
         "lint:partition:dom",
         "lint:partition:history",
@@ -81,6 +82,7 @@
         "src/**",
         "!src/authored/**",
         "!src/calc/**",
+        "!src/diagnostics/**",
         "!src/diff/**",
         "!src/dom/**",
         "!src/history/**",
@@ -120,6 +122,9 @@
         "!test/calc/**",
         "!test/calc.*",
         "!test/calc-*",
+        "!test/diagnostics/**",
+        "!test/diagnostics.*",
+        "!test/diagnostics-*",
         "!test/diff/**",
         "!test/diff.*",
         "!test/diff-*",
@@ -195,6 +200,18 @@
         "!test/workspace/react/**",
         "!test/workspace/react.*",
         "!test/workspace/react-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:diagnostics": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/diagnostics/**",
+        "test/diagnostics/**",
+        "test/diagnostics.*",
+        "test/diagnostics-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -459,6 +476,7 @@
         "src/**",
         "!src/authored/**",
         "!src/calc/**",
+        "!src/diagnostics/**",
         "!src/diff/**",
         "!src/dom/**",
         "!src/history/**",
@@ -485,6 +503,19 @@
         "!src/workspace/query/**",
         "!src/workspace/server/**",
         "!src/workspace/react/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:diagnostics": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/diagnostics/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -659,7 +690,11 @@
     },
     "source-hash:partition:workspace": {
       "cache": true,
-      "dependsOn": ["source-hash:partition:sync", "source-hash:tsconfig"],
+      "dependsOn": [
+        "source-hash:partition:diagnostics",
+        "source-hash:partition:sync",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/workspace/**",
         "src/workspace/blobs/**",
@@ -724,6 +759,7 @@
         "test:partition:authored",
         "test:partition:calc",
         "test:partition:core",
+        "test:partition:diagnostics",
         "test:partition:diff",
         "test:partition:dom",
         "test:partition:history",
@@ -835,6 +871,7 @@
         "src/**",
         "!src/authored/**",
         "!src/calc/**",
+        "!src/diagnostics/**",
         "!src/diff/**",
         "!src/dom/**",
         "!src/history/**",
@@ -874,6 +911,9 @@
         "!test/calc/**",
         "!test/calc.*",
         "!test/calc-*",
+        "!test/diagnostics/**",
+        "!test/diagnostics.*",
+        "!test/diagnostics-*",
         "!test/diff/**",
         "!test/diff.*",
         "!test/diff-*",
@@ -967,6 +1007,32 @@
         "$TURBO_ROOT$/packages/plitejs/test/transforms/**",
         "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/plitejs/test/utils/deep-equal/**"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLITE_*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:diagnostics": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:diagnostics",
+        "source-hash:partition:history",
+        "source-hash:partition:testing",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/diagnostics/**",
+        "test/diagnostics/**",
+        "test/diagnostics.*",
+        "test/diagnostics-*",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",

@@ -2416,6 +2416,28 @@ export const steps = [
     key: [],
   },
   {
+    name: 'diagnostics-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:diagnostics-invariants',
+    light: 'pnpm check:diagnostics-invariants --light',
+    invariant:
+      'Multi-owner (owner, docId) DiagnosticStore equivalence against an independent reference Map, opaque ID uniqueness and producer lease fencing, 10k-block O(dirty) incremental locality (<=2 analyzer calls per single-block edit), async staleness/destroy fencing, relocated #22 TextQuoteAnchor write refusal (relocated-unverified), proposing-mode pending-deletion framing, custom-action rollback on false, overlap-free atomic batch undo, and atomic multi-doc WorkspaceBranch intent: propose merges with MultiBuffer decorations and ACL purge hold.',
+    fix: 'Fix packages/plitejs/src/diagnostics/, packages/plitejs/src/workspace/{diagnostics,diagnostics-host,workspace,multibuffer}.ts, packages/plitejs/src/workspace/react/diagnostics.ts, or packages/platejs/src/features/lint/lib/BaseLintPlugin.ts; debug with pnpm check:diagnostics-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/diagnostics-invariants.ts',
+      'packages/plitejs/src/diagnostics/',
+      'packages/plitejs/src/workspace/diagnostics.ts',
+      'packages/plitejs/src/workspace/diagnostics-host.ts',
+      'packages/plitejs/src/workspace/react/diagnostics.ts',
+      'packages/plitejs/src/workspace/workspace.ts',
+      'packages/plitejs/src/workspace/multibuffer.ts',
+      'packages/platejs/src/diagnostics/',
+      'packages/platejs/src/features/lint/lib/BaseLintPlugin.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'multi-tab-sync-invariants',
     cores: 2,
     private: true,

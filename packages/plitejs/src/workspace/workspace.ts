@@ -1,3 +1,7 @@
+import {
+  getAuthoredSyncCapability,
+  withAuthoredPreLiftedProposal,
+} from '../core/authored-runtime';
 import { runWithInternalBranchMergePolicy } from '../core/branch';
 import {
   DocumentChange,
@@ -67,6 +71,10 @@ import {
   type CrossTabCohortCommitDoc,
   type WorkspaceCohortBridge,
 } from './coordinated-cohort';
+import {
+  registerWorkspaceDiagnosticsHost,
+  type WorkspaceHandleLifecycleEvent,
+} from './diagnostics-host';
 import { assertClosedWorkspaceOptions, WorkspaceError } from './errors';
 import {
   type CloudSafePolicy,
@@ -549,6 +557,18 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   };
   const cohortListeners = new Set<(cohort: WorkspaceRecordedCohort) => void>();
   const destroyListeners = new Set<() => void>();
+  const handleLifecycleListeners = new Set<
+    (event: WorkspaceHandleLifecycleEvent) => void
+  >();
+  const notifyHandleLifecycle = (event: WorkspaceHandleLifecycleEvent) => {
+    for (const listener of [...handleLifecycleListeners]) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore diagnostic lifecycle listener errors during hydration/eviction.
+      }
+    }
+  };
   const undoTrackers = new Set<WorkspaceUndoTrackPredicate>();
   const isTrackedByUndoManager = (
     author: string | undefined,
@@ -1111,6 +1131,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     if (transportConn) {
       transportConn.send({ docId: entry.id, type: 'doc-close' });
     }
+    notifyHandleLifecycle(
+      Object.freeze({
+        docId: entry.id,
+        editor: oldEditor as unknown as Editor,
+        kind: 'beforeEvict' as const,
+      })
+    );
     try {
       (oldEditor as unknown as Editor).destroy();
     } catch {
@@ -1485,6 +1512,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     }
 
     enforceLruBudget(entry.id);
+    notifyHandleLifecycle(
+      Object.freeze({
+        docId: entry.id,
+        editor: editor as unknown as Editor,
+        kind: 'hydrated' as const,
+      })
+    );
   };
 
   const ensureHandleEntry = (id: DocId): InternalHandle<TEditor> => {
@@ -4271,9 +4305,21 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
                 probe.read.value()
               );
 
-              probe.update((tx) => {
-                tx.changes.apply(rebasedChange);
-              });
+              const applyPreflight = () => {
+                probe.update((tx) => {
+                  tx.changes.apply(rebasedChange);
+                });
+              };
+
+              if (
+                getAuthoredSyncCapability(liveEditor)?.writesAuthored(
+                  rebasedChange
+                )
+              ) {
+                withAuthoredPreLiftedProposal(probe, applyPreflight);
+              } else {
+                applyPreflight();
+              }
               if (!noopBefore && probe.read.revision() === revBefore) {
                 probeBlockedMessage = `Live merge preflight for "${docId}" was blocked.`;
               }
@@ -6312,6 +6358,38 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return () => {
         destroyListeners.delete(listener);
+      };
+    },
+  });
+
+  registerWorkspaceDiagnosticsHost(frozenWorkspace, {
+    grantGeneration: () => latestGrantGeneration,
+    listHydrated: () => {
+      const hydrated: Array<Readonly<{ docId: DocId; editor: Editor }>> = [];
+
+      for (const entry of handles.values()) {
+        if (entry.status === 'ready' && entry.editor !== null) {
+          hydrated.push({
+            docId: entry.id,
+            editor: entry.editor as unknown as Editor,
+          });
+        }
+      }
+
+      return hydrated;
+    },
+    subscribeDestroy: (listener) => {
+      destroyListeners.add(listener);
+
+      return () => {
+        destroyListeners.delete(listener);
+      };
+    },
+    subscribeHandleLifecycle: (listener) => {
+      handleLifecycleListeners.add(listener);
+
+      return () => {
+        handleLifecycleListeners.delete(listener);
       };
     },
   });

@@ -61,6 +61,7 @@
       "platejs/details/react": [
         "../platejs/src/react/features/details/index.ts"
       ],
+      "platejs/diagnostics": ["../platejs/src/diagnostics/index.ts"],
       "platejs/diff": ["../platejs/src/diff/index.ts"],
       "platejs/dnd": ["../platejs/src/features/dnd/index.ts"],
       "platejs/dnd/react": ["../platejs/src/react/features/dnd/index.ts"],
@@ -170,6 +171,7 @@
       "plitejs/authored": ["../plitejs/src/authored/index.ts"],
       "plitejs/calc": ["../plitejs/src/calc/index.ts"],
       "plitejs/compiler": ["../plitejs/src/compiler/index.ts"],
+      "plitejs/diagnostics": ["../plitejs/src/diagnostics/index.ts"],
       "plitejs/diff": ["../plitejs/src/diff/index.ts"],
       "plitejs/dom": ["../plitejs/src/dom/index.ts"],
       "plitejs/history": ["../plitejs/src/history/index.ts"],

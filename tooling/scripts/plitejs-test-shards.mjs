@@ -15,6 +15,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
     partitions: [
       'calc',
       'core',
+      'diagnostics',
       'diff',
       'dom',
       'interchange',

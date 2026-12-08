@@ -20,6 +20,7 @@
   "extends": "../tsconfig.json",
   "include": [
     "../src/calc/**/*",
+    "../src/diagnostics/**/*",
     "../src/diff/**/*",
     "../src/dom/**/*",
     "../src/history/**/*",
@@ -30,6 +31,9 @@
   "references": [
     {
       "path": "../../plitejs/tsconfig.entrypoints/calc.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/diagnostics.json"
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/diff.json"

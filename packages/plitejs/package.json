@@ -62,6 +62,11 @@
       "import": "./dist/compiler/index.js",
       "default": "./dist/compiler/index.js"
     },
+    "./diagnostics": {
+      "types": "./dist/diagnostics/index.d.ts",
+      "import": "./dist/diagnostics/index.js",
+      "default": "./dist/diagnostics/index.js"
+    },
     "./history": {
       "types": "./dist/history/index.d.ts",
       "import": "./dist/history/index.js",
@@ -186,6 +191,7 @@
     "lint:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs authored",
     "lint:partition:calc": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs calc",
     "lint:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs core",
+    "lint:partition:diagnostics": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs diagnostics",
     "lint:partition:diff": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs diff",
     "lint:partition:dom": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs dom",
     "lint:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs history",
@@ -204,6 +210,7 @@
     "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs authored",
     "test:partition:calc": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs calc",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs core",
+    "test:partition:diagnostics": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs diagnostics",
     "test:partition:diff": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs diff",
     "test:partition:dom": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs dom",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs history",

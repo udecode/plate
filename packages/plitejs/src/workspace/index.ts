@@ -39,6 +39,18 @@ export {
   coordinatedWorkspaceTransport,
   type CoordinatedWorkspaceTransportOptions,
 } from './coordinated-transport';
+export {
+  type ApplyWorkspaceDiagnosticActionsOptions,
+  applyWorkspaceDiagnosticActions,
+  type ConnectWorkspaceDiagnosticsOptions,
+  connectWorkspaceDiagnostics,
+  createMultiBufferDiagnosticDecorationSource,
+  locateMultiBufferDiagnostic,
+  type MultiBufferDiagnosticDecorationOptions,
+  type MultiBufferDiagnosticLocation,
+  type WorkspaceDiagnosticBatchOutcome,
+  type WorkspaceDiagnosticsConnection,
+} from './diagnostics';
 export { WorkspaceError } from './errors';
 export {
   assertCloudSafeReceipt,

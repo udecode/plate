@@ -30,6 +30,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./diagnostics.json"
+    },
+    {
       "path": "./react.json"
     },
     {

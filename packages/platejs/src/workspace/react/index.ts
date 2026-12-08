@@ -10,6 +10,7 @@ export {
   useWorkspace,
   useWorkspaceGraph,
   useWorkspaceIndex,
+  useWorkspaceProblems,
   useWorkspaceQuery,
   type UseWorkspaceQueryResult,
   type UseWorkspaceQuerySpec,

@@ -79,6 +79,7 @@ import {
 } from '../interfaces/selection';
 import { TextApi } from '../interfaces/text';
 import { readNamedRootChildren } from '../internal/root-location';
+import { registerMultiBufferWorkspace } from './diagnostics-host';
 import { WorkspaceError } from './errors';
 import type {
   DocHandle,
@@ -5221,6 +5222,8 @@ export const createMultiBuffer = <
     toCompositePoint: mapSourcePointToComposite,
     updateExcerpt: updateExcerptImpl,
   });
+
+  registerMultiBufferWorkspace(multiBufferObj, workspace);
 
   return multiBufferObj;
 };

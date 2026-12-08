@@ -92,7 +92,7 @@ export const publicFeatureDependencies = Object.freeze({
   find: [],
   footnote: [],
   ink: [],
-  lint: [],
+  lint: ['diagnostics'],
   lock: [],
   media: ['dom'],
   mention: [],
@@ -420,6 +420,9 @@ export const entrypointDags = {
       template: headless(directory('template', [], [], { edgeSafe: true })),
       history: headless(directory('history', [], ['plitejs/history'])),
       calc: headless(directory('calc', [], ['plitejs/calc'])),
+      diagnostics: headless(
+        directory('diagnostics', [], ['plitejs/diagnostics'])
+      ),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       html: client(
         directory('html', ['core'], [], {
@@ -615,6 +618,7 @@ export const entrypointDags = {
       migrations: ['migrations'],
       proxies: [
         'calc',
+        'diagnostics',
         'diff',
         'dom',
         'history',
@@ -712,6 +716,7 @@ export const entrypointDags = {
       authored: headless(directory('authored', ['root', 'diff'])),
       calc: headless(directory('calc', [])),
       compiler: headless(directory('compiler', ['root'])),
+      diagnostics: headless(directory('diagnostics', ['root'])),
       diff: headless(
         directory('diff', ['root'], [], {
           peerDependencies: ['diff-match-patch-ts'],
@@ -791,7 +796,9 @@ export const entrypointDags = {
       ),
       interchange: headless(directory('interchange', ['root'])),
       timeline: headless(directory('timeline', ['root'])),
-      workspace: headless(directory('workspace', ['root', 'sync-wire'])),
+      workspace: headless(
+        directory('workspace', ['root', 'sync-wire', 'diagnostics'])
+      ),
       'workspace/blobs': headless(
         directory('workspace/blobs', [
           'root',
@@ -809,7 +816,7 @@ export const entrypointDags = {
       'workspace/react': client(
         directory(
           'workspace/react',
-          ['root', 'react', 'workspace', 'workspace/query'],
+          ['root', 'react', 'workspace', 'workspace/query', 'diagnostics'],
           [],
           {
             peerDependencies: ['react'],
@@ -823,6 +830,7 @@ export const entrypointDags = {
       authored: ['authored'],
       calc: ['calc'],
       core: ['compiler', 'internal', 'root'],
+      diagnostics: ['diagnostics'],
       diff: ['diff'],
       dom: ['dom'],
       history: ['history'],
