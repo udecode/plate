@@ -191,7 +191,10 @@ The editor's history records each of these edits, so `Mod+Z` undoes it.
 
 `createCodeMirrorAdapter` from `platejs/code-block/codemirror` owns the
 ExternalText projection. Create it once outside the component and pass it to
-`props.slots.externalText` with `config: { language }`.
+`props.slots.externalText` with `config: { language, extensions }`.
+Per-block `config.extensions` reconfigures in place through a CodeMirror
+`Compartment` without remounting the view (keep its reference stable across
+renders); static shared `extensions` belong on `createCodeMirrorAdapter`.
 
 ```tsx
 import { EditorView } from '@codemirror/view';

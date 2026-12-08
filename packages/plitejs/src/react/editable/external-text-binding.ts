@@ -10,9 +10,11 @@ import {
 import {
   hasNonWritableAt,
   hasNonWritableContributors,
+  schemaHasReadOnlyElement,
 } from '../../core/non-writable';
+import { MAIN_ROOT_KEY } from '../../core/public-root';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
-import { getSnapshot } from './runtime-editor-api';
+import { getSnapshot, toInternalRoot } from './runtime-editor-api';
 
 type StructuralExternalTextBinding = {
   element: Element;
@@ -75,6 +77,8 @@ export const readExternalTextBinding = (
 ): ExternalTextBinding | null => {
   const snapshot = getSnapshot(editor);
   const dynamicReadOnly = hasNonWritableContributors(editor);
+  const hasSchemaReadOnly =
+    !dynamicReadOnly && schemaHasReadOnlyElement(editor);
   let bindings = BINDINGS.get(snapshot);
   let structural = bindings?.get(elementKey);
 
@@ -106,15 +110,24 @@ export const readExternalTextBinding = (
   }
 
   let readOnly: boolean;
-  if (dynamicReadOnly) {
-    readOnly = hasNonWritableAt(editor, structural.textPath);
+  if (!dynamicReadOnly && !hasSchemaReadOnly) {
+    readOnly = false;
   } else {
-    if (structural.staticReadOnly === undefined) {
-      structural.staticReadOnly = !!editor.read.nodes.elementReadOnly({
-        at: structural.textPath,
+    const viewRoot = toInternalRoot(editor.read.view.root());
+    if (dynamicReadOnly || viewRoot !== MAIN_ROOT_KEY) {
+      readOnly = hasNonWritableAt(editor, structural.textPath, {
+        root: viewRoot,
       });
+    } else {
+      if (structural.staticReadOnly === undefined) {
+        structural.staticReadOnly = hasNonWritableAt(
+          editor,
+          structural.textPath,
+          { root: viewRoot }
+        );
+      }
+      readOnly = structural.staticReadOnly;
     }
-    readOnly = structural.staticReadOnly;
   }
 
   return {

@@ -134,7 +134,7 @@ const EditableExternalTextHost = <TConfig,>({
   const host = useRef<HTMLSpanElement>(null);
   const releaseClaimRef = useRef<(() => void) | null>(null);
   const registration = useRef<{
-    destroy: () => void;
+    destroy: (expectFocusHandOff?: boolean) => void;
     update: (config: TConfig) => void;
   } | null>(null);
 
@@ -186,7 +186,7 @@ const EditableExternalTextHost = <TConfig,>({
         focusedElementOnPage(hostElement)
       );
       if (registration.current === mounted) registration.current = null;
-      mounted.destroy();
+      mounted.destroy(hadFocus);
       if (hadFocus) {
         runtime.externalText.handOffFocusAfterUnmount(hostElement);
       }

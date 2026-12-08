@@ -1901,6 +1901,32 @@ export const steps = [
     key: [],
   },
   {
+    name: 'external-text-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:external-text-invariants',
+    light: 'pnpm check:external-text-invariants --light',
+    invariant:
+      'Shadow-aware external-text containment and hand-off, zero focus-flicker continuity with strict owned-target blur cleanup, capture-phase Tab focus hold vs programmatic focus, StrictMode selection import, blurEpoch yielded-key hand-off, named-root deleteOut/placeOutside isolation, unified hasNonWritableAt read-only authority with O(1) text/selection commit isolation, rollback monotonicity, and single-adapter IME-guarded CodeMirror UI.',
+    fix: "Fix packages/plitejs/src/react/editable/{external-text-runtime,external-text-binding,external-text-protocol,input-router,interaction-owner,runtime-focus-mouse-events,editable-dom-runtime}.ts, packages/plitejs/src/react/components/editable-external-text.tsx, or apps/www/src/registry/components/editor/code-block-codemirror.tsx; debug with pnpm check:external-text-invariants --case='<id>'",
+    affected: runsScript(
+      'packages/plitejs/scripts/external-text-invariants.ts',
+      'packages/plitejs/src/react/external-text.ts',
+      'packages/plitejs/src/react/components/editable-external-text.tsx',
+      'packages/plitejs/src/react/editable/editable-dom-runtime.ts',
+      'packages/plitejs/src/react/editable/external-text-binding.ts',
+      'packages/plitejs/src/react/editable/external-text-protocol.ts',
+      'packages/plitejs/src/react/editable/external-text-runtime.ts',
+      'packages/plitejs/src/react/editable/input-router.ts',
+      'packages/plitejs/src/react/editable/interaction-owner.ts',
+      'packages/plitejs/src/react/editable/runtime-focus-mouse-events.ts',
+      'packages/plitejs/src/core/non-writable.ts',
+      'packages/platejs/src/code-block/codemirror/',
+      'apps/www/src/registry/components/editor/code-block-codemirror.tsx'
+    ),
+    key: [],
+  },
+  {
     name: 'runtime-invariants',
     cores: 1,
     private: true,

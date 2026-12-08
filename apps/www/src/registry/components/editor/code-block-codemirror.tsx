@@ -28,6 +28,7 @@ import { EditorView, keymap, runScopeHandlers } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { cn } from 'cn';
 import { createCodeMirrorAdapter } from 'platejs/code-block/codemirror';
+import { isComposingKeyEvent } from 'platejs/react';
 import * as React from 'react';
 
 import {
@@ -127,7 +128,7 @@ const codeMirrorBaseExtensions = [
   EditorView.domEventHandlers({
     keydown(event, view) {
       // Composition starts before CodeMirror observes its first text mutation.
-      if (event.isComposing || view.compositionStarted) return false;
+      if (isComposingKeyEvent(event) || view.compositionStarted) return false;
       return runScopeHandlers(view, event, 'code-block');
     },
   }),
@@ -189,14 +190,8 @@ const loadLanguage = (name: string) => {
   return description?.support ?? description?.load() ?? [];
 };
 
-// The wrap toggle swaps adapters, which remounts the view with the other extension set.
 const codeMirrorAdapter = createCodeMirrorAdapter({
   extensions: codeMirrorBaseExtensions,
-  loadLanguage,
-});
-
-const codeMirrorWrappedAdapter = createCodeMirrorAdapter({
-  extensions: [...codeMirrorBaseExtensions, EditorView.lineWrapping],
   loadLanguage,
 });
 
@@ -207,6 +202,13 @@ export function CodeBlockCodeMirrorElement({
   ...props
 }: CodeBlockElementProps) {
   const [lineWrap, setLineWrap] = React.useState(defaultLineWrap);
+  const config = React.useMemo(
+    () => ({
+      extensions: lineWrap ? EditorView.lineWrapping : undefined,
+      language: props.element.language,
+    }),
+    [lineWrap, props.element.language]
+  );
 
   return (
     <CodeBlockContainer
@@ -218,9 +220,9 @@ export function CodeBlockCodeMirrorElement({
       showLanguageLabel={showLanguageLabel}
     >
       {props.slots.externalText({
-        adapter: lineWrap ? codeMirrorWrappedAdapter : codeMirrorAdapter,
+        adapter: codeMirrorAdapter,
         ariaLabel: 'Code block',
-        config: { language: props.element.language },
+        config,
         fallback: (children) => (
           <pre
             className={cn(

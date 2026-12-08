@@ -35,8 +35,29 @@ import {
 } from '../../react/core';
 
 type CodeBlockCodeMirrorConfig = Readonly<{
+  /** Reactive per-block extensions reconfigured in place via a Compartment. Keep referentially stable across renders. */
+  extensions?: Extension;
   language?: string;
 }>;
+
+const sameExtensions = (
+  a: Extension | undefined,
+  b: Extension | undefined
+): boolean => {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+    return false;
+  }
+
+  return a.every((item, index) => item === b[index]);
+};
+
+const sameConfig = (
+  a: CodeBlockCodeMirrorConfig,
+  b: CodeBlockCodeMirrorConfig
+) =>
+  a === b ||
+  (a.language === b.language && sameExtensions(a.extensions, b.extensions));
 
 type CodeMirrorExternalTextUpdate = Readonly<{
   changes: readonly ExternalTextChange[] | null;
@@ -550,10 +571,11 @@ const toCodeMirrorDecorations = (
     true
   );
 
-const readOnlyExtensions = (readOnly: boolean) => [
-  EditorState.readOnly.of(readOnly),
-  EditorView.editable.of(!readOnly),
-];
+const readOnlyExtensions = (readOnly: boolean) =>
+  Prec.highest([
+    EditorState.readOnly.of(readOnly),
+    EditorView.editable.of(!readOnly),
+  ]);
 
 const contentAttributes = (host: HTMLElement) =>
   EditorView.contentAttributes.of({
@@ -582,6 +604,7 @@ export function createCodeMirrorAdapter({
       const readOnly = new Compartment();
       const attributes = new Compartment();
       const language = new Compartment();
+      const configExtensions = new Compartment();
       let current = state;
       let predictedEntry: {
         assoc?: -1 | 1;
@@ -626,7 +649,7 @@ export function createCodeMirrorAdapter({
         if (
           next.version !== current.version + 1 ||
           next.text !== view.state.doc.toString() ||
-          next.config !== current.config ||
+          !sameConfig(next.config, current.config) ||
           next.decorations !== current.decorations ||
           next.readOnly !== current.readOnly ||
           host.getAttribute('aria-label') !==
@@ -950,6 +973,7 @@ export function createCodeMirrorAdapter({
               },
             },
           ]),
+          configExtensions.of(state.config.extensions ?? []),
           extensions,
           Prec.lowest(
             EditorView.domEventHandlers({
@@ -981,6 +1005,13 @@ export function createCodeMirrorAdapter({
         const effects: Array<StateEffect<unknown>> = [];
         if (next.config.language !== previous.config.language) {
           effects.push(language.reconfigure([]));
+        }
+        if (
+          !sameExtensions(next.config.extensions, previous.config.extensions)
+        ) {
+          effects.push(
+            configExtensions.reconfigure(next.config.extensions ?? [])
+          );
         }
 
         const previousPaint =

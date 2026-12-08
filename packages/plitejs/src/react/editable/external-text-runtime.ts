@@ -20,12 +20,18 @@ import { projectEditorTextSplices } from '../../core/change/text-splices';
 import { PreparedTokenSlice } from '../../core/change/tokens';
 import { reportEditorLifecycleError } from '../../core/lifecycle-error';
 import { nativeGroupingInput } from '../../core/native-grouping-input';
-import { hasNonWritableContributors } from '../../core/non-writable';
+import {
+  hasNonWritableContributors,
+  schemaHasReadOnlyElement,
+} from '../../core/non-writable';
 import { setShownSelectionAsView } from '../../core/view-carets';
-import { containsShadowAware } from '../../dom';
+import { containsShadowAware, isDOMElement, isDOMNode } from '../../dom';
 import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
+import {
+  closestShadowAware,
+  shadowRootsAbove,
+} from '../../internal/shadow-dom';
 import type { PliteDecorationStore } from '../decoration-context';
-import type { DecorationSlice } from '../decoration-source';
 import type {
   ExternalTextActions,
   ExternalTextAdapter,
@@ -41,13 +47,25 @@ import {
   failTextProjectionConflict,
   readExternalTextBinding,
 } from './external-text-binding';
-import { isImeKeyDown, isModifierOnlyKeyboardIntent } from './input-controller';
+import {
+  EMPTY,
+  externalDecorations,
+  isNativeTextKey,
+  normalizeChanges,
+  sameChanges,
+  sameSelection,
+  validSelection,
+} from './external-text-protocol';
 import {
   createNativeGroupingId,
   getNativeTextInputUpdateTags,
 } from './input-history';
 import { openInputTarget } from './input-target';
-import { registerExternalTextHost } from './interaction-owner';
+import {
+  classifyEditableTarget,
+  getExternalTextHostOwner,
+  registerExternalTextHost,
+} from './interaction-owner';
 import {
   dispatchCommand,
   editorCommands,
@@ -58,6 +76,7 @@ import {
   toInternalRoot,
 } from './runtime-editor-api';
 import { readRuntimeSelection } from './runtime-selection-state';
+import { subscribeSharedTargetEvent } from './shared-window-hub.internal';
 
 type Binding = NonNullable<ReturnType<typeof readExternalTextBinding>>;
 type Entry = {
@@ -89,84 +108,27 @@ type Entry = {
   view: ExternalTextView<unknown> | null;
 };
 
-const EMPTY = Object.freeze([]);
-const DECORATIONS = new WeakMap<
-  readonly DecorationSlice[],
-  readonly DecorationSlice[]
->();
-const externalDecorations = (bucket: readonly DecorationSlice[]) => {
-  if (bucket.length === 0) return EMPTY;
-  let result = DECORATIONS.get(bucket);
-  if (!result) {
-    const isSelection = (decoration: DecorationSlice) =>
-      'data-editor-view-selection' in decoration.attributes ||
-      'data-editor-inactive-selection' in decoration.attributes;
-    result = bucket.some(isSelection)
-      ? Object.freeze(bucket.filter((decoration) => !isSelection(decoration)))
-      : bucket;
-    if (result.length === 0) result = EMPTY;
-    DECORATIONS.set(bucket, result);
-  }
-  return result;
-};
 const holdsFocusIn = (host: HTMLElement) =>
   containsShadowAware(host, focusedElementOnPage(host));
 
+const isInactiveShadowHost = (root: HTMLElement, settled: Element) =>
+  shadowRootsAbove(root).some(
+    (shadowRoot) =>
+      shadowRoot.host === settled && shadowRoot.activeElement === null
+  );
+
+const isInactiveFocus = (
+  document: Document,
+  root: HTMLElement,
+  settled: Element | null
+) =>
+  !settled ||
+  settled === document.body ||
+  settled === document.documentElement ||
+  isInactiveShadowHost(root, settled);
+
 const OWNERS_IN_OFFSET_AT = new WeakSet<object>();
 const YIELDED_KEYS = new WeakMap<KeyboardEvent, Entry>();
-const NATIVE_KEYS = new Set([
-  'ArrowDown',
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'Backspace',
-  'Copy',
-  'Cut',
-  'Dead',
-  'Delete',
-  'End',
-  'Home',
-  'Insert',
-  'PageDown',
-  'PageUp',
-  'Paste',
-  'Process',
-  'Redo',
-  'Tab',
-  'Undo',
-  'Unidentified',
-]);
-const COMMAND_KEYS = new Set(['a', 'c', 'v', 'x', 'y', 'z']);
-const COMMAND_CODES = new Set(['KeyA', 'KeyC', 'KeyV', 'KeyX', 'KeyY', 'KeyZ']);
-const NAMED_KEY = /^[A-Z][\dA-Za-z]+$/;
-const isNativeTextKey = (event: KeyboardEvent, appleHost: boolean) => {
-  const { code, ctrlKey, key, metaKey } = event;
-  if (
-    isImeKeyDown(event) ||
-    isModifierOnlyKeyboardIntent(event) ||
-    NATIVE_KEYS.has(key)
-  ) {
-    return true;
-  }
-  // Apple binds Control chords to text commands, such as Control+K, by
-  // physical key, so a non-Latin layout still counts.
-  if (
-    appleHost &&
-    ctrlKey &&
-    !metaKey &&
-    (/^Key[A-Z]$/.test(code) || code === 'Quote' || key === 'Enter')
-  ) {
-    return true;
-  }
-  const command = ctrlKey || metaKey;
-  if (key === 'Enter') return !command;
-  if (NAMED_KEY.test(key)) return false;
-  if (!command || (!metaKey && event.getModifierState('AltGraph'))) {
-    return true;
-  }
-  if (/^[a-z]$/i.test(key)) return COMMAND_KEYS.has(key.toLowerCase());
-  return COMMAND_CODES.has(code);
-};
 const addClaim = (map: Map<NodeKey, Set<symbol>>, key: NodeKey) => {
   const token = Symbol('external-text-claim');
   const set = map.get(key);
@@ -180,72 +142,6 @@ const addClaim = (map: Map<NodeKey, Set<symbol>>, key: NodeKey) => {
     if (current.size === 0) map.delete(key);
   };
 };
-const sameSelection = (
-  a: ExternalTextSelectionState | null,
-  b: ExternalTextSelectionState | null
-) =>
-  a === b ||
-  !!(
-    a &&
-    b &&
-    a.anchor === b.anchor &&
-    a.focus === b.focus &&
-    a.mode === b.mode
-  );
-const sameChanges = (
-  a: readonly ExternalTextChange[],
-  b: readonly ExternalTextChange[]
-) =>
-  a.length === b.length &&
-  a.every((change, index) => {
-    const other = b[index];
-    return (
-      change.from === other.from &&
-      change.to === other.to &&
-      change.insert === other.insert
-    );
-  });
-const validSelection = (selection: ExternalTextSelection, length: number) =>
-  selection &&
-  [selection.anchor, selection.focus].every(
-    (offset) => Number.isSafeInteger(offset) && offset >= 0 && offset <= length
-  );
-
-const normalizeChanges = (
-  changes: readonly ExternalTextChange[],
-  length: number
-) => {
-  const result: ExternalTextChange[] = [];
-  let previousTo = 0;
-  let afterLength = length;
-  for (const change of changes) {
-    if (
-      !change ||
-      !Number.isSafeInteger(change.from) ||
-      !Number.isSafeInteger(change.to) ||
-      change.from < previousTo ||
-      change.to < change.from ||
-      change.to > length ||
-      typeof change.insert !== 'string'
-    ) {
-      return null;
-    }
-    previousTo = change.to;
-    afterLength += change.insert.length - (change.to - change.from);
-    if (change.from === change.to && change.insert.length === 0) continue;
-    const previous = result.at(-1);
-    if (previous?.to === change.from) {
-      result[result.length - 1] = {
-        from: previous.from,
-        to: change.to,
-        insert: previous.insert + change.insert,
-      };
-    } else {
-      result.push({ from: change.from, to: change.to, insert: change.insert });
-    }
-  }
-  return { changes: result, length: afterLength };
-};
 
 /** One registry per Editable. Its caller owns the existing commit/decorations listeners. */
 export class ExternalTextRuntime {
@@ -257,8 +153,13 @@ export class ExternalTextRuntime {
   private readonly externalTextClaims = new Map<NodeKey, Set<symbol>>();
   private readonly nativeClaims = new Map<NodeKey, number>();
   private decorations: PliteDecorationStore | null = null;
+  private blurEpoch = 0;
   private focused: Entry | null = null;
   private rootFocusHold: Entry | null = null;
+  private pendingTabEvent: KeyboardEvent | null = null;
+  private tabFocusTimer: ReturnType<typeof setTimeout> | null = null;
+  private tabFocusDocument: Document | null = null;
+  private disposeTabFocusListeners: (() => void) | null = null;
   private readonly counters = {
     validationVisits: 0,
     callbackFailures: 0,
@@ -374,7 +275,7 @@ export class ExternalTextRuntime {
         'Each Editable permits only one external text projection per element.'
       );
     }
-    const root = host.closest<HTMLElement>('[data-editor="true"]');
+    const root = closestShadowAware(host, '[data-editor="true"]');
     if (!root) failTextProjectionConflict();
     const externalCount = this.externalElementClaims.get(elementKey)?.size ?? 0;
     const nativeCount = this.nativeClaims.get(binding.textKey) ?? 0;
@@ -409,12 +310,13 @@ export class ExternalTextRuntime {
     entry.state = this.readState(entry, binding);
     this.entries.set(elementKey, entry);
     this.byText.set(entry.textKey, entry);
+    this.ensureTabFocusListeners(host.ownerDocument);
     this.counters.mountedViews += 1;
     this.counters.canonicalCodeUnits += entry.state.text.length;
     entry.disposeHost = registerExternalTextHost(host, {
       root: () => this.runtime.rootElement,
       focus: () => this.focusChanged(entry, true),
-      blur: () => this.focusChanged(entry, false),
+      blur: (relatedTarget) => this.focusChanged(entry, false, relatedTarget),
       keyDown: (event, deliver) => {
         const native = event.nativeEvent;
         if (YIELDED_KEYS.get(native) !== entry) return;
@@ -462,7 +364,8 @@ export class ExternalTextRuntime {
       this.focusSelection();
     }
     return {
-      destroy: () => this.remove(entry),
+      destroy: (expectFocusHandOff = false) =>
+        this.remove(entry, { expectFocusHandOff }),
       update: (nextConfig: TConfig) => {
         const ariaLabel = host.getAttribute('aria-label');
         const labelChanged = ariaLabel !== entry.ariaLabel;
@@ -524,10 +427,12 @@ export class ExternalTextRuntime {
     if (
       commit.changed.hasAny('state') ||
       commit.changed.hasAny('configuration') ||
-      (hasNonWritableContributors(editor) &&
+      ((hasNonWritableContributors(editor) ||
+        schemaHasReadOnlyElement(editor)) &&
         (commit.changed.hasAny('properties') ||
           commit.changed.hasAny('structure') ||
-          commit.changed.hasAny('root-order')))
+          commit.changed.hasAny('root-order') ||
+          commit.changed.hasAny('replace')))
     ) {
       for (const entry of this.entries.values()) affected.add(entry);
     }
@@ -788,11 +693,74 @@ export class ExternalTextRuntime {
   }
 
   holdRootFocus() {
+    const pending = this.pendingTabEvent;
+    this.clearTabFocusPending();
+    if (!pending || pending.defaultPrevented) {
+      this.rootFocusHold = null;
+      return;
+    }
     this.rootFocusHold = this.selectedEntry();
   }
 
   clearRootFocusHold() {
     this.rootFocusHold = null;
+  }
+
+  private clearTabFocusPending() {
+    this.pendingTabEvent = null;
+    if (this.tabFocusTimer !== null) {
+      clearTimeout(this.tabFocusTimer);
+      this.tabFocusTimer = null;
+    }
+  }
+
+  private ensureTabFocusListeners(doc: Document) {
+    if (this.tabFocusDocument === doc && this.disposeTabFocusListeners) return;
+    this.releaseTabFocusListeners();
+    this.tabFocusDocument = doc;
+    const onKeyDown = (event: Event) => {
+      const keyEvent = event as KeyboardEvent;
+      if (
+        keyEvent.key !== 'Tab' ||
+        keyEvent.altKey ||
+        keyEvent.ctrlKey ||
+        keyEvent.metaKey
+      ) {
+        return;
+      }
+      this.clearTabFocusPending();
+      this.pendingTabEvent = keyEvent;
+      this.tabFocusTimer = setTimeout(() => {
+        this.pendingTabEvent = null;
+        this.tabFocusTimer = null;
+      }, 0);
+    };
+    const clear = () => this.clearTabFocusPending();
+    const stopKeyDown = subscribeSharedTargetEvent(
+      doc,
+      'keydown',
+      onKeyDown,
+      true
+    );
+    const stopKeyUp = subscribeSharedTargetEvent(doc, 'keyup', clear, true);
+    const stopPointerDown = subscribeSharedTargetEvent(
+      doc,
+      'pointerdown',
+      clear,
+      true
+    );
+    this.disposeTabFocusListeners = () => {
+      stopKeyDown();
+      stopKeyUp();
+      stopPointerDown();
+    };
+  }
+
+  private releaseTabFocusListeners() {
+    this.clearTabFocusPending();
+    this.disposeTabFocusListeners?.();
+    this.disposeTabFocusListeners = null;
+    this.tabFocusDocument = null;
   }
 
   focusSelection({
@@ -829,29 +797,42 @@ export class ExternalTextRuntime {
 
   destroy() {
     this.rootFocusHold = null;
-    for (const entry of [...this.entries.values()]) this.remove(entry);
+    this.releaseTabFocusListeners();
+    for (const entry of [...this.entries.values()]) {
+      this.remove(entry, { expectFocusHandOff: false });
+    }
   }
 
   handOffFocusAfterUnmount(host: HTMLElement) {
     const document = host.ownerDocument;
     this.afterReactCommit('external-text-unmount-focus', () => {
-      if (!this.runtime.connected) return;
+      if (!this.runtime.connected) {
+        this.reconcileBlurIfUnfocused();
+        return;
+      }
       const root = this.runtime.rootElement;
-      if (!root?.isConnected) return;
+      if (!root?.isConnected) {
+        this.reconcileBlurIfUnfocused();
+        return;
+      }
       const settled = focusedElementOnPage(root);
       if (
-        settled &&
-        settled !== document.body &&
+        !isInactiveFocus(document, root, settled) &&
         settled !== root &&
-        !containsShadowAware(root, settled)
+        !containsShadowAware(host, settled)
       ) {
+        this.reconcileBlurIfUnfocused();
         return;
       }
       const owner = getEditorRuntimeOwner(this.runtime.editor);
       const targetRoot = readRuntimeSelection(owner)
         ? getEditorSelectionRoot(this.runtime.editor)
         : toInternalRoot(this.runtime.editor.read.view.root());
-      this.runtime.resolveRootRuntime(targetRoot)?.focusTarget();
+      const restored =
+        this.runtime.resolveRootRuntime(targetRoot)?.focusTarget() ?? false;
+      if (!restored) {
+        this.reconcileBlurIfUnfocused();
+      }
     });
   }
 
@@ -883,6 +864,7 @@ export class ExternalTextRuntime {
         : state.points.after(binding.path)
     );
     if (!edge) return false;
+    const viewRoot = toInternalRoot(this.runtime.editor.read.view.root());
     const point =
       x === undefined
         ? edge
@@ -891,12 +873,16 @@ export class ExternalTextRuntime {
             fallbackPoint: edge,
             preferredX: x,
             targetEditor: this.runtime.editor,
-            targetRoot: toInternalRoot(this.runtime.editor.read.view.root()),
+            targetRoot: viewRoot,
             targetRuntime: this.runtime,
           }) ?? edge);
     const previous = this.runtime.editor.read.selection();
+    const sameRootPrevious =
+      previous && toInternalRoot(SelectionApi.root(previous)) === viewRoot
+        ? previous
+        : null;
     setShownSelectionAsView(this.runtime.editor, {
-      anchor: extend && previous ? previous.anchor : point,
+      anchor: extend && sameRootPrevious ? sameRootPrevious.anchor : point,
       focus: point,
     });
     if (x === undefined) this.runtime.clearVerticalGoal();
@@ -954,21 +940,28 @@ export class ExternalTextRuntime {
     const { host } = entry;
     const document = host.ownerDocument;
     const focused = holdsFocusIn(host);
+    const blurEpochBefore = this.blurEpoch;
     deliver();
     if (!focused) return;
+    if (this.blurEpoch !== blurEpochBefore && !holdsFocusIn(host)) return;
     const handlerMovedFocus = !holdsFocusIn(host);
     if (handlerMovedFocus && entry.active) return;
     const settle = () => {
-      const settled = focusedElementOnPage(host);
+      if (this.blurEpoch !== blurEpochBefore && !holdsFocusIn(host)) {
+        this.reconcileBlurIfUnfocused();
+        return;
+      }
+      if (!this.runtime.connected) return;
+      const root = this.runtime.rootElement;
+      if (!root?.isConnected) return;
+      const settled = focusedElementOnPage(host.isConnected ? host : root);
       if (
-        settled &&
-        settled !== document.body &&
+        !isInactiveFocus(document, root, settled) &&
         !containsShadowAware(host, settled)
       ) {
         return;
       }
       try {
-        if (!this.runtime.connected) return;
         const owner = getEditorRuntimeOwner(this.runtime.editor);
         const targetRoot = readRuntimeSelection(owner)
           ? getEditorSelectionRoot(this.runtime.editor)
@@ -1173,14 +1166,20 @@ export class ExternalTextRuntime {
       entry.elementKey,
       (this.detachedVersions.get(entry.elementKey) ?? 0) + 1
     );
-    this.remove(entry);
+    this.remove(entry, { expectFocusHandOff: hadFocus });
     if (hadFocus) {
       this.handOffFocusAfterUnmount(host);
     }
   }
 
-  private remove(entry: Entry) {
+  private remove(
+    entry: Entry,
+    {
+      expectFocusHandOff = false,
+    }: Readonly<{ expectFocusHandOff?: boolean }> = {}
+  ) {
     if (!entry.active) return;
+    const wasFocused = this.focused === entry;
     entry.active = false;
     this.entries.delete(entry.elementKey);
     if (this.byText.get(entry.textKey) === entry) {
@@ -1188,7 +1187,7 @@ export class ExternalTextRuntime {
     }
     this.counters.canonicalCodeUnits -= entry.state.text.length;
     this.counters.destroyedViews += 1;
-    if (this.focused === entry) this.focused = null;
+    if (wasFocused) this.focused = null;
     if (this.rootFocusHold === entry) this.rootFocusHold = null;
     this.endComposition(entry);
     if (entry.disposeHost) this.call(entry, 'destroy', entry.disposeHost);
@@ -1200,11 +1199,54 @@ export class ExternalTextRuntime {
     const { view } = entry;
     if (view) this.call(entry, 'destroy', () => view.destroy());
     entry.view = null;
+    if (this.entries.size === 0) {
+      this.releaseTabFocusListeners();
+    }
+    if (wasFocused && !expectFocusHandOff) {
+      this.reconcileBlurIfUnfocused();
+    }
   }
 
-  private focusChanged(entry: Entry, focused: boolean) {
+  private isOwnEditingTarget(target: EventTarget | null) {
+    const root = this.runtime.rootElement;
+    if (!root || !isDOMNode(target) || !target.isConnected) return false;
+    if (target === root) return true;
+    const external = getExternalTextHostOwner(target);
+    if (external) {
+      return external.owner.root() === root;
+    }
+    if (isDOMElement(target) && target.shadowRoot !== null) {
+      return false;
+    }
+    return classifyEditableTarget(root, target).kind === 'editor';
+  }
+
+  private reconcileBlurIfUnfocused() {
+    if (this.focused !== null) return;
+    const root = this.runtime.rootElement;
+    const active = root ? focusedElementOnPage(root) : null;
+    if (!this.isOwnEditingTarget(active)) {
+      setEditorFocused(this.runtime.editor, false);
+    }
+  }
+
+  private focusChanged(
+    entry: Entry,
+    focused: boolean,
+    relatedTarget: EventTarget | null = null
+  ) {
     if (!entry.active) return;
-    if (focused) this.rootFocusHold = null;
+    if (focused) {
+      this.rootFocusHold = null;
+    } else if (
+      isDOMNode(relatedTarget) &&
+      relatedTarget.isConnected &&
+      containsShadowAware(entry.host, relatedTarget)
+    ) {
+      return;
+    } else {
+      this.blurEpoch += 1;
+    }
     const previous = this.focused;
     this.focused = focused
       ? entry
@@ -1216,7 +1258,9 @@ export class ExternalTextRuntime {
       return;
     }
     this.runtime.cancelSelectionChangeHandlers();
-    setEditorFocused(this.runtime.editor, this.focused !== null);
+    if (focused || !this.isOwnEditingTarget(relatedTarget)) {
+      setEditorFocused(this.runtime.editor, this.focused !== null);
+    }
     if (previous && previous !== this.focused) this.refresh(previous);
     this.refresh(entry);
   }
@@ -1249,7 +1293,7 @@ export class ExternalTextRuntime {
       entry.inCallback ||
       !entry.view ||
       !entry.host.isConnected ||
-      !this.runtime.rootElement?.contains(entry.host)
+      !containsShadowAware(this.runtime.rootElement, entry.host)
     ) {
       this.stale(entry);
       return false;
@@ -1504,15 +1548,17 @@ export class ExternalTextRuntime {
           this.stale(entry);
           return;
         }
-        const point = {
-          path: binding.textPath,
-          offset: direction === 'backward' ? 0 : binding.text.text.length,
-        };
+        const viewRoot = toInternalRoot(this.runtime.editor.read.view.root());
+        const expectedOffset =
+          direction === 'backward' ? 0 : binding.text.text.length;
         const selection = this.runtime.editor.read.selection();
         if (
           !selection ||
+          !RangeApi.isRange(selection) ||
           !RangeApi.isCollapsed(selection) ||
-          !PointApi.equals(selection.focus, point)
+          toInternalRoot(SelectionApi.root(selection)) !== viewRoot ||
+          !PathApi.equals(selection.focus.path, binding.textPath) ||
+          selection.focus.offset !== expectedOffset
         ) {
           this.stale(entry);
           return;

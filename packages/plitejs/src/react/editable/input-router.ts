@@ -935,7 +935,7 @@ export const useEditableRootRef = ({
     onDOMInput,
     reenterCompositionLine,
   });
-  useInsertionEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     runtime.updateSelectionChangeHandlers({
       onDOMSelectionChange,
       scheduleOnDOMSelectionChange,
