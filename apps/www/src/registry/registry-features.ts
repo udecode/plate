@@ -2277,6 +2277,23 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
+      'Page setup dialog for paged and pageless documents: paper size, orientation, margins, page color, pageless width, headers and footers, page numbers, watermark, and line numbers.',
+    files: [
+      {
+        path: 'components/editor/page-setup-dialog.tsx',
+        type: 'registry:component',
+      },
+    ],
+    meta: {
+      docs: [{ route: '/docs/pagination', title: 'Pagination' }],
+      examples: ['page-chrome-demo'],
+    },
+    name: 'page-setup-dialog',
+    title: 'Page Setup Dialog',
+    type: 'registry:component',
+  },
+  {
+    description:
       'Server plugins and zero-JS renderers for page chrome: section breaks, page-flow controls, bookmarks, captions, cross-references and lists of captions, with HTML, Markdown and native Word (SEQ, REF, TOC) codecs, plus repeating table headers in print.',
     files: [
       {

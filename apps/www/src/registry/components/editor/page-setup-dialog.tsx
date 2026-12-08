@@ -1,0 +1,834 @@
+'use client';
+
+import { cn } from 'cn';
+import {
+  CheckIcon,
+  PencilLineIcon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+  ScissorsIcon,
+} from 'lucide-react';
+import type {
+  LineNumberRestartMode,
+  PagelessWidthPreset,
+  WatermarkLayout,
+} from 'platejs/page-chrome';
+import type { PageSettings } from 'platejs/pagination';
+import { PaginationPlugin } from 'platejs/pagination/react';
+import type { Editor } from 'platejs/react';
+import * as React from 'react';
+
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+
+import { insertSectionBreak, refreshPageChrome } from './page-chrome-plugin';
+
+export type PageSetupMode = 'paged' | 'pageless';
+export type PageSetupOrientation = 'landscape' | 'portrait';
+export type PageSetupPreset = 'a4' | 'letter';
+/** Page margins in CSS pixels (96 per inch). */
+export type PageSetupMargins = Readonly<
+  Record<'bottom' | 'left' | 'right' | 'top', number>
+>;
+
+export type PageSetupApplyPayload = Readonly<{
+  differentFirstPage: boolean;
+  differentOddEven: boolean;
+  lineNumbers: Readonly<{
+    enabled: boolean;
+    restart: LineNumberRestartMode;
+    step: number;
+  }>;
+  margins: PageSetupMargins;
+  mode: PageSetupMode;
+  orientation: PageSetupOrientation;
+  pageColor: string | null;
+  pagelessWidth: PagelessWidthPreset;
+  preset: PageSetupPreset;
+  watermark: Readonly<{
+    enabled: boolean;
+    layout: WatermarkLayout;
+    text: string;
+  }>;
+}>;
+
+export type PageSetupDialogContentProps = Readonly<{
+  className?: string;
+  defaultValues?: Partial<PageSetupApplyPayload>;
+  /** Enables the section break and field refresh actions. */
+  editor?: Editor | null;
+  readOnly?: boolean;
+  /** Story root that section breaks and field refreshes target. */
+  root?: string;
+  onApply: (payload: PageSetupApplyPayload) => Promise<void> | void;
+  onCancel: () => void;
+  onConfigurePageNumbers?: () => void;
+  onEditStory?: (
+    area: 'footer' | 'header',
+    options: Readonly<{
+      differentFirstPage: boolean;
+      differentOddEven: boolean;
+    }>
+  ) => void;
+  onFieldsRefreshed?: () => void;
+  onSectionBreakInserted?: () => void;
+}>;
+
+export type PageSetupDialogProps = Omit<
+  PageSetupDialogContentProps,
+  'onCancel'
+> &
+  Readonly<{
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+  }>;
+
+const PX_PER_INCH = 96;
+const MAX_MARGIN_INCHES = 3;
+const MARGIN_ERROR = `Margins must be between 0 and ${MAX_MARGIN_INCHES} inches.`;
+
+export const DEFAULT_PAGE_MARGINS: PageSetupMargins = Object.freeze({
+  bottom: PX_PER_INCH,
+  left: PX_PER_INCH,
+  right: PX_PER_INCH,
+  top: PX_PER_INCH,
+});
+
+export const PAGE_COLOR_SWATCHES: ReadonlyArray<
+  Readonly<{
+    label: string;
+    value: string | null;
+  }>
+> = [
+  { label: 'Default', value: null },
+  { label: 'White', value: '#FFFFFF' },
+  { label: 'Warm cream', value: '#FFFBEB' },
+  { label: 'Soft ivory', value: '#FEFCE8' },
+  { label: 'Ice blue', value: '#F0F9FF' },
+  { label: 'Mint tint', value: '#F0FDF4' },
+  { label: 'Lavender mist', value: '#FAF5FF' },
+  { label: 'Cool slate', value: '#F8FAFC' },
+];
+
+const PAPER_SIZE_LABELS: Record<PageSetupPreset, string> = {
+  a4: 'A4 (8.27 × 11.69 in)',
+  letter: 'Letter (8.5 × 11 in)',
+};
+
+const ORIENTATION_OPTIONS: ReadonlyArray<
+  Readonly<{
+    label: string;
+    value: PageSetupOrientation;
+  }>
+> = [
+  { label: 'Portrait', value: 'portrait' },
+  { label: 'Landscape', value: 'landscape' },
+];
+
+const PAGELESS_WIDTH_LABELS: Record<PagelessWidthPreset, string> = {
+  full: 'Full width',
+  medium: 'Medium (760px)',
+  narrow: 'Narrow (640px)',
+  wide: 'Wide (920px)',
+};
+
+const WATERMARK_LAYOUT_LABELS: Record<WatermarkLayout, string> = {
+  banner: 'Banner',
+  diagonal: 'Diagonal',
+  tiled: 'Tiled',
+};
+
+const LINE_NUMBER_RESTART_LABELS: Record<LineNumberRestartMode, string> = {
+  continuous: 'Continuous',
+  newPage: 'Restart each page',
+  newSection: 'Restart each section',
+};
+
+const LINE_NUMBER_STEPS = [1, 5, 10] as const;
+
+const MARGIN_FIELDS = [
+  ['Top', 'top'],
+  ['Bottom', 'bottom'],
+  ['Left', 'left'],
+  ['Right', 'right'],
+] as const;
+
+export const normalizePageMargins = (
+  margins: PageSettings['margins'] | undefined
+): PageSetupMargins => {
+  if (margins === undefined) return DEFAULT_PAGE_MARGINS;
+  if (typeof margins === 'number') {
+    return { bottom: margins, left: margins, right: margins, top: margins };
+  }
+
+  return {
+    bottom: margins.bottom,
+    left: margins.left,
+    right: margins.right,
+    top: margins.top,
+  };
+};
+
+const pxToInchInput = (px: number) =>
+  String(Number((px / PX_PER_INCH).toFixed(2)));
+
+const parseInchMargin = (raw: string): number | null => {
+  const value = Number.parseFloat(raw);
+  if (!Number.isFinite(value) || value < 0 || value > MAX_MARGIN_INCHES) {
+    return null;
+  }
+
+  return Math.round(value * PX_PER_INCH);
+};
+
+const lineStepLabel = (step: number) =>
+  step === 1 ? 'Every line' : `Every ${step} lines`;
+
+type FormState = Omit<PageSetupApplyPayload, 'margins'> &
+  Readonly<{ margins: Record<keyof PageSetupMargins, string> }>;
+
+const toFormState = (
+  values: Partial<PageSetupApplyPayload> | undefined
+): FormState => {
+  const margins = values?.margins ?? DEFAULT_PAGE_MARGINS;
+
+  return {
+    differentFirstPage: values?.differentFirstPage ?? false,
+    differentOddEven: values?.differentOddEven ?? false,
+    lineNumbers: values?.lineNumbers ?? {
+      enabled: false,
+      restart: 'newPage',
+      step: 1,
+    },
+    margins: {
+      bottom: pxToInchInput(margins.bottom),
+      left: pxToInchInput(margins.left),
+      right: pxToInchInput(margins.right),
+      top: pxToInchInput(margins.top),
+    },
+    mode: values?.mode ?? 'paged',
+    orientation: values?.orientation ?? 'portrait',
+    pageColor: values?.pageColor ?? null,
+    pagelessWidth: values?.pagelessWidth ?? 'medium',
+    preset: values?.preset ?? 'letter',
+    watermark: values?.watermark ?? {
+      enabled: false,
+      layout: 'diagonal',
+      text: 'CONFIDENTIAL',
+    },
+  };
+};
+
+export function PageSetupDialogContent({
+  className,
+  defaultValues,
+  editor,
+  readOnly = false,
+  root,
+  onApply,
+  onCancel,
+  onConfigurePageNumbers,
+  onEditStory,
+  onFieldsRefreshed,
+  onSectionBreakInserted,
+}: PageSetupDialogContentProps) {
+  const [form, setForm] = React.useState(() => toFormState(defaultValues));
+  const [marginError, setMarginError] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const disabled = saving || readOnly;
+
+  const update = (patch: Partial<FormState>) =>
+    setForm((prev) => ({ ...prev, ...patch }));
+  const setWatermark = (patch: Partial<FormState['watermark']>) =>
+    setForm((prev) => ({
+      ...prev,
+      watermark: { ...prev.watermark, ...patch },
+    }));
+  const setLineNumbers = (patch: Partial<FormState['lineNumbers']>) =>
+    setForm((prev) => ({
+      ...prev,
+      lineNumbers: { ...prev.lineNumbers, ...patch },
+    }));
+
+  const handleApply = async () => {
+    const top = parseInchMargin(form.margins.top);
+    const bottom = parseInchMargin(form.margins.bottom);
+    const left = parseInchMargin(form.margins.left);
+    const right = parseInchMargin(form.margins.right);
+
+    if (top === null || bottom === null || left === null || right === null) {
+      setMarginError(MARGIN_ERROR);
+      return;
+    }
+
+    setMarginError(null);
+    setSaving(true);
+
+    try {
+      await onApply({ ...form, margins: { bottom, left, right, top } });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleInsertSectionBreak = () => {
+    if (!editor || readOnly) return;
+
+    insertSectionBreak(editor, {}, { root });
+    onSectionBreakInserted?.();
+  };
+
+  const handleRefreshFields = () => {
+    if (!editor || readOnly) return;
+
+    const pagination = editor.plugin(PaginationPlugin);
+    refreshPageChrome(
+      editor,
+      pagination.installed ? pagination.api.getPage() : undefined,
+      { root }
+    );
+    onFieldsRefreshed?.();
+  };
+
+  const pageColorPicker = (
+    <div className="space-y-2">
+      <div className="flex h-6 items-center justify-between">
+        <Label>Page color</Label>
+        {form.pageColor !== null && (
+          <Button
+            className="h-6 px-2 text-xs text-muted-foreground"
+            disabled={disabled}
+            size="sm"
+            type="button"
+            variant="ghost"
+            onClick={() => update({ pageColor: null })}
+          >
+            <RotateCcwIcon className="size-3" />
+            Reset
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {PAGE_COLOR_SWATCHES.map((swatch) => {
+          const selected =
+            swatch.value?.toLowerCase() === form.pageColor?.toLowerCase() ||
+            (swatch.value === null && form.pageColor === null);
+
+          return (
+            <button
+              key={swatch.label}
+              aria-label={swatch.label}
+              aria-pressed={selected}
+              className={cn(
+                'flex size-7 items-center justify-center rounded-full border outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50',
+                swatch.value === null && 'bg-background',
+                selected &&
+                  'ring-2 ring-primary ring-offset-2 ring-offset-background'
+              )}
+              disabled={disabled}
+              style={
+                swatch.value ? { backgroundColor: swatch.value } : undefined
+              }
+              title={swatch.label}
+              type="button"
+              onClick={() => update({ pageColor: swatch.value })}
+            >
+              {selected && (
+                <CheckIcon
+                  className={cn(
+                    'size-3.5',
+                    swatch.value ? 'text-neutral-800' : 'text-foreground'
+                  )}
+                />
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const watermarkRow = (
+    <div className="space-y-2.5 p-3">
+      <div className="flex items-center justify-between gap-3">
+        <Label className="cursor-pointer" htmlFor="page-setup-watermark">
+          Watermark
+        </Label>
+        <Switch
+          checked={form.watermark.enabled}
+          disabled={disabled}
+          id="page-setup-watermark"
+          onCheckedChange={(checked) => setWatermark({ enabled: checked })}
+        />
+      </div>
+      {form.watermark.enabled && (
+        <div className="grid gap-2 sm:grid-cols-[1fr_128px]">
+          <Input
+            aria-label="Watermark text"
+            className="text-base sm:text-sm"
+            disabled={disabled}
+            maxLength={80}
+            placeholder="CONFIDENTIAL"
+            value={form.watermark.text}
+            onChange={(event) => setWatermark({ text: event.target.value })}
+          />
+          <Select
+            disabled={disabled}
+            value={form.watermark.layout}
+            onValueChange={(value) => {
+              if (
+                value === 'diagonal' ||
+                value === 'tiled' ||
+                value === 'banner'
+              ) {
+                setWatermark({ layout: value });
+              }
+            }}
+          >
+            <SelectTrigger aria-label="Watermark layout" className="w-full">
+              <SelectValue>
+                {WATERMARK_LAYOUT_LABELS[form.watermark.layout]}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="diagonal">Diagonal</SelectItem>
+              <SelectItem value="tiled">Tiled</SelectItem>
+              <SelectItem value="banner">Banner</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+    </div>
+  );
+
+  const lineNumbersRow = (
+    <div className="space-y-2.5 p-3">
+      <div className="flex items-center justify-between gap-3">
+        <Label className="cursor-pointer" htmlFor="page-setup-line-numbers">
+          Line numbers
+        </Label>
+        <Switch
+          checked={form.lineNumbers.enabled}
+          disabled={disabled}
+          id="page-setup-line-numbers"
+          onCheckedChange={(checked) => setLineNumbers({ enabled: checked })}
+        />
+      </div>
+      {form.lineNumbers.enabled && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          <Select
+            disabled={disabled}
+            value={form.lineNumbers.restart}
+            onValueChange={(value) => {
+              if (
+                value === 'continuous' ||
+                value === 'newPage' ||
+                value === 'newSection'
+              ) {
+                setLineNumbers({ restart: value });
+              }
+            }}
+          >
+            <SelectTrigger aria-label="Line number restart" className="w-full">
+              <SelectValue>
+                {LINE_NUMBER_RESTART_LABELS[form.lineNumbers.restart]}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="continuous">Continuous</SelectItem>
+              <SelectItem value="newPage">Restart each page</SelectItem>
+              <SelectItem value="newSection">Restart each section</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select
+            disabled={disabled}
+            value={String(form.lineNumbers.step)}
+            onValueChange={(value) => {
+              const step = LINE_NUMBER_STEPS.find(
+                (option) => String(option) === value
+              );
+              if (step) setLineNumbers({ step });
+            }}
+          >
+            <SelectTrigger aria-label="Line number interval" className="w-full">
+              <SelectValue>{lineStepLabel(form.lineNumbers.step)}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {LINE_NUMBER_STEPS.map((step) => (
+                <SelectItem key={step} value={String(step)}>
+                  {lineStepLabel(step)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <DialogContent
+      className={cn(
+        'flex max-h-[min(85dvh,740px)] flex-col gap-4 overflow-hidden sm:max-w-[500px]',
+        className
+      )}
+      data-slot="page-setup-dialog"
+    >
+      <DialogHeader className="shrink-0">
+        <DialogTitle>Page setup</DialogTitle>
+        <DialogDescription>
+          Configure layout, margins, page color, and document chrome.
+        </DialogDescription>
+      </DialogHeader>
+
+      <div className="-mx-1 min-h-0 flex-1 overflow-y-auto overscroll-contain px-1 pb-1">
+        <Tabs
+          className="flex-col gap-0"
+          value={form.mode}
+          onValueChange={(value) => {
+            if (value === 'paged' || value === 'pageless') {
+              update({ mode: value });
+            }
+          }}
+        >
+          <TabsList className="grid h-9 w-full grid-cols-2 p-0.5">
+            <TabsTrigger value="paged">Pages</TabsTrigger>
+            <TabsTrigger value="pageless">Pageless</TabsTrigger>
+          </TabsList>
+
+          <TabsContent className="space-y-4 pt-4" value="paged">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Orientation</Label>
+                <div className="grid h-9 grid-cols-2 gap-1 rounded-md border p-0.5">
+                  {ORIENTATION_OPTIONS.map((option) => {
+                    const active = form.orientation === option.value;
+
+                    return (
+                      <button
+                        key={option.value}
+                        aria-pressed={active}
+                        className={cn(
+                          'rounded-sm text-sm font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+                          active
+                            ? 'bg-primary/10 text-foreground ring-1 ring-primary/40'
+                            : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                        )}
+                        disabled={disabled}
+                        type="button"
+                        onClick={() => update({ orientation: option.value })}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="page-setup-paper-size">Paper size</Label>
+                <Select
+                  disabled={disabled}
+                  value={form.preset}
+                  onValueChange={(value) => {
+                    if (value === 'letter' || value === 'a4') {
+                      update({ preset: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger
+                    className="h-9 w-full"
+                    id="page-setup-paper-size"
+                  >
+                    <SelectValue>{PAPER_SIZE_LABELS[form.preset]}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="letter">
+                      {PAPER_SIZE_LABELS.letter}
+                    </SelectItem>
+                    <SelectItem value="a4">{PAPER_SIZE_LABELS.a4}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Margins (inches)</Label>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {MARGIN_FIELDS.map(([label, key]) => (
+                  <div key={key} className="space-y-1">
+                    <Label
+                      className="text-xs font-normal text-muted-foreground"
+                      htmlFor={`page-setup-margin-${key}`}
+                    >
+                      {label}
+                    </Label>
+                    <Input
+                      aria-invalid={marginError ? true : undefined}
+                      className="h-9 text-base tabular-nums sm:text-sm"
+                      disabled={disabled}
+                      id={`page-setup-margin-${key}`}
+                      inputMode="decimal"
+                      max={MAX_MARGIN_INCHES}
+                      min={0}
+                      step="0.1"
+                      type="number"
+                      value={form.margins[key]}
+                      onChange={(event) => {
+                        const { value } = event.target;
+                        setMarginError(null);
+                        setForm((prev) => ({
+                          ...prev,
+                          margins: { ...prev.margins, [key]: value },
+                        }));
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+              {marginError && (
+                <p className="text-xs text-destructive" role="alert">
+                  {marginError}
+                </p>
+              )}
+            </div>
+
+            {pageColorPicker}
+
+            <Separator />
+
+            <div className="divide-y rounded-lg border">
+              <div className="space-y-2.5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Label>Headers &amp; footers</Label>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      disabled={disabled || !onEditStory}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        onEditStory?.('header', {
+                          differentFirstPage: form.differentFirstPage,
+                          differentOddEven: form.differentOddEven,
+                        })
+                      }
+                    >
+                      <PencilLineIcon />
+                      Edit header
+                    </Button>
+                    <Button
+                      disabled={disabled || !onEditStory}
+                      size="xs"
+                      type="button"
+                      variant="outline"
+                      onClick={() =>
+                        onEditStory?.('footer', {
+                          differentFirstPage: form.differentFirstPage,
+                          differentOddEven: form.differentOddEven,
+                        })
+                      }
+                    >
+                      <PencilLineIcon />
+                      Edit footer
+                    </Button>
+                  </div>
+                </div>
+                <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label
+                      className="cursor-pointer text-xs font-normal text-muted-foreground"
+                      htmlFor="page-setup-different-first"
+                    >
+                      Different first page
+                    </Label>
+                    <Switch
+                      checked={form.differentFirstPage}
+                      disabled={disabled}
+                      id="page-setup-different-first"
+                      onCheckedChange={(checked) =>
+                        update({ differentFirstPage: checked })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label
+                      className="cursor-pointer text-xs font-normal text-muted-foreground"
+                      htmlFor="page-setup-different-odd-even"
+                    >
+                      Different odd &amp; even
+                    </Label>
+                    <Switch
+                      checked={form.differentOddEven}
+                      disabled={disabled}
+                      id="page-setup-different-odd-even"
+                      onCheckedChange={(checked) =>
+                        update({ differentOddEven: checked })
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 p-3">
+                <Label>Page numbers</Label>
+                <Button
+                  disabled={disabled || !onConfigurePageNumbers}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                  onClick={onConfigurePageNumbers}
+                >
+                  Configure
+                </Button>
+              </div>
+
+              {watermarkRow}
+              {lineNumbersRow}
+            </div>
+
+            {editor && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  disabled={disabled}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                  onClick={handleInsertSectionBreak}
+                >
+                  <ScissorsIcon />
+                  Insert section break
+                </Button>
+                <Button
+                  disabled={disabled}
+                  size="xs"
+                  type="button"
+                  variant="outline"
+                  onClick={handleRefreshFields}
+                >
+                  <RefreshCwIcon />
+                  Refresh fields
+                </Button>
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent className="space-y-4 pt-4" value="pageless">
+            <p className="text-sm text-muted-foreground">
+              Remove page breaks so wide tables, images, and text flow
+              continuously across the viewport.
+            </p>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="page-setup-pageless-width">Content width</Label>
+              <Select
+                disabled={disabled}
+                value={form.pagelessWidth}
+                onValueChange={(value) => {
+                  if (
+                    value === 'narrow' ||
+                    value === 'medium' ||
+                    value === 'wide' ||
+                    value === 'full'
+                  ) {
+                    update({ pagelessWidth: value });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  className="h-9 w-full"
+                  id="page-setup-pageless-width"
+                >
+                  <SelectValue>
+                    {PAGELESS_WIDTH_LABELS[form.pagelessWidth]}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="narrow">
+                    {PAGELESS_WIDTH_LABELS.narrow}
+                  </SelectItem>
+                  <SelectItem value="medium">
+                    {PAGELESS_WIDTH_LABELS.medium}
+                  </SelectItem>
+                  <SelectItem value="wide">
+                    {PAGELESS_WIDTH_LABELS.wide}
+                  </SelectItem>
+                  <SelectItem value="full">
+                    {PAGELESS_WIDTH_LABELS.full}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {pageColorPicker}
+
+            <div className="divide-y rounded-lg border">
+              {watermarkRow}
+              {lineNumbersRow}
+            </div>
+          </TabsContent>
+        </Tabs>
+      </div>
+
+      <DialogFooter className="shrink-0 flex-row items-center justify-end gap-2">
+        <Button
+          disabled={saving}
+          type="button"
+          variant="outline"
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+        <Button
+          disabled={disabled}
+          type="button"
+          variant="default"
+          onClick={() => void handleApply()}
+        >
+          {saving ? 'Saving…' : 'OK'}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  );
+}
+
+export function PageSetupDialog({
+  open,
+  onApply,
+  onOpenChange,
+  ...props
+}: PageSetupDialogProps) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open ? (
+        <PageSetupDialogContent
+          {...props}
+          onApply={async (payload) => {
+            await onApply(payload);
+            onOpenChange(false);
+          }}
+          onCancel={() => onOpenChange(false)}
+        />
+      ) : null}
+    </Dialog>
+  );
+}
