@@ -165,7 +165,7 @@ export type SyncServerAgentOptions = Readonly<{
   root?: RootKey;
 }>;
 
-export type EphemeralSyncRuntime = Readonly<{
+type EphemeralSyncRuntime = Readonly<{
   agent: EditorAgent;
   checkReplayWrite: (
     shortName: ShortToolName,
@@ -201,7 +201,7 @@ export type SyncServerAgentRuntimeDeps = Readonly<{
   ) => string | null;
 }>;
 
-export const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
+const mapSyncRefusalCode = (reason?: string): EditorToolErrorCode => {
   switch (reason) {
     case 'expired':
     case 'grant':

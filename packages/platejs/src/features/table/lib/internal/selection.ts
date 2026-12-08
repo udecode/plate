@@ -34,7 +34,7 @@ export type TableSelectionBounds = Readonly<{
   minRow: number;
 }>;
 
-export type TableSelectionExpansion = 'endpoint-union' | 'span-closure';
+type TableSelectionExpansion = 'endpoint-union' | 'span-closure';
 
 export type TableSelectionView = Readonly<{
   anchor: TableGridAnchor;
@@ -68,7 +68,7 @@ type TableSelectionState = Pick<
   'key' | 'nodes' | 'ranges' | 'runtime' | 'selection' | 'view'
 >;
 
-export type TableSelectionViewMetrics = Readonly<{
+type TableSelectionViewMetrics = Readonly<{
   cacheHitCount: number;
   compileCount: number;
   projectionSlotCount: number;

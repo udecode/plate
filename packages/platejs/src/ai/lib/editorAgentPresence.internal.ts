@@ -30,7 +30,7 @@ export const sanitizeLeaseId = (raw?: string): string => {
   return cleaned.length > 0 ? cleaned : 'default';
 };
 
-export const withPointRoot = (point: Point, root?: RootKey): Point => {
+const withPointRoot = (point: Point, root?: RootKey): Point => {
   const effectiveRoot = point.root ?? root;
 
   if (effectiveRoot === undefined || effectiveRoot === 'main') {

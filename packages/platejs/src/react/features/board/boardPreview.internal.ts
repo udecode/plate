@@ -25,8 +25,7 @@ export const hostOf = (shape: HTMLElement) => shape.parentElement ?? shape;
 export const placeShape = (shape: HTMLElement, box: BoardBox) =>
   placeElement(hostOf(shape), box);
 
-export const noteHeightTolerance = (zoom: number) =>
-  Math.max(1 / 32, 1 / (32 * zoom));
+const noteHeightTolerance = (zoom: number) => Math.max(1 / 32, 1 / (32 * zoom));
 
 const measuredAxis = (
   rootExtent: number,
@@ -48,7 +47,7 @@ const measuredAxis = (
     : placedExtent;
 };
 
-export const measuredNoteHeight = (
+const measuredNoteHeight = (
   shape: HTMLElement,
   placedHeight: number,
   zoom: number

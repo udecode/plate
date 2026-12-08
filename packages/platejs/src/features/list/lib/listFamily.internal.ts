@@ -80,10 +80,7 @@ export const deeperRunEnd = (
  * item heads itself and every following sibling deeper than it, list or not;
  * any other block is a family of one.
  */
-export const listFamilyEnd = (
-  siblings: readonly Descendant[],
-  index: number
-) => {
+const listFamilyEnd = (siblings: readonly Descendant[], index: number) => {
   const node = siblings[index];
 
   if (!ElementApi.isElement(node) || !isListItem(node)) return index;

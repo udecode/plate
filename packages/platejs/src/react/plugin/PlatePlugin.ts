@@ -121,7 +121,7 @@ export type ContainerSiblingProps = {
   readonly containerRef: React.RefObject<HTMLDivElement | null>;
 };
 
-export type ContainerSiblingComponent = (
+type ContainerSiblingComponent = (
   props: ContainerSiblingProps
 ) => React.ReactElement | null;
 
@@ -1055,9 +1055,8 @@ export type InternalPluginAuthorExtension<
 > &
   RuntimePluginTypeProviderOf<TSource>;
 
-export type ResolvedPlugin<
-  C extends AnyBasePluginDefinition = BasePluginDefinition,
-> = PluginDescriptor<C>;
+type ResolvedPlugin<C extends AnyBasePluginDefinition = BasePluginDefinition> =
+  PluginDescriptor<C>;
 
 interface PluginMethods<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
@@ -1249,8 +1248,6 @@ export type ConfiguredPlugin<
     configure: never;
     extend: never;
   } & PluginReference<C['name']>;
-
-export type PlatePlugins = AnyPlugin[];
 
 export type TransformOptions<
   C extends AnyBasePluginDefinition = BasePluginDefinition,

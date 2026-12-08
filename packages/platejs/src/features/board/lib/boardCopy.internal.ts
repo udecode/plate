@@ -31,7 +31,7 @@ import type {
   BoardMemberTypes,
 } from './boardMember.internal';
 
-export const BOARD_COPY_OFFSET = 24;
+const BOARD_COPY_OFFSET = 24;
 
 const slotOf = (index: number) => `#${index}`;
 
@@ -274,7 +274,7 @@ export const withSourcePaintOrder = (
   );
 };
 
-export const withFreshShapeIds = (
+const withFreshShapeIds = (
   shapes: readonly Element[],
   memberTypes: BoardMemberTypes
 ): Element[] => {

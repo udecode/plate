@@ -1,6 +1,6 @@
 import type { NormalizeBasePluginInput } from '../../lib/plugin/basePluginCompiler.internal';
 
-export type NormalizePluginAuthorInput<TInput> = Omit<TInput, 'component'> &
+type NormalizePluginAuthorInput<TInput> = Omit<TInput, 'component'> &
   ('component' extends keyof TInput ? Readonly<{ render: true }> : {});
 
 export type NormalizePluginInput<

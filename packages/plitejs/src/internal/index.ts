@@ -17,11 +17,7 @@ export type {
   EditorUpdateTransactionProvider,
 } from '../interfaces/editor';
 export { readEditorOptions } from './editor-options';
-export {
-  claimsHistoryReplay,
-  getEditorCommitSnapshot,
-  getEditorCommitValue,
-} from '../core/commit';
+export { getEditorCommitSnapshot, getEditorCommitValue } from '../core/commit';
 export { subscribePublishedCommits } from '../core/commit-publication';
 export {
   hasChangeListeners,
@@ -120,7 +116,6 @@ export {
 } from '../core/view-carets';
 export { createEditorOwner } from '../core/editor-owner';
 export {
-  getCompiledPropertyCandidates,
   preserveCompiledSchemaPropertyIdentity,
   tracksPlaces,
   type CompiledEditorSchema,
@@ -219,7 +214,6 @@ export type { ElementPropertyWrite } from '../core/public-state';
 export { EditorRefusalError, subscribeEditorRefusals } from '../core/refusal';
 export {
   hasNonWritableAt,
-  hasNonWritableContributors,
   nonWritableContent,
   nonWritableRoot,
 } from '../core/non-writable';
@@ -238,8 +232,6 @@ export {
   getEditorDocumentShapeIssueMessage,
   readDocumentRecord,
   readPersistedEnvelope,
-  readStoredEditorDocument,
-  rejectEditorRecord,
 } from '../core/document-shape';
 export {
   cloneEditorJsonValue,
@@ -251,9 +243,7 @@ export {
   getAuthoredUpdateView,
   getAuthoredViewCommit,
   getViewCommitSource,
-  hasAuthoredPendingInsertion,
   hasAuthoredRuntime,
-  isAuthoredFormatOnlyPropertyWrite,
   liftAuthoredRange,
   liftAuthoredViewRange,
   readAuthoredChangeBridge,

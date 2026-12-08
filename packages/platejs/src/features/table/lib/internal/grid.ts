@@ -55,7 +55,7 @@ export type TableGrid = Readonly<{
   width: number;
 }>;
 
-export type TableGridCompilerMetrics = Readonly<{
+type TableGridCompilerMetrics = Readonly<{
   cacheHitCount: number;
   compileCount: number;
 }>;
@@ -66,7 +66,7 @@ export type TableSpanIndex = Readonly<{
   spannedRows: ReadonlySet<number>;
 }>;
 
-export type TableSpanIndexMetrics = Readonly<{
+type TableSpanIndexMetrics = Readonly<{
   buildCount: number;
   cacheHitCount: number;
 }>;

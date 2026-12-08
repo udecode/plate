@@ -10,11 +10,8 @@ import {
   NodeApi,
   type Path,
   PathApi,
-  type Range,
-  RangeApi,
   TextApi,
 } from '../../core';
-import { canPlaceBlocksAtPath } from '../../facade';
 import {
   type ListLanding,
   type NodeReader,
@@ -31,51 +28,6 @@ const hasListItems = (nodes: readonly Descendant[]): boolean =>
       ElementApi.isElement(node) &&
       (isListItem(node) || hasListItems(node.children))
   );
-
-/**
- * The sibling blocks `range` covers whole, with the nodes `land` builds from
- * the first of them, or `undefined` when the range is not whole sibling blocks
- * or the schema would not let those nodes replace them, such as a replacement
- * that removes a required title.
- */
-export const wholeTextBlocks = (
-  state: Pick<EditorCoreStateView, 'nodes' | 'points' | 'schema' | 'view'>,
-  range: Range,
-  land: (first: Element) => Element[]
-) => {
-  const [start, end] = RangeApi.edges(range);
-  const blocks = state.nodes.blocks({ at: range });
-  const first = blocks[0];
-  const last = blocks.at(-1);
-
-  if (
-    !first ||
-    !last ||
-    !state.points.isStart(start, first[1]) ||
-    !state.points.isEnd(end, last[1])
-  ) {
-    return undefined;
-  }
-
-  const parentPath = PathApi.parent(first[1]);
-
-  if (
-    !blocks.every(([, path]) =>
-      PathApi.equals(PathApi.parent(path), parentPath)
-    )
-  ) {
-    return undefined;
-  }
-
-  const nodes = land(first[0]);
-
-  return canPlaceBlocksAtPath(state.schema, first[1], nodes, {
-    removing: blocks.map(([, path]) => path.at(-1) ?? 0),
-    root: state.view.root(),
-  })
-    ? { blocks, nodes }
-    : undefined;
-};
 
 export const extractCopiedBlockProps = (
   node: Element,
@@ -98,63 +50,6 @@ export const extractCopiedBlockProps = (
   }
 
   return props;
-};
-
-/**
- * Copy the source block's formatting onto AI output. An answer that writes
- * lists keeps them, so only an answer without list items takes the source's
- * block properties, and never its list id or numbering, which the landing
- * decides. A copied indent becomes the first level, and the landing sets the
- * depth.
- */
-export const formatAIOutput = ({
-  blocks,
-  format,
-  schema,
-  sourceBlock,
-}: {
-  blocks: Element[];
-  format: 'all' | 'none' | 'single';
-  schema?: Pick<EditorCoreStateView['schema'], 'property'>;
-  sourceBlock: Element;
-}) => {
-  if (format === 'none') return blocks;
-
-  const firstText = NodeApi.first(sourceBlock, [0]);
-
-  if (!TextApi.isText(firstText[0])) return null;
-
-  const {
-    indent,
-    listId: _listId,
-    listLevels: _listLevels,
-    listRestart: _listRestart,
-    listStart: _listStart,
-    ...blockProps
-  } = extractCopiedBlockProps(sourceBlock, schema);
-  const textProps = NodeApi.extractProps(firstText[0]);
-  const ownProps = hasListItems(blocks)
-    ? {}
-    : { ...blockProps, ...(indent === undefined ? {} : { indent: 1 }) };
-  const applyTextFormatting = (node: Descendant): Descendant =>
-    TextApi.isText(node)
-      ? { ...textProps, ...node }
-      : ElementApi.isElement(node)
-        ? {
-            ...node,
-            children: node.children.map(applyTextFormatting),
-          }
-        : node;
-
-  return blocks.map((block, index) =>
-    format === 'single' && index > 0
-      ? block
-      : {
-          ...block,
-          ...ownProps,
-          children: block.children.map(applyTextFormatting),
-        }
-  );
 };
 
 export const landAIOutput = (
@@ -371,7 +266,7 @@ export const textEdits = (before: string, after: string) => {
   return edits;
 };
 
-export const withoutText = (node: Descendant): Descendant => {
+const withoutText = (node: Descendant): Descendant => {
   if (TextApi.isText(node)) return { ...node, text: '' };
 
   const { id: _id, ...rest } = node;

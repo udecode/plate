@@ -27,7 +27,7 @@ export type ShortToolName =
 export type EditDelivery = 'direct' | 'suggest';
 
 export const DEFAULT_PREFIX = 'editor';
-export const DEFAULT_IDEMPOTENCY_CAPACITY = 256;
+const DEFAULT_IDEMPOTENCY_CAPACITY = 256;
 export const PRESENCE_ACTIVE_TTL_MS = 30_000;
 export const PRESENCE_IDLE_TTL_MS = 10_000;
 
@@ -78,7 +78,7 @@ export const hashString = (input: string): string => {
   return (hash >>> 0).toString(16).padStart(8, '0');
 };
 
-export type AgentDispatchContext = Readonly<{
+type AgentDispatchContext = Readonly<{
   effectiveAccess: EditorAgentAccess;
   effectiveDelivery: EditDelivery;
   input: Readonly<Record<string, unknown>>;
@@ -88,7 +88,7 @@ export type AgentDispatchContext = Readonly<{
   tool: EditorToolDefinition;
 }>;
 
-export type AgentDispatchOutcome = Readonly<{
+type AgentDispatchOutcome = Readonly<{
   cacheable: boolean;
   result: EditorToolResult;
 }>;

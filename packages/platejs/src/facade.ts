@@ -18,12 +18,19 @@ import {
   type RootKey,
 } from 'plitejs';
 import {
+  type AnyEditor,
+  assertEditorDocumentContainers,
   type CompiledEditorSchema,
+  type EditorDocumentShapeIssue,
   getEditorCommitSnapshot,
   getEditorCommitValue,
+  getPluginContributions,
   isDocumentView,
   isTextRun,
+  nonWritableContent,
+  nonWritableRoot,
   readAuthoredView,
+  readDocumentRecord,
 } from 'plitejs/internal';
 
 export const MAIN_ROOT_KEY = 'main';
@@ -257,6 +264,114 @@ export const splitTopLevelEndMatter = (
       };
 };
 
+export const claimsHistoryReplay = (commit: EditorCommit) =>
+  commit.annotations['history.replay-claim'] !== undefined;
+
+export const hasNonWritableContributors = (editor: AnyEditor): boolean =>
+  getPluginContributions(editor, nonWritableContent).length > 0 ||
+  getPluginContributions(editor, nonWritableRoot).length > 0;
+
+export const readStoredEditorDocument = (
+  input: unknown,
+  reject: (issue: EditorDocumentShapeIssue) => never,
+  assertJson?: (record: Readonly<Record<string, unknown>>) => void
+): EditorDocumentValue => {
+  const record = readDocumentRecord(input, EDITOR_DOCUMENT_FIELDS, reject);
+
+  assertJson?.(record);
+  assertEditorDocumentContainers(record, reject);
+
+  return record as EditorDocumentValue;
+};
+
+const isJsonRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true;
+
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((value, index) => jsonValuesEqual(value, right[index]))
+    );
+  }
+
+  if (!isJsonRecord(left) || !isJsonRecord(right)) return false;
+
+  const keys = Object.keys(left);
+
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(right, key) && jsonValuesEqual(left[key], right[key])
+    )
+  );
+};
+
+const isAllowedAuthoredFormatMark = (
+  entry: unknown,
+  allowedKeys: readonly string[]
+): boolean => {
+  if (typeof entry !== 'object' || entry === null) return false;
+
+  const record = entry as Record<string, unknown>;
+
+  return (
+    record.kind === 'format' &&
+    typeof record.key === 'string' &&
+    allowedKeys.includes(record.key)
+  );
+};
+
+export const isAuthoredFormatOnlyPropertyWrite = (
+  element: object,
+  modification: Readonly<{
+    key: string;
+    type: string;
+    value?: unknown;
+    values?: readonly unknown[];
+  }>,
+  allowedKeys: readonly string[]
+): boolean => {
+  if (modification.key !== 'authored') return false;
+
+  if (modification.type === 'add' || modification.type === 'remove') {
+    return (
+      Array.isArray(modification.values) &&
+      modification.values.every((entry) =>
+        isAllowedAuthoredFormatMark(entry, allowedKeys)
+      )
+    );
+  }
+
+  const beforeRaw = (element as Record<string, unknown>).authored;
+  const before = Array.isArray(beforeRaw) ? beforeRaw : [];
+  const after =
+    modification.type === 'set' && Array.isArray(modification.value)
+      ? modification.value
+      : modification.type === 'unset'
+        ? []
+        : null;
+
+  if (after === null) return false;
+
+  const beforeRest = before.filter(
+    (entry) => !isAllowedAuthoredFormatMark(entry, allowedKeys)
+  );
+  const afterRest = after.filter(
+    (entry) => !isAllowedAuthoredFormatMark(entry, allowedKeys)
+  );
+
+  return (
+    beforeRest.length === afterRest.length &&
+    beforeRest.every((entry, index) => jsonValuesEqual(entry, afterRest[index]))
+  );
+};
+
 export {
   captureTextQuoteAnchor,
   ContentSlice,
@@ -453,252 +568,232 @@ export type {
   EditorSchemaSource,
 } from 'plitejs';
 export type {
+  AuthoredDocumentProjection,
+  AuthoredProjectionDiagnostic,
+} from 'plitejs';
+export type { EditorSchemaContract } from 'plitejs/compiler';
+export type {
+  AnyEditor,
+  AnyEditor as RuntimeAnyEditor,
+  AuthoredDocumentReview,
+  AuthoredDocumentReviewMark,
+  CompiledEditorSchema,
+  CoreWork,
+  EditorBranchFactoryInput,
+  EditorDirectUpdate,
+  EditorDocumentShapeIssue,
+  EditorGenericMethod,
+  EditorNodeTypeProvider,
+  EditorRecordIssue,
+  EditorSchemaPluginProvider,
+  EditorSchemaSourceProvider,
+  EditorStateViewProvider,
+  EditorUpdateTransactionOf,
+  EditorUpdateTransactionProvider,
+  EditorValueTypeProvider,
+  ElementPropertyWrite,
+  HistoryRangeAnchor,
+  InternalCompiledPluginPublicationEntry,
+  InternalEditorSchemaApi,
+  InternalPluginPublicationEntry,
+  NativeAuthoredDocumentCapability,
   PluginDependencyContractReference as RuntimePluginDependencyContractReference,
   PluginDependencyReferenceFor as RuntimePluginDependencyReferenceFor,
   PluginInstalledCapabilitiesOf as RuntimePluginInstalledCapabilitiesOf,
   PluginTypeProviderOf as RuntimePluginTypeProviderOf,
   PluginWitnessFor as RuntimePluginWitnessFor,
-} from 'plitejs/internal';
-export type { AnyEditor as RuntimeAnyEditor } from 'plitejs/internal';
-export {
-  getActiveCommandEditor,
-  isTextRun,
-  HISTORY_ABSORB_DELETED_TAG,
-  joinKeepsPrefixOccupant,
-  readEditorCommitHistoryEntry,
-  recordEditorHistoryEffect,
-} from 'plitejs/internal';
-export { type CoreWork, readCoreWork } from 'plitejs/internal';
-export { exportContentSlice } from 'plitejs/internal';
-export {
-  captureHistoryAnchor,
-  getAnchorRuntimeId,
-  type HistoryRangeAnchor,
-  isRangeReplacedAsSlice,
-  mapHistoryAnchor,
-  resolveStoredAnchor,
-  restoreHistoryAnchor,
+  RecordSetVersion,
+  StripTxOnly,
+  ViewPresentation,
 } from 'plitejs/internal';
 export {
-  getRecordSetVersion,
-  getValueRecords,
-  readRecord,
-  type RecordSetVersion,
-  recordSetChanges,
-} from 'plitejs/internal';
-export {
-  sameResult,
-  setDOMTextSyncRendererCapability,
-  setEditorTargetRuntime,
-  setElementFactoryRendererCapability,
-  setRetainedTextFlowRendererCapability,
-} from 'plitejs/internal';
-export {
+  afterActiveTransactionEnds,
+  assertDetachedSelectionSupported,
+  assertEditorDocumentContainers,
   attachTransactionSpecAfterCommit,
+  authoredDirectProperties,
+  brandPluginDescriptor as brandRuntimePluginDescriptor,
+  buildDefaultChild,
+  canPlaceBlocksAtPath,
+  captureHistoryAnchor,
+  cloneEditorJsonValue,
+  closestShadowAware,
+  compilePluginInput,
+  completePersistedDocumentFields,
+  configureAuthoredView,
+  containsCompleteEditorSchema,
+  createAuthoredEditorView,
+  createBranchEditor,
+  createCompiledHotkeyMatcher,
+  createDetachedContentSlice,
+  createDetachedEditorSchema,
+  createDormantEditor,
+  createEditorOwner,
+  createEditorSelectorStore,
+  createPluginUpdateProxy,
+  didCommitChangePersistedValue,
+  dispatchCommand,
+  EditorRefusalError,
+  evaluateCommand,
+  exportContentSlice,
+  findEndMatterLandingIndex,
+  fingerprintEditorDocumentValue,
+  fitSlicePlacements,
+  FOREIGN_CONTENTEDITABLE_SELECTOR,
+  getActiveCommandEditor,
+  getActiveEditorTransaction,
   getActiveEditorUpdateId,
   getActiveEditorUpdateIds,
   getActiveEditorUpdateTags,
+  getActiveElement,
+  getActiveTransactionEndedHandlers,
+  getAnchorRuntimeId,
+  getAuthoredUpdateView,
+  getAuthoredViewCommit,
+  getBranchDynamicPluginInputs,
+  getCaretOwner,
+  getCarriedCaretEditor,
+  getCarriedRootEditor,
+  getCommitDocumentValue,
+  getCompiledEditorSchema,
+  getCompiledEditorSchemaFromApi,
+  getEditorAuthoredDocumentCapability,
+  getEditorCommitSnapshot,
+  getEditorCommitValue,
+  getEditorDocumentShapeIssueMessage,
   getEditorRuntimeRootKeys,
+  getEditorUpdateRoot,
+  getInstalledPlugin,
+  getInternalEditorRuntimeOwner,
   getMutationVersion,
+  getPluginCompartmentInput,
+  getPluginContributions,
+  getRecordSetVersion,
+  getSchemaElementSourceReference,
+  getSelectionDOMRange,
   getSnapshotVersion,
+  getStateFieldEqualityFn,
+  getStateViewPresentation,
   getUpdateStartValue,
+  getValueRecords,
+  getViewAuthor,
+  getViewCommitSource,
+  getViewPresentation,
+  hasAuthoredRuntime,
+  hasChangeListeners,
+  hasNonWritableAt,
+  HISTORY_ABSORB_DELETED_TAG,
+  holdsCaret,
+  initializePluginEntries,
+  isDocumentView,
+  isEditorClosingOrDestroyed,
   isEditorDraftView,
+  isEditorDryRun,
+  isEditorLensView,
+  isEditorPublishingCommit,
+  isGeckoDOMHost,
+  isPersistedEffect,
+  isPlugin as isRuntimePlugin,
+  isProposeOnlyView,
+  isRangeReplacedAsSlice,
+  isTextRun,
+  isTxOnlyMethod,
+  joinKeepsPrefixOccupant,
+  landNodePropertiesAt,
+  liftAuthoredRange,
+  liftAuthoredViewRange,
+  mapDetachedSelectionThroughChange,
+  mapHistoryAnchor,
+  mapSemanticUpdateMethodArguments,
   markRootViewInteraction,
+  nonWritableContent,
+  nonWritableRoot,
+  normalizeSelectorDependencies,
+  notePasteLoss,
+  notifyEditorAdmissionChange,
+  notifyObservers,
+  onPresentationRelease,
+  preserveCompiledSchemaPropertyIdentity,
+  probeCommandNativeEquivalent,
+  projectEditorView,
+  projectEditorViewCommit,
+  readAuthoredChangeBridge,
+  readAuthoredProjectedRoot,
+  readAuthoredView,
+  readCaretViewIn,
+  readCommitRootIndex,
+  readComposedSelectionRange,
+  readCoreWork,
+  readDocumentRecord,
+  readEditorCommitChangesHistoryTopStep,
+  readEditorCommitHistoryEntry,
+  readEditorOptions,
   readEditorSyncAccess,
+  readElementPropertyWrites,
+  readingCovered,
+  readOptionalRuntimeRootEditorLookup,
+  readPersistedEnvelope,
+  readRecord,
+  readRootContentTarget,
+  readRootViewContentUse,
   readRootViewUse,
   readShownDocument,
   readShownElementById,
   readShownRecords,
   readShownViewUse,
   readViewPage,
-  scheduleAfterCommitNotification,
-  subscribeShownViewUse,
-} from 'plitejs/internal';
-export type {
-  EditorDirectUpdate,
-  EditorGenericMethod,
-  StripTxOnly,
-  EditorNodeTypeProvider,
-  EditorSchemaSourceProvider,
-  EditorStateViewProvider,
-  EditorUpdateTransactionOf,
-  EditorUpdateTransactionProvider,
-  EditorValueTypeProvider,
-  InternalEditorSchemaApi,
-  EditorSchemaPluginProvider,
-} from 'plitejs/internal';
-export type {
-  AuthoredDocumentReview,
-  AuthoredDocumentReviewMark,
-  NativeAuthoredDocumentCapability,
-} from 'plitejs/internal';
-export type {
-  AuthoredDocumentProjection,
-  AuthoredProjectionDiagnostic,
-} from 'plitejs';
-export type { EditorSchemaContract } from 'plitejs/compiler';
-export {
-  afterActiveTransactionEnds,
-  buildDefaultChild,
-  canPlaceBlocksAtPath,
-  getActiveTransactionEndedHandlers,
-  landNodePropertiesAt,
-  vetoesWrite,
-  containsCompleteEditorSchema,
-  claimsHistoryReplay,
-  isPersistedEffect,
-  createEditorOwner,
-  didCommitChangePersistedValue,
-  EditorRefusalError,
-  subscribeEditorRefusals,
-  hasNonWritableAt,
-  hasNonWritableContributors,
-  nonWritableContent,
-  nonWritableRoot,
-  readCommitRootIndex,
-  visitDocumentChangeSections,
-  authoredDirectProperties,
-  readEditorCommitChangesHistoryTopStep,
-  skipHistoryIfOnlyProperties,
-  type ElementPropertyWrite,
-  readElementPropertyWrites,
-  getCommitDocumentValue,
-  hasChangeListeners,
-  subscribeEditorNodeChange,
-  subscribeEditorTextChange,
-  subscribePublishedCommits,
-  getPluginContributions,
-  getPluginCompartmentInput,
-  getCompiledEditorSchema,
-  getCompiledEditorSchemaFromApi,
-  withMintingFitDocument,
-  getCompiledPropertyCandidates,
-  getEditorAuthoredDocumentCapability,
-  hasAuthoredRuntime,
-  getEditorCommitSnapshot,
-  getEditorCommitValue,
-  getInternalEditorRuntimeOwner,
-  getEditorUpdateRoot,
-  getInstalledPlugin,
-  getSchemaElementSourceReference,
-  getSelectionDOMRange,
-  isEditorClosingOrDestroyed,
-  isEditorDryRun,
-  isEditorPublishingCommit,
+  recordEditorHistoryEffect,
+  recordSetChanges,
   refuseWritePolicy,
-  isPlugin as isRuntimePlugin,
-  mapSemanticUpdateMethodArguments,
-  notifyEditorAdmissionChange,
-  notifyObservers,
-  preserveCompiledSchemaPropertyIdentity,
+  registerEditableKeyDownFallback,
   registerEditorAdmissionCheck,
+  registerEditorBranchFactory,
   registerEditorTransactionGuard,
-  resolveLocationRoot,
   reportEditorLifecycleError,
+  resolveInstalledPlugin,
+  resolveLocationRoot,
+  resolvePluginMethod,
+  resolveStoredAnchor,
+  restoreHistoryAnchor,
+  retainViewPresentation,
+  runEditableKeyDownFallback,
   runEditorObserver,
+  sameResult,
+  scheduleAfterCommitNotification,
+  selectorDependenciesSubscriptionKey,
   setDOMClipboardFormatKey,
+  setDOMTextSyncRendererCapability,
+  setEditorDefaultAuthor,
   setEditorPluginInputValidator,
   setEditorStateViewTransform,
+  setEditorTargetRuntime,
   setEditorTransactionViewTransform,
-  withEditorUpdateRootScope,
-  withTransactionSpecDraftRead,
-  dispatchCommand,
-  evaluateCommand,
-  probeCommandNativeEquivalent,
-  assertDetachedSelectionSupported,
-  assertEditorDocumentContainers,
-  completePersistedDocumentFields,
-  getStateFieldEqualityFn,
-  createDetachedEditorSchema,
-  type EditorDocumentShapeIssue,
-  getEditorDocumentShapeIssueMessage,
-  readDocumentRecord,
-  readPersistedEnvelope,
-  readStoredEditorDocument,
-  rejectEditorRecord,
-  fitSlicePlacements,
-  findEndMatterLandingIndex,
-  notePasteLoss,
-  mapDetachedSelectionThroughChange,
-  hasAuthoredPendingInsertion,
-  isAuthoredFormatOnlyPropertyWrite,
-  isDocumentView,
-  isProposeOnlyView,
-  projectEditorViewCommit,
-  fingerprintEditorDocumentValue,
-  liftAuthoredRange,
-  liftAuthoredViewRange,
-  readAuthoredChangeBridge,
-  readAuthoredProjectedRoot,
-  configureAuthoredView,
-  getAuthoredUpdateView,
-  getAuthoredViewCommit,
-  getViewCommitSource,
-  readAuthoredView,
-  withStoredAuthoredRead,
-  snapshotEditorJsonValue,
-  subscribeEditorViewState,
-  subscribeSharedEditorViewState,
-  withDocumentViewRead,
-  getActiveEditorTransaction,
-  getCaretOwner,
-  getCarriedCaretEditor,
-  getCarriedRootEditor,
-  readCaretViewIn,
-  readOptionalRuntimeRootEditorLookup,
-  readRootContentTarget,
-  readRootViewContentUse,
-  getStateViewPresentation,
-  getViewAuthor,
-  getViewPresentation,
-  setEditorDefaultAuthor,
-  onPresentationRelease,
-  type ViewPresentation,
-  holdsCaret,
-  createAuthoredEditorView,
-  projectEditorView,
-  retainViewPresentation,
+  setElementFactoryRendererCapability,
+  setPluginPortalFactory,
+  setRetainedTextFlowRendererCapability,
   setSelectionAsView,
   setShownSelectionAsView,
-  subscribeCaretTarget,
-  withMountedPresentation,
-  txStored,
-  type CompiledEditorSchema,
-  type AnyEditor,
-  createEditorSelectorStore,
-  normalizeSelectorDependencies,
-  selectorDependenciesSubscriptionKey,
-  closestShadowAware,
-  createCompiledHotkeyMatcher,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
-  getActiveElement,
-  isGeckoDOMHost,
-  readComposedSelectionRange,
-  registerEditableKeyDownFallback,
-  runEditableKeyDownFallback,
-  brandPluginDescriptor as brandRuntimePluginDescriptor,
-  cloneEditorJsonValue,
-  compilePluginInput,
-  createBranchEditor,
-  createDetachedContentSlice,
-  createDormantEditor,
-  createPluginUpdateProxy,
-  type EditorBranchFactoryInput,
-  type EditorRecordIssue,
-  getBranchDynamicPluginInputs,
-  initializePluginEntries,
-  type InternalCompiledPluginPublicationEntry,
-  type InternalPluginPublicationEntry,
-  isEditorLensView,
-  isTxOnlyMethod,
-  readEditorOptions,
-  readingCovered,
-  registerEditorBranchFactory,
-  resolveInstalledPlugin,
-  resolvePluginMethod,
-  setPluginPortalFactory,
   shareBranchDocumentStore,
+  skipHistoryIfOnlyProperties,
+  snapshotEditorJsonValue,
+  subscribeCaretTarget,
+  subscribeEditorNodeChange,
+  subscribeEditorRefusals,
+  subscribeEditorTextChange,
+  subscribeEditorViewState,
+  subscribePublishedCommits,
+  subscribeSharedEditorViewState,
+  subscribeShownViewUse,
+  txStored,
+  vetoesWrite,
+  visitDocumentChangeSections,
   withCompiledEditorSchemaCapabilityEntries,
+  withDocumentViewRead,
   withEditorDocumentProjection,
+  withEditorUpdateRootScope,
+  withMintingFitDocument,
+  withMountedPresentation,
   withPluginPortalCandidates,
+  withStoredAuthoredRead,
+  withTransactionSpecDraftRead,
 } from 'plitejs/internal';

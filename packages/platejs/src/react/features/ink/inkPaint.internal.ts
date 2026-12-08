@@ -51,7 +51,7 @@ export const inkOutline = (
     last
   );
 
-export const inkStrokesOutline = (
+const inkStrokesOutline = (
   strokes: ReadonlyArray<readonly InkSample[]>,
   brush: InkBrush
 ) => strokes.map((samples) => inkOutline(samples, brush)).join(' ');

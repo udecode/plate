@@ -2,7 +2,6 @@ import {
   type EditorDocumentValue,
   type EditorStateSchemaApi,
   getCompiledEditorSchemaFromApi,
-  getCompiledPropertyCandidates,
   readNamedRootChildren,
   type Selection,
   SelectionApi,
@@ -28,12 +27,18 @@ const undeclaredRetiredMarks = (target: DocumentMigrationTarget) => {
     target.schema as EditorStateSchemaApi
   );
 
-  return compiled
-    ? [...V53_RETIRED_TEXT_MARKS].filter(
-        (key) =>
-          getCompiledPropertyCandidates(compiled, 'text', key).length === 0
+  if (!compiled) return [];
+
+  const { exact, prefixes } = compiled.properties.lookup.text;
+
+  return [...V53_RETIRED_TEXT_MARKS].filter(
+    (key) =>
+      (exact.get(key)?.length ?? 0) === 0 &&
+      !prefixes.some(
+        ({ prefix, propertyIds }) =>
+          propertyIds.length > 0 && key.startsWith(prefix)
       )
-    : [];
+  );
 };
 
 const changedByLegacyUpdate = (

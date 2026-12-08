@@ -5803,6 +5803,7 @@
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
         "source-hash:partition:table",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -5810,8 +5811,11 @@
         "test/features/comments/**",
         "test/features/comments.*",
         "test/features/comments-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
-        "src/react/__tests__/TestPlate.tsx"
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "src/react/__tests__/TestPlate.tsx",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -5832,6 +5836,7 @@
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
         "source-hash:partition:table-react",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -5839,10 +5844,13 @@
         "test/react/features/comments/**",
         "test/react/features/comments.*",
         "test/react/features/comments-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "src/features/comments/__tests__/commentsFixture.ts",
         "src/features/table/lib/__tests__/getTestTablePlugins.ts",
-        "src/react/utils/__tests__/safariTaps.ts"
+        "src/react/utils/__tests__/safariTaps.ts",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -7022,6 +7030,7 @@
         "source-hash:partition:find",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:partition:standard-link",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -7029,7 +7038,10 @@
         "test/features/find/**",
         "test/features/find.*",
         "test/features/find-*",
-        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",
@@ -7294,6 +7306,7 @@
         "source-hash:partition:standard-list",
         "source-hash:partition:sync",
         "source-hash:partition:sync-server",
+        "source-hash:partition:testing",
         "source-hash:test-harness"
       ],
       "inputs": [
@@ -7301,9 +7314,12 @@
         "test/features/lint/**",
         "test/features/lint.*",
         "test/features/lint-*",
+        "$TURBO_ROOT$/packages/platejs/test/tsconfig.json",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/tooling/config/tsconfig.test.json",
         "src/authored/__tests__/authoredTestApi.ts",
-        "src/features/details/__tests__/detailsConversionFixture.ts"
+        "src/features/details/__tests__/detailsConversionFixture.ts",
+        "test/testing/index.ts"
       ],
       "env": [
         "BENCH_MEASURE",

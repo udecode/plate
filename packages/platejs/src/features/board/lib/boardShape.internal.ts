@@ -36,13 +36,11 @@ import {
   type BoardSize,
   definedProps,
   isBoardGeo,
-  isBoardPlace,
   isBoardSize,
   isStackingKey,
   restackKeys,
   shapeSelectionMode,
   stackingKeyAboveLayer,
-  stackingKeysBetween,
 } from './boardGeometry.internal';
 import type { BoardMemberEntry, BoardMembers } from './boardMember.internal';
 import {
@@ -53,7 +51,6 @@ import {
 } from './boardStyle.internal';
 
 export {
-  appendBoardMember,
   BOARD_GEO_DEFAULT,
   BOARD_GEO_SIZE,
   BOARD_GEO_TYPE,
@@ -66,15 +63,11 @@ export {
   type BoardRestackDirection,
   boardShapesRootOf,
   type BoardSize,
-  definedProps,
   isBoardGeo,
-  isBoardPlace,
   isBoardSize,
   isStackingKey,
   restackKeys,
   shapeSelectionMode,
-  stackingKeyAboveLayer,
-  stackingKeysBetween,
 };
 
 /** The members of the board block `board`, in stored order. */
@@ -88,7 +81,7 @@ export const boardShapesOf = (
   return root ? members.membersIn(root) : [];
 };
 
-export type BoardShapeInsertProps<TOwn> = Readonly<{
+type BoardShapeInsertProps<TOwn> = Readonly<{
   children?: readonly Descendant[];
   /**
    * The id of a frame to join when the shape overlaps it, in place of the

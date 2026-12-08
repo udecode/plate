@@ -73,6 +73,7 @@ import {
   getPlateRuntime,
 } from '../../../../../../packages/platejs/src/internal/plugin/compilePlateModel';
 import { createZustandStore } from '../../../../../../packages/platejs/src/lib/libs/zustand';
+import { createPluginContext } from '../../../../../../packages/platejs/src/react/plugin/createPluginContext.internal';
 import { ElementProvider } from '../../../../../../packages/platejs/src/react/stores/element/useElementStore';
 import { getRenderNodeProps } from '../../../../../../packages/platejs/src/react/utils/getRenderNodeProps.internal';
 import { pipeRenderElement } from '../../../../../../packages/platejs/src/react/utils/pipeRenderElement.internal';
@@ -80,7 +81,8 @@ import { pipeRenderLeaf } from '../../../../../../packages/platejs/src/react/uti
 import { pipeRenderText } from '../../../../../../packages/platejs/src/react/utils/pipeRenderText.internal';
 import {
   AfterNodeChildren,
-  pluginRenderElement,
+  materializePluginContext,
+  PluginElementContent,
 } from '../../../../../../packages/platejs/src/react/utils/pluginRenderElement.internal';
 import { pluginRenderLeaf } from '../../../../../../packages/platejs/src/react/utils/pluginRenderLeaf.internal';
 import { failInvariant } from '../../../lib/failInvariant';
@@ -3821,7 +3823,9 @@ function BenchmarkEditableMount({
       return undefined;
     }
 
-    const renderParagraph = pluginRenderElement(editor, paragraphPlugin as any);
+    const pluginContext = materializePluginContext(
+      createPluginContext(editor, paragraphPlugin as any)
+    );
 
     return (props: RenderElementProps) => {
       const { element } = props;
@@ -3834,10 +3838,15 @@ function BenchmarkEditableMount({
 
       if (!path) return renderElement(props);
 
-      return renderParagraph({
-        ...props,
-        path,
-      } as any) as any;
+      return (
+        <PluginElementContent
+          {...(props as any)}
+          editor={editor}
+          path={path}
+          plugin={paragraphPlugin as any}
+          pluginContext={pluginContext}
+        />
+      );
     };
   }, [
     editor,

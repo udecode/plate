@@ -9,6 +9,7 @@ import {
   type EditorDocumentShapeIssue,
   type EditorDocumentValue,
   type EditorJsonValue,
+  type EditorRecordIssue,
   type EditorSchemaIdentity,
   type EditorStateField,
   type EditorStateSchemaApi,
@@ -27,7 +28,6 @@ import {
   readDocumentRecord,
   readPersistedEnvelope,
   readStoredEditorDocument,
-  rejectEditorRecord,
   type RuntimePluginReference,
   type SchemaLens,
   type Selection,
@@ -1122,7 +1122,26 @@ export const migrateDocument = <
           to,
         }),
         STEP_RESULT_FIELDS,
-        rejectEditorRecord(`Document migration step ${to} result`)
+        (issue: EditorRecordIssue): never => {
+          const stepLabel = `Document migration step ${to} result`;
+
+          switch (issue.kind) {
+            case 'field': {
+              throw new TypeError(
+                `${stepLabel} field "${issue.field}" is not supported.`
+              );
+            }
+            case 'missing': {
+              throw new TypeError(
+                `${stepLabel} field "${issue.field}" is required.`
+              );
+            }
+            case 'json':
+            case 'record': {
+              throw new TypeError(`${stepLabel} must be a plain data object.`);
+            }
+          }
+        }
       );
 
       mapper = result.mapSelection;

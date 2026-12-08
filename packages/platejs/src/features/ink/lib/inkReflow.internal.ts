@@ -14,7 +14,7 @@ import type { InkBox, InkLiveBlock } from './inkMatch.internal';
 
 export type InkShapeFamily = 'box' | 'flow' | 'rigid' | 'span';
 
-export type InkLiveSegment = Readonly<{
+type InkLiveSegment = Readonly<{
   box: InkBox;
   end: number;
   line: InkLine;
@@ -237,7 +237,7 @@ export const classifyInkMark = (
   return 'rigid';
 };
 
-export const measureLiveRunSegments = (
+const measureLiveRunSegments = (
   live: InkLiveBlock,
   runs: readonly InkMatchedRun[]
 ): InkLiveSegment[] | undefined => {

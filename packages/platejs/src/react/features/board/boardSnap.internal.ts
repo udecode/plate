@@ -7,7 +7,7 @@ import {
   resized,
 } from './boardIndex.internal';
 
-export const SNAP_PX = 8;
+const SNAP_PX = 8;
 
 type Axis = 'x' | 'y';
 

@@ -8,10 +8,10 @@ export const BOARD_STROKE_TYPE = 'boardStroke';
  * The `size` perfect-freehand draws a pen line at, in board units: the line's
  * width at half pressure.
  */
-export const BOARD_STROKE_WIDTH = 8;
+const BOARD_STROKE_WIDTH = 8;
 
 /** How much thinner perfect-freehand draws a pen line as its pressure falls. */
-export const BOARD_STROKE_THINNING = 0.5;
+const BOARD_STROKE_THINNING = 0.5;
 
 /** The pen perfect-freehand draws a board line with. */
 export const BOARD_PEN = {

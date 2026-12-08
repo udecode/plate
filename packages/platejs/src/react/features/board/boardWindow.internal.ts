@@ -21,7 +21,7 @@ export type BoardWindowHandlers = Readonly<{
   onPointerDown: (event: PointerEvent, target: EventTarget | null) => void;
 }>;
 
-export const composedTargetOf = (event: Event): EventTarget | null =>
+const composedTargetOf = (event: Event): EventTarget | null =>
   event.composedPath?.()[0] ?? event.target;
 
 const elementOfTarget = (target: EventTarget | null): Element | null =>

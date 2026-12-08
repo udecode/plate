@@ -66,7 +66,7 @@ export type PreparedTablePastePlan = Readonly<{
   focusCell: Path;
 }>;
 
-export type TablePastePlacementGroup = Readonly<{
+type TablePastePlacementGroup = Readonly<{
   placements: ReadonlyArray<
     Readonly<{
       at: Path;

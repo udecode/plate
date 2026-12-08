@@ -1,72 +1,15 @@
 {
   "knip/unused-dep": {},
   "knip/unused-export": {
-    "packages/platejs/src/ai/lib/aiOutputLanding.internal.ts": [
-      "formatAIOutput",
-      "wholeTextBlocks",
-      "withoutText"
-    ],
-    "packages/platejs/src/ai/lib/editorAgentDispatcher.internal.ts": [
-      "DEFAULT_IDEMPOTENCY_CAPACITY"
-    ],
-    "packages/platejs/src/ai/lib/editorAgentPresence.internal.ts": [
-      "withPointRoot"
-    ],
-    "packages/platejs/src/ai/lib/editorAgentSync.internal.ts": [
-      "mapSyncRefusalCode"
-    ],
-    "packages/platejs/src/ai/react/copilotInline.internal.ts": [
-      "getInlineNodePlainText",
-      "sameTextMarks"
-    ],
-    "packages/platejs/src/features/board/lib/boardCopy.internal.ts": [
-      "BOARD_COPY_OFFSET",
-      "withFreshShapeIds"
-    ],
-    "packages/platejs/src/features/board/lib/boardFrame.internal.ts": [
-      "boxHolds"
-    ],
-    "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
-      "appendBoardMember",
-      "definedProps",
-      "isBoardPlace",
-      "stackingKeyAboveLayer",
-      "stackingKeysBetween"
-    ],
-    "packages/platejs/src/features/board/lib/boardStroke.internal.ts": [
-      "BOARD_STROKE_THINNING",
-      "BOARD_STROKE_WIDTH"
-    ],
-    "packages/platejs/src/features/comments/comment-thread-index.internal.ts": [
-      "nodeKeysAt"
-    ],
-    "packages/platejs/src/features/comments/comment-validation.internal.ts": [
-      "isAbortError",
-      "snapshotCommentData",
-      "timestamp",
-      "validateThread"
-    ],
     "packages/platejs/src/features/field/lib/fieldRules.internal.ts": [
       "fieldLinkWork",
       "fieldNameWork"
     ],
     "packages/platejs/src/features/ink/lib/inkAnchor.internal.ts": [
-      "diffInkCopy",
-      "diffInkStrings",
-      "getInkAnchorMetrics",
-      "mapCopySpan"
+      "getInkAnchorMetrics"
     ],
     "packages/platejs/src/features/ink/lib/inkCodec.internal.ts": [
       "getInkDecodeMetrics"
-    ],
-    "packages/platejs/src/features/ink/lib/inkReflow.internal.ts": [
-      "measureLiveRunSegments"
-    ],
-    "packages/platejs/src/features/list/lib/listFamily.internal.ts": [
-      "listFamilyEnd"
-    ],
-    "packages/platejs/src/features/list/lib/listHtml.internal.ts": [
-      "isHtmlList"
     ],
     "packages/platejs/src/features/list/lib/listIdentity.internal.ts": [
       "adoptMetrics",
@@ -74,16 +17,6 @@
     ],
     "packages/platejs/src/features/list/lib/listIndex.internal.ts": [
       "getListIndexMetrics"
-    ],
-    "packages/platejs/src/features/media/lib/media/parseMediaEmbedUrl.internal.ts": [
-      "formatVimeoEmbedUrl"
-    ],
-    "packages/platejs/src/features/table/lib/internal/authoredProjection.ts": [
-      "stripAuthoredMarks"
-    ],
-    "packages/platejs/src/features/table/lib/internal/docxBorders.ts": [
-      "toDocxBorderStyle",
-      "toDocxCellBorder"
     ],
     "packages/platejs/src/features/table/lib/internal/grid.ts": [
       "getTableSpanIndexMetrics",
@@ -94,39 +27,11 @@
     "packages/platejs/src/features/table/lib/internal/selection.ts": [
       "readTableSelectionViewMetrics"
     ],
-    "packages/platejs/src/features/table/lib/internal/widths.ts": [
-      "getShownColumnSizesForReview"
-    ],
-    "packages/platejs/src/internal/plugin/getPlateDecorationSources.ts": [
-      "isMarkDecoration"
-    ],
     "packages/platejs/src/lib/plugins/html/htmlSafety.ts": [
       "trimHtmlWhitespace"
     ],
     "packages/platejs/src/markdown/lib/internal/markdownStream.ts": [
       "getMarkdownStreamMetrics"
-    ],
-    "packages/platejs/src/react/editor/getPlateCorePlugins.internal.ts": [
-      "ReactDOMPlugin"
-    ],
-    "packages/platejs/src/react/features/board/boardPreview.internal.ts": [
-      "measuredNoteHeight",
-      "noteHeightTolerance"
-    ],
-    "packages/platejs/src/react/features/board/boardSnap.internal.ts": [
-      "SNAP_PX"
-    ],
-    "packages/platejs/src/react/features/board/boardStyleView.internal.ts": [
-      "validStyle"
-    ],
-    "packages/platejs/src/react/features/board/boardWindow.internal.ts": [
-      "composedTargetOf"
-    ],
-    "packages/platejs/src/react/features/ink/inkInput.internal.ts": [
-      "passthroughControlAt"
-    ],
-    "packages/platejs/src/react/features/ink/inkPaint.internal.ts": [
-      "inkStrokesOutline"
     ],
     "packages/platejs/src/react/features/ink/inkPick.internal.ts": [
       "getInkPickMetrics"
@@ -134,21 +39,9 @@
     "packages/platejs/src/react/features/ink/inkPlacement.internal.ts": [
       "getInkPlacementMetrics"
     ],
-    "packages/platejs/src/react/internal/rendered-attributes.tsx": [
-      "PlateRenderedAttributeProvider"
-    ],
-    "packages/platejs/src/react/plite-react.ts": [
-      "useEditorComposing",
-      "useEditorIndex",
-      "useRootEditor",
-      "useSetStateField",
-      "useStateFieldValue"
-    ],
+    "packages/platejs/src/react/plite-react.ts": ["useRootEditor"],
     "packages/platejs/src/react/stores/element/useElementStore.tsx": [
       "ElementProvider"
-    ],
-    "packages/platejs/src/react/utils/pluginRenderElement.internal.tsx": [
-      "pluginRenderElement"
     ],
     "packages/platejs/src/tabbable/react/TabbableEffects.internal.tsx": [
       "createTabIndexRestorationQueue",
@@ -316,56 +209,6 @@
   },
   "knip/unused-file": {},
   "knip/unused-type": {
-    "packages/platejs/src/ai/lib/editorAgentDispatcher.internal.ts": [
-      "AgentDispatchContext",
-      "AgentDispatchOutcome"
-    ],
-    "packages/platejs/src/ai/lib/editorAgentSync.internal.ts": [
-      "EphemeralSyncRuntime"
-    ],
-    "packages/platejs/src/features/board/lib/boardShape.internal.ts": [
-      "BoardShapeInsertProps"
-    ],
-    "packages/platejs/src/features/comments/comment-thread-index.internal.ts": [
-      "CommentThreadEntry"
-    ],
-    "packages/platejs/src/features/ink/lib/inkAnchor.internal.ts": [
-      "InkTextAlignment"
-    ],
-    "packages/platejs/src/features/ink/lib/inkReflow.internal.ts": [
-      "InkLiveSegment"
-    ],
-    "packages/platejs/src/features/table/lib/internal/grid.ts": [
-      "TableGridCompilerMetrics",
-      "TableSpanIndexMetrics"
-    ],
-    "packages/platejs/src/features/table/lib/internal/paste.ts": [
-      "TablePastePlacementGroup"
-    ],
-    "packages/platejs/src/features/table/lib/internal/selection.ts": [
-      "TableSelectionExpansion",
-      "TableSelectionViewMetrics"
-    ],
-    "packages/platejs/src/react/editor/Editor.ts": [
-      "InternalReactEditorMutationProvider"
-    ],
-    "packages/platejs/src/react/features/board/boardView.internal.ts": [
-      "BoardInteraction"
-    ],
-    "packages/platejs/src/react/plite-react.ts": [
-      "EditorReadOnlyProviderProps"
-    ],
-    "packages/platejs/src/react/plugin/PlatePlugin.ts": [
-      "ContainerSiblingComponent",
-      "PlatePlugins",
-      "ResolvedPlugin"
-    ],
-    "packages/platejs/src/react/plugin/platePluginCompiler.internal.ts": [
-      "NormalizePluginAuthorInput"
-    ],
-    "packages/platejs/src/react/utils/pluginRenderElement.internal.tsx": [
-      "RenderElement"
-    ],
     "packages/plitejs/src/authored/comparison.ts": [
       "AuthoredComparisonBatchUnit"
     ],

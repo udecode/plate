@@ -464,7 +464,7 @@ export function assertEditorDocumentContainers(
  * a migration step can still drop or rename them. `assertJson` runs on the
  * record before its containers, so a JSON error is reported first.
  */
-export const readStoredEditorDocument = (
+const readStoredEditorDocument = (
   input: unknown,
   reject: (issue: EditorDocumentShapeIssue) => never,
   assertJson?: (record: Readonly<Record<string, unknown>>) => void

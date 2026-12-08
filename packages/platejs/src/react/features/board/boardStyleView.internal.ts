@@ -81,7 +81,7 @@ const setDefined = <K extends keyof BoardStyle>(
   if (value !== undefined) style[key] = value;
 };
 
-export const validStyle = (style: BoardStyle) => {
+const validStyle = (style: BoardStyle) => {
   const valid: { -readonly [K in keyof BoardStyle]?: BoardStyle[K] } = {};
 
   for (const key of STYLE_KEYS) {

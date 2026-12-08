@@ -243,20 +243,6 @@ export const PlateRenderedAttributeContext = React.createContext<
 const subscribeEmpty = () => () => {};
 const getEmptySnapshot = () => EMPTY_RENDERED_ATTRIBUTES;
 
-export function PlateRenderedAttributeProvider({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const [store] = React.useState(createPlateRenderedAttributeStore);
-
-  return (
-    <PlateRenderedAttributeContext value={store}>
-      {children}
-    </PlateRenderedAttributeContext>
-  );
-}
-
 export const getElementNodeKey = (view: PliteReactEditor, element: Element) => {
   const path = view.read.nodes.path(element);
 

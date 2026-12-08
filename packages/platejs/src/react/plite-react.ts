@@ -40,7 +40,6 @@ export type {
   WidgetDecoration,
   EditorHistoryController,
   EditorHistoryFocusPolicy,
-  EditorReadOnlyProviderProps,
   UseElementSelectedMode,
   UseElementSelectedOptions,
   EditorRootAreas,
@@ -86,10 +85,8 @@ export type {
 } from 'plitejs/react';
 
 export {
-  useEditorComposing,
   useEditorEditableElement,
   useEditorFocused,
-  useEditorIndex,
   EditorReadOnlyProvider,
   useEditorReadOnly,
   useEditorRootAreas,
@@ -107,8 +104,6 @@ export {
   useRootEditor,
   useEditableClip,
   useSelectionGeometry,
-  useSetStateField,
-  useStateFieldValue,
   createAnchorGeometryOwner,
   createLineBoxAnchorsOwner,
   createRangeAnchorGeometryOwner,

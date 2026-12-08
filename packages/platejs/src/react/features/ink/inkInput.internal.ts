@@ -51,7 +51,7 @@ const isDisabledControl = (element: HTMLElement) =>
   ('disabled' in element && Boolean((element as HTMLButtonElement).disabled)) ||
   element.getAttribute('aria-disabled') === 'true';
 
-export const passthroughControlAt = (
+const passthroughControlAt = (
   event: PointerEvent,
   layer: HTMLElement
 ): HTMLElement | null => {

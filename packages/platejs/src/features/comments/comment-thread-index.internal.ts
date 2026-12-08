@@ -42,7 +42,7 @@ export type CommentAttachmentChange = Readonly<{
   reason: 'editor' | 'external';
 }>;
 
-export type CommentThreadEntry = {
+type CommentThreadEntry = {
   keys: readonly NodeKey[];
   range: Range | null;
   root: Anchor<Range>['root'];
@@ -166,7 +166,7 @@ const locationRoot = (location: Location) => {
     : SelectionApi.root(location);
 };
 
-export const nodeKeysAt = (view: Editor, location: Location) => {
+const nodeKeysAt = (view: Editor, location: Location) => {
   const keys = new Set<NodeKey>();
   for (const [node] of view.read.nodes.entries({
     at: location,

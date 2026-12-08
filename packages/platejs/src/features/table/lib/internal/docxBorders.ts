@@ -1,9 +1,7 @@
 import type { DocxBorder, DocxTableCell } from '../../../../core';
 import type { TableCellBorder, TableCellBorders } from '../types';
 
-export const toDocxBorderStyle = (
-  style: string | undefined
-): DocxBorder['style'] => {
+const toDocxBorderStyle = (style: string | undefined): DocxBorder['style'] => {
   switch (style?.trim().toLowerCase()) {
     case 'dashed': {
       return 'dashed';
@@ -27,7 +25,7 @@ export const toDocxBorderStyle = (
   }
 };
 
-export const toDocxCellBorder = (
+const toDocxCellBorder = (
   border: TableCellBorder | undefined
 ): DocxBorder | undefined => {
   if (!border) return undefined;

@@ -40,7 +40,6 @@ import {
   getEditorCommitSnapshot,
   getInternalEditorRuntimeOwner,
   getPluginContributions,
-  hasAuthoredPendingInsertion,
   isEditorDryRun,
   MAIN_ROOT_KEY,
   nonWritableContent,
@@ -60,6 +59,19 @@ const LOCK_KEY = 'locked' as const;
 const LOCK_ANNOUNCEMENT_COOLDOWN_MS = 800;
 const LOCK_ANNOUNCEMENT_TEXT =
   'This block is locked. Unlock it to make changes.';
+
+const hasAuthoredPendingInsertion = (element: object): boolean => {
+  const raw = (element as Record<string, unknown>).authored;
+
+  if (!Array.isArray(raw)) return false;
+
+  return raw.some(
+    (entry) =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      (entry as Record<string, unknown>).kind === 'insert'
+  );
+};
 
 const ACTIVE_LOCK_NONCES = new WeakMap<object, Set<string>>();
 const DRY_RUN_LOCK_NONCE = '__lock_dry_run__';

@@ -56,7 +56,7 @@ export const normalizeTextMarks = (
 };
 
 /** Return `true` when two normalized text mark maps match exactly. */
-export const sameTextMarks = (
+const sameTextMarks = (
   left: CopilotNormalizedMarks,
   right: CopilotNormalizedMarks
 ): boolean => {
@@ -120,7 +120,7 @@ export const normalizeCopilotInlineNodes = (
   coalesceInlineNodes(sanitizeRemoteMediaNodes(nodes).nodes);
 
 /** Derive a human-readable plain-text fallback for one inline node, including voids. */
-export const getInlineNodePlainText = (node: Descendant): string => {
+const getInlineNodePlainText = (node: Descendant): string => {
   if (TextApi.isText(node)) return node.text;
 
   const record = node as Readonly<Record<string, unknown>>;

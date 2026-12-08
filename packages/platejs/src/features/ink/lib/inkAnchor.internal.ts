@@ -48,7 +48,7 @@ type EqualStretch = Readonly<{
   length: number;
 }>;
 
-export type InkTextAlignment = Readonly<{
+type InkTextAlignment = Readonly<{
   stretches: readonly EqualStretch[];
 }>;
 
@@ -353,7 +353,7 @@ const alignmentCache = new WeakMap<
   WeakMap<InkText, InkTextAlignment | null>
 >();
 
-export const diffInkStrings = (
+const diffInkStrings = (
   copyText: string,
   liveText: string
 ): InkTextAlignment | null => {
@@ -377,10 +377,7 @@ export const diffInkStrings = (
   return { stretches: intersectAlignments(first, second) };
 };
 
-export const diffInkCopy = (
-  copy: InkCopy,
-  now: InkText
-): InkTextAlignment | null => {
+const diffInkCopy = (copy: InkCopy, now: InkText): InkTextAlignment | null => {
   let byNow = alignmentCache.get(copy);
 
   if (!byNow) {
@@ -417,7 +414,7 @@ const stretchAt = (
   return undefined;
 };
 
-export const mapCopySpan = (
+const mapCopySpan = (
   alignment: InkTextAlignment,
   copyStart: number,
   copyEnd: number

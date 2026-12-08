@@ -264,7 +264,7 @@ export type BoardWrite =
       ids: readonly string[];
     }>;
 
-export type BoardInteraction = Readonly<
+type BoardInteraction = Readonly<
   {
     cancel: () => void;
     follow?: () => void;

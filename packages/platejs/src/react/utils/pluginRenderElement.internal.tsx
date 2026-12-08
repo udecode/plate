@@ -30,10 +30,6 @@ import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { useEditor } from '../stores';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 
-export type RenderElement = (
-  props: EditorNodeProps & RenderElementProps & { path: Path }
-) => React.ReactElement<any> | undefined;
-
 const PLAIN_PLUGIN_CONTEXT_CACHE = new WeakMap<
   object,
   Record<string, unknown>
@@ -339,26 +335,3 @@ export function AfterNodeChildren({ ...props }: any) {
     </>
   );
 }
-
-/**
- * Get an `Editable.renderElement` handler for one plugin-owned element type.
- */
-export const pluginRenderElement = (
-  editor: Editor,
-  plugin: AnyResolvedPlugin
-): RenderElement => {
-  const pluginContext = materializePluginContext(
-    createPluginContext(editor, plugin)
-  );
-
-  return function render(props) {
-    return (
-      <PluginElementContent
-        {...props}
-        editor={editor}
-        plugin={plugin}
-        pluginContext={pluginContext}
-      />
-    );
-  };
-};

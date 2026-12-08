@@ -24,7 +24,7 @@ import { getColumnWidthsWrite, getShownColumnSizes } from './widths';
 
 export type LiveTableEntry = Readonly<{ node: Element; path: Path }>;
 
-export const stripAuthoredMarks = <T extends Descendant>(node: T): T => {
+const stripAuthoredMarks = <T extends Descendant>(node: T): T => {
   if (!ElementApi.isElement(node)) {
     if (!('authored' in node)) return node;
     const { authored: _authored, ...plain } = node as Record<string, unknown>;

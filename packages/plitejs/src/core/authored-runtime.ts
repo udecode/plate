@@ -13,7 +13,6 @@ import { type Range, RangeApi } from '../interfaces/range';
 import { type Selection, SelectionApi } from '../interfaces/selection';
 import { getActiveScopeFrame, withActiveScopeFrame } from './active-scope';
 import type { DocumentChange } from './change/document-change';
-import { jsonEqual } from './change/json';
 import type { JsonEditorValue } from './change/tokens';
 import { getDocumentViewDocument, isDocumentView } from './document-view-read';
 import { getEditorRuntimeOwner } from './editor-runtime';
@@ -827,92 +826,3 @@ export const notifySyncPolicySubscribers = (editor: Editor): void => {
 export const readEditorSyncAccess = (editor: Editor): SyncAccess | undefined =>
   SYNC_ACCESS_READERS.get(getEditorRuntimeOwner(editor))?.() ??
   SYNC_POLICY_READERS.get(getEditorRuntimeOwner(editor))?.()?.access;
-
-const AUTHORED_MARKS_PROPERTY_KEY = 'authored';
-
-const isAllowedFormatMark = (
-  entry: unknown,
-  allowedKeys: readonly string[]
-): boolean => {
-  if (typeof entry !== 'object' || entry === null) return false;
-
-  const record = entry as Record<string, unknown>;
-
-  return (
-    record.kind === 'format' &&
-    typeof record.key === 'string' &&
-    allowedKeys.includes(record.key)
-  );
-};
-
-/**
- * Check whether an uncommitted element property modification only adds, updates,
- * or removes authored `format` marks on `allowedKeys` while leaving every other
- * raw authored member (including context members) unchanged.
- *
- * @internal
- */
-export const isAuthoredFormatOnlyPropertyWrite = (
-  element: object,
-  modification: Readonly<{
-    key: string;
-    type: string;
-    value?: unknown;
-    values?: readonly unknown[];
-  }>,
-  allowedKeys: readonly string[]
-): boolean => {
-  if (modification.key !== AUTHORED_MARKS_PROPERTY_KEY) return false;
-
-  if (modification.type === 'add' || modification.type === 'remove') {
-    return (
-      Array.isArray(modification.values) &&
-      modification.values.every((entry) =>
-        isAllowedFormatMark(entry, allowedKeys)
-      )
-    );
-  }
-
-  const beforeRaw = (element as Record<string, unknown>)[
-    AUTHORED_MARKS_PROPERTY_KEY
-  ];
-  const before = Array.isArray(beforeRaw) ? beforeRaw : [];
-  const after =
-    modification.type === 'set' && Array.isArray(modification.value)
-      ? modification.value
-      : modification.type === 'unset'
-        ? []
-        : null;
-
-  if (after === null) return false;
-
-  const beforeRest = before.filter(
-    (entry) => !isAllowedFormatMark(entry, allowedKeys)
-  );
-  const afterRest = after.filter(
-    (entry) => !isAllowedFormatMark(entry, allowedKeys)
-  );
-
-  return (
-    beforeRest.length === afterRest.length &&
-    beforeRest.every((entry, index) => jsonEqual(entry, afterRest[index]))
-  );
-};
-
-/**
- * Check whether an element carries a pending authored `insert` mark.
- *
- * @internal
- */
-export const hasAuthoredPendingInsertion = (element: object): boolean => {
-  const raw = (element as Record<string, unknown>)[AUTHORED_MARKS_PROPERTY_KEY];
-
-  if (!Array.isArray(raw)) return false;
-
-  return raw.some(
-    (entry) =>
-      typeof entry === 'object' &&
-      entry !== null &&
-      (entry as Record<string, unknown>).kind === 'insert'
-  );
-};

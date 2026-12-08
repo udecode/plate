@@ -143,7 +143,7 @@ export type InferPlateEditorSchemaPlugins<TPlugins> =
         InferPlugins<NormalizePluginInput<TPlugins>>
       >;
 
-export type InternalReactEditorMutationProvider<
+type InternalReactEditorMutationProvider<
   _TPlugins,
   TRuntime,
   TSchema = undefined,

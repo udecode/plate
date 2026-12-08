@@ -2,7 +2,6 @@ import {
   type NodeEntry,
   type Decoration,
   type DecorationRefresh,
-  type MarkDecoration,
   withDocumentViewRead,
 } from '../../facade';
 import type { Editor } from '../../lib/editor';
@@ -23,11 +22,6 @@ type PlateDecorationSource<TWidget = unknown> = Readonly<{
   }) => ReadonlyArray<Decoration<TWidget>>;
   static: boolean;
 }>;
-
-export const isMarkDecoration = <TWidget>(
-  decoration: Decoration<TWidget>
-): decoration is MarkDecoration =>
-  !decoration.kind || decoration.kind === 'mark';
 
 export const getPlateDecorationSources = <TWidget = unknown>(
   editor: Editor

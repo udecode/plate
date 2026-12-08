@@ -166,7 +166,7 @@ export const boxesOverlap = (a: Box, b: Box) =>
   a.place.y < b.place.y + b.size.height &&
   b.place.y < a.place.y + a.size.height;
 
-export const boxHolds = (outer: Box, inner: Box) =>
+const boxHolds = (outer: Box, inner: Box) =>
   inner.place.x >= outer.place.x &&
   inner.place.y >= outer.place.y &&
   inner.place.x + inner.size.width <= outer.place.x + outer.size.width &&

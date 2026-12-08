@@ -21,12 +21,12 @@ export const isCommentId = (value: unknown): value is string =>
 export const isVersion = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
-export const timestamp = (value: unknown) =>
+const timestamp = (value: unknown) =>
   typeof value === 'string' &&
   /^\d{4}-\d{2}-\d{2}T/.test(value) &&
   Number.isFinite(Date.parse(value));
 
-export const isAbortError = (error: unknown): boolean =>
+const isAbortError = (error: unknown): boolean =>
   (error instanceof Error && error.name === 'AbortError') ||
   (typeof DOMException !== 'undefined' &&
     error instanceof DOMException &&
@@ -38,7 +38,7 @@ export const isCallerAbort = (
 ): boolean =>
   Boolean(signal?.aborted && (error === signal.reason || isAbortError(error)));
 
-export const snapshotCommentData = (
+const snapshotCommentData = (
   value: unknown,
   ancestors = new Set<object>()
 ): unknown => {
@@ -154,7 +154,7 @@ const hasCommentBodyContent = (body: Value): boolean =>
     .join('\n')
     .trim().length > 0 || hasCommentInlineContent(body);
 
-export const validateThread = (input: unknown): CommentThread => {
+const validateThread = (input: unknown): CommentThread => {
   if (
     !record(input) ||
     !isCommentId(input.id) ||

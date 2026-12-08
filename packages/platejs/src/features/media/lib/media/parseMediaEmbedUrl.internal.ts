@@ -397,7 +397,7 @@ const readStrictTweetId = (path: readonly string[]) => {
     : undefined;
 };
 
-export const formatVimeoEmbedUrl = (id: string, hash?: string) =>
+const formatVimeoEmbedUrl = (id: string, hash?: string) =>
   `${PROVIDER_EMBED_BASES.vimeo}${id}${hash ? `?h=${encodeURIComponent(hash)}` : ''}`;
 
 export const parseMediaEmbedUrlInternal = (

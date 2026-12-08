@@ -75,7 +75,7 @@ const struckColumnsCache = new WeakMap<
   }>
 >();
 
-export const getShownColumnSizesForReview = (
+const getShownColumnSizesForReview = (
   table: Element,
   reviewOf: NodeReviewReader | undefined
 ): ReadonlyArray<number | null> | undefined => {

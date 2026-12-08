@@ -19,7 +19,7 @@ import {
   normalizeListStyle,
 } from './listIndex.internal';
 
-export const isHtmlList = (node: globalThis.Node) =>
+const isHtmlList = (node: globalThis.Node) =>
   node.nodeName === 'UL' || node.nodeName === 'OL';
 
 const getHtmlListDepth = (list: globalThis.Element) => {
