@@ -1,6 +1,6 @@
-import type {
-  AuthoredDocumentReview,
-  Path,
+import {
+  type AuthoredDocumentReview,
+  type Path,
   readAuthoredView,
 } from '../../facade';
 import type { Editor } from '../../lib/editor';
@@ -29,23 +29,34 @@ export const getOptionalAuthoredRead = (
   editor: Editor
 ): OptionalAuthoredRead | null => {
   const compiled = getCompiledPlatePlugin(editor, 'authored');
+  let read: Partial<OptionalAuthoredRead> | undefined;
 
-  if (!compiled) return null;
+  if (compiled) {
+    const { installed, read: pluginRead } = editor.plugin(
+      compiled
+    ) as Readonly<{
+      installed?: boolean;
+      read?: Partial<OptionalAuthoredRead>;
+    }>;
 
-  const handle = editor.plugin(compiled) as Readonly<{
-    installed?: boolean;
-    read?: Partial<OptionalAuthoredRead>;
-  }>;
+    if (!installed) return null;
+    read = pluginRead;
+  } else if (readAuthoredView(editor) !== undefined) {
+    read = Reflect.get(editor.read, 'authored') as
+      | Partial<OptionalAuthoredRead>
+      | undefined;
+  } else {
+    return null;
+  }
 
   if (
-    !handle.installed ||
-    !handle.read ||
-    typeof handle.read.view !== 'function' ||
-    typeof handle.read.gridLocked !== 'function' ||
-    typeof handle.read.reviewOf !== 'function'
+    !read ||
+    typeof read.view !== 'function' ||
+    typeof read.gridLocked !== 'function' ||
+    typeof read.reviewOf !== 'function'
   ) {
     return null;
   }
 
-  return handle.read as OptionalAuthoredRead;
+  return read as OptionalAuthoredRead;
 };

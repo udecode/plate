@@ -25,6 +25,7 @@ import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import { type GridRoles, gridRolesOf } from '../../core/survival';
 import { countCoreWork } from '../../core/work';
 import type { Path } from '../../interfaces/path';
+import { settleShownValues } from '../facts/admission';
 import { isEditingChange } from '../facts/editing';
 import { factsOf, marksOf, type ReviewFacts } from '../facts/facts';
 import { grantCovers } from '../facts/grant';
@@ -575,6 +576,7 @@ export type GridPartClassification =
   | Readonly<{
       action: 'merge' | 'split';
       count: number;
+      extraColumns?: number;
       memberPaths: readonly Path[];
       places: readonly number[];
       unit: 'cell';
@@ -589,13 +591,14 @@ const spanOf = (value: unknown): number =>
 /**
  * Verifies strict rectangularity: zero overlapping spans, zero clamped rowSpans,
  * zero holes, and identical visual column width on every row.
+ * Returns the uniform visual width, or `null` when the rows are not rectangular.
  */
-const isGridRectangular = (
+const rectangularWidthOf = (
   rows: readonly JsonNode[],
   gridRoles: GridRoles,
   includeCell: (cell: JsonNode) => boolean = () => true
-): boolean => {
-  if (rows.length === 0) return true;
+): number | null => {
+  if (rows.length === 0) return 0;
   const occupied: Array<Set<number>> = Array.from(
     { length: rows.length },
     () => new Set<number>()
@@ -613,12 +616,12 @@ const isGridRectangular = (
       const colSpan = spanOf(rawColSpan);
       const rowSpan = spanOf(rawRowSpan);
 
-      if (r + rowSpan > rows.length) return false;
+      if (r + rowSpan > rows.length) return null;
       for (let dr = 0; dr < rowSpan; dr += 1) {
         const targetRow = occupied[r + dr];
 
         for (let dc = 0; dc < colSpan; dc += 1) {
-          if (targetRow.has(col + dc)) return false;
+          if (targetRow.has(col + dc)) return null;
           targetRow.add(col + dc);
         }
       }
@@ -632,13 +635,19 @@ const isGridRectangular = (
     }
     const width = maxCol + 1;
 
-    if (width === 0 || rowOccupied.size !== width) return false;
+    if (width === 0 || rowOccupied.size !== width) return null;
     if (expectedWidth === null) expectedWidth = width;
-    else if (width !== expectedWidth) return false;
+    else if (width !== expectedWidth) return null;
   }
 
-  return true;
+  return expectedWidth;
 };
+
+const isGridRectangular = (
+  rows: readonly JsonNode[],
+  gridRoles: GridRoles,
+  includeCell: (cell: JsonNode) => boolean = () => true
+): boolean => rectangularWidthOf(rows, gridRoles, includeCell) !== null;
 
 const isContiguous = (indices: readonly number[]): boolean =>
   indices.length > 0 &&
@@ -799,19 +808,19 @@ export const classifyGridParts = (
         unit: 'row',
       };
     }
-    if (deletedRowIndices.length !== insertedRowIndices.length) return null;
-    if (
-      !isGridRectangular(deletedRowNodes, gridRoles) ||
-      !isGridRectangular(insertedRowNodes, gridRoles)
-    ) {
-      return null;
-    }
+    if (insertedRowIndices.length < deletedRowIndices.length) return null;
+    const delWidth = rectangularWidthOf(deletedRowNodes, gridRoles);
+    const insWidth = rectangularWidthOf(insertedRowNodes, gridRoles);
+
+    if (delWidth === null || insWidth === null) return null;
 
     const delStats = totalCellSpans(deletedRowNodes, gridRoles);
     const insStats = totalCellSpans(insertedRowNodes, gridRoles);
     const memberPaths = [...deletedRowPaths, ...insertedRowPaths];
 
     if (
+      deletedRowIndices.length !== insertedRowIndices.length ||
+      delWidth !== insWidth ||
       delStats.cells !== insStats.cells ||
       delStats.spanned !== insStats.spanned
     ) {
@@ -822,10 +831,25 @@ export const classifyGridParts = (
         return null;
       }
 
+      const widens = insWidth > delWidth;
+      const addsRows = insertedRowIndices.length > deletedRowIndices.length;
+
+      if (insWidth < delWidth) return null;
+      if (
+        widens &&
+        deletedRowIndices.length + insertedRowIndices.length !== allRows.length
+      ) {
+        return null;
+      }
+      if ((addsRows || widens) && insStats.cells <= delStats.cells) {
+        return null;
+      }
+
       return {
         action: insStats.cells < delStats.cells ? 'merge' : GRID_SPLIT_ACTION,
         count:
           Math.abs(delStats.cells - insStats.cells) || deletedRowIndices.length,
+        ...(widens ? { extraColumns: insWidth - delWidth } : {}),
         memberPaths,
         places: [],
         unit: 'cell',
@@ -1274,7 +1298,16 @@ const judgeNonReplayGrid = (
     const proposedRows = afterRows.filter(
       (row) => !sides.after(row).some((mark) => mark.kind === 'delete')
     );
-    const storedRect = isGridRectangular(afterRows, gridRoles);
+    const isCellSplit = [...kindsByChange.values()].some((kinds) =>
+      kinds.has(GRID_SPLIT_ACTION)
+    );
+    const wholeTableSplit =
+      isCellSplit &&
+      acceptedRows.length > 0 &&
+      proposedRows.length > 0 &&
+      acceptedRows.length + proposedRows.length === afterRows.length;
+    const storedRect =
+      wholeTableSplit || isGridRectangular(afterRows, gridRoles);
     const acceptedRect = isGridRectangular(
       acceptedRows,
       gridRoles,
@@ -1820,9 +1853,14 @@ export const refuseGridUpdate = ({
     );
   });
   const getHoldsAuthored = lazy(() => holdsAuthoredRecords(before));
-  const getOriginAfterValue = lazy(() =>
-    replayOrigin ? replayOrigin.change.apply(replayOrigin.base) : null
-  );
+  const getOriginAfterValue = lazy(() => {
+    if (!replayOrigin) return null;
+
+    const applied = replayOrigin.change.apply(replayOrigin.base);
+    const settled = settleShownValues(applied, schema, null, null);
+
+    return settled ? settled.apply(applied) : applied;
+  });
   const getOriginMarksBefore = lazy(() =>
     replayOrigin ? marksIn(replayOrigin.base) : null
   );

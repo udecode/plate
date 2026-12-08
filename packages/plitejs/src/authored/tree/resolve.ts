@@ -28,6 +28,7 @@ import {
 import {
   type CompiledEditorSchema,
   handoverKeysOf,
+  splitDroppedContentKeysOf,
   splitDroppedKeysOf,
 } from '../../core/schema-compiler';
 import {
@@ -1914,6 +1915,9 @@ const resolveIn = (
   const splitDropped: ReadonlySet<string> = schema
     ? splitDroppedKeysOf(schema.ownership)
     : new Set();
+  const splitDroppedContent: ReadonlySet<string> = schema
+    ? splitDroppedContentKeysOf(schema.ownership)
+    : new Set();
   const otherValuesOf = (props: Readonly<JsonRecord>) => {
     const values: JsonRecord = valuesOf(props);
 
@@ -2483,7 +2487,28 @@ const resolveIn = (
             isUndecided(facts, mark) &&
             onAnotherAuthorsCard(mark))
       );
-    return !rejoins || keepsContent(into, joinOf(node)) || shapedByAnother()
+    const keepsSplitDroppedContent = () => {
+      if (splitDroppedContent.size === 0) return false;
+
+      const intoProps = decidedPropsOf(into);
+
+      for (const key of splitDroppedContent) {
+        if (
+          Object.hasOwn(intoProps, key) ||
+          pending(into).some(
+            (mark) => mark.kind === 'format' && mark.key === key
+          )
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    };
+    return !rejoins ||
+      keepsContent(into, joinOf(node)) ||
+      shapedByAnother() ||
+      keepsSplitDroppedContent()
       ? { merges: true, reads }
       : { merges: false, reads: [...reads, ...subtreeMarks(into)] };
   };

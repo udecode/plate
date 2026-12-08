@@ -2157,12 +2157,11 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
         },
         canSplit: (options: TableSplitOptions = {}) => {
           const subdivision = resolveSplitSubdivision(options);
-          const allowPropose = subdivision === null;
 
           if (
             !store.get().allowCellSpanEditing ||
             !canMutateTableStructure(viewEditor, state, undefined, {
-              allowPropose,
+              allowPropose: true,
             })
           ) {
             return false;
@@ -2172,7 +2171,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
           if (
             !view ||
             !canMutateTableStructure(viewEditor, state, view.table, {
-              allowPropose,
+              allowPropose: true,
             })
           ) {
             return false;
@@ -2907,10 +2906,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
             if (!view) return false;
             const proposing = isAuthoredProposeActive(activeEditor);
-
-            if (subdivision !== null && proposing) {
-              return false;
-            }
             const atPath = (path: Path): Location =>
               view.root === undefined
                 ? path
@@ -2932,6 +2927,169 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               }
 
               const selected = view.anchor;
+              const header = selected.cell.header === true;
+              const computeSubdividedWidths = () => {
+                if (subdivision.columns <= 1) return null;
+                const currentWidths = getTableColumnSizes(view.table);
+
+                if (!currentWidths) return null;
+                const currentWidth = currentWidths[selected.col] ?? null;
+                const splitWidths: Array<number | null> =
+                  typeof currentWidth === 'number'
+                    ? computeEqualColumnWidths(
+                        subdivision.columns,
+                        currentWidth,
+                        store.get().minColumnWidth
+                      )
+                    : Array.from({ length: subdivision.columns }, () => null);
+                const nextWidths = Array.from(
+                  { length: view.grid.width },
+                  (_, index) => currentWidths[index] ?? null
+                );
+
+                nextWidths.splice(selected.col, 1, ...splitWidths);
+
+                return nextWidths;
+              };
+
+              if (proposing) {
+                let bandStart = selected.row;
+                let bandEnd = selected.row;
+
+                if (subdivision.columns > 1) {
+                  bandStart = 0;
+                  bandEnd = view.table.children.length - 1;
+                } else {
+                  let expanded = true;
+
+                  while (expanded) {
+                    expanded = false;
+                    for (const anchor of view.grid.anchors) {
+                      const anchorEnd = anchor.row + anchor.rowSpan - 1;
+
+                      if (anchorEnd < bandStart || anchor.row > bandEnd) {
+                        continue;
+                      }
+                      if (anchor.row < bandStart) {
+                        bandStart = anchor.row;
+                        expanded = true;
+                      }
+                      if (anchorEnd > bandEnd) {
+                        bandEnd = anchorEnd;
+                        expanded = true;
+                      }
+                    }
+                  }
+                }
+
+                const newRows: TableRowElement[] = [];
+
+                for (
+                  let rowIndex = bandStart;
+                  rowIndex <= bandEnd;
+                  rowIndex++
+                ) {
+                  const rowNode = view.table.children[rowIndex] as
+                    | TableRowElement
+                    | undefined;
+
+                  if (!rowNode) return false;
+                  const existingAnchors =
+                    view.context.grid.anchorsByRow[rowIndex] ?? [];
+                  const nextCells = rowNode.children.map((cell, cellIndex) => {
+                    const anchor = existingAnchors.find(
+                      (candidate) => candidate.cellIndex === cellIndex
+                    );
+
+                    if (!anchor || anchor === selected) return cell;
+                    const coversRow =
+                      subdivision.rows > 1 &&
+                      anchor.row <= selected.row &&
+                      selected.row < anchor.row + anchor.rowSpan;
+                    const coversCol =
+                      subdivision.columns > 1 &&
+                      anchor.col <= selected.col &&
+                      selected.col < anchor.col + anchor.colSpan;
+
+                    if (!coversRow && !coversCol) return cell;
+
+                    return {
+                      ...cell,
+                      ...(coversRow
+                        ? { rowSpan: anchor.rowSpan + subdivision.rows - 1 }
+                        : {}),
+                      ...(coversCol
+                        ? { colSpan: anchor.colSpan + subdivision.columns - 1 }
+                        : {}),
+                    };
+                  });
+
+                  if (rowIndex === selected.row && subdivision.columns > 1) {
+                    nextCells.splice(
+                      selected.cellIndex + 1,
+                      0,
+                      ...Array.from({ length: subdivision.columns - 1 }, () =>
+                        createTableCell(editor, { header })
+                      )
+                    );
+                  }
+
+                  newRows.push({
+                    ...rowNode,
+                    children: nextCells,
+                  });
+
+                  if (rowIndex === selected.row && subdivision.rows > 1) {
+                    newRows.push(
+                      ...Array.from({ length: subdivision.rows - 1 }, () =>
+                        createTableRow(editor, {
+                          columns: subdivision.columns,
+                          header,
+                        })
+                      )
+                    );
+                  }
+                }
+
+                tx.nodes.insert(
+                  newRows,
+                  insertOptions(view.tablePath.concat(bandEnd + 1))
+                );
+                for (
+                  let rowIndex = bandEnd;
+                  rowIndex >= bandStart;
+                  rowIndex--
+                ) {
+                  tx.nodes.remove(
+                    insertOptions(view.tablePath.concat(rowIndex))
+                  );
+                }
+
+                const nextWidths = computeSubdividedWidths();
+
+                if (nextWidths) {
+                  tx.nodes.set(
+                    { columnWidths: nextWidths },
+                    { at: view.tableKey }
+                  );
+                }
+
+                const selPath = view.tablePath.concat(
+                  selected.row,
+                  selected.cellIndex
+                );
+
+                tx.selection.set(
+                  SelectionApi.grid({
+                    anchorCellPath: selPath,
+                    focusCellPath: selPath,
+                    ...(view.root === undefined ? {} : { root: view.root }),
+                  })
+                );
+
+                return true;
+              }
+
               const selectedKey = view.cellKeys[view.anchors.indexOf(selected)];
 
               if (!selectedKey) return false;
@@ -2977,8 +3135,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 tx.nodes.set({ colSpan: sibling.colSpan }, { at: sibling.key });
               }
 
-              const header = selected.cell.header === true;
-
               if (subdivision.columns > 1) {
                 tx.nodes.insert(
                   Array.from({ length: subdivision.columns - 1 }, () =>
@@ -3002,30 +3158,13 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 );
               }
 
-              if (subdivision.columns > 1) {
-                const currentWidths = getTableColumnSizes(view.table);
+              const nextWidths = computeSubdividedWidths();
 
-                if (currentWidths) {
-                  const currentWidth = currentWidths[selected.col] ?? null;
-                  const splitWidths: Array<number | null> =
-                    typeof currentWidth === 'number'
-                      ? computeEqualColumnWidths(
-                          subdivision.columns,
-                          currentWidth,
-                          store.get().minColumnWidth
-                        )
-                      : Array.from({ length: subdivision.columns }, () => null);
-                  const nextWidths = Array.from(
-                    { length: view.grid.width },
-                    (_, index) => currentWidths[index] ?? null
-                  );
-
-                  nextWidths.splice(selected.col, 1, ...splitWidths);
-                  tx.nodes.set(
-                    { columnWidths: nextWidths },
-                    { at: view.tableKey }
-                  );
-                }
+              if (nextWidths) {
+                tx.nodes.set(
+                  { columnWidths: nextWidths },
+                  { at: view.tableKey }
+                );
               }
 
               const selEntry = tx.nodes.get(selectedKey);

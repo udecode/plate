@@ -136,7 +136,11 @@ export const retypeDropOf = (
 
 const SPLIT_KEYS = new WeakMap<
   CompiledEditorSchema,
-  Readonly<{ dropped: ReadonlySet<string>; handover: ReadonlySet<string> }>
+  Readonly<{
+    dropped: ReadonlySet<string>;
+    droppedContent: ReadonlySet<string>;
+    handover: ReadonlySet<string>;
+  }>
 >();
 
 const splitKeysOf = (schema: CompiledEditorSchema) => {
@@ -166,6 +170,13 @@ const splitKeysOf = (schema: CompiledEditorSchema) => {
 
     keys = {
       dropped: new Set(dropped.map(([key]) => key)),
+      droppedContent: new Set(
+        dropped.flatMap(([key, properties]) =>
+          properties.some((property) => property.role !== 'metadata')
+            ? [key]
+            : []
+        )
+      ),
       handover: new Set(
         dropped.flatMap(([key, properties]) =>
           properties.every((property) => !retypeDropOf(schema, property))
@@ -188,6 +199,14 @@ const splitKeysOf = (schema: CompiledEditorSchema) => {
  */
 export const splitDroppedKeysOf = (schema: CompiledEditorSchema) =>
   splitKeysOf(schema).dropped;
+
+/**
+ * Content keys from {@link splitDroppedKeysOf}, such as a list's `listStart` or
+ * `listRestart`: rejecting an empty left half must keep them rather than
+ * discarding the half via `stand`.
+ */
+export const splitDroppedContentKeysOf = (schema: CompiledEditorSchema) =>
+  splitKeysOf(schema).droppedContent;
 
 /**
  * Those of {@link splitDroppedKeysOf} no retype can drop, so a line can take

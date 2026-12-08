@@ -885,6 +885,28 @@ const isPureColumnSizesMove = (
   return jsonEqual(expected, after);
 };
 
+const isPureColumnSizesSplit = (
+  mark: Extract<AuthoredMark, { kind: 'format' }>,
+  extraColumns: number
+): boolean => {
+  const before = Object.hasOwn(mark, 'before') ? mark.before : undefined;
+  const after = mark.write.kind === 'set' ? mark.write.value : undefined;
+
+  if (!Array.isArray(before) || !Array.isArray(after)) return false;
+  if (after.length !== before.length + extraColumns) return false;
+
+  for (let col = 0; col < before.length; col += 1) {
+    if (
+      jsonEqual(before.slice(0, col), after.slice(0, col)) &&
+      jsonEqual(before.slice(col + 1), after.slice(col + 1 + extraColumns))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 type ClassifiedGridPart = Readonly<{
   memberPaths: readonly Path[];
   part: Extract<AuthoredChangePart, { kind: 'grid' }>;
@@ -965,6 +987,7 @@ const classifyGridChange = (
           fromIndex: number;
           toIndex: number;
         }>
+      | Readonly<{ action: 'split'; extraColumns: number }>
       | null
   ) => {
     const columnSizesKey =
@@ -987,7 +1010,13 @@ const classifyGridChange = (
               columnInfo.toIndex,
               columnInfo.count
             )
-          : isPureColumnSizesSplice(mark, columnInfo.action, columnInfo.places);
+          : columnInfo.action === 'split'
+            ? isPureColumnSizesSplit(mark, columnInfo.extraColumns)
+            : isPureColumnSizesSplice(
+                mark,
+                columnInfo.action,
+                columnInfo.places
+              );
       }
 
       return (
@@ -1036,9 +1065,8 @@ const classifyGridChange = (
     if (!classified || 'kind' in classified) continue;
 
     const columnInfo =
-      classified.unit !== 'column'
-        ? null
-        : classified.action === 'move'
+      classified.unit === 'column'
+        ? classified.action === 'move'
           ? {
               action: 'move' as const,
               count: classified.count,
@@ -1048,7 +1076,15 @@ const classifyGridChange = (
           : {
               action: classified.action,
               places: classified.places,
-            };
+            }
+        : classified.unit === 'cell' &&
+            classified.action === 'split' &&
+            classified.extraColumns
+          ? {
+              action: 'split' as const,
+              extraColumns: classified.extraColumns,
+            }
+          : null;
 
     if (
       coversAll(

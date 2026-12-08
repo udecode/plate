@@ -194,12 +194,12 @@ The demo starts with a proposed table row. Open the table's discussion button to
 
 <ComponentPreview name="suggestion-table-demo" height="400px" caption="Edit text and structure inside table cells in Suggesting mode, then review cell-level proposals." />
 
-Whole rows, whole columns, whole tables, and formatting on tables, rows, and cells (such as cell backgrounds, borders, column widths, and row heights) record as proposals. Independent row insertions and deletions coexist in one table alongside compatible column or formatting suggestions so every accept or reject order stays rectangular. Suggesting refuses these edits up front:
+Whole rows, whole columns, whole tables, row and column moves, whole-band cell merge and unmerge, 1x1 cell subdivision, mixed-range paste over tables, and formatting on tables, rows, and cells (such as cell backgrounds, borders, column widths, and row heights) record as proposals. Independent row insertions and deletions coexist in one table alongside compatible column or formatting suggestions so every accept or reject order stays rectangular. Suggesting refuses these edits up front:
 
 - a second distinct pending column structural change, or a conflicting column-width change, on a table that already holds one
-- moving a row, adding or removing a single cell, merging or splitting cells, changing columns in a merged table, or changing rows that cross an active `rowSpan` boundary
+- adding or removing a single cell, changing columns in a merged table, or changing rows that cross an active `rowSpan` boundary
 - adding, deleting, wrapping, or unwrapping a block or outer table that holds a table
-- pasting a table into a cell, or pasting over a selection across cells
+- pasting a table into a cell, or pasting a larger table over a smaller multi-cell selection that would expand the table
 - an undo or a redo that crosses another author's waiting row or column change, or that changes a table after another edit or decision while a pending mark waits or the replayed step held one
 
 ### Accepted, proposed, and markup

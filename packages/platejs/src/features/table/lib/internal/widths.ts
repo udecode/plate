@@ -91,9 +91,17 @@ const getShownColumnSizesForReview = (
 
   if (!struck) {
     const grid = compileTableGrid(table);
+    const rowDeletedByWrite = table.children.map((row) =>
+      pending
+        .reviewOf(row)
+        .marks.some(
+          (mark) => mark.change === write.change && mark.kind === 'delete'
+        )
+    );
 
     struck = Array.from({ length: grid.width }, (_, col) =>
-      grid.slots.some((row) => {
+      grid.slots.some((row, rowIndex) => {
+        if (rowDeletedByWrite[rowIndex]) return false;
         const cell = row[col]?.cell;
 
         return (

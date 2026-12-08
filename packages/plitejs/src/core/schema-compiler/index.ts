@@ -26,6 +26,7 @@ export {
   isSupportedGeneratedElementProperty,
   isWildcardSchemaRootName,
   resolveCompiledSchemaRoot,
+  splitDroppedContentKeysOf,
   splitDroppedKeysOf,
   uniquePropertiesOf,
   uniqueRefusalOf,

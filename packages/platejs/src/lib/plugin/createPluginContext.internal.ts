@@ -286,7 +286,15 @@ const createPluginAccess = (
       Object.create(null) as Record<PropertyKey, unknown>,
       {
         get(_target, localId) {
-          if (typeof localId !== 'string') return undefined;
+          if (
+            typeof localId !== 'string' ||
+            localId === 'constructor' ||
+            localId === 'then' ||
+            localId === 'toJSON' ||
+            localId === '__proto__'
+          ) {
+            return undefined;
+          }
 
           return getPendingPropertyHandle(localId);
         },

@@ -694,7 +694,13 @@ const isStruck = (editor: Editor, node: unknown) => {
     return false;
   }
 
-  const facts = factsOf(storedValue(editor));
+  const draft = getViewDocument(editor)
+    ? undefined
+    : (
+        getTransactionSnapshot(editor) ??
+        getTransactionSnapshot(getEditorRuntimeOwner(editor))
+      )?.builder.value;
+  const facts = factsOf(draft ?? storedValue(editor));
 
   return (
     isSettledDeletion(node, facts) ||

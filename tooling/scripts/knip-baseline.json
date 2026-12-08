@@ -47,7 +47,6 @@
       "createTabIndexRestorationQueue",
       "findTabDestination"
     ],
-    "packages/plitejs/src/authored/facts/admission.ts": ["settleShownValues"],
     "packages/plitejs/src/authored/facts/compact.ts": ["expandContexts"],
     "packages/plitejs/src/authored/facts/facts.ts": [
       "addCounts",
