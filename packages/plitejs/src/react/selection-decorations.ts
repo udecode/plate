@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import { getEditorRuntime } from '../core/editor-runtime';
+import { getEditorRuntime, getEditorRuntimeRoot } from '../core/editor-runtime';
 import { getSelectionGridInWindow } from '../core/state-view';
 import type { NodeDecoration } from '../interfaces/decoration';
 import type { NodeKey } from '../interfaces/editor';
@@ -22,6 +22,17 @@ const EMPTY_DECORATIONS: ReadonlyArray<Decoration<ReactNode>> = Object.freeze(
 const DEFAULT_MULTI_RANGE_CARET_RENDER = (): ReactNode => null;
 const DECORATION_SOURCE_IDLE_CHECK = Symbol.for('editor.decoration.idleCheck');
 
+const isSelectionInViewRoot = (
+  editor: ReactRuntimeEditor<any>,
+  selection: ReturnType<typeof readRuntimeSelection>
+): boolean => {
+  if (!selection) return false;
+
+  return (
+    (SelectionApi.root(selection) ?? 'main') === getEditorRuntimeRoot(editor)
+  );
+};
+
 /**
  * Built-in `#5` `NodeDecoration` source painting default grid selection state
  * (`data-editor-grid-cell-selected`, `data-editor-grid-cell-anchor`,
@@ -35,7 +46,13 @@ export const createPliteGridSelectionDecorationSource = (
   const getActiveGridKey = (): NodeKey | null => {
     const selection = readRuntimeSelection(editor);
 
-    if (!selection || !SelectionApi.isGrid(selection)) return null;
+    if (
+      !selection ||
+      !SelectionApi.isGrid(selection) ||
+      !isSelectionInViewRoot(editor, selection)
+    ) {
+      return null;
+    }
 
     const gridPath = selection.anchorCellPath.slice(0, -2);
 
@@ -48,7 +65,11 @@ export const createPliteGridSelectionDecorationSource = (
     [DECORATION_SOURCE_IDLE_CHECK]: () => {
       const selection = readRuntimeSelection(editor);
 
-      return !selection || !SelectionApi.isGrid(selection);
+      return (
+        !selection ||
+        !SelectionApi.isGrid(selection) ||
+        !isSelectionInViewRoot(editor, selection)
+      );
     },
     id,
     observe: ({ refresh }) => {
@@ -106,7 +127,11 @@ export const createPliteGridSelectionDecorationSource = (
     read: ({ entry: [, path] }) => {
       const selection = readRuntimeSelection(editor);
 
-      if (!selection || !SelectionApi.isGrid(selection)) {
+      if (
+        !selection ||
+        !SelectionApi.isGrid(selection) ||
+        !isSelectionInViewRoot(editor, selection)
+      ) {
         return EMPTY_DECORATIONS;
       }
 
@@ -132,7 +157,7 @@ export const createPliteGridSelectionDecorationSource = (
                 mountedRows: win.mountedRows,
               },
               undefined,
-              editor.read((state) => state.view.root()) ?? 'main'
+              getEditorRuntimeRoot(editor)
             );
           })()
         : editor.read((state) => state.selection.grid(selection));
@@ -184,7 +209,11 @@ export const createPliteMultiRangeSelectionDecorationSource = (
   const getSecondaryAnchorKeys = (): ReadonlySet<NodeKey> => {
     const selection = readRuntimeSelection(editor);
 
-    if (!selection || !SelectionApi.isMultiRange(selection)) {
+    if (
+      !selection ||
+      !SelectionApi.isMultiRange(selection) ||
+      !isSelectionInViewRoot(editor, selection)
+    ) {
       return new Set();
     }
 
@@ -207,7 +236,11 @@ export const createPliteMultiRangeSelectionDecorationSource = (
     [DECORATION_SOURCE_IDLE_CHECK]: () => {
       const selection = readRuntimeSelection(editor);
 
-      return !selection || !SelectionApi.isMultiRange(selection);
+      return (
+        !selection ||
+        !SelectionApi.isMultiRange(selection) ||
+        !isSelectionInViewRoot(editor, selection)
+      );
     },
     id,
     observe: ({ refresh }) => {
@@ -235,7 +268,11 @@ export const createPliteMultiRangeSelectionDecorationSource = (
     read: ({ entry: [, path] }) => {
       const selection = readRuntimeSelection(editor);
 
-      if (!selection || !SelectionApi.isMultiRange(selection)) {
+      if (
+        !selection ||
+        !SelectionApi.isMultiRange(selection) ||
+        !isSelectionInViewRoot(editor, selection)
+      ) {
         return EMPTY_DECORATIONS;
       }
 

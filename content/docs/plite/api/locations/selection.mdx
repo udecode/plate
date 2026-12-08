@@ -161,7 +161,7 @@ Canonicalize one or more text ranges in one root by sorting in document order
 and merging touching or overlapping ranges (preserving the primary range's
 direction). Collapses to a `TextSelection` when one canonical range remains.
 
-#### `SelectionApi.grid(options: GridCellSelectionOptions) => GridCellSelection`
+#### `SelectionApi.grid(input: GridCellSelectionInput) => GridCellSelection`
 
 Create a 2D grid cell selection from `anchorCellPath`, `focusCellPath`, and an
 optional named `root`. Both cell paths must share the same grid ancestor path.

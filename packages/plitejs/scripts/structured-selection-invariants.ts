@@ -22,6 +22,7 @@ import fc from 'fast-check';
 
 import {
   createEditor,
+  createEditorView,
   createSelectionBookmark,
   definePlugin,
   DocumentChange,
@@ -38,9 +39,18 @@ import {
   schema,
   SelectionApi,
 } from '../src';
-import { resolveGridSelectionInValue } from '../src/core/grid-selection';
+import {
+  resolveGridSelectionInValue,
+  resolveGridSelectionInWindow,
+} from '../src/core/grid-selection';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
+import { DOMCoverage } from '../src/dom/plugin/dom-coverage';
 import { history } from '../src/history';
+import {
+  extractSelectionCellsForGrid,
+  readEditorRowTracks,
+  registerGridCoverageBoundaries,
+} from '../src/react/virtualized/grid-window-helpers.internal';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 const isLight = process.argv.includes('--light');
@@ -104,7 +114,10 @@ const StructuredSelectionSchemaPlugin = definePlugin(
           },
         },
       },
-      properties: [schema.textProperty('bold', property.boolean())],
+      properties: [
+        schema.textProperty('bold', property.boolean()),
+        schema.textProperty('italic', property.boolean()),
+      ],
       root: schema.content.openBlocks({ default: { type: 'p' } }),
       roots: {
         notes: schema.content.openBlocks({ default: { type: 'p' } }),
@@ -1814,6 +1827,373 @@ const runLaw3SelectionBookmark = (): void => {
   assert.ok(strippedMarksBm !== null && strippedMarksBm.kind === 'text');
   assert.equal(strippedMarksBm.marks, undefined);
   markReached('bookmark:marks-frozen-and-collapsed-only');
+
+  // Witness: rootless MultiRangeSelection in named-root update preserves root & state.marks()
+  const namedMultiEditor = createEditor({
+    initialValue: {
+      children: [{ children: [{ text: 'Main' }], id: 'm-main', type: 'p' }],
+      roots: {
+        notes: [
+          {
+            children: [
+              { bold: true, italic: true, text: 'Alpha' },
+              { text: ' ' },
+              { bold: true, text: 'Beta' },
+            ],
+            id: 'm-notes-0',
+            type: 'p',
+          },
+        ],
+      },
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  const rootlessMulti = SelectionApi.multiRange([
+    {
+      anchor: { offset: 0, path: [0, 0] },
+      focus: { offset: 5, path: [0, 0] },
+    },
+    {
+      anchor: { offset: 0, path: [0, 2] },
+      focus: { offset: 4, path: [0, 2] },
+    },
+  ]);
+  assert.ok(SelectionApi.isMultiRange(rootlessMulti));
+  const namedNotesView = createEditorView(namedMultiEditor, { root: 'notes' });
+  namedNotesView.update((tx) => {
+    tx.selection.set(rootlessMulti);
+  });
+  const storedNamedMulti = namedMultiEditor.read((s) => s.selection.value());
+  assert.ok(
+    storedNamedMulti !== null &&
+      SelectionApi.isMultiRange(storedNamedMulti) &&
+      SelectionApi.root(storedNamedMulti) === 'notes' &&
+      storedNamedMulti.ranges.every(
+        (r) => r.anchor.root === 'notes' && r.focus.root === 'notes'
+      ),
+    '[MULTI_RANGE_CANONICAL_AND_ALGEBRA] Rootless MultiRangeSelection in named-root update must normalize root onto every endpoint'
+  );
+  assert.equal(
+    namedMultiEditor.read((s) => s.selection.isValid(storedNamedMulti)),
+    true
+  );
+  const namedMultiBm = createSelectionBookmark(
+    namedMultiEditor,
+    storedNamedMulti
+  );
+  assert.ok(namedMultiBm !== null && namedMultiBm.root === 'notes');
+  assert.deepEqual(
+    namedMultiEditor.read((s) => s.marks()),
+    { bold: true }
+  );
+  // Collapsed multi-range marks intersect across carets too.
+  namedNotesView.update((tx) => {
+    tx.selection.set(
+      SelectionApi.multiRange([
+        {
+          anchor: { offset: 2, path: [0, 0] },
+          focus: { offset: 2, path: [0, 0] },
+        },
+        {
+          anchor: { offset: 2, path: [0, 2] },
+          focus: { offset: 2, path: [0, 2] },
+        },
+      ])
+    );
+  });
+  assert.deepEqual(
+    namedMultiEditor.read((s) => s.marks()),
+    { bold: true }
+  );
+  markReached('multi-range:named-root-update-and-marks');
+
+  // Witness: GridCellSelection marks, backward windowed row-major order, and
+  // extractSelectionCellsForGrid root isolation + caption logical row index.
+  const gridMarksAndWindowEditor = createEditor({
+    initialValue: {
+      children: [
+        {
+          children: [
+            { children: [{ text: 'Caption' }], type: 'caption' },
+            rowNode([
+              {
+                children: [
+                  {
+                    children: [{ bold: true, italic: true, text: 'R0C0' }],
+                    type: 'p',
+                  },
+                ],
+                colSpan: 2,
+                type: 'td',
+              },
+              {
+                children: [
+                  { children: [{ bold: true, text: 'R0C2' }], type: 'p' },
+                ],
+                type: 'td',
+              },
+            ]),
+            rowNode([
+              {
+                children: [
+                  { children: [{ bold: true, text: 'R1C0' }], type: 'p' },
+                ],
+                type: 'td',
+              },
+              {
+                children: [
+                  { children: [{ bold: true, text: 'R1C1' }], type: 'p' },
+                ],
+                type: 'td',
+              },
+              {
+                children: [
+                  { children: [{ bold: true, text: 'R1C2' }], type: 'p' },
+                ],
+                type: 'td',
+              },
+            ]),
+          ],
+          type: 'table',
+        },
+      ],
+      roots: {
+        notes: [
+          tableNode([
+            rowNode([
+              {
+                children: [
+                  {
+                    children: [{ bold: true, italic: true, text: 'N00' }],
+                    type: 'p',
+                  },
+                ],
+                type: 'td',
+              },
+              {
+                children: [
+                  { children: [{ bold: true, text: 'N01' }], type: 'p' },
+                ],
+                type: 'td',
+              },
+            ]),
+          ]),
+        ],
+      },
+    },
+    plugins: [...BASE_PLUGINS],
+  });
+  gridMarksAndWindowEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 1, 0],
+        focusCellPath: [0, 2, 1],
+      })
+    );
+  });
+  assert.deepEqual(
+    gridMarksAndWindowEditor.read((s) => s.marks()),
+    { bold: true }
+  );
+  // Caption at AST index 0 shifts first row to AST index 1 -> logical row 0;
+  // colSpan: 2 on R0C0 shifts AST cell 1 of row 0 to logical col 2.
+  gridMarksAndWindowEditor.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 1, 1],
+        focusCellPath: [0, 2, 1],
+      })
+    );
+  });
+  assert.deepEqual(
+    extractSelectionCellsForGrid(gridMarksAndWindowEditor, [0], undefined),
+    [
+      { col: 2, row: 0 },
+      { col: 1, row: 1 },
+    ]
+  );
+  // readEditorRowTracks unwraps state.nodes.get(gridPath)?.[0] cleanly and skips non-row caption.
+  const captionTracks = readEditorRowTracks(gridMarksAndWindowEditor, [0], 2);
+  const expectedRow0Key = gridMarksAndWindowEditor.read((s) => s.key([0, 1]));
+  const expectedRow1Key = gridMarksAndWindowEditor.read((s) => s.key([0, 2]));
+  assert.ok(
+    captionTracks !== undefined &&
+      captionTracks.length === 2 &&
+      captionTracks[0]?.key === expectedRow0Key &&
+      captionTracks[1]?.key === expectedRow1Key,
+    '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] readEditorRowTracks must skip leading caption and return schema row keys'
+  );
+  // registerGridCoverageBoundaries translates logical rows <-> AST rows around caption and promotes { row: 0, col: 2 }.
+  const captionCoverage = DOMCoverage.create(gridMarksAndWindowEditor);
+  const promoted: Array<{ col: number; row: number }> = [];
+  const scrolled: Array<{ col: number; row: number }> = [];
+  const cleanupCoverage = registerGridCoverageBoundaries({
+    boundaryPrefix: 'caption-grid-test',
+    coverage: captionCoverage,
+    editableRuntime: null,
+    editor: gridMarksAndWindowEditor,
+    gridNodeKey: gridMarksAndWindowEditor.read((s) => s.key([0])) ?? null,
+    gridPath: [0],
+    mapState: {
+      rowKeyAt: (logicalRow: number) =>
+        logicalRow === 0 ? expectedRow0Key : expectedRow1Key,
+    } as never,
+    scrollToCell: (row, col) => {
+      scrolled.push({ col, row });
+    },
+    setPromotedCells: (updater) => {
+      const next = typeof updater === 'function' ? updater([]) : updater;
+      promoted.push(...next);
+    },
+    snapshot: {
+      missingColRanges: [{ end: 2, start: 2 }],
+      missingRowRanges: [],
+      mountedRows: [0, 1],
+    } as never,
+    spansRef: { current: undefined },
+  });
+  try {
+    const colBoundary = captionCoverage
+      .getBoundaries()
+      .find((b) => b.boundaryId === 'caption-grid-test:cols:2-2');
+    assert.ok(colBoundary !== undefined);
+    assert.deepEqual(colBoundary.coveredPathRanges, [
+      { anchor: [0, 1, 1], focus: [0, 1, 1] },
+      { anchor: [0, 2, 2], focus: [0, 2, 2] },
+    ]);
+    const materialized = captionCoverage.materializeBoundary(
+      colBoundary.boundaryId,
+      'selection',
+      {
+        range: {
+          anchor: { offset: 0, path: [0, 1, 1, 0, 0] },
+          focus: { offset: 0, path: [0, 1, 1, 0, 0] },
+        },
+      }
+    );
+    assert.equal(materialized.status, 'handled');
+    assert.deepEqual(promoted, [{ col: 2, row: 0 }]);
+    assert.deepEqual(scrolled, [{ col: 2, row: 0 }]);
+    // Materializing without options.range must also resolve raw AST cell col -> logical col 2.
+    promoted.length = 0;
+    scrolled.length = 0;
+    const materializedWithoutRange = captionCoverage.materializeBoundary(
+      colBoundary.boundaryId,
+      'selection'
+    );
+    assert.equal(materializedWithoutRange.status, 'handled');
+    assert.deepEqual(promoted, [{ col: 2, row: 0 }]);
+    assert.deepEqual(scrolled, [{ col: 2, row: 0 }]);
+  } finally {
+    cleanupCoverage();
+    captionCoverage.destroy();
+  }
+  const tracksEditor = createEditor({
+    initialValue: [
+      tableNode([rowNode([cellNode('A')]), rowNode([cellNode('B')])]),
+    ],
+    plugins: [...BASE_PLUGINS],
+  });
+  const tracks = readEditorRowTracks(tracksEditor, [0], 2);
+  assert.ok(tracks !== undefined && tracks.length === 2);
+  // Non-schema virtualized grids keep 1:1 AST row tracking even when a schema grid exists.
+  const CustomSheetPlugin = definePlugin('custom-sheet-grid', {
+    schema: {
+      elements: {
+        sheet: { content: schema.content.types(['sheet_row'], { min: 1 }) },
+        sheet_cell: schema.element.textBlock(),
+        sheet_row: {
+          content: schema.content.types(['sheet_cell'], { min: 1 }),
+        },
+      },
+    },
+  });
+  const customSheetEditor = createEditor({
+    initialValue: [
+      {
+        children: [
+          {
+            children: [{ children: [{ text: 'S0' }], type: 'sheet_cell' }],
+            type: 'sheet_row',
+          },
+          {
+            children: [{ children: [{ text: 'S1' }], type: 'sheet_cell' }],
+            type: 'sheet_row',
+          },
+        ],
+        type: 'sheet',
+      },
+    ],
+    plugins: [...BASE_PLUGINS, CustomSheetPlugin],
+  });
+  const customTracks = readEditorRowTracks(customSheetEditor, [0], 2);
+  assert.ok(customTracks !== undefined && customTracks.length === 2);
+  // Selection in named root 'notes' must not leak into main-root grid cell extraction.
+  const gridNotesView = createEditorView(gridMarksAndWindowEditor, {
+    root: 'notes',
+  });
+  gridNotesView.update((tx) => {
+    tx.selection.set(
+      SelectionApi.grid({
+        anchorCellPath: [0, 0, 0],
+        focusCellPath: [0, 0, 1],
+      })
+    );
+  });
+  assert.deepEqual(
+    gridMarksAndWindowEditor.read((s) => s.marks()),
+    { bold: true }
+  );
+  assert.deepEqual(
+    extractSelectionCellsForGrid(gridMarksAndWindowEditor, [0], undefined),
+    []
+  );
+  // Backward windowed grid selection with unmounted endpoints stays strictly row-major.
+  const tallGridValue: EditorDocumentValue = {
+    children: [
+      {
+        children: Array.from({ length: 10 }, (_, r) =>
+          rowNode([cellNode(`${r}:0`), cellNode(`${r}:1`), cellNode(`${r}:2`)])
+        ),
+        type: 'table',
+      },
+    ],
+  };
+  const compiledGridSchema = getCompiledEditorSchema(
+    createEditor({ initialValue: tallGridValue, plugins: [...BASE_PLUGINS] })
+  );
+  assert.ok(compiledGridSchema !== null);
+  const backwardWindowed = resolveGridSelectionInWindow(
+    compiledGridSchema,
+    SelectionApi.grid({
+      anchorCellPath: [0, 9, 2],
+      focusCellPath: [0, 0, 0],
+    }),
+    tallGridValue,
+    {
+      hasSpans: false,
+      mountedCols: [1],
+      mountedRows: [4, 5],
+    },
+    'main'
+  );
+  assert.ok(backwardWindowed !== null);
+  for (let i = 1; i < backwardWindowed.cellPaths.length; i += 1) {
+    assert.ok(
+      PathApi.compare(
+        backwardWindowed.cellPaths[i - 1],
+        backwardWindowed.cellPaths[i]
+      ) < 0,
+      `[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] Windowed cellPaths must stay strictly row-major: ${JSON.stringify(backwardWindowed.cellPaths)}`
+    );
+  }
+  assert.ok(PathApi.equals(backwardWindowed.cellPaths[0], [0, 0, 0]));
+  const lastWindowedCell = backwardWindowed.cellPaths.at(-1);
+  assert.ok(
+    lastWindowedCell !== undefined &&
+      PathApi.equals(lastWindowedCell, [0, 9, 2])
+  );
+  markReached('grid:named-root-marks-and-window-order');
 };
 
 // Law 4: Non-vacuous calibration checks (must-fail on corrupted observations)
@@ -1928,6 +2308,8 @@ const REQUIRED_WITNESSES = [
   'bookmark:cross-root-move-and-descendant-final-root',
   'bookmark:backward-node-and-reordered-paths',
   'bookmark:marks-frozen-and-collapsed-only',
+  'multi-range:named-root-update-and-marks',
+  'grid:named-root-marks-and-window-order',
 ] as const;
 
 const main = (): void => {

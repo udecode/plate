@@ -1,4 +1,146 @@
 import { type Path, PathApi } from '../interfaces/path';
+import { type Point, PointApi } from '../interfaces/point';
+import {
+  type EditorSelection,
+  SelectionApi,
+  type TextSelection,
+} from '../interfaces/selection';
+import { MAIN_ROOT_KEY } from '../internal/root-location';
+
+const normalizePointRoot = (
+  point: Point,
+  namedRoot: string | undefined
+): Point => {
+  if (namedRoot === undefined) {
+    if (point.root === undefined) return point;
+    const { root: _root, ...rest } = point;
+
+    return Object.freeze(rest);
+  }
+
+  return point.root === namedRoot
+    ? point
+    : Object.freeze({ ...point, root: namedRoot });
+};
+
+/**
+ * Exhaustively normalizes all 4 `EditorSelection` arms to `root` (stripping
+ * `root` for `MAIN_ROOT_KEY` and attaching `root` for named roots).
+ */
+export const normalizeSelectionRoot = <T extends EditorSelection>(
+  selection: T,
+  root: string
+): T => {
+  const namedRoot = root === MAIN_ROOT_KEY ? undefined : root;
+
+  switch (selection.kind) {
+    case 'node': {
+      return selection.root === namedRoot
+        ? selection
+        : (SelectionApi.nodes(selection.paths, {
+            anchorPath: selection.anchorPath,
+            focusPath: selection.focusPath,
+            mode: selection.mode,
+            ...(namedRoot === undefined ? {} : { root: namedRoot }),
+          }) as T);
+    }
+
+    case 'grid': {
+      return selection.root === namedRoot
+        ? selection
+        : (SelectionApi.grid({
+            anchorCellPath: selection.anchorCellPath,
+            focusCellPath: selection.focusCellPath,
+            ...(namedRoot === undefined ? {} : { root: namedRoot }),
+          }) as T);
+    }
+
+    case 'multi-range': {
+      let changed = false;
+      const ranges = selection.ranges.map((range) => {
+        const anchor = normalizePointRoot(range.anchor, namedRoot);
+        const focus = normalizePointRoot(range.focus, namedRoot);
+
+        if (anchor === range.anchor && focus === range.focus) {
+          return range;
+        }
+        changed = true;
+
+        return Object.freeze({ anchor, focus });
+      });
+
+      if (!changed) return selection;
+
+      return Object.freeze({
+        ...selection,
+        ranges: Object.freeze(ranges),
+      }) as T;
+    }
+
+    case 'text': {
+      const anchor = normalizePointRoot(selection.anchor, namedRoot);
+      const focus = normalizePointRoot(selection.focus, namedRoot);
+
+      if (anchor === selection.anchor && focus === selection.focus) {
+        return selection;
+      }
+
+      return Object.freeze({
+        ...selection,
+        anchor,
+        focus,
+      }) as T;
+    }
+
+    default: {
+      const _exhaustive: never = selection;
+
+      return _exhaustive;
+    }
+  }
+};
+
+const freezePoint = (point: Point): Point => {
+  const path = Object.isFrozen(point.path)
+    ? point.path
+    : Object.freeze([...point.path]);
+
+  return Object.isFrozen(point) && path === point.path
+    ? point
+    : Object.freeze({ ...point, path });
+};
+
+/**
+ * Updates a `TextSelection`'s mapped endpoints while enforcing the invariant
+ * that insertion `marks` only exist on collapsed text selections.
+ */
+export const withMappedTextSelection = (
+  selection: TextSelection,
+  anchor: Point,
+  focus: Point
+): TextSelection => {
+  const frozenAnchor = freezePoint(anchor);
+  const frozenFocus = freezePoint(focus);
+
+  if (
+    selection.marks !== undefined &&
+    !PointApi.equals(frozenAnchor, frozenFocus)
+  ) {
+    const { marks: _marks, ...rest } = selection;
+
+    return Object.freeze({
+      ...rest,
+      anchor: frozenAnchor,
+      focus: frozenFocus,
+    });
+  }
+
+  return Object.freeze({
+    ...selection,
+    anchor: frozenAnchor,
+    focus: frozenFocus,
+  });
+};
 
 /**
  * Picks the surviving entry index whose original index is closest to

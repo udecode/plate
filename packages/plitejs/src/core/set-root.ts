@@ -15,6 +15,7 @@ import type { DocumentIndex } from './change/document-index';
 import { isElementNode, isTextNode } from './change/tokens';
 import type { DocumentRead, InternalEditorSchemaApi } from './editor-schema';
 import { EditorRefusalError } from './refusal';
+import { normalizeSelectionRoot } from './selection-helpers';
 import { snapshotEditorJsonValue } from './value-codec';
 
 declare const settled: unique symbol;
@@ -497,37 +498,9 @@ export const storedCaret = (
   }
 
   const raw = caret.selection;
-  let nextSelection: SettledSelection;
-
-  if (SelectionApi.isNode(raw)) {
-    nextSelection = brand(
-      SelectionApi.nodes(raw.paths, {
-        anchorPath: raw.anchorPath,
-        focusPath: raw.focusPath,
-        mode: raw.mode,
-        ...(root === MAIN_ROOT_KEY ? {} : { root }),
-      })
-    );
-  } else if (RangeApi.isRange(raw)) {
-    const rooted = <TPoint extends { root?: string }>(point: TPoint) => {
-      const { root: _root, ...rest } = point;
-
-      return root === MAIN_ROOT_KEY ? rest : { ...rest, root };
-    };
-
-    nextSelection = brand(
-      snapshotEditorJsonValue(
-        {
-          ...raw,
-          anchor: rooted(raw.anchor),
-          focus: rooted(raw.focus),
-        },
-        'Editor value'
-      )
-    );
-  } else {
-    nextSelection = snapshotEditorJsonValue(raw, 'Editor value');
-  }
+  const nextSelection: SettledSelection = brand(
+    snapshotEditorJsonValue(normalizeSelectionRoot(raw, root), 'Editor value')
+  );
 
   if (
     previous &&

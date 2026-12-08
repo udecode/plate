@@ -917,16 +917,26 @@ export const syncEditableDOMSelectionToEditor = ({
     }
 
     // In Firefox, writing selection while rangeCount > 1 breaks multi-cell
-    // table selection.
-    if (domSelection.rangeCount <= 1) {
+    // table selection; still allow clearing when the model has no DOM range.
+    let wroteModelSelection = true;
+
+    if (
+      domSelection.rangeCount <= 1 ||
+      !selection ||
+      isModelOnlySelection(selection)
+    ) {
       try {
-        writeModelSelection();
+        wroteModelSelection = writeModelSelection();
       } catch {
         if (latestReapplyVersion !== undefined) {
           endEditableSelectionUpdate(state, latestReapplyVersion);
         }
         return false;
       }
+    }
+
+    if (!wroteModelSelection) {
+      return false;
     }
 
     if (!useAndroidReapply) {

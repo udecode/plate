@@ -39,6 +39,7 @@ import { mapV4Point } from '../core/change/v4/map-point';
 import { rebaseV4Changes } from '../core/change/v4/rebase';
 import type { V4Place, V4PropDelta, V4Step } from '../core/change/v4/types';
 import { parseScopedElementId } from '../core/reserved-element-id';
+import { withMappedTextSelection } from '../core/selection-helpers';
 import { mapSelectionThroughChange } from '../core/selection-protocol';
 import type { AnyEditor, EditorDocumentValue } from '../interfaces/editor';
 import type { Range } from '../interfaces/range';
@@ -782,11 +783,11 @@ export const mapTextSelectionViaV4 = (
     );
 
     if (anchor && focus) {
-      return {
-        ...selection,
-        anchor: { ...selection.anchor, ...anchor },
-        focus: { ...selection.focus, ...focus },
-      };
+      return withMappedTextSelection(
+        selection,
+        { ...selection.anchor, ...anchor },
+        { ...selection.focus, ...focus }
+      );
     }
   }
 

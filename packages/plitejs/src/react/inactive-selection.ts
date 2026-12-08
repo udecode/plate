@@ -1,5 +1,5 @@
 import { type NodeKey, PathApi, RangeApi } from '..';
-import { getEditorRuntime } from '../core/editor-runtime';
+import { getEditorRuntime, getEditorRuntimeRoot } from '../core/editor-runtime';
 import { isDOMNode } from '../dom';
 import { getFlatTreeParentElement } from '../dom/utils/dom';
 import type { DecorationSource } from './decoration-source';
@@ -261,10 +261,22 @@ export const createPliteInactiveSelectionDecorationSource = (
   store: PliteInactiveSelectionStore,
   id: string
 ): DecorationSource<unknown> => {
-  const getInputKey = () => {
+  const readInViewSelectionRange = () => {
     const selection = readRuntimeSelectionRange(editor);
 
     if (!selection || RangeApi.isCollapsed(selection)) return null;
+
+    if ((selection.anchor.root ?? 'main') !== getEditorRuntimeRoot(editor)) {
+      return null;
+    }
+
+    return selection;
+  };
+
+  const getInputKey = () => {
+    const selection = readInViewSelectionRange();
+
+    if (!selection) return null;
 
     return editorGetSnapshot(editor).index.keyAt(
       RangeApi.edges(selection)[0].path
@@ -272,7 +284,8 @@ export const createPliteInactiveSelectionDecorationSource = (
   };
 
   return Object.freeze({
-    [DECORATION_SOURCE_IDLE_CHECK]: () => !store.getSnapshot(),
+    [DECORATION_SOURCE_IDLE_CHECK]: () =>
+      !store.getSnapshot() || !readInViewSelectionRange(),
     id,
     observe: ({ refresh }) => {
       let previousInputKey = getInputKey();
@@ -308,9 +321,9 @@ export const createPliteInactiveSelectionDecorationSource = (
     read: ({ entry: [, path] }) => {
       if (!store.getSnapshot()) return [];
 
-      const selection = readRuntimeSelectionRange(editor);
+      const selection = readInViewSelectionRange();
 
-      if (!selection || RangeApi.isCollapsed(selection)) return [];
+      if (!selection) return [];
       if (!PathApi.equals(RangeApi.edges(selection)[0].path, path)) return [];
 
       return [

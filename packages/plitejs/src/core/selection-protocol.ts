@@ -45,6 +45,7 @@ import {
   matchCanonicalNodePath,
   pickNearestSurvivingIndex,
   resolveSurvivingNodeEndpoints,
+  withMappedTextSelection,
 } from './selection-helpers';
 import {
   carryCaret,
@@ -1185,11 +1186,11 @@ export const mapSelectionWithContext = (
         if (!focus) return null;
 
         return RangeApi.isCollapsed(selection)
-          ? Object.freeze({ ...selection, anchor: focus, focus })
-          : Object.freeze({ ...selection, ...range, focus });
+          ? withMappedTextSelection(selection, focus, focus)
+          : withMappedTextSelection(selection, range.anchor, focus);
       }
 
-      return Object.freeze({ ...selection, ...range });
+      return withMappedTextSelection(selection, range.anchor, range.focus);
     }
 
     default: {

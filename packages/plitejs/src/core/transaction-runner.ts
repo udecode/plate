@@ -363,6 +363,7 @@ import {
   EditorNoncanonicalChangeError,
   EditorSchemaValidationError,
 } from './schema-validation';
+import { normalizeSelectionRoot } from './selection-helpers';
 import {
   assertSelectionSupported,
   getSelectionRange,
@@ -2801,22 +2802,8 @@ export const asSelectionMotion = <T>(editor: Editor, run: () => T): T => {
 const normalizeDraftCaretSelection = (
   selection: SettledCaret['selection'],
   root: string
-): SettledCaret['selection'] => {
-  if (SelectionApi.isNode(selection)) {
-    const targetRoot = root === MAIN_ROOT_KEY ? undefined : root;
-
-    return selection.root === targetRoot
-      ? selection
-      : (SelectionApi.nodes(selection.paths, {
-          anchorPath: selection.anchorPath,
-          focusPath: selection.focusPath,
-          mode: selection.mode,
-          ...(targetRoot === undefined ? {} : { root: targetRoot }),
-        }) as SettledCaret['selection']);
-  }
-
-  return selection;
-};
+): SettledCaret['selection'] =>
+  selection ? normalizeSelectionRoot(selection, root) : selection;
 
 export const storeCaret = (editor: Editor, caret: SettledCaret) => {
   const context = getTransactionSpecContext(editor);

@@ -1359,6 +1359,10 @@ export const useEditableSelectionReconciler = ({
   const reconciledRuntime = useRef<EditableDOMRuntime | null>(null);
   const lastViewportSyncRef = useRef<{
     anchorMounted: boolean;
+    domAnchorNode: globalThis.Node | null;
+    domAnchorOffset: number;
+    domFocusNode: globalThis.Node | null;
+    domFocusOffset: number;
     focusMounted: boolean;
     hadCleanup: boolean;
     rootEl: HTMLElement | null;
@@ -1501,22 +1505,30 @@ export const useEditableSelectionReconciler = ({
         if (!anchorMounted && !focusMounted) {
           return undefined;
         }
-        if (
-          anchorMounted &&
-          focusMounted &&
-          domSelection.rangeCount > 0 &&
-          domSelection.anchorNode !== null &&
-          domSelection.focusNode !== null &&
-          containsShadowAware(
+        if (anchorMounted && focusMounted) {
+          const domEndpoints = readEditableDOMSelectionEndpoints(
             editorElementForActiveTarget,
-            domSelection.anchorNode
-          ) &&
-          containsShadowAware(
-            editorElementForActiveTarget,
-            domSelection.focusNode
-          )
-        ) {
-          return undefined;
+            domSelection
+          );
+
+          if (
+            domEndpoints.anchorNode !== null &&
+            domEndpoints.focusNode !== null &&
+            domEndpoints.anchorNode === prev.domAnchorNode &&
+            domEndpoints.anchorOffset === prev.domAnchorOffset &&
+            domEndpoints.focusNode === prev.domFocusNode &&
+            domEndpoints.focusOffset === prev.domFocusOffset &&
+            containsShadowAware(
+              editorElementForActiveTarget,
+              domEndpoints.anchorNode
+            ) &&
+            containsShadowAware(
+              editorElementForActiveTarget,
+              domEndpoints.focusNode
+            )
+          ) {
+            return undefined;
+          }
         }
       }
 
@@ -1533,7 +1545,7 @@ export const useEditableSelectionReconciler = ({
 
     let cleanup: (() => void) | undefined;
 
-    syncEditableDOMSelectionToEditor({
+    const synced = syncEditableDOMSelectionToEditor({
       editor,
       editorElement: editorElementForActiveTarget,
       options: {
@@ -1548,11 +1560,22 @@ export const useEditableSelectionReconciler = ({
       viewportBackedSelection,
     });
 
-    if (viewportSyncState) {
+    if (viewportSyncState && synced) {
+      const domEndpoints = readEditableDOMSelectionEndpoints(
+        editorElementForActiveTarget,
+        domSelection
+      );
+
       lastViewportSyncRef.current = {
         ...viewportSyncState,
+        domAnchorNode: domEndpoints.anchorNode,
+        domAnchorOffset: domEndpoints.anchorOffset,
+        domFocusNode: domEndpoints.focusNode,
+        domFocusOffset: domEndpoints.focusOffset,
         hadCleanup: Boolean(cleanup),
       };
+    } else if (viewportSyncState) {
+      lastViewportSyncRef.current = null;
     }
 
     return cleanup;

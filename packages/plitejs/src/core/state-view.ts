@@ -2177,6 +2177,112 @@ const equalMarkValue = (left: unknown, right: unknown): boolean => {
   );
 };
 
+const intersectTextMarksAtPaths = <V extends Value>(
+  editor: Editor<V>,
+  root: string,
+  paths: readonly Path[]
+): EditorMarks<V> =>
+  withEditorRootChildren(editor, root, () => {
+    let common: Record<string, unknown> | undefined;
+    let commonKeys: string[] = [];
+
+    for (const path of paths) {
+      for (const [text] of getNodes(editor as unknown as Editor, {
+        at: path,
+        match: NodeApi.isText,
+      })) {
+        if (!common) {
+          common = { ...text };
+          delete common.text;
+          commonKeys = Object.keys(common);
+          if (commonKeys.length === 0) {
+            return {};
+          }
+          continue;
+        }
+
+        let remaining = 0;
+
+        for (const key of commonKeys) {
+          if (
+            Object.hasOwn(text, key) &&
+            equalMarkValue(common[key], text[key])
+          ) {
+            commonKeys[remaining] = key;
+            remaining += 1;
+          } else {
+            delete common[key];
+          }
+        }
+
+        commonKeys.length = remaining;
+        if (remaining === 0) {
+          return {};
+        }
+      }
+    }
+
+    if (!common) return {};
+
+    // Dependent package configs preserve the generic mark projection even
+    // when the root type-aware lint sees the assertion as redundant.
+    // oxlint-disable-next-line typescript/no-unnecessary-type-assertion
+    return common as EditorMarks<V>;
+  });
+
+const readCollapsedPointMarks = <V extends Value>(
+  editor: Editor<V>,
+  anchor: Point,
+  fallbackRoot: string
+): Record<string, unknown> | null => {
+  const { path } = anchor;
+
+  if (!getEditorRuntime(editor).hasPath(path)) {
+    return null;
+  }
+
+  const [node] = getEditorRuntime(editor).leaf(path);
+  const { text, ...nodeProperties } = node;
+  const rest: Record<string, unknown> = { ...nodeProperties };
+
+  if (anchor.offset === node.text.length) {
+    const rootName = anchor.root ?? fallbackRoot;
+    const schemaApi = getEditorSchema(editor);
+
+    for (const key of Object.keys(rest)) {
+      const property = schemaApi.getTextPropertyAt(key, path, rootName);
+
+      if (property && !expandsAtEnd(textPropertyExpandOf(property.lifecycle))) {
+        delete rest[key];
+      }
+    }
+    const nextPath = PathApi.next(path);
+
+    if (getEditorRuntime(editor).hasPath(nextPath)) {
+      const nextNode = NodeApi.get(editor, nextPath);
+
+      if (TextApi.isText(nextNode) && nextNode.text !== '') {
+        const { text: _nextText, ...nextProps } = nextNode;
+
+        for (const [key, value] of Object.entries(nextProps)) {
+          if (Object.hasOwn(rest, key)) continue;
+          const property = schemaApi.getTextPropertyAt(key, nextPath, rootName);
+
+          if (
+            property &&
+            expandsAtStart(textPropertyExpandOf(property.lifecycle)) &&
+            property.role !== 'metadata'
+          ) {
+            rest[key] = value;
+          }
+        }
+      }
+    }
+  }
+
+  return rest;
+};
+
 export const getSelectionMarks = <V extends Value>(
   editor: Editor<V>
 ): EditorMarks<V> | null => {
@@ -2194,57 +2300,119 @@ export const getSelectionMarks = <V extends Value>(
   }
 
   if (SelectionApi.isNode(selection)) {
-    return withEditorRootChildren(
+    return intersectTextMarksAtPaths(
       editor,
       selection.root ?? MAIN_ROOT_KEY,
-      () => {
-        let common: Record<string, unknown> | undefined;
-        let commonKeys: string[] = [];
+      selection.paths
+    );
+  }
 
-        for (const path of selection.paths) {
-          for (const [text] of getNodes(editor as unknown as Editor, {
-            at: path,
-            match: NodeApi.isText,
-          })) {
-            if (!common) {
-              common = { ...text };
-              delete common.text;
-              commonKeys = Object.keys(common);
-              if (commonKeys.length === 0) {
-                return {};
-              }
-              continue;
-            }
+  if (SelectionApi.isGrid(selection)) {
+    const root = selection.root ?? getCurrentSelectionRoot(editor);
+    const resolved = getSelectionGrid(
+      editor,
+      selection,
+      getEditorDocumentValue(editor),
+      root
+    );
 
-            let remaining = 0;
+    if (!resolved) {
+      return null;
+    }
 
-            for (const key of commonKeys) {
-              if (
-                Object.hasOwn(text, key) &&
-                equalMarkValue(common[key], text[key])
-              ) {
-                commonKeys[remaining] = key;
-                remaining += 1;
-              } else {
-                delete common[key];
-              }
-            }
+    return intersectTextMarksAtPaths(editor, root, resolved.cellPaths);
+  }
 
-            commonKeys.length = remaining;
-            if (remaining === 0) {
-              return {};
-            }
+  if (SelectionApi.isMultiRange(selection)) {
+    const root =
+      SelectionApi.root(selection) ?? getCurrentSelectionRoot(editor);
+
+    return withEditorRootChildren(editor, root, () => {
+      let common: Record<string, unknown> | undefined;
+      let commonKeys: string[] = [];
+
+      const intersectRecord = (record: Record<string, unknown>): boolean => {
+        if (!common) {
+          common = { ...record };
+          commonKeys = Object.keys(common);
+
+          return commonKeys.length > 0;
+        }
+
+        let remaining = 0;
+
+        for (const key of commonKeys) {
+          if (
+            Object.hasOwn(record, key) &&
+            equalMarkValue(common[key], record[key])
+          ) {
+            commonKeys[remaining] = key;
+            remaining += 1;
+          } else {
+            delete common[key];
           }
         }
 
-        if (!common) return {};
+        commonKeys.length = remaining;
 
-        // Dependent package configs preserve the generic mark projection even
-        // when the root type-aware lint sees the assertion as redundant.
-        // oxlint-disable-next-line typescript/no-unnecessary-type-assertion
-        return common as EditorMarks<V>;
+        return remaining > 0;
+      };
+
+      for (const range of selection.ranges) {
+        if (RangeApi.isExpanded(range)) {
+          const [rawStart, end] = RangeApi.edges(range);
+          let start = rawStart;
+          const startEnd = readPointEdge(editor, start.path, 'end');
+
+          if (startEnd && PointApi.equals(start, startEnd)) {
+            const after = getEditorRuntime(editor).after(start);
+
+            if (after) {
+              start = after;
+            }
+          }
+
+          for (const [textNode, textPath] of getNodes(
+            editor as unknown as Editor,
+            {
+              at: { anchor: start, focus: end },
+              match: NodeApi.isText,
+            }
+          )) {
+            if (
+              end.offset === 0 &&
+              PathApi.equals(textPath, end.path) &&
+              !PathApi.equals(start.path, end.path)
+            ) {
+              continue;
+            }
+            const { text: _text, ...record } = textNode;
+
+            if (!intersectRecord(record)) {
+              return {};
+            }
+          }
+        } else {
+          const collapsedMarks = readCollapsedPointMarks(
+            editor,
+            range.focus,
+            root
+          );
+
+          if (!collapsedMarks) {
+            continue;
+          }
+          if (!intersectRecord(collapsedMarks)) {
+            return {};
+          }
+        }
       }
-    );
+
+      if (!common) return {};
+
+      // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- [P0 behavior-boundary] This restores the caller's generic text-mark shape after runtime NodeApi narrowing.
+      return common as EditorMarks<V>;
+    });
   }
 
   if (!RangeApi.isRange(selection)) {
@@ -2285,60 +2453,18 @@ export const getSelectionMarks = <V extends Value>(
       return {};
     }
 
-    const { path } = anchor;
+    const collapsedMarks = readCollapsedPointMarks(
+      editor,
+      anchor,
+      getCurrentSelectionRoot(editor)
+    );
 
-    if (!getEditorRuntime(editor).hasPath(path)) {
+    if (!collapsedMarks) {
       return null;
     }
 
-    const [node] = getEditorRuntime(editor).leaf(path);
-    const { text, ...nodeProperties } = node;
-    const rest: Record<string, unknown> = { ...nodeProperties };
-
-    if (anchor.offset === node.text.length) {
-      const rootName = anchor.root ?? getCurrentSelectionRoot(editor);
-      const schemaApi = getEditorSchema(editor);
-
-      for (const key of Object.keys(rest)) {
-        const property = schemaApi.getTextPropertyAt(key, path, rootName);
-
-        if (
-          property &&
-          !expandsAtEnd(textPropertyExpandOf(property.lifecycle))
-        ) {
-          delete rest[key];
-        }
-      }
-      const nextPath = PathApi.next(path);
-
-      if (getEditorRuntime(editor).hasPath(nextPath)) {
-        const nextNode = NodeApi.get(editor, nextPath);
-
-        if (TextApi.isText(nextNode) && nextNode.text !== '') {
-          const { text: _nextText, ...nextProps } = nextNode;
-
-          for (const [key, value] of Object.entries(nextProps)) {
-            if (Object.hasOwn(rest, key)) continue;
-            const property = schemaApi.getTextPropertyAt(
-              key,
-              nextPath,
-              rootName
-            );
-
-            if (
-              property &&
-              expandsAtStart(textPropertyExpandOf(property.lifecycle)) &&
-              property.role !== 'metadata'
-            ) {
-              rest[key] = value;
-            }
-          }
-        }
-      }
-    }
-
     // oxlint-disable-next-line typescript/no-unnecessary-type-assertion -- [P0 behavior-boundary] This restores the caller's generic text-mark shape after property filtering.
-    return rest as EditorMarks<V>;
+    return collapsedMarks as EditorMarks<V>;
   });
 };
 

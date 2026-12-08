@@ -12,7 +12,6 @@ import { type Path, PathApi } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import {
-  type MultiRangeSelection,
   type NodeSelectionMode,
   type Selection,
   type SelectionAssociation,
@@ -52,6 +51,7 @@ import {
 } from './public-state';
 import {
   matchCanonicalNodePath,
+  normalizeSelectionRoot,
   pickNearestSurvivingIndex,
   resolveSurvivingNodeEndpoints,
 } from './selection-helpers';
@@ -1399,47 +1399,6 @@ export const rootChildrenOf =
   (): readonly Descendant[] =>
     readDocumentRootChildren(value(), root) ?? [];
 
-const rooted = (selection: Selection, root: string): Selection => {
-  const named = toPublicRoot(root);
-
-  if (!named || !selection) return selection;
-
-  switch (selection.kind) {
-    case 'node':
-    case 'grid': {
-      return { ...selection, root: named };
-    }
-
-    case 'multi-range': {
-      return Object.freeze({
-        ...selection,
-        ranges: Object.freeze(
-          selection.ranges.map((range) =>
-            Object.freeze({
-              anchor: { ...range.anchor, root: named },
-              focus: { ...range.focus, root: named },
-            })
-          )
-        ) as MultiRangeSelection['ranges'],
-      });
-    }
-
-    case 'text': {
-      return {
-        ...selection,
-        anchor: { ...selection.anchor, root: named },
-        focus: { ...selection.focus, root: named },
-      };
-    }
-
-    default: {
-      const _exhaustive: never = selection;
-
-      return _exhaustive;
-    }
-  }
-};
-
 export const resolveParkedCaret = (view: Editor): Selection => {
   const owner = getEditorRuntimeOwner(view);
   const presentation = getOwnViewPresentation(view);
@@ -1450,9 +1409,11 @@ export const resolveParkedCaret = (view: Editor): Selection => {
 
   if (!bookmark) return null;
 
+  const resolved = resolveBookmark(committedLens(owner, root), bookmark);
+
   return projectSelectionToView(
     view,
-    rooted(resolveBookmark(committedLens(owner, root), bookmark), root),
+    resolved ? normalizeSelectionRoot(resolved, root) : null,
     root
   );
 };
@@ -1508,7 +1469,11 @@ export const keepBookmark = (
     storedSelection,
     root,
     carets.generation,
-    committedLens(owner, root)
+    committedLens(owner, root),
+    nodeFallbackPoint(
+      rootChildrenOf(() => getEditorDocumentValue(owner), root),
+      storedSelection
+    )
   );
 
   if (!bookmark) return null;
@@ -1539,7 +1504,7 @@ export const resolveLiveCaret = (view: Editor): Selection => {
 
   return projectSelectionToView(
     view,
-    rooted(liveSelection, liveRoot),
+    liveSelection ? normalizeSelectionRoot(liveSelection, liveRoot) : null,
     liveRoot
   );
 };

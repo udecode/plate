@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { type NodeKey, type Path, PathApi, SelectionApi } from '../..';
+import { getEditorRuntimeRoot } from '../../core/editor-runtime';
 import type {
   GridCellCoord,
   GridCellSpan,
@@ -11,6 +12,13 @@ import type {
 } from '../../core/grid-window-map';
 import type { AnyEditor } from '../../interfaces/editor';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
+import {
+  resolveAstCellRangeForLogicalCols,
+  resolveAstRowFromLayout,
+  resolveGridRowLayout,
+  resolveLogicalColForAstCell,
+  resolveLogicalRowFromLayout,
+} from './grid-window-ast.internal';
 
 export const sameCell = (
   left: GridCellCoord | null | undefined,
@@ -93,87 +101,6 @@ export const readScrollerOriginOffset = (
   };
 };
 
-const readPositiveSpanProp = (
-  node: unknown,
-  keys: readonly string[]
-): number => {
-  if (!node || typeof node !== 'object') return 1;
-  const record = node as Record<string, unknown>;
-
-  for (const key of keys) {
-    const val = record[key];
-
-    if (typeof val === 'number' && Number.isInteger(val) && val > 1) {
-      return val;
-    }
-  }
-
-  return 1;
-};
-
-const isOccupiedByAboveSpan = (
-  activeSpans: readonly GridCellSpan[],
-  row: number,
-  col: number
-): boolean => {
-  for (const s of activeSpans) {
-    if (
-      s.row < row &&
-      row < s.row + s.rowSpan &&
-      col >= s.col &&
-      col < s.col + s.colSpan
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
-const resolveLogicalColForAstCell = (
-  editor: AnyEditor,
-  gridPath: Path,
-  rowAstIndex: number,
-  cellAstIndex: number,
-  spans: readonly GridCellSpan[] | undefined
-): number => {
-  const activeSpans = spans ?? [];
-  const rowNode = editor.read((state) => {
-    const grid = state.nodes.get([...gridPath, rowAstIndex]);
-
-    return grid && 'children' in grid ? grid : null;
-  });
-
-  if (!rowNode || !Array.isArray(rowNode.children)) {
-    return cellAstIndex;
-  }
-
-  let logicalCol = 0;
-
-  for (let i = 0; i <= cellAstIndex && i < rowNode.children.length; i += 1) {
-    while (isOccupiedByAboveSpan(activeSpans, rowAstIndex, logicalCol)) {
-      logicalCol += 1;
-    }
-    if (i === cellAstIndex) {
-      return logicalCol;
-    }
-    const cellNode = rowNode.children[i];
-    let cellColSpan = readPositiveSpanProp(cellNode, ['colSpan', 'colspan']);
-
-    if (cellColSpan === 1 && activeSpans.length > 0) {
-      for (const s of activeSpans) {
-        if (s.row === rowAstIndex && s.col === logicalCol && s.colSpan > 1) {
-          cellColSpan = s.colSpan;
-          break;
-        }
-      }
-    }
-    logicalCol += cellColSpan;
-  }
-
-  return logicalCol;
-};
-
 export const extractSelectionCellsForGrid = (
   editor: AnyEditor | null | undefined,
   gridPath: Path | null | undefined,
@@ -185,23 +112,35 @@ export const extractSelectionCellsForGrid = (
 
   if (!selection) return [];
 
+  const viewRoot = getEditorRuntimeRoot(editor);
+
+  if ((SelectionApi.root(selection) ?? 'main') !== viewRoot) {
+    return [];
+  }
+
+  const rowLayout = resolveGridRowLayout(editor, gridPath);
   const cells: GridCellCoord[] = [];
   const pushCellPath = (path: Path | undefined) => {
     if (!path || path.length < gridPath.length + 2) return;
     if (!PathApi.isDescendant(path, gridPath)) return;
-    const row = path[gridPath.length];
+    const rowAstIndex = path[gridPath.length];
     const cellAstIndex = path[gridPath.length + 1];
 
-    if (typeof row === 'number' && typeof cellAstIndex === 'number') {
+    if (typeof rowAstIndex === 'number' && typeof cellAstIndex === 'number') {
+      const logicalRow = resolveLogicalRowFromLayout(rowLayout, rowAstIndex);
+
+      if (logicalRow === null) return;
+
       const col = resolveLogicalColForAstCell(
         editor,
         gridPath,
-        row,
+        rowAstIndex,
+        logicalRow,
         cellAstIndex,
         spans
       );
 
-      cells.push({ col, row });
+      cells.push({ col, row: logicalRow });
     }
   };
 
@@ -225,62 +164,6 @@ export const extractSelectionCellsForGrid = (
   return cells;
 };
 
-const resolveAstCellRangeForLogicalCols = (
-  editor: AnyEditor | null | undefined,
-  gridPath: Path,
-  rowAstIndex: number,
-  colStart: number,
-  colEnd: number,
-  spans: readonly GridCellSpan[] | undefined
-): Readonly<{ endAstCol: number; startAstCol: number }> | null => {
-  if (!editor) {
-    return { endAstCol: colEnd, startAstCol: colStart };
-  }
-  const activeSpans = spans ?? [];
-  const rowNode = editor.read((state) => {
-    const node = state.nodes.get([...gridPath, rowAstIndex]);
-
-    return node && 'children' in node ? node : null;
-  });
-
-  if (!rowNode || !Array.isArray(rowNode.children)) {
-    return { endAstCol: colEnd, startAstCol: colStart };
-  }
-
-  let logicalCol = 0;
-  let startAstCol = -1;
-  let endAstCol = -1;
-
-  for (let i = 0; i < rowNode.children.length; i += 1) {
-    while (isOccupiedByAboveSpan(activeSpans, rowAstIndex, logicalCol)) {
-      logicalCol += 1;
-    }
-    const cellNode = rowNode.children[i];
-    let cellColSpan = readPositiveSpanProp(cellNode, ['colSpan', 'colspan']);
-
-    if (cellColSpan === 1 && activeSpans.length > 0) {
-      for (const s of activeSpans) {
-        if (s.row === rowAstIndex && s.col === logicalCol && s.colSpan > 1) {
-          cellColSpan = s.colSpan;
-          break;
-        }
-      }
-    }
-
-    const cellEnd = logicalCol + cellColSpan - 1;
-
-    if (cellEnd >= colStart && logicalCol <= colEnd) {
-      if (startAstCol === -1) startAstCol = i;
-      endAstCol = i;
-    }
-    logicalCol += cellColSpan;
-  }
-
-  return startAstCol >= 0 && endAstCol >= startAstCol
-    ? { endAstCol, startAstCol }
-    : null;
-};
-
 export const readEditorRowTracks = (
   editor: AnyEditor | null | undefined,
   gridPath: Path | null | undefined,
@@ -290,22 +173,46 @@ export const readEditorRowTracks = (
     return undefined;
   }
 
+  const layout = resolveGridRowLayout(editor, gridPath);
+
   return editor.read((state) => {
-    const gridNode = state.nodes.get(gridPath);
+    const gridNode = layout?.gridNode ?? state.nodes.get(gridPath)?.[0];
 
     if (
       !gridNode ||
       !('children' in gridNode) ||
-      !Array.isArray(gridNode.children) ||
-      gridNode.children.length !== rowCount
+      !Array.isArray(gridNode.children)
     ) {
+      return undefined;
+    }
+
+    if (!layout || layout.schemaAllowsOnlyRows) {
+      if (gridNode.children.length !== rowCount) {
+        return undefined;
+      }
+
+      const tracks = new Array<GridTrackInput>(rowCount);
+
+      for (let r = 0; r < rowCount; r += 1) {
+        const key = state.key([...gridPath, r]);
+
+        if (!key) return undefined;
+        tracks[r] = { key };
+      }
+
+      return tracks;
+    }
+
+    const astRows = layout.rowIndexMap?.logicalToAst;
+
+    if (!astRows || astRows.length !== rowCount) {
       return undefined;
     }
 
     const tracks = new Array<GridTrackInput>(rowCount);
 
     for (let r = 0; r < rowCount; r += 1) {
-      const key = state.key([...gridPath, r]);
+      const key = state.key([...gridPath, astRows[r]]);
 
       if (!key) return undefined;
       tracks[r] = { key };
@@ -546,11 +453,18 @@ export const registerGridCoverageBoundaries = (params: {
     spansRef,
   } = params;
   const cleanups: Array<() => void> = [];
+  const rowLayout = editor ? resolveGridRowLayout(editor, gridPath) : null;
 
   for (const range of snapshot.missingRowRanges) {
     const boundaryId = `${boundaryPrefix}:rows:${range.start}-${range.end}`;
     const anchorKey = mapState.rowKeyAt(range.start);
     const focusKey = mapState.rowKeyAt(range.end);
+    const startAstRow = editor
+      ? (resolveAstRowFromLayout(rowLayout, range.start) ?? range.start)
+      : range.start;
+    const endAstRow = editor
+      ? (resolveAstRowFromLayout(rowLayout, range.end) ?? range.end)
+      : range.end;
 
     cleanups.push(
       coverage.registerBoundary({
@@ -559,8 +473,8 @@ export const registerGridCoverageBoundaries = (params: {
         copyPolicy: 'model',
         coveredPathRanges: [
           {
-            anchor: [...gridPath, range.start] as Path,
-            focus: [...gridPath, range.end] as Path,
+            anchor: [...gridPath, startAstRow] as Path,
+            focus: [...gridPath, endAstRow] as Path,
           },
         ],
         coveredRuntimeRanges:
@@ -580,11 +494,18 @@ export const registerGridCoverageBoundaries = (params: {
       const boundaryId = `${boundaryPrefix}:cols:${colRange.start}-${colRange.end}`;
       const coveredPathRanges: Array<{ anchor: Path; focus: Path }> = [];
 
-      for (const rowIdx of snapshot.mountedRows) {
+      for (const logicalRow of snapshot.mountedRows) {
+        const rowAstIndex = editor
+          ? resolveAstRowFromLayout(rowLayout, logicalRow)
+          : logicalRow;
+
+        if (rowAstIndex === null) continue;
+
         const astRange = resolveAstCellRangeForLogicalCols(
           editor,
           gridPath,
-          rowIdx,
+          rowAstIndex,
+          logicalRow,
           colRange.start,
           colRange.end,
           spansRef.current
@@ -592,8 +513,8 @@ export const registerGridCoverageBoundaries = (params: {
 
         if (astRange) {
           coveredPathRanges.push({
-            anchor: [...gridPath, rowIdx, astRange.startAstCol] as Path,
-            focus: [...gridPath, rowIdx, astRange.endAstCol] as Path,
+            anchor: [...gridPath, rowAstIndex, astRange.startAstCol] as Path,
+            focus: [...gridPath, rowAstIndex, astRange.endAstCol] as Path,
           });
         }
       }
@@ -624,11 +545,15 @@ export const registerGridCoverageBoundaries = (params: {
         return false;
       }
       const range = matOptions?.range;
-      const targetPath =
+      const rawTargetPath =
         matOptions?.rangeRole === 'focus'
           ? (range?.focus.path ?? range?.anchor.path)
           : (range?.anchor.path ?? range?.focus.path);
-      const row =
+      const targetPath =
+        rawTargetPath && PathApi.isDescendant(rawTargetPath, gridPath)
+          ? rawTargetPath
+          : undefined;
+      const rawRowAstIndex =
         targetPath && targetPath.length > gridPath.length
           ? targetPath[gridPath.length]
           : boundary.coveredPathRanges[0]?.anchor[gridPath.length];
@@ -637,14 +562,25 @@ export const registerGridCoverageBoundaries = (params: {
           ? targetPath[gridPath.length + 1]
           : boundary.coveredPathRanges[0]?.anchor[gridPath.length + 1];
 
-      if (typeof row !== 'number') return false;
+      if (typeof rawRowAstIndex !== 'number') return false;
+
+      const currentRowLayout = editor
+        ? resolveGridRowLayout(editor, gridPath)
+        : null;
+      const logicalRow = editor
+        ? resolveLogicalRowFromLayout(currentRowLayout, rawRowAstIndex)
+        : rawRowAstIndex;
+
+      if (logicalRow === null) return false;
+
       const safeCol =
         typeof rawCol === 'number'
-          ? editor && targetPath && targetPath.length > gridPath.length + 1
+          ? editor
             ? resolveLogicalColForAstCell(
                 editor,
                 gridPath,
-                row,
+                rawRowAstIndex,
+                logicalRow,
                 rawCol,
                 spansRef.current
               )
@@ -653,11 +589,13 @@ export const registerGridCoverageBoundaries = (params: {
 
       editableRuntime?.claimReactCommit();
       setPromotedCells((prev) =>
-        prev.length === 1 && prev[0].row === row && prev[0].col === safeCol
+        prev.length === 1 &&
+        prev[0].row === logicalRow &&
+        prev[0].col === safeCol
           ? prev
-          : [{ col: safeCol, row }]
+          : [{ col: safeCol, row: logicalRow }]
       );
-      scrollToCell(row, safeCol, 'center');
+      scrollToCell(logicalRow, safeCol, 'center');
 
       return true;
     }

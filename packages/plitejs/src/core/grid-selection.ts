@@ -600,6 +600,7 @@ export const resolveGridSelectionInWindow = (
           }
 
           if (uniformWindow && cellPaths.length > 0) {
+            cellPaths.sort(PathApi.compare);
             const first = cellPaths[0];
             const frozenCellPaths: readonly [Path, ...Path[]] = Object.freeze([
               first,

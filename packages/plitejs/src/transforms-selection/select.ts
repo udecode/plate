@@ -3,6 +3,7 @@ import {
   getCurrentSelectionRoot,
   getEditorUpdateRoot,
 } from '../core/public-state';
+import { normalizeSelectionRoot } from '../core/selection-helpers';
 import { type Location, LocationApi, SelectionApi } from '../interfaces';
 import { range as editorRange } from '../interfaces/editor';
 import type { SelectionMutationMethods } from '../interfaces/transforms/selection';
@@ -53,16 +54,7 @@ export const select: SelectionMutationMethods['select'] = (editor, target) => {
       getEditorUpdateRoot(editor) ??
       getCurrentSelectionRoot(editor);
 
-    writeSelection(
-      editor,
-      SelectionApi.nodes(target.paths, {
-        anchorPath: target.anchorPath,
-        focusPath: target.focusPath,
-        mode: target.mode,
-        ...(root === 'main' ? {} : { root }),
-      }),
-      root
-    );
+    writeSelection(editor, normalizeSelectionRoot(target, root), root);
     return;
   }
 
@@ -72,15 +64,7 @@ export const select: SelectionMutationMethods['select'] = (editor, target) => {
       getEditorUpdateRoot(editor) ??
       getCurrentSelectionRoot(editor);
 
-    writeSelection(
-      editor,
-      SelectionApi.grid({
-        anchorCellPath: target.anchorCellPath,
-        focusCellPath: target.focusCellPath,
-        ...(root === 'main' ? {} : { root }),
-      }),
-      root
-    );
+    writeSelection(editor, normalizeSelectionRoot(target, root), root);
     return;
   }
 
@@ -90,7 +74,7 @@ export const select: SelectionMutationMethods['select'] = (editor, target) => {
       getEditorUpdateRoot(editor) ??
       getCurrentSelectionRoot(editor);
 
-    writeSelection(editor, target, root);
+    writeSelection(editor, normalizeSelectionRoot(target, root), root);
     return;
   }
 
