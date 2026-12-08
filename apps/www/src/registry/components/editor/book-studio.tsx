@@ -1110,25 +1110,247 @@ function cloneBookPage(source: MirrorSource, slice: BookPageSlice) {
   return clones;
 }
 
-/** Puts the caret under a viewport point once the live page has moved there. */
-function placeCaretAtPoint(
-  editor: PlateEditor,
-  editable: HTMLElement,
+function comparePoints(a: Point, b: Point): number {
+  const len = Math.min(a.path.length, b.path.length);
+
+  for (let i = 0; i < len; i += 1) {
+    const diff = (a.path[i] ?? 0) - (b.path[i] ?? 0);
+
+    if (diff !== 0) return diff;
+  }
+  if (a.path.length !== b.path.length) return a.path.length - b.path.length;
+
+  return a.offset - b.offset;
+}
+
+function blockCharOffset(block: Element, point: Point): number {
+  let total = 0;
+  const leafIndex = point.path[1] ?? 0;
+
+  for (let i = 0; i < block.children.length; i += 1) {
+    const child = block.children[i];
+    const text =
+      child && 'text' in child && typeof child.text === 'string'
+        ? child.text
+        : '';
+
+    if (i === leafIndex) return total + Math.min(point.offset, text.length);
+    total += text.length;
+  }
+
+  return total;
+}
+
+function createBlockDomRange(
+  blockEl: HTMLElement,
+  startChar: number,
+  endChar: number
+): globalThis.Range | null {
+  const walker = blockEl.ownerDocument.createTreeWalker(
+    blockEl,
+    NodeFilter.SHOW_TEXT
+  );
+  let consumed = 0;
+  let startNode: Text | null = null;
+  let startOffset = 0;
+  let endNode: Text | null = null;
+  let endOffset = 0;
+  let current = walker.nextNode() as Text | null;
+
+  while (current) {
+    const len = current.data.length;
+    const nextConsumed = consumed + len;
+
+    if (!startNode && startChar <= nextConsumed) {
+      startNode = current;
+      startOffset = Math.max(0, startChar - consumed);
+    }
+    if (endChar <= nextConsumed) {
+      endNode = current;
+      endOffset = Math.max(0, endChar - consumed);
+      break;
+    }
+    consumed = nextConsumed;
+    current = walker.nextNode() as Text | null;
+  }
+
+  if (!startNode) return null;
+  if (!endNode) {
+    endNode = startNode;
+    endOffset = startNode.data.length;
+  }
+  const range = blockEl.ownerDocument.createRange();
+
+  range.setStart(startNode, startOffset);
+  range.setEnd(endNode, endOffset);
+
+  return range;
+}
+
+function expandWordOffsets(text: string, offset: number): [number, number] {
+  if (text.length === 0) return [0, 0];
+  const clamped = Math.min(Math.max(0, offset), text.length - 1);
+  const isWord = (ch: string) => /[\p{L}\p{N}_’']/u.test(ch);
+
+  if (!isWord(text[clamped] ?? '')) {
+    return [clamped, Math.min(text.length, clamped + 1)];
+  }
+  let start = clamped;
+  let end = clamped + 1;
+
+  while (start > 0 && isWord(text[start - 1] ?? '')) start -= 1;
+  while (end < text.length && isWord(text[end] ?? '')) end += 1;
+
+  return [start, end];
+}
+
+function caretDomPositionFromPoint(
+  doc: Document,
   x: number,
   y: number
-) {
-  const target = editable.ownerDocument.elementFromPoint(x, y);
-  const range =
-    target && editable.contains(target)
-      ? editor.api.dom.resolveEventRange({ clientX: x, clientY: y, target })
-      : null;
+): { node: Node; offset: number } | null {
+  const caretPosFn = Reflect.get(doc, 'caretPositionFromPoint') as
+    | ((px: number, py: number) => { offset: number; offsetNode: Node } | null)
+    | undefined;
 
-  if (range) {
-    editor.update((tx) => {
-      tx.selection.set(range);
-    });
+  if (typeof caretPosFn === 'function') {
+    const pos = caretPosFn.call(doc, x, y);
+
+    if (pos) return { node: pos.offsetNode, offset: pos.offset };
   }
-  editor.api.dom.focus();
+  const caretRangeFn = Reflect.get(doc, 'caretRangeFromPoint') as
+    | ((px: number, py: number) => globalThis.Range | null)
+    | undefined;
+
+  if (typeof caretRangeFn === 'function') {
+    const range = caretRangeFn.call(doc, x, y);
+
+    if (range) return { node: range.startContainer, offset: range.startOffset };
+  }
+
+  return null;
+}
+
+/** Maps any viewport coordinate inside a live or mirrored page to an exact Plate Point. */
+function resolvePointInBlocksContainer(
+  editor: PlateEditor,
+  container: HTMLElement,
+  clientX: number,
+  clientY: number,
+  visibleBounds?: DOMRect
+): Point | null {
+  const blocks = Array.from(container.children).filter(
+    (child): child is HTMLElement => {
+      if (
+        !(child instanceof HTMLElement) ||
+        child.dataset.editorNode !== 'element'
+      ) {
+        return false;
+      }
+      if (!visibleBounds) return true;
+      const rect = child.getBoundingClientRect();
+
+      return (
+        rect.bottom > visibleBounds.top + 2 &&
+        rect.top < visibleBounds.bottom - 2
+      );
+    }
+  );
+
+  const firstBlock = blocks[0];
+
+  if (!firstBlock) return null;
+
+  let bestBlock = firstBlock;
+  let bestRect = bestBlock.getBoundingClientRect();
+  let bestDist = Number.POSITIVE_INFINITY;
+
+  for (const block of blocks) {
+    const rect = block.getBoundingClientRect();
+    const dist =
+      clientY < rect.top
+        ? rect.top - clientY
+        : clientY > rect.bottom
+          ? clientY - rect.bottom
+          : 0;
+
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestBlock = block;
+      bestRect = rect;
+      if (dist === 0) break;
+    }
+  }
+
+  const nodeKey = bestBlock.dataset.editorNodeKey;
+  const path = nodeKey
+    ? editor.read.nodes.path(
+        nodeKey as Parameters<PlateEditor['read']['nodes']['path']>[0]
+      )
+    : null;
+  const blockIndex = path?.[0];
+
+  if (typeof blockIndex !== 'number') return null;
+
+  const modelBlock = valueChildren(editor.read.value())[blockIndex];
+
+  if (!modelBlock || !ElementApi.isElement(modelBlock)) return null;
+
+  const plainText = extractNodePlainText(modelBlock);
+
+  if (clientY < bestRect.top - 4 && bestBlock === blocks[0]) {
+    return blockPoint(modelBlock, blockIndex, 0);
+  }
+  if (clientY > bestRect.bottom + 4 && bestBlock === blocks.at(-1)) {
+    return blockPoint(modelBlock, blockIndex, plainText.length);
+  }
+
+  const clampedX = Math.min(
+    Math.max(clientX, bestRect.left + 1),
+    Math.max(bestRect.left + 1, bestRect.right - 1)
+  );
+  const clampedY = Math.min(
+    Math.max(clientY, bestRect.top + 2),
+    Math.max(bestRect.top + 2, bestRect.bottom - 2)
+  );
+  const pos = caretDomPositionFromPoint(
+    container.ownerDocument,
+    clampedX,
+    clampedY
+  );
+
+  let charOffset = 0;
+
+  if (pos && bestBlock.contains(pos.node)) {
+    const walker = container.ownerDocument.createTreeWalker(
+      bestBlock,
+      NodeFilter.SHOW_TEXT
+    );
+    let current = walker.nextNode() as Text | null;
+    let found = false;
+
+    while (current) {
+      if (current === pos.node) {
+        charOffset += Math.min(pos.offset, current.data.length);
+        found = true;
+        break;
+      }
+      charOffset += current.data.length;
+      current = walker.nextNode() as Text | null;
+    }
+
+    if (!found && pos.node instanceof globalThis.Element) {
+      const before = container.ownerDocument.createRange();
+
+      before.selectNodeContents(bestBlock);
+      before.setEnd(pos.node, pos.offset);
+      charOffset = before.toString().length;
+    }
+  } else if (clientX >= bestRect.right - 2) {
+    charOffset = plainText.length;
+  }
+
+  return blockPoint(modelBlock, blockIndex, charOffset);
 }
 
 type BookGeometry = Readonly<{
@@ -1138,13 +1360,132 @@ type BookGeometry = Readonly<{
 }>;
 
 type PageSlot = 'left' | 'right' | 'single';
-type RenderFace = (pageIndex: number | null, slot: PageSlot) => React.ReactNode;
+type RenderFace = (
+  pageIndex: number | null,
+  slot: PageSlot,
+  interactive?: boolean
+) => React.ReactNode;
+
+function MirrorSelectionHighlight({
+  hostRef,
+  scale,
+  version,
+}: {
+  hostRef: React.RefObject<HTMLDivElement | null>;
+  scale: number;
+  version: number;
+}) {
+  const editor = useEditor();
+  const selection = useEditorSelector((current) => current.read.selection());
+  const [rects, setRects] = React.useState<
+    ReadonlyArray<{ height: number; left: number; top: number; width: number }>
+  >([]);
+
+  React.useLayoutEffect(() => {
+    const host = hostRef.current;
+
+    if (
+      !host ||
+      !selection ||
+      comparePoints(selection.anchor, selection.focus) === 0
+    ) {
+      setRects((prev) => (prev.length === 0 ? prev : []));
+      return;
+    }
+
+    const forward = comparePoints(selection.anchor, selection.focus) <= 0;
+    const startPt = forward ? selection.anchor : selection.focus;
+    const endPt = forward ? selection.focus : selection.anchor;
+    const startBlock = startPt.path[0] ?? 0;
+    const endBlock = endPt.path[0] ?? 0;
+    const children = valueChildren(editor.read.value());
+    const hostRect = host.getBoundingClientRect();
+    const invScale = scale > 0 ? 1 / scale : 1;
+    const next: Array<{
+      height: number;
+      left: number;
+      top: number;
+      width: number;
+    }> = [];
+
+    for (const child of Array.from(host.children)) {
+      if (
+        !(child instanceof HTMLElement) ||
+        child.dataset.editorNode !== 'element'
+      ) {
+        continue;
+      }
+      const nodeKey = child.dataset.editorNodeKey;
+      const path = nodeKey
+        ? editor.read.nodes.path(
+            nodeKey as Parameters<PlateEditor['read']['nodes']['path']>[0]
+          )
+        : null;
+      const idx = path?.[0];
+
+      if (typeof idx !== 'number' || idx < startBlock || idx > endBlock) {
+        continue;
+      }
+      const modelBlock = children[idx];
+
+      if (!modelBlock || !ElementApi.isElement(modelBlock)) continue;
+      const plainLen = extractNodePlainText(modelBlock).length;
+      const fromChar =
+        idx === startBlock ? blockCharOffset(modelBlock, startPt) : 0;
+      const toChar =
+        idx === endBlock ? blockCharOffset(modelBlock, endPt) : plainLen;
+
+      if (toChar <= fromChar) continue;
+      const domRange = createBlockDomRange(child, fromChar, toChar);
+
+      if (!domRange) continue;
+      for (const rect of Array.from(domRange.getClientRects())) {
+        if (rect.width < 0.5 || rect.height < 0.5) continue;
+        next.push({
+          height: rect.height * invScale,
+          left: (rect.left - hostRect.left) * invScale,
+          top: (rect.top - hostRect.top) * invScale,
+          width: rect.width * invScale,
+        });
+      }
+    }
+
+    setRects(next);
+  }, [editor, hostRef, scale, selection, version]);
+
+  if (rects.length === 0) return null;
+
+  return (
+    <div
+      aria-hidden
+      className="pointer-events-none absolute inset-0 z-[1]"
+      data-slot="book-mirror-selection"
+    >
+      {rects.map((rect, index) => (
+        <span
+          className="absolute rounded-[1px] bg-(--book-accent)/22"
+          key={index}
+          style={{
+            height: rect.height,
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
 
 function PageMirror({
+  interactive = false,
+  scale = 1,
   slice,
   source,
   version,
 }: {
+  interactive?: boolean;
+  scale?: number;
   slice: BookPageSlice | undefined;
   source: React.RefObject<MirrorSource | null>;
   version: number;
@@ -1161,12 +1502,26 @@ function PageMirror({
   }, [slice, source, version]);
 
   return (
-    <div
-      aria-hidden
-      className={cn('absolute inset-0', BOOK_TYPE_CLASS, BOOK_DIFF_CLASS)}
-      inert
-      ref={ref}
-    />
+    <>
+      <div
+        aria-hidden
+        className={cn(
+          'absolute inset-0 select-none',
+          BOOK_TYPE_CLASS,
+          BOOK_DIFF_CLASS
+        )}
+        data-book-mirror-host={interactive ? 'true' : undefined}
+        ref={ref}
+        tabIndex={-1}
+      />
+      {interactive && (
+        <MirrorSelectionHighlight
+          hostRef={ref}
+          scale={scale}
+          version={version}
+        />
+      )}
+    </>
   );
 }
 
@@ -2013,10 +2368,12 @@ function BookReader({
   const stageRef = React.useRef<HTMLDivElement>(null);
   const bookRef = React.useRef<HTMLDivElement>(null);
   const frameRef = React.useRef<HTMLDivElement>(null);
+  const partnerRef = React.useRef<HTMLDivElement>(null);
   const sourceRef = React.useRef<MirrorSource | null>(null);
   const offsetRef = React.useRef(0);
   const expectedTopRef = React.useRef(0);
-  const pendingCaretRef = React.useRef<{ x: number; y: number } | null>(null);
+  const isMouseSelectingRef = React.useRef(false);
+  const dragCleanupRef = React.useRef<(() => void) | null>(null);
   const lastCaretPageRef = React.useRef(-1);
   const turnIdRef = React.useRef(0);
 
@@ -2192,7 +2549,7 @@ function BookReader({
     return () => cancelAnimationFrame(measureFrameRef.current);
   }, [layout, blockCount, mode, scale, scheduleMeasure]);
 
-  // Lock the clipped frame onto the active page; read caret clicks after the move.
+  // Lock the clipped frame onto the active page whenever the spread changes.
   React.useLayoutEffect(() => {
     const frame = frameRef.current;
     const page = layout?.pages[activePage];
@@ -2200,15 +2557,9 @@ function BookReader({
     if (!frame || !page || !paged) return;
     expectedTopRef.current = page.top + offsetRef.current;
     frame.scrollTop = expectedTopRef.current;
+  }, [activePage, geometry, layout, liveLeft, paged]);
 
-    const caret = pendingCaretRef.current;
-    const editable = frame.querySelector<HTMLElement>('[data-editor-paged-id]');
-
-    pendingCaretRef.current = null;
-    if (caret && editable) {
-      placeCaretAtPoint(editor, editable, caret.x, caret.y);
-    }
-  }, [activePage, editor, geometry, layout, liveLeft, paged]);
+  React.useEffect(() => () => dragCleanupRef.current?.(), []);
 
   const previousCount = React.useRef({ page: activePage, total: pageCount });
 
@@ -2344,6 +2695,7 @@ function BookReader({
       !paged ||
       turn ||
       coverMode ||
+      isMouseSelectingRef.current ||
       !editor.api.dom.isFocused()
     ) {
       return;
@@ -2363,7 +2715,14 @@ function BookReader({
     if (refreshMirror) {
       measureRef.current();
     }
-    if (turn || coverMode || !editor.api.dom.isFocused()) return;
+    if (
+      turn ||
+      coverMode ||
+      isMouseSelectingRef.current ||
+      !editor.api.dom.isFocused()
+    ) {
+      return;
+    }
 
     const idx = editor.read.selection()?.focus.path[0];
     const blockKey =
@@ -2577,7 +2936,7 @@ function BookReader({
     };
   };
 
-  const renderFace: RenderFace = (pageIndex, slot) => {
+  const renderFace: RenderFace = (pageIndex, slot, interactive = false) => {
     if (pageIndex === null) {
       return slot === 'left' ? (
         <Bookplate asset={asset} loading={loading} />
@@ -2589,6 +2948,8 @@ function BookReader({
     return (
       <div className="absolute inset-0 overflow-hidden bg-(--book-paper)">
         <PageMirror
+          interactive={interactive}
+          scale={scale}
           slice={slices[pageIndex]}
           source={sourceRef}
           version={geometry.version}
@@ -2606,6 +2967,181 @@ function BookReader({
     );
   };
 
+  const resolveSpreadPoint = (
+    clientX: number,
+    clientY: number
+  ): { page: number; point: Point } | null => {
+    const frame = frameRef.current;
+    const editable = frame?.querySelector<HTMLElement>(
+      '[data-editor-paged-id]'
+    );
+    const partnerHost = partnerRef.current?.querySelector<HTMLElement>(
+      '[data-book-mirror-host="true"]'
+    );
+    const frameRect = frame?.getBoundingClientRect();
+    const partnerRect = partnerHost?.getBoundingClientRect();
+
+    // Decide which open page of the spread owns clientX (if spread has a partner).
+    let usePartner = false;
+
+    if (
+      spread &&
+      partnerIndex !== null &&
+      partnerHost &&
+      partnerRect &&
+      frameRect
+    ) {
+      const partnerIsRight = partnerRect.left >= frameRect.left;
+
+      usePartner = partnerIsRight
+        ? clientX >= partnerRect.left
+        : clientX <= partnerRect.right;
+    }
+
+    if (usePartner && partnerHost && partnerIndex !== null) {
+      const point = resolvePointInBlocksContainer(
+        editor,
+        partnerHost,
+        clientX,
+        clientY
+      );
+
+      if (point) return { page: partnerIndex, point };
+    }
+    if (editable && frameRect) {
+      const point = resolvePointInBlocksContainer(
+        editor,
+        editable,
+        clientX,
+        clientY,
+        frameRect
+      );
+
+      if (point) return { page: activePage, point };
+    }
+
+    return null;
+  };
+
+  const handleSpreadPointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+    originSide: 'live' | 'partner'
+  ) => {
+    if (!paged || turn || coverMode || event.button !== 0) return;
+    const target = event.target instanceof HTMLElement ? event.target : null;
+
+    if (target?.closest('[data-book-edge="true"], button, a')) return;
+    if (originSide === 'partner' && partnerIndex === null) return;
+
+    dragCleanupRef.current?.();
+    const resolved = resolveSpreadPoint(event.clientX, event.clientY);
+
+    if (!resolved) return;
+
+    const existingSelection = editor.read.selection();
+    let anchor =
+      event.shiftKey && existingSelection
+        ? existingSelection.anchor
+        : resolved.point;
+    let focus = resolved.point;
+
+    if (originSide === 'partner') {
+      event.preventDefault();
+      const idx = resolved.point.path[0] ?? 0;
+      const modelBlock = valueChildren(editor.read.value())[idx];
+
+      if (modelBlock && ElementApi.isElement(modelBlock) && !event.shiftKey) {
+        const plain = extractNodePlainText(modelBlock);
+
+        if (event.detail >= 3) {
+          anchor = blockPoint(modelBlock, idx, 0) ?? anchor;
+          focus = blockPoint(modelBlock, idx, plain.length) ?? focus;
+        } else if (event.detail === 2) {
+          const offset = blockCharOffset(modelBlock, resolved.point);
+          const [wStart, wEnd] = expandWordOffsets(plain, offset);
+
+          anchor = blockPoint(modelBlock, idx, wStart) ?? anchor;
+          focus = blockPoint(modelBlock, idx, wEnd) ?? focus;
+        }
+      }
+      editor.update((tx) => {
+        tx.selection.set({ anchor, focus });
+      });
+      editor.api.dom.focus();
+    } else if (event.shiftKey && existingSelection) {
+      event.preventDefault();
+      editor.update((tx) => {
+        tx.selection.set({ anchor, focus });
+      });
+      editor.api.dom.focus();
+    }
+
+    isMouseSelectingRef.current = true;
+    const { pointerId } = event;
+    let tookOver = originSide === 'partner' || event.shiftKey;
+    let latestPage = resolved.page;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== pointerId) return;
+      const frameRect = frameRef.current?.getBoundingClientRect();
+
+      if (!tookOver && frameRect) {
+        const outsideLive =
+          moveEvent.clientX < frameRect.left ||
+          moveEvent.clientX > frameRect.right ||
+          moveEvent.clientY < frameRect.top + 8 ||
+          moveEvent.clientY > frameRect.bottom - 8;
+
+        if (!outsideLive) return;
+        tookOver = true;
+      }
+
+      moveEvent.preventDefault();
+      const next = resolveSpreadPoint(moveEvent.clientX, moveEvent.clientY);
+
+      if (!next) return;
+      latestPage = next.page;
+      focus = next.point;
+      editor.update((tx) => {
+        tx.selection.set({ anchor, focus });
+      });
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      isMouseSelectingRef.current = false;
+      dragCleanupRef.current = null;
+    };
+
+    const onUp = (upEvent: PointerEvent) => {
+      if (upEvent.pointerId !== pointerId) return;
+      cleanup();
+      if (originSide === 'partner' && partnerIndex !== null) {
+        const finalSel = editor.read.selection();
+        const isCollapsed =
+          !finalSel || comparePoints(finalSel.anchor, finalSel.focus) === 0;
+        const entirelyOnPartner =
+          isCollapsed ||
+          (latestPage === partnerIndex && resolved.page === partnerIndex);
+
+        if (entirelyOnPartner) {
+          lastCaretPageRef.current = partnerIndex;
+          setActivePage(partnerIndex);
+        }
+        editor.api.dom.focus();
+      } else if (tookOver) {
+        editor.api.dom.focus();
+      }
+    };
+
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   const edgeStrip = (side: 'left' | 'right') => {
     const direction: BookFlipDirection = side === 'left' ? 'prev' : 'next';
 
@@ -2614,9 +3150,10 @@ function BookReader({
         <button
           aria-label={direction === 'next' ? 'Next page' : 'Previous page'}
           className={cn(
-            'absolute top-0 bottom-14 z-10 w-6 cursor-pointer outline-none',
+            'absolute top-0 bottom-10 z-10 w-5 cursor-pointer outline-none',
             side === 'left' ? 'left-0' : 'right-0'
           )}
+          data-book-edge="true"
           tabIndex={-1}
           type="button"
           onClick={() => flip(direction)}
@@ -2625,9 +3162,10 @@ function BookReader({
         <div
           aria-hidden
           className={cn(
-            'group absolute bottom-0 z-10 size-14 cursor-grab touch-none active:cursor-grabbing',
+            'group absolute bottom-0 z-10 size-9 cursor-grab touch-none active:cursor-grabbing',
             side === 'left' ? 'left-0' : 'right-0'
           )}
+          data-book-edge="true"
           onPointerDown={(event) => {
             event.preventDefault();
             flip(direction, {
@@ -3040,19 +3578,12 @@ function BookReader({
           {spread && !coverMode && (
             <div
               className="absolute inset-y-0 cursor-text"
+              ref={partnerRef}
               role="presentation"
               style={{ left: PAGE_W - liveLeft, width: PAGE_W }}
-              onPointerUp={(event) => {
-                if (partnerIndex === null) return;
-                pendingCaretRef.current = {
-                  x: event.clientX,
-                  y: event.clientY,
-                };
-                setActivePage(partnerIndex);
-              }}
-              onMouseDown={(event) => {
-                if (partnerIndex !== null) event.preventDefault();
-              }}
+              onPointerDown={(event) =>
+                handleSpreadPointerDown(event, 'partner')
+              }
             >
               {partnerIndex === null && spreadState.spreadIndex === 0 ? (
                 <Bookplate
@@ -3066,7 +3597,11 @@ function BookReader({
                   }}
                 />
               ) : (
-                renderFace(partnerIndex, liveLeft === 0 ? 'right' : 'left')
+                renderFace(
+                  partnerIndex,
+                  liveLeft === 0 ? 'right' : 'left',
+                  true
+                )
               )}
             </div>
           )}
@@ -3081,6 +3616,7 @@ function BookReader({
                   (coverMode === 'closing' && spread && liveLeft === 0)) &&
                 'pointer-events-none invisible'
             )}
+            role="presentation"
             style={
               {
                 '--page-h': `${PAGE_H}px`,
@@ -3088,6 +3624,7 @@ function BookReader({
                 left: paged ? liveLeft : undefined,
               } as React.CSSProperties
             }
+            onPointerDown={(event) => handleSpreadPointerDown(event, 'live')}
           >
             <EditorContainer
               className={cn(
@@ -3103,16 +3640,14 @@ function BookReader({
               onScroll={(event) => {
                 const frame = event.currentTarget;
 
-                requestAnimationFrame(() => {
-                  if (paged) {
-                    if (
-                      Math.abs(frame.scrollTop - expectedTopRef.current) > 1
-                    ) {
-                      frame.scrollTop = expectedTopRef.current;
-                    }
-                    return;
+                if (paged) {
+                  if (Math.abs(frame.scrollTop - expectedTopRef.current) > 1) {
+                    frame.scrollTop = expectedTopRef.current;
                   }
+                  return;
+                }
 
+                requestAnimationFrame(() => {
                   const probe =
                     frame.scrollTop -
                     offsetRef.current +
@@ -3133,7 +3668,7 @@ function BookReader({
               <EditorContent
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
-                  'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words focus-visible:outline-none [&_strong]:font-bold [print-color-adjust:exact]',
+                  'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words selection:bg-(--book-accent)/22 focus-visible:outline-none [&_strong]:font-bold [print-color-adjust:exact]',
                   BOOK_TYPE_CLASS,
                   'caret-(--book-accent)'
                 )}
