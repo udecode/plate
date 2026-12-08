@@ -1289,6 +1289,18 @@ export class LensSession {
 
       if (setScope !== scope) continue;
 
+      // Preserve authored-mode internal record sets past `records.defaultAccess: 'deny'`
+      // so `pruneUnreachableAuthoredRecords` remains the single visibility filter.
+      if (
+        hasAuthoredRuntime(this.owner) &&
+        AUTHORED_INTERNAL_RECORD_SETS.has(setName)
+      ) {
+        const authoredVersion = getRecordSetVersion(inputStore, setName);
+
+        if (authoredVersion) nextStore[setName] = authoredVersion;
+        continue;
+      }
+
       const rule = stage.records?.sets.get(setName);
 
       if (stage.records && !rule && stage.records.defaultAccess === 'deny') {

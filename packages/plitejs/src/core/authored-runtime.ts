@@ -102,6 +102,22 @@ export type SyncDelegatedActor =
       prefix: string;
     }>;
 
+/**
+ * Structural narrowing scope attached to a `SyncGrant` and compiled into a
+ * monotonic `#4` `EditorLens` by `SyncServer`.
+ *
+ * - `roots`: allowed root keys (`'main'` selects the primary document root).
+ * - `blocks`: allowed top-level block IDs inside visible roots (no block insert/remove).
+ * - `recordFields`: patch-only record-set -> allowed field-name allowlists (`allowCreate: false`, `allowDelete: false`).
+ * - `lens`: required named server lens (`EditorLens.name === lens`; fails closed if absent or mismatched).
+ */
+export type SyncGrantScope = Readonly<{
+  blocks?: readonly string[];
+  lens?: string;
+  recordFields?: Readonly<Record<string, readonly string[]>>;
+  roots?: readonly string[];
+}>;
+
 /** Neutral sync/authored capability contracts shared between core, authored, and sync without cross-entrypoint imports. */
 export type SyncGrant = Readonly<{
   /** Immutable actor identity for this session (1..256 chars, no NUL). */
@@ -110,6 +126,8 @@ export type SyncGrant = Readonly<{
   expiresAt?: number;
   /** Optional caller-defined JSON metadata (validated & frozen inside the 1024 B meta budget). */
   meta?: Readonly<Record<string, unknown>>;
+  /** Optional structural narrowing scope compiled onto `#4`/`#13` `EditorLens`. */
+  scope?: SyncGrantScope;
 }> &
   (
     | Readonly<{

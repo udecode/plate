@@ -1,13 +1,82 @@
 export {
+  attenuateCapability,
+  type AttenuateCapabilityOptions,
+  CAPABILITY_INVOCATION_PREFIX,
+  CAPABILITY_TOKEN_PREFIX,
+  type CapabilityRevocation,
+  type CapabilityScope,
+  type CapabilityToken,
+  decodeCapabilityToken,
+  encodeCapabilityToken,
+  issueCapability,
+  type IssueCapabilityOptions,
+  MAX_CAPABILITY_CHAIN_DEPTH,
+  revokeCapability,
+  type RevokeCapabilityOptions,
+  type VerifiedCapability,
+  verifyCapability,
+  type VerifyCapabilityOptions,
+  type VerifyCapabilityResult,
+} from '../wire/capability';
+export {
+  type CapabilityInvocation,
+  createCapabilityInvocation,
+  type CreateCapabilityInvocationOptions,
+  verifyCapabilityInvocation,
+  type VerifyCapabilityInvocationOptions,
+  type VerifyCapabilityInvocationResult,
+} from '../wire/capability-invocation';
+export {
+  type DeviceSigningIdentityLike,
+  type DidKey,
+  didKeyOf,
+  type DidKeySource,
+  exportSigningIdentity,
+  generateSigningIdentity,
+  importSigningIdentity,
+  isValidDidKey,
+  publicKeyFromDidKey,
+  type SerializedSigningIdentity,
+  type SigningIdentity,
+  type SigningInput,
+} from '../wire/did-key';
+export {
+  createHashChain,
+  type CreateHashChainOptions,
+  type HashChainBuilder,
+  type HashChainDigest,
+  type HashChainLink,
+  type HashChainSeal,
+  type HashChainVerificationResult,
+  verifyHashChain,
+  type VerifyHashChainOptions,
+} from '../wire/hash-chain';
+export {
   type MultiTabCoordinator,
   type MultiTabResourceHost,
 } from '../wire/multi-tab-types';
+export type {
+  CommitProvenance,
+  OplogBaseAttestation,
+  ProvenanceActorKind,
+  ProvenanceAttributionSummary,
+} from '../wire/provenance';
 export {
   type StorageAdapter,
   type StorageChunk,
   type StorageKey,
   validateStorageKey,
 } from '../wire/storage-adapter';
+export {
+  type ExportOplogAuditChainOptions,
+  type OplogAuditChain,
+  type OplogEntryProvenanceStatus,
+  type OplogProvenanceVerification,
+  verifyOplogAuditChain,
+  type VerifyOplogAuditChainOptions,
+  type VerifyOplogAuditChainResult,
+  type VerifyOplogProvenanceOptions,
+} from './audit';
 export {
   type ChunkedSnapshotAssembler,
   type ChunkedSnapshotManifest,
@@ -105,6 +174,7 @@ export {
   type OplogRevertOptions,
   type OplogRevertResult,
   type OplogRevertTarget,
+  type OplogSignaturePolicy,
 } from './oplog';
 export type { OplogEntry } from './oplog-format';
 export {

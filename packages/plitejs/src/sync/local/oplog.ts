@@ -1,5 +1,9 @@
+import { hasAuthoredRuntime } from '../../core/authored-runtime';
 import { computeThreeWayBranchMerge } from '../../core/branch-merge';
-import { canonicalJsonString } from '../../core/canonical-digest';
+import {
+  canonicalDocumentDigest,
+  canonicalJsonString,
+} from '../../core/canonical-digest';
 import {
   type AppliedOpTraceEntry,
   type BlameBlockEntry,
@@ -39,6 +43,7 @@ import {
   type EditorRuntimeCarrier,
   getEditorRuntimeOwner,
 } from '../../core/editor-runtime';
+import { isEditorLens } from '../../core/lens';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
   applyRecordCrdtOp,
@@ -77,14 +82,43 @@ import type {
   HistoryMissingParentPolicy,
 } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
+import type { EditorLens } from '../../interfaces/lens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import type { SchemaLensGraph } from '../../interfaces/schema-lens';
+import {
+  type CapabilityRevocation,
+  type CapabilityToken,
+  verifyCapability,
+} from '../wire/capability';
+import {
+  capabilityScopeToLens,
+  composeLenses,
+  verifyLensCanonicalTransition,
+} from '../wire/capability-lens';
+import { type DidKey, didKeyOf, type SigningInput } from '../wire/did-key';
 import { rebaseOver, SYNC_REBASE } from '../wire/protocol';
+import {
+  type CommitProvenance,
+  normalizeCommitProvenance,
+  type OplogBaseAttestation,
+  signBaseAttestation,
+  signOplogEntryHash,
+  verifyBaseAttestation,
+} from '../wire/provenance';
+import { sha256HexSync } from '../wire/sha256';
 import type {
   StorageAdapter,
   StorageChunk,
   StorageKey,
 } from '../wire/storage-adapter';
+import {
+  buildOplogAuditChain,
+  type ExportOplogAuditChainOptions,
+  type OplogAuditChain,
+  type OplogProvenanceVerification,
+  verifyOplogEntriesProvenance,
+  type VerifyOplogProvenanceOptions,
+} from './audit';
 import {
   compareOpId,
   formatOpId,
@@ -144,14 +178,26 @@ export type OplogExportMode =
 /** Conflict policy when importing concurrent edits or running explicit cold 3-way merge. */
 export type ColdMergeStrategy = 'auto' | 'keep-conflicts';
 
+/** Signature verification policy enforced on `LocalOplog.importBatch`. */
+export type OplogSignaturePolicy =
+  | 'accept-all'
+  | 'require-valid'
+  | 'verify-if-present';
+
 /** Options for `LocalOplog.importBatch`. */
 export type OplogImportOptions = Readonly<{
+  /** Optional extra capabilities supplementing those attached to the payload or oplog. */
+  capabilities?: Iterable<CapabilityToken>;
   /**
    * Mark imported entries as already durable in the shared `StorageAdapter` so
    * subsequent `flush()` calls do not rewrite identical or re-encrypted chunks.
    */
   markFlushed?: boolean;
   resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
+  /** Optional revocations merged with the oplog's configured revocations. */
+  revocations?: Iterable<CapabilityRevocation>;
+  /** Optional per-batch override of the oplog's `signaturePolicy`. */
+  signaturePolicy?: OplogSignaturePolicy;
   strategy?: ColdMergeStrategy;
 }>;
 
@@ -276,8 +322,14 @@ export type LocalE2eeConfig = Readonly<{
 
 /** Options for `createLocalOplog`. */
 export type CreateLocalOplogOptions = Readonly<{
+  /** Default `CapabilityToken` attached to commits signed by `signer`. */
+  capability?: CapabilityToken;
+  /** Trusted root `did:key`s for offline capability chain verification. */
+  capabilityTrustRoots?: readonly DidKey[];
   compactAfterOps?: number;
   createEditor?: (initialValue?: EditorDocumentValue) => EditorRuntimeCarrier;
+  /** Default C2PA-shaped provenance assertion attached to local commits when `commitOptions.provenance` is omitted. */
+  defaultProvenance?: CommitProvenance;
   docId: string;
   e2ee?: LocalE2eeConfig;
   editor?: EditorRuntimeCarrier;
@@ -285,15 +337,33 @@ export type CreateLocalOplogOptions = Readonly<{
   maxChunkBytes?: number;
   namespace?: string;
   peerId?: PeerId;
+  /** Optional named-lens resolver for offline `CapabilityScope.lens` enforcement. */
+  resolveLens?: (lensName: string) => EditorLens | null;
+  /** Optional resource identifier used for capability matching (defaults to `docId`). */
+  resource?: string;
+  /** Optional convergent G-Set capability revocations checked on import and provenance verification. */
+  revocations?: readonly CapabilityRevocation[];
   schemaLenses?: SchemaLensGraph;
+  /** Signature verification policy on `importBatch` (defaults to `'verify-if-present'`). */
+  signaturePolicy?: OplogSignaturePolicy;
+  /** Optional default Ed25519 signer (`SigningIdentity` or `DeviceIdentity`) signing local commits. */
+  signer?: SigningInput;
   storage?: StorageAdapter;
+  /** Optional direct trusted signer allowlist for `importBatch` / `verifyProvenance`. */
+  trustedSigners?: readonly DidKey[];
 }>;
 
-/** Options for `LocalOplog.commit`. */
+/** Options for `LocalOplog.commit` and `LocalOplog.commitSigned`. */
 export type OplogCommitOptions = Readonly<{
   author?: string;
+  /** Optional `CapabilityToken` authorizing this commit (overrides oplog default). */
+  capability?: CapabilityToken;
   origin?: string;
+  /** Optional C2PA-shaped provenance assertion authenticated inside `contentHash`. */
+  provenance?: CommitProvenance;
   reverts?: readonly OpId[];
+  /** Optional per-commit Ed25519 signer (overrides oplog default). */
+  signer?: SigningInput;
   timestamp?: number;
   txId?: string;
 }>;
@@ -400,6 +470,10 @@ export type LocalOplog = Readonly<{
     change: DocumentChange | DocumentChangeJson,
     options?: OplogCommitOptions
   ) => OplogEntry;
+  commitSigned: (
+    change: DocumentChange | DocumentChangeJson,
+    options?: OplogCommitOptions
+  ) => Promise<OplogEntry>;
   compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;
   conflicts: () => readonly EditorBranchConflict[];
   destroy: () => void;
@@ -408,6 +482,9 @@ export type LocalOplog = Readonly<{
   document: () => EditorDocumentValue;
   entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];
   export: (mode: OplogExportMode) => Promise<Uint8Array>;
+  exportAuditChain: (
+    options?: ExportOplogAuditChainOptions
+  ) => Promise<OplogAuditChain>;
   flush: () => Promise<StorageKey | null>;
   frontiers: () => Frontiers;
   frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;
@@ -442,6 +519,9 @@ export type LocalOplog = Readonly<{
   ) => Promise<void>;
   schemaFingerprint: () => Promise<string>;
   shallowRoot: () => Frontiers | null;
+  verifyProvenance: (
+    options?: VerifyOplogProvenanceOptions
+  ) => Promise<OplogProvenanceVerification>;
   versionVector: () => VersionVector;
 }>;
 
@@ -846,6 +926,32 @@ export const createLocalOplog = (
   const namespace = options.namespace ?? DEFAULT_NAMESPACE;
   const { schemaLenses, storage } = options;
   const { compactAfterOps } = options;
+  const defaultSigner = options.signer;
+  const defaultCapability = options.capability;
+  const defaultProvenance =
+    options.defaultProvenance !== undefined
+      ? normalizeCommitProvenance(options.defaultProvenance)
+      : undefined;
+
+  if (options.defaultProvenance !== undefined && !defaultProvenance) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      'createLocalOplog defaultProvenance is invalid.'
+    );
+  }
+  const defaultSignaturePolicy: OplogSignaturePolicy =
+    options.signaturePolicy ?? 'verify-if-present';
+  const configuredTrustedSigners = options.trustedSigners
+    ? [...options.trustedSigners]
+    : undefined;
+  const configuredCapabilityTrustRoots = options.capabilityTrustRoots
+    ? [...options.capabilityTrustRoots]
+    : undefined;
+  const configuredRevocations = options.revocations
+    ? [...options.revocations]
+    : [];
+  const capabilityResource = options.resource ?? docId;
+  const resolveOfflineLens = options.resolveLens;
 
   if (schemaLenses !== undefined && !isSchemaLensGraph(schemaLenses)) {
     throw new LocalSyncError(
@@ -991,14 +1097,125 @@ export const createLocalOplog = (
     setFieldsByRecordSet
   );
   let shallowRootState: Frontiers | null = null;
+  let shallowRootHashesState: readonly string[] | null = null;
   let shallowBaseVvState: VersionVector = Object.freeze({});
   let shallowLamportFloorState = 0;
   let shallowRecordCrdtState: RecordCrdtState | null = null;
+  let lastBaseAttestation: OplogBaseAttestation | undefined;
 
   const readyEntries = new Map<string, OplogEntry>();
   const pendingEntries = new Map<string, OplogEntry>();
   const flushedEntryKeys = new Set<string>();
   const flushedPendingKeys = new Set<string>();
+  const knownCapabilities = new Map<string, CapabilityToken>();
+
+  if (defaultCapability) {
+    knownCapabilities.set(defaultCapability.cid, defaultCapability);
+  }
+
+  let signingQueue: Promise<void> = Promise.resolve();
+  let lastSigningError: Error | null = null;
+  const pendingSignKeys = new Set<string>();
+  let activeMaterializeCapLenses: ReadonlyMap<string, EditorLens> | null = null;
+
+  const drainPendingSignatures = async (): Promise<void> => {
+    await signingQueue;
+    if (lastSigningError !== null) {
+      const err = lastSigningError;
+
+      lastSigningError = null;
+      throw err;
+    }
+  };
+
+  const collectReferencedCapabilities = (
+    entriesList: readonly OplogEntry[],
+    extraCid?: string
+  ): readonly CapabilityToken[] => {
+    const out: CapabilityToken[] = [];
+    const seen = new Set<string>();
+    const addCid = (cid: string | undefined) => {
+      if (!cid || seen.has(cid)) return;
+      const cap = knownCapabilities.get(cid);
+
+      if (cap) {
+        seen.add(cid);
+        out.push(cap);
+      }
+    };
+
+    for (const entry of entriesList) addCid(entry.capabilityCid);
+    addCid(extraCid);
+
+    return Object.freeze(out);
+  };
+
+  const resolveDepHashes = (deps: Frontiers): readonly string[] | undefined => {
+    if (deps.length === 0) return Object.freeze([]);
+    const shallowHashMap = new Map<string, string>();
+
+    if (shallowRootState && shallowRootHashesState) {
+      for (let i = 0; i < shallowRootState.length; i += 1) {
+        const h = shallowRootHashesState[i];
+
+        if (h) shallowHashMap.set(formatOpId(shallowRootState[i]), h);
+      }
+    }
+    const hashes: string[] = [];
+
+    for (const dep of deps) {
+      const key = formatOpId(dep);
+      const present = readyEntries.get(key);
+
+      if (present) {
+        hashes.push(present.contentHash);
+      } else {
+        const sh = shallowHashMap.get(key);
+
+        if (!sh) return undefined;
+        hashes.push(sh);
+      }
+    }
+
+    return Object.freeze(hashes);
+  };
+
+  const buildBaseAttestationIfSigned = async (
+    params: Readonly<{
+      baseDoc: EditorDocumentValue;
+      schema: string;
+      shallowBaseVv?: VersionVector;
+      shallowRecordCrdt?: RecordCrdtState | null;
+      shallowRootHashes?: readonly string[];
+    }>
+  ): Promise<OplogBaseAttestation | undefined> => {
+    if (!defaultSigner) return lastBaseAttestation;
+    const signerDid = didKeyOf(defaultSigner);
+
+    return signBaseAttestation(defaultSigner, docId, {
+      baseHash: computeBaseDocumentHash(params.baseDoc),
+      ...(defaultCapability ? { capabilityCid: defaultCapability.cid } : {}),
+      schema: params.schema,
+      ...(params.shallowBaseVv
+        ? {
+            shallowBaseVvHash: sha256HexSync(
+              canonicalJsonString(params.shallowBaseVv)
+            ),
+          }
+        : {}),
+      ...(params.shallowRecordCrdt
+        ? {
+            shallowRecordCrdtHash: sha256HexSync(
+              canonicalJsonString(params.shallowRecordCrdt)
+            ),
+          }
+        : {}),
+      ...(params.shallowRootHashes
+        ? { shallowRootHashes: params.shallowRootHashes }
+        : {}),
+      signer: signerDid,
+    });
+  };
   const knownForeignBaseHashes = new Map<string, Set<string>>();
   const knownForeignWrapperIdsBySchema = new Map<string, Map<string, string>>();
   let foreignProvenanceDirty = false;
@@ -1929,6 +2146,29 @@ export const createLocalOplog = (
 
       doc = docWithRecords;
       if (
+        activeMaterializeCapLenses !== null &&
+        entry.capabilityCid !== undefined
+      ) {
+        const capLens = activeMaterializeCapLenses.get(entry.capabilityCid);
+
+        if (capLens) {
+          try {
+            verifyLensCanonicalTransition(
+              authorityOwner,
+              capLens,
+              beforeEntryDoc,
+              doc,
+              applied.applied
+            );
+          } catch (error) {
+            throw new LocalSyncError(
+              'unauthorized',
+              `Entry ${entryKey} violates capability scope: ${error instanceof Error ? error.message : String(error)}`
+            );
+          }
+        }
+      }
+      if (
         schemaLenses !== undefined &&
         appliedFrontiers.size === 1 &&
         (depRefCount.get(entryKey) ?? 0) > 1
@@ -2130,6 +2370,55 @@ export const createLocalOplog = (
         ? changeInput
         : DocumentChange.fromJSON(changeInput);
     const changeJson = change.toJSON();
+    const effectiveSigner = commitOptions?.signer ?? defaultSigner;
+    const effectiveCapability = commitOptions?.capability ?? defaultCapability;
+    const rawProvenance = commitOptions?.provenance ?? defaultProvenance;
+    let normalizedProvenance: CommitProvenance | undefined;
+
+    if (rawProvenance !== undefined) {
+      const checked = normalizeCommitProvenance(rawProvenance);
+
+      if (!checked) {
+        throw new LocalSyncError(
+          'invalid-payload',
+          'Invalid CommitProvenance passed to LocalOplog.commit.'
+        );
+      }
+      normalizedProvenance = checked;
+    }
+
+    let signerDid: DidKey | undefined;
+
+    if (effectiveSigner !== undefined) {
+      signerDid = didKeyOf(effectiveSigner);
+      if (
+        effectiveCapability !== undefined &&
+        effectiveCapability.audience !== signerDid
+      ) {
+        throw new LocalSyncError(
+          'unauthorized',
+          `Commit capability audience (${effectiveCapability.audience}) does not match signer (${signerDid}).`
+        );
+      }
+      if (
+        effectiveCapability?.scope.allowedActorKinds !== undefined &&
+        normalizedProvenance !== undefined &&
+        !effectiveCapability.scope.allowedActorKinds.includes(
+          normalizedProvenance.actorKind
+        )
+      ) {
+        throw new LocalSyncError(
+          'unauthorized',
+          `Commit provenance actorKind "${normalizedProvenance.actorKind}" is not permitted by capability.`
+        );
+      }
+    } else if (effectiveCapability !== undefined) {
+      throw new LocalSyncError(
+        'unauthorized',
+        'Cannot attach a capability without a signer.'
+      );
+    }
+
     const nextCounter = localCounter + 1;
     const nextLamport = maxLamport + 1;
     const id: OpId = Object.freeze({ counter: nextCounter, peer: peerId });
@@ -2138,18 +2427,35 @@ export const createLocalOplog = (
       commitOptions?.reverts && commitOptions.reverts.length > 0
         ? normalizeFrontiers(commitOptions.reverts)
         : undefined;
+    const isSignedOrProvenanced =
+      signerDid !== undefined || normalizedProvenance !== undefined;
+    const depHashes = isSignedOrProvenanced
+      ? resolveDepHashes(deps)
+      : undefined;
+    const entrySchema = isSignedOrProvenanced
+      ? getSchemaFingerprint()
+      : undefined;
     const unsigned: Omit<OplogEntry, 'contentHash'> = {
       ...(commitOptions?.author !== undefined
         ? { author: commitOptions.author }
         : {}),
+      ...(effectiveCapability !== undefined
+        ? { capabilityCid: effectiveCapability.cid }
+        : {}),
       change: changeJson,
+      ...(depHashes !== undefined ? { depHashes } : {}),
       deps,
       id,
       lamport: nextLamport,
       ...(commitOptions?.origin !== undefined
         ? { origin: commitOptions.origin }
         : {}),
+      ...(normalizedProvenance !== undefined
+        ? { provenance: normalizedProvenance }
+        : {}),
       ...(normalizedReverts ? { reverts: normalizedReverts } : {}),
+      ...(entrySchema !== undefined ? { schema: entrySchema } : {}),
+      ...(signerDid !== undefined ? { signer: signerDid } : {}),
       ...(commitOptions?.timestamp !== undefined
         ? { timestamp: commitOptions.timestamp }
         : {}),
@@ -2185,10 +2491,15 @@ export const createLocalOplog = (
 
     validateDocument(nextDoc);
 
+    const entryKey = formatOpId(id);
+
     localCounter = nextCounter;
     maxLamport = nextLamport;
     hasAuthoritativeBase = true;
-    readyEntries.set(formatOpId(id), entry);
+    readyEntries.set(entryKey, entry);
+    if (effectiveCapability) {
+      knownCapabilities.set(effectiveCapability.cid, effectiveCapability);
+    }
     opsSinceCompact += 1;
     activeConflicts = Object.freeze([]);
     pendingConflictContext = null;
@@ -2197,29 +2508,139 @@ export const createLocalOplog = (
     currentFrontiers = Object.freeze([id]);
     currentVv = versionVectorMerge(currentVv, { [peerId]: nextCounter });
 
+    if (effectiveSigner !== undefined && signerDid !== undefined) {
+      const boundSigner = effectiveSigner;
+      const boundSignerDid = signerDid;
+      const boundSchema = entrySchema ?? getSchemaFingerprint();
+      const boundCapCid = effectiveCapability?.cid;
+
+      pendingSignKeys.add(entryKey);
+      signingQueue = signingQueue
+        .then(async () => {
+          const current = readyEntries.get(entryKey);
+
+          if (!current || current.contentHash !== entry.contentHash) {
+            pendingSignKeys.delete(entryKey);
+
+            return;
+          }
+          const sig = await signOplogEntryHash(boundSigner, {
+            capabilityCid: boundCapCid,
+            contentHash: entry.contentHash,
+            docId,
+            schema: boundSchema,
+            signerDid: boundSignerDid,
+          });
+          const latest = readyEntries.get(entryKey);
+
+          if (latest && latest.contentHash === entry.contentHash) {
+            readyEntries.set(
+              entryKey,
+              Object.freeze({ ...latest, signature: sig })
+            );
+          }
+          pendingSignKeys.delete(entryKey);
+        })
+        .catch((error: unknown) => {
+          pendingSignKeys.delete(entryKey);
+          lastSigningError =
+            error instanceof Error
+              ? error
+              : new Error('Failed to sign oplog entry.');
+        });
+    }
+
     return entry;
+  };
+
+  const commitSignedInternal = async (
+    changeInput: DocumentChange | DocumentChangeJson,
+    commitOptions?: OplogCommitOptions
+  ): Promise<OplogEntry> => {
+    assertAlive();
+    await drainPendingSignatures();
+    const effectiveSigner = commitOptions?.signer ?? defaultSigner;
+
+    if (!effectiveSigner) {
+      throw new LocalSyncError(
+        'unauthorized',
+        'commitSigned requires a signer on createLocalOplog or commit options.'
+      );
+    }
+
+    const savedCounter = localCounter;
+    const savedLamport = maxLamport;
+    const savedHasAuth = hasAuthoritativeBase;
+    const savedDoc = currentDocument;
+    const savedCrdt = currentRecordCrdt;
+    const savedFrontiers = currentFrontiers;
+    const savedVv = currentVv;
+    const savedOpsSinceCompact = opsSinceCompact;
+    const savedConflicts = activeConflicts;
+    const savedConflictCtx = pendingConflictContext;
+
+    const staged = commitInternal(changeInput, {
+      ...commitOptions,
+      signer: effectiveSigner,
+    });
+    const stagedKey = formatOpId(staged.id);
+
+    try {
+      await drainPendingSignatures();
+    } catch (error) {
+      readyEntries.delete(stagedKey);
+      localCounter = savedCounter;
+      maxLamport = savedLamport;
+      hasAuthoritativeBase = savedHasAuth;
+      currentDocument = savedDoc;
+      currentRecordCrdt = savedCrdt;
+      currentFrontiers = savedFrontiers;
+      currentVv = savedVv;
+      opsSinceCompact = savedOpsSinceCompact;
+      activeConflicts = savedConflicts;
+      pendingConflictContext = savedConflictCtx;
+      throw error;
+    }
+
+    return readyEntries.get(stagedKey) ?? staged;
   };
 
   const exportPayload = async (mode: OplogExportMode): Promise<Uint8Array> => {
     assertAlive();
+    await drainPendingSignatures();
     const schema = getSchemaFingerprint();
 
     if (mode.mode === 'snapshot') {
       const ordered = topologicalOrder(readyEntries);
+      const pendingList =
+        pendingEntries.size > 0
+          ? [...pendingEntries.values()].sort(compareCanonicalEntries)
+          : [];
+      const baseAttestation = await buildBaseAttestationIfSigned({
+        baseDoc: baseDocument,
+        schema,
+        ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
+        ...(shallowRootState && shallowRecordCrdtState
+          ? { shallowRecordCrdt: shallowRecordCrdtState }
+          : {}),
+        ...(shallowRootHashesState
+          ? { shallowRootHashes: shallowRootHashesState }
+          : {}),
+      });
+      const capabilities = collectReferencedCapabilities(
+        [...ordered, ...pendingList],
+        baseAttestation?.capabilityCid
+      );
 
       return encodeOplogPayload({
+        ...(baseAttestation ? { baseAttestation } : {}),
         baseDocument: cloneJson(baseDocument),
+        ...(capabilities.length > 0 ? { capabilities } : {}),
         docId,
         entries: ordered,
         ...serializeForeignProvenance(),
         mode: shallowRootState ? 'shallow-snapshot' : 'snapshot',
-        ...(pendingEntries.size > 0
-          ? {
-              pending: [...pendingEntries.values()].sort(
-                compareCanonicalEntries
-              ),
-            }
-          : {}),
+        ...(pendingList.length > 0 ? { pending: pendingList } : {}),
         schema,
         ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
         ...(shallowRootState
@@ -2229,6 +2650,9 @@ export const createLocalOplog = (
           ? { shallowRecordCrdt: cloneJson(shallowRecordCrdtState) }
           : {}),
         ...(shallowRootState ? { shallowRoot: shallowRootState } : {}),
+        ...(shallowRootState && shallowRootHashesState
+          ? { shallowRootHashes: shallowRootHashesState }
+          : {}),
       });
     }
 
@@ -2287,18 +2711,35 @@ export const createLocalOplog = (
         }
       }
 
+      const computedShallowRootHashes = resolveDepHashes(targetFrontiers);
+      const pendingList =
+        pendingEntries.size > 0
+          ? [...pendingEntries.values()].sort(compareCanonicalEntries)
+          : [];
+      const baseAttestation = await buildBaseAttestationIfSigned({
+        baseDoc: materializedAtRoot.document,
+        schema,
+        shallowBaseVv: targetVv,
+        ...(mutableRecordSets.size > 0
+          ? { shallowRecordCrdt: materializedAtRoot.recordCrdt }
+          : {}),
+        ...(computedShallowRootHashes
+          ? { shallowRootHashes: computedShallowRootHashes }
+          : {}),
+      });
+      const capabilities = collectReferencedCapabilities(
+        [...postRootEntries, ...pendingList],
+        baseAttestation?.capabilityCid
+      );
+
       return encodeOplogPayload({
+        ...(baseAttestation ? { baseAttestation } : {}),
         baseDocument: cloneJson(materializedAtRoot.document),
+        ...(capabilities.length > 0 ? { capabilities } : {}),
         docId,
         entries: postRootEntries,
         mode: 'shallow-snapshot',
-        ...(pendingEntries.size > 0
-          ? {
-              pending: [...pendingEntries.values()].sort(
-                compareCanonicalEntries
-              ),
-            }
-          : {}),
+        ...(pendingList.length > 0 ? { pending: pendingList } : {}),
         schema,
         shallowBaseVv: targetVv,
         shallowLamportFloor: rootLamportFloor,
@@ -2306,6 +2747,9 @@ export const createLocalOplog = (
           ? { shallowRecordCrdt: cloneJson(materializedAtRoot.recordCrdt) }
           : {}),
         shallowRoot: targetFrontiers,
+        ...(computedShallowRootHashes
+          ? { shallowRootHashes: computedShallowRootHashes }
+          : {}),
       });
     }
 
@@ -2342,11 +2786,13 @@ export const createLocalOplog = (
 
         return true;
       });
+      const capabilities = collectReferencedCapabilities(ordered);
 
       return encodeOplogPayload({
         ...(shallowRootState === null
           ? { baseHash: computeBaseDocumentHash(baseDocument) }
           : {}),
+        ...(capabilities.length > 0 ? { capabilities } : {}),
         docId,
         entries: ordered,
         mode: 'update',
@@ -2392,11 +2838,13 @@ export const createLocalOplog = (
     }
 
     selected.sort(compareCanonicalEntries);
+    const capabilities = collectReferencedCapabilities(selected);
 
     return encodeOplogPayload({
       ...(shallowRootState === null
         ? { baseHash: computeBaseDocumentHash(baseDocument) }
         : {}),
+      ...(capabilities.length > 0 ? { capabilities } : {}),
       docId,
       entries: selected,
       mode: 'updates-in-range',
@@ -2404,15 +2852,279 @@ export const createLocalOplog = (
     });
   };
 
-  const ingestDecodedPayloads = (
+  const ingestDecodedPayloads = async (
     decodedPayloads: readonly OplogWirePayload[],
     importOptions: OplogImportOptions = {}
-  ): Promise<OplogImportResult> =>
-    Promise.resolve(ingestDecodedPayloadsSync(decodedPayloads, importOptions));
+  ): Promise<OplogImportResult> => {
+    await drainPendingSignatures();
+    const policy = importOptions.signaturePolicy ?? defaultSignaturePolicy;
+    const candidateCapabilities = new Map<string, CapabilityToken>(
+      knownCapabilities
+    );
+
+    for (const payload of decodedPayloads) {
+      if (payload.capabilities) {
+        for (const cap of payload.capabilities) {
+          candidateCapabilities.set(cap.cid, cap);
+        }
+      }
+    }
+    if (importOptions.capabilities) {
+      for (const cap of importOptions.capabilities) {
+        candidateCapabilities.set(cap.cid, cap);
+      }
+    }
+
+    const mergedRevocations = [
+      ...configuredRevocations,
+      ...(importOptions.revocations ? [...importOptions.revocations] : []),
+    ];
+    const materializationCapLenses = new Map<string, EditorLens>();
+
+    if (policy !== 'accept-all') {
+      const incomingEntries: OplogEntry[] = [];
+      let incomingShallowRoot = shallowRootState;
+      let incomingShallowRootHashes = shallowRootHashesState;
+
+      for (const payload of decodedPayloads) {
+        if (payload.docId !== docId) {
+          return Object.freeze({
+            message: `Oplog docId mismatch: expected "${docId}", received "${payload.docId}".`,
+            status: 'invalid',
+          });
+        }
+        if (payload.shallowRoot && payload.shallowRootHashes) {
+          incomingShallowRoot = payload.shallowRoot;
+          incomingShallowRootHashes = payload.shallowRootHashes;
+        }
+        if (
+          policy === 'require-valid' &&
+          (payload.mode === 'snapshot' ||
+            payload.mode === 'shallow-snapshot') &&
+          payload.baseDocument !== undefined
+        ) {
+          const att = payload.baseAttestation;
+
+          if (!att) {
+            return Object.freeze({
+              message:
+                'Snapshot base adoption under require-valid requires a signed baseAttestation.',
+              status: 'invalid',
+            });
+          }
+          if (
+            att.baseHash !== computeBaseDocumentHash(payload.baseDocument) ||
+            att.schema !== payload.schema
+          ) {
+            return Object.freeze({
+              message:
+                'Snapshot baseAttestation does not match payload baseDocument or schema.',
+              status: 'invalid',
+            });
+          }
+          if (
+            payload.shallowBaseVv &&
+            att.shallowBaseVvHash !==
+              sha256HexSync(canonicalJsonString(payload.shallowBaseVv))
+          ) {
+            return Object.freeze({
+              message:
+                'Shallow snapshot baseAttestation shallowBaseVvHash mismatch.',
+              status: 'invalid',
+            });
+          }
+          if (
+            payload.shallowRecordCrdt &&
+            att.shallowRecordCrdtHash !==
+              sha256HexSync(canonicalJsonString(payload.shallowRecordCrdt))
+          ) {
+            return Object.freeze({
+              message:
+                'Shallow snapshot baseAttestation shallowRecordCrdtHash mismatch.',
+              status: 'invalid',
+            });
+          }
+          const attOk = await verifyBaseAttestation(docId, att);
+
+          if (!attOk) {
+            return Object.freeze({
+              message: 'Invalid Ed25519 signature on snapshot baseAttestation.',
+              status: 'invalid',
+            });
+          }
+          const trustedSignerOk =
+            configuredTrustedSigners?.includes(att.signer) ?? false;
+
+          if (
+            !trustedSignerOk &&
+            (configuredTrustedSigners !== undefined ||
+              configuredCapabilityTrustRoots !== undefined)
+          ) {
+            const attCap = att.capabilityCid
+              ? candidateCapabilities.get(att.capabilityCid)
+              : undefined;
+
+            if (!attCap || !configuredCapabilityTrustRoots) {
+              return Object.freeze({
+                message: `Snapshot baseAttestation signer ${att.signer} is not authorized.`,
+                status: 'invalid',
+              });
+            }
+            const attCapRes = await verifyCapability(attCap, {
+              checkExpiration: false,
+              resource: capabilityResource,
+              revocations: mergedRevocations,
+              trustRoots: configuredCapabilityTrustRoots,
+            });
+
+            if (
+              !attCapRes.ok ||
+              attCapRes.verified.audience !== att.signer ||
+              attCapRes.verified.scope.access !== 'edit'
+            ) {
+              return Object.freeze({
+                message:
+                  'Snapshot baseAttestation capability verification failed.',
+                status: 'invalid',
+              });
+            }
+          }
+        }
+        for (const entry of payload.entries) {
+          incomingEntries.push(
+            entry.schema !== undefined
+              ? entry
+              : Object.freeze({ ...entry, schema: payload.schema })
+          );
+        }
+        if (payload.pending) {
+          for (const entry of payload.pending) {
+            incomingEntries.push(
+              entry.schema !== undefined
+                ? entry
+                : Object.freeze({ ...entry, schema: payload.schema })
+            );
+          }
+        }
+      }
+
+      if (incomingEntries.length > 0) {
+        const verificationPool: OplogEntry[] = [
+          ...readyEntries.values(),
+          ...incomingEntries,
+        ];
+        const provRes = await verifyOplogEntriesProvenance({
+          capabilities: candidateCapabilities,
+          docId,
+          entries: verificationPool,
+          options: {
+            capabilityTrustRoots: configuredCapabilityTrustRoots,
+            checkExpiration: false,
+            rejectRevoked: true,
+            requireSigned: policy === 'require-valid',
+            resource: capabilityResource,
+            revocations: mergedRevocations,
+            trustedSigners: configuredTrustedSigners,
+          },
+          schema: getSchemaFingerprint(),
+          shallowRoot: incomingShallowRoot,
+          shallowRootHashes: incomingShallowRootHashes,
+        });
+
+        const incomingKeySet = new Set(
+          incomingEntries.map((entry) => formatOpId(entry.id))
+        );
+
+        for (const entryStatus of provRes.entries) {
+          if (!incomingKeySet.has(formatOpId(entryStatus.entryId))) continue;
+          if (entryStatus.status === 'invalid') {
+            return Object.freeze({
+              message:
+                entryStatus.reason ??
+                `Invalid provenance or signature on ${formatOpId(entryStatus.entryId)}.`,
+              status: 'invalid',
+            });
+          }
+          if (policy === 'require-valid' && entryStatus.status === 'unsigned') {
+            return Object.freeze({
+              message: `Unsigned entry ${formatOpId(entryStatus.entryId)} rejected by signaturePolicy "require-valid".`,
+              status: 'invalid',
+            });
+          }
+        }
+
+        // Compile structural capability lenses for causal confinement during materialization.
+        for (const entry of incomingEntries) {
+          if (
+            entry.capabilityCid === undefined ||
+            materializationCapLenses.has(entry.capabilityCid)
+          ) {
+            continue;
+          }
+          const capToken = candidateCapabilities.get(entry.capabilityCid);
+
+          if (!capToken) continue;
+          if (
+            capToken.scope.access === 'suggest' &&
+            !hasAuthoredRuntime(authorityOwner)
+          ) {
+            return Object.freeze({
+              message: `Capability ${capToken.cid} grants "suggest" only, which requires an authored runtime for offline verification.`,
+              status: 'invalid',
+            });
+          }
+
+          let namedLens: EditorLens | null = null;
+
+          if (capToken.scope.lens !== undefined) {
+            const resolved = resolveOfflineLens?.(capToken.scope.lens) ?? null;
+
+            if (
+              !resolved ||
+              !isEditorLens(resolved) ||
+              resolved.name !== capToken.scope.lens
+            ) {
+              return Object.freeze({
+                message: `Capability ${capToken.cid} requires named lens "${capToken.scope.lens}", which is not configured.`,
+                status: 'invalid',
+              });
+            }
+            namedLens = resolved;
+          }
+
+          const scopeLens = capabilityScopeToLens(
+            capToken.scope,
+            capToken.scope.access
+          );
+          const combined =
+            namedLens && scopeLens
+              ? composeLenses(namedLens, scopeLens)
+              : (scopeLens ?? namedLens);
+
+          if (combined) {
+            materializationCapLenses.set(entry.capabilityCid, combined);
+          }
+        }
+      }
+    }
+
+    activeMaterializeCapLenses =
+      materializationCapLenses.size > 0 ? materializationCapLenses : null;
+    try {
+      return ingestDecodedPayloadsSync(
+        decodedPayloads,
+        importOptions,
+        candidateCapabilities
+      );
+    } finally {
+      activeMaterializeCapLenses = null;
+    }
+  };
 
   const ingestDecodedPayloadsSync = (
     decodedPayloads: readonly OplogWirePayload[],
-    importOptions: OplogImportOptions = {}
+    importOptions: OplogImportOptions = {},
+    candidateCapabilities?: ReadonlyMap<string, CapabilityToken>
   ): OplogImportResult => {
     const expectedSchema = getSchemaFingerprint();
     const strategy = importOptions.strategy ?? 'auto';
@@ -2455,11 +3167,14 @@ export const createLocalOplog = (
     const savedCurrentDoc = cloneJson(currentDocument);
     const savedRecordCrdt = currentRecordCrdt;
     const savedShallowRoot = shallowRootState;
+    const savedShallowRootHashes = shallowRootHashesState;
     const savedShallowBaseVv = shallowBaseVvState;
     const savedShallowLamportFloor = shallowLamportFloorState;
     const savedShallowRecordCrdt = shallowRecordCrdtState;
+    const savedBaseAttestation = lastBaseAttestation;
     const savedReadyEntries = new Map(readyEntries);
     const savedPendingEntries = new Map(pendingEntries);
+    const savedKnownCapabilities = new Map(knownCapabilities);
     const savedFlushedPendingKeys = new Set(flushedPendingKeys);
     const savedKnownForeignBaseHashes = new Map(
       [...knownForeignBaseHashes.entries()].map(([k, set]) => [k, new Set(set)])
@@ -2484,13 +3199,17 @@ export const createLocalOplog = (
       currentDocument = savedCurrentDoc;
       currentRecordCrdt = savedRecordCrdt;
       shallowRootState = savedShallowRoot;
+      shallowRootHashesState = savedShallowRootHashes;
       shallowBaseVvState = savedShallowBaseVv;
       shallowLamportFloorState = savedShallowLamportFloor;
       shallowRecordCrdtState = savedShallowRecordCrdt;
+      lastBaseAttestation = savedBaseAttestation;
       readyEntries.clear();
       for (const [k, v] of savedReadyEntries) readyEntries.set(k, v);
       pendingEntries.clear();
       for (const [k, v] of savedPendingEntries) pendingEntries.set(k, v);
+      knownCapabilities.clear();
+      for (const [k, v] of savedKnownCapabilities) knownCapabilities.set(k, v);
       flushedPendingKeys.clear();
       for (const k of savedFlushedPendingKeys) flushedPendingKeys.add(k);
       knownForeignBaseHashes.clear();
@@ -2517,7 +3236,12 @@ export const createLocalOplog = (
     let appliedCount = 0;
     let snapshotAdopted = false;
 
-    // 0. Restore any persisted foreign provenance metadata before base-hash validation and replay.
+    // 0. Restore any persisted foreign provenance metadata and capabilities before validation and replay.
+    if (candidateCapabilities) {
+      for (const [cid, cap] of candidateCapabilities) {
+        knownCapabilities.set(cid, cap);
+      }
+    }
     for (const payload of decodedPayloads) {
       if (payload.foreignBaseHashes) {
         for (const [schemaKey, hashes] of Object.entries(
@@ -2625,12 +3349,16 @@ export const createLocalOplog = (
         recordAdoptedForeignBase();
         if (payload.mode === 'shallow-snapshot') {
           shallowRootState = payload.shallowRoot ?? Object.freeze([]);
+          shallowRootHashesState = payload.shallowRootHashes ?? null;
           shallowBaseVvState = payload.shallowBaseVv ?? Object.freeze({});
           shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
           shallowRecordCrdtState = incomingRecordCrdt;
           if (shallowLamportFloorState > maxLamport) {
             maxLamport = shallowLamportFloorState;
           }
+        }
+        if (payload.baseAttestation !== undefined) {
+          lastBaseAttestation = payload.baseAttestation;
         }
         snapshotAdopted = true;
         hasAuthoritativeBase = true;
@@ -2666,9 +3394,13 @@ export const createLocalOplog = (
           baseDocument = incomingBaseDoc;
           recordAdoptedForeignBase();
           shallowRootState = payload.shallowRoot;
+          shallowRootHashesState = payload.shallowRootHashes ?? null;
           shallowBaseVvState = payload.shallowBaseVv;
           shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
           shallowRecordCrdtState = incomingRecordCrdt;
+          if (payload.baseAttestation !== undefined) {
+            lastBaseAttestation = payload.baseAttestation;
+          }
           if (shallowLamportFloorState > maxLamport) {
             maxLamport = shallowLamportFloorState;
           }
@@ -2854,11 +3586,16 @@ export const createLocalOplog = (
         const existingReady = readyEntries.get(key);
 
         if (existingReady) {
-          if (existingReady.contentHash !== entry.contentHash) {
+          if (
+            existingReady.contentHash !== entry.contentHash ||
+            (existingReady.signature !== undefined &&
+              entry.signature !== undefined &&
+              existingReady.signature !== entry.signature)
+          ) {
             rollbackIngest();
 
             return Object.freeze({
-              message: `OpId collision detected for ${key}: conflicting content hashes.`,
+              message: `OpId collision detected for ${key}: conflicting content hashes or signatures.`,
               status: 'invalid',
             });
           }
@@ -2867,11 +3604,16 @@ export const createLocalOplog = (
         const existingPending = pendingEntries.get(key);
 
         if (existingPending) {
-          if (existingPending.contentHash !== entry.contentHash) {
+          if (
+            existingPending.contentHash !== entry.contentHash ||
+            (existingPending.signature !== undefined &&
+              entry.signature !== undefined &&
+              existingPending.signature !== entry.signature)
+          ) {
             rollbackIngest();
 
             return Object.freeze({
-              message: `OpId collision detected for pending ${key}: conflicting content hashes.`,
+              message: `OpId collision detected for pending ${key}: conflicting content hashes or signatures.`,
               status: 'invalid',
             });
           }
@@ -3768,6 +4510,7 @@ export const createLocalOplog = (
       });
     },
     commit: (change, commitOptions) => commitInternal(change, commitOptions),
+    commitSigned: commitSignedInternal,
     diff: (from: Frontiers, to: Frontiers): OplogDiffResult => {
       assertAlive();
       const fromValidated = validateCausalFrontiers(from);
@@ -4181,6 +4924,7 @@ export const createLocalOplog = (
     },
     compact: async (compactOptions = {}) => {
       assertAlive();
+      await drainPendingSignatures();
       if (!storage) {
         throw new LocalSyncError(
           'storage-error',
@@ -4273,11 +5017,14 @@ export const createLocalOplog = (
             }
           }
 
+          const nextShallowRootHashes = resolveDepHashes(targetFrontiers);
+
           baseDocument = cloneJson(materializedAtRoot.document);
           for (const ancKey of ancMap.keys()) {
             readyEntries.delete(ancKey);
           }
           shallowRootState = targetFrontiers;
+          shallowRootHashesState = nextShallowRootHashes ?? null;
           shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
           shallowLamportFloorState = nextFloor;
           shallowRecordCrdtState =
@@ -4352,8 +5099,43 @@ export const createLocalOplog = (
     docId,
     document: () => cloneJson(currentDocument),
     export: exportPayload,
+    exportAuditChain: async (exportOptions) => {
+      assertAlive();
+      await drainPendingSignatures();
+      const ordered = topologicalOrder(readyEntries);
+      const schema = getSchemaFingerprint();
+      const baseAttestation = await buildBaseAttestationIfSigned({
+        baseDoc: baseDocument,
+        schema,
+        ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
+        ...(shallowRootState && shallowRecordCrdtState
+          ? { shallowRecordCrdt: shallowRecordCrdtState }
+          : {}),
+        ...(shallowRootHashesState
+          ? { shallowRootHashes: shallowRootHashesState }
+          : {}),
+      });
+      const capabilities = collectReferencedCapabilities(
+        ordered,
+        baseAttestation?.capabilityCid
+      );
+
+      return buildOplogAuditChain({
+        baseAttestation,
+        baseHash: computeBaseDocumentHash(baseDocument),
+        capabilities,
+        docId,
+        documentDigest: canonicalDocumentDigest(currentDocument),
+        entries: ordered,
+        schema,
+        shallowRoot: shallowRootState,
+        shallowRootHashes: shallowRootHashesState,
+        signer: exportOptions?.signer ?? defaultSigner,
+      });
+    },
     flush: async () => {
       assertAlive();
+      await drainPendingSignatures();
       if (!storage) return null;
 
       const unflushed = topologicalOrder(readyEntries).filter(
@@ -4377,11 +5159,16 @@ export const createLocalOplog = (
         pendingEntries.size > 0
           ? [...pendingEntries.values()].sort(compareCanonicalEntries)
           : [];
+      const capabilities = collectReferencedCapabilities([
+        ...unflushed,
+        ...flushedPendingList,
+      ]);
       const payload = await encodeOplogPayload({
         ...(includeBase ? { baseDocument: cloneJson(baseDocument) } : {}),
         ...(shallowRootState === null
           ? { baseHash: computeBaseDocumentHash(baseDocument) }
           : {}),
+        ...(capabilities.length > 0 ? { capabilities } : {}),
         docId,
         entries: unflushed,
         ...serializeForeignProvenance(),
@@ -4994,6 +5781,38 @@ export const createLocalOplog = (
     },
     schemaFingerprint: () => Promise.resolve().then(getSchemaFingerprint),
     shallowRoot: () => shallowRootState,
+    verifyProvenance: async (verifyOptions) => {
+      assertAlive();
+      await drainPendingSignatures();
+      const ordered = topologicalOrder(readyEntries);
+      const mergedRevocations = [
+        ...configuredRevocations,
+        ...(verifyOptions?.revocations ? [...verifyOptions.revocations] : []),
+      ];
+
+      return verifyOplogEntriesProvenance({
+        capabilities: knownCapabilities,
+        docId,
+        entries: ordered,
+        options: {
+          capabilities: verifyOptions?.capabilities,
+          capabilityTrustRoots:
+            verifyOptions?.capabilityTrustRoots ??
+            configuredCapabilityTrustRoots,
+          checkExpiration: verifyOptions?.checkExpiration,
+          now: verifyOptions?.now,
+          rejectRevoked: verifyOptions?.rejectRevoked,
+          requireSigned: verifyOptions?.requireSigned,
+          resource: verifyOptions?.resource ?? capabilityResource,
+          revocations: mergedRevocations,
+          trustedSigners:
+            verifyOptions?.trustedSigners ?? configuredTrustedSigners,
+        },
+        schema: getSchemaFingerprint(),
+        shallowRoot: shallowRootState,
+        shallowRootHashes: shallowRootHashesState,
+      });
+    },
     versionVector: () => currentVv,
   });
 

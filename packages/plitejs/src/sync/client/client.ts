@@ -18,6 +18,11 @@ import {
 import { jsonEqual } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import { gridSchemaSpecOf, stepsTouchGrid } from '../../core/change/v4/grid';
+import {
+  readRecordMeta,
+  recordMetaKey,
+} from '../../core/change/v4/record-steps';
+import { V4_RECORD_META_SET } from '../../core/change/v4/types';
 import { cloneValue } from '../../core/clone';
 import { doesChangeIntersectComposition } from '../../core/composing-scope';
 import { getEditorLifetime } from '../../core/editor-lifetime';
@@ -44,8 +49,12 @@ import {
   subscribeOwnerComposition,
 } from '../../core/public-state';
 import {
+  applyRecordOps,
   collectValueRecords,
+  getRecordIds,
   getValueRecords,
+  recordPut,
+  type RecordStore,
   withValueRecords,
 } from '../../core/record-store';
 import { publishEditorRefusal } from '../../core/refusal';
@@ -335,6 +344,29 @@ const blocksOf = (value: JsonEditorValue) => {
   return blocks;
 };
 
+const withMissingMutableRecordMeta = (
+  editor: AnyEditor,
+  records: RecordStore
+): RecordStore => {
+  const { recordSets } = getCompiledEditorSchema(editor);
+  let next = records;
+
+  for (const [setName, setSpec] of recordSets) {
+    if (!setSpec.mutable) continue;
+    for (const id of getRecordIds(records, setName)) {
+      if (readRecordMeta(next, setName, id)) continue;
+      next = applyRecordOps(
+        next,
+        recordPut(next, V4_RECORD_META_SET, recordMetaKey(setName, id), {
+          baseWriteId: 'projected.0',
+        })
+      );
+    }
+  }
+
+  return next;
+};
+
 const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
   const show = (
     change: DocumentChange,
@@ -385,7 +417,10 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
       return 'rewritten';
     }
 
-    const target = withValueRecords({ ...document }, getValueRecords(document));
+    const target = withValueRecords(
+      { ...document },
+      withMissingMutableRecordMeta(editor, getValueRecords(document))
+    );
     const change = documentChangeBetween(current, target, {
       isSetValued: setValuedIn(editor),
     });

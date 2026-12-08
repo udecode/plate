@@ -24,6 +24,7 @@ Use [Sync](/docs/sync) for online-first authoritative WebSocket rooms, or [Works
 - **Causal oplog and four-mode export:** Track Lamport peer coordinates (`OpId`, `Frontiers`, `VersionVector`), export `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` payloads, and compact history on demand or after `compactAfterOps`.
 - **Cold three-way merge:** Import diverged offline batches (`importBatch`) with `'auto'` or `'keep-conflicts'` policies and resolve explicit branch conflicts via `resolveConflicts`.
 - **WebCrypto causal group E2EE and blind relay:** Encrypt oplog and blob envelopes with Ed25519 + X25519 + HKDF-SHA256 + AES-256-GCM over a BeeKEM `O(log N)` ratchet-tree `KeyEpochRecord` DAG (`createGenesisKeyEpoch`, `rotateKeyEpoch`, `verifyKeyEpochGraph`), merge concurrent offline admin rotations deterministically, and forward signed ciphertext through `createBlindRelay` or `blindRelayRoom` (`platejs/sync/cloudflare`) without giving the server decryption keys.
+- **Signed provenance, offline capabilities, and audit chains:** Sign oplog commits with W3C `did:key` Ed25519 keys (`generateSigningIdentity`, `didKeyOf`) and C2PA-shaped `CommitProvenance` claims (`human`, `agent`, `tool`, `system`), verify attenuated `CapabilityToken` chains and causal `revokedCutoff` revocations offline during `importBatch`, and export Ed25519-sealed `OplogAuditChain` digests (`exportAuditChain`, `verifyOplogAuditChain`).
 
 ## Quickstart
 
@@ -176,6 +177,79 @@ Key E2EE and relay contracts:
 - **Lagging-writer audit metadata:** `editor.api.localSync.laggingWriters()` surfaces verified envelopes authored under older epochs alongside `status().needsEpochMerge` and `status().headEpochIds`.
 - **Unreadable envelopes:** Envelopes encrypted under an epoch this device cannot unwrap are preserved in `editor.api.localSync.unreadable()` instead of crashing hydration.
 
+## Signed provenance and offline capabilities
+
+Configure `signer`, `provenance`, `capability`, `trustedSigners`, `capabilityTrustRoots`, `revocations`, and `signaturePolicy` on `LocalSyncPlugin.create(...)` (or `createLocalOplog(...)`) to cryptographically authenticate commits, bind parent Merkle hashes (`depHashes`), enforce capability scope lenses offline, and distinguish human from agent or tool edits.
+
+```ts title="signed-provenance.ts"
+import { createEditor } from "platejs";
+import {
+  generateSigningIdentity,
+  issueCapability,
+  LocalSyncPlugin,
+  memoryStorageAdapter,
+  verifyOplogAuditChain,
+} from "platejs/sync/local";
+
+const owner = await generateSigningIdentity();
+const agent = await generateSigningIdentity();
+
+const agentCap = await issueCapability({
+  audience: agent.did,
+  expiresAt: Date.now() + 300_000,
+  issuer: owner,
+  scope: {
+    access: "edit",
+    allowedActorKinds: ["agent"],
+    blocks: ["p2"],
+    resource: "doc:note-1",
+    roots: ["main"],
+  },
+});
+
+const editor = createEditor({
+  initialValue: [
+    { children: [{ text: "Locked header" }], id: "p1", type: "paragraph" },
+    { children: [{ text: "Editable section" }], id: "p2", type: "paragraph" },
+  ],
+  plugins: [
+    LocalSyncPlugin.create({
+      capability: agentCap,
+      capabilityTrustRoots: [owner.did],
+      docId: "note-1",
+      provenance: {
+        actorKind: "agent",
+        model: "assistant-v1",
+        tool: "rewrite-clause",
+      },
+      signaturePolicy: "require-valid",
+      signer: agent,
+      storage: memoryStorageAdapter(),
+    }),
+  ],
+});
+
+await editor.api.localSync.whenReady();
+
+const verification = await editor.api.localSync.verifyProvenance({
+  capabilityTrustRoots: [owner.did],
+});
+const auditChain = await editor.api.localSync.exportAuditChain({
+  signer: owner,
+});
+const auditResult = await verifyOplogAuditChain(auditChain, {
+  capabilityTrustRoots: [owner.did],
+  expectedHeadHash: auditChain.chain.headHash,
+  expectedSealSigner: owner.did,
+  requireSeal: true,
+  requireSigned: true,
+});
+```
+
+- **Device identity interoperability:** `didKeyOf(deviceIdentity)` converts an existing E2EE `DeviceIdentity` or `DevicePublicIdentity` directly into a W3C `did:key:z6Mk...` string without modifying `KeyEpochRecord` wire hashes.
+- **Publication barrier:** Local commits sign asynchronously behind a serialized barrier; `flush()`, `export()`, `compact()`, `verifyProvenance()`, and `exportAuditChain()` drain pending signatures automatically so unsigned copies never leak to storage or peers.
+- **Causal verification and historical audits:** Under `signaturePolicy: 'require-valid'`, `importBatch` verifies Ed25519 signatures, Merkle `depHashes`, snapshot `baseAttestation` signatures, capability chains, causal `revokedCutoff` version vectors, and capability scope lens confinement. `verifyOplogAuditChain` accepts `verifyExpiredAtCommitTime` (default `true`) so past commits authored before token expiration remain verifiable.
+
 ## Sovereign E2EE Vault, Pairing & Recovery
 
 Install the copied console and recovery UI primitives alongside `platejs/e2ee-vault` to manage multi-document E2EE rooms without sending plaintext keys to the server:
@@ -205,6 +279,13 @@ Plate Pro ships [`@plate-pro/e2ee-vault`](/docs/pro/slices/e2ee-vault) for a zer
 | `mergeStrategy` | `'auto' \| 'keep-conflicts'` | Conflict policy for concurrent imports. |
 | `compactAfterOps` | `number` | Automatic compaction threshold. |
 | `e2ee` | `LocalE2eeConfig` | Optional WebCrypto identity, genesis/epoch chain, and `BlindRelayTransport`. |
+| `signer` | `SigningInput` | Optional Ed25519 `SigningIdentity` (or `DeviceIdentity`) used to sign commits and base attestations. |
+| `provenance` | `CommitProvenance \| ((ctx) => CommitProvenance)` | Optional C2PA-shaped `actorKind` (`'human' \| 'agent' \| 'tool' \| 'system'`), `model`, `tool`, `delegatedBy`, and `assertions`. |
+| `capability` | `CapabilityToken` | Optional attenuated capability token attached to signed commits. |
+| `signaturePolicy` | `'off' \| 'verify-if-present' \| 'require-valid'` | Signature verification mode on `importBatch` (default `'off'`). |
+| `trustedSigners` | `Iterable<DidKey>` | Directly trusted `did:key` signers accepted without a capability chain. |
+| `capabilityTrustRoots` | `Iterable<DidKey>` | Root authority `did:key`s trusted to originate capability chains. |
+| `revocations` | `Iterable<CapabilityRevocation> \| (() => ...)` | Convergent signed revocations (with optional causal `revokedCutoff`) checked on import and provenance verification. |
 
 ### `editor.api.localSync` (`LocalSyncApi`)
 
@@ -213,12 +294,14 @@ Plate Pro ships [`@plate-pro/e2ee-vault`](/docs/pro/slices/e2ee-vault) for a zer
 | `status()` | Returns `LocalSyncStatus` (`phase`, `activeEpochId`, `conflictCount`, `headEpochIds`, `laggingWriterCount`, `needsEpochMerge`, `frontiers`, `pendingDepsCount`, `unreadableCount`, `error?`). |
 | `subscribe(listener)` | Subscribes to status changes. Returns an unsubscribe function. |
 | `whenReady()` | Resolves once initial storage hydration finishes and writes unlock. |
-| `flush()` | Flushes all queued local oplog writes to `storage` (and relay if configured). |
+| `flush()` | Drains pending signatures and flushes queued local oplog writes to `storage` (and relay if configured). |
 | `frontiers()` / `versionVector()` | Returns current causal `Frontiers` or `VersionVector`. |
 | `export(mode)` | Serializes `'update'`, `'updates-in-range'`, `'snapshot'`, or `'shallow-snapshot'` bytes. |
 | `importBatch(payloads, options?)` | Imports binary oplog payloads and returns a discriminated `OplogImportResult`. |
 | `conflicts()` / `resolveConflicts(resolutions)` | Inspects or resolves pending cold-merge conflicts. |
 | `compact(options?)` | Compacts stored oplog chunks and returns `OplogCompactResult`. |
+| `verifyProvenance(options?)` | Verifies entry signatures, Merkle `depHashes`, capability chains, and human/agent/tool attribution counts. |
+| `exportAuditChain(options?)` | Exports a SHA-256 `OplogAuditChain` (optionally Ed25519-sealed) verifiable with `verifyOplogAuditChain`. |
 | `rotateEpoch(record)` | Installs a verified successor or merge `KeyEpochRecord` for E2EE rotation. |
 | `mergeEpochs()` | Publishes and installs a merge `KeyEpochRecord` when concurrent offline admin heads exist. |
 | `laggingWriters()` | Lists `LaggingWriterRecord[]` for verified envelopes authored under older epochs. |

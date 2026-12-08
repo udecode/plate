@@ -28,12 +28,22 @@ import type {
   EditorBranchConflictChoice,
 } from '../../interfaces/branch';
 import type { EditorDocumentValue } from '../../interfaces/editor';
+import type { EditorLens } from '../../interfaces/lens';
 import type { SchemaLensGraph } from '../../interfaces/schema-lens';
+import type { CapabilityRevocation, CapabilityToken } from '../wire/capability';
+import type { DidKey, SigningInput } from '../wire/did-key';
 import {
   getMultiTabHostInternal,
   type MultiTabCoordinator,
 } from '../wire/multi-tab-types';
+import type { CommitProvenance } from '../wire/provenance';
 import type { StorageAdapter, StorageKey } from '../wire/storage-adapter';
+import type {
+  ExportOplogAuditChainOptions,
+  OplogAuditChain,
+  OplogProvenanceVerification,
+  VerifyOplogProvenanceOptions,
+} from './audit';
 import {
   createChunkedSnapshotAssembler,
   maxSnapshotPlaintextChunkBytes,
@@ -82,6 +92,7 @@ import {
   type OplogExportMode,
   type OplogImportOptions,
   type OplogImportResult,
+  type OplogSignaturePolicy,
 } from './oplog';
 import { decodeOplogPayload, type OplogWirePayload } from './oplog-format';
 
@@ -155,16 +166,34 @@ export type LocalSyncStatus = Readonly<{
 export type LocalSyncPluginOptions = Readonly<{
   /** When `true` and this device is an active admin (and multi-tab leader when coordinated), automatically merges concurrent epoch heads. */
   autoMergeEpochs?: boolean;
+  /** Default `CapabilityToken` attached to commits signed by `signer`. */
+  capability?: CapabilityToken;
+  /** Trusted root `did:key`s for offline capability chain verification. */
+  capabilityTrustRoots?: readonly DidKey[];
   compactAfterOps?: number;
   /** Optional multi-tab coordinator relaying flushed oplog deltas and epoch rotations across tabs. */
   coordinator?: MultiTabCoordinator;
+  /** Default C2PA-shaped provenance assertion attached to local commits. */
+  defaultProvenance?: CommitProvenance;
   docId: string;
   e2ee?: LocalE2eeConfig;
   mergeStrategy?: ColdMergeStrategy;
   namespace?: string;
   peerId?: PeerId;
+  /** Optional named-lens resolver for offline `CapabilityScope.lens` enforcement. */
+  resolveLens?: (lensName: string) => EditorLens | null;
+  /** Optional resource identifier used for capability matching (defaults to `docId`). */
+  resource?: string;
+  /** Optional convergent G-Set capability revocations. */
+  revocations?: readonly CapabilityRevocation[];
   schemaLenses?: SchemaLensGraph;
+  /** Signature verification policy on `importBatch` (defaults to `'verify-if-present'`). */
+  signaturePolicy?: OplogSignaturePolicy;
+  /** Optional default Ed25519 signer signing local commits before flush/export. */
+  signer?: SigningInput;
   storage: StorageAdapter;
+  /** Optional direct trusted signer allowlist. */
+  trustedSigners?: readonly DidKey[];
 }>;
 
 /** Public local-first sync API mounted at `editor.api.localSync`. */
@@ -172,6 +201,9 @@ export type LocalSyncApi = Readonly<{
   compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;
   conflicts: () => readonly EditorBranchConflict[];
   export: (mode: OplogExportMode) => Promise<Uint8Array>;
+  exportAuditChain: (
+    options?: ExportOplogAuditChainOptions
+  ) => Promise<OplogAuditChain>;
   flush: () => Promise<void>;
   frontiers: () => Frontiers;
   importBatch: (
@@ -187,6 +219,9 @@ export type LocalSyncApi = Readonly<{
   status: () => LocalSyncStatus;
   subscribe: (listener: () => void) => () => void;
   unreadable: () => readonly UnreadableEnvelope[];
+  verifyProvenance: (
+    options?: VerifyOplogProvenanceOptions
+  ) => Promise<OplogProvenanceVerification>;
   versionVector: () => VersionVector;
   whenReady: () => Promise<void>;
 }>;
@@ -1313,8 +1348,17 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         initialEpochs: readonly KeyEpochRecord[]
       ): LocalOplog =>
         createLocalOplog({
+          ...(options.capability !== undefined
+            ? { capability: options.capability }
+            : {}),
+          ...(options.capabilityTrustRoots !== undefined
+            ? { capabilityTrustRoots: options.capabilityTrustRoots }
+            : {}),
           ...(options.compactAfterOps !== undefined
             ? { compactAfterOps: options.compactAfterOps }
+            : {}),
+          ...(options.defaultProvenance !== undefined
+            ? { defaultProvenance: options.defaultProvenance }
             : {}),
           docId: options.docId,
           ...(options.e2ee !== undefined
@@ -1334,10 +1378,26 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             ? { namespace: options.namespace }
             : {}),
           ...(options.peerId !== undefined ? { peerId: options.peerId } : {}),
+          ...(options.resolveLens !== undefined
+            ? { resolveLens: options.resolveLens }
+            : {}),
+          ...(options.resource !== undefined
+            ? { resource: options.resource }
+            : {}),
+          ...(options.revocations !== undefined
+            ? { revocations: options.revocations }
+            : {}),
           ...(options.schemaLenses !== undefined
             ? { schemaLenses: options.schemaLenses }
             : {}),
+          ...(options.signaturePolicy !== undefined
+            ? { signaturePolicy: options.signaturePolicy }
+            : {}),
+          ...(options.signer !== undefined ? { signer: options.signer } : {}),
           storage: options.storage,
+          ...(options.trustedSigners !== undefined
+            ? { trustedSigners: options.trustedSigners }
+            : {}),
         });
 
       const ensureOplog = (): LocalOplog => {
@@ -2470,6 +2530,8 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             }
             refreshStatus();
           }),
+        exportAuditChain: (auditOptions) =>
+          enqueueTask(() => ensureOplog().exportAuditChain(auditOptions)),
         rotateEpoch: (record) =>
           enqueueTask(async () => {
             await publishEpochAndRefresh(ensureOplog(), record);
@@ -2483,6 +2545,8 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           };
         },
         unreadable: () => unreadableItems,
+        verifyProvenance: (verifyOptions) =>
+          enqueueTask(() => ensureOplog().verifyProvenance(verifyOptions)),
         versionVector: () =>
           oplog ? oplog.versionVector() : Object.freeze({}),
         whenReady: () => readyPromise,

@@ -1,6 +1,12 @@
 import { canonicalJsonString as coreCanonicalJsonString } from '../../core/canonical-digest';
+import {
+  encodeInjectiveFields,
+  fromBase64Url,
+  sha256HexBytes,
+  toBase64Url,
+  toCryptoBytes,
+} from '../wire/did-key';
 import { isPlainObject } from '../wire/json';
-import { sha256HexSync } from '../wire/sha256';
 import {
   isValidPeerId,
   normalizeVersionVector,
@@ -90,55 +96,7 @@ const wrapUnsupportedCrypto = (error: unknown, operation: string): never => {
   throw error;
 };
 
-/** Pure-TS URL-safe base64 encoder (no padding, zero Node `Buffer` dependency). */
-const toBase64Url = (bytes: Uint8Array): string => {
-  let binary = '';
-
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-};
-
-/** Strict pure-TS URL-safe base64 decoder; returns `null` on malformed input. */
-const fromBase64Url = (encoded: string): Uint8Array | null => {
-  if (typeof encoded !== 'string' || !/^[A-Za-z0-9_-]*$/.test(encoded)) {
-    return null;
-  }
-  const mod = encoded.length % 4;
-
-  if (mod === 1) return null;
-
-  const padded =
-    encoded.replace(/-/g, '+').replace(/_/g, '/') +
-    (mod === 0 ? '' : '='.repeat(4 - mod));
-
-  try {
-    const binary = atob(padded);
-    const out = new Uint8Array(binary.length);
-
-    for (let i = 0; i < binary.length; i += 1) {
-      out[i] = binary.charCodeAt(i);
-    }
-
-    return out;
-  } catch {
-    return null;
-  }
-};
-
-const toCryptoBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-  const buf = new ArrayBuffer(bytes.byteLength);
-  const view = new Uint8Array(buf);
-
-  view.set(bytes);
-
-  return view;
-};
+export { encodeInjectiveFields, sha256HexBytes };
 
 /** Canonical deterministic JSON serialization with sorted keys. */
 export const canonicalJsonString = (value: unknown): string => {
@@ -150,52 +108,6 @@ export const canonicalJsonString = (value: unknown): string => {
       error instanceof Error ? error.message : String(error)
     );
   }
-};
-
-/** Length-prefixed injective UTF-8 encoding preventing cross-field concatenation collisions. */
-export const encodeInjectiveFields = (
-  fields: readonly string[]
-): Uint8Array<ArrayBuffer> => {
-  const encoded = fields.map((field) => UTF8_ENCODER.encode(field));
-  let total = 0;
-
-  for (const part of encoded) {
-    total += 4 + part.byteLength;
-  }
-
-  const buf = new ArrayBuffer(total);
-  const view = new Uint8Array(buf);
-  const dv = new DataView(buf);
-  let offset = 0;
-
-  for (const part of encoded) {
-    dv.setUint32(offset, part.byteLength, false);
-    offset += 4;
-    view.set(part, offset);
-    offset += part.byteLength;
-  }
-
-  return view;
-};
-
-/** Computes lowercase hex SHA-256 digest of raw bytes. */
-export const sha256HexBytes = async (bytes: Uint8Array): Promise<string> => {
-  const subtle = globalThis.crypto?.subtle;
-
-  if (typeof subtle?.digest !== 'function') {
-    return sha256HexSync(bytes);
-  }
-
-  const digest = new Uint8Array(
-    await subtle.digest('SHA-256', toCryptoBytes(bytes))
-  );
-  let out = '';
-
-  for (let i = 0; i < digest.byteLength; i += 1) {
-    out += digest[i].toString(16).padStart(2, '0');
-  }
-
-  return out;
 };
 
 /** Computes lowercase hex SHA-256 digest of a UTF-8 string. */

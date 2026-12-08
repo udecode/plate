@@ -37,7 +37,7 @@ export { SYNC_RULES };
 export const SYNC_PROTOCOL = 3;
 
 /** Maximum length in UTF-16 units accepted for an auth token in `hello` or `reauth`. */
-export const SYNC_MAX_TOKEN_LENGTH = 4096;
+export const SYNC_MAX_TOKEN_LENGTH = 12_288;
 
 /** WebSocket subprotocol identifier negotiated on sync room upgrades. */
 export const SYNC_WEBSOCKET_PROTOCOL = 'editor-sync.1';

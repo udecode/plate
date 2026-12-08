@@ -4,7 +4,15 @@ import {
 } from '../../core/change/document-change';
 import type { RecordCrdtState } from '../../core/record-crdt';
 import type { EditorDocumentValue } from '../../interfaces/editor';
+import { type CapabilityToken, parseCapabilityToken } from '../wire/capability';
+import { type DidKey, isValidDidKey } from '../wire/did-key';
 import { isPlainObject } from '../wire/json';
+import {
+  type CommitProvenance,
+  normalizeBaseAttestation,
+  normalizeCommitProvenance,
+  type OplogBaseAttestation,
+} from '../wire/provenance';
 import { sha256HexSync, sha256Sync } from '../wire/sha256';
 import {
   type Frontiers,
@@ -18,10 +26,15 @@ import { canonicalJsonString } from './crypto';
 
 // ASCII "PLOP" magic prefix + version(1) + kind(1) + sha256(32).
 // Version 2 authenticates optional entry attribution (`author`, `origin`, `txId`, `reverts`)
-// and shallow-checkpoint causal floor + mutable record CRDT state while decoding both v1 and v2.
+// and shallow-checkpoint causal floor + mutable record CRDT state.
+// Version 3 adds optional signed provenance (`signer`, `signature`, `provenance`, `depHashes`,
+// `capabilityCid`), deduplicated `capabilities`, `shallowRootHashes`, and `baseAttestation`.
+// Encodes v2 when no v3 fields are present, and decodes v1 through v3.
 const PLOP_MAGIC = new Uint8Array([0x50, 0x4c, 0x4f, 0x50]);
-const PLOP_VERSION = 2;
+const PLOP_V2_VERSION = 2;
+const PLOP_VERSION = 3;
 const MIN_PLOP_VERSION = 1;
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
 const HEADER_BYTES = 4 + 1 + 1 + 32;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
@@ -49,23 +62,30 @@ const BYTE_TO_KIND: Readonly<Record<number, OplogWireKind>> = {
 /** One causal operation entry stored inside `LocalOplog`. */
 export type OplogEntry = Readonly<{
   author?: string;
+  capabilityCid?: string;
   change: DocumentChangeJson;
   contentHash: string;
+  depHashes?: readonly string[];
   deps: Frontiers;
   id: OpId;
   lamport: number;
   origin?: string;
+  provenance?: CommitProvenance;
   reverts?: readonly OpId[];
   schema?: string;
+  signature?: string;
+  signer?: DidKey;
   timestamp?: number;
   txId?: string;
   writerDeviceId?: string;
 }>;
 
-/** Decoded body of one checksummed `PLOP` binary export (v1 or v2). */
+/** Decoded body of one checksummed `PLOP` binary export (v1, v2, or v3). */
 export type OplogWirePayload = Readonly<{
+  baseAttestation?: OplogBaseAttestation;
   baseDocument?: EditorDocumentValue;
   baseHash?: string;
+  capabilities?: readonly CapabilityToken[];
   docId: string;
   entries: readonly OplogEntry[];
   foreignBaseHashes?: Readonly<Record<string, readonly string[]>>;
@@ -79,27 +99,46 @@ export type OplogWirePayload = Readonly<{
   shallowLamportFloor?: number;
   shallowRecordCrdt?: RecordCrdtState;
   shallowRoot?: Frontiers;
+  shallowRootHashes?: readonly string[];
 }>;
 
 /** Computes deterministic synchronous SHA-256 hash of a canonical `baseDocument`. */
 export const computeBaseDocumentHash = (doc: EditorDocumentValue): string =>
   sha256HexSync(canonicalJsonString(doc));
 
+const hasEntryV3Fields = (entry: Omit<OplogEntry, 'contentHash'>): boolean =>
+  entry.signer !== undefined ||
+  entry.signature !== undefined ||
+  entry.provenance !== undefined ||
+  entry.depHashes !== undefined ||
+  entry.capabilityCid !== undefined;
+
 /** Computes deterministic synchronous SHA-256 content hash for one `OplogEntry`. */
 export const computeOplogEntryHash = (
   entry: Omit<OplogEntry, 'contentHash'>
-): string =>
-  sha256HexSync(
+): string => {
+  const isV3 = hasEntryV3Fields(entry);
+
+  return sha256HexSync(
     canonicalJsonString({
       ...(entry.author !== undefined ? { author: entry.author } : {}),
+      ...(entry.capabilityCid !== undefined
+        ? { capabilityCid: entry.capabilityCid }
+        : {}),
       change: entry.change,
+      ...(entry.depHashes !== undefined ? { depHashes: entry.depHashes } : {}),
       deps: entry.deps,
       id: entry.id,
       lamport: entry.lamport,
       ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
+      ...(entry.provenance !== undefined
+        ? { provenance: entry.provenance }
+        : {}),
       ...(entry.reverts !== undefined && entry.reverts.length > 0
         ? { reverts: normalizeFrontiers(entry.reverts) }
         : {}),
+      ...(isV3 && entry.schema !== undefined ? { schema: entry.schema } : {}),
+      ...(entry.signer !== undefined ? { signer: entry.signer } : {}),
       ...(entry.timestamp !== undefined ? { timestamp: entry.timestamp } : {}),
       ...(entry.txId !== undefined ? { txId: entry.txId } : {}),
       ...(entry.writerDeviceId !== undefined
@@ -107,6 +146,33 @@ export const computeOplogEntryHash = (
         : {}),
     })
   );
+};
+
+const verifyEntryContentHash = (entry: OplogEntry): boolean => {
+  const { contentHash, ...unsigned } = entry;
+
+  return computeOplogEntryHash(unsigned) === contentHash;
+};
+
+const payloadUsesV3 = (payload: OplogWirePayload): boolean => {
+  if (
+    payload.baseAttestation !== undefined ||
+    (payload.capabilities !== undefined && payload.capabilities.length > 0) ||
+    payload.shallowRootHashes !== undefined
+  ) {
+    return true;
+  }
+  for (const entry of payload.entries) {
+    if (hasEntryV3Fields(entry)) return true;
+  }
+  if (payload.pending) {
+    for (const entry of payload.pending) {
+      if (hasEntryV3Fields(entry)) return true;
+    }
+  }
+
+  return false;
+};
 
 const sha256Raw = async (bytes: Uint8Array): Promise<Uint8Array> => {
   const subtle = globalThis.crypto?.subtle;
@@ -123,7 +189,7 @@ const sha256Raw = async (bytes: Uint8Array): Promise<Uint8Array> => {
   return new Uint8Array(await subtle.digest('SHA-256', view));
 };
 
-/** Encodes an `OplogWirePayload` into a checksummed pure-TS `PLOP` v1 `Uint8Array`. */
+/** Encodes an `OplogWirePayload` into a checksummed pure-TS `PLOP` (v2 or v3) `Uint8Array`. */
 export const encodeOplogPayload = async (
   payload: OplogWirePayload
 ): Promise<Uint8Array> => {
@@ -132,7 +198,7 @@ export const encodeOplogPayload = async (
   const out = new Uint8Array(HEADER_BYTES + body.byteLength);
 
   out.set(PLOP_MAGIC, 0);
-  out[4] = PLOP_VERSION;
+  out[4] = payloadUsesV3(payload) ? PLOP_VERSION : PLOP_V2_VERSION;
   out[5] = KIND_TO_BYTE[payload.mode];
   out.set(checksum, 6);
   out.set(body, HEADER_BYTES);
@@ -252,22 +318,79 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
     reverts = normalizeFrontiers(raw.reverts as readonly OpId[]);
   }
 
+  let provenance: CommitProvenance | undefined;
+
+  if (raw.provenance !== undefined) {
+    const normalizedProv = normalizeCommitProvenance(raw.provenance);
+
+    if (!normalizedProv) return null;
+    provenance = normalizedProv;
+  }
+
+  let signer: DidKey | undefined;
+  let signature: string | undefined;
+
+  if (raw.signer !== undefined || raw.signature !== undefined) {
+    if (
+      !isValidDidKey(raw.signer) ||
+      typeof raw.signature !== 'string' ||
+      raw.signature.length === 0
+    ) {
+      return null;
+    }
+    ({ signature, signer } = raw);
+  }
+
+  let capabilityCid: string | undefined;
+
+  if (raw.capabilityCid !== undefined) {
+    if (
+      signer === undefined ||
+      typeof raw.capabilityCid !== 'string' ||
+      !SHA256_HEX_PATTERN.test(raw.capabilityCid)
+    ) {
+      return null;
+    }
+    ({ capabilityCid } = raw);
+  }
+
   try {
     const deps = normalizeFrontiers(raw.deps as readonly OpId[]);
+    let depHashes: readonly string[] | undefined;
+
+    if (raw.depHashes !== undefined) {
+      if (
+        !Array.isArray(raw.depHashes) ||
+        raw.depHashes.length !== deps.length ||
+        !raw.depHashes.every(
+          (h): h is string =>
+            typeof h === 'string' && SHA256_HEX_PATTERN.test(h)
+        )
+      ) {
+        return null;
+      }
+      depHashes = Object.freeze([...raw.depHashes]);
+    }
+
     const changeJson = raw.change as unknown as DocumentChangeJson;
 
     DocumentChange.fromJSON(changeJson);
 
     return Object.freeze({
       ...(raw.author !== undefined ? { author: raw.author } : {}),
+      ...(capabilityCid !== undefined ? { capabilityCid } : {}),
       change: changeJson,
       contentHash: raw.contentHash,
+      ...(depHashes !== undefined ? { depHashes } : {}),
       deps,
       id: Object.freeze({ counter: raw.id.counter, peer: raw.id.peer }),
       lamport: raw.lamport,
       ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
+      ...(provenance !== undefined ? { provenance } : {}),
       ...(reverts !== undefined ? { reverts } : {}),
       ...(raw.schema !== undefined ? { schema: raw.schema } : {}),
+      ...(signature !== undefined ? { signature } : {}),
+      ...(signer !== undefined ? { signer } : {}),
       ...(raw.timestamp !== undefined ? { timestamp: raw.timestamp } : {}),
       ...(raw.txId !== undefined ? { txId: raw.txId } : {}),
       ...(raw.writerDeviceId !== undefined
@@ -369,22 +492,7 @@ export const decodeOplogPayload = async (
         ok: false,
       });
     }
-    const verifiedHash = computeOplogEntryHash({
-      ...(entry.author !== undefined ? { author: entry.author } : {}),
-      change: entry.change,
-      deps: entry.deps,
-      id: entry.id,
-      lamport: entry.lamport,
-      ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-      ...(entry.reverts !== undefined ? { reverts: entry.reverts } : {}),
-      ...(entry.timestamp !== undefined ? { timestamp: entry.timestamp } : {}),
-      ...(entry.txId !== undefined ? { txId: entry.txId } : {}),
-      ...(entry.writerDeviceId !== undefined
-        ? { writerDeviceId: entry.writerDeviceId }
-        : {}),
-    });
-
-    if (verifiedHash !== entry.contentHash) {
+    if (!verifyEntryContentHash(entry)) {
       return Object.freeze({
         message: `Entry contentHash mismatch for ${entry.id.peer}@${entry.id.counter}.`,
         ok: false,
@@ -413,24 +521,7 @@ export const decodeOplogPayload = async (
           ok: false,
         });
       }
-      const verifiedPendingHash = computeOplogEntryHash({
-        ...(entry.author !== undefined ? { author: entry.author } : {}),
-        change: entry.change,
-        deps: entry.deps,
-        id: entry.id,
-        lamport: entry.lamport,
-        ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-        ...(entry.reverts !== undefined ? { reverts: entry.reverts } : {}),
-        ...(entry.timestamp !== undefined
-          ? { timestamp: entry.timestamp }
-          : {}),
-        ...(entry.txId !== undefined ? { txId: entry.txId } : {}),
-        ...(entry.writerDeviceId !== undefined
-          ? { writerDeviceId: entry.writerDeviceId }
-          : {}),
-      });
-
-      if (verifiedPendingHash !== entry.contentHash) {
+      if (!verifyEntryContentHash(entry)) {
         return Object.freeze({
           message: `Pending entry contentHash mismatch for ${entry.id.peer}@${entry.id.counter}.`,
           ok: false,
@@ -592,6 +683,64 @@ export const decodeOplogPayload = async (
     ({ shallowRecordCrdt } = parsed);
   }
 
+  let shallowRootHashes: readonly string[] | undefined;
+
+  if (parsed.shallowRootHashes !== undefined) {
+    if (
+      !Array.isArray(parsed.shallowRootHashes) ||
+      !parsed.shallowRootHashes.every(
+        (h): h is string => typeof h === 'string' && SHA256_HEX_PATTERN.test(h)
+      ) ||
+      (shallowRoot !== undefined &&
+        parsed.shallowRootHashes.length !== shallowRoot.length)
+    ) {
+      return Object.freeze({
+        message: 'Malformed shallowRootHashes in oplog payload.',
+        ok: false,
+      });
+    }
+    shallowRootHashes = Object.freeze([...parsed.shallowRootHashes]);
+  }
+
+  let capabilities: readonly CapabilityToken[] | undefined;
+
+  if (parsed.capabilities !== undefined) {
+    if (!Array.isArray(parsed.capabilities)) {
+      return Object.freeze({
+        message: 'Malformed capabilities array in oplog payload.',
+        ok: false,
+      });
+    }
+    const parsedCaps: CapabilityToken[] = [];
+
+    for (const rawCap of parsed.capabilities) {
+      const cap = parseCapabilityToken(rawCap, 0);
+
+      if (!cap) {
+        return Object.freeze({
+          message: 'Malformed CapabilityToken in oplog payload.',
+          ok: false,
+        });
+      }
+      parsedCaps.push(cap);
+    }
+    capabilities = Object.freeze(parsedCaps);
+  }
+
+  let baseAttestation: OplogBaseAttestation | undefined;
+
+  if (parsed.baseAttestation !== undefined) {
+    const normalizedAtt = normalizeBaseAttestation(parsed.baseAttestation);
+
+    if (!normalizedAtt) {
+      return Object.freeze({
+        message: 'Malformed baseAttestation in oplog payload.',
+        ok: false,
+      });
+    }
+    baseAttestation = normalizedAtt;
+  }
+
   if (
     parsed.baseDocument !== undefined &&
     (!isPlainObject(parsed.baseDocument) ||
@@ -615,12 +764,14 @@ export const decodeOplogPayload = async (
   return Object.freeze({
     ok: true,
     payload: Object.freeze({
+      ...(baseAttestation !== undefined ? { baseAttestation } : {}),
       ...(parsed.baseDocument !== undefined
         ? {
             baseDocument: parsed.baseDocument as unknown as EditorDocumentValue,
           }
         : {}),
       ...(baseHash !== undefined ? { baseHash } : {}),
+      ...(capabilities !== undefined ? { capabilities } : {}),
       docId: parsed.docId,
       entries: Object.freeze(entries),
       ...(foreignBaseHashes !== undefined ? { foreignBaseHashes } : {}),
@@ -632,6 +783,7 @@ export const decodeOplogPayload = async (
       ...(shallowLamportFloor !== undefined ? { shallowLamportFloor } : {}),
       ...(shallowRecordCrdt !== undefined ? { shallowRecordCrdt } : {}),
       ...(shallowRoot !== undefined ? { shallowRoot } : {}),
+      ...(shallowRootHashes !== undefined ? { shallowRootHashes } : {}),
     }),
   });
 };

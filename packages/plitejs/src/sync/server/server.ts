@@ -92,6 +92,7 @@ import type {
 } from '../../interfaces/schema';
 import type { SchemaLens, SchemaLensGraph } from '../../interfaces/schema-lens';
 import { randomUuid } from '../../internal/random-uuid';
+import { capabilityScopeToLens, composeLenses } from '../wire/capability-lens';
 import {
   createWireChunkBudget,
   createWireChunkReceiver,
@@ -856,6 +857,15 @@ export type SyncServerOptions<
     TriggerDefinition<unknown, SyncTriggerContext<TEditor>>
   >;
   /**
+   * Optional live revocation check invoked on active peer submits, rejoins, and
+   * `server.getDocument({ grant })`. Returning `true` tears down the session
+   * immediately even before `grant.expiresAt`.
+   */
+  isGrantRevoked?: (
+    grant: SyncGrant,
+    context: Readonly<{ room: string }>
+  ) => Promise<boolean> | boolean;
+  /**
    * Optional grant-bound bidirectional `#4` `EditorLens` resolver for `read`,
    * `edit`, and `suggest` peers, `server.run`, `server.update`, and
    * `server.getDocument`. Return `null` for full canonical access (or to fall
@@ -1019,7 +1029,8 @@ const sameGrantAuthorization = (
   return (
     JSON.stringify(left.delegatedActors ?? null) ===
       JSON.stringify(right.delegatedActors ?? null) &&
-    JSON.stringify(left.meta ?? null) === JSON.stringify(right.meta ?? null)
+    JSON.stringify(left.meta ?? null) === JSON.stringify(right.meta ?? null) &&
+    JSON.stringify(left.scope ?? null) === JSON.stringify(right.scope ?? null)
   );
 };
 
@@ -1190,6 +1201,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   chunkBytes,
   editor: createEditor,
   hostHooks,
+  isGrantRevoked,
   lens: resolveLensOption,
   maxActorLeases = DEFAULT_MAX_ACTOR_LEASES,
   maxAggregateTransferBytes,
@@ -2267,7 +2279,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const derivedCursor = Math.max(room.head - 1, 0);
 
     for (const peer of [...slot.peers]) {
-      if (peer.grant !== null && peer.lens === null && resolveLensOption) {
+      if (
+        peer.grant !== null &&
+        peer.lens === null &&
+        (resolveLensOption || peer.grant.scope !== undefined)
+      ) {
         const resolved = resolveGrantLens(room.name, peer.grant);
 
         if (!resolved.ok) {
@@ -2867,6 +2883,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           ? {}
           : { expiresAt: member.grant.expiresAt }),
         ...(member.grant.meta === undefined ? {} : { meta: member.grant.meta }),
+        ...(member.grant.scope === undefined
+          ? {}
+          : { scope: member.grant.scope }),
       });
     }
 
@@ -4547,34 +4566,88 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     peer.pendingColdLeaves.clear();
   };
 
+  const compiledScopeLensCache = new WeakMap<SyncGrant, EditorLens | null>();
+
+  const getCompiledScopeLens = (grant: SyncGrant): EditorLens | null => {
+    if (!grant.scope) return null;
+    if (compiledScopeLensCache.has(grant)) {
+      return compiledScopeLensCache.get(grant) ?? null;
+    }
+    const compiled = capabilityScopeToLens(grant.scope, grant.access);
+
+    compiledScopeLensCache.set(grant, compiled);
+
+    return compiled;
+  };
+
   const resolveGrantLens = (
     roomName: string,
     grant: SyncGrant | null
   ):
-    | Readonly<{ lens: EditorLens | null; ok: true }>
+    | Readonly<{ lens: EditorLens | null; ok: true; usedUserLens: boolean }>
     | Readonly<{ error: unknown; ok: false }> => {
-    if (!resolveLensOption || !grant) {
-      return { lens: null, ok: true };
+    if (!grant) {
+      return { lens: null, ok: true, usedUserLens: false };
     }
-    try {
-      const resolved = resolveLensOption(grant, { room: roomName });
-
-      if (resolved === null || resolved === undefined) {
-        return { lens: null, ok: true };
-      }
-      if (!isEditorLens(resolved)) {
-        return {
-          error: new TypeError(
-            'SyncServerOptions.lens must return an EditorLens created with defineLens()/composeLenses() or null.'
-          ),
-          ok: false,
-        };
-      }
-
-      return { lens: resolved, ok: true };
-    } catch (error) {
-      return { error, ok: false };
+    if (!resolveLensOption && !grant.scope) {
+      return { lens: null, ok: true, usedUserLens: false };
     }
+    let userLens: EditorLens | null = null;
+
+    if (resolveLensOption) {
+      try {
+        const resolved = resolveLensOption(grant, { room: roomName });
+
+        if (resolved !== null && resolved !== undefined) {
+          if (!isEditorLens(resolved)) {
+            return {
+              error: new TypeError(
+                'SyncServerOptions.lens must return an EditorLens created with defineLens()/composeLenses() or null.'
+              ),
+              ok: false,
+            };
+          }
+          userLens = resolved;
+        }
+      } catch (error) {
+        return { error, ok: false };
+      }
+    }
+
+    // Named lens capability requires a matching host EditorLens (fail closed).
+    if (
+      grant.scope?.lens !== undefined &&
+      (!userLens || userLens.name !== grant.scope.lens)
+    ) {
+      return {
+        error: new Error(
+          `SyncGrant.scope.lens "${grant.scope.lens}" requires a matching EditorLens from SyncServerOptions.lens.`
+        ),
+        ok: false,
+      };
+    }
+
+    const scopeLens = getCompiledScopeLens(grant);
+    const combined =
+      userLens && scopeLens
+        ? composeLenses(userLens, scopeLens)
+        : (scopeLens ?? userLens);
+
+    return {
+      lens: combined,
+      ok: true,
+      usedUserLens: userLens !== null,
+    };
+  };
+
+  const shouldApplyProjectReadOverLens = (
+    roomName: string,
+    grant: SyncGrant
+  ): boolean => {
+    if (!projectRead || grant.access !== 'read' || !grant.scope) return false;
+    const resolved = resolveGrantLens(roomName, grant);
+
+    return resolved.ok && !resolved.usedUserLens && resolved.lens !== null;
   };
 
   const isReadOnlyProjectedGrant = (
@@ -4582,7 +4655,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     grant: SyncGrant | null
   ): boolean => {
     if (!projectRead || !grant || grant.access !== 'read') return false;
-    if (!resolveLensOption) return true;
+    if (!resolveLensOption && !grant.scope) return true;
     const resolved = resolveGrantLens(roomName, grant);
 
     return resolved.ok && resolved.lens === null;
@@ -4593,7 +4666,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     roomName?: string
   ): boolean => {
     if (!grant) return false;
-    if (resolveLensOption && roomName !== undefined) {
+    if ((resolveLensOption || grant.scope) && roomName !== undefined) {
       const resolved = resolveGrantLens(roomName, grant);
 
       if (!resolved.ok || resolved.lens !== null) return true;
@@ -4627,8 +4700,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const raw = projectionKey
         ? projectionKey(grant, { room: roomName })
         : JSON.stringify(grant);
+      const scopeSuffix =
+        projectionKey && grant.scope !== undefined
+          ? `\0scope:${JSON.stringify(grant.scope)}`
+          : '';
 
-      return { key: `${prefix}:${raw}`, ok: true };
+      return { key: `${prefix}:${raw}${scopeSuffix}`, ok: true };
     } catch (error) {
       return { error, ok: false };
     }
@@ -4698,7 +4775,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         room.value,
         activeLens
       );
-      const canonical = documentOf(projected.document);
+      let canonical = documentOf(projected.document);
+
+      if (shouldApplyProjectReadOverLens(room.name, grant)) {
+        const redacted = projectDocument(room.editor, canonical, grant);
+
+        if (!redacted.ok) return redacted;
+        canonical = redacted.document;
+      }
 
       room.projectionCache.set(keyResult.key, {
         document: canonical,
@@ -5644,7 +5728,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       const sentThrough = peer.sentThrough ?? Math.max(room.head - 1, 0);
 
-      if (peer.grant !== null && peer.lens === null && resolveLensOption) {
+      if (
+        peer.grant !== null &&
+        peer.lens === null &&
+        (resolveLensOption || peer.grant.scope !== undefined)
+      ) {
         const check = resolveGrantLens(room.name, peer.grant);
 
         if (!check.ok || check.lens !== null) {
@@ -6656,6 +6744,25 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       // An already-joined hello stays in slot.peers until inside inRoom and reuses the live grant.
       if (joined !== null && peer.grant !== null) {
         if (!live(peer, Date.now())) return;
+        if (
+          isGrantRevoked &&
+          (await isGrantRevoked(peer.grant, { room: request.room }))
+        ) {
+          const { actor } = peer.grant;
+
+          dropJoined();
+          emitRefused({
+            actor,
+            kind: 'join',
+            peer: peer.id,
+            reason: 'unauthorized',
+            room: request.room,
+          });
+          peer.deliver({ reason: 'unauthorized', type: 'refused' });
+          peer.teardown(SYNC_CLOSE.unauthorized, 'The sync grant was revoked.');
+
+          return;
+        }
         peer.rejoining = true;
 
         try {
@@ -6942,6 +7049,34 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           }
 
           const startGrant = peer.grant;
+
+          if (
+            isGrantRevoked &&
+            (await isGrantRevoked(startGrant, { room: request.room }))
+          ) {
+            emitRefused({
+              actor: startGrant.actor,
+              epoch: activeRoom.epoch,
+              kind: 'submit',
+              peer: peer.id,
+              reason: 'grant',
+              room: request.room,
+              seq: message.seq,
+              writer: message.writer,
+            });
+            peer.deliver(
+              refusal(
+                message,
+                'grant',
+                peer.lens !== null
+                  ? peer.lensVersion
+                  : (slot.room?.head ?? activeRoom.head)
+              )
+            );
+            teardown(SYNC_CLOSE.unauthorized, 'The sync grant was revoked.');
+
+            return;
+          }
           const member: Member = { ...joined, grant: peer.grant };
           const outcome = await settleIn(
             activeRoom,
@@ -8522,6 +8657,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (!checkedGrant) {
         throw new TypeError('Invalid or expired sync grant.');
       }
+      if (
+        isGrantRevoked &&
+        (await isGrantRevoked(checkedGrant, { room: name }))
+      ) {
+        throw new Error('Sync grant has been revoked.');
+      }
     }
 
     const requestedVersion = options?.version;
@@ -8635,6 +8776,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       const projected = projectDocumentWithLens(editor, doc, activeDocLens);
 
       finalDoc = documentOf(projected.document);
+      if (
+        checkedGrant &&
+        !docLensResolved.usedUserLens &&
+        projectRead &&
+        checkedGrant.access === 'read'
+      ) {
+        const redacted = projectDocument(editor, finalDoc, checkedGrant);
+
+        if (!redacted.ok) {
+          throw redacted.error;
+        }
+        finalDoc = redacted.document;
+      }
       returnedVersion = 0;
     } else if (shouldProjectRead && checkedGrant) {
       const editor = validationEditor ?? createRoomEditor();
@@ -8718,9 +8872,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (!snap) return null;
     const grantKey =
       options && 'grant' in options && options.grant !== undefined
-        ? projectionKey
-          ? projectionKey(options.grant, { room: name })
-          : options.grant.actor
+        ? `${
+            projectionKey
+              ? projectionKey(options.grant, { room: name })
+              : options.grant.actor
+          }${
+            options.grant.scope !== undefined
+              ? `\0scope:${JSON.stringify(options.grant.scope)}`
+              : ''
+          }`
         : 'canonical';
 
     return {

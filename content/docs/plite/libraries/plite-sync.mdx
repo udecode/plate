@@ -19,7 +19,7 @@ npm install plitejs react react-dom
 | --- | --- |
 | `plitejs/sync` | Headless `sync()` plugin, `webSocketTransport()`, and client types. |
 | `plitejs/sync/react` | `remoteCursorDecoration` and React hooks for status, kept conflicts, remote cursors, and spatial pointers. |
-| `plitejs/sync/server` | `createSyncServer()`, `memoryStorage()`, `loopbackTransport()`, `webSocketHandler()`, and protocol helpers. |
+| `plitejs/sync/server` | `createSyncServer()`, `createCapabilityAuthorizer()`, `createSyncAuditChain()`, `memoryStorage()`, `loopbackTransport()`, `webSocketHandler()`, and protocol helpers. |
 | `plitejs/sync/postgres` | Driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper. |
 | `plitejs/sync/cloudflare` | `syncRoom()`, `SyncRoomHost`, and `sqliteStorage()` for Cloudflare Durable Objects. |
 
@@ -148,7 +148,69 @@ When an offline or policy-refused batch cannot merge automatically, it moves to 
 - **`server.setPresence(room, grant, presence, options?)` and `server.listActorLeases(room)`:** Persist (`SyncServerPresenceInput`: `{ selection?, pointer?, meta?, ttlMs?, version? }`, full-replace on every call, `ttlMs` in `1000..300000`) or clear (`null`) a durable TTL-leased headless actor presence record in `SyncStorage` (`maxActorLeases` default `256`, max `1024`). Returns `Promise<SyncActorLeaseResult>` with a room-monotonic `generation` token (preserved on matching `options.expectedGeneration` renewal, bumped on takeover, surviving `resetEpoch`). Active leases broadcast on `p:` frames, remap selections across active `lens` views while stripping `pointer` on projected recipients, hydrate on cold servers, and expire automatically.
 - **Transactional outbox and projection cursors:** Drain committed outbox intents with `server.claimOutbox(room, { consumer, leaseMs?, limit?, topics? })`, acknowledge strictly with `server.ackOutbox(room, { claimToken, consumer, seqs })`, inspect pending rows without exposing claim tokens via `server.listOutbox(room, options?)`, and discover rooms with claimable intents via `server.listOutboxRooms(limit?)`. Track incremental read-model sync per consumer with `server.readProjectionDelta(room, consumer, { limit? })` (returning `'up-to-date'`, paged `'delta'`, or materialized `'snapshot'` on cold start, compaction, or `resetEpoch`) and `server.commitProjectionCursor(room, consumer, update)`.
 - **`server.getDocument(room, options?)`:** Turn-free snapshot reader returning `SyncDocumentSnapshot | null` (including canonical head `revision` on unprojected head reads), safe inside `onAdmit` and `onSettled`. Fails closed when `lens` or `projectRead` is configured unless `{ grant }` or `{ raw: true }` is passed.
+- **`SyncGrant.scope` and `isGrantRevoked`:** Narrow any grant declaratively with `scope: { roots?, blocks?, recordFields?, lens? }`. `createSyncServer` compiles `scope` into a monotonic `EditorLens` composed with `lens(grant, { room })` (failing closed if `scope.lens` does not match the resolved lens name), appends canonical scope to every `projectionKey`, and preserves `projectRead` transforms on scoped `read` grants when no user lens is installed. Supply `isGrantRevoked(grant, { room })` to tear down live connections on submit, rejoin, or `getDocument` immediately after an out-of-band revocation.
 - **`onSettled` / `onRefused` and `retentionMs` / `onBeforeCompact`:** Per-room FIFO detached observer chain (`onSettled` receives `revision`, `origin`, `hopDepth`, and committed `outbox`; errors route to `onError`; use `onRefused` as an out-of-band kill switch to call `server.disconnect` or `server.updateGrant` without deadlocking) plus configurable history retention (default 30 days; `null` disables compaction) and exact-range pre-compaction archival or veto via `onBeforeCompact({ epoch, floor, room, throughVersion })` (at-least-once if a storage CAS retry fires).
+
+## Capability tokens, proof-of-possession, and audit chains
+
+`plitejs/sync/server` and `plitejs/sync/local` ship pure-TypeScript WebCrypto W3C `did:key` Ed25519 signing identities, attenuated offline-verifiable `CapabilityToken` chains (`pcap1.`), audience-signed `CapabilityInvocation` proofs (`pcapi1.`), convergent `CapabilityRevocation` records, and verifiable `HashChainDigest` audit exports.
+
+```ts
+import {
+  attenuateCapability,
+  createCapabilityAuthorizer,
+  createCapabilityInvocation,
+  createSyncAuditChain,
+  createSyncServer,
+  generateSigningIdentity,
+  issueCapability,
+  memoryStorage,
+} from "plitejs/sync/server";
+
+const owner = await generateSigningIdentity();
+const agent = await generateSigningIdentity();
+
+const cap = await issueCapability({
+  audience: agent.did,
+  expiresAt: Date.now() + 300_000,
+  issuer: owner,
+  scope: {
+    access: "suggest",
+    blocks: ["clause-2"],
+    decide: false,
+    recordFields: { comments: ["body"] },
+    resource: "room:deal-1",
+    roots: ["main"],
+  },
+});
+
+const capAuth = createCapabilityAuthorizer({
+  resourceForRoom: (room) => `room:${room}`,
+  revocations: () => revocations,
+  seenNonce: recordNonceOnce,
+  trustRoots: [owner.did],
+});
+
+const audit = createSyncAuditChain();
+const server = createSyncServer({
+  authorize: capAuth.authorize,
+  editor: createRoomEditor,
+  isGrantRevoked: capAuth.isGrantRevoked,
+  onSettled: audit.onSettled,
+  storage: memoryStorage(),
+});
+
+const invocationToken = await createCapabilityInvocation({
+  capability: cap,
+  expiresAt: Date.now() + 60_000,
+  room: "deal-1",
+  signer: agent,
+});
+```
+
+- **Proof-of-possession required:** `createCapabilityAuthorizer` accepts only audience-signed `pcapi1.` invocations (bound to `room`, `nonce`, `issuedAt`, and `expiresAt`) and refuses bare `pcap1.` bearer tokens. Arbitrary capability `meta` is isolated from `SyncGrant.meta`, exposing only verified `{ audience, capabilityCid, issuer }`.
+- **Monotonic attenuation and convergent revocations:** `attenuateCapability` enforces strict narrowing on `resource`, `access`, `decide`, `roots`, `blocks`, `recordFields`, `lens`, `delegatedActors`, `allowedActorKinds`, `expiresAt`, and `maxDelegationDepth` (hard cap `8`). `revokeCapability` signs G-Set revocation records (valid from any ancestor or self-revoking audience in the chain) that `isGrantRevoked` checks live.
+- **Verifiable audit chains:** `createSyncAuditChain` builds per-room SHA-256 `HashChainDigest` logs from `onSettled` events or durably from `SyncStorage` via `fromStorage(storage, room, { signer? })`, verifiable with `verifyHashChain` (including `brokenAtSeq` tamper localization and Ed25519 seal verification).
 
 ## Authored changes
 

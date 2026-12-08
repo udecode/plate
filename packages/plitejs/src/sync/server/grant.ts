@@ -1,7 +1,9 @@
 import type {
   SyncDelegatedActor,
   SyncGrant,
+  SyncGrantScope,
 } from '../../core/authored-runtime';
+import { normalizeSyncGrantScope } from '../wire/capability';
 import {
   isValidActor,
   isValidDelegatedPrefix,
@@ -20,6 +22,7 @@ export type {
   SyncCover,
   SyncDelegatedActor,
   SyncGrant,
+  SyncGrantScope,
   SyncHead,
   SyncJudgeView,
   SyncStep,
@@ -76,7 +79,7 @@ export const readSyncGrant = (
 ): SyncGrant | null => {
   if (typeof value !== 'object' || value === null) return null;
 
-  const { access, actor, decide, delegatedActors, expiresAt, meta } =
+  const { access, actor, decide, delegatedActors, expiresAt, meta, scope } =
     value as Record<string, unknown>;
 
   if (
@@ -109,6 +112,15 @@ export const readSyncGrant = (
     normalizedMeta = parsedMeta;
   }
 
+  let normalizedScope: SyncGrantScope | undefined;
+
+  if (scope !== undefined) {
+    const parsedScope = normalizeSyncGrantScope(scope);
+
+    if (parsedScope === null) return null;
+    normalizedScope = parsedScope;
+  }
+
   let normalized: SyncGrant;
 
   if (access === 'read') {
@@ -125,6 +137,7 @@ export const readSyncGrant = (
       decide: false as const,
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       ...(normalizedMeta !== undefined ? { meta: normalizedMeta } : {}),
+      ...(normalizedScope !== undefined ? { scope: normalizedScope } : {}),
     });
   } else {
     let delegates: readonly SyncDelegatedActor[] | undefined;
@@ -231,6 +244,7 @@ export const readSyncGrant = (
       ...(delegates ? { delegatedActors: delegates } : {}),
       ...(expiresAt !== undefined ? { expiresAt } : {}),
       ...(normalizedMeta !== undefined ? { meta: normalizedMeta } : {}),
+      ...(normalizedScope !== undefined ? { scope: normalizedScope } : {}),
     });
   }
 
