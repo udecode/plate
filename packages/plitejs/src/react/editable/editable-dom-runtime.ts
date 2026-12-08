@@ -150,6 +150,7 @@ import {
 import {
   classifyEditableTarget,
   type EditableTarget,
+  getExternalTextHostOwner,
 } from './interaction-owner';
 import type { DeferredMutation } from './model-input-strategy';
 import {
@@ -804,6 +805,9 @@ export class EditableDOMRuntime {
       expandAtomicCutRange: (range) => this.expandAtomicCutRange(range),
       exportSelection: (options) => this.selectionExportHandler?.(options),
       focusSelection: (root) => focusSelectionTarget(this.editorValue, root),
+      isOwnedInputTarget: (target) =>
+        !!this.rootElement &&
+        getExternalTextHostOwner(target)?.owner.root() === this.rootElement,
       hasReplacedRange: (range) => this.hasReplacedRange(range),
       isComposing: () => this.state.isComposing,
       isSelectionHeld: () =>

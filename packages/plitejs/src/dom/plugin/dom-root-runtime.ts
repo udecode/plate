@@ -129,6 +129,7 @@ export type DOMRootRuntimeOptions<TRoot extends HTMLElement> = Omit<
      */
     hasReplacedRange?: (range: Range) => boolean;
     focusSelection?: (root: HTMLElement) => boolean;
+    isOwnedInputTarget?: (target: Node) => boolean;
     nodeSelectionFocus?: () => HTMLElement | null;
     onRegisterBoundary?: (boundary: DOMCoverageBoundary) => void;
     testRootFacts?: DOMRootFactOverrides;
@@ -440,7 +441,8 @@ const isRuntimeRootActive = (runtime: DOMRootRuntime) => {
     !!active &&
     (active === root ||
       (containsShadowAware(root, active) &&
-        !isNestedEditableOrInput(root, active)))
+        (!isNestedEditableOrInput(root, active) ||
+          runtime.isOwnedInputTarget(active))))
   );
 };
 
@@ -1734,6 +1736,8 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   readonly focusSelection: (root: HTMLElement) => boolean;
 
+  readonly isOwnedInputTarget: (target: Node) => boolean;
+
   readonly nodeSelectionFocus: () => HTMLElement | null;
 
   generation = 0;
@@ -1770,6 +1774,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
       options.expandAtomicCutRange ?? ((range) => range);
     this.hasReplacedRange = options.hasReplacedRange ?? (() => false);
     this.focusSelection = options.focusSelection ?? (() => false);
+    this.isOwnedInputTarget = options.isOwnedInputTarget ?? (() => false);
     this.nodeSelectionFocus = options.nodeSelectionFocus ?? (() => null);
     this.adapter = options.adapter;
     this.editor = options.editor;
@@ -2238,7 +2243,11 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
         if (event) {
           const target = getEventTargetInRoot(root, event);
 
-          if (isDOMNode(target) && isNestedEditableOrInput(root, target)) {
+          if (
+            isDOMNode(target) &&
+            isNestedEditableOrInput(root, target) &&
+            !runtime.isOwnedInputTarget(target)
+          ) {
             return;
           }
         }

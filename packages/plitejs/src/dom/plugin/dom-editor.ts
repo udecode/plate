@@ -972,18 +972,18 @@ const resolvePointNearCoordinates = (
   x: number,
   y: number
 ): Point | null => {
-  const targetElement = isDOMText(target)
-    ? target.parentElement
-    : isDOMElement(target)
-      ? target
-      : null;
-  const root = DOMEditor.resolveDOMNode(editor, editor);
+  const targetElement = asShadowElement(target);
+  const targetRuntime = isDOMNode(target) ? findDOMRootRuntime(target) : null;
+  const root =
+    (targetRuntime?.editor === editor ? targetRuntime.rootRef.current : null) ??
+    DOMEditor.resolveDOMNode(editor, editor);
 
   if (!root) return null;
 
-  const targetTextHost = targetElement?.closest<HTMLElement>(
+  const targetTextHost = closestShadowAware(
+    targetElement,
     '[data-editor-node="text"]'
-  );
+  ) as HTMLElement | null;
   const targetResult = targetTextHost
     ? createDOMGeometryKernel({
         root,
