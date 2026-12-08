@@ -7,6 +7,8 @@ export {
   type PageLayoutPage,
   type PageLayoutSnapshot,
   type PageMargins,
+  type PageNumbering,
+  type PageNumberPosition,
   type PageOrientation,
   type PagePreset,
   type PageRect,
