@@ -4,11 +4,11 @@ import {
   DebugPlugin,
   definePlugin,
   type DefinitionOf,
+  type Editor,
   editorCommands,
   type Element,
   ElementApi,
   type ElementOf,
-  inputRuleVeto,
   type Location,
   NodeApi,
   type NodeEntry,
@@ -35,8 +35,10 @@ import {
   canReplaceContainers,
   readBlockReleases,
 } from '../../../internal/plugin/blockRelease';
+import { getPlateStateViewEditor } from '../../../internal/plugin/stateViewEditor.internal';
 import { readVSCodeLanguage } from '../../../internal/utils/vscodeClipboard';
 import { MATHML_FIRST_CHILD_DRAWN } from '../../../lib/plugins/html/htmlLimits.internal';
+import { inputRulePluginVeto } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
 
 const CODE_LANGUAGE_CLASS_RE = /(?:^|\s)language-([^\s]+)/;
 const NON_WHITESPACE = /\S/;
@@ -207,7 +209,7 @@ const getLeafLengths = (block: Element) =>
 const sameLeafLengths = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && a.every((length, index) => length === b[index]);
 
-export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
+const BaseCodeBlockCore = definePlugin(PLUGINS.codeBlock, {
   schema: {
     element: {
       content: schema.content.text({ default: 'text', min: 1 }),
@@ -348,647 +350,619 @@ export const BaseCodeBlockPlugin = definePlugin(PLUGINS.codeBlock, {
     tab: { keys: 'tab' },
     untab: { keys: 'shift+tab' },
   },
-})
-  .extend(({ editor, plugin, schema: { type } }) => {
+}).extend({
+  update: ({ editor, plugin, schema: { type }, tx }) => {
     type CodeBlock = ElementOf<typeof plugin>;
     type CodeBlockInsertInput = Pick<CodeBlock, 'language'>;
+    const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
+    const codeBlockTextPath = (path: readonly number[]) => [...path, 0];
+    const createParagraphs = (code: string) =>
+      code.split('\n').map((text) => ({
+        children: [{ text }],
+        type: paragraphType,
+      }));
+    const pointInBlock = (
+      blockPath: readonly number[],
+      point: { path: readonly number[] }
+    ) => PathApi.isAncestor(blockPath, point.path);
+    const mapPointToParagraph = (
+      codeBlock: Element,
+      blockPath: readonly number[],
+      code: string,
+      point: { offset: number; path: readonly number[]; root?: string }
+    ) => {
+      const mapped = offsetToLinePoint(
+        code,
+        pointToCodeOffset(codeBlock, point)
+      );
+      const blockIndex = blockPath.at(-1);
+
+      if (blockIndex === undefined) return point;
+
+      return {
+        offset: mapped.offset,
+        path: [...blockPath.slice(0, -1), blockIndex + mapped.line, 0],
+        ...(point.root ? { root: point.root } : {}),
+      };
+    };
+    const unwrap = ({
+      at,
+    }: {
+      at?: Location | NodeSelection;
+    } = {}) => {
+      if (at === undefined && !tx.selection()) return false;
+
+      let unwrapped = false;
+      const codeBlockEntries = Array.from(
+        tx.nodes.entries({
+          at,
+          type: plugin,
+        })
+      ).reverse();
+
+      for (const [codeBlock, codeBlockPath] of codeBlockEntries) {
+        const code = NodeApi.string(codeBlock);
+        const selection = tx.selection();
+        const mappedSelection =
+          selection &&
+          pointInBlock(codeBlockPath, selection.anchor) &&
+          pointInBlock(codeBlockPath, selection.focus)
+            ? {
+                anchor: mapPointToParagraph(
+                  codeBlock,
+                  codeBlockPath,
+                  code,
+                  selection.anchor
+                ),
+                focus: mapPointToParagraph(
+                  codeBlock,
+                  codeBlockPath,
+                  code,
+                  selection.focus
+                ),
+              }
+            : undefined;
+
+        if (!tx.nodes.replace(createParagraphs(code), { at: codeBlockPath })) {
+          continue;
+        }
+
+        unwrapped = true;
+        if (mappedSelection) tx.selection.set(mappedSelection);
+      }
+
+      return unwrapped;
+    };
+    const codeRuns = (blocks: ReadonlyArray<NodeEntry<Element>>) => {
+      const runs: Array<Array<NodeEntry<Element>>> = [];
+
+      for (const entry of blocks) {
+        const run = runs.at(-1);
+        const last = run?.at(-1);
+
+        if (run && last && PathApi.equals(PathApi.next(last[1]), entry[1])) {
+          run.push(entry);
+        } else {
+          runs.push([entry]);
+        }
+      }
+
+      const codes = runs.map((run) => ({
+        children: [
+          { text: run.map(([block]) => NodeApi.string(block)).join('\n') },
+        ],
+        type,
+      }));
+
+      if (
+        runs.length === 0 ||
+        !runs.every((run, index) =>
+          canPlaceBlocksAtPath(tx.schema, run[0][1], [codes[index]], {
+            removing: run.map(([, path]) => path.at(-1) ?? 0),
+            root: tx.view.root(),
+          })
+        )
+      ) {
+        return false;
+      }
+
+      const keys: NodeKey[] = [];
+
+      for (const [index, run] of [...runs.entries()].toReversed()) {
+        const [, at] = run[0];
+
+        if (!tx.nodes.replace(codes[index], { at })) {
+          failInvariant('A checked code block conversion refused.');
+        }
+
+        const key = tx.key(at);
+
+        if (key) keys.push(key);
+        for (const [, path] of run.slice(1).toReversed()) {
+          tx.nodes.remove({ at: path });
+        }
+      }
+
+      const [first, ...rest] = keys.flatMap((key) => {
+        const entry = tx.nodes.get(key);
+
+        return entry ? [entry[1]] : [];
+      });
+
+      if (first) {
+        tx.selection.set(
+          SelectionApi.nodes([first, ...rest], {
+            mode: 'block',
+            root: tx.view.root(),
+          })
+        );
+      }
+
+      return true;
+    };
+    const insertCodeBlock = (
+      input: CodeBlockInsertInput = {},
+      options: BlockInsertOptions = {}
+    ) =>
+      (tx.selection() !== null ||
+        options.at !== undefined ||
+        options.after !== undefined ||
+        options.before !== undefined) &&
+      tx.blocks.insert(tx.schema.create(type, input), {
+        ...options,
+        select: options.select ?? true,
+      }) !== undefined;
+    const applyCodeBlockInsertion = (
+      mode: 'insert' | 'upsert',
+      input: CodeBlockInsertInput = {},
+      options: BlockInsertOptions | BlockUpsertOptions = {}
+    ) =>
+      applyBlockInsertion({
+        editor,
+        insert: (insertOptions) => insertCodeBlock(input, insertOptions),
+        matches: (block) => block.type === type && block.listType === undefined,
+        mode,
+        onReuse: (block, key) => {
+          if (
+            input.language !== undefined &&
+            block.language !== input.language
+          ) {
+            tx.nodes.set({ language: input.language }, { at: key });
+          }
+        },
+        options,
+        tx,
+      });
+    const tab = (reverse = false) => {
+      const selection = tx.selection();
+
+      if (!selection) return false;
+
+      const codeBlock = tx.nodes.above({
+        at: selection.anchor,
+        type: plugin,
+      });
+
+      if (!codeBlock || !pointInBlock(codeBlock[1], selection.focus)) {
+        return false;
+      }
+
+      const text = NodeApi.string(codeBlock[0]);
+      const value = '  ';
+
+      if (!tx.selection.isExpanded()) {
+        const anchorOffset = pointToCodeOffset(codeBlock[0], selection.anchor);
+        const lineStart = getLineStartOffset(text, anchorOffset);
+        const beforeCursor = text.slice(lineStart, anchorOffset);
+        const offset = NON_WHITESPACE.test(beforeCursor)
+          ? anchorOffset
+          : lineStart;
+
+        if (reverse) {
+          const removable = text
+            .slice(lineStart, lineStart + value.length)
+            .match(/^[ \t]{1,2}/)?.[0].length;
+
+          if (!removable) return true;
+
+          tx.text.delete({
+            at: {
+              anchor: codeOffsetToPoint(codeBlock[0], codeBlock[1], lineStart),
+              focus: codeOffsetToPoint(
+                codeBlock[0],
+                codeBlock[1],
+                lineStart + removable
+              ),
+            },
+          });
+        } else {
+          tx.text.insert(value, {
+            at:
+              offset === anchorOffset
+                ? selection.anchor
+                : codeOffsetToPoint(codeBlock[0], codeBlock[1], offset),
+          });
+        }
+
+        return true;
+      }
+
+      const [start, end] = RangeApi.edges(selection);
+      const lineStarts = getSelectedLineStarts(
+        text,
+        pointToCodeOffset(codeBlock[0], start),
+        pointToCodeOffset(codeBlock[0], end)
+      ).reverse();
+
+      for (const lineStart of lineStarts) {
+        const currentEntry = tx.nodes.get(codeBlock[1]);
+        const currentBlock =
+          currentEntry && ElementApi.isElement(currentEntry[0])
+            ? currentEntry[0]
+            : codeBlock[0];
+
+        if (reverse) {
+          const removable = text
+            .slice(lineStart, lineStart + value.length)
+            .match(/^[ \t]{1,2}/)?.[0].length;
+
+          if (!removable) continue;
+
+          tx.text.delete({
+            at: {
+              anchor: codeOffsetToPoint(currentBlock, codeBlock[1], lineStart),
+              focus: codeOffsetToPoint(
+                currentBlock,
+                codeBlock[1],
+                lineStart + removable
+              ),
+            },
+          });
+        } else {
+          tx.text.insert(value, {
+            at: codeOffsetToPoint(currentBlock, codeBlock[1], lineStart),
+          });
+        }
+      }
+
+      return true;
+    };
 
     return {
-      update: ({ tx }) => {
-        const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
-        const codeBlockTextPath = (path: readonly number[]) => [...path, 0];
-        const createParagraphs = (code: string) =>
-          code.split('\n').map((text) => ({
-            children: [{ text }],
-            type: paragraphType,
-          }));
-        const pointInBlock = (
-          blockPath: readonly number[],
-          point: { path: readonly number[] }
-        ) => PathApi.isAncestor(blockPath, point.path);
-        const mapPointToParagraph = (
-          codeBlock: Element,
-          blockPath: readonly number[],
-          code: string,
-          point: { offset: number; path: readonly number[]; root?: string }
-        ) => {
-          const mapped = offsetToLinePoint(
-            code,
-            pointToCodeOffset(codeBlock, point)
-          );
-          const blockIndex = blockPath.at(-1);
+      insert: txLocate(
+        locateAt(1, 'at', 'after', 'before'),
+        (input: CodeBlockInsertInput = {}, options: BlockInsertOptions = {}) =>
+          applyCodeBlockInsertion('insert', input, options)
+      ),
+      selectAll: () => {
+        const codeBlock = tx.nodes.above({
+          type: plugin,
+        });
 
-          if (blockIndex === undefined) return point;
+        if (!codeBlock) return false;
 
-          return {
-            offset: mapped.offset,
-            path: [...blockPath.slice(0, -1), blockIndex + mapped.line, 0],
-            ...(point.root ? { root: point.root } : {}),
-          };
-        };
-        const unwrap = ({
-          at,
-        }: {
-          at?: Location | NodeSelection;
-        } = {}) => {
-          if (at === undefined && !tx.selection()) return false;
+        const selection = tx.selection();
+        const blockRange = tx.ranges.get(codeBlock[1]);
 
-          let unwrapped = false;
-          const codeBlockEntries = Array.from(
-            tx.nodes.entries({
-              at,
-              type: plugin,
-            })
-          ).reverse();
+        if (selection && blockRange && RangeApi.equals(selection, blockRange)) {
+          return false;
+        }
 
-          for (const [codeBlock, codeBlockPath] of codeBlockEntries) {
-            const code = NodeApi.string(codeBlock);
-            const selection = tx.selection();
-            const mappedSelection =
-              selection &&
-              pointInBlock(codeBlockPath, selection.anchor) &&
-              pointInBlock(codeBlockPath, selection.focus)
-                ? {
-                    anchor: mapPointToParagraph(
-                      codeBlock,
-                      codeBlockPath,
-                      code,
-                      selection.anchor
-                    ),
-                    focus: mapPointToParagraph(
-                      codeBlock,
-                      codeBlockPath,
-                      code,
-                      selection.focus
-                    ),
-                  }
-                : undefined;
+        tx.selection.set(codeBlock[1]);
 
-            if (
-              !tx.nodes.replace(createParagraphs(code), { at: codeBlockPath })
-            ) {
-              continue;
-            }
+        return true;
+      },
+      tab: txLocate(false, ({ reverse = false }: { reverse?: boolean } = {}) =>
+        tab(reverse)
+      ),
+      toggle: (): boolean => {
+        const initial = tx.selection();
 
-            unwrapped = true;
-            if (mappedSelection) tx.selection.set(mappedSelection);
+        if (!initial) return false;
+
+        const selected = tx.nodes.blocks({ mode: 'lowest' });
+        const releases = readBlockReleases(editor, tx, selected, () => true);
+        const [release] = releases;
+
+        if (release) {
+          const [start, end] = RangeApi.edges(initial);
+          const startBlock = tx.nodes.block({ at: start });
+          const endBlock = tx.nodes.block({ at: end });
+
+          // The released block converts alone; the rest of its container
+          // never joins the code.
+          if (
+            releases.length > 1 ||
+            !startBlock ||
+            !endBlock ||
+            tx.key(startBlock[1]) !== release.key ||
+            tx.key(endBlock[1]) !== release.key
+          ) {
+            return false;
           }
+        }
 
-          return unwrapped;
-        };
-        const codeRuns = (blocks: ReadonlyArray<NodeEntry<Element>>) => {
-          const runs: Array<Array<NodeEntry<Element>>> = [];
+        if (tx.nodes.some({ type: plugin })) return unwrap();
+        if (!release && tx.selection.nodes().length > 0) {
+          return codeRuns(selected);
+        }
 
-          for (const entry of blocks) {
-            const run = runs.at(-1);
-            const last = run?.at(-1);
-
-            if (
-              run &&
-              last &&
-              PathApi.equals(PathApi.next(last[1]), entry[1])
-            ) {
-              run.push(entry);
-            } else {
-              runs.push([entry]);
-            }
-          }
-
-          const codes = runs.map((run) => ({
-            children: [
-              { text: run.map(([block]) => NodeApi.string(block)).join('\n') },
-            ],
+        if (release) {
+          const code = {
+            children: [{ text: NodeApi.string(release.block) }],
             type,
-          }));
-
-          if (
-            runs.length === 0 ||
-            !runs.every((run, index) =>
-              canPlaceBlocksAtPath(tx.schema, run[0][1], [codes[index]], {
-                removing: run.map(([, path]) => path.at(-1) ?? 0),
-                root: tx.view.root(),
-              })
-            )
-          ) {
-            return false;
-          }
-
-          const keys: NodeKey[] = [];
-
-          for (const [index, run] of [...runs.entries()].toReversed()) {
-            const [, at] = run[0];
-
-            if (!tx.nodes.replace(codes[index], { at })) {
-              failInvariant('A checked code block conversion refused.');
-            }
-
-            const key = tx.key(at);
-
-            if (key) keys.push(key);
-            for (const [, path] of run.slice(1).toReversed()) {
-              tx.nodes.remove({ at: path });
-            }
-          }
-
-          const [first, ...rest] = keys.flatMap((key) => {
-            const entry = tx.nodes.get(key);
-
-            return entry ? [entry[1]] : [];
-          });
-
-          if (first) {
-            tx.selection.set(
-              SelectionApi.nodes([first, ...rest], {
-                mode: 'block',
-                root: tx.view.root(),
-              })
-            );
-          }
-
-          return true;
-        };
-        const insertCodeBlock = (
-          input: CodeBlockInsertInput = {},
-          options: BlockInsertOptions = {}
-        ) =>
-          (tx.selection() !== null ||
-            options.at !== undefined ||
-            options.after !== undefined ||
-            options.before !== undefined) &&
-          tx.blocks.insert(tx.schema.create(type, input), {
-            ...options,
-            select: options.select ?? true,
-          }) !== undefined;
-        const applyCodeBlockInsertion = (
-          mode: 'insert' | 'upsert',
-          input: CodeBlockInsertInput = {},
-          options: BlockInsertOptions | BlockUpsertOptions = {}
-        ) =>
-          applyBlockInsertion({
-            editor,
-            insert: (insertOptions) => insertCodeBlock(input, insertOptions),
-            matches: (block) =>
-              block.type === type && block.listType === undefined,
-            mode,
-            onReuse: (block, key) => {
-              if (
-                input.language !== undefined &&
-                block.language !== input.language
-              ) {
-                tx.nodes.set({ language: input.language }, { at: key });
-              }
-            },
-            options,
-            tx,
-          });
-        const tab = (reverse = false) => {
-          const selection = tx.selection();
-
-          if (!selection) return false;
-
-          const codeBlock = tx.nodes.above({
-            at: selection.anchor,
-            type: plugin,
-          });
-
-          if (!codeBlock || !pointInBlock(codeBlock[1], selection.focus)) {
-            return false;
-          }
-
-          const text = NodeApi.string(codeBlock[0]);
-          const value = '  ';
-
-          if (!tx.selection.isExpanded()) {
-            const anchorOffset = pointToCodeOffset(
-              codeBlock[0],
-              selection.anchor
-            );
-            const lineStart = getLineStartOffset(text, anchorOffset);
-            const beforeCursor = text.slice(lineStart, anchorOffset);
-            const offset = NON_WHITESPACE.test(beforeCursor)
-              ? anchorOffset
-              : lineStart;
-
-            if (reverse) {
-              const removable = text
-                .slice(lineStart, lineStart + value.length)
-                .match(/^[ \t]{1,2}/)?.[0].length;
-
-              if (!removable) return true;
-
-              tx.text.delete({
-                at: {
-                  anchor: codeOffsetToPoint(
-                    codeBlock[0],
-                    codeBlock[1],
-                    lineStart
-                  ),
-                  focus: codeOffsetToPoint(
-                    codeBlock[0],
-                    codeBlock[1],
-                    lineStart + removable
-                  ),
-                },
-              });
-            } else {
-              tx.text.insert(value, {
-                at:
-                  offset === anchorOffset
-                    ? selection.anchor
-                    : codeOffsetToPoint(codeBlock[0], codeBlock[1], offset),
-              });
-            }
-
-            return true;
-          }
-
-          const [start, end] = RangeApi.edges(selection);
-          const lineStarts = getSelectedLineStarts(
-            text,
-            pointToCodeOffset(codeBlock[0], start),
-            pointToCodeOffset(codeBlock[0], end)
-          ).reverse();
-
-          for (const lineStart of lineStarts) {
-            const currentEntry = tx.nodes.get(codeBlock[1]);
-            const currentBlock =
-              currentEntry && ElementApi.isElement(currentEntry[0])
-                ? currentEntry[0]
-                : codeBlock[0];
-
-            if (reverse) {
-              const removable = text
-                .slice(lineStart, lineStart + value.length)
-                .match(/^[ \t]{1,2}/)?.[0].length;
-
-              if (!removable) continue;
-
-              tx.text.delete({
-                at: {
-                  anchor: codeOffsetToPoint(
-                    currentBlock,
-                    codeBlock[1],
-                    lineStart
-                  ),
-                  focus: codeOffsetToPoint(
-                    currentBlock,
-                    codeBlock[1],
-                    lineStart + removable
-                  ),
-                },
-              });
-            } else {
-              tx.text.insert(value, {
-                at: codeOffsetToPoint(currentBlock, codeBlock[1], lineStart),
-              });
-            }
-          }
-
-          return true;
-        };
-
-        return {
-          insert: txLocate(
-            locateAt(1, 'at', 'after', 'before'),
-            (
-              input: CodeBlockInsertInput = {},
-              options: BlockInsertOptions = {}
-            ) => applyCodeBlockInsertion('insert', input, options)
-          ),
-          selectAll: () => {
-            const codeBlock = tx.nodes.above({
-              type: plugin,
-            });
-
-            if (!codeBlock) return false;
-
-            const selection = tx.selection();
-            const blockRange = tx.ranges.get(codeBlock[1]);
-
-            if (
-              selection &&
-              blockRange &&
-              RangeApi.equals(selection, blockRange)
-            ) {
-              return false;
-            }
-
-            tx.selection.set(codeBlock[1]);
-
-            return true;
-          },
-          tab: txLocate(
-            false,
-            ({ reverse = false }: { reverse?: boolean } = {}) => tab(reverse)
-          ),
-          toggle: (): boolean => {
-            const initial = tx.selection();
-
-            if (!initial) return false;
-
-            const selected = tx.nodes.blocks({ mode: 'lowest' });
-            const releases = readBlockReleases(
-              editor,
-              tx,
-              selected,
-              () => true
-            );
-            const [release] = releases;
-
-            if (release) {
-              const [start, end] = RangeApi.edges(initial);
-              const startBlock = tx.nodes.block({ at: start });
-              const endBlock = tx.nodes.block({ at: end });
-
-              // The released block converts alone; the rest of its container
-              // never joins the code.
-              if (
-                releases.length > 1 ||
-                !startBlock ||
-                !endBlock ||
-                tx.key(startBlock[1]) !== release.key ||
-                tx.key(endBlock[1]) !== release.key
-              ) {
-                return false;
-              }
-            }
-
-            if (tx.nodes.some({ type: plugin })) return unwrap();
-            if (!release && tx.selection.nodes().length > 0) {
-              return codeRuns(selected);
-            }
-
-            if (release) {
-              const code = {
-                children: [{ text: NodeApi.string(release.block) }],
-                type,
-              };
-              const fit = release.fit.map((child) =>
-                child === release.block ? code : child
-              );
-
-              if (!canReplaceContainers(tx, new Map([[release, fit]]))) {
-                return false;
-              }
-
-              applyBlockReleases(tx, releases);
-            }
-
-            const selection = tx.selection();
-
-            if (!selection) return false;
-
-            const [start, end] = RangeApi.edges(selection);
-            const startBlock = tx.nodes.block({ at: start });
-            const endBlock = tx.nodes.block({ at: end });
-
-            if (!startBlock || !endBlock) return false;
-
-            const startParent = startBlock[1].slice(0, -1);
-            const endParent = endBlock[1].slice(0, -1);
-            const startIndex = startBlock[1].at(-1);
-            const endIndex = endBlock[1].at(-1);
-
-            if (
-              startIndex === undefined ||
-              endIndex === undefined ||
-              !PathApi.equals(startParent, endParent)
-            ) {
-              return tx.blocks.set({ type }, { at: startBlock[1] });
-            }
-
-            const blocks: Array<NodeEntry<Element>> = [];
-
-            for (let index = startIndex; index <= endIndex; index++) {
-              const block = tx.nodes.get([...startParent, index], {
-                match: ElementApi.isElement,
-              });
-
-              if (block) blocks.push(block);
-            }
-
-            if (blocks.length === 0) return false;
-
-            const values = blocks.map(([block]) => NodeApi.string(block));
-            const mapSelectionPoint = (point: typeof selection.anchor) => {
-              let offset = 0;
-
-              for (let index = 0; index < blocks.length; index++) {
-                const [, blockPath] = blocks[index];
-
-                if (pointInBlock(blockPath, point)) {
-                  const blockStart = tx.points.start(blockPath);
-                  const range = blockStart && tx.ranges.get(blockStart, point);
-
-                  offset += range ? tx.text.string(range).length : 0;
-
-                  return {
-                    offset,
-                    path: codeBlockTextPath(blocks[0][1]),
-                    ...(point.root ? { root: point.root } : {}),
-                  };
-                }
-
-                offset += values[index].length + 1;
-              }
-
-              return point;
-            };
-            const mappedSelection = {
-              anchor: mapSelectionPoint(selection.anchor),
-              focus: mapSelectionPoint(selection.focus),
-            };
-
-            // The replacement goes first: a refused one leaves the other
-            // blocks in place.
-            if (
-              !tx.nodes.replace(
-                { children: [{ text: values.join('\n') }], type },
-                { at: blocks[0][1] }
-              )
-            ) {
-              return false;
-            }
-
-            for (const [, blockPath] of blocks.slice(1).reverse()) {
-              tx.nodes.remove({ at: blockPath });
-            }
-            tx.selection.set(mappedSelection);
-
-            return true;
-          },
-          untab: () => tab(true),
-          upsert: txLocate(
-            locateAt(1, 'after', 'before'),
-            (
-              input: CodeBlockInsertInput = {},
-              options: BlockUpsertOptions = {}
-            ) => applyCodeBlockInsertion('upsert', input, options)
-          ),
-        };
-      },
-    };
-  })
-  .extend((context) => ({
-    contributions: [inputRuleVeto.of({ element: context.schema.type })],
-    dataTransferFormats: [
-      {
-        accept: ({ state }) => {
-          const selection = state.selection();
-
-          return (
-            !selection ||
-            !state.nodes.block({
-              at: selection,
-              type: context.schema.type,
-            })
+          };
+          const fit = release.fit.map((child) =>
+            child === release.block ? code : child
           );
-        },
-        decode: ({ data, snapshot }) => {
-          const language = readVSCodeLanguage(snapshot);
 
-          if (language === null || language === 'markdown') return null;
-
-          return ContentSlice.closed([
-            {
-              children: [{ text: data }],
-              language,
-              type: context.schema.type,
-            },
-          ]);
-        },
-        mimeType: 'text/plain',
-        priority: 200,
-      },
-    ],
-    commands: ({ handle }) => [
-      handle(editorCommands.delete, ({ input, state }) => {
-        const selection = state.selection();
-
-        if (!selection || state.selection.isExpanded()) {
-          return false;
-        }
-
-        if (input.direction === 'forward') {
-          if (input.unit && input.unit !== 'character') return false;
-
-          const currentBlock = state.nodes.block({ at: selection.anchor });
-
-          if (!currentBlock || NodeApi.string(currentBlock[0]).length === 0) {
+          if (!canReplaceContainers(tx, new Map([[release, fit]]))) {
             return false;
           }
 
-          const blockEnd = state.points.end(currentBlock[1]);
-
-          if (!blockEnd || !PointApi.equals(selection.anchor, blockEnd)) {
-            return false;
-          }
-
-          const nextPath = PathApi.next(currentBlock[1]);
-          const nextEntry = state.nodes.get(nextPath);
-
-          if (
-            !nextEntry ||
-            !ElementApi.isElement(nextEntry[0]) ||
-            nextEntry[0].type !== context.schema.type
-          ) {
-            return false;
-          }
-
-          const nextCodeBlock = nextEntry[0];
-          const newlineIndex = NodeApi.string(nextCodeBlock).indexOf('\n');
-
-          if (newlineIndex === -1) return false;
-
-          if (newlineIndex === 0) {
-            return state.transaction((tx) => {
-              tx.text.delete({
-                at: {
-                  anchor: codeOffsetToPoint(nextCodeBlock, nextPath, 0),
-                  focus: codeOffsetToPoint(nextCodeBlock, nextPath, 1),
-                },
-              });
-            });
-          }
-
-          return state.transaction((tx) => {
-            tx.nodes.split({
-              always: true,
-              at: codeOffsetToPoint(nextCodeBlock, nextPath, newlineIndex),
-              match: (_node, path) => PathApi.equals(path, nextPath),
-            });
-            const secondEntry = tx.nodes.get(PathApi.next(nextPath));
-
-            if (secondEntry && ElementApi.isElement(secondEntry[0])) {
-              tx.text.delete({
-                at: {
-                  anchor: codeOffsetToPoint(secondEntry[0], secondEntry[1], 0),
-                  focus: codeOffsetToPoint(secondEntry[0], secondEntry[1], 1),
-                },
-              });
-            }
-            tx.nodes.merge({ at: nextPath });
-          });
+          applyBlockReleases(tx, releases);
         }
 
-        if (input.direction !== 'backward') return false;
+        const selection = tx.selection();
 
-        const codeBlock = state.nodes.above({ type: context.plugin });
+        if (!selection) return false;
 
-        if (
-          !codeBlock ||
-          codeBlock[0].type !== context.schema.type ||
-          pointToCodeOffset(codeBlock[0], selection.anchor) !== 0
-        ) {
-          return false;
-        }
-
-        if (NodeApi.string(codeBlock[0]).length > 0) {
-          return state.transaction(() => {});
-        }
-
-        return state.transaction((tx) => {
-          tx.nodes.set(
-            {
-              type: context.editor.plugin(BaseParagraphPlugin).schema.type,
-            },
-            { at: codeBlock[1] }
-          );
-        });
-      }),
-      handle(editorCommands.insertBreak, ({ state }) => {
-        const selection = state.selection();
-        const codeBlock = selection
-          ? state.nodes.above({
-              at: selection,
-              type: context.plugin,
-            })
-          : undefined;
-
-        if (
-          !selection ||
-          !codeBlock ||
-          codeBlock[0].type !== context.schema.type ||
-          !PathApi.isAncestor(codeBlock[1], selection.focus.path)
-        ) {
-          return false;
-        }
-
-        const code = NodeApi.string(codeBlock[0]);
         const [start, end] = RangeApi.edges(selection);
-        const startOffset = pointToCodeOffset(codeBlock[0], start);
-        const endOffset = pointToCodeOffset(codeBlock[0], end);
-        const indentDepth = getIndentDepth(code, startOffset);
-        const suffixIndent =
-          code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0;
-        const indent = ' '.repeat(Math.max(0, indentDepth - suffixIndent));
+        const startBlock = tx.nodes.block({ at: start });
+        const endBlock = tx.nodes.block({ at: end });
+
+        if (!startBlock || !endBlock) return false;
+
+        const startParent = startBlock[1].slice(0, -1);
+        const endParent = endBlock[1].slice(0, -1);
+        const startIndex = startBlock[1].at(-1);
+        const endIndex = endBlock[1].at(-1);
+
+        if (
+          startIndex === undefined ||
+          endIndex === undefined ||
+          !PathApi.equals(startParent, endParent)
+        ) {
+          return tx.blocks.set({ type }, { at: startBlock[1] });
+        }
+
+        const blocks: Array<NodeEntry<Element>> = [];
+
+        for (let index = startIndex; index <= endIndex; index++) {
+          const block = tx.nodes.get([...startParent, index], {
+            match: ElementApi.isElement,
+          });
+
+          if (block) blocks.push(block);
+        }
+
+        if (blocks.length === 0) return false;
+
+        const values = blocks.map(([block]) => NodeApi.string(block));
+        const mapSelectionPoint = (point: typeof selection.anchor) => {
+          let offset = 0;
+
+          for (let index = 0; index < blocks.length; index++) {
+            const [, blockPath] = blocks[index];
+
+            if (pointInBlock(blockPath, point)) {
+              const blockStart = tx.points.start(blockPath);
+              const range = blockStart && tx.ranges.get(blockStart, point);
+
+              offset += range ? tx.text.string(range).length : 0;
+
+              return {
+                offset,
+                path: codeBlockTextPath(blocks[0][1]),
+                ...(point.root ? { root: point.root } : {}),
+              };
+            }
+
+            offset += values[index].length + 1;
+          }
+
+          return point;
+        };
+        const mappedSelection = {
+          anchor: mapSelectionPoint(selection.anchor),
+          focus: mapSelectionPoint(selection.focus),
+        };
+
+        // The replacement goes first: a refused one leaves the other
+        // blocks in place.
+        if (
+          !tx.nodes.replace(
+            { children: [{ text: values.join('\n') }], type },
+            { at: blocks[0][1] }
+          )
+        ) {
+          return false;
+        }
+
+        for (const [, blockPath] of blocks.slice(1).reverse()) {
+          tx.nodes.remove({ at: blockPath });
+        }
+        tx.selection.set(mappedSelection);
+
+        return true;
+      },
+      untab: () => tab(true),
+      upsert: txLocate(
+        locateAt(1, 'after', 'before'),
+        (input: CodeBlockInsertInput = {}, options: BlockUpsertOptions = {}) =>
+          applyCodeBlockInsertion('upsert', input, options)
+      ),
+    };
+  },
+});
+
+export const BaseCodeBlockPlugin = BaseCodeBlockCore.extend({
+  contributions: [inputRulePluginVeto.of({ elementPlugin: PLUGINS.codeBlock })],
+  dataTransferFormats: [
+    {
+      accept: ({ state }) => {
+        const editor = getPlateStateViewEditor(state) as Editor;
+        const selection = state.selection();
+
+        return (
+          !selection ||
+          !state.nodes.block({
+            at: selection,
+            type: editor.plugin(BaseCodeBlockCore).schema.type,
+          })
+        );
+      },
+      decode: ({ data, snapshot, state }) => {
+        const language = readVSCodeLanguage(snapshot);
+
+        if (language === null || language === 'markdown') return null;
+
+        const editor = getPlateStateViewEditor(state) as Editor;
+
+        return ContentSlice.closed([
+          {
+            children: [{ text: data }],
+            language,
+            type: editor.plugin(BaseCodeBlockCore).schema.type,
+          },
+        ]);
+      },
+      mimeType: 'text/plain',
+      priority: 200,
+    },
+  ],
+  commands: ({ handle }) => [
+    handle(editorCommands.delete, ({ input, state }) => {
+      const selection = state.selection();
+
+      if (!selection || state.selection.isExpanded()) {
+        return false;
+      }
+      const editor = getPlateStateViewEditor(state) as Editor;
+      const codeBlockType = editor.plugin(BaseCodeBlockCore).schema.type;
+
+      if (input.direction === 'forward') {
+        if (input.unit && input.unit !== 'character') return false;
+
+        const currentBlock = state.nodes.block({ at: selection.anchor });
+
+        if (!currentBlock || NodeApi.string(currentBlock[0]).length === 0) {
+          return false;
+        }
+
+        const blockEnd = state.points.end(currentBlock[1]);
+
+        if (!blockEnd || !PointApi.equals(selection.anchor, blockEnd)) {
+          return false;
+        }
+
+        const nextPath = PathApi.next(currentBlock[1]);
+        const nextEntry = state.nodes.get(nextPath);
+
+        if (
+          !nextEntry ||
+          !ElementApi.isElement(nextEntry[0]) ||
+          nextEntry[0].type !== codeBlockType
+        ) {
+          return false;
+        }
+
+        const nextCodeBlock = nextEntry[0];
+        const newlineIndex = NodeApi.string(nextCodeBlock).indexOf('\n');
+
+        if (newlineIndex === -1) return false;
+
+        if (newlineIndex === 0) {
+          return state.transaction((tx) => {
+            tx.text.delete({
+              at: {
+                anchor: codeOffsetToPoint(nextCodeBlock, nextPath, 0),
+                focus: codeOffsetToPoint(nextCodeBlock, nextPath, 1),
+              },
+            });
+          });
+        }
 
         return state.transaction((tx) => {
-          tx.text.insert(`\n${indent}`, { at: selection });
+          tx.nodes.split({
+            always: true,
+            at: codeOffsetToPoint(nextCodeBlock, nextPath, newlineIndex),
+            match: (_node, path) => PathApi.equals(path, nextPath),
+          });
+          const secondEntry = tx.nodes.get(PathApi.next(nextPath));
+
+          if (secondEntry && ElementApi.isElement(secondEntry[0])) {
+            tx.text.delete({
+              at: {
+                anchor: codeOffsetToPoint(secondEntry[0], secondEntry[1], 0),
+                focus: codeOffsetToPoint(secondEntry[0], secondEntry[1], 1),
+              },
+            });
+          }
+          tx.nodes.merge({ at: nextPath });
         });
-      }),
-    ],
-  }));
+      }
+
+      if (input.direction !== 'backward') return false;
+
+      const codeBlock = state.nodes.above({ type: codeBlockType });
+
+      if (
+        !codeBlock ||
+        codeBlock[0].type !== codeBlockType ||
+        pointToCodeOffset(codeBlock[0], selection.anchor) !== 0
+      ) {
+        return false;
+      }
+
+      if (NodeApi.string(codeBlock[0]).length > 0) {
+        return state.transaction(() => {});
+      }
+
+      return state.transaction((tx) => {
+        tx.nodes.set(
+          {
+            type: editor.plugin(BaseParagraphPlugin).schema.type,
+          },
+          { at: codeBlock[1] }
+        );
+      });
+    }),
+    handle(editorCommands.insertBreak, ({ state }) => {
+      const selection = state.selection();
+      const editor = getPlateStateViewEditor(state) as Editor;
+      const codeBlockType = editor.plugin(BaseCodeBlockCore).schema.type;
+      const codeBlock = selection
+        ? state.nodes.above({
+            at: selection,
+            type: codeBlockType,
+          })
+        : undefined;
+
+      if (
+        !selection ||
+        !codeBlock ||
+        codeBlock[0].type !== codeBlockType ||
+        !PathApi.isAncestor(codeBlock[1], selection.focus.path)
+      ) {
+        return false;
+      }
+
+      const code = NodeApi.string(codeBlock[0]);
+      const [start, end] = RangeApi.edges(selection);
+      const startOffset = pointToCodeOffset(codeBlock[0], start);
+      const endOffset = pointToCodeOffset(codeBlock[0], end);
+      const indentDepth = getIndentDepth(code, startOffset);
+      const suffixIndent =
+        code.slice(endOffset).match(/^[ \t]*/)?.[0].length ?? 0;
+      const indent = ' '.repeat(Math.max(0, indentDepth - suffixIndent));
+
+      return state.transaction((tx) => {
+        tx.text.insert(`\n${indent}`, { at: selection });
+      });
+    }),
+  ],
+});
 
 export type CodeBlockElement = ElementOf<typeof BaseCodeBlockPlugin>;
 

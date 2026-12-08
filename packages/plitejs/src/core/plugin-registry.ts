@@ -1,13 +1,15 @@
 import type {
   AnyEditor as Editor,
-  EditorCommitListener,
+  EditorCommit,
   EditorCorrection,
   EditorEffectType,
   PluginPoint,
   PluginReference,
+  EditorNodeChangeContext,
   EditorNodeChangeHandler,
   EditorStateView,
   EditorStateField,
+  EditorTextChangeContext,
   EditorTextChangeHandler,
   EditorTransactionChangeHandler,
   EditorUpdateContext,
@@ -86,16 +88,31 @@ export type CompiledReadRegistry = Readonly<{
   revision: number;
 }>;
 
+type PluginCommitListener<TEditor extends Editor = Editor> = (
+  commit: EditorCommit<ValueOf<TEditor>>,
+  activeEditor?: TEditor
+) => void;
+
+type PluginNodeChangeListener<TEditor extends Editor = Editor> = (
+  context: EditorNodeChangeContext<TEditor>,
+  activeEditor?: TEditor
+) => void;
+
+type PluginTextChangeListener<TEditor extends Editor = Editor> = (
+  context: EditorTextChangeContext<TEditor>,
+  activeEditor?: TEditor
+) => void;
+
 export type PluginRegistry<TEditor extends Editor = Editor> = {
   commands: CompiledCommandRegistry;
-  commitListeners: Set<EditorCommitListener<ValueOf<TEditor>>>;
+  commitListeners: Set<PluginCommitListener<TEditor>>;
   configurationRevision: number;
   contributions: Map<object, PluginContributionRegistration[]>;
   dependencyOrder: readonly PluginReference[];
   effectTypes: Map<string, EditorEffectTypeRegistration>;
   plugins: Map<string, RegisteredPlugin>;
   pluginsByDescriptor: Map<PluginReference, RegisteredPlugin>;
-  nodeChangeListeners: Set<EditorNodeChangeHandler<TEditor>>;
+  nodeChangeListeners: Set<PluginNodeChangeListener<TEditor>>;
   corrections: Map<string, EditorCorrection<TEditor>>;
   reads: CompiledReadRegistry;
   schemaContributions: EditorSchemaContributionRegistry;
@@ -103,7 +120,7 @@ export type PluginRegistry<TEditor extends Editor = Editor> = {
   stateGroups: Map<string, EditorStateGroupRegistration<TEditor>>;
   stateFieldIdentities: Map<string, EditorStateField<any>>;
   stateFields: Map<string, EditorStateFieldRegistration>;
-  textChangeListeners: Set<EditorTextChangeHandler<TEditor>>;
+  textChangeListeners: Set<PluginTextChangeListener<TEditor>>;
   transactionChangeListeners: Set<EditorTransactionChangeHandler<TEditor>>;
   txGroups: Map<string, EditorTxGroupRegistration<TEditor>>;
 };
@@ -237,64 +254,116 @@ const freezeMap = <TKey, TValue>(source: ReadonlyMap<TKey, TValue>) =>
 const freezeSet = <TValue>(source: ReadonlySet<TValue>) =>
   freezeImmutableSet(source, IMMUTABLE_REGISTRY_MESSAGE) as Set<TValue>;
 
-const freezeArrayMap = <TKey, T>(source: ReadonlyMap<TKey, readonly T[]>) =>
-  freezeMap(
-    new Map(
-      [...source].map(([key, values]) => [
-        key,
-        Object.freeze([...values]) as T[],
-      ])
-    )
-  );
+const freezeArrayMap = <TKey, T>(source: ReadonlyMap<TKey, readonly T[]>) => {
+  if (source.size === 0) {
+    return freezeMap<TKey, T[]>(source as ReadonlyMap<TKey, T[]>);
+  }
+
+  const next = new Map<TKey, T[]>();
+
+  for (const [key, values] of source) {
+    next.set(
+      key,
+      (Object.isFrozen(values) ? values : Object.freeze([...values])) as T[]
+    );
+  }
+
+  return freezeMap(next);
+};
+
+const EMPTY_FROZEN_COMMANDS = Object.freeze({
+  byDescriptor: freezeMap<object, CompiledCommandPipeline>(new Map()),
+  byId: freezeMap<string, object>(new Map()),
+  revision: 0,
+}) as CompiledCommandRegistry;
+
+const EMPTY_FROZEN_READS = Object.freeze({
+  byDescriptor: freezeMap<object, CompiledReadPipeline>(new Map()),
+  byId: freezeMap<string, object>(new Map()),
+  revision: 0,
+}) as CompiledReadRegistry;
 
 const finalizeCommandRegistry = (
   registry: CompiledCommandRegistry
-): CompiledCommandRegistry =>
-  Object.freeze({
-    byDescriptor: freezeMap(
-      new Map(
-        [...registry.byDescriptor].map(([descriptor, pipeline]) => [
-          descriptor,
-          Object.freeze({
+): CompiledCommandRegistry => {
+  if (Object.isFrozen(registry)) return registry;
+  if (registry.byDescriptor.size === 0 && registry.revision === 0) {
+    return EMPTY_FROZEN_COMMANDS;
+  }
+
+  const byDescriptor = new Map<object, CompiledCommandPipeline>();
+
+  for (const [descriptor, pipeline] of registry.byDescriptor) {
+    byDescriptor.set(
+      descriptor,
+      Object.isFrozen(pipeline)
+        ? pipeline
+        : Object.freeze({
             ...pipeline,
-            entries: Object.freeze([...pipeline.entries]),
-          }),
-        ])
-      )
-    ),
+            entries: Object.isFrozen(pipeline.entries)
+              ? pipeline.entries
+              : Object.freeze([...pipeline.entries]),
+          })
+    );
+  }
+
+  return Object.freeze({
+    byDescriptor: freezeMap(byDescriptor),
     byId: freezeMap(registry.byId),
     revision: registry.revision,
   });
+};
 
 const finalizeReadRegistry = (
   registry: CompiledReadRegistry
-): CompiledReadRegistry =>
-  Object.freeze({
-    byDescriptor: freezeMap(
-      new Map(
-        [...registry.byDescriptor].map(([descriptor, pipeline]) => [
-          descriptor,
-          Object.freeze({
+): CompiledReadRegistry => {
+  if (Object.isFrozen(registry)) return registry;
+  if (registry.byDescriptor.size === 0 && registry.revision === 0) {
+    return EMPTY_FROZEN_READS;
+  }
+
+  const byDescriptor = new Map<object, CompiledReadPipeline>();
+
+  for (const [descriptor, pipeline] of registry.byDescriptor) {
+    byDescriptor.set(
+      descriptor,
+      Object.isFrozen(pipeline)
+        ? pipeline
+        : Object.freeze({
             ...pipeline,
-            entries: Object.freeze([...pipeline.entries]),
-          }),
-        ])
-      )
-    ),
+            entries: Object.isFrozen(pipeline.entries)
+              ? pipeline.entries
+              : Object.freeze([...pipeline.entries]),
+          })
+    );
+  }
+
+  return Object.freeze({
+    byDescriptor: freezeMap(byDescriptor),
     byId: freezeMap(registry.byId),
     revision: registry.revision,
   });
+};
+
+const EMPTY_DEPENDENCY_ORDER: readonly PluginReference[] = Object.freeze([]);
 
 /** Freeze a detached registry after all declarations have been validated. */
 export const finalizePluginRegistry = <TEditor extends Editor>(
   registry: PluginRegistry<TEditor>
-): PluginRegistry<TEditor> =>
-  Object.freeze({
+): PluginRegistry<TEditor> => {
+  if (Object.isFrozen(registry)) return registry;
+
+  return Object.freeze({
     ...registry,
     commands: finalizeCommandRegistry(registry.commands),
     commitListeners: freezeSet(registry.commitListeners),
     contributions: freezeArrayMap(registry.contributions),
-    dependencyOrder: Object.freeze([...registry.dependencyOrder]),
+    dependencyOrder:
+      registry.dependencyOrder.length === 0
+        ? EMPTY_DEPENDENCY_ORDER
+        : Object.isFrozen(registry.dependencyOrder)
+          ? registry.dependencyOrder
+          : Object.freeze([...registry.dependencyOrder]),
     effectTypes: freezeMap(registry.effectTypes),
     plugins: freezeMap(registry.plugins),
     pluginsByDescriptor: freezeMap(registry.pluginsByDescriptor),
@@ -311,15 +380,58 @@ export const finalizePluginRegistry = <TEditor extends Editor>(
     transactionChangeListeners: freezeSet(registry.transactionChangeListeners),
     txGroups: freezeMap(registry.txGroups),
   });
+};
 
 const mergeArrayMap = <TKey, T>(
   configured: ReadonlyMap<TKey, readonly T[]>,
   base: ReadonlyMap<TKey, readonly T[]>
 ) => {
+  if (base.size === 0) return configured as Map<TKey, T[]>;
+  if (configured.size === 0) return base as Map<TKey, T[]>;
+
   const result = new Map<TKey, T[]>();
 
-  for (const key of new Set([...configured.keys(), ...base.keys()])) {
-    result.set(key, [...(configured.get(key) ?? []), ...(base.get(key) ?? [])]);
+  for (const [key, values] of configured) {
+    const baseValues = base.get(key);
+
+    result.set(key, baseValues ? [...values, ...baseValues] : [...values]);
+  }
+  for (const [key, values] of base) {
+    if (!configured.has(key)) {
+      result.set(key, [...values]);
+    }
+  }
+
+  return result;
+};
+
+const mergeMapDisjoint = <TKey, TValue>(
+  configured: Map<TKey, TValue>,
+  base: Map<TKey, TValue>
+): Map<TKey, TValue> => {
+  if (base.size === 0) return configured;
+  if (configured.size === 0) return base;
+
+  const result = new Map(configured);
+
+  for (const [key, value] of base) {
+    result.set(key, value);
+  }
+
+  return result;
+};
+
+const mergeSetUnion = <TValue>(
+  configured: Set<TValue>,
+  base: Set<TValue>
+): Set<TValue> => {
+  if (base.size === 0) return configured;
+  if (configured.size === 0) return base;
+
+  const result = new Set(configured);
+
+  for (const value of base) {
+    result.add(value);
   }
 
   return result;
@@ -346,6 +458,25 @@ const mergeCommandRegistries = (
   base: CompiledCommandRegistry,
   revision: number
 ): CompiledCommandRegistry => {
+  if (base.byDescriptor.size === 0) {
+    return configured.revision === revision
+      ? configured
+      : {
+          byDescriptor: configured.byDescriptor,
+          byId: configured.byId,
+          revision,
+        };
+  }
+  if (configured.byDescriptor.size === 0) {
+    return base.revision === revision
+      ? base
+      : {
+          byDescriptor: base.byDescriptor,
+          byId: base.byId,
+          revision,
+        };
+  }
+
   const descriptorsById = new Map<string, object>();
 
   for (const descriptor of [
@@ -402,6 +533,25 @@ const mergeReadRegistries = (
   base: CompiledReadRegistry,
   revision: number
 ): CompiledReadRegistry => {
+  if (base.byDescriptor.size === 0) {
+    return configured.revision === revision
+      ? configured
+      : {
+          byDescriptor: configured.byDescriptor,
+          byId: configured.byId,
+          revision,
+        };
+  }
+  if (configured.byDescriptor.size === 0) {
+    return base.revision === revision
+      ? base
+      : {
+          byDescriptor: base.byDescriptor,
+          byId: base.byId,
+          revision,
+        };
+  }
+
   const descriptorsById = new Map<string, object>();
 
   for (const descriptor of [
@@ -471,39 +621,56 @@ const mergeRegistries = (
   options: Readonly<{ incrementRevisionOnSchemaChange?: boolean }> = {}
 ): PluginRegistry =>
   profileCoreDuration('plugin-registry-merge', () => {
-    assertPluginPointIdentities([
-      ...configured.contributions.keys(),
-      ...base.contributions.keys(),
-    ]);
-    assertNoMapConflicts('effect', configured.effectTypes, base.effectTypes);
-    assertNoMapConflicts(
-      'state group',
-      configured.stateGroups,
-      base.stateGroups
-    );
-    assertNoMapConflicts(
-      'state field',
-      configured.stateFields,
-      base.stateFields
-    );
-    assertNoMapConflicts(
-      'transaction group',
-      configured.txGroups,
-      base.txGroups
-    );
+    if (configured.contributions.size > 0 && base.contributions.size > 0) {
+      assertPluginPointIdentities([
+        ...configured.contributions.keys(),
+        ...base.contributions.keys(),
+      ]);
+    }
+    if (configured.effectTypes.size > 0 && base.effectTypes.size > 0) {
+      assertNoMapConflicts('effect', configured.effectTypes, base.effectTypes);
+    }
+    if (configured.stateGroups.size > 0 && base.stateGroups.size > 0) {
+      assertNoMapConflicts(
+        'state group',
+        configured.stateGroups,
+        base.stateGroups
+      );
+    }
+    if (configured.stateFields.size > 0 && base.stateFields.size > 0) {
+      assertNoMapConflicts(
+        'state field',
+        configured.stateFields,
+        base.stateFields
+      );
+    }
+    if (configured.txGroups.size > 0 && base.txGroups.size > 0) {
+      assertNoMapConflicts(
+        'transaction group',
+        configured.txGroups,
+        base.txGroups
+      );
+    }
 
-    const stateFieldIdentities = new Map(configured.stateFieldIdentities);
+    const stateFieldIdentities =
+      base.stateFieldIdentities.size === 0
+        ? configured.stateFieldIdentities
+        : (() => {
+            const merged = new Map(configured.stateFieldIdentities);
 
-    base.stateFieldIdentities.forEach((field, key) => {
-      const known = stateFieldIdentities.get(key);
+            base.stateFieldIdentities.forEach((field, key) => {
+              const known = merged.get(key);
 
-      if (known && known !== field) {
-        throw new Error(
-          `State field "${key}" does not match the stable descriptor identity already known by this editor.`
-        );
-      }
-      stateFieldIdentities.set(key, field);
-    });
+              if (known && known !== field) {
+                throw new Error(
+                  `State field "${key}" does not match the stable descriptor identity already known by this editor.`
+                );
+              }
+              merged.set(key, field);
+            });
+
+            return merged;
+          })();
 
     const schemaContributions = mergeSchemaContributionRegistries(
       configured.schemaContributions,
@@ -519,24 +686,24 @@ const mergeRegistries = (
         base.commands,
         configured.configurationRevision
       ),
-      commitListeners: new Set([
-        ...configured.commitListeners,
-        ...base.commitListeners,
-      ]),
+      commitListeners: mergeSetUnion(
+        configured.commitListeners,
+        base.commitListeners
+      ),
       configurationRevision: configured.configurationRevision,
       contributions: mergeArrayMap(
         configured.contributions,
         base.contributions
       ),
-      dependencyOrder: [...configured.dependencyOrder],
-      effectTypes: new Map([...configured.effectTypes, ...base.effectTypes]),
-      plugins: new Map(configured.plugins),
-      pluginsByDescriptor: new Map(configured.pluginsByDescriptor),
-      nodeChangeListeners: new Set([
-        ...configured.nodeChangeListeners,
-        ...base.nodeChangeListeners,
-      ]),
-      corrections: new Map([...configured.corrections, ...base.corrections]),
+      dependencyOrder: configured.dependencyOrder,
+      effectTypes: mergeMapDisjoint(configured.effectTypes, base.effectTypes),
+      plugins: configured.plugins,
+      pluginsByDescriptor: configured.pluginsByDescriptor,
+      nodeChangeListeners: mergeSetUnion(
+        configured.nodeChangeListeners,
+        base.nodeChangeListeners
+      ),
+      corrections: mergeMapDisjoint(configured.corrections, base.corrections),
       reads: mergeReadRegistries(
         configured.reads,
         base.reads,
@@ -544,32 +711,37 @@ const mergeRegistries = (
       ),
       schemaContributions,
       schemaRevision: schemaContributions.compiled.revision,
-      stateGroups: new Map([...configured.stateGroups, ...base.stateGroups]),
+      stateGroups: mergeMapDisjoint(configured.stateGroups, base.stateGroups),
       stateFieldIdentities,
-      stateFields: new Map([...configured.stateFields, ...base.stateFields]),
-      textChangeListeners: new Set([
-        ...configured.textChangeListeners,
-        ...base.textChangeListeners,
-      ]),
-      transactionChangeListeners: new Set([
-        ...configured.transactionChangeListeners,
-        ...base.transactionChangeListeners,
-      ]),
-      txGroups: new Map([...configured.txGroups, ...base.txGroups]),
+      stateFields: mergeMapDisjoint(configured.stateFields, base.stateFields),
+      textChangeListeners: mergeSetUnion(
+        configured.textChangeListeners,
+        base.textChangeListeners
+      ),
+      transactionChangeListeners: mergeSetUnion(
+        configured.transactionChangeListeners,
+        base.transactionChangeListeners
+      ),
+      txGroups: mergeMapDisjoint(configured.txGroups, base.txGroups),
     });
   });
 
+let emptyFinalizedPluginRegistry: PluginRegistry | null = null;
+const getEmptyFinalizedPluginRegistry = (): PluginRegistry =>
+  (emptyFinalizedPluginRegistry ??= finalizePluginRegistry(
+    createPluginRegistry()
+  ));
+
 const createPluginRegistryStore = (): PluginRegistryStore => {
-  const base = finalizePluginRegistry(createPluginRegistry());
-  const configured = finalizePluginRegistry(createPluginRegistry());
+  const empty = getEmptyFinalizedPluginRegistry();
 
   return {
     acquiring: false,
-    base,
+    base: empty,
     baseInitialized: false,
     candidate: null,
-    configured,
-    current: mergeRegistries(configured, base),
+    configured: empty,
+    current: empty,
     publishing: false,
     teardown: null,
   };
@@ -714,6 +886,21 @@ export const runWithCandidatePluginRegistry = <TEditor extends Editor, TResult>(
   }
 };
 
+const BASE_PLUGIN_REGISTRY_SHAPE_KEYS = new WeakMap<object, object>();
+
+export const registerBasePluginRegistryShapeKey = (
+  registry: PluginRegistry,
+  shapeKey: object
+): void => {
+  BASE_PLUGIN_REGISTRY_SHAPE_KEYS.set(registry, shapeKey);
+};
+
+export const getBasePluginRegistryShapeKey = (editor: Editor): object => {
+  const { base } = getPluginRegistryStore(editor);
+
+  return BASE_PLUGIN_REGISTRY_SHAPE_KEYS.get(base) ?? base;
+};
+
 export const validateConfiguredPluginRegistry = <TEditor extends Editor>(
   editor: TEditor,
   registry: PluginRegistry<TEditor>,
@@ -743,7 +930,10 @@ export const initializeBasePluginRegistry = <TEditor extends Editor>(
 
   store.base = registry as PluginRegistry;
   store.baseInitialized = true;
-  store.current = mergeRegistries(store.configured, store.base);
+  store.current =
+    store.configured === getEmptyFinalizedPluginRegistry()
+      ? (registry as PluginRegistry)
+      : mergeRegistries(store.configured, store.base);
 };
 
 export const runWithPluginPublicationGuard = <T>(
@@ -990,7 +1180,7 @@ export const registerCorrectionInRegistry = <TEditor extends Editor>(
 
 export const registerCommitListenerInRegistry = <TEditor extends Editor>(
   registry: PluginRegistry<TEditor>,
-  listener: EditorCommitListener<ValueOf<TEditor>>
+  listener: PluginCommitListener<TEditor>
 ) => {
   registry.commitListeners.add(listener);
 
@@ -1001,7 +1191,7 @@ export const registerCommitListenerInRegistry = <TEditor extends Editor>(
 
 export const registerNodeChangeListenerInRegistry = <TEditor extends Editor>(
   registry: PluginRegistry<TEditor>,
-  listener: EditorNodeChangeHandler<TEditor>
+  listener: PluginNodeChangeListener<TEditor>
 ) => {
   registry.nodeChangeListeners.add(listener);
 
@@ -1012,7 +1202,7 @@ export const registerNodeChangeListenerInRegistry = <TEditor extends Editor>(
 
 export const registerTextChangeListenerInRegistry = <TEditor extends Editor>(
   registry: PluginRegistry<TEditor>,
-  listener: EditorTextChangeHandler<TEditor>
+  listener: PluginTextChangeListener<TEditor>
 ) => {
   registry.textChangeListeners.add(listener);
 

@@ -77,6 +77,7 @@ import {
   FORMAT_PROJECTION_REQUIRED_MESSAGE,
   resolveFormatProjection,
 } from '../../internal/plugin/conversionLaws';
+import { resolvePlateApiPublication } from '../../internal/plugin/createPlateRuntimePlugins';
 import {
   clearPlateRuntimeCandidate,
   getPlateRuntimeOwner,
@@ -92,6 +93,7 @@ import {
   resolvePlugins,
   snapshotPlatePluginSources,
 } from '../../internal/plugin/resolvePlugins';
+import { registerPlateStateViewEditor } from '../../internal/plugin/stateViewEditor.internal';
 import {
   getPluginSourceReferences,
   getPluginSchemaFamily,
@@ -403,9 +405,19 @@ const assertPlateOwnedElementTypes = (
   }
 };
 
-type CompiledPlateBlueprintEntry = Readonly<{
+type CompiledPlateBlueprintEntry = {
   applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>;
   applicationSchemaPlugin?: RuntimePluginReference;
+  cachedStaticEntries?: readonly InternalPluginPublicationEntry[];
+  cachedStaticFallbackApi?: ReadonlyMap<
+    string,
+    Readonly<Record<string, unknown>>
+  >;
+  cachedStaticPluginList?: readonly AnyBasePlugin[];
+  cachedStaticRuntimePlugins?: readonly RuntimePluginReference[];
+  cachedStaticUpdateMethods?: ReturnType<
+    typeof createPlateRuntimePlugins
+  >['updateMethods'];
   hasCompletePluginSchema: boolean;
   identityId?: string;
   identityVersion?: number;
@@ -420,7 +432,7 @@ type CompiledPlateBlueprintEntry = Readonly<{
   >;
   schema?: EditorApplicationSchema;
   schemaFoundation?: RuntimePluginReference;
-}>;
+};
 
 type PluginTupleTrieNode = {
   children: WeakMap<object, PluginTupleTrieNode>;
@@ -429,6 +441,42 @@ type PluginTupleTrieNode = {
 
 const PLUGIN_TUPLE_TRIE_ROOT: PluginTupleTrieNode = {
   children: new WeakMap(),
+};
+
+const EXACT_PLUGIN_TUPLE_TRIE_ROOT: PluginTupleTrieNode = {
+  children: new WeakMap(),
+};
+
+const getExactPluginTupleKey = (
+  plugins: readonly BasePluginInput[]
+): object => {
+  let node = EXACT_PLUGIN_TUPLE_TRIE_ROOT;
+
+  for (const plugin of plugins) {
+    let next = node.children.get(plugin);
+
+    if (!next) {
+      next = { children: new WeakMap() };
+      node.children.set(plugin, next);
+    }
+    node = next;
+  }
+
+  node.token ??= Object.freeze({});
+
+  return node.token;
+};
+
+const samePluginIdentityArray = (
+  a: readonly unknown[] | undefined,
+  b: readonly unknown[]
+): boolean => {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+
+  return true;
 };
 
 const getPluginTupleKey = (plugins: readonly BasePluginInput[]): object => {
@@ -559,15 +607,48 @@ const createPlateSchemaPlugins = (
   pluginInputs: readonly RuntimePluginReference[],
   applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>,
   applicationName?: string,
-  cachedBlueprint?: Readonly<{
-    applicationSchemaPlugin?: RuntimePluginReference;
-    hasCompletePluginSchema: boolean;
-    schemaFoundation?: RuntimePluginReference;
-  }>
+  cachedBlueprint?: CompiledPlateBlueprintEntry
 ): readonly InternalPluginPublicationEntry[] => {
   const hasCompletePluginSchema =
     cachedBlueprint?.hasCompletePluginSchema ??
     containsCompleteEditorSchema(runtimePlugins);
+
+  if (
+    cachedBlueprint?.cachedStaticEntries &&
+    cachedBlueprint.cachedStaticFallbackApi &&
+    cachedBlueprint.cachedStaticPluginList &&
+    cachedBlueprint.cachedStaticUpdateMethods &&
+    samePluginIdentityArray(
+      cachedBlueprint.cachedStaticPluginList,
+      pluginList
+    ) &&
+    samePluginIdentityArray(
+      cachedBlueprint.cachedStaticRuntimePlugins,
+      runtimePlugins
+    )
+  ) {
+    withCompiledPlateModelCandidate(editor, model, () => {
+      compilePlateFormats(editor, model, pluginList);
+    });
+    const fallbackApi = cachedBlueprint.cachedStaticFallbackApi;
+    const updateMethods = cachedBlueprint.cachedStaticUpdateMethods;
+
+    PENDING_PLATE_MODEL_PUBLICATION.set(editor, {
+      hasCompletePluginSchema,
+      identityOptions,
+      model,
+      pluginInputs,
+      pluginList,
+      publicationSchema,
+      publishedPluginList: undefined,
+      resolveApiPublication: () =>
+        resolvePlateApiPublication(editor, pluginList, fallbackApi),
+      updateMethods,
+    });
+
+    return cachedBlueprint.cachedStaticEntries;
+  }
+
   const schemaFoundation = cachedBlueprint
     ? cachedBlueprint.schemaFoundation
     : hasCompletePluginSchema
@@ -619,51 +700,95 @@ const createPlateSchemaPlugins = (
           }
         )
       : undefined;
-  let publishedPluginList: readonly AnyBasePlugin[] | undefined;
-  const modelPlugin = defineRuntimePlugin('coreModel', {
-    validate: ({ schema: schemaApi }) => {
-      const compiledSchema = getCompiledEditorSchemaFromApi(schemaApi);
-
-      if (!compiledSchema) {
-        throw new Error(
-          'Generated editor validation requires a compiled schema.'
-        );
-      }
-      if (!hasCompletePluginSchema) {
-        assertPlateOwnedElementTypes(model, compiledSchema);
-      }
-      if (getPlateModelPublication(editor, compiledSchema)) return;
-
-      const { apiByPlugin, shortcutApiByPlugin } =
-        runtime.resolveApiPublication();
-      const publication = createPlateModelPublication(
-        editor,
-        identityOptions ?? null,
-        publicationSchema,
-        pluginInputs,
-        model,
-        pluginList,
-        schemaApi,
-        apiByPlugin,
-        shortcutApiByPlugin,
-        runtime.updateMethods,
-        publishedPluginList
-      );
-
-      publishedPluginList ??= publication.pluginList;
-      attachPlateModelPublication(editor, compiledSchema, publication);
-    },
+  PENDING_PLATE_MODEL_PUBLICATION.set(editor, {
+    hasCompletePluginSchema,
+    identityOptions,
+    model,
+    pluginInputs,
+    pluginList,
+    publicationSchema,
+    publishedPluginList: undefined,
+    resolveApiPublication: runtime.resolveApiPublication,
+    updateMethods: runtime.updateMethods,
   });
 
-  return Object.freeze([
+  const result = Object.freeze([
     ...(schemaFoundation ? [{ plugin: schemaFoundation }] : []),
     ...runtime.entries,
     ...runtimePlugins.map((plugin) => ({ plugin })),
     ...(applicationSchemaPlugin ? [{ plugin: applicationSchemaPlugin }] : []),
-    { plugin: modelPlugin },
+    { plugin: PLATE_CORE_MODEL_PLUGIN },
     ...formatPlugins.map((plugin) => ({ plugin })),
   ]);
+
+  if (cachedBlueprint && runtime.allEntriesCached) {
+    cachedBlueprint.cachedStaticEntries = result;
+    cachedBlueprint.cachedStaticFallbackApi = runtime.fallbackApiByPlugin;
+    cachedBlueprint.cachedStaticPluginList = pluginList;
+    cachedBlueprint.cachedStaticRuntimePlugins = runtimePlugins;
+    cachedBlueprint.cachedStaticUpdateMethods = runtime.updateMethods;
+  }
+
+  return result;
 };
+
+type PendingPlateModelPublication = {
+  hasCompletePluginSchema: boolean;
+  identityOptions: EditorSchemaIdentity | undefined;
+  model: ReturnType<typeof compilePlateModel>;
+  pluginInputs: readonly RuntimePluginReference[];
+  pluginList: readonly AnyBasePlugin[];
+  publicationSchema: EditorApplicationSchema | undefined;
+  publishedPluginList: readonly AnyBasePlugin[] | undefined;
+  resolveApiPublication: ReturnType<
+    typeof createPlateRuntimePlugins
+  >['resolveApiPublication'];
+  updateMethods: ReturnType<typeof createPlateRuntimePlugins>['updateMethods'];
+};
+
+const PENDING_PLATE_MODEL_PUBLICATION = new WeakMap<
+  object,
+  PendingPlateModelPublication
+>();
+
+const PLATE_CORE_MODEL_PLUGIN = defineRuntimePlugin('coreModel', {
+  validate: ({ editor: activeEditor, schema: schemaApi }) => {
+    const editor = activeEditor as Editor;
+    const pending = PENDING_PLATE_MODEL_PUBLICATION.get(editor);
+
+    if (!pending) return;
+    const compiledSchema = getCompiledEditorSchemaFromApi(schemaApi);
+
+    if (!compiledSchema) {
+      throw new Error(
+        'Generated editor validation requires a compiled schema.'
+      );
+    }
+    if (!pending.hasCompletePluginSchema) {
+      assertPlateOwnedElementTypes(pending.model, compiledSchema);
+    }
+    if (getPlateModelPublication(editor, compiledSchema)) return;
+
+    const { apiByPlugin, shortcutApiByPlugin } =
+      pending.resolveApiPublication();
+    const publication = createPlateModelPublication(
+      editor,
+      pending.identityOptions ?? null,
+      pending.publicationSchema,
+      pending.pluginInputs,
+      pending.model,
+      pending.pluginList,
+      schemaApi,
+      apiByPlugin,
+      shortcutApiByPlugin,
+      pending.updateMethods,
+      pending.publishedPluginList
+    );
+
+    pending.publishedPluginList ??= publication.pluginList;
+    attachPlateModelPublication(editor, compiledSchema, publication);
+  },
+});
 
 const createPlateConfiguration = (
   editor: Editor,
@@ -795,7 +920,7 @@ const createPlateConfiguration = (
       blueprint
     );
     return Object.freeze({
-      entries: Object.freeze([...modelPlugins]),
+      entries: modelPlugins,
       model,
     });
   });
@@ -897,41 +1022,59 @@ const installPlateModelAccessors = (editor: Editor) => {
   };
 };
 
-const PORTAL_CANDIDATES_CACHE = new WeakMap<
+const SOURCE_CANDIDATES_CACHE = new WeakMap<
   object,
-  ReadonlyArray<{
-    createPortal: typeof createPlatePluginPortal;
-    descriptor: AnyBasePlugin;
-    sources: ReturnType<typeof getPluginSourceReferences>;
+  Readonly<{
+    portalCandidates: ReadonlyArray<{
+      createPortal: typeof createPlatePluginPortal;
+      descriptor: AnyBasePlugin;
+      sources: ReturnType<typeof getPluginSourceReferences>;
+    }>;
+    sourceCandidates: ReturnType<typeof collectPlatePluginSourceCandidates>;
   }>
 >();
 
+const getCachedPlateSourceCandidates = (
+  sources: Parameters<typeof collectPlatePluginSourceCandidates>[0],
+  cacheKey?: object
+) => {
+  const key =
+    cacheKey ??
+    (!Array.isArray(sources) && typeof sources === 'object' && sources !== null
+      ? sources
+      : undefined);
+  const existing = key ? SOURCE_CANDIDATES_CACHE.get(key) : undefined;
+
+  if (existing) return existing;
+
+  const sourceCandidates = collectPlatePluginSourceCandidates(sources);
+  const portalCandidates = sourceCandidates.map((descriptor) => ({
+    createPortal: createPlatePluginPortal,
+    descriptor,
+    sources: getPluginSourceReferences(descriptor),
+  }));
+  const entry = Object.freeze({ portalCandidates, sourceCandidates });
+
+  if (key) {
+    SOURCE_CANDIDATES_CACHE.set(key, entry);
+  }
+
+  return entry;
+};
+
 const withPlatePluginPortalCandidates = <T>(
   editor: Editor,
-  sources: Parameters<typeof collectPlatePluginSourceCandidates>[0],
-  run: () => T
+  sources: Readonly<{
+    baseCore: readonly AnyBasePlugin[];
+    user: readonly AnyBasePlugin[];
+  }>,
+  run: () => T,
+  cacheKey?: object
 ): T => {
-  let portalCandidates =
-    !Array.isArray(sources) && typeof sources === 'object' && sources !== null
-      ? PORTAL_CANDIDATES_CACHE.get(sources)
-      : undefined;
-
-  if (!portalCandidates) {
-    portalCandidates = collectPlatePluginSourceCandidates(sources).map(
-      (descriptor) => ({
-        createPortal: createPlatePluginPortal,
-        descriptor,
-        sources: getPluginSourceReferences(descriptor),
-      })
-    );
-    if (
-      !Array.isArray(sources) &&
-      typeof sources === 'object' &&
-      sources !== null
-    ) {
-      PORTAL_CANDIDATES_CACHE.set(sources, portalCandidates);
-    }
-  }
+  const { portalCandidates } = getCachedPlateSourceCandidates(
+    sources,
+    cacheKey
+  );
 
   return withPluginPortalCandidates(editor, portalCandidates, run);
 };
@@ -1093,6 +1236,11 @@ const prepareInitialPlatePlugins = (
     baseCore: getCorePlugins(),
     user: plugins,
   });
+  const sourceCacheKey = getExactPluginTupleKey(plugins);
+  const { sourceCandidates } = getCachedPlateSourceCandidates(
+    sourcePlugins,
+    sourceCacheKey
+  );
   const applicationPolicy = schema;
   let restoreStateViewTransform: (() => void) | undefined;
   let restoreTransactionViewTransform: (() => void) | undefined;
@@ -1105,15 +1253,23 @@ const prepareInitialPlatePlugins = (
   };
 
   try {
-    withPlatePluginPortalCandidates(editor, sourcePlugins, () =>
-      withEditorApplicationSchemaCandidate(
-        editor,
-        applicationPolicy,
-        collectPlatePluginSourceCandidates(sourcePlugins),
-        () => resolvePlugins(editor, sourcePlugins)
-      )
+    withPlatePluginPortalCandidates(
+      editor,
+      sourcePlugins,
+      () =>
+        withEditorApplicationSchemaCandidate(
+          editor,
+          applicationPolicy,
+          sourceCandidates,
+          () => resolvePlugins(editor, sourcePlugins)
+        ),
+      sourceCacheKey
     );
     restoreStateViewTransform = setEditorStateViewTransform(editor, (state) => {
+      registerPlateStateViewEditor(state, editor);
+      if (typeof state.schema === 'object' && state.schema !== null) {
+        registerPlateStateViewEditor(state.schema, editor);
+      }
       for (const [key, optionIndexes] of [
         ['nodes', STATE_NODE_OPTION_INDEXES],
         ['selection', SELECTION_OPTION_INDEXES],
@@ -1124,11 +1280,16 @@ const prepareInitialPlatePlugins = (
           (typeof group === 'object' && group !== null) ||
           typeof group === 'function'
         ) {
-          state[key] = createPlateNodeOptionsProxy(
+          const proxied = createPlateNodeOptionsProxy(
             editor,
             group,
             optionIndexes
           );
+
+          state[key] = proxied;
+          if (key === 'nodes') {
+            registerPlateStateViewEditor(proxied, editor);
+          }
         }
       }
     });
@@ -1161,13 +1322,17 @@ const prepareInitialPlatePlugins = (
       sourcePlugins,
       userPlugins: sourcePlugins.user,
       withSchemaCandidate: <T>(run: () => T): T =>
-        withPlatePluginPortalCandidates(editor, sourcePlugins, () =>
-          withEditorApplicationSchemaCandidate(
-            editor,
-            applicationPolicy,
-            collectPlatePluginSourceCandidates(sourcePlugins),
-            run
-          )
+        withPlatePluginPortalCandidates(
+          editor,
+          sourcePlugins,
+          () =>
+            withEditorApplicationSchemaCandidate(
+              editor,
+              applicationPolicy,
+              sourceCandidates,
+              run
+            ),
+          sourceCacheKey
         ),
     };
   } catch (error) {

@@ -93,6 +93,7 @@ import {
   nativeGroupingInput,
 } from '../core/native-grouping-input';
 import { getEditorSessionRecords } from '../core/owner-store';
+import { cloneAuthoredPluginDescriptor } from '../core/plugin-definition';
 import {
   getCompiledEditorSchema,
   getPluginRegistry,
@@ -671,6 +672,24 @@ const commitStepWith = (
   const id = step && idOf(step.identity);
 
   return step && id ? { how: step.how, id } : null;
+};
+
+const HISTORY_OPTIONS_RESOLVER = Symbol.for('editor.history.optionsResolver');
+
+type DynamicHistoryOptions<TEnabled extends boolean | undefined> =
+  HistoryOptions<TEnabled> & {
+    readonly [HISTORY_OPTIONS_RESOLVER]?: (
+      editor: Editor
+    ) => HistoryOptions<TEnabled>;
+  };
+
+const resolveHistoryOptionsForEditor = <TEnabled extends boolean | undefined>(
+  options: DynamicHistoryOptions<TEnabled>,
+  editor: Editor
+): HistoryOptions<TEnabled> => {
+  const resolver = options[HISTORY_OPTIONS_RESOLVER];
+
+  return resolver ? resolver(editor) : options;
 };
 
 const getHistoryMaxDepth = (options: Pick<HistoryOptions, 'maxDepth'>) => {
@@ -1614,7 +1633,7 @@ const createHistoryPlugin = <
       | undefined;
     const schemaChanged = configureHistoryState(
       editor,
-      getHistoryMaxDepth(options),
+      getHistoryMaxDepth(resolveHistoryOptionsForEditor(options, editor)),
       schema
     );
 
@@ -2044,7 +2063,10 @@ const createHistoryPlugin = <
       });
     }
 
-    const originTracked = isOriginTracked(commit.origin, options);
+    const originTracked = isOriginTracked(
+      commit.origin,
+      resolveHistoryOptionsForEditor(options, editor)
+    );
 
     if (
       !originTracked ||
@@ -2207,7 +2229,9 @@ const createHistoryPlugin = <
     const withinAutomaticWindow =
       previousAutomaticGroupTime !== undefined &&
       Math.max(0, currentStartedAt - previousAutomaticGroupTime) <=
-        getHistoryNewBatchDelay(options);
+        getHistoryNewBatchDelay(
+          resolveHistoryOptionsForEditor(options, editor)
+        );
     // Resolving the top undo entry maps it through every change queued since
     // it was made, so only a commit that can still merge pays for that.
     const canMerge =
@@ -3699,7 +3723,7 @@ const createHistoryPlugin = <
       const configured = withHistoryStateDraft(editor, previousState, () => {
         const schemaChanged = configureHistoryState(
           editor,
-          getHistoryMaxDepth(options),
+          getHistoryMaxDepth(resolveHistoryOptionsForEditor(options, editor)),
           context.schema.identity()
         );
 
@@ -3843,14 +3867,28 @@ const createHistoryPlugin = <
       });
     },
     on: {},
-    validate() {
-      getHistoryMaxDepth(options);
-      getHistoryNewBatchDelay(options);
+    validate({ editor }) {
+      const resolved = resolveHistoryOptionsForEditor(options, editor);
+
+      getHistoryMaxDepth(resolved);
+      getHistoryNewBatchDelay(resolved);
     },
   }) as HistoryPlugin<TEnabled>;
 };
 
+let defaultHistoryPlugin: HistoryPlugin | null = null;
+
 /** Create the inverse-change history plugin. */
 export const history = <const TEnabled extends boolean | undefined = undefined>(
   options: HistoryOptions<TEnabled> = {}
-): HistoryPlugin<TEnabled> => createHistoryPlugin(options);
+): HistoryPlugin<TEnabled> => {
+  if (Reflect.ownKeys(options).length === 0) {
+    defaultHistoryPlugin ??= createHistoryPlugin({});
+
+    return cloneAuthoredPluginDescriptor(
+      defaultHistoryPlugin
+    ) as unknown as HistoryPlugin<TEnabled>;
+  }
+
+  return createHistoryPlugin(options);
+};

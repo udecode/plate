@@ -2,6 +2,8 @@ const DEFAULT_IMMUTABLE_MESSAGE = 'Compiled editor schemas are immutable.';
 
 const FROZEN_MAP_CLASSES = new Map<string, typeof Map>();
 const FROZEN_SET_CLASSES = new Map<string, typeof Set>();
+const EMPTY_FROZEN_MAPS = new Map<string, ReadonlyMap<never, never>>();
+const EMPTY_FROZEN_SETS = new Map<string, ReadonlySet<never>>();
 
 const getFrozenMapClass = (message: string): typeof Map => {
   let FrozenMapClass = FROZEN_MAP_CLASSES.get(message);
@@ -58,6 +60,24 @@ export const freezeMap = <TKey, TValue>(
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlyMap<TKey, TValue> => {
   const FrozenMapClass = getFrozenMapClass(message);
+
+  if (source instanceof FrozenMapClass && Object.isFrozen(source)) {
+    return source;
+  }
+  if (source.size === 0) {
+    let empty = EMPTY_FROZEN_MAPS.get(message);
+
+    if (!empty) {
+      const map = new Map<never, never>();
+
+      Object.setPrototypeOf(map, FrozenMapClass.prototype);
+      empty = Object.freeze(map);
+      EMPTY_FROZEN_MAPS.set(message, empty);
+    }
+
+    return empty;
+  }
+
   const map = new Map(source);
 
   Object.setPrototypeOf(map, FrozenMapClass.prototype);
@@ -70,6 +90,27 @@ export const freezeSet = <TValue>(
   message = DEFAULT_IMMUTABLE_MESSAGE
 ): ReadonlySet<TValue> => {
   const FrozenSetClass = getFrozenSetClass(message);
+
+  if (source instanceof FrozenSetClass && Object.isFrozen(source)) {
+    return source as ReadonlySet<TValue>;
+  }
+  if (
+    (source instanceof Set && source.size === 0) ||
+    (Array.isArray(source) && source.length === 0)
+  ) {
+    let empty = EMPTY_FROZEN_SETS.get(message);
+
+    if (!empty) {
+      const set = new Set<never>();
+
+      Object.setPrototypeOf(set, FrozenSetClass.prototype);
+      empty = Object.freeze(set);
+      EMPTY_FROZEN_SETS.set(message, empty);
+    }
+
+    return empty;
+  }
+
   const set = new Set(source);
 
   Object.setPrototypeOf(set, FrozenSetClass.prototype);

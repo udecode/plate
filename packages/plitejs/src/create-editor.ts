@@ -61,6 +61,7 @@ import {
   getPluginContributions,
   getPluginRegistry,
   initializeBasePluginRegistry,
+  registerBasePluginRegistryShapeKey,
   registerEffectTypeInRegistry,
 } from './core/plugin-registry';
 import { MAIN_ROOT_KEY } from './core/public-root';
@@ -103,6 +104,10 @@ import {
 } from './core/public-state';
 import { preserveValueRecords } from './core/record-store';
 import { constructLoadedDocumentChange } from './core/representation';
+import {
+  createElementIdMint,
+  createReservedElementIdProperty,
+} from './core/reserved-element-id';
 import type {
   CompiledEditorSchema,
   EditorSchemaContract,
@@ -211,10 +216,16 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     ? prepareScopedPluginPublication(
         editor,
         input as readonly InternalPluginPublicationEntry[],
-        {
-          initialPublication: true,
-          initializeDocument: !explicitInitialDocument,
-        }
+        options.initialValue
+          ? {
+              initialPublication: true,
+              initializeDocument: false,
+              validateDocument: false,
+            }
+          : {
+              initialPublication: true,
+              initializeDocument: !explicitInitialDocument,
+            }
       )
     : prepareInitialPluginPublication(
         editor,
@@ -711,6 +722,42 @@ export const createEditorFromResolved = <
 ): Editor<V, TPlugins> =>
   createEditorImplementation(options, dormant ? 'dormant' : 'live', true);
 
+let defaultBasePluginRegistry: ReturnType<
+  typeof finalizePluginRegistry
+> | null = null;
+
+const createDefaultBasePluginRegistry = () => {
+  if (!defaultBasePluginRegistry) {
+    const baseRegistry = createPluginRegistry();
+
+    registerEffectTypeInRegistry(
+      baseRegistry,
+      'core:screen-reader-announcement',
+      screenReaderAnnouncementEffect
+    );
+    defaultBasePluginRegistry = finalizePluginRegistry(baseRegistry);
+  }
+
+  const mint = createElementIdMint();
+  const compiled = Object.freeze({
+    ...defaultBasePluginRegistry.schemaContributions.compiled,
+    elementIdMint: mint,
+    reservedElementId: createReservedElementIdProperty(mint),
+  });
+  const schemaContributions = Object.freeze({
+    ...defaultBasePluginRegistry.schemaContributions,
+    compiled,
+  });
+  const instance = Object.freeze({
+    ...defaultBasePluginRegistry,
+    schemaContributions,
+  });
+
+  registerBasePluginRegistryShapeKey(instance, defaultBasePluginRegistry);
+
+  return instance;
+};
+
 const createEditorImplementation = <
   V extends Value,
   const TPlugins extends readonly unknown[],
@@ -795,12 +842,11 @@ const createEditorImplementation = <
           readStoredDocumentRevision(editor)
         );
       },
+      // Schema queries read the shared model, not the document, so views reuse
+      // them without the document-view guard.
+      schemaRead: readMain,
     }
   );
-
-  // Schema queries read the shared model, not the document, so views reuse
-  // them without the document-view guard.
-  read.schema = createEditorReadApi<V, TPlugins>(readMain).schema;
   const key = ((target: Descendant | Location) => {
     assertNoDocumentViewRead(editor);
 
@@ -893,14 +939,7 @@ const createEditorImplementation = <
   if (resolvedLifetime === 'dormant') markEditorDormant(editor);
   else if (resolvedLifetime === 'branch') markEditorBranch(editor);
 
-  const baseRegistry = createPluginRegistry();
-
-  registerEffectTypeInRegistry(
-    baseRegistry,
-    'core:screen-reader-announcement',
-    screenReaderAnnouncementEffect
-  );
-  initializeBasePluginRegistry(editor, finalizePluginRegistry(baseRegistry));
+  initializeBasePluginRegistry(editor, createDefaultBasePluginRegistry());
   Object.assign(editor, createEditorViewPluginApis(editor, editor));
   const initialEnvelope = isEnvelopeInput(resolved.initialValue)
     ? resolved.initialValue

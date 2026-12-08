@@ -9,6 +9,7 @@ import type {
 import {
   createEditorView,
   type EditorUpdateTransaction,
+  type Editor as RuntimeEditor,
   getEditorRuntimeOwner,
   type Path,
   PathApi,
@@ -26,8 +27,13 @@ const AUTO_SCROLL = new WeakMap<object, boolean>();
 
 const AUTO_SCROLL_FIRST_TARGET = new WeakMap<object, ScrollIntoViewTarget>();
 
-const getAutoScrollOwner = (editor: object) =>
-  getEditorRuntimeOwner(editor as Parameters<typeof getEditorRuntimeOwner>[0]);
+const getAutoScrollOwner = (editor: RuntimeEditor) => {
+  try {
+    return getEditorRuntimeOwner(editor);
+  } catch {
+    return editor;
+  }
+};
 
 export type AutoScrollChangeKind = 'properties' | 'structure' | 'text';
 
@@ -249,7 +255,7 @@ export const DOMPlugin = definePlugin('dom', {
   }),
 })
   .extend(plateDOMPlugin)
-  .extend(() => ({
+  .extend({
     activate({ editor }) {
       const clipboardFormatKey = getPlateClipboardFormatKey(editor);
 
@@ -257,4 +263,4 @@ export const DOMPlugin = definePlugin('dom', {
         setDOMClipboardFormatKey(editor, clipboardFormatKey);
       }
     },
-  }));
+  });

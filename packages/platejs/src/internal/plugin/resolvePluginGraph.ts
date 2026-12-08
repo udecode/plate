@@ -19,8 +19,10 @@ import {
   type PlatePluginSourceInput,
 } from './pluginDescriptorSnapshot';
 import {
+  getRenderOnlyBasePlugin,
   inheritResolvedPluginCapabilities,
   isStaticPluginDescriptor,
+  markRenderOnlyBasePlugin,
   reapplyResolvedPluginConfigurations,
   type ResolvedPluginConfiguration,
   resolvePluginWithConfigurations,
@@ -196,6 +198,42 @@ const getWeakOverrideGraphSignature = (
     })
     .join('|');
 
+type WeakOverrideTupleTrieNode = {
+  children?: WeakMap<object, WeakOverrideTupleTrieNode>;
+  token?: object;
+};
+
+const WEAK_OVERRIDE_TUPLE_TRIE_ROOT: WeakOverrideTupleTrieNode = {};
+const WEAK_OVERRIDE_PATCHED_PLUGIN_CACHE = new WeakMap<
+  AnyBasePlugin,
+  WeakMap<object, WeakMap<object, AnyBasePlugin>>
+>();
+const EMPTY_CONFIGURATIONS_KEY = Object.freeze({});
+
+const getWeakOverrideSourcesKey = (sources: readonly object[]): object => {
+  let node = WEAK_OVERRIDE_TUPLE_TRIE_ROOT;
+
+  for (const source of sources) {
+    let { children } = node;
+
+    if (!children) {
+      children = new WeakMap();
+      node.children = children;
+    }
+    let next = children.get(source);
+
+    if (!next) {
+      next = {};
+      children.set(source, next);
+    }
+    node = next;
+  }
+
+  node.token ??= Object.freeze({});
+
+  return node.token;
+};
+
 const applyWeakPluginOverrides = (
   editor: Editor,
   nodes: ReadonlyMap<string, PluginGraphNode>,
@@ -207,7 +245,10 @@ const applyWeakPluginOverrides = (
   const maxPasses = Math.max(4, nodes.size * 4);
 
   for (let pass = 0; pass < maxPasses; pass++) {
-    const patchesByTarget = new Map<string, Record<PropertyKey, unknown>>();
+    const patchOriginsByTarget = new Map<
+      string,
+      Array<Record<PropertyKey, unknown>>
+    >();
     const contributors = [...nodes.values()]
       .filter(
         (
@@ -240,23 +281,53 @@ const applyWeakPluginOverrides = (
           targetName,
           overrides[targetName]
         );
+        const list = patchOriginsByTarget.get(targetName);
 
-        const previous = patchesByTarget.get(targetName);
-
-        patchesByTarget.set(
-          targetName,
-          previous ? mergePlugins(previous, patch) : mergePlugins({}, patch)
-        );
+        if (list) {
+          list.push(patch);
+        } else {
+          patchOriginsByTarget.set(targetName, [patch]);
+        }
       }
     }
 
     nodes.forEach((node, name) => {
       if (!node.baseResolved) return;
-      const patch = patchesByTarget.get(name);
+      const patchOrigins = patchOriginsByTarget.get(name);
 
-      if (!patch) {
+      if (!patchOrigins) {
         node.resolved = node.baseResolved;
         return;
+      }
+
+      const canCachePatched =
+        Object.isFrozen(node.configurations) &&
+        patchOrigins.every((origin) => Object.isFrozen(origin));
+      const configKey =
+        node.configurations.length === 0
+          ? EMPTY_CONFIGURATIONS_KEY
+          : node.configurations;
+      let sourcesKey: object | undefined;
+
+      if (canCachePatched) {
+        sourcesKey = getWeakOverrideSourcesKey(patchOrigins);
+        const cached = WEAK_OVERRIDE_PATCHED_PLUGIN_CACHE.get(node.baseResolved)
+          ?.get(configKey)
+          ?.get(sourcesKey);
+
+        if (cached) {
+          node.resolved = cached;
+          return;
+        }
+      }
+
+      let patch: Record<PropertyKey, unknown> = mergePlugins(
+        {},
+        patchOrigins[0]
+      );
+
+      for (let i = 1; i < patchOrigins.length; i += 1) {
+        patch = mergePlugins(patch, patchOrigins[i]);
       }
 
       const patched = inheritResolvedPluginCapabilities(
@@ -270,6 +341,31 @@ const applyWeakPluginOverrides = (
         node.configurations
       );
       assertStaticPluginTopology(node.descriptor, node.resolved);
+
+      if (node.resolved.enabled === node.baseResolved.enabled) {
+        markRenderOnlyBasePlugin(
+          node.resolved,
+          getRenderOnlyBasePlugin(node.baseResolved) ?? node.baseResolved
+        );
+      }
+
+      if (canCachePatched && sourcesKey) {
+        let byConfig = WEAK_OVERRIDE_PATCHED_PLUGIN_CACHE.get(
+          node.baseResolved
+        );
+
+        if (!byConfig) {
+          byConfig = new WeakMap();
+          WEAK_OVERRIDE_PATCHED_PLUGIN_CACHE.set(node.baseResolved, byConfig);
+        }
+        let bySources = byConfig.get(configKey);
+
+        if (!bySources) {
+          bySources = new WeakMap();
+          byConfig.set(configKey, bySources);
+        }
+        bySources.set(sourcesKey, node.resolved);
+      }
     });
 
     const nextPresent = getPresentNames(nodes, rootOriginsByName);
@@ -360,10 +456,30 @@ const mergeDuplicateRootOrigins = (
       );
   }
 
+  const allOriginsStatic = orderedOrigins.every((origin) =>
+    isStaticPluginDescriptor(origin.descriptor)
+  );
+  const candidateBase =
+    (metadata.baseDescriptor as AnyBasePlugin | undefined) ??
+    lineageOrigin.descriptor;
+  const candidateBaseMeta = getPluginDescriptorMetadata(candidateBase);
+  const sharedStaticBase =
+    allOriginsStatic &&
+    isStaticPluginDescriptor(candidateBase) &&
+    candidateBaseMeta.configurationLayers.length === 0 &&
+    candidateBaseMeta.stages.length === metadata.stages.length
+      ? candidateBase
+      : undefined;
+
   setPluginDescriptorMetadata(descriptor, {
     ...metadata,
+    ...(sharedStaticBase ? { baseDescriptor: sharedStaticBase } : {}),
     configurationLayers: Object.freeze(mergedConfigurationLayers),
   });
+
+  if (allOriginsStatic) {
+    Object.freeze(descriptor);
+  }
 
   return {
     descriptor,

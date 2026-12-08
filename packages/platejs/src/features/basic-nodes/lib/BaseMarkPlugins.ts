@@ -1,14 +1,16 @@
 import {
   definePlugin,
   createMarkInputRule,
-  inputRuleVeto,
   type InsertTextInputRule,
   type MarkInputRuleConfig,
   type MarkInputRuleMatch,
   property,
   PLUGINS,
 } from '../../../core';
-import { rangeHasVetoedMark } from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
+import {
+  inputRulePluginVeto,
+  rangeHasVetoedMark,
+} from '../../../lib/plugins/input-rules/inputRuleVeto.internal';
 import {
   createMarkInputRuleInternal,
   type MarkSpanAcceptor,
@@ -358,10 +360,9 @@ export const BaseCodePlugin = definePlugin(PLUGINS.code, {
       markdown: { node: 'inlineCode' },
     }),
   component: 'code',
+  contributions: [inputRulePluginVeto.of({ markPlugin: PLUGINS.code })],
   rules: { selection: { affinity: 'hard' } },
-}).extend((context) => ({
-  contributions: [inputRuleVeto.of({ mark: context.schema.key })],
-}));
+});
 
 /**
  * Enables support for highlights, useful when reviewing content or highlighting
@@ -434,10 +435,9 @@ export const BaseKbdPlugin = definePlugin(PLUGINS.kbd, {
       markdown: { tag: 'kbd' },
     }),
   component: 'kbd',
+  contributions: [inputRulePluginVeto.of({ markPlugin: PLUGINS.kbd })],
   rules: { selection: { affinity: 'hard' } },
-}).extend((context) => ({
-  contributions: [inputRuleVeto.of({ mark: context.schema.key })],
-}));
+});
 
 /** Enables subscript and superscript through one enum-valued mark. */
 export const BaseScriptPlugin = definePlugin(PLUGINS.script, {

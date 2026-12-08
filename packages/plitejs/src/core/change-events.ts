@@ -498,7 +498,10 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
           ) {
             continue;
           }
-          listener(context);
+          (listener as (event: typeof context, activeEditor: Editor) => void)(
+            context,
+            editor
+          );
         }
         if (nodeSubscribers) {
           for (const entry of [...nodeSubscribers]) {
@@ -528,7 +531,10 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
           ) {
             continue;
           }
-          listener(context);
+          (listener as (event: typeof context, activeEditor: Editor) => void)(
+            context,
+            editor
+          );
         }
         if (textSubscribers) {
           for (const entry of [...textSubscribers]) {

@@ -1,0 +1,178 @@
+import type { Editor } from '../../lib/editor';
+import { assertNoPrepareDocument } from '../../lib/plugin/assertNoPrepareDocument.internal';
+import type { AnyBasePlugin } from '../../lib/plugin/BasePlugin';
+import {
+  getPluginDescriptorMetadata,
+  isNominalPluginDescriptor,
+  isStaticPluginStage,
+  setPluginDescriptorMetadata,
+} from '../utils/mergePlugins';
+import type { ResolvedPluginConfiguration } from './resolvePlugin';
+
+export type CachedResolvedPluginResult = Readonly<{
+  configurations: readonly ResolvedPluginConfiguration[];
+  plugin: AnyBasePlugin;
+}>;
+
+export const STATIC_RESOLVED_PLUGIN_CACHE = new WeakMap<
+  object,
+  CachedResolvedPluginResult
+>();
+
+export const STATIC_PREFIX_PLUGIN_CACHE = new WeakMap<
+  object,
+  Readonly<{
+    plugin: AnyBasePlugin;
+    stageCount: number;
+  }>
+>();
+
+const RENDER_ONLY_CONFIG_KEYS = new Set<PropertyKey>([
+  'component',
+  'decorate',
+  'render',
+  'shortcuts',
+  'slots',
+]);
+
+const RENDER_ONLY_BASE_PLUGIN = new WeakMap<object, AnyBasePlugin>();
+
+export const isStaticPluginDescriptor = (
+  descriptor: AnyBasePlugin
+): boolean => {
+  if (!Object.isFrozen(descriptor) || !isNominalPluginDescriptor(descriptor)) {
+    return false;
+  }
+  const metadata = getPluginDescriptorMetadata(descriptor);
+
+  return (
+    metadata.stages.every(isStaticPluginStage) &&
+    metadata.configurationLayers.every((layer) => layer.kind !== 'context')
+  );
+};
+
+export const getRenderOnlyBasePlugin = (
+  plugin: AnyBasePlugin
+): AnyBasePlugin | undefined => RENDER_ONLY_BASE_PLUGIN.get(plugin);
+
+export const markRenderOnlyBasePlugin = (
+  plugin: AnyBasePlugin,
+  base: AnyBasePlugin
+): void => {
+  if (plugin !== base) {
+    RENDER_ONLY_BASE_PLUGIN.set(plugin, base);
+  }
+};
+
+const isObjectRecord = (
+  value: unknown
+): value is Record<PropertyKey, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const hasMatchingBaseDescriptor = (
+  descriptor: AnyBasePlugin,
+  baseDescriptor: AnyBasePlugin
+) => {
+  const descriptorMeta = getPluginDescriptorMetadata(descriptor);
+  const baseMeta = getPluginDescriptorMetadata(baseDescriptor);
+
+  return (
+    baseDescriptor !== descriptor &&
+    baseDescriptor.name === descriptor.name &&
+    isStaticPluginDescriptor(baseDescriptor) &&
+    baseMeta.stages.length === descriptorMeta.stages.length &&
+    baseMeta.configurationLayers.length === 0 &&
+    baseDescriptor.dependencies.length === descriptor.dependencies.length &&
+    baseDescriptor.dependencies.every(
+      (dep, index) => dep === descriptor.dependencies[index]
+    ) &&
+    baseDescriptor.conflicts.length === descriptor.conflicts.length &&
+    baseDescriptor.conflicts.every(
+      (conflict, index) => conflict === descriptor.conflicts[index]
+    ) &&
+    descriptorMeta.configurationLayers.every(
+      (layer) =>
+        layer.kind === 'object' &&
+        isObjectRecord(layer.value) &&
+        Reflect.ownKeys(layer.value).every((key) =>
+          RENDER_ONLY_CONFIG_KEYS.has(key)
+        )
+    )
+  );
+};
+
+export const tryResolveRenderOnlyConfiguredPlugin = <P extends AnyBasePlugin>(
+  editor: Editor,
+  descriptor: P,
+  resolveBase: (
+    editor: Editor,
+    base: AnyBasePlugin
+  ) => CachedResolvedPluginResult,
+  reapply: <Q extends AnyBasePlugin>(
+    editor: Editor,
+    plugin: Q,
+    configurations: readonly ResolvedPluginConfiguration[]
+  ) => Q,
+  assertConfiguredInputRules: (value: unknown) => void
+): Readonly<{
+  configurations: readonly ResolvedPluginConfiguration[];
+  plugin: P;
+}> | null => {
+  const descriptorMeta = getPluginDescriptorMetadata(descriptor);
+  const baseDescriptor = descriptorMeta.baseDescriptor as
+    | AnyBasePlugin
+    | undefined;
+
+  if (
+    !baseDescriptor ||
+    !hasMatchingBaseDescriptor(descriptor, baseDescriptor)
+  ) {
+    return null;
+  }
+
+  const baseResolved = resolveBase(editor, baseDescriptor);
+
+  if (!STATIC_RESOLVED_PLUGIN_CACHE.has(baseDescriptor)) {
+    return null;
+  }
+
+  const configurations: ResolvedPluginConfiguration[] = [];
+
+  for (const layer of descriptorMeta.configurationLayers) {
+    const { value } = layer;
+
+    if (!isObjectRecord(value)) {
+      throw new Error(
+        `Plate plugin "${descriptor.name}" configuration must resolve to an object.`
+      );
+    }
+    assertNoPrepareDocument(value);
+    if (Object.hasOwn(value, 'inputRules')) {
+      assertConfiguredInputRules(value.inputRules);
+    }
+    configurations.push({ ...value });
+  }
+
+  const effectiveBase =
+    descriptor.component !== baseDescriptor.component
+      ? reapply(editor, baseResolved.plugin as P, [
+          { component: descriptor.component },
+        ])
+      : (baseResolved.plugin as P);
+  const configured = reapply(editor, effectiveBase, configurations);
+  const configuredMeta = getPluginDescriptorMetadata(configured);
+
+  setPluginDescriptorMetadata(configured, {
+    ...configuredMeta,
+    sourceReferences: descriptorMeta.sourceReferences,
+  });
+  markRenderOnlyBasePlugin(configured, baseResolved.plugin);
+  const result = Object.freeze({
+    configurations: Object.freeze(configurations),
+    plugin: configured,
+  });
+
+  STATIC_RESOLVED_PLUGIN_CACHE.set(descriptor, result);
+
+  return result;
+};

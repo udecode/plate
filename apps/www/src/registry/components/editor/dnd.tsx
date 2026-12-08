@@ -1879,6 +1879,124 @@ function DndBlockGutterOverlay({
   );
 }
 
+type SharedHashHub = {
+  listeners: Set<() => void>;
+  onHashChange: () => void;
+};
+
+const SHARED_HASH_HUBS = new WeakMap<Window, SharedHashHub>();
+
+const subscribeSharedHashChange = (
+  win: Window,
+  listener: () => void
+): (() => void) => {
+  let hub = SHARED_HASH_HUBS.get(win);
+
+  if (!hub) {
+    const listeners = new Set<() => void>();
+    const onHashChange = () => {
+      for (const callback of listeners) callback();
+    };
+
+    win.addEventListener('hashchange', onHashChange);
+    hub = { listeners, onHashChange };
+    SHARED_HASH_HUBS.set(win, hub);
+  }
+  hub.listeners.add(listener);
+
+  return () => {
+    const activeHub = SHARED_HASH_HUBS.get(win);
+
+    if (!activeHub) return;
+    activeHub.listeners.delete(listener);
+    if (activeHub.listeners.size === 0) {
+      win.removeEventListener('hashchange', activeHub.onHashChange);
+      SHARED_HASH_HUBS.delete(win);
+    }
+  };
+};
+
+type SharedHoverNoneHub = {
+  listeners: Set<(matches: boolean) => void>;
+  media: MediaQueryList;
+  onChange: (event: MediaQueryListEvent) => void;
+};
+
+const SHARED_HOVER_NONE_HUBS = new WeakMap<Window, SharedHoverNoneHub>();
+
+const subscribeSharedHoverNone = (
+  win: Window,
+  onMatch: () => void
+): (() => void) => {
+  if (typeof win.matchMedia !== 'function') return () => {};
+
+  let hub = SHARED_HOVER_NONE_HUBS.get(win);
+
+  if (!hub) {
+    const media = win.matchMedia('(hover: none)');
+    const listeners = new Set<(matches: boolean) => void>();
+    const onChange = (event: MediaQueryListEvent) => {
+      for (const callback of listeners) callback(event.matches);
+    };
+
+    media.addEventListener?.('change', onChange);
+    hub = { listeners, media, onChange };
+    SHARED_HOVER_NONE_HUBS.set(win, hub);
+  }
+
+  if (hub.media.matches) onMatch();
+
+  const listener = (matches: boolean) => {
+    if (matches) onMatch();
+  };
+
+  hub.listeners.add(listener);
+
+  return () => {
+    const activeHub = SHARED_HOVER_NONE_HUBS.get(win);
+
+    if (!activeHub) return;
+    activeHub.listeners.delete(listener);
+    if (activeHub.listeners.size === 0) {
+      activeHub.media.removeEventListener?.('change', activeHub.onChange);
+      SHARED_HOVER_NONE_HUBS.delete(win);
+    }
+  };
+};
+
+type SharedDndStyleEntry = {
+  count: number;
+  element: HTMLStyleElement;
+};
+
+const SHARED_DND_STYLES = new WeakMap<Document, SharedDndStyleEntry>();
+
+const retainSharedDndStyles = (doc: Document): (() => void) => {
+  let entry = SHARED_DND_STYLES.get(doc);
+
+  if (!entry) {
+    const element = doc.createElement('style');
+
+    element.setAttribute('data-dnd-styles', '');
+    element.textContent = DND_BLOCK_STYLES;
+    (doc.head ?? doc.documentElement)?.append(element);
+    entry = { count: 0, element };
+    SHARED_DND_STYLES.set(doc, entry);
+  }
+  entry.count += 1;
+
+  return () => {
+    const active = SHARED_DND_STYLES.get(doc);
+
+    if (!active) return;
+    active.count -= 1;
+    if (active.count <= 0) {
+      active.element.remove();
+      SHARED_DND_STYLES.delete(doc);
+    }
+  };
+};
+
 const isInsideActiveGutter = (
   node: EventTarget | null,
   key: NodeKey
@@ -1934,36 +2052,27 @@ function DndOverlayProvider({
 
       return keys.length > 0 ? keys : EMPTY_NODE_KEYS;
     },
-    { equalityFn: sameNodeKeys }
+    { dependsOn: 'selection', equalityFn: sameNodeKeys }
   );
 
   const lockedKeys = useEditorSelector(collectOwnLockedKeys, {
+    dependsOn: 'document',
     equalityFn: sameNodeKeys,
   });
 
-  const touchSelectedKey = useEditorSelector((innerEditor) =>
-    touchActive ? resolveSelectionDraggableKey(innerEditor) : null
+  const touchSelectedKey = useEditorSelector(
+    (innerEditor) =>
+      touchActive ? resolveSelectionDraggableKey(innerEditor) : null,
+    { dependsOn: 'selection' }
   );
 
   React.useEffect(() => {
     const win =
       editableRef.current?.ownerDocument.defaultView ?? globalThis.window;
 
-    if (typeof win?.matchMedia !== 'function') return undefined;
+    if (!win) return undefined;
 
-    const media = win.matchMedia('(hover: none)');
-
-    if (media.matches) setTouchActive(true);
-
-    const onChange = (event: MediaQueryListEvent) => {
-      if (event.matches) setTouchActive(true);
-    };
-
-    media.addEventListener?.('change', onChange);
-
-    return () => {
-      media.removeEventListener?.('change', onChange);
-    };
+    return subscribeSharedHoverNone(win, () => setTouchActive(true));
   }, [editableRef]);
 
   React.useLayoutEffect(() => {
@@ -2401,32 +2510,28 @@ function DndBlockHashNavigator({ editor }: { editor: Editor }) {
   const [hashState, setHashState] = React.useState<{
     id: string | null;
     seq: number;
-  }>(() => ({
-    id:
-      typeof window === 'undefined'
-        ? null
-        : decodeBlockHash(window.location.hash),
-    seq: 0,
-  }));
+  }>(() => {
+    const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+
+    return {
+      id: win ? decodeBlockHash(win.location.hash) : null,
+      seq: 0,
+    };
+  });
 
   React.useEffect(() => {
     const win = editor.api.dom.resolveWindow() ?? globalThis.window;
 
     if (!win) return undefined;
 
-    const sync = () => {
+    const onHashChange = () => {
       setHashState((current) => ({
         id: decodeBlockHash(win.location.hash),
         seq: current.seq + 1,
       }));
     };
 
-    sync();
-    win.addEventListener('hashchange', sync);
-
-    return () => {
-      win.removeEventListener('hashchange', sync);
-    };
+    return subscribeSharedHashChange(win, onHashChange);
   }, [editor]);
 
   if (!hashState.id) return null;
@@ -2444,11 +2549,26 @@ function DndAfterEditable(): React.ReactElement | null {
   const editor = useEditor();
   const overlayState = React.useContext(DndOverlayStateContext);
 
+  React.useEffect(() => {
+    const doc =
+      overlayState?.editableRef.current?.ownerDocument ??
+      editor.api.dom.resolveWindow()?.document ??
+      globalThis.document;
+
+    if (!doc) return undefined;
+
+    return retainSharedDndStyles(doc);
+  }, [editor, overlayState?.editableRef]);
+
   const visibleKeys: NodeKey[] = [];
-  const lockedSet = new Set(overlayState?.lockedKeys ?? EMPTY_NODE_KEYS);
-  const nodeSelectedSet = new Set(
-    overlayState?.nodeSelectedKeys ?? EMPTY_NODE_KEYS
-  );
+  const lockedSet =
+    overlayState && overlayState.lockedKeys.length > 0
+      ? new Set(overlayState.lockedKeys)
+      : null;
+  const nodeSelectedSet =
+    overlayState && overlayState.nodeSelectedKeys.length > 0
+      ? new Set(overlayState.nodeSelectedKeys)
+      : null;
 
   if (overlayState && !overlayState.hasTableCellSelection) {
     const pushUnique = (key: NodeKey | null | undefined) => {
@@ -2471,7 +2591,6 @@ function DndAfterEditable(): React.ReactElement | null {
 
   return (
     <>
-      <style data-dnd-styles="">{DND_BLOCK_STYLES}</style>
       <DndBlockHashNavigator editor={editor} />
       <DropIndicator />
       {overlayState &&
@@ -2481,10 +2600,10 @@ function DndAfterEditable(): React.ReactElement | null {
             activeMenu={overlayState.activeMenu}
             editableRef={overlayState.editableRef}
             isHovered={overlayState.hoveredKey === nodeKey}
-            isNodeSelected={nodeSelectedSet.has(nodeKey)}
+            isNodeSelected={nodeSelectedSet?.has(nodeKey) ?? false}
             isTouchSelected={overlayState.touchSelectedKey === nodeKey}
             nodeKey={nodeKey}
-            ownLocked={lockedSet.has(nodeKey)}
+            ownLocked={lockedSet?.has(nodeKey) ?? false}
             onGutterButtonActive={overlayState.onGutterButtonActive}
             onGutterPointerEnter={overlayState.onGutterPointerEnter}
             onGutterPointerLeave={overlayState.onGutterPointerLeave}
@@ -2595,13 +2714,13 @@ function DropIndicator(): React.ReactElement | null {
 
 function DndRoot({ children, editableRef }: WrapRootProps) {
   return (
-    <DndTableSelectionProvider>
-      <TooltipProvider>
+    <TooltipProvider>
+      <DndTableSelectionProvider>
         <DndOverlayProvider editableRef={editableRef}>
           {children}
         </DndOverlayProvider>
-      </TooltipProvider>
-    </DndTableSelectionProvider>
+      </DndTableSelectionProvider>
+    </TooltipProvider>
   );
 }
 

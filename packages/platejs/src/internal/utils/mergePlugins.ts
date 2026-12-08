@@ -12,6 +12,7 @@ type NominalPluginReference = Readonly<{ name: string }>;
 const pluginDescriptors = new WeakSet<object>();
 /** @internal */
 export type PluginDescriptorMetadata = Readonly<{
+  baseDescriptor?: object;
   configured: boolean;
   configurationLayers: readonly ErasedPluginConfigurationLayer[];
   sourceReferences: readonly RuntimePluginReference[];
@@ -336,6 +337,11 @@ const cloneFrozenPluginDescriptor = <T>(
   context.inert = isImmutablePluginData(value);
   if (!value || typeof value !== 'object' || context.inert) return value;
   if (isNominalPluginDescriptor(value)) return value;
+  if (Object.isFrozen(value) && isDeepFrozenDataValue(value)) {
+    frozenDescriptorValues.add(value);
+
+    return value;
+  }
 
   const existing = context.clones.get(value);
 

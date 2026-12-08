@@ -109,10 +109,20 @@ const normalizeKey = (value: string) => {
   return KEY_TOKEN_NAMES[lower] ?? value;
 };
 
+const COMPILED_HOTKEY_CACHE_APPLE = new Map<string, CompiledHotkey>();
+const COMPILED_HOTKEY_CACHE_OTHER = new Map<string, CompiledHotkey>();
+
 const compileHotkey = (
   hotkey: string,
   options?: HotkeyMatchOptions
 ): CompiledHotkey => {
+  const cache = isApplePlatform(options?.platform)
+    ? COMPILED_HOTKEY_CACHE_APPLE
+    : COMPILED_HOTKEY_CACHE_OTHER;
+  const cached = cache.get(hotkey);
+
+  if (cached) return cached;
+
   const parts = hotkey.replaceAll('++', '+add').split('+');
   const requiredModifierKeys: string[] = [];
   const compiled: CompiledHotkey = {
@@ -159,11 +169,14 @@ const compileHotkey = (
       compiled.key =
         requiredModifierKeys[0] ??
         failInvariant('Expected value to be defined');
+      if (cache.size < 512) cache.set(hotkey, compiled);
       return compiled;
     }
 
     throw new TypeError(`Hotkey is missing a key: "${hotkey}"`);
   }
+
+  if (cache.size < 512) cache.set(hotkey, compiled);
 
   return compiled;
 };

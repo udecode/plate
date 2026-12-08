@@ -1,4 +1,5 @@
 import {
+  definePluginPoint,
   type Editor,
   type EditorStateView,
   getPluginContributions,
@@ -9,7 +10,10 @@ import {
   RangeApi,
   TextApi,
 } from '../../../facade';
-import { getPlateRuntime } from '../../../internal/plugin/compilePlateModel';
+import {
+  getCompiledPlateModel,
+  getPlateRuntime,
+} from '../../../internal/plugin/compilePlateModel';
 import { NON_WHITESPACE, resolveMarkKeys } from './inputRules.internal';
 import { inputRuleVeto } from './inputRuleVeto';
 import type { InputRuleEditor, InsertTextInputRuleReadContext } from './types';
@@ -33,6 +37,10 @@ export const resolveInputRuleEditor = (
   readEditor: InputRuleEditor
 ): Editor | undefined => readEditorOwners.get(readEditor);
 
+export const inputRulePluginVeto = definePluginPoint<
+  Readonly<{ elementPlugin: string } | { markPlugin: string }>
+>('input-rules.plugin-veto');
+
 export const getInputRuleVetos = (editor: Editor): InputRuleVetos => {
   const { inputRules } = getPlateRuntime(editor);
   let vetos = vetosByRules.get(inputRules);
@@ -46,6 +54,23 @@ export const getInputRuleVetos = (editor: Editor): InputRuleVetos => {
         elements.add(contribution.element);
       } else {
         marks.add(contribution.mark);
+      }
+    }
+    const pluginVetos = getPluginContributions(editor, inputRulePluginVeto);
+
+    if (pluginVetos.length > 0) {
+      const model = getCompiledPlateModel(editor);
+
+      for (const contribution of pluginVetos) {
+        if ('elementPlugin' in contribution) {
+          const type = model.byName[contribution.elementPlugin]?.elementType;
+
+          if (type) elements.add(type);
+        } else {
+          const key = model.byName[contribution.markPlugin]?.propertyKey;
+
+          if (key) marks.add(key);
+        }
       }
     }
 

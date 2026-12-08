@@ -21,7 +21,24 @@ import {
   setPluginDescriptorMetadata,
 } from '../utils/mergePlugins';
 import { snapshotApiValue } from '../utils/snapshotApiValue';
-import { withResolvingPlatePlugin } from './compilePlateModel';
+import {
+  getCandidateApplicationElementType,
+  withResolvingPlatePlugin,
+} from './compilePlateModel';
+import {
+  getRenderOnlyBasePlugin,
+  isStaticPluginDescriptor,
+  markRenderOnlyBasePlugin,
+  STATIC_PREFIX_PLUGIN_CACHE,
+  STATIC_RESOLVED_PLUGIN_CACHE,
+  tryResolveRenderOnlyConfiguredPlugin,
+} from './pluginResolutionCache.internal';
+
+export {
+  getRenderOnlyBasePlugin,
+  isStaticPluginDescriptor,
+  markRenderOnlyBasePlugin,
+};
 
 export type ResolvedPluginConfiguration = Readonly<
   Record<PropertyKey, unknown>
@@ -47,7 +64,7 @@ type ResolvedPluginApiContribution =
   | Readonly<{
       factory: (context: object) => object;
       kind: 'definition';
-      value: Readonly<Record<PropertyKey, unknown>>;
+      value?: Readonly<Record<PropertyKey, unknown>>;
     }>;
 
 export type ResolvedPluginCapabilityContribution = Readonly<{
@@ -145,7 +162,8 @@ const mergeFactory =
   (
     previous: unknown,
     next: (context: object) => object,
-    pluginContext: Readonly<{
+    pluginName: string,
+    pluginContext?: Readonly<{
       editor?: unknown;
       plugin: Readonly<{ name: string }>;
     }>
@@ -156,16 +174,17 @@ const mergeFactory =
         ? Reflect.apply(previous, undefined, [context])
         : {};
     const nextContext =
-      'editor' in context &&
-      context.editor !== undefined &&
-      context.editor !== pluginContext.editor
+      !pluginContext ||
+      ('editor' in context &&
+        context.editor !== undefined &&
+        context.editor !== pluginContext.editor)
         ? context
         : Object.assign(Object.create(pluginContext), context);
     const contribution = Reflect.apply(next, undefined, [nextContext]);
 
     if (!isObjectRecord(contribution)) {
       throw new Error(
-        `Plate plugin "${pluginContext.plugin.name}" capability factories must return an object.`
+        `Plate plugin "${pluginName}" capability factories must return an object.`
       );
     }
 
@@ -380,7 +399,8 @@ const applyStage = (
     plugin: Readonly<{ name: string }>;
     schema?: unknown;
   }>,
-  onSchemaFormatRead?: () => void
+  onSchemaFormatRead?: () => void,
+  deferDefinitionApi = false
 ) => {
   assertNoPrepareDocument(contribution);
   const isRawPliteDescriptor = Boolean(
@@ -497,6 +517,14 @@ const applyStage = (
         ...apiContributions,
         Object.freeze({ factory: api, kind: 'native' as const }),
       ]);
+    } else if (deferDefinitionApi) {
+      apiContributions = Object.freeze([
+        ...apiContributions,
+        Object.freeze({
+          factory: api,
+          kind: 'definition' as const,
+        }),
+      ]);
     } else {
       const apiValue = Reflect.apply(api, undefined, [
         withPluginViewStore(pluginContext, editor, plugin),
@@ -545,7 +573,12 @@ const applyStage = (
       Reflect.set(
         next,
         'read',
-        mergeFactory(Reflect.get(next, 'read'), read, pluginContext)
+        mergeFactory(
+          Reflect.get(next, 'read'),
+          read,
+          plugin.name,
+          deferDefinitionApi ? undefined : pluginContext
+        )
       );
     }
   }
@@ -563,19 +596,136 @@ const applyStage = (
       Reflect.set(
         next,
         'update',
-        mergeFactory(Reflect.get(next, 'update'), update, pluginContext)
+        mergeFactory(
+          Reflect.get(next, 'update'),
+          update,
+          plugin.name,
+          deferDefinitionApi ? undefined : pluginContext
+        )
       );
     }
   }
   if (formats !== undefined) {
+    let formatActive = true;
     const formatContext = onSchemaFormatRead
       ? Object.freeze({
           defineFormats: pluginContext.defineFormats,
-          get schema() {
-            onSchemaFormatRead();
+          schema: new Proxy(
+            Object.create(null) as Record<PropertyKey, unknown>,
+            {
+              get(_target, key) {
+                if (key === 'properties' && formatActive) {
+                  const rawProperties = Reflect.get(
+                    pluginContext.schema as object,
+                    'properties'
+                  ) as Record<PropertyKey, unknown> | undefined;
 
-            return pluginContext.schema;
-          },
+                  if (rawProperties && typeof rawProperties === 'object') {
+                    return new Proxy(
+                      Object.create(null) as Record<PropertyKey, unknown>,
+                      {
+                        get(_propTarget, propKey) {
+                          const rawHandle = Reflect.get(rawProperties, propKey);
+
+                          if (
+                            !formatActive ||
+                            !rawHandle ||
+                            typeof rawHandle !== 'object'
+                          ) {
+                            onSchemaFormatRead();
+
+                            return rawHandle;
+                          }
+
+                          return new Proxy(
+                            Object.create(null) as Record<PropertyKey, unknown>,
+                            {
+                              get(_handleTarget, handleKey) {
+                                if (!formatActive || handleKey !== 'id') {
+                                  onSchemaFormatRead();
+                                }
+
+                                return Reflect.get(rawHandle, handleKey);
+                              },
+                              getOwnPropertyDescriptor(
+                                _handleTarget,
+                                handleKey
+                              ) {
+                                onSchemaFormatRead();
+
+                                return Object.getOwnPropertyDescriptor(
+                                  rawHandle,
+                                  handleKey
+                                );
+                              },
+                              has(_handleTarget, handleKey) {
+                                onSchemaFormatRead();
+
+                                return Reflect.has(rawHandle, handleKey);
+                              },
+                              ownKeys() {
+                                onSchemaFormatRead();
+
+                                return Reflect.ownKeys(rawHandle);
+                              },
+                            }
+                          );
+                        },
+                        getOwnPropertyDescriptor(_propTarget, propKey) {
+                          onSchemaFormatRead();
+
+                          return Object.getOwnPropertyDescriptor(
+                            rawProperties,
+                            propKey
+                          );
+                        },
+                        has(_propTarget, propKey) {
+                          onSchemaFormatRead();
+
+                          return Reflect.has(rawProperties, propKey);
+                        },
+                        ownKeys() {
+                          onSchemaFormatRead();
+
+                          return Reflect.ownKeys(rawProperties);
+                        },
+                      }
+                    );
+                  }
+                }
+
+                if (
+                  !formatActive ||
+                  (key !== 'type' && key !== 'key') ||
+                  (key === 'type' &&
+                    getCandidateApplicationElementType(editor, next) !==
+                      undefined)
+                ) {
+                  onSchemaFormatRead();
+                }
+
+                return Reflect.get(pluginContext.schema as object, key);
+              },
+              getOwnPropertyDescriptor(_target, key) {
+                onSchemaFormatRead();
+
+                return Object.getOwnPropertyDescriptor(
+                  pluginContext.schema as object,
+                  key
+                );
+              },
+              has(_target, key) {
+                onSchemaFormatRead();
+
+                return Reflect.has(pluginContext.schema as object, key);
+              },
+              ownKeys() {
+                onSchemaFormatRead();
+
+                return Reflect.ownKeys(pluginContext.schema as object);
+              },
+            }
+          ),
         })
       : Object.freeze({
           defineFormats: pluginContext.defineFormats,
@@ -583,7 +733,13 @@ const applyStage = (
         });
     const resolvedFormats =
       typeof formats === 'function'
-        ? Reflect.apply(formats, undefined, [formatContext])
+        ? (() => {
+            try {
+              return Reflect.apply(formats, undefined, [formatContext]);
+            } finally {
+              formatActive = false;
+            }
+          })()
         : formats;
 
     applyFormats(next, resolvedFormats);
@@ -639,28 +795,6 @@ export const reapplyResolvedPluginConfigurations = <P extends AnyBasePlugin>(
   return finalizeResolvedPlugin(editor, configured);
 };
 
-const STATIC_RESOLVED_PLUGIN_CACHE = new WeakMap<
-  object,
-  Readonly<{
-    configurations: readonly ResolvedPluginConfiguration[];
-    plugin: AnyBasePlugin;
-  }>
->();
-
-export const isStaticPluginDescriptor = (
-  descriptor: AnyBasePlugin
-): boolean => {
-  if (!Object.isFrozen(descriptor) || !isNominalPluginDescriptor(descriptor)) {
-    return false;
-  }
-  const metadata = getPluginDescriptorMetadata(descriptor);
-
-  return (
-    metadata.stages.every(isStaticPluginStage) &&
-    metadata.configurationLayers.every((layer) => layer.kind !== 'context')
-  );
-};
-
 export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   editor: Editor,
   descriptor: P
@@ -668,7 +802,9 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
   configurations: readonly ResolvedPluginConfiguration[];
   plugin: P;
 }> => {
-  const isStatic = isStaticPluginDescriptor(descriptor);
+  const isStatic =
+    isStaticPluginDescriptor(descriptor) &&
+    getCandidateApplicationElementType(editor, descriptor) === undefined;
 
   if (isStatic) {
     const cached = STATIC_RESOLVED_PLUGIN_CACHE.get(descriptor);
@@ -678,6 +814,18 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
         configurations: readonly ResolvedPluginConfiguration[];
         plugin: P;
       }>;
+    }
+
+    const renderOnlyResolved = tryResolveRenderOnlyConfiguredPlugin(
+      editor,
+      descriptor,
+      resolvePluginWithConfigurations,
+      reapplyResolvedPluginConfigurations,
+      assertConfiguredInputRules
+    );
+
+    if (renderOnlyResolved) {
+      return renderOnlyResolved;
     }
   }
 
@@ -721,13 +869,47 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
 
   const stages = [...getPluginDescriptorMetadata(plugin).stages];
   let touchedSchemaInFormat = false;
-  const onSchemaFormatRead = isStatic
-    ? () => {
-        touchedSchemaInFormat = true;
-      }
-    : undefined;
+  const onSchemaFormatRead = () => {
+    touchedSchemaInFormat = true;
+  };
+  const hasContextConfigLayer = layers.some(
+    (layer) => layer.kind === 'context'
+  );
+  let staticPrefixCount = 0;
 
-  for (const stage of stages) {
+  if (!isStatic && !hasContextConfigLayer && Object.isFrozen(descriptor)) {
+    while (
+      staticPrefixCount < stages.length &&
+      isStaticPluginStage(stages[staticPrefixCount])
+    ) {
+      staticPrefixCount += 1;
+    }
+  }
+
+  let startStageIndex = 0;
+
+  if (staticPrefixCount > 0) {
+    const cachedPrefix = STATIC_PREFIX_PLUGIN_CACHE.get(descriptor);
+
+    if (cachedPrefix && cachedPrefix.stageCount === staticPrefixCount) {
+      plugin = cachedPrefix.plugin as P;
+      startStageIndex = staticPrefixCount;
+    }
+  }
+
+  for (
+    let stageIndex = startStageIndex;
+    stageIndex < stages.length;
+    stageIndex++
+  ) {
+    const stage = stages[stageIndex];
+    const hasDynamicStageAfter =
+      hasContextConfigLayer ||
+      stages
+        .slice(stageIndex + 1)
+        .some((laterStage) => !isStaticPluginStage(laterStage));
+    const deferDefinitionApi = isStatic && !hasDynamicStageAfter;
+
     plugin = withResolvingPlatePlugin(editor, plugin, () => {
       const context = createPluginContext(editor, plugin);
       const contribution = Reflect.apply(stage, undefined, [context]);
@@ -743,9 +925,23 @@ export const resolvePluginWithConfigurations = <P extends AnyBasePlugin>(
         plugin,
         contribution,
         context,
-        onSchemaFormatRead
+        isStatic || stageIndex < staticPrefixCount
+          ? onSchemaFormatRead
+          : undefined,
+        deferDefinitionApi
       ) as P;
     });
+
+    if (
+      staticPrefixCount > 0 &&
+      stageIndex + 1 === staticPrefixCount &&
+      !touchedSchemaInFormat
+    ) {
+      STATIC_PREFIX_PLUGIN_CACHE.set(
+        descriptor,
+        Object.freeze({ plugin, stageCount: staticPrefixCount })
+      );
+    }
   }
   plugin = reapplyResolvedPluginConfigurations(editor, plugin, configurations);
 

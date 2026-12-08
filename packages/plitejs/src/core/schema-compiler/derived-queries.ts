@@ -243,10 +243,10 @@ export const internedUniquePropertiesOf = (schema: CompiledEditorSchema) => {
   return list;
 };
 
-const ROOT_SLOTS = new WeakMap<CompiledEditorSchema, ContentRootSlots>();
+const ROOT_SLOTS = new WeakMap<object, ContentRootSlots>();
 
 export const contentRootSlotsOf = (schema: CompiledEditorSchema) => {
-  let slots = ROOT_SLOTS.get(schema);
+  let slots = ROOT_SLOTS.get(schema.elements);
 
   if (!slots) {
     const declared = [...schema.elements.byType].flatMap(([type, element]) =>
@@ -267,7 +267,7 @@ export const contentRootSlotsOf = (schema: CompiledEditorSchema) => {
       byType: new Map(declared),
       signature: JSON.stringify(declared),
     });
-    ROOT_SLOTS.set(schema, slots);
+    ROOT_SLOTS.set(schema.elements, slots);
   }
 
   return slots;

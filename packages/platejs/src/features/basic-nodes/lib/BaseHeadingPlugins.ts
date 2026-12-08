@@ -226,8 +226,8 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
       },
     };
   },
-}).extend(({ read }) => ({
-  update: ({ editor, name, store, tx, schema: { type } }) => {
+}).extend({
+  update: ({ editor, name, read, store, tx, schema: { type } }) => {
     const summary = getCompiledPlatePlugin(editor, PLUGINS.detailsSummary);
     const summarySchema = summary ? editor.plugin(summary).schema : undefined;
     const detailsTitleType =
@@ -303,7 +303,7 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
       ),
     };
   },
-}));
+});
 
 export const HeadingRules = {
   markdown: ({

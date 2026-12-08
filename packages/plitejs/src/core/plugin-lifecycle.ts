@@ -283,6 +283,11 @@ export const activatePluginRecord = <TEditor extends Editor>(
     );
   }
 
+  const { definition, descriptor } = record;
+  const runtimeFields = definition as PluginDefinitionInput<TEditor>;
+
+  if (!runtimeFields.activate) return;
+
   const activation: PluginActivation = {
     abortController: new AbortController(),
     active: true,
@@ -295,8 +300,7 @@ export const activatePluginRecord = <TEditor extends Editor>(
     takes: [],
   };
   record.activation = activation;
-  const { definition, descriptor } = record;
-  const runtimeFields = definition as PluginDefinitionInput<TEditor>;
+  let cachedSchema: ReturnType<typeof createEditorSchema> | undefined;
   const context = Object.freeze({
     editor,
     pluginName: descriptor.name,
@@ -353,13 +357,19 @@ export const activatePluginRecord = <TEditor extends Editor>(
       activation.afterPublishCallbacks.push(callback);
     },
     root: toPublicRoot(getEditorRuntimeRoot(editor)),
-    schema: createEditorSchema(() => editor),
+    get schema() {
+      return (cachedSchema ??= createEditorSchema(() => editor));
+    },
     signal: activation.abortController.signal,
   } satisfies PluginActivationContext & Readonly<{ editor: TEditor }>);
 
   try {
+    const activationResult: unknown = runtimeFields.activate
+      ? Reflect.apply(runtimeFields.activate, runtimeFields, [context])
+      : undefined;
+
     assertSynchronousLifecycleResult(
-      runtimeFields.activate?.(context),
+      activationResult,
       `Editor plugin "${descriptor.name}" activation`
     );
   } catch (error) {

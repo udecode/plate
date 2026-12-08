@@ -102,7 +102,7 @@ const initialDndState: DndPluginState = {
  * block-menu admission reads, keyboard block moves/duplication, and block
  * insertion below a handle.
  */
-export const BaseDndPlugin = definePlugin(PLUGINS.dnd, {
+const BaseDndPluginCore = definePlugin(PLUGINS.dnd, {
   initialState: initialDndState,
   api: ({ editor }) => ({
     /** Insert the schema's default block immediately after `element` and select it. */
@@ -321,13 +321,21 @@ export const BaseDndPlugin = definePlugin(PLUGINS.dnd, {
       },
     },
   },
-}).extend(({ store }) => ({
+});
+
+/**
+ * Headless block drag-and-drop semantics: schema-derived handle eligibility,
+ * block-menu admission reads, keyboard block moves/duplication, and block
+ * insertion below a handle.
+ */
+export const BaseDndPlugin = BaseDndPluginCore.extend({
   shortcuts: {
     moveBlockDown: {
       keys: 'mod+shift+arrowdown',
       handler: ({ editor }) =>
         editor.api.transfer.move({
-          announce: store.get('announcements').moveDown,
+          announce: editor.plugin(BaseDndPluginCore).store.get('announcements')
+            .moveDown,
           to: 'next',
         }).status !== 'refused',
     },
@@ -335,12 +343,13 @@ export const BaseDndPlugin = definePlugin(PLUGINS.dnd, {
       keys: 'mod+shift+arrowup',
       handler: ({ editor }) =>
         editor.api.transfer.move({
-          announce: store.get('announcements').moveUp,
+          announce: editor.plugin(BaseDndPluginCore).store.get('announcements')
+            .moveUp,
           to: 'previous',
         }).status !== 'refused',
     },
   },
-}));
+});
 
 /** Definition type inferred from `BaseDndPlugin`. */
 export type BaseDndDefinition = DefinitionOf<typeof BaseDndPlugin>;

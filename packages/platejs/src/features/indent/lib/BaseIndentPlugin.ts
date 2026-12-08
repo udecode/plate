@@ -21,7 +21,7 @@ import {
   type Path,
   type PluginTransaction,
 } from '../../../core';
-import { projectEditorView } from '../../../facade';
+import { getActiveCommandEditor, projectEditorView } from '../../../facade';
 import {
   getIndentShiftContributors,
   hasNonWritableBlock,
@@ -31,6 +31,7 @@ import {
   type IndentShiftPlan,
 } from '../../../internal/plugin/indentShift';
 import { isTextBlockElement } from '../../../internal/plugin/pluginFormatOperation';
+import type { Editor } from '../../../lib/editor';
 import { BaseBlockquotePlugin } from '../../basic-nodes';
 import { formatting } from '../../basic-styles';
 import {
@@ -138,7 +139,7 @@ const resolveOffsetPx = (offset = 24, unit = 'px'): number =>
   cssUnitToPx(offset, unit) ?? offset;
 
 /** Schema, commands, shortcuts, and HTML/DOCX codecs for discrete and continuous block indentation. */
-export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
+const BaseIndentPluginCore = definePlugin(PLUGINS.indent, {
   contributions: [
     formatting.of({
       block: ['indent', 'indentStart', 'indentEnd', 'firstLineIndent'],
@@ -759,9 +760,10 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         ],
       },
     }),
-}).extend(({ editor: indentEditor, plugin }) => ({
+}).extend({
   commands: ({ handle }) => [
     handle(editorCommands.delete, ({ input, state }) => {
+      const indentEditor = getActiveCommandEditor() as unknown as Editor;
       const selection = state.selection();
       const entry = selection
         ? state.nodes.block({ at: selection })
@@ -786,7 +788,10 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         (!element.indent && !element.indentStart) ||
         element.listType ||
         element.type !== indentEditor.plugin(BaseParagraphPlugin).schema.type ||
-        !getInjectMatch(indentEditor, plugin)(element) ||
+        !getInjectMatch(
+          indentEditor,
+          indentEditor.plugin(BaseIndentPlugin)
+        )(element) ||
         !state.points.isStart(selection.anchor, blockKey) ||
         hasNonWritableBlock(indentEditor, path, root)
       ) {
@@ -798,6 +803,10 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
       });
     }),
   ],
+});
+
+/** Schema, commands, shortcuts, and HTML/DOCX codecs for discrete and continuous block indentation. */
+export const BaseIndentPlugin = BaseIndentPluginCore.extend({
   // Each shortcut reads the blocks its command changes, so a caret in a Details
   // title reaches the Details and a range reaches every block it spans.
   shortcuts: {
@@ -810,13 +819,13 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         const root = SelectionApi.root(selection);
         const view = root ? projectEditorView(editor, { root }) : editor;
         const entries = view.read.nodes.blocks({
-          match: getInjectMatch(view, view.plugin(plugin)),
+          match: getInjectMatch(view, view.plugin(BaseIndentPluginCore)),
           mode: 'lowest',
         });
 
         if (entries.length === 0 || selectsCodeBlock(view)) return false;
 
-        view.plugin(plugin).update.increase();
+        view.plugin(BaseIndentPluginCore).update.increase();
 
         return true;
       },
@@ -831,7 +840,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         const root = SelectionApi.root(selection);
         const view = root ? projectEditorView(editor, { root }) : editor;
         const entries = view.read.nodes.blocks({
-          match: getInjectMatch(view, view.plugin(plugin)),
+          match: getInjectMatch(view, view.plugin(BaseIndentPluginCore)),
           mode: 'lowest',
         });
 
@@ -857,7 +866,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           return !inQuote;
         }
 
-        view.plugin(plugin).update.decrease();
+        view.plugin(BaseIndentPluginCore).update.decrease();
 
         return true;
       },
@@ -871,7 +880,11 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
         const [node, path] = entry;
 
         if (!ElementApi.isElement(node)) return;
-        if (!getInjectMatch(editor, plugin)(node)) return;
+        if (
+          !getInjectMatch(editor, editor.plugin(BaseIndentPluginCore))(node)
+        ) {
+          return;
+        }
         if (
           hasNonWritableBlock(editor, path, editor.read.view.root(), {
             descendants: true,
@@ -884,7 +897,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
           indentMax,
           offset = 24,
           unit = 'px',
-        } = editor.plugin(BaseIndentPlugin).store.get();
+        } = editor.plugin(BaseIndentPluginCore).store.get();
         const { firstLineIndent, indent, indentStart } = node;
         const inList = isInListFamily(tx, path);
 
@@ -930,7 +943,7 @@ export const BaseIndentPlugin = definePlugin(PLUGINS.indent, {
       },
     },
   ],
-}));
+});
 
 /** Plugin definition type for `BaseIndentPlugin`. */
 export type IndentDefinition = DefinitionOf<typeof BaseIndentPlugin>;

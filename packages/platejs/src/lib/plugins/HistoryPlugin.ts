@@ -5,6 +5,7 @@ import {
   type HistoryStateApi,
   type HistoryTxApi,
 } from '../../history/plite-history.internal';
+import { getPluginStore } from '../../internal/plugin/pluginStore';
 import { definePlugin, type BasePlugin, type DefinitionOf } from '../plugin';
 
 export type HistoryPluginState = {
@@ -38,21 +39,23 @@ type HistoryPluginDefinition = Readonly<{
 type HistoryPluginDescriptor = BasePlugin<HistoryPluginDefinition> &
   RuntimePluginTypeProviderOf<PliteHistoryPlugin>;
 
-const HistoryPluginImplementation = BaseHistoryPlugin.extend(({ store }) =>
+const HISTORY_OPTIONS_RESOLVER = Symbol.for('editor.history.optionsResolver');
+
+const HistoryPluginImplementation = BaseHistoryPlugin.extend(
   history({
-    get ignoredOrigins() {
-      return store.get('ignoredOrigins') ?? undefined;
+    [HISTORY_OPTIONS_RESOLVER]: (editor: object) => {
+      const state = getPluginStore(editor, BaseHistoryPlugin)?.public.get();
+
+      if (!state) return {};
+
+      return {
+        ignoredOrigins: state.ignoredOrigins ?? undefined,
+        maxDepth: state.maxDepth,
+        newBatchDelay: state.newBatchDelay,
+        trackedOrigins: state.trackedOrigins ?? undefined,
+      };
     },
-    get maxDepth() {
-      return store.get('maxDepth');
-    },
-    get newBatchDelay() {
-      return store.get('newBatchDelay');
-    },
-    get trackedOrigins() {
-      return store.get('trackedOrigins') ?? undefined;
-    },
-  })
+  } as Record<PropertyKey, unknown>)
 );
 
 // Keep the exported descriptor finite; expanding the equivalent generic merge

@@ -125,6 +125,24 @@ const formatUpdateGroupLabel = (
     ? `Editor update group "${groupName}"`
     : `Editor update group "${groupName}" method "${path.map(String).join('.')}"`;
 
+const READ_LAZY_GROUPS = new Set<string>([
+  'nodes',
+  'points',
+  'ranges',
+  'records',
+  'runtime',
+  'slice',
+  'text',
+  'unique',
+  'view',
+]);
+
+const READ_CALLABLE_GROUPS = new Set<string>([
+  'fragment',
+  'marks',
+  'selection',
+]);
+
 export const createEditorReadApi = <
   V extends Value,
   TPlugins extends readonly unknown[],
@@ -133,15 +151,18 @@ export const createEditorReadApi = <
   options?: Readonly<{
     readNodeRevision?: (id: string) => string | null;
     readRevision?: () => string;
+    schemaRead?: RunEditorRead<V, TPlugins>;
   }>
 ): EditorRead<V, TPlugins> => {
   type RuntimeReadMethods = Omit<EditorCoreStateView<V>, 'key'>;
   const pluginPathCache = new Map<string, unknown>();
+  const groupCache = new Map<string, unknown>();
   const read = (<T>(fn: (state: EditorStateView<V, TPlugins>) => T): T =>
     runRead(fn)) as EditorRead<V, TPlugins>;
 
   const createGroup = <TGroup extends keyof RuntimeReadMethods>(
-    groupName: TGroup
+    groupName: TGroup,
+    runner: RunEditorRead<V, TPlugins> = read
   ): RuntimeReadMethods[TGroup] =>
     new Proxy(
       {},
@@ -161,7 +182,7 @@ export const createEditorReadApi = <
           }
 
           return (...args: unknown[]) =>
-            read((state) => {
+            runner((state) => {
               const method = (
                 state[groupName] as Record<string, unknown> | undefined
               )?.[key];
@@ -219,38 +240,36 @@ export const createEditorReadApi = <
       },
     }) as RuntimeReadMethods[TGroup];
 
-  const methods = {
+  const methods: Pick<
+    RuntimeReadMethods,
+    | 'children'
+    | 'getField'
+    | 'index'
+    | 'lastCommit'
+    | 'persisted'
+    | 'revision'
+    | 'root'
+    | 'roots'
+    | 'schema'
+    | 'value'
+  > = {
     children: (...args) => read((state) => state.children(...args)),
-    fragment: createCallableGroup('fragment'),
     getField: (...args) => read((state) => state.getField(...args)),
     index: ((...args: unknown[]) =>
       read((state) =>
         (state.index as (...inner: unknown[]) => unknown)(...args)
       )) as RuntimeReadMethods['index'],
     lastCommit: (...args) => read((state) => state.lastCommit(...args)),
-    marks: createCallableGroup('marks'),
-    nodes: createGroup('nodes'),
     persisted: (...args) => read((state) => state.persisted(...args)),
-    points: createGroup('points'),
-    ranges: createGroup('ranges'),
-    records: createGroup('records'),
     revision: (...args) =>
       options?.readRevision
         ? options.readRevision()
         : read((state) => state.revision(...args)),
     root: (...args) => read((state) => state.root(...args)),
     roots: (...args) => read((state) => state.roots(...args)),
-    runtime: createGroup('runtime'),
-    schema: createGroup('schema'),
-    selection: createCallableGroup('selection'),
-    slice: createGroup('slice'),
-    text: createGroup('text'),
-    unique: createGroup('unique'),
-    value: ((...args) =>
-      read((state) => state.value(...args))) as RuntimeReadMethods['value'],
-    view: createGroup('view'),
-  } satisfies RuntimeReadMethods;
-  const coreMethodNames = new Set(Object.keys(methods));
+    schema: createGroup('schema', options?.schemaRead ?? read),
+    value: (...args) => read((state) => state.value(...args)),
+  };
 
   const readApi = Object.assign(read, methods);
 
@@ -261,11 +280,30 @@ export const createEditorReadApi = <
       }
       if (
         groupName in target ||
-        coreMethodNames.has(groupName) ||
         groupName === 'then' ||
         groupName === 'toJSON'
       ) {
         return Reflect.get(target, groupName, receiver);
+      }
+      if (READ_LAZY_GROUPS.has(groupName)) {
+        let group = groupCache.get(groupName);
+
+        if (!group) {
+          group = createGroup(groupName as keyof RuntimeReadMethods);
+          groupCache.set(groupName, group);
+        }
+
+        return group;
+      }
+      if (READ_CALLABLE_GROUPS.has(groupName)) {
+        let group = groupCache.get(groupName);
+
+        if (!group) {
+          group = createCallableGroup(groupName as keyof RuntimeReadMethods);
+          groupCache.set(groupName, group);
+        }
+
+        return group;
       }
 
       return createReadPluginPath(read, groupName, pluginPathCache);

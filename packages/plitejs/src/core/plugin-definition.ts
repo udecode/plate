@@ -369,7 +369,11 @@ const normalizePluginDefinition = <
 
     canonical.schema = normalizeEditorSchemaDeclaration(declaration);
   }
-  return Object.freeze(canonical) as PluginRuntimeDefinition;
+  const frozen = Object.freeze(canonical) as PluginRuntimeDefinition;
+
+  NORMALIZED_DEFINITIONS.add(frozen);
+
+  return frozen;
 };
 
 /**
@@ -398,6 +402,8 @@ export const brandPluginDescriptor = <TDescriptor extends object>(
 
   return descriptor as TDescriptor & PluginReference;
 };
+
+const NORMALIZED_DEFINITIONS = new WeakSet<object>();
 
 const normalizePluginSourceReferences = (
   name: string,
@@ -443,6 +449,20 @@ export const canonicalizePlugin = <
   return descriptor;
 };
 
+export const cloneAuthoredPluginDescriptor = <TPlugin extends PluginReference>(
+  source: TPlugin
+): TPlugin => {
+  const definition = PLUGIN_AUTHORED_DEFINITIONS.get(source);
+
+  if (!definition) return source;
+
+  const descriptor = brandPluginDescriptor(Object.freeze({ ...definition }));
+
+  PLUGIN_AUTHORED_DEFINITIONS.set(descriptor, definition);
+
+  return descriptor as TPlugin;
+};
+
 export const registerAuthoredPlugin = <
   TDescriptor extends Readonly<{ name: string }>,
   TEditor extends BaseEditor<any, any> = Editor,
@@ -480,12 +500,18 @@ export const compilePluginInput = <
     options.sources
   );
 
+  const normalizedDefinition =
+    NORMALIZED_DEFINITIONS.has(definition) &&
+    (definition as { name?: string }).name === descriptor.name
+      ? (definition as unknown as PluginRuntimeDefinition)
+      : normalizePluginDefinition({
+          ...definition,
+          name: descriptor.name,
+        });
+
   return Object.freeze({
     ...(options.createPortal ? { createPortal: options.createPortal } : {}),
-    definition: normalizePluginDefinition({
-      ...definition,
-      name: descriptor.name,
-    }),
+    definition: normalizedDefinition,
     descriptor,
     ...(options.editor ? { editor: options.editor } : {}),
     sources,

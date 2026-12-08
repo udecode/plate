@@ -23,8 +23,15 @@ import {
   type NodeTarget,
   type Path,
 } from '../../../core';
+import { getActiveCommandEditor } from '../../../facade';
 import { applyBlockInsertion } from '../../../internal/plugin/blockInsertion';
 import { indentShift } from '../../../internal/plugin/indentShift';
+import { getPlateStateViewEditor } from '../../../internal/plugin/stateViewEditor.internal';
+import {
+  getPluginDescriptorMetadata,
+  markStaticPluginStage,
+} from '../../../internal/utils/mergePlugins';
+import type { Editor } from '../../../lib/editor';
 import { formatting } from '../../basic-styles';
 import { BaseIndentPlugin } from '../../indent';
 import { toIndentLevel } from '../../indent/lib/indentLevel.internal';
@@ -217,117 +224,120 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
     },
   }),
   targetPlugins: DEFAULT_LIST_TARGET_PLUGINS,
-  formats: ({ defineFormats, schema: { properties: listProperties } }) => [
-    defineFormats({
-      docx: [
-        {
-          decode: ({ props }) => props.list?.listType,
-          property: 'listType',
-        },
-        {
-          decode: ({ props }) => props.list?.listStyle,
-          property: 'listStyle',
-        },
-        {
-          decode: ({ props }) => props.list?.listId,
-          property: 'listId',
-        },
-        {
-          decode: ({ props }) => props.list?.listRestart,
-          property: 'listRestart',
-        },
-        {
-          decode: ({ props }) => props.list?.listLevels,
-          property: 'listLevels',
-        },
-        {
-          decode: ({ props }) => props.list?.checked,
-          property: 'checked',
-        },
-      ],
-      html: [
-        {
-          continuation: ({ block, properties, report }) => {
-            const baseIndent =
-              (typeof properties.indent === 'number'
-                ? toIndentLevel(properties.indent)
-                : undefined) ?? 1;
-            const minIndent = baseIndent + 1;
+  formats: ({ defineFormats, schema: { properties: listProperties } }) => {
+    const listPropertyIds = Object.freeze({
+      checked: listProperties.checked.id,
+      listId: listProperties.listId.id,
+      listStart: listProperties.listStart.id,
+      listType: listProperties.listType.id,
+    });
 
-            if (!Number.isSafeInteger(minIndent)) {
-              report({
-                action: 'dropped',
-                kind: 'attribute',
-                message:
-                  'List HTML omitted continuation indent because it exceeds the maximum safe indent level.',
-              });
-
-              return { indent: undefined };
-            }
-
-            const existing =
-              typeof block.indent === 'number'
-                ? toIndentLevel(block.indent)
-                : undefined;
-
-            if (existing !== undefined && existing >= minIndent) {
-              return undefined;
-            }
-
-            return { indent: minIndent };
+    return [
+      defineFormats({
+        docx: [
+          {
+            decode: ({ props }) => props.list?.listType,
+            property: 'listType',
           },
-          createsElement: true,
-          prepareDocument: (context) => prepareListHtmlDocument(context),
-          decode: (context) => decodeListHtmlProperties(context),
-          encode: (context) => encodeListHtml(context),
-          match: [{ tag: 'li' }],
-          priority: 50,
-          unwrap: ({ properties }) =>
-            Object.fromEntries(
-              Object.entries(properties).filter(
-                ([key, value]) =>
-                  !(
-                    key === 'indent' &&
-                    (typeof value !== 'number' || value <= 1)
-                  )
-              )
-            ),
-        },
-        {
-          decode: (context) => decodeListHtmlProperties(context),
-          decodeOnly: true,
-          match: [{ attributes: { 'data-editor-html-list-type': true } }],
+          {
+            decode: ({ props }) => props.list?.listStyle,
+            property: 'listStyle',
+          },
+          {
+            decode: ({ props }) => props.list?.listId,
+            property: 'listId',
+          },
+          {
+            decode: ({ props }) => props.list?.listRestart,
+            property: 'listRestart',
+          },
+          {
+            decode: ({ props }) => props.list?.listLevels,
+            property: 'listLevels',
+          },
+          {
+            decode: ({ props }) => props.list?.checked,
+            property: 'checked',
+          },
+        ],
+        html: [
+          {
+            continuation: ({ block, properties, report }) => {
+              const baseIndent =
+                (typeof properties.indent === 'number'
+                  ? toIndentLevel(properties.indent)
+                  : undefined) ?? 1;
+              const minIndent = baseIndent + 1;
+
+              if (!Number.isSafeInteger(minIndent)) {
+                report({
+                  action: 'dropped',
+                  kind: 'attribute',
+                  message:
+                    'List HTML omitted continuation indent because it exceeds the maximum safe indent level.',
+                });
+
+                return { indent: undefined };
+              }
+
+              const existing =
+                typeof block.indent === 'number'
+                  ? toIndentLevel(block.indent)
+                  : undefined;
+
+              if (existing !== undefined && existing >= minIndent) {
+                return undefined;
+              }
+
+              return { indent: minIndent };
+            },
+            createsElement: true,
+            prepareDocument: (context) => prepareListHtmlDocument(context),
+            decode: (context) => decodeListHtmlProperties(context),
+            encode: (context) => encodeListHtml(context),
+            match: [{ tag: 'li' }],
+            priority: 50,
+            unwrap: ({ properties }) =>
+              Object.fromEntries(
+                Object.entries(properties).filter(
+                  ([key, value]) =>
+                    !(
+                      key === 'indent' &&
+                      (typeof value !== 'number' || value <= 1)
+                    )
+                )
+              ),
+          },
+          {
+            decode: (context) => decodeListHtmlProperties(context),
+            decodeOnly: true,
+            match: [{ attributes: { 'data-editor-html-list-type': true } }],
+            priority: 40,
+          },
+        ],
+        plainText: {
           priority: 40,
+          encode: encodeListPlainText,
         },
-      ],
-      plainText: {
-        priority: 40,
-        encode: encodeListPlainText,
-      },
-    }),
-    defineFormats(BaseParagraphPlugin, {
-      markdown: {
-        node: 'list',
-        priority: 40,
-        decode: (context) =>
-          decodeListMarkdown(context, {
-            checked: listProperties.checked.id,
-            listId: listProperties.listId.id,
-            listStart: listProperties.listStart.id,
-            listType: listProperties.listType.id,
-          }),
-      },
-    }),
-  ],
+      }),
+      defineFormats(BaseParagraphPlugin, {
+        markdown: {
+          node: 'list',
+          priority: 40,
+          decode: (context) => decodeListMarkdown(context, listPropertyIds),
+        },
+      }),
+    ];
+  },
   rules: {
     merge: {
       removeEmpty: ({ node }) => (isListItem(node) ? false : undefined),
     },
   },
 })
-  .extend(({ editor }) => ({
+  .extend({
     on: {
-      commit({ commit }) {
+      commit({ commit, editor }) {
         applyListCommit(editor, commit);
       },
     },
@@ -390,13 +400,15 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         });
       },
     }),
-  }))
-  .extend(({ editor, plugin }) => ({
+  })
+  .extend(({ plugin }) => ({
     override: {
       [PLUGINS.indent]: {
         targetPlugins: plugin.targetPlugins,
       },
     },
+  }))
+  .extend({
     // Each handler reads the editor the key reached: this plugin's own editor
     // misses the caret of the view that took the key.
     shortcuts: {
@@ -421,7 +433,7 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         priority: 5,
       },
     },
-    update: ({ store, tx }) => {
+    update: ({ editor, plugin, store, tx }) => {
       const match = () => getInjectMatch(editor, plugin);
       const scheme = () => store.get().defaultLevelStyles;
       const insertList = (
@@ -493,20 +505,26 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
         ),
       };
     },
-  }))
-  .extend(({ editor }) => ({
     readMiddleware: ({ around }) => [
-      around(editorReads.slice.landing, ({ input, next, state }) =>
-        landListPaste(state, input, next(), {
-          headingType: getHeadingType(editor),
-          paragraphType: editor.plugin(BaseParagraphPlugin).schema.type,
-        })
-      ),
-      around(editorReads.transfer.adopt, ({ input, next, state }) =>
-        adoptListBlocks(state, input, next(), {
-          headingType: getHeadingType(editor),
-        })
-      ),
+      around(editorReads.slice.landing, ({ input, next, state }) => {
+        const editor = getPlateStateViewEditor(state);
+
+        return editor
+          ? landListPaste(state, input, next(), {
+              headingType: getHeadingType(editor),
+              paragraphType: editor.plugin(BaseParagraphPlugin).schema.type,
+            })
+          : next();
+      }),
+      around(editorReads.transfer.adopt, ({ input, next, state }) => {
+        const editor = getPlateStateViewEditor(state);
+
+        return editor
+          ? adoptListBlocks(state, input, next(), {
+              headingType: getHeadingType(editor),
+            })
+          : next();
+      }),
       around(editorReads.transfer.source, ({ next, state }) => {
         const selection = next();
         const entries = selection.paths.flatMap((path) => {
@@ -563,17 +581,23 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
     ],
     commands: ({ around }) => [
       around(editorCommands.delete, ({ input, next, state }) =>
-        handleListDeleteBackward(editor, {
-          direction: input.direction,
+        handleListDeleteBackward(
+          getActiveCommandEditor() as unknown as Editor,
+          {
+            direction: input.direction,
+            next,
+            state,
+          }
+        )
+      ),
+      around(editorCommands.insertBreak, ({ next, state }) =>
+        handleListInsertBreak(getActiveCommandEditor() as unknown as Editor, {
           next,
           state,
         })
       ),
-      around(editorCommands.insertBreak, ({ next, state }) =>
-        handleListInsertBreak(editor, { next, state })
-      ),
     ],
-  }))
+  })
   .extend({
     corrections: [
       {
@@ -594,6 +618,10 @@ export const BaseListPlugin = definePlugin(PLUGINS.list, {
       },
     ],
   });
+
+for (const stage of getPluginDescriptorMetadata(BaseListPlugin).stages) {
+  markStaticPluginStage(stage);
+}
 
 /** Plugin definition type for `BaseListPlugin`. */
 export type ListDefinition = DefinitionOf<typeof BaseListPlugin>;

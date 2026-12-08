@@ -215,7 +215,7 @@ export function NodeSelectionHighlight({
   );
 
   React.useLayoutEffect(() => {
-    if (!editable) return;
+    if (!editable || selectedNodes.length === 0) return;
 
     const committedTargets = getHighlightTargets(
       editor,
@@ -476,6 +476,141 @@ const getSelectableEntries = (
   });
 };
 
+type NodeSelectionDragEntry = {
+  cancelGesture: () => void;
+  claimPress: (event: PointerEvent) => void;
+  editable: HTMLElement;
+  onClick: (event: MouseEvent) => void;
+  onDragStart: (event: Event) => void;
+  onGeometryChange: () => void;
+  onKey: (event: KeyboardEvent) => void;
+  onPointerDown: (event: PointerEvent) => void;
+  onPointerEnd: (event: PointerEvent) => void;
+  onPointerMove: (event: PointerEvent) => void;
+};
+
+type NodeSelectionDocumentHub = {
+  activeEntries: Set<NodeSelectionDragEntry>;
+  detach: () => void;
+  entries: Set<NodeSelectionDragEntry>;
+  entriesByEditable: Map<HTMLElement, NodeSelectionDragEntry>;
+};
+
+const NODE_SELECTION_DOCUMENT_HUBS = new WeakMap<
+  Document,
+  NodeSelectionDocumentHub
+>();
+
+const getNodeSelectionDocumentHub = (
+  ownerDocument: Document,
+  ownerWindow: Window
+): NodeSelectionDocumentHub => {
+  let hub = NODE_SELECTION_DOCUMENT_HUBS.get(ownerDocument);
+
+  if (hub) return hub;
+
+  const entries = new Set<NodeSelectionDragEntry>();
+  const activeEntries = new Set<NodeSelectionDragEntry>();
+  const entriesByEditable = new Map<HTMLElement, NodeSelectionDragEntry>();
+
+  const onBlur = () => {
+    for (const entry of [...activeEntries]) entry.cancelGesture();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    const called = new Set<NodeSelectionDragEntry>();
+
+    for (const entry of [...activeEntries]) {
+      called.add(entry);
+      entry.onKey(event);
+    }
+    const [composedOrigin] = event.composedPath();
+    const origin = composedOrigin ?? event.target;
+
+    const HTMLElementCtor = (
+      ownerWindow as Window & { HTMLElement?: typeof HTMLElement }
+    ).HTMLElement;
+
+    if (HTMLElementCtor && origin instanceof HTMLElementCtor) {
+      const entry = entriesByEditable.get(origin);
+
+      if (entry && !called.has(entry)) {
+        entry.onKey(event);
+      }
+    }
+  };
+  const onClick = (event: MouseEvent) => {
+    for (const entry of [...activeEntries]) entry.onClick(event);
+  };
+  const onDragStart = (event: Event) => {
+    for (const entry of [...activeEntries]) entry.onDragStart(event);
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    for (const entry of [...entries]) entry.onPointerDown(event);
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    for (const entry of [...activeEntries]) entry.onPointerMove(event);
+  };
+  const onClaimPress = (event: PointerEvent) => {
+    for (const entry of [...activeEntries]) entry.claimPress(event);
+  };
+  const onPointerEnd = (event: PointerEvent) => {
+    for (const entry of [...activeEntries]) entry.onPointerEnd(event);
+  };
+  const onGeometryChange = () => {
+    for (const entry of [...activeEntries]) entry.onGeometryChange();
+  };
+
+  ownerWindow.addEventListener('blur', onBlur);
+  ownerDocument.addEventListener('keydown', onKey, true);
+  ownerDocument.addEventListener('keyup', onKey, true);
+  ownerDocument.addEventListener('click', onClick, true);
+  ownerDocument.addEventListener('dragstart', onDragStart, true);
+  ownerDocument.addEventListener('lostpointercapture', onPointerEnd, true);
+  ownerDocument.addEventListener('pointercancel', onPointerEnd, true);
+  ownerDocument.addEventListener('pointerdown', onPointerDown, true);
+  ownerDocument.addEventListener('pointermove', onPointerMove, {
+    capture: true,
+    passive: false,
+  });
+  ownerDocument.addEventListener('pointerup', onPointerEnd, true);
+  // The window sees a move before any handler of the page can stop it.
+  ownerWindow.addEventListener('pointermove', onClaimPress, {
+    capture: true,
+    passive: false,
+  });
+  ownerDocument.addEventListener('scroll', onGeometryChange, true);
+  ownerWindow.addEventListener('resize', onGeometryChange);
+
+  hub = {
+    activeEntries,
+    detach: () => {
+      ownerWindow.removeEventListener('blur', onBlur);
+      ownerDocument.removeEventListener('keydown', onKey, true);
+      ownerDocument.removeEventListener('keyup', onKey, true);
+      ownerDocument.removeEventListener('click', onClick, true);
+      ownerDocument.removeEventListener('dragstart', onDragStart, true);
+      ownerDocument.removeEventListener(
+        'lostpointercapture',
+        onPointerEnd,
+        true
+      );
+      ownerDocument.removeEventListener('pointercancel', onPointerEnd, true);
+      ownerDocument.removeEventListener('pointerdown', onPointerDown, true);
+      ownerDocument.removeEventListener('pointermove', onPointerMove, true);
+      ownerDocument.removeEventListener('pointerup', onPointerEnd, true);
+      ownerWindow.removeEventListener('pointermove', onClaimPress, true);
+      ownerDocument.removeEventListener('scroll', onGeometryChange, true);
+      ownerWindow.removeEventListener('resize', onGeometryChange);
+      NODE_SELECTION_DOCUMENT_HUBS.delete(ownerDocument);
+    },
+    entries,
+    entriesByEditable,
+  };
+  NODE_SELECTION_DOCUMENT_HUBS.set(ownerDocument, hub);
+
+  return hub;
+};
+
 export type NodeSelectionDragProps = Omit<
   React.ComponentProps<'div'>,
   'children'
@@ -529,6 +664,17 @@ export function NodeSelectionDrag({
     let finishFrame: number | undefined;
     let frame: number | undefined;
     let suppressClick = false;
+    let unsubscribeCommit: (() => void) | undefined;
+    const hub = getNodeSelectionDocumentHub(ownerDocument, ownerWindow);
+    let dragEntry: NodeSelectionDragEntry | undefined;
+    const syncActive = () => {
+      if (!dragEntry) return;
+      if (gesture || areaPress || suppressClick) {
+        hub.activeEntries.add(dragEntry);
+      } else {
+        hub.activeEntries.delete(dragEntry);
+      }
+    };
     let areaPress:
       | { clip: HTMLElement; down: PointerEvent; previousMove?: PointerEvent }
       | undefined;
@@ -594,7 +740,7 @@ export function NodeSelectionDrag({
       }
       if (gesture.invalid === 'candidates') {
         gesture.candidates = getSelectionCandidates(editor, editable);
-        sizeObserver.disconnect();
+        sizeObserver?.disconnect();
         observeSizes(gesture.candidates);
         gesture.baseEntries = getSelectionEntries(
           editor,
@@ -770,13 +916,19 @@ export function NodeSelectionDrag({
       } catch {
         // Synthetic or already-released pointers cannot be captured.
       }
-      candidateObserver.observe(editable, {
+      getCandidateObserver().observe(editable, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: ['data-node-selection-target'],
       });
       observeSizes(candidates);
+      if (!unsubscribeCommit) {
+        unsubscribeCommit = editor.subscribeCommit((commit) => {
+          if (commit.changed.hasAny('document')) scheduleUpdate('candidates');
+        });
+      }
+      syncActive();
       editable.focus({ preventScroll: true });
     };
     const moveGesture = (point: { x: number; y: number }) => {
@@ -797,6 +949,7 @@ export function NodeSelectionDrag({
       }
       clickResetTimer = undefined;
       suppressClick = false;
+      syncActive();
       setSelectionRect(null);
     };
     const finishGesture = () => {
@@ -823,9 +976,11 @@ export function NodeSelectionDrag({
 
       clearGesture();
       suppressClick = true;
+      syncActive();
       clickResetTimer = globalThis.setTimeout(() => {
         clickResetTimer = undefined;
         suppressClick = false;
+        syncActive();
       }, 0);
       setSelectionRect(null);
       // Typing can follow the pointerup before the next frame.
@@ -921,6 +1076,7 @@ export function NodeSelectionDrag({
         return;
       }
       areaPress = undefined;
+      syncActive();
       if (origin === editable) {
         startGesture(
           { x: event.clientX, y: event.clientY },
@@ -955,6 +1111,7 @@ export function NodeSelectionDrag({
       }
 
       areaPress = { clip: container, down: event };
+      syncActive();
     };
     const pageRefused = () =>
       areaPress?.down.defaultPrevented ||
@@ -974,6 +1131,7 @@ export function NodeSelectionDrag({
 
       if (taken || pageRefused() || releaseMissed) {
         areaPress = undefined;
+        syncActive();
       } else if (
         previousMove &&
         Math.max(
@@ -996,6 +1154,7 @@ export function NodeSelectionDrag({
         areaPress.previousMove = event;
       } else {
         areaPress = undefined;
+        syncActive();
       }
     };
     // The press on a start area was not canceled, so the browser still runs
@@ -1038,6 +1197,7 @@ export function NodeSelectionDrag({
         claimPress(event);
       } else if (!gesture && areaPress?.down.pointerId === event.pointerId) {
         areaPress = undefined;
+        syncActive();
       }
       const [composedOrigin] = event.composedPath();
       const origin = composedOrigin ?? event.target;
@@ -1065,6 +1225,7 @@ export function NodeSelectionDrag({
       if (!suppressClick) return;
 
       suppressClick = false;
+      syncActive();
       if (clickResetTimer !== undefined) {
         globalThis.clearTimeout(clickResetTimer);
         clickResetTimer = undefined;
@@ -1076,35 +1237,41 @@ export function NodeSelectionDrag({
     const onGeometryChange = () => {
       scheduleUpdate('geometry');
     };
-    const candidateObserver = new ownerWindow.MutationObserver((records) => {
-      if (!gesture) return;
-      const selector = `${EDITOR_ELEMENT_SELECTOR},[data-node-selection-target]`;
-      const hasCandidates = (node: Node) =>
-        node instanceof ownerWindow.Element &&
-        (node.matches(selector) || node.querySelector(selector) !== null);
-      if (
-        records.some(
-          (record) =>
-            record.type === 'attributes' ||
-            [...record.addedNodes, ...record.removedNodes].some(hasCandidates)
-        )
-      ) {
-        scheduleUpdate('candidates');
-      }
-    });
-    const sizeObserver = new ownerWindow.ResizeObserver(onGeometryChange);
+    let candidateObserver: MutationObserver | undefined;
+    const getCandidateObserver = () =>
+      (candidateObserver ??= new ownerWindow.MutationObserver((records) => {
+        if (!gesture) return;
+        const selector = `${EDITOR_ELEMENT_SELECTOR},[data-node-selection-target]`;
+        const hasCandidates = (node: Node) =>
+          node instanceof ownerWindow.Element &&
+          (node.matches(selector) || node.querySelector(selector) !== null);
+        if (
+          records.some(
+            (record) =>
+              record.type === 'attributes' ||
+              [...record.addedNodes, ...record.removedNodes].some(hasCandidates)
+          )
+        ) {
+          scheduleUpdate('candidates');
+        }
+      }));
+    let sizeObserver: ResizeObserver | undefined;
     const observeSizes = (candidates: readonly SelectionCandidate[]) => {
+      sizeObserver ??= new ownerWindow.ResizeObserver(onGeometryChange);
       sizeObserver.observe(editable);
       for (const { target } of candidates) {
         sizeObserver.observe(target, { box: 'border-box' });
       }
     };
     const clearGesture = () => {
-      candidateObserver.disconnect();
-      sizeObserver.disconnect();
+      candidateObserver?.disconnect();
+      sizeObserver?.disconnect();
+      unsubscribeCommit?.();
+      unsubscribeCommit = undefined;
       const pointerId = gesture?.pointerId;
       gesture = undefined;
       areaPress = undefined;
+      syncActive();
       if (pointerId !== undefined && editable.hasPointerCapture?.(pointerId)) {
         editable.releasePointerCapture?.(pointerId);
       }
@@ -1120,6 +1287,7 @@ export function NodeSelectionDrag({
           return;
         }
         areaPress = undefined;
+        syncActive();
       }
       const [composedOrigin] = event.composedPath();
       const origin = composedOrigin ?? event.target;
@@ -1212,51 +1380,33 @@ export function NodeSelectionDrag({
       }
       editor.api.dom.scrollIntoView(target);
     };
-    const unsubscribe = editor.subscribeCommit((commit) => {
-      if (commit.changed.hasAny('document')) scheduleUpdate('candidates');
-    });
-
-    ownerWindow.addEventListener('blur', cancelGesture);
-    ownerDocument.addEventListener('keydown', onKey, true);
-    ownerDocument.addEventListener('keyup', onKey, true);
-    ownerDocument.addEventListener('click', onClick, true);
-    ownerDocument.addEventListener('dragstart', onDragStart, true);
-    ownerDocument.addEventListener('lostpointercapture', onPointerEnd, true);
-    ownerDocument.addEventListener('pointercancel', onPointerEnd, true);
-    ownerDocument.addEventListener('pointerdown', onPointerDown, true);
-    ownerDocument.addEventListener('pointermove', onPointerMove, {
-      capture: true,
-      passive: false,
-    });
-    ownerDocument.addEventListener('pointerup', onPointerEnd, true);
-    // The window sees a move before any handler of the page can stop it.
-    ownerWindow.addEventListener('pointermove', claimPress, {
-      capture: true,
-      passive: false,
-    });
-    ownerDocument.addEventListener('scroll', onGeometryChange, true);
-    ownerWindow.addEventListener('resize', onGeometryChange);
+    dragEntry = {
+      cancelGesture,
+      claimPress,
+      editable,
+      onClick,
+      onDragStart,
+      onGeometryChange,
+      onKey,
+      onPointerDown,
+      onPointerEnd,
+      onPointerMove,
+    };
+    hub.entries.add(dragEntry);
+    hub.entriesByEditable.set(editable, dragEntry);
 
     return () => {
-      unsubscribe();
       cancelGesture();
-      ownerWindow.removeEventListener('blur', cancelGesture);
-      ownerDocument.removeEventListener('keydown', onKey, true);
-      ownerDocument.removeEventListener('keyup', onKey, true);
-      ownerDocument.removeEventListener('click', onClick, true);
-      ownerDocument.removeEventListener('dragstart', onDragStart, true);
-      ownerDocument.removeEventListener(
-        'lostpointercapture',
-        onPointerEnd,
-        true
-      );
-      ownerDocument.removeEventListener('pointercancel', onPointerEnd, true);
-      ownerDocument.removeEventListener('pointerdown', onPointerDown, true);
-      ownerDocument.removeEventListener('pointermove', onPointerMove, true);
-      ownerDocument.removeEventListener('pointerup', onPointerEnd, true);
-      ownerWindow.removeEventListener('pointermove', claimPress, true);
-      ownerDocument.removeEventListener('scroll', onGeometryChange, true);
-      ownerWindow.removeEventListener('resize', onGeometryChange);
+      if (dragEntry) {
+        hub.activeEntries.delete(dragEntry);
+        hub.entries.delete(dragEntry);
+        if (hub.entriesByEditable.get(editable) === dragEntry) {
+          hub.entriesByEditable.delete(editable);
+        }
+        if (hub.entries.size === 0) {
+          hub.detach();
+        }
+      }
     };
   }, [container, editable, editor, readOnly]);
 

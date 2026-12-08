@@ -20,6 +20,7 @@ import type {
   CompiledModelBinding,
 } from './compilePlateModel';
 import { createPluginFormatOperationContext } from './pluginFormatOperation';
+import { getPlateStateViewEditor } from './stateViewEditor.internal';
 
 type FormatDeclaration = Readonly<{
   accept?: (context: PluginDataTransferDecodeContext) => boolean;
@@ -241,90 +242,199 @@ const assertPriorityClaims = (
   }
 };
 
+const SHARED_PLAIN_TEXT_FORMAT_PLUGIN = dataTransferFormats(
+  'core:structural-plain-text-format',
+  [
+    Object.freeze({
+      mimeType: 'text/plain',
+      key: 'core:structural-plain-text',
+      encode: (context: DataTransferEncodeContext) => {
+        const owner = getPlateStateViewEditor(context.state);
+
+        if (!owner) return null;
+
+        return serializePlatePlainTextSlice(
+          owner,
+          context.slice,
+          context.state
+        );
+      },
+    }) satisfies DataTransferFormat,
+  ]
+);
+
+const SHARED_HTML_FORMAT_PLUGINS = new WeakMap<
+  DataTransferFormat,
+  ReturnType<typeof dataTransferFormats<'core:html-format'>>
+>();
+
+const FORMAT_OPERATION_CONTEXT_BY_EDITOR = new WeakMap<
+  Editor,
+  ReturnType<typeof createPluginFormatOperationContext>
+>();
+
+const getSharedHtmlFormatPlugin = (format: DataTransferFormat) => {
+  let cached = SHARED_HTML_FORMAT_PLUGINS.get(format);
+
+  if (!cached) {
+    cached = dataTransferFormats('core:html-format', [format]);
+    SHARED_HTML_FORMAT_PLUGINS.set(format, cached);
+  }
+
+  return cached;
+};
+
+type CompiledCustomFormatPlugin = ReturnType<
+  typeof dataTransferFormats<`${string}:format:${number}`>
+>;
+
+type CustomFormatPluginsTrieNode = {
+  byBindings?: WeakMap<object, readonly CompiledCustomFormatPlugin[]>;
+  children?: WeakMap<object, CustomFormatPluginsTrieNode>;
+};
+
+const CUSTOM_FORMAT_PLUGINS_TRIE_ROOT: CustomFormatPluginsTrieNode = {};
+
+const EMPTY_FORMAT_PLUGINS: readonly CompiledCustomFormatPlugin[] =
+  Object.freeze([]);
+
 export const compilePlateFormats = (
   editor: Editor,
   model: CompiledPlateModel,
   plugins: readonly AnyBasePlugin[]
 ) => {
-  const getFormatContext = createPluginFormatOperationContext(
+  const htmlFormat = compilePlateHtmlFormat(editor, model, plugins);
+  const htmlFormatPlugin = getSharedHtmlFormatPlugin(htmlFormat);
+
+  let hasCustomFormats = false;
+  let trieNode = CUSTOM_FORMAT_PLUGINS_TRIE_ROOT;
+
+  for (const plugin of plugins) {
+    if (!Array.isArray(plugin.dataTransferFormats)) continue;
+    if (plugin.dataTransferFormats.length === 0) continue;
+    hasCustomFormats = true;
+    let { children } = trieNode;
+
+    if (!children) {
+      children = new WeakMap();
+      trieNode.children = children;
+    }
+    let next = children.get(plugin.dataTransferFormats);
+
+    if (!next) {
+      next = {};
+      children.set(plugin.dataTransferFormats, next);
+    }
+    trieNode = next;
+  }
+
+  if (!hasCustomFormats) {
+    return Object.freeze([SHARED_PLAIN_TEXT_FORMAT_PLUGIN, htmlFormatPlugin]);
+  }
+
+  const getEditorFormatContext = createPluginFormatOperationContext(
     editor,
     model,
     plugins
   );
-  const declarations = plugins.flatMap((plugin) => {
-    if (!Array.isArray(plugin.dataTransferFormats)) return [];
 
-    return plugin.dataTransferFormats.map((declaration) => {
-      if (!isRecord(declaration) || typeof declaration.mimeType !== 'string') {
+  FORMAT_OPERATION_CONTEXT_BY_EDITOR.set(editor, getEditorFormatContext);
+
+  let customPlugins = trieNode.byBindings?.get(model.bindings);
+
+  if (!customPlugins) {
+    const getFormatContext = (
+      plugin: AnyBasePlugin,
+      state: DataTransferDecodeContext['state'],
+      operationKey: object
+    ) => {
+      const activeEditor = getPlateStateViewEditor(state);
+      const resolver =
+        (activeEditor &&
+          FORMAT_OPERATION_CONTEXT_BY_EDITOR.get(activeEditor)) ??
+        getEditorFormatContext;
+
+      return resolver(plugin, state, operationKey);
+    };
+    const declarations = plugins.flatMap((plugin) => {
+      if (!Array.isArray(plugin.dataTransferFormats)) return [];
+
+      return plugin.dataTransferFormats.map((declaration) => {
+        if (
+          !isRecord(declaration) ||
+          typeof declaration.mimeType !== 'string'
+        ) {
+          throw new Error(
+            `Plate data transfer format owner "${plugin.name}" must declare a MIME type.`
+          );
+        }
+
+        return compileDeclaration(
+          plugin,
+          model,
+          getFormatContext,
+          declaration.mimeType,
+          declaration
+        );
+      });
+    });
+
+    const byFormat = new Map<string, CompiledFormatDeclaration[]>();
+    const ownerFormats = new Set<string>();
+
+    declarations.forEach((declaration) => {
+      const ownerFormat = `${declaration.owner}\0${declaration.mimeType}`;
+
+      if (ownerFormats.has(ownerFormat)) {
         throw new Error(
-          `Plate data transfer format owner "${plugin.name}" must declare a MIME type.`
+          `Plate format owner "${declaration.owner}" must declare "${declaration.mimeType}" once with decode and encode in the same object.`
         );
       }
+      ownerFormats.add(ownerFormat);
 
-      return compileDeclaration(
-        plugin,
-        model,
-        getFormatContext,
-        declaration.mimeType,
-        declaration
-      );
+      const formatDeclarations = byFormat.get(declaration.mimeType) ?? [];
+
+      formatDeclarations.push(declaration);
+      byFormat.set(declaration.mimeType, formatDeclarations);
     });
-  });
-
-  const byFormat = new Map<string, CompiledFormatDeclaration[]>();
-  const ownerFormats = new Set<string>();
-
-  declarations.forEach((declaration) => {
-    const ownerFormat = `${declaration.owner}\0${declaration.mimeType}`;
-
-    if (ownerFormats.has(ownerFormat)) {
-      throw new Error(
-        `Plate format owner "${declaration.owner}" must declare "${declaration.mimeType}" once with decode and encode in the same object.`
+    for (const formatDeclarations of byFormat.values()) {
+      assertPriorityClaims(
+        formatDeclarations.filter((declaration) => declaration.decode),
+        'decode'
+      );
+      assertPriorityClaims(
+        formatDeclarations.filter((declaration) => declaration.encode),
+        'encode'
       );
     }
-    ownerFormats.add(ownerFormat);
 
-    const formatDeclarations = byFormat.get(declaration.mimeType) ?? [];
+    const orderedDeclarations = [...declarations]
+      .sort(compareDeclarations)
+      .reverse();
 
-    formatDeclarations.push(declaration);
-    byFormat.set(declaration.mimeType, formatDeclarations);
-  });
-  for (const formatDeclarations of byFormat.values()) {
-    assertPriorityClaims(
-      formatDeclarations.filter((declaration) => declaration.decode),
-      'decode'
-    );
-    assertPriorityClaims(
-      formatDeclarations.filter((declaration) => declaration.encode),
-      'encode'
-    );
+    customPlugins =
+      orderedDeclarations.length === 0
+        ? EMPTY_FORMAT_PLUGINS
+        : Object.freeze(
+            orderedDeclarations.map((declaration, index) =>
+              dataTransferFormats(`${declaration.owner}:format:${index}`, [
+                Object.freeze({
+                  mimeType: declaration.mimeType,
+                  key: `${declaration.owner}:${declaration.mimeType}`,
+                  ...(declaration.accept ? { accept: declaration.accept } : {}),
+                  ...(declaration.decode ? { decode: declaration.decode } : {}),
+                  ...(declaration.encode ? { encode: declaration.encode } : {}),
+                }),
+              ])
+            )
+          );
+    trieNode.byBindings ??= new WeakMap();
+    trieNode.byBindings.set(model.bindings, customPlugins);
   }
 
-  const orderedDeclarations = [...declarations]
-    .sort(compareDeclarations)
-    .reverse();
-  const plainTextFormat = Object.freeze({
-    mimeType: 'text/plain',
-    key: 'core:structural-plain-text',
-    encode: (context: DataTransferEncodeContext) =>
-      serializePlatePlainTextSlice(editor, context.slice, context.state),
-  }) satisfies DataTransferFormat;
-
   return Object.freeze([
-    dataTransferFormats('core:structural-plain-text-format', [plainTextFormat]),
-    dataTransferFormats('core:html-format', [
-      compilePlateHtmlFormat(editor, model, plugins),
-    ]),
-    ...orderedDeclarations.map((declaration, index) =>
-      dataTransferFormats(`${declaration.owner}:format:${index}`, [
-        Object.freeze({
-          mimeType: declaration.mimeType,
-          key: `${declaration.owner}:${declaration.mimeType}`,
-          ...(declaration.accept ? { accept: declaration.accept } : {}),
-          ...(declaration.decode ? { decode: declaration.decode } : {}),
-          ...(declaration.encode ? { encode: declaration.encode } : {}),
-        }),
-      ])
-    ),
+    SHARED_PLAIN_TEXT_FORMAT_PLUGIN,
+    htmlFormatPlugin,
+    ...customPlugins,
   ]);
 };

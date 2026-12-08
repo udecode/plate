@@ -5362,7 +5362,7 @@ const notifyListeners = (
           continue;
         }
         countCoreWork('subscriberVisits');
-        (listener as (commit: EditorCommit) => void)(change);
+        listener(change, editor);
       }
     });
 

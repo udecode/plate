@@ -294,12 +294,7 @@ const createInitialStage = (definition: PluginRecord) => {
     ...(update !== undefined ? { update } : {}),
   });
 
-  if (
-    api === undefined &&
-    contextualInitialState === undefined &&
-    read === undefined &&
-    update === undefined
-  ) {
+  if (contextualInitialState === undefined) {
     markStaticPluginStage(stage);
   }
 
@@ -332,6 +327,7 @@ const attachPluginMethods = (
     if (isFunction(input)) {
       setPluginDescriptorMetadata(next, {
         ...metadata,
+        baseDescriptor: metadata.baseDescriptor ?? plugin,
         configured: true,
         configurationLayers: [
           ...metadata.configurationLayers,
@@ -358,6 +354,7 @@ const attachPluginMethods = (
       const configuration = normalizeConfiguration(input);
       setPluginDescriptorMetadata(next, {
         ...metadata,
+        baseDescriptor: metadata.baseDescriptor ?? plugin,
         configured: true,
         configurationLayers: [
           ...metadata.configurationLayers,
@@ -413,14 +410,7 @@ const attachPluginMethods = (
       const contribution = freezePluginDescriptorValue(input);
       const staticStage = () => contribution;
 
-      if (
-        !isRawPliteDescriptor(contribution) &&
-        contribution.api === undefined &&
-        contribution.read === undefined &&
-        contribution.update === undefined
-      ) {
-        markStaticPluginStage(staticStage);
-      }
+      markStaticPluginStage(staticStage);
 
       setPluginDescriptorMetadata(next, {
         ...metadata,

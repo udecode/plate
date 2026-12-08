@@ -10,7 +10,6 @@ import type {
 } from '../../facade';
 import {
   compilePluginInput,
-  isTxOnlyMethod,
   locateAt,
   schema as schemaDefinition,
   txLocate,
@@ -35,11 +34,14 @@ import {
 } from './blockInsertion';
 import {
   type CompiledPlateModel,
+  getCompiledPlatePlugin,
   getPlateModelPublication,
 } from './compilePlateModel';
 import { getCaretInline, selectAfterInline } from './inlineInsertion';
+import { inspectPluginUpdateMethods } from './inspectPluginUpdateMethods.internal';
 import { mergePluginCapabilities } from './mergePluginCapabilities';
 import {
+  getRenderOnlyBasePlugin,
   getResolvedPluginCapabilities,
   type ResolvedPluginCapabilityContribution,
 } from './resolvePlugin';
@@ -49,7 +51,9 @@ export type ShortcutApiOwner = Readonly<{
 }>;
 
 export type PlateRuntimePluginsResult = Readonly<{
+  allEntriesCached: boolean;
   entries: readonly InternalCompiledPluginPublicationEntry[];
+  fallbackApiByPlugin: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   resolveApiPublication: () => Readonly<{
     apiByPlugin: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
     shortcutApiByPlugin: Readonly<Record<string, ShortcutApiOwner>>;
@@ -57,97 +61,42 @@ export type PlateRuntimePluginsResult = Readonly<{
   updateMethods: Readonly<Record<string, readonly string[]>>;
 }>;
 
+export const resolvePlateApiPublication = (
+  editor: Editor,
+  pluginList: readonly AnyBasePlugin[],
+  fallbackApiByPlugin: ReadonlyMap<string, Readonly<Record<string, unknown>>>
+) => {
+  const apiByPlugin: Record<
+    string,
+    Readonly<Record<string, unknown>>
+  > = Object.create(null);
+  const shortcutApiByPlugin: Record<string, ShortcutApiOwner> =
+    Object.create(null);
+
+  for (const plugin of pluginList) {
+    const candidate = Reflect.get(editor.api, plugin.name);
+    const api = isApiRecord(candidate)
+      ? candidate
+      : (fallbackApiByPlugin.get(plugin.name) ??
+        failInvariant('Expected value to be defined'));
+
+    apiByPlugin[plugin.name] = api;
+    shortcutApiByPlugin[plugin.name] = Object.freeze({ api });
+  }
+
+  return Object.freeze({
+    apiByPlugin: Object.freeze(apiByPlugin),
+    shortcutApiByPlugin: Object.freeze(shortcutApiByPlugin),
+  });
+};
+
 const lifecycleKeys = ['commit', 'transactionChange'] as const;
 const flatChangeLifecycleKeys = ['nodeChange', 'textChange'] as const;
 
 export const isApiRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const UPDATE_METHODS_CACHE = new WeakMap<
-  readonly AnyBasePlugin[],
-  WeakMap<object, Readonly<Record<string, readonly string[]>>>
->();
-
-const inspectPluginUpdateMethods = (
-  editor: Editor,
-  pluginList: readonly AnyBasePlugin[],
-  model: CompiledPlateModel
-) => {
-  const canCache = Object.isFrozen(pluginList);
-
-  if (canCache) {
-    const cached = UPDATE_METHODS_CACHE.get(pluginList)?.get(model.bindings);
-
-    if (cached) return cached;
-  }
-
-  const probe: unknown = new Proxy(() => probe, {
-    apply: () => probe,
-    get: () => probe,
-  });
-  const updateMethods: Record<string, readonly string[]> = Object.create(null);
-
-  pluginList.forEach((plugin) => {
-    const binding = model.byName[plugin.name];
-    const names = new Set<string>([
-      ...(binding?.elementType ? ['insert', 'remove', 'set'] : []),
-      ...(binding?.kind === 'mark' ? ['clear', 'set', 'toggle'] : []),
-    ]);
-
-    if (typeof plugin.update !== 'function') {
-      if (names.size > 0) {
-        updateMethods[plugin.name] = Object.freeze([...names]);
-      }
-
-      return;
-    }
-
-    let group: object;
-
-    try {
-      group = Reflect.apply(plugin.update, undefined, [
-        Object.assign(Object.create(createPluginContext(editor, plugin)), {
-          context: probe,
-          tx: probe,
-        }),
-      ]) as object;
-    } catch (error) {
-      throw new Error(
-        `Plate update namespace "${plugin.name}" could not be inspected. Update factories must construct commands without executing document work.`,
-        { cause: error }
-      );
-    }
-
-    if (isTxOnlyMethod(group)) {
-      names.clear();
-    } else {
-      Object.entries(group).forEach(([name, value]) => {
-        if (typeof value !== 'function') return;
-
-        if (isTxOnlyMethod(value)) {
-          names.delete(name);
-        } else {
-          names.add(name);
-        }
-      });
-    }
-    updateMethods[plugin.name] = Object.freeze([...names]);
-  });
-
-  const frozenUpdateMethods = Object.freeze(updateMethods);
-
-  if (canCache) {
-    let byBindings = UPDATE_METHODS_CACHE.get(pluginList);
-
-    if (!byBindings) {
-      byBindings = new WeakMap();
-      UPDATE_METHODS_CACHE.set(pluginList, byBindings);
-    }
-    byBindings.set(model.bindings, frozenUpdateMethods);
-  }
-
-  return frozenUpdateMethods;
-};
+const NO_BINDING_KEY = Object.freeze({});
 
 const resolvePluginCapability = (
   owner: string,
@@ -167,10 +116,7 @@ const resolvePluginCapability = (
   return mergePluginCapabilities({ kind, owner }, ...values);
 };
 
-const createPluginLifecycleHandlers = (
-  editor: Editor,
-  plugin: AnyBasePlugin
-) => {
+const createPluginLifecycleHandlers = (plugin: AnyBasePlugin) => {
   const handlers: Record<string, (context: object) => unknown> =
     Object.create(null);
 
@@ -179,13 +125,18 @@ const createPluginLifecycleHandlers = (
 
     if (typeof handler !== 'function') return;
 
-    handlers[name] = (context) =>
-      Reflect.apply(handler, undefined, [
+    handlers[name] = (context) => {
+      const activeEditor = Reflect.get(context, 'editor') as Editor;
+      const activePlugin =
+        getCompiledPlatePlugin(activeEditor, plugin.name) ?? plugin;
+
+      return Reflect.apply(handler, undefined, [
         Object.assign(
-          Object.create(createPluginContext(editor, plugin)),
+          Object.create(createPluginContext(activeEditor, activePlugin)),
           context
         ),
       ]);
+    };
   });
 
   flatChangeLifecycleKeys.forEach((name) => {
@@ -193,19 +144,51 @@ const createPluginLifecycleHandlers = (
 
     if (typeof handler !== 'function') return;
 
-    handlers[name] = (context) =>
-      Reflect.apply(handler, undefined, [
+    handlers[name] = (context) => {
+      const activeEditor = Reflect.get(context, 'editor') as Editor;
+      const activePlugin =
+        getCompiledPlatePlugin(activeEditor, plugin.name) ?? plugin;
+
+      return Reflect.apply(handler, undefined, [
         {
-          ...createPluginContext(editor, plugin),
+          ...createPluginContext(activeEditor, activePlugin),
           ...context,
-          editor,
-          plugin,
+          editor: activeEditor,
+          plugin: activePlugin,
         },
       ]);
+    };
   });
 
   return handlers;
 };
+
+type CachedCompiledRuntimeEntry = Readonly<{
+  entry: InternalCompiledPluginPublicationEntry;
+  frozenPluginApi: Readonly<Record<string, unknown>>;
+}>;
+
+type CachedCompiledRuntimeDefinition = Readonly<{
+  definition: InternalCompiledPluginPublicationEntry['definition'];
+  frozenPluginApi: Readonly<Record<string, unknown>>;
+}>;
+
+const COMPILED_RUNTIME_ENTRY_CACHE_WITH_SCHEMA = new WeakMap<
+  AnyBasePlugin,
+  WeakMap<object, CachedCompiledRuntimeEntry>
+>();
+const COMPILED_RUNTIME_ENTRY_CACHE_NO_SCHEMA = new WeakMap<
+  AnyBasePlugin,
+  WeakMap<object, CachedCompiledRuntimeEntry>
+>();
+const COMPILED_RUNTIME_DEFINITION_CACHE_WITH_SCHEMA = new WeakMap<
+  AnyBasePlugin,
+  WeakMap<object, CachedCompiledRuntimeDefinition>
+>();
+const COMPILED_RUNTIME_DEFINITION_CACHE_NO_SCHEMA = new WeakMap<
+  AnyBasePlugin,
+  WeakMap<object, CachedCompiledRuntimeDefinition>
+>();
 
 /**
  * Lower every resolved Plate plugin to one runtime plugin.
@@ -227,16 +210,104 @@ export const createPlateRuntimePlugins = (
     Readonly<Record<string, unknown>>
   >();
 
+  const includeSchema = options.includeSchemaContributions !== false;
+  const entryCacheRoot = includeSchema
+    ? COMPILED_RUNTIME_ENTRY_CACHE_WITH_SCHEMA
+    : COMPILED_RUNTIME_ENTRY_CACHE_NO_SCHEMA;
+  const definitionCacheRoot = includeSchema
+    ? COMPILED_RUNTIME_DEFINITION_CACHE_WITH_SCHEMA
+    : COMPILED_RUNTIME_DEFINITION_CACHE_NO_SCHEMA;
+  let allEntriesCached = true;
+
   pluginList.forEach((plugin) => {
     if (plugin.api !== undefined && !isApiRecord(plugin.api)) {
       throw new Error(
         `Plate plugin "${plugin.name}" API must resolve to an object before lowering.`
       );
     }
-    const authoredApi = plugin.api ?? {};
-    const frozenPluginApi = snapshotApiValue(authoredApi, apiSnapshots);
     const capabilities = getResolvedPluginCapabilities(plugin);
     const apiContributions = capabilities.api;
+    const hasEagerDefinitionApi = apiContributions.some(
+      (c) => c.kind === 'definition' && c.value !== undefined
+    );
+    const binding = model.byName[plugin.name];
+    const cacheSchemaKey = includeSchema
+      ? (model.contributions[plugin.name] ?? binding ?? NO_BINDING_KEY)
+      : (binding ?? NO_BINDING_KEY);
+    const hasDynamicCorrectionTypes = Boolean(
+      plugin.corrections &&
+      (plugin.corrections as ReadonlyArray<Readonly<{ query?: unknown }>>).some(
+        (correction) => {
+          const { query } = correction;
+
+          return (
+            query !== null &&
+            typeof query === 'object' &&
+            'type' in query &&
+            typeof (query as { type?: unknown }).type !== 'string'
+          );
+        }
+      )
+    );
+    const canCacheEntry = !hasEagerDefinitionApi && !hasDynamicCorrectionTypes;
+
+    if (!canCacheEntry) allEntriesCached = false;
+
+    const renderBase = getRenderOnlyBasePlugin(plugin);
+
+    if (canCacheEntry) {
+      const cached = entryCacheRoot.get(plugin)?.get(cacheSchemaKey);
+
+      if (cached) {
+        entries.push(cached.entry);
+        fallbackApiByPlugin.set(plugin.name, cached.frozenPluginApi);
+
+        return;
+      }
+
+      if (renderBase) {
+        const cachedDef = definitionCacheRoot
+          .get(renderBase)
+          ?.get(cacheSchemaKey);
+
+        if (cachedDef) {
+          const sourceReferences = [
+            ...new Set([
+              ...getPluginSourceReferences(plugin),
+              ...capabilities.nativeSources,
+            ]),
+          ];
+          const entry = compilePluginInput(
+            plugin,
+            cachedDef.definition as unknown as RuntimePluginDefinitionInput<Editor>,
+            {
+              createPortal: createPlatePluginPortal,
+              sources: sourceReferences,
+            }
+          );
+          let bySchema = entryCacheRoot.get(plugin);
+
+          if (!bySchema) {
+            bySchema = new WeakMap();
+            entryCacheRoot.set(plugin, bySchema);
+          }
+          bySchema.set(
+            cacheSchemaKey,
+            Object.freeze({
+              entry,
+              frozenPluginApi: cachedDef.frozenPluginApi,
+            })
+          );
+          entries.push(entry);
+          fallbackApiByPlugin.set(plugin.name, cachedDef.frozenPluginApi);
+
+          return;
+        }
+      }
+    }
+
+    const authoredApi = plugin.api ?? {};
+    const frozenPluginApi = snapshotApiValue(authoredApi, apiSnapshots);
     const exposesApi =
       apiContributions.length > 0 ||
       Reflect.ownKeys(frozenPluginApi).length > 0;
@@ -249,19 +320,21 @@ export const createPlateRuntimePlugins = (
     const runtimeDependencies = dependencies as NonNullable<
       RuntimePluginDefinitionInput<Editor>['dependencies']
     >;
-    const on = createPluginLifecycleHandlers(editor, plugin);
-    let ownPluginContext: ReturnType<typeof createPluginContext> | undefined;
-    const getRuntimePluginContext = (targetEditor: Editor) =>
-      targetEditor === editor
-        ? (ownPluginContext ??= createPluginContext(editor, plugin))
+    const on = createPluginLifecycleHandlers(plugin);
+    const getRuntimePluginContext = (targetEditor: Editor) => {
+      const activePlugin =
+        getCompiledPlatePlugin(targetEditor, plugin.name) ?? plugin;
+
+      return hasEagerDefinitionApi && targetEditor === editor
+        ? createPluginContext(editor, activePlugin)
         : withPluginViewStore(
-            createPluginContext(targetEditor, plugin),
+            createPluginContext(targetEditor, activePlugin),
             targetEditor,
-            plugin
+            activePlugin
           );
+    };
     const stateFields = plugin.stateFields ?? [];
     const effectTypes = plugin.effectTypes ?? [];
-    const binding = model.byName[plugin.name];
     const elementType = binding?.elementType;
     const markKey = binding?.kind === 'mark' ? binding.propertyKey : null;
     const markIsBoolean =
@@ -283,47 +356,58 @@ export const createPlateRuntimePlugins = (
               let resolvedApi: Record<PropertyKey, unknown> = {};
 
               if (apiContributions.length === 0) {
+                return frozenPluginApi;
+              } else if (apiContributions.length === 1) {
+                const contribution = apiContributions[0];
+                const value =
+                  contribution.kind === 'definition'
+                    ? context.editor === editor &&
+                      contribution.value !== undefined
+                      ? contribution.value
+                      : Reflect.apply(contribution.factory, undefined, [
+                          Object.create(
+                            getRuntimePluginContext(context.editor as Editor),
+                            {
+                              api: { value: Object.freeze({}) },
+                            }
+                          ),
+                        ])
+                    : Reflect.apply(contribution.factory, undefined, [context]);
+
+                if (!isApiRecord(value)) {
+                  throw new Error(
+                    `Plate plugin "${plugin.name}" API factories must return an object.`
+                  );
+                }
+
+                return snapshotApiValue(value, apiSnapshots);
+              }
+              for (const contribution of apiContributions) {
+                const value =
+                  contribution.kind === 'definition'
+                    ? context.editor === editor &&
+                      contribution.value !== undefined
+                      ? contribution.value
+                      : Reflect.apply(contribution.factory, undefined, [
+                          Object.create(
+                            getRuntimePluginContext(context.editor as Editor),
+                            {
+                              api: { value: snapshotApiValue(resolvedApi) },
+                            }
+                          ),
+                        ])
+                    : Reflect.apply(contribution.factory, undefined, [context]);
+
+                if (!isApiRecord(value)) {
+                  throw new Error(
+                    `Plate plugin "${plugin.name}" API factories must return an object.`
+                  );
+                }
                 resolvedApi = mergePluginCapabilities(
                   { kind: 'api', owner: plugin.name },
                   resolvedApi,
-                  frozenPluginApi
+                  value
                 ) as Record<PropertyKey, unknown>;
-              } else {
-                for (const contribution of apiContributions) {
-                  const value =
-                    contribution.kind === 'definition'
-                      ? context.editor === editor
-                        ? contribution.value
-                        : Reflect.apply(contribution.factory, undefined, [
-                            Object.create(
-                              withPluginViewStore(
-                                createPluginContext(
-                                  context.editor as Editor,
-                                  plugin
-                                ),
-                                context.editor as Editor,
-                                plugin
-                              ),
-                              {
-                                api: { value: snapshotApiValue(resolvedApi) },
-                              }
-                            ),
-                          ])
-                      : Reflect.apply(contribution.factory, undefined, [
-                          context,
-                        ]);
-
-                  if (!isApiRecord(value)) {
-                    throw new Error(
-                      `Plate plugin "${plugin.name}" API factories must return an object.`
-                    );
-                  }
-                  resolvedApi = mergePluginCapabilities(
-                    { kind: 'api', owner: plugin.name },
-                    resolvedApi,
-                    value
-                  ) as Record<PropertyKey, unknown>;
-                }
               }
 
               return snapshotApiValue(resolvedApi, apiSnapshots);
@@ -435,7 +519,7 @@ export const createPlateRuntimePlugins = (
                 typeof authoredUpdate.insert === 'function';
               const hasGenericToggle =
                 getPlateModelPublication(
-                  editor
+                  context.editor
                 )?.genericElementToggles.includes(plugin.name) === true;
 
               const applyGeneratedInsert = (
@@ -476,13 +560,13 @@ export const createPlateRuntimePlugins = (
                 }
 
                 return applyBlockInsertion({
-                  editor,
+                  editor: context.editor,
                   insert: (blockOptions) =>
                     context.tx.blocks.insert(element, blockOptions) !==
                     undefined,
                   matches: (source) =>
                     matchesGeneratedBlockInsertion({
-                      editor,
+                      editor: context.editor,
                       pluginName: plugin.name,
                       properties,
                       source,
@@ -706,9 +790,34 @@ export const createPlateRuntimePlugins = (
     ];
     const entry = compilePluginInput(plugin, definition, {
       createPortal: createPlatePluginPortal,
-      editor,
+      ...(canCacheEntry ? {} : { editor }),
       sources: sourceReferences,
     });
+
+    if (canCacheEntry) {
+      let bySchema = entryCacheRoot.get(plugin);
+
+      if (!bySchema) {
+        bySchema = new WeakMap();
+        entryCacheRoot.set(plugin, bySchema);
+      }
+      bySchema.set(cacheSchemaKey, Object.freeze({ entry, frozenPluginApi }));
+
+      const defOwner = renderBase ?? plugin;
+      let defBySchema = definitionCacheRoot.get(defOwner);
+
+      if (!defBySchema) {
+        defBySchema = new WeakMap();
+        definitionCacheRoot.set(defOwner, defBySchema);
+      }
+      defBySchema.set(
+        cacheSchemaKey,
+        Object.freeze({
+          definition: entry.definition,
+          frozenPluginApi,
+        })
+      );
+    }
 
     entries.push(entry);
     fallbackApiByPlugin.set(plugin.name, frozenPluginApi);
@@ -716,31 +825,11 @@ export const createPlateRuntimePlugins = (
   const updateMethods = inspectPluginUpdateMethods(editor, pluginList, model);
 
   return Object.freeze({
+    allEntriesCached,
     entries: Object.freeze(entries),
-    resolveApiPublication: () => {
-      const apiByPlugin: Record<
-        string,
-        Readonly<Record<string, unknown>>
-      > = Object.create(null);
-      const shortcutApiByPlugin: Record<string, ShortcutApiOwner> =
-        Object.create(null);
-
-      pluginList.forEach((plugin) => {
-        const candidate = Reflect.get(editor.api, plugin.name);
-        const api = isApiRecord(candidate)
-          ? candidate
-          : (fallbackApiByPlugin.get(plugin.name) ??
-            failInvariant('Expected value to be defined'));
-
-        apiByPlugin[plugin.name] = api;
-        shortcutApiByPlugin[plugin.name] = Object.freeze({ api });
-      });
-
-      return Object.freeze({
-        apiByPlugin: Object.freeze(apiByPlugin),
-        shortcutApiByPlugin: Object.freeze(shortcutApiByPlugin),
-      });
-    },
+    fallbackApiByPlugin,
+    resolveApiPublication: () =>
+      resolvePlateApiPublication(editor, pluginList, fallbackApiByPlugin),
     updateMethods,
   });
 };

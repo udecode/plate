@@ -328,10 +328,12 @@ type CompiledHtmlPlan = Readonly<{
   serializerIndex: ReturnType<typeof compileSerializerIndex>;
 }>;
 
-const COMPILED_HTML_PLAN_CACHE = new WeakMap<
-  readonly AnyBasePlugin[],
-  WeakMap<object, Map<string, CompiledHtmlPlan>>
->();
+type HtmlPlanTrieNode = {
+  byBindings?: WeakMap<object, Map<string, CompiledHtmlPlan>>;
+  children?: WeakMap<object, HtmlPlanTrieNode>;
+};
+
+const COMPILED_HTML_PLAN_TRIE_ROOT: HtmlPlanTrieNode = {};
 
 export const compilePlateHtmlFormat = (
   editor: Editor,
@@ -347,9 +349,32 @@ export const compilePlateHtmlFormat = (
       ? rootContent.defaultPlan.type
       : null);
   const cacheKey = defaultBlockType ?? '';
-  const canCache = Object.isFrozen(plugins);
-  let plan = canCache
-    ? COMPILED_HTML_PLAN_CACHE.get(plugins)?.get(model.bindings)?.get(cacheKey)
+  let trieNode = COMPILED_HTML_PLAN_TRIE_ROOT;
+  let hasHtmlPlugin = false;
+
+  for (const plugin of plugins) {
+    if (plugin.name === HTML_PLUGIN_NAME) hasHtmlPlugin = true;
+    const contributions =
+      getPluginDescriptorMetadata(plugin).htmlMappingContributions;
+
+    if (contributions.length === 0) continue;
+    let { children } = trieNode;
+
+    if (!children) {
+      children = new WeakMap();
+      trieNode.children = children;
+    }
+    let next = children.get(contributions);
+
+    if (!next) {
+      next = {};
+      children.set(contributions, next);
+    }
+    trieNode = next;
+  }
+
+  let plan = hasHtmlPlugin
+    ? trieNode.byBindings?.get(model.bindings)?.get(cacheKey)
     : undefined;
 
   if (!plan) {
@@ -401,18 +426,13 @@ export const compilePlateHtmlFormat = (
       rules,
       serializerIndex,
     });
-    if (canCache) {
-      let byBindings = COMPILED_HTML_PLAN_CACHE.get(plugins);
-
-      if (!byBindings) {
-        byBindings = new WeakMap();
-        COMPILED_HTML_PLAN_CACHE.set(plugins, byBindings);
-      }
-      let byBlockType = byBindings.get(model.bindings);
+    if (hasHtmlPlugin) {
+      trieNode.byBindings ??= new WeakMap();
+      let byBlockType = trieNode.byBindings.get(model.bindings);
 
       if (!byBlockType) {
         byBlockType = new Map();
-        byBindings.set(model.bindings, byBlockType);
+        trieNode.byBindings.set(model.bindings, byBlockType);
       }
       byBlockType.set(cacheKey, plan);
     }
@@ -434,45 +454,51 @@ export const compilePlateHtmlFormat = (
   COMPILED_PLATE_HTML.set(model.revision, artifact);
   COMPILED_PLATE_HTML_BY_SCHEMA.set(schemaApi, artifact);
 
-  const mapping: DataTransferFormat = Object.freeze({
-    mimeType: HTML_FORMAT,
-    key: HTML_HOST_KEY,
-    claims: Object.freeze([{ kind: 'schema' as const }]),
-    decode: (context: DataTransferDecodeContext) => {
-      const slice = decodeHtmlTransferWithArtifact(artifact, context);
-
-      return slice?.content.length ? slice : null;
-    },
-    encode: (context: DataTransferEncodeContext) => {
-      const losses: HtmlMappingLoss[] = [];
-      const removals: HtmlUnsafeOutput[] = [];
-
-      try {
-        const data = encodeCompiledHtml(
-          editor,
-          context.slice,
-          serializerIndex,
-          context.state,
-          {
-            getFormatContext: artifact.getFormatContext,
-            onLoss: (loss) => losses.push(loss),
-            onUnsafe: (removal) => removals.push(removal),
-            operationKey: context.slice,
-          }
-        );
-
-        // Clipboard HTML is written only when it carries the slice faithfully.
-        return losses.length > 0 || removals.length > 0 ? null : data;
-      } catch (error) {
-        if (error instanceof ReportedHtmlEncodeError) return null;
-
-        throw error;
-      }
-    },
-  });
-
-  return mapping;
+  return SHARED_HTML_DATA_TRANSFER_FORMAT;
 };
+
+const SHARED_HTML_DATA_TRANSFER_FORMAT: DataTransferFormat = Object.freeze({
+  mimeType: HTML_FORMAT,
+  key: HTML_HOST_KEY,
+  claims: Object.freeze([{ kind: 'schema' as const }]),
+  decode: (context: DataTransferDecodeContext) => {
+    const artifact = COMPILED_PLATE_HTML_BY_SCHEMA.get(context.state.schema);
+
+    if (!artifact) return null;
+    const slice = decodeHtmlTransferWithArtifact(artifact, context);
+
+    return slice?.content.length ? slice : null;
+  },
+  encode: (context: DataTransferEncodeContext) => {
+    const artifact = COMPILED_PLATE_HTML_BY_SCHEMA.get(context.state.schema);
+
+    if (!artifact) return null;
+    const losses: HtmlMappingLoss[] = [];
+    const removals: HtmlUnsafeOutput[] = [];
+
+    try {
+      const data = encodeCompiledHtml(
+        artifact.editor,
+        context.slice,
+        artifact.serializerIndex,
+        context.state,
+        {
+          getFormatContext: artifact.getFormatContext,
+          onLoss: (loss) => losses.push(loss),
+          onUnsafe: (removal) => removals.push(removal),
+          operationKey: context.slice,
+        }
+      );
+
+      // Clipboard HTML is written only when it carries the slice faithfully.
+      return losses.length > 0 || removals.length > 0 ? null : data;
+    } catch (error) {
+      if (error instanceof ReportedHtmlEncodeError) return null;
+
+      throw error;
+    }
+  },
+});
 
 const decodeMaterializedHtmlWithEditor = (
   editor: Editor,

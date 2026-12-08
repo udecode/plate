@@ -9,6 +9,7 @@ import {
   type Text,
   editorCommands,
   ElementApi,
+  getActiveCommandEditor,
   isGeckoDOMHost,
   NodeApi,
   PathApi,
@@ -21,6 +22,7 @@ import {
   getCompiledPlatePluginByKey,
   getCompiledPlatePluginByType,
 } from '../../../internal/plugin/compilePlateModel';
+import type { Editor } from '../../editor';
 import { definePlugin, type DefinitionOf } from '../../plugin';
 import { DOMPlugin } from '../dom/DOMPlugin';
 
@@ -106,359 +108,366 @@ const setAffinitySelection = (
   );
 };
 
-export const AffinityPlugin = definePlugin('affinity', {}).extend(
-  ({ editor }) => {
-    const withRootScope = <TResult>(
-      root: string | undefined,
-      fn: () => TResult
-    ): TResult => (root ? withEditorUpdateRootScope(editor, root, fn) : fn());
+const withAffinityRootScope = <TResult>(
+  editor: Editor,
+  root: string | undefined,
+  fn: () => TResult
+): TResult => (root ? withEditorUpdateRootScope(editor, root, fn) : fn());
 
-    const hasElement = (edgeNodes: AffinityEdgeNodes) => {
-      const [before, after] = edgeNodes;
+const hasAffinityElement = (edgeNodes: AffinityEdgeNodes) => {
+  const [before, after] = edgeNodes;
 
-      return (
-        (before && ElementApi.isElement(before[0])) ||
-        (after && ElementApi.isElement(after[0]))
-      );
-    };
+  return (
+    (before && ElementApi.isElement(before[0])) ||
+    (after && ElementApi.isElement(after[0]))
+  );
+};
 
-    const getEdgeNodes = (
-      state: EdgeNodeState,
-      fallbackRoot?: string
-    ): AffinityEdgeNodes | null => {
-      if (!state.selection.isCollapsed()) return null;
+const getAffinityEdgeNodes = (
+  editor: Editor,
+  state: EdgeNodeState,
+  fallbackRoot?: string
+): AffinityEdgeNodes | null => {
+  if (!state.selection.isCollapsed()) return null;
 
-      const selection = state.selection();
-      if (!selection) return null;
+  const selection = state.selection();
+  if (!selection) return null;
 
-      const root = SelectionApi.root(selection) ?? fallbackRoot;
+  const root = SelectionApi.root(selection) ?? fallbackRoot;
 
-      return withRootScope(root, () => {
-        const cursor =
-          root && selection.anchor.root === undefined
-            ? { ...selection.anchor, root }
-            : selection.anchor;
-        const textRange = state.ranges.get(cursor.path);
+  return withAffinityRootScope(editor, root, () => {
+    const cursor =
+      root && selection.anchor.root === undefined
+        ? { ...selection.anchor, root }
+        : selection.anchor;
+    const textRange = state.ranges.get(cursor.path);
 
-        if (!textRange) return null;
+    if (!textRange) return null;
 
-        const edge = state.points.isStart(cursor, textRange)
-          ? 'start'
-          : state.points.isEnd(cursor, textRange)
-            ? 'end'
-            : null;
+    const edge = state.points.isStart(cursor, textRange)
+      ? 'start'
+      : state.points.isEnd(cursor, textRange)
+        ? 'end'
+        : null;
 
-        if (!edge) return null;
+    if (!edge) return null;
 
-        const parent =
-          (state.nodes.parent(cursor.path)?.[0] as Element | undefined) ?? null;
-        const parentAffinity =
-          parent && ElementApi.isElement(parent)
-            ? getCompiledPlatePluginByType(editor, parent.type)?.rules.selection
-                ?.affinity
-            : undefined;
-        const isAffinityInlineElement =
-          parentAffinity === 'hard' || parentAffinity === 'directional';
-        const currentNode = state.nodes.get(cursor.path)?.[0];
+    const parent =
+      (state.nodes.parent(cursor.path)?.[0] as Element | undefined) ?? null;
+    const parentAffinity =
+      parent && ElementApi.isElement(parent)
+        ? getCompiledPlatePluginByType(editor, parent.type)?.rules.selection
+            ?.affinity
+        : undefined;
+    const isAffinityInlineElement =
+      parentAffinity === 'hard' || parentAffinity === 'directional';
+    const currentNode = state.nodes.get(cursor.path)?.[0];
+
+    if (
+      !isAffinityInlineElement &&
+      (!currentNode || !NodeApi.isDescendant(currentNode))
+    ) {
+      return null;
+    }
+
+    const nodeEntry: NodeEntry<Element | Text> = isAffinityInlineElement
+      ? [
+          parent ?? failInvariant('Expected value to be defined'),
+          PathApi.parent(cursor.path),
+        ]
+      : [currentNode as Element | Text, cursor.path];
+
+    if (
+      edge === 'start' &&
+      cursor.path.at(-1) === 0 &&
+      !isAffinityInlineElement
+    ) {
+      return [null, nodeEntry];
+    }
+
+    const siblingPath =
+      edge === 'end'
+        ? PathApi.next(nodeEntry[1])
+        : PathApi.previous(nodeEntry[1]);
+    const siblingCandidate = state.nodes.get(siblingPath)?.[0];
+    const siblingNode =
+      siblingCandidate && TextApi.isText(siblingCandidate)
+        ? siblingCandidate
+        : undefined;
+    const siblingEntry: NodeEntry<Text> | null = siblingNode
+      ? [siblingNode, siblingPath]
+      : null;
+
+    return edge === 'end'
+      ? [nodeEntry, siblingEntry]
+      : [siblingEntry, nodeEntry];
+  });
+};
+
+const isAffinityNode = (
+  editor: Editor,
+  node: Element | Text,
+  affinity: 'directional' | 'hard' | 'outward'
+) => {
+  if (ElementApi.isElement(node)) {
+    return (
+      getCompiledPlatePluginByType(editor, node.type)?.rules.selection
+        ?.affinity === affinity
+    );
+  }
+
+  return Object.keys(NodeApi.extractProps(node)).some(
+    (key) =>
+      getCompiledPlatePluginByKey(editor, key)?.rules.selection?.affinity ===
+      affinity
+  );
+};
+
+const isAffinityNodes = (
+  editor: Editor,
+  edgeNodes: AffinityEdgeNodes,
+  affinity: 'directional' | 'hard' | 'outward'
+) => {
+  const [backwardLeafEntry, forwardLeafEntry] = edgeNodes;
+
+  return (
+    (backwardLeafEntry &&
+      isAffinityNode(editor, backwardLeafEntry[0], affinity)) ||
+    (forwardLeafEntry && isAffinityNode(editor, forwardLeafEntry[0], affinity))
+  );
+};
+
+const getAffinityMarkBoundary = (
+  editor: Editor,
+  markBoundary: AffinityEdgeNodes,
+  state: Pick<EditorStateView, 'marks' | 'schema' | 'selection'>
+): 'backward' | 'forward' | undefined => {
+  const selection = state.selection();
+  if (!selection) return undefined;
+
+  const rawMarks = state.marks();
+  const currentMarks = rawMarks
+    ? stripMetadataTextProps(rawMarks, state.schema)
+    : null;
+  const marksMatchLeaf = (leaf: Element | Text) =>
+    Boolean(
+      currentMarks &&
+      TextApi.isText(leaf) &&
+      isEqual(
+        stripMetadataTextProps(NodeApi.extractProps(leaf), state.schema),
+        currentMarks
+      )
+    );
+  const [backwardLeafEntry, forwardLeafEntry] = markBoundary;
+
+  if (!backwardLeafEntry || !forwardLeafEntry) {
+    const leafEntry = backwardLeafEntry || forwardLeafEntry;
+    const affinityIsTowardsLeaf =
+      !currentMarks ||
+      !TextApi.isText(leafEntry[0]) ||
+      marksMatchLeaf(leafEntry[0]);
+
+    if (affinityIsTowardsLeaf) {
+      return leafEntry === backwardLeafEntry ? 'backward' : 'forward';
+    }
+
+    return undefined;
+  }
+
+  const marksDirection: 'backward' | 'forward' | null = currentMarks
+    ? (() => {
+        if (marksMatchLeaf(backwardLeafEntry[0])) return 'backward';
+        if (marksMatchLeaf(forwardLeafEntry[0])) return 'forward';
+
+        return null;
+      })()
+    : null;
+  const selectionDirection =
+    selection.anchor.offset === 0 ? 'forward' : 'backward';
+
+  if (selectionDirection === 'backward' && marksDirection === 'forward') {
+    return 'forward';
+  }
+
+  if (
+    selectionDirection === 'forward' &&
+    marksDirection !== 'backward' &&
+    isGeckoDOMHost(
+      editor.plugin(DOMPlugin).installed
+        ? editor.plugin(DOMPlugin).api.root()
+        : null
+    )
+  ) {
+    return 'forward';
+  }
+
+  return 'backward';
+};
+
+export const AffinityPlugin = definePlugin('affinity', {}).extend({
+  commands: ({ around }) => [
+    around(editorCommands.delete, ({ input, state, next }) => {
+      if (
+        input.direction !== 'backward' ||
+        input.unit !== 'character' ||
+        !state.selection.isCollapsed()
+      ) {
+        return next();
+      }
+
+      const editor = getActiveCommandEditor() as unknown as Editor;
+      const selectionRoot = SelectionApi.root(state.selection());
+      const [start] = getAffinityEdgeNodes(editor, state, selectionRoot) ?? [
+        null,
+      ];
+      const startText =
+        start &&
+        (NodeApi.isText(start[0]) ? start[0].text : NodeApi.string(start[0]));
+      const result = next();
+
+      if (result === false) return false;
+
+      return state.transaction.extend(result, (tx) => {
+        const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
+        const edgeNodes = getAffinityEdgeNodes(editor, tx, root);
 
         if (
-          !isAffinityInlineElement &&
-          (!currentNode || !NodeApi.isDescendant(currentNode))
+          edgeNodes &&
+          isAffinityNodes(editor, edgeNodes, 'directional') &&
+          !hasAffinityElement(edgeNodes)
+        ) {
+          const affinity =
+            startText && startText.length > 1 ? 'backward' : 'forward';
+
+          withAffinityRootScope(editor, root, () => {
+            setAffinitySelection(tx, edgeNodes, affinity);
+          });
+        }
+      });
+    }),
+    around(editorCommands.insertText, ({ state, next }) => {
+      const selection = state.selection();
+
+      if (!selection || !state.selection.isCollapsed()) {
+        return next();
+      }
+
+      const editor = getActiveCommandEditor() as unknown as Editor;
+      const root = SelectionApi.root(selection);
+      const prefix = withAffinityRootScope(editor, root, () => {
+        const textPath = selection.focus.path;
+        const textCandidate = state.nodes.get(textPath)?.[0];
+        const textNode =
+          textCandidate && TextApi.isText(textCandidate)
+            ? textCandidate
+            : undefined;
+
+        if (!textNode) return null;
+
+        const marks = Object.keys(NodeApi.extractProps(textNode));
+        const outwardMarks = marks.filter(
+          (key) =>
+            getCompiledPlatePluginByKey(editor, key)?.rules.selection
+              ?.affinity === 'outward'
+        );
+
+        if (
+          !outwardMarks.length ||
+          !state.points.isEnd(selection.focus, textPath)
         ) {
           return null;
         }
 
-        const nodeEntry: NodeEntry<Element | Text> = isAffinityInlineElement
-          ? [
-              parent ?? failInvariant('Expected value to be defined'),
-              PathApi.parent(cursor.path),
-            ]
-          : [currentNode as Element | Text, cursor.path];
+        const nextPoint = state.points.after(textPath);
+        const nextCandidate = nextPoint
+          ? state.nodes.get(nextPoint.path)?.[0]
+          : undefined;
+        const nextTextNode =
+          nextCandidate && TextApi.isText(nextCandidate) ? nextCandidate : null;
+        const marksToRemove = outwardMarks.filter(
+          (markKey) => textNode[markKey] && !nextTextNode?.[markKey]
+        );
 
-        if (
-          edge === 'start' &&
-          cursor.path.at(-1) === 0 &&
-          !isAffinityInlineElement
-        ) {
-          return [null, nodeEntry];
-        }
-
-        const siblingPath =
-          edge === 'end'
-            ? PathApi.next(nodeEntry[1])
-            : PathApi.previous(nodeEntry[1]);
-        const siblingCandidate = state.nodes.get(siblingPath)?.[0];
-        const siblingNode =
-          siblingCandidate && TextApi.isText(siblingCandidate)
-            ? siblingCandidate
-            : undefined;
-        const siblingEntry: NodeEntry<Text> | null = siblingNode
-          ? [siblingNode, siblingPath]
-          : null;
-
-        return edge === 'end'
-          ? [nodeEntry, siblingEntry]
-          : [siblingEntry, nodeEntry];
+        return state.transaction((tx) => {
+          outwardMarks.forEach((markKey) => {
+            tx.marks.add(markKey, textNode[markKey]);
+          });
+          marksToRemove.forEach((markKey) => {
+            tx.marks.remove(markKey);
+          });
+        });
       });
-    };
-    const isNodeAffinity = (
-      node: Element | Text,
-      affinity: 'directional' | 'hard' | 'outward'
-    ) => {
-      if (ElementApi.isElement(node)) {
-        return (
-          getCompiledPlatePluginByType(editor, node.type)?.rules.selection
-            ?.affinity === affinity
-        );
-      }
 
-      return Object.keys(NodeApi.extractProps(node)).some(
-        (key) =>
-          getCompiledPlatePluginByKey(editor, key)?.rules.selection
-            ?.affinity === affinity
-      );
-    };
-    const isNodesAffinity = (
-      edgeNodes: AffinityEdgeNodes,
-      affinity: 'directional' | 'hard' | 'outward'
-    ) => {
-      const [backwardLeafEntry, forwardLeafEntry] = edgeNodes;
+      if (!prefix) return next();
 
-      return (
-        (backwardLeafEntry && isNodeAffinity(backwardLeafEntry[0], affinity)) ||
-        (forwardLeafEntry && isNodeAffinity(forwardLeafEntry[0], affinity))
-      );
-    };
-    const getMarkBoundaryAffinity = (
-      markBoundary: AffinityEdgeNodes,
-      state: Pick<EditorStateView, 'marks' | 'schema' | 'selection'>
-    ): 'backward' | 'forward' | undefined => {
-      const selection = state.selection();
-      if (!selection) return undefined;
-
-      const rawMarks = state.marks();
-      const currentMarks = rawMarks
-        ? stripMetadataTextProps(rawMarks, state.schema)
-        : null;
-      const marksMatchLeaf = (leaf: Element | Text) =>
-        Boolean(
-          currentMarks &&
-          TextApi.isText(leaf) &&
-          isEqual(
-            stripMetadataTextProps(NodeApi.extractProps(leaf), state.schema),
-            currentMarks
-          )
-        );
-      const [backwardLeafEntry, forwardLeafEntry] = markBoundary;
-
-      if (!backwardLeafEntry || !forwardLeafEntry) {
-        const leafEntry = backwardLeafEntry || forwardLeafEntry;
-        const affinityIsTowardsLeaf =
-          !currentMarks ||
-          !TextApi.isText(leafEntry[0]) ||
-          marksMatchLeaf(leafEntry[0]);
-
-        if (affinityIsTowardsLeaf) {
-          return leafEntry === backwardLeafEntry ? 'backward' : 'forward';
-        }
-
-        return undefined;
-      }
-
-      const marksDirection: 'backward' | 'forward' | null = currentMarks
-        ? (() => {
-            if (marksMatchLeaf(backwardLeafEntry[0])) return 'backward';
-            if (marksMatchLeaf(forwardLeafEntry[0])) return 'forward';
-
-            return null;
-          })()
-        : null;
-      const selectionDirection =
-        selection.anchor.offset === 0 ? 'forward' : 'backward';
-
-      if (selectionDirection === 'backward' && marksDirection === 'forward') {
-        return 'forward';
-      }
+      return next.after(prefix);
+    }),
+    around(editorCommands.move, ({ input, state, next }) => {
+      const {
+        distance = 1,
+        reverse = false,
+        unit = 'character',
+      } = input.options ?? {};
 
       if (
-        selectionDirection === 'forward' &&
-        marksDirection !== 'backward' &&
-        isGeckoDOMHost(
-          editor.plugin(DOMPlugin).installed
-            ? editor.plugin(DOMPlugin).api.root()
-            : null
-        )
+        unit === 'character' &&
+        distance === 1 &&
+        state.selection.isCollapsed()
       ) {
-        return 'forward';
+        const editor = getActiveCommandEditor() as unknown as Editor;
+        const selectionRoot = SelectionApi.root(state.selection());
+        const preEdgeNodes = getAffinityEdgeNodes(editor, state, selectionRoot);
+
+        if (preEdgeNodes && isAffinityNodes(editor, preEdgeNodes, 'hard')) {
+          if (
+            preEdgeNodes[reverse ? 0 : 1] === null &&
+            getAffinityMarkBoundary(editor, preEdgeNodes, state) ===
+              (reverse ? 'forward' : 'backward')
+          ) {
+            return state.transaction((tx) => {
+              withAffinityRootScope(editor, selectionRoot, () => {
+                setAffinitySelection(
+                  tx,
+                  preEdgeNodes,
+                  reverse ? 'backward' : 'forward'
+                );
+              });
+            });
+          }
+
+          return next({
+            ...input,
+            options: { ...input.options, unit: 'offset' },
+          });
+        }
+
+        const result = next();
+
+        if (result === false) return false;
+
+        return state.transaction.extend(result, (tx) => {
+          const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
+          const postEdgeNodes = getAffinityEdgeNodes(editor, tx, root);
+
+          if (
+            postEdgeNodes &&
+            isAffinityNodes(editor, postEdgeNodes, 'directional') &&
+            !hasAffinityElement(postEdgeNodes)
+          ) {
+            withAffinityRootScope(editor, root, () => {
+              setAffinitySelection(
+                tx,
+                postEdgeNodes,
+                reverse ? 'forward' : 'backward'
+              );
+            });
+          }
+        });
       }
 
-      return 'backward';
-    };
-    return {
-      commands: ({ around }) => [
-        around(editorCommands.delete, ({ input, state, next }) => {
-          if (
-            input.direction !== 'backward' ||
-            input.unit !== 'character' ||
-            !state.selection.isCollapsed()
-          ) {
-            return next();
-          }
-
-          const selectionRoot = SelectionApi.root(state.selection());
-          const [start] = getEdgeNodes(state, selectionRoot) ?? [null];
-          const startText =
-            start &&
-            (NodeApi.isText(start[0])
-              ? start[0].text
-              : NodeApi.string(start[0]));
-          const result = next();
-
-          if (result === false) return false;
-
-          return state.transaction.extend(result, (tx) => {
-            const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
-            const edgeNodes = getEdgeNodes(tx, root);
-
-            if (
-              edgeNodes &&
-              isNodesAffinity(edgeNodes, 'directional') &&
-              !hasElement(edgeNodes)
-            ) {
-              const affinity =
-                startText && startText.length > 1 ? 'backward' : 'forward';
-
-              withRootScope(root, () => {
-                setAffinitySelection(tx, edgeNodes, affinity);
-              });
-            }
-          });
-        }),
-        around(editorCommands.insertText, ({ state, next }) => {
-          const selection = state.selection();
-
-          if (!selection || !state.selection.isCollapsed()) {
-            return next();
-          }
-
-          const root = SelectionApi.root(selection);
-          const prefix = withRootScope(root, () => {
-            const textPath = selection.focus.path;
-            const textCandidate = state.nodes.get(textPath)?.[0];
-            const textNode =
-              textCandidate && TextApi.isText(textCandidate)
-                ? textCandidate
-                : undefined;
-
-            if (!textNode) return null;
-
-            const marks = Object.keys(NodeApi.extractProps(textNode));
-            const outwardMarks = marks.filter(
-              (key) =>
-                getCompiledPlatePluginByKey(editor, key)?.rules.selection
-                  ?.affinity === 'outward'
-            );
-
-            if (
-              !outwardMarks.length ||
-              !state.points.isEnd(selection.focus, textPath)
-            ) {
-              return null;
-            }
-
-            const nextPoint = state.points.after(textPath);
-            const nextCandidate = nextPoint
-              ? state.nodes.get(nextPoint.path)?.[0]
-              : undefined;
-            const nextTextNode =
-              nextCandidate && TextApi.isText(nextCandidate)
-                ? nextCandidate
-                : null;
-            const marksToRemove = outwardMarks.filter(
-              (markKey) => textNode[markKey] && !nextTextNode?.[markKey]
-            );
-
-            return state.transaction((tx) => {
-              outwardMarks.forEach((markKey) => {
-                tx.marks.add(markKey, textNode[markKey]);
-              });
-              marksToRemove.forEach((markKey) => {
-                tx.marks.remove(markKey);
-              });
-            });
-          });
-
-          if (!prefix) return next();
-
-          return next.after(prefix);
-        }),
-        around(editorCommands.move, ({ input, state, next }) => {
-          const {
-            distance = 1,
-            reverse = false,
-            unit = 'character',
-          } = input.options ?? {};
-
-          if (
-            unit === 'character' &&
-            distance === 1 &&
-            state.selection.isCollapsed()
-          ) {
-            const selectionRoot = SelectionApi.root(state.selection());
-            const preEdgeNodes = getEdgeNodes(state, selectionRoot);
-
-            if (preEdgeNodes && isNodesAffinity(preEdgeNodes, 'hard')) {
-              if (
-                preEdgeNodes[reverse ? 0 : 1] === null &&
-                getMarkBoundaryAffinity(preEdgeNodes, state) ===
-                  (reverse ? 'forward' : 'backward')
-              ) {
-                return state.transaction((tx) => {
-                  withRootScope(selectionRoot, () => {
-                    setAffinitySelection(
-                      tx,
-                      preEdgeNodes,
-                      reverse ? 'backward' : 'forward'
-                    );
-                  });
-                });
-              }
-
-              return next({
-                ...input,
-                options: { ...input.options, unit: 'offset' },
-              });
-            }
-
-            const result = next();
-
-            if (result === false) return false;
-
-            return state.transaction.extend(result, (tx) => {
-              const root = SelectionApi.root(tx.selection()) ?? selectionRoot;
-              const postEdgeNodes = getEdgeNodes(tx, root);
-
-              if (
-                postEdgeNodes &&
-                isNodesAffinity(postEdgeNodes, 'directional') &&
-                !hasElement(postEdgeNodes)
-              ) {
-                withRootScope(root, () => {
-                  setAffinitySelection(
-                    tx,
-                    postEdgeNodes,
-                    reverse ? 'forward' : 'backward'
-                  );
-                });
-              }
-            });
-          }
-
-          return next();
-        }),
-      ],
-    };
-  }
-);
+      return next();
+    }),
+  ],
+});
 
 export type AffinityDefinition = DefinitionOf<typeof AffinityPlugin>;
