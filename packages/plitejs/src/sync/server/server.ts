@@ -1122,6 +1122,7 @@ type Slot = {
   pendingTurns: number;
   room: LoadedRoom | null;
   serverPresence: Map<string, ServerPresenceLease>;
+  settleUncertain: boolean;
   syncHookDepth: number;
 };
 
@@ -2167,6 +2168,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         pendingTurns: 0,
         room: null,
         serverPresence: new Map(),
+        settleUncertain: false,
         syncHookDepth: 0,
       };
       slots.set(name, slot);
@@ -2478,6 +2480,34 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           return await fn(slot.room, slot);
         } catch (error) {
           slot.room = null;
+          if (slot.settleUncertain) {
+            slot.settleUncertain = false;
+            if (slot.peers.size > 0) {
+              try {
+                const recovered = await load(name);
+
+                slot.room = recovered;
+                if (!slot.hydratedLeases) {
+                  await hydrateSlotLeases(name, slot, nowMs());
+                }
+                refuseOtherEpochs(recovered, slot);
+                initRestoredPeers(recovered, slot);
+                await bringUp(recovered, slot);
+              } catch {
+                slot.room = null;
+                const now = nowMs();
+
+                for (const peer of [...slot.peers]) {
+                  if (live(peer, now)) {
+                    peer.teardown(
+                      SYNC_CLOSE.error,
+                      'The sync room failed a turn.'
+                    );
+                  }
+                }
+              }
+            }
+          }
           throw error;
         }
       },
@@ -2893,6 +2923,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     verifyLens?: EditorLens | null,
     turnMeta?: SettleTurnMeta
   ): Promise<SettleOutcome> => {
+    const settleStorage = async (
+      settlement: Parameters<SyncStorage['settle']>[1]
+    ) => {
+      const slot = source === 'server' ? slotOf(room.name) : null;
+
+      if (slot) slot.settleUncertain = true;
+      const result = await storage.settle(room.name, settlement);
+
+      if (slot) slot.settleUncertain = false;
+
+      return result;
+    };
+
     const commitOriginValue =
       turnMeta?.origin ?? (source === 'peer' ? 'peer' : 'server');
     const commitHopDepth = turnMeta?.hopDepth ?? 0;
@@ -3503,7 +3546,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       if (!emptyHeld) return refuse('lost');
       if (!beforeSettle()) return done(null);
 
-      const settled = await storage.settle(room.name, {
+      const settled = await settleStorage({
         expected: {
           epoch: room.epoch,
           head: room.head,
@@ -4157,7 +4200,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         }
       }
 
-      const settleResult = await storage.settle(room.name, {
+      const settleResult = await settleStorage({
         ...(due
           ? {
               checkpoint: {
