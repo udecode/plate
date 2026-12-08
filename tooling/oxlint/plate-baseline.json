@@ -177,7 +177,6 @@
     ],
     "packages/platejs/src/features/list/lib/listFamily.internal.ts": [
       "state: Pick<",
-      "state: Pick<EditorCoreStateView, 'children' | 'nodes' | 'root'>,",
       "tx: Pick<EditorCoreStateView, 'children' | 'nodes' | 'root'>,"
     ],
     "packages/platejs/src/features/list/lib/listIdentity.internal.ts": [
