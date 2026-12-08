@@ -1360,30 +1360,34 @@ const samePathPrefix = (
   return true;
 };
 
-type TableMutationApplyOptions = Readonly<{
+export type TableMutationApplyOptions = Readonly<{
+  batchCellOps?: boolean;
   root?: NamedRootKey;
+  tablePath: Path;
 }>;
 
 const tryBatchRowCellOperations = (
   tx: TableMutationTransaction,
   operations: readonly TableOperation[],
   startIndex: number,
+  tablePath: Path,
   root?: NamedRootKey
 ): number => {
   const first = operations[startIndex];
+  const tablePathLen = tablePath.length;
+  const cellPathLen = tablePathLen + 2;
 
   if (
     !first ||
     ((first.kind !== 'insert-node' || first.options !== undefined) &&
       first.kind !== 'remove-node') ||
-    first.path.length < 2
+    first.path.length !== cellPathLen ||
+    !samePathPrefix(first.path, tablePath, tablePathLen)
   ) {
     return 0;
   }
 
   const { kind } = first;
-  const tablePathLen = first.path.length - 2;
-  const tablePath = first.path.slice(0, tablePathLen);
   let endIndex = startIndex + 1;
 
   while (endIndex < operations.length) {
@@ -1392,7 +1396,7 @@ const tryBatchRowCellOperations = (
     if (
       op.kind !== kind ||
       (op.kind === 'insert-node' && op.options !== undefined) ||
-      op.path.length !== first.path.length ||
+      op.path.length !== cellPathLen ||
       !samePathPrefix(op.path, tablePath, tablePathLen)
     ) {
       break;
@@ -1468,16 +1472,18 @@ const tryBatchRowCellOperations = (
 export const applyTableOperations = (
   tx: TableMutationTransaction,
   operations: readonly TableOperation[],
-  options?: TableMutationApplyOptions
+  options: TableMutationApplyOptions
 ) => {
-  const root = options?.root;
+  const { batchCellOps = true, root, tablePath } = options;
   const withRoot = <T extends Record<string, unknown>>(
     value: T
   ): T & { root?: NamedRootKey } =>
     root === undefined ? value : { ...value, root };
 
   for (let index = 0; index < operations.length; index += 1) {
-    const batched = tryBatchRowCellOperations(tx, operations, index, root);
+    const batched = batchCellOps
+      ? tryBatchRowCellOperations(tx, operations, index, tablePath, root)
+      : 0;
 
     if (batched > 0) {
       index += batched - 1;
@@ -1528,7 +1534,7 @@ export const applyTableOperations = (
 export const applyTableMutationPlan = (
   tx: TableMutationTransaction,
   plan: TableMutationPlan,
-  options?: TableMutationApplyOptions
+  options: TableMutationApplyOptions
 ) => {
   applyTableOperations(tx, plan.operations, options);
 

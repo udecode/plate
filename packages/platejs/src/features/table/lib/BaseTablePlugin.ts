@@ -1706,15 +1706,9 @@ const replaceTableRowBand = (
     root === undefined ? { at: path } : { at: path, root };
 
   tx.nodes.insert(newRows, withRoot(tablePath.concat(bandEnd + 1)));
-  const removeOps: TableOperation[] = [];
-
   for (let rowIndex = bandEnd; rowIndex >= bandStart; rowIndex--) {
-    removeOps.push({
-      kind: 'remove-node',
-      path: tablePath.concat(rowIndex),
-    });
+    tx.nodes.remove(withRoot(tablePath.concat(rowIndex)));
   }
-  applyTableOperations(tx, removeOps, { root });
 };
 
 const buildUnmergeInsertionsByRow = (
@@ -1734,31 +1728,6 @@ const buildUnmergeInsertionsByRow = (
   return insertionsByRow;
 };
 
-const buildCellPropOperations = (
-  entries: ReadonlyArray<ElementEntry<TableCellElement>>,
-  getChange: (
-    cell: TableCellElement
-  ) =>
-    | Readonly<{ kind: 'set'; properties: Readonly<Record<string, unknown>> }>
-    | Readonly<{ keys: readonly string[]; kind: 'unset' }>
-    | null
-): TableOperation[] => {
-  const ops: TableOperation[] = [];
-
-  for (const [cell, path] of entries) {
-    const change = getChange(cell);
-
-    if (!change) continue;
-    ops.push(
-      change.kind === 'set'
-        ? { kind: 'set-node', path, properties: change.properties }
-        : { keys: change.keys, kind: 'unset-node', path }
-    );
-  }
-
-  return ops;
-};
-
 const clearTableCellEntries = (
   editor: Editor,
   tx: TableMutationTransaction,
@@ -1767,20 +1736,18 @@ const clearTableCellEntries = (
   root?: NamedRootKey
 ) => {
   const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
-  const ops: TableOperation[] = [];
+  let changed = false;
 
   for (const [cell, path] of entries) {
     if (!forceAll && hasDefaultCellContent(editor, cell)) continue;
-    ops.push({
-      children: [{ children: [{ text: '' }], type: paragraphType }],
-      kind: 'replace-children',
-      path,
-    });
+    tx.nodes.replaceChildren(
+      [{ children: [{ text: '' }], type: paragraphType }],
+      root === undefined ? { at: path } : { at: path, root }
+    );
+    changed = true;
   }
-  if (ops.length === 0) return false;
-  applyTableOperations(tx, ops, { root });
 
-  return true;
+  return changed;
 };
 
 const hasReadOnlyTableTarget = (
@@ -2431,7 +2398,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
         }
         if (result.operations.length === 0) return false;
 
-        applyTableMutationPlan(tx, result);
+        applyTableMutationPlan(tx, result, {
+          batchCellOps: !isAuthoredProposeActive(activeEditor),
+          tablePath: tableContext.tablePath,
+        });
 
         return true;
       };
@@ -2554,7 +2524,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
           );
         }
 
-        const ops: TableOperation[] = [];
+        let changed = false;
 
         for (const { borders, path } of updates.values()) {
           const current = tx.nodes.get(path, {
@@ -2565,17 +2535,16 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             current &&
             JSON.stringify(current.borders ?? {}) !== JSON.stringify(borders)
           ) {
-            ops.push(
-              Object.keys(borders).length === 0
-                ? { keys: ['borders'], kind: 'unset-node', path }
-                : { kind: 'set-node', path, properties: { borders } }
-            );
+            if (Object.keys(borders).length === 0) {
+              tx.nodes.unset(['borders'], { at: path });
+            } else {
+              tx.nodes.set({ borders }, { at: path });
+            }
+            changed = true;
           }
         }
-        if (ops.length === 0) return false;
-        applyTableOperations(tx, ops, { root: view.root });
 
-        return true;
+        return changed;
       };
 
       const insertTable = (
@@ -2947,7 +2916,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 rowSpan: view.bounds.maxRow - view.bounds.minRow + 1,
               },
             });
-            applyTableOperations(tx, ops, { root: view.root });
+            applyTableOperations(tx, ops, {
+              root: view.root,
+              tablePath: view.tablePath,
+            });
             const nextDestPath = tx.nodes.get(destinationKey)?.[1] ?? destPath;
 
             tx.selection.set(
@@ -3105,16 +3077,9 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 const nextWidths = computeSubdividedWidths();
 
                 if (nextWidths) {
-                  applyTableOperations(
-                    tx,
-                    [
-                      {
-                        kind: 'set-node',
-                        path: view.tablePath,
-                        properties: { columnWidths: nextWidths },
-                      },
-                    ],
-                    { root: view.root }
+                  tx.nodes.set(
+                    { columnWidths: nextWidths },
+                    { at: view.tableKey }
                   );
                 }
 
@@ -3198,7 +3163,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 });
               }
 
-              applyTableOperations(tx, ops, { root: view.root });
+              applyTableOperations(tx, ops, {
+                root: view.root,
+                tablePath: view.tablePath,
+              });
 
               const nextSelPath =
                 tx.nodes.get(selectedKey)?.[1] ??
@@ -3373,7 +3341,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 }
               }
             }
-            applyTableOperations(tx, ops, { root: view.root });
+            applyTableOperations(tx, ops, {
+              root: view.root,
+              tablePath: view.tablePath,
+            });
 
             if (view.anchors.length === 1) {
               const firstEntry = mergedEntries[0];
@@ -3430,18 +3401,19 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             const view = selectionView({ at });
 
             if (!view) return false;
-            const ops = buildCellPropOperations(view.cellEntries, (cell) => {
-              if ((cell.backgroundColor ?? null) === color) return null;
+            let changed = false;
 
-              return color === null
-                ? { keys: ['backgroundColor'], kind: 'unset' }
-                : { kind: 'set', properties: { backgroundColor: color } };
-            });
+            for (const [cell, path] of view.cellEntries) {
+              if ((cell.backgroundColor ?? null) === color) continue;
+              if (color === null) {
+                tx.nodes.unset(['backgroundColor'], { at: path });
+              } else {
+                tx.nodes.set({ backgroundColor: color }, { at: path });
+              }
+              changed = true;
+            }
 
-            if (ops.length === 0) return false;
-            applyTableOperations(tx, ops, { root: view.root });
-
-            return true;
+            return changed;
           }
         ),
         setCellVerticalAlign: txLocate(
@@ -3471,24 +3443,25 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               verticalAlign === null || verticalAlign === 'top'
                 ? undefined
                 : verticalAlign;
-            const ops = buildCellPropOperations(view.cellEntries, (cell) => {
+            let changed = false;
+
+            for (const [cell, path] of view.cellEntries) {
               const current =
                 cell.verticalAlign === 'middle' ||
                 cell.verticalAlign === 'bottom'
                   ? cell.verticalAlign
                   : undefined;
 
-              if (current === normalized) return null;
+              if (current === normalized) continue;
+              if (normalized === undefined) {
+                tx.nodes.unset(['verticalAlign'], { at: path });
+              } else {
+                tx.nodes.set({ verticalAlign: normalized }, { at: path });
+              }
+              changed = true;
+            }
 
-              return normalized === undefined
-                ? { keys: ['verticalAlign'], kind: 'unset' }
-                : { kind: 'set', properties: { verticalAlign: normalized } };
-            });
-
-            if (ops.length === 0) return false;
-            applyTableOperations(tx, ops, { root: view.root });
-
-            return true;
+            return changed;
           }
         ),
         setStyle: txLocate(
@@ -3640,26 +3613,18 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               }
             }
 
-            const ops: TableOperation[] = [];
+            let changed = false;
 
             if (Object.keys(setPatch).length > 0) {
-              ops.push({
-                kind: 'set-node',
-                path: tablePath,
-                properties: setPatch,
-              });
+              tx.nodes.set(setPatch, { at: tablePath });
+              changed = true;
             }
             if (unsetKeys.length > 0) {
-              ops.push({
-                keys: unsetKeys,
-                kind: 'unset-node',
-                path: tablePath,
-              });
+              tx.nodes.unset(unsetKeys, { at: tablePath });
+              changed = true;
             }
-            if (ops.length === 0) return false;
-            applyTableOperations(tx, ops);
 
-            return true;
+            return changed;
           }
         ),
         sortColumn: txLocate(
@@ -3683,8 +3648,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               (child) =>
                 ElementApi.isElement(child) ? String(tx.key(child)) : null
             );
-            const ops: TableOperation[] = [];
-
             for (let index = 0; index < slots.length; index++) {
               const targetSlot = slots[index];
               const desiredKey = desiredKeys[index];
@@ -3695,18 +3658,16 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               const currentSlot = liveKeys.indexOf(desiredKey);
 
               if (currentSlot === -1 || currentSlot === targetSlot) continue;
-              ops.push({
-                kind: 'move-node',
-                path: [...tablePath, currentSlot],
+              tx.nodes.move({
+                at: [...tablePath, currentSlot],
                 to: [...tablePath, targetSlot],
               });
               const [moved] = liveKeys.splice(currentSlot, 1);
 
               liveKeys.splice(targetSlot, 0, moved);
               if (currentSlot > targetSlot + 1) {
-                ops.push({
-                  kind: 'move-node',
-                  path: [...tablePath, targetSlot + 1],
+                tx.nodes.move({
+                  at: [...tablePath, targetSlot + 1],
                   to: [...tablePath, currentSlot],
                 });
                 const [displaced] = liveKeys.splice(targetSlot + 1, 1);
@@ -3714,7 +3675,6 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
                 liveKeys.splice(currentSlot, 0, displaced);
               }
             }
-            if (ops.length > 0) applyTableOperations(tx, ops);
 
             return true;
           }
@@ -4272,25 +4232,20 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             );
 
             if (!plan) return false;
-            const ops: TableOperation[] = [];
-
             for (const { dstIndex, rowPath, srcIndex } of plan.moves) {
               if (srcIndex !== dstIndex) {
-                ops.push({
-                  kind: 'move-node',
-                  path: [...rowPath, srcIndex],
+                tx.nodes.move({
+                  at: [...rowPath, srcIndex],
                   to: [...rowPath, dstIndex],
                 });
               }
             }
             if (plan.nextWidths) {
-              ops.push({
-                kind: 'set-node',
-                path: plan.tablePath,
-                properties: { columnWidths: plan.nextWidths },
-              });
+              tx.nodes.set(
+                { columnWidths: plan.nextWidths },
+                { at: plan.tablePath }
+              );
             }
-            if (ops.length > 0) applyTableOperations(tx, ops);
 
             return true;
           }
@@ -4306,9 +4261,7 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             );
 
             if (!plan) return false;
-            applyTableOperations(tx, [
-              { kind: 'move-node', path: plan.fromPath, to: plan.toPath },
-            ]);
+            tx.nodes.move({ at: plan.fromPath, to: plan.toPath });
 
             return true;
           }
@@ -4335,18 +4288,19 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               ([cell]) => cell.header === true
             );
             const nextHeader = options.header ?? !allHeader;
-            const ops = buildCellPropOperations(resolved.entries, (cell) => {
-              if ((cell.header === true) === nextHeader) return null;
+            let changed = false;
 
-              return nextHeader
-                ? { kind: 'set', properties: { header: true } }
-                : { keys: ['header'], kind: 'unset' };
-            });
+            for (const [cell, path] of resolved.entries) {
+              if ((cell.header === true) === nextHeader) continue;
+              if (nextHeader) {
+                tx.nodes.set({ header: true }, { at: path });
+              } else {
+                tx.nodes.unset(['header'], { at: path });
+              }
+              changed = true;
+            }
 
-            if (ops.length === 0) return false;
-            applyTableOperations(tx, ops);
-
-            return true;
+            return changed;
           }
         ),
         clearCells: txLocate(
@@ -4683,7 +4637,10 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
             }
 
             if (repair.operations.length > 0) {
-              applyTableMutationPlan(tx, repair);
+              applyTableMutationPlan(tx, repair, {
+                batchCellOps: !isAuthoredProposeActive(editor),
+                tablePath: path,
+              });
             }
           }
         },
@@ -5259,10 +5216,18 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
         let fitted = true;
         const transaction = state.transaction((tx) => {
-          applyTableMutationPlan(tx, {
-            kind: 'plan',
-            operations: plan.operations,
-          });
+          applyTableMutationPlan(
+            tx,
+            {
+              kind: 'plan',
+              operations: plan.operations,
+            },
+            {
+              batchCellOps: !isAuthoredProposeActive(editor),
+              ...(root === undefined ? {} : { root }),
+              tablePath: view.tablePath,
+            }
+          );
 
           for (
             let groupIndex = 0;
