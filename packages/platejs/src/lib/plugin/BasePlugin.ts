@@ -5,6 +5,8 @@ import type {
 } from '../../dom/plite-dom.internal';
 import type {
   ContentSlice,
+  DOMElementSpec,
+  DOMLeafSpec,
   DefinitionOf as RuntimeDefinitionOf,
   Element,
   EditorCommitContext,
@@ -111,7 +113,7 @@ import type {
 } from './pluginDefinitionMerge.internal';
 import type { PluginFormatContext } from './PluginFormatContext';
 import type { RequiredPluginState } from './pluginInitialState.internal';
-import type { ElementWith } from './pluginNodeTypes';
+import type { ElementWith, TextWith } from './pluginNodeTypes';
 import type {
   InferPluginNodeTypeProvider,
   InferPluginSchema,
@@ -166,6 +168,7 @@ type ErasedPluginOn = Record<
 type ErasedPluginRender = {
   attributes?: unknown;
   contentAttributes?: DecorationAttributes | null;
+  domSpec?: ((context: any) => DOMElementSpec | DOMLeafSpec | null) | null;
   mark?: Readonly<{
     leafAttributes?: unknown;
     leafComponent?: NodeComponent | null;
@@ -356,6 +359,39 @@ type LeafStaticProps<
       props: BaseRenderNodeProps<C> & StaticRenderLeafProps
     ) => UnknownObject | undefined)
   | UnknownObject;
+
+type PluginDOMSpec<
+  C extends AnyBasePluginDefinition = BasePluginDefinition,
+  TEditor = Editor,
+> =
+  ResolvePluginSchemaForRead<C> extends Readonly<{ mark: unknown }>
+    ? {
+        bivarianceHack(
+          context: Readonly<{ leaf: TextWith<C> }>
+        ): DOMLeafSpec | null;
+      }['bivarianceHack']
+    : ResolvePluginSchemaForRead<C> extends Readonly<{ element: unknown }>
+      ? {
+          bivarianceHack(
+            context: Readonly<{
+              editor: TEditor;
+              element: ElementWith<C>;
+              isInline: boolean;
+              isVoid: boolean;
+            }>
+          ): DOMElementSpec | null;
+        }['bivarianceHack']
+      : {
+          bivarianceHack(
+            context: Readonly<{
+              editor: TEditor;
+              element: ElementWith<C>;
+              isInline: boolean;
+              isVoid: boolean;
+              leaf: TextWith<C>;
+            }>
+          ): DOMElementSpec | DOMLeafSpec | null;
+        }['bivarianceHack'];
 
 type NodeStaticProps<
   C extends AnyBasePluginDefinition = BasePluginDefinition,
@@ -890,6 +926,11 @@ type BasePluginAuthorFields<
        * to clear inherited configuration; use slots for actual structure.
        */
       contentAttributes?: DecorationAttributes;
+      /**
+       * Pure declarative DOM specification used by BlockFlow, React fallback,
+       * and `EditorStatic` when no function `component` is set.
+       */
+      domSpec?: PluginDOMSpec<WithAnyName<C>>;
       /** Configures rendering for a schema mark. */
       mark?:
         | Readonly<{

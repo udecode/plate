@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-declarative-dom-spec",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-declarative-dom-spec.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add declarative domSpec descriptors to passive editor node components",
+  "targets": [
+    {
+      "name": "paragraph",
+      "files": ["apps/www/src/registry/components/editor/paragraph.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "heading",
+      "files": ["apps/www/src/registry/components/editor/heading.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "blockquote",
+      "files": ["apps/www/src/registry/components/editor/blockquote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "highlight",
+      "files": ["apps/www/src/registry/components/editor/highlight.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "block-list",
+      "files": ["apps/www/src/registry/components/editor/block-list.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-paragraph-declarative-domspec-descriptors-passive-3b116deb",
+      "kind": "behavior",
+      "summary": "Add declarative domSpec descriptors to passive editor node components",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "paragraph",
+        "heading",
+        "blockquote",
+        "highlight",
+        "block-list",
+        "table"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-declarative-dom-spec",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

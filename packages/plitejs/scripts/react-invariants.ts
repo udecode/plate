@@ -1263,20 +1263,11 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
       const recordFallback = () => {
         harnessState.fellBackCount += 1;
       };
-      const renderVirtualizedElement = ({
-        attributes,
-        children,
-        element,
-      }: {
-        attributes: Record<string, unknown>;
-        children: React.ReactNode;
-        element: { type?: string };
-      }) =>
-        React.createElement(
-          element.type === 'blockquote' ? 'blockquote' : 'div',
-          attributes,
-          children
-        );
+      const virtualizedDomSpec = {
+        element: (element: { type?: string }) => ({
+          tag: element.type === 'blockquote' ? 'blockquote' : 'div',
+        }),
+      };
 
       const rootRef: React.RefObject<HTMLDivElement | null> = { current: null };
       let rootChangeHandler: ((node: HTMLDivElement | null) => void) | null =
@@ -1328,11 +1319,11 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           'div',
           { 'data-editor-virtualized': 'true', ref: setRootEl },
           React.createElement(EditableBlockFlow, {
+            domSpec: virtualizedDomSpec,
             editableRootRef: rootRef,
             foldedContinuationKeys: new Set(),
             onFallbackToReact: recordFallback,
             registerRootChange,
-            renderElement: renderVirtualizedElement,
             renderReactBlock: (nodeKey) =>
               React.createElement(
                 'span',

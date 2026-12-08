@@ -33,3 +33,27 @@ export function HeadingElement(
     </EditorElement>
   );
 }
+
+const HEADING_DOM_SPECS = Object.freeze({
+  1: Object.freeze({ className: headingVariants({ level: 1 }), tag: 'h1' }),
+  2: Object.freeze({ className: headingVariants({ level: 2 }), tag: 'h2' }),
+  3: Object.freeze({ className: headingVariants({ level: 3 }), tag: 'h3' }),
+  4: Object.freeze({ className: headingVariants({ level: 4 }), tag: 'h4' }),
+  5: Object.freeze({ className: headingVariants({ level: 5 }), tag: 'h5' }),
+  6: Object.freeze({ className: headingVariants({ level: 6 }), tag: 'h6' }),
+}) as Readonly<Record<number, Readonly<{ className: string; tag: string }>>>;
+
+HeadingElement.domSpec = ({
+  element,
+}: {
+  element: EditorElementProps<typeof HeadingPlugin>['element'];
+}) => {
+  const level = element.level ?? 1;
+
+  return (
+    HEADING_DOM_SPECS[level] ?? {
+      className: headingVariants({ level }),
+      tag: `h${level}`,
+    }
+  );
+};

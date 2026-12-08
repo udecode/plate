@@ -56,6 +56,8 @@ export class DOMSyncMutationOwnership {
 
   private connected = false;
 
+  private hostCommitPauseDepth = 0;
+
   private markingPauseDepth = 0;
 
   private readonly pendingTokens = new Set<DOMSyncMutationToken>();
@@ -101,6 +103,13 @@ export class DOMSyncMutationOwnership {
       this.connected = false;
       connectedOwnerCount -= 1;
       if (this.markingPauseDepth > 0) pausedOwnerCount -= 1;
+    }
+    if (this.hostCommitPauseDepth > 0) {
+      this.markingPauseDepth = Math.max(
+        0,
+        this.markingPauseDepth - this.hostCommitPauseDepth
+      );
+      this.hostCommitPauseDepth = 0;
     }
     this.unregisterRoot();
     this.clear();
@@ -153,6 +162,24 @@ export class DOMSyncMutationOwnership {
     this.root = root;
     if (this.connected && root) {
       DOM_SYNC_MUTATION_OWNER_BY_ROOT.set(root, this);
+    }
+  }
+
+  pauseForHostCommit() {
+    const wasPaused = this.markingPauseDepth > 0;
+
+    this.hostCommitPauseDepth += 1;
+    this.markingPauseDepth += 1;
+    if (!wasPaused && this.connected) pausedOwnerCount += 1;
+  }
+
+  resumeAfterHostCommit() {
+    if (this.hostCommitPauseDepth === 0) return;
+
+    this.hostCommitPauseDepth -= 1;
+    this.markingPauseDepth = Math.max(0, this.markingPauseDepth - 1);
+    if (this.markingPauseDepth === 0 && this.connected) {
+      pausedOwnerCount -= 1;
     }
   }
 

@@ -1,9 +1,11 @@
 import React from 'react';
 
+import type { DOMLeafSpec } from '../../facade';
 import {
   getCompiledPlateModelBinding,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
+import { isValidDOMLeafSpec } from '../../internal/plugin/domSpec.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import {
   isMarkActive,
@@ -11,6 +13,7 @@ import {
 } from '../../internal/plugin/mergeNodeAttributes.internal';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { RenderLeafProps } from '../../lib';
+import { renderDOMLeafSpecTagsToReact } from '../../static/utils/domSpecReact.internal';
 import { type EditorNodeProps, EditorLeaf } from '../components/plate-nodes';
 import type { Editor } from '../editor/Editor';
 import { useOptionalEditorContext } from '../internal/plite-components';
@@ -44,7 +47,7 @@ const getSimpleLeafAttributes = (
 export const pluginRenderLeaf = (
   modelEditor: Editor,
   plugin: AnyResolvedPlugin,
-  options: { assumeActive?: boolean } = {}
+  options: { assumeActive?: boolean; omitLeafHostProps?: boolean } = {}
 ): RenderLeaf =>
   function RenderLeaf(props) {
     const editor = useOptionalEditorContext() ?? modelEditor;
@@ -66,6 +69,7 @@ export const pluginRenderLeaf = (
     if (options.assumeActive || (leafKey && isMarkActive(leaf, leafKey))) {
       const canUseSimpleLeaf =
         !Component &&
+        !plugin.render.domSpec &&
         getPlateRuntime(editor).pluginCache.inject.nodeProps.text.length ===
           0 &&
         !plugin.render.attributes;
@@ -108,6 +112,56 @@ export const pluginRenderLeaf = (
             </Tag>
           </>
         );
+      }
+
+      if (!Component && typeof plugin.render.domSpec === 'function') {
+        const rawSpec = plugin.render.domSpec({ leaf }) as DOMLeafSpec | null;
+
+        if (rawSpec && isValidDOMLeafSpec(rawSpec)) {
+          const ctxProps = getRenderNodeProps({
+            editor,
+            plugin,
+            props: props as any,
+            readOnly,
+          });
+          const showBoundarySpacers =
+            plugin.rules.selection?.affinity === 'hard' &&
+            isActiveHardAffinityBoundary(editor, props.path);
+          const rendered = renderDOMLeafSpecTagsToReact({
+            attributes: ctxProps.attributes,
+            children: showBoundarySpacers ? (
+              <>
+                {children}
+                <span
+                  contentEditable={false}
+                  style={HARD_AFFINITY_SPACER_STYLE}
+                >
+                  {HARD_AFFINITY_SPACE}
+                </span>
+              </>
+            ) : (
+              children
+            ),
+            omitLeafHostProps: options.omitLeafHostProps,
+            spec: rawSpec,
+          });
+
+          if (showBoundarySpacers) {
+            return (
+              <>
+                <span
+                  contentEditable={false}
+                  style={HARD_AFFINITY_SPACER_STYLE}
+                >
+                  {HARD_AFFINITY_SPACE}
+                </span>
+                {rendered}
+              </>
+            );
+          }
+
+          return <>{rendered}</>;
+        }
       }
 
       const Leaf = Component ?? EditorLeaf;

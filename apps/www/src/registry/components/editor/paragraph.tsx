@@ -17,3 +17,10 @@ export function ParagraphElement(
     </EditorElement>
   );
 }
+
+const PARAGRAPH_DOM_SPEC = Object.freeze({
+  className: 'm-0 px-0 py-1',
+  tag: 'div',
+});
+
+ParagraphElement.domSpec = () => PARAGRAPH_DOM_SPEC;

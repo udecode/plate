@@ -266,39 +266,71 @@ function ListNumberWriter() {
   return null;
 }
 
+const wrapListNodeChildren: import('../../plugin/PlatePlugin').RenderNodeWrapper<
+  typeof BaseListPlugin
+> = (props) => {
+  const { listStyle, listType } = props.element;
+
+  if (!listType) return undefined;
+
+  return function ListNodeChildrenWrapper(innerProps) {
+    const numbered = listType === 'numbered';
+    const List = numbered ? 'ol' : 'ul';
+    const marker = innerProps.editor
+      .plugin(ListPlugin)
+      .read.marker(innerProps.element);
+    const ordinal = numbered ? marker?.ordinal : undefined;
+
+    return (
+      <List
+        data-list-marker={marker?.label}
+        style={{
+          listStyleType:
+            marker?.cssStyle ??
+            (numbered && ordinal === undefined
+              ? 'none'
+              : (listStyle ?? (numbered ? 'decimal' : 'disc'))),
+        }}
+        start={ordinal}
+      >
+        <li>{innerProps.children}</li>
+      </List>
+    );
+  };
+};
+
+wrapListNodeChildren.domSpec = ({ editor, element }) => {
+  const { listStyle, listType } = element;
+
+  if (!listType) return [];
+
+  const numbered = listType === 'numbered';
+  const marker = editor.plugin(ListPlugin).read.marker(element);
+  const ordinal = numbered ? marker?.ordinal : undefined;
+
+  return [
+    {
+      attrs: {
+        'data-list-marker': marker?.label,
+        start: ordinal,
+      },
+      style: {
+        listStyleType:
+          marker?.cssStyle ??
+          (numbered && ordinal === undefined
+            ? 'none'
+            : (listStyle ?? (numbered ? 'decimal' : 'disc'))),
+      },
+      tag: numbered ? 'ol' : 'ul',
+    },
+    { tag: 'li' },
+  ];
+};
+
 /** Enables support for indented lists with React-specific features. */
 export const ListPlugin = toReactPlugin(BaseListPlugin, {
   slots: {
     afterEditable: ListNumberWriter,
-    wrapNodeChildren: (props) => {
-      const { listStyle, listType } = props.element;
-
-      if (!listType) return undefined;
-
-      return (innerProps) => {
-        const numbered = listType === 'numbered';
-        const List = numbered ? 'ol' : 'ul';
-        const marker = innerProps.editor
-          .plugin(ListPlugin)
-          .read.marker(innerProps.element);
-        const ordinal = numbered ? marker?.ordinal : undefined;
-
-        return (
-          <List
-            data-list-marker={marker?.label}
-            style={{
-              listStyleType:
-                marker?.cssStyle ??
-                (numbered && ordinal === undefined
-                  ? 'none'
-                  : (listStyle ?? (numbered ? 'decimal' : 'disc'))),
-            }}
-            start={ordinal}
-          >
-            <li>{innerProps.children}</li>
-          </List>
-        );
-      };
-    },
+    wrapNodeChildren: wrapListNodeChildren,
   },
 });

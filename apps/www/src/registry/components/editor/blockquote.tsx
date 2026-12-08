@@ -17,3 +17,10 @@ export function BlockquoteElement(
     />
   );
 }
+
+const BLOCKQUOTE_DOM_SPEC = Object.freeze({
+  className: 'my-1 border-s-2 ps-6 italic',
+  tag: 'blockquote',
+});
+
+BlockquoteElement.domSpec = () => BLOCKQUOTE_DOM_SPEC;

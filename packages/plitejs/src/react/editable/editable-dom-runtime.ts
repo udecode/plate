@@ -1597,11 +1597,15 @@ export class EditableDOMRuntime {
 
   prepareImperativeRootCommit() {
     this.importUnreadPressCaret();
+    this.rootRuntime.prepareHostCommit();
   }
 
-  completeImperativeRootCommit() {
-    this.compositionLease.completeRender();
-    IS_NODE_MAP_DIRTY.set(this.editorValue, false);
+  completeImperativeRootCommit(handledWithoutReact = true) {
+    this.rootRuntime.completeHostCommit();
+    if (handledWithoutReact) {
+      this.compositionLease.completeRender();
+      IS_NODE_MAP_DIRTY.set(this.editorValue, false);
+    }
   }
 
   claimReactCommit() {

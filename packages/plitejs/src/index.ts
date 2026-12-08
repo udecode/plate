@@ -91,6 +91,13 @@ export {
 } from './core/canonical-digest';
 export { DocumentChange } from './core/document-change';
 export type {
+  DOMElementSpec,
+  DOMLeafSpec,
+  DOMLeafTagSpec,
+  DOMSpecAttributeValue,
+  DOMWrapperSpec,
+} from './core/dom-spec';
+export type {
   DocumentChangeJson,
   JsonEditorValue,
   JsonNode,

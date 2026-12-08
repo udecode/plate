@@ -14,3 +14,11 @@ export function HighlightLeaf(props: EditorLeafProps<typeof HighlightPlugin>) {
     </EditorLeaf>
   );
 }
+
+const HIGHLIGHT_DOM_SPEC = Object.freeze({
+  tags: Object.freeze([
+    Object.freeze({ className: 'bg-highlight/30 text-inherit', tag: 'mark' }),
+  ]),
+});
+
+HighlightLeaf.domSpec = () => HIGHLIGHT_DOM_SPEC;

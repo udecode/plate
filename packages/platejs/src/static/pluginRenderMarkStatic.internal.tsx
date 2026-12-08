@@ -1,11 +1,13 @@
 import React from 'react';
 
+import type { DOMLeafSpec } from '../facade';
 import { failInvariant } from '../internal/failInvariant';
 import {
   getCompiledPlateModelBinding,
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../internal/plugin/compilePlateModel';
+import { isValidDOMLeafSpec } from '../internal/plugin/domSpec.internal';
 import { isEditOnly } from '../internal/plugin/isEditOnlyDisabled';
 import {
   isMarkActive,
@@ -22,7 +24,14 @@ import type {
 import { createPluginContext } from '../lib/plugin/createPluginContext.internal';
 import type { RenderTextProps } from '../lib/types/RenderTextProps';
 import { EditorLeaf, EditorText } from './components';
-import { getStaticMarkComponent } from './internal/staticPresentation';
+import {
+  getStaticDomSpec,
+  getStaticMarkComponent,
+} from './internal/staticPresentation';
+import {
+  getDOMLeafHostReactProps,
+  renderDOMLeafSpecTagsToReact,
+} from './utils/domSpecReact.internal';
 import { getRenderNodeStaticProps } from './utils/getRenderNodeStaticProps.internal';
 
 export type PliteRenderLeaf = (
@@ -43,7 +52,8 @@ type StaticMarkRenderProps = Record<string, unknown> & {
 const pluginRenderMarkStatic = (
   editor: Editor,
   plugin: AnyBasePluginPortal | AnyPluginBase,
-  placement: StaticMarkPlacement
+  placement: StaticMarkPlacement,
+  omitLeafHostProps = false
 ) => {
   const Fallback = (placement === 'leaf'
     ? EditorLeaf
@@ -69,6 +79,25 @@ const pluginRenderMarkStatic = (
         plugin,
         props,
       }) as Record<string, unknown>;
+
+      if (!Component && placement === 'leaf') {
+        const staticDomSpec = getStaticDomSpec(editor, plugin);
+        const rawSpec = staticDomSpec
+          ? (staticDomSpec({ leaf: node }) as DOMLeafSpec | null)
+          : null;
+
+        if (rawSpec && isValidDOMLeafSpec(rawSpec)) {
+          return renderDOMLeafSpecTagsToReact({
+            attributes: ctxProps.attributes as
+              | Record<string, unknown>
+              | undefined,
+            children,
+            omitLeafHostProps,
+            spec: rawSpec,
+          });
+        }
+      }
+
       const defaultProps =
         typeof component === 'string' ? { as: component } : {};
 
@@ -101,6 +130,7 @@ const pipeRenderMarkStatic = (
     : EditorText) as unknown as StaticMarkComponent;
   const renderMarks: Array<(props: StaticMarkRenderProps) => React.ReactNode> =
     [];
+  const domSpecLeafEntries: Array<{ key: string; plugin: AnyBasePlugin }> = [];
   const markAttributeEntries: Array<{ key: string; plugin: AnyBasePlugin }> =
     [];
 
@@ -110,7 +140,14 @@ const pipeRenderMarkStatic = (
       failInvariant('Expected value to be defined');
 
     if (plugin) {
-      renderMarks.push(pluginRenderMarkStatic(editor, plugin, placement));
+      const key = getCompiledPlateModelBinding(editor, plugin)?.propertyKey;
+
+      renderMarks.push(
+        pluginRenderMarkStatic(editor, plugin, placement, placement === 'leaf')
+      );
+      if (placement === 'leaf' && key) {
+        domSpecLeafEntries.push({ key, plugin });
+      }
     }
   });
 
@@ -140,6 +177,29 @@ const pipeRenderMarkStatic = (
 
       if (newChildren !== undefined) {
         children = newChildren;
+      }
+    });
+
+    domSpecLeafEntries.forEach(({ key, plugin }) => {
+      if (!isMarkActive(node, key) || isEditOnly(true, plugin, 'render')) {
+        return;
+      }
+      const component = getStaticMarkComponent(editor, plugin, 'leaf');
+
+      if (component && typeof component !== 'string') return;
+      const staticDomSpec = getStaticDomSpec(editor, plugin);
+      const rawSpec = staticDomSpec
+        ? (staticDomSpec({ leaf: node }) as DOMLeafSpec | null)
+        : null;
+
+      if (!rawSpec || !isValidDOMLeafSpec(rawSpec)) return;
+      const leafHostProps = getDOMLeafHostReactProps(rawSpec);
+
+      if (leafHostProps) {
+        attributes = mergeNodeAttributes(
+          attributes as Record<string, unknown>,
+          leafHostProps
+        );
       }
     });
 

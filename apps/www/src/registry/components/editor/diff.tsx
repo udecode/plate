@@ -1649,6 +1649,7 @@ const useFoldLayout = (
   }>
 ) => {
   const optionsRef = React.useRef(options);
+  const layoutRef = React.useRef<(() => void) | null>(null);
   const [rects, setRects] = React.useState<readonly FoldRect[]>([]);
   const { contextBlocks, expanded, layoutKey } = options;
 
@@ -1675,10 +1676,14 @@ const useFoldLayout = (
       onFoldRuns(runs);
     };
 
+    layoutRef.current = layout;
     layout();
 
     if (typeof ResizeObserver === 'undefined') {
-      return () => resetBlocks(contents);
+      return () => {
+        layoutRef.current = null;
+        resetBlocks(contents);
+      };
     }
 
     // Relaying out in the next frame keeps the height change it causes out of
@@ -1700,10 +1705,15 @@ const useFoldLayout = (
     }
 
     return () => {
+      layoutRef.current = null;
       cancelAnimationFrame(frame);
       observer.disconnect();
       resetBlocks(contents);
     };
+  }, [contextBlocks, expanded, layoutKey]);
+
+  React.useEffect(() => {
+    layoutRef.current?.();
   }, [contextBlocks, expanded, layoutKey]);
 
   return rects;
@@ -2386,133 +2396,129 @@ export function DocumentDiff({
   }> | null>(null);
 
   const importedIds = result?.importedIds;
-  // Collects hunks once the unified or split content is in the DOM, keeping
-  // the active hunk when only the view mode changed.
-  const hunkContainerRef = React.useCallback(
-    (container: HTMLDivElement | null) => {
-      const split = container?.hasAttribute('data-split-diff')
-        ? container
-        : null;
+  const [hunkRoot, setHunkRoot] = React.useState<HTMLDivElement | null>(null);
+  const hunkContainerRef = setHunkRoot;
 
-      const mapInlineHunkIds = (
-        hunkContainer: HTMLDivElement,
-        groups: HTMLElement[][],
-        activeComparison: Comparison,
-        previewEditor: Editor | null
-      ): Array<string | null> => {
-        const changesByBlockId = new Map<string, string[]>();
+  // Collects hunks after child island portals commit, keeping the active hunk
+  // when only the view mode changed.
+  React.useEffect(() => {
+    const container = hunkRoot;
+    const split = container?.hasAttribute('data-split-diff') ? container : null;
 
-        for (const pane of diffPanes) {
-          const snapshotChildren = activeComparison[pane].document.children;
-          const { topLevel } = splitPaintOf(
-            snapshotChildren,
-            activeComparison,
-            pane
-          );
+    const mapInlineHunkIds = (
+      hunkContainer: HTMLDivElement,
+      groups: HTMLElement[][],
+      activeComparison: Comparison,
+      previewEditor: Editor | null
+    ): Array<string | null> => {
+      const changesByBlockId = new Map<string, string[]>();
 
-          for (const change of activeComparison.changes) {
-            const spans = change[pane];
+      for (const pane of diffPanes) {
+        const snapshotChildren = activeComparison[pane].document.children;
+        const { topLevel } = splitPaintOf(
+          snapshotChildren,
+          activeComparison,
+          pane
+        );
 
-            for (const block of topLevel) {
-              if (!block.id) continue;
-              const [from, to] = block.span;
+        for (const change of activeComparison.changes) {
+          const spans = change[pane];
 
-              if (
-                spans.some(
-                  (span) =>
-                    span.root === null && span.from < to && from < span.to
-                )
-              ) {
-                const list = changesByBlockId.get(block.id);
+          for (const block of topLevel) {
+            if (!block.id) continue;
+            const [from, to] = block.span;
 
-                if (list) {
-                  if (!list.includes(change.id)) list.push(change.id);
-                } else {
-                  changesByBlockId.set(block.id, [change.id]);
-                }
+            if (
+              spans.some(
+                (span) => span.root === null && span.from < to && from < span.to
+              )
+            ) {
+              const list = changesByBlockId.get(block.id);
+
+              if (list) {
+                if (!list.includes(change.id)) list.push(change.id);
+              } else {
+                changesByBlockId.set(block.id, [change.id]);
               }
             }
           }
         }
-
-        const domBlocks = topLevelBlocksOf(hunkContainer);
-        const editorChildren = previewEditor?.read.children() ?? [];
-        const seenPerBlock = new Map<string, number>();
-
-        return groups.map((group, index) => {
-          const first = group[0];
-          const blockElement = domBlocks.find(
-            (block) => block === first || block.contains(first)
-          );
-          const blockIndex = blockElement
-            ? domBlocks.indexOf(blockElement)
-            : -1;
-          const node =
-            blockIndex >= 0
-              ? (editorChildren[blockIndex] as PaintedNode | undefined)
-              : undefined;
-          const blockId = typeof node?.id === 'string' ? node.id : null;
-          const matches = blockId ? changesByBlockId.get(blockId) : undefined;
-
-          if (blockId && matches && matches.length > 0) {
-            const offset = seenPerBlock.get(blockId) ?? 0;
-
-            seenPerBlock.set(blockId, offset + 1);
-            return matches[Math.min(offset, matches.length - 1)] ?? null;
-          }
-
-          return (
-            activeComparison.changes[
-              Math.min(index, activeComparison.changes.length - 1)
-            ]?.id ?? null
-          );
-        });
-      };
-
-      const collected =
-        container && importedIds && comparison
-          ? split
-            ? collectSplitHunks(split, comparison)
-            : (() => {
-                const inlineGroups = collectInlineHunks(container, importedIds);
-                const inlineIds = mapInlineHunkIds(
-                  container,
-                  inlineGroups,
-                  comparison,
-                  committedEditor
-                );
-
-                return inlineGroups.map((group, index) => ({
-                  id: inlineIds[index] ?? null,
-                  panes: [group],
-                }));
-              })()
-          : [];
-
-      hunksRef.current = collected.map(({ panes }) => panes);
-
-      if (container && importedIds) {
-        const count = hunksRef.current.length;
-
-        setHunks((current) =>
-          count > 0
-            ? {
-                active:
-                  current?.importedIds === importedIds && current.active < count
-                    ? current.active
-                    : 0,
-                count,
-                ids: collected.map(({ id }) => id),
-                importedIds,
-              }
-            : null
-        );
-      } else if (container) {
-        setHunks(null);
       }
-    },
-    [committedEditor, comparison, importedIds]
-  );
+
+      const domBlocks = topLevelBlocksOf(hunkContainer);
+      const editorChildren = previewEditor?.read.children() ?? [];
+      const seenPerBlock = new Map<string, number>();
+
+      return groups.map((group, index) => {
+        const first = group[0];
+        const blockElement = domBlocks.find(
+          (block) => block === first || block.contains(first)
+        );
+        const blockIndex = blockElement ? domBlocks.indexOf(blockElement) : -1;
+        const node =
+          blockIndex >= 0
+            ? (editorChildren[blockIndex] as PaintedNode | undefined)
+            : undefined;
+        const blockId = typeof node?.id === 'string' ? node.id : null;
+        const matches = blockId ? changesByBlockId.get(blockId) : undefined;
+
+        if (blockId && matches && matches.length > 0) {
+          const offset = seenPerBlock.get(blockId) ?? 0;
+
+          seenPerBlock.set(blockId, offset + 1);
+          return matches[Math.min(offset, matches.length - 1)] ?? null;
+        }
+
+        return (
+          activeComparison.changes[
+            Math.min(index, activeComparison.changes.length - 1)
+          ]?.id ?? null
+        );
+      });
+    };
+
+    const collected =
+      container && importedIds && comparison
+        ? split
+          ? collectSplitHunks(split, comparison)
+          : (() => {
+              const inlineGroups = collectInlineHunks(container, importedIds);
+              const inlineIds = mapInlineHunkIds(
+                container,
+                inlineGroups,
+                comparison,
+                committedEditor
+              );
+
+              return inlineGroups.map((group, index) => ({
+                id: inlineIds[index] ?? null,
+                panes: [group],
+              }));
+            })()
+        : [];
+
+    hunksRef.current = collected.map(({ panes }) => panes);
+
+    if (container && importedIds) {
+      const count = hunksRef.current.length;
+
+      setHunks((current) =>
+        count > 0
+          ? {
+              active:
+                current?.importedIds === importedIds && current.active < count
+                  ? current.active
+                  : 0,
+              count,
+              ids: collected.map(({ id }) => id),
+              importedIds,
+            }
+          : null
+      );
+    } else if (container) {
+      setHunks(null);
+    }
+  }, [committedEditor, comparison, hunkRoot, importedIds]);
 
   React.useEffect(() => {
     hunksRef.current.forEach((hunk, index) => {
@@ -2610,7 +2616,7 @@ export function DocumentDiff({
     contents: () => (unifiedRef.current ? [unifiedRef.current] : null),
     contextBlocks: context,
     expanded,
-    layoutKey: isSplit ? null : (committedEditor ?? null),
+    layoutKey: isSplit ? null : (hunkRoot ?? committedEditor ?? null),
     onFoldRuns: reportFoldRuns,
     rowsOf: unifiedRowsOf,
   });

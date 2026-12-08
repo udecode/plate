@@ -439,6 +439,9 @@ export const BaseKbdPlugin = definePlugin(PLUGINS.kbd, {
   rules: { selection: { affinity: 'hard' } },
 });
 
+const SUB_LEAF_DOM_SPEC = Object.freeze({ tags: Object.freeze(['sub']) });
+const SUP_LEAF_DOM_SPEC = Object.freeze({ tags: Object.freeze(['sup']) });
+
 /** Enables subscript and superscript through one enum-valued mark. */
 export const BaseScriptPlugin = definePlugin(PLUGINS.script, {
   schema: {
@@ -476,6 +479,10 @@ export const BaseScriptPlugin = definePlugin(PLUGINS.script, {
         { tag: 'sup', value: 'sup' },
       ],
     }),
+  render: {
+    domSpec: ({ leaf }) =>
+      leaf.script === 'sub' ? SUB_LEAF_DOM_SPEC : SUP_LEAF_DOM_SPEC,
+  },
   rules: { selection: { affinity: 'directional' } },
 });
 

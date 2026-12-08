@@ -1,11 +1,7 @@
 import React from 'react';
 
-import {
-  type Element,
-  type NodeKey,
-  type Path,
-  setElementFactoryRendererCapability,
-} from '../../facade';
+import type { DOMElementSpec, Element, NodeKey, Path } from '../../facade';
+import { setElementFactoryRendererCapability } from '../../facade';
 import { mergePlateRenderedAttributes } from '../../internal/mergePlateRenderedAttributes';
 import {
   getCompiledPlateModelBinding,
@@ -17,20 +13,22 @@ import {
   getDefaultElementTag,
   isHtmlVoidElementTag,
 } from '../../internal/plugin/defaultElementTag';
+import { isValidDOMElementSpec } from '../../internal/plugin/domSpec.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import {
   finalizeNodeAttributes,
   mergeNodeAttributes,
 } from '../../internal/plugin/mergeNodeAttributes.internal';
 import { pipeInjectNodeProps } from '../../internal/plugin/pipeInjectNodeProps';
-import { pluginInjectNodeProps } from '../../internal/plugin/pluginInjectNodeProps';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { RenderElementProps } from '../../lib';
+import { applyDOMElementSpecToReact } from '../../static/utils/domSpecReact.internal';
 import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRoots.internal';
 import { EditorElement } from '../components';
 import type { Editor } from '../editor/Editor';
 import {
   BlockRedrawContext,
+  subscribeAllBlockRedraws,
   useBlockRedraw,
   useRedrawWithBlock,
 } from '../internal/block-redraws';
@@ -46,19 +44,16 @@ import { createPluginContext } from '../plugin/createPluginContext.internal';
 import type { AnyResolvedPlugin } from '../plugin/PlatePlugin';
 import { getRenderNodeProps } from './getRenderNodeProps.internal';
 import {
-  extractPlainElementAttributes,
-  isCandidatePurePlateComponent,
-  isCandidatePureWrapFactory,
-  probePlateElementComponent,
-  probePlateWrapNodeChildren,
-  type ProbedElementTemplate,
-} from './nativeTemplateProbe.internal';
-import {
   AfterNodeChildren,
   getResolvedRenderSlots,
   materializePluginContext,
   PluginElementContent,
 } from './pluginRenderElement.internal';
+import {
+  createPlateElementDomSpecResolver,
+  type ElementSpecEntry,
+  subscribeHardAffinityBoundaryChanges,
+} from './resolveDomSpec.internal';
 
 type InternalRenderElement = (props: RenderElementProps) => React.ReactNode;
 
@@ -171,20 +166,50 @@ function FastElementWithPath({
     injectedAttributes,
     renderedAttributes
   );
-  const tag =
+  const fallbackTag =
     !isRenderEditOnly && typeof plugin.component === 'string'
       ? plugin.component
       : getDefaultElementTag(mergedAttributes);
+  const domSpecResult =
+    !isRenderEditOnly && typeof plugin.render.domSpec === 'function'
+      ? (plugin.render.domSpec({
+          editor,
+          element,
+          isInline: Boolean(
+            (mergedAttributes as { 'data-editor-inline'?: boolean })[
+              'data-editor-inline'
+            ]
+          ),
+          isVoid: Boolean(
+            (mergedAttributes as { 'data-editor-void'?: boolean })[
+              'data-editor-void'
+            ]
+          ),
+        }) as DOMElementSpec | null)
+      : null;
+  const resolved =
+    domSpecResult && isValidDOMElementSpec(domSpecResult)
+      ? applyDOMElementSpecToReact({
+          attributes: mergedAttributes,
+          children,
+          fallbackTag,
+          spec: domSpecResult,
+        })
+      : {
+          attributes: mergedAttributes,
+          children,
+          tag: fallbackTag,
+        };
 
   const rendered = wrap(
     <EditorElement
       {...pluginContext}
-      as={tag}
-      attributes={mergedAttributes}
+      as={resolved.tag}
+      attributes={resolved.attributes}
       element={element}
       slots={slots}
     >
-      {children}
+      {resolved.children}
       {isRenderEditOnly
         ? renderFallbackContentRoots(editor, element, slots)
         : null}
@@ -325,24 +350,54 @@ function FastIntrinsicElement({
   const fallbackRoots = isRenderEditOnly
     ? renderFallbackContentRoots(editor, element, slots)
     : null;
-  const effectiveTag: keyof HTMLElementTagNameMap = isRenderEditOnly
-    ? getDefaultElementTag(mergedAttributes)
-    : Tag;
-  const effectiveIsVoidTag = isRenderEditOnly ? false : isVoidTag;
   const isInline = Boolean(
     (mergedAttributes as { 'data-editor-inline'?: boolean })[
       'data-editor-inline'
     ]
   );
+  const isVoid = Boolean(
+    (mergedAttributes as { 'data-editor-void'?: boolean })['data-editor-void']
+  );
+  const baseTag: keyof HTMLElementTagNameMap = isRenderEditOnly
+    ? getDefaultElementTag(mergedAttributes)
+    : Tag;
+  const domSpecResult =
+    !isRenderEditOnly && typeof plugin.render.domSpec === 'function'
+      ? (plugin.render.domSpec({
+          editor,
+          element,
+          isInline,
+          isVoid,
+        }) as DOMElementSpec | null)
+      : null;
+  const resolvedSpec =
+    domSpecResult && isValidDOMElementSpec(domSpecResult)
+      ? applyDOMElementSpecToReact({
+          attributes: mergedAttributes,
+          children: elementChildren,
+          fallbackTag: baseTag,
+          spec: domSpecResult,
+        })
+      : null;
+  const effectiveTag: keyof HTMLElementTagNameMap =
+    resolvedSpec?.tag ?? baseTag;
+  const effectiveAttributes = (resolvedSpec?.attributes ??
+    mergedAttributes) as typeof mergedAttributes;
+  const effectiveChildren = resolvedSpec?.children ?? elementChildren;
+  const effectiveIsVoidTag = isRenderEditOnly
+    ? false
+    : resolvedSpec
+      ? isHtmlVoidElementTag(effectiveTag)
+      : isVoidTag;
   const fastElementProps: React.HTMLAttributes<HTMLElement> &
     React.RefAttributes<HTMLElement> & { 'data-editor-node': 'element' } = {
-    ...mergedAttributes,
+    ...effectiveAttributes,
     'data-editor-node': 'element',
     style: isInline
-      ? mergedAttributes.style
+      ? effectiveAttributes.style
       : {
           position: 'relative',
-          ...mergedAttributes.style,
+          ...effectiveAttributes.style,
         },
   };
 
@@ -351,16 +406,16 @@ function FastIntrinsicElement({
         'div',
         fastElementProps,
         React.createElement(effectiveTag, { contentEditable: false }),
-        elementChildren
+        effectiveChildren
       )
     : fallbackRoots
       ? React.createElement(
           effectiveTag,
           fastElementProps,
-          elementChildren,
+          effectiveChildren,
           fallbackRoots
         )
-      : React.createElement(effectiveTag, fastElementProps, elementChildren);
+      : React.createElement(effectiveTag, fastElementProps, effectiveChildren);
 
   const wrapped = wrapRenderContext(rendered);
 
@@ -444,26 +499,8 @@ export const pipeRenderElement = (
   const injected = plateRuntime.pluginCache.inject.nodeProps;
   const hasInjected = injected.element.length > 0 || injected.text.length > 0;
 
-  type CachedElementRenderEntry =
-    | Readonly<{
-        fastKind: 'intrinsic';
-        isVoidTag: boolean;
-        plugin: AnyResolvedPlugin;
-        tag: keyof HTMLElementTagNameMap | null;
-      }>
-    | Readonly<{
-        fastKind: 'path';
-        plugin: AnyResolvedPlugin;
-      }>
-    | Readonly<{
-        fastKind: 'plugin';
-        plugin: AnyResolvedPlugin;
-        pluginContext: Record<string, unknown>;
-      }>
-    | null;
-
-  const entryByType = new Map<string, CachedElementRenderEntry>();
-  const resolveElementEntry = (type: string): CachedElementRenderEntry => {
+  const entryByType = new Map<string, ElementSpecEntry>();
+  const resolveElementEntry = (type: string): ElementSpecEntry => {
     const cached = entryByType.get(type);
 
     if (cached !== undefined) return cached;
@@ -494,7 +531,7 @@ export const pipeRenderElement = (
       if (!inset) {
         const tag =
           typeof plugin.component === 'string' ? plugin.component : null;
-        const entry: CachedElementRenderEntry = {
+        const entry: ElementSpecEntry = {
           fastKind: 'intrinsic',
           isVoidTag: tag ? isHtmlVoidElementTag(tag) : false,
           plugin,
@@ -507,7 +544,7 @@ export const pipeRenderElement = (
       }
 
       if (!hasBelowNodeWrappers) {
-        const entry: CachedElementRenderEntry = {
+        const entry: ElementSpecEntry = {
           fastKind: 'path',
           plugin,
         };
@@ -518,7 +555,7 @@ export const pipeRenderElement = (
       }
     }
 
-    const entry: CachedElementRenderEntry = {
+    const entry: ElementSpecEntry = {
       fastKind: 'plugin',
       plugin,
       pluginContext: materializePluginContext(
@@ -595,290 +632,55 @@ export const pipeRenderElement = (
   };
 
   if (!renderElementProp) {
-    const injectElementPlugins = hasInjected
-      ? plateRuntime.pluginCache.inject.nodeProps.element
-          .map(
-            (name) =>
-              getCompiledPlatePlugin(modelEditor, name) as unknown as
-                | AnyResolvedPlugin
-                | undefined
-          )
-          .filter((plugin): plugin is AnyResolvedPlugin => Boolean(plugin))
-      : [];
-    const emptyAttrs: Record<string, unknown> = {};
-    const canAttemptNative = (): boolean => {
-      if (hasNodeWrappers || hasAfterNodeChildren) return false;
-      const paraEntry = resolveElementEntry('paragraph');
+    const hardAffinityLeafKeys: string[] = [];
 
-      if (!paraEntry || paraEntry.fastKind === 'intrinsic') return true;
+    for (const name of plateRuntime.pluginCache.node.leafRenderers) {
+      const plugin = getCompiledPlatePlugin(modelEditor, name);
+      const leafKey = plugin
+        ? getCompiledPlateModelBinding(modelEditor, plugin)?.propertyKey
+        : undefined;
 
-      return (
-        paraEntry.fastKind === 'plugin' &&
-        (paraEntry.plugin.component === undefined ||
-          typeof paraEntry.plugin.component === 'string' ||
-          isCandidatePurePlateComponent(paraEntry.plugin.component))
-      );
-    };
-    const resolveNativeElement = (
-      element: Element,
-      context: Readonly<{
-        editor?: unknown;
-        isInline: boolean;
-        isVoid: boolean;
-      }>
-    ): ProbedElementTemplate | null => {
-      if (context.isVoid || hasNodeWrappers || hasAfterNodeChildren) {
-        return null;
+      if (leafKey && plugin?.rules.selection?.affinity === 'hard') {
+        hardAffinityLeafKeys.push(leafKey);
       }
-      const activeEditor =
-        (context.editor as Editor | undefined) ?? modelEditor;
+    }
 
-      let extraAttributes: Record<string, unknown> | undefined;
-
-      if (hasInjected) {
-        for (const plugin of injectElementPlugins) {
-          const injectedProps = pluginInjectNodeProps(modelEditor, plugin, {
-            attributes: emptyAttrs,
-            element,
-          });
-
-          if (!injectedProps) continue;
-          if (
-            plugin.editOnly === true ||
-            (typeof plugin.editOnly === 'object' &&
-              plugin.editOnly !== null &&
-              plugin.editOnly.inject)
-          ) {
-            return null;
-          }
-          extraAttributes = extraAttributes
-            ? mergeNodeAttributes(
-                extraAttributes,
-                injectedProps as Record<string, unknown>
-              )
-            : { ...(injectedProps as Record<string, unknown>) };
-        }
-      }
-
-      let extraWrapperTags: string[] | undefined;
-      let extraWrapperClassNames: Array<string | undefined> | undefined;
-      let extraWrapperAttrs:
-        | Array<Readonly<Record<string, string>> | undefined>
-        | undefined;
-      let extraWrapperStyles:
-        | Array<
-            Readonly<Record<string, string | number | undefined>> | undefined
-          >
-        | undefined;
-
-      if (hasBelowNodeWrappers) {
-        const belowSlots = getResolvedRenderSlots(modelEditor).wrapNodeChildren;
-
-        for (const slot of belowSlots) {
-          if (
-            slot.plugin.editOnly === true ||
-            (typeof slot.plugin.editOnly === 'object' &&
-              slot.plugin.editOnly !== null &&
-              slot.plugin.editOnly.slots) ||
-            !isCandidatePureWrapFactory(slot.renderBelow)
-          ) {
-            return null;
-          }
-
-          let wrapFn: unknown;
-
-          try {
-            wrapFn = slot.renderBelow({
-              ...(slot.context as any),
-              attributes: extraAttributes ?? emptyAttrs,
-              element,
-            });
-          } catch {
-            return null;
-          }
-
-          if (!wrapFn) continue;
-
-          const probedWrapper = probePlateWrapNodeChildren(wrapFn, {
-            ...(slot.context as any),
-            editor: activeEditor,
-            element,
-          });
-
-          if (!probedWrapper) return null;
-          extraWrapperTags ??= [];
-          extraWrapperClassNames ??= [];
-          extraWrapperAttrs ??= [];
-          extraWrapperStyles ??= [];
-          extraWrapperTags.push(...probedWrapper.wrapperTags);
-          extraWrapperClassNames.push(...probedWrapper.wrapperClassNames);
-          extraWrapperAttrs.push(...probedWrapper.wrapperAttrs);
-          extraWrapperStyles.push(...probedWrapper.wrapperStyles);
-        }
-      }
-
-      const attachExtraWrappers = (
-        base: ProbedElementTemplate
-      ): ProbedElementTemplate => {
-        if (!extraWrapperTags) return base;
-
-        const baseLen = base.wrapperTags?.length ?? 0;
-        const baseTags = base.wrapperTags ? [...base.wrapperTags] : [];
-        const baseCls: Array<string | undefined> = base.wrapperClassNames
-          ? [...base.wrapperClassNames]
-          : new Array(baseLen).fill(undefined);
-        const baseAttrs: Array<Readonly<Record<string, string>> | undefined> =
-          base.wrapperAttrs
-            ? [...base.wrapperAttrs]
-            : new Array(baseLen).fill(undefined);
-        const baseStyles: Array<
-          Readonly<Record<string, string | number | undefined>> | undefined
-        > = base.wrapperStyles
-          ? [...base.wrapperStyles]
-          : new Array(baseLen).fill(undefined);
-
-        return {
-          ...base,
-          wrapperAttrs: [...baseAttrs, ...(extraWrapperAttrs ?? [])],
-          wrapperClassNames: [...baseCls, ...(extraWrapperClassNames ?? [])],
-          wrapperStyles: [...baseStyles, ...(extraWrapperStyles ?? [])],
-          wrapperTags: [...baseTags, ...extraWrapperTags],
-        };
-      };
-
-      const entry = resolveElementEntry(element.type);
-
-      if (!entry) {
-        const plainExtra = extraAttributes
-          ? extractPlainElementAttributes(
-              finalizeNodeAttributes(extraAttributes)
-            )
-          : undefined;
-
-        if (extraAttributes && !plainExtra) return null;
-
-        return attachExtraWrappers({
-          attrs: plainExtra?.attrs,
-          className: plainExtra?.className,
-          style: plainExtra?.style,
-          tag: context.isInline ? 'span' : 'div',
-        });
-      }
-
-      const pluginClass = getPluginNodeClass(entry.plugin.name) || undefined;
-
-      if (
-        entry.plugin.editOnly === true ||
-        (typeof entry.plugin.editOnly === 'object' &&
-          entry.plugin.editOnly !== null &&
-          entry.plugin.editOnly.render)
-      ) {
-        return null;
-      }
-
-      if (entry.fastKind === 'intrinsic') {
-        const tag = entry.tag ?? (context.isInline ? 'span' : 'div');
-
-        if (isHtmlVoidElementTag(tag)) return null;
-        const plainExtra = extraAttributes
-          ? extractPlainElementAttributes(
-              finalizeNodeAttributes(extraAttributes)
-            )
-          : undefined;
-
-        if (extraAttributes && !plainExtra) return null;
-        const mergedClass =
-          pluginClass && plainExtra?.className
-            ? `${pluginClass} ${plainExtra.className}`
-            : (plainExtra?.className ?? pluginClass);
-
-        return attachExtraWrappers({
-          attrs: plainExtra?.attrs,
-          className: mergedClass,
-          style: plainExtra?.style,
-          tag,
-        });
-      }
-      if (
-        entry.fastKind === 'plugin' &&
-        entry.plugin.rules.selection?.affinity !== 'directional'
-      ) {
-        if (entry.plugin.render.attributes) {
-          const renderAttrsSource = entry.plugin.render.attributes;
-          const renderAttrs =
-            typeof renderAttrsSource === 'function'
-              ? renderAttrsSource({
-                  ...(entry.pluginContext as any),
-                  element,
-                })
-              : renderAttrsSource;
-
-          if (renderAttrs && typeof renderAttrs === 'object') {
-            extraAttributes = extraAttributes
-              ? mergeNodeAttributes(
-                  extraAttributes,
-                  renderAttrs as Record<string, unknown>
-                )
-              : { ...(renderAttrs as Record<string, unknown>) };
-          }
-        }
-
-        const finalizedExtra = extraAttributes
-          ? finalizeNodeAttributes(extraAttributes)
-          : undefined;
-
-        if (finalizedExtra && !extractPlainElementAttributes(finalizedExtra)) {
-          return null;
-        }
-
-        if (typeof entry.plugin.component === 'function') {
-          const probed = probePlateElementComponent(
-            entry.plugin.component,
-            element,
-            pluginClass,
-            finalizedExtra
-          );
-
-          return probed ? attachExtraWrappers(probed) : null;
-        }
-        if (
-          entry.plugin.component === undefined ||
-          typeof entry.plugin.component === 'string'
-        ) {
-          const tag =
-            typeof entry.plugin.component === 'string'
-              ? entry.plugin.component
-              : context.isInline
-                ? 'span'
-                : 'div';
-
-          if (isHtmlVoidElementTag(tag)) return null;
-          const plainExtra = finalizedExtra
-            ? extractPlainElementAttributes(finalizedExtra)
-            : undefined;
-          const mergedClass =
-            pluginClass && plainExtra?.className
-              ? `${pluginClass} ${plainExtra.className}`
-              : (plainExtra?.className ?? pluginClass);
-
-          return attachExtraWrappers({
-            attrs: plainExtra?.attrs,
-            className: mergedClass,
-            style: plainExtra?.style,
-            tag,
-          });
-        }
-      }
-
-      return null;
-    };
+    const { canAttempt, resolveElement } = createPlateElementDomSpecResolver({
+      hasAfterNodeChildren,
+      hasBelowNodeWrappers,
+      hasInjected,
+      hasNodeWrappers,
+      modelEditor,
+      resolveElementEntry,
+    });
+    const hasRedrawListeners = hasInjected || hardAffinityLeafKeys.length > 0;
 
     return setElementFactoryRendererCapability(renderDirect, {
-      canAttempt: canAttemptNative,
+      canAttempt,
       getNodeRenderedAttributes: renderedAttributeStore
         ? (nodeKey) => renderedAttributeStore.getNodeSnapshot(nodeKey)
         : undefined,
-      resolveElement: resolveNativeElement,
+      resolveElement,
+      subscribeBlockRedraws: hasRedrawListeners
+        ? (listener) => {
+            const unsubRedraws = hasInjected
+              ? subscribeAllBlockRedraws(modelEditor, listener)
+              : null;
+            const unsubHardAffinity =
+              hardAffinityLeafKeys.length > 0
+                ? subscribeHardAffinityBoundaryChanges(
+                    modelEditor,
+                    hardAffinityLeafKeys,
+                    listener
+                  )
+                : null;
+
+            return () => {
+              unsubRedraws?.();
+              unsubHardAffinity?.();
+            };
+          }
+        : undefined,
       subscribeNodeRenderedAttributes: renderedAttributeStore
         ? (listener) => renderedAttributeStore.subscribeAll(listener)
         : undefined,

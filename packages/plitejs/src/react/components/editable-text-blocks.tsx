@@ -172,7 +172,13 @@ import {
 import {
   EditableBlockFlow,
   canAttemptNativeBlockFlow,
+  type EditorDOMSpec,
 } from './editable-block-flow';
+import {
+  createDOMSpecRenderLeaf,
+  normalizeDOMElementSpec,
+  renderDOMElementSpecToReact,
+} from './editable-block-flow-spec';
 import {
   isEditableTextNode,
   readEditableDescendantBinding,
@@ -1028,6 +1034,8 @@ export type EditorContentProps<
   autoFocus?: boolean;
   className?: string;
   disableDefaultStyles?: boolean;
+  /** Declarative native DOM specs resolved before `renderElement` and `renderLeaf` across SSR, React, and BlockFlow. */
+  domSpec?: EditorDOMSpec<TElement>;
   id?: string;
   ignoreBlankEditableRootClicks?: boolean;
   onDOMBeforeInput?: EditableDOMBeforeInputHandler;
@@ -1108,7 +1116,13 @@ const subscribeNoStructural = () => () => {};
 const getNoStructural = () => false;
 const getZeroSnapshot = () => 0;
 
-const EditableBlockEnvProvider = ({ children }: { children: ReactNode }) => {
+const EditableBlockEnvProvider = ({
+  children,
+  domSpecElement,
+}: {
+  children: ReactNode;
+  domSpecElement?: EditorDOMSpec<any>['element'];
+}) => {
   const editor = useEditorContext();
   const selectorContext = useRequiredEditorSelectorContext();
   const editableRuntime = useEditableDOMRuntime();
@@ -1135,6 +1149,7 @@ const EditableBlockEnvProvider = ({ children }: { children: ReactNode }) => {
     () => ({
       canRenderImperativeTextFlow,
       decorationStore,
+      domSpecElement,
       editableRuntime,
       editor,
       hasStructuralDecorations,
@@ -1144,6 +1159,7 @@ const EditableBlockEnvProvider = ({ children }: { children: ReactNode }) => {
     [
       canRenderImperativeTextFlow,
       decorationStore,
+      domSpecElement,
       editableRuntime,
       editor,
       hasStructuralDecorations,
@@ -1829,6 +1845,41 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     );
   }
 
+  const domSpecElement = env?.domSpecElement;
+  const hasChildRoots =
+    'childRoots' in node &&
+    node.childRoots !== undefined &&
+    node.childRoots !== null;
+
+  if (domSpecElement && !voidNode && !hasChildRoots) {
+    const rawSpec = domSpecElement(node, {
+      editor,
+      isInline: inline,
+      isVoid: false,
+    });
+
+    if (rawSpec !== null) {
+      const normalizedSpec = normalizeDOMElementSpec(rawSpec);
+
+      if (normalizedSpec) {
+        return (
+          <ElementNodeKeyContext
+            key={`${nodeKey}:${ownRenderRevision}`}
+            value={nodeKey}
+          >
+            <ElementContext value={{ element: node, nodeKey, path }}>
+              {renderDOMElementSpecToReact(
+                normalizedSpec,
+                attributes,
+                renderChildren()
+              )}
+            </ElementContext>
+          </ElementNodeKeyContext>
+        );
+      }
+    }
+  }
+
   const nodeRenderElement = renderElement;
 
   if (nodeRenderElement) {
@@ -2274,6 +2325,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
   autoFocus,
   className,
   disableDefaultStyles = false,
+  domSpec,
   id,
   ignoreBlankEditableRootClicks = false,
   onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
@@ -2719,6 +2771,14 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     () => indexContainerBlockDecorations(rootBlockDecorations),
     [rootBlockDecorations]
   );
+  const domSpecLeaf = domSpec?.leaf;
+  const effectiveRenderLeaf = React.useMemo(
+    () =>
+      domSpecLeaf
+        ? createDOMSpecRenderLeaf(domSpecLeaf, renderLeaf)
+        : renderLeaf,
+    [domSpecLeaf, renderLeaf]
+  );
   const descendant = (
     nodeKey: NodeKey,
     topLevelIndex?: number,
@@ -2731,7 +2791,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
       placeholder={placeholderValue}
       placeholderRef={placeholderRef}
       renderElement={renderElement}
-      renderLeaf={renderLeaf}
+      renderLeaf={effectiveRenderLeaf}
       renderPlaceholder={renderPlaceholder}
       renderText={renderText}
       renderVoid={renderVoid}
@@ -2879,6 +2939,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     canRenderImperativeTextFlow &&
     fallbackScope !== nativeScope &&
     canAttemptNativeBlockFlow({
+      domSpec,
       placeholder,
       renderElement,
       renderLeaf,
@@ -2912,17 +2973,17 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
         placeholder={placeholderValue}
         placeholderRef={placeholderRef}
         renderElement={renderElement}
-        renderLeaf={renderLeaf}
+        renderLeaf={effectiveRenderLeaf}
         renderPlaceholder={renderPlaceholder}
         renderText={renderText}
         renderVoid={renderVoid}
       />
     ),
     [
+      effectiveRenderLeaf,
       placeholderRef,
       placeholderValue,
       renderElement,
-      renderLeaf,
       renderPlaceholder,
       renderText,
       renderVoid,
@@ -2931,6 +2992,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
 
   const renderedNodes = useNativeBlockFlow ? (
     <EditableBlockFlow
+      domSpec={domSpec}
       editableRootRef={inactiveSelectionEditableRef}
       foldedContinuationKeys={rootBlockIndex.foldedContinuationKeys}
       itemRole={virtualizedFlowItemRole}
@@ -3101,7 +3163,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
               />
             )}
             <PaginationViewportBridgeContext value={null}>
-              <EditableBlockEnvProvider>
+              <EditableBlockEnvProvider domSpecElement={domSpec?.element}>
                 {renderedNodes}
               </EditableBlockEnvProvider>
             </PaginationViewportBridgeContext>

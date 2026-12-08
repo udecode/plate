@@ -24,6 +24,7 @@ import type { UnknownObject } from '../../lib/types/UnknownObject';
 import { useComposedRef } from '../internal/react-helpers';
 import type { EditableElementSlots } from '../plite-react';
 import type { AnyPluginContext, PluginContext } from '../plugin';
+import { isActiveHardAffinityBoundary } from '../utils/hardAffinityBoundary.internal';
 
 type MergedNodeAttributes = UnknownObject & {
   className?: string;
@@ -340,7 +341,12 @@ export const EditorLeaf = function EditorLeaf({
     mergedRef
   );
 
-  const inset = insetProp ?? props.plugin?.rules.selection?.affinity === 'hard';
+  const inset =
+    insetProp ??
+    (props.plugin?.rules.selection?.affinity === 'hard' &&
+      (props.editor && props.path
+        ? isActiveHardAffinityBoundary(props.editor, props.path)
+        : true));
 
   if (inset) {
     return (

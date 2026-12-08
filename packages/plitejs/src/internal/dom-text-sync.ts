@@ -1,34 +1,12 @@
-import type { Element, NodeKey, Text } from '..';
+import type { Element, NodeKey, Path, Text } from '..';
+import type { DOMElementSpec, DOMLeafSpec } from '../core/dom-spec';
 
 /** Marks of the text a renderer capability resolver is asked about. */
 export type DOMTextSyncRendererCapabilityContext = Readonly<{
   marks: Omit<Text, 'text'>;
 }>;
 
-/** Pure host DOM template for a stateless element renderer. */
-export type NativeDOMElementSpec = Readonly<{
-  attrs?: Readonly<Record<string, string>>;
-  className?: string;
-  style?: Readonly<Record<string, string | number | undefined>>;
-  tag: string;
-  wrapperAttrs?: ReadonlyArray<Readonly<Record<string, string>> | undefined>;
-  wrapperClassNames?: ReadonlyArray<string | undefined>;
-  wrapperStyles?: ReadonlyArray<
-    Readonly<Record<string, string | number | undefined>> | undefined
-  >;
-  wrapperTags?: readonly string[];
-}>;
-
-/** Pure host DOM template for a stateless leaf renderer. */
-export type NativeDOMLeafSpec = Readonly<{
-  attrs?: Readonly<Record<string, string>>;
-  className?: string;
-  style?: Readonly<Record<string, string | number | undefined>>;
-  tagClassNames?: ReadonlyArray<string | undefined>;
-  tags: readonly string[];
-}>;
-
-/** Optional native DOM template resolver attached to an element-factory renderer. */
+/** Optional declarative native DOM template resolver attached to an element-factory renderer. */
 export type NativeRendererTemplateResolver = Readonly<{
   canAttempt?: () => boolean;
   getNodeRenderedAttributes?: (
@@ -36,9 +14,20 @@ export type NativeRendererTemplateResolver = Readonly<{
   ) => Readonly<Record<string, unknown>> | null;
   resolveElement?: (
     element: Element,
-    context: Readonly<{ editor?: unknown; isInline: boolean; isVoid: boolean }>
-  ) => NativeDOMElementSpec | null;
-  resolveLeaf?: (marks: Omit<Text, 'text'>) => NativeDOMLeafSpec | null;
+    context: Readonly<{
+      editor?: unknown;
+      isInline: boolean;
+      isVoid: boolean;
+      path?: Path;
+    }>
+  ) => DOMElementSpec | null;
+  resolveLeaf?: (
+    marks: Omit<Text, 'text'>,
+    context?: Readonly<{ text?: Text }>
+  ) => DOMLeafSpec | null;
+  subscribeBlockRedraws?: (
+    listener: (changedNodeKeys: readonly NodeKey[]) => void
+  ) => () => void;
   subscribeNodeRenderedAttributes?: (
     listener: (changedNodeKeys: readonly NodeKey[]) => void
   ) => () => void;

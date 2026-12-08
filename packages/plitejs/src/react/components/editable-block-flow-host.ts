@@ -4,11 +4,7 @@ import type { Descendant, EditorSnapshot, NodeKey } from '../..';
 import { lazyRootOf } from '../../core/change/lazy-root';
 import { getEditorRuntime } from '../../core/editor-runtime';
 import { DOMEditor, IS_NODE_MAP_DIRTY } from '../../dom/internal';
-import {
-  getNativeRendererTemplateResolver,
-  type NativeDOMElementSpec,
-  type NativeDOMLeafSpec,
-} from '../../internal/dom-text-sync';
+import { getNativeRendererTemplateResolver } from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import {
@@ -43,8 +39,8 @@ import {
   type NativeTextPortalEntry,
   type NestedIslandPortalEntry,
 } from './editable-block-flow-islands';
-import { isTextDescendant } from './editable-block-flow-probe';
 import { createBlockFlowReconciler } from './editable-block-flow-reconcile';
+import { isTextDescendant } from './editable-block-flow-spec';
 import { scheduleImperativeTextFlowReconcile } from './editable-text-flow';
 
 type RuntimeSubscribeFn = ReturnType<typeof getEditorRuntime>['subscribe'];
@@ -174,10 +170,10 @@ export const createBlockFlowHostController = ({
   );
   const getNodeRenderedAttributes =
     elementTemplateResolver?.getNodeRenderedAttributes ?? null;
+  const subscribeBlockRedraws =
+    elementTemplateResolver?.subscribeBlockRedraws ?? null;
   const subscribeNodeRenderedAttributes =
     elementTemplateResolver?.subscribeNodeRenderedAttributes ?? null;
-  const elementSpecCache = new Map<string, NativeDOMElementSpec | null>();
-  const leafSpecCache = new Map<string, NativeDOMLeafSpec | null>();
   const elementRecordsByKey = new Map<NodeKey, NativeElementRecord>();
   const islandRecordsByKey = new Map<NodeKey, NativeReactIslandRecord>();
   const textLeafRecordsByKey = new Map<NodeKey, NativeTextLeafRecord>();
@@ -191,10 +187,8 @@ export const createBlockFlowHostController = ({
     editableRuntime,
     editor,
     elementRecordsByKey,
-    elementSpecCache,
     getNodeRenderedAttributes,
     islandRecordsByKey,
-    leafSpecCache,
     renderersRef,
     textFlowByNodeKey,
     textLeafRecordsByKey,
@@ -222,11 +216,6 @@ export const createBlockFlowHostController = ({
     editableRuntime
       ? editableRuntime.runOwnedDOMMutation('scheduler', fn)
       : fn();
-
-  const clearSpecCaches = () => {
-    elementSpecCache.clear();
-    leafSpecCache.clear();
-  };
 
   const clearCompositionEndListener = () => {
     const cleanup = compositionEndCleanup;
@@ -621,12 +610,18 @@ export const createBlockFlowHostController = ({
         }
         if (changedKeys.length === 0) return;
         applyBlockFlowMarkDecorations({
+          canUseReactIslands,
           changedNodeKeys: changedKeys,
           decorationStore,
           doc,
           editableRuntime,
           editor,
           isActive,
+          onLeafNeedsIsland: (leafKey, parentKey) => {
+            requestReconcile({
+              forceKeys: parentKey ? [parentKey, leafKey] : [leafKey],
+            });
+          },
           renderersRef,
           resolveLeafSpec: reconciler.resolveLeafSpec,
           runOwned,
@@ -658,6 +653,11 @@ export const createBlockFlowHostController = ({
         });
       });
 
+    const unsubscribeBlockRedraws = subscribeBlockRedraws?.((changedKeys) => {
+      if (!isActive() || changedKeys.length === 0) return;
+      requestReconcile({ forceKeys: changedKeys });
+    });
+
     const unsubscribeRenderedAttributes = subscribeNodeRenderedAttributes?.(
       (changedKeys) => {
         if (!isActive() || !getNodeRenderedAttributes) return;
@@ -688,6 +688,7 @@ export const createBlockFlowHostController = ({
       unsubscribeStructuralPresence?.();
       unsubscribeMarkDecorations?.();
       unsubscribeNodeDecorations?.();
+      unsubscribeBlockRedraws?.();
       unsubscribeRenderedAttributes?.();
       hostCleanup?.();
       clearRecordMaps();
@@ -697,7 +698,6 @@ export const createBlockFlowHostController = ({
   return {
     attachSubscriptions,
     binder,
-    clearSpecCaches,
     consumePendingReconcile,
     deferFallbackAfterComposition,
     elementRecordsByKey,

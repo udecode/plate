@@ -71,6 +71,15 @@ const rules = {
   merge: { removeEmpty: true },
 } satisfies NonNullable<BasePluginDefinitionInput['rules']>;
 
+const HEADING_DOM_SPECS = Object.freeze({
+  1: Object.freeze({ tag: 'h1' }),
+  2: Object.freeze({ tag: 'h2' }),
+  3: Object.freeze({ tag: 'h3' }),
+  4: Object.freeze({ tag: 'h4' }),
+  5: Object.freeze({ tag: 'h5' }),
+  6: Object.freeze({ tag: 'h6' }),
+}) as Readonly<Record<number, Readonly<{ tag: string }>>>;
+
 export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
   initialState,
   schema: {
@@ -185,6 +194,12 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
         },
       },
     }),
+  render: {
+    domSpec: ({ element }) =>
+      HEADING_DOM_SPECS[element.level ?? 1] ?? {
+        tag: `h${element.level ?? 1}`,
+      },
+  },
   rules,
   read: ({ editor, schema: { type }, state, store }) => {
     const detailsTitleType = () => {

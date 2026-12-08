@@ -588,6 +588,11 @@ export type {
 export type {
   AuthoredDocumentProjection,
   AuthoredProjectionDiagnostic,
+  DOMElementSpec,
+  DOMLeafSpec,
+  DOMLeafTagSpec,
+  DOMSpecAttributeValue,
+  DOMWrapperSpec,
 } from 'plitejs';
 export type { EditorSchemaContract } from 'plitejs/compiler';
 export type {

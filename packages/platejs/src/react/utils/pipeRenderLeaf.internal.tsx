@@ -1,6 +1,7 @@
 import React from 'react';
 
 import {
+  type DOMLeafSpec,
   setDOMTextSyncRendererCapability,
   setElementFactoryRendererCapability,
   setRetainedTextFlowRendererCapability,
@@ -11,6 +12,7 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
+import { isValidDOMLeafSpec } from '../../internal/plugin/domSpec.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import {
   isMarkActive,
@@ -19,6 +21,7 @@ import {
 import { createTextInjectionMatcher } from '../../internal/plugin/pluginInjectNodeProps';
 import { getPluginNodeClass } from '../../internal/plugin/pluginNodeClass.internal';
 import type { EditOnlyConfig } from '../../lib';
+import { getDOMLeafHostReactProps } from '../../static/utils/domSpecReact.internal';
 import type { Editor } from '../editor/Editor';
 import { useRedrawWithBlock } from '../internal/block-redraws';
 import { usePlateRenderContext } from '../internal/plate-context';
@@ -32,8 +35,12 @@ import {
   HARD_AFFINITY_SPACER_STYLE,
   isActiveHardAffinityBoundary,
 } from './hardAffinityBoundary.internal';
-import { probePlateLeafComponent } from './nativeTemplateProbe.internal';
 import { type RenderLeaf, pluginRenderLeaf } from './pluginRenderLeaf.internal';
+import {
+  createLeafTextInjectionMatcher,
+  createPlateLeafDomSpecResolver,
+  type LeafSpecEntry,
+} from './resolveDomSpec.internal';
 
 /** @see {@link RenderLeaf} */
 export const pipeRenderLeaf = (
@@ -43,11 +50,14 @@ export const pipeRenderLeaf = (
   const complexRenderLeafEntries: Array<{
     className?: string;
     component?: unknown;
-    hasEditOnly: boolean;
+    editOnly?: boolean | EditOnlyConfig;
     hasRenderAttributes: boolean;
     key: string;
+    renderDomSpec?: AnyResolvedPlugin['render']['domSpec'];
     requiresModelTextSync: boolean;
     renderLeaf: RenderLeaf;
+    selectionAffinity?: string;
+    tag?: string;
   }> = [];
   const renderLeafEntries: Array<{
     className?: string;
@@ -91,6 +101,7 @@ export const pipeRenderLeaf = (
         plateRuntime.pluginCache.inject.nodeProps.text.length === 0 &&
         (component === undefined || typeof component === 'string') &&
         !plugin.render.attributes &&
+        !plugin.render.domSpec &&
         (!plugin.rules.selection?.affinity ||
           plugin.rules.selection?.affinity === 'hard');
 
@@ -108,17 +119,24 @@ export const pipeRenderLeaf = (
       } else {
         const entry = {
           className: getPluginNodeClass(plugin.name) || undefined,
-          component: typeof component === 'function' ? component : undefined,
-          hasEditOnly: Boolean(plugin.editOnly),
+          component:
+            component !== undefined && typeof component !== 'string'
+              ? component
+              : undefined,
+          editOnly: plugin.editOnly,
           hasRenderAttributes: Boolean(plugin.render.attributes),
           key: leafKey,
+          renderDomSpec: plugin.render.domSpec,
           requiresModelTextSync: Boolean(
             (component && typeof component !== 'string') ||
             plugin.render.attributes
           ),
           renderLeaf: pluginRenderLeaf(modelEditor, plugin as any, {
             assumeActive: true,
+            omitLeafHostProps: true,
           }),
+          selectionAffinity: plugin.rules.selection?.affinity,
+          tag: typeof component === 'string' ? component : 'span',
         };
 
         complexRenderLeafEntries.push(entry);
@@ -246,8 +264,32 @@ export const pipeRenderLeaf = (
     }
 
     if (hasActiveComplexRenderLeaf) {
-      for (const { key, renderLeaf: RenderLeaf } of complexRenderLeafEntries) {
-        if (!isMarkActive(leaf, key)) continue;
+      for (const entry of complexRenderLeafEntries) {
+        if (!isMarkActive(leaf, entry.key)) continue;
+
+        if (
+          !entry.component &&
+          typeof entry.renderDomSpec === 'function' &&
+          !(
+            entry.editOnly &&
+            isEditOnly(readOnly, { editOnly: entry.editOnly }, 'render')
+          )
+        ) {
+          const rawSpec = entry.renderDomSpec({ leaf }) as DOMLeafSpec | null;
+
+          if (rawSpec && isValidDOMLeafSpec(rawSpec)) {
+            const leafHostProps = getDOMLeafHostReactProps(rawSpec);
+
+            if (leafHostProps) {
+              attributes = mergeNodeAttributes(
+                attributes as unknown as Record<string, unknown>,
+                leafHostProps
+              ) as unknown as typeof attributes;
+            }
+          }
+        }
+
+        const RenderLeaf = entry.renderLeaf;
 
         children = <RenderLeaf {...(props as any)}>{children}</RenderLeaf>;
       }
@@ -312,36 +354,35 @@ export const pipeRenderLeaf = (
     ) &&
     !leafAttributeEntries.some(({ key }) => isMarkActive(marks, key));
 
-  const resolveNativeLeaf = (marks: Record<string, unknown>) => {
-    if (!canUsePlainOuterLeaf) return null;
-    const tags: string[] = [];
-    const tagClassNames: Array<string | undefined> = [];
-
-    for (const entry of renderLeafEntries) {
-      if (!isMarkActive(marks, entry.key)) continue;
-      if (entry.editOnly || entry.selectionAffinity === 'hard') return null;
-      tags.push(entry.tag);
-      tagClassNames.push(entry.className || undefined);
-    }
-
-    for (const entry of complexRenderLeafEntries) {
-      if (!isMarkActive(marks, entry.key)) continue;
-      if (entry.hasEditOnly || entry.hasRenderAttributes || !entry.component) {
-        return null;
-      }
-      const probed = probePlateLeafComponent(
-        entry.component,
-        marks,
-        entry.className
-      );
-
-      if (!probed) return null;
-      tags.push(probed.tag);
-      tagClassNames.push(probed.className);
-    }
-
-    return { tagClassNames, tags };
-  };
+  const leafSpecEntries: LeafSpecEntry[] = [
+    ...renderLeafEntries.map((entry) => ({
+      className: entry.className || undefined,
+      editOnly: entry.editOnly,
+      hasRenderAttributes: false,
+      key: entry.key,
+      selectionAffinity: entry.selectionAffinity,
+      tag: entry.tag,
+    })),
+    ...complexRenderLeafEntries.map((entry) => ({
+      className: entry.className,
+      component: entry.component,
+      editOnly: entry.editOnly,
+      hasRenderAttributes: entry.hasRenderAttributes,
+      key: entry.key,
+      renderDomSpec: entry.renderDomSpec,
+      selectionAffinity: entry.selectionAffinity,
+      tag: entry.tag,
+    })),
+  ];
+  const textInjectionMatcher = createLeafTextInjectionMatcher(modelEditor);
+  const { canAttempt: canAttemptLeaf, resolveLeaf: resolveNativeLeaf } =
+    createPlateLeafDomSpecResolver({
+      hasRenderLeafProp: Boolean(renderLeafProp),
+      leafAttributeKeys: leafAttributeEntries.map(({ key }) => key),
+      leafEntries: leafSpecEntries,
+      modelEditor,
+      textInjectionMatcher,
+    });
 
   return setElementFactoryRendererCapability(
     setRetainedTextFlowRendererCapability(
@@ -353,7 +394,7 @@ export const pipeRenderLeaf = (
         Object.keys(marks).length === 0 && resolveDOMTextSync({ marks })
     ),
     {
-      canAttempt: () => canUsePlainOuterLeaf,
+      canAttempt: canAttemptLeaf,
       resolveLeaf: resolveNativeLeaf,
     }
   );

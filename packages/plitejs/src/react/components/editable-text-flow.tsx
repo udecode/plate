@@ -38,10 +38,12 @@ import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect
 import { createPliteNodeFlowRootBinding } from '../hooks/use-plite-node-ref';
 import type { EditorContextValue } from '../plugin/with-react';
 import { recordPliteReactRender } from '../render-profiler';
+import type { EditorDOMSpec } from './editable-block-flow-spec';
 
 export type EditableBlockEnv = Readonly<{
   canRenderImperativeTextFlow: boolean;
   decorationStore: PliteDecorationStore | null;
+  domSpecElement?: EditorDOMSpec<any>['element'];
   editableRuntime: EditableDOMRuntime | null;
   editor: EditorContextValue;
   hasStructuralDecorations: boolean;

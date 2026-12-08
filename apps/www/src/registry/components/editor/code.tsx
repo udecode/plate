@@ -18,3 +18,15 @@ export function CodeLeaf(props: EditorLeafProps<typeof CodePlugin>) {
     </EditorLeaf>
   );
 }
+
+const CODE_LEAF_DOM_SPEC = Object.freeze({
+  tags: Object.freeze([
+    Object.freeze({
+      className:
+        'rounded-md bg-muted px-[0.3em] py-[0.2em] font-mono text-sm whitespace-pre-wrap',
+      tag: 'code',
+    }),
+  ]),
+});
+
+CodeLeaf.domSpec = () => CODE_LEAF_DOM_SPEC;

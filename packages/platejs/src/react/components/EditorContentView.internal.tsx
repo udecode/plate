@@ -108,6 +108,7 @@ export type EditorContentProps<
   TRoot extends RootKey = RootKey,
 > = Omit<
   RebindHandlers<RuntimeEditableProps<TElement, TRoot>>,
+  | 'domSpec'
   | 'renderElement'
   | 'renderLeaf'
   | 'renderPlaceholder'

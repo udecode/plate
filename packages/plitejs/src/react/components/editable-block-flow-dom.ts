@@ -14,10 +14,6 @@ import {
   populateEmptyZeroWidthElement,
   resolveTextZeroWidthDisplay,
 } from '../../dom/plugin/dom-text-display';
-import type {
-  NativeDOMElementSpec,
-  NativeDOMLeafSpec,
-} from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
 import type {
   DecorationAttributes,
@@ -34,7 +30,12 @@ import {
 } from '../hooks/use-plite-node-ref';
 import { clearNodeDecorationsFromElement } from '../node-decoration-host';
 import type { NativeReactIslandRecord } from './editable-block-flow-islands';
-import { extractTextMarks } from './editable-block-flow-probe';
+import {
+  type EditorDOMSpec,
+  extractTextMarks,
+  type NormalizedDOMElementSpec,
+  type NormalizedDOMLeafSpec,
+} from './editable-block-flow-spec';
 import type {
   EditableTextFlowEntry,
   EditableTextFlowHostState,
@@ -64,6 +65,7 @@ export const EMPTY_DECORATION_SLICES: readonly DecorationSlice[] =
   Object.freeze([]);
 
 export type BlockFlowRenderers = Readonly<{
+  domSpec?: EditorDOMSpec<any>;
   onFallbackToReact: () => void;
   renderElement?: unknown;
   renderLeaf?: unknown;
@@ -118,7 +120,7 @@ const applyDecorationAttributes = (
 
 export const applyElementSpec = (
   element: HTMLElement,
-  spec: NativeDOMElementSpec
+  spec: NormalizedDOMElementSpec
 ) => {
   if (spec.className) element.className = spec.className;
   if (spec.style) applyStyleObject(element, spec.style);
@@ -190,8 +192,8 @@ const patchDOMLayer = (
 };
 
 export const canPatchElementSpecInPlace = (
-  prev: NativeDOMElementSpec,
-  next: NativeDOMElementSpec
+  prev: NormalizedDOMElementSpec,
+  next: NormalizedDOMElementSpec
 ): boolean => {
   if (prev.tag !== next.tag) return false;
   const prevLen = prev.wrapperTags?.length ?? 0;
@@ -207,7 +209,7 @@ export const canPatchElementSpecInPlace = (
 
 export const patchElementSpecInPlace = (
   rec: NativeElementRecord,
-  nextSpec: NativeDOMElementSpec,
+  nextSpec: NormalizedDOMElementSpec,
   getNodeRenderedAttributes:
     | ((nodeKey: NodeKey) => Readonly<Record<string, unknown>> | null)
     | null
@@ -269,7 +271,7 @@ export type AppliedRenderedAttrs = {
 
 export const syncElementRenderedAttributes = (
   element: HTMLElement,
-  baseSpec: NativeDOMElementSpec,
+  baseSpec: NormalizedDOMElementSpec,
   previous: AppliedRenderedAttrs | null,
   nextAttrs: Readonly<Record<string, unknown>> | null
 ): AppliedRenderedAttrs | null => {
@@ -379,8 +381,8 @@ export const syncElementRenderedAttributes = (
 };
 
 export const specsEqual = (
-  left: NativeDOMElementSpec,
-  right: NativeDOMElementSpec
+  left: NormalizedDOMElementSpec,
+  right: NormalizedDOMElementSpec
 ): boolean => {
   if (left === right) return true;
   if (left.tag !== right.tag || left.className !== right.className) {
@@ -486,7 +488,7 @@ export type NativeElementRecord = {
   parentElement: NativeElementRecord | null;
   portalChildKeys: readonly NodeKey[] | null;
   portalHost: HTMLSpanElement | null;
-  spec: NativeDOMElementSpec;
+  spec: NormalizedDOMElementSpec;
   textFlow: NativeTextFlowRecord | null;
   wrapperElements?: HTMLElement[];
 };
@@ -542,7 +544,7 @@ export const populateTextSpan = (
   renderers: BlockFlowRenderers,
   span: HTMLSpanElement,
   textNode: TextNode,
-  leafSpec: NativeDOMLeafSpec,
+  leafSpec: NormalizedDOMLeafSpec,
   decorations: readonly DecorationSlice[],
   isLast: boolean,
   isSingleChild: boolean,
@@ -557,12 +559,16 @@ export const populateTextSpan = (
 
   const { text } = textNode;
   const marks = extractTextMarks(textNode);
-  const { renderLeaf: curRenderLeaf, renderText: curRenderText } = renderers;
+  const {
+    domSpec,
+    renderLeaf: curRenderLeaf,
+    renderText: curRenderText,
+  } = renderers;
   const domSync = getDOMTextSyncCapability({
     decorations,
     hasText: text.length > 0,
     marks,
-    renderLeaf: curRenderLeaf,
+    renderLeaf: domSpec?.leaf ? undefined : curRenderLeaf,
     renderText: curRenderText,
   });
 
@@ -601,8 +607,16 @@ export const populateTextSpan = (
     for (let t = 0; t < leafSpec.tags.length; t += 1) {
       const markEl = doc.createElement(leafSpec.tags[t]);
       const tagCls = leafSpec.tagClassNames?.[t];
+      const tagStyle = leafSpec.tagStyles?.[t];
+      const tagAttrs = leafSpec.tagAttrs?.[t];
 
       if (tagCls) markEl.className = tagCls;
+      if (tagStyle) applyStyleObject(markEl, tagStyle);
+      if (tagAttrs) {
+        for (const k of Object.keys(tagAttrs)) {
+          markEl.setAttribute(k, tagAttrs[k]);
+        }
+      }
       host.appendChild(markEl);
       host = markEl;
     }
@@ -680,8 +694,16 @@ export const populateTextSpan = (
     for (let t = 0; t < leafSpec.tags.length; t += 1) {
       const markEl = doc.createElement(leafSpec.tags[t]);
       const tagCls = leafSpec.tagClassNames?.[t];
+      const tagStyle = leafSpec.tagStyles?.[t];
+      const tagAttrs = leafSpec.tagAttrs?.[t];
 
       if (tagCls) markEl.className = tagCls;
+      if (tagStyle) applyStyleObject(markEl, tagStyle);
+      if (tagAttrs) {
+        for (const k of Object.keys(tagAttrs)) {
+          markEl.setAttribute(k, tagAttrs[k]);
+        }
+      }
       host.appendChild(markEl);
       host = markEl;
     }

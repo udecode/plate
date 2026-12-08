@@ -2271,9 +2271,11 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
 
   prepareHostCommit() {
     this.domIntegrityObserver.pauseForHostCommit();
+    this.domSyncMutationOwnership.pauseForHostCommit();
   }
 
   completeHostCommit() {
+    this.domSyncMutationOwnership.resumeAfterHostCommit();
     this.domIntegrityObserver.resumeAfterHostCommit();
   }
 

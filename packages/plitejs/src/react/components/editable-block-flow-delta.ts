@@ -313,25 +313,9 @@ export const reconcileBlockFlowRootDelta = ({
   let islandMutated = false;
   let sawIsland = false;
 
-  for (const [fromBefore, toBefore] of ranges) {
-    const { removedIsland } = removeBlockFlowRecordRange({
-      contentHost: rootEl,
-      doc,
-      end: toBefore,
-      lease,
-      markNeedsSelectionExport,
-      nextKeySet,
-      prevRecords,
-      runUnobserved,
-      start: fromBefore,
-      unbindSubtree,
-    });
-
-    if (removedIsland) islandMutated = true;
-  }
-
   const builtByRange: NativeChildRecord[][] = new Array(ranges.length);
   const createdRecords: NativeChildRecord[] = [];
+  const replacedPrevRecords = new Set<NativeChildRecord>();
   const cleanupCreatedOnFallback = () => {
     for (const rec of createdRecords) {
       unbindSubtree(rec);
@@ -339,6 +323,17 @@ export const reconcileBlockFlowRootDelta = ({
         markDOMSyncMutationTarget(rootEl, 'childList');
         rec.dom.remove();
       }
+    }
+    if (replacedPrevRecords.size > 0) {
+      let writeIdx = 0;
+
+      for (const rec of prevRecords) {
+        if (!replacedPrevRecords.has(rec)) {
+          prevRecords[writeIdx] = rec;
+          writeIdx += 1;
+        }
+      }
+      prevRecords.length = writeIdx;
     }
   };
 
@@ -375,6 +370,9 @@ export const reconcileBlockFlowRootDelta = ({
       }
       if (nextRec !== prevRec) {
         createdRecords.push(nextRec);
+        if (prevRec) {
+          replacedPrevRecords.add(prevRec);
+        }
       }
       if (nextRec.kind === 'react-island') {
         sawIsland = true;
@@ -385,6 +383,23 @@ export const reconcileBlockFlowRootDelta = ({
       built[j] = nextRec;
     }
     builtByRange[r] = built;
+  }
+
+  for (const [fromBefore, toBefore] of ranges) {
+    const { removedIsland } = removeBlockFlowRecordRange({
+      contentHost: rootEl,
+      doc,
+      end: toBefore,
+      lease,
+      markNeedsSelectionExport,
+      nextKeySet,
+      prevRecords,
+      runUnobserved,
+      start: fromBefore,
+      unbindSubtree,
+    });
+
+    if (removedIsland) islandMutated = true;
   }
 
   let movedAny = false;

@@ -12,7 +12,10 @@ import {
 } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
 import type { VirtualizedFlowItemRole } from '../editable/aria-roles';
-import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
+import {
+  EditableDOMRuntimeContext,
+  useClaimEditableDOMCommit,
+} from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
@@ -39,6 +42,10 @@ import {
   syncRootBlockWidgetContainers,
 } from './editable-block-flow-islands';
 import {
+  canAttemptNativeBlockFlow,
+  type EditorDOMSpec,
+} from './editable-block-flow-spec';
+import {
   alignOrderedRootChildren,
   alignResolvedNestedParents,
   buildOrderedRootElements,
@@ -52,11 +59,21 @@ import {
   syncDirectBlockIndexAttr,
 } from './editable-block-flow-viewport';
 
-export { canAttemptNativeBlockFlow } from './editable-block-flow-probe';
+export { canAttemptNativeBlockFlow, type EditorDOMSpec };
+
+type BlockFlowHostBridge = Readonly<{
+  reconcile: () => void;
+  reconcileFresh: () => void;
+  reconcilePlaceholder: () => void;
+  syncIslands: () => void;
+  syncViewport: () => void;
+  syncWidgets: (widgets: RootBlockWidgetsMap | undefined) => void;
+}>;
 
 const EMPTY_FOLDED_KEYS: ReadonlySet<NodeKey> = new Set();
 
 export const EditableBlockFlow = ({
+  domSpec,
   editableRootRef,
   foldedContinuationKeys = EMPTY_FOLDED_KEYS,
   itemRole = null,
@@ -70,6 +87,7 @@ export const EditableBlockFlow = ({
   rootBlockWidgets,
   viewportPlan = null,
 }: Readonly<{
+  domSpec?: EditorDOMSpec<any>;
   editableRootRef: React.RefObject<HTMLDivElement | null>;
   foldedContinuationKeys?: ReadonlySet<NodeKey>;
   itemRole?: VirtualizedFlowItemRole | null;
@@ -87,6 +105,7 @@ export const EditableBlockFlow = ({
 }>) => {
   const editor = useEditorContext();
   const editableRuntime = useContext(EditableDOMRuntimeContext);
+  useClaimEditableDOMCommit();
   const decorationStore = useDecorationManager();
   const selectorContext = useRequiredEditorSelectorContext();
   const [commitTick, setCommitTick] = React.useState(0);
@@ -105,6 +124,7 @@ export const EditableBlockFlow = ({
   >([]);
 
   const renderersRef = React.useRef({
+    domSpec,
     onFallbackToReact,
     renderElement,
     renderLeaf,
@@ -115,41 +135,28 @@ export const EditableBlockFlow = ({
   const foldedKeysRef = React.useRef(foldedContinuationKeys);
   const itemRoleRef = React.useRef<VirtualizedFlowItemRole | null>(itemRole);
   const placeholderActiveRef = React.useRef(placeholderActive);
-  const reconcileRef = React.useRef<(() => void) | null>(null);
-  const reconcileFreshRef = React.useRef<(() => void) | null>(null);
-  const reconcilePlaceholderRef = React.useRef<(() => void) | null>(null);
-  const syncViewportRef = React.useRef<(() => void) | null>(null);
-  const syncIslandsRef = React.useRef<(() => void) | null>(null);
-  const syncWidgetsRef = React.useRef<
-    ((widgets: RootBlockWidgetsMap | undefined) => void) | null
-  >(null);
+  const hostBridgeRef = React.useRef<BlockFlowHostBridge | null>(null);
   const rootBlockWidgetsRef = React.useRef(rootBlockWidgets);
-  const prevRenderersRef = React.useRef({
-    renderElement,
-    renderLeaf,
-    renderText,
-  });
-  const prevPlaceholderActiveRef = React.useRef(placeholderActive);
 
   useIsomorphicLayoutEffect(() => {
-    const prev = prevRenderersRef.current;
+    const prev = renderersRef.current;
     const rendererChanged =
+      prev.domSpec !== domSpec ||
       prev.renderElement !== renderElement ||
       prev.renderLeaf !== renderLeaf ||
       prev.renderText !== renderText;
 
-    prevRenderersRef.current = { renderElement, renderLeaf, renderText };
     renderersRef.current = {
+      domSpec,
       onFallbackToReact,
       renderElement,
       renderLeaf,
       renderReactBlock,
       renderText,
     };
-    if (rendererChanged) {
-      reconcileFreshRef.current?.();
-    }
+    if (rendererChanged) hostBridgeRef.current?.reconcileFresh();
   }, [
+    domSpec,
     onFallbackToReact,
     renderElement,
     renderLeaf,
@@ -158,25 +165,24 @@ export const EditableBlockFlow = ({
   ]);
 
   useIsomorphicLayoutEffect(() => {
-    const prevPlaceholder = prevPlaceholderActiveRef.current;
+    const prevPlaceholder = placeholderActiveRef.current;
 
-    prevPlaceholderActiveRef.current = placeholderActive;
     placeholderActiveRef.current = placeholderActive;
     if (placeholderActive && !prevPlaceholder) {
-      reconcilePlaceholderRef.current?.();
+      hostBridgeRef.current?.reconcilePlaceholder();
     }
   }, [placeholderActive]);
 
   useIsomorphicLayoutEffect(() => {
     rootBlockWidgetsRef.current = rootBlockWidgets;
-    syncWidgetsRef.current?.(rootBlockWidgets);
+    hostBridgeRef.current?.syncWidgets(rootBlockWidgets);
   }, [rootBlockWidgets]);
 
   useIsomorphicLayoutEffect(() => {
     viewportPlanRef.current = viewportPlan;
     foldedKeysRef.current = foldedContinuationKeys;
     itemRoleRef.current = itemRole;
-    syncViewportRef.current?.();
+    hostBridgeRef.current?.syncViewport();
   }, [foldedContinuationKeys, itemRole, viewportPlan]);
 
   useIsomorphicLayoutEffect(() => {
@@ -188,12 +194,7 @@ export const EditableBlockFlow = ({
 
       activeCleanup = null;
       activeRoot = null;
-      reconcileRef.current = null;
-      reconcileFreshRef.current = null;
-      reconcilePlaceholderRef.current = null;
-      syncViewportRef.current = null;
-      syncIslandsRef.current = null;
-      syncWidgetsRef.current = null;
+      hostBridgeRef.current = null;
       cleanup?.();
     };
 
@@ -289,9 +290,6 @@ export const EditableBlockFlow = ({
         );
 
         return true;
-      };
-      syncWidgetsRef.current = (widgets) => {
-        host.runOwned(() => syncRootBlockWidgets(widgets));
       };
 
       const updateRootIslands = (next: readonly RootIslandEntry[]): boolean => {
@@ -469,10 +467,6 @@ export const EditableBlockFlow = ({
 
         const pending = host.consumePendingReconcile();
         const schemaChanged = forceSchema || pending.schemaChanged;
-
-        if (schemaChanged) {
-          host.clearSpecCaches();
-        }
 
         const mergedForceKeys =
           extraForceKeys && pending.forceKeys
@@ -676,22 +670,26 @@ export const EditableBlockFlow = ({
         host.finishCommit();
       };
 
-      reconcileRef.current = () => reconcileFromCurrentSnapshot(false);
-      reconcileFreshRef.current = () => reconcileFromCurrentSnapshot(true);
-      reconcilePlaceholderRef.current = () => {
-        const firstKey = editor.read((state) => state.key([0]));
+      hostBridgeRef.current = {
+        reconcile: () => reconcileFromCurrentSnapshot(false),
+        reconcileFresh: () => reconcileFromCurrentSnapshot(true),
+        reconcilePlaceholder: () => {
+          const firstKey = editor.read((state) => state.key([0]));
 
-        reconcileFromCurrentSnapshot(
-          false,
-          false,
-          firstKey ? new Set([firstKey]) : null
-        );
+          reconcileFromCurrentSnapshot(
+            false,
+            false,
+            firstKey ? new Set([firstKey]) : null
+          );
+        },
+        syncIslands: syncIslandsAfterCommit,
+        syncViewport: () => {
+          if (host.isActive()) reconcileFromCurrentSnapshot(false);
+        },
+        syncWidgets: (widgets) => {
+          host.runOwned(() => syncRootBlockWidgets(widgets));
+        },
       };
-      syncViewportRef.current = () => {
-        if (!host.isActive()) return;
-        reconcileFromCurrentSnapshot(false);
-      };
-      syncIslandsRef.current = syncIslandsAfterCommit;
 
       if (isWindowedOrWrapped) {
         runWindowedReconcile(false, null, false);
@@ -894,13 +892,18 @@ export const EditableBlockFlow = ({
             !hasAnyIslandsOrPortals
           ) {
             editableRuntime.prepareImperativeRootCommit();
-            const { handledWithoutReact } = reconcileFromCurrentSnapshot(
-              false,
-              commit.selectionChanged
-            );
+            let handledWithoutReact = false;
+
+            try {
+              ({ handledWithoutReact } = reconcileFromCurrentSnapshot(
+                false,
+                commit.selectionChanged
+              ));
+            } finally {
+              editableRuntime.completeImperativeRootCommit(handledWithoutReact);
+            }
 
             if (handledWithoutReact) {
-              editableRuntime.completeImperativeRootCommit();
               lastImperativeOutcome = {
                 handledWithoutReact: true,
                 version: commit.version,
@@ -934,15 +937,11 @@ export const EditableBlockFlow = ({
   ]);
 
   useIsomorphicLayoutEffect(() => {
-    if (commitTick > 0) {
-      reconcileRef.current?.();
-    }
+    if (commitTick > 0) hostBridgeRef.current?.reconcile();
   }, [commitTick]);
 
   useIsomorphicLayoutEffect(() => {
-    if (islandSyncTick > 0) {
-      syncIslandsRef.current?.();
-    }
+    if (islandSyncTick > 0) hostBridgeRef.current?.syncIslands();
   }, [islandSyncTick]);
 
   if (

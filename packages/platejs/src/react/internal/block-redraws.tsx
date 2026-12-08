@@ -14,6 +14,10 @@ type Redraws = Readonly<{
 
 const REDRAWS = new WeakMap<Editor, Redraws>();
 const VIEWS_BY_OWNER = new WeakMap<object, Set<Editor>>();
+const ALL_REDRAW_LISTENERS_BY_OWNER = new WeakMap<
+  object,
+  Set<(keys: readonly NodeKey[]) => void>
+>();
 
 export const BlockRedrawContext = React.createContext(0);
 
@@ -34,18 +38,49 @@ const redrawViewBlocks = (view: Editor, keys: readonly NodeKey[]) => {
 };
 
 export const redrawBlocks = (view: Editor, keys: readonly NodeKey[]) => {
+  const owner = getInternalEditorRuntimeOwner(view);
+  const ownerListeners = ALL_REDRAW_LISTENERS_BY_OWNER.get(owner);
+
+  if (ownerListeners && keys.length > 0) {
+    ownerListeners.forEach((listener) => listener(keys));
+  }
+
   if (REDRAWS.has(view)) {
     redrawViewBlocks(view, keys);
 
     return;
   }
 
-  const views = VIEWS_BY_OWNER.get(getInternalEditorRuntimeOwner(view));
+  const views = VIEWS_BY_OWNER.get(owner);
 
   if (!views) return;
   for (const mountedView of views) {
     redrawViewBlocks(mountedView, keys);
   }
+};
+
+export const subscribeAllBlockRedraws = (
+  editor: Editor,
+  listener: (keys: readonly NodeKey[]) => void
+) => {
+  const owner = getInternalEditorRuntimeOwner(editor);
+  let listeners = ALL_REDRAW_LISTENERS_BY_OWNER.get(owner);
+
+  if (!listeners) {
+    listeners = new Set();
+    ALL_REDRAW_LISTENERS_BY_OWNER.set(owner, listeners);
+  }
+  listeners.add(listener);
+
+  return () => {
+    listeners.delete(listener);
+    if (
+      listeners.size === 0 &&
+      ALL_REDRAW_LISTENERS_BY_OWNER.get(owner) === listeners
+    ) {
+      ALL_REDRAW_LISTENERS_BY_OWNER.delete(owner);
+    }
+  };
 };
 
 const subscribe = (view: Editor, key: NodeKey, listener: () => void) => {

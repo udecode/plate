@@ -1,6 +1,6 @@
 import React from 'react';
 
-import type { NodeKey, Path } from '../../facade';
+import type { DOMElementSpec, NodeKey, Path } from '../../facade';
 import { failInvariant } from '../../internal/failInvariant';
 import {
   EMPTY_RENDERED_ATTRIBUTES,
@@ -8,8 +8,10 @@ import {
 } from '../../internal/mergePlateRenderedAttributes';
 import { getPlateRuntime } from '../../internal/plugin/compilePlateModel';
 import { getDefaultElementTag } from '../../internal/plugin/defaultElementTag';
+import { isValidDOMElementSpec } from '../../internal/plugin/domSpec.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import type { RenderElementProps } from '../../lib';
+import { applyDOMElementSpecToReact } from '../../static/utils/domSpecReact.internal';
 import { renderFallbackContentRoots } from '../../static/utils/fallbackContentRoots.internal';
 import { type EditorNodeProps, EditorElement } from '../components';
 import type { Editor } from '../editor/Editor';
@@ -242,18 +244,66 @@ export function PluginElementContent({
     }
   }
 
-  const tag = Component ?? getDefaultElementTag(nodeProps.attributes);
+  const isComponentRenderer =
+    Component !== undefined && typeof Component !== 'string';
+  const fallbackTag =
+    typeof Component === 'string'
+      ? Component
+      : getDefaultElementTag(nodeProps.attributes);
+  const domSpecResult =
+    !isRenderEditOnly &&
+    !isComponentRenderer &&
+    typeof plugin.render.domSpec === 'function'
+      ? (plugin.render.domSpec({
+          editor,
+          element: nodeProps.element,
+          isInline: Boolean(
+            (nodeProps.attributes as { 'data-editor-inline'?: boolean })[
+              'data-editor-inline'
+            ]
+          ),
+          isVoid: Boolean(
+            (nodeProps.attributes as { 'data-editor-void'?: boolean })[
+              'data-editor-void'
+            ]
+          ),
+        }) as DOMElementSpec | null)
+      : null;
+  const resolvedSpec =
+    domSpecResult && isValidDOMElementSpec(domSpecResult)
+      ? applyDOMElementSpecToReact({
+          attributes: nodeProps.attributes,
+          children,
+          fallbackTag,
+          spec: domSpecResult,
+        })
+      : null;
+  const effectiveNodeProps = resolvedSpec
+    ? {
+        ...nodeProps,
+        attributes:
+          resolvedSpec.attributes as unknown as RenderElementProps['attributes'],
+      }
+    : nodeProps;
+  const effectiveChildren = resolvedSpec?.children ?? children;
+  const tag = isComponentRenderer
+    ? Component
+    : (resolvedSpec?.tag ?? fallbackTag);
   const defaultProps = typeof tag === 'string' ? { as: tag } : {};
 
   let component: React.ReactNode = (
-    <Element {...defaultProps} {...nodeProps}>
-      {children}
+    <Element {...defaultProps} {...effectiveNodeProps}>
+      {effectiveChildren}
       {isRenderEditOnly
-        ? renderFallbackContentRoots(editor, nodeProps.element, nodeProps.slots)
+        ? renderFallbackContentRoots(
+            editor,
+            effectiveNodeProps.element,
+            effectiveNodeProps.slots
+          )
         : null}
 
       {resolvedSlots.afterNodeChildren.length > 0 ? (
-        <AfterNodeChildren {...defaultProps} {...nodeProps} />
+        <AfterNodeChildren {...defaultProps} {...effectiveNodeProps} />
       ) : null}
     </Element>
   );

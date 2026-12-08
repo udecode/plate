@@ -24,8 +24,8 @@ import {
   createReactIslandRecord,
   type NativeReactIslandRecord,
 } from './editable-block-flow-islands';
-import { isTextDescendant } from './editable-block-flow-probe';
 import type { createBlockFlowReconciler } from './editable-block-flow-reconcile';
+import { isTextDescendant } from './editable-block-flow-spec';
 
 type MissingRange = EditableViewportPlan['missingRanges'][number];
 type BlockFlowReconciler = ReturnType<typeof createBlockFlowReconciler>;

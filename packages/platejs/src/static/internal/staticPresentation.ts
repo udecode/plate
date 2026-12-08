@@ -118,6 +118,36 @@ export const getStaticElementComponent = (
   plugin: DrawnPlugin
 ) => resolveDrawing(editor, plugin, 'render', ({ component }) => component);
 
+export const getStaticDomSpec = (editor: Editor, plugin: DrawnPlugin) => {
+  if (isEditOnly(true, plugin, 'render')) return undefined;
+  const presentation = getStaticViewState(editor)?.presentation;
+
+  if (!presentation?.peers) {
+    if (isComponent(plugin.component)) return undefined;
+
+    return typeof plugin.render.domSpec === 'function'
+      ? plugin.render.domSpec
+      : undefined;
+  }
+
+  const peer = presentation.peers[plugin.name];
+
+  if (peer) {
+    if (isComponent(peer.component)) return undefined;
+    if (peer.render.domSpec !== undefined) {
+      return typeof peer.render.domSpec === 'function'
+        ? peer.render.domSpec
+        : undefined;
+    }
+  }
+
+  if (isComponent(plugin.component)) return undefined;
+
+  return typeof plugin.render.domSpec === 'function'
+    ? plugin.render.domSpec
+    : undefined;
+};
+
 export const getStaticMarkComponent = (
   editor: Editor,
   plugin: DrawnPlugin,

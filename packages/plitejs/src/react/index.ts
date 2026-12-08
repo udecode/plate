@@ -34,6 +34,7 @@ export type {
   RenderElementProps,
   RenderVoidProps,
 } from './components/editable-text-blocks';
+export type { EditorDOMSpec } from './components/editable-block-flow-spec';
 export { EditorContent } from './components/editable-text-blocks';
 export type {
   ExternalTextActions,

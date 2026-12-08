@@ -1,5 +1,3 @@
-import React from 'react';
-
 import {
   BaseBlockquotePlugin,
   BaseBoldPlugin,
@@ -13,7 +11,7 @@ import {
   BaseStrikethroughPlugin,
   BaseUnderlinePlugin,
 } from '../../../features/basic-nodes/lib';
-import { EditorElement, EditorLeaf, toReactPlugin } from '../../core';
+import { toReactPlugin } from '../../core';
 
 export const BlockquotePlugin = toReactPlugin(BaseBlockquotePlugin);
 
@@ -23,13 +21,7 @@ export const BoldPlugin = toReactPlugin(BaseBoldPlugin, {
 
 export const CodePlugin = toReactPlugin(BaseCodePlugin);
 
-export const HeadingPlugin = toReactPlugin(BaseHeadingPlugin, {
-  component: (props) => {
-    const Tag = `h${props.element.level}` as const;
-
-    return <EditorElement {...props} as={Tag} />;
-  },
-});
+export const HeadingPlugin = toReactPlugin(BaseHeadingPlugin);
 
 export const HighlightPlugin = toReactPlugin(BaseHighlightPlugin);
 export const HorizontalRulePlugin = toReactPlugin(BaseHorizontalRulePlugin);
@@ -40,13 +32,7 @@ export const ItalicPlugin = toReactPlugin(BaseItalicPlugin, {
 
 export const KbdPlugin = toReactPlugin(BaseKbdPlugin);
 
-export const ScriptPlugin = toReactPlugin(BaseScriptPlugin, {
-  component: (props) => (
-    <EditorLeaf {...props} as={props.leaf.script === 'sub' ? 'sub' : 'sup'}>
-      {props.children}
-    </EditorLeaf>
-  ),
-});
+export const ScriptPlugin = toReactPlugin(BaseScriptPlugin);
 
 export const StrikethroughPlugin = toReactPlugin(BaseStrikethroughPlugin);
 

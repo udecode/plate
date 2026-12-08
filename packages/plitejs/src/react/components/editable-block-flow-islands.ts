@@ -2,7 +2,6 @@ import type React from 'react';
 
 import type { Descendant, NodeKey, Path, Text as TextNode } from '../..';
 import { markDOMSyncMutationTarget } from '../../dom/internal';
-import type { NativeDOMLeafSpec } from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
 import type { ContainerBlockDecorations } from '../decoration-source';
 import { getDOMTextSyncCapability } from '../dom-text-sync';
@@ -22,7 +21,8 @@ import {
 import {
   extractTextMarks,
   isTextDescendant,
-} from './editable-block-flow-probe';
+  type NormalizedDOMLeafSpec,
+} from './editable-block-flow-spec';
 import {
   createEditableTextFlowHost,
   type EditableTextFlowEntry,
@@ -364,6 +364,7 @@ export const reconcileExistingReactIsland = (
     curRenderRevision: number;
     forceCheckSchema: boolean;
     forceIsland?: boolean;
+    isForced?: boolean;
     isLast: boolean;
     isSingleChild: boolean;
     parentElement: NativeElementRecord | null;
@@ -379,7 +380,10 @@ export const reconcileExistingReactIsland = (
     (!isTextDescendant(prevRec.node) ? prevRec.node.type : undefined) ===
     (!isTextDescendant(input.child) ? input.child.type : undefined);
 
-  if (sameParent && (forceIsland || (!input.forceCheckSchema && sameType))) {
+  if (
+    sameParent &&
+    (forceIsland || (!input.forceCheckSchema && !input.isForced && sameType))
+  ) {
     return updateReactIslandRecord(prevRec, input);
   }
 
@@ -387,6 +391,7 @@ export const reconcileExistingReactIsland = (
 
   if (built) {
     unbindSubtree(prevRec);
+    markNeedsSelectionExport();
     if (input.appendReplacementToContainer) {
       markDOMSyncMutationTarget(input.contentHost, 'childList');
       input.contentHost.appendChild(built.dom);
@@ -723,12 +728,14 @@ export const mountInitialNativeRunsAroundIslands = (
 };
 
 export const applyBlockFlowMarkDecorations = ({
+  canUseReactIslands,
   changedNodeKeys,
   decorationStore,
   doc,
   editableRuntime,
   editor,
   isActive,
+  onLeafNeedsIsland,
   renderersRef,
   resolveLeafSpec,
   runOwned,
@@ -736,16 +743,16 @@ export const applyBlockFlowMarkDecorations = ({
   textLeafRecordsByKey,
   triggerFallback,
 }: Readonly<{
+  canUseReactIslands: boolean;
   changedNodeKeys: readonly NodeKey[];
   decorationStore: ReturnType<typeof useDecorationManager>;
   doc: Document;
   editableRuntime: EditableDOMRuntime | null;
   editor: ReturnType<typeof useEditorContext>;
   isActive: () => boolean;
+  onLeafNeedsIsland: (leafKey: NodeKey, parentKey: NodeKey | null) => void;
   renderersRef: React.RefObject<BlockFlowRenderers>;
-  resolveLeafSpec: (
-    text: TextNode
-  ) => import('../../internal/dom-text-sync').NativeDOMLeafSpec | null;
+  resolveLeafSpec: (text: TextNode) => NormalizedDOMLeafSpec | null;
   runOwned: <T>(fn: () => T) => T;
   textFlowByNodeKey: ReadonlyMap<NodeKey, NativeTextFlowRecord>;
   textLeafRecordsByKey: ReadonlyMap<NodeKey, NativeTextLeafRecord>;
@@ -775,7 +782,11 @@ export const applyBlockFlowMarkDecorations = ({
       const leafSpec = resolveLeafSpec(liveText);
 
       if (!leafSpec) {
-        triggerFallback();
+        if (canUseReactIslands) {
+          onLeafNeedsIsland(key, rec.parentElement?.nodeKey ?? null);
+        } else {
+          triggerFallback();
+        }
 
         return;
       }
@@ -839,7 +850,7 @@ export const buildBlockFlowTextLeafRecord = ({
   editableRuntime: EditableDOMRuntime | null;
   isLast: boolean;
   isSingleChild: boolean;
-  leafSpec: NativeDOMLeafSpec;
+  leafSpec: NormalizedDOMLeafSpec;
   node: TextNode;
   nodeKey: NodeKey;
   ownRenderRevision: number;
@@ -912,7 +923,7 @@ export const updateBlockFlowTextLeafRecord = ({
   editableRuntime: EditableDOMRuntime | null;
   isLast: boolean;
   isSingleChild: boolean;
-  leafSpec: NativeDOMLeafSpec;
+  leafSpec: NormalizedDOMLeafSpec;
   parentIsInline: boolean;
   prevRec: NativeTextLeafRecord;
   renderersRef: React.RefObject<BlockFlowRenderers>;
@@ -924,13 +935,16 @@ export const updateBlockFlowTextLeafRecord = ({
   binder.update(prevRec.dom, prevRec.node, child, childKey);
 
   const applyLeafDOM = () => {
-    const { renderLeaf: curRenderLeaf, renderText: curRenderText } =
-      renderersRef.current;
+    const {
+      domSpec,
+      renderLeaf: curRenderLeaf,
+      renderText: curRenderText,
+    } = renderersRef.current;
     const domSync = getDOMTextSyncCapability({
       decorations,
       hasText: child.text.length > 0,
       marks: extractTextMarks(child),
-      renderLeaf: curRenderLeaf,
+      renderLeaf: domSpec?.leaf ? undefined : curRenderLeaf,
       renderText: curRenderText,
     });
     const canPatchPlainInPlace =

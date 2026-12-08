@@ -1,6 +1,9 @@
 import type React from 'react';
 
 import type {
+  DOMElementSpec,
+  DOMLeafSpec,
+  DOMWrapperSpec,
   DefinitionOf as RuntimeDefinitionOf,
   EditorCommitContext,
   RuntimePluginReference,
@@ -77,7 +80,7 @@ import type {
   PluginContributionCompatibility,
 } from '../../lib/plugin/pluginDefinitionMerge.internal';
 import type { RequiredPluginState } from '../../lib/plugin/pluginInitialState.internal';
-import type { ElementWith } from '../../lib/plugin/pluginNodeTypes';
+import type { ElementWith, TextWith } from '../../lib/plugin/pluginNodeTypes';
 import type {
   InferPluginNodeTypeProvider,
   InferPluginSchema,
@@ -137,7 +140,9 @@ interface PluginRuntimeWitness {
 
 type ErasedRenderNodeWrapper = ErasedCallback<
   ErasedCallback<React.ReactNode> | undefined
->;
+> & {
+  domSpec?: ((context: any) => readonly DOMWrapperSpec[] | null) | undefined;
+};
 type ErasedRenderNodeWrapperDescriptor = Readonly<{
   component: React.ComponentType<any>;
   match?: ErasedCallback<boolean>;
@@ -412,12 +417,30 @@ type RenderNodeWrapperDefinition<TSource extends RenderNodeWrapperSource> = [
     ? TSource
     : Extract<InternalPluginDefinitionOf<TSource>, AnyBasePluginDefinition>;
 
+type WrapNodeChildrenDOMSpecResolver<
+  TSource extends RenderNodeWrapperSource = never,
+> = {
+  bivarianceHack(
+    context: Readonly<{
+      editor: Editor;
+      element: [TSource] extends [never]
+        ? Element
+        : ElementWith<
+            NoInfer<WithAnyName<RenderNodeWrapperDefinition<TSource>>>
+          >;
+    }>
+  ): readonly DOMWrapperSpec[] | null;
+}['bivarianceHack'];
+
 export type RenderNodeWrapper<TSource extends RenderNodeWrapperSource = never> =
   {
     bivarianceHack(
       props: RenderNodeWrapperProps<TSource>
     ): RenderNodeWrapperFunction<TSource>;
-  }['bivarianceHack'];
+  }['bivarianceHack'] & {
+    /** Pure declarative wrapper chain for native BlockFlow rendering. */
+    domSpec?: WrapNodeChildrenDOMSpecResolver<TSource>;
+  };
 
 export type RenderNodeWrapperDescriptor<
   TSource extends RenderNodeWrapperSource = never,
@@ -462,8 +485,50 @@ export type RenderNodeWrapperProps<
         > & { renderPath: Path }
     : never;
 
+type ResolveReactPluginSchema<C extends AnyBasePluginDefinition> =
+  C extends Readonly<{ schema: infer TSchema }>
+    ? TSchema extends (...args: never[]) => infer TDeclaration
+      ? TDeclaration
+      : TSchema
+    : undefined;
+
+type ReactPluginDOMSpec<C extends AnyBasePluginDefinition> =
+  ResolveReactPluginSchema<C> extends Readonly<{ mark: unknown }>
+    ? {
+        bivarianceHack(
+          context: Readonly<{ leaf: TextWith<C> }>
+        ): DOMLeafSpec | null;
+      }['bivarianceHack']
+    : ResolveReactPluginSchema<C> extends Readonly<{ element: unknown }>
+      ? {
+          bivarianceHack(
+            context: Readonly<{
+              editor: Editor;
+              element: ElementWith<C>;
+              isInline: boolean;
+              isVoid: boolean;
+            }>
+          ): DOMElementSpec | null;
+        }['bivarianceHack']
+      : {
+          bivarianceHack(
+            context: Readonly<{
+              editor: Editor;
+              element: ElementWith<C>;
+              isInline: boolean;
+              isVoid: boolean;
+              leaf: TextWith<C>;
+            }>
+          ): DOMElementSpec | DOMLeafSpec | null;
+        }['bivarianceHack'];
+
 type ReactRenderFields<C extends AnyBasePluginDefinition> = {
   attributes?: NodeAttributes<WithAnyName<C>>;
+  /**
+   * Pure declarative DOM specification used by BlockFlow, React fallback, and
+   * `EditorStatic` when no function `component` is set.
+   */
+  domSpec?: ReactPluginDOMSpec<WithAnyName<C>>;
   mark?:
     | Readonly<{
         leafAttributes?: LeafMarkNodeProps<WithAnyName<C>>;

@@ -291,9 +291,9 @@ const editor = useCreateEditor({
 
 | Plite | Plate | 说明 |
 | --- | --- | --- |
-| `EditorContent` | `EditorContent` | 把 `renderElement`、`renderLeaf`、`renderText`、`renderPlaceholder` 和 `renderVoid` 移到插件组件中。Plate 允许 `<EditorContent readOnly={false}>` 覆盖 `<EditorRoot readOnly>`，而 Plite 保持根只读锁定；当 `children.length === 0` 时 Plate 返回 `null`。 |
+| `EditorContent`（支持可选的 `virtualized`） | `EditorContent`（支持可选的 `virtualized`） | 把 `domSpec`、`renderElement`、`renderLeaf`、`renderText`、`renderPlaceholder` 和 `renderVoid` 移到插件组件或 `render.domSpec` 中。Plate 允许 `<EditorContent readOnly={false}>` 覆盖 `<EditorRoot readOnly>`，而 Plite 保持根只读锁定；当 `children.length === 0` 时 Plate 返回 `null`。 |
 | 来自 `plitejs/pagination/react` 的 `PaginationSurface` | 来自 `platejs/pagination/react` 的 `PaginationPlugin`（自定义页眉页脚通过 `slots.wrapContent` 使用 `PaginationContent`） | 在编辑器中安装 `PaginationPlugin` 并继续渲染普通 `EditorContent`；在 `EditorRoot` 内任意位置调用 `usePageLayout()`。 |
-| 来自 `plitejs/react/virtualized` 的 `VirtualizedEditorContent` | 来自 `platejs/react/virtualized` 的 `VirtualizedEditorContent` | 渲染属性移到插件组件中，适用与 `EditorContent` 相同的 `readOnly` 和空文档规则。 |
+| 来自 `plitejs/react/virtualized` 的 `useGridWindow`、`createGridWindowMap`、`useSparseHeightMapViewport` | 来自 `platejs/react/virtualized` 的同名导出 | 为 2D 网格窗口化与稀疏视口高度映射提供重新导出。 |
 | `EditorPlaceholder` | `EditorContent` 的 `placeholder`，空块使用 `BlockPlaceholderPlugin` | Plate 没有 `renderPlaceholder`。 |
 | `EditorRoot` | `EditorRoot` | Plate 的 `EditorRoot` 没有 `decorations` 或 `root` 属性。请通过插件的 `decorate` 添加装饰，并在 `EditorContent` 上设置 `root`。 |
 | `EditorReadOnlyProvider` | `EditorRoot` 或 `EditorContent` 上的 `readOnly` | |
@@ -321,7 +321,8 @@ const editor = useCreateEditor({
 
 | Plite | Plate | 说明 |
 | --- | --- | --- |
-| `EditorContentProps`、`VirtualizedEditorContentProps` | 同名类型 | Plate 版本省略 Plite 的渲染属性，并将事件处理器中的 `context.editor` 类型绑定为 Plate 的 React `Editor`。 |
+| `EditorContentProps`、`EditorVirtualizationOptions` | 同名类型 | Plate 的 `EditorContentProps` 省略 Plite 的渲染属性（含 `domSpec`），并将事件处理器中的 `context.editor` 类型绑定为 Plate 的 React `Editor`。 |
+| `EditorDOMSpec` | 插件的 `render.domSpec` 或 `Component.domSpec` | Plate 通过插件的 `render.domSpec`、`Component.domSpec` 和 `wrapNodeChildren.domSpec` 声明原生 DOM 规格，而不在 `EditorContent` 上传递 `domSpec`。 |
 | 来自 `plitejs/pagination/react` 的 `PaginationSurfaceProps` | 来自 `platejs/pagination/react` 的 `PaginationContentProps` | 通过 `PaginationPlugin.configure({ slots: { wrapContent } })` 自定义页面外观时使用。 |
 | `RenderElementProps`、`RenderLeafProps`、`RenderTextProps` | 来自 `platejs/react` 的同名类型 | 根入口 `platejs` 不再导出渲染属性类型。`StaticRenderLeafProps` 和 `RenderStaticNodeWrapper*` 请从 `platejs/static` 导入。 |
 | `EditableHandlerContext`、`EditableInputEventContext`、`EditableDOMBeforeInputContext`、`EditableDOMBeforeInputHandler`、`EditableKeyDownHandler`、`EditablePointerSelectionEndHandler` | 来自 `platejs/react` 的同名类型 | `context.editor` 为 Plate 的 React `Editor`。 |

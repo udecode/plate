@@ -430,7 +430,7 @@ export class DOMIntegrityObserver {
 
   private pendingMutations: MutationRecord[] = [];
 
-  private hostCommitPaused = false;
+  private hostCommitPauseDepth = 0;
 
   private repairPassesInFrame = 0;
 
@@ -479,7 +479,7 @@ export class DOMIntegrityObserver {
     this.repairScheduled = false;
     this.repairPassesInFrame = 0;
     this.repairPassResetScheduled = false;
-    this.hostCommitPaused = false;
+    this.hostCommitPauseDepth = 0;
   }
 
   diagnostics(): DOMIntegrityDiagnostics {
@@ -520,21 +520,34 @@ export class DOMIntegrityObserver {
   }
 
   pauseForHostCommit() {
+    const wasPaused = this.hostCommitPauseDepth > 0;
+
+    this.hostCommitPauseDepth += 1;
+    if (wasPaused) return;
     this.flushRecords();
     this.repairNow(false);
     this.observer?.disconnect();
     if (this.root) observeDOMTextFlowRoot(this.root, null);
-    this.hostCommitPaused = true;
   }
 
   resumeAfterHostCommit() {
-    const wasPaused = this.hostCommitPaused;
+    if (this.hostCommitPauseDepth === 0) {
+      if (!this.connected || !this.root) return;
+      if (!this.observer) this.observe();
+      if (this.deferredHostCommitEvidence.length > 0) {
+        const mutations = this.deferredHostCommitEvidence.splice(0);
 
-    this.hostCommitPaused = false;
+        this.options.onRepair({ mutations, root: this.root });
+      }
+      return;
+    }
+
+    this.hostCommitPauseDepth -= 1;
+    if (this.hostCommitPauseDepth > 0) return;
     if (!this.connected || !this.root) return;
 
-    if (wasPaused || !this.observer) this.observe();
-    if (wasPaused) this.options.onDOMChange?.();
+    this.observe();
+    this.options.onDOMChange?.();
     if (this.deferredHostCommitEvidence.length > 0) {
       const mutations = this.deferredHostCommitEvidence.splice(0);
 
@@ -570,14 +583,12 @@ export class DOMIntegrityObserver {
   }
 
   runUnobserved<T>(callback: () => T): T {
-    const wasPaused = this.hostCommitPaused;
-
-    if (!wasPaused) this.pauseForHostCommit();
+    this.pauseForHostCommit();
 
     try {
       return callback();
     } finally {
-      if (!wasPaused) this.resumeAfterHostCommit();
+      this.resumeAfterHostCommit();
     }
   }
 
@@ -606,7 +617,9 @@ export class DOMIntegrityObserver {
     this.repairPassResetScheduled = false;
     this.root = root;
 
-    if (this.connected && root && !this.hostCommitPaused) this.observe();
+    if (this.connected && root && this.hostCommitPauseDepth === 0) {
+      this.observe();
+    }
   }
 
   flushRecords() {

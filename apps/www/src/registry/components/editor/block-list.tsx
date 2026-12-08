@@ -45,6 +45,38 @@ export const BlockList: ListWrapper = (props) => {
   };
 };
 
+BlockList.domSpec = ({ editor, element }) => {
+  const { listStyle, listType } = element;
+
+  if (!listType || listType === 'bulleted') return [];
+  if (listType === 'task') return null;
+
+  const list = editor.plugin(ListPlugin);
+  const marker = list.read.marker(element);
+  const listStart = marker?.ordinal;
+  const markerStyle =
+    listStart === undefined
+      ? 'none'
+      : (marker?.cssStyle ?? listStyle ?? 'decimal');
+
+  return [
+    {
+      attrs: {
+        'data-editor-html-list-id': element.listId ?? '',
+        'data-editor-html-list-levels': element.listLevels
+          ? JSON.stringify(element.listLevels)
+          : undefined,
+        'data-list-marker': marker?.label,
+        start: listStart,
+      },
+      className: 'relative m-0 p-0',
+      style: { listStyleType: markerStyle },
+      tag: 'ol',
+    },
+    { tag: 'li' },
+  ];
+};
+
 function TaskListItem(props: Parameters<ListWrapper>[0]) {
   return (
     <ul

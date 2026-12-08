@@ -3,10 +3,6 @@ import type React from 'react';
 import type { Descendant, Element as ElementNode, NodeKey, Path } from '../..';
 import type { DocumentIndex } from '../../core/change/document-index';
 import { markDOMSyncMutationTarget } from '../../dom/internal';
-import type {
-  NativeDOMElementSpec,
-  NativeDOMLeafSpec,
-} from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { readPathByNodeKey } from '../editable/runtime-live-state';
@@ -56,7 +52,7 @@ import {
 import {
   createBlockFlowSpecResolver,
   isTextDescendant,
-} from './editable-block-flow-probe';
+} from './editable-block-flow-spec';
 
 export type BlockFlowReconcilerContext = Readonly<{
   binder: NativeNodeBinder;
@@ -66,12 +62,10 @@ export type BlockFlowReconcilerContext = Readonly<{
   editableRuntime: EditableDOMRuntime | null;
   editor: ReturnType<typeof useEditorContext>;
   elementRecordsByKey: Map<NodeKey, NativeElementRecord>;
-  elementSpecCache: Map<string, NativeDOMElementSpec | null>;
   getNodeRenderedAttributes:
     | ((nodeKey: NodeKey) => Readonly<Record<string, unknown>> | null)
     | null;
   islandRecordsByKey: Map<NodeKey, NativeReactIslandRecord>;
-  leafSpecCache: Map<string, NativeDOMLeafSpec | null>;
   renderersRef: React.RefObject<BlockFlowRenderers>;
   textFlowByNodeKey: Map<NodeKey, NativeTextFlowRecord>;
   textLeafRecordsByKey: Map<NodeKey, NativeTextLeafRecord>;
@@ -86,10 +80,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     editableRuntime,
     editor,
     elementRecordsByKey,
-    elementSpecCache,
     getNodeRenderedAttributes,
     islandRecordsByKey,
-    leafSpecCache,
     renderersRef,
     textFlowByNodeKey,
     textLeafRecordsByKey,
@@ -98,9 +90,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
   const { canElementUseRetainedTextFlow, resolveElementSpec, resolveLeafSpec } =
     createBlockFlowSpecResolver({
       editor,
-      elementSpecCache,
       getRenderers: () => renderersRef.current,
-      leafSpecCache,
     });
 
   const disposeTextFlowRecord = (tf: NativeTextFlowRecord) =>
@@ -165,7 +155,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       });
     }
 
-    const resolved = resolveElementSpec(node);
+    const resolved = resolveElementSpec(node, path);
 
     if (!resolved) return null;
 
@@ -618,28 +608,29 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       if (prevRec.kind === 'text-leaf' && isTextDescendant(child)) {
         const leafSpec = resolveLeafSpec(child);
 
-        if (!leafSpec) return null;
-
-        return updateBlockFlowTextLeafRecord({
-          binder,
-          child,
-          childKey,
-          curRenderRevision,
-          decorationStore,
-          doc,
-          editableRuntime,
-          isLast,
-          isSingleChild,
-          leafSpec,
-          parentIsInline: parentElement?.isInline ?? false,
-          prevRec,
-          renderersRef,
-          revisionChanged,
-        });
+        if (leafSpec) {
+          return updateBlockFlowTextLeafRecord({
+            binder,
+            child,
+            childKey,
+            curRenderRevision,
+            decorationStore,
+            doc,
+            editableRuntime,
+            isLast,
+            isSingleChild,
+            leafSpec,
+            parentIsInline: parentElement?.isInline ?? false,
+            prevRec,
+            renderersRef,
+            revisionChanged,
+          });
+        }
+        if (!canIslandHere) return null;
       }
 
       if (prevRec.kind === 'element' && !isTextDescendant(child)) {
-        const resolved = resolveElementSpec(child);
+        const resolved = resolveElementSpec(child, childPath);
         const sameElement =
           resolved !== null &&
           prevRec.isInline === resolved.isInline &&

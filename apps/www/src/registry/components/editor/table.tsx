@@ -3124,6 +3124,9 @@ const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} align-top bg-muted
 const TABLE_PASSIVE_CONTAINER_BASE_CLASS =
   'overflow-x-auto -ms-4 pe-7 pt-5 pb-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:max-h-[480px] data-[table-sticky-header=true]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:overflow-y-visible data-[table-sticky-header=true]:print:max-h-none data-[table-sticky-header=true]:print:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[editor-selection-mode~=node]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
 
+const TABLE_PASSIVE_WRAPPER_CLASS =
+  'group/table relative w-full ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100';
+
 export function TableElement(
   props: EditorElementProps<typeof TablePlugin> & {
     afterTable?: React.ReactNode;
@@ -3145,10 +3148,7 @@ export function TableElement(
         ? 'md:-ms-20 md:-me-16 lg:-ms-32 lg:-me-28'
         : undefined;
   const tableWrapper = (
-    <div
-      className="group/table relative w-full ps-4 [&:active:not(:has([data-table-resize-handle]:active))_[data-table-resize-handle]]:cursor-text [&:is(:hover,[data-table-hovered])_[data-table-extend-bar]]:opacity-100 [&:is(:hover,[data-table-hovered])_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100"
-      data-table-wrapper="true"
-    >
+    <div className={TABLE_PASSIVE_WRAPPER_CLASS} data-table-wrapper="true">
       <table
         className="me-0 table h-px w-full table-fixed border-collapse"
         data-editor-repeat-header-rows={
@@ -3195,6 +3195,65 @@ export function TableElement(
   );
 }
 
+TableElement.domSpec = ({
+  element,
+}: {
+  element: EditorElementProps<typeof TablePlugin>['element'];
+}) => {
+  const {
+    borderStyle,
+    density,
+    layout,
+    marginLeft,
+    stickyColumn,
+    stickyHeader,
+    striped,
+  } = element;
+  const layoutClass =
+    layout === 'wide'
+      ? 'md:-ms-14 md:-me-10 lg:-ms-20 lg:-me-16'
+      : layout === 'full'
+        ? 'md:-ms-20 md:-me-16 lg:-ms-32 lg:-me-28'
+        : undefined;
+
+  return {
+    attrs: {
+      'data-node-selection-highlight': 'self',
+      'data-table-border-style': borderStyle,
+      'data-table-density': density,
+      'data-table-layout': layout,
+      'data-table-sticky-column': stickyColumn === true ? 'true' : undefined,
+      'data-table-sticky-header': stickyHeader === true ? 'true' : undefined,
+      'data-table-striped': striped === true ? 'true' : undefined,
+    },
+    className: layoutClass
+      ? `${TABLE_PASSIVE_CONTAINER_BASE_CLASS} ${layoutClass}`
+      : TABLE_PASSIVE_CONTAINER_BASE_CLASS,
+    style: marginLeft ? { paddingInlineStart: marginLeft } : undefined,
+    tag: 'div',
+    wrappers: [
+      {
+        attrs: { 'data-table-wrapper': 'true' },
+        className: TABLE_PASSIVE_WRAPPER_CLASS,
+        tag: 'div',
+      },
+      {
+        attrs: {
+          'data-editor-repeat-header-rows':
+            stickyHeader === true ? 'true' : undefined,
+          'data-table-passive': 'true',
+        },
+        className: 'me-0 table h-px w-full table-fixed border-collapse',
+        tag: 'table',
+      },
+      {
+        className: 'min-w-full',
+        tag: 'tbody',
+      },
+    ],
+  };
+};
+
 export function TableRowElement(
   props: EditorElementProps<typeof TableRowPlugin>
 ) {
@@ -3215,6 +3274,20 @@ export function TableRowElement(
     </EditorElement>
   );
 }
+
+TableRowElement.domSpec = ({
+  element,
+}: {
+  element: EditorElementProps<typeof TableRowPlugin>['element'];
+}) => {
+  const rowSize = element.height;
+
+  return {
+    className: ROW_NO_CONTROLS_CLASS,
+    style: rowSize ? { '--tableRowMinHeight': `${rowSize}px` } : undefined,
+    tag: 'tr',
+  };
+};
 
 function buildPassiveCellClassName(
   element: EditorElementProps<typeof TableCellPlugin>['element']
@@ -3294,6 +3367,27 @@ export function TableCellElement(
     </EditorElement>
   );
 }
+
+TableCellElement.domSpec = ({
+  element,
+}: {
+  element: EditorElementProps<typeof TableCellPlugin>['element'];
+}) => {
+  const isHeader = element.header === true;
+  const { backgroundColor, colSpan, rowSpan } = element;
+
+  return {
+    attrs: {
+      ...(colSpan && colSpan > 1 ? { colSpan } : {}),
+      ...(rowSpan && rowSpan > 1 ? { rowSpan } : {}),
+    },
+    className: buildPassiveCellClassName(element),
+    style: backgroundColor
+      ? { '--cellBackground': backgroundColor }
+      : undefined,
+    tag: isHeader ? 'th' : 'td',
+  };
+};
 
 function syncPassiveTableColumnWidths(
   tableEl: HTMLTableElement,

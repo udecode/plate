@@ -2,6 +2,8 @@ import type { Draft } from 'mutative';
 
 /** Shared type contracts for Plate plugin definitions. */
 import type {
+  DOMElementSpec,
+  DOMLeafSpec,
   DefinitionOf as RuntimeDefinitionOf,
   RuntimePluginDependencyReference,
   RuntimePluginDefinition,
@@ -232,6 +234,11 @@ export type PluginBase<
   /** Plugins targeted by this plugin's schema and render behavior. */
   readonly targetPlugins: InferTargetPlugins<C>;
   render: Nullable<{
+    /**
+     * Pure declarative DOM specification for native BlockFlow, React fallback,
+     * and `EditorStatic` rendering when no function `component` is set.
+     */
+    domSpec?: ((context: any) => DOMElementSpec | DOMLeafSpec | null) | null;
     mark?: Readonly<{
       /** Optional secondary leaf renderer when the primary component is placed around text. */
       leafComponent?: NodeComponent;
@@ -1040,8 +1047,16 @@ export type InferOwnUpdate<P extends AnyBasePluginDefinition> = InferUpdate<P>;
  * @default DefaultElement for elements, DefaultLeaf for leaves
  */
 export type NodeComponent<T = any> =
-  | ((props: T) => any)
-  | (new (props: T) => any)
+  | (((props: T) => any) & {
+      domSpec?:
+        | ((context: any) => DOMElementSpec | DOMLeafSpec | null)
+        | undefined;
+    })
+  | ((new (props: T) => any) & {
+      domSpec?:
+        | ((context: any) => DOMElementSpec | DOMLeafSpec | null)
+        | undefined;
+    })
   | keyof HTMLElementTagNameMap;
 
 export type WithAnyName<
