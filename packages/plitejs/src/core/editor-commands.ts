@@ -56,7 +56,10 @@ import {
   registerImplicitTargetCommand,
 } from './command-definition';
 import { refusesTextStartInStruck, removesAtPlace } from './command-frame';
-import { getActiveCommandEditor } from './command-registry';
+import {
+  getActiveCommandEditor,
+  registerCommandFanout,
+} from './command-registry';
 import {
   recordLocatedDestination,
   resolveComposedTextInsertAt,
@@ -78,6 +81,7 @@ import {
   peekImplicitTarget,
   withHistoryTextInsertIntent,
 } from './public-state';
+import { fanoutMultiRangeReplaceSlice } from './replace-slice-fanout';
 import { refuseCrossing } from './set-root';
 import { notePasteLoss, planPaste, writePaste } from './slice-landing';
 import { readLastCommitAnnotation } from './transaction-values';
@@ -374,7 +378,17 @@ export const editorCommands: EditorCommands = Object.freeze({
       const range = readLandingRange(state, target);
       const root = rootOrUpdateRoot(range?.anchor.root ?? range?.focus.root);
 
-      if (range) {
+      if (SelectionApi.isMultiRange(target)) {
+        const activeEditor = getActiveCommandEditor();
+
+        for (const member of target.ranges) {
+          refuseCrossing(
+            getSetSite(activeEditor),
+            member,
+            rootOrUpdateRoot(member.anchor.root ?? member.focus.root)
+          );
+        }
+      } else if (range) {
         refuseCrossing(getSetSite(getActiveCommandEditor()), range, root);
       }
       const landing =
@@ -828,6 +842,10 @@ registerCommandInputNormalizer(editorCommands.replaceSlice, (input) =>
     ...input,
     slice: ContentSliceValue.fromJSON(input.slice),
   })
+);
+registerCommandFanout(
+  editorCommands.replaceSlice,
+  fanoutMultiRangeReplaceSlice
 );
 registerImplicitTargetCommand(editorCommands.addMark);
 registerImplicitTargetCommand(editorCommands.delete, undefined, {

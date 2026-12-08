@@ -410,6 +410,17 @@ export const applyDelete = (editor: Editor, command: DeleteCommand) => {
     }
 
     if (
+      SelectionApi.isGrid(selection) ||
+      SelectionApi.isMultiRange(selection)
+    ) {
+      deleteText(editor, {
+        unit: command.unit,
+        reverse: command.direction === 'backward',
+      });
+      return;
+    }
+
+    if (
       selection &&
       RangeApi.isRange(selection) &&
       RangeApi.isCollapsed(selection)

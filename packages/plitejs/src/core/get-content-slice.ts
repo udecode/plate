@@ -1,14 +1,23 @@
-import type {
-  ContentSlice as ContentSliceValue,
-  AnyEditor as Editor,
-  Value,
+import {
+  type ContentSlice as ContentSliceValue,
+  type AnyEditor as Editor,
+  type Value,
+  void as editorVoid,
 } from '../interfaces/editor';
 import { ElementApi } from '../interfaces/element';
 import { type Descendant, NodeApi } from '../interfaces/node';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
-import { SelectionApi, type NodeSelection } from '../interfaces/selection';
-import { ContentSlice, createContentSliceFromFragment } from './content-slice';
+import {
+  type MultiRangeSelection,
+  type NodeSelection,
+  SelectionApi,
+} from '../interfaces/selection';
+import {
+  concatContentSlices,
+  ContentSlice,
+  createContentSliceFromFragment,
+} from './content-slice';
 import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
 import { getCompiledEditorSchemaFromApi } from './editor-schema';
 import { getEditorDocumentRoots } from './public-state';
@@ -70,7 +79,7 @@ const omitOpenBoundaryRoots = (
  */
 export const getContentSlice = <V extends Value>(
   editor: Editor<V>,
-  selection: NodeSelection | Range | null,
+  selection: MultiRangeSelection | NodeSelection | Range | null,
   readRoot?: (root: string) => readonly Descendant[] | undefined,
   lifecycle: 'copy' | 'move' = 'copy'
 ): ContentSliceValue<V> => {
@@ -78,7 +87,35 @@ export const getContentSlice = <V extends Value>(
     return ContentSlice.empty;
   }
 
-  const nodeSelection = SelectionApi.isNode(selection) ? selection : null;
+  if (SelectionApi.isMultiRange(selection)) {
+    const parts: Array<ContentSliceValue<V>> = [];
+
+    for (const range of selection.ranges) {
+      if (
+        !NodeApi.has(editor, range.anchor.path) ||
+        !NodeApi.has(editor, range.focus.path)
+      ) {
+        continue;
+      }
+
+      if (
+        RangeApi.isCollapsed(range) &&
+        !editorVoid(editor, { at: RangeApi.start(range).path })
+      ) {
+        continue;
+      }
+
+      const part = getContentSlice(editor, range, readRoot, lifecycle);
+
+      if (part.content.length > 0) parts.push(part);
+    }
+
+    return concatContentSlices(parts);
+  }
+
+  const nodeSelection: NodeSelection | null = SelectionApi.isNode(selection)
+    ? selection
+    : null;
   const rangeSelection = RangeApi.isRange(selection) ? selection : null;
   const selectedNodes = nodeSelection
     ? nodeSelection.paths.flatMap((path) => {

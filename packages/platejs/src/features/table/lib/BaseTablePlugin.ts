@@ -1766,11 +1766,11 @@ const isCollapsedTextTableTarget = (
     );
   }
 
-  const selection = state.selection();
+  const selection = state.selection.value();
 
   return (
     selection !== null &&
-    RangeApi.isRange(selection) &&
+    SelectionApi.isText(selection) &&
     RangeApi.isCollapsed(selection)
   );
 };
@@ -4911,6 +4911,23 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
 
             if (node) {
               collectLiveTables(node, path, tableType, liveTables);
+            }
+          }
+        } else if (target && SelectionApi.isMultiRange(target)) {
+          for (const member of target.ranges) {
+            const [start, end] = RangeApi.edges(member);
+
+            for (const [node, path] of state.nodes.entries({
+              at: member,
+              type: tableType,
+            })) {
+              if (
+                PathApi.isAncestor(path, start.path) &&
+                PathApi.isAncestor(path, end.path)
+              ) {
+                continue;
+              }
+              liveTables.push({ node, path });
             }
           }
         } else if (range) {

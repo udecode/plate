@@ -1012,7 +1012,7 @@ export type EditorStateFragmentApi<V extends Value = Value> = (
 ) => ReadonlyArray<ReadDescendant<DescendantIn<V>>>;
 
 export type EditorSliceReadOptions = Readonly<{
-  at?: GridCellSelection | NodeSelection | Range;
+  at?: EditorSelection | Range;
 }>;
 
 export type EditorStateSliceApi<V extends Value = Value> = {

@@ -195,6 +195,35 @@ const assertCommandResult = (
   throw new Error(`Command "${id}" must return false or a transaction spec.`);
 };
 
+export type CommandFanoutContext<
+  Input,
+  TEditor extends BaseEditor<any, any>,
+> = Readonly<{
+  editor: TEditor;
+  evaluate: (nextInput: Input) => EditorCommandEvaluation;
+  input: Input;
+  state: EditorStateView<any, any>;
+}>;
+
+const commandFanouts = new WeakMap<
+  EditorCommand<any, any>,
+  (
+    context: CommandFanoutContext<any, any>
+  ) => EditorCommandEvaluation | undefined
+>();
+
+export const registerCommandFanout = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  fanout: (
+    context: CommandFanoutContext<Input, TEditor>
+  ) => EditorCommandEvaluation | undefined
+) => {
+  commandFanouts.set(command, fanout);
+};
+
 const evaluateCommandChainInRead = <
   Input,
   TEditor extends BaseEditor<any, any>,
@@ -210,6 +239,20 @@ const evaluateCommandChainInRead = <
   }
 
   const owner = getEditorRuntimeOwner(editor);
+  const fanout = commandFanouts.get(command);
+
+  if (fanout) {
+    const fanned = fanout({
+      editor,
+      evaluate: (nextInput) =>
+        evaluateCommandChain(editor, command, nextInput, resolveImplicit),
+      input: normalizeCommandInput(command, input),
+      state,
+    });
+
+    if (fanned !== undefined) return fanned;
+  }
+
   const entries = getCommandRegistry(owner).get(command)?.entries ?? [];
   const runtime = getCommandRuntime(command);
   const restores: Array<() => void> = [];

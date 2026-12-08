@@ -512,6 +512,7 @@ export const InputRulesPlugin = definePlugin('inputRules', {
 
       if (
         !firstRule ||
+        SelectionApi.isMultiRange(state.selection.value()) ||
         isInputRuleVetoed(editor, state, { includeMarks: false }) ||
         isPlainTextPasteTarget(state) ||
         (editor.plugin(DOMPlugin).installed &&

@@ -234,6 +234,7 @@ import { shouldSkipHistoryForOnlyProperties } from './history-skip';
 import { sameNamedRoots } from './identity-owner';
 import { withRenewalOff } from './landed-names';
 import { TransferRefusalError } from './landing';
+import { getViewLensSession } from './lens-host';
 import type { ActiveLensDraftScope } from './lens-runtime';
 import {
   notifyObservers,
@@ -3678,8 +3679,19 @@ export const setSpeculativeTransactionSelection = (
     explicitRoot === undefined
       ? getCurrentChildrenRoot(editor)
       : toInternalRoot(explicitRoot);
+  const lensSession = getViewLensSession(editor);
+  const effectiveSelection = lensSession
+    ? lensSession.liftSelectionTarget(
+        selectionValue,
+        targetRoot,
+        lensSession.projectCurrent('stored')
+      )
+    : selectionValue;
+
+  if (!effectiveSelection) return false;
+
   const normalizedTarget = withSelectionRoot(
-    cloneValue(selectionValue),
+    cloneValue(effectiveSelection),
     targetRoot
   );
   const documentValue = getEditorDocumentValue(owner);

@@ -1,4 +1,5 @@
 import type {
+  EditorSelection,
   EditorStateView,
   Element,
   ElementEntry,
@@ -57,7 +58,7 @@ export type TableSelectionView = Readonly<{
 }>;
 
 type ReadTableSelectionOptions = Readonly<{
-  at?: GridCellSelection | NodeSelection | NodeTarget;
+  at?: EditorSelection | NodeTarget;
   cellTypes: readonly string[];
   expansion?: TableSelectionExpansion;
   tableType: string;

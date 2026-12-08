@@ -225,9 +225,13 @@ export const probeInEditorCommandFrame = <T>(
   const insideRemoved = (point: Point) =>
     projected.map.hides(root, index.positionAt(point));
   let moved =
-    storedSelection?.kind === 'text' &&
-    (insideRemoved(storedSelection.anchor) ||
-      insideRemoved(storedSelection.focus));
+    (storedSelection?.kind === 'text' &&
+      (insideRemoved(storedSelection.anchor) ||
+        insideRemoved(storedSelection.focus))) ||
+    (storedSelection?.kind === 'multi-range' &&
+      storedSelection.ranges.some(
+        (range) => insideRemoved(range.anchor) || insideRemoved(range.focus)
+      ));
   const parent = getTransactionSnapshot(editor);
   const published = new Map(
     parent

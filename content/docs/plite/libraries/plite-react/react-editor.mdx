@@ -321,15 +321,16 @@ in the view under the pointer. Returns `null` when no target is admitted.
 
 ## DataTransfer
 
-#### `editor.api.dom.clipboard.cut(options?: { at?: readonly NodeKey[] | NodeSelection | Range }): Promise<boolean>`
+#### `editor.api.dom.clipboard.cut(options?: { at?: EditorSelection | Range | readonly NodeKey[] }): Promise<boolean>`
 
-Write the selected blocks or range (or `options.at`) to the system clipboard
-with a cut marker, then remove the target in one transaction and arm moved
-anchors so a subsequent paste preserves tracked anchors. Returns `false`
-without mutating the document when the view is read-only, no target resolves,
-the target is non-writable, there is nothing to write, the async Clipboard API
-is unavailable, the clipboard write fails, the document changes while waiting
-for the clipboard, or the cut transaction commits nothing.
+Write the current selection (or `options.at`) to the system clipboard with a
+cut marker, then remove the target in one transaction and arm moved anchors so
+a subsequent paste preserves tracked anchors. Returns `false` without mutating
+the document or writing to the system clipboard when the view is read-only, no
+target resolves, the target is non-writable, or the cut deletion would commit
+nothing; also returns `false` without mutating when there is nothing to write,
+the async Clipboard API is unavailable, the clipboard write fails, or the
+document changes while waiting for the clipboard.
 
 #### `editor.api.dom.clipboard.insertData(data: DataTransfer): boolean | undefined`
 

@@ -1,5 +1,7 @@
+import { getEditorDocumentValue } from '../core/document-revisions';
 import { getEditorSchema } from '../core/editor-runtime';
 import { getCompiledEditorSchemaFromApi } from '../core/editor-schema';
+import { resolveGridSelectionInValue } from '../core/grid-selection';
 import {
   hasReadOnlyAncestorOrOwner,
   hasReadOnlyOwnerRoot,
@@ -10,6 +12,7 @@ import {
   withEditorRootChildren,
   withEditorUpdateRootScope,
 } from '../core/public-state';
+import { getSelectionRanges } from '../core/selection-protocol';
 import type { AnyEditor, EditorStaticApi, RootKey } from '../interfaces/editor';
 import {
   above as editorAbove,
@@ -23,7 +26,7 @@ import { NodeApi } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
-import type { NodeSelection } from '../interfaces/selection';
+import type { GridCellSelection, NodeSelection } from '../interfaces/selection';
 import { getLocationRoot, stripLocationRoots } from '../internal/root-location';
 
 export const elementReadOnly: EditorStaticApi['elementReadOnly'] = (
@@ -217,4 +220,79 @@ export const refusesReadOnlyNodeSelection = (
   return selection.paths.some((path) =>
     hasReadOnlyAncestorOrOwner(editor, PathApi.parent(path), root)
   );
+};
+
+export const resolveDraftGridSelectionRanges = (
+  editor: AnyEditor,
+  selection: GridCellSelection,
+  root: RootKey = selection.root ?? getEditorUpdateRoot(editor)
+): readonly Range[] => {
+  const compiled = getCompiledEditorSchemaFromApi(getEditorSchema(editor));
+
+  if (!compiled) return [];
+
+  const documentValue = getEditorDocumentValue(editor);
+  const grid = resolveGridSelectionInValue(
+    compiled,
+    selection,
+    documentValue,
+    root
+  );
+
+  if (!grid) return [];
+
+  return getSelectionRanges(editor, selection, documentValue, root);
+};
+
+export const refusesReadOnlyGridSelection = (
+  editor: AnyEditor,
+  selection: GridCellSelection
+): boolean => {
+  if (!schemaHasReadOnlyElement(editor)) return false;
+
+  const root = selection.root ?? getEditorUpdateRoot(editor);
+
+  if (hasReadOnlyOwnerRoot(editor, root)) return true;
+
+  const compiled = getCompiledEditorSchemaFromApi(getEditorSchema(editor));
+
+  if (!compiled) return false;
+
+  const grid = resolveGridSelectionInValue(
+    compiled,
+    selection,
+    getEditorDocumentValue(editor),
+    root
+  );
+
+  if (!grid) return false;
+
+  const schema = getEditorSchema(editor);
+
+  return withEditorRootChildren(editor, root, () => {
+    for (const cellPath of grid.cellPaths) {
+      if (hasReadOnlyAncestorOrOwner(editor, cellPath, root)) return true;
+
+      const cellNode = NodeApi.getIf(editor, cellPath);
+
+      if (
+        cellNode &&
+        NodeApi.isElement(cellNode) &&
+        schema.isReadOnly(cellNode)
+      ) {
+        return true;
+      }
+
+      const start = editorPoint(editor, cellPath, { edge: 'start' });
+      const end = editorPoint(editor, cellPath, { edge: 'end' });
+      const cellRange: Range =
+        root === 'main'
+          ? { anchor: start, focus: end }
+          : { anchor: { ...start, root }, focus: { ...end, root } };
+
+      if (refusesReadOnlyWrite(editor, cellRange)) return true;
+    }
+
+    return false;
+  });
 };

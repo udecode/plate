@@ -170,10 +170,13 @@ editor.api.dom.clipboard.writeSlice(dataTransfer, { slice });
 
 Use these APIs from framework bridges, tests, or low-level event code that
 already has a `DataTransfer`, or when block menus run a programmatic cut. `cut`
-writes the target range or `NodeSelection` to the host clipboard and deletes it
-atomically while preserving moved anchors, coverage exclusions, and read-only
-guards. `insertData` owns a transaction when called directly and joins the
-active transaction when framework code already opened one. Command interceptors
+accepts any `EditorSelection` (`TextSelection`, `NodeSelection`,
+`MultiRangeSelection`, or `GridCellSelection`), a bare `Range`, or a
+`readonly NodeKey[]` list, verifies that the cut deletion commits a non-empty
+change before writing to the host clipboard, and removes the target atomically
+while preserving moved anchors, coverage exclusions, and read-only guards.
+`insertData` owns a transaction when called directly and joins the active
+transaction when framework code already opened one. Command interceptors
 compose a transaction spec through `state`.
 
 `readSlice` distinguishes `{ kind: "absent" }`, malformed MIME or HTML data as
@@ -429,10 +432,17 @@ plugin's `formats`, or a format for that MIME type.
 ## Slice replacement
 
 Use `tx.slice.replace(ContentSlice.closed(...))` to fit known-closed content
-inside an existing transaction, and `tx.slice.delete(options?)` to delete a
-range or `NodeSelection` through slice commands. Both bypass paste command
-policy. Use the one-shot `editor.update.slice.replace(...)` when installed List
-or other paste policy must run.
+inside an existing transaction, and `tx.slice.delete(options?)` to delete the
+active selection (`Range`, `NodeSelection`, `MultiRangeSelection`, or
+`GridCellSelection`) or an explicit `TextTarget` through slice commands. Both
+bypass paste command policy. Use the one-shot `editor.update.slice.replace(...)`
+when installed List, Table, Column, or other paste policy must run. For a
+`MultiRangeSelection`, `state.slice.get` and `state.slice.export` concatenate
+every non-empty range in document order (skipping collapsed non-void carets),
+`tx.slice.delete` clears expanded ranges atomically, and `slice.replace`
+broadcasts the slice across all ranges in one atomic update. Core
+`slice.replace` refuses `GridCellSelection` so table plugins keep ownership of
+rectangular grid paste.
 
 Block text element schemas that accept plain text only, such as code blocks,
 can declare `slice: { plainText: true }` so semantic paste and copy-drag flatten

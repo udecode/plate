@@ -9,6 +9,7 @@ import {
 import { rewriteContentRootReferences } from '../../core/content-slice-roots';
 import { exportContentSlice } from '../../core/editor-read-execution';
 import { writeDOMDataTransferFragment } from '../../dom/internal';
+import { escapeHtmlText } from '../../dom/plugin/dom-clipboard-runtime';
 import { readNamedRootChildren } from '../../internal/root-location';
 import { readRootChildren } from '../root-key';
 import { resolvePliteViewBoundarySegmentEndpoint } from '../view-boundary-graph';
@@ -20,9 +21,6 @@ import {
   type Editor as RuntimeEditor,
   getEditorRuntimeOwner,
 } from './runtime-editor-api';
-
-const escapeHtmlText = (text: string) =>
-  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 const allocateProjectedRoot = (root: string, reserved: Set<string>) => {
   if (!reserved.has(root)) {

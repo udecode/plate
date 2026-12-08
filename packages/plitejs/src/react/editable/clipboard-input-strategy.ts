@@ -29,9 +29,11 @@ import {
   supportsDOMBeforeInput,
 } from '../../dom/internal';
 import {
+  canCutDocumentChange,
   cutWithAnchors,
   findCollapsedCutVoidPath,
   findCutInlineKey,
+  hasExcludedCopyBoundary,
   removeCollapsedCutVoid,
   removeEmptiedCutInline,
 } from '../../dom/plugin/dom-clipboard-runtime';
@@ -352,17 +354,24 @@ const materializePasteTargetBoundaries = (
   editor: ReactRuntimeEditor,
   coverage: DOMCoverageSession | undefined
 ) => {
-  const selection = getSelectionDOMRange(editor, getEditorSelection(editor));
+  if (!coverage) return;
 
-  if (!selection) {
-    return;
-  }
+  const rawSelection = getEditorSelection(editor);
+  const ranges: Range[] = SelectionApi.isMultiRange(rawSelection)
+    ? [...rawSelection.ranges]
+    : (() => {
+        const domRange = getSelectionDOMRange(editor, rawSelection);
 
-  for (const boundary of coverage?.getBoundariesForRange(selection) ?? []) {
-    if (boundary.selectionPolicy === 'materialize') {
-      coverage?.materializeBoundary(boundary.boundaryId, 'paste', {
-        range: selection,
-      });
+        return domRange ? [domRange] : [];
+      })();
+
+  for (const range of ranges) {
+    for (const boundary of coverage.getBoundariesForRange(range)) {
+      if (boundary.selectionPolicy === 'materialize') {
+        coverage.materializeBoundary(boundary.boundaryId, 'paste', {
+          range,
+        });
+      }
     }
   }
 };
@@ -484,60 +493,89 @@ export const applyEditableCut = ({
     const runtime = getMountedEditableDOMRuntime(editor, event.currentTarget);
     const atomicIntervals = runtime?.getAtomicIntervals() ?? [];
     const selection =
-      rawSelection &&
-      RangeApi.isRange(rawSelection) &&
-      RangeApi.isExpanded(rawSelection) &&
-      atomicIntervals.length > 0
-        ? expandAtomicRangeForEdit(rawSelection, atomicIntervals)
+      rawSelection && atomicIntervals.length > 0
+        ? RangeApi.isRange(rawSelection) && RangeApi.isExpanded(rawSelection)
+          ? expandAtomicRangeForEdit(rawSelection, atomicIntervals)
+          : SelectionApi.isMultiRange(rawSelection)
+            ? SelectionApi.multiRange(
+                rawSelection.ranges.map((member) =>
+                  RangeApi.isExpanded(member)
+                    ? expandAtomicRangeForEdit(member, atomicIntervals)
+                    : member
+                ) as [Range, ...Range[]],
+                { primaryIndex: rawSelection.primaryIndex }
+              )
+            : rawSelection
         : rawSelection;
 
     if (
-      selection &&
+      !selection ||
+      hasExcludedCopyBoundary(editor, selection) ||
       hasNonWritableAt(editor, selection, { includeReadOnly: false })
     ) {
       return clipboardResult({ command: null });
     }
 
-    writeViewSelectionPart(editor, clipboardData, (view, currentSelection) => {
-      const expanded =
-        atomicIntervals.length > 0
-          ? expandAtomicRangeForEdit(currentSelection, atomicIntervals)
-          : currentSelection;
+    const collapsedVoidPath = RangeApi.isRange(selection)
+      ? findCollapsedCutVoidPath(editor, selection)
+      : null;
+    const inlineKey = RangeApi.isRange(selection)
+      ? findCutInlineKey(editor, selection)
+      : null;
 
-      return (
-        readCutDeletedRange(view, expanded) ??
-        (expanded !== currentSelection ? expanded : null)
-      );
+    const cutDeletedRange = RangeApi.isRange(selection)
+      ? readCutDeletedRange(editor, selection)
+      : null;
+    const isNoOpHangingCut =
+      cutDeletedRange !== null &&
+      RangeApi.isRange(cutDeletedRange) &&
+      RangeApi.isCollapsed(cutDeletedRange);
+
+    if (
+      !canCutDocumentChange(editor, selection, {
+        collapsedVoidPath,
+        inlineKey,
+        requireDocumentChange: !isNoOpHangingCut,
+      })
+    ) {
+      return clipboardResult({ command: null });
+    }
+
+    writeViewSelectionPart(editor, clipboardData, (view, currentSelection) => {
+      if (RangeApi.isRange(selection)) {
+        return (
+          readCutDeletedRange(view, selection) ??
+          (selection !== currentSelection ? selection : null)
+        );
+      }
+
+      return selection !== currentSelection ? selection : null;
     });
 
+    const wroteClipboardPayload = Boolean(
+      clipboardData.getData('text/html') || clipboardData.getData('text/plain')
+    );
+
+    if (
+      !wroteClipboardPayload &&
+      !isNoOpHangingCut &&
+      !SelectionApi.isNode(selection) &&
+      !SelectionApi.isGrid(selection) &&
+      !collapsedVoidPath
+    ) {
+      return clipboardResult({ command: null });
+    }
+
     if (selection) {
-      if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
+      if (isModelOnlySelection(selection)) {
         const command: EditableCommand = {
           direction: 'backward',
           kind: 'delete',
         };
-        const cutSource = SelectionApi.isNode(selection)
-          ? selection
-          : (() => {
-              const grid = editor.read.selection.grid(selection);
 
-              return grid
-                ? SelectionApi.nodes(grid.cellPaths, {
-                    anchorPath: grid.anchorCellPath,
-                    focusPath: grid.focusCellPath,
-                    mode: 'block',
-                    ...(grid.root === undefined ? {} : { root: grid.root }),
-                  })
-                : null;
-            })();
-
-        if (cutSource) {
-          cutWithAnchors(editor, clipboardData, cutSource, () =>
-            applyEditableCommand({ command, editor })
-          );
-        } else {
-          applyEditableCommand({ command, editor });
-        }
+        cutWithAnchors(editor, clipboardData, selection, () =>
+          applyEditableCommand({ command, editor })
+        );
 
         return clipboardResult({
           command,
@@ -554,19 +592,13 @@ export const applyEditableCut = ({
       }
 
       if (SelectionApi.isMultiRange(selection)) {
-        const primary = selection.ranges[selection.primaryIndex];
         const command: EditableCommand = {
           direction: 'backward',
-          kind: 'delete',
+          kind: 'delete-slice',
+          selection,
         };
 
-        if (RangeApi.isExpanded(primary)) {
-          cutWithAnchors(editor, clipboardData, primary, () =>
-            applyEditableCommand({ command, editor })
-          );
-        } else {
-          applyEditableCommand({ command, editor });
-        }
+        applyEditableCommand({ command, editor });
 
         return clipboardResult({
           command,
@@ -587,7 +619,6 @@ export const applyEditableCut = ({
           kind: 'delete-slice',
           selection,
         };
-        const inlineKey = findCutInlineKey(editor, selection);
         const start = RangeApi.start(selection);
         const startAnchor = editor.anchor(start, {
           association: 'forward',
@@ -669,19 +700,18 @@ export const applyEditableCut = ({
           },
         });
       }
-      const voidPath = findCollapsedCutVoidPath(editor, selection);
-      if (voidPath) {
+      if (collapsedVoidPath) {
         const command: EditableCommand = { kind: 'delete-slice' };
         const { root } = selection.anchor;
 
         cutWithAnchors(
           editor,
           clipboardData,
-          SelectionApi.nodes([voidPath], {
+          SelectionApi.nodes([collapsedVoidPath], {
             mode: 'object',
             ...(root ? { root } : {}),
           }),
-          (tx) => removeCollapsedCutVoid(tx, voidPath)
+          (tx) => removeCollapsedCutVoid(tx, collapsedVoidPath)
         );
 
         return clipboardResult({
@@ -1254,21 +1284,51 @@ export const applyEditablePaste = ({
 
   if (editable && !canHandlePaste) endCutSession(editor);
 
-  if (
-    canHandlePaste &&
-    event.clipboardData &&
-    isModelOnlySelection(readRuntimeSelection(editor))
-  ) {
-    // native-override: model-only selections (NodeSelection / GridCellSelection) have no native DOM text range for beforeinput paste handling
+  const dispatchEditablePaste = ({
+    explicitViewportBackedSelection,
+    materialize,
+    repair,
+  }: Readonly<{
+    explicitViewportBackedSelection?: false;
+    materialize: boolean;
+    repair: EditableClipboardResult['repair'];
+  }>): EditableClipboardResult => {
+    // native-override: model-only/multi-range/virtualized selections and non-beforeinput paste fallbacks require model clipboard dispatch
     event.preventDefault();
+    if (materialize) {
+      materializePasteTargetBoundaries(
+        editor,
+        getMountedEditableDOMRuntime(editor, event.currentTarget)?.domCoverage
+      );
+    }
+
     const command: EditableCommand = {
       data: event.clipboardData,
       kind: 'insert-data',
     };
 
     applyEditableCommand({ command, editor });
+
     return clipboardResult({
       command,
+      ...(explicitViewportBackedSelection === undefined
+        ? {}
+        : { explicitViewportBackedSelection }),
+      repair,
+    });
+  };
+
+  const currentSelection = readRuntimeSelection(editor);
+
+  if (
+    canHandlePaste &&
+    event.clipboardData &&
+    (isModelOnlySelection(currentSelection) ||
+      SelectionApi.isMultiRange(currentSelection))
+  ) {
+    // native-override: model-only and multi-range selections have no single native DOM text range for beforeinput paste handling
+    return dispatchEditablePaste({
+      materialize: SelectionApi.isMultiRange(currentSelection),
       repair: {
         focus: true,
         kind: 'repair-caret',
@@ -1283,19 +1343,9 @@ export const applyEditablePaste = ({
 
   if (viewportBackedSelection && event.clipboardData && canHandlePaste) {
     // native-override: virtualized viewport-backed selections span unmounted DOM and cannot use native beforeinput paste
-    event.preventDefault();
-    materializePasteTargetBoundaries(
-      editor,
-      getMountedEditableDOMRuntime(editor, event.currentTarget)?.domCoverage
-    );
-    const command: EditableCommand = {
-      data: event.clipboardData,
-      kind: 'insert-data',
-    };
-    applyEditableCommand({ command, editor });
-    return clipboardResult({
-      command,
+    return dispatchEditablePaste({
       explicitViewportBackedSelection: false,
+      materialize: true,
       repair: { kind: 'repair-caret' },
     });
   }
@@ -1315,19 +1365,8 @@ export const applyEditablePaste = ({
     // application/x-editor-fragment items, so use the
     // ClipboardEvent here. (2023/03/15)
     // native-override: browsers without beforeinput, plain-paste, file paste, or WebKit fragment MIME require paste fallback
-    event.preventDefault();
-    materializePasteTargetBoundaries(
-      editor,
-      getMountedEditableDOMRuntime(editor, event.currentTarget)?.domCoverage
-    );
-    const command: EditableCommand = {
-      data: event.clipboardData,
-      kind: 'insert-data',
-    };
-    applyEditableCommand({ command, editor });
-
-    return clipboardResult({
-      command,
+    return dispatchEditablePaste({
+      materialize: true,
       repair: { kind: 'repair-caret' },
     });
   }

@@ -3060,7 +3060,7 @@ export const getStateView = <
                     }),
                     'stored'
                   )
-                : MAIN_ROOT_KEY);
+                : getCurrentChildrenRoot(editor));
             const cellPaths =
               getSelectionGrid(
                 editor,
@@ -3099,6 +3099,7 @@ export const getStateView = <
         return getContentSlice(
           editor,
           SelectionApi.isNode(effectiveTarget) ||
+            SelectionApi.isMultiRange(effectiveTarget) ||
             RangeApi.isRange(effectiveTarget)
             ? effectiveTarget
             : null
@@ -3119,9 +3120,18 @@ export const getStateView = <
               ),
               read
             )
-          : withOptionsRootRead(editor, options as { at?: Range }, read, {
-              selectionFallback: options.at === undefined,
-            });
+          : SelectionApi.isMultiRange(target)
+            ? withEditorRootChildren(
+                editor,
+                SelectionApi.root(target) ??
+                  (options.at === undefined
+                    ? getCurrentSelectionRoot(editor)
+                    : getCurrentChildrenRoot(editor)),
+                read
+              )
+            : withOptionsRootRead(editor, options as { at?: Range }, read, {
+                selectionFallback: options.at === undefined,
+              });
 
       return projectEditorGetSlice(editor, slice, options);
     };

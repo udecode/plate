@@ -322,10 +322,10 @@ export const withoutPasteLossNotes = <T>(
 };
 
 /** @internal */
-export const captureSliceLanding = (
+export const capturePasteLoss = <T>(
   editor: EditorRuntimeCarrier,
-  evaluate: () => TransactionSpec | false
-): Readonly<{ lossy: boolean; result: TransactionSpec | false }> => {
+  evaluate: () => T
+): Readonly<{ lossy: boolean; result: T }> => {
   const owner = getEditorRuntimeOwner(editor);
   const outer = PASTE_LOSS_NOTES.get(owner);
   const note = { lossy: false };
@@ -335,11 +335,21 @@ export const captureSliceLanding = (
   try {
     const result = evaluate();
 
-    return { lossy: result !== false && note.lossy, result };
+    return { lossy: note.lossy, result };
   } finally {
     if (outer) PASTE_LOSS_NOTES.set(owner, outer);
     else PASTE_LOSS_NOTES.delete(owner);
   }
+};
+
+/** @internal */
+export const captureSliceLanding = (
+  editor: EditorRuntimeCarrier,
+  evaluate: () => TransactionSpec | false
+): Readonly<{ lossy: boolean; result: TransactionSpec | false }> => {
+  const { lossy, result } = capturePasteLoss(editor, evaluate);
+
+  return { lossy: result !== false && lossy, result };
 };
 
 const defaultEmptyBlockReplacement = (

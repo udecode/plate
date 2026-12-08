@@ -922,6 +922,29 @@ export const applyEditableCommand = ({
           return true;
         }
 
+        if (SelectionApi.isMultiRange(selection)) {
+          const normalized = SelectionApi.multiRange(
+            selection.ranges.map((member) =>
+              RangeApi.isExpanded(member)
+                ? normalizeEditableRangeForAtomicDecorations(
+                    editor,
+                    member,
+                    element
+                  )
+                : member
+            ) as [Range, ...Range[]],
+            { primaryIndex: selection.primaryIndex }
+          );
+
+          editor.update((tx) => {
+            tx.selection.set(normalized);
+            tx.command(editorCommands.deleteSlice, {
+              direction: command.direction ?? 'forward',
+            });
+          });
+          return true;
+        }
+
         const rawExpanded =
           selection &&
           RangeApi.isRange(selection) &&
@@ -997,6 +1020,21 @@ export const applyEditableCommand = ({
           if (projected !== false) return projected;
 
           const selection = command.selection ?? readRuntimeSelection(editor);
+          const normalizedMultiRange =
+            selection && SelectionApi.isMultiRange(selection)
+              ? SelectionApi.multiRange(
+                  selection.ranges.map((member) =>
+                    RangeApi.isExpanded(member)
+                      ? normalizeEditableRangeForAtomicDecorations(
+                          editor,
+                          member,
+                          element
+                        )
+                      : member
+                  ) as [Range, ...Range[]],
+                  { primaryIndex: selection.primaryIndex }
+                )
+              : null;
           const normalizedRange =
             selection && RangeApi.isRange(selection)
               ? normalizeEditableRangeForAtomicDecorations(
@@ -1009,6 +1047,8 @@ export const applyEditableCommand = ({
           return editor.update((tx) => {
             if (isModelOnlySelection(selection)) {
               tx.selection.set(selection);
+            } else if (normalizedMultiRange) {
+              tx.selection.set(normalizedMultiRange);
             } else if (normalizedRange) {
               if (
                 normalizedRange !== selection ||

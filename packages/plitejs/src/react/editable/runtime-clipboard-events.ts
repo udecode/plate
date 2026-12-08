@@ -4,6 +4,7 @@ import {
   useEffect,
 } from 'react';
 
+import { SelectionApi } from '../..';
 import { isModelOnlySelection } from '../../core/selection-protocol';
 import { isElementFocused, observeRootBoundaryEvent } from '../../dom/internal';
 import { markPlainTextPaste } from '../../dom/utils/dom';
@@ -246,10 +247,12 @@ export const useRuntimeClipboardEvents = ({
 
     const route = (event: globalThis.ClipboardEvent) => {
       const projected = readPliteViewSelection(editor);
+      const currentSelection = readRuntimeSelection(editor);
       if (
         event.defaultPrevented ||
         !isElementFocused(root) ||
-        (!isModelOnlySelection(readRuntimeSelection(editor)) &&
+        (!isModelOnlySelection(currentSelection) &&
+          !SelectionApi.isMultiRange(currentSelection) &&
           (!projected || isPliteViewSelectionCollapsed(projected)))
       ) {
         return;

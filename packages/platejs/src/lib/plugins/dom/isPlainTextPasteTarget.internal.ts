@@ -7,42 +7,61 @@ import {
   SelectionApi,
 } from '../../../facade';
 
-export const isPlainTextPasteTarget = (
+const isPlainTextRange = (
   state: EditorCoreStateView,
-  at?: NodeTarget | Selection
+  range: import('../../../facade').Range
 ): boolean => {
-  if (
-    at === null ||
-    (at !== undefined &&
-      (SelectionApi.isNode(at) ||
-        SelectionApi.isGrid(at) ||
-        SelectionApi.isMultiRange(at)))
-  ) {
-    return false;
-  }
-
-  const target =
-    at !== undefined
-      ? RangeApi.isRange(at)
-        ? at
-        : state.ranges.get(at)
-      : state.selection.nodes().length > 0
-        ? null
-        : state.selection();
-
-  if (!target || !RangeApi.isRange(target)) return false;
-
-  const startBlock = state.nodes.block({ at: RangeApi.start(target) });
+  const startBlock = state.nodes.block({ at: RangeApi.start(range) });
 
   if (!startBlock) return false;
 
-  const endBlock = RangeApi.isCollapsed(target)
+  const endBlock = RangeApi.isCollapsed(range)
     ? startBlock
-    : state.nodes.block({ at: RangeApi.end(target) });
+    : state.nodes.block({ at: RangeApi.end(range) });
 
   return (
     !!endBlock &&
     PathApi.equals(startBlock[1], endBlock[1]) &&
     state.schema.getElementSlicePolicy(startBlock[0]).plainText
   );
+};
+
+export const isPlainTextPasteTarget = (
+  state: EditorCoreStateView,
+  at?: NodeTarget | Selection
+): boolean => {
+  if (
+    at === null ||
+    (at !== undefined && (SelectionApi.isNode(at) || SelectionApi.isGrid(at)))
+  ) {
+    return false;
+  }
+
+  if (at !== undefined && SelectionApi.isMultiRange(at)) {
+    return at.ranges.every((range) => isPlainTextRange(state, range));
+  }
+
+  if (at === undefined) {
+    const selection = state.selection.value();
+
+    if (
+      !selection ||
+      SelectionApi.isNode(selection) ||
+      SelectionApi.isGrid(selection)
+    ) {
+      return false;
+    }
+
+    if (SelectionApi.isMultiRange(selection)) {
+      return selection.ranges.every((range) => isPlainTextRange(state, range));
+    }
+
+    return isPlainTextRange(state, selection);
+  }
+
+  const target = RangeApi.isRange(at) ? at : state.ranges.get(at);
+
+  if (!target || !RangeApi.isRange(target)) return false;
+
+  return isPlainTextRange(state, target);
 };

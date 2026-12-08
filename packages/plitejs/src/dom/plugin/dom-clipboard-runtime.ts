@@ -4,10 +4,10 @@ import {
   type Descendant,
   defineCommand,
   type Editor,
+  type EditorSelection,
   type EditorStateView,
   type EditorUpdateTransaction,
   editorCommands,
-  type GridCellSelection,
   type NodeKey,
   type NodeSelection,
   NodeApi as PliteNode,
@@ -27,6 +27,7 @@ import {
   evaluateCommandWithState,
   getActiveCommandEditor,
 } from '../../core/command-registry';
+import { concatContentSlices } from '../../core/content-slice';
 import {
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
@@ -51,6 +52,7 @@ import {
   getEditorReadDepth,
   getNodeTargetRoot,
   getSetSite,
+  hasActiveTransactionDocumentChange,
   setSpeculativeTransactionSelection,
 } from '../../core/public-state';
 import { captureSliceLanding } from '../../core/slice-landing';
@@ -155,7 +157,7 @@ const stripRenderOnlyLeafWrappers = (root: ParentNode, ui: Set<DOMNode>) => {
   });
 };
 
-const escapeHtmlText = (text: string) =>
+export const escapeHtmlText = (text: string) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 const escapeHtmlAttribute = (text: string) =>
@@ -521,7 +523,7 @@ const writeModelBackedRangeData = <V extends Value>(
   editor: DOMEditor<V>,
   data: Pick<DataTransfer, 'getData' | 'setData'>,
   clipboardFormatKey: string,
-  range: GridCellSelection | NodeSelection | Range,
+  range: EditorSelection | Range,
   slice = editor.read.slice.export({ at: range })
 ) => {
   writeDOMDataTransferFragment(editor, data, {
@@ -766,26 +768,22 @@ export const writeDOMSelectionData = <V extends Value>(
   data: Pick<DataTransfer, 'getData' | 'setData'>,
   part?: (
     editor: DOMEditor<V>,
-    selection: Range
-  ) => NodeSelection | Range | null
+    selection: EditorSelection
+  ) => EditorSelection | Range | null
 ) => {
   const selection = getEditorSelection(editor);
 
   if (!selection) return undefined;
 
-  const range =
-    part && SelectionApi.isText(selection) ? part(editor, selection) : null;
+  const picked = part ? part(editor, selection) : null;
 
-  if (range) {
-    return writeDOMRangeData(editor, data, range, {
-      slice: editor.read.slice.export({ at: range }),
+  if (picked) {
+    return writeDOMRangeData(editor, data, picked, {
+      slice: editor.read.slice.export({ at: picked }),
     });
   }
-  const target = SelectionApi.isMultiRange(selection)
-    ? selection.ranges[selection.primaryIndex]
-    : selection;
 
-  return writeDOMRangeData(editor, data, target, {
+  return writeDOMRangeData(editor, data, selection, {
     slice: editor.read.slice.export(),
   });
 };
@@ -794,7 +792,7 @@ export const writeDOMSelectionData = <V extends Value>(
 export const writeDOMRangeData = <V extends Value>(
   editor: DOMEditor<V>,
   data: Pick<DataTransfer, 'getData' | 'setData'>,
-  range: GridCellSelection | NodeSelection | Range,
+  range: EditorSelection | Range,
   options: Readonly<{
     coverage?: DOMCoverageSession;
     slice?: ContentSliceValue<V>;
@@ -813,9 +811,54 @@ export const writeDOMRangeData = <V extends Value>(
     return undefined;
   }
 
+  if (SelectionApi.isMultiRange(range)) {
+    const domRuntime = findEditorDOMRootRuntime(editor);
+    const coverage = options.coverage ?? domRuntime?.domCoverage;
+    const hasCoverageOrReplace = range.ranges.some(
+      (member) =>
+        (coverage?.getBoundariesForRange(member).length ?? 0) > 0 ||
+        (domRuntime?.hasReplacedRange(member) ?? false)
+    );
+
+    if (hasCoverageOrReplace) {
+      const parts: Array<ContentSliceValue<V>> = [];
+
+      for (const member of range.ranges) {
+        const [memberStart] = RangeApi.edges(member);
+        const startVoid = editorVoid(editor, { at: memberStart });
+
+        if (RangeApi.isCollapsed(member) && !startVoid) continue;
+
+        const boundaries = coverage?.getBoundariesForRange(member) ?? [];
+        const hasExcludedBoundary = boundaries.some(
+          (boundary) => boundary.copyPolicy === 'exclude'
+        );
+        const part = hasExcludedBoundary
+          ? getModelSliceWithoutExcludedBoundaries(editor, member, boundaries)
+          : editor.read.slice.export({ at: member });
+
+        if (part.content.length > 0) parts.push(part);
+      }
+
+      const slice = concatContentSlices(parts);
+
+      if (slice.content.length === 0) return undefined;
+
+      writeModelBackedRangeData(editor, data, clipboardFormatKey, range, slice);
+      return undefined;
+    }
+
+    const slice = options.slice ?? editor.read.slice.export({ at: range });
+
+    if (slice.content.length === 0) return undefined;
+
+    writeModelBackedRangeData(editor, data, clipboardFormatKey, range, slice);
+    return undefined;
+  }
+
   const [start, end] = RangeApi.edges(range);
-  const startVoid = editorVoid(editor, { at: start.path });
-  const endVoid = editorVoid(editor, { at: end.path });
+  const startVoid = editorVoid(editor, { at: start });
+  const endVoid = editorVoid(editor, { at: end });
 
   if (RangeApi.isCollapsed(range) && !startVoid) {
     return undefined;
@@ -959,28 +1002,43 @@ export const insertDOMData = <V extends Value>(
       )
   );
 
-const isPlainTextPasteTarget = <V extends Value>(
-  state: EditorStateView<V, any>
+const isPlainTextRange = <V extends Value>(
+  state: EditorStateView<V, any>,
+  range: Range
 ) => {
-  const selection = state.selection();
-
-  if (!selection || state.selection.nodes().length > 0) {
-    return false;
-  }
-
-  const startBlock = state.nodes.block({ at: RangeApi.start(selection) });
+  const startBlock = state.nodes.block({ at: RangeApi.start(range) });
 
   if (!startBlock) return false;
 
-  const endBlock = RangeApi.isCollapsed(selection)
+  const endBlock = RangeApi.isCollapsed(range)
     ? startBlock
-    : state.nodes.block({ at: RangeApi.end(selection) });
+    : state.nodes.block({ at: RangeApi.end(range) });
 
   return (
     !!endBlock &&
     PathApi.equals(startBlock[1], endBlock[1]) &&
     state.schema.getElementSlicePolicy(startBlock[0]).plainText
   );
+};
+
+const isPlainTextPasteTarget = <V extends Value>(
+  state: EditorStateView<V, any>
+) => {
+  const selection = state.selection.value();
+
+  if (
+    !selection ||
+    SelectionApi.isNode(selection) ||
+    SelectionApi.isGrid(selection)
+  ) {
+    return false;
+  }
+
+  if (SelectionApi.isMultiRange(selection)) {
+    return selection.ranges.every((range) => isPlainTextRange(state, range));
+  }
+
+  return isPlainTextRange(state, selection);
 };
 
 const createDOMDataTransactionSpec = <V extends Value>(
@@ -1120,17 +1178,42 @@ const generateClipboardCutId = () =>
 export const cutWithAnchors = <T>(
   editor: AnyEditor,
   data: Pick<DataTransfer, 'getData' | 'setData'>,
-  source: NodeSelection | Range,
+  source: EditorSelection | Range,
   cut: (tx: EditorUpdateTransaction) => T,
   options?: Readonly<{ id?: string }>
 ): T | undefined => {
+  if (SelectionApi.isMultiRange(source)) {
+    return editor.update(cut);
+  }
+
+  const anchorSource: NodeSelection | Range | null = SelectionApi.isGrid(source)
+    ? (() => {
+        const grid = editor.read.selection.grid(source);
+
+        return grid
+          ? SelectionApi.nodes(grid.cellPaths, {
+              anchorPath: grid.anchorCellPath,
+              focusPath: grid.focusCellPath,
+              mode: 'block',
+              ...(grid.root === undefined ? {} : { root: grid.root }),
+            })
+          : null;
+      })()
+    : source;
+
+  if (!anchorSource) {
+    return editor.update(cut);
+  }
+
   const owner = getEditorRuntimeOwner(editor);
   const version = editor.read((state) => state.lastCommit()?.version);
   const root = toInternalRoot(
-    SelectionApi.isNode(source) ? source.root : source.anchor.root
+    SelectionApi.isNode(anchorSource)
+      ? anchorSource.root
+      : anchorSource.anchor.root
   );
   const done = editor.update((tx) => {
-    const moved = collectMovedAnchors(owner, root, source, { cut: true });
+    const moved = collectMovedAnchors(owner, root, anchorSource, { cut: true });
 
     return { moved, result: cut(tx) };
   });
@@ -1166,9 +1249,9 @@ const pruneNestedPaths = (paths: readonly Path[]): Path[] => {
   return pruned;
 };
 
-const hasExcludedCopyBoundary = <V extends Value>(
+export const hasExcludedCopyBoundary = <V extends Value>(
   view: DOMEditor<V>,
-  source: NodeSelection | Range
+  source: EditorSelection | Range
 ): boolean => {
   const coverage = findEditorDOMRootRuntime(view)?.domCoverage;
 
@@ -1179,7 +1262,19 @@ const hasExcludedCopyBoundary = <V extends Value>(
       .some((boundary) => boundary.copyPolicy === 'exclude');
   }
 
-  for (const path of source.paths) {
+  if (SelectionApi.isMultiRange(source)) {
+    return source.ranges.some((member) =>
+      coverage
+        .getBoundariesForRange(member)
+        .some((boundary) => boundary.copyPolicy === 'exclude')
+    );
+  }
+
+  const paths = SelectionApi.isGrid(source)
+    ? (view.read.selection.grid(source)?.cellPaths ?? [])
+    : source.paths;
+
+  for (const path of paths) {
     const range = view.read.ranges.get(path);
 
     if (
@@ -1195,11 +1290,34 @@ const hasExcludedCopyBoundary = <V extends Value>(
   return false;
 };
 
+const expandAtomicCutSelection = (
+  viewDomRuntime: ReturnType<typeof findEditorDOMRootRuntime>,
+  source: EditorSelection | Range
+): EditorSelection | Range => {
+  if (!viewDomRuntime) return source;
+  if (RangeApi.isRange(source) && RangeApi.isExpanded(source)) {
+    return viewDomRuntime.expandAtomicCutRange(source);
+  }
+  if (SelectionApi.isMultiRange(source)) {
+    const expanded = source.ranges.map((member) =>
+      RangeApi.isExpanded(member)
+        ? viewDomRuntime.expandAtomicCutRange(member)
+        : member
+    );
+
+    return SelectionApi.multiRange(expanded as [Range, ...Range[]], {
+      primaryIndex: source.primaryIndex,
+    });
+  }
+
+  return source;
+};
+
 const resolveCutTarget = <V extends Value>(
   editor: DOMEditor<V>,
-  at?: readonly NodeKey[] | NodeSelection | Range
+  at?: EditorSelection | Range | readonly NodeKey[]
 ): Readonly<{
-  source: NodeSelection | Range;
+  source: EditorSelection | Range;
   view: DOMEditor<V>;
 }> | null => {
   const editorRoot = getEditorRuntimeRoot(editor);
@@ -1214,8 +1332,11 @@ const resolveCutTarget = <V extends Value>(
 
   const finalize = (
     view: DOMEditor<V>,
-    source: NodeSelection | Range
-  ): Readonly<{ source: NodeSelection | Range; view: DOMEditor<V> }> | null =>
+    source: EditorSelection | Range
+  ): Readonly<{
+    source: EditorSelection | Range;
+    view: DOMEditor<V>;
+  }> | null =>
     hasExcludedCopyBoundary(view, source) ? null : { source, view };
 
   if (Array.isArray(at)) {
@@ -1253,37 +1374,52 @@ const resolveCutTarget = <V extends Value>(
     );
   }
 
-  if (at === undefined) {
-    const selectedNodes = editor.read.selection.nodes();
-
-    if (selectedNodes.length > 0) {
-      const pruned = pruneNestedPaths(selectedNodes.map(([, path]) => path));
-
-      if (pruned.length === 0 || pruned.some((path) => path.length === 0)) {
-        return null;
-      }
-
-      const selection = editor.read.selection();
-      const targetRoot = toInternalRoot(
-        (selection && SelectionApi.root(selection)) ?? editor.read.view.root()
-      );
-      const publicRoot = toPublicRoot(targetRoot);
-      const view = viewForRoot(targetRoot);
-      const mode = editor.read.selection.nodeMode() ?? 'block';
-
-      return finalize(
-        view,
-        SelectionApi.nodes(pruned as [Path, ...Path[]], {
-          mode,
-          ...(publicRoot ? { root: publicRoot } : {}),
-        })
-      );
-    }
-  }
-
-  const raw = at ?? editor.read.selection();
+  const raw = at ?? editor.read.selection.value();
 
   if (!raw) return null;
+
+  if (SelectionApi.isGrid(raw)) {
+    const targetRoot = toInternalRoot(raw.root ?? editor.read.view.root());
+    const view = viewForRoot(targetRoot);
+    const grid = view.read.selection.grid(raw);
+
+    if (!grid) return null;
+
+    return finalize(view, raw);
+  }
+
+  if (SelectionApi.isMultiRange(raw)) {
+    const firstRoot = toInternalRoot(
+      raw.ranges[0].anchor.root ?? editor.read.view.root()
+    );
+
+    for (const member of raw.ranges) {
+      const anchorRoot = toInternalRoot(
+        member.anchor.root ?? editor.read.view.root()
+      );
+      const focusRoot = toInternalRoot(
+        member.focus.root ?? editor.read.view.root()
+      );
+
+      if (anchorRoot !== firstRoot || focusRoot !== firstRoot) return null;
+    }
+
+    const view = viewForRoot(firstRoot);
+    const hasCuttableRange = raw.ranges.some((member) => {
+      if (
+        !view.read.nodes.get(member.anchor.path) ||
+        !view.read.nodes.get(member.focus.path)
+      ) {
+        return false;
+      }
+
+      return RangeApi.isExpanded(member);
+    });
+
+    if (!hasCuttableRange) return null;
+
+    return finalize(view, raw);
+  }
 
   if (SelectionApi.isNode(raw)) {
     const pruned = pruneNestedPaths(raw.paths);
@@ -1450,9 +1586,94 @@ export const removeEmptiedCutInline = (
     : null;
 };
 
+const executeCutDeletion = (
+  view: AnyEditor,
+  tx: EditorUpdateTransaction<any, any>,
+  source: EditorSelection | Range,
+  options: Readonly<{
+    collapsedVoidPath?: Path | null;
+    inlineKey?: NodeKey | null;
+  }> = {}
+): boolean => {
+  if (options.collapsedVoidPath) {
+    return removeCollapsedCutVoid(tx, options.collapsedVoidPath);
+  }
+
+  if (SelectionApi.isNode(source) || SelectionApi.isGrid(source)) {
+    if (
+      !setSpeculativeTransactionSelection(view, source, {
+        requiresDocumentChange: true,
+      })
+    ) {
+      return false;
+    }
+
+    return tx.command(editorCommands.delete, {
+      direction: 'backward',
+      unit: 'character',
+    });
+  }
+
+  if (SelectionApi.isMultiRange(source)) {
+    if (
+      !setSpeculativeTransactionSelection(view, source, {
+        requiresDocumentChange: true,
+      })
+    ) {
+      return false;
+    }
+
+    return tx.command(editorCommands.deleteSlice, {
+      direction: 'backward',
+    });
+  }
+
+  const deleted = tx.command(editorCommands.deleteSlice, {
+    at: source,
+    direction: 'backward',
+  });
+
+  if (!deleted) return false;
+
+  const inlineBeforePoint = removeEmptiedCutInline(
+    view,
+    tx,
+    options.inlineKey ?? null
+  );
+
+  if (inlineBeforePoint) {
+    tx.selection.set({
+      anchor: inlineBeforePoint,
+      focus: inlineBeforePoint,
+    });
+  }
+
+  return true;
+};
+
+export const canCutDocumentChange = (
+  view: AnyEditor,
+  source: EditorSelection | Range,
+  options: Readonly<{
+    collapsedVoidPath?: Path | null;
+    inlineKey?: NodeKey | null;
+    requireDocumentChange?: boolean;
+  }> = {}
+): boolean =>
+  view.can((tx) => {
+    const deleted = executeCutDeletion(view, tx, source, options);
+
+    if (!deleted) return false;
+    if (options.requireDocumentChange !== false) {
+      return hasActiveTransactionDocumentChange(view) ? undefined : false;
+    }
+
+    return undefined;
+  });
+
 export const cutDOMClipboard = async <V extends Value>(
   editor: DOMEditor<V>,
-  options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
+  options?: Readonly<{ at?: EditorSelection | Range | readonly NodeKey[] }>
 ): Promise<boolean> => {
   if (isCutSessionBlocked(editor as AnyEditor)) return false;
 
@@ -1462,12 +1683,7 @@ export const cutDOMClipboard = async <V extends Value>(
 
   const { source: rawSource, view } = target;
   const viewDomRuntime = findEditorDOMRootRuntime(view);
-  const source =
-    RangeApi.isRange(rawSource) &&
-    RangeApi.isExpanded(rawSource) &&
-    viewDomRuntime
-      ? viewDomRuntime.expandAtomicCutRange(rawSource)
-      : rawSource;
+  const source = expandAtomicCutSelection(viewDomRuntime, rawSource);
   const targetRoot = getEditorRuntimeRoot(view);
 
   if (
@@ -1477,6 +1693,20 @@ export const cutDOMClipboard = async <V extends Value>(
   ) {
     return false;
   }
+
+  const collapsedVoidPath = RangeApi.isRange(source)
+    ? findCollapsedCutVoidPath(view as AnyEditor, source)
+    : null;
+  const inlineKey = RangeApi.isRange(source)
+    ? findCutInlineKey(view as AnyEditor, source)
+    : null;
+
+  const canDelete = canCutDocumentChange(view as AnyEditor, source, {
+    collapsedVoidPath,
+    inlineKey,
+  });
+
+  if (!canDelete) return false;
 
   const rootsBefore = getEditorDocumentRoots(view as AnyEditor);
   const payload = new Map<string, string>();
@@ -1493,13 +1723,16 @@ export const cutDOMClipboard = async <V extends Value>(
 
   writeClipboardCut(data, id);
 
-  const collapsedVoidPath = RangeApi.isRange(source)
-    ? findCollapsedCutVoidPath(view as AnyEditor, source)
-    : null;
   const html = data.getData('text/html');
   const text = data.getData('text/plain');
 
-  if (!html && !text && !SelectionApi.isNode(source) && !collapsedVoidPath) {
+  if (
+    !html &&
+    !text &&
+    !SelectionApi.isNode(source) &&
+    !SelectionApi.isGrid(source) &&
+    !collapsedVoidPath
+  ) {
     return false;
   }
 
@@ -1543,10 +1776,6 @@ export const cutDOMClipboard = async <V extends Value>(
     return false;
   }
 
-  const inlineKey = RangeApi.isRange(source)
-    ? findCutInlineKey(view as AnyEditor, source)
-    : null;
-
   const publicRoot = toPublicRoot(targetRoot);
   const cutTarget = collapsedVoidPath
     ? SelectionApi.nodes([collapsedVoidPath], {
@@ -1563,48 +1792,11 @@ export const cutDOMClipboard = async <V extends Value>(
     view as AnyEditor,
     data,
     cutTarget,
-    (tx) => {
-      if (collapsedVoidPath) {
-        return removeCollapsedCutVoid(tx, collapsedVoidPath);
-      }
-
-      if (SelectionApi.isNode(source)) {
-        if (
-          !setSpeculativeTransactionSelection(view as AnyEditor, source, {
-            requiresDocumentChange: true,
-          })
-        ) {
-          return false;
-        }
-
-        return tx.command(editorCommands.delete, {
-          direction: 'backward',
-          unit: 'character',
-        });
-      }
-
-      const deleted = tx.command(editorCommands.deleteSlice, {
-        at: source,
-        direction: 'backward',
-      });
-
-      if (!deleted) return false;
-
-      const inlineBeforePoint = removeEmptiedCutInline(
-        view as AnyEditor,
-        tx,
-        inlineKey
-      );
-
-      if (inlineBeforePoint) {
-        tx.selection.set({
-          anchor: inlineBeforePoint,
-          focus: inlineBeforePoint,
-        });
-      }
-
-      return true;
-    },
+    (tx) =>
+      executeCutDeletion(view as AnyEditor, tx, source, {
+        collapsedVoidPath,
+        inlineKey,
+      }),
     { id }
   );
 

@@ -4,6 +4,7 @@ import {
   ElementApi,
   type Node,
   NodeApi,
+  type EditorSelection,
   type NodeSelection,
   type Path,
   PathApi,
@@ -547,7 +548,7 @@ export interface DOMClipboardApi<V extends Value = Value> {
    * the clipboard write fails, or the document changes while waiting.
    */
   cut: (
-    options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
+    options?: Readonly<{ at?: EditorSelection | Range | readonly NodeKey[] }>
   ) => Promise<boolean>;
 
   /**
@@ -3640,12 +3641,44 @@ const resolveDOMRangeEndpointsInView = (
 
 const reachView = (editor: EditorType) => resolveDOMReach(editor) ?? editor;
 
+const exportCrossViewSlice = (
+  fromEditor: EditorType,
+  toView: EditorType,
+  source: EditorSelection | Range,
+  translated: EditorSelection | Range
+) =>
+  getViewLensSession(toView)
+    ? toView.read.slice.export({ at: translated })
+    : fromEditor.read.slice.export({ at: source });
+
 export const writeViewSelectionPart = (
   editor: EditorType,
   data: Pick<DataTransfer, 'getData' | 'setData'>,
-  part: (view: EditorType, selection: Range) => NodeSelection | Range | null
+  part: (
+    view: EditorType,
+    selection: EditorSelection
+  ) => EditorSelection | Range | null
 ) => {
-  writeDOMSelectionData(reachView(editor), data, part);
+  const view = reachView(editor);
+
+  if (getViewLensSession(editor) === getViewLensSession(view)) {
+    writeDOMSelectionData(view, data, part);
+    return;
+  }
+
+  const sel = editor.read.selection.value();
+
+  if (!sel) return;
+
+  const picked = part(editor, sel);
+  const source = picked ?? sel;
+  const translated = translateSelectionBetweenViews(editor, view, source);
+
+  if (translated) {
+    writeDOMRangeData(view, data, translated, {
+      slice: exportCrossViewSlice(editor, view, source, translated),
+    });
+  }
 };
 
 const reachTarget = (
@@ -3890,6 +3923,79 @@ const translateNodeSelectionBetweenViews = (
   });
 };
 
+const translateSelectionBetweenViews = (
+  fromEditor: EditorType,
+  toView: EditorType,
+  selection: EditorSelection | Range
+): EditorSelection | Range | null => {
+  if (SelectionApi.isNode(selection)) {
+    return translateNodeSelectionBetweenViews(fromEditor, toView, selection);
+  }
+
+  if (SelectionApi.isGrid(selection)) {
+    const grid = fromEditor.read.selection.grid(selection);
+
+    if (!grid) return null;
+
+    const root =
+      selection.root === undefined
+        ? toInternalRoot(fromEditor.read.view.root())
+        : toInternalRoot(selection.root);
+    const anchorCellPath = translatePathBetweenViews(
+      fromEditor,
+      toView,
+      selection.anchorCellPath,
+      root
+    );
+    const focusCellPath = translatePathBetweenViews(
+      fromEditor,
+      toView,
+      selection.focusCellPath,
+      root
+    );
+
+    if (!anchorCellPath || !focusCellPath) return null;
+
+    for (const cellPath of grid.cellPaths) {
+      if (!translatePathBetweenViews(fromEditor, toView, cellPath, root)) {
+        return null;
+      }
+    }
+
+    const translated = SelectionApi.grid({
+      anchorCellPath,
+      focusCellPath,
+      ...(selection.root !== undefined ? { root: selection.root } : {}),
+    });
+    const targetGrid = toView.read.selection.grid(translated);
+
+    if (!targetGrid || targetGrid.cellPaths.length !== grid.cellPaths.length) {
+      return null;
+    }
+
+    return translated;
+  }
+
+  if (SelectionApi.isMultiRange(selection)) {
+    const mappedRanges: Range[] = [];
+
+    for (const range of selection.ranges) {
+      const mapped = translateRangeBetweenViews(fromEditor, toView, range);
+
+      if (!mapped) return null;
+      mappedRanges.push(mapped);
+    }
+
+    if (mappedRanges.length < 2) return null;
+
+    return SelectionApi.multiRange(mappedRanges as [Range, Range, ...Range[]], {
+      primaryIndex: Math.min(selection.primaryIndex, mappedRanges.length - 1),
+    });
+  }
+
+  return translateRangeBetweenViews(fromEditor, toView, selection);
+};
+
 /** DOM translation, selection, focus, and clipboard operations for an editor. */
 export const DOMEditor: DOMEditorInterface = {
   blur: (editor) => {
@@ -3942,40 +4048,14 @@ export const DOMEditor: DOMEditorInterface = {
       const sel = editor.read.selection.value();
 
       if (!sel) return;
-      if (SelectionApi.isNode(sel)) {
-        const translatedNode = translateNodeSelectionBetweenViews(
-          editor,
-          view,
-          sel
-        );
 
-        if (translatedNode) {
-          writeDOMRangeData(view, data, translatedNode, {
-            slice: editor.read.slice.export(),
-          });
-        }
-        return;
+      const translated = translateSelectionBetweenViews(editor, view, sel);
+
+      if (translated) {
+        writeDOMRangeData(view, data, translated, {
+          slice: exportCrossViewSlice(editor, view, sel, translated),
+        });
       }
-
-      const sourceRange = SelectionApi.isMultiRange(sel)
-        ? sel.ranges[sel.primaryIndex]
-        : SelectionApi.isText(sel)
-          ? sel
-          : null;
-
-      if (!sourceRange) return;
-
-      const translatedRange = translateRangeBetweenViews(
-        editor,
-        view,
-        sourceRange
-      );
-
-      if (!translatedRange) return;
-
-      writeDOMRangeData(view, data, translatedRange, {
-        slice: editor.read.slice.export(),
-      });
     },
   },
   isComposing: (editor) => DOMEditorImpl.isComposing(reachView(editor)),
@@ -4402,7 +4482,9 @@ export const createDOMEditorCapability = <
     hasTarget: (target) => DOMEditor.hasTarget(editor, target),
     clipboard: Object.freeze({
       cut: (
-        options?: Readonly<{ at?: readonly NodeKey[] | NodeSelection | Range }>
+        options?: Readonly<{
+          at?: EditorSelection | Range | readonly NodeKey[];
+        }>
       ) => {
         const view = reachView(editor);
 
@@ -4414,55 +4496,25 @@ export const createDOMEditorCapability = <
           const sel = editor.read.selection.value();
 
           if (!sel) return Promise.resolve(false);
-          if (SelectionApi.isNode(sel)) {
-            const translatedNode = translateNodeSelectionBetweenViews(
-              editor,
-              view,
-              sel
-            );
 
-            return translatedNode
-              ? cutDOMClipboard(view, { ...options, at: translatedNode })
-              : Promise.resolve(false);
-          }
-
-          const sourceRange = SelectionApi.isMultiRange(sel)
-            ? sel.ranges[sel.primaryIndex]
-            : SelectionApi.isText(sel)
-              ? sel
-              : null;
-
-          if (!sourceRange) return Promise.resolve(false);
-
-          const translatedRange = translateRangeBetweenViews(
-            editor,
-            view,
-            sourceRange
-          );
-
-          return translatedRange
-            ? cutDOMClipboard(view, { ...options, at: translatedRange })
-            : Promise.resolve(false);
-        }
-
-        const { at } = options;
-
-        if (RangeApi.isRange(at)) {
-          const translated = translateRangeBetweenViews(editor, view, at);
+          const translated = translateSelectionBetweenViews(editor, view, sel);
 
           return translated
             ? cutDOMClipboard(view, { ...options, at: translated })
             : Promise.resolve(false);
         }
-        if (SelectionApi.isNode(at)) {
-          const translatedNode = translateNodeSelectionBetweenViews(
+
+        const { at } = options;
+
+        if (!Array.isArray(at)) {
+          const translated = translateSelectionBetweenViews(
             editor,
             view,
-            at
+            at as EditorSelection | Range
           );
 
-          return translatedNode
-            ? cutDOMClipboard(view, { ...options, at: translatedNode })
+          return translated
+            ? cutDOMClipboard(view, { ...options, at: translated })
             : Promise.resolve(false);
         }
 

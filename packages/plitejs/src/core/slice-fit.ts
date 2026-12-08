@@ -15,6 +15,7 @@ import type {
   Value,
 } from '../interfaces/editor';
 import type { Element } from '../interfaces/element';
+import { EditorLensError } from '../interfaces/lens';
 import { type Location, LocationApi } from '../interfaces/location';
 import {
   type Descendant,
@@ -23,7 +24,7 @@ import {
   type NodeEntry,
 } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
-import type { Point } from '../interfaces/point';
+import { type Point, PointApi } from '../interfaces/point';
 import { type Range, RangeApi } from '../interfaces/range';
 import { type NodeSelection, SelectionApi } from '../interfaces/selection';
 import { getDefined } from '../internal/get-defined';
@@ -72,6 +73,7 @@ import {
   restoreDroppedNames,
   withRenewalOff,
 } from './landed-names';
+import { getViewLensSession } from './lens-host';
 import {
   asBlockEntries,
   getCurrentNodeSelection,
@@ -96,7 +98,7 @@ import {
   type TransactionSnapshot,
 } from './owner-store';
 import { getCompiledEditorSchema } from './plugin-registry';
-import { MAIN_ROOT_KEY, toPublicRoot } from './public-root';
+import { toInternalRoot, MAIN_ROOT_KEY, toPublicRoot } from './public-root';
 import type { RecordStore } from './record-store';
 import { EditorSchemaValidationError } from './schema-validation';
 import {
@@ -628,21 +630,117 @@ const getSliceFitTarget = (
   };
 };
 
+type SliceFitAtTarget = NonNullable<NonNullable<SliceFitOptions>['at']>;
+
+const liftSliceFitTargetForLens = (
+  editor: Editor,
+  target: Location | NodeSelection | SliceFitAtTarget,
+  defaultRoot: string
+): Location | NodeSelection | SliceFitAtTarget | null => {
+  const lensSession = getViewLensSession(editor);
+
+  if (!lensSession) return target;
+
+  const snap = lensSession.projectCurrent('stored');
+
+  if (SelectionApi.isNode(target) || RangeApi.isRange(target)) {
+    const lifted = lensSession.liftSelectionTarget(target, defaultRoot, snap);
+
+    if (!lifted) return null;
+    if (SelectionApi.isNode(lifted) || RangeApi.isRange(lifted)) {
+      return lifted;
+    }
+
+    return null;
+  }
+
+  try {
+    if (PointApi.isPoint(target)) {
+      return lensSession.liftViewPoint(target, defaultRoot, snap);
+    }
+    if (PathApi.isPath(target)) {
+      return lensSession.liftViewPath(target, 'existing', defaultRoot, snap);
+    }
+
+    const viewPath = lensSession.resolveVisibleNodePath(
+      target,
+      defaultRoot,
+      snap
+    );
+
+    return lensSession.liftViewPath(viewPath, 'existing', defaultRoot, snap);
+  } catch (error) {
+    if (error instanceof EditorLensError) return null;
+    throw error;
+  }
+};
+
 export const resolveSliceFitSite = (
   editor: Editor,
   state: EditorStateView,
   options: SliceFitOptions
 ): SliceFitSite | false => {
+  if (
+    SelectionApi.isGrid(options?.at) ||
+    SelectionApi.isMultiRange(options?.at)
+  ) {
+    return false;
+  }
+
   const owner = getEditorRuntimeOwner(editor);
   const snapshot = getTransactionSnapshot(owner);
-  const implicitTarget =
+  const viewRoot = state.view.root();
+  const lensDefaultRoot = toInternalRoot(viewRoot);
+  const liftedExplicitAt =
     options?.at === undefined
-      ? (getCurrentNodeSelection(state) ??
-        state.selection() ??
-        (snapshot?.implicitTargetResolved
-          ? snapshot.implicitTarget
-          : (getSliceFitHost().peekImplicitTarget(editor) ?? null)))
-      : null;
+      ? undefined
+      : liftSliceFitTargetForLens(editor, options.at, lensDefaultRoot);
+
+  if (options?.at !== undefined && liftedExplicitAt === null) {
+    return false;
+  }
+
+  const normalizedOptions: SliceFitOptions =
+    options?.at !== undefined && liftedExplicitAt !== undefined
+      ? ({
+          ...options,
+          at: liftedExplicitAt,
+        } as SliceFitOptions)
+      : options;
+
+  let implicitTarget: Location | NodeSelection | null = null;
+
+  if (normalizedOptions?.at === undefined) {
+    const viewTarget = getCurrentNodeSelection(state) ?? state.selection();
+
+    if (viewTarget) {
+      const liftedImplicit = liftSliceFitTargetForLens(
+        editor,
+        viewTarget,
+        lensDefaultRoot
+      );
+
+      if (
+        !liftedImplicit ||
+        (!SelectionApi.isNode(liftedImplicit) &&
+          !LocationApi.isLocation(liftedImplicit))
+      ) {
+        return false;
+      }
+      implicitTarget = liftedImplicit;
+    } else {
+      const rawImplicit = snapshot?.implicitTargetResolved
+        ? snapshot.implicitTarget
+        : (getSliceFitHost().peekImplicitTarget(editor) ?? null);
+
+      implicitTarget =
+        rawImplicit &&
+        (SelectionApi.isNode(rawImplicit) ||
+          LocationApi.isLocation(rawImplicit))
+          ? rawImplicit
+          : null;
+    }
+  }
   const createSite = (
     at: Location | NodeSelection | null,
     root: string | undefined,
@@ -665,9 +763,17 @@ export const resolveSliceFitSite = (
     );
   };
   const resolve = () => {
-    const explicitNodeTarget = SelectionApi.isNode(options?.at)
-      ? options.at
+    const explicitNodeTarget = SelectionApi.isNode(normalizedOptions?.at)
+      ? normalizedOptions.at
       : null;
+
+    if (
+      normalizedOptions?.at === undefined &&
+      SelectionApi.isGrid(getSliceFitHost().getCurrentSelection(owner))
+    ) {
+      return false;
+    }
+
     const nodeTarget =
       explicitNodeTarget ??
       (SelectionApi.isNode(implicitTarget) ? implicitTarget : null);
@@ -680,13 +786,15 @@ export const resolveSliceFitSite = (
       );
 
       return getSliceFitHost().runWithMutationRoot(owner, root, () =>
-        createSite(nodeTarget, root, options, undefined)
+        createSite(nodeTarget, root, normalizedOptions, undefined)
       );
     }
 
     return withSliceFitTarget(
       owner,
-      implicitTarget ? { ...options, at: implicitTarget } : options,
+      implicitTarget
+        ? { ...normalizedOptions, at: implicitTarget }
+        : normalizedOptions,
       undefined,
       (localOptions, root) =>
         createSite(
@@ -700,7 +808,6 @@ export const resolveSliceFitSite = (
         )
     );
   };
-  const viewRoot = state.view.root();
 
   return viewRoot === undefined
     ? resolve()
@@ -1185,6 +1292,55 @@ const replaceBlocksAtSite = (
   return true;
 };
 
+const SHARED_PASTE_TOKENS = new WeakMap<object, object>();
+
+export const withSharedPasteToken = <T>(editor: Editor, run: () => T): T => {
+  const owner = getEditorRuntimeOwner(editor);
+  const outer = SHARED_PASTE_TOKENS.get(owner);
+
+  if (outer) return run();
+
+  SHARED_PASTE_TOKENS.set(owner, {});
+  try {
+    return run();
+  } finally {
+    SHARED_PASTE_TOKENS.delete(owner);
+  }
+};
+
+export const buildMultiRangeLandedSelection = (
+  points: ReadonlyArray<Point | null>,
+  primaryIndex: number
+) => {
+  const ranges: Range[] = [];
+  let mappedPrimary = 0;
+
+  for (let i = 0; i < points.length; i += 1) {
+    const point = points[i];
+
+    if (!point) continue;
+    const duplicate = ranges.findIndex((existing) =>
+      PointApi.equals(existing.anchor, point)
+    );
+
+    if (duplicate !== -1) {
+      if (i === primaryIndex) mappedPrimary = duplicate;
+      continue;
+    }
+    if (i === primaryIndex) mappedPrimary = ranges.length;
+    ranges.push({ anchor: point, focus: point });
+  }
+
+  if (ranges.length === 0) return null;
+  if (ranges.length === 1) {
+    return SelectionApi.text(getDefined(ranges[0]));
+  }
+
+  return SelectionApi.multiRange(ranges as [Range, Range, ...Range[]], {
+    primaryIndex: Math.min(mappedPrimary, ranges.length - 1),
+  });
+};
+
 const landSlice = (
   editor: Editor,
   transaction: EditorTransactionSpecBuilder,
@@ -1199,7 +1355,7 @@ const landSlice = (
     rootsPrepared?: boolean;
   }> = {}
 ): boolean => {
-  const paste = {};
+  const paste = SHARED_PASTE_TOKENS.get(getEditorRuntimeOwner(editor)) ?? {};
   const write = (
     target: SliceFitPlace,
     content: import('../interfaces/editor').ContentSlice
@@ -1410,6 +1566,13 @@ const resolveRawSliceFitPlace = (
   const state = getSliceFitHost().getStateView(editor);
 
   if (internal.childrenAt === undefined) {
+    if (
+      resolvedOptions?.at === undefined &&
+      SelectionApi.isGrid(getSliceFitHost().getCurrentSelection(editor))
+    ) {
+      return false;
+    }
+
     const at =
       getSliceFitHost()
         .getTransactionView(editor)
@@ -1418,6 +1581,8 @@ const resolveRawSliceFitPlace = (
 
     return (
       !SelectionApi.isNode(at) &&
+      !SelectionApi.isGrid(at) &&
+      !SelectionApi.isMultiRange(at) &&
       placeSliceFitRange(editor, state, at, root, {
         boundary: internal.boundary,
         hanging: resolvedOptions?.hanging,
@@ -1499,6 +1664,125 @@ const fitSliceIntoActiveDraft = <V extends Value>(
 
     return fitted;
   };
+
+  if (
+    SelectionApi.isGrid(options?.at) ||
+    SelectionApi.isMultiRange(options?.at)
+  ) {
+    return false;
+  }
+
+  if (options?.at === undefined && internal?.childrenAt === undefined) {
+    const currentSelection = getSliceFitHost().getCurrentSelection(editor);
+
+    if (SelectionApi.isGrid(currentSelection)) {
+      return false;
+    }
+
+    if (SelectionApi.isMultiRange(currentSelection)) {
+      const { primaryIndex, ranges } = currentSelection;
+      const spec = createCheckedSliceSpec(editor, (transaction) =>
+        withSharedPasteToken(editor, () => {
+          const pendingAnchors = ranges.map((range) => ({
+            anchor: createScopedAnchor(editor, range.anchor, {
+              association: 'forward',
+              deletion: 'nearest',
+            }),
+            focus: createScopedAnchor(editor, range.focus, {
+              association: 'forward',
+              deletion: 'nearest',
+            }),
+            root: range.anchor.root,
+          }));
+          const anchors: Array<ReturnType<
+            typeof createScopedAnchor<Point>
+          > | null> = Array.from({ length: ranges.length }, () => null);
+
+          try {
+            for (let i = ranges.length - 1; i >= 0; i -= 1) {
+              const pending = getDefined(pendingAnchors[i]);
+              const liveAnchor = pending.anchor.release();
+              const liveFocus = pending.focus.release();
+
+              if (!liveAnchor || !liveFocus) return false;
+
+              const range: Range = {
+                anchor:
+                  pending.root !== undefined && liveAnchor.root === undefined
+                    ? { ...liveAnchor, root: pending.root }
+                    : liveAnchor,
+                focus:
+                  pending.root !== undefined && liveFocus.root === undefined
+                    ? { ...liveFocus, root: pending.root }
+                    : liveFocus,
+              };
+              const beforeSel = getSliceFitHost().getCurrentSelection(editor);
+              const fallbackAnchor = createScopedAnchor(
+                editor,
+                RangeApi.end(range),
+                {
+                  association: 'forward',
+                  deletion: 'nearest',
+                }
+              );
+
+              anchors[i] = fallbackAnchor;
+
+              const ok = fitSliceIntoActiveDraft(
+                editor,
+                slice,
+                { ...options, at: range },
+                internal
+              );
+
+              if (!ok) return false;
+
+              const after = getSliceFitHost().getCurrentSelection(editor);
+
+              if (after && SelectionApi.isText(after) && after !== beforeSel) {
+                fallbackAnchor.release();
+                const rootedFocus =
+                  range.anchor.root !== undefined &&
+                  after.focus.root === undefined
+                    ? { ...after.focus, root: range.anchor.root }
+                    : after.focus;
+
+                anchors[i] = createScopedAnchor(editor, rootedFocus, {
+                  association: 'forward',
+                  deletion: 'nearest',
+                });
+              }
+            }
+
+            const landedPoints = anchors.map((anchor) =>
+              anchor ? anchor.release() : null
+            );
+            const landedSelection = buildMultiRangeLandedSelection(
+              landedPoints,
+              primaryIndex
+            );
+
+            if (landedSelection) {
+              transaction.selection.set(landedSelection);
+            }
+
+            return true;
+          } finally {
+            for (const pending of pendingAnchors) {
+              pending.anchor.release();
+              pending.focus.release();
+            }
+            for (const anchor of anchors) anchor?.release();
+          }
+        })
+      );
+
+      if (!spec) return false;
+      applyTransactionSpec(getEditorRuntimeOwner(editor), spec);
+
+      return true;
+    }
+  }
 
   const explicitNodeTarget =
     internal?.childrenAt === undefined && SelectionApi.isNode(options?.at)

@@ -32,7 +32,9 @@ import { contentAfter } from '../editor/after';
 import { contentBefore } from '../editor/before';
 import {
   hasEdgeInReadOnlyInline,
+  refusesReadOnlyGridSelection,
   refusesReadOnlyWrite,
+  resolveDraftGridSelectionRanges,
 } from '../editor/element-read-only';
 import { nodes as getNodes } from '../editor/nodes';
 import { readTextEdge } from '../editor/point';
@@ -2484,45 +2486,127 @@ export const deleteText: TextMutationMethods['delete'] = (
     const currentSelection = getCurrentSelection(editor);
 
     if (currentSelection && SelectionApi.isMultiRange(currentSelection)) {
-      const { primaryIndex } = currentSelection;
-      const count = currentSelection.ranges.length;
+      if (!options.voids) {
+        const root =
+          SelectionApi.root(currentSelection) ?? getEditorUpdateRoot(editor);
 
-      for (let i = count - 1; i >= 0; i -= 1) {
-        const live = getCurrentSelection(editor);
-        const currentRange =
-          live && SelectionApi.isMultiRange(live)
-            ? live.ranges[i]
-            : live && SelectionApi.isText(live) && i === 0
-              ? live
-              : undefined;
+        if (hasReadOnlyOwnerRoot(editor, root)) return;
 
-        if (!currentRange) continue;
+        for (const range of currentSelection.ranges) {
+          if (refusesReadOnlyWrite(editor, range)) {
+            return;
+          }
+        }
+      }
 
-        deleteText(editor, { ...options, at: currentRange });
+      const { primaryIndex, ranges } = currentSelection;
+      const rangeAnchors = ranges.map((range) => ({
+        anchor: createScopedAnchor(editor, range.anchor, {
+          association: 'forward',
+          deletion: 'nearest',
+        }),
+        focus: createScopedAnchor(editor, range.focus, {
+          association: 'forward',
+          deletion: 'nearest',
+        }),
+        root: range.anchor.root,
+      }));
+      const landedAnchors: Array<ReturnType<
+        typeof createScopedAnchor<Point>
+      > | null> = Array.from({ length: ranges.length }, () => null);
 
-        const after = getCurrentSelection(editor);
+      try {
+        for (let i = ranges.length - 1; i >= 0; i -= 1) {
+          const entry = rangeAnchors[i];
 
-        if (after && SelectionApi.isMultiRange(after) && after.ranges[i]) {
-          const edge = options.reverse
-            ? RangeApi.start(after.ranges[i])
-            : RangeApi.end(after.ranges[i]);
-          const nextRanges = after.ranges.map((r, idx) =>
-            idx === i ? { anchor: edge, focus: edge } : r
-          ) as [Range, ...Range[]];
+          if (!entry) continue;
 
+          const liveAnchor = entry.anchor.release();
+          const liveFocus = entry.focus.release();
+
+          if (!liveAnchor || !liveFocus) continue;
+
+          const { root } = entry;
+          const liveRange: Range = {
+            anchor:
+              root !== undefined && liveAnchor.root === undefined
+                ? { ...liveAnchor, root }
+                : liveAnchor,
+            focus:
+              root !== undefined && liveFocus.root === undefined
+                ? { ...liveFocus, root }
+                : liveFocus,
+          };
+
+          landedAnchors[i] = createScopedAnchor(
+            editor,
+            RangeApi.isExpanded(liveRange)
+              ? RangeApi.start(liveRange)
+              : liveRange.anchor,
+            {
+              association:
+                RangeApi.isCollapsed(liveRange) && options.reverse
+                  ? 'forward'
+                  : 'backward',
+              deletion: 'nearest',
+            }
+          );
+
+          deleteText(editor, { ...options, at: liveRange });
+        }
+
+        const landedRanges: Range[] = [];
+        let mappedPrimary = 0;
+
+        for (let i = 0; i < landedAnchors.length; i += 1) {
+          const point = landedAnchors[i]?.release() ?? null;
+
+          if (!point) continue;
+
+          const root = ranges[i]?.anchor.root;
+          const rootedPoint =
+            root !== undefined && point.root === undefined
+              ? { ...point, root }
+              : point;
+
+          if (i === primaryIndex) mappedPrimary = landedRanges.length;
+          landedRanges.push({ anchor: rootedPoint, focus: rootedPoint });
+        }
+
+        if (landedRanges.length > 0) {
           select(
             editor,
-            SelectionApi.multiRange(nextRanges, {
-              primaryIndex: Math.min(primaryIndex, nextRanges.length - 1),
+            SelectionApi.multiRange(landedRanges as [Range, ...Range[]], {
+              primaryIndex: Math.min(mappedPrimary, landedRanges.length - 1),
             })
           );
+        }
+      } finally {
+        for (const entry of rangeAnchors) {
+          entry.anchor.release();
+          entry.focus.release();
+        }
+        for (const anchor of landedAnchors) {
+          anchor?.release();
         }
       }
       return;
     }
 
     if (currentSelection && SelectionApi.isGrid(currentSelection)) {
-      const ranges = editor.read.selection.ranges();
+      if (
+        !options.voids &&
+        refusesReadOnlyGridSelection(editor, currentSelection)
+      ) {
+        return;
+      }
+
+      const targetRoot = currentSelection.root ?? getEditorUpdateRoot(editor);
+      const ranges = resolveDraftGridSelectionRanges(
+        editor,
+        currentSelection,
+        targetRoot
+      );
 
       for (let i = ranges.length - 1; i >= 0; i -= 1) {
         const cellRange = ranges[i];

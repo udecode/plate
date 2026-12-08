@@ -535,3 +535,35 @@ export const prepareContentSliceVariant = <V extends Value>(
 
   return result;
 };
+
+/**
+ * Concatenate ordered slices at depth 0 while preserving outer open edges and
+ * merging referenced detached roots.
+ *
+ * @internal
+ */
+export const concatContentSlices = <V extends Value>(
+  slices: ReadonlyArray<ContentSliceValue<V>>
+): ContentSliceValue<V> => {
+  const nonEmpty = slices.filter((slice) => slice.content.length > 0);
+
+  if (nonEmpty.length === 0) return ContentSlice.empty;
+  if (nonEmpty.length === 1) return getDefined(nonEmpty[0]);
+
+  const content = nonEmpty.flatMap((slice) => slice.content);
+  const roots: Record<string, readonly Descendant[]> = {};
+
+  for (const slice of nonEmpty) {
+    if (!slice.roots) continue;
+    for (const [key, children] of Object.entries(slice.roots)) {
+      if (!Object.hasOwn(roots, key)) roots[key] = children;
+    }
+  }
+
+  return createContentSliceFromFragment<V>(
+    content,
+    getDefined(nonEmpty[0]).openStart,
+    getDefined(nonEmpty.at(-1)).openEnd,
+    roots
+  );
+};
