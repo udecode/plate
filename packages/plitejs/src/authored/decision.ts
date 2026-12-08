@@ -60,6 +60,7 @@ import { completionBuilds, storesSpares } from './tree/reserves';
 import {
   type AuthoredResolveSchema,
   completedJoinKeys,
+  isMovedStanding,
   resolveAuthoredValue,
   resolveAuthoredWindows,
   windowPart,
@@ -565,7 +566,10 @@ const takenWithoutVerdict = (
     );
   };
   const removedByMark = (node: unknown) =>
-    takenWhole.has(node) && marksOf(node, facts).some(removes);
+    takenWhole.has(node) &&
+    marksOf(node, facts).some(
+      (mark) => removes(mark) && !isMovedStanding(node, mark)
+    );
   const partsOn = ({ path, root }: Occurrence) => {
     let nodes: Pick<NodeList, 'at'> = valueRootNodes(value, root);
     let taken = false;

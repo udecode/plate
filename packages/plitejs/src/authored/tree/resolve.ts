@@ -737,6 +737,13 @@ const propsOf = (node: Node) => {
 type Result = 'accept' | 'keep' | 'reject' | undefined;
 
 /** @internal */
+export const isMovedStanding = (node: unknown, mark: AuthoredMark): boolean =>
+  mark.kind === 'insert' &&
+  readMembers(node).some(
+    (member) => member.kind === 'moved' && member.of === incarnationOf(mark)
+  );
+
+/** @internal */
 export const removes = (mark: AuthoredMark, result: Result) =>
   (mark.kind === 'insert' && result === 'reject') ||
   (mark.kind === 'delete' && result === 'accept');
@@ -1457,11 +1464,6 @@ const resolveIn = (
   const pending = (node: unknown) =>
     standingClaimsOf(node, facts, dependencies).filter(
       (mark) => mark.kind !== 'joined'
-    );
-  const isMovedStanding = (node: unknown, mark: AuthoredMark) =>
-    mark.kind === 'insert' &&
-    readMembers(node).some(
-      (member) => member.kind === 'moved' && member.of === incarnationOf(mark)
     );
   const removesOn = (node: unknown, mark: AuthoredMark, result: Result) =>
     removes(mark, result) && !isMovedStanding(node, mark);

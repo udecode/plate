@@ -271,10 +271,18 @@ export const detectAuthoredConflicts = (
           continue;
         }
 
-        // Competing replacements on same deleted base content (both authors replace
-        // the same struck base span in that block; excludes plain delete + delete).
+        // Competing replacements on same deleted base content: neither author
+        // inserted this node (excludes sequential edits on top of another
+        // author's pending insertion) and both replace the struck base span.
         if (ma.kind === 'delete' && mb.kind === 'delete') {
+          const nodeIsInsertedByEither = readMembers(a.node).some(
+            (m) =>
+              isClaim(m) &&
+              m.kind === 'insert' &&
+              (m.change === a.changeId || m.change === b.changeId)
+          );
           if (
+            !nodeIsInsertedByEither &&
             isReplacementInBlock(a.info, a.root, a.path) &&
             isReplacementInBlock(b.info, b.root, b.path)
           ) {

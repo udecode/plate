@@ -50,6 +50,7 @@ import {
   type AuthoredPlacement,
   type AuthoredResolveSchema,
   hasBoundaryMark,
+  isMovedStanding,
   isTextBlock,
   resolveAuthoredChildren,
 } from '../tree/resolve';
@@ -141,10 +142,15 @@ const followKey = (mark: AuthoredMark) => {
 const markedBy = (kind: AuthoredMark['kind']) => (node: JsonNode) =>
   readAuthoredMarks(node).some((mark) => mark.kind === kind);
 
+const markedInsertedUnmoved = (node: JsonNode) =>
+  readAuthoredMarks(node).some(
+    (mark) => mark.kind === 'insert' && !isMovedStanding(node, mark)
+  );
+
 const holdsNoGridPart = () => false;
 
 const TEXT_BLOCK_SURVIVAL = {
-  accepted: survivalUnder<JsonNode>(markedBy('insert'), holdsNoGridPart),
+  accepted: survivalUnder<JsonNode>(markedInsertedUnmoved, holdsNoGridPart),
   proposed: survivalUnder<JsonNode>(markedBy('delete'), holdsNoGridPart),
 };
 
@@ -256,7 +262,9 @@ export const combineFacts = (
     endsSplit: ends.length > 0,
     follows,
     joins: fold(joinKey, children.joins, ends.map(linkOf)),
-    inserted: marks.some((mark) => mark.kind === 'insert'),
+    inserted: marks.some(
+      (mark) => mark.kind === 'insert' && !isMovedStanding(node, mark)
+    ),
     keepsLine,
     opensWithStructure,
     settles,
