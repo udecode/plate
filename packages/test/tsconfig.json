@@ -125,6 +125,7 @@
       "platejs/resizable/react": [
         "../platejs/src/react/features/resizable/index.ts"
       ],
+      "platejs/search": ["../platejs/src/search/index.ts"],
       "platejs/smart-chip": ["../platejs/src/smart-chip/index.ts"],
       "platejs/static": ["../platejs/src/static/index.ts"],
       "platejs/sync": ["../platejs/src/sync/index.ts"],
@@ -183,6 +184,7 @@
       "plitejs/pagination/react": ["../plitejs/src/pagination/react.tsx"],
       "plitejs/react": ["../plitejs/src/react/index.ts"],
       "plitejs/react/virtualized": ["../plitejs/src/react/virtualized.tsx"],
+      "plitejs/search": ["../plitejs/src/search/index.ts"],
       "plitejs/sync": ["../plitejs/src/sync/index.ts"],
       "plitejs/sync/cloudflare": ["../plitejs/src/sync/cloudflare/index.ts"],
       "plitejs/sync/local": ["../plitejs/src/sync/local/index.ts"],

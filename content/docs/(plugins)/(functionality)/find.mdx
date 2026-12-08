@@ -181,6 +181,45 @@ In the copied `FindKit` configuration, add `beforeEditable: FindButton` alongsid
 
 Search controls use `editor.plugin(BaseFindPlugin)` directly. Controls that display results can subscribe with `usePluginStore(BaseFindPlugin, 'count')`, `'activeIndex'`, or `'error'`. Opening controls do not need these subscriptions.
 
+## Streaming search and structural matching
+
+Import `platejs/search` directly for block-streaming cursors, structural AST pattern queries, incremental controllers, and virtualized highlight bridges without installing `FindKit`:
+
+```ts
+import { createEditor } from 'platejs';
+import {
+  compileSearchQuery,
+  createSearchController,
+  createSearchCursor,
+  createSearchDecorationSource,
+  matchNodes,
+  revealSearchMatch,
+} from 'platejs/search';
+
+const editor = createEditor({ initialValue });
+const compiled = compileSearchQuery('draft', { wholeWord: true });
+
+for (const match of createSearchCursor(editor, compiled, { allRoots: true })) {
+  console.log(match.blockIndex, match.text, match.range);
+}
+
+for (const nodeMatch of matchNodes(editor, {
+  ancestor: { capture: 'section', type: 'callout' },
+  props: { url: { op: 'regex', pattern: /^https?:\/\// } },
+  type: 'a',
+})) {
+  console.log(nodeMatch.path, nodeMatch.captures.section);
+}
+
+const controller = createSearchController(editor);
+const decorations = createSearchDecorationSource(controller, { viewport });
+controller.search('draft');
+const active = controller.activeMatch();
+if (active) revealSearchMatch(active, virtualizer);
+```
+
+`createSearchCursor` streams block-by-block without building a full-document string copy, isolates each text run so concurrent iterators never share `RegExp.lastIndex`, and skips zero-width matches cleanly. `matchNodes` evaluates own-property `ValueMatcher` predicates (blocking prototype keys such as `__proto__` and `constructor`), leaf `marks`, streaming `text` patterns, and structural combinators (`hasChild`, `hasDescendant`, `parent`, `ancestor`, `allOf`, `anyOf`, `not`) with branch-isolated captures and `range: null` on empty elements. `createSearchDecorationSource` narrows invalidations to mounted virtualized blocks when `options.viewport` is supplied and refreshes off-screen blocks lazily when they scroll into view.
+
 ## Keyboard behavior
 
 | Key | Behavior |

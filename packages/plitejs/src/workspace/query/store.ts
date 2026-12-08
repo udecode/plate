@@ -37,6 +37,13 @@ import {
   segmentFtsText,
   stripSyntheticCjkBreaks,
 } from './fts-text';
+import {
+  type AuthorizedLexicalRow,
+  computeAuthorizedBm25Scores,
+  fuseReciprocalRank,
+  MAX_HYBRID_CANDIDATES,
+  validateHybridSearchSpec,
+} from './hybrid';
 import { createLiveViewHost, type LiveViewHost } from './ivm/host';
 import {
   assertSupportedSqliteVersion,
@@ -75,6 +82,9 @@ import type {
   DocSearchHit,
   DocSearchPage,
   DocSearchSpec,
+  HybridDocSearchHit,
+  HybridDocSearchPage,
+  HybridDocSearchSpec,
   InferLiveQueryData,
   LiveQuerySpec,
   QueryRecordRow,
@@ -85,6 +95,7 @@ import type {
   SqliteRow,
   SqliteStatement,
   SqliteValue,
+  VectorSearchHit,
   WorkspaceLiveQuery,
   WorkspaceQueryAttachOptions,
   WorkspaceQueryCacheState,
@@ -363,6 +374,7 @@ export const createWorkspaceQueryStore = async (
   }
 
   const { driver } = options;
+  const { vectorIndex } = options;
   const config = normalizeSchemaConfig(options);
   const p = config.tablePrefix;
   const hasScopeTokens = config.ftsFilterFields.length > 0;
@@ -370,6 +382,7 @@ export const createWorkspaceQueryStore = async (
   const bodyTextExtractor: BodyTextExtractor =
     options.bodyTextExtractor ?? ((doc) => extractDocumentBodyText(doc));
   let clearEpoch = 0;
+  const invalidatedContentDocs = new Set<DocId>();
   const revocationEpochByDoc = new Map<DocId, number>();
   const bumpDocRevocation = (docId: DocId): void => {
     revocationEpochByDoc.set(docId, (revocationEpochByDoc.get(docId) ?? 0) + 1);
@@ -1322,6 +1335,38 @@ export const createWorkspaceQueryStore = async (
     await executeStatements(stmts, false);
     indexGeneration = nextGen;
 
+    if (clearAll) {
+      invalidatedContentDocs.clear();
+    }
+    for (const docId of removes) {
+      invalidatedContentDocs.delete(docId);
+    }
+    for (const summary of effectiveInvalidations) {
+      invalidatedContentDocs.add(summary.id);
+    }
+    for (const doc of effectiveUpserts) {
+      if (doc.bodyText !== undefined || doc.document !== undefined) {
+        invalidatedContentDocs.delete(doc.summary.id);
+      }
+    }
+
+    if (vectorIndex) {
+      if (clearAll) {
+        await vectorIndex.clear?.();
+      } else {
+        const vectorDropIds = [
+          ...new Set([
+            ...removes,
+            ...effectiveInvalidations.map((summary) => summary.id),
+          ]),
+        ];
+
+        if (vectorDropIds.length > 0) {
+          await vectorIndex.remove?.(vectorDropIds);
+        }
+      }
+    }
+
     if (ingestOptions?.silentLiveCommit && liveCommitPlan !== null) {
       try {
         liveViewHost?.applySilentCommit(liveCommitPlan, indexGeneration);
@@ -1529,6 +1574,23 @@ export const createWorkspaceQueryStore = async (
   > => {
     await awaitActiveReads();
     const nextGen = indexGeneration + 1;
+    const previousDocIds = new Set<DocId>();
+
+    if (vectorIndex) {
+      try {
+        const prevRows = await runDriverQuery<{ doc_id: SqliteValue }>(
+          `SELECT doc_id FROM "${p}docs"`
+        );
+
+        for (const row of prevRows) {
+          if (typeof row.doc_id === 'string') {
+            previousDocIds.add(row.doc_id as DocId);
+          }
+        }
+      } catch {
+        // Table may not exist yet on initial uninitialized rebuild.
+      }
+    }
 
     try {
       await resetSchema('rebuilding', false, indexGeneration);
@@ -1576,6 +1638,22 @@ export const createWorkspaceQueryStore = async (
       await executeStatements(stmts, true);
       indexGeneration = nextGen;
       cacheState = 'ready';
+      invalidatedContentDocs.clear();
+
+      if (vectorIndex) {
+        if (docs.length === 0) {
+          await vectorIndex.clear?.();
+        } else if (previousDocIds.size > 0) {
+          const surviving = new Set(changedDocIds);
+          const droppedIds = [...previousDocIds].filter(
+            (id) => !surviving.has(id)
+          );
+
+          if (droppedIds.length > 0) {
+            await vectorIndex.remove?.(droppedIds);
+          }
+        }
+      }
 
       const frozenDocIds = Object.freeze(changedDocIds);
       const frozenRecordSets = Object.freeze([...changedRecordSets]);
@@ -1641,7 +1719,7 @@ export const createWorkspaceQueryStore = async (
     withReadGuard,
   });
 
-  return Object.freeze({
+  const store: WorkspaceQueryStore = Object.freeze({
     aggregateRecords: async (
       spec: RecordAggregateSpec
     ): Promise<RecordAggregateResult> => {
@@ -2009,6 +2087,325 @@ export const createWorkspaceQueryStore = async (
           ...(schema === undefined ? {} : { schema }),
           start,
           viewRevision,
+        });
+      });
+    },
+
+    hybridSearchDocs: async (
+      spec: HybridDocSearchSpec
+    ): Promise<HybridDocSearchPage> => {
+      assertOpen();
+      const validated = validateHybridSearchSpec(spec, {
+        fts: config.fts,
+        vectorIndex,
+      });
+
+      const emptySegments = Object.freeze([]);
+      const compiledWhere =
+        spec.where !== undefined
+          ? compileShapeFilterToSql(spec.where, {
+              alias: 'd',
+              generatedColumns: config.generatedColumns,
+              tablePrefix: p,
+            })
+          : null;
+
+      type ValidatedVectorRow = Readonly<{
+        docId: DocId;
+        score: number;
+        summary: DocSummary;
+      }>;
+
+      const validateVectorHitsInGuard = async (
+        rawHits: readonly VectorSearchHit[]
+      ): Promise<readonly ValidatedVectorRow[]> => {
+        if (rawHits.length === 0) return [];
+
+        const deduped: VectorSearchHit[] = [];
+        const seen = new Set<DocId>();
+
+        for (const hit of rawHits) {
+          if (
+            !hit ||
+            typeof hit.docId !== 'string' ||
+            typeof hit.score !== 'number' ||
+            !Number.isFinite(hit.score) ||
+            seen.has(hit.docId) ||
+            invalidatedContentDocs.has(hit.docId)
+          ) {
+            continue;
+          }
+          seen.add(hit.docId);
+          deduped.push(hit);
+        }
+
+        if (deduped.length === 0) return [];
+
+        const docIdsJson = JSON.stringify(deduped.map((h) => h.docId));
+        const whereParts = ['d.doc_id IN (SELECT value FROM json_each(?))'];
+        const whereParams: SqliteValue[] = [docIdsJson];
+
+        if (compiledWhere) {
+          whereParts.push(compiledWhere.sql);
+          whereParams.push(...compiledWhere.params);
+        }
+
+        const rows = await runDriverQuery<{
+          content_hash: SqliteValue;
+          doc_id: SqliteValue;
+          summary_json: SqliteValue;
+        }>(
+          `SELECT d.doc_id, d.content_hash, d.summary_json FROM "${p}docs" d WHERE ${whereParts.join(' AND ')}`,
+          whereParams
+        );
+
+        const rowById = new Map<
+          DocId,
+          Readonly<{ contentHash: string; summary: DocSummary }>
+        >();
+
+        for (const row of rows) {
+          if (typeof row.doc_id !== 'string') continue;
+          rowById.set(row.doc_id as DocId, {
+            contentHash: String(row.content_hash ?? ''),
+            summary: JSON.parse(String(row.summary_json)) as DocSummary,
+          });
+        }
+
+        const authorized: ValidatedVectorRow[] = [];
+
+        for (const hit of deduped) {
+          const row = rowById.get(hit.docId);
+
+          if (!row) continue;
+          if (
+            hit.contentHash !== undefined &&
+            hit.contentHash !== row.contentHash
+          ) {
+            continue;
+          }
+          authorized.push({
+            docId: hit.docId,
+            score: hit.score,
+            summary: row.summary,
+          });
+          if (authorized.length >= validated.candidateLimit) break;
+        }
+
+        return authorized;
+      };
+
+      // Step 1: Collect raw vector candidates OUTSIDE withReadGuard so external I/O never starves writes/revocations.
+      let rawVectorHits: readonly VectorSearchHit[] = [];
+
+      if (validated.hasVector && vectorIndex && validated.vector) {
+        const maxOverfetch = Math.min(
+          MAX_HYBRID_CANDIDATES,
+          Math.max(validated.candidateLimit, validated.candidateLimit * 8)
+        );
+        let fetchLimit = validated.candidateLimit;
+
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          await awaitWriteBarrier(spec.signal);
+          assertOpen();
+          const epochBefore = clearEpoch;
+          const adapterHits = await vectorIndex.search({
+            limit: fetchLimit,
+            ...(spec.signal ? { signal: spec.signal } : {}),
+            vector: validated.vector,
+            ...(spec.where !== undefined ? { where: spec.where } : {}),
+          });
+
+          checkAborted(spec.signal);
+          if (clearEpoch !== epochBefore) {
+            rawVectorHits = [];
+            continue;
+          }
+
+          rawVectorHits = adapterHits;
+
+          if (
+            !compiledWhere ||
+            adapterHits.length < fetchLimit ||
+            fetchLimit >= maxOverfetch
+          ) {
+            break;
+          }
+
+          const checkedCount = await withReadGuard(spec.signal, async () => {
+            const valid = await validateVectorHitsInGuard(adapterHits);
+
+            return valid.length;
+          });
+
+          if (checkedCount >= validated.candidateLimit) break;
+          fetchLimit = Math.min(maxOverfetch, fetchLimit * 2);
+        }
+      }
+
+      // Step 2: Run lexical candidates (if requested) + validate vector candidates inside one fenced read snapshot.
+      const lexicalHits = validated.hasLexical
+        ? await store.searchDocs({
+            ...(spec.fields !== undefined ? { fields: spec.fields } : {}),
+            limit: validated.candidateLimit,
+            ...(spec.prefix !== undefined ? { prefix: spec.prefix } : {}),
+            query: validated.query,
+            ...(spec.signal ? { signal: spec.signal } : {}),
+            ...(spec.snippet !== undefined ? { snippet: spec.snippet } : {}),
+            ...(spec.weights !== undefined ? { weights: spec.weights } : {}),
+            ...(spec.where !== undefined ? { where: spec.where } : {}),
+          })
+        : null;
+
+      return withReadGuard(spec.signal, async (snapshotGen) => {
+        const authorizedVectorRows =
+          validated.hasVector && rawVectorHits.length > 0
+            ? await validateVectorHitsInGuard(rawVectorHits)
+            : [];
+
+        let orderedLexicalItems: readonly DocSearchHit[] =
+          lexicalHits?.items ?? [];
+        const lexicalScoreOverride = new Map<DocId, number>();
+
+        if (
+          validated.hasLexical &&
+          spec.where !== undefined &&
+          orderedLexicalItems.length > 0
+        ) {
+          const lexIdsJson = JSON.stringify(
+            orderedLexicalItems.map((item) => item.docId)
+          );
+          const lexRows = await runDriverQuery<{
+            aliases_text: SqliteValue;
+            body_text: SqliteValue;
+            doc_id: SqliteValue;
+            tags_text: SqliteValue;
+            title_fts: SqliteValue;
+          }>(
+            `SELECT d.doc_id, d.title_fts, d.body_text, d.tags_text, d.aliases_text FROM "${p}docs" d WHERE d.doc_id IN (SELECT value FROM json_each(?))${compiledWhere ? ` AND ${compiledWhere.sql}` : ''}`,
+            compiledWhere ? [lexIdsJson, ...compiledWhere.params] : [lexIdsJson]
+          );
+
+          const bm25Rows: AuthorizedLexicalRow[] = [];
+          const allowedLexIds = new Set<DocId>();
+
+          for (const row of lexRows) {
+            if (typeof row.doc_id !== 'string') continue;
+            const docId = row.doc_id as DocId;
+
+            allowedLexIds.add(docId);
+            bm25Rows.push({
+              aliasesText: String(row.aliases_text ?? ''),
+              bodyText: String(row.body_text ?? ''),
+              docId,
+              tagsText: String(row.tags_text ?? ''),
+              titleText: String(row.title_fts ?? ''),
+            });
+          }
+
+          const authorizedScores = computeAuthorizedBm25Scores(
+            validated.query,
+            bm25Rows,
+            spec.fields,
+            spec.weights
+          );
+
+          for (const [id, score] of authorizedScores.entries()) {
+            lexicalScoreOverride.set(id as DocId, score);
+          }
+
+          orderedLexicalItems = orderedLexicalItems
+            .filter((item) => allowedLexIds.has(item.docId))
+            .slice()
+            .sort((a, b) => {
+              const sa = lexicalScoreOverride.get(a.docId) ?? a.score;
+              const sb = lexicalScoreOverride.get(b.docId) ?? b.score;
+
+              if (sa !== sb) return sa - sb;
+
+              return a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0;
+            });
+        }
+
+        const lexicalByDoc = new Map<DocId, DocSearchHit>();
+
+        for (const item of orderedLexicalItems) {
+          if (!lexicalByDoc.has(item.docId)) {
+            lexicalByDoc.set(item.docId, item);
+          }
+        }
+
+        const vectorByDoc = new Map<DocId, ValidatedVectorRow>();
+
+        for (const row of authorizedVectorRows) {
+          if (!vectorByDoc.has(row.docId)) {
+            vectorByDoc.set(row.docId, row);
+          }
+        }
+
+        const rrfLists: Array<
+          Readonly<{ items: readonly DocId[]; weight: number }>
+        > = [];
+        const lexicalListIdx = validated.hasLexical ? 0 : -1;
+
+        if (validated.hasLexical) {
+          rrfLists.push({
+            items: orderedLexicalItems.map((item) => item.docId),
+            weight: validated.lexicalWeight,
+          });
+        }
+        const vectorListIdx = validated.hasVector ? rrfLists.length : -1;
+
+        if (validated.hasVector) {
+          rrfLists.push({
+            items: authorizedVectorRows.map((row) => row.docId),
+            weight: validated.vectorWeight,
+          });
+        }
+
+        const fused = fuseReciprocalRank(rrfLists, { k: validated.rrfK });
+        const totalCandidates = fused.length;
+        const pageSlice = fused.slice(
+          validated.offset,
+          validated.offset + validated.limit
+        );
+
+        const items: HybridDocSearchHit[] = [];
+
+        for (const entry of pageSlice) {
+          const lex = lexicalByDoc.get(entry.key);
+          const vec = vectorByDoc.get(entry.key);
+          const summary = lex?.summary ?? vec?.summary;
+
+          if (!summary) continue;
+
+          items.push(
+            Object.freeze({
+              docId: entry.key,
+              lexicalRank:
+                lexicalListIdx >= 0
+                  ? (entry.ranks[lexicalListIdx] ?? null)
+                  : null,
+              lexicalScore: lex
+                ? (lexicalScoreOverride.get(entry.key) ?? lex.score)
+                : null,
+              rrfScore: entry.score,
+              snippet: lex?.snippet ?? '',
+              snippetSegments: lex?.snippetSegments ?? emptySegments,
+              summary,
+              vectorRank:
+                vectorListIdx >= 0
+                  ? (entry.ranks[vectorListIdx] ?? null)
+                  : null,
+              vectorScore: vec?.score ?? null,
+            })
+          );
+        }
+
+        return Object.freeze({
+          indexGeneration: snapshotGen,
+          items: Object.freeze(items),
+          totalCandidates,
         });
       });
     },
@@ -2996,6 +3393,7 @@ export const createWorkspaceQueryStore = async (
             schemaFingerprint: config.schemaFingerprint,
             schemaVersion: WORKSPACE_QUERY_SCHEMA_VERSION,
             state: cacheState,
+            vectorReady: vectorIndex !== undefined,
           });
         },
         { allowWhileRebuilding: true }
@@ -3166,4 +3564,6 @@ export const createWorkspaceQueryStore = async (
       return liveViewHost.watch(spec);
     },
   });
+
+  return store;
 };

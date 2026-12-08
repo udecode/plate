@@ -6,6 +6,7 @@ export {
 } from './coordinated-store';
 export { type QueryErrorCode, WorkspaceQueryError } from './errors';
 export { extractDocumentBodyText } from './extract';
+export { fuseReciprocalRank } from './hybrid';
 export { evaluateRecordFilter } from './ivm/values';
 export {
   type CompiledSqlPredicate,
@@ -33,6 +34,9 @@ export type {
   DocSearchWeights,
   FtsTokenizerSpec,
   GeneratedColumnSpec,
+  HybridDocSearchHit,
+  HybridDocSearchPage,
+  HybridDocSearchSpec,
   InferLiveQueryData,
   InferLiveQueryRow,
   JoinedQueryRow,
@@ -44,6 +48,8 @@ export type {
   QueryMessagePortLike,
   QueryRecordRow,
   QuerySortSpec,
+  ReciprocalRankEntry,
+  ReciprocalRankList,
   RecordAggregateFn,
   RecordAggregateGroup,
   RecordAggregateMetricSpec,
@@ -56,6 +62,10 @@ export type {
   SqliteRow,
   SqliteStatement,
   SqliteValue,
+  VectorIndexAdapter,
+  VectorSearchHit,
+  VectorSearchRequest,
+  VectorUpsertEntry,
   WorkspaceLiveQuery,
   WorkspaceLiveQuerySnapshot,
   WorkspaceLiveQueryStatus,

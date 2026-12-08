@@ -89,7 +89,7 @@ export const publicFeatureDependencies = Object.freeze({
   dnd: ['lock', 'table'],
   upload: ['dom'],
   field: ['lock'],
-  find: [],
+  find: ['search'],
   footnote: [],
   ink: [],
   lint: ['diagnostics'],
@@ -423,6 +423,7 @@ export const entrypointDags = {
       diagnostics: headless(
         directory('diagnostics', [], ['plitejs/diagnostics'])
       ),
+      search: headless(directory('search', [], ['plitejs/search'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       worker: headless(directory('worker', [], ['plitejs/worker'])),
       html: client(
@@ -625,6 +626,7 @@ export const entrypointDags = {
         'history',
         'hyperscript',
         'interchange',
+        'search',
         'timeline',
         'worker',
       ],
@@ -797,10 +799,11 @@ export const entrypointDags = {
         ])
       ),
       interchange: headless(directory('interchange', ['root'])),
+      search: headless(directory('search', ['root'])),
       timeline: headless(directory('timeline', ['root'])),
       worker: headless(directory('worker', ['root', 'sync-wire'])),
       workspace: headless(
-        directory('workspace', ['root', 'sync-wire', 'diagnostics'])
+        directory('workspace', ['root', 'sync-wire', 'diagnostics', 'search'])
       ),
       'workspace/blobs': headless(
         directory('workspace/blobs', [
@@ -841,6 +844,7 @@ export const entrypointDags = {
       pagination: ['pagination', 'pagination/react'],
       react: ['react'],
       'react-virtualized': ['react/virtualized', 'react-virtualized-core'],
+      search: ['search'],
       sync: [
         'sync-wire',
         'sync',

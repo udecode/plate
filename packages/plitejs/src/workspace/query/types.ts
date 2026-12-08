@@ -98,6 +98,8 @@ export type CreateWorkspaceQueryStoreOptions = Readonly<{
   tablePrefix?: string;
   /** Allowlisted FTS5 tokenizer preset (default `'unicode61'`). */
   tokenizer?: FtsTokenizerSpec;
+  /** Optional pluggable vector index adapter for `hybridSearchDocs()` RRF search. */
+  vectorIndex?: VectorIndexAdapter;
 }>;
 
 /** Structured predicate AST for querying `#1` CRDT records and joined IVM rows. */
@@ -193,6 +195,107 @@ export type DocSearchPage = Readonly<{
   items: readonly DocSearchHit[];
   nextCursor: string | null;
   totalCount?: number;
+}>;
+
+/** Candidate hit returned by a pluggable `VectorIndexAdapter`. */
+export type VectorSearchHit = Readonly<{
+  /** Optional content hash bound to the embedding for strict stale-vector filtering. */
+  contentHash?: string;
+  docId: DocId;
+  metadata?: Readonly<Record<string, EditorJsonValue>>;
+  score: number;
+}>;
+
+/** Request payload passed to `VectorIndexAdapter.search`. */
+export type VectorSearchRequest = Readonly<{
+  limit: number;
+  signal?: AbortSignal;
+  vector: readonly number[] | Float32Array;
+  where?: ShapeFilter;
+}>;
+
+/** Embedding entry accepted by `VectorIndexAdapter.upsert`. */
+export type VectorUpsertEntry = Readonly<{
+  contentHash?: string;
+  docId: DocId;
+  metadata?: Readonly<Record<string, EditorJsonValue>>;
+  vector: readonly number[] | Float32Array;
+}>;
+
+/**
+ * Neutral bring-your-own-embeddings port for `#9`/`#20` `WorkspaceQueryStore`.
+ * Mutable adapters that expose `upsert` must also implement `remove` and `clear`
+ * so deletions, revocations, and content invalidations purge embeddings fail-closed.
+ */
+export type VectorIndexAdapter =
+  | Readonly<{
+      clear: () => Promise<void> | void;
+      dimensions?: number;
+      remove: (docIds: readonly DocId[]) => Promise<void> | void;
+      search: (
+        request: VectorSearchRequest
+      ) => Promise<readonly VectorSearchHit[]> | readonly VectorSearchHit[];
+      upsert: (entries: readonly VectorUpsertEntry[]) => Promise<void> | void;
+    }>
+  | Readonly<{
+      clear?: () => Promise<void> | void;
+      dimensions?: number;
+      remove?: (docIds: readonly DocId[]) => Promise<void> | void;
+      search: (
+        request: VectorSearchRequest
+      ) => Promise<readonly VectorSearchHit[]> | readonly VectorSearchHit[];
+      upsert?: undefined;
+    }>;
+
+/** Ranked input list passed to `fuseReciprocalRank`. */
+export type ReciprocalRankList<TKey extends string = string> = Readonly<{
+  items: readonly TKey[];
+  weight?: number;
+}>;
+
+/** Single fused entry returned by `fuseReciprocalRank`. */
+export type ReciprocalRankEntry<TKey extends string = string> = Readonly<{
+  key: TKey;
+  ranks: ReadonlyArray<number | null>;
+  score: number;
+}>;
+
+/** Hybrid FTS5 + Vector Reciprocal Rank Fusion specification for `WorkspaceQueryStore.hybridSearchDocs`. */
+export type HybridDocSearchSpec = Readonly<{
+  candidateLimit?: number;
+  fields?: readonly DocSearchField[];
+  lexicalWeight?: number;
+  limit?: number;
+  offset?: number;
+  prefix?: boolean;
+  query?: string;
+  rrfK?: number;
+  signal?: AbortSignal;
+  snippet?: DocSearchSnippetOptions;
+  vector?: readonly number[] | Float32Array;
+  vectorWeight?: number;
+  weights?: DocSearchWeights;
+  where?: ShapeFilter;
+}>;
+
+/** Single fused hit returned by `WorkspaceQueryStore.hybridSearchDocs`. */
+export type HybridDocSearchHit = Readonly<{
+  docId: DocId;
+  lexicalRank: number | null;
+  lexicalScore: number | null;
+  rrfScore: number;
+  snippet: string;
+  snippetSegments: readonly DocSearchSnippetSegment[];
+  summary: DocSummary;
+  vectorRank: number | null;
+  vectorScore: number | null;
+}>;
+
+/** Hybrid FTS5 + Vector RRF page returned by `WorkspaceQueryStore.hybridSearchDocs`. */
+export type HybridDocSearchPage = Readonly<{
+  indexGeneration: number;
+  items: readonly HybridDocSearchHit[];
+  totalCandidates: number;
 }>;
 
 /** Direction for recursive CTE hierarchy traversal. */
@@ -507,6 +610,7 @@ export type WorkspaceQueryStoreStatus = Readonly<{
   schemaFingerprint: string;
   schemaVersion: number;
   state: WorkspaceQueryCacheState;
+  vectorReady: boolean;
 }>;
 
 /** Options for `WorkspaceQueryStore.attach`. */
@@ -545,6 +649,8 @@ export type WorkspaceQueryStore = Readonly<{
       start?: number;
     }>
   ) => Promise<DocumentSkeleton | null>;
+  /** Runs lexical FTS5, vector-only, or Reciprocal Rank Fusion hybrid search with strict ACL confinement. */
+  hybridSearchDocs: (spec: HybridDocSearchSpec) => Promise<HybridDocSearchPage>;
   /** Hydrates a requested range or set of block IDs O(K) from the opt-in SQLite block cache. */
   hydrateBlocks: (
     docId: DocId,

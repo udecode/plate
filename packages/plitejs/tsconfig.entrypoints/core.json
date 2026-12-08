@@ -35,6 +35,7 @@
     "../src/testing/**/*",
     "../src/testing/sim/**/*",
     "../src/interchange/**/*",
+    "../src/search/**/*",
     "../src/timeline/**/*",
     "../src/worker/**/*",
     "../src/workspace/**/*",

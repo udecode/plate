@@ -36,6 +36,9 @@
       "path": "./react.json"
     },
     {
+      "path": "./search.json"
+    },
+    {
       "path": "./sync.json"
     }
   ]

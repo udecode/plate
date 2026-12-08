@@ -57,6 +57,7 @@
     "../src/history/**/*",
     "../src/calc/**/*",
     "../src/diagnostics/**/*",
+    "../src/search/**/*",
     "../src/timeline/**/*",
     "../src/worker/**/*",
     "../src/html/**/*",

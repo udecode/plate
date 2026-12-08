@@ -198,6 +198,11 @@
       "import": "./dist/diagnostics/index.js",
       "default": "./dist/diagnostics/index.js"
     },
+    "./search": {
+      "types": "./dist/search/index.d.ts",
+      "import": "./dist/search/index.js",
+      "default": "./dist/search/index.js"
+    },
     "./details": {
       "types": "./dist/features/details/index.d.ts",
       "import": "./dist/features/details/index.js",

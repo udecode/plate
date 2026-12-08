@@ -82,6 +82,11 @@
       "import": "./dist/interchange/index.js",
       "default": "./dist/interchange/index.js"
     },
+    "./search": {
+      "types": "./dist/search/index.d.ts",
+      "import": "./dist/search/index.js",
+      "default": "./dist/search/index.js"
+    },
     "./pagination": {
       "types": "./dist/pagination/index.d.ts",
       "import": "./dist/pagination/index.js",
@@ -204,6 +209,7 @@
     "lint:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs pagination",
     "lint:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react",
     "lint:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react-virtualized",
+    "lint:partition:search": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs search",
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs sync",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing",
     "lint:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing-sim",
@@ -224,6 +230,7 @@
     "test:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs pagination",
     "test:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs react",
     "test:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs react-virtualized",
+    "test:partition:search": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs search",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs sync",
     "test:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing",
     "test:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing-sim",

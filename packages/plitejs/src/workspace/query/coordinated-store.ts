@@ -260,6 +260,7 @@ export const mountMultiTabQueryStore = (
 const READ_METHODS = new Set([
   'aggregateRecords',
   'flush',
+  'hybridSearchDocs',
   'queryDocs',
   'queryHierarchy',
   'queryRecords',

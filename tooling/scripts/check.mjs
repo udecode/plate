@@ -2485,6 +2485,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'search-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:search-invariants',
+    light: 'pnpm check:search-invariants --light',
+    invariant:
+      'Streaming createSearchCursor matches an independent flat text-run oracle across randomized Unicode/void/regex/concurrent runs; #27 createSkeletonSearchCursor obeys bounded-batch work counts with zero full-doc hydration and fails closed on drift; matchNodes isolates branch captures and blocks prototype traversal; searchWorkspace and replaceInWorkspace enforce #4/#13 EditorLens confinement on open and cold docs, coalesce disjoint MultiBuffer excerpts, roll back atomically on partial refusal, and undo in one #14 step; #5/#17 virtualized search decorations narrow to mounted blocks with lazy scroll refresh; and #9/#20 hybridSearchDocs preserves byte-identical two-world ACL non-interference, invalidation purging, and Worker RPC Float32Array round-trips.',
+    fix: 'Fix packages/plitejs/src/search/, packages/plitejs/src/workspace/search.ts, or packages/plitejs/src/workspace/query/{hybrid,store,worker}.ts; debug with pnpm check:search-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/search-invariants.ts',
+      'packages/plitejs/src/search/',
+      'packages/platejs/src/search/',
+      'packages/platejs/src/features/find/',
+      'packages/plitejs/src/workspace/search.ts',
+      'packages/plitejs/src/workspace/search-types.ts',
+      'packages/plitejs/src/workspace/search-replace.ts',
+      'packages/plitejs/src/workspace/query/hybrid.ts',
+      'packages/plitejs/src/workspace/query/store.ts',
+      'packages/plitejs/src/workspace/query/worker.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'worker-transport-invariants',
     cores: 2,
     private: true,

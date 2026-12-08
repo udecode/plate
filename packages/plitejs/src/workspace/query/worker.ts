@@ -28,6 +28,8 @@ import type {
   DocQuerySpec,
   DocSearchPage,
   DocSearchSpec,
+  HybridDocSearchPage,
+  HybridDocSearchSpec,
   InferLiveQueryData,
   LiveQuerySpec,
   RecordAggregateResult,
@@ -67,6 +69,7 @@ type RpcRequestMessage = Readonly<{
     | 'close'
     | 'flush'
     | 'getDocumentSkeleton'
+    | 'hybridSearchDocs'
     | 'hydrateBlocks'
     | 'ingest'
     | 'queryDocs'
@@ -587,6 +590,9 @@ export const createWorkspaceQueryWorkerHost = (
         }
         case 'searchDocs': {
           return store.searchDocs(msg.payload as DocSearchSpec);
+        }
+        case 'hybridSearchDocs': {
+          return store.hybridSearchDocs(msg.payload as HybridDocSearchSpec);
         }
         case 'queryRecords': {
           return store.queryRecords(msg.payload as RecordQuerySpec | undefined);
@@ -2092,6 +2098,28 @@ export const createWorkspaceQueryWorkerClient = (
           activeRebuildWorkspace = null;
         }
       });
+    },
+
+    hybridSearchDocs: async (spec: HybridDocSearchSpec) => {
+      assertOpen();
+      await awaitLocalPostBarrier(spec.signal);
+      assertOpen();
+      assertClientReadyForQuery();
+
+      const stripped = stripSignal(spec);
+      const payload =
+        stripped.vector !== undefined
+          ? {
+              ...stripped,
+              vector: Array.from(stripped.vector),
+            }
+          : stripped;
+
+      return callRpc<HybridDocSearchPage>(
+        'hybridSearchDocs',
+        payload,
+        spec.signal
+      );
     },
 
     searchDocs: async (spec: DocSearchSpec) => {

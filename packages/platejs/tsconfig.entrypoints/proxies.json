@@ -26,6 +26,7 @@
     "../src/history/**/*",
     "../src/hyperscript/**/*",
     "../src/interchange/**/*",
+    "../src/search/**/*",
     "../src/timeline/**/*",
     "../src/worker/**/*"
   ],
@@ -47,6 +48,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/interchange.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/search.json"
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/testing.json"
