@@ -1,11 +1,19 @@
-import type {
-  Descendant,
-  Element as ElementNode,
-  NodeKey,
-  Path,
-  Text as TextNode,
+import {
+  type Descendant,
+  type Element as ElementNode,
+  NodeApi,
+  type NodeKey,
+  type Path,
+  type Text as TextNode,
 } from '../..';
+import { segmentText } from '../../core/text-display-segments';
 import { markDOMSyncMutationTarget } from '../../dom/internal';
+import {
+  formatDOMStringText,
+  isTrailingDisplayNewline,
+  populateEmptyZeroWidthElement,
+  resolveTextZeroWidthDisplay,
+} from '../../dom/plugin/dom-text-display';
 import type {
   NativeDOMElementSpec,
   NativeDOMLeafSpec,
@@ -355,57 +363,6 @@ export type NativeChildRecord =
   | NativeReactIslandRecord
   | NativeTextLeafRecord;
 
-const buildTextSegments = (
-  text: string,
-  decorations: readonly DecorationSlice[]
-): Array<
-  Readonly<{
-    decorations: readonly DecorationSlice[];
-    end: number;
-    start: number;
-  }>
-> => {
-  if (decorations.length === 0) {
-    return [
-      { decorations: EMPTY_DECORATION_SLICES, end: text.length, start: 0 },
-    ];
-  }
-  const points = new Set<number>([0, text.length]);
-
-  for (const slice of decorations) {
-    const start = Math.max(0, Math.min(text.length, slice.start));
-    const end = Math.max(0, Math.min(text.length, slice.end));
-
-    if (end > start) {
-      points.add(start);
-      points.add(end);
-    }
-  }
-  const sorted = [...points].sort((a, b) => a - b);
-  const result: Array<
-    Readonly<{
-      decorations: readonly DecorationSlice[];
-      end: number;
-      start: number;
-    }>
-  > = [];
-
-  for (let i = 0; i < sorted.length - 1; i += 1) {
-    const start = sorted[i];
-    const end = sorted[i + 1];
-    const active: DecorationSlice[] = [];
-
-    for (const slice of decorations) {
-      if (slice.start <= start && slice.end >= end) {
-        active.push(slice);
-      }
-    }
-    result.push({ decorations: active, end, start });
-  }
-
-  return result;
-};
-
 export const getTailAnchor = (rootEl: HTMLDivElement): ChildNode | null => {
   let cursor = rootEl.lastChild;
   let anchor: ChildNode | null = null;
@@ -456,7 +413,8 @@ export const populateTextSpan = (
   isLast: boolean,
   isSingleChild: boolean,
   parentIsInline: boolean,
-  isConnected: boolean
+  isConnected: boolean,
+  parentElementNode: ElementNode | null = null
 ): globalThis.Text | null => {
   if (isConnected) {
     markDOMSyncMutationTarget(span, 'childList');
@@ -515,15 +473,19 @@ export const populateTextSpan = (
       host = markEl;
     }
 
-    const isBlockLineBreak = isSingleChild && !parentIsInline;
+    const parentIsEmptyText =
+      isSingleChild ||
+      (parentElementNode !== null && NodeApi.string(parentElementNode) === '');
+    const zeroWidth = resolveTextZeroWidthDisplay({
+      isLastChild: isLast,
+      parentIsBlockElement: !parentIsInline,
+      parentIsEmptyText,
+      parentIsVoid: false,
+      text: '',
+    });
     const zw = doc.createElement('span');
 
-    zw.setAttribute('data-editor-zero-width', isBlockLineBreak ? 'n' : 'z');
-    zw.setAttribute('data-editor-length', '0');
-    zw.appendChild(doc.createTextNode('\uFEFF'));
-    if (isBlockLineBreak) {
-      zw.appendChild(doc.createElement('br'));
-    }
+    populateEmptyZeroWidthElement(doc, zw, zeroWidth);
     host.appendChild(zw);
     span.appendChild(leafSpan);
 
@@ -536,7 +498,7 @@ export const populateTextSpan = (
     !leafSpec.style &&
     !leafSpec.attrs &&
     decorations.length === 0 &&
-    !(isLast && text.endsWith('\n'));
+    !isTrailingDisplayNewline(text, true, isLast);
 
   if (isPlainSingle) {
     const leafSpan = doc.createElement('span');
@@ -551,15 +513,18 @@ export const populateTextSpan = (
     return tn;
   }
 
-  const segments = buildTextSegments(text, decorations);
+  const segments = segmentText(text, decorations);
   const hasMultiSegments = segments.length > 1 || decorations.length > 0;
 
   for (let i = 0; i < segments.length; i += 1) {
     const seg = segments[i];
-    const segText = text.slice(seg.start, seg.end);
-    const trailingNewline =
-      isLast && i === segments.length - 1 && segText.endsWith('\n');
-    const displayedText = trailingNewline ? `${segText}\n` : segText;
+    const segText = seg.text;
+    const trailingNewline = isTrailingDisplayNewline(
+      segText,
+      i === segments.length - 1,
+      isLast
+    );
+    const displayedText = formatDOMStringText(segText, trailingNewline);
 
     const leafSpan = doc.createElement('span');
 
@@ -587,7 +552,7 @@ export const populateTextSpan = (
       host = markEl;
     }
 
-    for (const dec of seg.decorations) {
+    for (const dec of seg.active) {
       const decSpan = doc.createElement('span');
 
       applyDecorationAttributes(decSpan, dec.attributes);

@@ -80,24 +80,6 @@ const getRenderedElementPath = (
   }
 
   if (!resolved) {
-    const pathAttribute = attributes['data-editor-path'];
-
-    if (typeof pathAttribute === 'string') {
-      const path = pathAttribute.split(',').map(Number);
-
-      if (
-        pathAttribute.length > 0 &&
-        path.length > 0 &&
-        path.every(Number.isSafeInteger)
-      ) {
-        resolved = path;
-      } else {
-        throw new Error('Rendered element has an invalid data-editor-path.');
-      }
-    }
-  }
-
-  if (!resolved) {
     resolved = editor.read.nodes.path(element) ?? null;
   }
 

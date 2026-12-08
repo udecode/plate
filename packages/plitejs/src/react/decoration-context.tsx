@@ -82,7 +82,6 @@ const getEmptyTextStructural = () =>
   EMPTY_TEXT_STRUCTURAL_DECORATIONS as TextStructuralDecorations<ReactNode>;
 const getEmptyBlockDecorations = () =>
   EMPTY_CONTAINER_BLOCK_DECORATIONS as ContainerBlockDecorations<ReactNode>;
-const getFalse = () => false;
 const getNull = () => null;
 
 export const useOwnerDecorationSources = (): ReadonlyArray<
@@ -175,34 +174,6 @@ export const usePliteContainerBlockDecorations = (
     manager ? subscribe : subscribeEmpty,
     manager ? getSnapshot : getEmptyBlockDecorations,
     manager ? getSnapshot : getEmptyBlockDecorations
-  );
-};
-
-export const usePliteHasAnyChildTextStructural = (
-  childNodeKeys: readonly NodeKey[]
-) => {
-  const manager = useDecorationManager();
-  const subscribe = useCallback(
-    (listener: () => void) =>
-      manager
-        ? manager.subscribeStructuralPresence(listener)
-        : subscribeEmpty(),
-    [manager]
-  );
-  const getSnapshot = useCallback(() => {
-    if (!manager || !manager.hasStructuralDecorations()) return false;
-
-    for (const key of childNodeKeys) {
-      if (manager.hasTextStructuralDecoration(key)) return true;
-    }
-
-    return false;
-  }, [childNodeKeys, manager]);
-
-  return useSyncExternalStore(
-    manager ? subscribe : subscribeEmpty,
-    manager ? getSnapshot : getFalse,
-    manager ? getSnapshot : getFalse
   );
 };
 

@@ -653,7 +653,8 @@ export const applyBlockFlowMarkDecorations = ({
         rec.isLast,
         rec.isSingleChild,
         rec.parentIsInline,
-        true
+        true,
+        rec.parentElement?.node ?? null
       );
     };
 
@@ -752,7 +753,8 @@ export const updateBlockFlowTextLeafRecord = ({
         isLast,
         isSingleChild,
         parentIsInline,
-        true
+        true,
+        prevRec.parentElement?.node ?? null
       );
     }
     prevRec.ownRenderRevision = curRenderRevision;

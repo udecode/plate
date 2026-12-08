@@ -1,7 +1,10 @@
 import React, { type CSSProperties, type ReactNode, type Ref } from 'react';
 
 import type { Path, Text as TextNode } from '../..';
-import { formatDOMStringText } from '../../dom/internal';
+import {
+  formatDOMStringText,
+  isTrailingDisplayNewline,
+} from '../../dom/plugin/dom-text-display';
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
 import {
   getDecorationSliceIdentity,
@@ -166,8 +169,11 @@ export const toTextLeaves = (
   isLast: boolean
 ): TextLeaf[] =>
   segments.map((segment, index) => ({
-    isTrailing:
-      isLast && index === segments.length - 1 && segment.text.endsWith('\n'),
+    isTrailing: isTrailingDisplayNewline(
+      segment.text,
+      index === segments.length - 1,
+      isLast
+    ),
     leafPosition:
       segments.length > 1
         ? {

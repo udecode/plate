@@ -1,6 +1,7 @@
 import React, { useContext, useInsertionEffect, useState } from 'react';
 
 import { type NodeKey, NodeApi, type Text as TextNode } from '../..';
+import { segmentTextWindow } from '../../core/text-display-segments';
 import {
   markDOMSyncMutationTarget,
   releaseDOMTextFlowRecordIndex,
@@ -8,6 +9,10 @@ import {
   setDOMTextFlowRecordIndex,
   setDOMTextFlowRecordIndexes,
 } from '../../dom/internal';
+import {
+  formatDOMStringText,
+  isTrailingDisplayNewline,
+} from '../../dom/plugin/dom-text-display';
 import { readDOMTextFlowPaint } from '../../dom/plugin/dom-text-flow-index';
 import {
   type PliteDecorationStore,
@@ -181,229 +186,28 @@ const UNITLESS_STYLE_PROPERTIES = new Set([
   'zoom',
 ]);
 
-const clampOffset = (text: string, offset: number) =>
-  Math.max(0, Math.min(text.length, offset));
-
-const compileOrderedNonOverlappingSegments = (
-  text: string,
-  decorations: readonly DecorationSlice[],
-  windowStart: number,
-  windowEnd: number
-): TextFlowSegmentPlan | null => {
-  const ranges: Array<{
-    decoration: DecorationSlice;
-    end: number;
-    start: number;
-  }> = [];
-  let previousEnd = 0;
-
-  for (const decoration of decorations) {
-    const start = clampOffset(text, decoration.start);
-    const end = clampOffset(text, decoration.end);
-
-    if (end <= start) continue;
-    if (start < previousEnd) return null;
-    ranges.push({ decoration, end, start });
-    previousEnd = end;
-  }
-
-  const segments: TextFlowSegment[] = [];
-  let cursor = 0;
-  let previousBoundary = 'start';
-  let boundaryVisits = 0;
-
-  for (const { decoration, end, start } of ranges) {
-    if (start > cursor && cursor < windowEnd && start > windowStart) {
-      segments.push({
-        decorations: [],
-        end: Math.min(start, windowEnd),
-        identity: `gap:${previousBoundary}:start:${getDecorationSliceIdentity(
-          decoration
-        )}:0`,
-        start: Math.max(cursor, windowStart),
-        text: text.slice(
-          Math.max(cursor, windowStart),
-          Math.min(start, windowEnd)
-        ),
-      });
-    }
-    if (start < windowEnd && end > windowStart) {
-      boundaryVisits += 2;
-      segments.push({
-        decorations: [decoration],
-        end: Math.min(end, windowEnd),
-        identity: `active:${getDecorationSliceIdentity(decoration)}:0`,
-        start: Math.max(start, windowStart),
-        text: text.slice(
-          Math.max(start, windowStart),
-          Math.min(end, windowEnd)
-        ),
-      });
-    }
-    cursor = end;
-    previousBoundary = `end:${getDecorationSliceIdentity(decoration)}`;
-  }
-  if (cursor < windowEnd) {
-    segments.push({
-      decorations: [],
-      end: windowEnd,
-      identity: `gap:${previousBoundary}:end:0`,
-      start: Math.max(cursor, windowStart),
-      text: text.slice(Math.max(cursor, windowStart), windowEnd),
-    });
-  }
-
-  return { boundaryVisits, segments };
-};
-
 const compileTextFlowWindow = (
   text: string,
   decorations: readonly DecorationSlice[],
   windowStart: number,
   windowEnd: number
 ): TextFlowSegmentPlan => {
-  if (windowEnd <= windowStart) return { boundaryVisits: 0, segments: [] };
-  if (decorations.length === 0) {
-    return {
-      boundaryVisits: 0,
-      segments: [
-        {
-          decorations: [],
-          end: windowEnd,
-          identity: 'plain',
-          start: windowStart,
-          text: text.slice(windowStart, windowEnd),
-        },
-      ],
-    };
-  }
-  const ordered = compileOrderedNonOverlappingSegments(
-    text,
-    decorations,
+  const plan = segmentTextWindow(text, decorations, {
+    getIdentity: getDecorationSliceIdentity,
+    windowEnd,
     windowStart,
-    windowEnd
-  );
+  });
 
-  if (ordered) return ordered;
-
-  const eventDecorationCount = decorations.length;
-  const eventStride = eventDecorationCount * 2 + 1;
-  const events: number[] = [];
-
-  for (let index = 0; index < decorations.length; index++) {
-    const decoration = decorations[index];
-    const start = clampOffset(text, decoration.start);
-    const end = clampOffset(text, decoration.end);
-
-    if (end <= start) continue;
-    events.push(start * eventStride + eventDecorationCount + index);
-    events.push(end * eventStride + index);
-  }
-  events.sort((left, right) => left - right);
-  const getEventOffset = (event: number) => Math.floor(event / eventStride);
-  const readEvent = (event: number) => {
-    const remainder = event % eventStride;
-    const isStart = remainder >= eventDecorationCount;
-
-    return {
-      decorationIndex: isStart ? remainder - eventDecorationCount : remainder,
-      isStart,
-    };
+  return {
+    boundaryVisits: plan.boundaryVisits,
+    segments: plan.segments.map((segment) => ({
+      decorations: segment.active,
+      end: segment.end,
+      identity: segment.identity,
+      start: segment.start,
+      text: segment.text,
+    })),
   };
-
-  const active = new Set<number>();
-  const identityCounts = new Map<string, number>();
-  const segments: TextFlowSegment[] = [];
-  let cursor = 0;
-  let eventIndex = 0;
-  let previousBoundary = 'start';
-
-  while (
-    eventIndex < events.length &&
-    getEventOffset(events[eventIndex]) === 0
-  ) {
-    const event = readEvent(events[eventIndex]);
-
-    if (event.isStart) active.add(event.decorationIndex);
-    else active.delete(event.decorationIndex);
-    eventIndex += 1;
-  }
-
-  while (cursor < windowEnd) {
-    const nextOffset = Math.min(
-      text.length,
-      events[eventIndex] === undefined
-        ? text.length
-        : getEventOffset(events[eventIndex])
-    );
-    const boundaryEventStart = eventIndex;
-    let nextEventIndex = eventIndex;
-
-    while (
-      nextEventIndex < events.length &&
-      getEventOffset(events[nextEventIndex]) === nextOffset
-    ) {
-      nextEventIndex += 1;
-    }
-
-    if (nextOffset > cursor) {
-      const activeIndexes = [...active].sort((left, right) => left - right);
-      const activeDecorations = activeIndexes.map(
-        (index) => decorations[index]
-      );
-      let nextBoundary = '';
-
-      for (
-        let boundaryIndex = boundaryEventStart;
-        boundaryIndex < nextEventIndex;
-        boundaryIndex++
-      ) {
-        const event = readEvent(events[boundaryIndex]);
-
-        nextBoundary += `${nextBoundary ? ',' : ''}${
-          event.isStart ? 'start' : 'end'
-        }:${getDecorationSliceIdentity(decorations[event.decorationIndex])}`;
-      }
-      if (!nextBoundary) nextBoundary = 'end';
-      const identityBase =
-        activeDecorations.length > 0
-          ? `active:${activeDecorations
-              .map(getDecorationSliceIdentity)
-              .join(',')}`
-          : `gap:${previousBoundary}:${nextBoundary}`;
-      const identityCount = identityCounts.get(identityBase) ?? 0;
-
-      identityCounts.set(identityBase, identityCount + 1);
-      if (nextOffset > windowStart) {
-        segments.push({
-          decorations: activeDecorations,
-          end: Math.min(nextOffset, windowEnd),
-          identity: `${identityBase}:${identityCount}`,
-          start: Math.max(cursor, windowStart),
-          text: text.slice(
-            Math.max(cursor, windowStart),
-            Math.min(nextOffset, windowEnd)
-          ),
-        });
-      }
-      previousBoundary = nextBoundary;
-    }
-
-    for (
-      let boundaryIndex = boundaryEventStart;
-      boundaryIndex < nextEventIndex;
-      boundaryIndex++
-    ) {
-      const event = readEvent(events[boundaryIndex]);
-
-      if (event.isStart) active.add(event.decorationIndex);
-      else active.delete(event.decorationIndex);
-    }
-    cursor = nextOffset;
-    eventIndex = nextEventIndex;
-  }
-
-  return { boundaryVisits: events.length, segments };
 };
 
 export const compileTextFlowSegments = (
@@ -541,9 +345,10 @@ const getDisplayedText = (
 ) =>
   segment === EMPTY_TEXT_FLOW_SEGMENT
     ? '\uFEFF'
-    : isLast && index === count - 1 && segment.text.endsWith('\n')
-      ? `${segment.text}\n`
-      : segment.text;
+    : formatDOMStringText(
+        segment.text,
+        isTrailingDisplayNewline(segment.text, index === count - 1, isLast)
+      );
 
 const updateStringMetadata = (
   stringElement: HTMLSpanElement,
@@ -558,7 +363,7 @@ const updateStringMetadata = (
   } else {
     stringElement.setAttribute('data-editor-string', 'true');
   }
-  if (isLast && index === count - 1 && segment.text.endsWith('\n')) {
+  if (isTrailingDisplayNewline(segment.text, index === count - 1, isLast)) {
     if (trackMutation) {
       setExpectedAttribute(
         stringElement,
@@ -584,7 +389,7 @@ const requiresSegmentWrapper = (
 ) =>
   segment === EMPTY_TEXT_FLOW_SEGMENT ||
   segment.decorations.length > 0 ||
-  (isLast && index === count - 1 && segment.text.endsWith('\n'));
+  isTrailingDisplayNewline(segment.text, index === count - 1, isLast);
 
 const createSegmentRecord = (
   document: Document,

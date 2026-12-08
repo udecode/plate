@@ -1,7 +1,15 @@
 import type { SchemaTextInNode } from '../core/schema-source.internal';
+import {
+  segmentText,
+  type TextSegment,
+  type TextSegmentOptions,
+  type TextSegmentSlice,
+} from '../core/text-display-segments';
 import { isObject } from '../utils/is-object';
 import type { BaseEditor, EditorNodeTypeProvider } from './editor';
 import type { Element } from './element';
+
+export type { TextSegment, TextSegmentOptions, TextSegmentSlice };
 
 type Simplify<T> = { [K in keyof T]: T[K] } & {};
 
@@ -107,6 +115,11 @@ export interface TextInterface {
    * the `text` property are two nodes equal.
    */
   matches: <N extends Text = Text>(text: N, props: Partial<N>) => boolean;
+
+  /**
+   * Split text into ordered segments against slice ranges and optional extra boundaries.
+   */
+  segments: typeof segmentText;
 }
 
 const getOwnValue = (object: Record<PropertyKey, unknown>, key: string) =>
@@ -193,4 +206,6 @@ export const TextApi: Readonly<TextInterface> = Object.freeze({
 
     return true;
   },
+
+  segments: segmentText,
 });

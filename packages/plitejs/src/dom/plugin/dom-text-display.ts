@@ -1,17 +1,46 @@
+import {
+  formatDisplayedDOMStringData,
+  formatDOMStringText,
+  isTrailingDisplayNewline,
+  resolveTextZeroWidthDisplay,
+  type TextZeroWidthDisplay,
+} from '../../core/text-display-segments';
 import { isDOMElement, isDOMText } from '../utils/dom';
 import { getPliteTextHostStrings } from './dom-geometry';
 import { getDOMTextFlowRestoreSegments } from './dom-text-flow-index';
 
-export const formatDOMStringText = (text: string, isTrailing: boolean) =>
-  `${text}${isTrailing ? '\n' : ''}`;
+export {
+  formatDisplayedDOMStringData,
+  formatDOMStringText,
+  isTrailingDisplayNewline,
+  resolveTextZeroWidthDisplay,
+  type TextZeroWidthDisplay,
+};
 
-export const formatDisplayedDOMStringData = (
-  modelText: string,
-  hasTrailingDisplayNewline: boolean
+export const populateEmptyZeroWidthElement = (
+  doc: Document,
+  element: HTMLSpanElement,
+  zeroWidth: TextZeroWidthDisplay
 ) => {
-  if (modelText === '') return '\uFEFF';
+  element.setAttribute(
+    'data-editor-zero-width',
+    zeroWidth.isLineBreak ? 'n' : 'z'
+  );
+  element.setAttribute('data-editor-length', String(zeroWidth.length ?? 0));
+  if (zeroWidth.isVoid) {
+    element.style.caretColor = 'transparent';
+    element.style.userSelect = 'text';
+    element.style.setProperty('-webkit-user-select', 'text');
+    element.appendChild(doc.createTextNode('\uFEFF'));
 
-  return hasTrailingDisplayNewline ? `${modelText}\n` : modelText;
+    return;
+  }
+  if (zeroWidth.isLineBreak) {
+    element.appendChild(doc.createElement('br'));
+
+    return;
+  }
+  element.appendChild(doc.createTextNode('\uFEFF'));
 };
 
 const readDeclaredStringLength = (stringElement: Element) => {

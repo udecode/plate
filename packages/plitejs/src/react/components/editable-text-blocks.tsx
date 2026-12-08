@@ -23,6 +23,7 @@ import {
   getLastDeliveredCommitVersion,
 } from '../../core/public-state';
 import { markRootViewInteraction } from '../../core/root-target';
+import { resolveTextZeroWidthDisplay } from '../../core/text-display-segments';
 import { countCoreWork } from '../../core/work';
 import { isDOMElement, isDOMNode, isDOMText } from '../../dom';
 import {
@@ -48,7 +49,6 @@ import {
   useDecorationManager,
   useOwnerDecorationSources,
   usePliteContainerBlockDecorations,
-  usePliteHasAnyChildTextStructural,
   useRegisterPliteDecorationSource,
 } from '../decoration-context';
 import {
@@ -112,16 +112,11 @@ import { useOptionalEditorViewState } from '../hooks/use-editor-view-state';
 import { usePath } from '../hooks/use-element-path';
 import { useImperativeTextFlow, useRootHydrated } from '../hooks/use-hydrated';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import {
-  shouldUpdateMountedNodeRender,
-  useMountedNodeRenderSelector,
-} from '../hooks/use-node-selector';
+import { shouldUpdateMountedNodeRender } from '../hooks/use-node-selector';
 import { useDeclaredContentRoot } from '../hooks/use-plite-content-root';
 import {
   getDOMTextRenderRevision,
   recordDrawnBlockDirection,
-  usePliteNodeKeyDOMValue,
-  usePliteNodeRef,
   usePliteNodeRefWithEnv,
 } from '../hooks/use-plite-node-ref';
 import { useRequiredPliteRuntimeContext } from '../hooks/use-plite-runtime';
@@ -976,31 +971,36 @@ const resolveTextZeroWidth = ({
   }
 
   const parent = readRuntimeNode(editor, path.slice(0, -1));
-
-  if (parent && !editorIsEditor(parent) && editor.read.schema.isVoid(parent)) {
-    return {
-      isLineBreak: false,
-      isVoid: true,
-      length: NodeApi.string(parent).length,
-    };
-  }
-
-  if (node.text !== '') {
-    return { isLineBreak: true };
-  }
-
-  if (
+  const parentIsVoid = Boolean(
+    parent && !editorIsEditor(parent) && editor.read.schema.isVoid(parent)
+  );
+  const parentIsBlockElement = Boolean(
     parent &&
     !editorIsEditor(parent) &&
     NodeApi.isElement(parent) &&
-    !editorIsInline(editor, parent) &&
-    path.at(-1) === parent.children.length - 1 &&
-    NodeApi.string(parent) === ''
-  ) {
-    return { isLineBreak: true };
-  }
+    !editorIsInline(editor, parent)
+  );
+  const isLastChild = Boolean(
+    parent &&
+    NodeApi.isElement(parent) &&
+    path.at(-1) === parent.children.length - 1
+  );
 
-  return { isLineBreak: false };
+  return resolveTextZeroWidthDisplay({
+    isLastChild,
+    parentIsBlockElement,
+    parentIsEmptyText:
+      !parentIsVoid &&
+      node.text === '' &&
+      parentIsBlockElement &&
+      isLastChild &&
+      parent != null &&
+      NodeApi.string(parent) === '',
+    parentIsVoid,
+    parentVoidTextLength:
+      parentIsVoid && parent ? NodeApi.string(parent).length : 0,
+    text: node.text,
+  });
 };
 
 type EditableDOMHandlers<TAttributes> = {
@@ -2187,138 +2187,17 @@ const EditableDescendantNodeInEnv = React.memo(
   EditableDescendantNodeInEnvInner
 ) as typeof EditableDescendantNodeInEnvInner;
 
-const EditableDescendantNodeStandalone = <TElement extends ElementNode>(
-  props: EditableDescendantNodeProps<TElement>
-) => {
-  const {
-    nodeKey,
-    placeholder,
-    placeholderRef,
-    renderChildrenOverride,
-    renderElement,
-    renderLeaf,
-    renderPlaceholder,
-    renderText,
-    renderVoid,
-  } = props;
-  const editor = useEditorContext();
-  const editableRuntime = useEditableDOMRuntime();
-
-  useIsomorphicLayoutEffect(() => {
-    editableRuntime?.claimReactCommit();
-  }, [
-    editableRuntime,
-    nodeKey,
-    placeholder,
-    placeholderRef,
-    renderChildrenOverride,
-    renderElement,
-    renderLeaf,
-    renderPlaceholder,
-    renderText,
-    renderVoid,
-  ]);
-
-  const coverage = editableRuntime?.domCoverage;
-  const nodeKeyDOMValue = usePliteNodeKeyDOMValue(nodeKey);
-  const lease = editableRuntime?.compositionLease;
-  const binding = useMountedNodeRenderSelector(
-    ({ editor: editorValue, node, path }) =>
-      readEditableDescendantBinding({
-        editor: editorValue,
-        held: lease?.heldChildren(nodeKey) ?? null,
-        node,
-        path,
-        renderLeaf,
-        renderText,
-      }),
-    (drawn, next) =>
-      (drawn !== null &&
-        !!lease?.keepsDrawn(nodeKey) &&
-        (next.node === null ||
-          (drawn.ownRenderRevision === next.ownRenderRevision &&
-            sameNodeKeys(drawn.childNodeKeys, next.childNodeKeys)))) ||
-      sameDescendantBinding(drawn, next),
-    { nodeKey }
-  );
-  const { childNodeKeys, node, ownRenderRevision, path } = binding;
-  const usesElementFactory = isElementFactoryRenderer(renderElement);
-
-  useEditableElementBoundaryGuards(
-    usesElementFactory && node && !isEditableTextNode(node) ? node : null,
-    usesElementFactory && path ? path : null,
-    ownRenderRevision
-  );
-  const containerBlockDecorations = usePliteContainerBlockDecorations(nodeKey);
-  const containerBlockIndex = React.useMemo(
-    () => indexContainerBlockDecorations(containerBlockDecorations),
-    [containerBlockDecorations]
-  );
-  const rawHasChildTextStructural =
-    usePliteHasAnyChildTextStructural(childNodeKeys);
-  const [pinnedHasChildTextStructural, setPinnedHasChildTextStructural] =
-    React.useState(rawHasChildTextStructural);
-  const compositionPinsFlow = Boolean(
-    lease?.keepsDrawn(nodeKey) || editableRuntime?.state.isComposing
-  );
-  const hasChildTextStructural = compositionPinsFlow
-    ? pinnedHasChildTextStructural
-    : rawHasChildTextStructural;
-
-  useIsomorphicLayoutEffect(() => {
-    if (!compositionPinsFlow) {
-      if (pinnedHasChildTextStructural !== rawHasChildTextStructural) {
-        setPinnedHasChildTextStructural(rawHasChildTextStructural);
-      }
-
-      return undefined;
-    }
-    if (
-      rawHasChildTextStructural === pinnedHasChildTextStructural ||
-      !editableRuntime
-    ) {
-      return undefined;
-    }
-
-    return editableRuntime.subscribeCompositionEnd(() => {
-      if (!lease?.keepsDrawn(nodeKey)) {
-        setPinnedHasChildTextStructural(rawHasChildTextStructural);
-      }
-    });
-  }, [
-    compositionPinsFlow,
-    editableRuntime,
-    lease,
-    nodeKey,
-    pinnedHasChildTextStructural,
-    rawHasChildTextStructural,
-  ]);
-  const canRenderImperativeTextFlow =
-    useImperativeTextFlow() && !renderChildrenOverride;
-  const bindNodeRef = usePliteNodeRef(nodeKey, { editorNode: node });
-
-  return renderEditableDescendantNodeBody({
-    ...props,
-    bindNodeRef,
-    binding,
-    canRenderImperativeTextFlow,
-    containerBlockIndex,
-    coverage,
-    editor,
-    hasChildTextStructural,
-    lease,
-    nodeKeyDOMValue,
-    usesElementFactory,
-  });
-};
-
 const EditableDescendantNodeInner = <TElement extends ElementNode>(
   props: EditableDescendantNodeProps<TElement>
 ) => {
   const env = React.useContext(EditableBlockEnvContext);
 
   if (!env) {
-    return <EditableDescendantNodeStandalone {...props} />;
+    return (
+      <EditableBlockEnvProvider>
+        <EditableDescendantNodeInEnv {...props} />
+      </EditableBlockEnvProvider>
+    );
   }
 
   return <EditableDescendantNodeFast {...props} env={env} />;

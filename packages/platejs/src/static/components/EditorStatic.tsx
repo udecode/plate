@@ -737,41 +737,32 @@ const splitStaticText = (
     return [{ decorations: [], end: 0, replace: null, start: 0, text: '' }];
   }
 
-  const boundaries = new Set<number>([0, text.text.length]);
+  const extraBoundaries: number[] = [];
 
-  slices.forEach(({ end, start }) => {
-    boundaries.add(start);
-    boundaries.add(end);
-  });
-  replaces.forEach(({ end, start }) => {
-    boundaries.add(start);
-    boundaries.add(end);
-  });
-  widgets.forEach(({ at }) => {
-    boundaries.add(at.offset);
-  });
-  const sorted = [...boundaries].sort((left, right) => left - right);
+  for (const rep of replaces) {
+    extraBoundaries.push(rep.start, rep.end);
+  }
+  for (const widget of widgets) {
+    extraBoundaries.push(widget.at.offset);
+  }
 
-  return sorted.slice(0, -1).flatMap((start, index) => {
-    const end = sorted[index + 1];
+  const segments = TextApi.segments(text.text, slices, { extraBoundaries });
 
-    if (start === end) return [];
+  return segments.flatMap((segment) => {
     const replace =
-      replaces.find((rep) => rep.start <= start && rep.end >= end) ?? null;
+      replaces.find(
+        (rep) => rep.start <= segment.start && rep.end >= segment.end
+      ) ?? null;
 
-    if (replace && start > replace.start) return [];
+    if (replace && segment.start > replace.start) return [];
 
     return [
       {
-        decorations: replace
-          ? []
-          : slices.filter(
-              (decoration) => decoration.start < end && decoration.end > start
-            ),
-        end: replace ? replace.end : end,
+        decorations: replace ? [] : segment.active,
+        end: replace ? replace.end : segment.end,
         replace,
-        start,
-        text: replace ? '' : text.text.slice(start, end),
+        start: segment.start,
+        text: replace ? '' : segment.text,
       },
     ];
   });

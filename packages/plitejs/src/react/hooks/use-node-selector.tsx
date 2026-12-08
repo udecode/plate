@@ -18,7 +18,7 @@ import { useInternalEditorSelector } from './use-editor-selector';
 import { didSyncTextPathToDOM } from './use-plite-node-ref';
 
 /** Runtime/node payload passed to node selectors. */
-export type EditorNodeSelectorContext = {
+type EditorNodeSelectorContext = {
   editor: ReactRuntimeEditor;
   node: Node | null;
   path: Path | null;
@@ -243,7 +243,7 @@ export const shouldUpdateMountedNodeRender = (
     true
   );
 
-export function useMountedNodeRenderSelector<T>(
+function useMountedNodeRenderSelector<T>(
   selector: (context: EditorNodeSelectorContext) => T,
   equalityFn: (a: T, b: T) => boolean = Object.is,
   options: EditorRuntimeSelectorOptions = {}

@@ -106,7 +106,6 @@ export {
 } from '../plugin/writing-mode';
 export {
   ensureDOMStringDisplaySentinel,
-  formatDOMStringText,
   isCanonicalDOMTextHostDisplay,
   restoreDOMTextHostDisplayText,
 } from '../plugin/dom-text-display';

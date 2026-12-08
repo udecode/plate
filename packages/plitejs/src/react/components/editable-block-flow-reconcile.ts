@@ -164,7 +164,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         isLast,
         isSingleChild,
         parentIsInline,
-        false
+        false,
+        parentElement?.node ?? null
       );
 
       const rec: NativeTextLeafRecord = {
