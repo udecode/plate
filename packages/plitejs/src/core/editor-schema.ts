@@ -7001,6 +7001,24 @@ export const createEditorSchema = <V extends Value = Value>(
       profileCoreDuration('schema-validation-window-discovery', () =>
         rootChange?.iterChangedRanges(
           (fromBefore, toBefore, fromAfter, toAfter) => {
+            if (toBefore === fromBefore + 1 && toAfter === fromAfter + 1) {
+              const beforeEntry = beforeDocument.nodeStartingAt(fromBefore);
+              const afterEntry = afterDocument.nodeStartingAt(fromAfter);
+
+              if (
+                beforeEntry?.kind === 'text' &&
+                afterEntry?.kind === 'text' &&
+                beforeEntry.from === fromBefore &&
+                afterEntry.from === fromAfter
+              ) {
+                ownPaths.set(
+                  pathId(afterEntry.path),
+                  Object.freeze([...afterEntry.path])
+                );
+                return;
+              }
+            }
+
             for (const entry of afterDocument.nodeRangesTouching(
               fromAfter,
               toAfter

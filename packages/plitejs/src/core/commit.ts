@@ -35,6 +35,7 @@ import {
 import {
   attachLazyV4Steps,
   bindDocumentChangeNodeKeys,
+  createLazyInverseDocumentChange,
   type DocumentChange,
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
@@ -42,6 +43,7 @@ import {
   getV4RecordSteps,
   hasV4StepsSource,
   invertDocumentChangeWithMint,
+  isUnboundV4DocumentChange,
   getInternalDocumentRootChange,
   valueRootIndex,
   valueRootNodes,
@@ -1930,19 +1932,81 @@ export const createEditorCommit = <V extends Value>(
     }),
   });
   let inverseChanges: DocumentChange | undefined;
+  const capturedMint = getCompiledEditorSchema(editor).elementIdMint;
 
   Object.defineProperty(commit, 'inverseChanges', {
     configurable: false,
     enumerable: true,
-    get: () =>
-      (inverseChanges ??= bindInverseNodeKeys(
-        invertDocumentChangeWithMint(body.changes, beforeValue, () =>
-          getCompiledEditorSchema(editor).elementIdMint.next()
-        ),
-        beforeValue,
-        editor,
-        beforeIndexAt
-      )),
+    get: () => {
+      if (inverseChanges) return inverseChanges;
+
+      const forward = body.changes;
+      let canDeferInverse =
+        !forward.empty &&
+        !isUnboundV4DocumentChange(forward) &&
+        forward.createRoots.size === 0 &&
+        forward.deleteRoots.size === 0 &&
+        getInternalDocumentChangeRecords(forward).size === 0 &&
+        getV4RecordSteps(forward).length === 0;
+
+      if (canDeferInverse) {
+        const beforeRoots = beforeValue.roots;
+
+        for (const [root] of getInternalDocumentChangeEntries(forward)) {
+          if (
+            root !== 'main' &&
+            (!beforeRoots || !Object.hasOwn(beforeRoots, root))
+          ) {
+            canDeferInverse = false;
+            break;
+          }
+        }
+      }
+
+      if (!canDeferInverse) {
+        inverseChanges = bindInverseNodeKeys(
+          invertDocumentChangeWithMint(forward, beforeValue, () =>
+            capturedMint.next()
+          ),
+          beforeValue,
+          editor,
+          beforeIndexAt
+        );
+
+        return inverseChanges;
+      }
+
+      const capturedBeforeIndexes = new Map<RootKey, SnapshotIndex>();
+
+      for (const [root] of getInternalDocumentChangeEntries(forward)) {
+        const snapshotIndex = beforeIndexAt?.(root);
+
+        if (snapshotIndex) capturedBeforeIndexes.set(root, snapshotIndex);
+      }
+
+      const resolveCapturedBeforeIndex = (root: RootKey) =>
+        capturedBeforeIndexes.get(root);
+
+      inverseChanges = createLazyInverseDocumentChange({
+        after: afterValue,
+        before: beforeValue,
+        beforeIndexAt: resolveCapturedBeforeIndex,
+        forward,
+        materialize: (composedForward, capturedBefore, lookup) =>
+          bindInverseNodeKeys(
+            invertDocumentChangeWithMint(composedForward, capturedBefore, () =>
+              capturedMint.next()
+            ),
+            capturedBefore,
+            editor,
+            (lookup as
+              | ((root: RootKey) => SnapshotIndex | undefined)
+              | undefined) ?? resolveCapturedBeforeIndex
+          ),
+      });
+
+      return inverseChanges;
+    },
   });
 
   EDITOR_COMMIT_SNAPSHOT_SOURCES.set(commit, {

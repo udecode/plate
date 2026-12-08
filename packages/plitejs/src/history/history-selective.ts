@@ -18,6 +18,10 @@ import {
   getInternalDocumentChangeRecords,
   getV4Steps,
   isInternalTextOnlyDocumentChange,
+  isSameLazyDocumentValue,
+  peekAttachedV4Steps,
+  peekLazyInverseSource,
+  valueRootIndex,
 } from '../core/change/document-change';
 import { visitRootNames } from '../core/change/lazy-root';
 import type { DocumentSetPropertyResolver } from '../core/change/root-change';
@@ -96,6 +100,81 @@ export const extractDeleteBoundaries = (
 ): readonly HistoryDeleteBoundary[] | undefined => {
   if (change.empty || !isInternalTextOnlyDocumentChange(change)) {
     return undefined;
+  }
+
+  const lazy = peekLazyInverseSource(change);
+
+  if (lazy && isSameLazyDocumentValue(lazy.after, base)) {
+    const forwardSteps = peekAttachedV4Steps(lazy.forward);
+
+    if (forwardSteps !== null) {
+      if (
+        forwardSteps.length === 0 ||
+        !forwardSteps.some((step) => step.op === 'delete_text')
+      ) {
+        return undefined;
+      }
+
+      if (forwardSteps.length === 1) {
+        const [step] = forwardSteps;
+
+        if (step.op === 'delete_text' && step.length > 0) {
+          let targetNode: JsonElementNode | null = null;
+
+          lazy.forward.iterChangedRanges((root, fromA) => {
+            if (targetNode) return;
+            const index = valueRootIndex(lazy.before, root ?? 'main');
+
+            for (const entry of index.openContextAt(fromA)) {
+              if (entry.kind !== 'element') continue;
+              const candidate = index.node(entry.path);
+
+              if (isElementNode(candidate) && candidate.id === step.target) {
+                targetNode = candidate;
+                break;
+              }
+            }
+          });
+          const foundTarget = targetNode as JsonElementNode | null;
+
+          if (
+            foundTarget &&
+            foundTarget.children.length === 1 &&
+            isTextNode(foundTarget.children[0])
+          ) {
+            const fullText = foundTarget.children[0].text;
+            let canonicalOffset = step.offset;
+
+            // Match extractV4Between's prefix-maximal diff offset so peer
+            // restore deduplication aligns on repeated characters (e.g. "aab").
+            while (
+              canonicalOffset + step.length < fullText.length &&
+              fullText[canonicalOffset] ===
+                fullText[canonicalOffset + step.length]
+            ) {
+              canonicalOffset += 1;
+            }
+
+            const deletedText = fullText.slice(
+              canonicalOffset,
+              canonicalOffset + step.length
+            );
+
+            if (deletedText.length === step.length) {
+              return Object.freeze([
+                Object.freeze({
+                  adjacentAfter: '',
+                  adjacentBefore: '',
+                  offset: canonicalOffset,
+                  target: step.target,
+                  text: deletedText,
+                }),
+              ]);
+            }
+          }
+        }
+      }
+    }
   }
 
   let steps: readonly V4Step[];

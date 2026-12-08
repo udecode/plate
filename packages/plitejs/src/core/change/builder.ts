@@ -2683,7 +2683,7 @@ export class ChangeDraft {
       'replace',
       replaceChildrenChange(document, path, index, removeCount, children),
       after,
-      this.recordsRelocations
+      this.recordsRelocations && removeCount > 0 && children.length > 0
         ? this.reusedRuns(
             root,
             document,
@@ -2774,7 +2774,7 @@ export class ChangeDraft {
             runs[0].removeCount,
             runs[0].children
           )
-        : undefined;
+        : document.withSplicedChildRuns(runs);
 
     return this.applyRoot(root, 'replace', change, after);
   }

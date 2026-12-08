@@ -121,6 +121,7 @@ type TableSelectionTarget = Readonly<{
 }>;
 
 type TableSelectionRequest = Readonly<{
+  expectedWidth?: number;
   tablePath: Path;
   target:
     | TableSelectionTarget
@@ -128,6 +129,7 @@ type TableSelectionRequest = Readonly<{
         anchor: TableSelectionTarget;
         focus: TableSelectionTarget;
       }>;
+  unmerged?: boolean;
 }>;
 
 export type TableMutationPlan = Readonly<{
@@ -262,22 +264,20 @@ const deepFreeze = <T>(value: T): T => {
 const freezePath = (path: readonly number[]): Path => Object.freeze([...path]);
 
 const freezeOperation = (operation: MutableOperation): TableOperation => {
-  const frozen = cloneDeep(operation);
+  if ('path' in operation) operation.path = freezePath(operation.path);
+  if ('to' in operation) operation.to = freezePath(operation.to);
 
-  if ('path' in frozen) frozen.path = freezePath(frozen.path);
-  if ('to' in frozen) frozen.to = freezePath(frozen.to);
-
-  return deepFreeze(frozen);
+  return deepFreeze(operation);
 };
 
 const freezePlan = (
   operations: readonly MutableOperation[],
   selection?: TableSelectionRequest
 ): TableMutationPlan =>
-  deepFreeze({
+  Object.freeze({
     kind: 'plan' as const,
-    operations: operations.map(freezeOperation),
-    ...(selection ? { selection: cloneDeep(selection) } : {}),
+    operations: Object.freeze(operations.map(freezeOperation)),
+    ...(selection ? { selection: deepFreeze(cloneDeep(selection)) } : {}),
   });
 
 const missingAnchor = (target: TableTarget): TableMutationDiagnostic =>
@@ -467,8 +467,43 @@ const firstTextPoint = (
 const selectionForTable = (
   table: Element,
   tablePath: Path,
-  target: TableSelectionTarget
+  target: TableSelectionTarget,
+  unmerged = false,
+  expectedWidth?: number
 ): Range | undefined => {
+  if (unmerged && !target.key) {
+    const rowIndex = target.row ?? 0;
+    const colIndex = target.col ?? 0;
+    const row = table.children[rowIndex];
+    const widthMatches =
+      expectedWidth === undefined ||
+      (ElementApi.isElement(row) && row.children.length === expectedWidth);
+    const cell =
+      widthMatches && ElementApi.isElement(row)
+        ? row.children[colIndex]
+        : undefined;
+
+    if (
+      ElementApi.isElement(cell) &&
+      (cell as RuntimeTableCellElement).colSpan === undefined &&
+      (cell as RuntimeTableCellElement).rowSpan === undefined
+    ) {
+      const point = firstTextPoint(
+        cell as TableCellElement,
+        freezePath(tablePath.concat([rowIndex, colIndex])),
+        target.edge ?? 'start'
+      );
+
+      if (point) {
+        return deepFreeze({
+          anchor: point,
+          focus: point,
+          kind: 'text' as const,
+        });
+      }
+    }
+  }
+
   const grid = compileTableGrid(table);
   const anchor =
     (target.key ? grid.byKey.get(target.key) : undefined) ??
@@ -500,14 +535,28 @@ const selectionForTableTargets = (
     | Readonly<{
         anchor: TableSelectionTarget;
         focus: TableSelectionTarget;
-      }>
+      }>,
+  unmerged = false,
+  expectedWidth?: number
 ): Range | undefined => {
   if (!('anchor' in target)) {
-    return selectionForTable(table, tablePath, target);
+    return selectionForTable(table, tablePath, target, unmerged, expectedWidth);
   }
 
-  const anchor = selectionForTable(table, tablePath, target.anchor)?.anchor;
-  const focus = selectionForTable(table, tablePath, target.focus)?.focus;
+  const anchor = selectionForTable(
+    table,
+    tablePath,
+    target.anchor,
+    unmerged,
+    expectedWidth
+  )?.anchor;
+  const focus = selectionForTable(
+    table,
+    tablePath,
+    target.focus,
+    unmerged,
+    expectedWidth
+  )?.focus;
 
   if (!anchor || !focus) return undefined;
 
@@ -526,7 +575,9 @@ const planWithSelection = (
     | Readonly<{
         anchor: TableSelectionTarget;
         focus: TableSelectionTarget;
-      }>
+      }>,
+  expectedWidth?: number,
+  insertedHasSpans = false
 ): TableMutationPlan =>
   freezePlan(
     operations,
@@ -534,6 +585,14 @@ const planWithSelection = (
       ? {
           tablePath: context.tablePath,
           target,
+          ...(!insertedHasSpans &&
+          !context.grid.hasSpans &&
+          context.grid.problems.length === 0
+            ? {
+                ...(expectedWidth !== undefined ? { expectedWidth } : {}),
+                unmerged: true,
+              }
+            : {}),
         }
       : undefined
   );
@@ -566,14 +625,16 @@ const planInsertColumn = (
     if (anchor) affected.add(anchor);
   }
 
-  const operations: MutableOperation[] = [];
+  const spanOps: MutableOperation[] = [];
+  const insertOps: Array<Extract<MutableOperation, { kind: 'insert-node' }>> =
+    [];
 
   for (const anchor of affected) {
     const crossesBoundary =
       anchor.col < insertCol && anchor.col + anchor.colSpan > insertCol;
 
     if (crossesBoundary) {
-      operations.push(
+      spanOps.push(
         ...spanOperations(context, anchor, 'colSpan', anchor.colSpan + 1)
       );
       continue;
@@ -591,7 +652,7 @@ const planInsertColumn = (
 
     setSpan(nextCell, 'rowSpan', anchor.rowSpan);
 
-    operations.push({
+    insertOps.push({
       kind: 'insert-node',
       node: nextCell,
       path: absolutePath(context, [
@@ -604,11 +665,9 @@ const planInsertColumn = (
     });
   }
 
-  operations.sort((left, right) => {
-    if (left.kind !== 'insert-node' || right.kind !== 'insert-node') return 0;
+  insertOps.sort((left, right) => comparePaths(left.path, right.path));
 
-    return comparePaths(left.path, right.path);
-  });
+  const operations: MutableOperation[] = [...spanOps, ...insertOps];
 
   const currentColSizes = getTableColumnSizes(context.table);
 
@@ -631,7 +690,13 @@ const planInsertColumn = (
   return planWithSelection(
     context,
     operations,
-    intent.select ? { col: insertCol, row: selected.row } : undefined
+    intent.select ? { col: insertCol, row: selected.row } : undefined,
+    context.grid.width + 1,
+    insertOps.some(
+      (op) =>
+        (op.node as RuntimeTableCellElement).colSpan !== undefined ||
+        (op.node as RuntimeTableCellElement).rowSpan !== undefined
+    )
   );
 };
 
@@ -717,7 +782,11 @@ const planInsertRow = (
   return planWithSelection(
     context,
     operations,
-    intent.select ? { col: 0, row: insertRow } : undefined
+    intent.select ? { col: 0, row: insertRow } : undefined,
+    context.grid.width,
+    newCells.some(
+      ({ cell }) => cell.colSpan !== undefined || cell.rowSpan !== undefined
+    )
   );
 };
 
@@ -809,7 +878,8 @@ const planRemoveColumn = (
       : {
           col: targetCol,
           row: intent.selectionRow ?? selected?.row ?? 0,
-        }
+        },
+    context.grid.width - count
   );
 };
 
@@ -895,10 +965,15 @@ const planRemoveRow = (
     });
   }
 
-  return planWithSelection(context, operations, {
-    col: intent.selectionCol ?? selected?.col ?? 0,
-    row: Math.min(start, context.grid.height - count - 1),
-  });
+  return planWithSelection(
+    context,
+    operations,
+    {
+      col: intent.selectionCol ?? selected?.col ?? 0,
+      row: Math.min(start, context.grid.height - count - 1),
+    },
+    context.grid.width
+  );
 };
 
 type PreparedTableRepair = Readonly<{
@@ -968,10 +1043,12 @@ const prepareTableRepair = (
       for (let row = context.grid.height; row < requiredHeight; row++) {
         step.push({
           kind: 'insert-node',
-          node: intent.createRow?.(row) ?? {
-            children: [],
-            type: fallbackRowType ?? 'tableRow',
-          },
+          node: intent.createRow
+            ? cloneDeep(intent.createRow(row))
+            : {
+                children: [],
+                type: fallbackRowType ?? 'tableRow',
+              },
           path: absolutePath(context, [row]),
         });
       }
@@ -1086,12 +1163,14 @@ const prepareTableRepair = (
 
           step.push({
             kind: 'insert-node',
-            node: intent.createCell({
-              col,
-              header: rowIsHeader(sourceRow),
-              row,
-              sourceRow,
-            }),
+            node: cloneMutableCell(
+              intent.createCell({
+                col,
+                header: rowIsHeader(sourceRow),
+                row,
+                sourceRow,
+              })
+            ),
             path: absolutePath(context, [row, cellIndex]),
           });
         });
@@ -1428,7 +1507,9 @@ export const applyTableMutationPlan = (
         ? selectionForTableTargets(
             table,
             plan.selection.tablePath,
-            plan.selection.target
+            plan.selection.target,
+            plan.selection.unmerged === true,
+            plan.selection.expectedWidth
           )
         : undefined;
 

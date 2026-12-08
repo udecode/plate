@@ -479,6 +479,9 @@ export const composeFacts = (
   if (aFacts.kind === 'unknown' || bFacts.kind === 'unknown') {
     return UNKNOWN_FACTS;
   }
+  if (aFacts.roots.size === 0 && bFacts.roots.size === 0) {
+    return aFacts;
+  }
 
   const rebuilt = rootsComposeRebuilds(a, b);
   const roots = new Set([...aFacts.roots.keys(), ...bFacts.roots.keys()]);

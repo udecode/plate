@@ -2760,7 +2760,8 @@ export const advancePathStableSnapshotIndex = (
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
   binding: NodeKeyBinding = 'publish',
   rerooted = false,
-  lane: ProjectionLane = 'stored'
+  lane: ProjectionLane = 'stored',
+  candidatesComplete = false
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
   const forks = sequenceOf(index, before) === 'fork';
@@ -2770,9 +2771,9 @@ export const advancePathStableSnapshotIndex = (
       ? index
       : versionOf(topology, editor);
   const keyed = (runtimeCandidates ?? []).map((candidate) => {
-    const path = [...candidate.path] as Path;
+    const { path } = candidate;
 
-    if (after.node(path) !== candidate.node) {
+    if (!candidatesComplete && after.node(path) !== candidate.node) {
       throw new Error(
         `Node key candidate at [${path}] does not belong to the published document.`
       );
@@ -2806,28 +2807,31 @@ export const advancePathStableSnapshotIndex = (
       : setNodeKey(node, owner, nodeKey, lane);
 
   for (const { node, nodeKey } of keyed) {
+    if (candidatesComplete) countCoreWork('identityClaimsExamined');
     if (nodeKey) bindNodeKey(node, editor, nodeKey);
   }
-  const sealed = new Set<string>();
+  if (!candidatesComplete) {
+    const sealed = new Set<string>();
 
-  change.iterChangedRanges((_fromBefore, _toBefore, fromAfter, toAfter) => {
-    for (const { path } of after.nodeRangesTouching(fromAfter, toAfter)) {
-      for (let length = 1; length <= path.length; length++) {
-        const prefix = path.slice(0, length) as Path;
-        const key = pathKey(prefix);
+    change.iterChangedRanges((_fromBefore, _toBefore, fromAfter, toAfter) => {
+      for (const { path } of after.nodeRangesTouching(fromAfter, toAfter)) {
+        for (let length = 1; length <= path.length; length++) {
+          const prefix = path.slice(0, length) as Path;
+          const key = pathKey(prefix);
 
-        if (sealed.has(key)) continue;
-        sealed.add(key);
-        countCoreWork('identityClaimsExamined');
-        const node = after.node(prefix) as unknown as Descendant;
-        const nodeKey = source.keyAt(prefix);
+          if (sealed.has(key)) continue;
+          sealed.add(key);
+          countCoreWork('identityClaimsExamined');
+          const node = after.node(prefix) as unknown as Descendant;
+          const nodeKey = source.keyAt(prefix);
 
-        if (nodeKey && getNodeKeyForNode(node, editor, lane) !== nodeKey) {
-          bindNodeKey(node, editor, nodeKey);
+          if (nodeKey && getNodeKeyForNode(node, editor, lane) !== nodeKey) {
+            bindNodeKey(node, editor, nodeKey);
+          }
         }
       }
-    }
-  });
+    });
+  }
 
   const advanced = rerooted
     ? versionOf(reorderRootOwners(topology), editor)

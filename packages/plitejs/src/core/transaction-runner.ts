@@ -671,13 +671,52 @@ const indexedPropertyChange = (
   owner: Editor,
   before: DocumentIndex,
   after: DocumentIndex,
-  classification: DocumentChangeRootClassification | null | undefined
+  classification: DocumentChangeRootClassification | null | undefined,
+  propertyTargetCandidates?: ReadonlyArray<
+    Readonly<{ node: ReturnType<DocumentIndex['node']>; path: Path }>
+  >,
+  nonSectionProperties = true
 ): 'reroot' | 'restamp' | null => {
   if (!classification?.properties) return null;
   const schema = getCompiledEditorSchema(owner);
   const unique = internedUniquePropertiesOf(schema);
   const contentRoots = contentRootSlotsOf(schema).byType;
   let change: 'reroot' | null = null;
+
+  if (!nonSectionProperties && propertyTargetCandidates) {
+    for (const { node: afterNode, path } of propertyTargetCandidates) {
+      if (!('children' in afterNode)) continue;
+
+      let beforeNode: ReturnType<DocumentIndex['node']>;
+
+      try {
+        beforeNode = before.node(path);
+      } catch {
+        continue;
+      }
+      if (
+        ('children' in beforeNode ? beforeNode.type : undefined) !==
+          afterNode.type ||
+        ('children' in beforeNode &&
+          unique.some((key) => beforeNode[key] !== afterNode[key]))
+      ) {
+        return 'restamp';
+      }
+      const slots =
+        'children' in beforeNode && typeof beforeNode.type === 'string'
+          ? contentRoots.get(beforeNode.type)
+          : undefined;
+
+      if (
+        slots &&
+        !sameNamedRoots(beforeNode.childRoots, afterNode.childRoots, slots)
+      ) {
+        change = 'reroot';
+      }
+    }
+
+    return change;
+  }
 
   for (const path of classification.paths) {
     let beforeNode: ReturnType<DocumentIndex['node']>;
@@ -737,7 +776,9 @@ export const advanceSnapshotIndex = (
     owner,
     beforeDocument,
     afterDocument,
-    classification
+    classification,
+    classified.propertyTargetCandidates,
+    classified.nonSectionProperties
   );
 
   return !classification.structure &&
@@ -752,7 +793,8 @@ export const advanceSnapshotIndex = (
         classified.runtimeCandidates,
         options.binding,
         property === 'reroot',
-        lane
+        lane,
+        true
       )
     : mapSnapshotIndexThroughChange(
         beforeDocument,

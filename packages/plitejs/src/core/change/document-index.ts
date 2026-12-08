@@ -535,6 +535,130 @@ const updateIndexedNodesWithMap = (
   return { tree: tree.setAll(updated), updated };
 };
 
+type IndexedChildRunSplice = Readonly<{
+  children: readonly JsonNode[];
+  index: number;
+  path: readonly number[];
+  removeCount: number;
+}>;
+
+type IndexedOrderedSplice = Readonly<{
+  children: readonly JsonNode[];
+  index: number;
+  order: number;
+  removeCount: number;
+}>;
+
+type IndexedSpliceBranch = {
+  children: Map<number, IndexedSpliceBranch>;
+  splices: IndexedOrderedSplice[];
+};
+
+const orderNonOverlappingSplices = (
+  splices: readonly IndexedOrderedSplice[],
+  childCount: number,
+  descendedKeys: ReadonlyMap<number, IndexedSpliceBranch>
+): readonly IndexedOrderedSplice[] | null => {
+  const ascending =
+    splices.length > 1
+      ? [...splices].sort((a, b) => a.index - b.index || a.order - b.order)
+      : splices;
+
+  for (let i = 0; i < ascending.length; i += 1) {
+    const splice = getDefined(ascending[i]);
+
+    if (
+      splice.index < 0 ||
+      splice.removeCount < 0 ||
+      splice.index + splice.removeCount > childCount
+    ) {
+      return null;
+    }
+    if (i > 0) {
+      const prev = getDefined(ascending[i - 1]);
+
+      if (prev.index + prev.removeCount > splice.index) {
+        return null;
+      }
+    }
+    if (splice.removeCount > 0 && descendedKeys.size > 0) {
+      const end = splice.index + splice.removeCount;
+
+      for (const childIndex of descendedKeys.keys()) {
+        if (childIndex >= splice.index && childIndex < end) {
+          return null;
+        }
+      }
+    }
+  }
+
+  return ascending;
+};
+
+const spliceIndexedChildRunsWithMap = (
+  tree: TreeIndexChildren,
+  branch: IndexedSpliceBranch
+): Readonly<{
+  tree: TreeIndexChildren;
+  updated: Map<number, TreeIndexNode>;
+}> | null => {
+  const updated = new Map<number, TreeIndexNode>();
+
+  for (const [index, childBranch] of branch.children) {
+    const entry = tree.at(index);
+
+    if (!entry?.children || !isElementNode(entry.node)) {
+      throw new Error(`Cannot descend through node at child index ${index}.`);
+    }
+
+    let childTree = entry.children;
+    let nextChildren: JsonNode[] | undefined;
+
+    if (childBranch.children.size > 0) {
+      const descended = spliceIndexedChildRunsWithMap(childTree, childBranch);
+
+      if (!descended) return null;
+      childTree = descended.tree;
+      nextChildren = entry.node.children.slice();
+      for (const [childIndex, childEntry] of descended.updated) {
+        nextChildren[childIndex] = childEntry.node;
+      }
+    }
+
+    if (childBranch.splices.length > 0) {
+      const ascending = orderNonOverlappingSplices(
+        childBranch.splices,
+        childTree.size,
+        childBranch.children
+      );
+
+      if (!ascending) return null;
+      nextChildren ??= entry.node.children.slice();
+      for (let i = ascending.length - 1; i >= 0; i -= 1) {
+        const splice = getDefined(ascending[i]);
+        const cloned = splice.children.map(cloneFrozen);
+        const insertedEntries = cloned.map(createTreeIndexNode);
+
+        childTree = childTree.splice(
+          splice.index,
+          splice.removeCount,
+          insertedEntries
+        );
+        nextChildren.splice(splice.index, splice.removeCount, ...cloned);
+      }
+    }
+
+    updated.set(
+      index,
+      elementWithChildren(entry.node, childTree, nextChildren)
+    );
+  }
+
+  const nextTree = updated.size > 0 ? tree.setAll(updated) : tree;
+
+  return { tree: nextTree, updated };
+};
+
 const updateIndexedNodes = (
   tree: TreeIndexChildren,
   branch: IndexedNodeUpdateBranch
@@ -969,6 +1093,73 @@ export class DocumentIndex {
         nodes
       )
     );
+  }
+
+  withSplicedChildRuns(runs: readonly IndexedChildRunSplice[]) {
+    if (runs.length === 0) return this;
+    if (runs.length === 1) {
+      const [run] = runs;
+
+      return this.withSplicedNodes(
+        run.path,
+        run.index,
+        run.removeCount,
+        run.children
+      );
+    }
+
+    const root: IndexedSpliceBranch = { children: new Map(), splices: [] };
+
+    for (let order = 0; order < runs.length; order += 1) {
+      const run = getDefined(runs[order]);
+      let branch = root;
+
+      for (const index of run.path) {
+        let child = branch.children.get(index);
+
+        if (!child) {
+          child = { children: new Map(), splices: [] };
+          branch.children.set(index, child);
+        }
+        branch = child;
+      }
+      branch.splices.push({
+        children: run.children,
+        index: run.index,
+        order,
+        removeCount: run.removeCount,
+      });
+    }
+
+    const descended = spliceIndexedChildRunsWithMap(this.checkedTree(), root);
+
+    if (!descended) return undefined;
+
+    let nextTree = descended.tree;
+
+    if (root.splices.length > 0) {
+      const ascending = orderNonOverlappingSplices(
+        root.splices,
+        nextTree.size,
+        root.children
+      );
+
+      if (!ascending) return undefined;
+      for (let i = ascending.length - 1; i >= 0; i -= 1) {
+        const splice = getDefined(ascending[i]);
+        const insertedEntries = splice.children
+          .map(cloneFrozen)
+          .map(createTreeIndexNode);
+
+        nextTree = nextTree.splice(
+          splice.index,
+          splice.removeCount,
+          insertedEntries
+        );
+      }
+    }
+
+    return DocumentIndex.fromTree(nextTree);
   }
 
   /**

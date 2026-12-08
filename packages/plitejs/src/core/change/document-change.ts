@@ -424,18 +424,28 @@ type LazyV4Source =
       kind: 'compute';
     }>;
 
+type LazyInverseSource = Readonly<{
+  after: JsonEditorValue;
+  before: JsonEditorValue;
+  beforeIndexAt?: (root: string) => unknown;
+  forward: DocumentChange;
+  materialize: (
+    forward: DocumentChange,
+    before: JsonEditorValue,
+    beforeIndexAt?: (root: string) => unknown
+  ) => DocumentChange;
+}>;
+
 type DocumentChangeState = {
   authoritative: boolean;
   fromLoweredV4: boolean;
+  lazyInverse: LazyInverseSource | null;
   lazySteps: LazyV4Source | null;
-  readonly primaryClassification: DocumentChangeRootClassification | null;
-  readonly projection: PositionProjection | null;
-  readonly records: RecordOps;
+  primaryClassification: DocumentChangeRootClassification | null;
+  projection: PositionProjection | null;
+  records: RecordOps;
   registerSteps: readonly V4RecordStep[] | null;
-  readonly rootClassifications: ReadonlyMap<
-    string,
-    DocumentChangeRootClassification
-  >;
+  rootClassifications: ReadonlyMap<string, DocumentChangeRootClassification>;
   steps: readonly V4Step[] | null;
 };
 
@@ -453,7 +463,7 @@ let readDocumentChangeState: (
   change: DocumentChange
 ) => DocumentChangeState | undefined;
 
-const requireDocumentChangeState = (
+const peekDocumentChangeState = (
   change: DocumentChange
 ): DocumentChangeState => {
   const state = readDocumentChangeState(change);
@@ -462,6 +472,74 @@ const requireDocumentChangeState = (
 
   return state;
 };
+
+const ensureMaterializedState = (
+  state: DocumentChangeState
+): DocumentChangeState => {
+  const lazy = state.lazyInverse;
+
+  if (!lazy) return state;
+  const built = lazy.materialize(lazy.forward, lazy.before, lazy.beforeIndexAt);
+  const builtState = requireDocumentChangeState(built);
+
+  state.authoritative = builtState.authoritative;
+  state.fromLoweredV4 = builtState.fromLoweredV4;
+  state.lazySteps = builtState.lazySteps;
+  state.primaryClassification = builtState.primaryClassification;
+  state.projection = builtState.projection;
+  state.records = builtState.records;
+  state.registerSteps = builtState.registerSteps;
+  state.rootClassifications = builtState.rootClassifications;
+  state.steps = builtState.steps;
+  state.lazyInverse = null;
+
+  return state;
+};
+
+const requireDocumentChangeState = (
+  change: DocumentChange
+): DocumentChangeState =>
+  ensureMaterializedState(peekDocumentChangeState(change));
+
+/** @internal */
+export const createLazyInverseDocumentChange = (
+  source: LazyInverseSource
+): DocumentChange => {
+  const change = constructDocumentChange({});
+  const state = peekDocumentChangeState(change);
+
+  state.lazyInverse = source;
+  state.registerSteps = Object.freeze([]);
+
+  return change;
+};
+
+const EMPTY_ROOT_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
+
+/** @internal */
+export const isSameLazyDocumentValue = (
+  left: JsonEditorValue,
+  right: JsonEditorValue
+): boolean => {
+  if (left === right) return true;
+  if (
+    left.roots !== right.roots ||
+    getValueRecords(left) !== getValueRecords(right)
+  ) {
+    return false;
+  }
+  const leftLazy = lazyRootOf(left, 'children');
+  const rightLazy = lazyRootOf(right, 'children');
+
+  if (leftLazy || rightLazy) return leftLazy === rightLazy;
+
+  return left.children === right.children;
+};
+
+/** @internal */
+export const peekLazyInverseSource = (
+  change: DocumentChange
+): LazyInverseSource | null => peekDocumentChangeState(change).lazyInverse;
 
 const getDocumentChangeRootState = (
   change: DocumentChange
@@ -638,9 +716,13 @@ export const getAttachedV4Steps = (
 /** @internal */
 export const hasV4StepsSource = (change: DocumentChange): boolean => {
   if (change.empty) return true;
-  const state = requireDocumentChangeState(change);
+  const peek = peekDocumentChangeState(change);
 
-  return state.steps !== null || state.lazySteps !== null;
+  if (peek.lazyInverse !== null) {
+    return hasV4StepsSource(peek.lazyInverse.forward);
+  }
+
+  return peek.steps !== null || peek.lazySteps !== null;
 };
 
 /** @internal */
@@ -662,8 +744,9 @@ export const attachLazyV4Compute = (
 export const getV4RecordSteps = (
   change: DocumentChange
 ): readonly V4RecordStep[] => {
-  const state = requireDocumentChangeState(change);
+  const state = peekDocumentChangeState(change);
 
+  if (state.lazyInverse !== null) return [];
   if (state.registerSteps !== null) return state.registerSteps;
   if (state.steps === null) return [];
 
@@ -1152,7 +1235,7 @@ export const getInternalDocumentRootChange = (
  */
 export const getInternalDocumentChangeRecords = (
   change: DocumentChange
-): RecordOps => getDocumentChangeRootState(change).records;
+): RecordOps => peekDocumentChangeState(change).records;
 
 type DocumentReplacementRun = Readonly<{
   from: number;
@@ -1509,7 +1592,13 @@ export function* getInternalDocumentChangeClassificationEntries(
 }
 
 /** @internal */
-export const isInternalTextOnlyDocumentChange = (change: DocumentChange) => {
+export const isInternalTextOnlyDocumentChange = (
+  change: DocumentChange
+): boolean => {
+  const lazy = peekDocumentChangeState(change).lazyInverse;
+
+  if (lazy) return isInternalTextOnlyDocumentChange(lazy.forward);
+
   const roots = getInternalDocumentChangeRootKeys(change);
   const classifications = [
     ...getInternalDocumentChangeClassificationEntries(change),
@@ -1566,9 +1655,16 @@ export const withDocumentChangeRecords = (
   change: DocumentChange,
   records: RecordOps
 ) => {
-  const state = requireDocumentChangeState(change);
+  const peek = peekDocumentChangeState(change);
 
-  if (state.records === records) return change;
+  if (
+    peek.records === records ||
+    (peek.records.size === 0 && records.size === 0)
+  ) {
+    return change;
+  }
+
+  const state = ensureMaterializedState(peek);
   if (state.projection === null) {
     return createV4DocumentChange(state.steps ?? [], {
       authoritative: state.authoritative,
@@ -1597,10 +1693,14 @@ export const filterDocumentChangeRecordSets = (
   change: DocumentChange,
   keep: (set: string) => boolean
 ): DocumentChange => {
-  const filteredRaw = withDocumentChangeRecords(
-    change,
-    filterRecordOps(getInternalDocumentChangeRecords(change), keep)
-  );
+  const currentRecords = getInternalDocumentChangeRecords(change);
+  const filteredRaw =
+    currentRecords.size === 0
+      ? change
+      : withDocumentChangeRecords(
+          change,
+          filterRecordOps(currentRecords, keep)
+        );
   const existingRecordSteps = getV4RecordSteps(filteredRaw);
 
   if (existingRecordSteps.length === 0) return filteredRaw;
@@ -1876,6 +1976,15 @@ export const rootsComposeRebuilds = (
   first: DocumentChange,
   second: DocumentChange
 ): ReadonlySet<string> => {
+  if (
+    first.createRoots.size === 0 &&
+    first.deleteRoots.size === 0 &&
+    second.createRoots.size === 0 &&
+    second.deleteRoots.size === 0
+  ) {
+    return EMPTY_ROOT_SET;
+  }
+
   const secondRoots = touchedRootsOf(second);
 
   return new Set(
@@ -1958,6 +2067,7 @@ export class DocumentChange {
     this.#state = {
       authoritative: input.authoritative ?? initialSteps !== null,
       fromLoweredV4: false,
+      lazyInverse: null,
       lazySteps: null,
       primaryClassification,
       projection: input.unbound ? null : Object.freeze({ primary, roots }),
@@ -1979,8 +2089,12 @@ export class DocumentChange {
     return documentChangeBetween(before, after, {});
   }
 
-  get empty() {
+  get empty(): boolean {
     const state = this.#state;
+
+    if (state.lazyInverse !== null) {
+      return state.lazyInverse.forward.empty;
+    }
 
     if (state.projection === null) {
       const steps = state.steps ?? [];
@@ -2064,10 +2178,52 @@ export class DocumentChange {
    * value-free change algebra can recover.
    */
   compose(other: DocumentChange, value?: JsonEditorValue): DocumentChange {
-    const otherState = requireDocumentChangeState(other);
+    const otherPeek = peekDocumentChangeState(other);
 
     if (this.empty) return other;
     if (other.empty) return this;
+
+    const thisLazy = this.#state.lazyInverse;
+    const otherLazy = otherPeek.lazyInverse;
+
+    // inv(B).compose(inv(A)) === lazyInverse(A.compose(B), beforeA)
+    if (
+      thisLazy &&
+      otherLazy &&
+      isSameLazyDocumentValue(thisLazy.before, otherLazy.after)
+    ) {
+      const composedForward = otherLazy.forward.compose(
+        thisLazy.forward,
+        otherLazy.before
+      );
+
+      if (composedForward.empty) return DocumentChange.empty;
+      if (
+        composedForward.createRoots.size === 0 &&
+        composedForward.deleteRoots.size === 0 &&
+        getInternalDocumentChangeRecords(composedForward).size === 0 &&
+        getV4RecordSteps(composedForward).length === 0
+      ) {
+        const otherBeforeIndexAt = otherLazy.beforeIndexAt;
+        const thisBeforeIndexAt = thisLazy.beforeIndexAt;
+        const mergedBeforeIndexAt =
+          otherBeforeIndexAt && thisBeforeIndexAt
+            ? (root: string) =>
+                otherBeforeIndexAt(root) ?? thisBeforeIndexAt(root)
+            : (otherBeforeIndexAt ?? thisBeforeIndexAt);
+
+        return createLazyInverseDocumentChange({
+          after: thisLazy.after,
+          before: otherLazy.before,
+          beforeIndexAt: mergedBeforeIndexAt,
+          forward: composedForward,
+          materialize: otherLazy.materialize,
+        });
+      }
+    }
+
+    ensureMaterializedState(this.#state);
+    const otherState = ensureMaterializedState(otherPeek);
 
     if (this.#state.projection === null || otherState.projection === null) {
       const bothAuthoritative =
@@ -2261,6 +2417,16 @@ export class DocumentChange {
     ) => void,
     options: DocumentChangeIterChangedRangesOptions = {}
   ) {
+    if (this.#state.lazyInverse !== null && options.base === undefined) {
+      this.#state.lazyInverse.forward.iterChangedRanges(
+        (root, fromA, toA, fromB, toB) => {
+          visit(root, fromB, toB, fromA, toA);
+        }
+      );
+      return;
+    }
+    ensureMaterializedState(this.#state);
+
     if (this.#state.projection === null) {
       if (!options.base) {
         throw new Error(
@@ -2316,6 +2482,8 @@ export class DocumentChange {
 
     if (this.deleteRoots.has(root)) return null;
 
+    ensureMaterializedState(this.#state);
+
     const association = options.association === 'forward' ? 1 : -1;
 
     if (this.#state.projection === null) {
@@ -2359,6 +2527,8 @@ export class DocumentChange {
   }
 
   apply<T extends JsonEditorValue>(value: T): T {
+    ensureMaterializedState(this.#state);
+
     if (this.#state.projection === null) {
       const steps = this.#state.steps ?? [];
       const recordOps = this.#state.records;

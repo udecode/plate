@@ -49,6 +49,7 @@ export type TableGrid = Readonly<{
   byCell: ReadonlyMap<TableCellElement, TableGridAnchor>;
   byKey: ReadonlyMap<string, TableGridAnchor>;
   byPath: ReadonlyMap<string, TableGridAnchor>;
+  hasSpans: boolean;
   height: number;
   problems: readonly TableGridProblem[];
   slots: ReadonlyArray<ReadonlyArray<TableGridAnchor | null>>;
@@ -131,6 +132,7 @@ const buildTableGrid = (
 
   const rows = table.children;
   const height = rows.length;
+  let hasSpans = false;
   const slots = new Array<Array<TableGridAnchor | null>>(height);
   const anchorsByRow: TableGridAnchor[][] = new Array(height);
 
@@ -229,6 +231,7 @@ const buildTableGrid = (
       if (rowSpan === 1 && colSpan === 1) {
         rowSlots[col] = anchor;
       } else {
+        hasSpans = true;
         for (let rowOffset = 0; rowOffset < rowSpan; rowOffset++) {
           const targetRowSlots = slots[row + rowOffset];
 
@@ -293,6 +296,7 @@ const buildTableGrid = (
         byCell,
         byKey,
         byPath,
+        hasSpans,
         height,
         problems,
         slots,
@@ -306,6 +310,7 @@ const buildTableGrid = (
         byCell: freezeMap(byCell),
         byKey: freezeMap(byKey),
         byPath: freezeMap(byPath),
+        hasSpans,
         height,
         problems: Object.freeze(problems),
         slots: Object.freeze(slots.map((row) => Object.freeze(row))),

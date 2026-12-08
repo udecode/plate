@@ -580,9 +580,8 @@ const invertV4StepsSparsely = (
 
     if (!loadedTopBlocks.has(blockKey)) {
       loadedTopBlocks.add(blockKey);
-      const topNode = cloneJson(
-        indexForRoot(before, loc.root).node([topIndex])
-      );
+      const rawTopNode = indexForRoot(before, loc.root).node([topIndex]);
+      const topNode = steps.length === 1 ? rawTopNode : cloneJson(rawTopNode);
       const list = ensureRootList(loc.root);
       const slot = list.length;
 
@@ -610,6 +609,48 @@ const invertV4StepsSparsely = (
     return state.idMap.has(id);
   };
 
+  type TopShift = { at: number; delta: number };
+  const topShiftsByRoot = new Map<string, TopShift[]>();
+  const resolveCurrentTopIndex = (root: string, origIdx: number): number => {
+    const shifts = topShiftsByRoot.get(root);
+
+    if (!shifts) return origIdx;
+
+    let cur = origIdx;
+
+    for (const shift of shifts) {
+      if (shift.delta < 0) {
+        if (shift.at < cur) cur += shift.delta;
+      } else if (shift.at <= cur) {
+        cur += shift.delta;
+      }
+    }
+
+    return cur;
+  };
+  const recordTopShift = (root: string, at: number, delta: number): boolean => {
+    let shifts = topShiftsByRoot.get(root);
+
+    if (!shifts) {
+      shifts = [{ at, delta }];
+      topShiftsByRoot.set(root, shifts);
+      return true;
+    }
+
+    const last = shifts.at(-1);
+
+    if (last && last.at === at && last.delta < 0 && delta < 0) {
+      last.delta += delta;
+      return true;
+    }
+    if (shifts.length >= 64) {
+      rootShifted.add(root);
+      return false;
+    }
+    shifts.push({ at, delta });
+    return true;
+  };
+
   const perStepInverses: V4Step[][] = [];
 
   for (const step of steps) {
@@ -628,20 +669,21 @@ const invertV4StepsSparsely = (
         const origIdx = originalTopIndex.get(step.id);
 
         if (origIdx === undefined) return null;
+        const curIdx = resolveCurrentTopIndex(loc.root, origIdx);
         inverse =
           step.op === 'remove_node'
             ? [
                 {
                   node: cloneJson(loc.node),
                   op: 'insert_node',
-                  to: { index: origIdx, root: loc.root },
+                  to: { index: curIdx, root: loc.root },
                 },
               ]
             : [
                 {
                   id: step.id,
                   op: 'move_node',
-                  to: { index: origIdx, root: loc.root },
+                  to: { index: curIdx, root: loc.root },
                 },
               ];
       } else {
@@ -683,7 +725,27 @@ const invertV4StepsSparsely = (
         },
       });
     } else {
-      if (step.op === 'remove_node' || step.op === 'split_node') {
+      if (step.op === 'remove_node') {
+        const loc = state.idMap.get(step.id);
+
+        if (loc?.parent === null) {
+          const origIdx = originalTopIndex.get(step.id);
+
+          if (origIdx === undefined || rootShifted.has(loc.root)) {
+            rootShifted.add(loc.root);
+          } else {
+            recordTopShift(
+              loc.root,
+              resolveCurrentTopIndex(loc.root, origIdx),
+              -1
+            );
+          }
+        }
+      } else if (step.op === 'move_node') {
+        const loc = state.idMap.get(step.id);
+
+        if (loc?.parent === null) rootShifted.add(loc.root);
+      } else if (step.op === 'split_node') {
         const loc = state.idMap.get(step.id);
 
         if (loc?.parent === null) rootShifted.add(loc.root);

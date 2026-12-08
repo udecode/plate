@@ -93,11 +93,18 @@ export const classifyRootChangeWithRuntimeCandidates = (
   after: DocumentIndex
 ): Readonly<{
   classification: DocumentChangeRootClassification;
+  nonSectionProperties: boolean;
+  propertyTargetCandidates: readonly DocumentChangeRuntimeCandidate[];
   runtimeCandidates: readonly DocumentChangeRuntimeCandidate[];
 }> => {
   const paths = new Map<string, readonly number[]>();
   const runtimeCandidates = new Map<string, DocumentChangeRuntimeCandidate>();
+  const propertyTargetCandidates = new Map<
+    string,
+    DocumentChangeRuntimeCandidate
+  >();
   const movedNode = change.movedNode(before);
+  let nonSectionProperties = false;
   let properties = false;
   let structure = movedNode !== null;
   let text = false;
@@ -137,7 +144,9 @@ export const classifyRootChangeWithRuntimeCandidates = (
 
     if (inserted === -1) continue;
 
-    if (fromBefore !== toBefore) {
+    const isPropertySection = inserted === PROPERTY_SECTION_LENGTH;
+
+    if (!isPropertySection && fromBefore !== toBefore) {
       for (const entry of before.nodeRangesTouching(fromBefore, toBefore)) {
         if (entry.from >= toBefore || fromBefore >= entry.to) continue;
         const key = pathKey(entry.path);
@@ -158,15 +167,24 @@ export const classifyRootChangeWithRuntimeCandidates = (
       ) {
         paths.set(key, frozenPath);
       }
-      if (!runtimeCandidates.has(key)) {
+      const existingCandidate = runtimeCandidates.get(key);
+      const candidateNode = existingCandidate?.node ?? after.node(entry.path);
+
+      if (!existingCandidate) {
         runtimeCandidates.set(
           key,
-          Object.freeze({ node: after.node(entry.path), path: frozenPath })
+          Object.freeze({ node: candidateNode, path: frozenPath })
+        );
+      }
+      if (isPropertySection && entry.from === fromAfter) {
+        propertyTargetCandidates.set(
+          key,
+          Object.freeze({ node: candidateNode, path: frozenPath })
         );
       }
     }
 
-    if (inserted === PROPERTY_SECTION_LENGTH) {
+    if (isPropertySection) {
       properties = true;
       continue;
     }
@@ -208,6 +226,7 @@ export const classifyRootChangeWithRuntimeCandidates = (
           !afterOpen[innerIndex3] || !jsonEqual(token, afterOpen[innerIndex3])
       )
     ) {
+      nonSectionProperties = true;
       properties = true;
     }
   }
@@ -219,6 +238,10 @@ export const classifyRootChangeWithRuntimeCandidates = (
       structure,
       text,
     }),
+    nonSectionProperties,
+    propertyTargetCandidates: Object.freeze([
+      ...propertyTargetCandidates.values(),
+    ]),
     runtimeCandidates: Object.freeze([...runtimeCandidates.values()]),
   });
 };

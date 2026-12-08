@@ -1521,10 +1521,19 @@ export class V4BuilderRecorder {
     this.shiftPendingForSplice(root, path, index, removeCount, children.length);
     if (this.steps === null) return;
 
+    const removedTopNodes =
+      parentNode === null &&
+      removeCount > 1 &&
+      removeCount < document.nodes.length
+        ? document.nodes.slice(index, index + removeCount)
+        : null;
+
     for (let i = 0; i < removeCount; i += 1) {
       const removed =
         parentNode === null
-          ? document.node([index + i])
+          ? removedTopNodes
+            ? removedTopNodes[i]
+            : document.node([index + i])
           : isElementNode(parentNode)
             ? parentNode.children[index + i]
             : undefined;
@@ -1730,11 +1739,16 @@ export class V4BuilderRecorder {
   ) {
     if (this.steps === null || runs.length === 0) return;
 
-    const ordered = [...runs].sort(
-      (left, right) =>
-        document.childPosition(right.path, right.index) -
-        document.childPosition(left.path, left.index)
-    );
+    const ordered =
+      runs.length > 1
+        ? runs
+            .map((run) => ({
+              pos: document.childPosition(run.path, run.index),
+              run,
+            }))
+            .sort((left, right) => right.pos - left.pos)
+            .map((entry) => entry.run)
+        : runs;
 
     for (const run of ordered) {
       if (this.steps === null) return;

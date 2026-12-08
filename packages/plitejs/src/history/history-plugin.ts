@@ -1683,10 +1683,19 @@ const createHistoryPlugin = <
         keepSharedRegisterKey
       );
     const changes = kept(commit.changes);
-    const inverse = kept(commit.inverseChanges);
+    let cachedInverse: DocumentChange | undefined;
+    const getInverse = (): DocumentChange => {
+      if (cachedInverse === undefined) {
+        cachedInverse = kept(commit.inverseChanges);
+      }
+
+      return cachedInverse;
+    };
     const facts = getEditorCommitFacts(commit);
     const inverseFacts = (change: DocumentChange) =>
-      change === inverse ? flipFacts(facts) : undefined;
+      cachedInverse !== undefined && change === cachedInverse
+        ? flipFacts(facts)
+        : undefined;
     const effects = commit.effects.filter(
       (effect) => getEffectTypeRuntime(effect.type).history !== 'skip'
     );
@@ -1725,7 +1734,7 @@ const createHistoryPlugin = <
       const claim = readPendingHistoryReplay(editor);
       const identity = settlePendingHistoryReplay(editor, {
         ...(replaySettlement.status === 'applied'
-          ? { after, change: inverse, effects, forward: changes }
+          ? { after, change: getInverse(), effects, forward: changes }
           : {}),
         request: replaySettlement.request,
         status: replaySettlement.status,
@@ -1846,8 +1855,8 @@ const createHistoryPlugin = <
         redoParts?.change ??
         redone?.change ??
         (unsettled
-          ? redoWithoutSettlement(editor, inverse, unsettled.change, after)
-          : inverse);
+          ? redoWithoutSettlement(editor, getInverse(), unsettled.change, after)
+          : getInverse());
       const oppositeBatch: Batch | null =
         oppositeChange.empty && effects.length === 0
           ? null
@@ -1904,6 +1913,7 @@ const createHistoryPlugin = <
 
     if (selectiveRevert) {
       runtime.lastAutomaticGroupTime = undefined;
+      const inverse = getInverse();
       const oppositeBatch: Batch | null =
         inverse.empty && effects.length === 0
           ? null
@@ -1995,8 +2005,8 @@ const createHistoryPlugin = <
       const change =
         redone?.change ??
         (unsettled
-          ? redoWithoutSettlement(editor, inverse, unsettled.change, after)
-          : inverse);
+          ? redoWithoutSettlement(editor, getInverse(), unsettled.change, after)
+          : getInverse());
       const program = historyProgramOf(batch);
       const inverted =
         program && !redoParts
@@ -2157,6 +2167,7 @@ const createHistoryPlugin = <
       );
     }
 
+    const inverse = getInverse();
     const prepared = prepareHistoryBatch(inverse, commit, effects);
 
     if (!prepared) return undefined;

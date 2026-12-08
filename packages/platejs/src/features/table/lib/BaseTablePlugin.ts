@@ -4663,6 +4663,13 @@ export const BaseTablePlugin = BaseTableSchemaPlugin.extend({
               });
             const content = contentTable(table, tx.nodes.isContent);
 
+            if (
+              content === table &&
+              compileTableGrid(table).problems.length === 0
+            ) {
+              return;
+            }
+
             // Rows and cells a pending suggestion deletes stay until it is
             // decided, so only a table whose remaining content is broken needs
             // a repair.

@@ -358,7 +358,7 @@ export const readTableSelection = (
     const { root } = location;
     const targetAt = (path: Path): Location =>
       root === undefined ? path : { offset: 0, path, root };
-    const tableEntries = location.paths.map((path) => {
+    const resolveTableForPath = (path: Path) => {
       const exact = state.nodes.get(targetAt(path), {
         match: ElementApi.isElement,
       });
@@ -366,29 +366,54 @@ export const readTableSelection = (
       if (exact?.[0].type === tableType) return exact;
 
       return state.nodes.above({ at: targetAt(path), type: tableType });
-    });
-    const firstTable = tableEntries[0];
+    };
+    const firstPath = location.paths[0];
+    const firstTable = firstPath ? resolveTableForPath(firstPath) : undefined;
 
-    if (
-      !firstTable ||
-      tableEntries.some(
-        (entry) => !entry || !PathApi.equals(entry[1], firstTable[1])
-      )
-    ) {
+    if (!firstTable) {
       return publish(null);
     }
+
     const [table, tablePath] = firstTable;
+    const tablePathLen = tablePath.length;
+
+    for (let i = 1; i < location.paths.length; i += 1) {
+      const path = location.paths[i];
+
+      if (path.length < tablePathLen) return publish(null);
+
+      let matchesPrefix = true;
+
+      for (let depth = 0; depth < tablePathLen; depth += 1) {
+        if (path[depth] !== tablePath[depth]) {
+          matchesPrefix = false;
+          break;
+        }
+      }
+      if (!matchesPrefix) return publish(null);
+
+      if (path.length > tablePathLen + 2) {
+        const entry = resolveTableForPath(path);
+
+        if (!entry || !PathApi.equals(entry[1], tablePath)) {
+          return publish(null);
+        }
+      }
+    }
+
     const context =
       createTableContext(state, tablePath, root) ??
       failInvariant('Expected value to be defined');
     const anchorsForPath = (path: Path): readonly TableGridAnchor[] => {
-      if (PathApi.equals(path, tablePath)) return context.grid.anchors;
-      const relative = path.slice(tablePath.length);
+      if (path.length === tablePathLen) return context.grid.anchors;
+      const relativeLen = path.length - tablePathLen;
 
-      if (relative.length === 1) {
-        return context.grid.anchorsByRow[relative[0]] ?? [];
+      if (relativeLen === 1) {
+        return context.grid.anchorsByRow[path[tablePathLen]] ?? [];
       }
-      const anchor = context.anchorAtPath(path.slice(0, tablePath.length + 2));
+      const anchor = context.anchorAtPath(
+        relativeLen === 2 ? path : path.slice(0, tablePathLen + 2)
+      );
 
       return anchor ? [anchor] : [];
     };
@@ -400,9 +425,10 @@ export const readTableSelection = (
       if (anchors.length === 0) return publish(null);
       anchors.forEach((anchor) => selected.add(anchor));
     }
-    const anchors = context.grid.anchors.filter((anchor) =>
-      selected.has(anchor)
-    );
+    const anchors =
+      selected.size === context.grid.anchors.length
+        ? [...context.grid.anchors]
+        : Array.from(selected).sort((left, right) => left.order - right.order);
     const anchorCandidates = anchorsForPath(location.anchorPath);
     const focusCandidates = anchorsForPath(location.focusPath);
     const anchor = anchorCandidates[0];
