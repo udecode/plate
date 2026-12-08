@@ -6,13 +6,15 @@ on:
     types: [closed]
   workflow_dispatch:
 
+permissions:
+  actions: write
+
 jobs:
   cleanup:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.event.pull_request.head.repo.full_name == github.repository
     steps:
-      - name: Check out code
-        uses: actions/checkout@v4
-
       - name: 🧹 Cleanup caches
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

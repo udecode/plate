@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 
 export const AI_COMMAND_MAX_BODY_BYTES = 64 * 1024;
+export const AI_COMMAND_BYOK_MAX_BODY_BYTES = 512 * 1024;
 export const AI_COPILOT_MAX_BODY_BYTES = 16 * 1024;
 export const AI_MAX_MESSAGES = 50;
 export const AI_MAX_PARTS_PER_MESSAGE = 20;
@@ -76,7 +77,7 @@ export function createJsonPostRequest(request: NextRequest, body: object) {
   });
 }
 
-function payloadTooLargeResponse() {
+export function payloadTooLargeResponse() {
   return NextResponse.json(
     { error: 'Request payload too large.' },
     { status: 413 }
@@ -86,7 +87,10 @@ function payloadTooLargeResponse() {
 export async function readBoundedJsonBody<T extends Record<string, unknown>>(
   request: NextRequest,
   maxBytes: number
-): Promise<{ body: T; ok: true } | { ok: false; response: NextResponse }> {
+): Promise<
+  | { body: T; byteLength: number; ok: true }
+  | { ok: false; response: NextResponse }
+> {
   const contentLengthHeader = request.headers.get('content-length');
 
   if (contentLengthHeader) {
@@ -161,7 +165,7 @@ export async function readBoundedJsonBody<T extends Record<string, unknown>>(
       };
     }
 
-    return { body: parsed as T, ok: true };
+    return { body: parsed as T, byteLength: rawBytes.byteLength, ok: true };
   } catch {
     return {
       ok: false,

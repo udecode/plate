@@ -32,6 +32,7 @@ jobs:
   release:
     name: Release and changelog
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: >-
       (github.repository == 'udecode/plate' || vars.RELEASE_VERSION_PR_TEST == 'true') && (
         (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/next') && !contains(github.event.head_commit.message, '[skip release]')) ||
@@ -349,8 +350,12 @@ jobs:
         env:
           RAW_PATH: ${{ steps.raw-notes.outputs.raw_changelog_path }}
         run: |
+          AI_WORKDIR="${RUNNER_TEMP}/ai-release-notes"
+          mkdir -p "$AI_WORKDIR"
+          cp "$RAW_PATH" "${AI_WORKDIR}/raw-changelog.md"
           PROMPT=$(sed \
-            -e "s|__RAW_CHANGELOG_PATH__|${RAW_PATH}|g" \
+            -e "s|__RAW_CHANGELOG_PATH__|${AI_WORKDIR}/raw-changelog.md|g" \
+            -e "s|^Write the final release notes to:.*|Return only the final rewritten release notes markdown in your final response. Do not write files, do not wrap the output in code fences, and do not add commentary.|" \
             .github/prompts/release-notes-rewrite.md)
           EOF_DELIM="PROMPT_EOF_$(openssl rand -hex 8)"
           echo "prompt<<${EOF_DELIM}" >> "$GITHUB_OUTPUT"
@@ -361,21 +366,60 @@ jobs:
         id: ai-notes
         if: ${{ steps.ai-prompt.outcome == 'success' }}
         continue-on-error: true
+        timeout-minutes: 5
         uses: anthropics/claude-code-action/base-action@2ff1acb3ee319fa302837dad6e17c2f36c0d98ea # v1.0.91
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.API_TOKEN_GITHUB || secrets.GITHUB_TOKEN }}
+          CLAUDE_WORKING_DIR: ${{ runner.temp }}/ai-release-notes
+          GH_TOKEN: ''
+          GITHUB_TOKEN: ''
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: ${{ steps.ai-prompt.outputs.prompt }}
-          claude_args: --max-turns 100 --allowedTools "Read Write Bash(gh pr diff*) Bash(gh pr view*)"
+          claude_args: --max-turns 5 --setting-sources user --allowedTools "Read" --disallowedTools "Write,Edit,MultiEdit,NotebookEdit,Bash,WebFetch,WebSearch"
 
       - name: ✅ Validate AI release notes
-        if: ${{ steps.ai-notes.outcome == 'success' }}
+        if: ${{ steps.ai-notes.outcome == 'success' && steps.ai-notes.outputs.conclusion == 'success' && steps.ai-notes.outputs.execution_file != '' }}
         continue-on-error: true
         env:
+          EXECUTION_FILE: ${{ steps.ai-notes.outputs.execution_file }}
           RAW_PATH: ${{ steps.raw-notes.outputs.raw_changelog_path }}
           PUBLISHED_PACKAGES: ${{ steps.changesets.outputs.published == 'true' && steps.changesets.outputs.publishedPackages || steps.beta_publish.outputs.publishedPackages }}
         run: |
+          node --input-type=module <<'EOF'
+          import { readFile, writeFile } from 'node:fs/promises';
+
+          const executionFile = process.env.EXECUTION_FILE;
+          const rawPath = process.env.RAW_PATH;
+          if (!executionFile || !rawPath) {
+            process.exit(1);
+          }
+
+          const messages = JSON.parse(await readFile(executionFile, 'utf-8'));
+          const resultMessage = Array.isArray(messages)
+            ? messages.findLast(
+                (message) =>
+                  message?.type === 'result' &&
+                  message?.subtype === 'success' &&
+                  typeof message?.result === 'string'
+              )
+            : null;
+
+          if (!resultMessage) {
+            process.exit(1);
+          }
+
+          let notes = resultMessage.result.trim();
+          const fenced = /^```(?:markdown|md)?\r?\n([\s\S]*?)\r?\n```$/.exec(notes);
+          if (fenced) {
+            notes = fenced[1].trim();
+          }
+
+          if (!notes) {
+            process.exit(1);
+          }
+
+          await writeFile(`${rawPath}.final`, `${notes}\n`, 'utf-8');
+          EOF
           node tooling/scripts/release-notes.mjs validate "$RAW_PATH" "${RAW_PATH}.final"
           if [[ -f "${RAW_PATH}.final" ]]; then
             node tooling/scripts/release-notes.mjs add-package-changelogs "${RAW_PATH}.final"
@@ -488,6 +532,7 @@ jobs:
   sync-release-artifacts:
     name: Sync registry and templates after publish
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     needs: release
     if: ${{ needs.release.result == 'success' && needs.release.outputs.published == 'true' && github.ref_name == 'main' && github.repository == 'udecode/plate' }}
     permissions:

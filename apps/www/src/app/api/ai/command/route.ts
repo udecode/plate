@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { commandDemoConfig } from '@/lib/ai-chat-demo';
 import { postWithEmulatedGateway } from '@/lib/ai-gateway-emulator';
 import {
+  AI_COMMAND_BYOK_MAX_BODY_BYTES,
   AI_COMMAND_MAX_BODY_BYTES,
   AI_MAX_MESSAGES,
   PREPAID_AI_MODEL,
@@ -11,6 +12,7 @@ import {
   createJsonPostRequest,
   isAiDisabled,
   isValidGatewayModelId,
+  payloadTooLargeResponse,
   readBoundedJsonBody,
   sanitizePrepaidMessages,
 } from '@/lib/ai-route-guard';
@@ -24,13 +26,18 @@ export const maxDuration = 15;
 export async function POST(request: NextRequest) {
   const parsed = await readBoundedJsonBody<
     AICommandRequestBody & Record<string, unknown>
-  >(request, AI_COMMAND_MAX_BODY_BYTES);
+  >(request, AI_COMMAND_BYOK_MAX_BODY_BYTES);
 
   if (!parsed.ok) {
     return parsed.response;
   }
 
-  const { body } = parsed;
+  const { body, byteLength } = parsed;
+  const userApiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
+
+  if (!userApiKey && byteLength > AI_COMMAND_MAX_BODY_BYTES) {
+    return payloadTooLargeResponse();
+  }
 
   if (Array.isArray(body.messages) && body.messages.length > AI_MAX_MESSAGES) {
     return NextResponse.json(
@@ -38,8 +45,6 @@ export async function POST(request: NextRequest) {
       { status: 400 }
     );
   }
-
-  const userApiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
 
   if (userApiKey) {
     if (isAiDisabled()) {

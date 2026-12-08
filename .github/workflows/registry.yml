@@ -31,6 +31,7 @@ jobs:
   validate-registry:
     name: Validate Registry
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: >-
       github.event_name == 'pull_request' && github.repository == 'udecode/plate' && github.base_ref != 'next' && (
         github.event.pull_request.head.repo.full_name != github.repository ||
@@ -46,6 +47,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: ♻️ Setup Node.js
         uses: actions/setup-node@v4
@@ -91,6 +93,7 @@ jobs:
   update-registry:
     name: Update Registry
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     if: ${{ github.event_name == 'push' && github.repository == 'udecode/plate' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]') }}
 
     concurrency:

@@ -257,7 +257,7 @@ export function createCopilotRateLimitController({
   storageKey?: string;
 } = {}) {
   let blockedUntil = 0;
-  let consecutive429s = 0;
+  let consecutiveBackoffs = 0;
 
   const resolveStorage = () =>
     storage === undefined ? getSessionStorage() : storage;
@@ -291,7 +291,7 @@ export function createCopilotRateLimitController({
   const isCoolingDown = () => now() < readBlockedUntil();
 
   const recordRateLimit = (response: Pick<Response, 'headers'>) => {
-    consecutive429s += 1;
+    consecutiveBackoffs += 1;
 
     const retryAfterMs = parseCopilotRetryAfterMs(
       response.headers.get('Retry-After'),
@@ -299,7 +299,7 @@ export function createCopilotRateLimitController({
     );
     const delayMs =
       retryAfterMs === null
-        ? Math.min(maxBackoffMs, baseBackoffMs * 2 ** (consecutive429s - 1))
+        ? Math.min(maxBackoffMs, baseBackoffMs * 2 ** (consecutiveBackoffs - 1))
         : Math.min(maxBackoffMs, Math.max(minRetryAfterMs, retryAfterMs));
 
     writeBlockedUntil(now() + delayMs);
@@ -308,7 +308,7 @@ export function createCopilotRateLimitController({
   };
 
   const recordSuccess = () => {
-    consecutive429s = 0;
+    consecutiveBackoffs = 0;
     writeBlockedUntil(0);
   };
 
@@ -326,7 +326,7 @@ export function createCopilotRateLimitController({
 
         const response = await (baseFetch ?? globalThis.fetch)(input, init);
 
-        if (response.status === 429) {
+        if (response.status === 429 || response.status === 503) {
           recordRateLimit(response);
           void response.body?.cancel().catch(() => {});
 

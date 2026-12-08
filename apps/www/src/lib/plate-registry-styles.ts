@@ -57,16 +57,9 @@ if (upstreamProblems.length > 0) {
   throw new Error(upstreamProblems.join('. '));
 }
 
-const BASE_DEFAULT_STYLES: Record<PlateRegistryBase, PlateRegistryStyleName> = {
-  base: 'nova',
-  radix: 'nova',
-  'ui-sdk': 'nova',
-};
-
 // shadcn keeps its pre-preset styles on Radix.
 const LEGACY_RADIX_STYLES = new Set(['default', 'new-york', 'new-york-v4']);
-
-const STYLE_SEGMENT_REGEX = /^[a-z0-9]+$/;
+const LEGACY_RADIX_STYLE: PlateRegistryStyleName = 'nova';
 
 export function servesLucideIcons(style: string) {
   return LEGACY_RADIX_STYLES.has(style);
@@ -77,7 +70,7 @@ export function getPlateRegistryStyle(style: string): {
   style: PlateRegistryStyleName;
 } | null {
   if (LEGACY_RADIX_STYLES.has(style)) {
-    return { base: 'radix', style: BASE_DEFAULT_STYLES.radix };
+    return { base: 'radix', style: LEGACY_RADIX_STYLE };
   }
 
   const base = PLATE_REGISTRY_BASES.find((name) =>
@@ -87,13 +80,14 @@ export function getPlateRegistryStyle(style: string): {
   if (!base) return null;
 
   const styleName = style.slice(base.length + 1);
+  const resolvedStyle = PLATE_REGISTRY_STYLE_NAMES.find(
+    (name) => name === styleName
+  );
 
-  if (!STYLE_SEGMENT_REGEX.test(styleName)) return null;
+  if (!resolvedStyle) return null;
 
   return {
     base,
-    style:
-      PLATE_REGISTRY_STYLE_NAMES.find((name) => name === styleName) ??
-      BASE_DEFAULT_STYLES[base],
+    style: resolvedStyle,
   };
 }
