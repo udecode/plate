@@ -50,6 +50,7 @@ export interface AudioElement extends Element {
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly url: string;
   readonly widowControl?: boolean;
@@ -74,6 +75,7 @@ export interface BlockquoteElement extends Element {
   readonly listStyle?: string;
   readonly listType?: "bulleted" | "numbered" | "task";
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly widowControl?: boolean;
 }
 
@@ -91,6 +93,7 @@ export interface CalloutElement extends Element {
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly variant?: string;
   readonly widowControl?: boolean;
 }
@@ -115,6 +118,7 @@ export interface CodeBlockElement extends Element {
   readonly listType?: "bulleted" | "numbered" | "task";
   readonly meta?: string;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly widowControl?: boolean;
 }
 
@@ -136,6 +140,7 @@ export interface ColumnGroupElement extends Element {
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly widowControl?: boolean;
 }
 
@@ -164,6 +169,7 @@ export interface DetailsElement extends Element {
   readonly listStyle?: string;
   readonly listType?: "bulleted" | "numbered" | "task";
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly widowControl?: boolean;
 }
 
@@ -179,6 +185,7 @@ export interface EquationElement extends Element {
   readonly keepWithNext?: boolean;
   readonly latex: string;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly widowControl?: boolean;
 }
 
@@ -194,6 +201,7 @@ export interface FileElement extends Element {
   readonly keepWithNext?: boolean;
   readonly name?: string;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly url: string;
   readonly widowControl?: boolean;
   readonly width?: number | string;
@@ -239,6 +247,7 @@ export interface HeadingElement extends Element {
   readonly pageBreakBefore?: boolean;
   readonly spaceAfter?: number;
   readonly spaceBefore?: number;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly widowControl?: boolean;
 }
@@ -254,6 +263,7 @@ export interface HorizontalRuleElement extends Element {
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly widowControl?: boolean;
 }
 
@@ -280,6 +290,7 @@ export interface ImageElement extends Element {
   readonly naturalHeight?: number;
   readonly naturalWidth?: number;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly title?: string;
   readonly url: string;
@@ -317,6 +328,7 @@ export interface MediaEmbedElement extends Element {
   readonly pageBreakBefore?: boolean;
   readonly provider?: string;
   readonly sourceUrl?: string;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly url: string;
   readonly widowControl?: boolean;
@@ -352,6 +364,7 @@ export interface ParagraphElement extends Element {
   readonly pageBreakBefore?: boolean;
   readonly spaceAfter?: number;
   readonly spaceBefore?: number;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly widowControl?: boolean;
 }
@@ -411,6 +424,7 @@ export interface TocElement extends Element {
   readonly keepLinesTogether?: boolean;
   readonly keepWithNext?: boolean;
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly widowControl?: boolean;
 }
 
@@ -433,6 +447,7 @@ export interface UploadElement extends Element {
   readonly listStyle?: string;
   readonly listType?: "bulleted" | "numbered" | "task";
   readonly pageBreakBefore?: boolean;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly widowControl?: boolean;
 }
@@ -450,6 +465,7 @@ export interface VideoElement extends Element {
   readonly pageBreakBefore?: boolean;
   readonly provider?: string;
   readonly sourceUrl?: string;
+  readonly tabStops?: readonly ({ readonly alignment: "center" | "left" | "right"; readonly positionPx: number; })[];
   readonly textAlign?: "center" | "end" | "justify" | "left" | "right" | "start";
   readonly url: string;
   readonly widowControl?: boolean;
