@@ -1222,7 +1222,7 @@ export const setRoot = (
 const ROOT_SWAPS = new WeakMap<
   object,
   Readonly<{
-    next: Readonly<Record<string, readonly Descendant[]>>;
+    next: WeakRef<Readonly<Record<string, readonly Descendant[]>>>;
     root: string;
     source: ChildrenSource;
   }>
@@ -1233,15 +1233,29 @@ export const withRoot = (
   root: string,
   source: ChildrenSource
 ): Readonly<Record<string, readonly Descendant[]>> => {
-  const known = ROOT_SWAPS.get(roots);
+  if (
+    Object.isFrozen(roots) &&
+    Object.hasOwn(roots, root) &&
+    rootSourceOf(roots, root) === source
+  ) {
+    return roots;
+  }
 
-  if (known?.root === root && known.source === source) return known.next;
+  const known = ROOT_SWAPS.get(roots);
+  const cached =
+    known?.root === root && known.source === source
+      ? known.next.deref()
+      : undefined;
+
+  if (cached) return cached;
 
   const next = copyRoots({}, roots) as Record<string, readonly Descendant[]>;
 
   setRoot(next, root, source);
   Object.freeze(next);
-  if (Object.isFrozen(roots)) ROOT_SWAPS.set(roots, { next, root, source });
+  if (Object.isFrozen(roots)) {
+    ROOT_SWAPS.set(roots, { next: new WeakRef(next), root, source });
+  }
 
   return next;
 };

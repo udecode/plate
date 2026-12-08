@@ -431,6 +431,68 @@ export const readElementPropertyWrites = (
   return Object.freeze(writes);
 };
 
+const createPersistentMeta = (
+  fields: ReadonlyMap<string, EditorStateField<any>>,
+  meta: Record<string, unknown> | undefined,
+  keys: readonly string[]
+) => {
+  const result: Record<string, unknown> = {};
+
+  // State codecs can be much larger than the visible document. Resolve
+  // each immutable field only if persisted metadata is actually read.
+  for (const key of keys) {
+    const field = fields.get(key);
+    const item = meta?.[key];
+    let encoded: unknown;
+    let resolved = false;
+
+    Object.defineProperty(result, key, {
+      enumerable: true,
+      get: () => {
+        if (!resolved) {
+          encoded = field
+            ? getStateFieldRuntime(field).serialize(item)
+            : cloneFrozen(item);
+          resolved = true;
+        }
+
+        return encoded;
+      },
+    });
+  }
+
+  return freezeOwnedJsonValue(result);
+};
+
+const createValueIdLookup =
+  (
+    owner: Editor,
+    roots: Readonly<Record<string, readonly Descendant[]>>,
+    lane: ReturnType<typeof getReadProjectionLane>
+  ) =>
+  (id: string) => {
+    const currentRoots = getEditorDocumentRoots(owner);
+
+    for (const root of visitRootNames(roots)) {
+      const source = rootSourceOf(roots, root);
+      const snapshotIndex =
+        snapshotIndexOf(owner, source, lane) ??
+        (currentRoots === roots ? runtimeRootIndex(owner, root) : undefined);
+
+      if (!snapshotIndex) continue;
+
+      const topology = uniqueTopologyOf(owner, snapshotIndex, source);
+      const holding = topology && topologyHolding(topology, 'id', id);
+      const first = holding?.all()[0];
+
+      if (first) {
+        return { path: first.path, root };
+      }
+    }
+
+    return null;
+  };
+
 export const createEditorDocumentValue = <V extends Value>({
   editor,
   fields,
@@ -469,37 +531,10 @@ export const createEditorDocumentValue = <V extends Value>({
   const persistentMetaKeys = Object.keys(meta ?? {}).filter(
     (key) => meta?.[key] !== undefined && savesMetaKey(fields, key)
   );
-  const hasPersistentMeta = persistentMetaKeys.length > 0;
-  const persistentMeta = hasPersistentMeta
-    ? (() => {
-        const result: Record<string, unknown> = {};
-
-        // State codecs can be much larger than the visible document. Resolve
-        // each immutable field only if persisted metadata is actually read.
-        for (const key of persistentMetaKeys) {
-          const field = fields.get(key);
-          const item = meta?.[key];
-          let encoded: unknown;
-          let resolved = false;
-
-          Object.defineProperty(result, key, {
-            enumerable: true,
-            get: () => {
-              if (!resolved) {
-                encoded = field
-                  ? getStateFieldRuntime(field).serialize(item)
-                  : cloneFrozen(item);
-                resolved = true;
-              }
-
-              return encoded;
-            },
-          });
-        }
-
-        return freezeOwnedJsonValue(result);
-      })()
-    : undefined;
+  const persistentMeta =
+    persistentMetaKeys.length > 0
+      ? createPersistentMeta(fields, meta, persistentMetaKeys)
+      : undefined;
   const value: Record<string, unknown> = {};
 
   if (Object.hasOwn(roots, MAIN_ROOT_KEY)) {
@@ -522,28 +557,10 @@ export const createEditorDocumentValue = <V extends Value>({
     const owner = getEditorRuntimeOwner(editor);
     const lane = getReadProjectionLane(owner);
 
-    registerValueIdLookup(documentValue, (id) => {
-      const currentRoots = getEditorDocumentRoots(owner);
-
-      for (const root of visitRootNames(roots)) {
-        const source = rootSourceOf(roots, root);
-        const snapshotIndex =
-          snapshotIndexOf(owner, source, lane) ??
-          (currentRoots === roots ? runtimeRootIndex(owner, root) : undefined);
-
-        if (!snapshotIndex) continue;
-
-        const topology = uniqueTopologyOf(owner, snapshotIndex, source);
-        const holding = topology && topologyHolding(topology, 'id', id);
-        const first = holding?.all()[0];
-
-        if (first) {
-          return { path: first.path, root };
-        }
-      }
-
-      return null;
-    });
+    registerValueIdLookup(
+      documentValue,
+      createValueIdLookup(owner, roots, lane)
+    );
 
     DOCUMENT_VALUES.set(roots, {
       editor,

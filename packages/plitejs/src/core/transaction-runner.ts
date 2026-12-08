@@ -5477,6 +5477,10 @@ const runEndedHandlers = (
   }
 };
 
+const readStoredRootDirectory =
+  (ownerStore: ReturnType<typeof getOwnerStore>) => () =>
+    ownerStore.rootDirectory;
+
 const createEditorUpdateDraftContext = (
   editor: Editor,
   placement: Placement | null,
@@ -5555,7 +5559,7 @@ const createEditorUpdateDraftContext = (
     slotForks: [],
     records,
     rootDirectory: {
-      initial: () => ownerStore.rootDirectory,
+      initial: readStoredRootDirectory(ownerStore),
     },
     rootIndexes: new Map(),
     roots: transactionRoots,
@@ -6174,7 +6178,20 @@ const runEditorTransactionBody = <R>(
           incrementEditorTransactionDepth(editor, depth);
           try {
             const draftValue = snapshot.builder.value as EditorDocumentValue;
-            const draftRoots = rootsOfValue(draftValue);
+            const builderChange = snapshot.builder.change;
+            const draftRoots =
+              Object.isFrozen(snapshot.roots) &&
+              snapshot.reason !== 'replace' &&
+              snapshot.deletedRoots.size === 0 &&
+              snapshot.rootIndexes.size === 0 &&
+              builderChange.createRoots.size === 0 &&
+              builderChange.deleteRoots.size === 0 &&
+              getInternalDocumentChangeEntries(builderChange).next().done ===
+                true &&
+              (lazyRootOf(draftValue, 'children') ?? draftValue.children) ===
+                rootSourceOf(snapshot.roots, MAIN_ROOT_KEY)
+                ? snapshot.roots
+                : rootsOfValue(draftValue);
             const beforeValue = Object.freeze(
               getChangeValue(snapshot.roots, snapshot.records)
             ) as EditorDocumentValue;

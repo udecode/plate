@@ -7,6 +7,7 @@ import {
 } from '../core/non-writable';
 import {
   getEditorUpdateRoot,
+  withEditorRootChildren,
   withEditorUpdateRootScope,
 } from '../core/public-state';
 import type { AnyEditor, EditorStaticApi, RootKey } from '../interfaces/editor';
@@ -187,7 +188,9 @@ export const isWritableMarkLeaf = (
     return false;
   }
 
-  const [parentNode] = editorParent(editor, path);
+  const [parentNode] = withEditorRootChildren(editor, root, () =>
+    editorParent(editor, path)
+  );
 
   if (!NodeApi.isElement(parentNode)) {
     return false;

@@ -309,7 +309,7 @@ export const replaceChildren = <
       });
       if (nextSlice.length > 0) {
         storedCopies.push(
-          ...findNewNodes(owner, nextSlice, run.path, run.index)
+          ...findNewNodes(owner, run.children, run.path, run.index)
         );
       }
       if (preserveKeys && run.removeCount > 0 && nextSlice.length > 0) {
@@ -375,7 +375,7 @@ export const replaceChildren = <
     point.path[at.length] < index + replacedChildren.length;
   const mapPointByReference = (point: Point) => {
     const target = NodeApi.get(editor, point.path);
-    const relativePath = findNodeReferencePath(children, target);
+    const relativePath = findNodeReferencePath(replacements, target);
 
     return relativePath
       ? {
@@ -398,7 +398,7 @@ export const replaceChildren = <
         {
           const mapped = selection.paths.map((path) => {
             const target = NodeApi.get(editor, path);
-            const relativePath = findNodeReferencePath(children, target);
+            const relativePath = findNodeReferencePath(replacements, target);
 
             return {
               path: relativePath
@@ -439,7 +439,7 @@ export const replaceChildren = <
         }
         const mapCell = (cellPath: Path) => {
           const target = NodeApi.get(editor, cellPath);
-          const relativePath = findNodeReferencePath(children, target);
+          const relativePath = findNodeReferencePath(replacements, target);
 
           return relativePath
             ? [...at, index + relativePath[0], ...relativePath.slice(1)]
@@ -527,7 +527,7 @@ export const replaceChildren = <
   })();
   const selectionAfter =
     newSelection === undefined ? retainedSelection : newSelection;
-  const storedCopies = findNewNodes(owner, children, at, index);
+  const storedCopies = findNewNodes(owner, replacements, at, index);
 
   const apply = () =>
     applyBuiltDocumentChange(
