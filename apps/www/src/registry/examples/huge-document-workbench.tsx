@@ -12,7 +12,6 @@ import {
   ParagraphPlugin,
   useElementSelected,
 } from 'platejs/react';
-import { VirtualizedEditorContent } from 'platejs/react/virtualized';
 import React, {
   type CSSProperties,
   type Dispatch,
@@ -567,11 +566,11 @@ export function EnginePane({
       }}
     >
       <PlateRenderConfigContext.Provider value={plateRenderConfig}>
-        {config.chunking ? (
-          <VirtualizedEditorContent placeholder="Enter some text…" spellCheck />
-        ) : (
-          <EditorContent placeholder="Enter some text…" spellCheck />
-        )}
+        <EditorContent
+          placeholder="Enter some text…"
+          spellCheck
+          virtualized={config.chunking}
+        />
       </PlateRenderConfigContext.Provider>
     </EditorRoot>
   );
@@ -706,7 +705,7 @@ export function PerformanceControls({
                 });
               }}
             />{' '}
-            Chunking enabled
+            Virtualization / chunking enabled
           </label>
         </p>
 

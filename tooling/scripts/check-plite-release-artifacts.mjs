@@ -1583,7 +1583,7 @@ export const PLATE_FACADE_DIFFS = {
   },
   'platejs/react/virtualized': {
     dropped: [],
-    rebound: ['VirtualizedEditorContent'],
+    rebound: [],
   },
   'platejs/history': {
     dropped: ['history'],
@@ -1733,7 +1733,7 @@ function createPlateRuntimeIdentityConsumerSource() {
     "releasePlateIdentityEqual(typeof releasePlateSyncReact.SyncReactPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationPlugin, 'object');",
     "releasePlateIdentityEqual(typeof releasePlateLayoutReact.PaginationContent, 'function');",
-    "releasePlateIdentityEqual(typeof releasePlateReactVirtualized.VirtualizedEditorContent, 'function');",
+    "releasePlateIdentityEqual(typeof releasePlateReactVirtualized.useGridWindow, 'function');",
     'releasePlateIdentityEqual(releasePlateRoot.definePlugin === releasePliteRoot.definePlugin, false);',
     'releasePlateIdentityEqual(releasePlateRoot.schema, releasePliteRoot.schema);',
     'releasePlateIdentityEqual(releasePlateReact.definePlugin === releasePliteReact.definePlugin, false);',

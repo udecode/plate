@@ -42,6 +42,7 @@ import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
 import {
   applyTextInsert,
+  findVirtualizedTopLevelRow,
   getDOMTextRepairInsert,
   getTextHostSelectionOffset,
   isInsideVirtualizedDOM,
@@ -750,9 +751,7 @@ export const createDOMRepairQueue = ({
           targetTextHostNodeKey !== null &&
           liveDOMTextHost.getAttribute('data-editor-node-key') ===
             targetTextHostNodeKey;
-        const targetVirtualizedRow = textHost?.closest(
-          '[data-editor-virtualized-row]'
-        );
+        const targetVirtualizedRow = findVirtualizedTopLevelRow(textHost);
         const targetVirtualizedRowStillOwnsPathlessDOMSelection =
           !!nativeInput.target &&
           !liveDOMPath &&

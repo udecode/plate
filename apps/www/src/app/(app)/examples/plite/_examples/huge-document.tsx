@@ -14,7 +14,6 @@ import {
   EditorRoot,
   useElementSelected,
 } from 'plitejs/react';
-import { VirtualizedEditorContent } from 'plitejs/react/virtualized';
 import React, {
   type CSSProperties,
   StrictMode,
@@ -206,11 +205,9 @@ const useSurfaceStatistics = (
     if (!root) return undefined;
 
     const measure = () => {
-      const mountedBlockCount =
-        renderingMode === 'virtualized'
-          ? root.querySelectorAll('[data-editor-virtualized-row]').length
-          : root.querySelectorAll(':scope > [data-editor-node="element"]')
-              .length;
+      const mountedBlockCount = root.querySelectorAll(
+        ':scope > [data-editor-node="element"]'
+      ).length;
 
       setStatistics({
         boundaryCount: root.querySelectorAll('[data-editor-viewport-boundary]')
@@ -341,29 +338,23 @@ const HugeDocumentExample = () => {
   ) : (
     <RenderConfigContext.Provider value={renderConfig}>
       <EditorRoot editor={editor} key={editorVersion}>
-        {config.renderingMode === 'virtualized' ? (
-          <VirtualizedEditorContent
-            autoFocus
-            estimatedBlockSize={config.virtualizedEstimatedBlockSize}
-            id="huge-document-editor"
-            overscan={config.virtualizedOverscan}
-            placeholder="Enter some text…"
-            ref={editableRef}
-            renderElement={Element}
-            spellCheck
-            style={editableStyle}
-          />
-        ) : (
-          <EditorContent
-            autoFocus
-            id="huge-document-editor"
-            placeholder="Enter some text…"
-            ref={editableRef}
-            renderElement={Element}
-            spellCheck
-            style={editableStyle}
-          />
-        )}
+        <EditorContent
+          autoFocus
+          id="huge-document-editor"
+          placeholder="Enter some text…"
+          ref={editableRef}
+          renderElement={Element}
+          spellCheck
+          style={editableStyle}
+          virtualized={
+            config.renderingMode === 'virtualized'
+              ? {
+                  estimatedBlockSize: config.virtualizedEstimatedBlockSize,
+                  overscan: config.virtualizedOverscan,
+                }
+              : false
+          }
+        />
       </EditorRoot>
     </RenderConfigContext.Provider>
   );

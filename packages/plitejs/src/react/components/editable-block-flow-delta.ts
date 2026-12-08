@@ -457,3 +457,46 @@ export const reconcileBlockFlowRootDelta = ({
     sawIsland,
   };
 };
+
+export const canRunRootDeltaReconcile = ({
+  forceCheckSchema,
+  forceKeys,
+  hasRevisions,
+  isProjected,
+  islandRecordsByKey,
+  leaseHeld,
+  nextDocIndex,
+  prevDocIndex,
+  prevRecordsLength,
+}: Readonly<{
+  forceCheckSchema: boolean;
+  forceKeys: ReadonlySet<NodeKey> | null;
+  hasRevisions: boolean;
+  isProjected: boolean;
+  islandRecordsByKey: ReadonlyMap<NodeKey, { dom: HTMLElement | null }>;
+  leaseHeld: boolean;
+  nextDocIndex: DocumentIndex | null;
+  prevDocIndex: DocumentIndex | null;
+  prevRecordsLength: number;
+}>): boolean => {
+  if (
+    forceCheckSchema ||
+    isProjected ||
+    leaseHeld ||
+    hasRevisions ||
+    !prevDocIndex ||
+    !nextDocIndex ||
+    prevDocIndex.size !== prevRecordsLength ||
+    prevDocIndex.size <= 1 ||
+    nextDocIndex.size <= 1 ||
+    (forceKeys && forceKeys.size > 0)
+  ) {
+    return false;
+  }
+
+  for (const rec of islandRecordsByKey.values()) {
+    if (!rec.dom) return false;
+  }
+
+  return true;
+};

@@ -74,15 +74,6 @@ export const PLITE_TO_PLATE_SYMBOL_RENAMES: Readonly<
     targetModule: 'platejs/react',
     targetName: 'useOptionalEditor',
   },
-  'plitejs/react/virtualized#VirtualizedEditable': {
-    targetModule: 'platejs/react/virtualized',
-    targetName: 'VirtualizedEditorContent',
-  },
-  'plitejs/react/virtualized#VirtualizedEditableProps': {
-    isTypeOnly: true,
-    targetModule: 'platejs/react/virtualized',
-    targetName: 'VirtualizedEditorContentProps',
-  },
 };
 
 /**
@@ -432,6 +423,19 @@ export const REMOVED_PLITE_DOM_DIAGNOSTICS: Readonly<Record<string, string>> = {
 /**
  * Removed `plitejs/history` internal type re-exports that no longer exist on public `plitejs/history` or `platejs/history`.
  */
+export const REMOVED_PLITE_VIRTUALIZED_DIAGNOSTICS: Readonly<
+  Record<string, string>
+> = {
+  VirtualizedEditable:
+    'VirtualizedEditable was retired from plitejs/react/virtualized; render <EditorContent virtualized /> from platejs/react.',
+  VirtualizedEditableProps:
+    'VirtualizedEditableProps was retired from plitejs/react/virtualized; use EditorContentProps and EditorVirtualizationOptions from platejs/react.',
+  VirtualizedEditorContent:
+    'VirtualizedEditorContent was retired from plitejs/react/virtualized; render <EditorContent virtualized /> from platejs/react.',
+  VirtualizedEditorContentProps:
+    'VirtualizedEditorContentProps was retired from plitejs/react/virtualized; use EditorContentProps and EditorVirtualizationOptions from platejs/react.',
+};
+
 export const REMOVED_PLITE_HISTORY_DIAGNOSTICS: Readonly<
   Record<string, string>
 > = {

@@ -177,9 +177,6 @@
     "packages/plitejs/src/react/render-profiler.ts": [
       "createPliteReactRenderCounter"
     ],
-    "packages/plitejs/src/react/virtualized/use-height-map-viewport.ts": [
-      "reconcileHeightMapKeys"
-    ],
     "packages/plitejs/src/sync/client/presence.ts": [
       "mapWireSelectionThroughChange"
     ],

@@ -11,6 +11,7 @@ import {
   type GridWindowMap,
   type GridWindowSnapshot,
 } from '../../core/grid-window-map';
+import { createGridViewportJumpController } from '../editable/viewport-a11y.internal';
 import {
   useClaimEditableDOMCommit,
   useClaimEditableDOMInsertionCommit,
@@ -47,7 +48,6 @@ import type {
   UseGridWindowOptions,
   UseGridWindowResult,
 } from './grid-window-types';
-import { createGridViewportJumpController } from './viewport-a11y.internal';
 
 export type {
   GridCellDOMProps,

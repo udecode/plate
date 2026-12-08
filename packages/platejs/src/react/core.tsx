@@ -85,6 +85,9 @@ export type {
   RangeAnchorStatus,
   RangeAnchorTarget,
   UseAnchorGeometryOptions,
+  EditorVirtualizationOptions,
+  HeightMapViewportRange,
+  VirtualizedViewportJumpEvent,
 } from './plite-react';
 export {
   useEditorEditableElement,

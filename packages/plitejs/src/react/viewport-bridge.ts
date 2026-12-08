@@ -15,7 +15,7 @@ import type {
 import type { EditableViewportPlan } from './viewport-plan';
 
 /**
- * Configuration published by `<VirtualizedEditorContent />` when composed
+ * Configuration published by `<EditorContent virtualized />` when composed
  * inside `<PaginationSurface />` so both share one `HeightMap` and one
  * `EditableViewportPlan` without remounting `[data-editor="true"]`.
  */
@@ -32,7 +32,7 @@ export type PaginationViewportBridge = Readonly<{
   editor: Editor;
   /** Active paged viewport plan supplied by `PaginationSurface` when enabled and composed with a virtualized child. */
   pagedViewportPlan: EditableViewportPlan | null;
-  /** Register or update a composed `<VirtualizedEditorContent />` child. */
+  /** Register or update a composed `<EditorContent virtualized />` child. */
   registerVirtualizedChild: (
     config: VirtualizedPaginationChildConfig | null
   ) => void;
@@ -41,7 +41,7 @@ export type PaginationViewportBridge = Readonly<{
 
 /**
  * Isolated internal context bridging `<PaginationSurface>` and a directly
- * composed `<VirtualizedEditorContent>`. Always reset to `null` inside
+ * composed `<EditorContent virtualized />`. Always reset to `null` inside
  * `EditableInner` and never provided around `renderHeader`/`renderFooter`/`renderPage`.
  */
 export const PaginationViewportBridgeContext =

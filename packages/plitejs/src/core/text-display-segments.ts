@@ -1,8 +1,10 @@
+/** Half-open character span (`[start, end)`) within a text node used as input to text segmentation. */
 export type TextSegmentSlice = Readonly<{
   end: number;
   start: number;
 }>;
 
+/** Contiguous text segment produced by partitioning a text string across overlapping slices. */
 export type TextSegment<TSlice extends TextSegmentSlice = TextSegmentSlice> =
   Readonly<{
     active: readonly TSlice[];
@@ -12,6 +14,7 @@ export type TextSegment<TSlice extends TextSegmentSlice = TextSegmentSlice> =
     text: string;
   }>;
 
+/** Optional boundary, windowing, and identity callbacks for text segmentation. */
 export type TextSegmentOptions<
   TSlice extends TextSegmentSlice = TextSegmentSlice,
 > = Readonly<{
@@ -21,6 +24,7 @@ export type TextSegmentOptions<
   windowStart?: number;
 }>;
 
+/** Result of segmenting text, including the ordered segments and boundary visit count. */
 export type TextSegmentPlan<
   TSlice extends TextSegmentSlice = TextSegmentSlice,
 > = Readonly<{

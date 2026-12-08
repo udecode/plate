@@ -98,10 +98,10 @@ const LogButton = () => {
 
 ### DOM mounting
 
-`EditorContent` mounts the complete document. Start there and measure the actual
-interaction and memory budget. When DOM size is the proven limit, use
-[`VirtualizedEditorContent`](../libraries/plite-react/virtualized-rendering)
-from `plitejs/react/virtualized` to opt into top-level viewport mounting.
+`EditorContent` mounts the complete document by default. Start there and measure the actual
+interaction and memory budget. When DOM size is the proven limit, pass
+[`virtualized`](../libraries/plite-react/virtualized-rendering)
+on `EditorContent` to opt into top-level viewport mounting.
 
 Virtualization removes offscreen content from native browser find,
 accessibility traversal, print output, and third-party DOM integrations. Keep a

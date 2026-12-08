@@ -39,14 +39,12 @@ import {
   usePluginStore,
   type Editor,
 } from 'platejs/react';
-import { VirtualizedEditorContent } from 'platejs/react/virtualized';
 import {
   createEditor as createPliteEditor,
   EditorContent as PliteEditable,
   type Editor as RuntimeEditor,
   EditorRoot as RuntimeEditorRoot,
 } from 'plitejs/react';
-import { VirtualizedEditorContent as VirtualizedEditable } from 'plitejs/react/virtualized';
 import * as React from 'react';
 // oxlint-disable-next-line react-doctor/no-flush-sync -- perf harness commits inside rAF to measure mount-to-paint synchronously
 import { flushSync } from 'react-dom';
@@ -1827,22 +1825,16 @@ function createFanoutParagraph(index: number): Descendant {
 const BenchmarkPliteEditable = ({
   config,
   ...props
-}: React.ComponentProps<typeof PliteEditable> & { config: BenchmarkConfig }) =>
-  config.chunking ? (
-    <VirtualizedEditable {...props} />
-  ) : (
-    <PliteEditable {...props} />
-  );
+}: React.ComponentProps<typeof PliteEditable> & {
+  config: BenchmarkConfig;
+}) => <PliteEditable {...props} virtualized={config.chunking} />;
 
 const BenchmarkPlateContent = ({
   config,
   ...props
-}: React.ComponentProps<typeof EditorContent> & { config: BenchmarkConfig }) =>
-  config.chunking ? (
-    <VirtualizedEditorContent {...props} />
-  ) : (
-    <EditorContent {...props} />
-  );
+}: React.ComponentProps<typeof EditorContent> & {
+  config: BenchmarkConfig;
+}) => <EditorContent {...props} virtualized={config.chunking} />;
 
 type BenchmarkStorePluginState = {
   enabled: boolean;
@@ -1927,10 +1919,8 @@ function inspectContainerDom({
   const editable = container?.querySelector<HTMLElement>(
     '[contenteditable="true"]'
   );
-  const virtualizedViewport = editable?.querySelector<HTMLElement>(
-    '[data-editor-virtualized-viewport="true"]'
-  );
-  const isVirtualized = Boolean(virtualizedViewport);
+  const isVirtualized =
+    editable?.getAttribute('data-editor-virtualized') === 'true';
 
   let mountedDomBlocks = 0;
   let firstBlockDomText = '';
@@ -1946,13 +1936,13 @@ function inspectContainerDom({
       );
     } else if (isVirtualized) {
       const rows = editable.querySelectorAll(
-        '[data-editor-virtualized-row="true"]'
+        ':scope > [data-editor-node="element"]'
       );
 
       mountedDomBlocks = rows.length;
       const firstRow =
         editable.querySelector(
-          '[data-editor-virtualized-row="true"][data-index="0"]'
+          ':scope > [data-editor-node="element"][data-index="0"]'
         ) ?? rows[0];
 
       firstBlockDomText = (firstRow?.textContent ?? '').replace(

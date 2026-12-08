@@ -47,6 +47,7 @@ type HeightMapBlock = Readonly<{
   top: number;
 }>;
 
+/** Visible top-level block index range and leading/trailing spacer heights reported by a virtualized viewport. */
 export type HeightMapViewportRange = Readonly<{
   bottomSpacerHeight: number;
   endIndex: number;
@@ -1680,7 +1681,12 @@ const createSparseUniformHeightMap = (
 
 export const batchSetHeightMapMeasured = (
   map: HeightMap,
-  updates: ReadonlyArray<{ height: number; index: number; key: NodeKey }>
+  updates: ReadonlyArray<{
+    collapsedMarginTop?: number;
+    height: number;
+    index: number;
+    key: NodeKey;
+  }>
 ): HeightMap => {
   const uLen = updates.length;
 
@@ -1692,7 +1698,12 @@ export const batchSetHeightMapMeasured = (
     let nextMap = map;
 
     for (const u of updates) {
-      nextMap = nextMap.setMeasured(u.index, u.key, { height: u.height });
+      nextMap = nextMap.setMeasured(u.index, u.key, {
+        ...(u.collapsedMarginTop !== undefined
+          ? { collapsedMarginTop: u.collapsedMarginTop }
+          : {}),
+        height: u.height,
+      });
     }
 
     return nextMap;
@@ -1709,14 +1720,23 @@ export const batchSetHeightMapMeasured = (
   const kCount = overrideIndices.length;
 
   // Deduplicate and sort valid updates by index (last write wins for duplicate indexes).
-  const byIndex = new Map<number, number>();
+  const byIndex = new Map<
+    number,
+    { collapsedMarginTop?: number; height: number }
+  >();
 
   for (const u of updates) {
     const idx = u.index;
 
     if (!Number.isInteger(idx) || idx < 0 || idx >= count) continue;
     if (keys[idx] !== u.key) continue;
-    byIndex.set(idx, normalizeNonNegative(u.height, 0));
+    byIndex.set(idx, {
+      collapsedMarginTop:
+        u.collapsedMarginTop !== undefined
+          ? normalizeFinite(u.collapsedMarginTop, 0)
+          : undefined,
+      height: normalizeNonNegative(u.height, 0),
+    });
   }
 
   if (byIndex.size === 0) return map;
@@ -1724,17 +1744,27 @@ export const batchSetHeightMapMeasured = (
   const sortedIndexes = Array.from(byIndex.keys()).sort((a, b) => a - b);
   const sLen = sortedIndexes.length;
 
-  // Fast check: if every target override already has measured === true and identical height, bail out.
+  // Fast check: if every target override already has measured === true and identical geometry, bail out.
   let anyChanged = false;
 
   for (const idx of sortedIndexes) {
-    const nextHeight = byIndex.get(idx) ?? 0;
+    const next = byIndex.get(idx);
+
+    if (!next) continue;
     const pos = kCount === 0 ? 0 : lowerBoundNumber(overrideIndices, idx);
 
     if (pos < kCount && overrideIndices[pos] === idx) {
       const existing = overrideEntries[pos];
+      const nextMargin =
+        next.collapsedMarginTop === undefined
+          ? existing.collapsedMarginTop
+          : next.collapsedMarginTop;
 
-      if (!existing.measured || existing.height !== nextHeight) {
+      if (
+        !existing.measured ||
+        existing.height !== next.height ||
+        existing.collapsedMarginTop !== nextMargin
+      ) {
         anyChanged = true;
         break;
       }
@@ -1761,14 +1791,22 @@ export const batchSetHeightMapMeasured = (
       oi += 1;
     } else if (oIdx === sIdx) {
       const existing = overrideEntries[oi];
-      const nextHeight = byIndex.get(sIdx) ?? 0;
+      const next = byIndex.get(sIdx);
+      const nextHeight = next?.height ?? 0;
+      const nextMargin =
+        next?.collapsedMarginTop === undefined
+          ? existing.collapsedMarginTop
+          : next.collapsedMarginTop;
 
       nextIndices.push(oIdx);
       nextEntries.push(
-        existing.measured && existing.height === nextHeight
+        existing.measured &&
+          existing.height === nextHeight &&
+          existing.collapsedMarginTop === nextMargin
           ? existing
           : Object.freeze({
               ...existing,
+              collapsedMarginTop: nextMargin,
               estimatedHeight: null,
               height: nextHeight,
               measured: true,
@@ -1777,13 +1815,15 @@ export const batchSetHeightMapMeasured = (
       oi += 1;
       si += 1;
     } else {
-      const nextHeight = byIndex.get(sIdx) ?? 0;
+      const next = byIndex.get(sIdx);
+      const nextHeight = next?.height ?? 0;
+      const nextMargin = next?.collapsedMarginTop ?? 0;
 
       nextIndices.push(sIdx);
       nextEntries.push(
         Object.freeze({
           blockHash: '',
-          collapsedMarginTop: 0,
+          collapsedMarginTop: nextMargin,
           estimatedHeight: null,
           flowFlags: 0,
           height: nextHeight,
@@ -1804,13 +1844,15 @@ export const batchSetHeightMapMeasured = (
 
   while (si < sLen) {
     const sIdx = sortedIndexes[si];
-    const nextHeight = byIndex.get(sIdx) ?? 0;
+    const next = byIndex.get(sIdx);
+    const nextHeight = next?.height ?? 0;
+    const nextMargin = next?.collapsedMarginTop ?? 0;
 
     nextIndices.push(sIdx);
     nextEntries.push(
       Object.freeze({
         blockHash: '',
-        collapsedMarginTop: 0,
+        collapsedMarginTop: nextMargin,
         estimatedHeight: null,
         flowFlags: 0,
         height: nextHeight,

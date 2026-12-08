@@ -355,6 +355,7 @@ export const EditableDOMRoot = (
     children?: React.ReactNode;
     deferNativeTextInputRepair?: boolean;
     effectiveRole?: string | null;
+    isFlowVirtualized?: boolean;
     viewportRuntime?: EditableViewportRuntime | null;
     ignoreBlankEditableRootClicks?: boolean;
     nodeSelectionFocus?: NodeSelectionFocus;
@@ -382,6 +383,7 @@ export const EditableDOMRoot = (
     children: customChildren,
     deferNativeTextInputRepair = false,
     effectiveRole: precomputedEffectiveRole,
+    isFlowVirtualized = false,
     viewportRuntime = null,
     ignoreBlankEditableRootClicks = false,
     nodeSelectionFocus,
@@ -691,6 +693,7 @@ export const EditableDOMRoot = (
               data-editor
               data-editor-node="value"
               data-editor-root={editorRoot}
+              data-editor-virtualized={isFlowVirtualized ? 'true' : undefined}
               {...ownedEventBindings}
               // Keep server markup and the first client render identical. Once
               // hydration completes, mounted-root facts can disable replacement

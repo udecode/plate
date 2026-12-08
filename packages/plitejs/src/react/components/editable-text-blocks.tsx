@@ -96,6 +96,10 @@ import {
   readRuntimeNode,
 } from '../editable/runtime-live-state';
 import { resolveViewBoundaryDOMPoint } from '../editable/selection-projected-dom';
+import {
+  type EditorVirtualizationOptions,
+  useEditorVirtualization,
+} from '../editable/use-editor-virtualization';
 import type { ExternalTextOptions } from '../external-text';
 import {
   useEditableDOMRuntime,
@@ -191,7 +195,6 @@ import {
   EditableTextFlow,
   type EditableTextFlowEntry,
 } from './editable-text-flow';
-import { EditableVirtualizedBlockFlow } from './editable-virtualized-block-flow';
 import { SurfaceRoot } from './plite';
 import { EditorElement } from './plite-element';
 import { EditorSpacer } from './plite-spacer';
@@ -1073,6 +1076,12 @@ export type EditorContentProps<
   ) => void;
   spellCheck?: TextareaHTMLAttributes<HTMLDivElement>['spellCheck'];
   style?: CSSProperties;
+  /**
+   * Enable top-level viewport virtualization for large documents.
+   * Defaults to `false`. Pass `true` for default options (`threshold: 0`,
+   * `estimatedBlockSize: 32`, `overscan: 2`) or an options object.
+   */
+  virtualized?: boolean | EditorVirtualizationOptions;
 } & EditableDOMHandlers<
   Omit<
     TextareaHTMLAttributes<HTMLDivElement>,
@@ -1414,6 +1423,7 @@ const useFastDescendantBinding = ({
 
 type EditableDescendantNodeProps<TElement extends ElementNode> = {
   hasParentElementContext?: boolean;
+  measureElement?: (element: HTMLElement | null) => void;
   placeholder?: ReactNode;
   placeholderRef?: React.RefCallback<HTMLElement>;
   renderElement?: RenderElementRenderer<TElement>;
@@ -1423,6 +1433,7 @@ type EditableDescendantNodeProps<TElement extends ElementNode> = {
   renderVoid?: RenderVoidRenderer<TElement>;
   nodeKey: NodeKey;
   renderChildrenOverride?: (from?: number, to?: number) => ReactNode;
+  topLevelIndex?: number;
 };
 
 const EditableFallbackElementContext = ({
@@ -1483,6 +1494,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
   renderPlaceholder,
   renderText,
   renderVoid,
+  topLevelIndex,
   usesElementFactory,
 }: EditableDescendantNodeProps<TElement> & {
   bindNodeRef: React.RefCallback<HTMLElement>;
@@ -1567,6 +1579,7 @@ const renderEditableDescendantNodeBody = <TElement extends ElementNode>({
     'data-editor-node': 'element' as const,
     'data-editor-node-key': nodeKeyDOMValue,
     'data-editor-void': voidNode ? (true as const) : undefined,
+    ...(topLevelIndex !== undefined ? { 'data-index': topLevelIndex } : {}),
     dir: direction,
     ref: bindNodeRef,
   };
@@ -2167,10 +2180,18 @@ const useEditableDescendantNodeFast = <TElement extends ElementNode>(
     node,
     null
   );
+  const { measureElement } = props;
+  const combinedNodeRef = React.useCallback(
+    (el: HTMLElement | null) => {
+      bindNodeRef(el);
+      measureElement?.(el);
+    },
+    [bindNodeRef, measureElement]
+  );
 
   return renderEditableDescendantNodeBody({
     ...props,
-    bindNodeRef,
+    bindNodeRef: measureElement ? combinedNodeRef : bindNodeRef,
     binding,
     canRenderImperativeTextFlow,
     containerBlockIndex: structural.containerBlockIndex,
@@ -2249,13 +2270,13 @@ const EditableCoverageMaterializer = ({
   return null;
 };
 
-export const EditableInner = <TElement extends ElementNode = ElementNode>({
+const EditableInner = <TElement extends ElementNode = ElementNode>({
   autoFocus,
   className,
   disableDefaultStyles = false,
   id,
   ignoreBlankEditableRootClicks = false,
-  onComposingTopLevelKeyChange,
+  onComposingTopLevelKeyChange: onComposingTopLevelKeyChangeProp,
   onHistoryReplay,
   onDropResult,
   onPasteResult,
@@ -2272,7 +2293,8 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   spellCheck,
   style,
   nodeSelectionFocus,
-  viewportPlan = null,
+  viewportPlan: viewportPlanProp,
+  virtualized = false,
   ...callerProps
 }: EditorContentProps<TElement> & {
   nodeSelectionFocus?: NodeSelectionFocus;
@@ -2285,6 +2307,52 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   );
   const inheritedReadOnly = useInheritedReadOnly();
   const effectiveReadOnly = readOnly || inheritedReadOnly;
+  const topLevelNodeKeys = useRootNodeKeys();
+  const inactiveSelectionEditableRef = React.useRef<HTMLDivElement | null>(
+    null
+  );
+  const [virtualizedRootElement, setVirtualizedRootElement] =
+    React.useState<HTMLDivElement | null>(null);
+  const hasActiveCompositionLease = Boolean(
+    getMountedEditableDOMRuntime(editor)?.compositionLease?.held
+  );
+  const {
+    isConfigured: virtualizationConfigured,
+    onComposingTopLevelKeyChange: virtualizationOnComposingTopLevelKeyChange,
+    viewportPlan: virtualizationViewportPlan,
+  } = useEditorVirtualization({
+    editableRoot,
+    editor,
+    hasActiveCompositionLease,
+    rootElement: virtualizedRootElement,
+    topLevelNodeKeys,
+    virtualized: viewportPlanProp !== undefined ? false : virtualized,
+  });
+  const viewportPlan =
+    viewportPlanProp !== undefined
+      ? viewportPlanProp
+      : virtualizationViewportPlan;
+  const effectiveOnComposingTopLevelKeyChange =
+    onComposingTopLevelKeyChangeProp ??
+    virtualizationOnComposingTopLevelKeyChange;
+  const virtualizationConfiguredRef = React.useRef(virtualizationConfigured);
+
+  React.useInsertionEffect(() => {
+    virtualizationConfiguredRef.current = virtualizationConfigured;
+  }, [virtualizationConfigured]);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!virtualizationConfigured) return;
+
+    const currentRoot = inactiveSelectionEditableRef.current;
+
+    if (currentRoot) {
+      setVirtualizedRootElement((prev) =>
+        prev === currentRoot ? prev : currentRoot
+      );
+    }
+  }, [virtualizationConfigured]);
+
   const inactiveSelectionStore = React.useMemo(
     () => createPliteInactiveSelectionStore(editor),
     [editor]
@@ -2318,9 +2386,6 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   useRegisterPliteDecorationSource(inactiveSelectionDecorationSource);
   useRegisterPliteDecorationSource(gridSelectionDecorationSource);
   useRegisterPliteDecorationSource(multiRangeSelectionDecorationSource);
-  const inactiveSelectionEditableRef = React.useRef<HTMLDivElement | null>(
-    null
-  );
   const ownerHandlers = useStableOwnerHandlers(callerProps);
   const bindViewHandlers = React.useMemo(
     () => createViewHandlerBinder({ editor }),
@@ -2365,24 +2430,24 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     React.CompositionEventHandler<HTMLDivElement>
   >(
     (event) => {
-      if (!effectiveReadOnly && onComposingTopLevelKeyChange) {
+      if (!effectiveReadOnly && effectiveOnComposingTopLevelKeyChange) {
         const nextKey = resolveComposingTopLevelKey(event.target);
 
         composingTopLevelKeyRef.current = nextKey;
-        onComposingTopLevelKeyChange(nextKey);
+        effectiveOnComposingTopLevelKeyChange(nextKey);
       }
       onCompositionStartCapture?.(event);
     },
     [
+      effectiveOnComposingTopLevelKeyChange,
       effectiveReadOnly,
-      onComposingTopLevelKeyChange,
       onCompositionStartCapture,
       resolveComposingTopLevelKey,
     ]
   );
   const handleComposingChange = React.useCallback(
     (composing: boolean) => {
-      if (!onComposingTopLevelKeyChange) return;
+      if (!effectiveOnComposingTopLevelKeyChange) return;
 
       if (composing) {
         wasComposingRef.current = true;
@@ -2390,7 +2455,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
           const nextKey = resolveComposingTopLevelKey(null);
 
           composingTopLevelKeyRef.current = nextKey;
-          onComposingTopLevelKeyChange(nextKey);
+          effectiveOnComposingTopLevelKeyChange(nextKey);
         }
         return;
       }
@@ -2398,10 +2463,10 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       if (wasComposingRef.current || composingTopLevelKeyRef.current !== null) {
         wasComposingRef.current = false;
         composingTopLevelKeyRef.current = null;
-        onComposingTopLevelKeyChange(null);
+        effectiveOnComposingTopLevelKeyChange(null);
       }
     },
-    [onComposingTopLevelKeyChange, resolveComposingTopLevelKey]
+    [effectiveOnComposingTopLevelKeyChange, resolveComposingTopLevelKey]
   );
   const placeholderResizeObserverRef = React.useRef<ResizeObserver | null>(
     null
@@ -2412,7 +2477,6 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     placeholderElement: HTMLElement;
   } | null>(null);
   const selectedViewportPaths = useSelectionPaths(viewportPlan != null);
-  const topLevelNodeKeys = useRootNodeKeys();
   const nativeFlowRootChangeRef = React.useRef<
     ((node: HTMLDivElement | null) => void) | null
   >(null);
@@ -2426,6 +2490,9 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     (node: HTMLDivElement | null) => {
       inactiveSelectionEditableRef.current = node;
       nativeFlowRootChangeRef.current?.(node);
+      if (virtualizationConfiguredRef.current) {
+        setVirtualizedRootElement((prev) => (prev === node ? prev : node));
+      }
 
       if (typeof forwardedRef === 'function') {
         forwardedRef(node);
@@ -2652,9 +2719,14 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
     () => indexContainerBlockDecorations(rootBlockDecorations),
     [rootBlockDecorations]
   );
-  const descendant = (nodeKey: NodeKey) => (
+  const descendant = (
+    nodeKey: NodeKey,
+    topLevelIndex?: number,
+    measureElement?: (element: HTMLElement | null) => void
+  ) => (
     <EditableDescendantNodeInEnv
       key={nodeKey}
+      measureElement={measureElement}
       nodeKey={nodeKey}
       placeholder={placeholderValue}
       placeholderRef={placeholderRef}
@@ -2663,9 +2735,14 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       renderPlaceholder={renderPlaceholder}
       renderText={renderText}
       renderVoid={renderVoid}
+      topLevelIndex={topLevelIndex}
     />
   );
-  const renderRootNodeUnitItems = (nodeKey: NodeKey): ReactNode[] => {
+  const renderRootNodeUnitItems = (
+    nodeKey: NodeKey,
+    topLevelIndex?: number,
+    measureElement?: (element: HTMLElement | null) => void
+  ): ReactNode[] => {
     const rootLease = getMountedEditableDOMRuntime(editor)?.compositionLease;
     const isComposingBlock = Boolean(rootLease?.keepsDrawn(nodeKey));
 
@@ -2691,7 +2768,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       !widgets ||
       (widgets.before.length === 0 && widgets.after.length === 0)
     ) {
-      return [descendant(nodeKey)];
+      return [descendant(nodeKey, topLevelIndex, measureElement)];
     }
 
     const items: ReactNode[] = [];
@@ -2701,7 +2778,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
         <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />
       );
     }
-    items.push(descendant(nodeKey));
+    items.push(descendant(nodeKey, topLevelIndex, measureElement));
     for (const widget of widgets.after) {
       items.push(
         <BlockWidgetHost key={`bw:${widget.identity}`} widget={widget} />
@@ -2790,12 +2867,12 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   const handleNativeBlockFlowFallback = React.useCallback(() => {
     setFallbackScope(nativeScope);
   }, [nativeScope]);
-  const [activeNativeMode, setActiveNativeMode] = React.useState<
-    'flat' | 'virtualized' | null
-  >(null);
-  const hasActiveCompositionLease = Boolean(
-    getMountedEditableDOMRuntime(editor)?.compositionLease?.held
-  );
+  const [activeNativeMode, setActiveNativeMode] =
+    React.useState<boolean>(false);
+  const supportsBlockFlowViewport =
+    !viewportPlan ||
+    viewportPlan.coordinateSpace === 'flow' ||
+    viewportPlan.coordinateSpace === 'paged';
   const baseCanUseNativeBlockFlow =
     hydrated &&
     !mountedFromSSR &&
@@ -2809,124 +2886,74 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       renderText,
       renderVoid,
     });
-  const eligibleFlatNative =
+  const eligibleNativeBlockFlow =
     baseCanUseNativeBlockFlow &&
-    !viewportPlan &&
+    supportsBlockFlowViewport &&
     rootBlockIndex.foldByStartKey.size === 0 &&
     !hasStructuralDecorations;
-  const eligibleVirtualizedNative =
-    baseCanUseNativeBlockFlow &&
-    viewportPlan?.coordinateSpace === 'flow' &&
-    rootBlockIndex.foldByStartKey.size === 0 &&
-    !hasStructuralDecorations &&
-    !rootBlockIndex.hasAny;
   const useNativeBlockFlow = hasActiveCompositionLease
-    ? activeNativeMode === 'flat' && baseCanUseNativeBlockFlow && !viewportPlan
-    : eligibleFlatNative;
-  const useNativeVirtualizedBlockFlow = hasActiveCompositionLease
-    ? activeNativeMode === 'virtualized' &&
-      baseCanUseNativeBlockFlow &&
-      viewportPlan?.coordinateSpace === 'flow'
-    : eligibleVirtualizedNative;
-  const resolvedNativeMode: 'flat' | 'virtualized' | null = useNativeBlockFlow
-    ? 'flat'
-    : useNativeVirtualizedBlockFlow
-      ? 'virtualized'
-      : null;
+    ? activeNativeMode && baseCanUseNativeBlockFlow && supportsBlockFlowViewport
+    : eligibleNativeBlockFlow;
 
   useIsomorphicLayoutEffect(() => {
     setActiveNativeMode((prev) =>
-      prev === resolvedNativeMode ? prev : resolvedNativeMode
+      prev === useNativeBlockFlow ? prev : useNativeBlockFlow
     );
-  }, [resolvedNativeMode]);
+  }, [useNativeBlockFlow]);
 
   const effectiveRole = resolveEffectiveRole(callerProps.role);
   const virtualizedFlowItemRole = resolveVirtualizedFlowItemRole(effectiveRole);
   const totalTopLevelCount = topLevelNodeKeys.length;
+  const renderReactBlock = React.useCallback(
+    (nodeKey: NodeKey) => (
+      <EditableDescendantNodeInEnv
+        key={nodeKey}
+        nodeKey={nodeKey}
+        placeholder={placeholderValue}
+        placeholderRef={placeholderRef}
+        renderElement={renderElement}
+        renderLeaf={renderLeaf}
+        renderPlaceholder={renderPlaceholder}
+        renderText={renderText}
+        renderVoid={renderVoid}
+      />
+    ),
+    [
+      placeholderRef,
+      placeholderValue,
+      renderElement,
+      renderLeaf,
+      renderPlaceholder,
+      renderText,
+      renderVoid,
+    ]
+  );
 
   const renderedNodes = useNativeBlockFlow ? (
     <EditableBlockFlow
       editableRootRef={inactiveSelectionEditableRef}
+      foldedContinuationKeys={rootBlockIndex.foldedContinuationKeys}
+      itemRole={virtualizedFlowItemRole}
       onFallbackToReact={handleNativeBlockFlowFallback}
+      placeholderActive={Boolean(placeholderValue)}
       registerRootChange={registerNativeFlowRootChange}
       renderElement={renderElement}
       renderLeaf={renderLeaf}
-      renderReactBlock={descendant}
+      renderReactBlock={renderReactBlock}
       renderText={renderText}
       rootBlockWidgets={rootBlockIndex.widgetsByTargetKey}
-    />
-  ) : useNativeVirtualizedBlockFlow && viewportPlan ? (
-    <EditableVirtualizedBlockFlow
-      foldedContinuationKeys={rootBlockIndex.foldedContinuationKeys}
-      itemRole={virtualizedFlowItemRole}
-      missingBoundaries={missingBoundaries}
-      offscreenLeadingFolds={offscreenLeadingFolds.map((fold) => (
-        <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
-      ))}
-      onFallbackToReact={handleNativeBlockFlowFallback}
-      renderElement={renderElement}
-      renderLeaf={renderLeaf}
-      renderReactBlock={descendant}
-      renderText={renderText}
       viewportPlan={viewportPlan}
     />
   ) : viewportPlan ? (
-    viewportPlan.coordinateSpace === 'flow' ? (
-      <div
-        data-editor-virtualized-viewport="true"
-        role={virtualizedFlowItemRole !== null ? 'presentation' : undefined}
-        style={{
-          height: viewportPlan.totalSize,
-          position: 'relative',
-          width: '100%',
-        }}
-      >
-        {missingBoundaries}
-        {offscreenLeadingFolds.map((fold) => (
-          <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
-        ))}
-        {viewportPlan.items.map((item) => {
-          if (rootBlockIndex.foldedContinuationKeys.has(item.nodeKey)) {
-            return null;
-          }
-
-          return (
-            <div
-              aria-posinset={
-                virtualizedFlowItemRole !== null ? item.index + 1 : undefined
-              }
-              aria-setsize={
-                virtualizedFlowItemRole !== null
-                  ? totalTopLevelCount
-                  : undefined
-              }
-              data-index={item.index}
-              data-editor-virtualized-row="true"
-              key={item.nodeKey}
-              ref={viewportPlan.measureElement}
-              role={virtualizedFlowItemRole ?? undefined}
-              style={{
-                left: 0,
-                pointerEvents: 'auto',
-                position: 'absolute',
-                top: 0,
-                transform: `translateY(${item.start}px)`,
-                width: '100%',
-              }}
-            >
-              {renderRootNodeUnitItems(item.nodeKey)}
-            </div>
-          );
-        })}
-      </div>
-    ) : viewportPlan.coordinateSpace === 'paged' ? (
+    viewportPlan.coordinateSpace === 'flow' ||
+    viewportPlan.coordinateSpace === 'paged' ? (
       (() => {
-        const pagedChildren: ReactNode[] = [];
+        const flowChildren: ReactNode[] = [];
         let missingIndex = 0;
         let itemIndex = 0;
 
         for (const fold of offscreenLeadingFolds) {
-          pagedChildren.push(
+          flowChildren.push(
             <BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />
           );
         }
@@ -2939,7 +2966,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
           const item = viewportPlan.items[itemIndex];
 
           if (range && (!item || range.startIndex < item.index)) {
-            pagedChildren.push(
+            flowChildren.push(
               <EditableViewportBoundary
                 anchorNodeKey={range.anchorNodeKey}
                 boundaryId={range.boundaryId}
@@ -2953,13 +2980,35 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             missingIndex += 1;
           } else if (item) {
             if (!rootBlockIndex.foldedContinuationKeys.has(item.nodeKey)) {
-              pagedChildren.push(...renderRootNodeUnitItems(item.nodeKey));
+              if (virtualizedFlowItemRole !== null) {
+                flowChildren.push(
+                  <div
+                    aria-posinset={item.index + 1}
+                    aria-setsize={totalTopLevelCount}
+                    data-editor-virtualized-item-key={item.nodeKey}
+                    data-index={item.index}
+                    key={item.nodeKey}
+                    ref={viewportPlan.measureElement}
+                    role={virtualizedFlowItemRole}
+                  >
+                    {renderRootNodeUnitItems(item.nodeKey)}
+                  </div>
+                );
+              } else {
+                flowChildren.push(
+                  ...renderRootNodeUnitItems(
+                    item.nodeKey,
+                    item.index,
+                    viewportPlan.measureElement
+                  )
+                );
+              }
             }
             itemIndex += 1;
           }
         }
 
-        return pagedChildren;
+        return flowChildren;
       })()
     ) : (
       <>
@@ -2972,10 +3021,22 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
         )}
       </>
     )
+  ) : virtualizedFlowItemRole !== null ? (
+    topLevelNodeKeys.map((nodeKey, index) => (
+      <div
+        aria-posinset={index + 1}
+        aria-setsize={totalTopLevelCount}
+        data-editor-virtualized-item-key={nodeKey}
+        key={nodeKey}
+        role={virtualizedFlowItemRole}
+      >
+        {renderRootNodeUnitItems(nodeKey)}
+      </div>
+    ))
   ) : rootBlockIndex.hasAny ? (
     topLevelNodeKeys.flatMap((nodeKey) => renderRootNodeUnitItems(nodeKey))
   ) : (
-    topLevelNodeKeys.map(descendant)
+    topLevelNodeKeys.map((nodeKey) => descendant(nodeKey))
   );
 
   const viewportRuntime = React.useMemo(
@@ -3007,6 +3068,7 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             deferNativeTextInputRepair={viewportPlan != null}
             disableDefaultStyles={disableDefaultStyles}
             effectiveRole={effectiveRole}
+            isFlowVirtualized={viewportPlan?.coordinateSpace === 'flow'}
             viewportRuntime={viewportRuntime}
             id={id}
             ignoreBlankEditableRootClicks={ignoreBlankEditableRootClicks}
@@ -3014,7 +3076,9 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
             onBeforeInput={onBeforeInput}
             onBlurCapture={handleBlurCapture}
             onComposingChange={
-              onComposingTopLevelKeyChange ? handleComposingChange : undefined
+              effectiveOnComposingTopLevelKeyChange
+                ? handleComposingChange
+                : undefined
             }
             onCompositionStartCapture={handleCompositionStartCapture}
             onDOMBeforeInput={onDOMBeforeInput}

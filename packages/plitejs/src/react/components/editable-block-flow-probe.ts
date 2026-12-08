@@ -420,12 +420,9 @@ const extractNativeLeafSpecFromVDOM = (
 };
 
 export const canAttemptNativeBlockFlow = ({
-  placeholder,
   renderElement,
   renderLeaf,
-  renderPlaceholder,
   renderText,
-  renderVoid,
 }: Readonly<{
   placeholder?: unknown;
   renderElement?: unknown;
@@ -434,9 +431,6 @@ export const canAttemptNativeBlockFlow = ({
   renderText?: unknown;
   renderVoid?: unknown;
 }>): boolean => {
-  if (placeholder != null || renderPlaceholder != null || renderVoid != null) {
-    return false;
-  }
   if (
     renderText != null &&
     !canSkipRendererForRetainedTextFlow(renderText, { marks: {} })

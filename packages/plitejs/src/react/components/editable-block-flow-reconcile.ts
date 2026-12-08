@@ -18,6 +18,7 @@ import {
 } from '../hooks/use-plite-node-ref';
 import { applyNodeDecorationsToElement } from '../node-decoration-host';
 import {
+  canRunRootDeltaReconcile,
   reconcileBlockFlowRootDelta,
   removeBlockFlowRecordRange,
   type RootDeltaReconcileResult,
@@ -27,13 +28,13 @@ import {
   applyElementSpec,
   applyStyleObject,
   type BlockFlowRenderers,
+  canPatchElementSpecInPlace,
   disposeTextFlowRecord as disposeFlowRecord,
-  EMPTY_DECORATION_SLICES,
   type NativeChildRecord,
   type NativeElementRecord,
   type NativeTextFlowRecord,
   type NativeTextLeafRecord,
-  populateTextSpan,
+  patchElementSpecInPlace,
   sameDrawnChildKeys,
   scanUnchangedBlockFlowEdges,
   specsEqual,
@@ -42,6 +43,7 @@ import {
   unbindBlockFlowSubtree,
 } from './editable-block-flow-dom';
 import {
+  buildBlockFlowTextLeafRecord,
   createReactIslandRecord,
   mountBlockFlowTextFlow,
   mountOrUpdateTextStructuralPortal,
@@ -143,47 +145,23 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       const leafSpec = resolveLeafSpec(node);
 
       if (!leafSpec) return null;
-
-      const span = doc.createElement('span');
-
-      span.setAttribute('data-editor-node', 'text');
-      binder.bind(span, node, nodeKey);
       needsSelectionExport = true;
-      editableRuntime?.renderContract.noteBind(nodeKey);
 
-      const decorations =
-        decorationStore?.getNodeSnapshot(nodeKey) ?? EMPTY_DECORATION_SLICES;
-      const parentIsInline = parentElement?.isInline ?? false;
-      const fastTextNode = populateTextSpan(
+      return buildBlockFlowTextLeafRecord({
+        binder,
+        decorationStore,
         doc,
-        renderersRef.current,
-        span,
-        node,
+        editableRuntime,
+        isLast,
+        isSingleChild,
         leafSpec,
-        decorations,
-        isLast,
-        isSingleChild,
-        parentIsInline,
-        false,
-        parentElement?.node ?? null
-      );
-
-      const rec: NativeTextLeafRecord = {
-        dom: span,
-        fastTextNode,
-        isLast,
-        isSingleChild,
-        kind: 'text-leaf',
         node,
         nodeKey,
         ownRenderRevision,
         parentElement,
-        parentIsInline,
-      };
-
-      textLeafRecordsByKey.set(nodeKey, rec);
-
-      return rec;
+        renderersRef,
+        textLeafRecordsByKey,
+      });
     }
 
     const resolved = resolveElementSpec(node);
@@ -203,8 +181,10 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     editableRuntime?.renderContract.noteBind(nodeKey);
 
     let contentHost: HTMLElement = el;
+    let wrapperElements: HTMLElement[] | undefined;
 
     if (spec.wrapperTags) {
+      wrapperElements = new Array<HTMLElement>(spec.wrapperTags.length);
       for (let w = 0; w < spec.wrapperTags.length; w += 1) {
         const wrapper = doc.createElement(spec.wrapperTags[w]);
         const wCls = spec.wrapperClassNames?.[w];
@@ -219,6 +199,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           }
         }
         contentHost.appendChild(wrapper);
+        wrapperElements[w] = wrapper;
         contentHost = wrapper;
       }
     }
@@ -242,6 +223,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       portalHost: null,
       spec,
       textFlow: null,
+      wrapperElements,
     };
 
     syncElementDirection(editor, rec, node);
@@ -333,10 +315,22 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         );
 
         if (!childRec) {
-          for (let j = 0; j < i; j += 1) unbindSubtree(childRecords[j]);
-          binder.unbind(el, node, nodeKey);
+          if (!canUseReactIslands) {
+            for (let j = 0; j < i; j += 1) unbindSubtree(childRecords[j]);
+            binder.unbind(el, node, nodeKey);
 
-          return null;
+            return null;
+          }
+          childRecords[i] = createReactIslandRecord(
+            islandRecordsByKey,
+            child,
+            childKey,
+            i === childCount - 1,
+            childCount === 1,
+            getDOMTextRenderRevision(editor, [childKey]),
+            rec
+          );
+          continue;
         }
         childRecords[i] = childRec;
         contentHost.appendChild(childRec.dom);
@@ -477,6 +471,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     contentHost,
     curRenderRevision,
     forceCheckSchema,
+    forceIsland = false,
     forceKeys,
     isForced,
     isHeldDetached = false,
@@ -495,6 +490,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     contentHost: HTMLElement;
     curRenderRevision: number;
     forceCheckSchema: boolean;
+    forceIsland?: boolean;
     forceKeys: ReadonlySet<NodeKey> | null;
     isForced: boolean;
     isHeldDetached?: boolean;
@@ -506,13 +502,20 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     prevRec: NativeChildRecord | undefined;
     snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
   }>): NativeChildRecord | null => {
+    const canIslandHere =
+      canUseReactIslands && (isRootLevel || parentElement !== null);
+
     if (prevRec?.kind === 'react-island') {
       const prevType = !isTextDescendant(prevRec.node)
         ? prevRec.node.type
         : undefined;
       const nextType = !isTextDescendant(child) ? child.type : undefined;
+      const sameParent = prevRec.parentElement === parentElement;
 
-      if (!forceCheckSchema && prevType === nextType) {
+      if (
+        sameParent &&
+        (forceIsland || (!forceCheckSchema && prevType === nextType))
+      ) {
         prevRec.node = child;
         prevRec.isLast = isLast;
         prevRec.isSingleChild = isSingleChild;
@@ -522,6 +525,24 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       }
       unbindSubtree(prevRec);
     } else if (prevRec) {
+      if (forceIsland && canIslandHere) {
+        unbindSubtree(prevRec);
+        if (prevRec.dom.parentNode === contentHost) {
+          markDOMSyncMutationTarget(contentHost, 'childList');
+          prevRec.dom.remove();
+        }
+        needsSelectionExport = true;
+
+        return createReactIslandRecord(
+          islandRecordsByKey,
+          child,
+          childKey,
+          isLast,
+          isSingleChild,
+          curRenderRevision,
+          parentElement
+        );
+      }
       if (isHeldDetached) {
         binder.unbind(prevRec.dom, prevRec.node, prevRec.nodeKey);
         needsSelectionExport = true;
@@ -616,8 +637,20 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           resolved !== null &&
           prevRec.isInline === resolved.isInline &&
           specsEqual(prevRec.spec, resolved.spec);
+        const canPatchInPlace =
+          !sameElement &&
+          resolved !== null &&
+          prevRec.isInline === resolved.isInline &&
+          canPatchElementSpecInPlace(prevRec.spec, resolved.spec);
 
-        if (sameElement) {
+        if (sameElement || canPatchInPlace) {
+          if (canPatchInPlace && resolved) {
+            patchElementSpecInPlace(
+              prevRec,
+              resolved.spec,
+              getNodeRenderedAttributes
+            );
+          }
           binder.update(prevRec.dom, prevRec.node, child, childKey);
           prevRec.node = child;
           prevRec.isLast = isLast;
@@ -661,7 +694,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
           }
         }
 
-        if (!isRootLevel || !canUseReactIslands) return null;
+        if (!canIslandHere) return null;
       }
 
       unbindSubtree(prevRec);
@@ -672,18 +705,20 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       needsSelectionExport = true;
     }
 
-    const built = buildRecord(
-      child,
-      childKey,
-      childPath,
-      isLast,
-      isSingleChild,
-      parentElement,
-      snapshotIndex
-    );
+    const built = forceIsland
+      ? null
+      : buildRecord(
+          child,
+          childKey,
+          childPath,
+          isLast,
+          isSingleChild,
+          parentElement,
+          snapshotIndex
+        );
 
     if (!built) {
-      if (!isRootLevel || !canUseReactIslands) return null;
+      if (!canIslandHere) return null;
       needsSelectionExport = true;
 
       return createReactIslandRecord(
@@ -692,7 +727,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         childKey,
         isLast,
         isSingleChild,
-        curRenderRevision
+        curRenderRevision,
+        parentElement
       );
     }
 
@@ -714,7 +750,8 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     explicitKeys: readonly NodeKey[] | null,
     tailAnchor: ChildNode | null,
     forceCheckSchema: boolean,
-    forceKeys: ReadonlySet<NodeKey> | null
+    forceKeys: ReadonlySet<NodeKey> | null,
+    forceFirstBlockIsland = false
   ): NativeChildRecord[] | null => {
     const lease = editableRuntime?.compositionLease;
     const prevCount = prevRecords.length;
@@ -727,7 +764,12 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     let prefixLen = 0;
     let suffixLen = 0;
 
-    if (!forceCheckSchema && prevCount > 0 && nextCount > 0) {
+    if (
+      !forceCheckSchema &&
+      !(isRootLevel && forceFirstBlockIsland) &&
+      prevCount > 0 &&
+      nextCount > 0
+    ) {
       ({ prefixLen, suffixLen } = scanUnchangedBlockFlowEdges({
         checkHeldDetached,
         ctx,
@@ -821,6 +863,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         contentHost,
         curRenderRevision,
         forceCheckSchema,
+        forceIsland: isRootLevel && forceFirstBlockIsland && i === 0,
         forceKeys,
         isForced,
         isHeldDetached,
@@ -852,51 +895,39 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     return nextRecords;
   };
 
-  const tryReconcileRootByDelta = ({
-    forceCheckSchema,
-    forceKeys,
-    isProjected,
-    nextDocIndex,
-    prevDocIndex,
-    prevRecords,
-    rootEl,
-    snapshotIndex,
-    tailAnchor,
-  }: Readonly<{
-    forceCheckSchema: boolean;
-    forceKeys: ReadonlySet<NodeKey> | null;
-    isProjected: boolean;
-    nextDocIndex: DocumentIndex | null;
-    prevDocIndex: DocumentIndex | null;
-    prevRecords: NativeChildRecord[];
-    rootEl: HTMLElement;
-    snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
-    tailAnchor: ChildNode | null;
-  }>): RootDeltaReconcileResult | null => {
+  const tryReconcileRootByDelta = (
+    opts: Readonly<{
+      forceCheckSchema: boolean;
+      forceKeys: ReadonlySet<NodeKey> | null;
+      isProjected: boolean;
+      nextDocIndex: DocumentIndex | null;
+      prevDocIndex: DocumentIndex | null;
+      prevRecords: NativeChildRecord[];
+      rootEl: HTMLElement;
+      snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+      tailAnchor: ChildNode | null;
+    }>
+  ): RootDeltaReconcileResult | null => {
+    const lease = editableRuntime?.compositionLease;
+    const revisionMap = getEditorTextRenderRevisionMap(editor);
+
     if (
-      forceCheckSchema ||
-      isProjected ||
-      !prevDocIndex ||
-      !nextDocIndex ||
-      prevDocIndex.size !== prevRecords.length ||
-      prevDocIndex.size <= 1 ||
-      nextDocIndex.size <= 1 ||
-      (forceKeys && forceKeys.size > 0)
+      !canRunRootDeltaReconcile({
+        forceCheckSchema: opts.forceCheckSchema,
+        forceKeys: opts.forceKeys,
+        hasRevisions: Boolean(revisionMap && revisionMap.size > 0),
+        isProjected: opts.isProjected,
+        islandRecordsByKey,
+        leaseHeld: Boolean(lease?.held),
+        nextDocIndex: opts.nextDocIndex,
+        prevDocIndex: opts.prevDocIndex,
+        prevRecordsLength: opts.prevRecords.length,
+      }) ||
+      !opts.prevDocIndex ||
+      !opts.nextDocIndex
     ) {
       return null;
     }
-
-    for (const rec of islandRecordsByKey.values()) {
-      if (!rec.dom) return null;
-    }
-
-    const lease = editableRuntime?.compositionLease;
-
-    if (lease?.held) return null;
-
-    const revisionMap = getEditorTextRenderRevisionMap(editor);
-
-    if (revisionMap && revisionMap.size > 0) return null;
 
     return reconcileBlockFlowRootDelta({
       doc,
@@ -904,41 +935,29 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
       markNeedsSelectionExport: () => {
         needsSelectionExport = true;
       },
-      nextDocIndex,
-      prevDocIndex,
-      prevRecords,
-      reconcileRecord: ({
-        child,
-        childKey,
-        childPath,
-        isLast,
-        isSingleChild,
-        prevRec,
-      }) =>
+      nextDocIndex: opts.nextDocIndex,
+      prevDocIndex: opts.prevDocIndex,
+      prevRecords: opts.prevRecords,
+      reconcileRecord: (args) =>
         reconcileSingleRecord({
-          child,
-          childKey,
-          childPath,
-          contentHost: rootEl,
+          ...args,
+          contentHost: opts.rootEl,
           curRenderRevision: 0,
           forceCheckSchema: false,
           forceKeys: null,
           isForced: false,
           isHeldDetached: false,
-          isLast,
           isRootLevel: true,
-          isSingleChild,
           lease,
           parentElement: null,
-          prevRec,
-          snapshotIndex,
+          snapshotIndex: opts.snapshotIndex,
         }),
-      rootEl,
+      rootEl: opts.rootEl,
       runUnobserved: editableRuntime
         ? (fn) => editableRuntime.runUnobservedDOMMutation(fn)
         : undefined,
-      snapshotIndex,
-      tailAnchor,
+      snapshotIndex: opts.snapshotIndex,
+      tailAnchor: opts.tailAnchor,
       unbindSubtree,
     });
   };

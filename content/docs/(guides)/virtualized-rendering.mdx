@@ -1,11 +1,9 @@
 ---
 title: "Virtualized Rendering"
-description: "Explicitly omit offscreen top-level blocks from a large editor's DOM."
+description: "Omit offscreen top-level blocks from a large editor's DOM with EditorContent virtualized."
 ---
 
-`VirtualizedEditorContent` mounts a measured window of top-level blocks. Use it when
-a complete document DOM exceeds the product's tested interaction or memory
-budget. Ordinary `EditorContent` always mounts the complete document.
+`<EditorContent virtualized>` mounts a measured window of top-level blocks directly in normal flow with in-flow gap spacers. Use it when a complete document DOM exceeds your product's tested interaction or memory budget. By default (`virtualized={false}`), `EditorContent` mounts the complete document.
 
 ## Usage
 
@@ -15,48 +13,41 @@ Install `platejs` with React:
 npm install platejs react react-dom
 ```
 
-Render `VirtualizedEditorContent` from its dedicated entrypoint. Give it a bounded
-scroll surface, either on the editable itself or on an ancestor.
+Pass `virtualized` (either `true` or an `EditorVirtualizationOptions` object) on `EditorContent` from `platejs/react`. Give it a bounded scroll surface on the editable itself or on an ancestor.
 
 ```tsx
-import { EditorRoot, useCreateEditor } from "platejs/react";
-import { VirtualizedEditorContent } from "platejs/react/virtualized";
+import { EditorContent, EditorRoot, useCreateEditor } from "platejs/react";
 
 const editor = useCreateEditor({ initialValue });
 
 return (
   <EditorRoot editor={editor}>
-    <VirtualizedEditorContent
-      estimatedBlockSize={32}
-      overscan={4}
+    <EditorContent
       style={{ height: 480, overflowY: "auto" }}
+      virtualized={{
+        estimatedBlockSize: 32,
+        overscan: 4,
+        threshold: 500,
+      }}
     />
   </EditorRoot>
 );
 ```
 
-`estimatedBlockSize` defaults to `32` CSS pixels and must be a positive finite
-number. `overscan` defaults to `2` and must be a nonnegative integer. Plate owns
-the item keys, range extraction, measurement, and scroll targeting.
+- `threshold` defaults to `0` (always virtualize when `virtualized` is enabled). When set above `0`, `EditorContent` renders the complete document below the threshold and activates viewport omission once the top-level block count reaches `threshold` (with hysteresis and IME composition hold so crossing the threshold never remounts the editor host or drops focus).
+- `estimatedBlockSize` defaults to `32` CSS pixels and must be a positive finite number.
+- `overscan` defaults to `2` and must be a nonnegative integer.
+- Plate owns item keys, range extraction, measurement, spacer heights, and scroll targeting.
 
 ## Initial rendering
 
-Before Plate can measure a scroll owner, the virtualized surface renders the
-first eight top-level blocks plus selected or requested targets. The same rule
-applies to server rendering, detached roots, hidden roots, and zero-size roots,
-so the first client render agrees with the server markup.
+Before Plate can measure a scroll owner, a virtualized surface renders the first eight top-level blocks plus selected or requested targets. The same rule applies to server rendering, detached roots, hidden roots, and zero-size roots, so the first client render agrees with the server markup.
 
-Measured viewport changes and option changes retain mounted rows by node key.
-Switching between `EditorContent` and `VirtualizedEditorContent` creates a different
-mounted view. Remount deliberately and restore any app-owned view state when a
-product changes that choice.
+Measured viewport changes, option changes, and threshold transitions retain mounted top-level blocks by node key without replacing the `[data-editor="true"]` DOM host.
 
 ## DOM omission
 
-Unmounted content remains in the Plate value, history, and collaboration state,
-but it has no native DOM. Model selection and clipboard serialization can cross
-an omitted range. Selected endpoints stay mounted, and Plate mounts a requested
-target before scrolling or editing it.
+Unmounted content remains in the Plate value, history, and collaboration state, but it has no native DOM. Model selection and clipboard serialization can cross an omitted range. Selected endpoints stay mounted, and Plate mounts a requested target before scrolling or editing it.
 
 ## 2D virtualized grids and tables
 
@@ -106,37 +97,35 @@ const grid = useGridWindow({
 
 ## Accessibility and viewport-jump announcements
 
-- When `VirtualizedEditorContent` uses `role="feed"` or `role="list"`, flow row
-  wrappers emit `role="article"` or `role="listitem"` with 1-based `aria-posinset`
-  and `aria-setsize`, and the internal viewport wrapper sets `role="presentation"`.
-  Default `role="textbox"` editors omit set attributes on generic block wrappers.
-- Pass `announceViewportJump` on `VirtualizedEditorContent` or `useGridWindow`
+- When `EditorContent` uses `role="feed"` or `role="list"`, top-level blocks render inside neutral `<div role="article">` or `<div role="listitem">` wrappers (preserving native heading, table, and blockquote semantics) with 1-based `aria-posinset` and `aria-setsize`. Default `role="textbox"` editors mount top-level blocks directly as children of the editable root with zero row wrappers.
+- Pass `announceViewportJump` inside `virtualized` on `EditorContent` or on `useGridWindow`
   to format polite live-region announcements on discontinuous viewport jumps
   (trailing-edge coalesced and silent during continuous scrolling, printing, or
   when omitted):
 
 ```tsx
-<VirtualizedEditorContent
-  announceViewportJump={({ endIndex, startIndex, totalCount }) =>
-    `Showing blocks ${startIndex + 1} to ${endIndex + 1} of ${totalCount}`
-  }
-  estimatedBlockSize={32}
-  overscan={4}
+<EditorContent
+  virtualized={{
+    announceViewportJump: ({ endIndex, startIndex, totalCount }) =>
+      `Showing blocks ${startIndex + 1} to ${endIndex + 1} of ${totalCount}`,
+    estimatedBlockSize: 32,
+    overscan: 4,
+  }}
 />
 ```
 
 ## Native behavior limits
 
-| Area             | Behavior                                                                               |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| Browser find     | Native find sees mounted blocks only.                                                  |
-| Screen readers   | Assistive technology traverses mounted blocks only.                                    |
+| Area | Behavior |
+| --- | --- |
+| Browser find | Native find sees mounted blocks only. |
+| Screen readers | Assistive technology traverses mounted blocks only. |
 | Print and export | `beforeprint` and `matchMedia('print')` mount every top-level block in normal flow for printing; DOM-based custom export outside print sees mounted blocks only. |
-| Copy             | Plate serializes selected model content to plain text, HTML, and its fragment format. |
+| Copy | Plate serializes selected model content to plain text, HTML, and its fragment format. |
 
-Use `EditorContent` when the product requires complete native find, accessibility
+Keep `virtualized={false}` when your product requires complete native find, accessibility
 traversal, print output, or third-party DOM access. Virtualized mobile selection
-and IME behavior need browser and device proof for the product's supported
+and IME behavior need browser and device proof for your product's supported
 matrix.
 
 See [DOM Coverage Boundaries](/docs/dom-coverage) for selection, copy,

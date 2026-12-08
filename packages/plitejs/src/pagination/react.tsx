@@ -3278,7 +3278,7 @@ export function PaginationSurface({
     };
 
     let lastSyncedElements: readonly HTMLElement[] = [];
-    let lastSyncedSpacerHeights: readonly number[] = [];
+    let lastSyncedSpacerHeights: ReadonlyMap<string, number> = new Map();
     let pendingResidualSync = false;
 
     const cancelPendingScrollTo = () => {
@@ -3412,10 +3412,21 @@ export function PaginationSurface({
       }
     };
 
-    const readSpacerHeights = (): number[] =>
-      collectDomSpacers(editable).map(
-        (spacer) => Number.parseFloat(spacer.style.height) || 0
-      );
+    const readSpacerHeights = (): Map<string, number> => {
+      const heights = new Map<string, number>();
+
+      for (const spacer of collectDomSpacers(editable)) {
+        const boundaryId = spacer.getAttribute(
+          'data-editor-dom-coverage-boundary'
+        );
+
+        if (boundaryId) {
+          heights.set(boundaryId, Number.parseFloat(spacer.style.height) || 0);
+        }
+      }
+
+      return heights;
+    };
 
     const applyVirtualizedResidualCorrections = (
       state: PageSliceState,
@@ -4039,7 +4050,7 @@ export function PaginationSurface({
         fontEpochRef.current
       );
 
-      // Composed `<PaginationSurface><VirtualizedEditorContent /></PaginationSurface>` path:
+      // Composed `<PaginationSurface><EditorContent virtualized /></PaginationSurface>` path:
       // measure ONLY mounted blocks, seed unmounted blocks from `PaginationFrameCache` or frozen
       // `estimatedBlockSize`, skip `gapSheet` on run-edge blocks after spacers, and report honest `settled`.
       if (isChildVirtualized) {
@@ -4090,7 +4101,7 @@ export function PaginationSurface({
           });
           measuredKeysRef.current.clear();
           lastSyncedElements = [];
-          lastSyncedSpacerHeights = [];
+          lastSyncedSpacerHeights = new Map();
           pendingResidualSync = false;
           virtualConvergenceRef.current = 0;
           applyRootMetrics(metrics.pageHeight);
@@ -4430,27 +4441,40 @@ export function PaginationSurface({
           mountedIndexSet,
           modelInfo.length
         );
-        let spacersMismatch =
-          currentSpacerHeights.length !== expectedMissingRanges.length;
+        let expectedPositiveSpacers = 0;
+        let spacersMismatch = false;
 
-        if (!spacersMismatch) {
-          for (let k = 0; k < expectedMissingRanges.length; k += 1) {
-            const [rangeStart, rangeEnd] = expectedMissingRanges[k];
-            const expectedHeight = computePagedSpacerHeight(
-              nextState,
-              metrics,
-              blockMarginsRef.current,
-              rangeStart,
-              rangeEnd
-            );
+        for (const [rangeStart, rangeEnd] of expectedMissingRanges) {
+          const boundaryId = `viewport:${rangeStart}-${rangeEnd}`;
+          const expectedHeight = computePagedSpacerHeight(
+            nextState,
+            metrics,
+            blockMarginsRef.current,
+            rangeStart,
+            rangeEnd
+          );
+
+          if (expectedHeight > 0) {
+            expectedPositiveSpacers += 1;
+            const actualHeight = currentSpacerHeights.get(boundaryId);
 
             if (
-              Math.abs((currentSpacerHeights[k] ?? 0) - expectedHeight) > 0.5
+              actualHeight === undefined ||
+              Math.abs(actualHeight - expectedHeight) > 0.5
             ) {
               spacersMismatch = true;
               break;
             }
+          } else if (currentSpacerHeights.has(boundaryId)) {
+            spacersMismatch = true;
+            break;
           }
+        }
+        if (
+          !spacersMismatch &&
+          currentSpacerHeights.size !== expectedPositiveSpacers
+        ) {
+          spacersMismatch = true;
         }
 
         const inPlaceIncremental = Boolean(
@@ -5092,12 +5116,22 @@ export function PaginationSurface({
       const elementsMatch =
         elements.length === lastSyncedElements.length &&
         elements.every((el, idx) => el === lastSyncedElements[idx]);
-      const spacersMatch =
-        currentSpacerHeights.length === lastSyncedSpacerHeights.length &&
-        currentSpacerHeights.every(
-          (height, idx) =>
-            Math.abs(height - (lastSyncedSpacerHeights[idx] ?? 0)) <= 0.25
-        );
+      let spacersMatch =
+        currentSpacerHeights.size === lastSyncedSpacerHeights.size;
+
+      if (spacersMatch) {
+        for (const [boundaryId, height] of currentSpacerHeights) {
+          const prevHeight = lastSyncedSpacerHeights.get(boundaryId);
+
+          if (
+            prevHeight === undefined ||
+            Math.abs(height - prevHeight) > 0.25
+          ) {
+            spacersMatch = false;
+            break;
+          }
+        }
+      }
 
       if (!elementsMatch || !spacersMatch) {
         runLayoutPass('full');
@@ -5210,7 +5244,7 @@ export function PaginationSurface({
     virtualizedScrollElement,
   ]);
 
-  // Build shared paged `EditableViewportPlan` when `<VirtualizedEditorContent />` is composed inside `<PaginationSurface>`.
+  // Build shared paged `EditableViewportPlan` when `<EditorContent virtualized />` is composed inside `<PaginationSurface>`.
   const pagedViewportPlan = useMemo<EditableViewportPlan | null>(() => {
     void pagedPlanVersion;
     if (!enabled || !virtualizedChild || virtualizedChild.printing) {

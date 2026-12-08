@@ -81,8 +81,8 @@ const {
   useEditorFocused,
   useEditorReadOnly,
 } = await import('../src/react/index');
-const { EditableVirtualizedBlockFlow } =
-  await import('../src/react/components/editable-virtualized-block-flow');
+const { EditableBlockFlow } =
+  await import('../src/react/components/editable-block-flow');
 const { InlineVoidShell } =
   await import('../src/react/components/plite-void-shell');
 const { getMountedEditableDOMRuntime } =
@@ -1277,6 +1277,19 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           children
         );
 
+      const rootRef: React.RefObject<HTMLDivElement | null> = { current: null };
+      let rootChangeHandler: ((node: HTMLDivElement | null) => void) | null =
+        null;
+      const registerRootChange = (
+        handler: ((node: HTMLDivElement | null) => void) | null
+      ) => {
+        rootChangeHandler = handler;
+      };
+      const setRootEl = (node: HTMLDivElement | null) => {
+        rootRef.current = node;
+        rootChangeHandler?.(node);
+      };
+
       const Harness = () => {
         const [visibleIndexes, setIndexes] = React.useState<readonly number[]>(
           () => [1, 2]
@@ -1304,25 +1317,30 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           coordinateSpace: 'flow',
           indexes: visibleIndexes,
           sizeAtIndex: () => 24,
+          spacerHeightForRange: (start, end) => (end - start + 1) * 24,
           startAtIndex: (idx) => idx * 24,
           topLevelNodeKeys,
           totalSize: topLevelNodeKeys.length * 24,
         });
 
-        return React.createElement(EditableVirtualizedBlockFlow, {
-          foldedContinuationKeys: new Set(),
-          missingBoundaries: null,
-          offscreenLeadingFolds: null,
-          onFallbackToReact: recordFallback,
-          renderElement: renderVirtualizedElement,
-          renderReactBlock: (nodeKey) =>
-            React.createElement(
-              'span',
-              { 'data-react-portal-key': nodeKey, key: nodeKey },
-              nodeKey
-            ),
-          viewportPlan: plan,
-        });
+        return React.createElement(
+          'div',
+          { 'data-editor-virtualized': 'true', ref: setRootEl },
+          React.createElement(EditableBlockFlow, {
+            editableRootRef: rootRef,
+            foldedContinuationKeys: new Set(),
+            onFallbackToReact: recordFallback,
+            registerRootChange,
+            renderElement: renderVirtualizedElement,
+            renderReactBlock: (nodeKey) =>
+              React.createElement(
+                'span',
+                { 'data-react-portal-key': nodeKey, key: nodeKey },
+                nodeKey
+              ),
+            viewportPlan: plan,
+          })
+        );
       };
 
       const mounted = mountIntoContainer(
@@ -1339,10 +1357,10 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           'Expected virtualized harness state'
         );
         const rowsHost = mounted.container.querySelector(
-          '[data-editor-virtualized-rows-host="true"]'
+          '[data-editor-virtualized="true"]'
         );
 
-        assert.ok(rowsHost, 'Expected virtualized rows host');
+        assert.ok(rowsHost, 'Expected virtualized root host');
 
         // 1. Expanding viewport simultaneously at top (0) and bottom (3) must
         //    keep exact DOM order ['0', '1', '2', '3'] instead of ['0', '3', '1', '2'].
@@ -1351,7 +1369,7 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
         });
         const rowIndexes = Array.from(
           rowsHost.querySelectorAll<HTMLElement>(
-            '[data-editor-virtualized-row="true"]'
+            ':scope > [data-editor-node="element"]'
           )
         ).map((el) => el.getAttribute('data-index') ?? '');
 
@@ -1366,7 +1384,7 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
         const readRowTexts = () =>
           Array.from(
             rowsHost.querySelectorAll<HTMLElement>(
-              '[data-editor-virtualized-row="true"]'
+              ':scope > [data-editor-node="element"]'
             )
           ).map((el) => el.textContent ?? '');
 
@@ -1432,12 +1450,12 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           });
         });
         const row1 = rowsHost.querySelector(
-          '[data-editor-virtualized-row="true"][data-index="1"]'
+          ':scope > [data-editor-node="element"][data-index="1"]'
         );
 
         assert.ok(
           row1?.querySelector('[data-editor-structural-portal="true"]'),
-          'Expected EditableVirtualizedBlockFlow to mount structural text portal via subscribeStructuralPresence'
+          'Expected EditableBlockFlow to mount structural text portal via subscribeStructuralPresence'
         );
 
         // 3. Coalescing a targeted invalidation (for b0) with a document commit
@@ -1450,10 +1468,10 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           });
         });
         const row2AfterCoalesce = rowsHost.querySelector(
-          '[data-editor-virtualized-row="true"][data-index="2"]'
+          ':scope > [data-editor-node="element"][data-index="2"]'
         );
         const row3AfterCoalesce = rowsHost.querySelector(
-          '[data-editor-virtualized-row="true"][data-index="3"]'
+          ':scope > [data-editor-node="element"][data-index="3"]'
         );
 
         assert.equal(
@@ -1475,13 +1493,13 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           });
         });
         const b0Element = rowsHost.querySelector(
-          '[data-editor-virtualized-row="true"][data-index="0"] [data-editor-node="element"]'
+          ':scope > [data-editor-node="element"][data-index="0"]'
         );
 
         assert.equal(
           b0Element?.getAttribute('dir'),
           'rtl',
-          'Expected pure-text RTL edit in EditableVirtualizedBlockFlow to update ancestor dir'
+          'Expected pure-text RTL edit in EditableBlockFlow to update ancestor dir'
         );
 
         // 5. Spec-change rebuild of a container block must not delete newly
@@ -1508,14 +1526,14 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
         });
         assert.ok(
           rowsHost.querySelector(
-            '[data-editor-virtualized-row="true"][data-index="0"] [data-nested-node-dec="true"]'
+            ':scope > [data-editor-node="element"][data-index="0"] [data-nested-node-dec="true"]'
           ),
           'Expected descendant elementRecordsByKey entry to survive parent spec-change rebuild'
         );
         assert.equal(
           harnessState.fellBackCount,
           0,
-          'Expected EditableVirtualizedBlockFlow to stay active without fallback'
+          'Expected EditableBlockFlow to stay active without fallback'
         );
         witnesses.virtualizedBlockFlowVerified = true;
       } finally {

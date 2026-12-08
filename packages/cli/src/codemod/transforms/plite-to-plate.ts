@@ -18,6 +18,7 @@ import {
   REMOVED_PLITE_DOM_DIAGNOSTICS,
   REMOVED_PLITE_HISTORY_DIAGNOSTICS,
   REMOVED_PLITE_REACT_DIAGNOSTICS,
+  REMOVED_PLITE_VIRTUALIZED_DIAGNOSTICS,
   SAFE_DOM_EDITOR_CLIPBOARD_METHODS,
   SAFE_DOM_EDITOR_METHODS,
 } from './plite-to-plate-classification';
@@ -114,7 +115,6 @@ const CONTENT_COMPONENT_MODULES = new Set([
 
 const JSX_COMPONENT_RENAMES: Readonly<Record<string, string>> = {
   Editable: 'EditorContent',
-  VirtualizedEditable: 'VirtualizedEditorContent',
 };
 
 const RENDER_PROP_DIAGNOSTIC_NAMES = new Set([
@@ -1879,6 +1879,23 @@ const runPass3 = (
             'manual',
             'removed-plite-export',
             REMOVED_PLITE_HISTORY_DIAGNOSTICS[importedName]
+          )
+        );
+        keptPliteSpecs.push({ importKind, importedName, localName });
+        continue;
+      }
+
+      if (
+        mod === 'plitejs/react/virtualized' &&
+        Object.hasOwn(REMOVED_PLITE_VIRTUALIZED_DIAGNOSTICS, importedName)
+      ) {
+        ctx.diagnostics.push(
+          makeDiagnostic(
+            ctx.filePath,
+            spec,
+            'manual',
+            'removed-plite-export',
+            REMOVED_PLITE_VIRTUALIZED_DIAGNOSTICS[importedName]
           )
         );
         keptPliteSpecs.push({ importKind, importedName, localName });

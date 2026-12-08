@@ -247,10 +247,24 @@ export const resolveTextHostInsertOffset = ({
 };
 
 export const isInsideVirtualizedDOM = (element: Element) =>
-  !!closestShadowAware(
+  !!closestShadowAware(element, '[data-editor-virtualized="true"]');
+
+export const findVirtualizedTopLevelRow = (
+  element: Element | null | undefined
+): Element | null => {
+  if (!element) return null;
+  const virtualizedRoot = closestShadowAware(
     element,
-    [
-      '[data-editor-virtualized-row="true"]',
-      '[data-editor-virtualized-viewport="true"]',
-    ].join(',')
+    '[data-editor-virtualized="true"]'
   );
+
+  if (!virtualizedRoot || element === virtualizedRoot) return null;
+
+  let current: Element | null = element;
+
+  while (current && current.parentElement !== virtualizedRoot) {
+    current = current.parentElement;
+  }
+
+  return current?.parentElement === virtualizedRoot ? current : null;
+};

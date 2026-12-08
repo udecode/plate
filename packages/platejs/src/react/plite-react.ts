@@ -82,6 +82,9 @@ export type {
   RangeAnchorStatus,
   RangeAnchorTarget,
   UseAnchorGeometryOptions,
+  EditorVirtualizationOptions,
+  HeightMapViewportRange,
+  VirtualizedViewportJumpEvent,
 } from 'plitejs/react';
 
 export {

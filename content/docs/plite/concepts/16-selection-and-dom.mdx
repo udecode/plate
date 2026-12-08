@@ -222,9 +222,7 @@ editor runtime and history.
 
 ## Large documents
 
-`EditorContent` mounts the complete document DOM. `VirtualizedEditorContent` from
-`plitejs/react/virtualized` explicitly omits offscreen top-level blocks when a
-large document exceeds the product's tested DOM budget.
+`EditorContent` mounts the complete document DOM by default. Passing `virtualized` on `EditorContent` omits offscreen top-level blocks when a large document exceeds your product's tested DOM budget.
 
 In a virtualized view, a model selection can cover the full document while the
 mounted DOM covers the measured window, selected endpoints, and requested

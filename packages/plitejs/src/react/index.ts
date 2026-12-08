@@ -213,6 +213,9 @@ export {
   projectViewportRectToContainer,
   readContainerFrame,
 } from '../dom/utils/container-frame';
+export type { HeightMapViewportRange } from '../core/height-map';
+export type { EditorVirtualizationOptions } from './editable/use-editor-virtualization';
+export type { VirtualizedViewportJumpEvent } from './editable/viewport-a11y.internal';
 export {
   type ComposingEditorLike,
   type ComposingKeyEventLike,

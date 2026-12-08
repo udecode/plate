@@ -510,14 +510,9 @@ export const entrypointDags = {
         )
       ),
       'react/virtualized': client(
-        file(
-          'react/virtualized',
-          ['react-core'],
-          ['plitejs/react/virtualized'],
-          {
-            peerDependencies: ['react', 'react-dom'],
-          }
-        )
+        file('react/virtualized', [], ['plitejs/react/virtualized'], {
+          peerDependencies: ['react', 'react-dom'],
+        })
       ),
       react: client(
         file('react/index', [

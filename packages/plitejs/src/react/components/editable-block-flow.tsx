@@ -11,14 +11,13 @@ import {
   markDOMSyncMutationTarget,
 } from '../../dom/internal';
 import { useDecorationManager } from '../decoration-context';
+import type { VirtualizedFlowItemRole } from '../editable/aria-roles';
 import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import {
-  findDirectRootChildForNodeKey,
-  getDOMTextRenderRevision,
-} from '../hooks/use-plite-node-ref';
+import { getDOMTextRenderRevision } from '../hooks/use-plite-node-ref';
+import type { EditableViewportPlan } from '../viewport-plan';
 import { BlockWidgetHost } from './decoration-widget-host';
 import {
   alignBlockFlowChildNodes,
@@ -34,27 +33,48 @@ import {
   createReactIslandRecord,
   mountInitialNativeRunsAroundIslands,
   type NativeTextPortalEntry,
+  type NestedIslandPortalEntry,
   type RootBlockWidgetPortal,
   type RootBlockWidgetsMap,
-  sameNodeKeyList,
   syncRootBlockWidgetContainers,
 } from './editable-block-flow-islands';
-import { isTextDescendant } from './editable-block-flow-probe';
+import {
+  alignOrderedRootChildren,
+  alignResolvedNestedParents,
+  buildOrderedRootElements,
+  createBlockFlowSpacerPool,
+  type MountedTopLevelEntry,
+  pruneBlockFlowIslandsBeforeCommit,
+  reconcileWindowedTopLevel,
+  resolveBlockFlowIslandsAfterCommit,
+  type RootIslandEntry,
+  sameRootIslandEntries,
+  syncDirectBlockIndexAttr,
+} from './editable-block-flow-viewport';
 
 export { canAttemptNativeBlockFlow } from './editable-block-flow-probe';
 
+const EMPTY_FOLDED_KEYS: ReadonlySet<NodeKey> = new Set();
+
 export const EditableBlockFlow = ({
   editableRootRef,
+  foldedContinuationKeys = EMPTY_FOLDED_KEYS,
+  itemRole = null,
   onFallbackToReact,
+  placeholderActive = false,
   registerRootChange,
   renderElement,
   renderLeaf,
   renderReactBlock,
   renderText,
   rootBlockWidgets,
+  viewportPlan = null,
 }: Readonly<{
   editableRootRef: React.RefObject<HTMLDivElement | null>;
+  foldedContinuationKeys?: ReadonlySet<NodeKey>;
+  itemRole?: VirtualizedFlowItemRole | null;
   onFallbackToReact: () => void;
+  placeholderActive?: boolean;
   registerRootChange: (
     handler: ((node: HTMLDivElement | null) => void) | null
   ) => void;
@@ -63,14 +83,18 @@ export const EditableBlockFlow = ({
   renderReactBlock?: (nodeKey: NodeKey) => React.ReactNode;
   renderText?: unknown;
   rootBlockWidgets?: RootBlockWidgetsMap;
+  viewportPlan?: EditableViewportPlan | null;
 }>) => {
   const editor = useEditorContext();
   const editableRuntime = useContext(EditableDOMRuntimeContext);
   const decorationStore = useDecorationManager();
   const selectorContext = useRequiredEditorSelectorContext();
   const [commitTick, setCommitTick] = React.useState(0);
-  const [reactIslandKeys, setReactIslandKeys] = React.useState<
-    readonly NodeKey[]
+  const [rootIslands, setRootIslands] = React.useState<
+    readonly RootIslandEntry[]
+  >([]);
+  const [nestedIslands, setNestedIslands] = React.useState<
+    NestedIslandPortalEntry[]
   >([]);
   const [islandSyncTick, setIslandSyncTick] = React.useState(0);
   const [textPortals, setTextPortals] = React.useState<NativeTextPortalEntry[]>(
@@ -87,8 +111,14 @@ export const EditableBlockFlow = ({
     renderReactBlock,
     renderText,
   });
+  const viewportPlanRef = React.useRef(viewportPlan);
+  const foldedKeysRef = React.useRef(foldedContinuationKeys);
+  const itemRoleRef = React.useRef<VirtualizedFlowItemRole | null>(itemRole);
+  const placeholderActiveRef = React.useRef(placeholderActive);
   const reconcileRef = React.useRef<(() => void) | null>(null);
   const reconcileFreshRef = React.useRef<(() => void) | null>(null);
+  const reconcilePlaceholderRef = React.useRef<(() => void) | null>(null);
+  const syncViewportRef = React.useRef<(() => void) | null>(null);
   const syncIslandsRef = React.useRef<(() => void) | null>(null);
   const syncWidgetsRef = React.useRef<
     ((widgets: RootBlockWidgetsMap | undefined) => void) | null
@@ -99,6 +129,7 @@ export const EditableBlockFlow = ({
     renderLeaf,
     renderText,
   });
+  const prevPlaceholderActiveRef = React.useRef(placeholderActive);
 
   useIsomorphicLayoutEffect(() => {
     const prev = prevRenderersRef.current;
@@ -107,11 +138,7 @@ export const EditableBlockFlow = ({
       prev.renderLeaf !== renderLeaf ||
       prev.renderText !== renderText;
 
-    prevRenderersRef.current = {
-      renderElement,
-      renderLeaf,
-      renderText,
-    };
+    prevRenderersRef.current = { renderElement, renderLeaf, renderText };
     renderersRef.current = {
       onFallbackToReact,
       renderElement,
@@ -131,9 +158,26 @@ export const EditableBlockFlow = ({
   ]);
 
   useIsomorphicLayoutEffect(() => {
+    const prevPlaceholder = prevPlaceholderActiveRef.current;
+
+    prevPlaceholderActiveRef.current = placeholderActive;
+    placeholderActiveRef.current = placeholderActive;
+    if (placeholderActive && !prevPlaceholder) {
+      reconcilePlaceholderRef.current?.();
+    }
+  }, [placeholderActive]);
+
+  useIsomorphicLayoutEffect(() => {
     rootBlockWidgetsRef.current = rootBlockWidgets;
     syncWidgetsRef.current?.(rootBlockWidgets);
   }, [rootBlockWidgets]);
+
+  useIsomorphicLayoutEffect(() => {
+    viewportPlanRef.current = viewportPlan;
+    foldedKeysRef.current = foldedContinuationKeys;
+    itemRoleRef.current = itemRole;
+    syncViewportRef.current?.();
+  }, [foldedContinuationKeys, itemRole, viewportPlan]);
 
   useIsomorphicLayoutEffect(() => {
     let activeRoot: HTMLDivElement | null = null;
@@ -146,6 +190,8 @@ export const EditableBlockFlow = ({
       activeRoot = null;
       reconcileRef.current = null;
       reconcileFreshRef.current = null;
+      reconcilePlaceholderRef.current = null;
+      syncViewportRef.current = null;
       syncIslandsRef.current = null;
       syncWidgetsRef.current = null;
       cleanup?.();
@@ -165,6 +211,7 @@ export const EditableBlockFlow = ({
         editableRuntime,
         editor,
         onFallbackToReact: () => renderersRef.current.onFallbackToReact(),
+        onNestedIslandsChange: setNestedIslands,
         onScheduleReactReconcile: () => setCommitTick((n) => n + 1),
         onTextPortalsChange: setTextPortals,
         renderersRef,
@@ -172,10 +219,20 @@ export const EditableBlockFlow = ({
         selectorContext,
       });
       const { elementRecordsByKey, islandRecordsByKey, reconciler } = host;
+      const spacerPool = createBlockFlowSpacerPool(
+        doc,
+        rootEl,
+        () => editableRuntime?.domCoverage ?? null
+      );
 
       let topRecords: NativeChildRecord[] = [];
+      const mountedEntries = new Map<NodeKey, MountedTopLevelEntry>();
+      let orderedEntries: MountedTopLevelEntry[] = [];
+      let activeSpacerEls: HTMLDivElement[] = [];
+      let isWindowedOrWrapped =
+        viewportPlanRef.current !== null || itemRoleRef.current !== null;
       let lastDocIndex: DocumentIndex | null = null;
-      let activeIslandKeys: readonly NodeKey[] = [];
+      let activeRootIslands: readonly RootIslandEntry[] = [];
       let pendingInitialMount = false;
       let lastImperativeOutcome: Readonly<{
         handledWithoutReact: boolean;
@@ -198,6 +255,20 @@ export const EditableBlockFlow = ({
         return true;
       };
 
+      const getTopLevelTargetDom = (key: NodeKey): HTMLElement | null => {
+        if (isWindowedOrWrapped) {
+          const entry = mountedEntries.get(key);
+
+          return entry ? (entry.rowEl ?? entry.rec.dom) : null;
+        }
+
+        return (
+          elementRecordsByKey.get(key)?.dom ??
+          islandRecordsByKey.get(key)?.dom ??
+          null
+        );
+      };
+
       const syncRootBlockWidgets = (
         widgetsByTargetKey: RootBlockWidgetsMap | undefined
       ): boolean => {
@@ -209,6 +280,7 @@ export const EditableBlockFlow = ({
           syncRootBlockWidgetContainers({
             doc,
             elementRecordsByKey,
+            getTargetDom: getTopLevelTargetDom,
             islandRecordsByKey,
             rootEl,
             widgetContainers,
@@ -222,6 +294,58 @@ export const EditableBlockFlow = ({
         host.runOwned(() => syncRootBlockWidgets(widgets));
       };
 
+      const updateRootIslands = (next: readonly RootIslandEntry[]): boolean => {
+        if (sameRootIslandEntries(activeRootIslands, next)) return false;
+        activeRootIslands = next;
+        setRootIslands(next);
+
+        return true;
+      };
+
+      const convertFlatToWindowed = () => {
+        mountedEntries.clear();
+        for (let i = 0; i < topRecords.length; i += 1) {
+          const rec = topRecords[i];
+
+          mountedEntries.set(rec.nodeKey, {
+            index: i,
+            measured: false,
+            nodeKey: rec.nodeKey,
+            rec,
+            rowEl: null,
+          });
+        }
+        orderedEntries = Array.from(mountedEntries.values());
+        topRecords = [];
+        lastDocIndex = null;
+        isWindowedOrWrapped = true;
+      };
+
+      const convertWindowedToFlat = () => {
+        spacerPool.clear();
+        activeSpacerEls = [];
+        const carried: NativeChildRecord[] = [];
+
+        for (const entry of orderedEntries) {
+          if (entry.rowEl) {
+            if (entry.rec.dom && entry.rec.dom.parentNode === entry.rowEl) {
+              entry.rowEl.before(entry.rec.dom);
+            }
+            if (entry.rowEl.parentNode === rootEl) {
+              markDOMSyncMutationTarget(rootEl, 'childList');
+              entry.rowEl.remove();
+            }
+          }
+          syncDirectBlockIndexAttr(entry.rec.dom, entry.index, false);
+          carried.push(entry.rec);
+        }
+        mountedEntries.clear();
+        orderedEntries = [];
+        topRecords = carried;
+        lastDocIndex = null;
+        isWindowedOrWrapped = false;
+      };
+
       host.setHostCleanup(() => {
         unregisterImperativeCommit?.();
         unregisterImperativeCommit = null;
@@ -230,6 +354,8 @@ export const EditableBlockFlow = ({
         host.runOwned(() => {
           pendingInitialMount = false;
           clearWidgetContainers();
+          spacerPool.clear();
+          activeSpacerEls = [];
           for (const rec of topRecords) {
             reconciler.unbindSubtree(rec);
             if (rec.kind !== 'react-island' && rec.dom.parentNode === rootEl) {
@@ -238,16 +364,98 @@ export const EditableBlockFlow = ({
             }
           }
           topRecords = [];
-          if (activeIslandKeys.length > 0) {
-            activeIslandKeys = [];
-            setReactIslandKeys([]);
+          for (const entry of mountedEntries.values()) {
+            reconciler.unbindSubtree(entry.rec);
+            const target =
+              entry.rowEl ??
+              (entry.rec.kind !== 'react-island' ? entry.rec.dom : null);
+
+            if (target && target.parentNode === rootEl) {
+              markDOMSyncMutationTarget(rootEl, 'childList');
+              target.remove();
+            }
+          }
+          mountedEntries.clear();
+          orderedEntries = [];
+          if (activeRootIslands.length > 0) {
+            activeRootIslands = [];
+            setRootIslands([]);
           }
         });
       });
 
+      const runWindowedReconcile = (
+        forceCheckSchema = false,
+        forceKeys: ReadonlySet<NodeKey> | null = null,
+        forceSelectionExport = false
+      ): Readonly<{ handledWithoutReact: boolean }> => {
+        const plan = viewportPlanRef.current;
+        const result = reconcileWindowedTopLevel({
+          activeItemRole: itemRoleRef.current,
+          canUseReactIslands,
+          doc,
+          editableRuntime,
+          editor,
+          folded: foldedKeysRef.current,
+          forceCheckSchema,
+          forceKeys,
+          forcePlaceholderZero: placeholderActiveRef.current,
+          islandRecordsByKey,
+          mountedEntries,
+          plan,
+          reconciler,
+          rootEl,
+          runOwned: host.runOwned,
+          spacerPool,
+        });
+
+        if (!result.ok) {
+          host.triggerFallback();
+
+          return { handledWithoutReact: false };
+        }
+
+        ({ activeSpacerEls, nextOrdered: orderedEntries } = result);
+
+        if (plan?.measureElement && result.enteredForMeasure.length > 0) {
+          for (const el of result.enteredForMeasure) {
+            plan.measureElement(el);
+          }
+        }
+
+        const rootIslandsChanged = updateRootIslands(result.nextRootIslands);
+        const nestedChanged = host.syncNestedIslands();
+        const textPortalsChanged = host.syncTextPortals();
+
+        if (rootIslandsChanged || nestedChanged) {
+          setIslandSyncTick((n) => n + 1);
+
+          return { handledWithoutReact: false };
+        }
+
+        const widgetsChanged = host.runOwned(() =>
+          syncRootBlockWidgets(rootBlockWidgetsRef.current)
+        );
+
+        host.finishCommit(true, forceSelectionExport);
+
+        return {
+          handledWithoutReact:
+            !rootIslandsChanged &&
+            !nestedChanged &&
+            !textPortalsChanged &&
+            !widgetsChanged &&
+            !result.islandMutated &&
+            activeRootIslands.length === 0 &&
+            !host.hasActiveNestedIslands() &&
+            !host.hasActiveTextPortals(),
+        };
+      };
+
       const reconcileFromCurrentSnapshot = (
         forceSchema = false,
-        forceSelectionExport = false
+        forceSelectionExport = false,
+        extraForceKeys: ReadonlySet<NodeKey> | null = null
       ): Readonly<{ handledWithoutReact: boolean }> => {
         if (!host.isActive()) return { handledWithoutReact: false };
         if (host.hasBlockingStructuralDecorations()) {
@@ -258,11 +466,35 @@ export const EditableBlockFlow = ({
 
           return { handledWithoutReact: false };
         }
+
         const pending = host.consumePendingReconcile();
         const schemaChanged = forceSchema || pending.schemaChanged;
 
         if (schemaChanged) {
           host.clearSpecCaches();
+        }
+
+        const mergedForceKeys =
+          extraForceKeys && pending.forceKeys
+            ? new Set<NodeKey>([...pending.forceKeys, ...extraForceKeys])
+            : (extraForceKeys ?? pending.forceKeys);
+        const wantsWindowedOrWrapped =
+          viewportPlanRef.current !== null || itemRoleRef.current !== null;
+
+        if (wantsWindowedOrWrapped) {
+          if (!isWindowedOrWrapped) {
+            host.runOwned(convertFlatToWindowed);
+          }
+
+          return runWindowedReconcile(
+            schemaChanged,
+            mergedForceKeys,
+            forceSelectionExport
+          );
+        }
+
+        if (isWindowedOrWrapped) {
+          host.runOwned(convertWindowedToFlat);
         }
 
         const { isProjected, snapshot } = editor.read((state) => ({
@@ -272,8 +504,9 @@ export const EditableBlockFlow = ({
         const nextDocIndex = lazyRootOf(snapshot, 'children') ?? null;
         const expandedForceKeys = expandBlockFlowForceKeys(
           snapshot.index,
-          pending.forceKeys
+          mergedForceKeys
         );
+        const forcePlaceholderZero = placeholderActiveRef.current;
 
         reconciler.resetNeedsSelectionExport();
         const tailAnchor = getTailAnchor(rootEl);
@@ -282,19 +515,21 @@ export const EditableBlockFlow = ({
         let deltaIslandMutated = false;
         let deltaSawIsland = false;
 
-        const deltaResult = host.runOwned(() =>
-          reconciler.tryReconcileRootByDelta({
-            forceCheckSchema: schemaChanged,
-            forceKeys: expandedForceKeys,
-            isProjected,
-            nextDocIndex,
-            prevDocIndex: lastDocIndex,
-            prevRecords: topRecords,
-            rootEl,
-            snapshotIndex: snapshot.index,
-            tailAnchor,
-          })
-        );
+        const deltaResult = forcePlaceholderZero
+          ? null
+          : host.runOwned(() =>
+              reconciler.tryReconcileRootByDelta({
+                forceCheckSchema: schemaChanged,
+                forceKeys: expandedForceKeys,
+                isProjected,
+                nextDocIndex,
+                prevDocIndex: lastDocIndex,
+                prevRecords: topRecords,
+                rootEl,
+                snapshotIndex: snapshot.index,
+                tailAnchor,
+              })
+            );
 
         if (deltaResult) {
           if (deltaResult.kind === 'fallback') {
@@ -320,7 +555,8 @@ export const EditableBlockFlow = ({
               nextRootKeys,
               tailAnchor,
               schemaChanged,
-              expandedForceKeys
+              expandedForceKeys,
+              forcePlaceholderZero
             )
           );
         }
@@ -334,16 +570,23 @@ export const EditableBlockFlow = ({
         lastDocIndex = nextDocIndex;
 
         const needIslandCheck =
-          !usedDelta || activeIslandKeys.length > 0 || deltaSawIsland;
-        let islandsChanged = false;
+          !usedDelta ||
+          activeRootIslands.length > 0 ||
+          deltaSawIsland ||
+          host.hasActiveNestedIslands() ||
+          islandRecordsByKey.size > 0;
+        let rootIslandsChanged = false;
+        let nestedChanged = false;
 
         if (needIslandCheck) {
-          const nextIslandKeys = collectIslandKeys(topRecords);
+          const nextEntries = collectIslandKeys(topRecords).map((nodeKey) => ({
+            host: null,
+            nodeKey,
+          }));
 
-          if (!sameNodeKeyList(activeIslandKeys, nextIslandKeys)) {
-            activeIslandKeys = nextIslandKeys;
-            islandsChanged = true;
-            setReactIslandKeys(nextIslandKeys);
+          rootIslandsChanged = updateRootIslands(nextEntries);
+          nestedChanged = host.syncNestedIslands();
+          if (rootIslandsChanged || nestedChanged) {
             setIslandSyncTick((n) => n + 1);
             host.syncTextPortals();
 
@@ -359,47 +602,60 @@ export const EditableBlockFlow = ({
 
         return {
           handledWithoutReact:
-            !islandsChanged &&
+            !rootIslandsChanged &&
+            !nestedChanged &&
             !textPortalsChanged &&
             !widgetsChanged &&
             !deltaIslandMutated &&
-            activeIslandKeys.length === 0 &&
+            activeRootIslands.length === 0 &&
+            !host.hasActiveNestedIslands() &&
             !host.hasActiveTextPortals(),
         };
       };
 
       const syncIslandsAfterCommit = () => {
         if (!host.isActive()) return;
-        for (const rec of topRecords) {
-          if (rec.kind !== 'react-island') continue;
-          if (!rec.dom || rec.dom.parentNode !== rootEl) {
-            const resolved = findDirectRootChildForNodeKey(
-              editor,
-              rootEl,
-              rec.nodeKey
+        const plan = viewportPlanRef.current;
+        const resolved = resolveBlockFlowIslandsAfterCommit({
+          editor,
+          isWindowedOrWrapped,
+          islandRecordsByKey,
+          mountedEntries,
+          plan,
+          rootEl,
+        });
+
+        if (!resolved.ok) {
+          host.triggerFallback();
+
+          return;
+        }
+
+        host.runOwned(() => {
+          alignResolvedNestedParents(resolved.touchedNestedParents);
+
+          if (isWindowedOrWrapped) {
+            const orderedDOM = buildOrderedRootElements(
+              plan,
+              orderedEntries,
+              activeSpacerEls
             );
 
-            if (!resolved) {
-              host.triggerFallback();
-
-              return;
-            }
-            rec.dom = resolved;
-          }
-        }
-        if (pendingInitialMount) {
-          pendingInitialMount = false;
-          host.runOwned(() => {
+            alignOrderedRootChildren(
+              doc,
+              rootEl,
+              orderedDOM,
+              getTailAnchor(rootEl)
+            );
+          } else if (pendingInitialMount) {
+            pendingInitialMount = false;
             mountInitialNativeRunsAroundIslands(
               doc,
               rootEl,
               topRecords,
               getTailAnchor(rootEl)
             );
-            syncRootBlockWidgets(rootBlockWidgetsRef.current);
-          });
-        } else {
-          host.runOwned(() => {
+          } else {
             alignBlockFlowChildNodes(
               rootEl,
               topRecords,
@@ -407,112 +663,153 @@ export const EditableBlockFlow = ({
               0,
               getTailAnchor(rootEl)
             );
-            syncRootBlockWidgets(rootBlockWidgetsRef.current);
-          });
+          }
+          syncRootBlockWidgets(rootBlockWidgetsRef.current);
+        });
+
+        if (plan?.measureElement && resolved.newlyMeasuredIslands.length > 0) {
+          for (const el of resolved.newlyMeasuredIslands) {
+            plan.measureElement(el);
+          }
         }
+
         host.finishCommit();
       };
 
       reconcileRef.current = () => reconcileFromCurrentSnapshot(false);
       reconcileFreshRef.current = () => reconcileFromCurrentSnapshot(true);
+      reconcilePlaceholderRef.current = () => {
+        const firstKey = editor.read((state) => state.key([0]));
+
+        reconcileFromCurrentSnapshot(
+          false,
+          false,
+          firstKey ? new Set([firstKey]) : null
+        );
+      };
+      syncViewportRef.current = () => {
+        if (!host.isActive()) return;
+        reconcileFromCurrentSnapshot(false);
+      };
       syncIslandsRef.current = syncIslandsAfterCommit;
 
-      const initialSnapshot = editor.read((state) => state.runtime.snapshot());
-      const initialDocIndex = lazyRootOf(initialSnapshot, 'children') ?? null;
-      const initialChildren = initialDocIndex ? null : initialSnapshot.children;
-      const initialCount = initialDocIndex
-        ? initialDocIndex.size
-        : (initialChildren?.length ?? 0);
-      const initialRootKeys = readSnapshotRootNodeKeys(initialSnapshot.index);
-      const initialBuilt: NativeChildRecord[] = [];
-      const initialIslandKeys: NodeKey[] = [];
-      let mountOk = true;
-      const runInitialBuild = () => {
-        reconciler.setInBatchedInitialMount(true);
-        try {
-          for (let i = 0; i < initialCount; i += 1) {
-            const child = (
-              initialDocIndex ? initialDocIndex.child(i) : initialChildren?.[i]
-            ) as Descendant;
-            const childPath = [i] as Path;
-            const childKey = initialRootKeys
-              ? initialRootKeys[i]
-              : initialSnapshot.index.keyAt(childPath);
+      if (isWindowedOrWrapped) {
+        runWindowedReconcile(false, null, false);
+      } else {
+        const initialSnapshot = editor.read((state) =>
+          state.runtime.snapshot()
+        );
+        const initialDocIndex = lazyRootOf(initialSnapshot, 'children') ?? null;
+        const initialChildren = initialDocIndex
+          ? null
+          : initialSnapshot.children;
+        const initialCount = initialDocIndex
+          ? initialDocIndex.size
+          : (initialChildren?.length ?? 0);
+        const initialRootKeys = readSnapshotRootNodeKeys(initialSnapshot.index);
+        const initialBuilt: NativeChildRecord[] = [];
+        const initialIslandKeys: NodeKey[] = [];
+        const forcePlaceholderZero = placeholderActiveRef.current;
+        let mountOk = true;
+        const runInitialBuild = () => {
+          reconciler.setInBatchedInitialMount(true);
+          try {
+            for (let i = 0; i < initialCount; i += 1) {
+              const child = (
+                initialDocIndex
+                  ? initialDocIndex.child(i)
+                  : initialChildren?.[i]
+              ) as Descendant;
+              const childPath = [i] as Path;
+              const childKey = initialRootKeys
+                ? initialRootKeys[i]
+                : initialSnapshot.index.keyAt(childPath);
 
-            if (!childKey) {
-              mountOk = false;
-              break;
-            }
-
-            const rec = reconciler.buildRecord(
-              child,
-              childKey,
-              childPath,
-              i === initialCount - 1,
-              initialCount === 1,
-              null,
-              initialSnapshot.index
-            );
-
-            if (!rec) {
-              if (!canUseReactIslands) {
+              if (!childKey) {
                 mountOk = false;
                 break;
               }
-              initialBuilt.push(
-                createReactIslandRecord(
-                  islandRecordsByKey,
-                  child,
-                  childKey,
-                  i === initialCount - 1,
-                  initialCount === 1,
-                  getDOMTextRenderRevision(editor, [childKey])
-                )
-              );
-              initialIslandKeys.push(childKey);
-              continue;
+
+              const rec =
+                forcePlaceholderZero && i === 0
+                  ? null
+                  : reconciler.buildRecord(
+                      child,
+                      childKey,
+                      childPath,
+                      i === initialCount - 1,
+                      initialCount === 1,
+                      null,
+                      initialSnapshot.index
+                    );
+
+              if (!rec) {
+                if (!canUseReactIslands) {
+                  mountOk = false;
+                  break;
+                }
+                initialBuilt.push(
+                  createReactIslandRecord(
+                    islandRecordsByKey,
+                    child,
+                    childKey,
+                    i === initialCount - 1,
+                    initialCount === 1,
+                    getDOMTextRenderRevision(editor, [childKey]),
+                    null
+                  )
+                );
+                initialIslandKeys.push(childKey);
+                continue;
+              }
+              initialBuilt.push(rec);
             }
-            initialBuilt.push(rec);
+          } finally {
+            reconciler.setInBatchedInitialMount(false);
           }
-        } finally {
-          reconciler.setInBatchedInitialMount(false);
+        };
+
+        host.runOwned(runInitialBuild);
+
+        if (!mountOk) {
+          for (const rec of initialBuilt) reconciler.unbindSubtree(rec);
+          activeRoot = null;
+          host.triggerFallback();
+
+          return;
         }
-      };
 
-      host.runOwned(runInitialBuild);
+        topRecords = initialBuilt;
+        lastDocIndex = initialDocIndex;
+        const initialNestedChanged = host.syncNestedIslands();
 
-      if (!mountOk) {
-        for (const rec of initialBuilt) reconciler.unbindSubtree(rec);
-        activeRoot = null;
-        host.triggerFallback();
+        if (initialIslandKeys.length > 0) {
+          pendingInitialMount = true;
+          updateRootIslands(
+            initialIslandKeys.map((nodeKey) => ({ host: null, nodeKey }))
+          );
+          setIslandSyncTick((n) => n + 1);
+          host.syncTextPortals();
+        } else {
+          const fragment = doc.createDocumentFragment();
 
-        return;
-      }
+          for (const rec of initialBuilt) {
+            if (rec.dom) fragment.appendChild(rec.dom);
+          }
+          host.runOwned(() => {
+            markDOMSyncMutationTarget(rootEl, 'childList');
+            const initialTailAnchor = getTailAnchor(rootEl);
 
-      topRecords = initialBuilt;
-      lastDocIndex = initialDocIndex;
-      if (initialIslandKeys.length > 0) {
-        pendingInitialMount = true;
-        activeIslandKeys = initialIslandKeys;
-        setReactIslandKeys(initialIslandKeys);
-        setIslandSyncTick((n) => n + 1);
-        host.syncTextPortals();
-      } else {
-        const fragment = doc.createDocumentFragment();
-
-        for (const rec of initialBuilt) {
-          if (rec.dom) fragment.appendChild(rec.dom);
+            if (initialTailAnchor) initialTailAnchor.before(fragment);
+            else rootEl.append(fragment);
+            syncRootBlockWidgets(rootBlockWidgetsRef.current);
+          });
+          if (initialNestedChanged) {
+            setIslandSyncTick((n) => n + 1);
+          }
+          host.syncTextPortals();
+          host.finishCommit(false);
         }
-        host.runOwned(() => {
-          markDOMSyncMutationTarget(rootEl, 'childList');
-          const initialTailAnchor = getTailAnchor(rootEl);
-
-          if (initialTailAnchor) initialTailAnchor.before(fragment);
-          else rootEl.append(fragment);
-          syncRootBlockWidgets(rootBlockWidgetsRef.current);
-        });
-        host.syncTextPortals();
-        host.finishCommit(false);
       }
 
       const tryCommitImperatively = (commit: EditorCommit): boolean => {
@@ -536,44 +833,25 @@ export const EditableBlockFlow = ({
 
       activeCleanup = host.attachSubscriptions({
         onBeforeDocCommit: (snapshot) => {
-          if (activeIslandKeys.length === 0) return;
-          const nextDocIndex = lazyRootOf(snapshot, 'children') ?? null;
-          let pruned: NodeKey[] | null = null;
+          const { prunedRootIslands, removedNested } =
+            pruneBlockFlowIslandsBeforeCommit({
+              activeRootIslands,
+              hasActiveNestedIslands: host.hasActiveNestedIslands(),
+              islandRecordsByKey,
+              snapshot,
+            });
 
-          for (let idx = 0; idx < activeIslandKeys.length; idx += 1) {
-            const key = activeIslandKeys[idx];
-            const path = snapshot.index.pathOf(key);
-            const rec = islandRecordsByKey.get(key);
-            const liveNode =
-              path && path.length === 1
-                ? (((nextDocIndex
-                    ? nextDocIndex.child(path[0])
-                    : snapshot.children[path[0]]) as Descendant | undefined) ??
-                  null)
-                : null;
-            const prevType =
-              rec && !isTextDescendant(rec.node) ? rec.node.type : undefined;
-            const nextType =
-              liveNode && !isTextDescendant(liveNode)
-                ? liveNode.type
-                : undefined;
-
-            if (!liveNode || prevType !== nextType) {
-              if (!pruned) pruned = activeIslandKeys.slice(0, idx);
-              continue;
-            }
-            if (pruned) pruned.push(key);
+          if (prunedRootIslands) {
+            activeRootIslands = prunedRootIslands;
+            setRootIslands(prunedRootIslands);
           }
-          if (pruned) {
-            activeIslandKeys = pruned;
-            setReactIslandKeys(pruned);
+          if (removedNested) {
+            host.syncNestedIslands();
           }
         },
         onCommit: (commit, snapshot) => {
           lastImperativeOutcome = null;
-          if (!commit) {
-            return false;
-          }
+          if (!commit) return false;
           const schemaChanged = commit.changed.hasAny('configuration');
           const rootOrderChanged = commit.changed.has(
             'root-order',
@@ -595,11 +873,15 @@ export const EditableBlockFlow = ({
             return false;
           }
 
+          const hasAnyIslandsOrPortals =
+            activeRootIslands.length > 0 ||
+            host.hasActiveNestedIslands() ||
+            host.hasActiveTextPortals();
+
           if (!rootOrderChanged && host.tryPureTextCommit(commit, snapshot)) {
             lastDocIndex = lazyRootOf(snapshot, 'children') ?? null;
             lastImperativeOutcome = {
-              handledWithoutReact:
-                activeIslandKeys.length === 0 && !host.hasActiveTextPortals(),
+              handledWithoutReact: !hasAnyIslandsOrPortals,
               version: commit.version,
             };
 
@@ -607,9 +889,9 @@ export const EditableBlockFlow = ({
           }
 
           if (
+            !isWindowedOrWrapped &&
             editableRuntime &&
-            activeIslandKeys.length === 0 &&
-            !host.hasActiveTextPortals()
+            !hasAnyIslandsOrPortals
           ) {
             editableRuntime.prepareImperativeRootCommit();
             const { handledWithoutReact } = reconcileFromCurrentSnapshot(
@@ -664,7 +946,8 @@ export const EditableBlockFlow = ({
   }, [islandSyncTick]);
 
   if (
-    reactIslandKeys.length === 0 &&
+    rootIslands.length === 0 &&
+    nestedIslands.length === 0 &&
     textPortals.length === 0 &&
     widgetPortals.length === 0
   ) {
@@ -674,7 +957,15 @@ export const EditableBlockFlow = ({
   return (
     <>
       {renderReactBlock &&
-        reactIslandKeys.map((nodeKey) => renderReactBlock(nodeKey))}
+        rootIslands.map(({ host: rowHost, nodeKey }) =>
+          rowHost
+            ? createPortal(renderReactBlock(nodeKey), rowHost, `ri:${nodeKey}`)
+            : renderReactBlock(nodeKey)
+        )}
+      {renderReactBlock &&
+        nestedIslands.map(({ container, nodeKey }) =>
+          createPortal(renderReactBlock(nodeKey), container, `ni:${nodeKey}`)
+        )}
       {renderReactBlock &&
         textPortals.map(({ childKeys, container, elementKey }) =>
           createPortal(

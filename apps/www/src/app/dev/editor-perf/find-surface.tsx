@@ -10,7 +10,6 @@ import {
   toReactPlugin,
   useCreateEditor,
 } from 'platejs/react';
-import { VirtualizedEditorContent } from 'platejs/react/virtualized';
 import * as React from 'react';
 
 import { FindKit } from '@/registry/components/editor/find';
@@ -749,13 +748,14 @@ export function FindSurface({
     };
   }, [editor, mountKey, spec.rendering]);
 
-  const Content =
-    spec.rendering === 'virtualized' ? VirtualizedEditorContent : EditorContent;
-
   return (
     <div ref={containerRef} className="h-[70vh] overflow-auto p-4">
       <EditorRoot editor={editor}>
-        <Content className="min-h-[70vh] outline-none" spellCheck={false} />
+        <EditorContent
+          className="min-h-[70vh] outline-none"
+          spellCheck={false}
+          virtualized={spec.rendering === 'virtualized'}
+        />
       </EditorRoot>
     </div>
   );

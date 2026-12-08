@@ -34,6 +34,7 @@ import {
 import {
   BlockquotePlugin,
   type Editor as PlateEditor,
+  EditorContent,
   EditorRoot,
   HeadingPlugin,
   PageFlowPlugin,
@@ -43,7 +44,6 @@ import {
   useEditorHistory,
   useEditorSelector,
 } from 'platejs/react';
-import { VirtualizedEditorContent } from 'platejs/react/virtualized';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -3130,7 +3130,7 @@ function BookReader({
                 });
               }}
             >
-              <VirtualizedEditorContent
+              <EditorContent
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
                   'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words focus-visible:outline-none [&_strong]:font-bold [print-color-adjust:exact]',
@@ -3138,10 +3138,12 @@ function BookReader({
                   'caret-(--book-accent)'
                 )}
                 disableDefaultStyles
-                estimatedBlockSize={135}
-                overscan={20}
                 spellCheck={false}
-                onViewportRangeChange={scheduleMeasure}
+                virtualized={{
+                  estimatedBlockSize: 135,
+                  onViewportRangeChange: scheduleMeasure,
+                  overscan: 20,
+                }}
               />
             </EditorContainer>
           </div>

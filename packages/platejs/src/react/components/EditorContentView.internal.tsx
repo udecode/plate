@@ -234,7 +234,7 @@ function EditorContentBranch<TExtra extends object>({
   plateReadOnly: boolean;
 }) {
   const editor = useEditor();
-  const { disabled, root, ...editableInput } = {
+  const { disabled, root, virtualized, ...editableInput } = {
     ...props,
     readOnly: plateReadOnly,
   };
@@ -479,7 +479,12 @@ function EditorContentBranch<TExtra extends object>({
 
   let content: React.ReactNode = (
     <PlateRenderedAttributeContext value={renderedAttributeStore}>
-      <Editable {...editableExtra} {...editableProps} ref={ref} />
+      <Editable
+        {...editableExtra}
+        {...editableProps}
+        ref={ref}
+        virtualized={virtualized}
+      />
 
       <PlateEditorPlaceholderContext value={Boolean(editableProps.placeholder)}>
         <EditorRefEffect />

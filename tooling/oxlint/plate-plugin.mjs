@@ -1742,13 +1742,6 @@ const pliteExampleHistory = {
           ) {
             historyName = specifier.local.name;
           }
-          if (
-            node.source.value === 'plitejs/react/virtualized' &&
-            imported === 'VirtualizedEditorContent'
-          ) {
-            editables.add(specifier.local.name);
-            continue;
-          }
           if (node.source.value !== 'plitejs/react') continue;
           if (PLITE_REACT_EDITOR_FACTORIES.has(imported)) {
             factories.add(specifier.local.name);
@@ -1763,10 +1756,8 @@ const pliteExampleHistory = {
           (node.name.type === 'JSXMemberExpression' &&
             node.name.object.type === 'JSXIdentifier' &&
             node.name.property.type === 'JSXIdentifier' &&
-            ((reactNamespaces.has(node.name.object.name) &&
-              node.name.property.name === 'EditorContent') ||
-              (virtualizedNamespaces.has(node.name.object.name) &&
-                node.name.property.name === 'VirtualizedEditorContent')));
+            reactNamespaces.has(node.name.object.name) &&
+            node.name.property.name === 'EditorContent');
         if (!isEditableElement) {
           return;
         }

@@ -10,7 +10,7 @@ import type {
   GridWindowSnapshot,
 } from '../../core/grid-window-map';
 import type { AnyEditor } from '../../interfaces/editor';
-import type { GridViewportJumpEvent } from './viewport-a11y.internal';
+import type { GridViewportJumpEvent } from '../editable/viewport-a11y.internal';
 
 /** Configuration options for `useGridWindow`. */
 export type UseGridWindowOptions = Readonly<{

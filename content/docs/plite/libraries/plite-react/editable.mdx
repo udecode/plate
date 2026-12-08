@@ -473,10 +473,7 @@ Product input rules belong in higher-level command layers or editor plugins. Kee
 assistive technology, printing, and DOM integrations access to every rendered
 block.
 
-For an explicitly bounded surface, render
-[`VirtualizedEditorContent`](./virtualized-rendering) from
-`plitejs/react/virtualized`. The component choice defines the mounted view's
-lifetime. Keep that choice stable while the view is focused or composing.
+For an explicitly bounded surface, pass [`virtualized`](./virtualized-rendering) on `EditorContent` (either `true` or an `EditorVirtualizationOptions` object such as `{ threshold: 500 }`). Threshold transitions retain the mounted editable host without remounting or dropping focus.
 
 For paginated documents, wrap `<EditorContent />` in
 [`PaginationSurface`](../plite-pagination) so native browser layout and

@@ -286,7 +286,14 @@ export type NativeReactIslandRecord = {
   node: Descendant;
   nodeKey: NodeKey;
   ownRenderRevision: number;
+  parentElement: NativeElementRecord | null;
 };
+
+export type NestedIslandPortalEntry = Readonly<{
+  container: HTMLElement;
+  nodeKey: NodeKey;
+  parentKey: NodeKey;
+}>;
 
 export const createReactIslandRecord = (
   islandRecordsByKey: Map<NodeKey, NativeReactIslandRecord>,
@@ -294,7 +301,8 @@ export const createReactIslandRecord = (
   nodeKey: NodeKey,
   isLast: boolean,
   isSingleChild: boolean,
-  ownRenderRevision: number
+  ownRenderRevision: number,
+  parentElement: NativeElementRecord | null = null
 ): NativeReactIslandRecord => {
   const rec: NativeReactIslandRecord = {
     dom: null,
@@ -304,11 +312,41 @@ export const createReactIslandRecord = (
     node,
     nodeKey,
     ownRenderRevision,
+    parentElement,
   };
 
   islandRecordsByKey.set(nodeKey, rec);
 
   return rec;
+};
+
+export const collectNestedIslandPortals = (
+  islandRecordsByKey: ReadonlyMap<NodeKey, NativeReactIslandRecord>,
+  prev: readonly NestedIslandPortalEntry[]
+): NestedIslandPortalEntry[] | null => {
+  const next: NestedIslandPortalEntry[] = [];
+
+  for (const rec of islandRecordsByKey.values()) {
+    if (rec.parentElement) {
+      next.push({
+        container: rec.parentElement.contentHost,
+        nodeKey: rec.nodeKey,
+        parentKey: rec.parentElement.nodeKey,
+      });
+    }
+  }
+  if (next.length !== prev.length) return next;
+  for (let i = 0; i < next.length; i += 1) {
+    if (
+      prev[i].nodeKey !== next[i].nodeKey ||
+      prev[i].container !== next[i].container ||
+      prev[i].parentKey !== next[i].parentKey
+    ) {
+      return next;
+    }
+  }
+
+  return null;
 };
 
 export const collectIslandKeys = (
@@ -325,7 +363,7 @@ export const collectIslandKeys = (
   return keys;
 };
 
-export const sameNodeKeyList = (
+const sameNodeKeyList = (
   left: readonly NodeKey[],
   right: readonly NodeKey[]
 ): boolean => {
@@ -483,6 +521,7 @@ export const reconcileElementTextFlow = ({
 export const syncRootBlockWidgetContainers = ({
   doc,
   elementRecordsByKey,
+  getTargetDom,
   islandRecordsByKey,
   rootEl,
   widgetContainers,
@@ -490,6 +529,7 @@ export const syncRootBlockWidgetContainers = ({
 }: Readonly<{
   doc: Document;
   elementRecordsByKey: ReadonlyMap<NodeKey, NativeElementRecord>;
+  getTargetDom?: (targetKey: NodeKey) => HTMLElement | null;
   islandRecordsByKey: ReadonlyMap<NodeKey, NativeReactIslandRecord>;
   rootEl: HTMLDivElement;
   widgetContainers: Map<string, HTMLDivElement>;
@@ -499,10 +539,13 @@ export const syncRootBlockWidgetContainers = ({
   const keepIds = new Set<string>();
 
   for (const [targetKey, widgets] of widgetsByTargetKey) {
-    const targetRec =
-      elementRecordsByKey.get(targetKey) ?? islandRecordsByKey.get(targetKey);
+    const targetDom =
+      getTargetDom?.(targetKey) ??
+      (elementRecordsByKey.get(targetKey) ?? islandRecordsByKey.get(targetKey))
+        ?.dom ??
+      null;
 
-    if (!targetRec?.dom || targetRec.dom.parentNode !== rootEl) continue;
+    if (!targetDom || targetDom.parentNode !== rootEl) continue;
     for (const widget of widgets.before) {
       const id = `b:${targetKey}:${widget.identity}`;
 
@@ -515,9 +558,9 @@ export const syncRootBlockWidgetContainers = ({
         host.setAttribute('data-editor-root-chrome-ignore', 'true');
         widgetContainers.set(id, host);
       }
-      if (host.nextSibling !== targetRec.dom) {
+      if (host.nextSibling !== targetDom) {
         markDOMSyncMutationTarget(rootEl, 'childList');
-        targetRec.dom.before(host);
+        targetDom.before(host);
       }
       nextPortals.push({ container: host, widget });
     }
@@ -533,9 +576,9 @@ export const syncRootBlockWidgetContainers = ({
         host.setAttribute('data-editor-root-chrome-ignore', 'true');
         widgetContainers.set(id, host);
       }
-      if (host.previousSibling !== targetRec.dom) {
+      if (host.previousSibling !== targetDom) {
         markDOMSyncMutationTarget(rootEl, 'childList');
-        targetRec.dom.after(host);
+        targetDom.after(host);
       }
       nextPortals.push({ container: host, widget });
     }
@@ -676,6 +719,75 @@ export const applyBlockFlowMarkDecorations = ({
   for (const tf of touchedFlows) {
     scheduleImperativeTextFlowReconcile(tf.host, true);
   }
+};
+
+export const buildBlockFlowTextLeafRecord = ({
+  binder,
+  decorationStore,
+  doc,
+  editableRuntime,
+  isLast,
+  isSingleChild,
+  leafSpec,
+  node,
+  nodeKey,
+  ownRenderRevision,
+  parentElement,
+  renderersRef,
+  textLeafRecordsByKey,
+}: Readonly<{
+  binder: NativeNodeBinder;
+  decorationStore: ReturnType<typeof useDecorationManager>;
+  doc: Document;
+  editableRuntime: EditableDOMRuntime | null;
+  isLast: boolean;
+  isSingleChild: boolean;
+  leafSpec: NativeDOMLeafSpec;
+  node: TextNode;
+  nodeKey: NodeKey;
+  ownRenderRevision: number;
+  parentElement: NativeElementRecord | null;
+  renderersRef: React.RefObject<BlockFlowRenderers>;
+  textLeafRecordsByKey: Map<NodeKey, NativeTextLeafRecord>;
+}>): NativeTextLeafRecord => {
+  const span = doc.createElement('span');
+
+  span.setAttribute('data-editor-node', 'text');
+  binder.bind(span, node, nodeKey);
+  editableRuntime?.renderContract.noteBind(nodeKey);
+
+  const decorations =
+    decorationStore?.getNodeSnapshot(nodeKey) ?? EMPTY_DECORATION_SLICES;
+  const parentIsInline = parentElement?.isInline ?? false;
+  const fastTextNode = populateTextSpan(
+    doc,
+    renderersRef.current,
+    span,
+    node,
+    leafSpec,
+    decorations,
+    isLast,
+    isSingleChild,
+    parentIsInline,
+    false,
+    parentElement?.node ?? null
+  );
+  const rec: NativeTextLeafRecord = {
+    dom: span,
+    fastTextNode,
+    isLast,
+    isSingleChild,
+    kind: 'text-leaf',
+    node,
+    nodeKey,
+    ownRenderRevision,
+    parentElement,
+    parentIsInline,
+  };
+
+  textLeafRecordsByKey.set(nodeKey, rec);
+
+  return rec;
 };
 
 export const updateBlockFlowTextLeafRecord = ({

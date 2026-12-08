@@ -1,44 +1,46 @@
 ---
 title: "虚拟化渲染"
-description: "显式从大型编辑器的 DOM 中省略视口外的顶层块。"
+description: "通过 EditorContent 的 virtualized 属性从大型编辑器的 DOM 中省略视口外的顶层块。"
 ---
 
-`VirtualizedEditorContent` 仅挂载经过测量的视口窗口内的顶层块。当完整文档 DOM 超出产品经过测试的交互或内存预算时使用它。普通的 `EditorContent` 始终挂载完整文档。
+`<EditorContent virtualized>` 仅挂载经过测量的视口窗口内的顶层块，并使用流内间隔占位保持滚动高度。当完整文档 DOM 超出产品经过测试的交互或内存预算时使用它。默认情况下（`virtualized={false}`），`EditorContent` 会挂载完整文档。
 
 ## 用法
 
-与 React 一起安装虚拟化器：
+与 React 一起安装 `platejs`：
 
 ```bash
-npm install platejs @tanstack/react-virtual react react-dom
+npm install platejs react react-dom
 ```
 
-从专用入口点渲染 `VirtualizedEditorContent`。为其提供有界滚动区域，既可以设在可编辑区域本身，也可以设在祖先容器上。
+在 `platejs/react` 的 `EditorContent` 上传入 `virtualized`。为其提供有界滚动区域，既可以设在可编辑区域本身，也可以设在祖先容器上。
 
 ```tsx
-import { EditorRoot, useCreateEditor } from "platejs/react";
-import { VirtualizedEditorContent } from "platejs/react/virtualized";
+import { EditorContent, EditorRoot, useCreateEditor } from "platejs/react";
 
 const editor = useCreateEditor({ initialValue });
 
 return (
   <EditorRoot editor={editor}>
-    <VirtualizedEditorContent
-      estimatedBlockSize={32}
-      overscan={4}
+    <EditorContent
       style={{ height: 480, overflowY: "auto" }}
+      virtualized={{
+        estimatedBlockSize: 32,
+        overscan: 4,
+        threshold: 500,
+      }}
     />
   </EditorRoot>
 );
 ```
 
-`estimatedBlockSize` 默认为 `32` CSS 像素，且必须为正有限数值。`overscan` 默认为 `2`，且必须为非负整数。Plate 负责节点 key 分配、范围提取、尺寸测量和滚动定位。
+`threshold` 默认为 `0`，`estimatedBlockSize` 默认为 `32` CSS 像素（须为正有限数值），`overscan` 默认为 `2`（须为非负整数）。Plate 负责节点 key 分配、范围提取、尺寸测量和滚动定位。
 
 ## 初始渲染
 
 在 Plate 能够测量滚动容器之前，虚拟化表面会渲染前 8 个顶层块，外加当前选中的目标或请求的目标。同样的规则也适用于服务端渲染、游离 root、隐藏 root 和零尺寸 root，以确保客户端首次渲染与服务端标记保持一致。
 
-测量视口变化和选项变更会按节点 key 保留已挂载的行。在 `EditorContent` 与 `VirtualizedEditorContent` 之间切换会创建一个不同的挂载视图。当产品切换该选择时，应有意识地重新挂载并恢复应用自身持有的视图状态。
+测量视口变化、选项变更以及跨越 `threshold` 时都会按节点 key 保留已挂载的块，而不会重新挂载编辑宿主。
 
 ## DOM 省略
 
@@ -50,9 +52,9 @@ return (
 | --- | --- |
 | 浏览器查找 | 原生查找仅能检索已挂载的块。 |
 | 屏幕阅读器 | 辅助技术仅能遍历已挂载的块。 |
-| 打印与导出 | 基于 DOM 的输出仅包含已挂载的块。 |
+| 打印与导出 | `beforeprint` 和 `matchMedia('print')` 会在打印时挂载全部顶层块；打印之外基于 DOM 的导出仅包含已挂载的块。 |
 | 复制 | Plate 会将选中的模型内容序列化为纯文本、HTML 及其片段格式。 |
 
-当产品需要完整的原生查找、无障碍遍历、打印输出或第三方 DOM 访问时，请使用 `EditorContent`。虚拟化下的移动端选区与输入法行为需要针对产品支持的设备矩阵进行浏览器和真机验证。
+当产品需要完整的原生查找、无障碍遍历、打印输出或第三方 DOM 访问时，请保持 `virtualized={false}`。虚拟化下的移动端选区与输入法行为需要针对产品支持的设备矩阵进行浏览器和真机验证。
 
 请参阅 [DOM 覆盖边界](/cn/docs/dom-coverage)了解未挂载范围在选区、复制、实例化和原生查找方面的限制。

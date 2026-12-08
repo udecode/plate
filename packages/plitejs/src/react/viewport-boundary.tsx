@@ -51,7 +51,7 @@ export const EditableViewportBoundary = React.memo(
       [boundary, coverage]
     );
 
-    if (spacerHeight !== undefined) {
+    if (spacerHeight !== undefined && spacerHeight > 0) {
       return (
         <div
           aria-hidden="true"
@@ -62,7 +62,7 @@ export const EditableViewportBoundary = React.memo(
           data-editor-viewport-boundary="true"
           data-editor-viewport-spacer="true"
           style={{
-            height: Math.max(0, spacerHeight),
+            height: spacerHeight,
             margin: 0,
             padding: 0,
             pointerEvents: 'none',

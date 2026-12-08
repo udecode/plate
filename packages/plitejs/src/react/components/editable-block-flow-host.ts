@@ -37,9 +37,11 @@ import {
 import {
   applyBlockFlowMarkDecorations,
   collectActiveTextPortals,
+  collectNestedIslandPortals,
   collectStructuralPortalForceKeys,
   type NativeReactIslandRecord,
   type NativeTextPortalEntry,
+  type NestedIslandPortalEntry,
 } from './editable-block-flow-islands';
 import { isTextDescendant } from './editable-block-flow-probe';
 import { createBlockFlowReconciler } from './editable-block-flow-reconcile';
@@ -139,6 +141,7 @@ type BlockFlowHostControllerOptions = Readonly<{
   editableRuntime: EditableDOMRuntime | null;
   editor: ReturnType<typeof useEditorContext>;
   onFallbackToReact: () => void;
+  onNestedIslandsChange?: (portals: NestedIslandPortalEntry[]) => void;
   onScheduleReactReconcile: () => void;
   onTextPortalsChange: (portals: NativeTextPortalEntry[]) => void;
   renderersRef: React.RefObject<BlockFlowRenderers>;
@@ -154,6 +157,7 @@ export const createBlockFlowHostController = ({
   editableRuntime,
   editor,
   onFallbackToReact,
+  onNestedIslandsChange,
   onScheduleReactReconcile,
   onTextPortalsChange,
   renderersRef,
@@ -202,6 +206,7 @@ export const createBlockFlowHostController = ({
   let pendingDocCommit = false;
   let pendingForceKeys: Set<NodeKey> | null = null;
   let activeTextPortals: NativeTextPortalEntry[] = [];
+  let activeNestedIslands: NestedIslandPortalEntry[] = [];
   let deferredBlockingFallback = false;
   let deferredReconcileDuringComposition = false;
   let compositionEndCleanup: (() => void) | null = null;
@@ -261,6 +266,26 @@ export const createBlockFlowHostController = ({
     return false;
   };
 
+  const syncNestedIslands = (): boolean => {
+    if (!isActive() || !onNestedIslandsChange) return false;
+    if (activeNestedIslands.length === 0 && islandRecordsByKey.size === 0) {
+      return false;
+    }
+    const nextPortals = collectNestedIslandPortals(
+      islandRecordsByKey,
+      activeNestedIslands
+    );
+
+    if (nextPortals) {
+      activeNestedIslands = nextPortals;
+      onNestedIslandsChange(nextPortals);
+
+      return true;
+    }
+
+    return false;
+  };
+
   const clearRecordMaps = () => {
     elementRecordsByKey.clear();
     islandRecordsByKey.clear();
@@ -269,6 +294,10 @@ export const createBlockFlowHostController = ({
     if (activeTextPortals.length > 0) {
       activeTextPortals = [];
       onTextPortalsChange([]);
+    }
+    if (activeNestedIslands.length > 0) {
+      activeNestedIslands = [];
+      onNestedIslandsChange?.([]);
     }
   };
 
@@ -673,6 +702,7 @@ export const createBlockFlowHostController = ({
     deferFallbackAfterComposition,
     elementRecordsByKey,
     finishCommit,
+    hasActiveNestedIslands: () => activeNestedIslands.length > 0,
     hasActiveTextPortals: () => activeTextPortals.length > 0,
     hasBlockingStructuralDecorations,
     hasPendingReconcile,
@@ -683,6 +713,7 @@ export const createBlockFlowHostController = ({
     requestReconcile,
     runOwned,
     setHostCleanup,
+    syncNestedIslands,
     syncTextPortals,
     textFlowByNodeKey,
     textLeafRecordsByKey,

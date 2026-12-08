@@ -1,11 +1,9 @@
 ---
 title: "Virtualized Rendering"
-description: "Omit offscreen top-level blocks from a large editor's DOM."
+description: "Omit offscreen top-level blocks from a large editor's DOM with EditorContent virtualized."
 ---
 
-`VirtualizedEditorContent` mounts a measured window of top-level blocks. Use it when
-a complete document DOM exceeds the product's tested interaction or memory
-budget. Ordinary `EditorContent` always mounts the complete document.
+`<EditorContent virtualized>` mounts a measured window of top-level blocks directly in normal flow with in-flow gap spacers. Use it when a complete document DOM exceeds your product's tested interaction or memory budget. By default (`virtualized={false}`), `EditorContent` mounts the complete document.
 
 ## Usage
 
@@ -15,68 +13,50 @@ Install `plitejs` with React:
 npm install plitejs react react-dom
 ```
 
-Render `VirtualizedEditorContent` from its dedicated entrypoint. Give it a bounded
-scroll surface, either on the editable itself or on an ancestor.
+Pass `virtualized` (either `true` or an `EditorVirtualizationOptions` object) on `EditorContent` from `plitejs/react`. Give it a bounded scroll surface on the editable itself or on an ancestor.
 
 ```tsx
-import { EditorRoot, useCreateEditor } from "plitejs/react";
-import { VirtualizedEditorContent } from "plitejs/react/virtualized";
+import { EditorContent, EditorRoot, useCreateEditor } from "plitejs/react";
 
 const editor = useCreateEditor({ initialValue });
 
 return (
   <EditorRoot editor={editor}>
-    <VirtualizedEditorContent
-      estimatedBlockSize={32}
-      overscan={4}
+    <EditorContent
       style={{ height: 480, overflowY: "auto" }}
+      virtualized={{
+        estimatedBlockSize: 32,
+        overscan: 4,
+        threshold: 500,
+      }}
     />
   </EditorRoot>
 );
 ```
 
-`estimatedBlockSize` defaults to `32` CSS pixels and must be a positive finite
-number. `overscan` defaults to `2` and must be a nonnegative integer. Plite owns
-the item keys, range extraction, measurement, and scroll targeting.
+`threshold` defaults to `0`. `estimatedBlockSize` defaults to `32` CSS pixels and must be a positive finite number. `overscan` defaults to `2` and must be a nonnegative integer. Plite owns item keys, range extraction, measurement, spacer heights, and scroll targeting.
 
 ## Initial rendering
 
-Before Plite can measure a scroll owner, the virtualized surface renders the
-first eight top-level blocks plus selected or requested targets. The same rule
-applies to server rendering, detached roots, hidden roots, and zero-size roots,
-so the first client render agrees with the server markup.
+Before Plite can measure a scroll owner, a virtualized surface renders the first eight top-level blocks plus selected or requested targets. The same rule applies to server rendering, detached roots, hidden roots, and zero-size roots, so the first client render agrees with the server markup.
 
-Measured viewport changes and option changes retain mounted rows by node key.
-Switching between `EditorContent` and `VirtualizedEditorContent` creates a different
-mounted view. Remount deliberately and restore any app-owned view state when a
-product changes that choice.
+Measured viewport changes, option changes, and threshold transitions retain mounted top-level blocks by node key without replacing the `[data-editor="true"]` DOM host.
 
 ## DOM omission
 
-Unmounted content remains in the Plite value, history, and collaboration state,
-but it has no native DOM. Model selection and clipboard serialization can cross
-an omitted range. Selected endpoints stay mounted, and Plite mounts a requested
-target before scrolling or editing it.
+Unmounted content remains in the Plite value, history, and collaboration state, but it has no native DOM. Model selection and clipboard serialization can cross an omitted range. Selected endpoints stay mounted, and Plite mounts a requested target before scrolling or editing it.
 
 ## Native behavior limits
 
-| Area             | Behavior                                                                               |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| Browser find     | Native find sees mounted blocks only.                                                  |
-| Screen readers   | Assistive technology traverses mounted blocks only.                                    |
+| Area | Behavior |
+| --- | --- |
+| Browser find | Native find sees mounted blocks only. |
+| Screen readers | Assistive technology traverses mounted blocks only. |
 | Print and export | `beforeprint` and `matchMedia('print')` mount every top-level block in normal flow for printing; DOM-based custom export outside print sees mounted blocks only. |
-| Copy             | Plite serializes selected model content to plain text, HTML, and its fragment format. |
+| Copy | Plite serializes selected model content to plain text, HTML, and its fragment format. |
 
-Use `EditorContent` when the product requires complete native find, accessibility
-traversal, print output, or third-party DOM access. Virtualized mobile selection
-and IME behavior need browser and device proof for the product's supported
-matrix.
+Keep `virtualized={false}` when your product requires complete native find, accessibility traversal, print output, or third-party DOM access. Virtualized mobile selection and IME behavior need browser and device proof for your product's supported matrix.
 
-For paginated editors, wrap `<EditorContent />` (complete DOM) or
-`<VirtualizedEditorContent />` (in-flow windowed blocks plus windowed page
-overlays) in [`PaginationSurface`](../plite-pagination). `PaginationSurface`
-batches layout reads and writes through `requestMeasure` and uses an internal
-B-tree height map and intrinsic block cache.
+For paginated editors, wrap `<EditorContent />` (complete DOM) or `<EditorContent virtualized />` (in-flow windowed blocks plus windowed page overlays) in [`PaginationSurface`](../plite-pagination). `PaginationSurface` batches layout reads and writes through `requestMeasure` and uses an internal B-tree height map and intrinsic block cache.
 
-See [DOM Coverage Boundaries](./dom-coverage-boundaries) for selection, copy,
-materialization, and native find limits at unmounted ranges.
+See [DOM Coverage Boundaries](./dom-coverage-boundaries) for selection, copy, materialization, and native find limits at unmounted ranges.

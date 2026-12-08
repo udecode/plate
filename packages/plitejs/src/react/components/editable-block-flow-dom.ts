@@ -129,6 +129,138 @@ export const applyElementSpec = (
   }
 };
 
+const patchDOMLayer = (
+  element: HTMLElement,
+  prevClassName: string | undefined,
+  nextClassName: string | undefined,
+  prevStyle: Readonly<Record<string, string | number | undefined>> | undefined,
+  nextStyle: Readonly<Record<string, string | number | undefined>> | undefined,
+  prevAttrs: Readonly<Record<string, string>> | undefined,
+  nextAttrs: Readonly<Record<string, string>> | undefined
+) => {
+  if (prevClassName !== nextClassName) {
+    if (nextClassName) {
+      element.className = nextClassName;
+    } else {
+      element.removeAttribute('class');
+    }
+  }
+  if (prevStyle) {
+    for (const key of Object.keys(prevStyle)) {
+      if (nextStyle && nextStyle[key] !== undefined) continue;
+      if (key.startsWith('--')) {
+        element.style.removeProperty(key);
+      } else {
+        (element.style as unknown as Record<string, string>)[key] = '';
+      }
+    }
+  }
+  if (nextStyle) {
+    for (const key of Object.keys(nextStyle)) {
+      const value = nextStyle[key];
+
+      if (value === undefined || prevStyle?.[key] === value) continue;
+      const cssValue =
+        typeof value === 'number' && !UNITLESS_STYLE_PROPS.has(key)
+          ? `${value}px`
+          : String(value);
+
+      if (key.startsWith('--')) {
+        element.style.setProperty(key, cssValue);
+      } else {
+        (element.style as unknown as Record<string, string>)[key] = cssValue;
+      }
+    }
+  }
+  if (prevAttrs) {
+    for (const key of Object.keys(prevAttrs)) {
+      if (nextAttrs && key in nextAttrs) continue;
+      element.removeAttribute(key);
+    }
+  }
+  if (nextAttrs) {
+    for (const key of Object.keys(nextAttrs)) {
+      const value = nextAttrs[key];
+
+      if (prevAttrs?.[key] !== value) {
+        element.setAttribute(key, value);
+      }
+    }
+  }
+};
+
+export const canPatchElementSpecInPlace = (
+  prev: NativeDOMElementSpec,
+  next: NativeDOMElementSpec
+): boolean => {
+  if (prev.tag !== next.tag) return false;
+  const prevLen = prev.wrapperTags?.length ?? 0;
+  const nextLen = next.wrapperTags?.length ?? 0;
+
+  if (prevLen !== nextLen) return false;
+  for (let i = 0; i < prevLen; i += 1) {
+    if (prev.wrapperTags?.[i] !== next.wrapperTags?.[i]) return false;
+  }
+
+  return true;
+};
+
+export const patchElementSpecInPlace = (
+  rec: NativeElementRecord,
+  nextSpec: NativeDOMElementSpec,
+  getNodeRenderedAttributes:
+    | ((nodeKey: NodeKey) => Readonly<Record<string, unknown>> | null)
+    | null
+) => {
+  const prevSpec = rec.spec;
+
+  if (rec.appliedRenderedAttrs) {
+    rec.appliedRenderedAttrs = syncElementRenderedAttributes(
+      rec.dom,
+      prevSpec,
+      rec.appliedRenderedAttrs,
+      null
+    );
+  }
+  patchDOMLayer(
+    rec.dom,
+    prevSpec.className,
+    nextSpec.className,
+    prevSpec.style,
+    nextSpec.style,
+    prevSpec.attrs,
+    nextSpec.attrs
+  );
+  const wrappers = rec.wrapperElements;
+
+  if (wrappers) {
+    for (let w = 0; w < wrappers.length; w += 1) {
+      patchDOMLayer(
+        wrappers[w],
+        prevSpec.wrapperClassNames?.[w],
+        nextSpec.wrapperClassNames?.[w],
+        prevSpec.wrapperStyles?.[w],
+        nextSpec.wrapperStyles?.[w],
+        prevSpec.wrapperAttrs?.[w],
+        nextSpec.wrapperAttrs?.[w]
+      );
+    }
+  }
+  rec.spec = nextSpec;
+  if (getNodeRenderedAttributes) {
+    const viewAttrs = getNodeRenderedAttributes(rec.nodeKey);
+
+    if (viewAttrs) {
+      rec.appliedRenderedAttrs = syncElementRenderedAttributes(
+        rec.dom,
+        nextSpec,
+        null,
+        viewAttrs
+      );
+    }
+  }
+};
+
 export type AppliedRenderedAttrs = {
   attrNames: string[];
   hadClassName: boolean;
@@ -356,6 +488,7 @@ export type NativeElementRecord = {
   portalHost: HTMLSpanElement | null;
   spec: NativeDOMElementSpec;
   textFlow: NativeTextFlowRecord | null;
+  wrapperElements?: HTMLElement[];
 };
 
 export type NativeChildRecord =
@@ -370,7 +503,8 @@ export const getTailAnchor = (rootEl: HTMLDivElement): ChildNode | null => {
   while (cursor) {
     if (
       cursor.nodeType === 1 &&
-      (cursor as Element).hasAttribute('data-editor-root-chrome-ignore')
+      (cursor as Element).hasAttribute('data-editor-root-chrome-ignore') &&
+      !(cursor as Element).hasAttribute('data-editor-viewport-boundary')
     ) {
       anchor = cursor;
       cursor = cursor.previousSibling;

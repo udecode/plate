@@ -24,19 +24,19 @@ import {
   resolveVirtualizedFlowItemRole,
 } from '../src/react/editable/aria-roles';
 import {
+  createBlockViewportJumpController,
+  createGridViewportJumpController,
+  type GridViewportJumpEvent,
+  type ViewportJumpTimerScheduler,
+  type VirtualizedViewportJumpEvent,
+} from '../src/react/editable/viewport-a11y.internal';
+import {
   buildGridCellDOMProps,
   buildGridColSpacerDOMProps,
   buildGridContainerDOMProps,
   buildGridRowDOMProps,
   buildGridRowSpacerDOMProps,
 } from '../src/react/virtualized/grid-window-helpers.internal';
-import {
-  createBlockViewportJumpController,
-  createGridViewportJumpController,
-  type GridViewportJumpEvent,
-  type ViewportJumpTimerScheduler,
-  type VirtualizedViewportJumpEvent,
-} from '../src/react/virtualized/viewport-a11y.internal';
 import { createSimRng } from '../src/testing/core';
 import { assertCalibration, assertReached } from './oracle-assertions';
 

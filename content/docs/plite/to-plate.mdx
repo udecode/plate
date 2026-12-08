@@ -305,9 +305,9 @@ them. Every other value keeps its binding, as
 
 | Plite | Plate | Notes |
 | --- | --- | --- |
-| `EditorContent` | `EditorContent` | Move `renderElement`, `renderLeaf`, `renderText`, `renderPlaceholder` and `renderVoid` into plugin components. Plate lets `<EditorContent readOnly={false}>` override `<EditorRoot readOnly>`, whereas Plite keeps root `readOnly` locked; Plate also returns `null` when `children.length === 0`. |
+| `EditorContent` (with optional `virtualized`) | `EditorContent` (with optional `virtualized`) | Move `renderElement`, `renderLeaf`, `renderText`, `renderPlaceholder` and `renderVoid` into plugin components. Plate lets `<EditorContent readOnly={false}>` override `<EditorRoot readOnly>`, whereas Plite keeps root `readOnly` locked; Plate also returns `null` when `children.length === 0`. |
 | `PaginationSurface` from `plitejs/pagination/react` | `PaginationPlugin` (and `PaginationContent` via `slots.wrapContent`) from `platejs/pagination/react` | Install `PaginationPlugin` on your editor and render ordinary `EditorContent`; use `usePageLayout()` anywhere inside `EditorRoot`. |
-| `VirtualizedEditorContent` from `plitejs/react/virtualized` | `VirtualizedEditorContent` from `platejs/react/virtualized` | The render props move into plugin components, and the same `readOnly` and empty-document rules apply as on `EditorContent`. |
+| `useGridWindow`, `createGridWindowMap`, `useSparseHeightMapViewport` from `plitejs/react/virtualized` | The same names from `platejs/react/virtualized` | Re-exported for 2D grid windowing and sparse viewport height maps. |
 | `EditorPlaceholder` | `placeholder` on `EditorContent`, or `BlockPlaceholderPlugin` for empty blocks | Plate has no `renderPlaceholder`. |
 | `EditorRoot` | `EditorRoot` | Plate's `EditorRoot` has no `decorations` or `root` prop. Decorate through a plugin's `decorate`, and set `root` on `EditorContent`. |
 | `EditorReadOnlyProvider` | `readOnly` on `EditorRoot` or `EditorContent` | |
@@ -335,7 +335,7 @@ them. Every other value keeps its binding, as
 
 | Plite | Plate | Notes |
 | --- | --- | --- |
-| `EditorContentProps`, `VirtualizedEditorContentProps` | The same names | Plate's versions omit Plite's render props and type handler `context.editor` as Plate's React `Editor`. |
+| `EditorContentProps`, `EditorVirtualizationOptions` | The same names | Plate's `EditorContentProps` omits Plite's render props and types handler `context.editor` as Plate's React `Editor`. |
 | `PaginationSurfaceProps` from `plitejs/pagination/react` | `PaginationContentProps` from `platejs/pagination/react` | Used when customizing page chrome through `PaginationPlugin.configure({ slots: { wrapContent } })`. |
 | `RenderElementProps`, `RenderLeafProps`, `RenderTextProps` | The same names from `platejs/react` | Root `platejs` does not export render prop types. Import `StaticRenderLeafProps` and `RenderStaticNodeWrapper*` from `platejs/static`. |
 | `EditableHandlerContext`, `EditableInputEventContext`, `EditableDOMBeforeInputContext`, `EditableDOMBeforeInputHandler`, `EditableKeyDownHandler`, `EditablePointerSelectionEndHandler` | The same names from `platejs/react` | `context.editor` is Plate's React `Editor`. |
