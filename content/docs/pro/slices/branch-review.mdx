@@ -16,7 +16,7 @@ description: Review multi-document agent branches and atomic workspace refactors
 - Stores multi-document branch review sessions, file dispositions, and cross-document comment threads in Cloudflare D1 with single-row optimistic concurrency checks (`expectedVersion`) and scoped `Idempotency-Key` replay safety.
 - Shares one authorization service across the REST Worker and the Streamable HTTP MCP (`2025-11-25`) endpoint so coding agents (Claude Code, Cursor, T3 Code) submit staged branches, poll structured review feedback, and never self-approve files or resolve another reviewer's comments.
 - Generates safe environment-variable MCP hook configurations (`buildAgentHookSkillSnippet`) without writing raw tokens to disk.
-- Compiles under strict Web-Standard `ES2023+DOM` (`"types": []`) with zero `platejs` Worker runtime overhead and pairs directly with `@plate-business/security-kernel` (`kernel.createBusinessBranchReviewGuard()`) for server-authoritative write-set fences, refactor locks, zero-oracle cross-document comment projection, and tamper-evident audit receipts.
+- Runs directly on Cloudflare Workers with zero `platejs` runtime dependency and pairs with `@plate-business/security-kernel` (`kernel.createBusinessBranchReviewGuard()`) for server-authoritative write-set fences, refactor locks, zero-oracle cross-document comment projection, and tamper-evident audit receipts.
 
 ## Quickstart
 

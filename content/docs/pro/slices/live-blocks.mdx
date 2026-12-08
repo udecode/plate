@@ -1,6 +1,6 @@
 ---
 title: Live Blocks
-description: Ship a 47-component Generative UI and interactive explainer catalog, zero-JS RSC static renderer, zero-platejs SpecStream, vision, and Explainer Pack Worker, If-Match CAS actions, and Records/Board/MCP bindings.
+description: Ship a 47-component Generative UI and interactive explainer catalog, zero-JS RSC static renderer, Cloudflare Worker for streamed specs and vision, conflict-safe actions, and Records, Board, and MCP bindings.
 ---
 
 <ComponentPreview
@@ -15,7 +15,7 @@ description: Ship a 47-component Generative UI and interactive explainer catalog
 
 - Ships 47 Plate-styled catalog components (`PricingCalculator`, `ApprovalChecklist`, `Slider`, `Chart`, `Diagram`, `Formula`, `SensitivityTable`) on `@json-render/core` with post-resolution URL and diagram validation.
 - Renders read-only specs, collaborative record state, and frozen slide snapshots in pure React Server Components (`live-blocks-static.tsx` and `@plate-pro/deck`) with zero `'use client'` directives and zero `@json-render/react` bundle cost.
-- Runs a Web-Standard `ES2023+DOM` Cloudflare Worker for RFC 6902 SpecStream streaming, sketch-to-spec vision compilation, `If-Match` CAS server actions, deterministic Mermaid-to-Board sync planning, exact-decimal sensitivity matrices, and a read-default MCP Apps context bridge.
+- Runs a standalone Cloudflare Worker for RFC 6902 SpecStream streaming, sketch-to-spec vision compilation, conflict-safe server actions, deterministic Mermaid-to-Board sync planning, exact-decimal sensitivity matrices, and a read-default MCP Apps context bridge.
 - Projects Plate `Records` tables and resolved smart chips into live block JSON Pointer paths and diffs writable controls back into typed record mutations (`live-blocks-bindings.ts`).
 - Pairs with `@plate-business/security-kernel` and `plate verify --suite live-blocks` for fail-closed SVG/Mermaid admission, two-world confidential workbook projection with chosen-input refusal, aggregate chart-oracle suppression, write-column allowlists, and cross-bound action receipts.
 

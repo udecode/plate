@@ -242,7 +242,7 @@ const COPY = {
     billingDisabled: 'Paid checkout not enabled yet',
     billingEnabled: 'Stripe billing enabled',
     businessCardLabel: 'Business security & CI',
-    businessModulesIntro: `Add @plate-business to components.json (https://api.platejs.org/r/business/{name}.json with ${BEARER_HEADER_EXAMPLE}) and sync Business hardening skills:`,
+    businessModulesIntro: `Add @plate-business to components.json (https://api.platejs.org/r/business/{name}.json with ${BEARER_HEADER_EXAMPLE}) and sync the Business hardening skill:`,
     businessSetupTitle: 'Business security modules & plate verify CI',
     businessVerifyIntro:
       'Pass a Business key with verify:run scope as PLATE_VERIFY_KEY in CI (zero customer PII leaves your runner):',
@@ -288,7 +288,7 @@ const COPY = {
     noKeys: 'No active API keys yet.',
     noLicenses: 'No teammates invited yet.',
     nonGitHubBuyerSeatHint:
-      'No GitHub account required for you. Enter your developers\u2019 GitHub usernames below to grant org access.',
+      "No GitHub account required for you. Enter your developers' GitHub usernames below to grant org access.",
     notActive: 'Not active',
     orgSeatsCardLabel: 'Org GitHub seats',
     orgSeatsHeading: 'Org GitHub seats (plate-plus)',
@@ -303,7 +303,7 @@ const COPY = {
     retry: 'Retry',
     revoke: 'Revoke',
     signInBuyerNote:
-      'Managers, founders, and finance leads can sign in with Google to manage billing, create org API keys, and invite teammates\u2019 GitHub usernames without a GitHub account.',
+      "Managers, founders, and finance leads can sign in with Google to manage billing, create org API keys, and invite teammates' GitHub usernames without a GitHub account.",
     signInHeading: 'Sign in to Plate',
     signInLead:
       'Existing Plate Plus buyers automatically retain lifetime Founding Plus Pro access (1 developer seat for Personal, unlimited org developers for Teams).',
