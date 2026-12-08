@@ -763,7 +763,7 @@ const fileArea = (file) => {
   return top ? top[1] : file;
 };
 
-const sessionMatches = (a, b) => {
+export const sessionMatches = (a, b) => {
   if (!a || !b) return false;
   if (a === b) return true;
   return (
@@ -861,23 +861,41 @@ export const evaluateSettleCheck = ({
     const newest = shas[0] ?? null;
     const entry = { ...base, commits: shas, newest };
 
+    const isRedTitle = title.trimStart().startsWith('🔴');
+
     if (!tip) {
       skip.push({ ...entry, reason: 'after-tip' });
       continue;
     }
     if (newest && !isAncestor(newest, tip)) {
-      if (title.trimStart().startsWith('🔴')) demoteToPending.push(entry);
+      if (isRedTitle) demoteToPending.push({ ...entry, reason: 'after-tip' });
       else skip.push({ ...entry, reason: 'after-tip' });
       continue;
     }
     const shaSet = new Set(shas);
-    const blamed = reds.find(
+    const blamedReds = reds.filter(
       (red) =>
         sessionMatches(red.session, threadId) ||
         (red.culprit && shaSet.has(red.culprit))
     );
-    if (blamed) {
-      skip.push({ ...entry, reason: `blamed-by:${blamed.step}` });
+    if (blamedReds.length > 0) {
+      const activeBlamed = blamedReds.find(
+        (red) =>
+          !newest ||
+          !red.tip ||
+          red.culprit === newest ||
+          isAncestor(newest, red.tip)
+      );
+      if (activeBlamed) {
+        skip.push({ ...entry, reason: `blamed-by:${activeBlamed.step}` });
+        continue;
+      }
+      const pendingRetest = {
+        ...entry,
+        reason: `fix-after-red:${blamedReds[0].step}`,
+      };
+      if (isRedTitle) demoteToPending.push(pendingRetest);
+      else skip.push(pendingRetest);
       continue;
     }
     const files = [
@@ -897,10 +915,12 @@ export const evaluateSettleCheck = ({
           files.some(FOUNDATIONAL_BLOCKERS[red.step])
       );
       if (foundational) {
-        skip.push({
+        const blocked = {
           ...entry,
           reason: `foundational-red:${foundational.step}`,
-        });
+        };
+        if (isRedTitle) demoteToPending.push(blocked);
+        else skip.push(blocked);
         continue;
       }
       const touchedAreas = new Set(files.map(fileArea));
@@ -908,7 +928,12 @@ export const evaluateSettleCheck = ({
         [...redAreasOf(red)].some((area) => touchedAreas.has(area))
       );
       if (areaRed) {
-        skip.push({ ...entry, reason: `area-red:${areaRed.step}` });
+        const blocked = {
+          ...entry,
+          reason: `area-red:${areaRed.step}`,
+        };
+        if (isRedTitle) demoteToPending.push(blocked);
+        else skip.push(blocked);
         continue;
       }
     }

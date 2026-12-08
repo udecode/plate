@@ -165,6 +165,7 @@ vitest.config.*
 /tooling/scripts/review-ledger.*
 /tooling/scripts/serving-fingerprint.*
 /tooling/scripts/setup-doctor.*
+/tooling/scripts/stop-title-sync.*
 /tooling/scripts/sweep-pass.*
 /tooling/scripts/sync-resources.*
 /tooling/scripts/sync-shadcn/
