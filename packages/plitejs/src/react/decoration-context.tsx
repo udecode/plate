@@ -37,7 +37,10 @@ export type PliteDecorationStore = Readonly<{
   ) => TextStructuralDecorations<ReactNode>;
   getVersion: () => number;
   hasNonRootWidgetStructuralDecorations?: (
-    options?: Readonly<{ allowTextStructural?: boolean }>
+    options?: Readonly<{
+      allowRootBlockWidgets?: boolean;
+      allowTextStructural?: boolean;
+    }>
   ) => boolean;
   hasReplacedRange: (range: Range) => boolean;
   hasSources: () => boolean;

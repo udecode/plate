@@ -148,7 +148,10 @@ export type PliteDecorationManager<
   ) => TextStructuralDecorations<TWidget>;
   getVersion: () => number;
   hasNonRootWidgetStructuralDecorations?: (
-    options?: Readonly<{ allowTextStructural?: boolean }>
+    options?: Readonly<{
+      allowRootBlockWidgets?: boolean;
+      allowTextStructural?: boolean;
+    }>
   ) => boolean;
   hasReplacedRange: (range: Range) => boolean;
   hasSources: () => boolean;
@@ -3791,7 +3794,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       ] of arbitratedStructural.blockByContainerKey) {
         if (container.folds.length > 0) return true;
         if (
-          containerKey !== ROOT_CONTAINER_KEY &&
+          (options?.allowRootBlockWidgets === false ||
+            containerKey !== ROOT_CONTAINER_KEY) &&
           container.widgetsByTargetKey.size > 0
         ) {
           return true;

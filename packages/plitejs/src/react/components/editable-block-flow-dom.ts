@@ -648,7 +648,9 @@ export const unbindBlockFlowSubtree = (
   rec: NativeChildRecord
 ) => {
   if (rec.kind === 'react-island') {
-    ctx.islandRecordsByKey?.delete(rec.nodeKey);
+    if (ctx.islandRecordsByKey?.get(rec.nodeKey) === rec) {
+      ctx.islandRecordsByKey.delete(rec.nodeKey);
+    }
 
     return;
   }
@@ -673,11 +675,15 @@ export const unbindBlockFlowSubtree = (
     }
     ctx.binder.unbind(rec.dom, rec.node, rec.pathDotKey, rec.nodeKey);
     ctx.editableRuntime?.renderContract.noteBind(rec.nodeKey);
-    ctx.elementRecordsByKey.delete(rec.nodeKey);
+    if (ctx.elementRecordsByKey.get(rec.nodeKey) === rec) {
+      ctx.elementRecordsByKey.delete(rec.nodeKey);
+    }
   } else {
     ctx.binder.unbind(rec.dom, rec.node, rec.pathDotKey, rec.nodeKey);
     ctx.editableRuntime?.renderContract.noteBind(rec.nodeKey);
-    ctx.textLeafRecordsByKey.delete(rec.nodeKey);
+    if (ctx.textLeafRecordsByKey.get(rec.nodeKey) === rec) {
+      ctx.textLeafRecordsByKey.delete(rec.nodeKey);
+    }
   }
 };
 

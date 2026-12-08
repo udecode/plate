@@ -11,7 +11,6 @@ import type {
   NativeDOMLeafSpec,
 } from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
-import { getDOMTextSyncCapability } from '../dom-text-sync';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { readPathByNodeKey } from '../editable/runtime-live-state';
 import type { useEditorContext } from '../hooks/use-editor-context';
@@ -48,10 +47,10 @@ import {
   type NativeReactIslandRecord,
   reconcileElementTextFlow,
   resolveTextStructuralPortalKeys,
+  updateBlockFlowTextLeafRecord,
 } from './editable-block-flow-islands';
 import {
   createBlockFlowSpecResolver,
-  extractTextMarks,
   isTextDescendant,
 } from './editable-block-flow-probe';
 
@@ -455,6 +454,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         editableRuntime,
         editor,
         forceCheckSchema,
+        forceKeys,
         heldChildKeys,
         nextElement,
         rec,
@@ -500,6 +500,299 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     rec.children = updatedKids;
 
     return true;
+  };
+
+  const reconcileSingleRecord = ({
+    appendReplacementToContainer = false,
+    child,
+    childKey,
+    childPath,
+    childPathAttr,
+    childPathDotKey,
+    contentHost,
+    curRenderRevision,
+    forceCheckSchema,
+    forceKeys,
+    isForced,
+    isHeldDetached = false,
+    isLast,
+    isRootLevel,
+    isSingleChild,
+    lease,
+    parentElement,
+    prevRec,
+    skipLiveCheck = false,
+    snapshotIndex,
+  }: Readonly<{
+    appendReplacementToContainer?: boolean;
+    child: Descendant;
+    childKey: NodeKey;
+    childPath: Path;
+    childPathAttr: string;
+    childPathDotKey: string;
+    contentHost: HTMLElement;
+    curRenderRevision: number;
+    forceCheckSchema: boolean;
+    forceKeys: ReadonlySet<NodeKey> | null;
+    isForced: boolean;
+    isHeldDetached?: boolean;
+    isLast: boolean;
+    isRootLevel: boolean;
+    isSingleChild: boolean;
+    lease: EditableDOMRuntime['compositionLease'] | undefined;
+    parentElement: NativeElementRecord | null;
+    prevRec: NativeChildRecord | undefined;
+    skipLiveCheck?: boolean;
+    snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+  }>): NativeChildRecord | null => {
+    if (prevRec?.kind === 'react-island') {
+      const prevType = !isTextDescendant(prevRec.node)
+        ? prevRec.node.type
+        : undefined;
+      const nextType = !isTextDescendant(child) ? child.type : undefined;
+
+      if (!forceCheckSchema && prevType === nextType) {
+        prevRec.node = child;
+        prevRec.path = childPath;
+        prevRec.pathAttr = childPathAttr;
+        prevRec.pathDotKey = childPathDotKey;
+        prevRec.isLast = isLast;
+        prevRec.isSingleChild = isSingleChild;
+        prevRec.ownRenderRevision = curRenderRevision;
+
+        return prevRec;
+      }
+      unbindSubtree(prevRec);
+    } else if (prevRec) {
+      if (isHeldDetached) {
+        binder.unbind(
+          prevRec.dom,
+          prevRec.node,
+          prevRec.pathDotKey,
+          prevRec.nodeKey
+        );
+        needsSelectionExport = true;
+
+        return prevRec;
+      }
+
+      const revisionChanged = curRenderRevision !== prevRec.ownRenderRevision;
+
+      if (revisionChanged) {
+        const keepConnectedTextLeaf =
+          prevRec.kind === 'text-leaf' &&
+          isTextDescendant(child) &&
+          prevRec.dom.isConnected &&
+          prevRec.dom.parentNode === contentHost;
+
+        if (!keepConnectedTextLeaf) {
+          const rebuilt = buildRecord(
+            child,
+            childKey,
+            childPath,
+            childPathAttr,
+            childPathDotKey,
+            isLast,
+            isSingleChild,
+            parentElement,
+            snapshotIndex
+          );
+
+          if (!rebuilt) return null;
+          unbindSubtree(prevRec);
+          if (prevRec.dom.parentNode === contentHost) {
+            markDOMSyncMutationTarget(contentHost, 'childList');
+            prevRec.dom.replaceWith(rebuilt.dom);
+          } else if (appendReplacementToContainer) {
+            markDOMSyncMutationTarget(contentHost, 'childList');
+            contentHost.appendChild(rebuilt.dom);
+          }
+
+          return rebuilt;
+        }
+      }
+
+      if (lease?.keepsDrawn(childKey)) {
+        const heldForChild =
+          prevRec.kind === 'element' ? lease.heldChildren(childKey) : null;
+        const childDrawnMatches =
+          prevRec.kind !== 'element' ||
+          !heldForChild ||
+          sameDrawnChildKeys(prevRec, heldForChild.childKeys);
+
+        if (childDrawnMatches) {
+          if (prevRec.pathAttr !== childPathAttr) {
+            shiftSubtreePaths(
+              prevRec,
+              childPath,
+              childPathAttr,
+              childPathDotKey,
+              skipLiveCheck
+            );
+          }
+
+          return prevRec;
+        }
+      }
+
+      if (
+        !forceCheckSchema &&
+        !isForced &&
+        !revisionChanged &&
+        prevRec.node === child &&
+        prevRec.isLast === isLast &&
+        prevRec.isSingleChild === isSingleChild
+      ) {
+        if (prevRec.pathAttr !== childPathAttr) {
+          shiftSubtreePaths(
+            prevRec,
+            childPath,
+            childPathAttr,
+            childPathDotKey,
+            skipLiveCheck
+          );
+        }
+
+        return prevRec;
+      }
+
+      if (prevRec.kind === 'text-leaf' && isTextDescendant(child)) {
+        const leafSpec = resolveLeafSpec(child);
+
+        if (!leafSpec) return null;
+
+        return updateBlockFlowTextLeafRecord({
+          binder,
+          child,
+          childKey,
+          childPath,
+          childPathAttr,
+          childPathDotKey,
+          curRenderRevision,
+          decorationStore,
+          doc,
+          editableRuntime,
+          isLast,
+          isSingleChild,
+          leafSpec,
+          parentIsInline: parentElement?.isInline ?? false,
+          prevRec,
+          renderersRef,
+          revisionChanged,
+        });
+      }
+
+      if (prevRec.kind === 'element' && !isTextDescendant(child)) {
+        const resolved = resolveElementSpec(child);
+        const sameElement =
+          resolved !== null &&
+          prevRec.isInline === resolved.isInline &&
+          specsEqual(prevRec.spec, resolved.spec);
+
+        if (sameElement) {
+          binder.update(
+            prevRec.dom,
+            prevRec.node,
+            child,
+            childPath,
+            childPathAttr,
+            prevRec.pathAttr,
+            prevRec.pathDotKey,
+            childPathDotKey,
+            childKey
+          );
+          prevRec.node = child;
+          prevRec.path = childPath;
+          prevRec.pathAttr = childPathAttr;
+          prevRec.pathDotKey = childPathDotKey;
+          prevRec.isLast = isLast;
+          prevRec.isSingleChild = isSingleChild;
+          syncElementDirection(editor, prevRec, child);
+
+          if (
+            reconcileElementInterior(
+              prevRec,
+              child,
+              snapshotIndex,
+              forceCheckSchema,
+              forceKeys
+            )
+          ) {
+            return prevRec;
+          }
+        } else if (resolved) {
+          const replacement = buildRecord(
+            child,
+            childKey,
+            childPath,
+            childPathAttr,
+            childPathDotKey,
+            isLast,
+            isSingleChild,
+            parentElement,
+            snapshotIndex
+          );
+
+          if (replacement) {
+            unbindSubtree(prevRec);
+            if (prevRec.dom.parentNode === contentHost) {
+              markDOMSyncMutationTarget(contentHost, 'childList');
+              prevRec.dom.replaceWith(replacement.dom);
+            } else if (appendReplacementToContainer) {
+              markDOMSyncMutationTarget(contentHost, 'childList');
+              contentHost.appendChild(replacement.dom);
+            }
+
+            return replacement;
+          }
+        }
+
+        if (!isRootLevel || !canUseReactIslands) return null;
+      }
+
+      unbindSubtree(prevRec);
+      if (prevRec.dom.parentNode === contentHost) {
+        markDOMSyncMutationTarget(contentHost, 'childList');
+        prevRec.dom.remove();
+      }
+      needsSelectionExport = true;
+    }
+
+    const built = buildRecord(
+      child,
+      childKey,
+      childPath,
+      childPathAttr,
+      childPathDotKey,
+      isLast,
+      isSingleChild,
+      parentElement,
+      snapshotIndex
+    );
+
+    if (!built) {
+      if (!isRootLevel || !canUseReactIslands) return null;
+      needsSelectionExport = true;
+
+      return createReactIslandRecord(
+        islandRecordsByKey,
+        child,
+        childKey,
+        childPath,
+        childPathAttr,
+        childPathDotKey,
+        isLast,
+        isSingleChild,
+        curRenderRevision
+      );
+    }
+
+    if (appendReplacementToContainer) {
+      markDOMSyncMutationTarget(contentHost, 'childList');
+      contentHost.appendChild(built.dom);
+    }
+
+    return built;
   };
 
   const reconcileChildren = (
@@ -623,309 +916,29 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
         : 0;
       const isForced = Boolean(forceKeys?.has(childKey));
 
-      if (prevRec?.kind === 'react-island') {
-        const prevType = !isTextDescendant(prevRec.node)
-          ? prevRec.node.type
-          : undefined;
-        const nextType = !isTextDescendant(child) ? child.type : undefined;
-
-        if (!forceCheckSchema && prevType === nextType) {
-          prevRec.node = child;
-          prevRec.path = childPath;
-          prevRec.pathAttr = childPathAttr;
-          prevRec.pathDotKey = childPathDotKey;
-          prevRec.isLast = isLast;
-          prevRec.isSingleChild = isSingleChild;
-          prevRec.ownRenderRevision = curRenderRevision;
-          nextRecords[i] = prevRec;
-          continue;
-        }
-        unbindSubtree(prevRec);
-      } else if (prevRec) {
-        if (isHeldDetached) {
-          binder.unbind(
-            prevRec.dom,
-            prevRec.node,
-            prevRec.pathDotKey,
-            prevRec.nodeKey
-          );
-          needsSelectionExport = true;
-          nextRecords[i] = prevRec;
-          continue;
-        }
-        const revisionChanged = curRenderRevision !== prevRec.ownRenderRevision;
-
-        if (revisionChanged) {
-          if (
-            prevRec.kind === 'text-leaf' &&
-            isTextDescendant(child) &&
-            prevRec.dom.isConnected &&
-            prevRec.dom.parentNode === contentHost
-          ) {
-            prevRec.ownRenderRevision = curRenderRevision;
-          } else {
-            const rebuilt = buildRecord(
-              child,
-              childKey,
-              childPath,
-              childPathAttr,
-              childPathDotKey,
-              isLast,
-              isSingleChild,
-              parentElement,
-              snapshotIndex
-            );
-
-            if (!rebuilt) return null;
-            unbindSubtree(prevRec);
-            if (rebuilt.kind === 'element') {
-              elementRecordsByKey.set(childKey, rebuilt);
-            } else {
-              textLeafRecordsByKey.set(childKey, rebuilt);
-            }
-            if (prevRec.dom.parentNode === contentHost) {
-              markDOMSyncMutationTarget(contentHost, 'childList');
-              prevRec.dom.replaceWith(rebuilt.dom);
-            }
-            nextRecords[i] = rebuilt;
-            continue;
-          }
-        }
-
-        if (lease?.keepsDrawn(childKey)) {
-          const heldForChild =
-            prevRec.kind === 'element' ? lease.heldChildren(childKey) : null;
-          const childDrawnMatches =
-            prevRec.kind !== 'element' ||
-            !heldForChild ||
-            sameDrawnChildKeys(prevRec, heldForChild.childKeys);
-
-          if (childDrawnMatches) {
-            if (prevRec.pathAttr !== childPathAttr) {
-              shiftSubtreePaths(
-                prevRec,
-                childPath,
-                childPathAttr,
-                childPathDotKey
-              );
-            }
-            nextRecords[i] = prevRec;
-            continue;
-          }
-        }
-
-        if (
-          !forceCheckSchema &&
-          !isForced &&
-          !revisionChanged &&
-          prevRec.node === child &&
-          prevRec.isLast === isLast &&
-          prevRec.isSingleChild === isSingleChild
-        ) {
-          if (prevRec.pathAttr !== childPathAttr) {
-            shiftSubtreePaths(
-              prevRec,
-              childPath,
-              childPathAttr,
-              childPathDotKey
-            );
-          }
-          nextRecords[i] = prevRec;
-          continue;
-        }
-
-        if (prevRec.kind === 'text-leaf' && isTextDescendant(child)) {
-          const leafSpec = resolveLeafSpec(child);
-
-          if (!leafSpec) return null;
-          const decorations =
-            decorationStore?.getNodeSnapshot(childKey) ??
-            EMPTY_DECORATION_SLICES;
-          const parentIsInline = parentElement?.isInline ?? false;
-
-          binder.update(
-            prevRec.dom,
-            prevRec.node,
-            child,
-            childPath,
-            childPathAttr,
-            prevRec.pathAttr,
-            prevRec.pathDotKey,
-            childPathDotKey,
-            childKey
-          );
-
-          const applyLeafDOM = () => {
-            const { renderLeaf: curRenderLeaf, renderText: curRenderText } =
-              renderersRef.current;
-            const domSync = getDOMTextSyncCapability({
-              decorations,
-              hasText: child.text.length > 0,
-              marks: extractTextMarks(child),
-              renderLeaf: curRenderLeaf,
-              renderText: curRenderText,
-            });
-            const canPatchPlainInPlace =
-              !revisionChanged &&
-              prevRec.fastTextNode !== null &&
-              child.text.length > 0 &&
-              leafSpec.tags.length === 0 &&
-              !leafSpec.className &&
-              !leafSpec.style &&
-              !leafSpec.attrs &&
-              decorations.length === 0 &&
-              !(isLast && child.text.endsWith('\n')) &&
-              domSync.enabled ===
-                (prevRec.dom.getAttribute('data-editor-dom-sync') === 'true');
-
-            if (canPatchPlainInPlace && prevRec.fastTextNode) {
-              if (prevRec.fastTextNode.data !== child.text) {
-                markDOMSyncMutationTarget(
-                  prevRec.fastTextNode,
-                  'characterData'
-                );
-                prevRec.fastTextNode.data = child.text;
-              }
-            } else {
-              prevRec.fastTextNode = populateTextSpan(
-                doc,
-                renderersRef.current,
-                prevRec.dom,
-                child,
-                leafSpec,
-                decorations,
-                isLast,
-                isSingleChild,
-                parentIsInline,
-                true
-              );
-            }
-          };
-
-          if (
-            !editableRuntime?.deferCompositionDOMWrite(
-              prevRec.dom,
-              applyLeafDOM
-            )
-          ) {
-            applyLeafDOM();
-          }
-
-          prevRec.node = child;
-          prevRec.path = childPath;
-          prevRec.pathAttr = childPathAttr;
-          prevRec.pathDotKey = childPathDotKey;
-          prevRec.isLast = isLast;
-          prevRec.isSingleChild = isSingleChild;
-          prevRec.parentIsInline = parentIsInline;
-          nextRecords[i] = prevRec;
-          continue;
-        }
-
-        if (prevRec.kind === 'element' && !isTextDescendant(child)) {
-          const resolved = resolveElementSpec(child);
-          const sameElement =
-            resolved !== null &&
-            prevRec.isInline === resolved.isInline &&
-            specsEqual(prevRec.spec, resolved.spec);
-
-          if (sameElement) {
-            binder.update(
-              prevRec.dom,
-              prevRec.node,
-              child,
-              childPath,
-              childPathAttr,
-              prevRec.pathAttr,
-              prevRec.pathDotKey,
-              childPathDotKey,
-              childKey
-            );
-            prevRec.node = child;
-            prevRec.path = childPath;
-            prevRec.pathAttr = childPathAttr;
-            prevRec.pathDotKey = childPathDotKey;
-            prevRec.isLast = isLast;
-            prevRec.isSingleChild = isSingleChild;
-            syncElementDirection(editor, prevRec, child);
-
-            if (
-              reconcileElementInterior(
-                prevRec,
-                child,
-                snapshotIndex,
-                forceCheckSchema,
-                forceKeys
-              )
-            ) {
-              nextRecords[i] = prevRec;
-              continue;
-            }
-          } else if (resolved) {
-            const replacement = buildRecord(
-              child,
-              childKey,
-              childPath,
-              childPathAttr,
-              childPathDotKey,
-              isLast,
-              isSingleChild,
-              parentElement,
-              snapshotIndex
-            );
-
-            if (replacement) {
-              unbindSubtree(prevRec);
-              if (replacement.kind === 'element') {
-                elementRecordsByKey.set(childKey, replacement);
-              }
-              if (prevRec.dom.parentNode === contentHost) {
-                markDOMSyncMutationTarget(contentHost, 'childList');
-                prevRec.dom.replaceWith(replacement.dom);
-              }
-              nextRecords[i] = replacement;
-              continue;
-            }
-          }
-
-          if (!isRootLevel || !canUseReactIslands) return null;
-        }
-
-        unbindSubtree(prevRec);
-        if (prevRec.dom.parentNode === contentHost) {
-          markDOMSyncMutationTarget(contentHost, 'childList');
-          prevRec.dom.remove();
-        }
-      }
-
-      const built = buildRecord(
+      const nextRec = reconcileSingleRecord({
         child,
         childKey,
         childPath,
         childPathAttr,
         childPathDotKey,
+        contentHost,
+        curRenderRevision,
+        forceCheckSchema,
+        forceKeys,
+        isForced,
+        isHeldDetached,
         isLast,
+        isRootLevel,
         isSingleChild,
+        lease,
         parentElement,
-        snapshotIndex
-      );
+        prevRec,
+        snapshotIndex,
+      });
 
-      if (!built) {
-        if (!isRootLevel || !canUseReactIslands) return null;
-        nextRecords[i] = createReactIslandRecord(
-          islandRecordsByKey,
-          child,
-          childKey,
-          childPath,
-          childPathAttr,
-          childPathDotKey,
-          isLast,
-          isSingleChild,
-          curRenderRevision
-        );
-        continue;
-      }
-      nextRecords[i] = built;
+      if (!nextRec) return null;
+      nextRecords[i] = nextRec;
     }
 
     if (
@@ -957,6 +970,7 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     },
     reconcileChildren,
     reconcileElementInterior,
+    reconcileSingleRecord,
     resetNeedsSelectionExport: () => {
       needsSelectionExport = false;
     },

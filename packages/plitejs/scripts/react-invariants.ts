@@ -62,9 +62,11 @@ const { act } = React;
 const { createRoot } = await import('react-dom/client');
 const { renderToStaticMarkup } = await import('react-dom/server');
 
-const { createEditor, createEditorView } = await import('../src/index');
+const { createEditor, createEditorView, TextApi } =
+  await import('../src/index');
 const { setEditorFocused, setEditorReadOnly } =
   await import('../src/core/public-state');
+const { IS_NODE_MAP_DIRTY } = await import('../src/dom/internal');
 const {
   claimFocusRequest,
   DOMEditor,
@@ -79,10 +81,20 @@ const {
   useEditorFocused,
   useEditorReadOnly,
 } = await import('../src/react/index');
+const { EditableVirtualizedBlockFlow } =
+  await import('../src/react/components/editable-virtualized-block-flow');
 const { InlineVoidShell } =
   await import('../src/react/components/plite-void-shell');
+const { getMountedEditableDOMRuntime } =
+  await import('../src/react/editable/editable-dom-runtime');
 const { focusPliteEditableAfterEventFrame } =
   await import('../src/react/hooks/focus-plite-editable');
+const { useRequiredEditorSelectorContext } =
+  await import('../src/react/hooks/use-editor-selector');
+const { useRebuildLine } =
+  await import('../src/react/hooks/use-plite-node-ref');
+const { createEditableViewportPlan } =
+  await import('../src/react/viewport-plan');
 
 const MAX_OWNED_EDITOR_ROOT_PROVIDERS = 5;
 const REACT_CONTEXT_TYPEOF = Symbol.for('react.context');
@@ -208,6 +220,52 @@ const assertSingleFocusOwner = (
   );
 };
 
+const assertBlockFlowRowOrder = (
+  observedIndexes: readonly string[],
+  expectedIndexes: readonly string[],
+  label: string
+) => {
+  assert.deepEqual(
+    observedIndexes,
+    expectedIndexes,
+    `${label}: virtualized block-flow DOM order drifted (${observedIndexes.join(',')} !== ${expectedIndexes.join(',')})`
+  );
+};
+
+const assertBlockFlowSelectionExport = (
+  exportCount: number,
+  expectedMin: number,
+  nodeMapDirty: boolean,
+  label: string
+) => {
+  assert.ok(
+    exportCount >= expectedMin,
+    `${label}: expected selection export count >= ${expectedMin}, got ${exportCount}`
+  );
+  assert.equal(
+    nodeMapDirty,
+    false,
+    `${label}: IS_NODE_MAP_DIRTY remained true after block-flow commit`
+  );
+};
+
+const assertBlockFlowCompositionPin = (
+  pinnedDuringComposition: boolean,
+  replayedAfterComposition: boolean,
+  label: string
+) => {
+  assert.equal(
+    pinnedDuringComposition,
+    true,
+    `${label}: composition failed to pin block-flow host`
+  );
+  assert.equal(
+    replayedAfterComposition,
+    true,
+    `${label}: deferred block-flow reconciliation failed to replay after composition end`
+  );
+};
+
 const mountIntoContainer = (element: React.ReactNode) => {
   const container = document.createElement('div');
 
@@ -231,12 +289,15 @@ const mountIntoContainer = (element: React.ReactNode) => {
 };
 
 const witnesses = {
+  blockFlowCompositionVerified: false,
+  blockFlowSelectionExportVerified: false,
   focusRerenderVerified: false,
   focusRequestOwnerVerified: false,
   inlineVoidCheckedModes: 0,
   providerDepthCount: -1,
   ssrNestedDepthVerified: 0,
   uncontrolledTransitionsVerified: 0,
+  virtualizedBlockFlowVerified: false,
 };
 
 const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
@@ -661,6 +722,807 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
       }
     },
   },
+  {
+    id: 'block-flow-selection-export-and-owned-writes',
+    run: () => {
+      const editor = createEditor({
+        initialValue: [
+          { children: [{ text: 'one' }], type: 'paragraph' },
+          { children: [{ text: 'two' }], type: 'paragraph' },
+          { children: [{ text: 'three' }], type: 'paragraph' },
+        ],
+      });
+      const state = {
+        mountedView: null as ReturnType<typeof useEditorContext> | null,
+      };
+      const Capture = () => {
+        const view = useEditorContext();
+
+        React.useLayoutEffect(() => {
+          state.mountedView = view;
+        }, [view]);
+
+        return null;
+      };
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { editor },
+          React.createElement(Capture, null),
+          React.createElement(EditorContent, {
+            'aria-label': 'Block flow selection export',
+          })
+        )
+      );
+
+      try {
+        const view = state.mountedView;
+        const runtime = view ? getMountedEditableDOMRuntime(view) : null;
+
+        assert.ok(
+          view && runtime,
+          'Expected mounted view and editable runtime'
+        );
+        const editable = DOMEditor.editable(view);
+
+        assert.ok(editable, 'Expected mounted editable element');
+        assert.ok(
+          editable.querySelector('[data-editor-text-flow="true"]'),
+          'Expected native EditableBlockFlow text-flow host to mount'
+        );
+
+        let selectionExportCalls = 0;
+        const originalExport =
+          runtime.requestSelectionExportAfterDOMCommit.bind(runtime);
+
+        runtime.requestSelectionExportAfterDOMCommit = () => {
+          selectionExportCalls += 1;
+          originalExport();
+        };
+
+        // Block removal must trigger selection export and clear IS_NODE_MAP_DIRTY.
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.remove({ at: [1] });
+          });
+        });
+        assertBlockFlowSelectionExport(
+          selectionExportCalls,
+          1,
+          Boolean(IS_NODE_MAP_DIRTY.get(view)),
+          'remove-block'
+        );
+        const textsAfterRemove = Array.from(
+          editable.querySelectorAll('[data-editor-node="element"]')
+        ).map((el) => el.textContent);
+
+        assert.deepEqual(textsAfterRemove, ['one', 'three']);
+
+        // Block reorder must also trigger selection export and align DOM order.
+        const beforeMoveCount = selectionExportCalls;
+
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.move({ at: [1], to: [0] });
+          });
+        });
+        assertBlockFlowSelectionExport(
+          selectionExportCalls - beforeMoveCount,
+          1,
+          Boolean(IS_NODE_MAP_DIRTY.get(view)),
+          'move-block'
+        );
+        const textsAfterMove = Array.from(
+          editable.querySelectorAll('[data-editor-node="element"]')
+        ).map((el) => el.textContent);
+
+        assert.deepEqual(textsAfterMove, ['three', 'one']);
+        witnesses.blockFlowSelectionExportVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
+  {
+    id: 'block-flow-composition-pin-and-deferred-fallback',
+    run: async () => {
+      const editor = createEditor({
+        initialValue: [
+          { children: [{ text: 'alpha' }], type: 'paragraph' },
+          { children: [{ text: 'beta' }], type: 'paragraph' },
+          { children: [{ text: '' }], type: 'paragraph' },
+        ],
+      });
+      let showInlineWidget = false;
+      let showBlockingFold = false;
+      let refreshDecorations:
+        | ((input?: { full?: boolean; paths?: readonly number[][] }) => void)
+        | null = null;
+
+      const source = {
+        id: 'block-flow-invariants-dec',
+        observe: ({ refresh }: { refresh: typeof refreshDecorations }) => {
+          refreshDecorations = refresh;
+
+          return () => {
+            refreshDecorations = null;
+          };
+        },
+        read: ({ entry: [node, path] }: { entry: [unknown, number[]] }) => {
+          if (showBlockingFold && path.length === 1 && path[0] === 1) {
+            return [
+              {
+                block: true as const,
+                from: [1],
+                key: 'fold-block-1',
+                kind: 'replace' as const,
+                render: () => React.createElement('div', null, 'folded'),
+                to: [1],
+              },
+            ];
+          }
+          if (
+            showInlineWidget &&
+            path.length === 2 &&
+            path[0] === 0 &&
+            path[1] === 0 &&
+            TextApi.isText(node)
+          ) {
+            return [
+              {
+                at: { offset: 2, path },
+                key: 'inline-widget-0',
+                kind: 'widget' as const,
+                render: () =>
+                  React.createElement(
+                    'span',
+                    { 'data-testid': 'inline-widget-marker' },
+                    '*'
+                  ),
+              },
+            ];
+          }
+
+          return [];
+        },
+      };
+
+      const state = {
+        mountedView: null as ReturnType<typeof useEditorContext> | null,
+        rebuildLine: null as ReturnType<typeof useRebuildLine> | null,
+      };
+      const Capture = () => {
+        const view = useEditorContext();
+        const rebuildLine = useRebuildLine(view);
+
+        React.useLayoutEffect(() => {
+          state.mountedView = view;
+          state.rebuildLine = rebuildLine;
+        }, [rebuildLine, view]);
+
+        return null;
+      };
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { decorations: [source as never], editor },
+          React.createElement(Capture, null),
+          React.createElement(EditorContent, {
+            'aria-label': 'Block flow composition',
+          })
+        )
+      );
+
+      try {
+        const view = state.mountedView;
+        const runtime = view ? getMountedEditableDOMRuntime(view) : null;
+
+        assert.ok(
+          view && runtime,
+          'Expected mounted view and editable runtime'
+        );
+        const editable = DOMEditor.editable(view);
+
+        assert.ok(editable, 'Expected mounted editable element');
+        const p0Before = editable.querySelectorAll(
+          '[data-editor-node="element"]'
+        )[0];
+
+        assert.ok(p0Before, 'Expected paragraph 0 DOM element');
+        assert.ok(
+          p0Before.querySelector('[data-editor-text-flow="true"]'),
+          'Expected paragraph 0 to start on retained text-flow host'
+        );
+
+        // 1. Composition must pin retained text-flow against inline structural portal
+        //    and replay portal mounting once composition ends while preserving p0 DOM.
+        const flushTimers = () =>
+          new Promise<void>((resolve) => {
+            domWindow.setTimeout(resolve, 10);
+          });
+
+        act(() => {
+          editable.dispatchEvent(
+            new domWindow.Event('compositionstart', { bubbles: true })
+          );
+        });
+        assert.equal(
+          runtime.state.isComposing,
+          true,
+          'Expected compositionstart to enter composing state'
+        );
+        await act(async () => {
+          showInlineWidget = true;
+          refreshDecorations?.({ nodeKeys: 'all' });
+          await flushTimers();
+        });
+        const pinnedDuringComposition =
+          Boolean(p0Before.querySelector('[data-editor-text-flow="true"]')) &&
+          !p0Before.querySelector('[data-editor-structural-portal="true"]');
+
+        await act(async () => {
+          editable.dispatchEvent(
+            new domWindow.Event('compositionend', { bubbles: true })
+          );
+          await flushTimers();
+        });
+        const p0After = editable.querySelectorAll(
+          '[data-editor-node="element"]'
+        )[0];
+        const replayedAfterComposition =
+          p0After === p0Before &&
+          Boolean(
+            p0After?.querySelector('[data-editor-structural-portal="true"]')
+          );
+
+        assertBlockFlowCompositionPin(
+          pinnedDuringComposition,
+          replayedAfterComposition,
+          'inline-structural-portal'
+        );
+
+        // Clear inline widget before testing deferred blocking fallback replay.
+        await act(async () => {
+          showInlineWidget = false;
+          refreshDecorations?.({ nodeKeys: 'all' });
+          await flushTimers();
+        });
+
+        // 2. Blocking structural decoration during active compositionLease must
+        //    defer fallback without stacking listeners, and if the blocking
+        //    decoration clears before compositionend, skipped edits must replay.
+        const snapshot = editor.read((s) => s.runtime.snapshot());
+        const p0Key = snapshot.index.keyAt([0]);
+        const p2Key = snapshot.index.keyAt([2]);
+        const emptyTextKey = snapshot.index.keyAt([2, 0]);
+        const p2Node = snapshot.children[2];
+
+        assert.ok(
+          p0Key && p2Key && emptyTextKey && p2Node,
+          'Expected node keys for p0, p2, and empty leaf'
+        );
+
+        let addListenerCalls = 0;
+        const originalAddEventListener =
+          editable.addEventListener.bind(editable);
+
+        editable.addEventListener = ((
+          type: string,
+          listener: EventListenerOrEventListenerObject,
+          options?: boolean | AddEventListenerOptions
+        ) => {
+          if (type === 'compositionend') addListenerCalls += 1;
+          originalAddEventListener(type, listener, options);
+        }) as typeof editable.addEventListener;
+
+        try {
+          await act(async () => {
+            runtime.compositionLease.grant({
+              host: p0Before,
+              hostBlockKey: p0Key,
+              leafKey: null,
+            });
+            showBlockingFold = true;
+            refreshDecorations?.({ nodeKeys: 'all' });
+            await flushTimers();
+            // Trigger a structural edit (cannot take pure-text fast path) while
+            // blocking decoration defers reconcile, and refresh decorations again
+            // to verify compositionend listener deduplication.
+            editor.update((tx) => {
+              tx.nodes.insert(
+                { children: [{ text: 'deferred-insert' }], type: 'paragraph' },
+                { at: [2] }
+              );
+            });
+            refreshDecorations?.({ nodeKeys: 'all' });
+            await flushTimers();
+          });
+
+          assert.equal(
+            addListenerCalls,
+            1,
+            `Expected deduplicated compositionend listener (1), got ${addListenerCalls}`
+          );
+          const blocksWhileDeferred = Array.from(
+            editable.querySelectorAll('[data-editor-node="element"]')
+          ).map((el) => el.textContent);
+
+          assert.equal(
+            blocksWhileDeferred.includes('deferred-insert'),
+            false,
+            'Expected structural edit to stay deferred while blocking fold and compositionLease are held'
+          );
+
+          // Simulate real desktop compositionend order: compositionend fires
+          // BEFORE compositionLease releases, then finish-composition-end
+          // emits composing=false and releases the lease.
+          await act(async () => {
+            showBlockingFold = false;
+            refreshDecorations?.({ nodeKeys: 'all' });
+            await flushTimers();
+            editable.dispatchEvent(
+              new domWindow.Event('compositionend', { bubbles: true })
+            );
+            await Promise.resolve();
+          });
+
+          // While lease is still held, deferred fallback must NOT have cleared early;
+          // releasing the lease and running a second composition must re-arm a fresh listener.
+          await act(async () => {
+            runtime.compositionLease.release({ flushDeferred: false });
+            editable.dispatchEvent(
+              new domWindow.Event('compositionstart', { bubbles: true })
+            );
+            editable.dispatchEvent(
+              new domWindow.Event('compositionend', { bubbles: true })
+            );
+            await flushTimers();
+          });
+
+          const blocksAfterReplay = Array.from(
+            editable.querySelectorAll('[data-editor-node="element"]')
+          ).map((el) => el.textContent);
+
+          assert.equal(
+            blocksAfterReplay.includes('deferred-insert'),
+            true,
+            'Expected skipped structural edit during deferred blocking fallback to replay after compositionend'
+          );
+
+          // Verify a second composition cycle can re-arm a fresh compositionend listener
+          // (proving deferredBlockingFallback did not leak).
+          const listenersBeforeSecondCycle = addListenerCalls;
+
+          await act(async () => {
+            runtime.compositionLease.grant({
+              host: p0Before,
+              hostBlockKey: p0Key,
+              leafKey: null,
+            });
+            showBlockingFold = true;
+            refreshDecorations?.({ nodeKeys: 'all' });
+            await flushTimers();
+          });
+          assert.equal(
+            addListenerCalls,
+            listenersBeforeSecondCycle + 1,
+            'Expected a second composition cycle to arm a fresh compositionend listener'
+          );
+          await act(async () => {
+            showBlockingFold = false;
+            refreshDecorations?.({ nodeKeys: 'all' });
+            await flushTimers();
+            runtime.compositionLease.release({ flushDeferred: false });
+            editable.dispatchEvent(
+              new domWindow.Event('compositionend', { bubbles: true })
+            );
+            await flushTimers();
+          });
+
+          // 3. Forced text-leaf ownRenderRevision bump while lease.keepsDrawn holds
+          //    must survive until lease release instead of being clobbered.
+          const emptyLeafDom = editable.querySelector(
+            `[data-editor-node-key="${emptyTextKey}"]`
+          );
+
+          assert.ok(emptyLeafDom, 'Expected empty text-leaf DOM span');
+
+          act(() => {
+            runtime.compositionLease.grant({
+              host: emptyLeafDom,
+              hostBlockKey: p2Key,
+              leafKey: emptyTextKey,
+              line: {
+                editor: view as never,
+                hosts: new Set([emptyLeafDom]),
+                key: p2Key,
+                node: p2Node,
+                nodes: new Map([
+                  [emptyTextKey, { childKeys: [], children: [] }],
+                ]),
+                refresh: () => {},
+              },
+            });
+            // Mutate leaf DOM out-of-band so a forced re-populate is observable.
+            emptyLeafDom.setAttribute('data-stale-sentinel', 'true');
+            emptyLeafDom.textContent = 'corrupted';
+            state.rebuildLine?.(emptyTextKey);
+          });
+          assert.equal(
+            emptyLeafDom.textContent,
+            'corrupted',
+            'Expected lease.keepsDrawn to hold text-leaf DOM untouched while held'
+          );
+
+          act(() => {
+            runtime.compositionLease.release({ flushDeferred: false });
+            editor.update((tx) => {
+              tx.nodes.set({ align: 'right' } as never, { at: [3] });
+            });
+          });
+          assert.notEqual(
+            emptyLeafDom.textContent,
+            'corrupted',
+            'Expected bumped ownRenderRevision on text-leaf to re-populate after lease release'
+          );
+        } finally {
+          editable.addEventListener = originalAddEventListener;
+        }
+
+        witnesses.blockFlowCompositionVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
+  {
+    id: 'virtualized-block-flow-ordering-and-coalesced-commits',
+    run: async () => {
+      const editor = createEditor({
+        initialValue: [
+          { children: [{ text: 'b0' }], type: 'paragraph' },
+          { children: [{ text: 'b1' }], type: 'paragraph' },
+          { children: [{ text: 'b2' }], type: 'paragraph' },
+          { children: [{ text: 'b3' }], type: 'paragraph' },
+        ],
+      });
+      const initialKeys = [0, 1, 2, 3].map((idx) => {
+        const key = editor.read((s) => s.runtime.snapshot().index.keyAt([idx]));
+
+        assert.ok(key, `Expected node key for block ${idx}`);
+
+        return key;
+      });
+      let showWidgetOnB1 = false;
+      let highlightNestedParagraph = false;
+      let refreshDecorations:
+        | ((input?: { full?: boolean; paths?: readonly number[][] }) => void)
+        | null = null;
+      const source = {
+        id: 'virtualized-invariants-dec',
+        observe: ({ refresh }: { refresh: typeof refreshDecorations }) => {
+          refreshDecorations = refresh;
+
+          return () => {
+            refreshDecorations = null;
+          };
+        },
+        read: ({ entry: [node, path] }: { entry: [unknown, number[]] }) => {
+          if (
+            highlightNestedParagraph &&
+            path.length === 2 &&
+            path[0] === 0 &&
+            path[1] === 0 &&
+            !TextApi.isText(node)
+          ) {
+            return [
+              {
+                at: path,
+                attributes: { 'data-nested-node-dec': 'true' },
+                key: 'nested-node-dec-0',
+                kind: 'node' as const,
+              },
+            ];
+          }
+          if (
+            showWidgetOnB1 &&
+            path.length === 2 &&
+            path[0] === 1 &&
+            path[1] === 0 &&
+            TextApi.isText(node)
+          ) {
+            return [
+              {
+                at: { offset: 1, path },
+                key: 'virt-inline-widget-1',
+                kind: 'widget' as const,
+                render: () =>
+                  React.createElement(
+                    'span',
+                    { 'data-testid': 'virt-widget' },
+                    '*'
+                  ),
+              },
+            ];
+          }
+
+          return [];
+        },
+      };
+
+      const harnessState = {
+        fellBackCount: 0,
+        selectorContext: null as ReturnType<
+          typeof useRequiredEditorSelectorContext
+        > | null,
+        setVisibleIndexes: null as React.Dispatch<
+          React.SetStateAction<readonly number[]>
+        > | null,
+      };
+      const recordFallback = () => {
+        harnessState.fellBackCount += 1;
+      };
+      const renderVirtualizedElement = ({
+        attributes,
+        children,
+        element,
+      }: {
+        attributes: Record<string, unknown>;
+        children: React.ReactNode;
+        element: { type?: string };
+      }) =>
+        React.createElement(
+          element.type === 'blockquote' ? 'blockquote' : 'div',
+          attributes,
+          children
+        );
+
+      const Harness = () => {
+        const [visibleIndexes, setIndexes] = React.useState<readonly number[]>(
+          () => [1, 2]
+        );
+        const selectorContext = useRequiredEditorSelectorContext();
+
+        React.useLayoutEffect(() => {
+          harnessState.setVisibleIndexes = setIndexes;
+          harnessState.selectorContext = selectorContext;
+        }, [selectorContext]);
+
+        const topLevelNodeKeys = editor.read((s) => {
+          const snap = s.runtime.snapshot();
+          const keys: typeof initialKeys = [];
+
+          for (let idx = 0; idx < snap.children.length; idx += 1) {
+            const key = snap.index.keyAt([idx]);
+
+            if (key) keys.push(key);
+          }
+
+          return keys;
+        });
+        const plan = createEditableViewportPlan({
+          coordinateSpace: 'flow',
+          indexes: visibleIndexes,
+          sizeAtIndex: () => 24,
+          startAtIndex: (idx) => idx * 24,
+          topLevelNodeKeys,
+          totalSize: topLevelNodeKeys.length * 24,
+        });
+
+        return React.createElement(EditableVirtualizedBlockFlow, {
+          foldedContinuationKeys: new Set(),
+          missingBoundaries: null,
+          offscreenLeadingFolds: null,
+          onFallbackToReact: recordFallback,
+          renderElement: renderVirtualizedElement,
+          renderReactBlock: (nodeKey) =>
+            React.createElement(
+              'span',
+              { 'data-react-portal-key': nodeKey, key: nodeKey },
+              nodeKey
+            ),
+          viewportPlan: plan,
+        });
+      };
+
+      const mounted = mountIntoContainer(
+        React.createElement(
+          EditorRoot,
+          { decorations: [source as never], editor },
+          React.createElement(Harness, null)
+        )
+      );
+
+      try {
+        assert.ok(
+          harnessState.setVisibleIndexes && harnessState.selectorContext,
+          'Expected virtualized harness state'
+        );
+        const rowsHost = mounted.container.querySelector(
+          '[data-editor-virtualized-rows-host="true"]'
+        );
+
+        assert.ok(rowsHost, 'Expected virtualized rows host');
+
+        // 1. Expanding viewport simultaneously at top (0) and bottom (3) must
+        //    keep exact DOM order ['0', '1', '2', '3'] instead of ['0', '3', '1', '2'].
+        act(() => {
+          harnessState.setVisibleIndexes?.([0, 1, 2, 3]);
+        });
+        const rowIndexes = Array.from(
+          rowsHost.querySelectorAll<HTMLElement>(
+            '[data-editor-virtualized-row="true"]'
+          )
+        ).map((el) => el.getAttribute('data-index') ?? '');
+
+        assertBlockFlowRowOrder(
+          rowIndexes,
+          ['0', '1', '2', '3'],
+          'simultaneous-top-bottom-entry'
+        );
+
+        // 1b. Pure reorder of already-mounted rows, reorder + append, and
+        //     reorder + prepend must keep DOM order aligned with viewportPlan.
+        const readRowTexts = () =>
+          Array.from(
+            rowsHost.querySelectorAll<HTMLElement>(
+              '[data-editor-virtualized-row="true"]'
+            )
+          ).map((el) => el.textContent ?? '');
+
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.move({ at: [2], to: [0] });
+          });
+        });
+        act(() => {
+          harnessState.setVisibleIndexes?.([0, 1, 2, 3]);
+        });
+        assertBlockFlowRowOrder(
+          readRowTexts(),
+          ['b2', 'b0', 'b1', 'b3'],
+          'pure-reorder'
+        );
+
+        // Move b2 back to index 2 and verify reorder + prepend ([1,2] -> [0,2,1] via move).
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.move({ at: [0], to: [2] });
+          });
+        });
+        act(() => {
+          harnessState.setVisibleIndexes?.([1, 2]);
+        });
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.move({ at: [2], to: [1] });
+          });
+        });
+        act(() => {
+          harnessState.setVisibleIndexes?.([0, 1, 2]);
+        });
+        assertBlockFlowRowOrder(
+          readRowTexts(),
+          ['b0', 'b2', 'b1'],
+          'reorder-plus-prepend'
+        );
+
+        // Restore original order [b0, b1, b2, b3] and show all 4 rows.
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.move({ at: [2], to: [1] });
+          });
+        });
+        act(() => {
+          harnessState.setVisibleIndexes?.([0, 1, 2, 3]);
+        });
+        assertBlockFlowRowOrder(
+          readRowTexts(),
+          ['b0', 'b1', 'b2', 'b3'],
+          'reorder-plus-append-restore'
+        );
+
+        // 2. Structural text decoration via subscribeStructuralPresence must mount
+        //    a structural text portal without requiring a document commit.
+        await act(async () => {
+          showWidgetOnB1 = true;
+          refreshDecorations?.({ nodeKeys: 'all' });
+          await new Promise<void>((resolve) => {
+            domWindow.setTimeout(resolve, 10);
+          });
+        });
+        const row1 = rowsHost.querySelector(
+          '[data-editor-virtualized-row="true"][data-index="1"]'
+        );
+
+        assert.ok(
+          row1?.querySelector('[data-editor-structural-portal="true"]'),
+          'Expected EditableVirtualizedBlockFlow to mount structural text portal via subscribeStructuralPresence'
+        );
+
+        // 3. Coalescing a targeted invalidation (for b0) with a document commit
+        //    editing b2 and removing b3 must update b2 and remove b3 (not skip them).
+        act(() => {
+          harnessState.selectorContext?.invalidate([initialKeys[0]]);
+          editor.update((tx) => {
+            tx.text.insert('-updated', { at: { offset: 2, path: [2, 0] } });
+            tx.nodes.remove({ at: [3] });
+          });
+        });
+        const row2AfterCoalesce = rowsHost.querySelector(
+          '[data-editor-virtualized-row="true"][data-index="2"]'
+        );
+        const row3AfterCoalesce = rowsHost.querySelector(
+          '[data-editor-virtualized-row="true"][data-index="3"]'
+        );
+
+        assert.equal(
+          row2AfterCoalesce?.textContent,
+          'b2-updated',
+          'Expected coalesced document commit to update non-forced row b2'
+        );
+        assert.equal(
+          row3AfterCoalesce,
+          null,
+          'Expected coalesced document commit to remove deleted row b3'
+        );
+
+        // 4. Pure-text commit with RTL content must update ancestor dir="rtl".
+        act(() => {
+          editor.update((tx) => {
+            tx.text.delete({ at: { offset: 0, path: [0, 0] }, distance: 2 });
+            tx.text.insert('שלום', { at: { offset: 0, path: [0, 0] } });
+          });
+        });
+        const b0Element = rowsHost.querySelector(
+          '[data-editor-virtualized-row="true"][data-index="0"] [data-editor-node="element"]'
+        );
+
+        assert.equal(
+          b0Element?.getAttribute('dir'),
+          'rtl',
+          'Expected pure-text RTL edit in EditableVirtualizedBlockFlow to update ancestor dir'
+        );
+
+        // 5. Spec-change rebuild of a container block must not delete newly
+        //    built descendant entries from elementRecordsByKey.
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.wrap({ children: [], type: 'wrapper' }, { at: [0] });
+          });
+        });
+        act(() => {
+          harnessState.setVisibleIndexes?.([0, 1, 2]);
+        });
+        act(() => {
+          editor.update((tx) => {
+            tx.nodes.set({ type: 'blockquote' }, { at: [0] });
+          });
+        });
+        await act(async () => {
+          highlightNestedParagraph = true;
+          refreshDecorations?.({ nodeKeys: 'all' });
+          await new Promise<void>((resolve) => {
+            domWindow.setTimeout(resolve, 10);
+          });
+        });
+        assert.ok(
+          rowsHost.querySelector(
+            '[data-editor-virtualized-row="true"][data-index="0"] [data-nested-node-dec="true"]'
+          ),
+          'Expected descendant elementRecordsByKey entry to survive parent spec-change rebuild'
+        );
+        assert.equal(
+          harnessState.fellBackCount,
+          0,
+          'Expected EditableVirtualizedBlockFlow to stay active without fallback'
+        );
+        witnesses.virtualizedBlockFlowVerified = true;
+      } finally {
+        mounted.unmount();
+      }
+    },
+  },
 ];
 
 // Non-vacuous calibration: prove every invariant assertion fails on a violation.
@@ -697,6 +1559,27 @@ assertCalibration(
     assertSingleFocusOwner(false, false, 'calibration');
   }
 );
+assertCalibration('virtualized-row-order', 'DOM order drifted', () => {
+  assertBlockFlowRowOrder(
+    ['0', '3', '1', '2'],
+    ['0', '1', '2', '3'],
+    'calibration'
+  );
+});
+assertCalibration(
+  'block-flow-selection-export',
+  'expected selection export count',
+  () => {
+    assertBlockFlowSelectionExport(0, 1, false, 'calibration');
+  }
+);
+assertCalibration(
+  'block-flow-composition-pin',
+  'failed to replay after composition end',
+  () => {
+    assertBlockFlowCompositionPin(true, false, 'calibration');
+  }
+);
 
 let casesRun = 0;
 
@@ -707,7 +1590,7 @@ for (const entry of cases) {
 }
 
 if (!selectedCase) {
-  assertReached('casesRun', casesRun >= 5, `casesRun=${casesRun}`);
+  assertReached('casesRun', casesRun >= 8, `casesRun=${casesRun}`);
   assertReached(
     'ssrNestedDepthVerified',
     witnesses.ssrNestedDepthVerified >= 16,
@@ -733,6 +1616,18 @@ if (!selectedCase) {
   assertReached(
     'focusRequestOwnerVerified',
     witnesses.focusRequestOwnerVerified
+  );
+  assertReached(
+    'blockFlowSelectionExportVerified',
+    witnesses.blockFlowSelectionExportVerified
+  );
+  assertReached(
+    'blockFlowCompositionVerified',
+    witnesses.blockFlowCompositionVerified
+  );
+  assertReached(
+    'virtualizedBlockFlowVerified',
+    witnesses.virtualizedBlockFlowVerified
   );
 }
 

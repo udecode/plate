@@ -2,57 +2,28 @@ import React, { useContext } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { Descendant, EditorSnapshot, NodeKey, Path } from '../..';
-import { getEditorRuntime } from '../../core/editor-runtime';
 import {
-  IS_NODE_MAP_DIRTY,
   NODE_TO_INDEX,
   NODE_TO_PARENT,
   markDOMSyncMutationTarget,
 } from '../../dom/internal';
-import {
-  getNativeRendererTemplateResolver,
-  type NativeDOMElementSpec,
-  type NativeDOMLeafSpec,
-} from '../../internal/dom-text-sync';
 import { useDecorationManager } from '../decoration-context';
-import {
-  subscribeEditorViewState,
-  toInternalRoot,
-} from '../editable/runtime-editor-api';
 import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
 import { useEditorContext } from '../hooks/use-editor-context';
 import { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
-import {
-  createNativeNodeBinder,
-  getDOMTextRenderRevision,
-  type NativeNodeBinder,
-} from '../hooks/use-plite-node-ref';
-import {
-  applyNodeDecorationsToElement,
-  clearNodeDecorationsFromElement,
-} from '../node-decoration-host';
-import { toPublicRootOption } from '../root-key';
+import { getDOMTextRenderRevision } from '../hooks/use-plite-node-ref';
 import type { EditableViewportPlan } from '../viewport-plan';
+import type { NativeChildRecord } from './editable-block-flow-dom';
 import {
-  type NativeChildRecord,
-  type NativeElementRecord,
-  type NativeTextFlowRecord,
-  type NativeTextLeafRecord,
-  specsEqual,
-  syncElementDirection,
-  syncElementRenderedAttributes,
-} from './editable-block-flow-dom';
+  createBlockFlowHostController,
+  expandBlockFlowForceKeys,
+  type PendingBlockFlowReconcile,
+} from './editable-block-flow-host';
 import {
-  applyBlockFlowMarkDecorations,
-  collectActiveTextPortals,
   createReactIslandRecord,
-  type NativeReactIslandRecord,
   type NativeTextPortalEntry,
 } from './editable-block-flow-islands';
-import { isTextDescendant } from './editable-block-flow-probe';
-import { createBlockFlowReconciler } from './editable-block-flow-reconcile';
-import { scheduleImperativeTextFlowReconcile } from './editable-text-flow';
 
 type MountedVirtualRow = {
   index: number;
@@ -78,29 +49,6 @@ const sameIslandEntries = (
 
   return true;
 };
-
-const attachCommitListener = (
-  editor: ReturnType<typeof useEditorContext>,
-  selectorContext: ReturnType<typeof useRequiredEditorSelectorContext>,
-  listener: (
-    commit:
-      | Parameters<
-          Parameters<ReturnType<typeof getEditorRuntime>['subscribe']>[0]
-        >[0]
-      | undefined,
-    snapshot: Parameters<
-      Parameters<ReturnType<typeof getEditorRuntime>['subscribe']>[0]
-    >[1]
-  ) => void
-) =>
-  selectorContext.addCommitListener
-    ? selectorContext.addCommitListener((commit) => {
-        listener(
-          commit,
-          editor.read((state) => state.runtime.snapshot())
-        );
-      })
-    : getEditorRuntime(editor).subscribe(listener);
 
 export const EditableVirtualizedBlockFlow = ({
   foldedContinuationKeys,
@@ -188,84 +136,28 @@ export const EditableVirtualizedBlockFlow = ({
     if (!viewportEl) return undefined;
 
     const doc = viewportEl.ownerDocument;
-    const binder: NativeNodeBinder = createNativeNodeBinder(editor);
-    const rootKey = toInternalRoot(editor.read((state) => state.view.root()));
-    const publicRoot = toPublicRootOption(rootKey);
-    const initialRenderers = renderersRef.current;
-    const elementTemplateResolver = getNativeRendererTemplateResolver(
-      initialRenderers.renderElement
-    );
-    const getNodeRenderedAttributes =
-      elementTemplateResolver?.getNodeRenderedAttributes ?? null;
-    const subscribeNodeRenderedAttributes =
-      elementTemplateResolver?.subscribeNodeRenderedAttributes ?? null;
-    const elementSpecCache = new Map<string, NativeDOMElementSpec | null>();
-    const leafSpecCache = new Map<string, NativeDOMLeafSpec | null>();
-    const elementRecordsByKey = new Map<NodeKey, NativeElementRecord>();
-    const islandRecordsByKey = new Map<NodeKey, NativeReactIslandRecord>();
-    const textLeafRecordsByKey = new Map<NodeKey, NativeTextLeafRecord>();
-    const textFlowByNodeKey = new Map<NodeKey, NativeTextFlowRecord>();
-    const mountedRows = new Map<NodeKey, MountedVirtualRow>();
-    const canUseReactIslands = Boolean(initialRenderers.renderReactBlock);
-
-    let activeIslands: readonly VirtualIslandEntry[] = [];
-    let activeTextPortals: NativeTextPortalEntry[] = [];
-    let disposed = false;
-    let fellBack = false;
-    let pendingSchemaChanged = false;
-    let pendingForceKeys: Set<NodeKey> | null = null;
-
-    const reconciler = createBlockFlowReconciler({
-      binder,
+    const canUseReactIslands = Boolean(renderersRef.current.renderReactBlock);
+    const host = createBlockFlowHostController({
       canUseReactIslands,
       decorationStore,
       doc,
       editableRuntime,
       editor,
-      elementRecordsByKey,
-      elementSpecCache,
-      getNodeRenderedAttributes,
-      islandRecordsByKey,
-      leafSpecCache,
+      onFallbackToReact: () => renderersRef.current.onFallbackToReact(),
+      onScheduleReactReconcile: () => setCommitTick((n) => n + 1),
+      onTextPortalsChange: setTextPortals,
       renderersRef,
-      textFlowByNodeKey,
-      textLeafRecordsByKey,
+      rootEl: viewportEl,
+      selectorContext,
+      supportsRootBlockWidgets: false,
     });
-
-    const runOwned = <T,>(fn: () => T): T =>
-      editableRuntime
-        ? editableRuntime.runOwnedDOMMutation('scheduler', fn)
-        : fn();
-
-    const hasBlockingStructuralDecorations = () =>
-      decorationStore?.hasNonRootWidgetStructuralDecorations?.({
-        allowTextStructural: canUseReactIslands,
-      }) ??
-      decorationStore?.hasStructuralDecorations() ??
-      false;
-
-    const syncTextPortals = () => {
-      if (
-        disposed ||
-        fellBack ||
-        (activeTextPortals.length === 0 &&
-          !decorationStore?.hasStructuralDecorations())
-      ) {
-        return;
-      }
-      const nextPortals = collectActiveTextPortals(
-        elementRecordsByKey,
-        activeTextPortals
-      );
-
-      if (nextPortals) {
-        activeTextPortals = nextPortals;
-        setTextPortals(nextPortals);
-      }
-    };
+    const { islandRecordsByKey, reconciler } = host;
+    const mountedRows = new Map<NodeKey, MountedVirtualRow>();
+    let activeIslands: readonly VirtualIslandEntry[] = [];
+    let deferredViewportSync = false;
 
     const syncIslandEntries = () => {
-      if (disposed || fellBack) return;
+      if (!host.isActive()) return;
       const nextIslands: VirtualIslandEntry[] = [];
 
       for (const row of mountedRows.values()) {
@@ -279,8 +171,8 @@ export const EditableVirtualizedBlockFlow = ({
       }
     };
 
-    const cleanupAll = () => {
-      runOwned(() => {
+    host.setHostCleanup(() => {
+      host.runOwned(() => {
         for (const row of mountedRows.values()) {
           reconciler.unbindSubtree(row.rec);
           if (row.rowEl.parentNode === viewportEl) {
@@ -289,27 +181,12 @@ export const EditableVirtualizedBlockFlow = ({
           }
         }
         mountedRows.clear();
-        elementRecordsByKey.clear();
-        islandRecordsByKey.clear();
-        textLeafRecordsByKey.clear();
-        textFlowByNodeKey.clear();
         if (activeIslands.length > 0) {
           activeIslands = [];
           setIslandEntries([]);
         }
-        if (activeTextPortals.length > 0) {
-          activeTextPortals = [];
-          setTextPortals([]);
-        }
       });
-    };
-
-    const triggerFallback = () => {
-      if (fellBack || disposed) return;
-      fellBack = true;
-      cleanupAll();
-      renderersRef.current.onFallbackToReact();
-    };
+    });
 
     const buildRowRecord = (
       child: Descendant,
@@ -365,129 +242,62 @@ export const EditableVirtualizedBlockFlow = ({
     ): boolean => {
       const path = [index] as Path;
       const pathStr = String(index);
-      const isLast = index === totalCount - 1;
-      const isSingleChild = totalCount === 1;
-      const prevRec = row.rec;
-      const isForced = Boolean(forceKeys?.has(row.nodeKey));
 
       NODE_TO_INDEX.set(child, index);
       NODE_TO_PARENT.set(child, editor);
 
-      if (
-        !forceCheckSchema &&
-        !isForced &&
-        prevRec.node === child &&
-        prevRec.isLast === isLast &&
-        prevRec.isSingleChild === isSingleChild
-      ) {
-        if (prevRec.path[0] !== index) {
-          reconciler.shiftSubtreePaths(prevRec, path, pathStr, pathStr, true);
-        }
-
-        return true;
-      }
-
-      if (prevRec.kind === 'react-island') {
-        const prevType = !isTextDescendant(prevRec.node)
-          ? prevRec.node.type
-          : undefined;
-        const nextType = !isTextDescendant(child) ? child.type : undefined;
-
-        if (!forceCheckSchema && prevType === nextType) {
-          prevRec.node = child;
-          prevRec.path = path;
-          prevRec.pathAttr = pathStr;
-          prevRec.pathDotKey = pathStr;
-          prevRec.isLast = isLast;
-          prevRec.isSingleChild = isSingleChild;
-          prevRec.ownRenderRevision = getDOMTextRenderRevision(editor, [
-            row.nodeKey,
-          ]);
-
-          return true;
-        }
-        reconciler.unbindSubtree(prevRec);
-      } else if (prevRec.kind === 'element' && !isTextDescendant(child)) {
-        const resolved = reconciler.resolveElementSpec(child);
-        const sameElement =
-          resolved !== null &&
-          prevRec.isInline === resolved.isInline &&
-          specsEqual(prevRec.spec, resolved.spec);
-
-        if (sameElement) {
-          binder.update(
-            prevRec.dom,
-            prevRec.node,
-            child,
-            path,
-            pathStr,
-            prevRec.pathAttr,
-            prevRec.pathDotKey,
-            pathStr,
-            row.nodeKey
-          );
-          prevRec.node = child;
-          prevRec.path = path;
-          prevRec.pathAttr = pathStr;
-          prevRec.pathDotKey = pathStr;
-          prevRec.isLast = isLast;
-          prevRec.isSingleChild = isSingleChild;
-          syncElementDirection(editor, prevRec, child);
-
-          if (
-            reconciler.reconcileElementInterior(
-              prevRec,
-              child,
-              snapshotIndex,
-              forceCheckSchema,
-              forceKeys
-            )
-          ) {
-            return true;
-          }
-        }
-        reconciler.unbindSubtree(prevRec);
-        if (prevRec.dom.parentNode === row.rowEl) {
-          markDOMSyncMutationTarget(row.rowEl, 'childList');
-          prevRec.dom.remove();
-        }
-      } else {
-        reconciler.unbindSubtree(prevRec);
-        if (prevRec.dom.parentNode === row.rowEl) {
-          markDOMSyncMutationTarget(row.rowEl, 'childList');
-          prevRec.dom.remove();
-        }
-      }
-
-      const replacement = buildRowRecord(
+      const nextRec = reconciler.reconcileSingleRecord({
+        appendReplacementToContainer: true,
         child,
-        row.nodeKey,
-        index,
-        totalCount,
-        snapshotIndex
-      );
+        childKey: row.nodeKey,
+        childPath: path,
+        childPathAttr: pathStr,
+        childPathDotKey: pathStr,
+        contentHost: row.rowEl,
+        curRenderRevision: getDOMTextRenderRevision(editor, [row.nodeKey]),
+        forceCheckSchema,
+        forceKeys,
+        isForced: Boolean(forceKeys?.has(row.nodeKey)),
+        isLast: index === totalCount - 1,
+        isRootLevel: true,
+        isSingleChild: totalCount === 1,
+        lease: editableRuntime?.compositionLease,
+        parentElement: null,
+        prevRec: row.rec,
+        skipLiveCheck: true,
+        snapshotIndex,
+      });
 
-      if (!replacement) return false;
-      row.rec = replacement;
-      if (replacement.kind !== 'react-island') {
-        markDOMSyncMutationTarget(row.rowEl, 'childList');
-        row.rowEl.appendChild(replacement.dom);
-      }
-      reconciler.markNeedsSelectionExport();
+      if (!nextRec) return false;
+      row.rec = nextRec;
 
       return true;
     };
 
-    const syncViewport = (forceCheckSchema = false) => {
-      if (disposed || fellBack) return;
-      if (forceCheckSchema) {
-        elementSpecCache.clear();
-        leafSpecCache.clear();
-      }
-      if (hasBlockingStructuralDecorations()) {
-        triggerFallback();
+    const syncViewport = (
+      forceCheckSchema = false,
+      forceKeys: ReadonlySet<NodeKey> | null = null
+    ) => {
+      if (!host.isActive()) return;
+      if (host.hasBlockingStructuralDecorations()) {
+        if (
+          host.deferFallbackAfterComposition(
+            true,
+            forceCheckSchema,
+            forceKeys ? [...forceKeys] : undefined
+          )
+        ) {
+          deferredViewportSync = true;
+
+          return;
+        }
+        host.triggerFallback();
 
         return;
+      }
+      deferredViewportSync = false;
+      if (forceCheckSchema) {
+        host.clearSpecCaches();
       }
 
       const plan = viewportPlanRef.current;
@@ -495,6 +305,10 @@ export const EditableVirtualizedBlockFlow = ({
       const snapshot = editor.read((state) => state.runtime.snapshot());
       const { children } = snapshot;
       const totalCount = children.length;
+      const expandedForceKeys = expandBlockFlowForceKeys(
+        snapshot.index,
+        forceKeys
+      );
       const nextKeys = new Set<NodeKey>();
 
       for (const item of plan.items) {
@@ -505,7 +319,7 @@ export const EditableVirtualizedBlockFlow = ({
       let ok = true;
       const enteredRows: HTMLDivElement[] = [];
 
-      runOwned(() => {
+      host.runOwned(() => {
         for (const [key, row] of mountedRows) {
           if (!nextKeys.has(key)) {
             reconciler.unbindSubtree(row.rec);
@@ -519,9 +333,11 @@ export const EditableVirtualizedBlockFlow = ({
 
         const orderedRows: MountedVirtualRow[] = [];
         let allEnteredAtEnd = true;
-        let sawExistingAfterEntered = false;
+        let allEnteredAtStart = true;
+        let existingOrderIntact = true;
+        let expectedExistingEl: ChildNode | null = viewportEl.firstChild;
+        let sawExisting = false;
         let sawEntered = false;
-        const enteredSet = new Set<HTMLDivElement>();
 
         for (const item of plan.items) {
           if (folded.has(item.nodeKey)) continue;
@@ -532,9 +348,16 @@ export const EditableVirtualizedBlockFlow = ({
           const existing = mountedRows.get(item.nodeKey);
 
           if (existing) {
+            sawExisting = true;
             if (sawEntered) {
               allEnteredAtEnd = false;
-              sawExistingAfterEntered = true;
+            }
+            if (existingOrderIntact) {
+              if (existing.rowEl === expectedExistingEl) {
+                expectedExistingEl = existing.rowEl.nextSibling;
+              } else {
+                existingOrderIntact = false;
+              }
             }
             if (existing.index !== item.index) {
               existing.index = item.index;
@@ -552,10 +375,11 @@ export const EditableVirtualizedBlockFlow = ({
                 totalCount,
                 snapshot.index,
                 forceCheckSchema,
-                null
+                expandedForceKeys
               )
             ) {
               ok = false;
+
               return;
             }
             orderedRows.push(existing);
@@ -563,6 +387,9 @@ export const EditableVirtualizedBlockFlow = ({
           }
 
           sawEntered = true;
+          if (sawExisting) {
+            allEnteredAtStart = false;
+          }
           const rec = buildRowRecord(
             child,
             item.nodeKey,
@@ -573,6 +400,7 @@ export const EditableVirtualizedBlockFlow = ({
 
           if (!rec) {
             ok = false;
+
             return;
           }
           const rowEl = doc.createElement('div');
@@ -595,21 +423,25 @@ export const EditableVirtualizedBlockFlow = ({
           mountedRows.set(item.nodeKey, row);
           orderedRows.push(row);
           enteredRows.push(rowEl);
-          enteredSet.add(rowEl);
         }
 
-        if (enteredRows.length > 0) {
+        if (enteredRows.length > 0 || !existingOrderIntact) {
           markDOMSyncMutationTarget(viewportEl, 'childList');
-          if (allEnteredAtEnd) {
+          if (
+            existingOrderIntact &&
+            allEnteredAtEnd &&
+            enteredRows.length > 0
+          ) {
             const frag = doc.createDocumentFragment();
 
             for (const rowEl of enteredRows) frag.appendChild(rowEl);
             viewportEl.appendChild(frag);
           } else if (
-            sawExistingAfterEntered &&
-            enteredRows.length < orderedRows.length &&
-            enteredSet.has(orderedRows[0].rowEl) &&
-            !enteredSet.has(orderedRows[enteredRows.length].rowEl)
+            existingOrderIntact &&
+            allEnteredAtStart &&
+            sawExisting &&
+            enteredRows.length > 0 &&
+            enteredRows.length < orderedRows.length
           ) {
             const frag = doc.createDocumentFragment();
 
@@ -617,6 +449,7 @@ export const EditableVirtualizedBlockFlow = ({
             orderedRows[enteredRows.length].rowEl.before(frag);
           } else {
             let nextAnchor: HTMLElement | null = null;
+            let movedExistingRow = false;
 
             for (let i = orderedRows.length - 1; i >= 0; i -= 1) {
               const { rowEl } = orderedRows[i];
@@ -625,6 +458,9 @@ export const EditableVirtualizedBlockFlow = ({
                 rowEl.parentNode !== viewportEl ||
                 rowEl.nextSibling !== nextAnchor
               ) {
+                if (rowEl.parentNode === viewportEl) {
+                  movedExistingRow = true;
+                }
                 if (nextAnchor) {
                   nextAnchor.before(rowEl);
                 } else {
@@ -633,12 +469,15 @@ export const EditableVirtualizedBlockFlow = ({
               }
               nextAnchor = rowEl;
             }
+            if (movedExistingRow) {
+              reconciler.markNeedsSelectionExport();
+            }
           }
         }
       });
 
       if (!ok) {
-        triggerFallback();
+        host.triggerFallback();
 
         return;
       }
@@ -650,54 +489,36 @@ export const EditableVirtualizedBlockFlow = ({
       }
 
       syncIslandEntries();
-      syncTextPortals();
-      IS_NODE_MAP_DIRTY.set(editor, false);
-      editableRuntime?.claimReactCommit();
-      if (reconciler.consumeNeedsSelectionExport()) {
-        editableRuntime?.requestSelectionExportAfterDOMCommit();
-      }
+      host.syncTextPortals();
+      host.finishCommit();
     };
 
-    const reconcileMountedOnCommit = (
-      forceKeys: ReadonlySet<NodeKey> | null,
-      forceCheckSchema = false
-    ) => {
-      if (disposed || fellBack || mountedRows.size === 0) return;
-      if (forceCheckSchema) {
-        elementSpecCache.clear();
-        leafSpecCache.clear();
-      }
-      if (hasBlockingStructuralDecorations()) {
-        triggerFallback();
-
-        return;
+    const reconcileMountedOnCommit = ({
+      forceKeys,
+      hadDocCommit,
+      schemaChanged,
+    }: PendingBlockFlowReconcile) => {
+      if (!host.isActive() || mountedRows.size === 0) return;
+      if (schemaChanged) {
+        host.clearSpecCaches();
       }
 
       const snapshot = editor.read((state) => state.runtime.snapshot());
       const { children } = snapshot;
       const totalCount = children.length;
-      let expandedForceKeys: Set<NodeKey> | null = null;
-
-      if (forceKeys && forceKeys.size > 0) {
-        expandedForceKeys = new Set<NodeKey>(forceKeys);
-        for (const key of forceKeys) {
-          const p = snapshot.index.pathOf(key);
-
-          if (!p) continue;
-          for (let len = 1; len < p.length; len += 1) {
-            const ancKey = snapshot.index.keyAt(p.slice(0, len));
-
-            if (ancKey) expandedForceKeys.add(ancKey);
-          }
-        }
-      }
+      const expandedForceKeys = expandBlockFlowForceKeys(
+        snapshot.index,
+        forceKeys
+      );
+      const filterToForcedRows =
+        !hadDocCommit && !schemaChanged && expandedForceKeys !== null;
 
       reconciler.resetNeedsSelectionExport();
       let ok = true;
 
-      runOwned(() => {
+      host.runOwned(() => {
         for (const [key, row] of mountedRows) {
-          if (expandedForceKeys && !expandedForceKeys.has(key)) continue;
+          if (filterToForcedRows && !expandedForceKeys.has(key)) continue;
           const livePath = snapshot.index.pathOf(key);
 
           if (!livePath || livePath.length !== 1) {
@@ -707,6 +528,7 @@ export const EditableVirtualizedBlockFlow = ({
               row.rowEl.remove();
             }
             mountedRows.delete(key);
+            reconciler.markNeedsSelectionExport();
             continue;
           }
 
@@ -725,216 +547,54 @@ export const EditableVirtualizedBlockFlow = ({
               nextIndex,
               totalCount,
               snapshot.index,
-              forceCheckSchema,
+              schemaChanged,
               expandedForceKeys
             )
           ) {
             ok = false;
+
             return;
           }
         }
       });
 
       if (!ok) {
-        triggerFallback();
+        host.triggerFallback();
 
         return;
       }
 
       syncIslandEntries();
-      syncTextPortals();
-      IS_NODE_MAP_DIRTY.set(editor, false);
-      editableRuntime?.claimReactCommit();
-      if (reconciler.consumeNeedsSelectionExport()) {
-        editableRuntime?.requestSelectionExportAfterDOMCommit();
-      }
-    };
-
-    const requestReactReconcile = (
-      schemaChanged: boolean,
-      forceKeys?: readonly NodeKey[]
-    ) => {
-      if (disposed || fellBack) return;
-      if (schemaChanged) pendingSchemaChanged = true;
-      if (forceKeys && forceKeys.length > 0) {
-        pendingForceKeys ??= new Set<NodeKey>();
-        for (const key of forceKeys) pendingForceKeys.add(key);
-      }
-      setCommitTick((n) => n + 1);
+      host.syncTextPortals();
+      host.finishCommit();
     };
 
     reconcileCommitRef.current = () => {
-      const schemaChanged = pendingSchemaChanged;
-      const forceKeys = pendingForceKeys;
+      if (!host.isActive()) return;
+      if (host.hasBlockingStructuralDecorations()) {
+        if (host.deferFallbackAfterComposition(true)) return;
+        host.triggerFallback();
 
-      pendingSchemaChanged = false;
-      pendingForceKeys = null;
-      reconcileMountedOnCommit(forceKeys, schemaChanged);
+        return;
+      }
+      const pending = host.consumePendingReconcile();
+
+      if (deferredViewportSync) {
+        syncViewport(pending.schemaChanged, pending.forceKeys);
+
+        return;
+      }
+      reconcileMountedOnCommit(pending);
     };
     syncViewportRef.current = syncViewport;
     syncViewport(false);
 
-    const unsubscribeCommit = attachCommitListener(
-      editor,
-      selectorContext,
-      (commit, snapshot) => {
-        if (disposed || fellBack) return;
-        if (!commit) {
-          requestReactReconcile(false);
-
-          return;
-        }
-        const schemaChanged = commit.changed.hasAny('configuration');
-        const rootOrderChanged = commit.changed.has('root-order', publicRoot);
-
-        if (
-          !schemaChanged &&
-          !rootOrderChanged &&
-          !commit.changed.has('document', publicRoot)
-        ) {
-          IS_NODE_MAP_DIRTY.set(editor, false);
-
-          return;
-        }
-
-        const isPureTextCommit =
-          !schemaChanged &&
-          commit.changed.has('text', publicRoot) &&
-          !commit.changed.has('structure', publicRoot) &&
-          !commit.changed.has('properties', publicRoot) &&
-          !commit.changed.has('root-order', publicRoot);
-
-        if (isPureTextCommit) {
-          const textKeys = commit.changed.nodeKeys('text', publicRoot);
-          let allInTextFlow = textKeys.length > 0;
-          const touchedFlows = new Set<NativeTextFlowRecord>();
-
-          for (const key of textKeys) {
-            const tf = textFlowByNodeKey.get(key);
-
-            if (!tf) {
-              allInTextFlow = false;
-              break;
-            }
-            const nextPath = snapshot.index.pathOf(key);
-
-            if (!nextPath) {
-              allInTextFlow = false;
-              break;
-            }
-            let cur: Descendant | undefined = snapshot.children[nextPath[0]];
-
-            for (
-              let d = 1;
-              d < nextPath.length && cur && !isTextDescendant(cur);
-              d += 1
-            ) {
-              cur = cur.children[nextPath[d]];
-            }
-            if (!cur || !isTextDescendant(cur) || cur.text.length === 0) {
-              allInTextFlow = false;
-              break;
-            }
-            touchedFlows.add(tf);
-          }
-
-          if (allInTextFlow) {
-            for (const tf of touchedFlows) {
-              scheduleImperativeTextFlowReconcile(tf.host, false, true);
-            }
-            IS_NODE_MAP_DIRTY.set(editor, false);
-
-            return;
-          }
-        }
-
-        requestReactReconcile(schemaChanged);
-      }
-    );
-    const unsubscribeInvalidations = selectorContext.addInvalidationListener?.(
-      (nodeKeys) => {
-        if (disposed || fellBack) return;
-        requestReactReconcile(false, nodeKeys);
-      }
-    );
-    const unsubscribeViewState = subscribeEditorViewState(editor, (change) => {
-      if (disposed || fellBack) return;
-      requestReactReconcile(
-        change === 'readOnly' || change === 'authored' || change === 'admission'
-      );
-    });
-    const unsubscribeDecorations = decorationStore?.subscribe((changedKeys) => {
-      if (disposed || fellBack || changedKeys.length === 0) return;
-      if (hasBlockingStructuralDecorations()) {
-        triggerFallback();
-
-        return;
-      }
-      applyBlockFlowMarkDecorations({
-        changedNodeKeys: changedKeys,
-        decorationStore,
-        doc,
-        editableRuntime,
-        editor,
-        isActive: () => !disposed && !fellBack,
-        renderersRef,
-        resolveLeafSpec: reconciler.resolveLeafSpec,
-        runOwned,
-        textFlowByNodeKey,
-        textLeafRecordsByKey,
-        triggerFallback,
-      });
-    });
-    const unsubscribeNodeDecorations =
-      decorationStore?.subscribeAllNodeDecorations?.((changedKeys) => {
-        if (disposed || fellBack) return;
-        runOwned(() => {
-          for (const key of changedKeys) {
-            const rec = elementRecordsByKey.get(key);
-
-            if (!rec) continue;
-            const nextDecs = decorationStore.getNodeDecorationsSnapshot(key);
-
-            if (nextDecs.length > 0) {
-              applyNodeDecorationsToElement(rec.dom, nextDecs);
-              rec.hasNodeDecorations = true;
-            } else if (rec.hasNodeDecorations) {
-              clearNodeDecorationsFromElement(rec.dom);
-              rec.hasNodeDecorations = false;
-            }
-          }
-        });
-      });
-    const unsubscribeRenderedAttrs = subscribeNodeRenderedAttributes?.(
-      (changedKeys) => {
-        if (disposed || fellBack || !getNodeRenderedAttributes) return;
-        runOwned(() => {
-          for (const key of changedKeys) {
-            const rec = elementRecordsByKey.get(key);
-
-            if (!rec) continue;
-            rec.appliedRenderedAttrs = syncElementRenderedAttributes(
-              rec.dom,
-              rec.spec,
-              rec.appliedRenderedAttrs,
-              getNodeRenderedAttributes(key)
-            );
-          }
-        });
-      }
-    );
+    const disposeSubscriptions = host.attachSubscriptions();
 
     return () => {
-      disposed = true;
       syncViewportRef.current = null;
       reconcileCommitRef.current = null;
-      unsubscribeCommit();
-      unsubscribeInvalidations?.();
-      unsubscribeViewState();
-      unsubscribeDecorations?.();
-      unsubscribeNodeDecorations?.();
-      unsubscribeRenderedAttrs?.();
-      cleanupAll();
+      disposeSubscriptions();
     };
   }, [decorationStore, editableRuntime, editor, selectorContext]);
 

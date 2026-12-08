@@ -2887,15 +2887,16 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
   const handleNativeBlockFlowFallback = React.useCallback(() => {
     setFallbackScope(nativeScope);
   }, [nativeScope]);
+  const [activeNativeMode, setActiveNativeMode] = React.useState<
+    'flat' | 'virtualized' | null
+  >(null);
   const hasActiveCompositionLease = Boolean(
     getMountedEditableDOMRuntime(editor)?.compositionLease?.held
   );
-  const canUseNativeBlockFlow =
+  const baseCanUseNativeBlockFlow =
     hydrated &&
     !mountedFromSSR &&
     canRenderImperativeTextFlow &&
-    rootBlockIndex.foldByStartKey.size === 0 &&
-    (!hasStructuralDecorations || hasActiveCompositionLease) &&
     fallbackScope !== nativeScope &&
     canAttemptNativeBlockFlow({
       placeholder,
@@ -2905,11 +2906,36 @@ export const EditableInner = <TElement extends ElementNode = ElementNode>({
       renderText,
       renderVoid,
     });
-  const useNativeBlockFlow = canUseNativeBlockFlow && !viewportPlan;
-  const useNativeVirtualizedBlockFlow =
-    canUseNativeBlockFlow &&
+  const eligibleFlatNative =
+    baseCanUseNativeBlockFlow &&
+    !viewportPlan &&
+    rootBlockIndex.foldByStartKey.size === 0 &&
+    !hasStructuralDecorations;
+  const eligibleVirtualizedNative =
+    baseCanUseNativeBlockFlow &&
     viewportPlan?.coordinateSpace === 'flow' &&
+    rootBlockIndex.foldByStartKey.size === 0 &&
+    !hasStructuralDecorations &&
     !rootBlockIndex.hasAny;
+  const useNativeBlockFlow = hasActiveCompositionLease
+    ? activeNativeMode === 'flat' && baseCanUseNativeBlockFlow && !viewportPlan
+    : eligibleFlatNative;
+  const useNativeVirtualizedBlockFlow = hasActiveCompositionLease
+    ? activeNativeMode === 'virtualized' &&
+      baseCanUseNativeBlockFlow &&
+      viewportPlan?.coordinateSpace === 'flow'
+    : eligibleVirtualizedNative;
+  const resolvedNativeMode: 'flat' | 'virtualized' | null = useNativeBlockFlow
+    ? 'flat'
+    : useNativeVirtualizedBlockFlow
+      ? 'virtualized'
+      : null;
+
+  useIsomorphicLayoutEffect(() => {
+    setActiveNativeMode((prev) =>
+      prev === resolvedNativeMode ? prev : resolvedNativeMode
+    );
+  }, [resolvedNativeMode]);
 
   const renderedNodes = useNativeBlockFlow ? (
     <EditableBlockFlow

@@ -1,0 +1,638 @@
+import type React from 'react';
+
+import type { Descendant, EditorSnapshot, NodeKey } from '../..';
+import { getEditorRuntime } from '../../core/editor-runtime';
+import { DOMEditor, IS_NODE_MAP_DIRTY } from '../../dom/internal';
+import {
+  getNativeRendererTemplateResolver,
+  type NativeDOMElementSpec,
+  type NativeDOMLeafSpec,
+} from '../../internal/dom-text-sync';
+import type { useDecorationManager } from '../decoration-context';
+import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
+import {
+  subscribeEditorViewState,
+  toInternalRoot,
+} from '../editable/runtime-editor-api';
+import type { useEditorContext } from '../hooks/use-editor-context';
+import type { useRequiredEditorSelectorContext } from '../hooks/use-editor-selector';
+import {
+  createNativeNodeBinder,
+  type NativeNodeBinder,
+} from '../hooks/use-plite-node-ref';
+import {
+  applyNodeDecorationsToElement,
+  clearNodeDecorationsFromElement,
+} from '../node-decoration-host';
+import { toPublicRootOption } from '../root-key';
+import {
+  type BlockFlowRenderers,
+  type NativeElementRecord,
+  type NativeTextFlowRecord,
+  type NativeTextLeafRecord,
+  syncElementDirection,
+  syncElementRenderedAttributes,
+} from './editable-block-flow-dom';
+import {
+  applyBlockFlowMarkDecorations,
+  collectActiveTextPortals,
+  collectStructuralPortalForceKeys,
+  type NativeReactIslandRecord,
+  type NativeTextPortalEntry,
+} from './editable-block-flow-islands';
+import { isTextDescendant } from './editable-block-flow-probe';
+import { createBlockFlowReconciler } from './editable-block-flow-reconcile';
+import { scheduleImperativeTextFlowReconcile } from './editable-text-flow';
+
+type RuntimeSubscribeFn = ReturnType<typeof getEditorRuntime>['subscribe'];
+type RuntimeCommit = Parameters<Parameters<RuntimeSubscribeFn>[0]>[0];
+type RuntimeSnapshot = Parameters<Parameters<RuntimeSubscribeFn>[0]>[1];
+
+const attachBlockFlowCommitListener = (
+  editor: ReturnType<typeof useEditorContext>,
+  selectorContext: ReturnType<typeof useRequiredEditorSelectorContext>,
+  listener: (
+    commit: RuntimeCommit | undefined,
+    snapshot: RuntimeSnapshot
+  ) => void
+) =>
+  selectorContext.addCommitListener
+    ? selectorContext.addCommitListener((commit) => {
+        listener(
+          commit,
+          editor.read((state) => state.runtime.snapshot())
+        );
+      })
+    : getEditorRuntime(editor).subscribe(listener);
+
+export const expandBlockFlowForceKeys = (
+  snapshotIndex: EditorSnapshot['index'],
+  forceKeys: ReadonlySet<NodeKey> | null
+): Set<NodeKey> | null => {
+  if (!forceKeys || forceKeys.size === 0) return null;
+
+  const expanded = new Set<NodeKey>(forceKeys);
+
+  for (const key of forceKeys) {
+    const p = snapshotIndex.pathOf(key);
+
+    if (!p) continue;
+    for (let len = 1; len < p.length; len += 1) {
+      const ancKey = snapshotIndex.keyAt(p.slice(0, len));
+
+      if (ancKey) expanded.add(ancKey);
+    }
+  }
+
+  return expanded;
+};
+
+const updateAncestorDirectionFromSnapshot = (
+  editor: ReturnType<typeof useEditorContext>,
+  parentEl: NativeElementRecord | null,
+  snapshotChildren: readonly Descendant[]
+) => {
+  if (!parentEl || parentEl.isInline) return;
+  let cur: Descendant | undefined = snapshotChildren[parentEl.path[0]];
+
+  for (
+    let d = 1;
+    d < parentEl.path.length && cur && !isTextDescendant(cur);
+    d += 1
+  ) {
+    cur = cur.children[parentEl.path[d]];
+  }
+  if (cur && !isTextDescendant(cur)) {
+    syncElementDirection(editor, parentEl, cur);
+  }
+};
+
+export type PendingBlockFlowReconcile = Readonly<{
+  forceKeys: Set<NodeKey> | null;
+  hadDocCommit: boolean;
+  schemaChanged: boolean;
+}>;
+
+type BlockFlowHostControllerOptions = Readonly<{
+  canUseReactIslands: boolean;
+  decorationStore: ReturnType<typeof useDecorationManager>;
+  doc: Document;
+  editableRuntime: EditableDOMRuntime | null;
+  editor: ReturnType<typeof useEditorContext>;
+  onFallbackToReact: () => void;
+  onScheduleReactReconcile: () => void;
+  onTextPortalsChange: (portals: NativeTextPortalEntry[]) => void;
+  renderersRef: React.RefObject<BlockFlowRenderers>;
+  rootEl: HTMLElement;
+  selectorContext: ReturnType<typeof useRequiredEditorSelectorContext>;
+  supportsRootBlockWidgets?: boolean;
+}>;
+
+export const createBlockFlowHostController = ({
+  canUseReactIslands,
+  decorationStore,
+  doc,
+  editableRuntime,
+  editor,
+  onFallbackToReact,
+  onScheduleReactReconcile,
+  onTextPortalsChange,
+  renderersRef,
+  rootEl,
+  selectorContext,
+  supportsRootBlockWidgets = true,
+}: BlockFlowHostControllerOptions) => {
+  const binder: NativeNodeBinder = createNativeNodeBinder(editor);
+  const rootKey = toInternalRoot(editor.read((state) => state.view.root()));
+  const publicRoot = toPublicRootOption(rootKey);
+  const initialRenderers = renderersRef.current;
+  const elementTemplateResolver = getNativeRendererTemplateResolver(
+    initialRenderers.renderElement
+  );
+  const getNodeRenderedAttributes =
+    elementTemplateResolver?.getNodeRenderedAttributes ?? null;
+  const subscribeNodeRenderedAttributes =
+    elementTemplateResolver?.subscribeNodeRenderedAttributes ?? null;
+  const elementSpecCache = new Map<string, NativeDOMElementSpec | null>();
+  const leafSpecCache = new Map<string, NativeDOMLeafSpec | null>();
+  const elementRecordsByKey = new Map<NodeKey, NativeElementRecord>();
+  const islandRecordsByKey = new Map<NodeKey, NativeReactIslandRecord>();
+  const textLeafRecordsByKey = new Map<NodeKey, NativeTextLeafRecord>();
+  const textFlowByNodeKey = new Map<NodeKey, NativeTextFlowRecord>();
+
+  const reconciler = createBlockFlowReconciler({
+    binder,
+    canUseReactIslands,
+    decorationStore,
+    doc,
+    editableRuntime,
+    editor,
+    elementRecordsByKey,
+    elementSpecCache,
+    getNodeRenderedAttributes,
+    islandRecordsByKey,
+    leafSpecCache,
+    renderersRef,
+    textFlowByNodeKey,
+    textLeafRecordsByKey,
+  });
+
+  let disposed = false;
+  let fellBack = false;
+  let pendingSchemaChanged = false;
+  let pendingDocCommit = false;
+  let pendingForceKeys: Set<NodeKey> | null = null;
+  let activeTextPortals: NativeTextPortalEntry[] = [];
+  let deferredBlockingFallback = false;
+  let deferredReconcileDuringComposition = false;
+  let compositionEndCleanup: (() => void) | null = null;
+  let hostCleanup: (() => void) | null = null;
+
+  const isActive = () => !disposed && !fellBack;
+
+  const runOwned = <T>(fn: () => T): T =>
+    editableRuntime
+      ? editableRuntime.runOwnedDOMMutation('scheduler', fn)
+      : fn();
+
+  const clearSpecCaches = () => {
+    elementSpecCache.clear();
+    leafSpecCache.clear();
+  };
+
+  const clearCompositionEndListener = () => {
+    const cleanup = compositionEndCleanup;
+
+    compositionEndCleanup = null;
+    cleanup?.();
+  };
+
+  const hasBlockingStructuralDecorations = () =>
+    decorationStore?.hasNonRootWidgetStructuralDecorations?.({
+      allowRootBlockWidgets: supportsRootBlockWidgets,
+      allowTextStructural: canUseReactIslands,
+    }) ??
+    decorationStore?.hasStructuralDecorations() ??
+    false;
+
+  const syncTextPortals = () => {
+    if (
+      !isActive() ||
+      (activeTextPortals.length === 0 &&
+        !decorationStore?.hasStructuralDecorations())
+    ) {
+      return;
+    }
+    const nextPortals = collectActiveTextPortals(
+      elementRecordsByKey,
+      activeTextPortals
+    );
+
+    if (nextPortals) {
+      activeTextPortals = nextPortals;
+      onTextPortalsChange(nextPortals);
+    }
+  };
+
+  const clearRecordMaps = () => {
+    elementRecordsByKey.clear();
+    islandRecordsByKey.clear();
+    textLeafRecordsByKey.clear();
+    textFlowByNodeKey.clear();
+    if (activeTextPortals.length > 0) {
+      activeTextPortals = [];
+      onTextPortalsChange([]);
+    }
+  };
+
+  const requestReconcile = ({
+    docCommit = false,
+    forceKeys,
+    schemaChanged = false,
+  }: Readonly<{
+    docCommit?: boolean;
+    forceKeys?: readonly NodeKey[];
+    schemaChanged?: boolean;
+  }>) => {
+    if (!isActive()) return;
+    if (schemaChanged) pendingSchemaChanged = true;
+    if (docCommit) pendingDocCommit = true;
+    if (forceKeys && forceKeys.length > 0) {
+      pendingForceKeys ??= new Set<NodeKey>();
+      for (const key of forceKeys) pendingForceKeys.add(key);
+    }
+    onScheduleReactReconcile();
+  };
+
+  const consumePendingReconcile = (): PendingBlockFlowReconcile => {
+    const result: PendingBlockFlowReconcile = {
+      forceKeys: pendingForceKeys,
+      hadDocCommit: pendingDocCommit,
+      schemaChanged: pendingSchemaChanged,
+    };
+
+    pendingSchemaChanged = false;
+    pendingDocCommit = false;
+    pendingForceKeys = null;
+    if (!editableRuntime?.compositionLease?.held) {
+      deferredBlockingFallback = false;
+      deferredReconcileDuringComposition = false;
+      clearCompositionEndListener();
+    }
+
+    return result;
+  };
+
+  const triggerFallback = () => {
+    if (!isActive()) return;
+    fellBack = true;
+    deferredBlockingFallback = false;
+    deferredReconcileDuringComposition = false;
+    clearCompositionEndListener();
+    hostCleanup?.();
+    clearRecordMaps();
+    onFallbackToReact();
+  };
+
+  const settleDeferredCompositionFallback = () => {
+    if (
+      !isActive() ||
+      !deferredBlockingFallback ||
+      editableRuntime?.compositionLease?.held
+    ) {
+      return;
+    }
+    deferredBlockingFallback = false;
+    const needsReplay = deferredReconcileDuringComposition;
+
+    deferredReconcileDuringComposition = false;
+    if (hasBlockingStructuralDecorations()) {
+      triggerFallback();
+    } else if (needsReplay) {
+      requestReconcile({ docCommit: true });
+    }
+  };
+
+  const resolveCompositionTarget = (): HTMLElement =>
+    DOMEditor.editable(editor) ??
+    rootEl.closest<HTMLElement>('[data-editor="true"]') ??
+    rootEl;
+
+  const deferFallbackAfterComposition = (
+    skippedReconcile = false,
+    forceSchema = false,
+    forceKeys?: readonly NodeKey[]
+  ): boolean => {
+    if (!editableRuntime?.compositionLease?.held) {
+      return false;
+    }
+    if (forceSchema) {
+      pendingSchemaChanged = true;
+    }
+    if (forceKeys && forceKeys.length > 0) {
+      pendingForceKeys ??= new Set<NodeKey>();
+      for (const key of forceKeys) pendingForceKeys.add(key);
+    }
+    if (skippedReconcile) {
+      deferredReconcileDuringComposition = true;
+    }
+    deferredBlockingFallback = true;
+    if (!compositionEndCleanup) {
+      const target = resolveCompositionTarget();
+      const onCompositionEnd = () => {
+        clearCompositionEndListener();
+        queueMicrotask(settleDeferredCompositionFallback);
+      };
+
+      target.addEventListener('compositionend', onCompositionEnd, {
+        once: true,
+      });
+      compositionEndCleanup = () => {
+        target.removeEventListener('compositionend', onCompositionEnd);
+      };
+    }
+
+    return true;
+  };
+
+  const finishCommit = (exportSelection = true) => {
+    IS_NODE_MAP_DIRTY.set(editor, false);
+    editableRuntime?.claimReactCommit();
+    if (exportSelection) {
+      if (reconciler.consumeNeedsSelectionExport()) {
+        editableRuntime?.requestSelectionExportAfterDOMCommit();
+      }
+    } else {
+      reconciler.resetNeedsSelectionExport();
+    }
+  };
+
+  const setHostCleanup = (cleanup: () => void) => {
+    hostCleanup = cleanup;
+  };
+
+  const attachSubscriptions = ({
+    onBeforeDocCommit,
+  }: Readonly<{
+    onBeforeDocCommit?: (snapshot: RuntimeSnapshot) => void;
+  }> = {}) => {
+    const unsubscribeCommit = attachBlockFlowCommitListener(
+      editor,
+      selectorContext,
+      (commit, snapshot) => {
+        if (!isActive()) return;
+        if (!commit) {
+          requestReconcile({ docCommit: true });
+
+          return;
+        }
+        const schemaChanged = commit.changed.hasAny('configuration');
+        const rootOrderChanged = commit.changed.has('root-order', publicRoot);
+
+        if (
+          !schemaChanged &&
+          !rootOrderChanged &&
+          !commit.changed.has('document', publicRoot)
+        ) {
+          IS_NODE_MAP_DIRTY.set(editor, false);
+
+          return;
+        }
+
+        const isPureTextCommit =
+          !schemaChanged &&
+          commit.changed.has('text', publicRoot) &&
+          !commit.changed.has('structure', publicRoot) &&
+          !commit.changed.has('properties', publicRoot) &&
+          !commit.changed.has('root-order', publicRoot);
+
+        if (isPureTextCommit) {
+          const textKeys = commit.changed.nodeKeys('text', publicRoot);
+          let allInTextFlow = textKeys.length > 0;
+          const touchedFlows = new Set<NativeTextFlowRecord>();
+
+          for (const key of textKeys) {
+            const tf = textFlowByNodeKey.get(key);
+
+            if (!tf) {
+              allInTextFlow = false;
+              break;
+            }
+            const nextPath = snapshot.index.pathOf(key);
+
+            if (!nextPath) {
+              allInTextFlow = false;
+              break;
+            }
+            let cur: Descendant | undefined = snapshot.children[nextPath[0]];
+
+            for (
+              let d = 1;
+              d < nextPath.length && cur && !isTextDescendant(cur);
+              d += 1
+            ) {
+              cur = cur.children[nextPath[d]];
+            }
+            if (!cur || !isTextDescendant(cur) || cur.text.length === 0) {
+              allInTextFlow = false;
+              break;
+            }
+            touchedFlows.add(tf);
+          }
+
+          if (allInTextFlow) {
+            runOwned(() => {
+              for (const tf of touchedFlows) {
+                updateAncestorDirectionFromSnapshot(
+                  editor,
+                  tf.parentElement,
+                  snapshot.children
+                );
+              }
+            });
+            for (const tf of touchedFlows) {
+              scheduleImperativeTextFlowReconcile(tf.host, false, true);
+            }
+            IS_NODE_MAP_DIRTY.set(editor, false);
+
+            return;
+          }
+        }
+
+        onBeforeDocCommit?.(snapshot);
+        requestReconcile({ docCommit: true, schemaChanged });
+      }
+    );
+
+    const unsubscribeInvalidations = selectorContext.addInvalidationListener?.(
+      (nodeKeys) => {
+        if (!isActive()) return;
+        requestReconcile({ forceKeys: nodeKeys });
+      }
+    );
+
+    const unsubscribeViewState = subscribeEditorViewState(editor, (change) => {
+      if (!isActive()) return;
+      const isCompositionChange =
+        change === 'composing' || change === 'composition';
+
+      if (
+        isCompositionChange &&
+        deferredBlockingFallback &&
+        !editableRuntime?.compositionLease?.held
+      ) {
+        clearCompositionEndListener();
+        settleDeferredCompositionFallback();
+        if (!isActive()) return;
+      }
+
+      const forceList =
+        canUseReactIslands &&
+        isCompositionChange &&
+        decorationStore?.hasStructuralDecorations()
+          ? collectStructuralPortalForceKeys(activeTextPortals, decorationStore)
+          : undefined;
+
+      requestReconcile({
+        docCommit: true,
+        forceKeys: forceList,
+        schemaChanged:
+          change === 'readOnly' ||
+          change === 'authored' ||
+          change === 'admission',
+      });
+    });
+
+    const unsubscribeStructuralPresence =
+      decorationStore?.subscribeStructuralPresence(() => {
+        if (!isActive()) return;
+        if (hasBlockingStructuralDecorations()) {
+          if (deferFallbackAfterComposition(false)) return;
+          triggerFallback();
+
+          return;
+        }
+        if (!canUseReactIslands) return;
+        const forceList = collectStructuralPortalForceKeys(
+          activeTextPortals,
+          decorationStore
+        );
+
+        if (forceList.length > 0) {
+          requestReconcile({ forceKeys: forceList });
+        }
+      });
+
+    const unsubscribeMarkDecorations = decorationStore?.subscribe(
+      (changedKeys) => {
+        if (!isActive()) return;
+        if (hasBlockingStructuralDecorations()) {
+          if (
+            deferFallbackAfterComposition(
+              changedKeys.length > 0,
+              false,
+              changedKeys
+            )
+          ) {
+            return;
+          }
+          triggerFallback();
+
+          return;
+        }
+        if (changedKeys.length === 0) return;
+        applyBlockFlowMarkDecorations({
+          changedNodeKeys: changedKeys,
+          decorationStore,
+          doc,
+          editableRuntime,
+          editor,
+          isActive,
+          renderersRef,
+          resolveLeafSpec: reconciler.resolveLeafSpec,
+          runOwned,
+          textFlowByNodeKey,
+          textLeafRecordsByKey,
+          triggerFallback,
+        });
+      }
+    );
+
+    const unsubscribeNodeDecorations =
+      decorationStore?.subscribeAllNodeDecorations?.((changedKeys) => {
+        if (!isActive()) return;
+        runOwned(() => {
+          for (const key of changedKeys) {
+            const rec = elementRecordsByKey.get(key);
+
+            if (!rec) continue;
+            const nextDecs = decorationStore.getNodeDecorationsSnapshot(key);
+
+            if (nextDecs.length > 0) {
+              applyNodeDecorationsToElement(rec.dom, nextDecs);
+              rec.hasNodeDecorations = true;
+            } else if (rec.hasNodeDecorations) {
+              clearNodeDecorationsFromElement(rec.dom);
+              rec.hasNodeDecorations = false;
+            }
+          }
+        });
+      });
+
+    const unsubscribeRenderedAttributes = subscribeNodeRenderedAttributes?.(
+      (changedKeys) => {
+        if (!isActive() || !getNodeRenderedAttributes) return;
+        runOwned(() => {
+          for (const key of changedKeys) {
+            const rec = elementRecordsByKey.get(key);
+
+            if (!rec) continue;
+            rec.appliedRenderedAttrs = syncElementRenderedAttributes(
+              rec.dom,
+              rec.spec,
+              rec.appliedRenderedAttrs,
+              getNodeRenderedAttributes(key)
+            );
+          }
+        });
+      }
+    );
+
+    return () => {
+      disposed = true;
+      deferredBlockingFallback = false;
+      deferredReconcileDuringComposition = false;
+      clearCompositionEndListener();
+      unsubscribeCommit();
+      unsubscribeInvalidations?.();
+      unsubscribeViewState();
+      unsubscribeStructuralPresence?.();
+      unsubscribeMarkDecorations?.();
+      unsubscribeNodeDecorations?.();
+      unsubscribeRenderedAttributes?.();
+      hostCleanup?.();
+      clearRecordMaps();
+    };
+  };
+
+  return {
+    attachSubscriptions,
+    binder,
+    clearSpecCaches,
+    consumePendingReconcile,
+    deferFallbackAfterComposition,
+    elementRecordsByKey,
+    finishCommit,
+    hasBlockingStructuralDecorations,
+    isActive,
+    islandRecordsByKey,
+    reconciler,
+    requestReconcile,
+    runOwned,
+    setHostCleanup,
+    syncTextPortals,
+    textFlowByNodeKey,
+    textLeafRecordsByKey,
+    triggerFallback,
+  };
+};

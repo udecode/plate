@@ -13,11 +13,14 @@ import {
   NODE_TO_PARENT,
   markDOMSyncMutationTarget,
 } from '../../dom/internal';
+import type { NativeDOMLeafSpec } from '../../internal/dom-text-sync';
 import type { useDecorationManager } from '../decoration-context';
 import type { ContainerBlockDecorations } from '../decoration-source';
+import { getDOMTextSyncCapability } from '../dom-text-sync';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import { readNodeByKey } from '../editable/runtime-live-state';
 import type { useEditorContext } from '../hooks/use-editor-context';
+import type { NativeNodeBinder } from '../hooks/use-plite-node-ref';
 import {
   type BlockFlowRenderers,
   EMPTY_DECORATION_SLICES,
@@ -27,7 +30,10 @@ import {
   type NativeTextLeafRecord,
   populateTextSpan,
 } from './editable-block-flow-dom';
-import { isTextDescendant } from './editable-block-flow-probe';
+import {
+  extractTextMarks,
+  isTextDescendant,
+} from './editable-block-flow-probe';
 import {
   createEditableTextFlowHost,
   type EditableTextFlowEntry,
@@ -373,6 +379,7 @@ export const reconcileElementTextFlow = ({
   editableRuntime,
   editor,
   forceCheckSchema,
+  forceKeys,
   heldChildKeys,
   nextElement,
   rec,
@@ -387,6 +394,7 @@ export const reconcileElementTextFlow = ({
   editableRuntime: EditableDOMRuntime | null;
   editor: ReturnType<typeof useEditorContext>;
   forceCheckSchema: boolean;
+  forceKeys?: ReadonlySet<NodeKey> | null;
   heldChildKeys: readonly NodeKey[] | null;
   nextElement: ElementNode;
   rec: NativeElementRecord;
@@ -437,8 +445,14 @@ export const reconcileElementTextFlow = ({
       rec.textFlow.entries.at(-1)?.nodeKey === nextEntries.at(-1)?.nodeKey;
 
     if (sameFlowWindow) {
+      const forcedFlow = Boolean(
+        forceKeys &&
+        (forceKeys.has(rec.nodeKey) ||
+          nextEntries.some((entry) => forceKeys.has(entry.nodeKey)))
+      );
       const unchangedEntries =
         !forceCheckSchema &&
+        !forcedFlow &&
         rec.textFlow.entries.every((oldEntry, idx) => {
           const nextEntry = nextEntries[idx];
 
@@ -701,4 +715,116 @@ export const applyBlockFlowMarkDecorations = ({
   for (const tf of touchedFlows) {
     scheduleImperativeTextFlowReconcile(tf.host, true);
   }
+};
+
+export const updateBlockFlowTextLeafRecord = ({
+  binder,
+  child,
+  childKey,
+  childPath,
+  childPathAttr,
+  childPathDotKey,
+  curRenderRevision,
+  decorationStore,
+  doc,
+  editableRuntime,
+  isLast,
+  isSingleChild,
+  leafSpec,
+  parentIsInline,
+  prevRec,
+  renderersRef,
+  revisionChanged,
+}: Readonly<{
+  binder: NativeNodeBinder;
+  child: TextNode;
+  childKey: NodeKey;
+  childPath: Path;
+  childPathAttr: string;
+  childPathDotKey: string;
+  curRenderRevision: number;
+  decorationStore: ReturnType<typeof useDecorationManager>;
+  doc: Document;
+  editableRuntime: EditableDOMRuntime | null;
+  isLast: boolean;
+  isSingleChild: boolean;
+  leafSpec: NativeDOMLeafSpec;
+  parentIsInline: boolean;
+  prevRec: NativeTextLeafRecord;
+  renderersRef: React.RefObject<BlockFlowRenderers>;
+  revisionChanged: boolean;
+}>): NativeTextLeafRecord => {
+  const decorations =
+    decorationStore?.getNodeSnapshot(childKey) ?? EMPTY_DECORATION_SLICES;
+
+  binder.update(
+    prevRec.dom,
+    prevRec.node,
+    child,
+    childPath,
+    childPathAttr,
+    prevRec.pathAttr,
+    prevRec.pathDotKey,
+    childPathDotKey,
+    childKey
+  );
+
+  const applyLeafDOM = () => {
+    const { renderLeaf: curRenderLeaf, renderText: curRenderText } =
+      renderersRef.current;
+    const domSync = getDOMTextSyncCapability({
+      decorations,
+      hasText: child.text.length > 0,
+      marks: extractTextMarks(child),
+      renderLeaf: curRenderLeaf,
+      renderText: curRenderText,
+    });
+    const canPatchPlainInPlace =
+      !revisionChanged &&
+      prevRec.fastTextNode !== null &&
+      child.text.length > 0 &&
+      leafSpec.tags.length === 0 &&
+      !leafSpec.className &&
+      !leafSpec.style &&
+      !leafSpec.attrs &&
+      decorations.length === 0 &&
+      !(isLast && child.text.endsWith('\n')) &&
+      domSync.enabled ===
+        (prevRec.dom.getAttribute('data-editor-dom-sync') === 'true');
+
+    if (canPatchPlainInPlace && prevRec.fastTextNode) {
+      if (prevRec.fastTextNode.data !== child.text) {
+        markDOMSyncMutationTarget(prevRec.fastTextNode, 'characterData');
+        prevRec.fastTextNode.data = child.text;
+      }
+    } else {
+      prevRec.fastTextNode = populateTextSpan(
+        doc,
+        renderersRef.current,
+        prevRec.dom,
+        child,
+        leafSpec,
+        decorations,
+        isLast,
+        isSingleChild,
+        parentIsInline,
+        true
+      );
+    }
+    prevRec.ownRenderRevision = curRenderRevision;
+  };
+
+  if (!editableRuntime?.deferCompositionDOMWrite(prevRec.dom, applyLeafDOM)) {
+    applyLeafDOM();
+  }
+
+  prevRec.node = child;
+  prevRec.path = childPath;
+  prevRec.pathAttr = childPathAttr;
+  prevRec.pathDotKey = childPathDotKey;
+  prevRec.isLast = isLast;
+  prevRec.isSingleChild = isSingleChild;
+  prevRec.parentIsInline = parentIsInline;
+
+  return prevRec;
 };
