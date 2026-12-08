@@ -38,6 +38,7 @@ import {
   useDndDropIndicator,
   useDndTableCellSelection,
 } from 'platejs/dnd/react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type Editor,
@@ -535,7 +536,7 @@ export function BlockMenuSearch({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (isComposingKeyEvent(event)) return;
             if (event.key === 'ArrowDown') {
               event.preventDefault();
               firstMenuItem(event.currentTarget)?.focus();

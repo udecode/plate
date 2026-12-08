@@ -2,6 +2,7 @@
 
 import { ArrowLeftIcon } from 'lucide-react';
 import { type Anchor, IS_APPLE, type Range } from 'platejs';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type EditableSiblingProps,
   type Editor,
@@ -145,7 +146,7 @@ export function CommandBar({
     if (!open || !pending) return undefined;
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
+      if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
 
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -167,7 +168,7 @@ export function CommandBar({
     if (!shortcut) return undefined;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || isComposingKeyEvent(event)) return;
       if (!matchesKeyBinding(event, shortcut)) return;
 
       event.preventDefault();
@@ -434,7 +435,7 @@ export const EditorCommandBar = ({ editableRef }: EditableSiblingProps) => {
     if (!ownerWindow) return undefined;
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
+      if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
 
       event.preventDefault();
       event.stopImmediatePropagation();

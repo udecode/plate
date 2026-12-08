@@ -53,6 +53,7 @@ import {
   type ViewConfigPatch,
   viewDisplayName,
 } from 'platejs/database';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { type KeyboardEvent, type ReactNode, useRef, useState } from 'react';
 
 import {
@@ -893,7 +894,7 @@ function FilterRulePill({
                   });
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
                     event.preventDefault();
                     onOpenChange(false);
                   }
@@ -920,7 +921,7 @@ function FilterRulePill({
                   })
                 }
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
                     event.preventDefault();
                     onOpenChange(false);
                   }
@@ -940,7 +941,7 @@ function FilterRulePill({
                   })
                 }
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                  if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
                     event.preventDefault();
                     onOpenChange(false);
                   }

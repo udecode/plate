@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { FileTextIcon, GlobeIcon, QuoteIcon } from 'lucide-react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import type { Editor } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -607,7 +608,7 @@ export function PromptCiteSelectionPopover({
         !event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
-        !event.isComposing &&
+        !isComposingKeyEvent(event) &&
         button &&
         !button.disabled &&
         !button.contains(event.target as Node)
@@ -881,8 +882,7 @@ export function PromptCiteCommentPopover({
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
             event.stopPropagation();
-            // oxlint-disable-next-line typescript/no-deprecated -- WebKit sends IME confirmation Enter with keyCode 229.
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (isComposingKeyEvent(event)) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               cancel();

@@ -3,6 +3,7 @@
 import { cn } from 'cn';
 import { CheckIcon, PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
 import { EditorSchemaValidationError } from 'platejs';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   FIELD_TESTS,
   fitsField,
@@ -1251,7 +1252,7 @@ function FieldNameInput({
           setDraft({ refused: false, stored: name, text: event.target.value })
         }
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+          if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
             write(true);
           }
         }}
@@ -1564,7 +1565,7 @@ function FieldCountsInput({
             });
           }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
               commit('enter', setting, true);
             }
           }}

@@ -10,6 +10,7 @@ import {
   Scan,
   TextIcon,
 } from 'lucide-react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { useIsLocked } from 'platejs/lock/react';
 import type { ImageCrop, ImageFocus, ImageWrap } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
@@ -423,7 +424,7 @@ function ImageElementView({
   };
 
   const onCropKeyDown = React.useEffectEvent((event: KeyboardEvent) => {
-    if (event.isComposing) return;
+    if (isComposingKeyEvent(event)) return;
 
     const doc =
       cropStageRef.current?.ownerDocument ??

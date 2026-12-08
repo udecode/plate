@@ -34,6 +34,7 @@ import {
 } from 'platejs/ai/prompt';
 import { type CopilotCompleteOptions, CopilotPlugin } from 'platejs/ai/react';
 import type { ComboboxCompletion } from 'platejs/combobox/react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin } from 'platejs/mention/react';
 import {
   PROMPT_EDITOR_RECEIVE_TAG,
@@ -1782,7 +1783,7 @@ function PromptSkillOptions({
 
     const onCaptureKeyDown = (event: KeyboardEvent) => {
       if (
-        event.isComposing ||
+        isComposingKeyEvent(event) ||
         event.key !== 'Enter' ||
         !event.altKey ||
         event.ctrlKey ||
@@ -2213,8 +2214,8 @@ export function PromptEditor({
   /**
    * Runs after the `@` / `/` / `$` / `#` menus and the plain `Enter` send, which never
    * reaches it. Call `event.preventDefault()` to claim a key such as `ArrowUp`
-   * or `Backspace`; guard IME events with
-   * `event.nativeEvent.isComposing || event.keyCode === 229`.
+   * or `Backspace`; guard IME events with `isComposingKeyEvent(event)` from
+   * `platejs/dom`.
    *
    * `Ctrl+Enter`, `Meta+Enter`, and `Alt+Enter` reach it after the parent's
    * `value` holds the just-typed text, unless the `@` / `/` / `$` / `#` menu
@@ -2869,11 +2870,7 @@ export function PromptEditor({
             return true;
           }}
           onKeyDown={(event) => {
-            const isComposing =
-              event.nativeEvent.isComposing ||
-              // oxlint-disable-next-line typescript/no-deprecated -- WebKit sends the IME confirmation Enter after compositionend with only this code.
-              event.keyCode === 229 ||
-              event.key === 'Process';
+            const isComposing = isComposingKeyEvent(event);
 
             if (!disabled && !isComposing) {
               // Cmd/Ctrl+Shift+V: arm a short raw-paste window without blocking native paste.

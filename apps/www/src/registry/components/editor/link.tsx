@@ -22,6 +22,7 @@ import {
   SelectionApi,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
@@ -807,7 +808,7 @@ export function LinkFloatingToolbar({ editableRef }: EditableSiblingProps) {
           if (focusLeftForm) api.closeForm();
         },
         onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
-          if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+          if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
           event.preventDefault();
           event.stopPropagation();
           if (!api.closeForm()) api.hide();
@@ -1006,12 +1007,7 @@ function LinkForm({ shown }: { shown: boolean }) {
   };
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (
-      event.key !== 'Enter' ||
-      event.nativeEvent.isComposing ||
-      // oxlint-disable-next-line typescript/no-deprecated -- Safari sends the Enter that confirms an input method candidate after compositionend, with only key code 229 to tell it apart.
-      event.keyCode === 229
-    ) {
+    if (event.key !== 'Enter' || isComposingKeyEvent(event)) {
       return;
     }
 
@@ -1021,7 +1017,7 @@ function LinkForm({ shown }: { shown: boolean }) {
   };
 
   const onUrlKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (suggestions.length > 0 && !event.nativeEvent.isComposing) {
+    if (suggestions.length > 0 && !isComposingKeyEvent(event)) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
         const count = suggestions.length;

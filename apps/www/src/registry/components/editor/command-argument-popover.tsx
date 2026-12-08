@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { CornerDownLeftIcon } from 'lucide-react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -83,7 +84,7 @@ export function CommandArgumentForm({
       data-slot="command-argument-form"
       role="group"
       onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing || event.key === 'Process') return;
+        if (isComposingKeyEvent(event)) return;
 
         const NodeCtor = event.currentTarget.ownerDocument.defaultView?.Node;
 

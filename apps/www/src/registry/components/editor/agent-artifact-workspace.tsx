@@ -55,6 +55,7 @@ import {
   type WordDiffSpan,
 } from 'platejs/ai/artifacts';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type Editor,
   EditorContent,
@@ -1616,7 +1617,7 @@ export function AgentArtifactWorkspace({
                           if (
                             event.key === 'Enter' &&
                             !event.shiftKey &&
-                            !event.nativeEvent.isComposing
+                            !isComposingKeyEvent(event)
                           ) {
                             event.preventDefault();
                             if (!streaming) void submitTurn(editor);

@@ -39,7 +39,7 @@ import { type AIDiffSegment, computeAIDraftDiff } from 'platejs/ai';
 import { type AIDraftActionResult, AIPlugin } from 'platejs/ai/react';
 import { AuthoredPlugin } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { isHotkey } from 'platejs/dom';
+import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import { MarkdownPlugin } from 'platejs/markdown';
 import {
   type Editor,
@@ -699,7 +699,7 @@ export function AIMenu() {
       onKeyDown={
         inlineHost
           ? (event) => {
-              if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
+              if (event.key !== 'Escape' || isComposingKeyEvent(event)) {
                 return;
               }
 
@@ -812,7 +812,7 @@ export function AIMenu() {
           <CommandPlainInput
             className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.key === 'Process') {
+              if (isComposingKeyEvent(event)) {
                 return;
               }
               if (event.key === 'Escape') {
@@ -1637,7 +1637,7 @@ export function AILoadingBar() {
         variant="ghost"
         className="h-7 gap-1.5 rounded-full text-xs"
         onKeyDown={(event) => {
-          if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+          if (event.key !== 'Escape' || isComposingKeyEvent(event)) return;
           event.preventDefault();
           event.stopPropagation();
           stop();

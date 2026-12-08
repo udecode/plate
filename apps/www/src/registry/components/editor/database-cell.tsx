@@ -33,6 +33,7 @@ import {
   type ValueProperty,
   type ValueType,
 } from 'platejs/database';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   type ComponentProps,
   type KeyboardEvent,
@@ -335,7 +336,7 @@ export function CommitInput({
       onKeyDown={(event) => {
         event.stopPropagation();
 
-        if (event.nativeEvent.isComposing) return;
+        if (isComposingKeyEvent(event)) return;
         if (event.key === 'Escape') event.currentTarget.value = value;
         if (event.key === 'Enter' || event.key === 'Escape') {
           event.currentTarget.blur();
@@ -496,7 +497,7 @@ export function CellEditor({
         }}
         onChange={() => setInvalid(false)}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) {
+          if (isComposingKeyEvent(event)) {
             return;
           }
 
@@ -724,7 +725,7 @@ function PersonPicker({
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
           event.stopPropagation();
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          if (event.key !== 'Enter' || isComposingKeyEvent(event)) return;
 
           event.preventDefault();
 
@@ -845,7 +846,7 @@ function FilesPicker({
           }}
           onKeyDown={(event) => {
             event.stopPropagation();
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            if (event.key === 'Enter' && !isComposingKeyEvent(event)) {
               event.preventDefault();
               add();
             }
@@ -927,7 +928,7 @@ export function ListValueCell({
         }}
         onInitialFocus={(event) => event.preventDefault()}
         onKeyDownCapture={(event) => {
-          if (event.key === 'Tab' && !event.nativeEvent.isComposing) {
+          if (event.key === 'Tab' && !isComposingKeyEvent(event)) {
             event.preventDefault();
             onClose(event.shiftKey ? 'left' : 'right');
           } else {

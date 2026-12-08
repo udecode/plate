@@ -11,6 +11,7 @@ import {
   WrapTextIcon,
 } from 'lucide-react';
 import { CodeBlockRules, type Element, ElementApi, NodeApi } from 'platejs';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   CodeBlockPlugin,
   type Editor,
@@ -445,7 +446,7 @@ function CodeBlockCombobox({
             className="h-9"
             placeholder="Search language..."
             onKeyDown={(event) => {
-              if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
+              if (event.key !== 'Escape' || isComposingKeyEvent(event)) {
                 return;
               }
               event.preventDefault();

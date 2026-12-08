@@ -11,6 +11,7 @@ import {
   useFloating,
 } from '@floating-ui/react';
 import { cn } from 'cn';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { useComposedRef } from 'platejs/react';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -509,9 +510,7 @@ export function FloatingPopover({
       if (
         handledEscapeEvents.has(event) ||
         event.key !== 'Escape' ||
-        event.isComposing ||
-        // oxlint-disable-next-line typescript/no-deprecated -- Safari can clear isComposing before the final IME key event.
-        event.keyCode === 229
+        isComposingKeyEvent(event)
       ) {
         return;
       }

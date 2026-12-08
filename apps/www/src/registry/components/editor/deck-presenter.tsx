@@ -57,6 +57,7 @@ import {
   resolveDeckTheme,
   selectDeckSlideRootIndices,
 } from 'platejs/deck';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { InkPlugin } from 'platejs/ink/react';
 import {
   EditorContent,
@@ -3233,7 +3234,7 @@ function DeckPresenterModal({
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key === 'Escape' &&
-        !event.isComposing &&
+        !isComposingKeyEvent(event) &&
         event.target instanceof HTMLElement &&
         event.target.isContentEditable
       ) {
@@ -3248,7 +3249,7 @@ function DeckPresenterModal({
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        event.isComposing ||
+        isComposingKeyEvent(event) ||
         isInteractiveTarget(event.target, event.key)
       ) {
         return;

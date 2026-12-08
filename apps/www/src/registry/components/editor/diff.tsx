@@ -18,7 +18,7 @@ import {
   type ComparisonEffect,
   compare,
 } from 'platejs/diff';
-import { isHotkey } from 'platejs/dom';
+import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import {
   type CreateEditorOptions,
   createEditor,
@@ -2629,7 +2629,11 @@ export function DocumentDiff({
     const handleDiffKeyDown = (event: KeyboardEvent) => {
       const { hunks: currentHunks, navigateHunk: step } = keyStateRef.current;
 
-      if (!currentHunks || event.defaultPrevented || event.isComposing) {
+      if (
+        !currentHunks ||
+        event.defaultPrevented ||
+        isComposingKeyEvent(event)
+      ) {
         return;
       }
 

@@ -12,6 +12,7 @@ import {
   SquareIcon,
   XIcon,
 } from 'lucide-react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -171,8 +172,7 @@ export function usePromptQueue({
   };
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
-    // oxlint-disable-next-line typescript/no-deprecated -- WebKit sends the IME confirmation Enter after compositionend with only this code.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (isComposingKeyEvent(event)) return;
 
     const mod = event.metaKey || event.ctrlKey;
 

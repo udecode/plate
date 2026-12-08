@@ -2,6 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowUpIcon, MessageSquareText, XIcon } from 'lucide-react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   definePlugin,
   type EditableSiblingProps,
@@ -587,7 +588,7 @@ export function CursorChatOverlay({ editableRef }: EditableSiblingProps) {
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        event.isComposing
+        isComposingKeyEvent(event)
       ) {
         return;
       }
@@ -1175,7 +1176,7 @@ export function BoardCursorChatSurface({
       event.metaKey ||
       event.ctrlKey ||
       event.altKey ||
-      event.isComposing
+      isComposingKeyEvent(event)
     ) {
       return;
     }

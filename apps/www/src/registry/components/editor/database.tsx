@@ -9,6 +9,7 @@ import {
   isDatabaseHistoryEntry,
 } from 'platejs/database';
 import { DatabasePlugin, useDatabaseView } from 'platejs/database/react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import {
   EditorElement,
   type EditorElementProps,
@@ -351,7 +352,7 @@ export function DatabaseElement(
 
           if (
             event.defaultPrevented ||
-            event.nativeEvent.isComposing ||
+            isComposingKeyEvent(event) ||
             isTyping(event.target) ||
             (event.target instanceof Element &&
               event.target.closest('[role="menu"]')) ||

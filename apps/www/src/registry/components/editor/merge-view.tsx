@@ -21,7 +21,7 @@ import {
   type MergeResult,
   merge,
 } from 'platejs/diff';
-import { isHotkey } from 'platejs/dom';
+import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import { EditorContent, EditorRoot, useCreateEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -971,7 +971,7 @@ export function MergeView({
       if (
         !keyStateRef.current.canStepConflicts ||
         event.defaultPrevented ||
-        event.isComposing
+        isComposingKeyEvent(event)
       ) {
         return;
       }

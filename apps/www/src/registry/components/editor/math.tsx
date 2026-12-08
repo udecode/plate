@@ -11,7 +11,7 @@ import {
   PathApi,
   SelectionApi,
 } from 'platejs';
-import { isHotkey } from 'platejs/dom';
+import { isComposingKeyEvent, isHotkey } from 'platejs/dom';
 import { MathRules } from 'platejs/math';
 import { EquationPlugin, InlineEquationPlugin } from 'platejs/math/react';
 import {
@@ -143,7 +143,7 @@ function registerEquationEnter(
       // Capture runs before the editor's own Enter, which would split around
       // the equation instead of editing it.
       const onKeyDown = (event: KeyboardEvent) => {
-        if (event.isComposing || !isHotkey('enter', event)) return;
+        if (isComposingKeyEvent(event) || !isHotkey('enter', event)) return;
 
         const selection = editor.read.selection.value();
 
@@ -693,7 +693,7 @@ function EquationPopoverContent({
           value={draft}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
+            if (isComposingKeyEvent(event)) return;
             if (isHotkey('enter', event)) {
               event.preventDefault();
               onClose(true);

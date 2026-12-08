@@ -18,6 +18,7 @@ import {
 } from 'platejs';
 import { formatDateValue } from 'platejs/date';
 import { DatePlugin } from 'platejs/date/react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { MentionPlugin } from 'platejs/mention/react';
 import {
   type EditableSiblingProps,
@@ -117,7 +118,7 @@ function registerMentionPreview(
     if (root) {
       const currentRegistry = registry;
       const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.isComposing) return;
+        if (isComposingKeyEvent(event)) return;
 
         if (event.key === 'Escape') {
           for (const candidate of currentRegistry.entries.values()) {
@@ -379,7 +380,7 @@ export function MentionElement(
               event.preventDefault();
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+              if (event.key === 'Escape' && !isComposingKeyEvent(event)) {
                 event.preventDefault();
                 event.stopPropagation();
                 closePreview();

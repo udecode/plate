@@ -23,6 +23,7 @@ import {
   SmileIcon,
   TrophyIcon,
 } from 'lucide-react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
@@ -73,11 +74,6 @@ const SKIN_TONES: ReadonlyArray<{
 
 type BrowseCategory = EmojiData['categories'][number];
 
-const isImeKey = (event: KeyboardEvent) =>
-  event.isComposing ||
-  // oxlint-disable-next-line typescript/no-deprecated -- Safari sends the Enter that confirms an IME candidate after compositionend, with only key code 229 to tell it apart.
-  event.keyCode === 229;
-
 // Buttons around the search field keep focus in it, so typing still filters.
 const keepSearchFocus = (event: React.MouseEvent) => event.preventDefault();
 
@@ -120,7 +116,7 @@ export function EmojiPicker({
         align="start"
         className="w-fit p-0"
         onEscapeKeyDown={(event) => {
-          if (isImeKey(event)) event.preventDefault();
+          if (isComposingKeyEvent(event)) event.preventDefault();
         }}
         onFinalFocus={(event) => {
           if (!picked.current || !editor?.read.selection()) return;
@@ -201,7 +197,7 @@ function EmojiPickerPanel({
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     const navigation = event.key === 'Enter' || event.key.startsWith('Arrow');
 
-    if (isImeKey(event.nativeEvent)) {
+    if (isComposingKeyEvent(event)) {
       // frimousse reads Enter and arrows from a document listener that cannot
       // tell a composition key apart, so it never sees them.
       if (navigation) event.stopPropagation();

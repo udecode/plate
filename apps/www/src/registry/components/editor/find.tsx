@@ -11,7 +11,11 @@ import {
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseDetailsPlugin } from 'platejs/details';
-import { isHotkey, usesAppleDOMHotkeys } from 'platejs/dom';
+import {
+  isComposingKeyEvent,
+  isHotkey,
+  usesAppleDOMHotkeys,
+} from 'platejs/dom';
 import { BaseFindPlugin, type FindOptions } from 'platejs/find';
 import {
   type Editor,
@@ -296,11 +300,6 @@ const getFindShortcut = (event: KeyboardEvent) => {
 
   return null;
 };
-
-const isComposingKey = (event: React.KeyboardEvent) =>
-  event.nativeEvent.isComposing ||
-  // oxlint-disable-next-line typescript/no-deprecated -- Safari can clear isComposing before the final IME key event.
-  event.keyCode === 229;
 
 const FORM_CONTROL_TAGS = new Set(['INPUT', 'OPTION', 'SELECT', 'TEXTAREA']);
 
@@ -610,7 +609,7 @@ function FindRoot({ children, editableRef }: WrapRootProps) {
     if (
       event.isDefaultPrevented() ||
       event.nativeEvent.defaultPrevented ||
-      isComposingKey(event)
+      isComposingKeyEvent(event)
     ) {
       return;
     }
@@ -1026,7 +1025,7 @@ function FindBar({
         }}
         onFocusCapture={() => setFocused(true)}
         onKeyDown={(event) => {
-          if (isComposingKey(event)) return;
+          if (isComposingKeyEvent(event)) return;
           if (event.key === 'Escape') {
             event.preventDefault();
             close();
@@ -1116,7 +1115,9 @@ function FindBar({
                   );
                 }}
                 onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || isComposingKey(event)) return;
+                  if (event.key !== 'Enter' || isComposingKeyEvent(event)) {
+                    return;
+                  }
 
                   event.preventDefault();
                   move(event.shiftKey ? -1 : 1);
@@ -1224,7 +1225,7 @@ function FindBar({
                       .viewStore.set({ replacement: event.target.value });
                   }}
                   onKeyDown={(event) => {
-                    if (isComposingKey(event)) return;
+                    if (isComposingKeyEvent(event)) return;
                     if (isHotkey('mod+enter', event.nativeEvent)) {
                       event.preventDefault();
                       if (canReplace) replaceAll();

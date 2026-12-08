@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { type Editor, getEditorRuntimeOwner } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
+import { isComposingKeyEvent } from 'platejs/dom';
 import type { InkBrush, InkDigitizedMode } from 'platejs/ink';
 import { InkPlugin } from 'platejs/ink/react';
 import {
@@ -562,7 +563,7 @@ export function InkDock() {
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
-        event.isComposing
+        isComposingKeyEvent(event)
       ) {
         return;
       }

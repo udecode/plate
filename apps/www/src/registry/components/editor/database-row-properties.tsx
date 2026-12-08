@@ -11,6 +11,7 @@ import {
   type ValueProperty,
 } from 'platejs/database';
 import { DatabasePlugin } from 'platejs/database/react';
+import { isComposingKeyEvent } from 'platejs/dom';
 import { useEditor, useEditorReadOnly, usePluginStore } from 'platejs/react';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -89,7 +90,7 @@ export function DatabaseRowProperties({
       onKeyDown={(event) => {
         if (
           event.defaultPrevented ||
-          event.nativeEvent.isComposing ||
+          isComposingKeyEvent(event) ||
           isTyping(event.target)
         ) {
           return;
