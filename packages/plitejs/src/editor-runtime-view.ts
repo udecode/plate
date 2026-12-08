@@ -135,6 +135,7 @@ import {
 } from './core/record-store';
 import { EditorReadOnlyError } from './core/refusal';
 import { withElementIdMint } from './core/reserved-element-id';
+import { normalizeSelectionRoot } from './core/selection-helpers';
 import { preserveSemanticUpdateMethod } from './core/semantic-update-method';
 import { readSyncActorElementMint } from './core/shared-room';
 import { registerTransactionViewRuntimeHost } from './core/state-hosts';
@@ -1835,41 +1836,23 @@ const withViewTransaction = <V extends Value>(
     runRootTransform(editor, viewState, () => {
       const value = transaction.value();
       const selectionInput = input.selection;
+      const rawSelection: unknown = selectionInput;
       const selection =
         selectionInput &&
         selectionInput !== 'start' &&
         selectionInput !== 'end' &&
         viewState.root !== MAIN_ROOT_KEY
-          ? SelectionApi.isNode(selectionInput)
-            ? SelectionApi.nodes(selectionInput.paths, {
-                anchorPath: selectionInput.anchorPath,
-                focusPath: selectionInput.focusPath,
-                mode: selectionInput.mode,
-                root: viewState.root,
-              })
-            : SelectionApi.isGrid(selectionInput)
-              ? SelectionApi.grid({
-                  anchorCellPath: selectionInput.anchorCellPath,
-                  focusCellPath: selectionInput.focusCellPath,
-                  root: viewState.root,
+          ? SelectionApi.isSelection(selectionInput)
+            ? normalizeSelectionRoot(selectionInput, viewState.root)
+            : RangeApi.isRange(rawSelection)
+              ? SelectionApi.text({
+                  anchor: {
+                    ...rawSelection.anchor,
+                    root: viewState.root,
+                  },
+                  focus: { ...rawSelection.focus, root: viewState.root },
                 })
-              : SelectionApi.isMultiRange(selectionInput)
-                ? SelectionApi.multiRange(
-                    selectionInput.ranges.map((range) =>
-                      withImplicitRangeRoot(range, viewState.root)
-                    ) as [Range, ...Range[]],
-                    { primaryIndex: selectionInput.primaryIndex }
-                  )
-                : RangeApi.isRange(selectionInput)
-                  ? {
-                      ...selectionInput,
-                      anchor: {
-                        ...selectionInput.anchor,
-                        root: viewState.root,
-                      },
-                      focus: { ...selectionInput.focus, root: viewState.root },
-                    }
-                  : selectionInput
+              : selectionInput
           : selectionInput;
 
       // A replacement that names no records keeps the editor's.

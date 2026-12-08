@@ -70,6 +70,7 @@
     "check:native-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/native-invariants.ts",
     "check:runtime-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/runtime-invariants.ts",
     "check:model-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/model-invariants.ts",
+    "check:transactions-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/transactions-invariants.ts",
     "check:selection-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/selection-invariants.ts",
     "check:react-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/react-invariants.ts",
     "check:composing-gate-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/composing-gate-invariants.ts",

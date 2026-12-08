@@ -20,6 +20,7 @@ import type { DocumentIndex } from './change/document-index';
 import type { RootChange } from './change/root-change';
 import { getEditorCommitSnapshot, getEditorCommitValue } from './commit';
 import { isEditorLensView } from './lens-host';
+import { notifyObservers, runEditorObserver } from './lifecycle-error';
 import {
   getEditorNodeChangeSubscribers,
   getEditorTextChangeSubscribers,
@@ -491,10 +492,11 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
       beforeValue,
       afterValue,
       (context) => {
-        for (const listener of registry.nodeChangeListeners) {
+        for (const listener of [...registry.nodeChangeListeners]) {
           if (
-            registry !== liveRegistry &&
-            !liveRegistry.nodeChangeListeners.has(listener)
+            !registry.nodeChangeListeners.has(listener) ||
+            (registry !== liveRegistry &&
+              !liveRegistry.nodeChangeListeners.has(listener))
           ) {
             continue;
           }
@@ -503,11 +505,12 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
             editor
           );
         }
-        if (nodeSubscribers) {
-          for (const entry of [...nodeSubscribers]) {
-            if (nodeSubscribers.has(entry)) entry.listener(context);
-          }
-        }
+        notifyObservers(
+          editor,
+          nodeSubscribers,
+          'node-change-listener',
+          (entry) => entry.listener(context)
+        );
       }
     );
   }
@@ -524,10 +527,11 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
       beforeValue,
       afterValue,
       (context) => {
-        for (const listener of registry.textChangeListeners) {
+        for (const listener of [...registry.textChangeListeners]) {
           if (
-            registry !== liveRegistry &&
-            !liveRegistry.textChangeListeners.has(listener)
+            !registry.textChangeListeners.has(listener) ||
+            (registry !== liveRegistry &&
+              !liveRegistry.textChangeListeners.has(listener))
           ) {
             continue;
           }
@@ -536,11 +540,12 @@ export const notifyEditorChangeListeners = <TEditor extends Editor>(
             editor
           );
         }
-        if (textSubscribers) {
-          for (const entry of [...textSubscribers]) {
-            if (textSubscribers.has(entry)) entry.listener(context);
-          }
-        }
+        notifyObservers(
+          editor,
+          textSubscribers,
+          'text-change-listener',
+          (entry) => entry.listener(context)
+        );
       }
     );
   }
@@ -565,7 +570,10 @@ registerLensChangeSubscriberHost({
         commit,
         beforeValue,
         afterValue,
-        listener
+        (context) =>
+          runEditorObserver(editor, 'node-change-listener', () =>
+            listener(context)
+          )
       );
     });
   },
@@ -587,7 +595,10 @@ registerLensChangeSubscriberHost({
         commit,
         beforeValue,
         afterValue,
-        listener
+        (context) =>
+          runEditorObserver(editor, 'text-change-listener', () =>
+            listener(context)
+          )
       );
     });
   },

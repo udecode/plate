@@ -572,9 +572,9 @@ export const setEditorReadOnly = (editor: Editor, readOnly: boolean) => {
       OWN_READ_ONLY_LISTENERS.get(runtime)?.(readOnly);
       const subscribers = OWN_READ_ONLY_SUBSCRIBERS.get(runtime);
 
-      if (subscribers) {
-        for (const subscriber of [...subscribers]) subscriber();
-      }
+      notifyObservers(editor, subscribers, 'commit-listener', (subscriber) => {
+        subscriber();
+      });
     }
 
     return changed;

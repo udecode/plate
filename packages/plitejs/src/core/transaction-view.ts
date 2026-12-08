@@ -421,6 +421,13 @@ const createTransactionPluginSelector = (
   return pluginSelector;
 };
 
+const shouldStripTxOnly = (
+  scope:
+    | Readonly<{ allowTxOnly?: boolean; kind: 'spec' | 'update' }>
+    | null
+    | undefined
+): boolean => scope?.kind === 'spec' && !scope.allowTxOnly;
+
 export const createEditorViewTransactionState = <T extends object>(
   editor: Editor,
   core: T,
@@ -502,7 +509,7 @@ export const createEditorViewTransactionState = <T extends object>(
           group: name,
           path: [],
         },
-        scope.kind === 'spec' && !scope.allowTxOnly
+        shouldStripTxOnly(scope)
       );
     };
 
@@ -1172,7 +1179,8 @@ export const getUpdateView = <
               });
 
           if (!wrap) {
-            const before = getActiveDocumentChangeBuilder(editor).change;
+            const before =
+              getActiveDocumentChangeBuilder(editor).changeRevision;
             const patches = isActive
               ? prepareBlockResets(selectedBlockPaths, root, Object.keys(props))
               : selectedBlockPaths.map((path) => ({
@@ -1185,11 +1193,11 @@ export const getUpdateView = <
 
             return (
               applied &&
-              getActiveDocumentChangeBuilder(editor).change !== before
+              getActiveDocumentChangeBuilder(editor).changeRevision !== before
             );
           }
 
-          const before = getActiveDocumentChangeBuilder(editor).change;
+          const before = getActiveDocumentChangeBuilder(editor).changeRevision;
 
           if (isActive) {
             for (const path of selectedBlockPaths.toReversed()) {
@@ -1198,7 +1206,9 @@ export const getUpdateView = <
               }
             }
 
-            return getActiveDocumentChangeBuilder(editor).change !== before;
+            return (
+              getActiveDocumentChangeBuilder(editor).changeRevision !== before
+            );
           }
 
           const runs: Array<[Path, ...Path[]]> = [];
@@ -1244,7 +1254,9 @@ export const getUpdateView = <
             });
           }
 
-          return getActiveDocumentChangeBuilder(editor).change !== before;
+          return (
+            getActiveDocumentChangeBuilder(editor).changeRevision !== before
+          );
         },
         false
       );
@@ -1732,7 +1744,7 @@ export const getUpdateView = <
         return false;
       }
 
-      const before = getActiveDocumentChangeBuilder(editor).change;
+      const before = getActiveDocumentChangeBuilder(editor).changeRevision;
 
       for (const { path, props } of entries) {
         applyTransactionNodeSet(props as Partial<NodeProps<NodeIn<V>>>, {
@@ -1740,7 +1752,7 @@ export const getUpdateView = <
           at: path,
         });
       }
-      return getActiveDocumentChangeBuilder(editor).change !== before;
+      return getActiveDocumentChangeBuilder(editor).changeRevision !== before;
     }) ?? false) as EditorTransactionBlocksApi<V>['set'];
   const unsetTransactionNodes = ((
     props: string | readonly string[] | SchemaPropertyHandle,
@@ -1813,7 +1825,7 @@ export const getUpdateView = <
               })()
             : undefined;
 
-        const before = getActiveDocumentChangeBuilder(editor).change;
+        const before = getActiveDocumentChangeBuilder(editor).changeRevision;
 
         replaceChildren(editor, replacements, {
           at: parentPath,
@@ -1822,7 +1834,7 @@ export const getUpdateView = <
           newSelection,
         });
 
-        return getActiveDocumentChangeBuilder(editor).change !== before;
+        return getActiveDocumentChangeBuilder(editor).changeRevision !== before;
       });
     }) ?? false;
   const replaceChildrenNodes: EditorTransactionNodesApi<V>['replaceChildren'] =
@@ -2148,11 +2160,13 @@ export const getUpdateView = <
       unset: unsetTransactionNodes,
       unwrap: (options?: { at?: NodeSelection | NodeTarget }) =>
         runNodeTargetMutation(options, (resolvedOptions) => {
-          const before = getActiveDocumentChangeBuilder(editor).change;
+          const before = getActiveDocumentChangeBuilder(editor).changeRevision;
 
           unwrapNodes(editor, resolvedOptions);
 
-          return getActiveDocumentChangeBuilder(editor).change !== before;
+          return (
+            getActiveDocumentChangeBuilder(editor).changeRevision !== before
+          );
         }) ?? false,
       wrap: (
         element: ElementIn<V>,
@@ -2182,11 +2196,13 @@ export const getUpdateView = <
             }
           }
 
-          const before = getActiveDocumentChangeBuilder(editor).change;
+          const before = getActiveDocumentChangeBuilder(editor).changeRevision;
 
           wrapNodes(editor, element, resolvedOptions);
 
-          return getActiveDocumentChangeBuilder(editor).change !== before;
+          return (
+            getActiveDocumentChangeBuilder(editor).changeRevision !== before
+          );
         }) ?? false,
     }),
     records: (() => {
@@ -3444,7 +3460,7 @@ export const getUpdateView = <
         new WeakMap(),
         origin,
         { editor, transaction: txRecord, group: groupName, path: [] },
-        specContext?.kind === 'spec' && !specContext.allowTxOnly
+        shouldStripTxOnly(specContext)
       );
     };
 
@@ -3546,7 +3562,7 @@ export const getCorrectionUpdateView = <
     slice: tx.slice,
     tags: tx.tags,
     text: tx.text,
-    value: tx.value,
+    value: Object.freeze(() => tx.value()),
   };
 
   const registry = getPluginRegistry(editor);

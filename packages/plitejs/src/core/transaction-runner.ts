@@ -211,7 +211,7 @@ import {
   readPersistedEnvelope,
   rejectEditorRecord,
 } from './document-shape';
-import { assertNoDocumentViewRead } from './document-view-read';
+import { assertNoDocumentViewRead, isDocumentView } from './document-view-read';
 import {
   type DraftSpan,
   mapSpans,
@@ -1738,12 +1738,13 @@ export const commitRecordedDraft = (
   snapshot.rootIndexes = new Map();
   snapshot.deletedRoots.clear();
   snapshot.discardedNodeKeys.clear();
+  const previousBuilder = snapshot.builder;
+
   snapshot.builder = createEditorDocumentChangeBuilder(
     editor,
     getChangeValue(snapshot.roots, snapshot.records),
     snapshot.builderValidation ? { validation: snapshot.builderValidation } : {}
   );
-  snapshot.activeChange = { change: snapshot.builder.change };
   context.caret = {
     ...context.baseCaret,
     root: snapshot.selectionRoot,
@@ -1751,6 +1752,14 @@ export const commitRecordedDraft = (
   };
   const checkpoint = frontier?.checkpoint;
   const resumes = checkpoint !== undefined && checkpoint.steps.length > 0;
+
+  if (!resumes && change.empty) {
+    if (checkpoint !== undefined) {
+      snapshot.builder.restoreChangeRevision(checkpoint.changeRevision);
+    } else if (previousBuilder.change.empty) {
+      snapshot.builder.restoreChangeRevision(previousBuilder.changeRevision);
+    }
+  }
   if (plainSteps && plainSteps.steps.length > 0 && !recorded.facts) {
     snapshot.publishesUnknownFacts = true;
   }
@@ -2258,6 +2267,9 @@ export const stagePluginCandidate = (
 ) => {
   const owner = getEditorRuntimeOwner(editor);
 
+  if (isEditorDryRun(editor)) {
+    throw new Error('Cannot reconfigure plugins inside editor.can.');
+  }
   assertCanMutatePlugins(editor, 'reconfigure');
   EDITOR_PLUGIN_INPUT_VALIDATORS.get(owner)?.(input);
   const snapshot = getTransactionSnapshot(owner);
@@ -3998,7 +4010,6 @@ const rebindTransactionBuilderToCurrentSchema = (
   builder.resume(snapshot.builder.checkpoint());
   snapshot.builder = builder;
   snapshot.builderValidation = 'configuration-publication';
-  snapshot.activeChange = { change: builder.change };
 };
 
 export const applyDocumentChangeStep = (
@@ -4639,11 +4650,16 @@ const advanceSettlementSplit = (
 
   if (split?.kind === 'dropped') return split;
   if (!split && !settles) return undefined;
-  if (split && snapshot.activeChange.change !== split.at) return DROPPED_SPLIT;
+
+  const preStepChange = step.change.empty
+    ? snapshot.builder.change
+    : snapshot.builder.changeBeforeLastStep();
+
+  if (split && preStepChange !== split.at) return DROPPED_SPLIT;
 
   const { before } = step;
   let carried = split ?? {
-    rest: snapshot.activeChange.change.invert(
+    rest: preStepChange.invert(
       getChangeValue(snapshot.roots, snapshot.records)
     ),
     takeBack: DocumentChange.empty,
@@ -5056,7 +5072,6 @@ export const applyTransactionSpecDocumentChangeStep = (
     }
   }
 
-  snapshot.activeChange = { change: snapshot.builder.change };
   if (
     !options.reconcilingSharedFields &&
     snapshot.stagedSharedFields.size > 0
@@ -5518,7 +5533,11 @@ const createEditorUpdateDraftContext = (
 
   baseSnapshots.set(childrenRoot, previousSnapshot);
   const snapshot: TransactionSnapshot = {
-    activeChange: { change: builder.change },
+    activeChange: {
+      get change() {
+        return snapshot.builder.change;
+      },
+    },
     afterCommitHandlers: [],
     annotations: new Map(),
     baseRuntimeIndexes: new Map(
@@ -7124,7 +7143,7 @@ export const runEditorCan = <
   assertEditorNotDestroyed(owner);
   assertPluginPublicationInactive(owner);
 
-  if (getEditorViewState(editor, 'readOnly')) {
+  if (isDocumentView(editor) || getEditorViewState(editor, 'readOnly')) {
     return false;
   }
 

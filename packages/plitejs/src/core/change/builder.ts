@@ -464,6 +464,7 @@ type DraftProvenance = {
 /** @internal */
 export type DraftCheckpoint = Readonly<{
   change: DocumentChange;
+  changeRevision: number;
   cursor: Readonly<{
     projectionMark: Readonly<DraftProjectionMark>;
     recordMark: number;
@@ -516,6 +517,8 @@ type PreparedDocumentChange = Readonly<{
 const PREPARED_DOCUMENT_CHANGES = new WeakMap<object, PreparedDocumentChange>();
 
 /** Builds and applies canonical document steps against one immutable draft. */
+let nextChangeRevision = 0;
+
 export class ChangeDraft {
   private accumulated: DocumentChange;
   private pendingAccumulated: DocumentChange[] = [];
@@ -587,6 +590,11 @@ export class ChangeDraft {
     after: JsonEditorValue
   ) => void;
   private readonly v4Recorder = new V4BuilderRecorder();
+  private changeRevisionCounter = 0;
+  private lastFlushedBeforeStep: Readonly<{
+    accumulated: DocumentChange;
+    pending: readonly DocumentChange[];
+  }> | null = null;
 
   constructor(
     value: JsonEditorValue,
@@ -724,6 +732,35 @@ export class ChangeDraft {
     return this.v4Recorder.recorded;
   }
 
+  /** Monotonic O(1) counter incremented whenever a non-empty step lands. @internal */
+  get changeRevision(): number {
+    return this.changeRevisionCounter;
+  }
+
+  /** Restore a baseline revision when replacing an empty builder with no change. @internal */
+  restoreChangeRevision(revision: number): void {
+    this.changeRevisionCounter = revision;
+  }
+
+  /** Composed change prior to the latest appended step (for settlement splits). @internal */
+  changeBeforeLastStep(): DocumentChange {
+    const base =
+      this.pendingAccumulated.length > 0
+        ? this.accumulated
+        : (this.lastFlushedBeforeStep?.accumulated ?? this.accumulated);
+    const pending =
+      this.pendingAccumulated.length > 0
+        ? this.pendingAccumulated
+        : (this.lastFlushedBeforeStep?.pending ?? []);
+
+    if (pending.length <= 1) return base;
+
+    const prior = pending.slice(0, -1);
+    const list = base.empty ? prior : [base, ...prior];
+
+    return composeChangesBalanced(list, this.source);
+  }
+
   private hasAccumulated() {
     return !this.accumulated.empty || this.pendingAccumulated.length > 0;
   }
@@ -731,12 +768,18 @@ export class ChangeDraft {
   private getAccumulated() {
     if (this.pendingAccumulated.length === 0) return this.accumulated;
 
-    const list = this.accumulated.empty
-      ? this.pendingAccumulated
-      : [this.accumulated, ...this.pendingAccumulated];
+    const priorAccumulated = this.accumulated;
+    const priorPending = this.pendingAccumulated;
+    const list = priorAccumulated.empty
+      ? priorPending
+      : [priorAccumulated, ...priorPending];
 
     this.pendingAccumulated = [];
     this.accumulated = composeChangesBalanced(list, this.source);
+    this.lastFlushedBeforeStep = {
+      accumulated: priorAccumulated,
+      pending: priorPending,
+    };
 
     return this.accumulated;
   }
@@ -747,6 +790,9 @@ export class ChangeDraft {
     if (hasRootLifecycle(change)) {
       this.cursor.projectionMark.hasRootLifecycle = true;
     }
+    this.lastFlushedBeforeStep = null;
+    nextChangeRevision += 1;
+    this.changeRevisionCounter = nextChangeRevision;
     this.pendingAccumulated.push(change);
   }
 
@@ -868,6 +914,7 @@ export class ChangeDraft {
 
     return {
       change: this.getAccumulated(),
+      changeRevision: this.changeRevisionCounter,
       cursor: {
         projectionMark: { ...projectionMark },
         recordMark,
@@ -906,6 +953,7 @@ export class ChangeDraft {
 
     this.appliedSteps.length = 0;
     this.appliedSteps.push(...checkpoint.steps);
+    this.changeRevisionCounter = checkpoint.changeRevision;
     this.cursor = {
       projectionMark: { ...checkpoint.cursor.projectionMark },
       recordMark: checkpoint.cursor.recordMark,
@@ -2201,6 +2249,7 @@ export class ChangeDraft {
 
     if (accumulated.empty) {
       this.current = this.source;
+      this.lastFlushedBeforeStep = null;
       this.provenance = null;
       this.appliedSteps.length = 0;
       this.cursor.stepCount = 0;

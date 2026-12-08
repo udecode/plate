@@ -82,6 +82,7 @@ import {
   documentReplacement,
   getOwnerStore,
   getSnapshotVersion,
+  isEditorDryRun,
   peekOwnerStore,
   type TransactionSnapshot,
   type TransactionToken,
@@ -2322,6 +2323,10 @@ export function openSpeculativeLane<
         'openSpeculativeLane({ tx }) requires an active transaction on the same editor.'
       );
     }
+  } else if (isEditorDryRun(owner)) {
+    throw new Error(
+      'Cannot open a live speculative lane inside editor.can without { tx }.'
+    );
   }
 
   const originRoot = getEditorRuntimeRoot(view);
@@ -3005,6 +3010,12 @@ export function openSpeculativeLane<
         return true;
       }
 
+      if (isEditorDryRun(owner)) {
+        throw new Error(
+          'Cannot abort a live speculative lane inside editor.can without { tx }.'
+        );
+      }
+
       if (
         lane.status === 'aborted' ||
         lane.status === 'promoted' ||
@@ -3019,6 +3030,11 @@ export function openSpeculativeLane<
       return true;
     },
     flush() {
+      if (isEditorDryRun(owner)) {
+        throw new Error(
+          'Cannot flush a live speculative lane inside editor.can.'
+        );
+      }
       flushLanePaint(registry, lane);
     },
     id,
@@ -3074,6 +3090,12 @@ export function openSpeculativeLane<
           revision: nextDraft.revision,
           stablePrefix: nextDraft.stablePrefix,
         }) as SpeculativeLaneSnapshot<WidenSpeculativeValue<TValue>, TMeta>;
+      }
+
+      if (isEditorDryRun(owner)) {
+        throw new Error(
+          'Cannot revise a live speculative lane inside editor.can without { tx }.'
+        );
       }
 
       if (

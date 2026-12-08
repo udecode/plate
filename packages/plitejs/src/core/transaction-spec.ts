@@ -579,7 +579,11 @@ export const createTransactionSpecContext = (
     : source;
   const token = { active: true };
   const snapshot: TransactionSnapshot = {
-    activeChange: { change: builder.change },
+    activeChange: {
+      get change() {
+        return snapshot.builder.change;
+      },
+    },
     afterCommitHandlers: [],
     annotations: new Map(),
     baseRuntimeIndexes,

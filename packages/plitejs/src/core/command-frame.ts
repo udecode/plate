@@ -273,6 +273,7 @@ export const probeInEditorCommandFrame = <T>(
   const store = getOwnerStore(editor);
   const frameOwner = getEditorRuntimeOwner(editor);
   const prevStored = COMMAND_FRAME_STORED.get(frameOwner);
+  const prevInCommandFrame = store.draft.inCommandFrame;
 
   store.draft.inCommandFrame = true;
   COMMAND_FRAME_STORED.set(frameOwner, stored);
@@ -304,7 +305,7 @@ export const probeInEditorCommandFrame = <T>(
   } finally {
     if (prevStored === undefined) COMMAND_FRAME_STORED.delete(frameOwner);
     else COMMAND_FRAME_STORED.set(frameOwner, prevStored);
-    store.draft.inCommandFrame = false;
+    store.draft.inCommandFrame = prevInCommandFrame;
     disposeTransactionSpecContext(editor, frame);
   }
 };
@@ -599,7 +600,6 @@ const enterFrameDraft = (
     }
   );
   countCoreWork('builders');
-  snapshot.activeChange = { change: snapshot.builder.change };
   const { book } = frame.caret;
 
   frame.caret = {
@@ -1563,6 +1563,7 @@ export const runInEditorCommandFrame = (
     const store = getOwnerStore(editor);
     const frameOwner = getEditorRuntimeOwner(editor);
     const prevStored = COMMAND_FRAME_STORED.get(frameOwner);
+    const prevInCommandFrame = store.draft.inCommandFrame;
 
     store.draft.inCommandFrame = true;
     COMMAND_FRAME_STORED.set(frameOwner, stored);
@@ -1842,7 +1843,7 @@ export const runInEditorCommandFrame = (
     } finally {
       if (prevStored === undefined) COMMAND_FRAME_STORED.delete(frameOwner);
       else COMMAND_FRAME_STORED.set(frameOwner, prevStored);
-      store.draft.inCommandFrame = false;
+      store.draft.inCommandFrame = prevInCommandFrame;
       disposeTransactionSpecContext(editor, frame);
     }
     if (!recorded) {

@@ -1352,7 +1352,7 @@ export const wrapLensTransaction = <V extends Value>(
               if (!allSettable) return false;
             }
 
-            const before = getActiveDocumentChangeBuilder(owner).change;
+            const before = getActiveDocumentChangeBuilder(owner).changeRevision;
             let applied = false;
 
             if (isActive) {
@@ -1376,7 +1376,8 @@ export const wrapLensTransaction = <V extends Value>(
             }
 
             return (
-              applied && getActiveDocumentChangeBuilder(owner).change !== before
+              applied &&
+              getActiveDocumentChangeBuilder(owner).changeRevision !== before
             );
           }
 
@@ -1431,14 +1432,16 @@ export const wrapLensTransaction = <V extends Value>(
             if (!allWrappable) return false;
           }
 
-          const before = getActiveDocumentChangeBuilder(owner).change;
+          const before = getActiveDocumentChangeBuilder(owner).changeRevision;
 
           for (const segment of segments.toReversed()) {
             if (isActive && !segment.active) continue;
             rawTx.blocks.toggle(props, { ...options, at: segment.range });
           }
 
-          return getActiveDocumentChangeBuilder(owner).change !== before;
+          return (
+            getActiveDocumentChangeBuilder(owner).changeRevision !== before
+          );
         }
       }
 

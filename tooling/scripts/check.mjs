@@ -1874,6 +1874,33 @@ export const steps = [
     key: [],
   },
   {
+    name: 'transactions-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:transactions-invariants',
+    light: 'pnpm check:transactions-invariants --light',
+    invariant:
+      'Sub-quadratic multi-step ChangeDraft composition, post-commit node/text/readOnly observer isolation, post-publication observer durability, editor.can dry-run sealing, read-only correction tx.value, nested command-frame inCommandFrame restoration, and named-root view replaceValue 4-arm selection normalization.',
+    fix: "Fix packages/plitejs/src/core/{transaction-runner,transaction-view,transaction-spec,command-frame,change-events,view-state,speculative,change/builder}.ts or editor-runtime-view.ts; debug with pnpm check:transactions-invariants --case='<id>'",
+    affected: runsScript(
+      'packages/plitejs/scripts/transactions-invariants.ts',
+      'packages/plitejs/src/core/change/builder.ts',
+      'packages/plitejs/src/core/change-events.ts',
+      'packages/plitejs/src/core/command-frame.ts',
+      'packages/plitejs/src/core/lens-transaction.ts',
+      'packages/plitejs/src/core/owner-store.ts',
+      'packages/plitejs/src/core/plugin-registry.ts',
+      'packages/plitejs/src/core/speculative.ts',
+      'packages/plitejs/src/core/state-view.ts',
+      'packages/plitejs/src/core/transaction-runner.ts',
+      'packages/plitejs/src/core/transaction-spec.ts',
+      'packages/plitejs/src/core/transaction-view.ts',
+      'packages/plitejs/src/core/view-state.ts',
+      'packages/plitejs/src/editor-runtime-view.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'runtime-invariants',
     cores: 1,
     private: true,
