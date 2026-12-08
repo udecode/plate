@@ -2588,6 +2588,21 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const hasLaggingInMemoryPeer = (
+    slot: Slot,
+    head: number,
+    excludePeer?: Peer
+  ): boolean => {
+    const now = nowMs();
+
+    for (const peer of slot.peers) {
+      if (peer === excludePeer || peer.rejoining || !live(peer, now)) continue;
+      if (peer.sentThrough !== null && peer.sentThrough < head) return true;
+    }
+
+    return false;
+  };
+
   const inRoom = <T>(
     name: string,
     fn: (room: LoadedRoom, slot: Slot) => Promise<T> | T,
@@ -2623,9 +2638,17 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             loaded = await load(name);
             reloadedFromStorage = true;
           }
+          const shouldBringUpPeers =
+            slot.needsReconcile ||
+            (reloadedFromStorage &&
+              hasLaggingInMemoryPeer(slot, loaded.head, options?.excludePeer));
+
           await prepareSlotRoom(name, slot, loaded, {
             forceHydrateLeases: reloadedFromStorage,
           });
+          if (shouldBringUpPeers) {
+            await bringUp(loaded, slot, options?.excludePeer);
+          }
           slot.needsReconcile = false;
 
           return await fn(loaded, slot);
@@ -6050,7 +6073,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         activeRoom = await prepareSlotRoom(name, slot, slot.room);
       } else {
         activeRoom = await reloadSlotFromStorage(name, slot, {
-          bringUpPeers: false,
+          bringUpPeers: true,
+          excludePeer: peer,
           forceHydrateLeases: true,
         });
       }
@@ -6575,8 +6599,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         if (slot.room) {
           await bringUp(slot.room, slot);
-        } else if (hasLivePeers(slot)) {
-          await recoverSlotFailClosed(name, slot);
+        } else {
+          await recoverSlotFailClosed(name, slot, {
+            excludePeer: options?.excludePeer,
+          });
         }
 
         return result;
