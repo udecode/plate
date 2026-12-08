@@ -1944,17 +1944,28 @@ const stampSourceOrder = <T extends { sourceOrder: number }>(
   }
 };
 
+export type DecorationStructuralListeners = Readonly<{
+  blockListeners: KeyedListenerRegistry<DecorationContainerKey>;
+  structuralListeners: Set<() => void>;
+  structuralPresenceListeners: Set<() => void>;
+  textListeners: KeyedListenerRegistry<NodeKey>;
+}>;
+
 export type DecorationStructuralEngine<TWidget = unknown> = ReturnType<
   typeof createDecorationStructuralEngine<TWidget>
 >;
 
-export const createDecorationStructuralEngine = <TWidget = unknown>() => {
+export const createDecorationStructuralEngine = <TWidget = unknown>(
+  listeners: DecorationStructuralListeners
+) => {
+  const {
+    blockListeners,
+    structuralListeners,
+    structuralPresenceListeners,
+    textListeners,
+  } = listeners;
   let arbitrated: ArbitratedStructuralDecorations<TWidget> =
     EMPTY_ARBITRATED_STRUCTURAL;
-  const textListeners = createKeyedListenerRegistry<NodeKey>();
-  const blockListeners = createKeyedListenerRegistry<DecorationContainerKey>();
-  const structuralListeners = new Set<() => void>();
-  const structuralPresenceListeners = new Set<() => void>();
 
   const recompute = (
     sources: ReadonlyArray<StructuralSourceState<TWidget> | null>,
@@ -2019,10 +2030,6 @@ export const createDecorationStructuralEngine = <TWidget = unknown>() => {
 
   return {
     clear() {
-      textListeners.clear();
-      blockListeners.clear();
-      structuralListeners.clear();
-      structuralPresenceListeners.clear();
       arbitrated = EMPTY_ARBITRATED_STRUCTURAL;
     },
     getArbitrated: () => arbitrated,
@@ -2207,21 +2214,5 @@ export const createDecorationStructuralEngine = <TWidget = unknown>() => {
       for (const listener of toWake) listener();
     },
     recompute,
-    subscribeBlockContainer: (
-      containerKey: DecorationContainerKey,
-      listener: () => void
-    ) => blockListeners.subscribe(containerKey, listener),
-    subscribeStructural(listener: () => void) {
-      structuralListeners.add(listener);
-
-      return () => structuralListeners.delete(listener);
-    },
-    subscribeStructuralPresence(listener: () => void) {
-      structuralPresenceListeners.add(listener);
-
-      return () => structuralPresenceListeners.delete(listener);
-    },
-    subscribeTextStructural: (nodeKey: NodeKey, listener: () => void) =>
-      textListeners.subscribe(nodeKey, listener),
   };
 };

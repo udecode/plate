@@ -171,6 +171,15 @@ export type DecorationRefresh = Readonly<{
  */
 export type DecorationSource<E = Editor, TWidget = never> = Readonly<{
   id: string;
+  /**
+   * Output locality contract for `read({ entry })`. Defaults to `'document'`.
+   * Set `'block'` when every decoration emitted for `entry` targets only nodes
+   * within `entry`'s top-level block, allowing virtualized viewports to defer
+   * offscreen reads until scrolled into view. Any structural output (`atomic`,
+   * `widget`, or `replace`) immediately deopts the source back to full-document
+   * evaluation.
+   */
+  locality?: 'block' | 'document';
   /** Attach external ownership before the source's first mounted read. */
   observe?: (context: {
     editor: E;

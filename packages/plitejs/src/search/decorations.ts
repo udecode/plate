@@ -78,6 +78,7 @@ export const createSearchDecorationSource = <TEditor extends Editor = Editor>(
 
   return Object.freeze({
     id: sourceId,
+    locality: 'block',
     observe: ({ editor: view, refresh }) => {
       const viewport = options?.viewport;
 
@@ -90,48 +91,41 @@ export const createSearchDecorationSource = <TEditor extends Editor = Editor>(
       let allUnmountedDirty = false;
       let previousMounted = new Set(viewport.getMountedTopLevelNodeKeys());
 
-      const flushNewlyMounted = () => {
-        const mounted = viewport.getMountedTopLevelNodeKeys();
-        const leafKeysToRefresh: NodeKey[] = [];
+      const collectMountedLeaves = (
+        mounted: ReadonlySet<NodeKey>,
+        shouldInclude?: (blockKey: NodeKey) => boolean
+      ): NodeKey[] => {
+        const leafKeys: NodeKey[] = [];
         const children = view.read.children();
 
+        for (const blockKey of mounted) {
+          if (shouldInclude && !shouldInclude(blockKey)) continue;
+          const path = view.read.nodes.path(blockKey);
+
+          if (!path || path.length !== 1) continue;
+          const block = children[path[0]];
+
+          if (block) {
+            collectLeafKeysInBlock(view, block, path, viewRoot, leafKeys);
+          }
+        }
+
+        return leafKeys;
+      };
+
+      const flushNewlyMounted = () => {
+        const mounted = viewport.getMountedTopLevelNodeKeys();
+        let leafKeysToRefresh: NodeKey[] = [];
+
         if (allUnmountedDirty) {
-          for (const blockKey of mounted) {
-            if (previousMounted.has(blockKey)) continue;
-            const path = view.read.nodes.path(blockKey);
-
-            if (!path || path.length !== 1) continue;
-            const block = children[path[0]];
-
-            if (block) {
-              collectLeafKeysInBlock(
-                view,
-                block,
-                path,
-                viewRoot,
-                leafKeysToRefresh
-              );
-            }
-          }
+          leafKeysToRefresh = collectMountedLeaves(
+            mounted,
+            (blockKey) => !previousMounted.has(blockKey)
+          );
         } else if (dirtyUnmountedBlocks.size > 0) {
-          for (const blockKey of mounted) {
-            if (!dirtyUnmountedBlocks.has(blockKey)) continue;
-            dirtyUnmountedBlocks.delete(blockKey);
-            const path = view.read.nodes.path(blockKey);
-
-            if (!path || path.length !== 1) continue;
-            const block = children[path[0]];
-
-            if (block) {
-              collectLeafKeysInBlock(
-                view,
-                block,
-                path,
-                viewRoot,
-                leafKeysToRefresh
-              );
-            }
-          }
+          leafKeysToRefresh = collectMountedLeaves(mounted, (blockKey) =>
+            dirtyUnmountedBlocks.delete(blockKey)
+          );
         }
 
         previousMounted = new Set(mounted);
@@ -148,26 +142,7 @@ export const createSearchDecorationSource = <TEditor extends Editor = Editor>(
         if (input.nodeKeys === 'all') {
           allUnmountedDirty = true;
           dirtyUnmountedBlocks.clear();
-          const mountedLeafKeys: NodeKey[] = [];
-          const children = view.read.children();
-
-          for (const blockKey of mounted) {
-            const path = view.read.nodes.path(blockKey);
-
-            if (!path || path.length !== 1) continue;
-            const block = children[path[0]];
-
-            if (block) {
-              collectLeafKeysInBlock(
-                view,
-                block,
-                path,
-                viewRoot,
-                mountedLeafKeys
-              );
-            }
-          }
-          refresh({ nodeKeys: mountedLeafKeys });
+          refresh({ nodeKeys: collectMountedLeaves(mounted) });
 
           return;
         }

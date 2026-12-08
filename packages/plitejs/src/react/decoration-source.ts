@@ -124,7 +124,7 @@ const createDecorationSlice = (sourceId: string, slice: DecorationSlice) => {
   return result;
 };
 
-type PliteDecorationManagerMetrics = Readonly<{
+export type PliteDecorationManagerMetrics = Readonly<{
   bucketReadCount: number;
   changedBucketCount: number;
   downstreamNodeSubscriptionCount: number;
@@ -134,6 +134,7 @@ type PliteDecorationManagerMetrics = Readonly<{
   sourceCount: number;
   sourceObserverCount: number;
   sourceReadCount: number;
+  structuralEngineAllocated: boolean;
   wakeCount: number;
 }>;
 
@@ -448,9 +449,11 @@ type DecorationSourceState<E, TWidget = ReactNode> = {
   generation: number;
   needsFullScanWhenUnnarrowed: boolean;
   observationGeneration: number;
+  pendingInitialCompile: boolean;
   refreshedAtVersion: number;
   refreshedKeysAtVersion: Set<NodeKey> | 'all' | null;
   snapshot: CompiledDecorationSourceSnapshot<TWidget>;
+  viewportDeopted: boolean;
 };
 
 const EMPTY_DECORATION_SLICES = Object.freeze([]) as readonly DecorationSlice[];
@@ -923,9 +926,19 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     NodeKey,
     readonly CompiledNodeDecoration[]
   >();
+  const structuralTextListeners = createKeyedListenerRegistry<NodeKey>();
+  const structuralBlockListeners =
+    createKeyedListenerRegistry<DecorationContainerKey>();
+  const structuralListeners = new Set<() => void>();
+  const structuralPresenceListeners = new Set<() => void>();
   let structuralEngine: DecorationStructuralEngine<TWidget> | null = null;
   const ensureStructuralEngine = (): DecorationStructuralEngine<TWidget> =>
-    (structuralEngine ??= createDecorationStructuralEngine<TWidget>());
+    (structuralEngine ??= createDecorationStructuralEngine<TWidget>({
+      blockListeners: structuralBlockListeners,
+      structuralListeners,
+      structuralPresenceListeners,
+      textListeners: structuralTextListeners,
+    }));
   const getArbitratedStructural = () =>
     structuralEngine?.getArbitrated() ?? EMPTY_ARBITRATED_STRUCTURAL;
 
@@ -1344,8 +1357,20 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     addBucketStoreInput(compiled.marks, input.nodeKey, parts);
   };
 
+  const isBlockLocalSource = (definition: ExactSource): boolean =>
+    definition.locality === 'block';
+
   const canNarrowState = (state: DecorationSourceState<E, TWidget>): boolean =>
-    visibleNodeKeys !== null && state.snapshot.structural === null;
+    visibleNodeKeys !== null &&
+    isBlockLocalSource(state.definition) &&
+    !state.viewportDeopted &&
+    state.snapshot.structural === null;
+
+  const shouldDeferInitialCompile = (definition: ExactSource): boolean =>
+    definition.observe === undefined &&
+    isBlockLocalSource(definition) &&
+    !mounted &&
+    visibleNodeKeys === null;
 
   const compileAll = (
     state: DecorationSourceState<E, TWidget>,
@@ -1354,7 +1379,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   ) => {
     const resolvedInputs =
       inputs ??
-      (visibleNodeKeys !== null && state.snapshot.structural === null
+      (canNarrowState(state) && visibleNodeKeys !== null
         ? getVisibleScope(snapshot, visibleNodeKeys).entries
         : getInputEntries(snapshot));
     const { generation } = state;
@@ -1413,6 +1438,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     state: DecorationSourceState<E, TWidget>,
     narrowed: boolean
   ) => {
+    state.pendingInitialCompile = false;
     state.deferredInputKeys = null;
     if (narrowed && visibleNodeKeys !== null) {
       state.needsFullScanWhenUnnarrowed = true;
@@ -1423,16 +1449,37 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     }
   };
 
+  const compileSourceSnapshot = (
+    state: DecorationSourceState<E, TWidget>,
+    snapshot: EditorSnapshot,
+    explicitInputs?: readonly SnapshotInputEntry[]
+  ) => {
+    let narrowed = explicitInputs === undefined && canNarrowState(state);
+    let compiled = compileAll(state, snapshot, explicitInputs);
+
+    if (!compiled) return null;
+
+    if (compiled.structural !== null && isBlockLocalSource(state.definition)) {
+      state.viewportDeopted = true;
+      if (narrowed) {
+        compiled = compileAll(state, snapshot, getInputEntries(snapshot));
+        if (!compiled) return null;
+        narrowed = false;
+      }
+    }
+
+    return { compiled, narrowed };
+  };
+
   const refreshAll = (
     state: DecorationSourceState<E, TWidget>,
     snapshot: EditorSnapshot,
     explicitInputs?: readonly SnapshotInputEntry[]
   ) => {
     const hadStructural = state.snapshot.structural !== null;
-    const narrowed = explicitInputs === undefined && canNarrowState(state);
-    const next = compileAll(state, snapshot, explicitInputs);
+    const result = compileSourceSnapshot(state, snapshot, explicitInputs);
 
-    if (!next) {
+    if (!result) {
       return {
         affected: [] as readonly NodeKey[],
         affectedNodeDecorations: [] as readonly NodeKey[],
@@ -1440,6 +1487,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         structuralDirty: false,
       };
     }
+
+    const { compiled: next, narrowed } = result;
 
     const affected = new Set<NodeKey>([
       ...state.snapshot.marks.bucketsByOutputKey.keys(),
@@ -1706,6 +1755,44 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     result.value.snapshot.version = snapshot.version;
     state.snapshot = result.value.snapshot;
 
+    if (
+      state.snapshot.structural !== null &&
+      isBlockLocalSource(state.definition)
+    ) {
+      state.viewportDeopted = true;
+      if (
+        state.needsFullScanWhenUnnarrowed ||
+        (state.deferredInputKeys !== null && state.deferredInputKeys.size > 0)
+      ) {
+        const full = refreshAll(state, snapshot, getInputEntries(snapshot));
+
+        if (!full.ok) {
+          return {
+            affectedNodeDecorationKeys: [] as readonly NodeKey[],
+            changedMarkKeys: [] as readonly NodeKey[],
+            ok: false,
+            structuralDirty: false,
+          };
+        }
+
+        const mergedMarks = new Set<NodeKey>(result.value.changedMarkKeys);
+        const mergedNodes = new Set<NodeKey>(
+          result.value.affectedNodeDecorationKeys
+        );
+
+        for (const key of full.affected) mergedMarks.add(key);
+        for (const key of full.affectedNodeDecorations) mergedNodes.add(key);
+
+        return {
+          affectedNodeDecorationKeys: [...mergedNodes],
+          changedMarkKeys: [...mergedMarks],
+          ok: true,
+          structuralDirty:
+            result.value.structuralChanged || full.structuralDirty,
+        };
+      }
+    }
+
     return {
       affectedNodeDecorationKeys: result.value.affectedNodeDecorationKeys,
       changedMarkKeys: result.value.changedMarkKeys,
@@ -1746,7 +1833,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     if (
       inputKeys.length === 0 ||
       visibleNodeKeys === null ||
-      state.snapshot.structural !== null
+      !canNarrowState(state)
     ) {
       return refreshInputs(state, snapshot, inputKeys);
     }
@@ -2299,7 +2386,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     definition: ExactSource,
     snapshot: EditorSnapshot,
     inputs?: readonly SnapshotInputEntry[],
-    compile = definition.observe === undefined
+    compile = definition.observe === undefined &&
+      !shouldDeferInitialCompile(definition)
   ) => {
     const state: DecorationSourceState<E, TWidget> = {
       cleanup: null,
@@ -2313,18 +2401,19 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       generation: 0,
       needsFullScanWhenUnnarrowed: false,
       observationGeneration: 0,
+      pendingInitialCompile: definition.observe === undefined && !compile,
       refreshedAtVersion: -1,
       refreshedKeysAtVersion: null,
       snapshot: createEmptyCompiledSourceSnapshot<TWidget>(),
+      viewportDeopted: false,
     };
 
     if (compile) {
-      const narrowed = inputs === undefined && visibleNodeKeys !== null;
-      const compiled = compileAll(state, snapshot, inputs);
+      const result = compileSourceSnapshot(state, snapshot, inputs);
 
-      if (compiled) {
-        state.snapshot = compiled;
-        markFullCoverage(state, narrowed);
+      if (result) {
+        state.snapshot = result.compiled;
+        markFullCoverage(state, result.narrowed);
       }
     }
 
@@ -2338,7 +2427,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     createState(
       source,
       initialSnapshot,
-      source.observe
+      source.observe || shouldDeferInitialCompile(source)
         ? undefined
         : (initialInputs ??= getInputEntries(initialSnapshot))
     )
@@ -2405,13 +2494,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
 
     const snapshot = editorGetSnapshot(runtimeEditor);
     let fullInputs: readonly SnapshotInputEntry[] | undefined;
-    const getInputsFor = (state?: DecorationSourceState<E, TWidget>) => {
-      if (visibleNodeKeys !== null && (!state || !state.snapshot.structural)) {
-        return undefined;
-      }
-
-      return (fullInputs ??= getInputEntries(snapshot));
-    };
+    const getInputsFor = (state: DecorationSourceState<E, TWidget>) =>
+      canNarrowState(state)
+        ? undefined
+        : (fullInputs ??= getInputEntries(snapshot));
     const previousStates = new Map(
       sourceStates.map((state) => [state.definition.id, state])
     );
@@ -2422,10 +2508,16 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       const current = previousStates.get(definition.id);
 
       if (!current) {
+        const defer = shouldDeferInitialCompile(definition);
+        const canNarrowNew =
+          visibleNodeKeys !== null && isBlockLocalSource(definition);
         const created = createState(
           definition,
           snapshot,
-          definition.observe ? undefined : getInputsFor()
+          definition.observe || defer || canNarrowNew
+            ? undefined
+            : (fullInputs ??= getInputEntries(snapshot)),
+          definition.observe === undefined && !defer
         );
 
         if (mounted && definition.observe) {
@@ -2454,9 +2546,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       previousStates.delete(definition.id);
       const readChanged = current.definition.read !== definition.read;
       const observeChanged = current.definition.observe !== definition.observe;
+      const localityChanged =
+        isBlockLocalSource(current.definition) !==
+        isBlockLocalSource(definition);
       let refreshedSynchronously = false;
 
       if (observeChanged) stopObservation(current);
+      if (readChanged || localityChanged) current.viewportDeopted = false;
       if (readChanged || observeChanged) {
         current.refreshedAtVersion = -1;
         current.refreshedKeysAtVersion = null;
@@ -2466,26 +2562,41 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       if (observeChanged && mounted) {
         refreshedSynchronously = startObservation(current);
       }
+      const needsWideningRefresh =
+        localityChanged &&
+        !isBlockLocalSource(definition) &&
+        (current.pendingInitialCompile ||
+          current.needsFullScanWhenUnnarrowed ||
+          current.deferredInputKeys !== null);
+
       if (
         reconcileGeneration === currentReconcile &&
-        (readChanged || observeChanged) &&
+        (readChanged || observeChanged || needsWideningRefresh) &&
         (!definition.observe || (mounted && current.cleanup)) &&
         !refreshedSynchronously
       ) {
-        const refreshed = refreshAll(current, snapshot, getInputsFor(current));
+        if (shouldDeferInitialCompile(definition)) {
+          current.pendingInitialCompile = true;
+        } else {
+          const refreshed = refreshAll(
+            current,
+            snapshot,
+            getInputsFor(current)
+          );
 
-        if (refreshed.ok) {
-          prunePendingSourceKeys(current, 'all');
-          const frames = activeObserverFrames.get(current);
+          if (refreshed.ok) {
+            prunePendingSourceKeys(current, 'all');
+            const frames = activeObserverFrames.get(current);
 
-          if (frames) {
-            for (const enclosing of frames) enclosing.covered = 'all';
+            if (frames) {
+              for (const enclosing of frames) enclosing.covered = 'all';
+            }
           }
+          refreshed.affected.forEach((nodeKey) => affected.add(nodeKey));
+          refreshed.affectedNodeDecorations.forEach((nodeKey) =>
+            affectedNodeDecorations.add(nodeKey)
+          );
         }
-        refreshed.affected.forEach((nodeKey) => affected.add(nodeKey));
-        refreshed.affectedNodeDecorations.forEach((nodeKey) =>
-          affectedNodeDecorations.add(nodeKey)
-        );
       }
 
       return current;
@@ -2993,6 +3104,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       let visibleSet: ReadonlySet<NodeKey> | null = null;
 
       for (const state of sourceStates) {
+        if (!canNarrowState(state)) continue;
         if (
           state.dormant &&
           !state.needsFullScanWhenUnnarrowed &&
@@ -3069,6 +3181,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       ownerSourcesListeners.clear();
       mergedByNodeKey.clear();
       mergedNodeDecorationsByNodeKey.clear();
+      structuralTextListeners.clear();
+      structuralBlockListeners.clear();
+      structuralListeners.clear();
+      structuralPresenceListeners.clear();
       structuralEngine?.clear();
       structuralEngine = null;
       visibleNodeKeys = null;
@@ -3085,7 +3201,10 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     },
     getBlockFolds: () => getArbitratedStructural().blockFolds,
     getMetrics() {
-      return Object.freeze({ ...metrics });
+      return Object.freeze({
+        ...metrics,
+        structuralEngineAllocated: structuralEngine !== null,
+      });
     },
     getNodeDecorationsSnapshot(nodeKey) {
       return (
@@ -3362,7 +3481,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
         sourceStates.forEach((state) => {
           const refreshedSynchronously = startObservation(state);
 
-          if (!state.cleanup && !editorChangedBeforeObservation) return;
+          if (
+            !state.cleanup &&
+            !state.pendingInitialCompile &&
+            !editorChangedBeforeObservation
+          ) {
+            return;
+          }
           if (refreshedSynchronously && !editorChangedBeforeObservation) return;
 
           const explicitInputs = canNarrowState(state)
@@ -3456,10 +3581,7 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     subscribeBlockContainer: (containerKey, listener) =>
       destroyed
         ? () => {}
-        : ensureStructuralEngine().subscribeBlockContainer(
-            containerKey,
-            listener
-          ),
+        : structuralBlockListeners.subscribe(containerKey, listener),
     subscribeNodeDecorations: (nodeKey, listener) =>
       destroyed
         ? () => {}
@@ -3473,17 +3595,13 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     subscribeOwnerSources: (listener) =>
       subscribeSet(ownerSourcesListeners, listener),
     subscribeStructural: (listener) =>
-      destroyed
-        ? () => {}
-        : ensureStructuralEngine().subscribeStructural(listener),
+      subscribeSet(structuralListeners, listener),
     subscribeStructuralPresence: (listener) =>
-      destroyed
-        ? () => {}
-        : ensureStructuralEngine().subscribeStructuralPresence(listener),
+      subscribeSet(structuralPresenceListeners, listener),
     subscribeTextStructural: (nodeKey, listener) =>
       destroyed
         ? () => {}
-        : ensureStructuralEngine().subscribeTextStructural(nodeKey, listener),
+        : structuralTextListeners.subscribe(nodeKey, listener),
   };
 
   return manager;
