@@ -47,3 +47,13 @@ export {
   computeEditedSectionIds,
   findInnermostSectionForBlockIndex,
 } from './approvals-03';
+export {
+  APPROVAL_SIGNATURE_DOMAIN,
+  type ApprovalDidKey,
+  type ApprovalSignatureStatus,
+  type ApprovalSigningInput,
+  isValidApprovalDidKey,
+  sectionApprovalPayloadBytes,
+  signSectionApproval,
+  verifySectionApproval,
+} from './approvals-signature';

@@ -508,10 +508,31 @@ export const createReviewProjection = (
       };
       const review = authored ? reviewOf(node) : null;
       const marks = review?.marks ?? [];
+      const movedStandingOf = new Set<string>(
+        Array.isArray(authored)
+          ? authored.flatMap((member) =>
+              member &&
+              typeof member === 'object' &&
+              'kind' in member &&
+              member.kind === 'moved' &&
+              'of' in member &&
+              typeof member.of === 'string'
+                ? [member.of]
+                : []
+            )
+          : []
+      );
       const isText = !ElementApi.isElement(node);
 
+      // A moved-standing insertion already stands in the accepted document (Law 4);
+      // omit its Word <w:ins> wrapper so Word's accepted view matches Plate's while
+      // the embedded DOCX review part preserves the pending insert + moved marks.
       const ownInsertions = marks
-        .filter(({ kind }) => kind === 'insert')
+        .filter(
+          (mark) =>
+            mark.kind === 'insert' &&
+            !movedStandingOf.has(JSON.stringify([mark.change, mark.at]))
+        )
         .map(revisionOf);
       const seenInsertionIds = new Set<number>();
       const insertionsOuterFirst: DocxRevision[] = [];

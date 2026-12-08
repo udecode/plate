@@ -4757,6 +4757,10 @@ const compileDocxImportTarget = <V extends Value>(
                 const record = node as Record<string, unknown>;
 
                 if (Array.isArray(record.authored)) {
+                  const movedStandingOf = excludeKinds.has('moved')
+                    ? movedStandingOfMarks(record.authored)
+                    : null;
+
                   for (const member of record.authored) {
                     if (
                       !member ||
@@ -4770,6 +4774,17 @@ const compileDocxImportTarget = <V extends Value>(
                     if (
                       typeof entry.kind === 'string' &&
                       excludeKinds.has(entry.kind)
+                    ) {
+                      continue;
+                    }
+                    if (
+                      movedStandingOf &&
+                      entry.kind === 'insert' &&
+                      typeof entry.change === 'string' &&
+                      typeof entry.at === 'number' &&
+                      movedStandingOf.has(
+                        JSON.stringify([entry.change, entry.at])
+                      )
                     ) {
                       continue;
                     }
@@ -4832,15 +4847,27 @@ const compileDocxImportTarget = <V extends Value>(
                 const ownFormat = new Set<string>();
 
                 if (Array.isArray(record.authored)) {
+                  const movedStandingOf = movedStandingOfMarks(record.authored);
                   for (const member of record.authored) {
                     if (!member || typeof member !== 'object') continue;
-                    const { author, kind } = member as Record<string, unknown>;
+                    const { at, author, change, kind } = member as Record<
+                      string,
+                      unknown
+                    >;
 
                     if (typeof author !== 'string') continue;
                     const resolved = mapAuthor(author);
 
-                    if (kind === 'insert') ownIns.add(resolved);
-                    else if (kind === 'delete') ownDel.add(resolved);
+                    if (kind === 'insert') {
+                      if (
+                        typeof change === 'string' &&
+                        typeof at === 'number' &&
+                        movedStandingOf.has(JSON.stringify([change, at]))
+                      ) {
+                        continue;
+                      }
+                      ownIns.add(resolved);
+                    } else if (kind === 'delete') ownDel.add(resolved);
                     else if (
                       kind === 'format' ||
                       kind === 'wrap' ||
@@ -4951,7 +4978,7 @@ const compileDocxImportTarget = <V extends Value>(
               }
               const reviewAuthors = collectAuthoredAuthors(
                 review.children,
-                new Set(['joined'])
+                new Set(['joined', 'moved'])
               );
 
               for (const author of reviewAuthors) {
@@ -5057,12 +5084,24 @@ const compileDocxImportTarget = <V extends Value>(
                 let hasDel = ancestorDel;
 
                 if (Array.isArray(record.authored)) {
+                  const movedStandingOf = movedStandingOfMarks(record.authored);
                   for (const member of record.authored) {
                     if (!member || typeof member !== 'object') continue;
-                    const { kind } = member as Record<string, unknown>;
+                    const { at, change, kind } = member as Record<
+                      string,
+                      unknown
+                    >;
 
-                    if (kind === 'insert') hasIns = true;
-                    else if (kind === 'delete') hasDel = true;
+                    if (kind === 'insert') {
+                      if (
+                        typeof change === 'string' &&
+                        typeof at === 'number' &&
+                        movedStandingOf.has(JSON.stringify([change, at]))
+                      ) {
+                        continue;
+                      }
+                      hasIns = true;
+                    } else if (kind === 'delete') hasDel = true;
                   }
                 }
                 if (TextApi.isText(node)) {
@@ -5768,6 +5807,24 @@ const startsInSpan = (from: number, length: number, offset: number) =>
 const endsInSpan = (from: number, length: number, offset: number) =>
   length > 0 ? offset > from && offset <= from + length : offset === from;
 
+const movedStandingOfMarks = (
+  authored: readonly unknown[]
+): ReadonlySet<string> => {
+  const out = new Set<string>();
+  for (const member of authored) {
+    if (
+      member &&
+      typeof member === 'object' &&
+      (member as Record<string, unknown>).kind === 'moved' &&
+      typeof (member as Record<string, unknown>).of === 'string'
+    ) {
+      out.add((member as Record<string, unknown>).of as string);
+    }
+  }
+
+  return out;
+};
+
 const nodesHoldPendingAuthoredMarks = (
   nodes: readonly Descendant[],
   ignoreJoinedOnly = false
@@ -5776,11 +5833,24 @@ const nodesHoldPendingAuthoredMarks = (
     if ('authored' in node && node.authored !== undefined) {
       if (!ignoreJoinedOnly) return true;
       if (Array.isArray(node.authored)) {
+        const movedStandingOf = movedStandingOfMarks(node.authored);
         const hasRealMark = node.authored.some((entry) => {
           if (!entry || typeof entry !== 'object') return true;
-          const { kind } = entry as Record<string, unknown>;
+          const { at, change, kind } = entry as Record<string, unknown>;
 
-          return kind !== 'joined' && kind !== 'end';
+          if (kind === 'joined' || kind === 'end' || kind === 'moved') {
+            return false;
+          }
+          if (
+            kind === 'insert' &&
+            typeof change === 'string' &&
+            typeof at === 'number' &&
+            movedStandingOf.has(JSON.stringify([change, at]))
+          ) {
+            return false;
+          }
+
+          return true;
         });
 
         if (hasRealMark) return true;

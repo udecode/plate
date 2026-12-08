@@ -1,31 +1,6 @@
 import assert from 'node:assert/strict';
 
-import {
-  APPROVAL_ATTESTATION_DOMAIN,
-  type ApprovalPolicy,
-  type ApprovalTarget,
-  authored,
-  authoredChangeRequestRecords,
-  authoredRecords,
-  buildChangeRequestApprovalTarget,
-  computeApprovalPolicyDigest,
-  computeChangeRequestDigests,
-  computeStageSatisfactionDigest,
-  detectChangeRequestConflicts,
-  evaluateQuorum,
-  evaluateSignedChangeRequestQuorum,
-  evaluateSignedQuorum,
-  getChangeRequest,
-  listChangeRequests,
-  matchSubtreePattern,
-  mergeChangeRequest,
-  mergeSignedChangeRequest,
-  openChangeRequest,
-  recordChangeRequestApproval,
-  signApprovalAttestation,
-  updateChangeRequest,
-  verifyApprovalAttestation,
-} from '../src/authored';
+import { authored, authoredRecords } from '../src/authored';
 import { grantCovers } from '../src/authored/facts/grant';
 import type { JsonEditorValue } from '../src/core/change/tokens';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
@@ -37,24 +12,16 @@ import {
 } from '../src/diff';
 import { history } from '../src/history';
 import { createEditor, definePlugin, property, schema } from '../src/index';
-import { parseOpId } from '../src/sync/wire/coordinates';
-import { generateSigningIdentity } from '../src/sync/wire/did-key';
 import { assertCalibration, assertReached } from './oracle-assertions';
 
 /**
- * Zero-baseline formal invariant check for Wave 6 Substrate #39:
+ * Zero-baseline formal invariant check for Wave 6 Substrate #39 (Plite scope):
  * - Multi-author conflict algebra (Laws 1-3: either-or pairs, A-B-C chains,
  *   non-conflict exclusions, dual-accept blocking, verified options, rewind,
  *   and concurrent two-peer contested convergence)
  * - Standing Editing moves (Law 4: additive Editing-owned MovedMember across
  *   block & inline moves, undo, card metadata, grant admission, and #254)
- * - 3-way semantic ConflictHunk projection & branch CR rebase over plitejs/diff
- * - Patchwork-style serverless CR lifecycle, record-stripped CR-scoped digests,
- *   cross-CR conflict attribution, duplicate-claim guard, and verdict-derived merge
- * - Signed #30 did:key Ed25519 frontier/hash-pinned evaluateQuorum &
- *   evaluateSignedQuorum (DID binding, replay, tamper, Kuhn bipartite matching,
- *   sequential priorStageDigest chaining, persistent request-changes vetoes,
- *   SoD, fail-closed unsatisfiable/unowned/malformed-frontier guards).
+ * - 3-way semantic ConflictHunk projection & branch CR rebase over plitejs/diff.
  */
 
 const light = process.argv.includes('--light');
@@ -87,7 +54,7 @@ const p = (text: string, id?: string) => ({
 const makeEditor = (
   initialValue: ReadonlyArray<Record<string, unknown>>,
   authorRef: { current: string },
-  options?: { changeRequests?: boolean; id?: string }
+  options?: { id?: string }
 ) =>
   createEditor({
     ...(options?.id ? { id: options.id } : {}),
@@ -95,7 +62,6 @@ const makeEditor = (
     plugins: [
       TestSchema,
       authoredRecords,
-      ...(options?.changeRequests ? [authoredChangeRequestRecords] : []),
       history(),
       authored({ authorId: () => authorRef.current }),
     ],
@@ -108,10 +74,8 @@ const textOf = (editor: ReturnType<typeof makeEditor>): string[] =>
 
 const counts = {
   calibration: 0,
-  changeRequests: 0,
   conflictAlgebra: 0,
   conflictHunks: 0,
-  quorumSecurity: 0,
   standingMoves: 0,
 };
 
@@ -641,709 +605,48 @@ const verifyConflictHunks = async () => {
   counts.conflictHunks += 1;
 };
 
-// 4. Patchwork-Style Serverless Change Requests (Law 5)
-const verifyChangeRequests = async () => {
-  // Missing opt-in plugin guard fails closed immediately
-  const noPluginEditor = makeEditor([p('x', 'b1')], { current: 'alice' });
-  assert.throws(
-    () => listChangeRequests(noPluginEditor),
-    /authoredChangeRequestRecords/
-  );
-  counts.changeRequests += 1;
-
-  const actor = { current: 'alice' };
-  const editor = makeEditor(
-    [
-      {
-        children: [
-          {
-            authored: [
-              { at: 10, author: 'alice', change: 'alice:1', kind: 'delete' },
-              { at: 20, author: 'bob', change: 'bob:1', kind: 'delete' },
-            ],
-            text: 'term',
-          },
-          {
-            authored: [
-              { at: 10, author: 'alice', change: 'alice:1', kind: 'insert' },
-            ],
-            text: '30 days',
-          },
-          {
-            authored: [
-              { at: 20, author: 'bob', change: 'bob:1', kind: 'insert' },
-            ],
-            text: '60 days',
-          },
-        ],
-        id: 'clause-1',
-        type: 'paragraph',
-      },
-      {
-        children: [
-          {
-            authored: [
-              { at: 30, author: 'carol', change: 'carol:1', kind: 'insert' },
-            ],
-            text: 'Unrelated appendix note.',
-          },
-        ],
-        id: 'appendix-1',
-        type: 'paragraph',
-      },
-    ],
-    actor,
-    { changeRequests: true, id: 'contract-1' }
-  );
-
-  openChangeRequest(editor, {
-    authorId: 'alice',
-    changeIds: ['alice:1'],
-    createdAt: 100,
-    id: 'cr-1',
-    title: 'Net-30 payment terms',
-  });
-  openChangeRequest(editor, {
-    authorId: 'bob',
-    changeIds: ['bob:1'],
-    createdAt: 200,
-    id: 'cr-2',
-    title: 'Net-60 payment terms',
-  });
-  const cr3 = openChangeRequest(editor, {
-    authorId: 'carol',
-    changeIds: ['carol:1'],
-    createdAt: 300,
-    id: 'cr-3',
-    title: 'Appendix addition',
-  });
-
-  // Duplicate claim guard refuses claiming an already-open CR's change
-  assert.throws(
-    () =>
-      openChangeRequest(editor, {
-        authorId: 'dave',
-        changeIds: ['alice:1'],
-        title: 'Duplicate claim',
-      }),
-    /already claimed/
-  );
-  counts.changeRequests += 1;
-
-  // Law 5: later conflicting CR (cr-2) names earlier CR (cr-1) and ownerToResolve = 'bob'
-  const cr2Conflicts = detectChangeRequestConflicts(editor, 'cr-2');
-  assert.equal(cr2Conflicts.length, 1);
-  assert.equal(cr2Conflicts[0].conflictsWithRequestId, 'cr-1');
-  assert.equal(cr2Conflicts[0].ownerToResolve, 'bob');
-  assert.deepEqual(cr2Conflicts[0].conflictingChangeIds, ['bob:1']);
-  assert.deepEqual(cr2Conflicts[0].partnerChangeIds, ['alice:1']);
-
-  // Earlier CR (cr-1) has no earlier-CR conflicts; cr-3 is unrelated and clean
-  assert.equal(detectChangeRequestConflicts(editor, 'cr-1').length, 0);
-  assert.equal(detectChangeRequestConflicts(editor, 'cr-3').length, 0);
-
-  // Attempting to merge conflicted cr-2 refuses with status: 'conflicted'
-  const conflictedMerge = mergeChangeRequest(editor, 'cr-2');
-  assert.equal(conflictedMerge.status, 'conflicted');
-  counts.changeRequests += 1;
-
-  // Approval pinning over record-stripped touchedDigest: recording approval & opening cr-3 do NOT stale it!
-  const reviewerKey = await generateSigningIdentity();
-  const policy: ApprovalPolicy = {
-    stages: [
-      {
-        gates: [
-          {
-            forbidSelfApproval: true,
-            id: 'legal',
-            owners: ['legal-lead'],
-            requireSignatures: true,
-            threshold: 1,
-          },
-        ],
-        id: 'review',
-      },
-    ],
-  };
-  const policyDigest = computeApprovalPolicyDigest(policy);
-  const cr3Target = buildChangeRequestApprovalTarget(editor, cr3);
-  const signedAtt = await signApprovalAttestation(
-    {
-      approverId: 'legal-lead',
-      contentDigest: cr3Target.contentDigest,
-      documentId: cr3Target.documentId,
-      gateId: 'legal',
-      id: 'att-cr3-1',
-      meaning: 'approved',
-      policyDigest,
-      signedAt: 1000,
-      stageId: 'review',
-      targetId: cr3.id,
-      verdict: 'approve',
-    },
-    reviewerKey
-  );
-  recordChangeRequestApproval(editor, signedAtt);
-
-  // After writing the approval record into document.records, digest stays IDENTICAL and quorum passes!
-  const digestsAfterVote = computeChangeRequestDigests(editor, cr3.changeIds);
-  assert.equal(digestsAfterVote.touchedDigest, cr3.touchedDigest);
-
-  const evalCr3 = await evaluateSignedChangeRequestQuorum(
-    editor,
-    'cr-3',
-    policy,
-    {
-      nowMs: 2000,
-      resolveActorDids: (id) => (id === 'legal-lead' ? [reviewerKey.did] : []),
-    }
-  );
-  assert.equal(evalCr3.satisfied, true);
-  assert.equal(evalCr3.status, 'approved');
-  counts.changeRequests += 1;
-
-  // Direct edit to cr-3's touched block immediately stales the approval!
-  actor.current = 'editor-direct';
-  editor.api.authored.setView({ intent: 'edit' });
-  editor.update((tx) => {
-    tx.selection.set({
-      anchor: { offset: 0, path: [1, 0] },
-      focus: { offset: 0, path: [1, 0] },
-    });
-    tx.text.insert('DIRECT-EDIT ');
-  });
-
-  const evalAfterDirectEdit = await evaluateSignedChangeRequestQuorum(
-    editor,
-    'cr-3',
-    policy,
-    {
-      nowMs: 2500,
-      resolveActorDids: (id) => (id === 'legal-lead' ? [reviewerKey.did] : []),
-    }
-  );
-  assert.equal(evalAfterDirectEdit.satisfied, false);
-  assert.equal(evalAfterDirectEdit.status, 'stale');
-  assert.equal(evalAfterDirectEdit.staleAttestations.length, 1);
-  counts.changeRequests += 1;
-
-  // Re-sign against the new touchedDigest and merge cr-3 cleanly!
-  const cr3Reloaded = getChangeRequest(editor, 'cr-3');
-  assert.ok(cr3Reloaded);
-  const updatedTarget = buildChangeRequestApprovalTarget(editor, cr3Reloaded);
-  const signedAtt2 = await signApprovalAttestation(
-    {
-      approverId: 'legal-lead',
-      contentDigest: updatedTarget.contentDigest,
-      documentId: updatedTarget.documentId,
-      gateId: 'legal',
-      id: 'att-cr3-2',
-      meaning: 'approved',
-      policyDigest,
-      signedAt: 3000,
-      stageId: 'review',
-      targetId: cr3.id,
-      verdict: 'approve',
-    },
-    reviewerKey
-  );
-  recordChangeRequestApproval(editor, signedAtt2);
-
-  const mergedCr3 = await mergeSignedChangeRequest(editor, 'cr-3', {
-    mergedAt: 3100,
-    mergedBy: 'legal-lead',
-    nowMs: 3100,
-    policy,
-    resolveActorDids: (id) => (id === 'legal-lead' ? [reviewerKey.did] : []),
-  });
-  assert.equal(mergedCr3.status, 'merged');
-  assert.equal(mergedCr3.request.status, 'merged');
-  assert.equal(getChangeRequest(editor, 'cr-3')?.status, 'merged');
-  // Merging cr-3 never touched cr-1 or cr-2!
-  assert.equal(getChangeRequest(editor, 'cr-1')?.status, 'open');
-  assert.equal(getChangeRequest(editor, 'cr-2')?.status, 'open');
-  // Updating a merged CR fails closed
-  assert.throws(
-    () => updateChangeRequest(editor, 'cr-3', { intent: 'closed' }),
-    /cannot be modified/
-  );
-  counts.changeRequests += 1;
-
-  // Closing cr-2 & withdrawing/rejecting bob:1 unblocks cr-1 (cr-1 merge uses strict onConflict:'block')
-  // First confirm merging cr-1 while bob:1 is still pending fails cleanly with decision-failed (never silently drops bob:1)
-  const cr1WhileBobPending = mergeChangeRequest(editor, 'cr-1');
-  assert.equal(cr1WhileBobPending.status, 'decision-failed');
-  assert.equal(cr1WhileBobPending.decision.status, 'blocked');
-  counts.changeRequests += 1;
-};
-
-// 5. Signed #30 Quorum Security & State Machine Proofs
-const verifyQuorumSecurity = async () => {
-  const aliceKey = await generateSigningIdentity();
-  const bobKey = await generateSigningIdentity();
-  const carolKey = await generateSigningIdentity();
-  const malloryKey = await generateSigningIdentity();
-  const execKey = await generateSigningIdentity();
-
-  const op1 = parseOpId('peerA@1');
-  const op2 = parseOpId('peerB@2');
-  assert.ok(op1 && op2);
-  // Intentionally unsorted to test canonical normalization
-  const frontiers = [op2, op1];
-
-  const target: ApprovalTarget = {
-    authorDids: [aliceKey.did],
-    authors: ['alice'],
-    contentDigest: 'sha256-content-v1',
-    documentId: 'doc-sec-1',
-    epoch: 7,
-    frontiers,
-    id: 'cr-sec-1',
-    lastPusherDid: aliceKey.did,
-    lastPusherId: 'alice',
-    touchedPaths: ['/clauses/indemnity', '/clauses/liability'],
-  };
-
-  // 5a. Subtree pattern matching + sequential stages with skipped unmatched stage + priorStageDigest
-  const seqPolicy: ApprovalPolicy = {
-    mode: 'sequential',
-    stages: [
-      {
-        gates: [
-          {
-            id: 'security-only',
-            owners: ['sec-lead'],
-            pattern: '/security/**',
-            threshold: 1,
-          },
-        ],
-        id: 'stage-0-unmatched',
-      },
-      {
-        gates: [
-          {
-            forbidSelfApproval: true,
-            id: 'legal-gate',
-            meanings: ['approved'],
-            owners: ['bob', 'carol'],
-            pattern: '/clauses/**',
-            requireLastPushApproval: true,
-            requireSignatures: true,
-            threshold: 1,
-          },
-        ],
-        id: 'stage-1-legal',
-      },
-      {
-        gates: [
-          {
-            id: 'exec-gate',
-            owners: [execKey.did],
-            requireSignatures: true,
-            threshold: 1,
-          },
-        ],
-        id: 'stage-2-exec',
-      },
-    ],
-  };
-
-  const seqPolicyDigest = computeApprovalPolicyDigest(seqPolicy);
-
-  // Sync evaluateQuorum MUST fail closed on requireSignatures: true
-  const syncBlocked = evaluateQuorum({
-    attestations: [],
-    nowMs: 5000,
-    policy: seqPolicy,
-    target,
-  });
-  assert.equal(syncBlocked.satisfied, false);
-  assert.equal(syncBlocked.status, 'invalid-signature');
-  counts.quorumSecurity += 1;
-
-  // Impersonation: Mallory signs claiming approverId:'bob' -> rejected as untrusted-did!
-  const forgedBob = await signApprovalAttestation(
-    {
-      approverId: 'bob',
-      contentDigest: target.contentDigest,
-      documentId: target.documentId,
-      epoch: 7,
-      frontiers: [op1, op2],
-      gateId: 'legal-gate',
-      id: 'att-forged-bob',
-      meaning: 'approved',
-      policyDigest: seqPolicyDigest,
-      signedAt: 1000,
-      stageId: 'stage-1-legal',
-      targetId: target.id,
-      verdict: 'approve',
-    },
-    malloryKey
-  );
-  const impersonationEval = await evaluateSignedQuorum({
-    attestations: [forgedBob],
-    nowMs: 2000,
-    policy: seqPolicy,
-    resolveActorDids: (id) =>
-      id === 'bob' ? [bobKey.did] : id === 'carol' ? [carolKey.did] : [],
-    target,
-  });
-  assert.equal(impersonationEval.satisfied, false);
-  assert.equal(impersonationEval.invalidSignatureAttestations.length, 1);
-  assert.equal(
-    impersonationEval.invalidSignatureAttestations[0].status,
-    'untrusted-did'
-  );
-  counts.quorumSecurity += 1;
-
-  // Cross-gate DID handle spoofing without resolveActorDids: execKey (valid DID owner on stage-2)
-  // signs claiming approverId:'bob' on stage-1 -> MUST NOT satisfy stage-1!
-  const crossGateSpoof = await signApprovalAttestation(
-    {
-      approverId: 'bob',
-      contentDigest: target.contentDigest,
-      documentId: target.documentId,
-      epoch: 7,
-      frontiers: [op1, op2],
-      gateId: 'legal-gate',
-      id: 'att-cross-gate',
-      meaning: 'approved',
-      policyDigest: seqPolicyDigest,
-      signedAt: 1000,
-      stageId: 'stage-1-legal',
-      targetId: target.id,
-      verdict: 'approve',
-    },
-    execKey
-  );
-  const spoofEval = await evaluateSignedQuorum({
-    attestations: [crossGateSpoof],
-    nowMs: 2000,
-    policy: seqPolicy,
-    target,
-  });
-  assert.equal(spoofEval.stages[1].satisfied, false);
-  counts.quorumSecurity += 1;
-
-  // Tampered verdict / cross-document replay fail signature verification
-  const validBob = await signApprovalAttestation(
-    {
-      approverId: 'bob',
-      contentDigest: target.contentDigest,
-      documentId: target.documentId,
-      epoch: 7,
-      frontiers: [op1, op2],
-      gateId: 'legal-gate',
-      id: 'att-bob-1',
-      meaning: 'approved',
-      policyDigest: seqPolicyDigest,
-      signedAt: 1500,
-      stageId: 'stage-1-legal',
-      targetId: target.id,
-      verdict: 'approve',
-    },
-    bobKey
-  );
-  assert.equal(await verifyApprovalAttestation(validBob), 'valid');
-  assert.equal(
-    await verifyApprovalAttestation({ ...validBob, documentId: 'doc-other' }),
-    'invalid'
-  );
-  assert.equal(
-    await verifyApprovalAttestation({
-      ...validBob,
-      verdict: 'request-changes',
-    }),
-    'invalid'
-  );
-  counts.quorumSecurity += 1;
-
-  // Out-of-order pre-signed Stage 2 (missing priorStageDigest or signedAt < stage1.satisfiedAt) rejected!
-  const preSignedExec = await signApprovalAttestation(
-    {
-      approverId: 'exec',
-      contentDigest: target.contentDigest,
-      documentId: target.documentId,
-      epoch: 7,
-      frontiers: [op1, op2],
-      gateId: 'exec-gate',
-      id: 'att-exec-early',
-      policyDigest: seqPolicyDigest,
-      // Signed before Bob's 1500
-      signedAt: 1000,
-      stageId: 'stage-2-exec',
-      targetId: target.id,
-      verdict: 'approve',
-    },
-    execKey
-  );
-
-  const stage1Eval = await evaluateSignedQuorum({
-    attestations: [validBob, preSignedExec],
-    nowMs: 2000,
-    policy: seqPolicy,
-    resolveActorDids: (id) =>
-      id === 'bob' ? [bobKey.did] : id === 'exec' ? [execKey.did] : [],
-    target,
-  });
-  assert.equal(stage1Eval.stages[0].status, 'skipped');
-  assert.equal(stage1Eval.stages[1].satisfied, true);
-  assert.equal(stage1Eval.stages[2].satisfied, false);
-  assert.equal(stage1Eval.outOfOrderAttestations.length, 1);
-  assert.equal(stage1Eval.satisfied, false);
-  counts.quorumSecurity += 1;
-
-  // Properly chained Stage 2 pinning priorStageDigest & signedAt >= 1500 satisfies full sequential quorum!
-  const expectedStage1Digest = computeStageSatisfactionDigest(['att-bob-1']);
-  assert.equal(stage1Eval.stages[1].satisfactionDigest, expectedStage1Digest);
-  const chainedExec = await signApprovalAttestation(
-    {
-      approverId: 'exec',
-      contentDigest: target.contentDigest,
-      documentId: target.documentId,
-      epoch: 7,
-      frontiers: [op1, op2],
-      gateId: 'exec-gate',
-      id: 'att-exec-chained',
-      policyDigest: seqPolicyDigest,
-      priorStageDigest: expectedStage1Digest,
-      signedAt: 1600,
-      stageId: 'stage-2-exec',
-      targetId: target.id,
-      verdict: 'approve',
-    },
-    execKey
-  );
-  const fullEval = await evaluateSignedQuorum({
-    attestations: [validBob, chainedExec],
-    nowMs: 2000,
-    policy: seqPolicy,
-    resolveActorDids: (id) =>
-      id === 'bob' ? [bobKey.did] : id === 'exec' ? [execKey.did] : [],
-    target,
-  });
-  assert.equal(fullEval.satisfied, true);
-  assert.equal(fullEval.status, 'approved');
-  counts.quorumSecurity += 1;
-
-  // 5b. Kuhn maximum bipartite matching (proves legacy Math.min overcounting is fixed!)
-  const bipartitePolicy: ApprovalPolicy = {
-    stages: [
-      {
-        gates: [
-          {
-            allowSingleActorMultiRole: false,
-            id: 'multi-role',
-            owners: ['@a', '@b', '@c'],
-            threshold: 3,
-          },
-        ],
-        id: 's1',
-      },
-    ],
-  };
-  const bpDigest = computeApprovalPolicyDigest(bipartitePolicy);
-  const bpTarget: ApprovalTarget = {
-    contentDigest: 'd1',
-    documentId: 'doc-bp',
-    id: 't-bp',
-  };
-  // Alice holds @a,@b,@c; Bob holds @a; Carol holds @a -> 3 actors, 3 covered slots,
-  // but max 1-to-1 matching is ONLY 2 (Alice can cover at most ONE of @b/@c!).
-  const bpEval = evaluateQuorum({
-    attestations: [
-      {
-        approverId: 'alice',
-        approverPrincipals: ['@a', '@b', '@c'],
-        contentDigest: 'd1',
-        documentId: 'doc-bp',
-        id: 'bp-1',
-        policyDigest: bpDigest,
-        signedAt: 10,
-        targetId: 't-bp',
-        verdict: 'approve',
-      },
-      {
-        approverId: 'bob',
-        approverPrincipals: ['@a'],
-        contentDigest: 'd1',
-        documentId: 'doc-bp',
-        id: 'bp-2',
-        policyDigest: bpDigest,
-        signedAt: 11,
-        targetId: 't-bp',
-        verdict: 'approve',
-      },
-      {
-        approverId: 'carol',
-        approverPrincipals: ['@a'],
-        contentDigest: 'd1',
-        documentId: 'doc-bp',
-        id: 'bp-3',
-        policyDigest: bpDigest,
-        signedAt: 12,
-        targetId: 't-bp',
-        verdict: 'approve',
-      },
-    ],
-    nowMs: 100,
-    policy: bipartitePolicy,
-    target: bpTarget,
-  });
-  assert.equal(bpEval.satisfied, false);
-  assert.equal(bpEval.stages[0].gates[0].effectiveApprovals, 2);
-  assert.equal(bpEval.stages[0].gates[0].remainingApprovals, 1);
-  counts.quorumSecurity += 1;
-
-  // 5c. Persistent request-changes veto across content edits + equal-signedAt tie-break + dismissal
-  const vetoPolicy: ApprovalPolicy = {
-    stages: [
-      {
-        gates: [{ id: 'g1', owners: ['bob', 'carol'], threshold: 1 }],
-        id: 's1',
-      },
-    ],
-  };
-  const vetoDigest = computeApprovalPolicyDigest(vetoPolicy);
-  const vetoAtts = [
-    {
-      approverId: 'bob',
-      contentDigest: 'v1',
-      documentId: 'doc-v',
-      id: 'v-req',
-      policyDigest: vetoDigest,
-      signedAt: 100,
-      targetId: 't-v',
-      verdict: 'request-changes' as const,
-    },
-    {
-      approverId: 'carol',
-      contentDigest: 'v2',
-      documentId: 'doc-v',
-      id: 'v-app',
-      policyDigest: vetoDigest,
-      signedAt: 110,
-      targetId: 't-v',
-      verdict: 'approve' as const,
-    },
-  ];
-  // Even after contentDigest moves from 'v1' to 'v2', bob's request-changes veto STILL blocks!
-  const vetoedEval = evaluateQuorum({
-    attestations: vetoAtts,
-    nowMs: 200,
-    policy: vetoPolicy,
-    target: { contentDigest: 'v2', documentId: 'doc-v', id: 't-v' },
-  });
-  assert.equal(vetoedEval.satisfied, false);
-  assert.equal(vetoedEval.status, 'changes-requested');
-
-  // Dismissing the veto allows Carol's v2 approval to satisfy quorum
-  const dismissedVetoEval = evaluateQuorum({
-    attestations: vetoAtts,
-    dismissedIds: ['v-req'],
-    nowMs: 200,
-    policy: vetoPolicy,
-    target: { contentDigest: 'v2', documentId: 'doc-v', id: 't-v' },
-  });
-  assert.equal(dismissedVetoEval.satisfied, true);
-  assert.equal(dismissedVetoEval.status, 'approved');
-  counts.quorumSecurity += 1;
-
-  // 5d. Unsatisfiable threshold (> owners.length), unowned gate, and malformed frontiers fail closed without throwing
-  const badPolicy: ApprovalPolicy = {
-    stages: [
-      {
-        gates: [{ id: 'g-unsat', owners: ['bob'], threshold: 2 }],
-        id: 's1',
-      },
-    ],
-  };
-  const unsatEval = evaluateQuorum({
-    attestations: [],
-    nowMs: 100,
-    policy: badPolicy,
-    target: {
-      contentDigest: 'v1',
-      documentId: 'd',
-      frontiers: [op1],
-      id: 't',
-    },
-  });
-  assert.equal(unsatEval.satisfied, false);
-  assert.equal(unsatEval.status, 'unsatisfiable');
-
-  const malformedFrontierEval = evaluateQuorum({
-    attestations: [
-      {
-        approverId: 'bob',
-        contentDigest: 'v1',
-        documentId: 'd',
-        frontiers: [{ counter: -1, peer: '__proto__' }] as never,
-        id: 'bad-f',
-        policyDigest: computeApprovalPolicyDigest(vetoPolicy),
-        signedAt: 10,
-        targetId: 't',
-        verdict: 'approve',
-      },
-    ],
-    nowMs: 100,
-    policy: vetoPolicy,
-    target: {
-      contentDigest: 'v1',
-      documentId: 'd',
-      frontiers: [op1],
-      id: 't',
-    },
-  });
-  assert.equal(malformedFrontierEval.satisfied, false);
-  assert.equal(malformedFrontierEval.staleAttestations.length, 1);
-  assert.equal(matchSubtreePattern('/clauses/a/b', '/clauses/**'), true);
-  assert.equal(matchSubtreePattern('/appendix/a', '/clauses/**'), false);
-  assert.equal(APPROVAL_ATTESTATION_DOMAIN, 'authored:approval-attestation:v1');
-  counts.quorumSecurity += 1;
-};
-
-// 6. Calibration & Reachability Witnesses
+// 4. Calibration & Reachability Witnesses
 const verifyCalibrationsAndReach = () => {
-  assertCalibration('forged-sync-signed-gate', 'CR-QUORUM-LAW', () => {
-    const res = evaluateQuorum({
-      attestations: [],
-      policy: {
-        stages: [
-          {
-            gates: [
-              {
-                id: 'g',
-                owners: ['bob'],
-                requireSignatures: true,
-                threshold: 1,
-              },
-            ],
-            id: 's',
-          },
-        ],
-      },
-      target: { contentDigest: 'h', documentId: 'd', id: 't' },
+  assertCalibration('dual-accept-blocks-conflict', 'CR-CONFLICT-LAW', () => {
+    const editor = makeEditor(
+      [
+        {
+          children: [
+            {
+              authored: [
+                { at: 1, author: 'alice', change: 'alice:1', kind: 'delete' },
+                { at: 2, author: 'bob', change: 'bob:1', kind: 'delete' },
+              ],
+              text: 'old',
+            },
+            {
+              authored: [
+                { at: 1, author: 'alice', change: 'alice:1', kind: 'insert' },
+              ],
+              text: 'A',
+            },
+            {
+              authored: [
+                { at: 2, author: 'bob', change: 'bob:1', kind: 'insert' },
+              ],
+              text: 'B',
+            },
+          ],
+          id: 'p1',
+          type: 'paragraph',
+        },
+      ],
+      { current: 'reviewer' }
+    );
+    const alice = editor.read.authored.change('alice:1');
+    const bob = editor.read.authored.change('bob:1');
+    assert.ok(alice && bob);
+    const res = editor.update.authored.decide({
+      action: 'accept',
+      changes: [alice, bob],
     });
-    if (!res.satisfied) throw new Error('CR-QUORUM-LAW: fail-closed verified');
-  });
-  counts.calibration += 1;
-
-  assertCalibration('unsatisfiable-threshold-clamp', 'CR-THRESHOLD-LAW', () => {
-    const res = evaluateQuorum({
-      attestations: [],
-      policy: {
-        stages: [
-          {
-            gates: [{ id: 'g', owners: ['bob'], threshold: 3 }],
-            id: 's',
-          },
-        ],
-      },
-      target: { contentDigest: 'h', documentId: 'd', id: 't' },
-    });
-    if (res.status === 'unsatisfiable') {
-      throw new Error('CR-THRESHOLD-LAW: no silent clamping');
+    if (res?.status === 'blocked') {
+      throw new Error('CR-CONFLICT-LAW: dual-accept blocked verified');
     }
   });
   counts.calibration += 1;
@@ -1351,16 +654,12 @@ const verifyCalibrationsAndReach = () => {
   assertReached('conflict-algebra-reached', counts.conflictAlgebra >= 7);
   assertReached('standing-moves-reached', counts.standingMoves >= 4);
   assertReached('conflict-hunks-reached', counts.conflictHunks >= 3);
-  assertReached('change-requests-reached', counts.changeRequests >= 6);
-  assertReached('quorum-security-reached', counts.quorumSecurity >= 7);
 };
 
 const started = performance.now();
 verifyConflictAlgebra();
 verifyStandingEditingMoves();
 await verifyConflictHunks();
-await verifyChangeRequests();
-await verifyQuorumSecurity();
 verifyCalibrationsAndReach();
 
 const seconds = Number(((performance.now() - started) / 1000).toFixed(2));

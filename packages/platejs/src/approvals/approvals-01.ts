@@ -88,12 +88,14 @@ export type ApprovalSignatureMeaning =
 export type SectionApprovalRecord = Readonly<{
   approvalId: string;
   approver: string;
+  approverDid?: string;
   approverPrincipals?: readonly string[];
   codeownersSha256: string;
   comment?: string;
   contentSha256: string;
   dismissedAt?: number;
   dismissedReason?: string;
+  documentId?: string;
   epoch?: string;
   hashVersion: number;
   matchedPattern: string | null;
@@ -102,6 +104,7 @@ export type SectionApprovalRecord = Readonly<{
   reauthenticatedAt?: number;
   sectionId: string;
   sectionPath: string;
+  signature?: string;
   signedAt: number;
   status?: 'active' | 'dismissed';
 }>;
@@ -215,6 +218,8 @@ export type EvaluateGovernanceInput = Readonly<{
   disallowUngovernedRoots?: boolean;
   dismissedApprovalIds?: ReadonlySet<string> | readonly string[];
   document: ApprovalDocumentInput;
+  /** Optional document ID bound into signed approval records when `requireSignatures` is true. */
+  documentId?: string;
   expectedEpoch?: string;
   expiringSoonMs?: number;
   hashOptions?: ApprovalContentHashOptions;
@@ -225,7 +230,11 @@ export type EvaluateGovernanceInput = Readonly<{
   requireFreshVerification?: boolean;
   requireNoPendingSuggestions?: boolean;
   requireReadConfirmations?: boolean;
+  /** Require `#30` `did:key` Ed25519 verification and ignore self-asserted `approverPrincipals`. */
+  requireSignatures?: boolean;
   requiredReaders?: readonly string[];
+  /** Resolves trusted `#30` `did:key`s authorized for an actor handle when `requireSignatures` is true. */
+  resolveActorDids?: (actor: string) => readonly string[];
   resolveActorPrincipals?: (actor: string) => readonly string[];
   rules: string | readonly CodeownerRule[];
   sectionEditors?: Readonly<Record<string, readonly string[]>>;

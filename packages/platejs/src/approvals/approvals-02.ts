@@ -27,6 +27,10 @@ import {
   stripEphemeralGovernanceProps,
   type VerificationFreshnessStatus,
 } from './approvals-01';
+import {
+  isValidApprovalDidKey,
+  verifySectionApproval,
+} from './approvals-signature';
 
 /** Computes the canonical SHA-256 digest covering all blocks and referenced child roots inside one approval section. */
 export async function computeSectionContentSha256(
@@ -106,10 +110,11 @@ export async function computeDocumentContentSha256(
   return sha256HexString(canonicalJsonString(payload));
 }
 
-/** Trims and normalizes a CODEOWNERS principal token so `@user` and `@team` identifiers compare consistently. */
+/** Trims and normalizes a CODEOWNERS principal token so `@user`, `@team`, and `did:key:` identifiers compare consistently. */
 export function normalizeCodeownerToken(token: string): string {
   const trimmed = token.trim();
   if (!trimmed) return '';
+  if (trimmed.startsWith('did:key:')) return trimmed;
 
   return trimmed.startsWith('@') ? trimmed : `@${trimmed}`;
 }
@@ -153,7 +158,7 @@ export function parseCodeowners(source: string): readonly CodeownerRule[] {
           rawQ === 'all' || rawQ === 'any' ? rawQ : Number.parseInt(rawQ, 10);
         continue;
       }
-      if (isIdSelector && !tok.startsWith('@')) {
+      if (isIdSelector && !tok.startsWith('@') && !tok.startsWith('did:key:')) {
         isCommentLine = true;
         break;
       }
@@ -396,6 +401,40 @@ export function collectDocumentPendingProposers(
   return proposers;
 }
 
+const maxBipartiteMatching = (
+  actorSlots: ReadonlyMap<string, readonly number[]>,
+  slotCount: number
+): number => {
+  if (actorSlots.size === 0 || slotCount === 0) return 0;
+
+  const matchedActorBySlot = new Array<string | null>(slotCount).fill(null);
+
+  const tryAugment = (actor: string, visitedSlots: Uint8Array): boolean => {
+    const slots = actorSlots.get(actor);
+    if (!slots) return false;
+    for (const slot of slots) {
+      if (visitedSlots[slot] === 1) continue;
+      visitedSlots[slot] = 1;
+      const occupant = matchedActorBySlot[slot];
+      if (occupant === null || tryAugment(occupant, visitedSlots)) {
+        matchedActorBySlot[slot] = actor;
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  let matched = 0;
+
+  for (const actor of actorSlots.keys()) {
+    const visited = new Uint8Array(slotCount);
+    if (tryAugment(actor, visited)) matched += 1;
+  }
+
+  return matched;
+};
+
 /** Evaluates all sections, CODEOWNERS quorums, verification freshness, read confirmations, and spec-gate blockers for a document. */
 export async function evaluateDocumentGovernance(
   input: EvaluateGovernanceInput
@@ -459,11 +498,43 @@ export async function evaluateDocumentGovernance(
 
     const matchedOwnerSlots = new Set<string>();
     const activeApproverSet = new Set<string>();
+    const actorToSlotIndices = new Map<string, Set<number>>();
+    const requireSignatures = input.requireSignatures === true;
+    const ownerDids = new Set(
+      resolved.owners.filter((owner) => isValidApprovalDidKey(owner))
+    );
+    const normalizedOwners = resolved.owners.map(normalizeCodeownerToken);
 
     for (const rec of sectionApprovals) {
       if (rec.status === 'dismissed' || dismissedIds.has(rec.approvalId)) {
         dismissedApprovals.push(rec);
         continue;
+      }
+
+      if (requireSignatures) {
+        const trustedDids = input.resolveActorDids?.(rec.approver);
+        let sigValid = false;
+
+        if (trustedDids !== undefined) {
+          sigValid =
+            (await verifySectionApproval(rec, {
+              expectedDocumentId: input.documentId,
+              trustedDids,
+            })) === 'valid';
+        } else if (
+          isValidApprovalDidKey(rec.approverDid) &&
+          ownerDids.has(rec.approverDid)
+        ) {
+          sigValid =
+            (await verifySectionApproval(rec, {
+              expectedDocumentId: input.documentId,
+            })) === 'valid';
+        }
+
+        if (!sigValid) {
+          staleApprovals.push(rec);
+          continue;
+        }
       }
 
       const epochMatches =
@@ -486,41 +557,95 @@ export async function evaluateDocumentGovernance(
         continue;
       }
 
-      if (editorsForSection.has(rec.approver)) {
+      if (
+        editorsForSection.has(rec.approver) ||
+        (rec.approverDid !== undefined &&
+          editorsForSection.has(rec.approverDid))
+      ) {
         continue;
       }
 
-      const recordPrincipalResolver = (actor: string): readonly string[] => {
-        const out = new Set<string>();
-        if (input.resolveActorPrincipals) {
-          for (const p of input.resolveActorPrincipals(actor)) out.add(p);
-        }
-        if (actor === rec.approver && rec.approverPrincipals) {
-          for (const p of rec.approverPrincipals) out.add(p);
-        }
+      // Signed governance never trusts self-asserted `rec.approverPrincipals`:
+      // owner membership comes strictly from verified `approverDid` and
+      // caller-supplied `resolveActorPrincipals` (when `resolveActorDids` bound `approver`).
+      const restrictToVerifiedDid =
+        requireSignatures && input.resolveActorDids === undefined;
+      let matchedOwners: readonly string[];
 
-        return [...out];
-      };
-      const matchedOwners = actorMatchesOwners(
-        rec.approver,
-        resolved.owners,
-        recordPrincipalResolver
-      );
+      if (restrictToVerifiedDid) {
+        matchedOwners = rec.approverDid
+          ? resolved.owners.filter(
+              (owner) => normalizeCodeownerToken(owner) === rec.approverDid
+            )
+          : [];
+      } else {
+        const recordPrincipalResolver = (actor: string): readonly string[] => {
+          const out = new Set<string>();
+          if (rec.approverDid) out.add(rec.approverDid);
+          if (input.resolveActorPrincipals) {
+            for (const p of input.resolveActorPrincipals(actor)) out.add(p);
+          }
+          if (
+            !requireSignatures &&
+            actor === rec.approver &&
+            rec.approverPrincipals
+          ) {
+            for (const p of rec.approverPrincipals) out.add(p);
+          }
+
+          return [...out];
+        };
+
+        matchedOwners = actorMatchesOwners(
+          rec.approver,
+          resolved.owners,
+          recordPrincipalResolver
+        );
+      }
+
       if (matchedOwners.length === 0) {
         staleApprovals.push(rec);
         continue;
       }
 
+      const actorKey =
+        restrictToVerifiedDid && rec.approverDid
+          ? rec.approverDid
+          : rec.approver;
+
       activeApprovals.push(rec);
-      activeApproverSet.add(rec.approver);
+      activeApproverSet.add(actorKey);
+      let slotSet = actorToSlotIndices.get(actorKey);
+      if (!slotSet) {
+        slotSet = new Set();
+        actorToSlotIndices.set(actorKey, slotSet);
+      }
       for (const owner of matchedOwners) {
         matchedOwnerSlots.add(owner);
+        const normOwner = normalizeCodeownerToken(owner);
+        for (
+          let ownerIdx = 0;
+          ownerIdx < normalizedOwners.length;
+          ownerIdx += 1
+        ) {
+          if (normalizedOwners[ownerIdx] === normOwner) {
+            slotSet.add(ownerIdx);
+          }
+        }
       }
     }
 
     const effectiveApproverCount = allowSingleActorMultiRole
       ? matchedOwnerSlots.size
-      : Math.min(activeApproverSet.size, matchedOwnerSlots.size);
+      : maxBipartiteMatching(
+          new Map(
+            [...actorToSlotIndices.entries()].map(([actor, slots]) => [
+              actor,
+              [...slots],
+            ])
+          ),
+          resolved.owners.length
+        );
 
     const missingOwners = resolved.owners.filter(
       (owner) => !matchedOwnerSlots.has(owner)

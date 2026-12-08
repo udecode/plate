@@ -71,13 +71,11 @@ export const mergeRegionText = <V extends Value = Value>(
   const parts: string[] = [];
 
   for (const region of regions) {
-    const { content } = region.content as unknown as {
-      content?: readonly JsonNode[];
-    };
+    const { content } = region.content;
     if (!Array.isArray(content)) continue;
     const regionParts: string[] = [];
     for (const node of content) {
-      collectNodeText(node, regionParts);
+      collectNodeText(node as JsonNode, regionParts);
     }
     const text = regionParts.join('');
     if (text.length > 0) parts.push(text);
@@ -91,12 +89,10 @@ const collectRegionBlockIds = <V extends Value>(
   out: Set<string>
 ): void => {
   for (const region of regions) {
-    const { content } = region.content as unknown as {
-      content?: readonly JsonNode[];
-    };
+    const { content } = region.content;
     if (Array.isArray(content)) {
       for (const node of content) {
-        collectNodeIds(node, out);
+        collectNodeIds(node as JsonNode, out);
       }
     }
     if (region.placement.parentId !== null) {

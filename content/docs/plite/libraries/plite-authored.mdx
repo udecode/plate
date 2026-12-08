@@ -166,30 +166,6 @@ Read competing cross-author pending suggestions in document order with `editor.r
 
 Moving another author's pending insertion in Editing mode attaches an Editing-owned move record so the move stands: rejecting that author's suggestion leaves the moved content at its new position, and `read.authored.details(id).movedInEditing` / `read.authored.groupDetails(id).movedInEditing` list the moving authors.
 
-## Change requests and signed approval quorums
-
-Install `authoredChangeRequestRecords` alongside `authoredRecords` and `authored()` to track GitHub-PR-style Change Requests (`'change-requests'`) and signed approval attestations (`'change-request-approvals'`) inside the document without external infrastructure:
-
-```tsx
-import {
-  authored,
-  authoredChangeRequestRecords,
-  authoredRecords,
-  detectChangeRequestConflicts,
-  evaluateSignedChangeRequestQuorum,
-  mergeSignedChangeRequest,
-  openChangeRequest,
-  recordChangeRequestApproval,
-  signApprovalAttestation,
-} from 'plitejs/authored';
-```
-
-- `openChangeRequest` binds a non-empty list of pending change IDs (enforcing single-request ownership across open requests) and records record-stripped digests (`baseDigest`, `headDigest`, `touchedDigest`, `touchedPaths`) via `computeChangeRequestDigests`.
-- `detectChangeRequestConflicts` reports conflicts on the later open Change Request (`ownerToResolve`, `conflictsWithRequestId`, `conflictingChangeIds`, `partnerChangeIds`) so the later author resolves them.
-- `mergeChangeRequest` and `mergeSignedChangeRequest` verify conflicts and (when a policy is supplied) approval quorum, decide only the request's claimed changes with `onConflict: 'block'`, and derive `'merged'` status from `authored-verdicts`.
-- `rebaseChangeRequestBranch` from `plitejs/diff` rebases a branch snapshot against current head through `merge()` and returns `'rebased'` (`PreparedDiff`), `'conflicted'` (`preview` plus semantic `ConflictHunk`s), or `'blocked'`.
-- `signApprovalAttestation`, `verifyApprovalAttestation`, `evaluateQuorum`, and `evaluateSignedQuorum` implement deterministic `#30` `did:key` Ed25519 approval quorums pinned to `documentId`, `targetId`, `contentDigest`, `policyDigest`, optional `frontiers` and `epoch`, and sequential `priorStageDigest`. Unrelated record writes do not stale a request's `touchedDigest`; editing content under the request invalidates prior approvals. Quorum evaluation enforces distinct-actor bipartite owner matching, subtree `paths` patterns, persistent `request-changes` vetoes, expiration (`expiresAt`), and Separation of Duties (`forbidSelfApproval`, `forbidLastPusherApproval`).
-
 ## Local history
 
 Use local undo and redo from `plitejs/history` for interaction history. They can reverse an authored transaction and restore its mapped selection, but they do not act as collaborative review decisions.
@@ -228,7 +204,4 @@ Install `sync` from `plitejs/sync` on every peer and install `authored` on the s
 | `api.authored.subscribeChanges(listener)` | Receive one delta for each commit that changes the review. |
 | `api.authored.subscribeRefusals(listener)` | Receive each proposal write or view switch the editor refused. |
 | `authoredRecords` | Schema record set definitions used by `authored()` for review contexts, events, verdicts, and metadata. |
-| `authoredChangeRequestRecords` | Opt-in mutable record set definitions for serverless Change Requests (`'change-requests'`) and approval attestations (`'change-request-approvals'`). |
-| `openChangeRequest` / `mergeChangeRequest` / `mergeSignedChangeRequest` | Open, inspect, conflict-check (`detectChangeRequestConflicts`), and merge Change Requests (use `rebaseChangeRequestBranch` from `plitejs/diff` for branch rebases). |
-| `evaluateQuorum` / `evaluateSignedQuorum` / `signApprovalAttestation` | Evaluate and verify `#30` `did:key` Ed25519 content-hash and frontier-pinned multi-stage approval quorums. |
 | `isAuthoredRefusal(value)` | Type guard identifying an `AuthoredRefusal` from `editor.update.result()` or `subscribeRefusals`. |

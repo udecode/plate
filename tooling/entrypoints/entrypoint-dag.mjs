@@ -722,7 +722,7 @@ export const entrypointDags = {
   },
   plitejs: {
     entrypoints: {
-      authored: headless(directory('authored', ['root', 'diff', 'sync-wire'])),
+      authored: headless(directory('authored', ['root', 'diff'])),
       calc: headless(directory('calc', [])),
       compiler: headless(directory('compiler', ['root'])),
       diagnostics: headless(directory('diagnostics', ['root'])),
