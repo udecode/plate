@@ -49,6 +49,7 @@ import {
   mountOrUpdateTextStructuralPortal,
   type NativeReactIslandRecord,
   reconcileElementTextFlow,
+  reconcileExistingReactIsland,
   resolveTextStructuralPortalKeys,
   updateBlockFlowTextLeafRecord,
 } from './editable-block-flow-islands';
@@ -463,68 +464,74 @@ export const createBlockFlowReconciler = (ctx: BlockFlowReconcilerContext) => {
     return true;
   };
 
-  const reconcileSingleRecord = ({
-    appendReplacementToContainer = false,
-    child,
-    childKey,
-    childPath,
-    contentHost,
-    curRenderRevision,
-    forceCheckSchema,
-    forceIsland = false,
-    forceKeys,
-    isForced,
-    isHeldDetached = false,
-    isLast,
-    isRootLevel,
-    isSingleChild,
-    lease,
-    parentElement,
-    prevRec,
-    snapshotIndex,
-  }: Readonly<{
-    appendReplacementToContainer?: boolean;
-    child: Descendant;
-    childKey: NodeKey;
-    childPath: Path;
-    contentHost: HTMLElement;
-    curRenderRevision: number;
-    forceCheckSchema: boolean;
-    forceIsland?: boolean;
-    forceKeys: ReadonlySet<NodeKey> | null;
-    isForced: boolean;
-    isHeldDetached?: boolean;
-    isLast: boolean;
-    isRootLevel: boolean;
-    isSingleChild: boolean;
-    lease: EditableDOMRuntime['compositionLease'] | undefined;
-    parentElement: NativeElementRecord | null;
-    prevRec: NativeChildRecord | undefined;
-    snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
-  }>): NativeChildRecord | null => {
+  const reconcileSingleRecord = (
+    input: Readonly<{
+      appendReplacementToContainer?: boolean;
+      child: Descendant;
+      childKey: NodeKey;
+      childPath: Path;
+      contentHost: HTMLElement;
+      curRenderRevision: number;
+      forceCheckSchema: boolean;
+      forceIsland?: boolean;
+      forceKeys: ReadonlySet<NodeKey> | null;
+      isForced: boolean;
+      isHeldDetached?: boolean;
+      isLast: boolean;
+      isRootLevel: boolean;
+      isSingleChild: boolean;
+      lease: EditableDOMRuntime['compositionLease'] | undefined;
+      parentElement: NativeElementRecord | null;
+      prevRec: NativeChildRecord | undefined;
+      snapshotIndex: Readonly<{ keyAt: (p: Path) => NodeKey | null }>;
+    }>
+  ): NativeChildRecord | null => {
+    const {
+      appendReplacementToContainer = false,
+      child,
+      childKey,
+      childPath,
+      contentHost,
+      curRenderRevision,
+      forceCheckSchema,
+      forceIsland = false,
+      forceKeys,
+      isForced,
+      isHeldDetached = false,
+      isLast,
+      isRootLevel,
+      isSingleChild,
+      lease,
+      parentElement,
+      prevRec,
+      snapshotIndex,
+    } = input;
     const canIslandHere =
       canUseReactIslands && (isRootLevel || parentElement !== null);
 
     if (prevRec?.kind === 'react-island') {
-      const prevType = !isTextDescendant(prevRec.node)
-        ? prevRec.node.type
-        : undefined;
-      const nextType = !isTextDescendant(child) ? child.type : undefined;
-      const sameParent = prevRec.parentElement === parentElement;
-
-      if (
-        sameParent &&
-        (forceIsland || (!forceCheckSchema && prevType === nextType))
-      ) {
-        prevRec.node = child;
-        prevRec.isLast = isLast;
-        prevRec.isSingleChild = isSingleChild;
-        prevRec.ownRenderRevision = curRenderRevision;
-
-        return prevRec;
-      }
-      unbindSubtree(prevRec);
-    } else if (prevRec) {
+      return reconcileExistingReactIsland(
+        islandRecordsByKey,
+        prevRec,
+        input,
+        canIslandHere,
+        () =>
+          buildRecord(
+            child,
+            childKey,
+            childPath,
+            isLast,
+            isSingleChild,
+            parentElement,
+            snapshotIndex
+          ),
+        () => {
+          needsSelectionExport = true;
+        },
+        unbindSubtree
+      );
+    }
+    if (prevRec) {
       if (forceIsland && canIslandHere) {
         unbindSubtree(prevRec);
         if (prevRec.dom.parentNode === contentHost) {

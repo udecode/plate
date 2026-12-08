@@ -1548,6 +1548,9 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
       const chipPlugin = definePlugin('chip', {
         schema: {
           elements: {
+            card: {
+              void: 'block',
+            },
             chip: {
               void: 'inline',
             },
@@ -1562,6 +1565,14 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
               { children: [{ text: '' }], type: 'chip' },
               { text: ' ' },
             ],
+            type: 'paragraph',
+          },
+          {
+            children: [{ text: '' }],
+            type: 'card',
+          },
+          {
+            children: [{ text: 'Tail' }],
             type: 'paragraph',
           },
         ],
@@ -1634,6 +1645,75 @@ const cases: ReadonlyArray<{ id: string; run: () => Promise<void> | void }> = [
           p0.querySelector('[data-editor-void="true"]'),
           'Expected nested inline island chip to mount inside paragraph 0'
         );
+
+        const assertIslandDOMOrder = (phase: string) => {
+          const p0Children = [...p0.children].map((el) => ({
+            node: el.getAttribute('data-editor-node'),
+            text: el.textContent,
+            void: el.getAttribute('data-editor-void'),
+          }));
+
+          assert.equal(
+            p0Children.length,
+            3,
+            `Expected 3 DOM children in paragraph 0 (${phase})`
+          );
+          assert.equal(
+            p0Children[0].node,
+            'text',
+            `Expected leading text before nested island (${phase})`
+          );
+          assert.equal(
+            p0Children[1].void,
+            'true',
+            `Expected nested inline island at index 1 (${phase})`
+          );
+          assert.equal(
+            p0Children[2].node,
+            'text',
+            `Expected trailing text after nested island (${phase})`
+          );
+
+          const rootBlocks = [...editable.children].filter(
+            (el) => el.getAttribute('data-editor-node') === 'element'
+          );
+
+          assert.equal(
+            rootBlocks.length,
+            3,
+            `Expected 3 root blocks (${phase})`
+          );
+          assert.equal(
+            rootBlocks[0],
+            p0,
+            `Expected paragraph 0 to stay before root island (${phase})`
+          );
+          assert.equal(
+            rootBlocks[1].getAttribute('data-editor-void'),
+            'true',
+            `Expected root block island to stay at index 1 (${phase})`
+          );
+          assert.equal(
+            rootBlocks[2].textContent,
+            'Tail',
+            `Expected tail paragraph to stay after root island (${phase})`
+          );
+        };
+
+        assertIslandDOMOrder('initial mount');
+
+        // 0. Schema recheck (readOnly toggle) must preserve nested & root island DOM order.
+        await act(async () => {
+          setEditorReadOnly(editor, true);
+          await Promise.resolve();
+        });
+        assertIslandDOMOrder('after readOnly=true');
+
+        await act(async () => {
+          setEditorReadOnly(editor, false);
+          await Promise.resolve();
+        });
+        assertIslandDOMOrder('after readOnly=false');
 
         // 1. Nested inline island -> text structural portal -> nested inline island.
         await act(async () => {

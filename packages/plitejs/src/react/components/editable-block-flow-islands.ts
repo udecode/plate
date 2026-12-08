@@ -336,6 +336,95 @@ export const createReactIslandRecord = (
   return rec;
 };
 
+const updateReactIslandRecord = (
+  rec: NativeReactIslandRecord,
+  input: Readonly<{
+    child: Descendant;
+    curRenderRevision: number;
+    isLast: boolean;
+    isSingleChild: boolean;
+  }>
+): NativeReactIslandRecord => {
+  rec.node = input.child;
+  rec.isLast = input.isLast;
+  rec.isSingleChild = input.isSingleChild;
+  rec.ownRenderRevision = input.curRenderRevision;
+
+  return rec;
+};
+
+export const reconcileExistingReactIsland = (
+  islandRecordsByKey: Map<NodeKey, NativeReactIslandRecord>,
+  prevRec: NativeReactIslandRecord,
+  input: Readonly<{
+    appendReplacementToContainer?: boolean;
+    child: Descendant;
+    childKey: NodeKey;
+    contentHost: HTMLElement;
+    curRenderRevision: number;
+    forceCheckSchema: boolean;
+    forceIsland?: boolean;
+    isLast: boolean;
+    isSingleChild: boolean;
+    parentElement: NativeElementRecord | null;
+  }>,
+  canIslandHere: boolean,
+  buildNative: () => NativeElementRecord | NativeTextLeafRecord | null,
+  markNeedsSelectionExport: () => void,
+  unbindSubtree: (rec: NativeChildRecord) => void
+): NativeChildRecord | null => {
+  const forceIsland = input.forceIsland ?? false;
+  const sameParent = prevRec.parentElement === input.parentElement;
+  const sameType =
+    (!isTextDescendant(prevRec.node) ? prevRec.node.type : undefined) ===
+    (!isTextDescendant(input.child) ? input.child.type : undefined);
+
+  if (sameParent && (forceIsland || (!input.forceCheckSchema && sameType))) {
+    return updateReactIslandRecord(prevRec, input);
+  }
+
+  const built = forceIsland ? null : buildNative();
+
+  if (built) {
+    unbindSubtree(prevRec);
+    if (input.appendReplacementToContainer) {
+      markDOMSyncMutationTarget(input.contentHost, 'childList');
+      input.contentHost.appendChild(built.dom);
+    }
+
+    return built;
+  }
+
+  if (!canIslandHere) {
+    unbindSubtree(prevRec);
+
+    return null;
+  }
+
+  // Keep the live island record and resolved DOM handle across schema rechecks
+  // so sibling alignment does not skip it as unresolved.
+  if (
+    sameParent &&
+    sameType &&
+    islandRecordsByKey.get(input.childKey) === prevRec
+  ) {
+    return updateReactIslandRecord(prevRec, input);
+  }
+
+  unbindSubtree(prevRec);
+  markNeedsSelectionExport();
+
+  return createReactIslandRecord(
+    islandRecordsByKey,
+    input.child,
+    input.childKey,
+    input.isLast,
+    input.isSingleChild,
+    input.curRenderRevision,
+    input.parentElement
+  );
+};
+
 export const collectNestedIslandPortals = (
   islandRecordsByKey: ReadonlyMap<NodeKey, NativeReactIslandRecord>,
   prev: readonly NestedIslandPortalEntry[]
