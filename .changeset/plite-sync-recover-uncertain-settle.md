@@ -2,4 +2,4 @@
 'plitejs': patch
 ---
 
-Fix `SyncServer` catching up connected peers after uncertain server-turn `storage.settle` failures
+Fix `SyncServer` reconciling connected peers after uncertain storage writes, epoch resets, and concurrent write conflicts

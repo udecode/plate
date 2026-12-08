@@ -3,6 +3,7 @@ import {
   createEditor,
   defineLens,
   definePlugin,
+  type DocumentChangeJson,
   property,
   schema,
 } from '../src/index';
@@ -20,6 +21,12 @@ import {
   verifyKeyEpochGraph,
 } from '../src/sync/local/index';
 import { createSyncServer, memoryStorage } from '../src/sync/server/index';
+import {
+  digestOf,
+  SYNC_PROTOCOL,
+  type SyncServerMessage,
+  schemaFingerprintOf,
+} from '../src/sync/wire/protocol';
 import { createSimRng } from '../src/testing/index';
 import {
   convergenceOracle,
@@ -838,6 +845,226 @@ const runVirtualClockAndStorageFaultLaw = async (seed: number) => {
       syncReadFailed = true;
     }
     assertReached('sync-storage-read-fault', syncReadFailed);
+
+    // 2b. SyncServer commit-then-fail lost-reply peer convergence across peer submit, resetEpoch, and replica conflict.
+    const rawConvStorage = memoryStorage();
+    let loseNextSettle = false;
+    let loseNextReset = false;
+    const faultedConvStorage = new Proxy(rawConvStorage, {
+      get(target, prop, receiver) {
+        if (prop === 'settle') {
+          return async (
+            ...settleArgs: Parameters<typeof rawConvStorage.settle>
+          ) => {
+            const res = await target.settle(...settleArgs);
+
+            if (loseNextSettle) {
+              loseNextSettle = false;
+              throw new Error('SIM-FAULT-02: lost settle reply.');
+            }
+
+            return res;
+          };
+        }
+        if (prop === 'reset') {
+          return async (
+            ...resetArgs: Parameters<typeof rawConvStorage.reset>
+          ) => {
+            const res = await target.reset(...resetArgs);
+
+            if (loseNextReset) {
+              loseNextReset = false;
+              throw new Error('SIM-FAULT-02: lost reset reply.');
+            }
+
+            return res;
+          };
+        }
+
+        const value = Reflect.get(target, prop, receiver);
+
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const convServer = createSyncServer({
+      authorize: ({ token }) =>
+        token === 'viewer'
+          ? { access: 'read', actor: 'viewer', decide: false }
+          : { access: 'edit', actor: token, decide: true },
+      clock: network.clock,
+      editor: () => makeEditor('start'),
+      onError: () => {},
+      projectRead: (doc) => doc,
+      storage: faultedConvStorage,
+      unload: 'host',
+    });
+    const convSchema = await schemaFingerprintOf(makeEditor('start'));
+    const connectRaw = async (
+      srv: typeof convServer,
+      roomName: string,
+      token: string
+    ) => {
+      const inbox: SyncServerMessage[] = [];
+      const closed: Array<number | undefined> = [];
+      const conn = srv.connect(
+        {
+          close: (code) => closed.push(code),
+          send: (data) => {
+            if (!data.startsWith('p:')) {
+              inbox.push(JSON.parse(data) as SyncServerMessage);
+            }
+          },
+        },
+        { room: roomName, token }
+      );
+
+      await conn.receive(
+        JSON.stringify({
+          epoch: null,
+          protocol: SYNC_PROTOCOL,
+          room: roomName,
+          schema: convSchema,
+          type: 'hello',
+          version: null,
+        })
+      );
+
+      return { closed, conn, inbox };
+    };
+
+    const peerAlice = await connectRaw(convServer, 'r-conv', 'alice');
+    const peerBob = await connectRaw(convServer, 'r-conv', 'bob');
+    const peerViewer = await connectRaw(convServer, 'r-conv', 'viewer');
+
+    peerAlice.inbox.length = 0;
+    peerBob.inbox.length = 0;
+    peerViewer.inbox.length = 0;
+
+    const draftEd = makeEditor('start');
+    let peerChangeJson: DocumentChangeJson | null = null;
+    const stopRec = draftEd.subscribeCommit((commit) => {
+      peerChangeJson = commit.changes.toJSON();
+    });
+
+    draftEd.update((tx) => {
+      tx.text.insert('!', { at: { offset: 5, path: [0, 0] } });
+    });
+    stopRec();
+    draftEd.destroy();
+
+    if (!peerChangeJson) {
+      throw new Error('SIM-FAULT-02: expected recorded peer change.');
+    }
+    const peerPayload = {
+      base: 0,
+      change: peerChangeJson,
+      seq: 1,
+      writer: 'alice-sim-w',
+    };
+
+    loseNextSettle = true;
+    await peerAlice.conn.receive(
+      JSON.stringify({
+        ...peerPayload,
+        digest: await digestOf(peerPayload, network.clock),
+        type: 'submit',
+      })
+    );
+
+    const peerLostConverged =
+      peerAlice.closed[0] === 1011 &&
+      peerAlice.inbox.length === 0 &&
+      peerBob.inbox.some(
+        (m) => m.type === 'entries' && m.entries.some((e) => e.version === 1)
+      ) &&
+      peerViewer.inbox.some((m) => m.type === 'snapshot' && m.version === 1);
+
+    assertReached(
+      'sync-peer-lost-reply-bystander-converged',
+      peerLostConverged
+    );
+
+    peerBob.inbox.length = 0;
+    peerViewer.inbox.length = 0;
+    loseNextReset = true;
+    let resetThrew = false;
+
+    try {
+      await convServer.resetEpoch('r-conv');
+    } catch {
+      resetThrew = true;
+    }
+
+    const resetLostRefused =
+      resetThrew &&
+      peerBob.inbox.some((m) => m.type === 'refused' && m.reason === 'epoch') &&
+      peerViewer.inbox.some(
+        (m) => m.type === 'refused' && m.reason === 'epoch'
+      );
+
+    assertReached('sync-reset-lost-reply-epoch-refused', resetLostRefused);
+
+    // Multi-replica settle conflict still converges bystanders on the losing server.
+    const replicaStorage = memoryStorage();
+    const replicaB = createSyncServer({
+      authorize: ({ token }) => ({
+        access: 'edit',
+        actor: token,
+        decide: true,
+      }),
+      clock: network.clock,
+      editor: () => makeEditor('start'),
+      onError: () => {},
+      storage: replicaStorage,
+      unload: 'host',
+    });
+    let triggerReplicaConflict = true;
+    const replicaA = createSyncServer({
+      authorize: ({ token }) => ({
+        access: 'edit',
+        actor: token,
+        decide: true,
+      }),
+      clock: network.clock,
+      editor: () => makeEditor('start'),
+      onAdmit: async ({ room }) => {
+        if (triggerReplicaConflict) {
+          triggerReplicaConflict = false;
+          await replicaB.update(
+            room,
+            { access: 'edit', actor: 'other', decide: true },
+            (tx) => {
+              tx.text.insert('R', { at: { offset: 0, path: [0, 0] } });
+            }
+          );
+        }
+
+        return { allow: true };
+      },
+      onError: () => {},
+      storage: replicaStorage,
+      unload: 'host',
+    });
+    const replicaBob = await connectRaw(replicaA, 'r-conflict', 'bob');
+
+    replicaBob.inbox.length = 0;
+    const conflictRes = await replicaA.run(
+      'r-conflict',
+      { access: 'edit', actor: 'bot', decide: true },
+      (ed) => {
+        ed.update((tx) => {
+          tx.text.insert('L', { at: { offset: 0, path: [0, 0] } });
+        });
+      }
+    );
+
+    assertReached(
+      'sync-replica-conflict-bystander-converged',
+      !conflictRes.ok &&
+        replicaBob.inbox.some(
+          (m) => m.type === 'entries' && m.entries.some((e) => e.version === 1)
+        )
+    );
 
     // 3. noSilentLossOracle + calibration.
     const editor = makeEditor('hello world');

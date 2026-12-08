@@ -1116,13 +1116,13 @@ type Slot = {
   idle?: () => void;
   lastKnownSchema: string | null;
   name: string;
+  needsReconcile: boolean;
   observerChain: Promise<void>;
   peers: Set<Peer>;
   pendingObservers: number;
   pendingTurns: number;
   room: LoadedRoom | null;
   serverPresence: Map<string, ServerPresenceLease>;
-  settleUncertain: boolean;
   syncHookDepth: number;
 };
 
@@ -1462,6 +1462,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const slots = new Map<string, Slot>();
 
+  const withUncertainStorageWrite = async <T>(
+    slot: Slot | null,
+    fn: () => Promise<T>
+  ): Promise<T> => {
+    if (!slot) return await fn();
+
+    slot.needsReconcile = true;
+    const result = await fn();
+
+    slot.needsReconcile = false;
+
+    return result;
+  };
+
   const validateZeroRewrite = (
     candidate: JsonEditorValue,
     isSetValued: DocumentSetPropertyResolver
@@ -1554,18 +1568,22 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       // Exact schema match: backfill legacy pre-Lane-2 rooms lacking schemaIdentity.
       if (stored.schema === schema) {
         if (stored.schemaIdentity === null) {
-          const backfilled = await storage.updateSchema(name, {
-            expected: {
-              epoch: stored.epoch,
-              head: stored.head,
-              revision: stored.revision,
-            },
-            expectedSchema: stored.schema,
-            rules: SYNC_RULES,
-            schema,
-            schemaIdentity,
-            upgradeVersion: stored.upgradeVersion,
-          });
+          const backfilled = await withUncertainStorageWrite(
+            slots.get(name) ?? null,
+            () =>
+              storage.updateSchema(name, {
+                expected: {
+                  epoch: stored.epoch,
+                  head: stored.head,
+                  revision: stored.revision,
+                },
+                expectedSchema: stored.schema,
+                rules: SYNC_RULES,
+                schema,
+                schemaIdentity,
+                upgradeVersion: stored.upgradeVersion,
+              })
+          );
 
           if (!backfilled.ok) continue;
           stored = backfilled.room;
@@ -1659,29 +1677,35 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             head: stored.head,
             revision: stored.revision,
           };
-          const promoted = await storage.updateSchema(name, {
-            boundary: {
-              checkpoint: {
-                at: nowMs(),
-                document: translated,
-                version: stored.head,
-              },
-              fromSchema: resolvedFromSchema,
-              owners: seedOwnersOf(
-                roomAuthored.claimsIn(translated),
-                roomAuthored.decidedIn(translated)
-              ),
-              scopes: seedScopesOf(translated),
-              version: stored.head,
-            },
-            expected,
-            expectedSchema: stored.schema,
-            rules: SYNC_RULES,
-            schema,
-            schemaIdentity,
-            upgradeVersion:
-              stored.rules === SYNC_RULES ? stored.upgradeVersion : stored.head,
-          });
+          const promoted = await withUncertainStorageWrite(
+            slots.get(name) ?? null,
+            () =>
+              storage.updateSchema(name, {
+                boundary: {
+                  checkpoint: {
+                    at: nowMs(),
+                    document: translated,
+                    version: stored.head,
+                  },
+                  fromSchema: resolvedFromSchema,
+                  owners: seedOwnersOf(
+                    roomAuthored.claimsIn(translated),
+                    roomAuthored.decidedIn(translated)
+                  ),
+                  scopes: seedScopesOf(translated),
+                  version: stored.head,
+                },
+                expected,
+                expectedSchema: stored.schema,
+                rules: SYNC_RULES,
+                schema,
+                schemaIdentity,
+                upgradeVersion:
+                  stored.rules === SYNC_RULES
+                    ? stored.upgradeVersion
+                    : stored.head,
+              })
+          );
 
           if (!promoted.ok) continue;
 
@@ -1751,14 +1775,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           const nextDoc = documentOf(migrated);
 
           if (sameDocument(nextDoc, baseValue) && stored.rules === SYNC_RULES) {
-            const promoted = await storage.updateSchema(name, {
-              expected,
-              expectedSchema: stored.schema,
-              rules: SYNC_RULES,
-              schema,
-              schemaIdentity,
-              upgradeVersion: stored.head,
-            });
+            const promoted = await withUncertainStorageWrite(
+              slots.get(name) ?? null,
+              () =>
+                storage.updateSchema(name, {
+                  expected,
+                  expectedSchema: stored.schema,
+                  rules: SYNC_RULES,
+                  schema,
+                  schemaIdentity,
+                  upgradeVersion: stored.head,
+                })
+            );
 
             if (!promoted.ok) continue;
             const promotedRoom = makeRoom(promoted.room);
@@ -1771,25 +1799,29 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             return promotedRoom;
           }
 
-          const resetResult = await storage.reset(
-            name,
-            {
-              checkpoint: {
-                at: nowMs(),
-                document: nextDoc,
-                version: 0,
-              },
-              owners: () =>
-                seedOwnersOf(
-                  roomAuthored.claimsIn(nextDoc),
-                  roomAuthored.decidedIn(nextDoc)
-                ),
-              rules: SYNC_RULES,
-              schema,
-              schemaIdentity,
-              scopes: () => seedScopesOf(nextDoc),
-            },
-            expected
+          const resetResult = await withUncertainStorageWrite(
+            slots.get(name) ?? null,
+            () =>
+              storage.reset(
+                name,
+                {
+                  checkpoint: {
+                    at: nowMs(),
+                    document: nextDoc,
+                    version: 0,
+                  },
+                  owners: () =>
+                    seedOwnersOf(
+                      roomAuthored.claimsIn(nextDoc),
+                      roomAuthored.decidedIn(nextDoc)
+                    ),
+                  rules: SYNC_RULES,
+                  schema,
+                  schemaIdentity,
+                  scopes: () => seedScopesOf(nextDoc),
+                },
+                expected
+              )
           );
 
           if (!resetResult.ok) continue;
@@ -1811,14 +1843,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           return room;
         }
 
-        const promoted = await storage.updateSchema(name, {
-          expected,
-          expectedSchema: stored.schema,
-          rules: SYNC_RULES,
-          schema,
-          schemaIdentity,
-          upgradeVersion: stored.head,
-        });
+        const promoted = await withUncertainStorageWrite(
+          slots.get(name) ?? null,
+          () =>
+            storage.updateSchema(name, {
+              expected,
+              expectedSchema: stored.schema,
+              rules: SYNC_RULES,
+              schema,
+              schemaIdentity,
+              upgradeVersion: stored.head,
+            })
+        );
 
         if (!promoted.ok) continue;
 
@@ -1838,14 +1874,18 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         stored.rules < SYNC_RULES &&
         validateZeroRewrite(baseValue, isSetValued)
       ) {
-        const promoted = await storage.updateSchema(name, {
-          expected,
-          expectedSchema: stored.schema,
-          rules: SYNC_RULES,
-          schema,
-          schemaIdentity,
-          upgradeVersion: stored.head,
-        });
+        const promoted = await withUncertainStorageWrite(
+          slots.get(name) ?? null,
+          () =>
+            storage.updateSchema(name, {
+              expected,
+              expectedSchema: stored.schema,
+              rules: SYNC_RULES,
+              schema,
+              schemaIdentity,
+              upgradeVersion: stored.head,
+            })
+        );
 
         if (!promoted.ok) continue;
 
@@ -2162,13 +2202,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         hydratedLeases: false,
         lastKnownSchema: null,
         name,
+        needsReconcile: false,
         observerChain: Promise.resolve(),
         peers: new Set(),
         pendingObservers: 0,
         pendingTurns: 0,
         room: null,
         serverPresence: new Map(),
-        settleUncertain: false,
         syncHookDepth: 0,
       };
       slots.set(name, slot);
@@ -2347,25 +2387,38 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         });
   };
 
-  const refuseOtherEpochsForEpoch = (epoch: string, slot: Slot) => {
+  const refuseOtherEpochsForEpoch = (
+    epoch: string,
+    slot: Slot,
+    excludePeer?: Peer
+  ) => {
     const now = nowMs();
 
     for (const peer of [...slot.peers]) {
-      if (!live(peer, now)) continue;
+      if (peer === excludePeer || !live(peer, now)) continue;
       if (peer.welcomedEpoch === epoch) continue;
       peer.deliver({ epoch, reason: 'epoch', type: 'refused' });
       peer.teardown(SYNC_CLOSE.epoch, 'The room epoch changed.');
     }
   };
 
-  const refuseOtherEpochs = (room: LoadedRoom, slot: Slot) => {
-    refuseOtherEpochsForEpoch(room.epoch, slot);
+  const refuseOtherEpochs = (
+    room: LoadedRoom,
+    slot: Slot,
+    excludePeer?: Peer
+  ) => {
+    refuseOtherEpochsForEpoch(room.epoch, slot, excludePeer);
   };
 
-  const initRestoredPeers = (room: LoadedRoom, slot: Slot) => {
+  const initRestoredPeers = (
+    room: LoadedRoom,
+    slot: Slot,
+    excludePeer?: Peer
+  ) => {
     const derivedCursor = Math.max(room.head - 1, 0);
 
     for (const peer of [...slot.peers]) {
+      if (peer === excludePeer) continue;
       if (
         peer.grant !== null &&
         peer.lens === null &&
@@ -2441,10 +2494,107 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
+  const hasLivePeers = (slot: Slot, excludePeer?: Peer): boolean => {
+    const now = nowMs();
+
+    for (const peer of slot.peers) {
+      if (peer !== excludePeer && live(peer, now)) return true;
+    }
+
+    return false;
+  };
+
+  const closeLivePeersOnError = (slot: Slot, excludePeer?: Peer) => {
+    const now = nowMs();
+
+    for (const peer of [...slot.peers]) {
+      if (peer !== excludePeer && live(peer, now)) {
+        peer.teardown(SYNC_CLOSE.error, 'The sync room failed a turn.');
+      }
+    }
+  };
+
+  const prepareSlotRoom = async (
+    name: string,
+    slot: Slot,
+    room: LoadedRoom,
+    options?: Readonly<{ excludePeer?: Peer; forceHydrateLeases?: boolean }>
+  ): Promise<LoadedRoom> => {
+    slot.room = room;
+    refuseOtherEpochs(room, slot, options?.excludePeer);
+    if (options?.forceHydrateLeases || !slot.hydratedLeases) {
+      await hydrateSlotLeases(name, slot, nowMs());
+    } else {
+      for (const lease of slot.serverPresence.values()) {
+        lease.presence = normalizeHydratedPresence(slot, lease.presence);
+      }
+    }
+    initRestoredPeers(room, slot, options?.excludePeer);
+
+    return room;
+  };
+
+  const reloadSlotFromStorage = async (
+    name: string,
+    slot: Slot,
+    options?: Readonly<{
+      bringUpPeers?: boolean;
+      excludePeer?: Peer;
+      forceHydrateLeases?: boolean;
+    }>
+  ): Promise<LoadedRoom> => {
+    const reloaded = await load(name);
+
+    await prepareSlotRoom(name, slot, reloaded, {
+      excludePeer: options?.excludePeer,
+      forceHydrateLeases: options?.forceHydrateLeases ?? true,
+    });
+    if (options?.bringUpPeers !== false) {
+      await bringUp(reloaded, slot, options?.excludePeer);
+    }
+    slot.needsReconcile = false;
+
+    return reloaded;
+  };
+
+  const recoverSlotFailClosed = async (
+    name: string,
+    slot: Slot,
+    options?: Readonly<{ excludePeer?: Peer }>
+  ): Promise<void> => {
+    const excludePeer = options?.excludePeer;
+
+    slot.room = null;
+    slot.needsReconcile = false;
+    slot.hydratedLeases = false;
+    if (!hasLivePeers(slot, excludePeer)) {
+      clearServerPresenceLeases(name, slot, false);
+
+      return;
+    }
+
+    try {
+      await reloadSlotFromStorage(name, slot, {
+        bringUpPeers: true,
+        excludePeer,
+        forceHydrateLeases: true,
+      });
+    } catch {
+      slot.room = null;
+      slot.needsReconcile = false;
+      slot.hydratedLeases = false;
+      clearServerPresenceLeases(name, slot, false);
+      closeLivePeersOnError(slot, excludePeer);
+    }
+  };
+
   const inRoom = <T>(
     name: string,
     fn: (room: LoadedRoom, slot: Slot) => Promise<T> | T,
-    options?: Readonly<{ nestedKind?: 'control' | 'none' | 'write' }>
+    options?: Readonly<{
+      excludePeer?: Peer;
+      nestedKind?: 'control' | 'none' | 'write';
+    }>
   ): Promise<T> => {
     const slot = slotOf(name);
 
@@ -2453,60 +2603,40 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       slot,
       async () => {
         try {
-          if (slot.room) {
+          let loaded = slot.room;
+          let reloadedFromStorage = false;
+
+          if (loaded) {
             const peeked = await storage.peek(name);
 
             if (
               !peeked ||
-              peeked.epoch !== slot.room.epoch ||
-              peeked.schema !== slot.room.schema ||
-              peeked.revision !== slot.room.revision
+              peeked.epoch !== loaded.epoch ||
+              peeked.schema !== loaded.schema ||
+              peeked.revision !== loaded.revision
             ) {
-              slot.room = await load(name);
+              slot.needsReconcile = true;
+              loaded = await load(name);
+              reloadedFromStorage = true;
             }
           } else {
-            slot.room = await load(name);
+            loaded = await load(name);
+            reloadedFromStorage = true;
           }
-          if (slot.hydratedLeases) {
-            for (const lease of slot.serverPresence.values()) {
-              lease.presence = normalizeHydratedPresence(slot, lease.presence);
-            }
-          } else {
-            await hydrateSlotLeases(name, slot, nowMs());
-          }
-          refuseOtherEpochs(slot.room, slot);
-          initRestoredPeers(slot.room, slot);
+          await prepareSlotRoom(name, slot, loaded, {
+            forceHydrateLeases: reloadedFromStorage,
+          });
+          slot.needsReconcile = false;
 
-          return await fn(slot.room, slot);
+          return await fn(loaded, slot);
         } catch (error) {
+          const shouldRecover = slot.needsReconcile;
+
           slot.room = null;
-          if (slot.settleUncertain) {
-            slot.settleUncertain = false;
-            if (slot.peers.size > 0) {
-              try {
-                const recovered = await load(name);
-
-                slot.room = recovered;
-                if (!slot.hydratedLeases) {
-                  await hydrateSlotLeases(name, slot, nowMs());
-                }
-                refuseOtherEpochs(recovered, slot);
-                initRestoredPeers(recovered, slot);
-                await bringUp(recovered, slot);
-              } catch {
-                slot.room = null;
-                const now = nowMs();
-
-                for (const peer of [...slot.peers]) {
-                  if (live(peer, now)) {
-                    peer.teardown(
-                      SYNC_CLOSE.error,
-                      'The sync room failed a turn.'
-                    );
-                  }
-                }
-              }
-            }
+          if (shouldRecover) {
+            await recoverSlotFailClosed(name, slot, {
+              excludePeer: options?.excludePeer,
+            });
           }
           throw error;
         }
@@ -2923,18 +3053,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     verifyLens?: EditorLens | null,
     turnMeta?: SettleTurnMeta
   ): Promise<SettleOutcome> => {
-    const settleStorage = async (
-      settlement: Parameters<SyncStorage['settle']>[1]
-    ) => {
-      const slot = source === 'server' ? slotOf(room.name) : null;
-
-      if (slot) slot.settleUncertain = true;
-      const result = await storage.settle(room.name, settlement);
-
-      if (slot) slot.settleUncertain = false;
-
-      return result;
-    };
+    const settleStorage = (settlement: Parameters<SyncStorage['settle']>[1]) =>
+      withUncertainStorageWrite(slots.get(room.name) ?? null, () =>
+        storage.settle(room.name, settlement)
+      );
 
     const commitOriginValue =
       turnMeta?.origin ?? (source === 'peer' ? 'peer' : 'server');
@@ -4149,7 +4271,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           }
         }
         if (!beforeSettle()) {
-          if (!enteredHook) renewEditor(room);
+          if (!enteredHook) rollbackRoomEditor(room, admittedCommit);
 
           return done(null);
         }
@@ -4273,7 +4395,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       });
 
       if (!settleResult.ok) {
-        if (!enteredHook) renewEditor(room);
+        if (!enteredHook) rollbackRoomEditor(room, admittedCommit);
 
         if (settleResult.reason === 'duplicate') {
           return {
@@ -5921,18 +6043,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return;
     }
 
-    slot.room ??= await load(name);
-    if (slot.hydratedLeases) {
-      for (const lease of slot.serverPresence.values()) {
-        lease.presence = normalizeHydratedPresence(slot, lease.presence);
-      }
-    } else {
-      await hydrateSlotLeases(name, slot, nowMs());
-    }
-    refuseOtherEpochs(slot.room, slot);
-    initRestoredPeers(slot.room, slot);
+    let activeRoom: LoadedRoom;
 
-    const activeRoom = slot.room;
+    try {
+      if (slot.room) {
+        activeRoom = await prepareSlotRoom(name, slot, slot.room);
+      } else {
+        activeRoom = await reloadSlotFromStorage(name, slot, {
+          bringUpPeers: false,
+          forceHydrateLeases: true,
+        });
+      }
+    } catch (error) {
+      if (slot.needsReconcile) {
+        await recoverSlotFailClosed(name, slot);
+      }
+      throw error;
+    }
 
     if (!live(peer, nowMs()) || peer.grant === null) return;
     if (!activeRoom.serving) {
@@ -6117,7 +6244,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
   };
 
-  const bringUp = async (room: LoadedRoom, slot: Slot) => {
+  const bringUp = async (room: LoadedRoom, slot: Slot, excludePeer?: Peer) => {
     if (!room.serving) return;
 
     const now = nowMs();
@@ -6126,7 +6253,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let sharedHeadEntryFrom: number | null = null;
 
     for (const peer of [...slot.peers]) {
-      if (peer.rejoining || !live(peer, now)) continue;
+      if (peer === excludePeer || peer.rejoining || !live(peer, now)) continue;
 
       const sentThrough = peer.sentThrough ?? Math.max(room.head - 1, 0);
 
@@ -6434,7 +6561,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const writeTurn = <T>(
     name: string,
     fn: (room: LoadedRoom, slot: Slot) => Promise<T>,
-    options?: Readonly<{ nestedKind?: 'control' | 'none' | 'write' }>
+    options?: Readonly<{
+      excludePeer?: Peer;
+      nestedKind?: 'control' | 'none' | 'write';
+    }>
   ) =>
     inRoom(
       name,
@@ -6445,6 +6575,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         if (slot.room) {
           await bringUp(slot.room, slot);
+        } else if (hasLivePeers(slot)) {
+          await recoverSlotFailClosed(name, slot);
         }
 
         return result;
@@ -7422,206 +7554,215 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         return;
       }
 
-      await writeTurn(request.room, async (initialRoom, slot) => {
-        let activeRoom = initialRoom;
-        let receipt: SyncReceipt | null = null;
-        let countAbuse = true;
-        let storageConflicts = 0;
-        let hookRetries = 0;
+      await writeTurn(
+        request.room,
+        async (initialRoom, slot) => {
+          let activeRoom = initialRoom;
+          let receipt: SyncReceipt | null = null;
+          let countAbuse = true;
+          let storageConflicts = 0;
+          let hookRetries = 0;
 
-        while (true) {
-          if (!live(peer, nowMs())) return;
-          if (refused >= MAX_REFUSED) {
-            teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
+          while (true) {
+            if (!live(peer, nowMs())) return;
+            if (refused >= MAX_REFUSED) {
+              teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
 
-            return;
-          }
-          if (!joined || peer.grant === null) {
-            peer.deliver(refusal(message, 'hello', 0));
-
-            return;
-          }
-
-          const refusalKey = `${activeRoom.epoch}\0${message.writer}\0${message.seq}\0${message.digest}`;
-          const priorRefusal = refusedSubmits.get(refusalKey);
-
-          if (priorRefusal) {
-            peer.deliver(
-              refusal(
-                message,
-                priorRefusal.reason,
-                peer.lens !== null
-                  ? peer.lensVersion
-                  : (slot.room?.head ?? activeRoom.head),
-                priorRefusal.code
-              )
-            );
-
-            return;
-          }
-
-          const startGrant = peer.grant;
-
-          if (
-            isGrantRevoked &&
-            (await isGrantRevoked(startGrant, { room: request.room }))
-          ) {
-            emitRefused({
-              actor: startGrant.actor,
-              epoch: activeRoom.epoch,
-              kind: 'submit',
-              peer: peer.id,
-              reason: 'grant',
-              room: request.room,
-              seq: message.seq,
-              writer: message.writer,
-            });
-            peer.deliver(
-              refusal(
-                message,
-                'grant',
-                peer.lens !== null
-                  ? peer.lensVersion
-                  : (slot.room?.head ?? activeRoom.head)
-              )
-            );
-            teardown(SYNC_CLOSE.unauthorized, 'The sync grant was revoked.');
-
-            return;
-          }
-          const member: Member = { ...joined, grant: peer.grant };
-          const outcome = await settleIn(
-            activeRoom,
-            member,
-            message,
-            'peer',
-            () => live(peer, nowMs()),
-            () => !sameGrantAuthorization(startGrant, peer.grant),
-            false,
-            peer
-          );
-
-          if (outcome.kind === 'receipt') {
-            ({ receipt } = outcome);
-            countAbuse = outcome.countAbuse !== false;
-            break;
-          }
-
-          if (outcome.kind === 'retry-hook') {
-            hookRetries += 1;
-            if (hookRetries >= 4) {
-              receipt = refusal(
-                message,
-                'lost',
-                peer.lens !== null
-                  ? peer.lensVersion
-                  : (slot.room?.head ?? activeRoom.head)
-              );
-              countAbuse = false;
-              break;
-            }
-            if (!slot.room) {
-              slot.room = await load(request.room);
-            }
-            activeRoom = slot.room;
-            refuseOtherEpochs(activeRoom, slot);
-            initRestoredPeers(activeRoom, slot);
-            if (!live(peer, nowMs()) || !joined || peer.grant === null) {
               return;
             }
-            await bringUp(activeRoom, slot);
-            continue;
+            if (!joined || peer.grant === null) {
+              peer.deliver(refusal(message, 'hello', 0));
+
+              return;
+            }
+
+            const refusalKey = `${activeRoom.epoch}\0${message.writer}\0${message.seq}\0${message.digest}`;
+            const priorRefusal = refusedSubmits.get(refusalKey);
+
+            if (priorRefusal) {
+              peer.deliver(
+                refusal(
+                  message,
+                  priorRefusal.reason,
+                  peer.lens !== null
+                    ? peer.lensVersion
+                    : (slot.room?.head ?? activeRoom.head),
+                  priorRefusal.code
+                )
+              );
+
+              return;
+            }
+
+            const startGrant = peer.grant;
+
+            if (
+              isGrantRevoked &&
+              (await isGrantRevoked(startGrant, { room: request.room }))
+            ) {
+              emitRefused({
+                actor: startGrant.actor,
+                epoch: activeRoom.epoch,
+                kind: 'submit',
+                peer: peer.id,
+                reason: 'grant',
+                room: request.room,
+                seq: message.seq,
+                writer: message.writer,
+              });
+              peer.deliver(
+                refusal(
+                  message,
+                  'grant',
+                  peer.lens !== null
+                    ? peer.lensVersion
+                    : (slot.room?.head ?? activeRoom.head)
+                )
+              );
+              teardown(SYNC_CLOSE.unauthorized, 'The sync grant was revoked.');
+
+              return;
+            }
+            const member: Member = { ...joined, grant: peer.grant };
+            const outcome = await settleIn(
+              activeRoom,
+              member,
+              message,
+              'peer',
+              () => live(peer, nowMs()),
+              () => !sameGrantAuthorization(startGrant, peer.grant),
+              false,
+              peer
+            );
+
+            if (outcome.kind === 'receipt') {
+              ({ receipt } = outcome);
+              countAbuse = outcome.countAbuse !== false;
+              break;
+            }
+
+            if (outcome.kind === 'retry-hook') {
+              hookRetries += 1;
+              if (hookRetries >= 4) {
+                receipt = refusal(
+                  message,
+                  'lost',
+                  peer.lens !== null
+                    ? peer.lensVersion
+                    : (slot.room?.head ?? activeRoom.head)
+                );
+                countAbuse = false;
+                break;
+              }
+              if (slot.room) {
+                activeRoom = await prepareSlotRoom(
+                  request.room,
+                  slot,
+                  slot.room
+                );
+                await bringUp(activeRoom, slot);
+              } else {
+                slot.needsReconcile = true;
+                activeRoom = await reloadSlotFromStorage(request.room, slot, {
+                  bringUpPeers: true,
+                  forceHydrateLeases: true,
+                });
+              }
+              if (!live(peer, nowMs()) || !joined || peer.grant === null) {
+                return;
+              }
+              continue;
+            }
+
+            slot.room = null;
+            storageConflicts += 1;
+            if (storageConflicts >= 2) {
+              teardown(
+                SYNC_CLOSE.error,
+                'The sync room encountered concurrent write contention.'
+              );
+
+              return;
+            }
+
+            slot.needsReconcile = true;
+            activeRoom = await reloadSlotFromStorage(request.room, slot, {
+              bringUpPeers: true,
+              forceHydrateLeases: true,
+            });
+            if (!live(peer, nowMs()) || !joined || peer.grant === null) return;
           }
 
-          slot.room = null;
-          storageConflicts += 1;
-          if (storageConflicts >= 2) {
-            teardown(
-              SYNC_CLOSE.error,
-              'The sync room encountered concurrent write contention.'
-            );
+          if (!receipt || !live(peer, nowMs())) return;
+
+          if (receipt.status === 'accepted' || receipt.status === 'satisfied') {
+            if (refused > 0) {
+              refused = 0;
+              emitSnapshot();
+            }
+            if (
+              peer.lens === null &&
+              receipt.status === 'accepted' &&
+              peer.sentThrough === receipt.version - 1
+            ) {
+              peer.sentThrough = receipt.version;
+            }
+            peer.deliver(receipt);
 
             return;
           }
 
-          const reloaded = await load(request.room);
+          if (receipt.status === 'refused') {
+            if (
+              receipt.reason !== 'epoch' &&
+              receipt.retryAfterMs === undefined &&
+              TERMINAL_PEER_REFUSALS.has(receipt.reason)
+            ) {
+              const refusalKey = `${activeRoom.epoch}\0${message.writer}\0${message.seq}\0${message.digest}`;
 
-          slot.room = reloaded;
-          activeRoom = reloaded;
-          refuseOtherEpochs(reloaded, slot);
-          initRestoredPeers(reloaded, slot);
-          if (!live(peer, nowMs()) || !joined || peer.grant === null) return;
-          await bringUp(reloaded, slot);
-        }
+              if (refusedSubmits.size >= MAX_CACHED_PEER_REFUSALS) {
+                const oldest = refusedSubmits.keys().next().value;
 
-        if (!receipt || !live(peer, nowMs())) return;
-
-        if (receipt.status === 'accepted' || receipt.status === 'satisfied') {
-          if (refused > 0) {
-            refused = 0;
-            emitSnapshot();
-          }
-          if (
-            peer.lens === null &&
-            receipt.status === 'accepted' &&
-            peer.sentThrough === receipt.version - 1
-          ) {
-            peer.sentThrough = receipt.version;
-          }
-          peer.deliver(receipt);
-
-          return;
-        }
-
-        if (receipt.status === 'refused') {
-          if (
-            receipt.reason !== 'epoch' &&
-            receipt.retryAfterMs === undefined &&
-            TERMINAL_PEER_REFUSALS.has(receipt.reason)
-          ) {
-            const refusalKey = `${activeRoom.epoch}\0${message.writer}\0${message.seq}\0${message.digest}`;
-
-            if (refusedSubmits.size >= MAX_CACHED_PEER_REFUSALS) {
-              const oldest = refusedSubmits.keys().next().value;
-
-              if (oldest !== undefined) refusedSubmits.delete(oldest);
+                if (oldest !== undefined) refusedSubmits.delete(oldest);
+              }
+              refusedSubmits.set(refusalKey, {
+                ...('code' in receipt && receipt.code !== undefined
+                  ? { code: receipt.code }
+                  : {}),
+                reason: receipt.reason,
+              });
             }
-            refusedSubmits.set(refusalKey, {
+            const isAbuse = countAbuse && ABUSE_REFUSALS.has(receipt.reason);
+
+            if (isAbuse) {
+              refused += 1;
+              emitSnapshot();
+            }
+            emitRefused({
+              ...(peer.grant ? { actor: peer.grant.actor } : {}),
               ...('code' in receipt && receipt.code !== undefined
                 ? { code: receipt.code }
                 : {}),
+              ...('epoch' in receipt ? { epoch: receipt.epoch } : {}),
+              kind: 'submit',
+              peer: peer.id,
               reason: receipt.reason,
+              room: request.room,
+              seq: receipt.seq,
+              writer: receipt.writer,
             });
-          }
-          const isAbuse = countAbuse && ABUSE_REFUSALS.has(receipt.reason);
+            peer.deliver(receipt);
+            if (isAbuse && refused >= MAX_REFUSED) {
+              teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
+            }
 
-          if (isAbuse) {
-            refused += 1;
-            emitSnapshot();
+            return;
           }
-          emitRefused({
-            ...(peer.grant ? { actor: peer.grant.actor } : {}),
-            ...('code' in receipt && receipt.code !== undefined
-              ? { code: receipt.code }
-              : {}),
-            ...('epoch' in receipt ? { epoch: receipt.epoch } : {}),
-            kind: 'submit',
-            peer: peer.id,
-            reason: receipt.reason,
-            room: request.room,
-            seq: receipt.seq,
-            writer: receipt.writer,
-          });
+
           peer.deliver(receipt);
-          if (isAbuse && refused >= MAX_REFUSED) {
-            teardown(SYNC_CLOSE.refused, 'Too many refused submits.');
-          }
-
-          return;
-        }
-
-        peer.deliver(receipt);
-      });
+        },
+        { excludePeer: peer }
+      );
     };
 
     const resolvePeerAuthorizedView = async () => {
@@ -8362,11 +8503,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                 peeked.revision
               );
             }
-            room = await load(name);
-            slot.room = room;
-            await hydrateSlotLeases(name, slot, nowMs());
-            refuseOtherEpochs(room, slot);
-            initRestoredPeers(room, slot);
+            slot.needsReconcile = true;
+            room = await reloadSlotFromStorage(name, slot, {
+              bringUpPeers: false,
+              forceHydrateLeases: true,
+            });
           }
         }
 
@@ -8722,10 +8863,16 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           }
 
           if (outcome.kind === 'retry-hook') {
-            if (!slot.room) {
-              slot.room = await load(name);
-            }
-            const nextRoom = slot.room;
+            const nextRoom = slot.room
+              ? await prepareSlotRoom(name, slot, slot.room)
+              : await (() => {
+                  slot.needsReconcile = true;
+
+                  return reloadSlotFromStorage(name, slot, {
+                    bringUpPeers: false,
+                    forceHydrateLeases: true,
+                  });
+                })();
 
             if (nextRoom.epoch !== (ifHead?.epoch ?? room.epoch)) {
               return failRun(
@@ -8759,8 +8906,6 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               );
             }
             room = nextRoom;
-            refuseOtherEpochs(room, slot);
-            initRestoredPeers(room, slot);
             continue;
           }
 
@@ -8865,18 +9010,20 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           const schema = await schemaFingerprintOf(editor);
           const schemaIdentity = editor.read.schema.identity();
           const document = valueOf(editor);
-          const resetResult = await storage.reset(name, {
-            checkpoint: { at: nowMs(), document, version: 0 },
-            owners: () =>
-              seedOwnersOf(
-                roomAuthored.claimsIn(document),
-                roomAuthored.decidedIn(document)
-              ),
-            rules: SYNC_RULES,
-            schema,
-            schemaIdentity,
-            scopes: () => seedScopesOf(document),
-          });
+          const resetResult = await withUncertainStorageWrite(slot, () =>
+            storage.reset(name, {
+              checkpoint: { at: nowMs(), document, version: 0 },
+              owners: () =>
+                seedOwnersOf(
+                  roomAuthored.claimsIn(document),
+                  roomAuthored.decidedIn(document)
+                ),
+              rules: SYNC_RULES,
+              schema,
+              schemaIdentity,
+              scopes: () => seedScopesOf(document),
+            })
+          );
 
           if (!resetResult.ok) {
             throw new Error(`Room ${name} reset failed unexpectedly.`);
@@ -8920,7 +9067,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
           return stored;
         } catch (error) {
+          const shouldRecover = slot.needsReconcile;
+
           slot.room = null;
+          if (shouldRecover) {
+            await recoverSlotFailClosed(name, slot);
+          }
           throw error;
         }
       },
@@ -9815,14 +9967,38 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
                   reason: 'grant',
                 };
               }
-              slot.room = await load(name);
+              try {
+                await reloadSlotFromStorage(name, slot, {
+                  bringUpPeers: true,
+                  forceHydrateLeases: true,
+                });
+              } catch (error) {
+                if (slot.needsReconcile) {
+                  await recoverSlotFailClosed(name, slot);
+                }
+                throw error;
+              }
             } else if (
               peeked &&
               (peeked.epoch !== slot.room.epoch ||
                 peeked.head !== slot.room.head ||
                 peeked.revision !== slot.room.revision)
             ) {
-              slot.room = await load(name);
+              slot.needsReconcile = true;
+              try {
+                await reloadSlotFromStorage(name, slot, {
+                  bringUpPeers: true,
+                  forceHydrateLeases: true,
+                });
+              } catch (error) {
+                if (slot.needsReconcile) {
+                  await recoverSlotFailClosed(name, slot);
+                }
+                throw error;
+              }
+            }
+            if (!slot.room) {
+              throw new Error(`Room ${name} failed to load.`);
             }
             if (
               requestedEpoch !== undefined &&
