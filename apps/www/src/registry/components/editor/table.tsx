@@ -41,10 +41,9 @@ import {
   UngroupIcon,
   XIcon,
 } from 'lucide-react';
-import { ElementApi, type NodeKey, RangeApi, SelectionApi } from 'platejs';
+import { ElementApi, type NodeKey, SelectionApi } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
 import { BaseLockPlugin } from 'platejs/lock';
-import { useTableRowPageBreak } from 'platejs/pagination/react';
 import {
   BoldPlugin,
   type Editor,
@@ -56,8 +55,6 @@ import {
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
-  useElementSelected,
-  useElementSelector,
   usePluginStore,
   useSelectionFragmentProp,
 } from 'platejs/react';
@@ -113,81 +110,9 @@ import {
   DEFAULT_BACKGROUND_COLORS,
 } from './font-color-toolbar-button';
 
-type TableResizeContextValue = {
-  rowSizeOverrides: Map<string, number>;
-};
-
-const TABLE_CONTROL_COLUMN_WIDTH = 16;
-
 const TABLE_DEFERRED_COLUMN_RESIZE_CELL_COUNT = 1200;
 
 const TABLE_MULTI_SELECTION_TOOLBAR_DELAY_MS = 150;
-
-const TableResizeContext = React.createContext<TableResizeContextValue | null>(
-  null
-);
-
-const noopHandleMenuOpenChange = (_open: boolean) => {};
-
-const TablePresentationContext = React.createContext({
-  borderless: false,
-  compact: false,
-  hasControls: false,
-  leadingHeaderRows: 0,
-  needsCellSelector: true,
-  onHandleMenuOpenChange: noopHandleMenuOpenChange,
-  stickyColumn: false,
-  stickyHeader: false,
-  striped: false,
-});
-
-const ROW_HAS_CUSTOM_CELL_CACHE = new WeakMap<object, boolean>();
-
-const rowHasCustomCell = (row: unknown): boolean => {
-  if (!ElementApi.isElement(row)) return true;
-
-  const cached = ROW_HAS_CUSTOM_CELL_CACHE.get(row);
-
-  if (cached !== undefined) return cached;
-
-  let hasCustom = false;
-
-  for (const child of row.children) {
-    if (!ElementApi.isElement(child)) {
-      hasCustom = true;
-      break;
-    }
-
-    const cell = child as {
-      borders?: unknown;
-      colSpan?: number;
-      rowSpan?: number;
-    };
-
-    if (
-      (cell.colSpan !== undefined && cell.colSpan !== 1) ||
-      (cell.rowSpan !== undefined && cell.rowSpan !== 1) ||
-      cell.borders !== undefined
-    ) {
-      hasCustom = true;
-      break;
-    }
-  }
-
-  ROW_HAS_CUSTOM_CELL_CACHE.set(row, hasCustom);
-
-  return hasCustom;
-};
-
-const tableHasCustomCells = (
-  table: EditorElementProps<typeof TablePlugin>['element']
-): boolean => {
-  for (const row of table.children) {
-    if (rowHasCustomCell(row)) return true;
-  }
-
-  return false;
-};
 
 /**
  * Turns off the generic column sort and CSV copy for tables whose host owns
@@ -198,16 +123,6 @@ export const TableDataToolsContext = React.createContext({
   csv: true,
   sort: true,
 });
-
-function useTableResizeContext() {
-  const context = React.useContext(TableResizeContext);
-
-  if (!context) {
-    throw new Error('TableResizeContext is missing');
-  }
-
-  return context;
-}
 
 const contentRows = (table: HTMLTableElement) =>
   Array.from(table.rows).filter(
@@ -290,33 +205,6 @@ export const tableLockStateEqual = (
     left.borderRightLocked === right.borderRightLocked &&
     left.borderNoneLocked === right.borderNoneLocked &&
     left.borderOuterLocked === right.borderOuterLocked);
-
-const splitTableChildren = (
-  children: React.ReactNode,
-  repeatHeaderRows: number
-): { body: React.ReactNode; header: React.ReactNode } | null => {
-  if (repeatHeaderRows <= 0) return null;
-
-  if (Array.isArray(children) && Array.isArray(children[0])) {
-    const [rowNodes, ...trailing] = children;
-
-    if (rowNodes.length <= repeatHeaderRows) return null;
-
-    return {
-      body: [rowNodes.slice(repeatHeaderRows), ...trailing],
-      header: rowNodes.slice(0, repeatHeaderRows),
-    };
-  }
-
-  const flat = React.Children.toArray(children);
-
-  if (flat.length <= repeatHeaderRows) return null;
-
-  return {
-    body: flat.slice(repeatHeaderRows),
-    header: flat.slice(0, repeatHeaderRows),
-  };
-};
 
 const isHeaderRowElement = (row: unknown): boolean =>
   ElementApi.isElement(row) &&
@@ -637,405 +525,6 @@ export function readTableLockState(
     tableLocked,
     unmergeLocked,
   };
-}
-
-const sumWidths = (widths: readonly number[], end: number) =>
-  widths.slice(0, end).reduce((total, width) => total + width, 0);
-
-export function TableElement({
-  afterTable,
-  ...props
-}: EditorElementProps<typeof TablePlugin> & {
-  afterTable?: React.ReactNode;
-}) {
-  const { children } = props;
-  const editor = useEditor();
-  const { api } = editor.plugin(TablePlugin);
-  const readOnly = useEditorReadOnly();
-  const authoredPreview = useEditorSelector(
-    (innerEditor) => {
-      const authored = innerEditor.plugin(AuthoredPlugin);
-      const view = authored.installed ? authored.read.view() : null;
-
-      return view !== null && 'preview' in view;
-    },
-    { dependsOn: 'authored' }
-  );
-  const blockSelected = useElementSelected({ mode: 'node' });
-  const hasControls = !readOnly && !authoredPreview;
-  const controlColumnWidth = hasControls ? TABLE_CONTROL_COLUMN_WIDTH : 0;
-  const tableRef = React.useRef<HTMLTableElement>(null);
-  const wrapperRef = React.useRef<HTMLDivElement>(null);
-  const activeRowElementRef = React.useRef<HTMLTableRowElement | null>(null);
-  const [colSizeOverrides, setColSizeOverrides] = React.useState(
-    new Map<number, number>()
-  );
-  const [rowSizeOverrides, setRowSizeOverrides] = React.useState(
-    new Map<string, number>()
-  );
-  const [handleMenuOpen, setHandleMenuOpen] = React.useState(false);
-  const marginLeft = props.element.marginLeft ?? 0;
-  const baseColSizes = usePluginStore(
-    TablePlugin,
-    () => api.columnWidths(props.element),
-    {
-      equalityFn: (left, right) =>
-        left.length === right.length &&
-        left.every((width, index) => width === right[index]),
-    }
-  );
-  const defaultTableWidth = usePluginStore(
-    TablePlugin,
-    (state) => state.defaultTableWidth
-  );
-  const hasPendingColumnWidthsWrite = useEditorSelector(
-    (innerEditor) => {
-      const authored = innerEditor.plugin(AuthoredPlugin);
-
-      return Boolean(
-        authored.installed &&
-        authored.read
-          .reviewOf(props.element)
-          .marks.some(
-            (mark) => mark.kind === 'format' && mark.key === 'columnWidths'
-          )
-      );
-    },
-    { dependsOn: 'authored' }
-  );
-  const rawColumnWidths = props.element.columnWidths;
-  const columnWidths = React.useMemo(
-    () =>
-      baseColSizes.map((width, index) => colSizeOverrides.get(index) ?? width),
-    [baseColSizes, colSizeOverrides]
-  );
-  const useResolvedWidths =
-    defaultTableWidth !== null || hasPendingColumnWidthsWrite;
-  const explicitColumnWidths = React.useMemo(
-    () =>
-      columnWidths.map((colSize, index) => {
-        const override = colSizeOverrides.get(index);
-
-        if (override !== undefined) return override;
-        if (useResolvedWidths) return colSize;
-
-        return typeof rawColumnWidths?.[index] === 'number' &&
-          rawColumnWidths[index] > 0
-          ? rawColumnWidths[index]
-          : null;
-      }),
-    [colSizeOverrides, columnWidths, rawColumnWidths, useResolvedWidths]
-  );
-  const hasStoredColumnWidths = Boolean(
-    rawColumnWidths?.some((width) => typeof width === 'number' && width > 0)
-  );
-  const hasAllExplicitWidths =
-    explicitColumnWidths.length > 0 &&
-    explicitColumnWidths.every((width) => width !== null);
-  const deferColumnResize =
-    columnWidths.length * (props.element.children?.length ?? 0) >
-    TABLE_DEFERRED_COLUMN_RESIZE_CELL_COUNT;
-  const tableNodeKey = props.editor.key(props.element);
-  const hasExpandedCellSelection = useEditorSelector((innerEditor) => {
-    const sel = innerEditor.read.selection();
-
-    if (!sel || (RangeApi.isRange(sel) && RangeApi.isCollapsed(sel))) {
-      return false;
-    }
-
-    const view = innerEditor.plugin(TablePlugin).read.selection();
-
-    return Boolean(view?.tableKey === tableNodeKey && view.cells.length > 1);
-  });
-  const hasMultiRowSelection = useEditorSelector((innerEditor) => {
-    const sel = innerEditor.read.selection();
-
-    if (!sel || (RangeApi.isRange(sel) && RangeApi.isCollapsed(sel))) {
-      return false;
-    }
-
-    const view = innerEditor.plugin(TablePlugin).read.selection();
-
-    return Boolean(
-      view?.rectangular &&
-      view.tableKey === tableNodeKey &&
-      view.cells.length > 1 &&
-      view.bounds.maxRow > view.bounds.minRow
-    );
-  });
-
-  const clearResize = () => {
-    if (activeRowElementRef.current) {
-      delete activeRowElementRef.current.dataset.tableResizing;
-      activeRowElementRef.current = null;
-    }
-    setColSizeOverrides(new Map());
-    setRowSizeOverrides(new Map());
-  };
-  const previewResize = (resize: TableResize) => {
-    if (resize.rowIndex !== undefined) {
-      const { height, rowIndex } = resize;
-      const table = tableRef.current;
-      const rowKey = table
-        ? contentRows(table)[rowIndex]?.getAttribute('data-editor-node-key')
-        : null;
-
-      if (!rowKey) return;
-      setRowSizeOverrides((overrides) =>
-        new Map(overrides).set(rowKey, height)
-      );
-      return;
-    }
-
-    if (deferColumnResize) return;
-    setColSizeOverrides(
-      new Map(resize.columns.map(({ colIndex, width }) => [colIndex, width]))
-    );
-  };
-  const startResizePreview = (handle: TableResizeHandle) => {
-    const table = tableRef.current;
-
-    if (!table) return;
-    const rows = contentRows(table);
-
-    if (handle.rowIndex !== undefined) {
-      const row = rows[handle.rowIndex];
-
-      activeRowElementRef.current = row ?? null;
-      if (row) row.dataset.tableResizing = 'true';
-      return;
-    }
-    if (!deferColumnResize) {
-      const nextOverrides = new Map<string, number>();
-
-      for (const row of rows) {
-        const rowKey = row.getAttribute('data-editor-node-key');
-
-        if (rowKey) {
-          nextOverrides.set(rowKey, row.getBoundingClientRect().height);
-        }
-      }
-      setRowSizeOverrides(nextOverrides);
-    }
-  };
-  const tableResizeContext = React.useMemo(
-    () => ({ rowSizeOverrides }),
-    [rowSizeOverrides]
-  );
-  const { borderStyle, density, layout, stickyColumn, stickyHeader, striped } =
-    props.element;
-  const expanded = layout === 'wide' || layout === 'full';
-  const leadingHeaderRows = useElementSelector(TablePlugin, (node) => {
-    const index = node.children.findIndex(
-      (row) =>
-        !ElementApi.isElement(row) ||
-        !row.children.some((cell) => ElementApi.isElement(cell)) ||
-        row.children.some(
-          (cell) => ElementApi.isElement(cell) && cell.header !== true
-        )
-    );
-
-    return index === -1 ? node.children.length : index;
-  });
-  const repeatHeaderRows = useElementSelector(TablePlugin, (node) => {
-    if (node.stickyHeader !== true) return 0;
-    const count = countSafeLeadingHeaderRows(node.children);
-
-    return count > 0 && count < node.children.length ? count : 0;
-  });
-  const splitChildren = splitTableChildren(children, repeatHeaderRows);
-  const pinnedHeaderChildren = splitChildren?.header ?? null;
-  const bodyChildren = splitChildren?.body ?? null;
-  const needsCellSelector =
-    (borderStyle !== undefined && borderStyle !== 'grid') ||
-    stickyColumn === true ||
-    stickyHeader === true ||
-    striped === true ||
-    tableHasCustomCells(props.element);
-  const tablePresentation = React.useMemo(
-    () => ({
-      borderless: borderStyle === 'none',
-      compact: density === 'compact',
-      hasControls,
-      leadingHeaderRows,
-      needsCellSelector,
-      onHandleMenuOpenChange: setHandleMenuOpen,
-      stickyColumn: stickyColumn === true,
-      stickyHeader: stickyHeader === true,
-      striped: striped === true,
-    }),
-    [
-      borderStyle,
-      density,
-      hasControls,
-      leadingHeaderRows,
-      needsCellSelector,
-      setHandleMenuOpen,
-      stickyColumn,
-      stickyHeader,
-      striped,
-    ]
-  );
-  const tableStyle = React.useMemo(
-    () => ({
-      minWidth: expanded ? '100%' : undefined,
-      width: hasAllExplicitWidths
-        ? `${sumWidths(columnWidths, columnWidths.length) + controlColumnWidth}px`
-        : '100%',
-    }),
-    [controlColumnWidth, columnWidths, expanded, hasAllExplicitWidths]
-  );
-
-  const tableEl = (
-    /* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P0 behavior-boundary] A new table interaction collapses the prior expanded cell selection. */
-    <table
-      ref={tableRef}
-      data-editor-repeat-header-rows={
-        repeatHeaderRows > 0 ? String(repeatHeaderRows) : undefined
-      }
-      data-multi-row-selection={hasMultiRowSelection ? 'true' : undefined}
-      data-table-sticky-header={stickyHeader === true ? 'true' : undefined}
-      className={cn(
-        'me-0 table h-px table-fixed border-collapse',
-        hasControls && 'ms-px',
-        hasMultiRowSelection &&
-          '[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden',
-        blockSelected &&
-          '[&_:is(td,th)[data-editor-node-key]]:before:z-10 [&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint)',
-        hasExpandedCellSelection && '[&_*::selection]:bg-transparent'
-      )}
-      style={tableStyle}
-      onMouseDown={(event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest('[data-table-control-col]')
-        ) {
-          return;
-        }
-        if (
-          (editor.plugin(TablePlugin).read.selection()?.cells.length ?? 0) > 1
-        ) {
-          editor.update.selection.collapse();
-        }
-      }}
-    >
-      {columnWidths.length > 0 && (
-        <colgroup>
-          {hasControls && (
-            <col
-              data-table-control-col=""
-              style={{
-                maxWidth: TABLE_CONTROL_COLUMN_WIDTH,
-                minWidth: TABLE_CONTROL_COLUMN_WIDTH,
-                width: TABLE_CONTROL_COLUMN_WIDTH,
-              }}
-            />
-          )}
-          {explicitColumnWidths.map((explicitWidth, index) => (
-            <col
-              key={index}
-              style={
-                explicitWidth !== null
-                  ? {
-                      maxWidth: explicitWidth,
-                      minWidth: explicitWidth,
-                      width: explicitWidth,
-                    }
-                  : undefined
-              }
-            />
-          ))}
-        </colgroup>
-      )}
-      <TablePresentationContext value={tablePresentation}>
-        {pinnedHeaderChildren && (
-          <thead className="min-w-full print:table-header-group">
-            {pinnedHeaderChildren}
-          </thead>
-        )}
-        <tbody className="min-w-full">{bodyChildren ?? children}</tbody>
-      </TablePresentationContext>
-    </table>
-  );
-
-  const content = (
-    <EditorElement
-      {...props}
-      attributes={{
-        ...props.attributes,
-        'data-node-selection-highlight': 'self',
-        'data-table-layout': layout,
-      }}
-      className={cn(
-        'overflow-x-auto pt-5 pb-7',
-        hasControls && '-ms-4 pe-7',
-        // The scroll box must wrap the controls wrapper so sticky header cells
-        // and the hover controls share one scroll origin. In Paged mode and
-        // print, tables flow across pages and repeat pinned headers instead of
-        // clipping inside an inner scroll box.
-        stickyHeader &&
-          'max-h-[480px] overflow-y-auto [[data-editor-paged=true]_&]:max-h-none [[data-editor-paged=true]_&]:overflow-y-visible print:max-h-none print:overflow-y-visible',
-        layout === 'wide' &&
-          (hasControls
-            ? 'md:-ms-14 md:-me-10 lg:-ms-20 lg:-me-16'
-            : 'md:-mx-10 lg:-mx-16'),
-        layout === 'full' &&
-          (hasControls
-            ? 'md:-ms-20 md:-me-16 lg:-ms-32 lg:-me-28'
-            : 'md:-mx-16 lg:-mx-28')
-      )}
-      style={{ paddingInlineStart: marginLeft }}
-    >
-      <TableResizeContext value={tableResizeContext}>
-        {hasControls ? (
-          <TableControls
-            controlColumnWidth={controlColumnWidth}
-            deferColumnResize={deferColumnResize}
-            element={props.element}
-            fitContent={hasAllExplicitWidths && !expanded}
-            hasStoredColumnWidths={hasStoredColumnWidths}
-            tableNodeKey={tableNodeKey}
-            tableRef={tableRef}
-            wrapperRef={wrapperRef}
-            onMenuOpenChange={setHandleMenuOpen}
-            onResize={previewResize}
-            onResizeEnd={clearResize}
-            onResizeStart={startResizePreview}
-          >
-            {tableEl}
-          </TableControls>
-        ) : (
-          <div
-            ref={wrapperRef}
-            className={cn(
-              'relative',
-              hasAllExplicitWidths && !expanded ? 'w-fit' : 'w-full'
-            )}
-          >
-            {tableEl}
-          </div>
-        )}
-      </TableResizeContext>
-      {afterTable && (
-        <div contentEditable={false} data-editor-root-chrome-ignore="true">
-          {afterTable}
-        </div>
-      )}
-    </EditorElement>
-  );
-
-  if (readOnly || authoredPreview) {
-    return content;
-  }
-
-  return (
-    <TableFloatingToolbar
-      handleMenuOpen={handleMenuOpen}
-      tableNodeKey={tableNodeKey}
-    >
-      {content}
-    </TableFloatingToolbar>
-  );
 }
 
 type TablePageSlice = Readonly<{
@@ -2186,17 +1675,6 @@ function TableFloatingToolbarBase({
   );
 }
 
-function TableFloatingToolbar(
-  props: React.ComponentProps<typeof FloatingPopoverContent> & {
-    handleMenuOpen?: boolean;
-    tableNodeKey: NodeKey;
-  }
-) {
-  const selected = useElementSelected();
-
-  return <TableFloatingToolbarBase {...props} selected={selected} />;
-}
-
 function DelayedExpandedSelectionTableFloatingToolbarContent(
   props: React.ComponentProps<typeof FloatingPopoverContent> & {
     barRef: React.RefObject<HTMLDivElement | null>;
@@ -3240,14 +2718,8 @@ function ColorDropdownMenu({
 }
 
 const ROW_DRAG_HANDLE_ICON = <GripVertical />;
-const ROW_WITH_CONTROLS_CLASS =
-  'group/row [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:[&>:not(:first-child)]:opacity-50';
 const ROW_NO_CONTROLS_CLASS =
   'group/row [&[style*="--tableRowMinHeight"]]:h-(--tableRowMinHeight) [&:hover>td>.editor-row-drag-handle]:opacity-100 data-[table-resizing=true]:[&>td>.editor-row-drag-handle]:opacity-0 data-editor-dragging:opacity-50';
-const CONTROL_TD_CLASS =
-  'relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100';
-const CONTROL_TD_STICKY_CLASS =
-  'relative z-51 w-4 max-w-4 min-w-4 p-0 select-none hover:[&>.editor-row-drag-handle]:opacity-100 sticky start-0 bg-background';
 const ROW_DRAG_HANDLE_CLASS = cn(
   buttonVariants({ variant: 'outline' }),
   '-translate-y-1/2 absolute top-1/2 start-0 h-6 w-4 overflow-hidden p-0 text-muted-foreground has-[>svg]:px-0 focus-visible:ring-0 focus-visible:ring-offset-0 cursor-grab active:cursor-grabbing editor-row-drag-handle opacity-0 transition-[opacity,background-color,border-color,color] duration-100 focus-visible:opacity-100 group-data-[editor-selected]/row:[@media(hover:none)]:opacity-100',
@@ -3258,94 +2730,8 @@ const ROW_DRAG_HANDLE_CLASS = cn(
 
 const CELL_SELECTION_OUTLINE_CLASS =
   "data-[table-cell-selected=true]:before:z-10 data-[table-cell-selected=true]:before:bg-editor-primary/8 data-[table-cell-selection-edges]:after:pointer-events-none data-[table-cell-selection-edges]:after:absolute data-[table-cell-selection-edges]:after:inset-0 data-[table-cell-selection-edges]:after:z-25 data-[table-cell-selection-edges]:after:box-border data-[table-cell-selection-edges]:after:border-editor-primary data-[table-cell-selection-edges]:after:content-[''] data-[table-cell-selection-edges~=top]:after:border-t-2 data-[table-cell-selection-edges~=bottom]:after:border-b-2 data-[table-cell-selection-edges~=start]:after:border-s-2 data-[table-cell-selection-edges~=end]:after:border-e-2";
-const CELL_BASE_CLASS = `h-full overflow-visible border-none p-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
-const CELL_DEFAULT_NORMAL_CLASS = `relative ${CELL_BASE_CLASS} bg-background before:border-b before:border-b-border before:border-e before:border-e-border`;
-const CELL_DEFAULT_HEADER_CLASS = `relative ${CELL_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border`;
-const CELL_STANDARD_EDGE_WITH_CONTROLS =
-  'group-first/row:before:border-t group-first/row:before:border-t-border [[data-table-control-col]+&]:before:border-s [[data-table-control-col]+&]:before:border-s-border';
 const CELL_STANDARD_EDGE_NO_CONTROLS =
   'group-first/row:before:border-t group-first/row:before:border-t-border first:before:border-s first:before:border-s-border';
-const CELL_STANDARD_NORMAL_CONTROLS_CLASS = `${CELL_DEFAULT_NORMAL_CLASS} ${CELL_STANDARD_EDGE_WITH_CONTROLS}`;
-const CELL_STANDARD_HEADER_CONTROLS_CLASS = `${CELL_DEFAULT_HEADER_CLASS} ${CELL_STANDARD_EDGE_WITH_CONTROLS}`;
-const CELL_STANDARD_NORMAL_PLAIN_CLASS = `${CELL_DEFAULT_NORMAL_CLASS} ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
-const CELL_STANDARD_HEADER_PLAIN_CLASS = `${CELL_DEFAULT_HEADER_CLASS} ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
-
-export function TableRowElement({
-  children,
-  ...props
-}: EditorElementProps<typeof TableRowPlugin>) {
-  const rowNodeKey = props.attributes['data-editor-node-key'];
-  const rowSize = props.element.height;
-  const { rowSizeOverrides } = useTableResizeContext();
-  const rowMinHeight =
-    (typeof rowNodeKey === 'string'
-      ? rowSizeOverrides.get(rowNodeKey)
-      : undefined) ?? rowSize;
-  const pageBreakHeight = useTableRowPageBreak(props.element);
-  const { hasControls, onHandleMenuOpenChange, stickyColumn } =
-    React.useContext(TablePresentationContext);
-
-  return (
-    <>
-      {pageBreakHeight > 0 && (
-        <tr
-          aria-hidden="true"
-          className="pointer-events-none"
-          contentEditable={false}
-          data-editor-page-gap-row="true"
-          data-editor-root-chrome-ignore="true"
-        >
-          <td
-            aria-hidden="true"
-            style={{
-              background: 'transparent',
-              border: 'none',
-              height: pageBreakHeight,
-              padding: 0,
-              pointerEvents: 'none',
-            }}
-          />
-        </tr>
-      )}
-      <EditorElement
-        {...props}
-        as="tr"
-        attributes={{
-          ...props.attributes,
-          ...(pageBreakHeight > 0
-            ? { 'data-editor-page-break-start': 'true' }
-            : {}),
-        }}
-        className={
-          hasControls ? ROW_WITH_CONTROLS_CLASS : ROW_NO_CONTROLS_CLASS
-        }
-        style={
-          {
-            '--tableRowMinHeight': rowMinHeight
-              ? `${rowMinHeight}px`
-              : undefined,
-          } as React.CSSProperties
-        }
-      >
-        {hasControls && (
-          <td
-            className={
-              stickyColumn ? CONTROL_TD_STICKY_CLASS : CONTROL_TD_CLASS
-            }
-            contentEditable={false}
-            data-table-control-col=""
-          >
-            <RowDragHandle
-              element={props.element}
-              onMenuOpenChange={onHandleMenuOpenChange}
-            />
-          </td>
-        )}
-        {children}
-      </EditorElement>
-    </>
-  );
-}
 
 type RowMenuState = {
   canClear: boolean;
@@ -3666,328 +3052,6 @@ function RowDragHandle({
   );
 }
 
-const getCellInnerClassName = (
-  compact: boolean,
-  verticalAlign: string | undefined
-) =>
-  compact
-    ? verticalAlign === 'middle'
-      ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-center'
-      : verticalAlign === 'bottom'
-        ? 'relative z-20 box-border h-full px-2.5 py-1 text-[13px] flex flex-col justify-end'
-        : 'relative z-20 box-border h-full px-2.5 py-1 text-[13px]'
-    : verticalAlign === 'middle'
-      ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-center'
-      : verticalAlign === 'bottom'
-        ? 'relative z-20 box-border h-full px-3 py-2 flex flex-col justify-end'
-        : 'relative z-20 box-border h-full px-3 py-2';
-
-const STANDARD_CELL_INNER_CLASS = 'relative z-20 box-border h-full px-3 py-2';
-const STANDARD_CELL_INNER_STYLE = {
-  minHeight: 'var(--tableRowMinHeight, 0px)',
-};
-
-function StandardTableCellElement({
-  compact,
-  hasControls,
-  props,
-}: {
-  compact: boolean;
-  hasControls: boolean;
-  props: EditorElementProps<typeof TableCellPlugin>;
-}) {
-  const { element } = props;
-  const isHeader = element.header === true;
-  const { backgroundColor, verticalAlign } = element;
-  let cellClassName: string;
-
-  if (!backgroundColor && !verticalAlign) {
-    cellClassName = hasControls
-      ? isHeader
-        ? CELL_STANDARD_HEADER_CONTROLS_CLASS
-        : CELL_STANDARD_NORMAL_CONTROLS_CLASS
-      : isHeader
-        ? CELL_STANDARD_HEADER_PLAIN_CLASS
-        : CELL_STANDARD_NORMAL_PLAIN_CLASS;
-  } else {
-    const parts: string[] = [
-      'relative',
-      CELL_BASE_CLASS,
-      backgroundColor
-        ? 'bg-(--cellBackground)'
-        : isHeader
-          ? 'bg-muted/50'
-          : 'bg-background',
-      'before:border-b before:border-b-border before:border-e before:border-e-border',
-      hasControls
-        ? CELL_STANDARD_EDGE_WITH_CONTROLS
-        : CELL_STANDARD_EDGE_NO_CONTROLS,
-    ];
-
-    if (isHeader) parts.push('text-start font-medium *:m-0');
-    if (verticalAlign === 'top') parts.push('align-top');
-    else if (verticalAlign === 'middle') parts.push('align-middle');
-    else if (verticalAlign === 'bottom') parts.push('align-bottom');
-    cellClassName = parts.join(' ');
-  }
-
-  return (
-    <EditorElement
-      {...props}
-      as={isHeader ? 'th' : 'td'}
-      className={cellClassName}
-      style={
-        backgroundColor
-          ? ({
-              '--cellBackground': backgroundColor,
-            } as React.CSSProperties)
-          : undefined
-      }
-      attributes={{
-        ...props.attributes,
-        colSpan: 1,
-        rowSpan: 1,
-      }}
-    >
-      <div
-        className={
-          !compact && !verticalAlign
-            ? STANDARD_CELL_INNER_CLASS
-            : getCellInnerClassName(compact, verticalAlign)
-        }
-        style={STANDARD_CELL_INNER_STYLE}
-      >
-        {props.children}
-      </div>
-    </EditorElement>
-  );
-}
-
-function DynamicTableCellElement({
-  presentation,
-  props,
-}: {
-  presentation: {
-    borderless: boolean;
-    compact: boolean;
-    hasControls: boolean;
-    leadingHeaderRows: number;
-    stickyColumn: boolean;
-    stickyHeader: boolean;
-    striped: boolean;
-  };
-  props: EditorElementProps<typeof TableCellPlugin>;
-}) {
-  const editor = useEditor();
-  const { element } = props;
-  const isHeader = element.header === true;
-  const {
-    borderless,
-    compact,
-    hasControls,
-    leadingHeaderRows,
-    stickyColumn,
-    stickyHeader,
-    striped,
-  } = presentation;
-  // Borderless tables keep a faint dashed guide on hover so cells stay
-  // findable while editing; explicit cell borders still draw solid.
-  const showGuides = borderless && hasControls;
-
-  const cellFlags = useElementSelector(TablePlugin, () => {
-    const info = editor.plugin(TablePlugin).read.cell({ at: element });
-
-    if (!info) {
-      const fallbackColSpan = Math.min(element.colSpan ?? 1, 1023);
-      const fallbackRowSpan = Math.min(element.rowSpan ?? 1, 1023);
-
-      return (fallbackColSpan << 9) | (fallbackRowSpan << 20);
-    }
-    const isFirstCol = info.col === 0;
-    const isFirstRow = info.row === 0;
-    const bodyRowIndex = info.row - leadingHeaderRows;
-    const isStripedCell =
-      striped && !isHeader && bodyRowIndex >= 0 && bodyRowIndex % 2 === 1;
-    const isFrozenCell = stickyColumn && isFirstCol;
-    const isStuckHeaderCell =
-      stickyHeader && isHeader && info.row < leadingHeaderRows;
-    const resolvedColSpan = Math.min(
-      info.colSpan ?? element.colSpan ?? 1,
-      1023
-    );
-    const resolvedRowSpan = Math.min(
-      info.rowSpan ?? element.rowSpan ?? 1,
-      1023
-    );
-
-    return (
-      (info.borders.bottom.width ? 1 : 0) |
-      (info.borders.right.width ? 2 : 0) |
-      (info.borders.left?.width ? 4 : 0) |
-      (info.borders.top?.width ? 8 : 0) |
-      (showGuides && isFirstCol ? 16 : 0) |
-      (showGuides && isFirstRow ? 32 : 0) |
-      (isStripedCell ? 64 : 0) |
-      (isFrozenCell ? 128 : 0) |
-      (isStuckHeaderCell ? 256 : 0) |
-      (resolvedColSpan << 9) |
-      (resolvedRowSpan << 20)
-    );
-  });
-  const hasBottomBorder = (cellFlags & 1) !== 0;
-  const hasRightBorder = (cellFlags & 2) !== 0;
-  const hasLeftBorder = (cellFlags & 4) !== 0;
-  const hasTopBorder = (cellFlags & 8) !== 0;
-  const showLeftGuide = (cellFlags & 16) !== 0;
-  const showTopGuide = (cellFlags & 32) !== 0;
-  const isStriped = (cellFlags & 64) !== 0;
-  const isFrozen = (cellFlags & 128) !== 0;
-  const isStuckHeader = (cellFlags & 256) !== 0;
-  const colSpan = (cellFlags >> 9) & 0x3_ff;
-  const rowSpan = (cellFlags >> 20) & 0x3_ff;
-  const { verticalAlign } = element;
-  const isDefaultStandardCell =
-    !isFrozen &&
-    !isStuckHeader &&
-    !element.backgroundColor &&
-    !isStriped &&
-    !verticalAlign &&
-    hasBottomBorder &&
-    hasRightBorder &&
-    !hasLeftBorder &&
-    !hasTopBorder &&
-    !showGuides;
-
-  let cellClassName: string;
-
-  if (isDefaultStandardCell) {
-    cellClassName = isHeader
-      ? CELL_DEFAULT_HEADER_CLASS
-      : CELL_DEFAULT_NORMAL_CLASS;
-  } else {
-    const parts: string[] = [
-      isFrozen
-        ? 'sticky print:relative'
-        : isStuckHeader
-          ? 'sticky [[data-editor-paged=true]_&]:relative print:relative'
-          : 'relative',
-      CELL_BASE_CLASS,
-    ];
-
-    if (isFrozen) parts.push(hasControls ? 'start-4' : 'start-0');
-    if (isStuckHeader) {
-      parts.push('top-0 [[data-editor-paged=true]_&]:top-auto print:top-auto');
-    }
-    if (isFrozen && isStuckHeader) {
-      parts.push(
-        'z-35 shadow-[inset_-1px_-1px_0_var(--border)] rtl:shadow-[inset_1px_-1px_0_var(--border)]'
-      );
-    } else if (isStuckHeader) {
-      parts.push('z-30 shadow-[inset_0_-1px_0_var(--border)]');
-    } else if (isFrozen) {
-      parts.push(
-        'z-25 shadow-[inset_-1px_0_0_var(--border)] rtl:shadow-[inset_1px_0_0_var(--border)]'
-      );
-    }
-    if (element.backgroundColor) {
-      parts.push('bg-(--cellBackground)');
-    } else if (isHeader) {
-      parts.push(isFrozen || isStuckHeader ? 'bg-muted' : 'bg-muted/50');
-    } else if (isStriped) {
-      parts.push(
-        isFrozen
-          ? 'bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]'
-          : 'bg-muted/30'
-      );
-    } else {
-      parts.push('bg-background');
-    }
-    if (isHeader) parts.push('text-start font-medium *:m-0');
-    if (verticalAlign === 'top') parts.push('align-top');
-    else if (verticalAlign === 'middle') parts.push('align-middle');
-    else if (verticalAlign === 'bottom') parts.push('align-bottom');
-
-    if (hasBottomBorder) {
-      parts.push('before:border-b before:border-b-border');
-    } else if (showGuides) {
-      parts.push(
-        'group-hover/table:before:border-b group-hover/table:before:border-b-border/40 group-hover/table:before:[border-bottom-style:dashed]'
-      );
-    }
-    if (hasRightBorder) {
-      parts.push('before:border-e before:border-e-border');
-    } else if (showGuides) {
-      parts.push(
-        'group-hover/table:before:border-e group-hover/table:before:border-e-border/40 group-hover/table:before:[border-inline-end-style:dashed]'
-      );
-    }
-    if (hasLeftBorder) {
-      parts.push('before:border-s before:border-s-border');
-    } else if (showLeftGuide) {
-      parts.push(
-        'group-hover/table:before:border-s group-hover/table:before:border-s-border/40 group-hover/table:before:[border-inline-start-style:dashed]'
-      );
-    }
-    if (hasTopBorder) {
-      parts.push('before:border-t before:border-t-border');
-    } else if (showTopGuide) {
-      parts.push(
-        'group-hover/table:before:border-t group-hover/table:before:border-t-border/40 group-hover/table:before:[border-top-style:dashed]'
-      );
-    }
-
-    cellClassName = parts.join(' ');
-  }
-
-  const innerCellClassName = getCellInnerClassName(compact, verticalAlign);
-
-  return (
-    <EditorElement
-      {...props}
-      as={isHeader ? 'th' : 'td'}
-      className={cellClassName}
-      style={
-        element.backgroundColor
-          ? ({
-              '--cellBackground': element.backgroundColor,
-            } as React.CSSProperties)
-          : undefined
-      }
-      attributes={{
-        ...props.attributes,
-        colSpan,
-        'data-table-col': isFrozen ? '0' : undefined,
-        rowSpan,
-      }}
-    >
-      <div
-        className={innerCellClassName}
-        style={rowSpan === 1 ? STANDARD_CELL_INNER_STYLE : undefined}
-      >
-        {props.children}
-      </div>
-    </EditorElement>
-  );
-}
-
-export function TableCellElement(
-  props: EditorElementProps<typeof TableCellPlugin>
-) {
-  const presentation = React.useContext(TablePresentationContext);
-
-  if (!presentation.needsCellSelector) {
-    return (
-      <StandardTableCellElement
-        compact={presentation.compact}
-        hasControls={presentation.hasControls}
-        props={props}
-      />
-    );
-  }
-
-  return <DynamicTableCellElement presentation={presentation} props={props} />;
-}
-
 const CELL_PASSIVE_BASE_CLASS = `relative box-border h-full overflow-visible border-none px-3 py-2 align-top before:pointer-events-none before:inset-0 before:size-full before:absolute before:box-border before:select-none before:content-[''] group-data-[editor-page-break-start=true]/row:before:border-t group-data-[editor-page-break-start=true]/row:before:border-t-border ${CELL_SELECTION_OUTLINE_CLASS}`;
 const CELL_PASSIVE_NORMAL_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-background before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
 const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-muted/50 text-start font-medium *:m-0 before:border-b before:border-b-border before:border-e before:border-e-border ${CELL_STANDARD_EDGE_NO_CONTROLS}`;
@@ -3995,7 +3059,11 @@ const CELL_PASSIVE_HEADER_CLASS = `${CELL_PASSIVE_BASE_CLASS} bg-muted/50 text-s
 const TABLE_PASSIVE_CONTAINER_BASE_CLASS =
   'overflow-x-auto -ms-4 pe-7 pt-5 pb-7 data-[table-density=compact]:[&_:is(td,th)]:px-2.5 data-[table-density=compact]:[&_:is(td,th)]:py-1 data-[table-density=compact]:[&_:is(td,th)]:text-[13px] data-[table-striped=true]:[&_tbody_tr:not([data-editor-page-gap-row=true]):nth-child(even)_td:not([style*="--cellBackground"])]:bg-muted/30 data-[table-sticky-header=true]:max-h-[480px] data-[table-sticky-header=true]:overflow-y-auto data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:max-h-none data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:overflow-y-visible data-[table-sticky-header=true]:print:max-h-none data-[table-sticky-header=true]:print:overflow-y-visible data-[table-sticky-header=true]:[&_th]:sticky data-[table-sticky-header=true]:[&_th]:top-0 data-[table-sticky-header=true]:[&_th]:z-30 data-[table-sticky-header=true]:[&_th]:bg-muted data-[table-sticky-header=true]:[[data-editor-paged=true]_&]:[&_th]:static data-[table-sticky-header=true]:print:[&_th]:static data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:sticky data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:start-0 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:z-25 data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_-1px_0_0_var(--border)] data-[table-sticky-column=true]:rtl:[&_tr:not([data-editor-page-gap-row=true])>:is(td,th):first-child]:shadow-[inset_1px_0_0_var(--border)] data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>td:first-child:not([style*="--cellBackground"])]:bg-background data-[table-sticky-column=true]:[&_tr:not([data-editor-page-gap-row=true])>th:first-child:not([style*="--cellBackground"])]:bg-muted data-[table-border-style=none]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-border/40 data-[table-border-style=none]:[&_:is(td,th)]:group-hover/table:before:border-dashed data-[table-border-style=horizontal]:[&_:is(td,th)]:before:border-x-transparent data-[table-border-style=outer]:[&_:is(td,th)]:before:border-transparent data-[table-border-style=outer]:[&_table]:border data-[table-border-style=outer]:[&_table]:border-border data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:z-10 data-[table-block-selected=true]:[&_:is(td,th)[data-editor-node-key]]:before:bg-(--node-selection-tint) data-[table-expanded-selection=true]:[&_*::selection]:bg-transparent data-[multi-row-selection=true]:[&_.editor-row-drag-handle:not([aria-expanded=true])]:hidden';
 
-function PassiveTableElement(props: EditorElementProps<typeof TablePlugin>) {
+export function TableElement(
+  props: EditorElementProps<typeof TablePlugin> & {
+    afterTable?: React.ReactNode;
+  }
+) {
   const {
     borderStyle,
     density,
@@ -4011,6 +3079,22 @@ function PassiveTableElement(props: EditorElementProps<typeof TablePlugin>) {
       : layout === 'full'
         ? 'md:-ms-20 md:-me-16 lg:-ms-32 lg:-me-28'
         : undefined;
+  const tableWrapper = (
+    <div
+      className="group/table relative w-full ps-4 [&:hover_[data-table-extend-bar]]:opacity-100 [&:hover_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100"
+      data-table-wrapper="true"
+    >
+      <table
+        className="me-0 table h-px w-full table-fixed border-collapse"
+        data-editor-repeat-header-rows={
+          stickyHeader === true ? 'true' : undefined
+        }
+        data-table-passive="true"
+      >
+        <tbody className="min-w-full">{props.children}</tbody>
+      </table>
+    </div>
+  );
 
   return (
     <EditorElement
@@ -4032,25 +3116,21 @@ function PassiveTableElement(props: EditorElementProps<typeof TablePlugin>) {
       }
       style={marginLeft ? { paddingInlineStart: marginLeft } : undefined}
     >
-      <div
-        className="group/table relative w-full ps-4 [&:hover_[data-table-extend-bar]]:opacity-100 [&:hover_[data-table-overlay]_:is([data-table-column-handle],[data-table-insert-line])]:opacity-100"
-        data-table-wrapper="true"
-      >
-        <table
-          className="me-0 table h-px w-full table-fixed border-collapse"
-          data-editor-repeat-header-rows={
-            stickyHeader === true ? 'true' : undefined
-          }
-          data-table-passive="true"
-        >
-          <tbody className="min-w-full">{props.children}</tbody>
-        </table>
-      </div>
+      {props.afterTable ? (
+        <>
+          {tableWrapper}
+          <div contentEditable={false} data-editor-root-chrome-ignore="true">
+            {props.afterTable}
+          </div>
+        </>
+      ) : (
+        tableWrapper
+      )}
     </EditorElement>
   );
 }
 
-function PassiveTableRowElement(
+export function TableRowElement(
   props: EditorElementProps<typeof TableRowPlugin>
 ) {
   const rowSize = props.element.height;
@@ -4122,7 +3202,7 @@ function buildPassiveCellClassName(
     .join(' ');
 }
 
-function PassiveTableCellElement(
+export function TableCellElement(
   props: EditorElementProps<typeof TableCellPlugin>
 ) {
   const { element } = props;
@@ -4724,7 +3804,7 @@ function isPassiveColgroupMutation(
   return true;
 }
 
-function TableActiveOverlay() {
+export function TableActiveOverlay() {
   const editor = useEditor();
   const defaultTableWidth = usePluginStore(
     TablePlugin,
@@ -4927,12 +4007,12 @@ function TableActiveOverlay() {
 
 export const TableKit = [
   TablePlugin.configure({
-    component: PassiveTableElement,
+    component: TableElement,
     initialState: { defaultTableWidth: null },
     slots: { afterEditable: TableActiveOverlay },
   }),
-  TableRowPlugin.configure({ component: PassiveTableRowElement }),
-  TableCellPlugin.configure({ component: PassiveTableCellElement }),
+  TableRowPlugin.configure({ component: TableRowElement }),
+  TableCellPlugin.configure({ component: TableCellElement }),
 ];
 
 function BorderIcon({

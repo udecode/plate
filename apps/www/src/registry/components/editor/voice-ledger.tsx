@@ -23,6 +23,7 @@ import {
 import * as React from 'react';
 
 import {
+  LedgerTableActiveOverlay,
   LedgerTableCellElement,
   LedgerTableElement,
 } from '@/registry/components/editor/records';
@@ -589,6 +590,7 @@ export const VoiceLedgerTableKit = [
   TablePlugin.configure({
     component: LedgerTableElement,
     initialState: { defaultTableWidth: null },
+    slots: { afterEditable: LedgerTableActiveOverlay },
   }),
   TableRowPlugin.configure({ component: VoiceLedgerRowElement }),
   TableCellPlugin.configure({ component: VoiceLedgerCellElement }),

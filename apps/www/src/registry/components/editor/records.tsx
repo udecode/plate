@@ -98,6 +98,7 @@ import {
 } from './records-dataviz';
 import { BaseRecordsQueryPlugin } from './records-plugin';
 import {
+  TableActiveOverlay,
   TableCellElement,
   TableDataToolsContext,
   TableElement,
@@ -662,91 +663,79 @@ export function LedgerTableElement(
 
   return (
     <LedgerTableContext value={evaluation}>
-      <TableDataToolsContext value={LEDGER_DATA_TOOLS}>
-        <TableElement
-          {...props}
-          afterTable={
-            evaluation.colCount > 0 ? (
-              <LedgerViewsPanel
-                evaluation={evaluation}
-                readOnly={!hasControls}
-              />
-            ) : null
-          }
-        >
-          {props.children}
-          {(hasSummaries || sheetName) && evaluation.colCount > 0 && (
-            <tr
-              className="text-xs text-muted-foreground select-none"
-              contentEditable={false}
-              data-editor-root-chrome-ignore="true"
-              data-ledger-summary-row="true"
-            >
-              {hasControls && (
-                <td
-                  aria-hidden="true"
-                  className="border-0 bg-transparent p-0"
-                  data-table-control-col=""
-                />
-              )}
-              {evaluation.summaries.map((summary, idx) => (
-                <td
-                  key={summary.col}
-                  className="border-e border-t border-border bg-muted/40 px-3 py-1.5 align-middle last:border-e-0"
-                >
-                  <div className="flex flex-col gap-1">
-                    {summary.sum && (
-                      <div className="flex flex-col gap-0.5">
-                        <span className="font-mono font-medium text-foreground">
-                          SUM {formatRoundedDecimal(summary.sum.value, 2)}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">
-                          AVG{' '}
-                          {summary.avg
-                            ? formatRoundedDecimal(summary.avg.value, 2)
-                            : '-'}{' '}
-                          · N={summary.count}
-                        </span>
-                      </div>
-                    )}
-                    {idx === 0 && (
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-foreground">
-                          <Radical className="size-3.5 shrink-0" />
-                          Ledger ({evaluation.formulaCount} fx)
-                        </span>
-                        {sheetName && (
-                          <span
-                            className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground ring-1 ring-border"
-                            data-ledger-sheet={sheetName}
-                            title={`Reference as ${sheetName}!A1`}
-                          >
-                            {sheetName}
-                          </span>
-                        )}
-                        <button
-                          aria-label="Copy formula-safe CSV"
-                          className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
-                          data-ledger-export-csv="true"
-                          type="button"
-                          onClick={handleExportCsv}
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                          }}
+      <TableElement
+        {...props}
+        afterTable={
+          evaluation.colCount > 0 ? (
+            <LedgerViewsPanel evaluation={evaluation} readOnly={!hasControls} />
+          ) : null
+        }
+      >
+        {props.children}
+        {(hasSummaries || sheetName) && evaluation.colCount > 0 && (
+          <tr
+            className="text-xs text-muted-foreground select-none"
+            contentEditable={false}
+            data-editor-root-chrome-ignore="true"
+            data-ledger-summary-row="true"
+          >
+            {evaluation.summaries.map((summary, idx) => (
+              <td
+                key={summary.col}
+                className="border-e border-t border-border bg-muted/40 px-3 py-1.5 align-middle last:border-e-0"
+              >
+                <div className="flex flex-col gap-1">
+                  {summary.sum && (
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-mono font-medium text-foreground">
+                        SUM {formatRoundedDecimal(summary.sum.value, 2)}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        AVG{' '}
+                        {summary.avg
+                          ? formatRoundedDecimal(summary.avg.value, 2)
+                          : '-'}{' '}
+                        · N={summary.count}
+                      </span>
+                    </div>
+                  )}
+                  {idx === 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1 font-medium whitespace-nowrap text-foreground">
+                        <Radical className="size-3.5 shrink-0" />
+                        Ledger ({evaluation.formulaCount} fx)
+                      </span>
+                      {sheetName && (
+                        <span
+                          className="rounded bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground ring-1 ring-border"
+                          data-ledger-sheet={sheetName}
+                          title={`Reference as ${sheetName}!A1`}
                         >
-                          <DownloadIcon className="size-3" />
-                          {copiedCsv ? 'Copied CSV' : 'CSV'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                </td>
-              ))}
-            </tr>
-          )}
-        </TableElement>
-      </TableDataToolsContext>
+                          {sheetName}
+                        </span>
+                      )}
+                      <button
+                        aria-label="Copy formula-safe CSV"
+                        className="inline-flex items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-accent"
+                        data-ledger-export-csv="true"
+                        type="button"
+                        onClick={handleExportCsv}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                      >
+                        <DownloadIcon className="size-3" />
+                        {copiedCsv ? 'Copied CSV' : 'CSV'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </td>
+            ))}
+          </tr>
+        )}
+      </TableElement>
     </LedgerTableContext>
   );
 }
@@ -798,10 +787,19 @@ export function LedgerTableCellElement(
   );
 }
 
+export function LedgerTableActiveOverlay() {
+  return (
+    <TableDataToolsContext value={LEDGER_DATA_TOOLS}>
+      <TableActiveOverlay />
+    </TableDataToolsContext>
+  );
+}
+
 export const LedgerTableKit = [
   TablePlugin.configure({
     component: LedgerTableElement,
     initialState: { defaultTableWidth: null },
+    slots: { afterEditable: LedgerTableActiveOverlay },
   }),
   TableRowPlugin.configure({ component: TableRowElement }),
   TableCellPlugin.configure({ component: LedgerTableCellElement }),

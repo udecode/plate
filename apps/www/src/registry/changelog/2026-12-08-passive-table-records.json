@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-08-passive-table-records",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-08-passive-table-records.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-08",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Use passive overlay tables in TableElement, records, and voice-ledger and remove legacy per-cell table components",
+  "targets": [
+    {
+      "name": "table",
+      "files": ["apps/www/src/registry/components/editor/table.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "voice-ledger",
+      "files": [
+        "apps/www/src/registry/components/editor/voice-ledger-engine.ts",
+        "apps/www/src/registry/components/editor/voice-ledger.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-08-table-passive-overlay-tables-tableelement-042f1c99",
+      "kind": "behavior",
+      "summary": "Use passive overlay tables in TableElement, records, and voice-ledger and remove legacy per-cell table components",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table", "records", "voice-ledger"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-08",
+          "entry": "2026-12-08-passive-table-records",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
