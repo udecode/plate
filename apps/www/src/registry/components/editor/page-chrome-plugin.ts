@@ -3,12 +3,13 @@ import {
   BasePageFlowPlugin as PlateBasePageFlowPlugin,
   BaseParagraphPlugin,
   PLUGINS,
+  SelectionApi,
+  createEditorView,
   type DocxBlock,
   type DocxImportInline,
   type DocxInline,
   type Editor,
   type EditorDocumentValue,
-  type EditorUpdateTransaction,
   type Path,
   type RootKey,
   defineIndex,
@@ -46,7 +47,6 @@ import {
   parseCaptionSeqCategory,
   parseCaptionSeqInstruction,
   parseCrossRefInstruction,
-  projectPageSettingsFromNodes,
   UNRESOLVED_CROSS_REF_LABEL,
 } from 'platejs/page-chrome';
 import {
@@ -277,9 +277,9 @@ const stripCaptionPrefix = (
 };
 
 /**
- * Server-safe `sectionBreak` void block. Section geometry exports to Word
- * through `layout.page.sections` (`w:sectPr`), so the node itself emits no
- * extra DOCX content.
+ * Server-safe `sectionBreak` void block. Section geometry is derived directly
+ * from top-level `sectionBreak` blocks for live layout, print, and DOCX export,
+ * so the node itself emits no extra DOCX paragraph content.
  */
 export const BaseSectionBreakPlugin = definePlugin(
   PAGE_CHROME_SECTION_BREAK_TYPE,
@@ -349,7 +349,30 @@ export const BaseSectionBreakPlugin = definePlugin(
         markdown: { tag: PAGE_CHROME_SECTION_BREAK_TYPE },
       }),
   }
-);
+).extend(() => ({
+  activate: ({ afterPublish, editor }) => {
+    afterPublish(() => {
+      if (!hasSectionBreak(editor.read.value().children)) return;
+      const current = editor.read.getField(paginationPageField);
+      if (!current?.sections || current.sections.length === 0) return;
+
+      try {
+        editor.update({ history: 'skip' }, (tx) => {
+          const live = tx.getField(paginationPageField);
+          if (!live?.sections || live.sections.length === 0) return;
+          if (!hasSectionBreak(tx.value().children)) return;
+          const { sections: _baked, ...withoutSections } = live;
+          tx.setField(
+            paginationPageField,
+            pageSettingsCodec.decode(withoutSections)
+          );
+        });
+      } catch {
+        // Opening sync or read-only views leave legacy baked sections untouched until writable.
+      }
+    });
+  },
+}));
 
 /**
  * Word-style paragraph flow controls on every block. Re-exports Plate's
@@ -681,131 +704,211 @@ export const BasePageChromeKit = [
 const hasSectionBreak = (nodes: readonly PageChromeNodeLike[]) =>
   nodes.some((node) => node.type === PAGE_CHROME_SECTION_BREAK_TYPE);
 
-/**
- * Run `mutate` and re-derive `layout.page.sections` from the `sectionBreak`
- * blocks in the same transaction. Sections imported from Word survive while
- * the document has no section breaks; removing the last break clears them.
- */
-export function applySectionBreakLayout(
+const isSectionBodyRoot = (root: string): boolean =>
+  root === 'main' || root.startsWith('tab:');
+
+const resolveSectionBodyRoot = (
   editor: Editor,
-  options: Readonly<{
-    fallbackPage?: PageSettings;
-    mutate?: (tx: EditorUpdateTransaction) => void;
-  }> = {}
-) {
-  editor.update((tx) => {
-    const hadBreaks = hasSectionBreak(tx.value().children);
-    options.mutate?.(tx);
-    const { children } = tx.value();
-    const current =
-      tx.getField(paginationPageField) ??
-      options.fallbackPage ??
-      DEFAULT_PAGE_CHROME_SETTINGS;
-    const { sections: _sections, ...withoutSections } = current;
-    const base =
-      hadBreaks && !hasSectionBreak(children) ? withoutSections : current;
-    tx.setField(
-      paginationPageField,
-      pageSettingsCodec.decode(projectPageSettingsFromNodes(children, base))
-    );
-  });
-}
+  explicitRoot?: string
+): string | null => {
+  const selection = editor.read.selection();
+  const candidate =
+    explicitRoot ??
+    editor.read.view.root() ??
+    (selection ? SelectionApi.root(selection) : undefined) ??
+    'main';
+
+  return isSectionBodyRoot(candidate) ? candidate : null;
+};
+
+const readRootChildren = (
+  doc: EditorDocumentValue,
+  root: string
+): readonly PageChromeNodeLike[] =>
+  root === 'main'
+    ? doc.children
+    : ((doc.roots?.[root] as readonly PageChromeNodeLike[] | undefined) ?? []);
+
+const stripSectionsField = (page: PageSettings): PageSettings => {
+  const { sections: _sections, ...withoutSections } = page;
+  return withoutSections;
+};
+
+const targetEditorForRoot = (editor: Editor, root: string): Editor => {
+  const current = editor.read.view.root() ?? 'main';
+  if (current === root) return editor;
+  return root === 'main'
+    ? createEditorView(editor, { root: undefined })
+    : createEditorView(editor, { root });
+};
 
 /**
- * Word's "Update all fields": give every caption a stable bookmark, cache each
- * cross-reference label, and re-derive page sections.
+ * Word's "Update all fields": give every caption a stable bookmark and cache
+ * each cross-reference label on the active document root without baking
+ * `sectionBreak` blocks into `layout.page.sections`.
  */
-export function refreshPageChrome(editor: Editor, fallbackPage?: PageSettings) {
-  applySectionBreakLayout(editor, {
-    fallbackPage,
-    mutate: (tx) => {
-      const { children } = tx.value();
-      const index = readPageChromeIndex(children);
-      const taken = new Set<string>();
-      const collect = (list: readonly PageChromeNodeLike[]) => {
-        for (const node of list) {
-          if (isValidBookmarkSlug(node.bookmark)) taken.add(node.bookmark);
-          if (Array.isArray(node.children)) collect(node.children);
-        }
-      };
-      collect(children);
-      const counters: Record<InlineCaptionKind, number> = {
-        equation: 0,
-        figure: 0,
-        listing: 0,
-        table: 0,
-      };
-      const walk = (list: readonly PageChromeNodeLike[], base: Path) => {
-        list.forEach((node, offset) => {
-          const at = [...base, offset];
-          if (node.type === PAGE_CHROME_INLINE_CAPTION_TYPE) {
-            const kind = isInlineCaptionKind(node.captionKind)
-              ? node.captionKind
-              : 'figure';
-            counters[kind] += 1;
-            if (!isValidBookmarkSlug(node.bookmark)) {
-              let slug = `${kind}_${counters[kind]}`;
-              for (let n = 2; taken.has(slug) && n < 1000; n += 1) {
-                slug = `${kind}_${counters[kind]}_${n}`;
-              }
-              taken.add(slug);
-              tx.nodes.set({ bookmark: slug }, { at });
+export function refreshPageChrome(
+  editor: Editor,
+  fallbackPage?: PageSettings,
+  options?: Readonly<{ root?: string }>
+) {
+  const targetRoot = resolveSectionBodyRoot(editor, options?.root) ?? 'main';
+  const docSnapshot = editor.read.value();
+  if (targetRoot !== 'main' && docSnapshot.roots?.[targetRoot] === undefined) {
+    return;
+  }
+
+  targetEditorForRoot(editor, targetRoot).update((tx) => {
+    const doc = tx.value();
+    const children = readRootChildren(doc, targetRoot);
+    const index = readPageChromeIndex(children);
+    const taken = new Set<string>();
+    const collect = (list: readonly PageChromeNodeLike[]) => {
+      for (const node of list) {
+        if (isValidBookmarkSlug(node.bookmark)) taken.add(node.bookmark);
+        if (Array.isArray(node.children)) collect(node.children);
+      }
+    };
+    collect(children);
+    const counters: Record<InlineCaptionKind, number> = {
+      equation: 0,
+      figure: 0,
+      listing: 0,
+      table: 0,
+    };
+    const walk = (list: readonly PageChromeNodeLike[], base: Path) => {
+      list.forEach((node, offset) => {
+        const at = [...base, offset];
+        if (node.type === PAGE_CHROME_INLINE_CAPTION_TYPE) {
+          const kind = isInlineCaptionKind(node.captionKind)
+            ? node.captionKind
+            : 'figure';
+          counters[kind] += 1;
+          if (!isValidBookmarkSlug(node.bookmark)) {
+            let slug = `${kind}_${counters[kind]}`;
+            for (let n = 2; taken.has(slug) && n < 1000; n += 1) {
+              slug = `${kind}_${counters[kind]}_${n}`;
             }
-          } else if (
-            node.type === PAGE_CHROME_CROSS_REF_TYPE &&
-            typeof node.targetId === 'string'
-          ) {
-            const label = crossRefFallback(
-              index,
-              node.targetId,
-              pickEnum(CROSS_REF_FORMATS, node.format) ?? 'label-and-number'
-            );
-            if (node.label !== label) tx.nodes.set({ label }, { at });
+            taken.add(slug);
+            tx.nodes.set({ bookmark: slug }, { at });
           }
-          if (Array.isArray(node.children)) walk(node.children, at);
-        });
-      };
-      walk(children, []);
-    },
+        } else if (
+          node.type === PAGE_CHROME_CROSS_REF_TYPE &&
+          typeof node.targetId === 'string'
+        ) {
+          const label = crossRefFallback(
+            index,
+            node.targetId,
+            pickEnum(CROSS_REF_FORMATS, node.format) ?? 'label-and-number'
+          );
+          if (node.label !== label) tx.nodes.set({ label }, { at });
+        }
+        if (Array.isArray(node.children)) walk(node.children, at);
+      });
+    };
+    walk(children, []);
+
+    const mainHasBreaks = hasSectionBreak(tx.value().children);
+    const current = tx.getField(paginationPageField);
+    if (current === null && fallbackPage) {
+      tx.setField(
+        paginationPageField,
+        pageSettingsCodec.decode(
+          mainHasBreaks ? stripSectionsField(fallbackPage) : fallbackPage
+        )
+      );
+    } else if (
+      mainHasBreaks &&
+      current?.sections &&
+      current.sections.length > 0
+    ) {
+      tx.setField(
+        paginationPageField,
+        pageSettingsCodec.decode(stripSectionsField(current))
+      );
+    }
   });
 }
 
-/** Insert a `sectionBreak` after the selected top-level block. */
+/** Insert a `sectionBreak` after the selected top-level block in the active body root (`main` or `tab:*`). */
 export function insertSectionBreak(
   editor: Editor,
   props: SectionBreakProps = {},
-  fallbackPage?: PageSettings
+  options?: Readonly<{ root?: string }>
 ) {
-  applySectionBreakLayout(editor, {
-    fallbackPage,
-    mutate: (tx) => {
-      const selection = tx.selection();
-      const at = selection
-        ? [(selection.anchor.path[0] ?? 0) + 1]
-        : [tx.value().children.length];
-      tx.nodes.insert(
-        {
-          breakType: 'nextPage',
-          ...props,
-          children: [{ text: '' }],
-          type: PAGE_CHROME_SECTION_BREAK_TYPE,
-        },
-        { at }
-      );
-    },
+  const targetRoot = resolveSectionBodyRoot(editor, options?.root);
+  if (!targetRoot) return;
+  const docSnapshot = editor.read.value();
+  if (targetRoot !== 'main' && docSnapshot.roots?.[targetRoot] === undefined) {
+    return;
+  }
+
+  targetEditorForRoot(editor, targetRoot).update((tx) => {
+    const doc = tx.value();
+    const children = readRootChildren(doc, targetRoot);
+    const hadMainBreaks = targetRoot === 'main' && hasSectionBreak(children);
+    const selection = tx.selection();
+    const selectionRoot = selection
+      ? (SelectionApi.root(selection) ?? 'main')
+      : null;
+    const at =
+      selection && selectionRoot === targetRoot
+        ? [Math.min(children.length, (selection.anchor.path[0] ?? 0) + 1)]
+        : [children.length];
+
+    tx.nodes.insert(
+      {
+        breakType: 'nextPage',
+        ...props,
+        children: [{ text: '' }],
+        type: PAGE_CHROME_SECTION_BREAK_TYPE,
+      },
+      { at }
+    );
+
+    if (hadMainBreaks) {
+      const current = tx.getField(paginationPageField);
+      if (current?.sections && current.sections.length > 0) {
+        tx.setField(
+          paginationPageField,
+          pageSettingsCodec.decode(stripSectionsField(current))
+        );
+      }
+    }
   });
 }
 
-/** Patch a `sectionBreak` and re-derive page sections in one transaction. */
+/** Patch a `sectionBreak` in the active body root (`main` or `tab:*`) without baking `layout.page.sections`. */
 export function updateSectionBreak(
   editor: Editor,
   at: Path,
   patch: SectionBreakProps,
-  fallbackPage?: PageSettings
+  options?: Readonly<{ root?: string }>
 ) {
-  applySectionBreakLayout(editor, {
-    fallbackPage,
-    mutate: (tx) => tx.nodes.set(patch, { at }),
+  const targetRoot = resolveSectionBodyRoot(editor, options?.root);
+  if (!targetRoot || at.length !== 1) return;
+  const docSnapshot = editor.read.value();
+  if (targetRoot !== 'main' && docSnapshot.roots?.[targetRoot] === undefined) {
+    return;
+  }
+
+  targetEditorForRoot(editor, targetRoot).update((tx) => {
+    const doc = tx.value();
+    const children = readRootChildren(doc, targetRoot);
+    const targetNode = children[at[0]];
+    if (targetNode?.type !== PAGE_CHROME_SECTION_BREAK_TYPE) return;
+
+    tx.nodes.set(patch, { at });
+
+    if (targetRoot === 'main') {
+      const current = tx.getField(paginationPageField);
+      if (current?.sections && current.sections.length > 0) {
+        tx.setField(
+          paginationPageField,
+          pageSettingsCodec.decode(stripSectionsField(current))
+        );
+      }
+    }
   });
 }
 
@@ -1071,19 +1174,22 @@ export function removePageNumbers(editor: Editor, fallbackPage?: PageSettings) {
   });
 }
 
-/** Remove the header or footer story area from `layout.page` and clear its named roots. */
+/** Remove the header or footer story area from `layout.page`, `sectionBreak` overrides, and named roots. */
 export function removeStoryArea(
   editor: Editor,
   area: 'footer' | 'header',
   _slot: 'default' | 'even' | 'first',
   fallbackPage?: PageSettings
 ) {
+  const storyProp = area === 'header' ? 'headerRoots' : 'footerRoots';
+
   editor.update((tx) => {
     const current =
       tx.getField(paginationPageField) ??
       fallbackPage ??
       DEFAULT_PAGE_CHROME_SETTINGS;
-    const roots = tx.value().roots ?? {};
+    const doc = tx.value();
+    const roots = doc.roots ?? {};
     const keysToClear = new Set<string>();
     const collectMap = (
       map:
@@ -1096,13 +1202,26 @@ export function removeStoryArea(
       }
     };
 
-    collectMap(area === 'header' ? current.headerRoots : current.footerRoots);
+    collectMap(current[storyProp]);
     for (const section of current.sections ?? []) {
-      collectMap(area === 'header' ? section.headerRoots : section.footerRoots);
+      collectMap(section[storyProp]);
     }
     for (const key of Object.keys(roots)) {
       if (key.startsWith(`${area}:`)) {
         keysToClear.add(key);
+      }
+    }
+
+    const bodyRoots: string[] = [
+      'main',
+      ...Object.keys(roots).filter((key) => key.startsWith('tab:')),
+    ];
+    for (const bodyRoot of bodyRoots) {
+      const nodes = readRootChildren(doc, bodyRoot);
+      for (const node of nodes) {
+        if (node.type !== PAGE_CHROME_SECTION_BREAK_TYPE) continue;
+        const parsed = readSectionBreakProps(node);
+        collectMap(parsed[storyProp]);
       }
     }
 
@@ -1114,15 +1233,64 @@ export function removeStoryArea(
       }
     }
 
+    for (const bodyRoot of bodyRoots) {
+      const nodes = readRootChildren(tx.value(), bodyRoot);
+      if (bodyRoot === 'main') {
+        for (let i = 0; i < nodes.length; i += 1) {
+          const node = nodes[i];
+          if (!node || node.type !== PAGE_CHROME_SECTION_BREAK_TYPE) continue;
+          const parsed = readSectionBreakProps(node);
+          const clearStory = parsed[storyProp] !== undefined;
+          const clearNumbering = parsed.pageNumbering?.position === area;
+          if (!clearStory && !clearNumbering) continue;
+
+          const unsetKeys: string[] = [];
+          if (clearStory) unsetKeys.push(storyProp);
+          if (clearNumbering) unsetKeys.push('pageNumbering');
+          tx.nodes.unset(unsetKeys, { at: [i] });
+        }
+      } else {
+        let changed = false;
+        const nextNodes = nodes.map((node) => {
+          if (!node || node.type !== PAGE_CHROME_SECTION_BREAK_TYPE) {
+            return node;
+          }
+          const parsed = readSectionBreakProps(node);
+          const clearStory = parsed[storyProp] !== undefined;
+          const clearNumbering = parsed.pageNumbering?.position === area;
+          if (!clearStory && !clearNumbering) return node;
+          changed = true;
+          const nextNode = { ...node };
+          if (clearStory) delete nextNode[storyProp];
+          if (clearNumbering) delete nextNode.pageNumbering;
+          return nextNode;
+        });
+        if (changed) {
+          tx.roots.replace(bodyRoot, nextNodes as never);
+        }
+      }
+    }
+
     const nextSections = current.sections?.map((section) => {
       const {
         footerRoots: secFooter,
         headerRoots: secHeader,
+        pageNumbering: secNumbering,
         ...secRest
       } = section;
-      return area === 'header'
-        ? { ...secRest, ...(secFooter ? { footerRoots: secFooter } : {}) }
-        : { ...secRest, ...(secHeader ? { headerRoots: secHeader } : {}) };
+      return {
+        ...secRest,
+        ...(area === 'header'
+          ? secFooter
+            ? { footerRoots: secFooter }
+            : {}
+          : secHeader
+            ? { headerRoots: secHeader }
+            : {}),
+        ...(secNumbering && secNumbering.position !== area
+          ? { pageNumbering: secNumbering }
+          : {}),
+      };
     });
 
     const {

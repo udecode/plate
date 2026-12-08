@@ -52,7 +52,9 @@ import {
 import { readBoundedDocxPackage } from '../../internal/docxPackage';
 import {
   collectPageLayoutStoryRoots,
+  hasTopLevelSectionBreakNodes,
   readDocumentPageSettings,
+  resolveDocxPageSettingsForNodes,
 } from '../../internal/pageLayout';
 import {
   acquireDocxSource,
@@ -1252,7 +1254,13 @@ const prepareSyncDocxExport = (
     resolvedRevisionAuthors
   );
   const pageSettings = readDocumentPageSettings(snapshot.stored);
-  const metadata = metadataDiagnostics(snapshot.stored, pageSettings !== null);
+  const storedHasBreaks = hasTopLevelSectionBreakNodes(
+    snapshot.stored.children
+  );
+  const metadata = metadataDiagnostics(
+    snapshot.stored,
+    pageSettings !== null || storedHasBreaks
+  );
 
   if (sourceResolution.kind === 'exact') {
     throwIfDocxAborted(captured.signal);
@@ -1304,8 +1312,66 @@ const prepareSyncDocxExport = (
       resolveAuthor: authorResolver.resolve,
     }
   );
-  const effectivePageSettings =
-    captured.projection === 'review'
+  const sectionBreakReviewDiagnostics: DocxDiagnostic[] = [];
+  let effectiveBreakNodes: readonly unknown[] = capture.document.children;
+
+  if (storedHasBreaks && captured.projection === 'review') {
+    const { authored, compiledSchema } = captureContext;
+
+    if (authored) {
+      const deletedBreakIndices = new Set<number>();
+
+      snapshot.stored.children.forEach((node, index) => {
+        if (
+          typeof node === 'object' &&
+          node !== null &&
+          'type' in node &&
+          node.type === 'sectionBreak' &&
+          'authored' in node &&
+          node.authored
+        ) {
+          const { marks } = authored.reviewOf(
+            snapshot.stored,
+            node,
+            compiledSchema
+          );
+          const hasInsertOrDelete = marks.some(
+            (entry) => entry.kind === 'insert' || entry.kind === 'delete'
+          );
+
+          if (hasInsertOrDelete) {
+            sectionBreakReviewDiagnostics.push({
+              code: 'lossy-content',
+              feature: 'section-properties-change',
+              impact: 'lossy',
+              message:
+                'Tracked section break changes cannot be represented as revision marks in DOCX export.',
+              path: [index],
+              root: 'main',
+              severity: 'warning',
+            });
+          }
+          if (marks.some((entry) => entry.kind === 'delete')) {
+            deletedBreakIndices.add(index);
+          }
+        }
+      });
+
+      if (deletedBreakIndices.size > 0) {
+        effectiveBreakNodes = capture.document.children.map((node, index) =>
+          deletedBreakIndices.has(index)
+            ? { children: [{ text: '' }], type: 'paragraph' }
+            : node
+        );
+      }
+    }
+  }
+
+  const effectivePageSettings = storedHasBreaks
+    ? resolveDocxPageSettingsForNodes(effectiveBreakNodes, pageSettings, {
+        storedHasBreaks: true,
+      })
+    : captured.projection === 'review'
       ? pageSettings
       : remapPageSettingsForProjection(
           pageSettings,
@@ -1326,6 +1392,7 @@ const prepareSyncDocxExport = (
     ...sourceResolution.diagnostics,
     ...metadata,
     ...authorResolver.diagnostics(),
+    ...sectionBreakReviewDiagnostics,
     ...listDiagnostics(capture.document, pending.renderedRoots),
     ...pending.quoteDiagnostics,
     ...snapshot.diagnostics,
@@ -1542,8 +1609,14 @@ export async function exportDocx(
       if (lease) {
         const hasStyleOverride =
           captured.styles !== undefined || captured.fontFamily !== undefined;
-        const storedPageSettings = readDocumentPageSettings(prepared.stored);
-        const baselinePageSettings = readDocumentPageSettings(lease.document);
+        const storedPageSettings = resolveDocxPageSettingsForNodes(
+          prepared.stored.children,
+          readDocumentPageSettings(prepared.stored)
+        );
+        const baselinePageSettings = resolveDocxPageSettingsForNodes(
+          lease.document.children,
+          readDocumentPageSettings(lease.document)
+        );
         const hasPageSettingsChange =
           JSON.stringify(storedPageSettings ?? null) !==
           JSON.stringify(baselinePageSettings ?? null);

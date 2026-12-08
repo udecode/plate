@@ -96,6 +96,34 @@ const parseSectionSettings = (
       : undefined;
   const preset =
     raw.preset === 'a4' || raw.preset === 'letter' ? raw.preset : undefined;
+  const columns =
+    isRecord(raw.columns) &&
+    typeof raw.columns.count === 'number' &&
+    Number.isInteger(raw.columns.count) &&
+    raw.columns.count >= 1 &&
+    raw.columns.count <= 12
+      ? {
+          count: raw.columns.count,
+          ...(typeof raw.columns.separator === 'boolean'
+            ? { separator: raw.columns.separator }
+            : {}),
+          ...(typeof raw.columns.spacePx === 'number' &&
+          Number.isFinite(raw.columns.spacePx) &&
+          raw.columns.spacePx >= 0
+            ? { spacePx: raw.columns.spacePx }
+            : {}),
+        }
+      : undefined;
+  const size =
+    isRecord(raw.size) &&
+    typeof raw.size.widthPx === 'number' &&
+    Number.isFinite(raw.size.widthPx) &&
+    raw.size.widthPx > 0 &&
+    typeof raw.size.heightPx === 'number' &&
+    Number.isFinite(raw.size.heightPx) &&
+    raw.size.heightPx > 0
+      ? { heightPx: raw.size.heightPx, widthPx: raw.size.widthPx }
+      : undefined;
   const afterBlockIndex =
     typeof raw.afterBlockIndex === 'number' &&
     Number.isSafeInteger(raw.afterBlockIndex) &&
@@ -113,6 +141,7 @@ const parseSectionSettings = (
   return {
     ...(afterBlockIndex !== undefined ? { afterBlockIndex } : {}),
     ...(breakType ? { breakType } : {}),
+    ...(columns ? { columns } : {}),
     ...(differentFirstPage !== undefined ? { differentFirstPage } : {}),
     ...(footerRoots ? { footerRoots } : {}),
     ...(headerRoots ? { headerRoots } : {}),
@@ -121,6 +150,7 @@ const parseSectionSettings = (
     ...(orientation ? { orientation } : {}),
     ...(pageNumbering ? { pageNumbering } : {}),
     ...(preset ? { preset } : {}),
+    ...(size ? { size } : {}),
   };
 };
 
@@ -133,19 +163,20 @@ export function decodePageChromeSettings(
     raw.preset === 'a4' || raw.preset === 'letter' ? raw.preset : null;
   const margins = parseMargins(raw.margins);
   if (!preset || margins === undefined) return null;
-  const orientation =
-    raw.orientation === 'portrait' || raw.orientation === 'landscape'
-      ? raw.orientation
-      : undefined;
-  const headerRoots = parseStoryRoots(raw.headerRoots);
-  const footerRoots = parseStoryRoots(raw.footerRoots);
-  const pageNumbering = normalizePageNumbering(raw.pageNumbering);
+  const baseParsed = parseSectionSettings(raw);
+  const orientation = baseParsed?.orientation;
+  const headerRoots = baseParsed?.headerRoots;
+  const footerRoots = baseParsed?.footerRoots;
+  const pageNumbering = baseParsed?.pageNumbering;
+  const columns = baseParsed?.columns;
+  const size = baseParsed?.size;
   const sections = Array.isArray(raw.sections)
     ? raw.sections
         .map(parseSectionSettings)
         .filter((s): s is PageChromeSectionSettings => s !== null)
     : undefined;
   return {
+    ...(columns ? { columns } : {}),
     ...(typeof raw.differentFirstPage === 'boolean'
       ? { differentFirstPage: raw.differentFirstPage }
       : {}),
@@ -159,6 +190,7 @@ export function decodePageChromeSettings(
     ...(pageNumbering ? { pageNumbering } : {}),
     preset,
     ...(sections && sections.length > 0 ? { sections } : {}),
+    ...(size ? { size } : {}),
   };
 }
 
@@ -211,6 +243,7 @@ export function resolveEffectivePageSectionsFromBreaks(
     }
     return [
       {
+        ...(effectiveBase.columns ? { columns: effectiveBase.columns } : {}),
         differentFirstPage: effectiveBase.differentFirstPage,
         footerRoots: effectiveBase.footerRoots,
         headerRoots: effectiveBase.headerRoots,
@@ -220,6 +253,7 @@ export function resolveEffectivePageSectionsFromBreaks(
           ? { pageNumbering: effectiveBase.pageNumbering }
           : {}),
         preset: effectiveBase.preset,
+        ...(effectiveBase.size ? { size: effectiveBase.size } : {}),
       },
     ];
   }
@@ -229,6 +263,7 @@ export function resolveEffectivePageSectionsFromBreaks(
   if (!firstBreak) return result;
   result.push({
     afterBlockIndex: firstBreak.index,
+    ...(effectiveBase.columns ? { columns: effectiveBase.columns } : {}),
     differentFirstPage: effectiveBase.differentFirstPage,
     footerRoots: effectiveBase.footerRoots,
     headerRoots: effectiveBase.headerRoots,
@@ -238,6 +273,7 @@ export function resolveEffectivePageSectionsFromBreaks(
       ? { pageNumbering: effectiveBase.pageNumbering }
       : {}),
     preset: effectiveBase.preset,
+    ...(effectiveBase.size ? { size: effectiveBase.size } : {}),
   });
 
   for (let i = 0; i < breakIndices.length; i += 1) {
@@ -248,9 +284,12 @@ export function resolveEffectivePageSectionsFromBreaks(
     const isFinal = next === undefined;
     const sectionPageNumbering =
       parsed?.pageNumbering ?? effectiveBase.pageNumbering;
+    const sectionColumns = parsed?.columns ?? effectiveBase.columns;
+    const sectionSize = parsed?.size ?? effectiveBase.size;
     result.push({
       ...(!isFinal ? { afterBlockIndex: next.index } : {}),
       breakType: parsed?.breakType ?? 'nextPage',
+      ...(sectionColumns ? { columns: sectionColumns } : {}),
       ...(parsed?.differentFirstPage !== undefined
         ? { differentFirstPage: parsed.differentFirstPage }
         : effectiveBase.differentFirstPage !== undefined
@@ -264,6 +303,7 @@ export function resolveEffectivePageSectionsFromBreaks(
         parsed?.orientation ?? effectiveBase.orientation ?? 'portrait',
       ...(sectionPageNumbering ? { pageNumbering: sectionPageNumbering } : {}),
       preset: parsed?.preset ?? effectiveBase.preset,
+      ...(sectionSize ? { size: sectionSize } : {}),
     });
   }
 

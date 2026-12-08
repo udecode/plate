@@ -1033,10 +1033,13 @@ function PageChromeMainContent({
       equalityFn: Object.is,
     }
   );
-  const page = React.useMemo(
-    () => projectPageSettingsFromSectionBreaks(breaks, base),
-    [base, breaks]
-  );
+  const page = React.useMemo(() => {
+    if (currentRoot === 'main') {
+      return projectPageSettingsFromSectionBreaks(breaks, base);
+    }
+    const { sections: _mainSections, ...tabBase } = base;
+    return projectPageSettingsFromSectionBreaks(breaks, tabBase);
+  }, [base, breaks, currentRoot]);
   const printRootKeys = React.useMemo(
     () => collectPageChromePrintStoryRootKeys(page).join('\0'),
     [page]
@@ -1368,7 +1371,7 @@ export function PageSetupPopover({ className }: { className?: string }) {
             className="flex-1"
             size="sm"
             variant="outline"
-            onClick={() => insertSectionBreak(editor, {}, page)}
+            onClick={() => insertSectionBreak(editor)}
           >
             <ScissorsIcon /> Section break
           </Button>
@@ -1392,7 +1395,7 @@ export function SectionBreakElement(
   const editor = useEditor();
   const readOnly = useEditorReadOnly();
   const selected = useElementSelected();
-  const page = usePageSettings();
+  const currentRoot = useEditorSelector((e) => e.read.view.root() ?? 'main');
   const path = usePath();
   const { element } = props;
   const lineNumbers = element.lineNumbers ?? DEFAULT_LINE_NUMBERS_CONFIG;
@@ -1432,7 +1435,7 @@ export function SectionBreakElement(
                         ? 'portrait'
                         : 'landscape',
                   },
-                  page
+                  { root: currentRoot }
                 )
               }
             >
@@ -1452,7 +1455,7 @@ export function SectionBreakElement(
                       enabled: !lineNumbers.enabled,
                     },
                   },
-                  page
+                  { root: currentRoot }
                 )
               }
             >

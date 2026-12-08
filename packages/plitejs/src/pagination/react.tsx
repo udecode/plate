@@ -79,6 +79,7 @@ import {
   pageContentStart,
   type PageSliceState,
   pageTopOffset,
+  resolveBlockSectionIndex,
   type ResolvedPageMetrics,
   resolveSectionColumns,
   resolveSectionPageMetrics,
@@ -869,25 +870,12 @@ const createInstanceGapSheet = (root: StyleRoot | null): InstanceGapSheet => {
         return;
       }
 
-      const { sections } = settings;
-
       for (let i = 0; i < elements.length; i += 1) {
         const el = elements[i];
 
         if (!el) continue;
         const modelIdx = resolveModelIndex ? resolveModelIndex(el, i) : i;
-        let secIdx = 0;
-
-        if (sections) {
-          while (
-            secIdx < sections.length - 1 &&
-            sections[secIdx]?.afterBlockIndex !== undefined &&
-            modelIdx >
-              (sections[secIdx]?.afterBlockIndex ?? Number.POSITIVE_INFINITY)
-          ) {
-            secIdx += 1;
-          }
-        }
+        const secIdx = resolveBlockSectionIndex(settings, modelIdx);
         const secCols = resolveSectionColumns(settings, secIdx);
         const spanAll =
           readBlockFlowHints(el).columnSpan === 'all' ||
@@ -3510,6 +3498,165 @@ export function PaginationSurface({
       }
     };
 
+    const solveMeasuredTableBreaks = ({
+      desiredTableMirrors,
+      forceColumnSpanAll,
+      items,
+      nextTableBreaks,
+      seenVirtualGridHosts,
+      tableMetaByIndex,
+    }: Readonly<{
+      desiredTableMirrors?: Map<HTMLTableElement, DesiredTableMirrors>;
+      forceColumnSpanAll: boolean;
+      items: SlicerBlockInput[];
+      nextTableBreaks: Map<string, number>;
+      seenVirtualGridHosts: Set<VirtualizedGridHost>;
+      tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta>;
+    }>) => {
+      if (tableMetaByIndex.size === 0) return;
+      const sortedTableIndices = Array.from(tableMetaByIndex.keys()).sort(
+        (a, b) => a - b
+      );
+      let runningState: PageSliceState | null = null;
+      let lastSolvedEnd = 0;
+
+      for (const tableIndex of sortedTableIndices) {
+        const meta = tableMetaByIndex.get(tableIndex);
+        const tableItem = items[tableIndex];
+
+        if (!meta || !tableItem) continue;
+        if (forceColumnSpanAll && !meta.virtualGridHost) continue;
+
+        const probeSectionIdx = resolveBlockSectionIndex(
+          layoutSettings,
+          tableIndex
+        );
+        const probeSectionMetrics = resolveSectionPageMetrics(
+          layoutSettings,
+          probeSectionIdx,
+          pageGap
+        );
+        const probeHeight =
+          meta.pinnedHeaderRowCount > 0 &&
+          meta.firstRowOffset + meta.pinnedOpeningHeight <=
+            probeSectionMetrics.contentHeight
+            ? meta.firstRowOffset + meta.pinnedOpeningHeight
+            : meta.firstRowOffset + meta.firstGroupHeight;
+        const slicePrefix = items.slice(0, tableIndex + 1);
+
+        slicePrefix[tableIndex] = {
+          ...tableItem,
+          columnSpan: 'all',
+          height: probeHeight,
+          splittable: false,
+        };
+        const probeState: PageSliceState =
+          runningState && lastSolvedEnd <= tableIndex
+            ? computeIncrementalPageBreaks(
+                runningState,
+                slicePrefix,
+                [lastSolvedEnd, tableIndex],
+                metrics,
+                layoutSettings,
+                { trustedPrefix: true }
+              )
+            : computePageBreaks(slicePrefix, metrics, layoutSettings);
+
+        const tablePageIndex = probeState.blockPages[tableIndex] ?? 0;
+        const prevTablePage =
+          tableIndex > 0 ? (probeState.blockPages[tableIndex - 1] ?? 0) : 0;
+        const tablePage = probeState.pages[tablePageIndex];
+        const tableSectionMetrics = tablePage
+          ? resolveSectionPageMetrics(
+              layoutSettings,
+              tablePage.sectionIndex,
+              pageGap
+            )
+          : probeSectionMetrics;
+        const tableStartY =
+          probeState.blockTops[tableIndex] ??
+          pageContentStart(tablePageIndex, tableSectionMetrics);
+        const tablePageTop = tablePage
+          ? tablePage.top
+          : pageTopOffset(tablePageIndex, tableSectionMetrics);
+        const pushedWhole = tableIndex > 0 && tablePageIndex > prevTablePage;
+        const {
+          addedHeight,
+          breaks,
+          effectivePinnedHeaderRows,
+          repeatedHeaderHeight,
+        } = computeTableRowBreaks(
+          {
+            basePageIndex: tablePageIndex,
+            basePageTop: tablePageTop,
+            blockTop: tableStartY,
+            firstRowOffset: meta.firstRowOffset,
+            groupStartRow: meta.groupStartRow,
+            pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
+            rowHeights: meta.rowHeights,
+            rowKeys: meta.rowKeys,
+          },
+          tableSectionMetrics
+        );
+
+        const breakRows: DesiredBreakRowMirrors[] | null = desiredTableMirrors
+          ? []
+          : null;
+
+        for (const [rowKey, entry] of breaks) {
+          nextTableBreaks.set(rowKey, entry.gapHeight);
+          if (breakRows && entry.repeatHeaderCount > 0) {
+            const rowIdx = meta.rowIndexByKey.get(rowKey) ?? -1;
+            const breakRowEl =
+              rowIdx !== -1 ? meta.rowElements[rowIdx] : undefined;
+
+            if (breakRowEl) {
+              breakRows.push({
+                breakRowEl,
+                repeatHeaderCount: entry.repeatHeaderCount,
+              });
+            }
+          }
+        }
+
+        if (meta.virtualGridHost) {
+          seenVirtualGridHosts.add(meta.virtualGridHost);
+          pushVirtualGridBreaks(
+            meta.virtualGridHost,
+            meta,
+            breaks,
+            repeatedHeaderHeight
+          );
+        }
+
+        if (
+          desiredTableMirrors &&
+          breakRows &&
+          effectivePinnedHeaderRows > 0 &&
+          breakRows.length > 0
+        ) {
+          desiredTableMirrors.set(meta.table, {
+            breakRows,
+            sourceHeaderRows: meta.rowElements.slice(
+              0,
+              effectivePinnedHeaderRows
+            ),
+            table: meta.table,
+          });
+        }
+
+        items[tableIndex] = {
+          ...tableItem,
+          ...(forceColumnSpanAll ? { columnSpan: 'all' as const } : {}),
+          height: meta.naturalHeight + addedHeight,
+          splittable: !pushedWhole && !tableItem.keepLinesTogether,
+          trailingPadding: meta.trailingPadding,
+        };
+        runningState = probeState;
+        lastSolvedEnd = tableIndex;
+      }
+    };
+
     const runLayoutPass = (
       mode: 'full' | 'incremental',
       dirtyIndices: readonly number[] = []
@@ -4194,96 +4341,13 @@ export function PaginationSurface({
           }
         }
 
-        if (virtualTableMetaByIndex.size > 0) {
-          const sortedVirtualTables = Array.from(
-            virtualTableMetaByIndex.keys()
-          ).sort((a, b) => a - b);
-          let runningState: PageSliceState | null = null;
-          let lastSolvedEnd = 0;
-
-          for (const tableIndex of sortedVirtualTables) {
-            const meta = virtualTableMetaByIndex.get(tableIndex);
-            const tableItem = items[tableIndex];
-
-            if (!meta || !meta.virtualGridHost || !tableItem) continue;
-            const probeHeight =
-              meta.pinnedHeaderRowCount > 0 &&
-              meta.firstRowOffset + meta.pinnedOpeningHeight <=
-                metrics.contentHeight
-                ? meta.firstRowOffset + meta.pinnedOpeningHeight
-                : meta.firstRowOffset + meta.firstGroupHeight;
-            const slicePrefix = items.slice(0, tableIndex + 1);
-
-            slicePrefix[tableIndex] = {
-              ...tableItem,
-              columnSpan: 'all',
-              height: probeHeight,
-              splittable: false,
-            };
-            const probeState: PageSliceState =
-              runningState && lastSolvedEnd <= tableIndex
-                ? computeIncrementalPageBreaks(
-                    runningState,
-                    slicePrefix,
-                    [lastSolvedEnd, tableIndex],
-                    metrics,
-                    layoutSettings,
-                    { trustedPrefix: true }
-                  )
-                : computePageBreaks(slicePrefix, metrics, layoutSettings);
-
-            const tPageIdx = probeState.blockPages[tableIndex] ?? 0;
-            const prevTablePage =
-              tableIndex > 0 ? (probeState.blockPages[tableIndex - 1] ?? 0) : 0;
-            const tPage = probeState.pages[tPageIdx];
-            const tMetrics = resolveSectionPageMetrics(
-              layoutSettings,
-              tPage?.sectionIndex ?? 0,
-              pageGap
-            );
-            const tStartY =
-              probeState.blockTops[tableIndex] ??
-              pageContentStart(tPageIdx, tMetrics);
-            const pushedWhole = tableIndex > 0 && tPageIdx > prevTablePage;
-            const { addedHeight, breaks, repeatedHeaderHeight } =
-              computeTableRowBreaks(
-                {
-                  basePageIndex: tPageIdx,
-                  basePageTop: tPage
-                    ? tPage.top
-                    : pageTopOffset(tPageIdx, tMetrics),
-                  blockTop: tStartY,
-                  firstRowOffset: meta.firstRowOffset,
-                  groupStartRow: meta.groupStartRow,
-                  pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
-                  rowHeights: meta.rowHeights,
-                  rowKeys: meta.rowKeys,
-                },
-                tMetrics
-              );
-
-            for (const [rk, entry] of breaks) {
-              nextVirtualTableBreaks.set(rk, entry.gapHeight);
-            }
-            seenVirtualGridHosts.add(meta.virtualGridHost);
-            pushVirtualGridBreaks(
-              meta.virtualGridHost,
-              meta,
-              breaks,
-              repeatedHeaderHeight
-            );
-
-            items[tableIndex] = {
-              ...tableItem,
-              columnSpan: 'all',
-              height: meta.naturalHeight + addedHeight,
-              splittable: !pushedWhole && !tableItem.keepLinesTogether,
-              trailingPadding: meta.trailingPadding,
-            };
-            runningState = probeState;
-            lastSolvedEnd = tableIndex;
-          }
-        }
+        solveMeasuredTableBreaks({
+          forceColumnSpanAll: true,
+          items,
+          nextTableBreaks: nextVirtualTableBreaks,
+          seenVirtualGridHosts,
+          tableMetaByIndex: virtualTableMetaByIndex,
+        });
 
         const nextState =
           mode === 'incremental' &&
@@ -4389,17 +4453,21 @@ export function PaginationSurface({
           }
         }
 
+        const inPlaceIncremental = Boolean(
+          prev && nextState.keys === prev.keys
+        );
         let stateGeometryChanged =
           !prev ||
           prev.keys.length !== nextState.keys.length ||
           mountedMarginsChanged ||
           virtualTableMetaByIndex.size > 0 ||
+          (inPlaceIncremental && Boolean(nextState.geometryChanged)) ||
           Math.abs(
             totalPagesHeight(prev.pages, metrics) -
               totalPagesHeight(nextState.pages, metrics)
           ) > 0.25;
 
-        if (!stateGeometryChanged && prev) {
+        if (!stateGeometryChanged && prev && !inPlaceIncremental) {
           for (let i = 0; i < nextState.keys.length; i += 1) {
             if (prev.keys[i] !== nextState.keys[i]) {
               stateGeometryChanged = true;
@@ -4408,7 +4476,7 @@ export function PaginationSurface({
           }
         }
 
-        if (!stateGeometryChanged && prev) {
+        if (!stateGeometryChanged && prev && !inPlaceIncremental) {
           for (const idx of mountedIndexSet) {
             if (
               Math.abs(
@@ -4610,130 +4678,14 @@ export function PaginationSurface({
         DesiredTableMirrors
       >();
 
-      if (tableMetaByIndex.size > 0) {
-        const sortedTableIndices = Array.from(tableMetaByIndex.keys()).sort(
-          (a, b) => a - b
-        );
-        let runningState: PageSliceState | null = null;
-        let lastSolvedEnd = 0;
-
-        for (const tableIndex of sortedTableIndices) {
-          const meta = tableMetaByIndex.get(tableIndex);
-          const tableItem = items[tableIndex];
-
-          if (!meta || !tableItem) continue;
-
-          const probeHeight =
-            meta.pinnedHeaderRowCount > 0 &&
-            meta.firstRowOffset + meta.pinnedOpeningHeight <=
-              metrics.contentHeight
-              ? meta.firstRowOffset + meta.pinnedOpeningHeight
-              : meta.firstRowOffset + meta.firstGroupHeight;
-          const probeItem: SlicerBlockInput = {
-            ...tableItem,
-            columnSpan: 'all',
-            height: probeHeight,
-            splittable: false,
-          };
-          const slicePrefix = items.slice(0, tableIndex + 1);
-
-          slicePrefix[tableIndex] = probeItem;
-          const probeState: PageSliceState =
-            runningState && lastSolvedEnd <= tableIndex
-              ? computeIncrementalPageBreaks(
-                  runningState,
-                  slicePrefix,
-                  [lastSolvedEnd, tableIndex],
-                  metrics,
-                  layoutSettings,
-                  { trustedPrefix: true }
-                )
-              : computePageBreaks(slicePrefix, metrics, layoutSettings);
-
-          const tableStartY = probeState.blockTops[tableIndex] ?? 0;
-          const tablePageIndex = probeState.blockPages[tableIndex] ?? 0;
-          const prevTablePage =
-            tableIndex > 0 ? (probeState.blockPages[tableIndex - 1] ?? 0) : 0;
-          const tablePage = probeState.pages[tablePageIndex];
-          const tableSectionMetrics = tablePage
-            ? resolveSectionPageMetrics(
-                layoutSettings,
-                tablePage.sectionIndex,
-                pageGap
-              )
-            : metrics;
-          const tablePageTop = tablePage
-            ? tablePage.top
-            : pageTopOffset(tablePageIndex, tableSectionMetrics);
-          const pushedWhole = tableIndex > 0 && tablePageIndex > prevTablePage;
-          const {
-            addedHeight,
-            breaks,
-            effectivePinnedHeaderRows,
-            repeatedHeaderHeight,
-          } = computeTableRowBreaks(
-            {
-              basePageIndex: tablePageIndex,
-              basePageTop: tablePageTop,
-              blockTop: tableStartY,
-              firstRowOffset: meta.firstRowOffset,
-              groupStartRow: meta.groupStartRow,
-              pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
-              rowHeights: meta.rowHeights,
-              rowKeys: meta.rowKeys,
-            },
-            tableSectionMetrics
-          );
-
-          const breakRows: DesiredBreakRowMirrors[] = [];
-
-          for (const [rowKey, entry] of breaks) {
-            nextTableBreaks.set(rowKey, entry.gapHeight);
-            if (entry.repeatHeaderCount > 0) {
-              const rowIdx = meta.rowIndexByKey.get(rowKey) ?? -1;
-              const breakRowEl =
-                rowIdx !== -1 ? meta.rowElements[rowIdx] : undefined;
-
-              if (breakRowEl) {
-                breakRows.push({
-                  breakRowEl,
-                  repeatHeaderCount: entry.repeatHeaderCount,
-                });
-              }
-            }
-          }
-
-          if (meta.virtualGridHost) {
-            seenVirtualGridHosts.add(meta.virtualGridHost);
-            pushVirtualGridBreaks(
-              meta.virtualGridHost,
-              meta,
-              breaks,
-              repeatedHeaderHeight
-            );
-          }
-
-          if (effectivePinnedHeaderRows > 0 && breakRows.length > 0) {
-            desiredTableMirrors.set(meta.table, {
-              breakRows,
-              sourceHeaderRows: meta.rowElements.slice(
-                0,
-                effectivePinnedHeaderRows
-              ),
-              table: meta.table,
-            });
-          }
-
-          items[tableIndex] = {
-            ...tableItem,
-            height: meta.naturalHeight + addedHeight,
-            splittable: !pushedWhole && !tableItem.keepLinesTogether,
-            trailingPadding: meta.trailingPadding,
-          };
-          runningState = probeState;
-          lastSolvedEnd = tableIndex;
-        }
-      }
+      solveMeasuredTableBreaks({
+        desiredTableMirrors,
+        forceColumnSpanAll: false,
+        items,
+        nextTableBreaks,
+        seenVirtualGridHosts,
+        tableMetaByIndex,
+      });
 
       const nextState =
         mode === 'incremental' &&

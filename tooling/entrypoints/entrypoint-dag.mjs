@@ -346,7 +346,12 @@ export const entrypointDags = {
         directory('docx/paste', ['core', 'docx-html', 'docx-internal'])
       ),
       'docx-internal': headless(
-        privateDirectory('docx/internal', ['authored', 'core', 'pagination'])
+        privateDirectory('docx/internal', [
+          'authored',
+          'core',
+          'page-chrome',
+          'pagination',
+        ])
       ),
       'docx/export': headless(
         directory(

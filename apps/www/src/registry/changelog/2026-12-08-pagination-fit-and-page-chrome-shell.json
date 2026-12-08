@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Use PaginationContent fitToContainer in page-chrome and document-tabs and fix header/footer story dimming",
+  "summary": "Use PaginationContent fitToContainer, fix story dimming, and keep sectionBreak blocks as single section authority",
   "targets": [
     {
       "name": "page-chrome",
@@ -38,7 +38,7 @@
     {
       "id": "2026-12-08-page-chrome-paginationcontent-fittocontainer-document-tabs-29c021e5",
       "kind": "fix",
-      "summary": "Use PaginationContent fitToContainer in page-chrome and document-tabs and fix header/footer story dimming",
+      "summary": "Use PaginationContent fitToContainer, fix header/footer story dimming, remove `applySectionBreakLayout` section baking so deleting the last section break clears sections cleanly, isolate multi-tab section breaks, and clear section-break story overrides in `removeStoryArea`",
       "details": [],
       "migrationNotes": [],
       "targets": ["page-chrome", "document-tabs"],

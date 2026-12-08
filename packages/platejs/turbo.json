@@ -3807,6 +3807,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:authored",
+        "source-hash:partition:page-chrome",
         "source-hash:partition:pagination",
         "source-hash:tsconfig"
       ],

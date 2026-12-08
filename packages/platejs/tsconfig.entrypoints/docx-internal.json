@@ -27,6 +27,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./page-chrome.json"
+    },
+    {
       "path": "./pagination.json"
     }
   ]

@@ -170,6 +170,7 @@ export type PageSliceState = {
   breaksByKey: Map<string, PageBreakEntry>;
   collapsedMargins: number[];
   flowFlags: number[];
+  geometryChanged?: boolean;
   hasMultiColumn?: boolean;
   heights: number[];
   keys: string[];
@@ -350,6 +351,27 @@ export const resolvePageMetrics = (
     pageStride: size.height + safeGap,
     pageWidth: size.width,
   };
+};
+
+/** Resolve the 0-based section index owning `blockIndex` using the slicer's inclusive boundary rule. */
+export const resolveBlockSectionIndex = (
+  settings: PageSettings | undefined,
+  blockIndex: number,
+  fromSection = 0
+): number => {
+  const sections = settings?.sections;
+
+  if (!sections || sections.length <= 1) return fromSection;
+  let section = fromSection;
+
+  while (section < sections.length - 1) {
+    const boundary = sections[section]?.afterBlockIndex;
+
+    if (boundary === undefined || blockIndex <= boundary) break;
+    section += 1;
+  }
+
+  return section;
 };
 
 export const resolveSectionPageMetrics = (
@@ -748,22 +770,8 @@ export const computePageBreaks = (
   const getSectionMetrics = (sIdx: number): ResolvedPageMetrics =>
     sectionMetricsList[sIdx] ?? sectionMetricsList[0] ?? metrics;
 
-  const nextSectionAfter = (
-    blockIndex: number,
-    fromSection: number
-  ): number => {
-    if (!sections || sections.length <= 1) return fromSection;
-    let s = fromSection;
-
-    while (s < sections.length - 1) {
-      const boundary = sections[s]?.afterBlockIndex;
-
-      if (boundary === undefined || blockIndex <= boundary) break;
-      s += 1;
-    }
-
-    return s;
-  };
+  const nextSectionAfter = (blockIndex: number, fromSection: number): number =>
+    resolveBlockSectionIndex(settings, blockIndex, fromSection);
 
   const sectionTransitionForcesPageBreak = (
     fromSection: number,
@@ -1639,6 +1647,7 @@ export const computeIncrementalPageBreaks = (
     }
 
     if (allUnchanged) {
+      prev.geometryChanged = false;
       prev.work = {
         blocksVisited: visited,
         breaksWritten: 0,
@@ -2091,6 +2100,7 @@ export const computeIncrementalPageBreaks = (
 
   const overwrittenOldKeys = new Set<string>();
   const seenNewKeys = new Set<string>();
+  let geometryChanged = deltaLen !== 0;
 
   for (let i = start; i < nextCount; i++) {
     blocksVisited += 1;
@@ -2231,11 +2241,26 @@ export const computeIncrementalPageBreaks = (
       Math.abs(collapsedMarginTop - (prev.collapsedMargins[prevIdx] ?? 0)) <=
         EXACT_EPSILON;
 
+    const nextTrailing = Math.max(0, item.trailingPadding ?? 0);
+
+    if (
+      !geometryChanged &&
+      (prev.keys[i] !== item.key ||
+        Math.abs((prev.heights[i] ?? 0) - height) > 0.25 ||
+        Math.abs((prev.blockTops[i] ?? 0) - thisTop) > 0.25 ||
+        Math.abs((prev.collapsedMargins[i] ?? 0) - collapsedMarginTop) > 0.25 ||
+        (prev.flowFlags[i] ?? 0) !== itemFlags ||
+        (prev.blockPages[i] ?? 0) !== thisPage ||
+        Math.abs((prev.trailingPaddings?.[i] ?? 0) - nextTrailing) > 0.25)
+    ) {
+      geometryChanged = true;
+    }
+
     nextKeys[i] = item.key;
     nextHeights[i] = height;
     nextMargins[i] = collapsedMarginTop;
     nextFlowFlags[i] = itemFlags;
-    nextTrailingPaddings[i] = Math.max(0, item.trailingPadding ?? 0);
+    nextTrailingPaddings[i] = nextTrailing;
     nextPages[i] = thisPage;
     nextTops[i] = thisTop;
 
@@ -2323,12 +2348,19 @@ export const computeIncrementalPageBreaks = (
       effectiveMetrics
     );
 
+    const resolvedGeometryChanged =
+      geometryChanged ||
+      breaksWritten > 0 ||
+      convergedDeltaPages !== 0 ||
+      pageCount !== prev.pageCount;
+
     return {
       blockPages: nextPages,
       blockTops: nextTops,
       breaksByKey: prev.breaksByKey,
       collapsedMargins: nextMargins,
       flowFlags: nextFlowFlags,
+      geometryChanged: resolvedGeometryChanged,
       heights: nextHeights,
       keys: nextKeys,
       metrics: effectiveMetrics,
@@ -2356,6 +2388,8 @@ export const computeIncrementalPageBreaks = (
     nextFlowFlags[lastIdx] ?? 0,
     effectiveMetrics
   );
+  const resolvedGeometryChanged =
+    geometryChanged || breaksWritten > 0 || pageCount !== prev.pageCount;
 
   return {
     blockPages: nextPages,
@@ -2363,6 +2397,7 @@ export const computeIncrementalPageBreaks = (
     breaksByKey: prev.breaksByKey,
     collapsedMargins: nextMargins,
     flowFlags: nextFlowFlags,
+    geometryChanged: resolvedGeometryChanged,
     heights: nextHeights,
     keys: nextKeys,
     metrics: effectiveMetrics,

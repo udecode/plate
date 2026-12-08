@@ -1,5 +1,11 @@
 import type { EditorDocumentValue } from '../../core';
 import {
+  PAGE_CHROME_SECTION_BREAK_TYPE,
+  type PageChromeNodeLike,
+  projectPageSettingsFromNodes,
+} from '../../page-chrome';
+import {
+  DEFAULT_PAGE_SETTINGS,
   PAGE_SETTINGS_FIELD_KEY,
   type PageColumns,
   type PageMargins,
@@ -121,6 +127,97 @@ export const readDocumentPageSettings = (
   } catch {
     return null;
   }
+};
+
+/** Returns true when `nodes` contains at least one top-level `sectionBreak` block. */
+export const hasTopLevelSectionBreakNodes = (
+  nodes: readonly unknown[] | undefined
+): boolean =>
+  Array.isArray(nodes) &&
+  nodes.some(
+    (node) => isRecord(node) && node.type === PAGE_CHROME_SECTION_BREAK_TYPE
+  );
+
+/**
+ * Derive effective `PageSettings` for DOCX export from top-level `sectionBreak`
+ * blocks via `platejs/page-chrome`'s canonical projector. Preserves explicit or
+ * DOCX-imported `layout.page.sections` when neither the stored nor projected
+ * document contains `sectionBreak` blocks, and strips stale baked sections when
+ * stored `sectionBreak` blocks were filtered out by a projection.
+ */
+export const resolveDocxPageSettingsForNodes = (
+  nodes: readonly unknown[] | undefined,
+  baseSettings: PageSettings | null,
+  options?: Readonly<{ storedHasBreaks?: boolean }>
+): PageSettings | null => {
+  const breakNodes: PageChromeNodeLike[] = [];
+  const rawBreakBySectionIndex: Record<number, Record<string, unknown>> = {};
+  let breakCount = 0;
+
+  if (Array.isArray(nodes)) {
+    for (const node of nodes) {
+      if (isRecord(node)) {
+        if (node.type === PAGE_CHROME_SECTION_BREAK_TYPE) {
+          breakCount += 1;
+          rawBreakBySectionIndex[breakCount] = node;
+        }
+        breakNodes.push(node);
+      }
+    }
+  }
+
+  const projectedHasBreaks = breakCount > 0;
+  const storedHasBreaks = Boolean(options?.storedHasBreaks);
+
+  if (!storedHasBreaks && !projectedHasBreaks) {
+    return baseSettings;
+  }
+
+  const baseWithoutSections: PageSettings | null = baseSettings
+    ? (() => {
+        const { sections: _dropped, ...rest } = baseSettings;
+
+        return rest;
+      })()
+    : null;
+
+  if (!projectedHasBreaks) {
+    return baseWithoutSections;
+  }
+
+  const projected = projectPageSettingsFromNodes(
+    breakNodes,
+    baseWithoutSections ?? DEFAULT_PAGE_SETTINGS
+  );
+
+  // When `layout.page` was unset, omit implicit defaults on projected sections
+  // so explicit `exportDocx(..., { pageSize, margins, orientation })` options win.
+  const sections =
+    baseWithoutSections === null && projected.sections
+      ? projected.sections.map((section, idx) => {
+          const rawBreak = rawBreakBySectionIndex[idx];
+          const { margins: _m, orientation: _o, preset: _p, ...rest } = section;
+
+          return {
+            ...rest,
+            ...(rawBreak?.margins !== undefined && section.margins !== undefined
+              ? { margins: section.margins }
+              : {}),
+            ...(rawBreak?.orientation !== undefined &&
+            section.orientation !== undefined
+              ? { orientation: section.orientation }
+              : {}),
+            ...(rawBreak?.preset !== undefined && section.preset !== undefined
+              ? { preset: section.preset }
+              : {}),
+          };
+        })
+      : projected.sections;
+
+  return pageSettingsCodec.decode({
+    ...projected,
+    ...(sections ? { sections } : {}),
+  });
 };
 
 /** Encode `PageSettings` into the canonical `records['shared-state']['layout.page']` register entry. */
@@ -264,11 +361,22 @@ export const resolveDocxSectionsFromPageSettings = (
     const orientation = section.orientation ?? baseOrientation;
     const preset = section.preset ?? settings.preset;
     const dims =
-      section.size !== undefined ||
-      section.preset !== undefined ||
-      section.orientation !== undefined
+      section.size !== undefined || section.preset !== undefined
         ? sizeToTwips(preset, section.size ?? settings.size, orientation)
-        : baseDims;
+        : section.orientation !== undefined
+          ? overrides.pageWidth !== undefined &&
+            overrides.pageHeight !== undefined
+            ? orientation === 'landscape'
+              ? {
+                  height: Math.min(overrides.pageWidth, overrides.pageHeight),
+                  width: Math.max(overrides.pageWidth, overrides.pageHeight),
+                }
+              : {
+                  height: Math.max(overrides.pageWidth, overrides.pageHeight),
+                  width: Math.min(overrides.pageWidth, overrides.pageHeight),
+                }
+            : sizeToTwips(preset, settings.size, orientation)
+          : baseDims;
     const margins =
       section.margins !== undefined
         ? marginsToTwips(section.margins, fallbackMargins)

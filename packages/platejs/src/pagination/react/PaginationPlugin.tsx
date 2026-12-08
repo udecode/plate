@@ -185,11 +185,11 @@ function PaginationFitContainer({
           style={
             isZoomed
               ? {
-                  left: 0,
+                  left: '50%',
                   position: 'absolute',
                   top: 0,
-                  transform: `scale(${fitZoom})`,
-                  transformOrigin: 'top left',
+                  transform: `translateX(-50%) scale(${fitZoom})`,
+                  transformOrigin: 'top center',
                   width: `${unscaledWidth}px`,
                 }
               : undefined
