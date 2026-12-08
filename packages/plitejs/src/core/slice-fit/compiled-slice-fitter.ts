@@ -79,6 +79,7 @@ import type {
   InternalSlicePlacementFit,
   InternalSlicePlacementsFitOptions,
   InternalSlicePlacementsFitResult,
+  SliceFitRuntimeTargetOptions,
   SliceFitterDelegate,
   SliceFitterDependencies,
 } from './types';
@@ -125,6 +126,7 @@ const compileSliceFitter = <V extends Value>(
     contextsShareContent,
     findWrapping,
     fitClosedContent,
+    fitClosedNode,
     fitClosedSliceInterior,
     fitDetachedContent,
     fitDirectContent,
@@ -1382,8 +1384,22 @@ const compileSliceFitter = <V extends Value>(
     return 'fitted';
   };
 
+  const fitClosedBlock = (
+    block: Element,
+    options: SliceFitRuntimeTargetOptions
+  ): Element | null => {
+    const declarative = getDeclarativeSchema();
+
+    if (!declarative) return block;
+
+    const fitted = fitClosedNode(declarative, block, options, false);
+
+    return fitted && ElementApi.isElement(fitted) ? fitted : null;
+  };
+
   return Object.freeze({
     fit,
+    fitClosedBlock,
     fitDirectContent,
     fitPlacements,
     fitContent,
@@ -1412,6 +1428,8 @@ export const createCompiledSliceFitterDelegate = <V extends Value>(
 
   return Object.freeze({
     fit: (slice, options) => getCompiled().fit(slice, options),
+    fitClosedBlock: (block, options) =>
+      getCompiled().fitClosedBlock(block, options),
     fitDirectContent: (schema, content, children, ancestors, options) =>
       getCompiled().fitDirectContent(
         schema,

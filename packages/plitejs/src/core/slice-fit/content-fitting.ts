@@ -456,7 +456,8 @@ export const createContentFitter = <V extends Value>(
   const fitClosedNode = (
     innerSchema6: CompiledEditorSchema,
     node: Descendant,
-    options: SliceFitRuntimeTargetOptions
+    options: SliceFitRuntimeTargetOptions,
+    coerceDefaultShell = true
   ): Descendant | null => {
     const retainOrigin = (output: Descendant, subtree = false) => {
       options.fitOrigins?.record(output, node);
@@ -492,7 +493,11 @@ export const createContentFitter = <V extends Value>(
         report: options.report,
         root: options.root,
       },
-      true
+      coerceDefaultShell,
+      false,
+      0,
+      false,
+      coerceDefaultShell
     );
 
     if (!children) return null;
@@ -567,7 +572,8 @@ export const createContentFitter = <V extends Value>(
     coerceDefaultShell = false,
     dropMisplacedText = false,
     indexOffset = 0,
-    wrapTextOnly = false
+    wrapTextOnly = false,
+    coerceNestedDefaultShell = true
   ): readonly Descendant[] | null {
     if (content.prefix && content.remainder) {
       const fittedPrefix: Descendant[] = [];
@@ -580,10 +586,18 @@ export const createContentFitter = <V extends Value>(
           candidate &&
           contentAllowsAt(innerSchema7, content, candidate, index, options)
         ) {
-          const closed = fitClosedNode(innerSchema7, candidate, {
-            ...options,
-            path: [...(options.path ?? []), indexOffset + fittedPrefix.length],
-          });
+          const closed = fitClosedNode(
+            innerSchema7,
+            candidate,
+            {
+              ...options,
+              path: [
+                ...(options.path ?? []),
+                indexOffset + fittedPrefix.length,
+              ],
+            },
+            coerceNestedDefaultShell
+          );
 
           if (!closed) return null;
           fittedPrefix.push(closed);
@@ -620,7 +634,8 @@ export const createContentFitter = <V extends Value>(
         false,
         dropMisplacedText,
         indexOffset + fittedPrefix.length,
-        true
+        true,
+        coerceNestedDefaultShell
       );
 
       if (
@@ -640,10 +655,15 @@ export const createContentFitter = <V extends Value>(
     }> = [];
 
     for (const [sourceIndex, sourceChild] of source.entries()) {
-      const child = fitClosedNode(innerSchema7, sourceChild, {
-        ...options,
-        path: [...(options.path ?? []), indexOffset + sourceIndex],
-      });
+      const child = fitClosedNode(
+        innerSchema7,
+        sourceChild,
+        {
+          ...options,
+          path: [...(options.path ?? []), indexOffset + sourceIndex],
+        },
+        coerceNestedDefaultShell
+      );
 
       if (!child) return null;
       const directlyAllowed = contentAllows(innerSchema7, content, child);
@@ -1032,6 +1052,7 @@ export const createContentFitter = <V extends Value>(
     contextsShareContent,
     findWrapping,
     fitClosedContent,
+    fitClosedNode,
     fitClosedSliceInterior,
     fitDetachedContent,
     fitDirectContent,

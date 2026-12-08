@@ -615,6 +615,10 @@ export type InternalEditorSchemaApi<V extends Value = Value> =
       root: RootKey
     ) => SchemaPropertyLandingPolicy;
     fit: (slice: ContentSlice, options: InternalSliceFitOptions) => boolean;
+    fitClosedBlock: (
+      block: Element,
+      options: Readonly<{ at: Path; root?: RootKey }>
+    ) => Element | null;
     fitPlacements: (
       placements: readonly InternalSlicePlacementFit[],
       options: InternalSlicePlacementsFitOptions
@@ -3768,6 +3772,16 @@ export const createEditorSchema = <V extends Value = Value>(
     withoutGeneration,
   }));
   const fit: InternalEditorSchemaApi<V>['fit'] = sliceFitter.fit;
+  const fitClosedBlock: InternalEditorSchemaApi<V>['fitClosedBlock'] = (
+    block,
+    { at, root = 'main' }
+  ) => {
+    const ancestors = getSlotAncestors(at, root);
+
+    return ancestors
+      ? sliceFitter.fitClosedBlock(block, { ancestors, path: at, root })
+      : null;
+  };
   const fitPlacements: InternalEditorSchemaApi<V>['fitPlacements'] =
     sliceFitter.fitPlacements;
   const fitContent: InternalEditorSchemaApi<V>['fitContent'] =
@@ -7446,6 +7460,7 @@ export const createEditorSchema = <V extends Value = Value>(
     delta: () => getRegistry().schemaContributions.delta,
     element: getPublicElement,
     fit,
+    fitClosedBlock,
     fitPlacements,
     fitContent,
     fitDocument,
