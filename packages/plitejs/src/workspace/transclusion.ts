@@ -21,7 +21,7 @@ import type {
   Workspace,
   WorkspaceDocDelta,
 } from './types';
-import { formatDocUrl, parseDocUrl } from './url';
+import { formatDocUrl, parseDocId, parseDocUrl } from './url';
 
 /** Commit origin stamped on replica writes emitted by `createWorkspaceTransclusion`. */
 export const WORKSPACE_TRANSCLUSION_ORIGIN = 'workspace-transclusion' as const;
@@ -189,11 +189,49 @@ export type AttachWorkspaceTransclusionResult =
         | 'target-unavailable';
     }>;
 
-/** Summary of one hydrated workspace document hosting a shared transclusion portal. */
-export type WorkspaceTransclusionHost = Readonly<{
-  documentId: DocId;
-  isOriginal?: boolean;
-  title: string;
+/** Summary of one workspace document hosting a shared transclusion portal. */
+export type WorkspaceTransclusionHost<TDocId extends string = DocId> =
+  Readonly<{
+    documentId: TDocId;
+    isOriginal?: boolean;
+    title: string;
+  }>;
+
+/** Truthful read of one transclusion portal node's identity, role, and origin. */
+export type TransclusionPortalInfo = Readonly<{
+  docUrl?: DocUrl;
+  id: string;
+  originDocId?: DocId;
+  role?: TransclusionRole;
+  scope?: TransclusionScope;
+  sourceTitle?: string;
+}>;
+
+/** Options for `mergeTransclusionHosts`. */
+export type MergeTransclusionHostsOptions<TDocId extends string = DocId> =
+  Readonly<{
+    active?: Readonly<{
+      documentId: TDocId;
+      isOriginal?: boolean;
+      title?: string;
+    }>;
+    origin?: Readonly<{
+      documentId: TDocId;
+      title?: string;
+    }>;
+  }>;
+
+/** Origin metadata stamped onto copied transclusion slices. */
+export type TransclusionSliceOrigin = Readonly<{
+  documentId?: string;
+  title?: string;
+}>;
+
+/** Options for `normalizeTransclusionPasteSlice`. */
+export type NormalizeTransclusionPasteSliceOptions = Readonly<{
+  activeDocId?: string;
+  config?: TransclusionNodeConfig;
+  missingIds?: ReadonlySet<string>;
 }>;
 
 /** Canonical state and active host list for one transclusion ID in a workspace. */
@@ -742,6 +780,327 @@ export function unwrapTransclusionsInSlice(
         openEnd,
         openStart,
       };
+}
+
+/**
+ * Reads a transclusion portal node's identity, validated origin `docUrl`,
+ * scope, and effective role relative to `activeDocId`.
+ *
+ * A portal carrying an external `docUrl` (`originDocId !== activeDocId`) always
+ * resolves to `role: 'embed'`, overriding any stale stored `transclusionRole: 'source'`.
+ */
+export function readTransclusionPortal(
+  node: unknown,
+  activeDocId?: string,
+  config?: TransclusionNodeConfig
+): TransclusionPortalInfo | null {
+  if (!isPlainObject(node)) return null;
+
+  const cfg = resolveNodeConfig(config);
+  const id = readTransclusionIdFromNode(node, cfg);
+
+  if (id === null) return null;
+
+  const parsed =
+    typeof node.docUrl === 'string' ? parseDocUrl(node.docUrl) : null;
+  const originDocId = parsed?.id;
+  const docUrl = parsed ? formatDocUrl(parsed) : undefined;
+  const storedRole = isValidTransclusionRole(node.transclusionRole)
+    ? node.transclusionRole
+    : undefined;
+  const scope = isValidTransclusionScope(node.transclusionScope)
+    ? node.transclusionScope
+    : undefined;
+  const rawTitle =
+    typeof node.sourceTitle === 'string' ? node.sourceTitle.trim() : '';
+  const sourceTitle = rawTitle.length > 0 ? rawTitle : undefined;
+
+  let role: TransclusionRole | undefined;
+
+  if (originDocId !== undefined) {
+    role =
+      activeDocId !== undefined && originDocId === activeDocId
+        ? (storedRole ?? 'source')
+        : 'embed';
+  } else {
+    role = storedRole;
+  }
+
+  return {
+    ...(docUrl !== undefined ? { docUrl } : {}),
+    id,
+    ...(originDocId !== undefined ? { originDocId } : {}),
+    ...(role !== undefined ? { role } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(sourceTitle !== undefined ? { sourceTitle } : {}),
+  };
+}
+
+const pickPreferredHostTitle = <TDocId extends string>(
+  documentId: TDocId,
+  ...candidates: ReadonlyArray<string | undefined>
+): string => {
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim();
+
+    if (trimmed && trimmed !== documentId) return trimmed;
+  }
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim();
+
+    if (trimmed) return trimmed;
+  }
+
+  return documentId;
+};
+
+/**
+ * Deduplicates transclusion hosts by `documentId`, merges optional `active` and
+ * `origin` host entries, and enforces the single-`isOriginal` invariant.
+ */
+export function mergeTransclusionHosts<TDocId extends string = DocId>(
+  hosts: ReadonlyArray<WorkspaceTransclusionHost<TDocId>>,
+  options?: MergeTransclusionHostsOptions<TDocId>
+): ReadonlyArray<WorkspaceTransclusionHost<TDocId>> {
+  const byId = new Map<
+    TDocId,
+    { documentId: TDocId; isOriginal: boolean; title: string }
+  >();
+
+  for (const host of hosts) {
+    const existing = byId.get(host.documentId);
+
+    if (existing) {
+      existing.title = pickPreferredHostTitle(
+        host.documentId,
+        existing.title,
+        host.title
+      );
+      if (host.isOriginal) existing.isOriginal = true;
+    } else {
+      byId.set(host.documentId, {
+        documentId: host.documentId,
+        isOriginal: Boolean(host.isOriginal),
+        title: pickPreferredHostTitle(host.documentId, host.title),
+      });
+    }
+  }
+
+  const active = options?.active;
+
+  if (active) {
+    const existing = byId.get(active.documentId);
+
+    if (existing) {
+      existing.title = pickPreferredHostTitle(
+        active.documentId,
+        existing.title,
+        active.title
+      );
+      if (active.isOriginal) existing.isOriginal = true;
+    } else {
+      byId.set(active.documentId, {
+        documentId: active.documentId,
+        isOriginal: Boolean(active.isOriginal),
+        title: pickPreferredHostTitle(active.documentId, active.title),
+      });
+    }
+  }
+
+  const origin = options?.origin;
+
+  if (origin) {
+    const existingOrigin = byId.get(origin.documentId);
+
+    byId.delete(origin.documentId);
+
+    const originTitle = pickPreferredHostTitle(
+      origin.documentId,
+      existingOrigin?.title,
+      origin.title
+    );
+
+    const rest = [...byId.values()].map((host) =>
+      Object.freeze({
+        documentId: host.documentId,
+        title: host.title,
+      })
+    );
+
+    return Object.freeze([
+      Object.freeze({
+        documentId: origin.documentId,
+        isOriginal: true,
+        title: originTitle,
+      }),
+      ...rest,
+    ]);
+  }
+
+  let hasOriginal = false;
+
+  return Object.freeze(
+    [...byId.values()].map((host) => {
+      const isOriginal = host.isOriginal && !hasOriginal;
+
+      if (isOriginal) hasOriginal = true;
+
+      return Object.freeze({
+        documentId: host.documentId,
+        ...(isOriginal ? { isOriginal: true } : {}),
+        title: host.title,
+      });
+    })
+  );
+}
+
+const mapTransclusionNodesInSlice = (
+  slice: ContentSlice,
+  cfg: ResolvedNodeConfig,
+  transform: (
+    node: Record<string, unknown>,
+    id: string
+  ) => Record<string, unknown>
+): ContentSlice => {
+  const mapNodes = (
+    nodes: readonly Descendant[]
+  ): { changed: boolean; nodes: readonly Descendant[] } => {
+    let changed = false;
+    const out: Descendant[] = [];
+
+    for (const node of nodes) {
+      if (isPlainObject(node)) {
+        const id = readTransclusionIdFromNode(node, cfg);
+
+        if (id !== null) {
+          const next = transform(node, id);
+
+          if (next !== node) changed = true;
+          out.push(next as Descendant);
+          continue;
+        }
+        if (Array.isArray(node.children)) {
+          const inner = mapNodes(node.children as readonly Descendant[]);
+
+          if (inner.changed) {
+            changed = true;
+            out.push({ ...node, children: [...inner.nodes] });
+            continue;
+          }
+        }
+      }
+      out.push(node);
+    }
+
+    return changed ? { changed: true, nodes: out } : { changed: false, nodes };
+  };
+
+  const contentRes = mapNodes(slice.content);
+  let rootsChanged = false;
+  let nextRoots: Record<string, readonly Descendant[]> | undefined;
+
+  if (slice.roots) {
+    for (const [key, rootNodes] of Object.entries(slice.roots)) {
+      if (parseTransclusionRootKey(key, cfg) !== null) continue;
+      const inner = mapNodes(rootNodes);
+
+      if (inner.changed) {
+        rootsChanged = true;
+        nextRoots ??= { ...slice.roots };
+        nextRoots[key] = inner.nodes;
+      }
+    }
+  }
+
+  if (!contentRes.changed && !rootsChanged) return slice;
+
+  return {
+    ...slice,
+    content: [...contentRes.nodes],
+    ...(nextRoots ? { roots: nextRoots } : {}),
+  };
+};
+
+/**
+ * Stamps origin `docUrl` and `sourceTitle` onto transclusion portals in a
+ * copied `ContentSlice` without mutating source document nodes.
+ *
+ * Preserves existing valid `docUrl`s and skips explicit `'embed'` portals that
+ * have no `docUrl` so unknown-origin embeds never claim the copying page.
+ */
+export function stampTransclusionSliceOrigin(
+  slice: ContentSlice,
+  origin: TransclusionSliceOrigin,
+  config?: TransclusionNodeConfig
+): ContentSlice {
+  const docId = origin.documentId ? parseDocId(origin.documentId) : null;
+
+  if (!docId) return slice;
+
+  const cfg = resolveNodeConfig(config);
+  const fallbackTitle = origin.title?.trim() || undefined;
+
+  return mapTransclusionNodesInSlice(slice, cfg, (node, id) => {
+    if (typeof node.docUrl === 'string' && parseDocUrl(node.docUrl) !== null) {
+      return node;
+    }
+    if (node.transclusionRole === 'embed') {
+      return node;
+    }
+
+    const existingTitle =
+      typeof node.sourceTitle === 'string' && node.sourceTitle.trim().length > 0
+        ? node.sourceTitle.trim()
+        : undefined;
+    const sourceTitle = existingTitle ?? fallbackTitle;
+
+    return {
+      ...node,
+      docUrl: formatDocUrl({ blockId: id, id: docId }),
+      ...(sourceTitle ? { sourceTitle } : {}),
+    };
+  });
+}
+
+/**
+ * Normalizes transclusion portals in a pasted or duplicated `ContentSlice` for
+ * `activeDocId`: strips self `docUrl` and `sourceTitle` (restoring `'source'`
+ * only when the node was `'embed'`), and rewrites cross-page `'source'` portals
+ * to `'embed'`.
+ */
+export function normalizeTransclusionPasteSlice(
+  slice: ContentSlice,
+  options?: NormalizeTransclusionPasteSliceOptions
+): ContentSlice {
+  const cfg = resolveNodeConfig(options?.config);
+  const activeDocId = options?.activeDocId;
+  const missingIds = options?.missingIds;
+
+  return mapTransclusionNodesInSlice(slice, cfg, (node, id) => {
+    const parsed =
+      typeof node.docUrl === 'string' ? parseDocUrl(node.docUrl) : null;
+
+    if (parsed && activeDocId !== undefined && parsed.id === activeDocId) {
+      const {
+        docUrl: _selfDocUrl,
+        sourceTitle: _selfSourceTitle,
+        ...rest
+      } = node;
+
+      return node.transclusionRole === 'embed'
+        ? { ...rest, transclusionRole: 'source' }
+        : rest;
+    }
+
+    if (
+      (parsed !== null || Boolean(missingIds?.has(id))) &&
+      node.transclusionRole === 'source'
+    ) {
+      return { ...node, transclusionRole: 'embed' };
+    }
+
+    return node;
+  });
 }
 
 /** Extracts the weakly connected component around `rootId` from a transclusion adjacency map. */
@@ -1559,7 +1918,7 @@ const hasEmbedPath = (
 
       if (editor) {
         for (const portal of collectDocPortals(editor.read.value(), cfg)) {
-          if (portal.parsedDocUrl) {
+          if (portal.parsedDocUrl && portal.parsedDocUrl.id !== current) {
             neighbors.add(portal.parsedDocUrl.id);
           }
         }
@@ -1666,12 +2025,21 @@ export function createWorkspaceTransclusion<
       const docPortalRole = new Map<string, TransclusionRole>();
 
       for (const portal of portals) {
-        if (portal.role === 'source') {
+        const isExternal =
+          portal.parsedDocUrl !== null && portal.parsedDocUrl.id !== summary.id;
+        const effectiveRole: TransclusionRole | undefined =
+          portal.parsedDocUrl !== null
+            ? isExternal
+              ? 'embed'
+              : 'source'
+            : portal.role;
+
+        if (effectiveRole === 'source') {
           docPortalRole.set(portal.id, 'source');
-        } else if (!docPortalRole.has(portal.id) && portal.role) {
-          docPortalRole.set(portal.id, portal.role);
+        } else if (!docPortalRole.has(portal.id) && effectiveRole) {
+          docPortalRole.set(portal.id, effectiveRole);
         }
-        if (portal.docUrl && !sourceUrlById.has(portal.id)) {
+        if (portal.docUrl && isExternal && !sourceUrlById.has(portal.id)) {
           sourceUrlById.set(portal.id, portal.docUrl);
         }
       }
@@ -1706,7 +2074,9 @@ export function createWorkspaceTransclusion<
         hosts.push(
           Object.freeze({
             documentId: summary.id,
-            ...(portal.role === 'source' ? { isOriginal: true } : {}),
+            ...(docPortalRole.get(portal.id) === 'source'
+              ? { isOriginal: true }
+              : {}),
             title: summary.title || summary.id,
           })
         );
@@ -1731,7 +2101,7 @@ export function createWorkspaceTransclusion<
       const rev = rec?.revision ?? 1;
       const status = rec?.status ?? 'ready';
       const sourceUrl = rec?.sourceUrl ?? sourceUrlById.get(id);
-      const frozenHosts = Object.freeze(hosts);
+      const frozenHosts = mergeTransclusionHosts(hosts);
 
       nextEntries.set(
         id,

@@ -42,7 +42,8 @@ const walkPlateDescendants = (
   links: WorkspaceLinkRef[],
   tags: Set<string>,
   state: { title?: string },
-  currentBlockId?: string
+  currentBlockId?: string,
+  docId?: DocId
 ): void => {
   for (const node of nodes) {
     if (TextApi.isText(node)) {
@@ -144,12 +145,26 @@ const walkPlateDescendants = (
           record.childRoots !== null &&
           !Array.isArray(record.childRoots) &&
           Object.keys(record.childRoots).length > 0;
-        const kind: WorkspaceLinkKind =
-          record.type === 'embed' ||
+        const isSyncedPortal =
           record.type === 'synced_block' ||
-          (hasChildRoots && typeof record.docUrl === 'string')
-            ? 'embed'
-            : 'link';
+          (hasChildRoots && typeof record.docUrl === 'string');
+
+        // A synced portal carrying a self `docUrl` points to this page itself,
+        // not an external embed edge.
+        if (isSyncedPortal && docId !== undefined && parsed.id === docId) {
+          walkPlateDescendants(
+            node.children,
+            links,
+            tags,
+            state,
+            blockId,
+            docId
+          );
+          continue;
+        }
+
+        const kind: WorkspaceLinkKind =
+          record.type === 'embed' || isSyncedPortal ? 'embed' : 'link';
 
         links.push({
           kind,
@@ -162,7 +177,7 @@ const walkPlateDescendants = (
       }
     }
 
-    walkPlateDescendants(node.children, links, tags, state, blockId);
+    walkPlateDescendants(node.children, links, tags, state, blockId, docId);
   }
 };
 
@@ -241,18 +256,25 @@ const extractFrontmatterMeta = (
  */
 export const extractPlateDocProjection = (
   document: EditorDocumentValue,
-  _docId?: DocId
+  docId?: DocId
 ): DocSummaryInput => {
   const links: WorkspaceLinkRef[] = [];
   const tags = new Set<string>();
   const state: { title?: string } = {};
 
-  walkPlateDescendants(document.children, links, tags, state);
+  walkPlateDescendants(document.children, links, tags, state, undefined, docId);
 
   if (document.roots) {
     for (const rootChildren of Object.values(document.roots)) {
       if (Array.isArray(rootChildren)) {
-        walkPlateDescendants(rootChildren, links, tags, state);
+        walkPlateDescendants(
+          rootChildren,
+          links,
+          tags,
+          state,
+          undefined,
+          docId
+        );
       }
     }
   }
@@ -500,6 +522,8 @@ export {
   isValidVaultPath,
   locateMultiBufferDiagnostic,
   memoryFileSystemAdapter,
+  type MergeTransclusionHostsOptions,
+  mergeTransclusionHosts,
   mintRandomElementId,
   type MultiBuffer,
   type MultiBufferCreateEditorContext,
@@ -515,6 +539,8 @@ export {
   type MultiBufferRangeEdit,
   type MultiBufferRefusalReason,
   type MultiBufferSnapshot,
+  type NormalizeTransclusionPasteSliceOptions,
+  normalizeTransclusionPasteSlice,
   normalizeVaultPath,
   type OpenDocumentSkeletonOptions,
   openWorkspace,
@@ -527,6 +553,7 @@ export {
   parseDocUrl,
   parseStrictFrontmatter,
   parseTransclusionRootKey,
+  readTransclusionPortal,
   rebindDocumentIds,
   type RebindDocumentIdsInput,
   type RebindDocumentIdsResult,
@@ -537,6 +564,7 @@ export {
   type ShapeSubscriptionStatus,
   type SpanFidelity,
   type StagedDoc,
+  stampTransclusionSliceOrigin,
   type StrictFrontmatterResult,
   stripTransclusionRoots,
   type TextSourceSpan,
@@ -547,9 +575,11 @@ export {
   type TransclusionGraphValidationResult,
   type TransclusionLocation,
   type TransclusionNodeConfig,
+  type TransclusionPortalInfo,
   type TransclusionRole,
   type TransclusionRootKey,
   type TransclusionScope,
+  type TransclusionSliceOrigin,
   unwrapTransclusionsInSlice,
   type UnwrapTransclusionsSliceOptions,
   validateTransclusionGraph,
