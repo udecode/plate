@@ -214,20 +214,96 @@ const makeOwnerPayload = (nowMs, token) =>
     token,
   })}\n`;
 
+const readReclaimOwner = (reclaimDir) => {
+  try {
+    const parsed = JSON.parse(
+      readFileSync(join(reclaimDir, OWNER_FILE), 'utf-8')
+    );
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Number.isInteger(parsed.pid) &&
+      parsed.pid > 0 &&
+      typeof parsed.token === 'string' &&
+      parsed.token
+    ) {
+      return { pid: parsed.pid, token: parsed.token };
+    }
+  } catch {
+    // Reclaim dir is initializing or vanished.
+  }
+  return null;
+};
+
+const releaseReclaimDir = (reclaimDir, token) => {
+  if (!token) return;
+  const owner = readReclaimOwner(reclaimDir);
+  if (!owner || owner.token !== token) return;
+  rmSync(reclaimDir, { force: true, recursive: true });
+};
+
+// Serializes lock recovery and release. Never steals reclaimDir from a live PID
+// so a paused releaser can never wake up after a timeout and delete a takeover
+// owner's lockDir; dead PIDs (!pidAlive) and abandoned empty reclaim dirs past
+// STALE_RECLAIM_AGE_MS recover cleanly via O_EXCL.
 const acquireReclaimDir = (reclaimDir, nowMs) => {
+  const token = randomUUID();
+  const payload = makeOwnerPayload(nowMs, token);
+  let created = false;
   try {
     mkdirSync(reclaimDir);
-    return true;
-  } catch {
-    try {
-      if (nowMs - statSync(reclaimDir).mtimeMs > STALE_RECLAIM_AGE_MS) {
-        rmSync(reclaimDir, { force: true, recursive: true });
-      }
-    } catch {
-      // Another contender released reclaimDir.
-    }
-    return false;
+    created = true;
+  } catch (error) {
+    if (error?.code !== 'EEXIST') return null;
   }
+  if (created) {
+    try {
+      writeFileSync(join(reclaimDir, OWNER_FILE), payload, { flag: 'wx' });
+      return token;
+    } catch {
+      // Another contender reclaimed or removed reclaimDir before we published.
+      return null;
+    }
+  }
+  const owner = readReclaimOwner(reclaimDir);
+  if (owner) {
+    if (pidAlive(owner.pid)) return null;
+    // Dead reclaim holder can never resume; elect one recoverer via O_EXCL on
+    // its dead token and take over reclaimDir in place without vacating it.
+    const claim = join(reclaimDir, `.takeover-${owner.token}`);
+    try {
+      writeFileSync(claim, `${process.pid}\n`, { flag: 'wx' });
+    } catch {
+      return null;
+    }
+    try {
+      const current = readReclaimOwner(reclaimDir);
+      if (!current || current.token !== owner.token || pidAlive(current.pid)) {
+        return null;
+      }
+      const tmp = join(
+        reclaimDir,
+        `.owner.${process.pid}.${token.slice(0, 8)}.tmp`
+      );
+      writeFileSync(tmp, payload);
+      renameSync(tmp, join(reclaimDir, OWNER_FILE));
+      return readReclaimOwner(reclaimDir)?.token === token ? token : null;
+    } catch {
+      return null;
+    } finally {
+      rmSync(claim, { force: true });
+    }
+  }
+  const mtimeMs = readLockMtimeMs(reclaimDir);
+  if (Number.isFinite(mtimeMs) && nowMs - mtimeMs > STALE_RECLAIM_AGE_MS) {
+    try {
+      writeFileSync(join(reclaimDir, OWNER_FILE), payload, { flag: 'wx' });
+      return token;
+    } catch {
+      return null;
+    }
+  }
+  return null;
 };
 
 export const releaseLockDir = (lockDir, token) => {
@@ -235,22 +311,20 @@ export const releaseLockDir = (lockDir, token) => {
   const pre = readLockOwner(lockDir);
   if (!pre || pre.token !== token) return false;
   const reclaimDir = `${lockDir}.reclaim`;
-  let tookReclaim = false;
+  let reclaimToken = null;
   for (let i = 0; i < 200; i += 1) {
-    if (acquireReclaimDir(reclaimDir, Date.now())) {
-      tookReclaim = true;
-      break;
-    }
+    reclaimToken = acquireReclaimDir(reclaimDir, Date.now());
+    if (reclaimToken) break;
     sleepSync(10);
   }
-  if (!tookReclaim) return false;
+  if (!reclaimToken) return false;
   try {
     const current = readLockOwner(lockDir);
     if (!current || current.token !== token) return false;
     rmSync(lockDir, { force: true, recursive: true });
     return true;
   } finally {
-    rmSync(reclaimDir, { force: true, recursive: true });
+    releaseReclaimDir(reclaimDir, reclaimToken);
   }
 };
 
@@ -276,22 +350,25 @@ export const tryAcquireLockDir = (lockDir, { nowMs, staleMs = null } = {}) => {
     }
     if (created) {
       const token = randomUUID();
+      let published = false;
       try {
         writeFileSync(
           join(lockDir, OWNER_FILE),
           makeOwnerPayload(currentNowMs, token),
           { flag: 'wx' }
         );
+        published = true;
         writePidFile(lockDir);
       } catch (error) {
-        if (error?.code === 'EEXIST') {
-          // A recoverer atomically claimed this orphaned directory before we published.
+        if (
+          !published &&
+          (error?.code === 'EEXIST' || error?.code === 'ENOENT')
+        ) {
+          // A recoverer atomically claimed or removed this orphaned dir before we published.
           const holder = readLockOwner(lockDir)?.pid ?? null;
           return { acquired: false, holder, token: null };
         }
-        if (!releaseLockDir(lockDir, token)) {
-          rmSync(lockDir, { force: true, recursive: true });
-        }
+        if (published) releaseLockDir(lockDir, token);
         throw error;
       }
       return { acquired: true, holder: null, token };
@@ -305,7 +382,8 @@ export const tryAcquireLockDir = (lockDir, { nowMs, staleMs = null } = {}) => {
       sleepSync(15);
       continue;
     }
-    if (!acquireReclaimDir(reclaimDir, currentNowMs)) {
+    const reclaimToken = acquireReclaimDir(reclaimDir, currentNowMs);
+    if (!reclaimToken) {
       sleepSync(15);
       continue;
     }
@@ -355,7 +433,7 @@ export const tryAcquireLockDir = (lockDir, { nowMs, staleMs = null } = {}) => {
         return { acquired: true, holder: null, token };
       }
     } finally {
-      rmSync(reclaimDir, { force: true, recursive: true });
+      releaseReclaimDir(reclaimDir, reclaimToken);
     }
   }
   return { acquired: false, holder: null, token: null };
