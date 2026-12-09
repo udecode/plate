@@ -120,6 +120,7 @@ import {
   type ErasureCertificate,
   issueErasureCertificate,
   type ShreddedEntryHeader,
+  verifyErasureCertificate,
 } from '../wire/crypto-shred';
 import { type DidKey, didKeyOf, type SigningInput } from '../wire/did-key';
 import {
@@ -130,6 +131,7 @@ import {
   createEDiscoveryManifest,
   type EDiscoveryManifest,
   materializeHoldStates,
+  type SpoliationConflict,
 } from '../wire/ediscovery';
 import type {
   LegalHoldExtensionRecord,
@@ -204,7 +206,9 @@ import {
   unwrapEpochKey,
   unwrapShreddableDekSlot,
   type VerifiedKeyEpochGraph,
+  verifyEnvelopeSignature,
   verifyKeyEpochGraph,
+  verifyShreddableDekSlotSignature,
 } from './crypto';
 import { LocalSyncError } from './errors';
 import {
@@ -213,6 +217,7 @@ import {
   decodeOplogPayload,
   encodeOplogPayload,
   type OplogEntry,
+  type OplogEntryOnBehalfOf,
   type OplogWirePayload,
 } from './oplog-format';
 import type { BlindRelayTransport } from './relay';
@@ -245,6 +250,12 @@ export type OplogImportOptions = Readonly<{
    * subsequent `flush()` calls do not rewrite identical or re-encrypted chunks.
    */
   markFlushed?: boolean;
+  /**
+   * When `true`, cryptographically valid entries that violate a capability revocation
+   * or `revokedCutoff` are retained as masked causal DAG headers rather than failing
+   * the whole batch, preventing honest downstream commits from stalling in `pending`.
+   */
+  maskRevoked?: boolean;
   resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
   /** Optional revocations merged with the oplog's configured revocations. */
   revocations?: Iterable<CapabilityRevocation>;
@@ -460,6 +471,12 @@ export type OplogCommitOptions = Readonly<{
   author?: string;
   /** Optional `CapabilityToken` authorizing this commit (overrides oplog default). */
   capability?: CapabilityToken;
+  /** Optional explicit causal parent frontiers (defaults to current oplog frontiers). */
+  deps?: Frontiers;
+  /** Optional region-attested client attribution for federated `SyncServer` entries. */
+  onBehalfOf?: OplogEntryOnBehalfOf;
+  /** Optional client `CapabilityToken` cached alongside `onBehalfOf.capabilityCid`. */
+  onBehalfOfCapability?: CapabilityToken;
   origin?: string;
   /** Optional C2PA-shaped provenance assertion authenticated inside `contentHash`. */
   provenance?: CommitProvenance;
@@ -469,6 +486,32 @@ export type OplogCommitOptions = Readonly<{
   timestamp?: number;
   txId?: string;
 }>;
+
+/** Result of `LocalOplog.applyRevocations`. */
+export type OplogApplyRevocationsResult = Readonly<{
+  addedCount: number;
+  document: EditorDocumentValue;
+  frontiers: Frontiers;
+  maskedOpIds: readonly OpId[];
+}>;
+
+/** Options for `LocalOplog.applyErasureCertificate`. */
+export type OplogApplyErasureOptions = Readonly<{
+  allowPlaintextPurge?: boolean;
+  erasureTrustRoots?: Iterable<DidKey>;
+  now?: number;
+}>;
+
+/** Result of `LocalOplog.applyErasureCertificate`. */
+export type OplogApplyErasureResult =
+  | Readonly<{ status: 'already-applied' }>
+  | Readonly<{ status: 'applied' }>
+  | Readonly<{ reason: string; status: 'invalid' }>
+  | Readonly<{
+      blockingHoldIds: readonly string[];
+      conflict: SpoliationConflict;
+      status: 'spoliation-conflict';
+    }>;
 
 /** Filter for `LocalOplog.entries`. */
 export type OplogEntryFilter = Readonly<{
@@ -566,10 +609,18 @@ export type OplogRevertResult =
 
 /** Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, checkout/diff/blame/revert, cold merge, and E2EE. */
 export type LocalOplog = Readonly<{
+  applyErasureCertificate: (
+    certificate: ErasureCertificate,
+    options?: OplogApplyErasureOptions
+  ) => Promise<OplogApplyErasureResult>;
   applyHoldRecord: (
     record: LegalHoldExtensionRecord | LegalHoldRecord | LegalHoldReleaseRecord,
     options?: Readonly<{ now?: number }>
   ) => Promise<ComplianceLedger>;
+  applyRevocations: (
+    revocations: Iterable<CapabilityRevocation>,
+    options?: Readonly<{ capabilities?: Iterable<CapabilityToken> }>
+  ) => Promise<OplogApplyRevocationsResult>;
   blame: (frontiers?: Frontiers) => OplogBlameResult;
   checkout: (frontiers: Frontiers) => OplogCheckoutResult;
   commit: (
@@ -594,9 +645,12 @@ export type LocalOplog = Readonly<{
   exportAuditChain: (
     options?: ExportOplogAuditChainOptions
   ) => Promise<OplogAuditChain>;
+  exportCapabilities: () => readonly CapabilityToken[];
   exportEDiscoveryManifest: (
     options: LocalOplogEDiscoveryOptions
   ) => Promise<EDiscoveryManifest>;
+  exportEntry: (opId: OpId) => Promise<Uint8Array | null>;
+  exportRevocations: () => readonly CapabilityRevocation[];
   flush: () => Promise<StorageKey | null>;
   frontiers: () => Frontiers;
   frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;
@@ -604,10 +658,16 @@ export type LocalOplog = Readonly<{
     payloads: readonly Uint8Array[],
     options?: OplogImportOptions
   ) => Promise<OplogImportResult>;
+  importDekSlot: (slot: ShreddableDekSlot) => Promise<boolean>;
+  importEnvelope: (envelope: EncryptedEnvelope) => Promise<boolean>;
   listComplianceLedger: (
     options?: Readonly<{ signer?: SigningInput }>
   ) => Promise<ComplianceLedger>;
+  listDekSlots: () => Promise<readonly ShreddableDekSlot[]>;
+  listEnvelopes: () => Promise<readonly EncryptedEnvelope[]>;
+  listKeyEpochs: () => readonly KeyEpochRecord[];
   load: () => Promise<OplogLoadResult>;
+  maskedOpIds: () => readonly OpId[];
   mergeCold: (
     options: Readonly<{
       base: EditorDocumentValue;
@@ -1082,6 +1142,38 @@ const applyChangeWithDeterministicSalvage = (
         cur = single.apply(cur);
         keptSteps.push(step);
       } catch {
+        // When an insert_node targets a root index shifted down because an earlier
+        // masked/deleted sibling is absent, clamp to the root's current end deterministically.
+        if (
+          step.op === 'insert_node' &&
+          'root' in step.to &&
+          typeof step.to.index === 'number'
+        ) {
+          const rootChildren =
+            step.to.root === 'main'
+              ? cur.children
+              : cur.roots && Object.hasOwn(cur.roots, step.to.root)
+                ? cur.roots[step.to.root]
+                : undefined;
+
+          if (
+            Array.isArray(rootChildren) &&
+            step.to.index > rootChildren.length
+          ) {
+            const clampedStep: V4Step = {
+              ...step,
+              to: { index: rootChildren.length, root: step.to.root },
+            };
+
+            try {
+              cur = createV4DocumentChange([clampedStep]).apply(cur);
+              keptSteps.push(clampedStep);
+              continue;
+            } catch {
+              // Fall through to skip deterministically.
+            }
+          }
+        }
         // Step targets a node deleted by an earlier canonical entry; skip deterministically.
       }
     }
@@ -1392,6 +1484,7 @@ export const createLocalOplog = (
 
   const readyEntries = new Map<string, OplogEntry>();
   const pendingEntries = new Map<string, OplogEntry>();
+  const revokedMaskedOpKeys = new Set<string>();
   const flushedEntryKeys = new Set<string>();
   const flushedPendingKeys = new Set<string>();
   const knownCapabilities = new Map<string, CapabilityToken>();
@@ -1399,6 +1492,60 @@ export const createLocalOplog = (
   if (defaultCapability) {
     knownCapabilities.set(defaultCapability.cid, defaultCapability);
   }
+
+  const rootIssuerOfToken = (token: CapabilityToken): DidKey => {
+    let cur: CapabilityToken = token;
+
+    while (cur.proof) cur = cur.proof;
+
+    return cur.issuer;
+  };
+
+  const isEntryRevokedUnder = async (
+    entry: OplogEntry,
+    revocationsList: readonly CapabilityRevocation[],
+    capsMap: ReadonlyMap<string, CapabilityToken>
+  ): Promise<boolean> => {
+    if (revocationsList.length === 0) return false;
+    const cidsToCheck: string[] = [];
+
+    if (entry.capabilityCid) cidsToCheck.push(entry.capabilityCid);
+    if (
+      entry.onBehalfOf?.capabilityCid &&
+      entry.onBehalfOf.capabilityCid !== entry.capabilityCid
+    ) {
+      cidsToCheck.push(entry.onBehalfOf.capabilityCid);
+    }
+
+    for (const cid of cidsToCheck) {
+      const token = capsMap.get(cid);
+
+      if (!token) continue;
+      const trustRoots = configuredCapabilityTrustRoots ?? [
+        rootIssuerOfToken(token),
+      ];
+      const res = await verifyCapability(token, {
+        checkExpiration: false,
+        resource: capabilityResource,
+        revocations: revocationsList,
+        sensitivityLattice,
+        trustRoots,
+      });
+
+      if (!res.ok && res.code === 'revoked') {
+        return true;
+      }
+      if (res.ok && res.verified.revocationCutoffs.length > 0) {
+        for (const revCutoff of res.verified.revocationCutoffs) {
+          if (!versionVectorContains(revCutoff.cutoff, entry.id)) {
+            return true;
+          }
+        }
+      }
+    }
+
+    return false;
+  };
 
   let signingQueue: Promise<void> = Promise.resolve();
   let lastSigningError: Error | null = null;
@@ -1431,7 +1578,10 @@ export const createLocalOplog = (
       }
     };
 
-    for (const entry of entriesList) addCid(entry.capabilityCid);
+    for (const entry of entriesList) {
+      addCid(entry.capabilityCid);
+      addCid(entry.onBehalfOf?.capabilityCid);
+    }
     addCid(extraCid);
 
     return Object.freeze(out);
@@ -2340,6 +2490,27 @@ export const createLocalOplog = (
       );
       vvByEntry.set(entryKey, entryVv);
 
+      if (revokedMaskedOpKeys.has(entryKey)) {
+        for (const depKey of entryDepKeys) {
+          appliedFrontiers.delete(depKey);
+        }
+        appliedFrontiers.add(entryKey);
+        appliedOrder.set(entryKey, nextAppliedSeq);
+        nextAppliedSeq += 1;
+        if (trackAppliedRecords) {
+          const emptyRec: AppliedEntryRecord = {
+            afterDoc: cloneJson(doc),
+            appliedChange: DocumentChange.empty,
+            beforeDoc: cloneJson(doc),
+            entry,
+          };
+
+          appliedByKey.set(entryKey, emptyRec);
+          if (collectTrace) appliedLog.push(emptyRec);
+        }
+        continue;
+      }
+
       let rawChange = DocumentChange.fromJSON(entry.change);
 
       // For every collided original ID, find the earliest canonical creator
@@ -2954,7 +3125,22 @@ export const createLocalOplog = (
     const nextCounter = localCounter + 1;
     const nextLamport = maxLamport + 1;
     const id: OpId = Object.freeze({ counter: nextCounter, peer: peerId });
-    const deps = currentFrontiers;
+    const deps =
+      commitOptions?.deps !== undefined
+        ? normalizeFrontiers(commitOptions.deps)
+        : currentFrontiers;
+    const normalizedOnBehalfOf: OplogEntryOnBehalfOf | undefined =
+      commitOptions?.onBehalfOf !== undefined
+        ? Object.freeze({
+            actor: commitOptions.onBehalfOf.actor,
+            ...(commitOptions.onBehalfOf.capabilityCid !== undefined
+              ? { capabilityCid: commitOptions.onBehalfOf.capabilityCid }
+              : {}),
+            ...(commitOptions.onBehalfOf.writer !== undefined
+              ? { writer: commitOptions.onBehalfOf.writer }
+              : {}),
+          })
+        : undefined;
     const normalizedReverts =
       commitOptions?.reverts && commitOptions.reverts.length > 0
         ? normalizeFrontiers(commitOptions.reverts)
@@ -3081,6 +3267,9 @@ export const createLocalOplog = (
       id,
       lamport: nextLamport,
       ...(observedSetRemovals !== undefined ? { observedSetRemovals } : {}),
+      ...(normalizedOnBehalfOf !== undefined
+        ? { onBehalfOf: normalizedOnBehalfOf }
+        : {}),
       ...(commitOptions?.origin !== undefined
         ? { origin: commitOptions.origin }
         : {}),
@@ -3134,13 +3323,23 @@ export const createLocalOplog = (
     if (effectiveCapability) {
       knownCapabilities.set(effectiveCapability.cid, effectiveCapability);
     }
+    if (commitOptions?.onBehalfOfCapability) {
+      knownCapabilities.set(
+        commitOptions.onBehalfOfCapability.cid,
+        commitOptions.onBehalfOfCapability
+      );
+    }
     opsSinceCompact += 1;
-    activeConflicts = Object.freeze([]);
-    pendingConflictContext = null;
-    currentDocument = nextDoc;
-    currentRecordCrdt = nextCrdt;
-    currentFrontiers = Object.freeze([id]);
-    currentVv = versionVectorMerge(currentVv, { [peerId]: nextCounter });
+    if (commitOptions?.deps !== undefined) {
+      rebuildMaterializedState();
+    } else {
+      activeConflicts = Object.freeze([]);
+      pendingConflictContext = null;
+      currentDocument = nextDoc;
+      currentRecordCrdt = nextCrdt;
+      currentFrontiers = Object.freeze([id]);
+      currentVv = versionVectorMerge(currentVv, { [peerId]: nextCounter });
+    }
 
     if (effectiveSigner !== undefined && signerDid !== undefined) {
       const boundSigner = effectiveSigner;
@@ -3690,22 +3889,63 @@ export const createLocalOplog = (
         const incomingKeySet = new Set(
           incomingEntries.map((entry) => formatOpId(entry.id))
         );
+        const incomingMaskedKeys = new Set<string>();
 
         for (const entryStatus of provRes.entries) {
-          if (!incomingKeySet.has(formatOpId(entryStatus.entryId))) continue;
+          const entryKey = formatOpId(entryStatus.entryId);
+
+          if (!incomingKeySet.has(entryKey)) continue;
           if (entryStatus.status === 'invalid') {
+            if (
+              importOptions.maskRevoked === true &&
+              entryStatus.capabilityStatus === 'revoked'
+            ) {
+              incomingMaskedKeys.add(entryKey);
+              continue;
+            }
+
             return Object.freeze({
               message:
                 entryStatus.reason ??
-                `Invalid provenance or signature on ${formatOpId(entryStatus.entryId)}.`,
+                `Invalid provenance or signature on ${entryKey}.`,
               status: 'invalid',
             });
           }
           if (policy === 'require-valid' && entryStatus.status === 'unsigned') {
             return Object.freeze({
-              message: `Unsigned entry ${formatOpId(entryStatus.entryId)} rejected by signaturePolicy "require-valid".`,
+              message: `Unsigned entry ${entryKey} rejected by signaturePolicy "require-valid".`,
               status: 'invalid',
             });
+          }
+        }
+
+        if (mergedRevocations.length > 0) {
+          for (const entry of incomingEntries) {
+            const entryKey = formatOpId(entry.id);
+
+            if (incomingMaskedKeys.has(entryKey)) continue;
+            if (
+              await isEntryRevokedUnder(
+                entry,
+                mergedRevocations,
+                candidateCapabilities
+              )
+            ) {
+              if (importOptions.maskRevoked === true) {
+                incomingMaskedKeys.add(entryKey);
+              } else {
+                return Object.freeze({
+                  message: `Entry ${entryKey} violates a verified capability revocation cutoff.`,
+                  status: 'invalid',
+                });
+              }
+            }
+          }
+        }
+
+        if (incomingMaskedKeys.size > 0) {
+          for (const k of incomingMaskedKeys) {
+            revokedMaskedOpKeys.add(k);
           }
         }
 
@@ -3831,6 +4071,7 @@ export const createLocalOplog = (
     const savedBaseAttestation = lastBaseAttestation;
     const savedReadyEntries = new Map(readyEntries);
     const savedPendingEntries = new Map(pendingEntries);
+    const savedRevokedMaskedOpKeys = new Set(revokedMaskedOpKeys);
     const savedKnownCapabilities = new Map(knownCapabilities);
     const savedFlushedPendingKeys = new Set(flushedPendingKeys);
     const savedKnownForeignBaseHashes = new Map(
@@ -3865,6 +4106,8 @@ export const createLocalOplog = (
       for (const [k, v] of savedReadyEntries) readyEntries.set(k, v);
       pendingEntries.clear();
       for (const [k, v] of savedPendingEntries) pendingEntries.set(k, v);
+      revokedMaskedOpKeys.clear();
+      for (const k of savedRevokedMaskedOpKeys) revokedMaskedOpKeys.add(k);
       knownCapabilities.clear();
       for (const [k, v] of savedKnownCapabilities) knownCapabilities.set(k, v);
       flushedPendingKeys.clear();
@@ -5139,6 +5382,123 @@ export const createLocalOplog = (
   };
 
   const oplog: LocalOplog = Object.freeze({
+    applyErasureCertificate: async (certificate, applyOptions) => {
+      assertAlive();
+      await drainPendingSignatures();
+      await loadComplianceState();
+
+      const verified = await verifyErasureCertificate(certificate, {
+        ...(applyOptions?.erasureTrustRoots !== undefined
+          ? { trustRoots: applyOptions.erasureTrustRoots }
+          : {}),
+      });
+
+      if (!verified.ok) {
+        return Object.freeze({
+          reason: verified.reason,
+          status: 'invalid' as const,
+        });
+      }
+
+      if (
+        complianceLedgerEntries.some(
+          (entry) =>
+            entry.kind === 'erasure-certificate' &&
+            entry.certificateId === certificate.certificateId
+        )
+      ) {
+        return Object.freeze({ status: 'already-applied' as const });
+      }
+
+      const now = Math.max(
+        complianceHighWaterAt,
+        applyOptions?.now ?? Date.now()
+      );
+      const holdCheck = evaluateDocHolds(now);
+
+      if (holdCheck.held) {
+        const blockingHoldIds = Object.freeze([...holdCheck.blockingHoldIds]);
+        const conflict: SpoliationConflict = Object.freeze({
+          certificateId: certificate.certificateId,
+          holdId: blockingHoldIds[0] ?? 'unknown',
+          kind: 'wall-clock-spoliation' as const,
+          reason: `Inbound erasure certificate "${certificate.certificateId}" blocked by active WORM legal hold(s) [${blockingHoldIds.join(', ')}].`,
+        });
+
+        return Object.freeze({
+          blockingHoldIds,
+          conflict,
+          status: 'spoliation-conflict' as const,
+        });
+      }
+
+      if (options.e2ee && storage) {
+        const targetDeks = new Set(certificate.shreddedDekIds);
+        const targetEpochs = new Set(certificate.shreddedEpochIds);
+        const targetBuckets = new Set(certificate.target.retentionBuckets);
+        const dekChunks = await storage.loadRange([
+          namespace,
+          docId,
+          'compliance',
+          'deks',
+        ]);
+
+        for (const chunk of dekChunks) {
+          const parsed = decodeJsonBytes(chunk.data);
+
+          if (!isShreddableDekSlot(parsed)) continue;
+          const matchesDek = targetDeks.has(parsed.dekId);
+          const matchesBucket = targetBuckets.has(parsed.retentionBucket);
+          const matchesEpoch =
+            targetEpochs.has(parsed.epochId) &&
+            (targetBuckets.size === 0 || matchesBucket);
+
+          if (
+            matchesDek ||
+            matchesEpoch ||
+            (targetEpochs.size === 0 && matchesBucket)
+          ) {
+            await storage.remove(chunk.key);
+          }
+        }
+      } else if (
+        !options.e2ee &&
+        (applyOptions?.allowPlaintextPurge ?? true) &&
+        (certificate.target.scope === 'document' ||
+          certificate.target.scope === 'room')
+      ) {
+        if (storage) {
+          const allChunks = await storage.loadRange([namespace, docId]);
+
+          for (const chunk of allChunks) {
+            if (chunk.key[2] !== PLAINTEXT_EPOCH_SEGMENT) continue;
+            await storage.remove(chunk.key);
+          }
+        }
+        const emptyDoc = cloneJson(createEditor().read.value());
+
+        baseDocument = emptyDoc;
+        currentDocument = cloneJson(emptyDoc);
+        readyEntries.clear();
+        pendingEntries.clear();
+        revokedMaskedOpKeys.clear();
+        flushedEntryKeys.clear();
+        flushedPendingKeys.clear();
+        shallowRootState = null;
+        shallowRootHashesState = null;
+        shallowBaseVvState = Object.freeze({});
+        shallowLamportFloorState = 0;
+        shallowRecordCrdtState = null;
+        flushedBaseDocument = false;
+        activeConflicts = Object.freeze([]);
+        pendingConflictContext = null;
+        rebuildMaterializedState();
+      }
+
+      await appendComplianceEntry(certificate);
+
+      return Object.freeze({ status: 'applied' as const });
+    },
     applyHoldRecord: async (record, applyOptions) => {
       assertAlive();
       await loadComplianceState();
@@ -5171,6 +5531,65 @@ export const createLocalOplog = (
         complianceLedgerEntries,
         defaultSigner
       );
+    },
+    applyRevocations: async (revocations, applyOptions) => {
+      assertAlive();
+      await drainPendingSignatures();
+
+      if (applyOptions?.capabilities) {
+        for (const cap of applyOptions.capabilities) {
+          knownCapabilities.set(cap.cid, cap);
+        }
+      }
+
+      const existingKeys = new Set(
+        configuredRevocations.map(
+          (r) => `${r.cid}:${r.issuer}:${r.revokedAt}:${r.signature}`
+        )
+      );
+      let addedCount = 0;
+
+      for (const rev of revocations) {
+        const key = `${rev.cid}:${rev.issuer}:${rev.revokedAt}:${rev.signature}`;
+
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        configuredRevocations.push(rev);
+        addedCount += 1;
+      }
+
+      let maskChanged = false;
+
+      if (configuredRevocations.length > 0) {
+        for (const [entryKey, entry] of readyEntries) {
+          if (revokedMaskedOpKeys.has(entryKey)) continue;
+          if (
+            await isEntryRevokedUnder(
+              entry,
+              configuredRevocations,
+              knownCapabilities
+            )
+          ) {
+            revokedMaskedOpKeys.add(entryKey);
+            maskChanged = true;
+          }
+        }
+      }
+
+      if (maskChanged) {
+        rebuildMaterializedState();
+      }
+
+      const maskedList = [...revokedMaskedOpKeys]
+        .map((k) => readyEntries.get(k)?.id)
+        .filter((id): id is OpId => id !== undefined);
+
+      return Object.freeze({
+        addedCount,
+        document: cloneJson(currentDocument),
+        frontiers: currentFrontiers,
+        maskedOpIds: Object.freeze(maskedList),
+      });
     },
     blame: (frontiers?: Frontiers): OplogBlameResult => {
       assertAlive();
@@ -6969,6 +7388,187 @@ export const createLocalOplog = (
         }
       }
     },
+    exportCapabilities: () => Object.freeze([...knownCapabilities.values()]),
+    exportEntry: async (opId: OpId) => {
+      assertAlive();
+      await drainPendingSignatures();
+      const entry = readyEntries.get(formatOpId(opId));
+
+      if (!entry) return null;
+      const caps = collectReferencedCapabilities([entry]);
+
+      return encodeOplogPayload({
+        ...(caps.length > 0 ? { capabilities: caps } : {}),
+        docId,
+        entries: [entry],
+        mode: 'updates-in-range',
+        schema: getSchemaFingerprint(),
+      });
+    },
+    exportRevocations: () => Object.freeze([...configuredRevocations]),
+    importDekSlot: async (slot: ShreddableDekSlot) => {
+      assertAlive();
+      if (!options.e2ee || !storage) return false;
+      await loadComplianceState();
+      if (slot.docId !== docId || slot.spaceId !== options.e2ee.spaceId) {
+        return false;
+      }
+      if (
+        shreddedDekIds.has(slot.dekId) ||
+        shreddedEpochIds.has(slot.epochId) ||
+        shreddedBuckets.has(`${slot.epochId}\u0000${slot.retentionBucket}`) ||
+        shreddedBuckets.has(`*\u0000${slot.retentionBucket}`)
+      ) {
+        return false;
+      }
+      const key: StorageKey = [
+        namespace,
+        docId,
+        'compliance',
+        'deks',
+        slot.epochId,
+        slot.retentionBucket,
+        slot.dekId,
+      ];
+      const existing = await storage.load(key);
+
+      if (existing) return false;
+      const epoch = e2eeEpochs.find((ep) => ep.epochId === slot.epochId);
+
+      if (!epoch) return false;
+      const verified = await verifyKeyEpochGraph(e2eeEpochs, {
+        docId,
+        spaceId: options.e2ee.spaceId,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+      });
+
+      if (!verified.ok) return false;
+      const sigOk = await verifyShreddableDekSlotSignature(slot, epoch);
+
+      if (!sigOk) return false;
+      await storage.save(key, encodeJsonBytes(slot));
+
+      return true;
+    },
+    importEnvelope: async (envelope: EncryptedEnvelope) => {
+      assertAlive();
+      if (!options.e2ee || !storage) return false;
+      await loadComplianceState();
+      if (
+        envelope.docId !== docId ||
+        envelope.spaceId !== options.e2ee.spaceId
+      ) {
+        return false;
+      }
+      if (
+        shreddedEpochIds.has(envelope.epochId) ||
+        (envelope.version === 2 &&
+          (shreddedDekIds.has(envelope.dekId) ||
+            shreddedBuckets.has(
+              `${envelope.epochId}\u0000${envelope.retentionBucket}`
+            ) ||
+            shreddedBuckets.has(`*\u0000${envelope.retentionBucket}`)))
+      ) {
+        return false;
+      }
+      const envId = await envelopeIdOf(envelope);
+      const key: StorageKey = [
+        namespace,
+        docId,
+        envelope.epochId,
+        envelope.kind,
+        envId,
+      ];
+      const existing = await storage.load(key);
+
+      if (existing) return false;
+      const verified = await verifyKeyEpochGraph(e2eeEpochs, {
+        docId,
+        spaceId: options.e2ee.spaceId,
+        trustedGenesisEpochId: options.e2ee.trustedGenesisEpochId,
+      });
+
+      if (!verified.ok) return false;
+      const epoch = e2eeEpochs.find((ep) => ep.epochId === envelope.epochId);
+
+      if (!epoch) return false;
+      const sigOk = await verifyEnvelopeSignature(envelope, epoch);
+
+      if (!sigOk) return false;
+      await storage.save(key, encodeJsonBytes(envelope));
+
+      return true;
+    },
+    listDekSlots: async () => {
+      assertAlive();
+      if (!options.e2ee || !storage) return Object.freeze([]);
+      await loadComplianceState();
+      const chunks = await storage.loadRange([
+        namespace,
+        docId,
+        'compliance',
+        'deks',
+      ]);
+      const out: ShreddableDekSlot[] = [];
+
+      for (const chunk of chunks) {
+        const parsed = decodeJsonBytes(chunk.data);
+
+        if (
+          isShreddableDekSlot(parsed) &&
+          !shreddedDekIds.has(parsed.dekId) &&
+          !shreddedEpochIds.has(parsed.epochId) &&
+          !shreddedBuckets.has(
+            `${parsed.epochId}\u0000${parsed.retentionBucket}`
+          ) &&
+          !shreddedBuckets.has(`*\u0000${parsed.retentionBucket}`)
+        ) {
+          out.push(parsed);
+        }
+      }
+
+      return Object.freeze(out);
+    },
+    listEnvelopes: async () => {
+      assertAlive();
+      if (!options.e2ee || !storage) return Object.freeze([]);
+      await loadComplianceState();
+      const allChunks = await storage.loadRange([namespace, docId]);
+      const out: EncryptedEnvelope[] = [];
+
+      for (const chunk of allChunks) {
+        const epochSeg = chunk.key[2];
+
+        if (!isValidKeyEpochId(epochSeg)) continue;
+        const kind = chunk.key[3];
+
+        if (kind !== 'inc' && kind !== 'snap' && kind !== 'shallow') continue;
+        const parsed = decodeJsonBytes(chunk.data);
+
+        if (!isEncryptedEnvelopeShape(parsed)) continue;
+        if (
+          shreddedEpochIds.has(parsed.epochId) ||
+          (parsed.version === 2 &&
+            (shreddedDekIds.has(parsed.dekId) ||
+              shreddedBuckets.has(
+                `${parsed.epochId}\u0000${parsed.retentionBucket}`
+              ) ||
+              shreddedBuckets.has(`*\u0000${parsed.retentionBucket}`)))
+        ) {
+          continue;
+        }
+        out.push(parsed);
+      }
+
+      return Object.freeze(out);
+    },
+    listKeyEpochs: () => Object.freeze([...e2eeEpochs]),
+    maskedOpIds: () =>
+      Object.freeze(
+        [...revokedMaskedOpKeys]
+          .map((k) => readyEntries.get(k)?.id)
+          .filter((id): id is OpId => id !== undefined)
+      ),
     schemaFingerprint: () => Promise.resolve().then(getSchemaFingerprint),
     shallowRoot: () => shallowRootState,
     verifyProvenance: async (verifyOptions) => {

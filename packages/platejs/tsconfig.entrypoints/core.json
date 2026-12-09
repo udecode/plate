@@ -81,6 +81,7 @@
     "../src/static/**/*",
     "../src/sync/**/*",
     "../src/sync/local/**/*",
+    "../src/sync/mesh/**/*",
     "../src/sync/server/**/*",
     "../src/sync/cloudflare/**/*",
     "../src/sync/postgres/**/*",

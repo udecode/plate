@@ -534,6 +534,11 @@
       "import": "./dist/sync/local/index.js",
       "default": "./dist/sync/local/index.js"
     },
+    "./sync/mesh": {
+      "types": "./dist/sync/mesh/index.d.ts",
+      "import": "./dist/sync/mesh/index.js",
+      "default": "./dist/sync/mesh/index.js"
+    },
     "./sync/server": {
       "types": "./dist/sync/server/index.d.ts",
       "import": "./dist/sync/server/index.js",
@@ -776,6 +781,7 @@
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync",
     "lint:partition:sync-cloudflare": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-cloudflare",
     "lint:partition:sync-local": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-local",
+    "lint:partition:sync-mesh": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-mesh",
     "lint:partition:sync-postgres": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-postgres",
     "lint:partition:sync-react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-react",
     "lint:partition:sync-server": "node ../../tooling/scripts/run-entrypoint-task.mjs lint platejs sync-server",

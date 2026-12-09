@@ -2,6 +2,7 @@ import {
   getAuthoredSyncCapability,
   readAuthoredView,
 } from '../../core/authored-runtime';
+import { canonicalJsonString } from '../../core/canonical-digest';
 import {
   DocumentChange,
   type DocumentChangeJson,
@@ -20,6 +21,7 @@ import {
   type GridSchemaSpec,
   gridSchemaSpecOf,
 } from '../../core/change/v4/grid';
+import { collectAllValueElementIds } from '../../core/change/v4/ids';
 import {
   mapV4StreamPoints,
   type MapV4PointOptions,
@@ -60,7 +62,10 @@ import {
   type ElementIdMint,
   parseScopedElementId,
 } from '../../core/reserved-element-id';
-import type { CompiledEditorSchema } from '../../core/schema-compiler';
+import {
+  type CompiledEditorSchema,
+  schemaSetValuedResolver,
+} from '../../core/schema-compiler';
 import {
   getSchemaLensGraphValidator,
   isForwardSchemaTransition,
@@ -133,6 +138,7 @@ import {
   type ErasureBasis,
   type ErasureCertificate,
   issueErasureCertificate,
+  verifyErasureCertificate,
 } from '../wire/crypto-shred';
 import type { DidKey, SigningInput } from '../wire/did-key';
 import {
@@ -141,6 +147,7 @@ import {
   createEDiscoveryManifest,
   type EDiscoveryManifest,
   materializeHoldStates,
+  type SpoliationConflict,
 } from '../wire/ediscovery';
 import { isPlainObject, readRoomEventFrame } from '../wire/json';
 import type {
@@ -207,6 +214,7 @@ import {
   setValuedIn,
   schemaFingerprintOf,
 } from '../wire/protocol';
+import { sha256HexSync } from '../wire/sha256';
 import {
   buildIndexedDocumentBlocks,
   type DocumentBlockBatch,
@@ -702,6 +710,47 @@ export type SyncServerEDiscoveryOptions = Readonly<{
   signer: SigningInput;
 }>;
 
+/** Reserved commit origin used exclusively by `SyncServer.applyFederated` to suppress duplicate regional triggers and capture loops. */
+export const SYNC_FEDERATION_ORIGIN = 'sync:federation';
+
+/** Input for `SyncServer.applyFederated`. */
+export type SyncServerApplyFederatedInput = Readonly<{
+  document: JsonEditorValue;
+  expected: Readonly<{ epoch: string; version: number }>;
+  idempotencyKey: string;
+  regionId: string;
+  scopes?: readonly ScopeRecord[];
+}>;
+
+/** Result of `SyncServer.applyFederated`. */
+export type SyncServerApplyFederatedResult =
+  | Readonly<{
+      epoch: string;
+      revision: number;
+      status: 'applied';
+      version: number;
+    }>
+  | Readonly<{ epoch: string; status: 'duplicate'; version: number }>
+  | Readonly<{ epoch: string; status: 'noop'; version: number }>
+  | Readonly<{ epoch: string; status: 'stale'; version: number }>;
+
+/** Options for `SyncServer.applyFederatedErasure`. */
+export type SyncServerApplyFederatedErasureOptions = Readonly<{
+  erasureTrustRoots?: Iterable<DidKey>;
+  now?: number;
+}>;
+
+/** Result of `SyncServer.applyFederatedErasure`. */
+export type SyncServerApplyFederatedErasureResult =
+  | Readonly<{ status: 'already-applied' }>
+  | Readonly<{ status: 'applied' }>
+  | Readonly<{ reason: string; status: 'invalid' }>
+  | Readonly<{
+      blockingHoldIds: readonly string[];
+      conflict: SpoliationConflict;
+      status: 'spoliation-conflict';
+    }>;
+
 /** Authoritative sync server returned by `createSyncServer`. */
 export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   /** Acknowledges claimed outbox intents matching `{ consumer, claimToken }`. */
@@ -709,6 +758,24 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     name: string,
     options: SyncOutboxAckOptions
   ) => Promise<SyncOutboxAckResult>;
+  /**
+   * Atomically applies a converged multi-region federated state inside the room's
+   * serialized turn, suppressing regional triggers/outbox emission and preserving
+   * `#24` authored owners and client V4 scopes.
+   */
+  applyFederated: (
+    name: string,
+    input: SyncServerApplyFederatedInput
+  ) => Promise<SyncServerApplyFederatedResult>;
+  /**
+   * Verifies and applies a replicated `#41` `ErasureCertificate` to `name`,
+   * enforcing active WORM legal holds before purging storage.
+   */
+  applyFederatedErasure: (
+    name: string,
+    certificate: ErasureCertificate,
+    options?: SyncServerApplyFederatedErasureOptions
+  ) => Promise<SyncServerApplyFederatedErasureResult>;
   /** Validates and appends a signed WORM legal hold, extension, or release record for `name`. */
   applyHoldRecord: (
     name: string,
@@ -4454,6 +4521,23 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             reservation: remapped.next ?? null,
           });
         }
+      }
+
+      const grantCapCid =
+        member.grant.meta &&
+        typeof member.grant.meta.capabilityCid === 'string' &&
+        member.grant.meta.capabilityCid.length > 0
+          ? member.grant.meta.capabilityCid
+          : undefined;
+
+      if (
+        grantCapCid !== undefined &&
+        (entryMeta === undefined || entryMeta.capabilityCid === undefined)
+      ) {
+        entryMeta = Object.freeze({
+          ...entryMeta,
+          capabilityCid: grantCapCid,
+        });
       }
 
       const settleResult = await settleStorage({
@@ -8509,6 +8593,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           `Invalid sync server turn origin "${String(options.origin)}".`
         );
       }
+      if (options.origin === SYNC_FEDERATION_ORIGIN) {
+        throw new TypeError(
+          `Sync server turn origin "${SYNC_FEDERATION_ORIGIN}" is reserved for applyFederated.`
+        );
+      }
       ({ origin } = options);
     }
 
@@ -10841,8 +10930,270 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
   };
 
+  const applyFederated = (
+    name: string,
+    input: SyncServerApplyFederatedInput
+  ): Promise<SyncServerApplyFederatedResult> => {
+    const slot = slotOf(name);
+
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async (): Promise<SyncServerApplyFederatedResult> => {
+        const room = slot.room
+          ? await prepareSlotRoom(name, slot, slot.room)
+          : await reloadSlotFromStorage(name, slot, {
+              bringUpPeers: false,
+              forceHydrateLeases: true,
+            });
+
+        if (
+          room.epoch !== input.expected.epoch ||
+          room.head !== input.expected.version
+        ) {
+          return Object.freeze({
+            epoch: room.epoch,
+            status: 'stale' as const,
+            version: room.head,
+          });
+        }
+
+        const priorTurn = await storage.turnReceipt(
+          room.name,
+          room.epoch,
+          SYNC_FEDERATION_ORIGIN,
+          input.idempotencyKey
+        );
+
+        if (priorTurn) {
+          return Object.freeze({
+            epoch: room.epoch,
+            status: 'duplicate' as const,
+            version: room.head,
+          });
+        }
+
+        const targetDoc = cloneValue(documentOf(input.document));
+        const roomEditor: AnyEditor = room.editor;
+
+        roomEditor.read.schema.assertDocument(targetDoc);
+
+        const currentDoc = documentOf(room.value);
+
+        if (sameDocument(currentDoc, targetDoc)) {
+          return Object.freeze({
+            epoch: room.epoch,
+            status: 'noop' as const,
+            version: room.head,
+          });
+        }
+
+        const isSetValued = schemaSetValuedResolver(
+          getCompiledEditorSchema(getEditorRuntimeOwner(room.editor))
+        );
+        const change = documentChangeBetween(currentDoc, targetDoc, {
+          isSetValued,
+          preserveElementIds: true,
+        });
+        const published = change.toJSON();
+        const bytes = utf8ByteLength(JSON.stringify(published));
+        const writer = `federation:${input.regionId}`;
+        const version = room.head + 1;
+        const seq = version;
+        const at = nowMs();
+        const digest = sha256HexSync(
+          canonicalJsonString({
+            change: published,
+            epoch: room.epoch,
+            idempotencyKey: input.idempotencyKey,
+            version,
+            writer,
+          })
+        );
+        const owners = seedOwnersOf(
+          room.authored.claimsIn(targetDoc),
+          room.authored.decidedIn(targetDoc)
+        );
+        const targetIds = collectAllValueElementIds(targetDoc);
+        const currentIds = collectAllValueElementIds(currentDoc);
+        const restoredIds: string[] = [];
+
+        for (const id of targetIds) {
+          if (!currentIds.has(id)) restoredIds.push(id);
+        }
+
+        const settleResult = await withUncertainStorageWrite(slot, () =>
+          storage.settle(room.name, {
+            checkpoint: { document: targetDoc },
+            entry: {
+              at,
+              bytes,
+              change: published,
+              hopDepth: 0,
+              origin: SYNC_FEDERATION_ORIGIN,
+              principal: SYNC_FEDERATION_ORIGIN,
+              seq,
+              version,
+              writer,
+            },
+            expected: {
+              epoch: room.epoch,
+              head: room.head,
+              revision: room.revision,
+            },
+            mark: { actor: SYNC_FEDERATION_ORIGIN, writer },
+            owners,
+            receipt: {
+              digest,
+              key: { epoch: room.epoch, seq, writer },
+              status: 'accepted',
+              version,
+            },
+            ...(restoredIds.length > 0 ? { restoredIds } : {}),
+            ...(input.scopes && input.scopes.length > 0
+              ? { scopes: input.scopes }
+              : {}),
+            turnIdempotencyKey: {
+              actor: SYNC_FEDERATION_ORIGIN,
+              key: input.idempotencyKey,
+            },
+          })
+        );
+
+        if (!settleResult.ok) {
+          if (settleResult.reason === 'duplicate') {
+            return Object.freeze({
+              epoch: room.epoch,
+              status: 'duplicate' as const,
+              version: room.head,
+            });
+          }
+          slot.room = null;
+          const actual =
+            settleResult.reason === 'conflict' ? settleResult.actual : null;
+
+          return Object.freeze({
+            epoch: actual?.epoch ?? room.epoch,
+            status: 'stale' as const,
+            version: actual?.head ?? room.head,
+          });
+        }
+
+        room.floor = settleResult.floor;
+        room.revision = settleResult.revision;
+        room.head = version;
+        room.headEntry = { change: published, seq, version, writer };
+        room.value = targetDoc;
+        room.checkpointed = version;
+        room.logged = 0;
+        renewEditor(room);
+
+        emitSettled({
+          actor: SYNC_FEDERATION_ORIGIN,
+          at,
+          change: published,
+          epoch: room.epoch,
+          hopDepth: 0,
+          origin: SYNC_FEDERATION_ORIGIN,
+          principal: SYNC_FEDERATION_ORIGIN,
+          revision: room.revision,
+          room: room.name,
+          seq,
+          source: 'server',
+          status: 'accepted',
+          version,
+          writer,
+        });
+
+        await bringUp(room, slot);
+
+        return Object.freeze({
+          epoch: room.epoch,
+          revision: room.revision,
+          status: 'applied' as const,
+          version: room.head,
+        });
+      },
+      { nestedKind: 'write' }
+    );
+  };
+
+  const applyFederatedErasure = async (
+    name: string,
+    certificate: ErasureCertificate,
+    erasureOptions?: SyncServerApplyFederatedErasureOptions
+  ): Promise<SyncServerApplyFederatedErasureResult> => {
+    if (!storage.appendComplianceEntry || !storage.listComplianceEntries) {
+      return Object.freeze({
+        reason:
+          'SyncStorage does not support WORM compliance ledger operations.',
+        status: 'invalid' as const,
+      });
+    }
+    const verified = await verifyErasureCertificate(certificate, {
+      ...(erasureOptions?.erasureTrustRoots !== undefined
+        ? { trustRoots: erasureOptions.erasureTrustRoots }
+        : {}),
+    });
+
+    if (!verified.ok) {
+      return Object.freeze({
+        reason: verified.reason,
+        status: 'invalid' as const,
+      });
+    }
+    const entriesBefore = await storage.listComplianceEntries(name);
+
+    if (
+      entriesBefore.some(
+        (entry) =>
+          entry.kind === 'erasure-certificate' &&
+          entry.certificateId === certificate.certificateId
+      )
+    ) {
+      return Object.freeze({ status: 'already-applied' as const });
+    }
+    const now = erasureOptions?.now ?? nowMs();
+    const holdCheck = evaluateActiveLegalHolds(
+      materializeHoldStates(entriesBefore).values(),
+      { docId: name, room: name },
+      { highWaterAt: now, now }
+    );
+
+    if (holdCheck.held) {
+      const blockingHoldIds = Object.freeze([...holdCheck.blockingHoldIds]);
+      const conflict: SpoliationConflict = Object.freeze({
+        certificateId: certificate.certificateId,
+        holdId: blockingHoldIds[0] ?? 'unknown',
+        kind: 'wall-clock-spoliation' as const,
+        reason: `Inbound erasure certificate "${certificate.certificateId}" blocked by active WORM legal hold(s) [${blockingHoldIds.join(', ')}].`,
+      });
+
+      return Object.freeze({
+        blockingHoldIds,
+        conflict,
+        status: 'spoliation-conflict' as const,
+      });
+    }
+
+    await resetEpoch(name);
+
+    const appended = await storage.appendComplianceEntry(name, certificate);
+
+    if (!appended.ok) {
+      return Object.freeze({
+        reason: appended.message,
+        status: 'invalid' as const,
+      });
+    }
+
+    return Object.freeze({ status: 'applied' as const });
+  };
+
   const server: SyncServer<TEditor> = {
     ackOutbox,
+    applyFederated,
+    applyFederatedErasure,
     applyHoldRecord,
     broadcast,
     claimOutbox,

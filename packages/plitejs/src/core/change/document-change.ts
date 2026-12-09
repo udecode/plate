@@ -3017,9 +3017,10 @@ export const documentChangeBetween = (
     }
   }
 
-  const allRecords = hasValueRecords(after)
-    ? recordOpsBetween(getValueRecords(before), getValueRecords(after))
-    : NO_RECORD_OPS;
+  const allRecords =
+    hasValueRecords(before) || hasValueRecords(after)
+      ? recordOpsBetween(getValueRecords(before), getValueRecords(after))
+      : NO_RECORD_OPS;
   const registerSteps =
     allRecords.has(V4_REGISTER_SET) || allRecords.has(V4_RECORD_META_SET)
       ? extractRegisterSteps(before, after)

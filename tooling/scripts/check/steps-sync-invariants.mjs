@@ -689,6 +689,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'mesh-sync-invariants',
+    cores: 1,
+    private: true,
+    run: 'pnpm check:mesh-sync-invariants',
+    light: 'pnpm check:mesh-sync-invariants --light',
+    invariant:
+      'Negentropy V1 additive mod 2^256 RBSR (frameSizeLimit-safe for BLE/WebRTC/LAN), Willow LengthyAuthorisedEntry metadata-before-payload gating (#30 capabilities/revocations, #41 erasure/WORM holds, #25 E2EE, #11 resumable blobs), and multi-region SyncServer peering preserve convergence, #15 outbox idempotency, and #30 revocation cutoffs.',
+    fix: 'Fix packages/plitejs/src/sync/mesh/, packages/plitejs/src/sync/local/oplog.ts, or packages/plitejs/src/sync/server/{server,capability-auth}.ts and rerun pnpm check:mesh-sync-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/mesh-sync-invariants.ts',
+      'packages/plitejs/scripts/oracle-assertions.ts',
+      'packages/plitejs/src/sync/mesh/',
+      'packages/plitejs/src/sync/local/oplog.ts',
+      'packages/plitejs/src/sync/local/oplog-format.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/server/capability-auth.ts',
+      'packages/plitejs/src/sync/wire/capability-invocation.ts',
+      'packages/plitejs/src/core/change/document-change.ts',
+      'packages/platejs/src/sync/mesh/'
+    ),
+    key: [],
+  },
+  {
     name: 'provenance-capabilities-invariants',
     cores: 2,
     private: true,

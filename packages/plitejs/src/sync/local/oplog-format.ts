@@ -71,6 +71,13 @@ const BYTE_TO_KIND: Readonly<Record<number, OplogWireKind>> = {
   4: 'shallow-snapshot',
 };
 
+/** Region-attested client provenance carried by federated `SyncServer` oplog entries. */
+export type OplogEntryOnBehalfOf = Readonly<{
+  actor: string;
+  capabilityCid?: string;
+  writer?: string;
+}>;
+
 /** One causal operation entry stored inside `LocalOplog`. */
 export type OplogEntry = Readonly<{
   author?: string;
@@ -88,6 +95,8 @@ export type OplogEntry = Readonly<{
   observedSetRemovals?: Readonly<
     Record<string, Readonly<Record<string, ObservedRecordSetRemovals>>>
   >;
+  /** Optional region-attested client identity/capability when committed by a federated `SyncServer`. */
+  onBehalfOf?: OplogEntryOnBehalfOf;
   origin?: string;
   provenance?: CommitProvenance;
   reverts?: readonly OpId[];
@@ -130,7 +139,8 @@ const hasEntryV3Fields = (entry: Omit<OplogEntry, 'contentHash'>): boolean =>
   entry.signature !== undefined ||
   entry.provenance !== undefined ||
   entry.depHashes !== undefined ||
-  entry.capabilityCid !== undefined;
+  entry.capabilityCid !== undefined ||
+  entry.onBehalfOf !== undefined;
 
 /** Computes deterministic synchronous SHA-256 content hash for one `OplogEntry`. */
 export const computeOplogEntryHash = (
@@ -151,6 +161,9 @@ export const computeOplogEntryHash = (
       lamport: entry.lamport,
       ...(entry.observedSetRemovals !== undefined
         ? { observedSetRemovals: entry.observedSetRemovals }
+        : {}),
+      ...(entry.onBehalfOf !== undefined
+        ? { onBehalfOf: entry.onBehalfOf }
         : {}),
       ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
       ...(entry.provenance !== undefined
@@ -494,6 +507,41 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
     ({ signature, signer } = raw);
   }
 
+  let onBehalfOf: OplogEntryOnBehalfOf | undefined;
+
+  if (raw.onBehalfOf !== undefined) {
+    if (
+      !isPlainObject(raw.onBehalfOf) ||
+      typeof raw.onBehalfOf.actor !== 'string' ||
+      raw.onBehalfOf.actor.length === 0
+    ) {
+      return null;
+    }
+    if (
+      raw.onBehalfOf.capabilityCid !== undefined &&
+      (typeof raw.onBehalfOf.capabilityCid !== 'string' ||
+        !SHA256_HEX_PATTERN.test(raw.onBehalfOf.capabilityCid))
+    ) {
+      return null;
+    }
+    if (
+      raw.onBehalfOf.writer !== undefined &&
+      (typeof raw.onBehalfOf.writer !== 'string' ||
+        raw.onBehalfOf.writer.length === 0)
+    ) {
+      return null;
+    }
+    onBehalfOf = Object.freeze({
+      actor: raw.onBehalfOf.actor,
+      ...(raw.onBehalfOf.capabilityCid !== undefined
+        ? { capabilityCid: raw.onBehalfOf.capabilityCid }
+        : {}),
+      ...(raw.onBehalfOf.writer !== undefined
+        ? { writer: raw.onBehalfOf.writer }
+        : {}),
+    });
+  }
+
   let capabilityCid: string | undefined;
 
   if (raw.capabilityCid !== undefined) {
@@ -539,6 +587,7 @@ const parseWireEntry = (raw: unknown): OplogEntry | null => {
       id: Object.freeze({ counter: raw.id.counter, peer: raw.id.peer }),
       lamport: raw.lamport,
       ...(observedSetRemovals !== undefined ? { observedSetRemovals } : {}),
+      ...(onBehalfOf !== undefined ? { onBehalfOf } : {}),
       ...(raw.origin !== undefined ? { origin: raw.origin } : {}),
       ...(provenance !== undefined ? { provenance } : {}),
       ...(reverts !== undefined ? { reverts } : {}),

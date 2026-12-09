@@ -52,6 +52,8 @@ export type CreateCapabilityAuthorizerOptions = Readonly<{
 /** Return value of `createCapabilityAuthorizer`, wired directly to `createSyncServer`. */
 export type CapabilityAuthorizer = Readonly<{
   authorize: (request: SyncRequest) => Promise<SyncGrant | null>;
+  /** Returns the verified `CapabilityToken` cached for `cid`, if previously authorized. */
+  getToken: (cid: string) => CapabilityToken | undefined;
   isGrantRevoked: (
     grant: SyncGrant,
     context: Readonly<{ room: string }>
@@ -174,7 +176,10 @@ export const createCapabilityAuthorizer = (
       trustRoots,
     });
 
-    if (!res.ok && res.code === 'revoked') {
+    if (
+      (!res.ok && res.code === 'revoked') ||
+      (res.ok && res.verified.revocationCutoffs.length > 0)
+    ) {
       activeTokensByCid.delete(cid);
 
       return true;
@@ -183,7 +188,10 @@ export const createCapabilityAuthorizer = (
     return false;
   };
 
-  return Object.freeze({ authorize, isGrantRevoked });
+  const getToken = (cid: string): CapabilityToken | undefined =>
+    activeTokensByCid.get(cid);
+
+  return Object.freeze({ authorize, getToken, isGrantRevoked });
 };
 
 /** Canonical settlement record stored in each link of a per-room sync audit chain. */

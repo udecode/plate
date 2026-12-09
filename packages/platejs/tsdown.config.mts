@@ -102,6 +102,7 @@ export const plateAdditionalEntries = [
   'src/spatial/index.ts',
   'src/sync/index.ts',
   'src/sync/local/index.ts',
+  'src/sync/mesh/index.ts',
   'src/sync/server/index.ts',
   'src/sync/cloudflare/index.ts',
   'src/sync/postgres/index.ts',
@@ -206,6 +207,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/sync/local/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/sync/mesh/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

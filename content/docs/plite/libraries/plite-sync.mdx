@@ -13,13 +13,14 @@ Install `plitejs` alongside React when using `plitejs/sync/react`:
 npm install plitejs react react-dom
 ```
 
-`plitejs` ships five sync subpaths:
+`plitejs` ships six sync subpaths:
 
 | Subpath | Purpose |
 | --- | --- |
 | `plitejs/sync` | Headless `sync()` plugin, `webSocketTransport()`, and client types. |
 | `plitejs/sync/react` | `remoteCursorDecoration` and React hooks for status, kept conflicts, remote cursors, and spatial pointers. |
 | `plitejs/sync/server` | `createSyncServer()`, `createCapabilityAuthorizer()`, `createSyncAuditChain()`, `memoryStorage()`, `loopbackTransport()`, `webSocketHandler()`, and protocol helpers. |
+| `plitejs/sync/mesh` | Pure-TS Negentropy V1 (`0x61`) RBSR, Willow `LengthyAuthorisedEntry` metadata-before-payload streaming over `MeshTransport`, `createOplogMeshSource()`, `syncMeshPeer()`, and multi-region `createRoomFederationPeer()`. |
 | `plitejs/sync/postgres` | Driver-free `postgresStorage({ transaction })` adapter and `postgresSyncSchemaSql()` DDL helper. |
 | `plitejs/sync/cloudflare` | `syncRoom()`, `SyncRoomHost`, and `sqliteStorage()` for Cloudflare Durable Objects. |
 
@@ -66,7 +67,7 @@ On an HTTP Upgrade request, validate `Sec-WebSocket-Protocol` with `parseSyncUpg
 
 Use `server.listPeers(room)` to read live joined peers and their grants, `server.broadcast(room, event, match?)` to push ephemeral server-to-client room events (up to `SYNC_MAX_EVENT_BYTES = 16384` bytes, persisted nowhere) to live authorized peers, `server.updateGrant(room, match, grant)` to update active grants, and `server.disconnect(room, match?)` to revoke matching peers or every connection when `match` is omitted. Pass `onError` on `createSyncServer` to handle turn and observer failures without unhandled rejections.
 
-**Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (such as Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable monotonic `(epoch, head, revision)` CAS fencing across `settle`, `updateSchema`, and `reset` protects rolling deploys, failover handoffs, and accidental split-brain writes against data corruption; it does not fan out live updates or revocations across independent active-active processes.
+**Deployment topology:** `createSyncServer` uses a single-writer-per-room model with sticky room routing (such as Cloudflare Durable Objects or consistent-hashed Node/Bun pods backed by PostgreSQL). Durable monotonic `(epoch, head, revision)` CAS fencing across `settle`, `updateSchema`, and `reset` protects rolling deploys, failover handoffs, and split-brain writes against data corruption. To replicate rooms active-active across independent regional `SyncServer` instances, pair `createRoomFederationPeer` (`plitejs/sync/mesh`) with `server.applyFederated` and `server.applyFederatedErasure`.
 
 Use `memoryStorage()` for tests and local demos, `plitejs/sync/postgres` for PostgreSQL servers, `plitejs/sync/cloudflare` for Cloudflare Durable Objects, or implement `SyncStorage` against another transactional store.
 
@@ -391,6 +392,42 @@ const localPlugin = localSync({
 - **SharedWorker or tab-leader election:** Attach an optional `SharedWorker` backed by `createMultiTabWorkerHost` (`plitejs/sync`). Both the `SharedWorker` host and fallback tab leaders acquire the same `navigator.locks` resource name, preventing split-brain while falling back to tab-leader election on Safari and Android WebView (and degrading to `'single-tab'` when `navigator.locks` is unavailable).
 - **Virtual-channel multiplexing:** Pair `webSocketMuxDial` with `multiplexWebSocketHandler(server)` (or `loopbackMuxDial(server)` in tests) from `plitejs/sync/server`. Each tab's `SyncClient` runs on its own isolated `m:` virtual channel over the single physical socket so server grants, lenses, cursors, presence, and origin echo suppression stay independent.
 - **Fenced storage and peer topics:** `coordinatedStorageAdapter` retries idempotent reads across failovers and fails in-flight writes fast with `MultiTabCoordinatorError('leader-changed')`. Use `coordinator.publish`/`subscribe` for epoch-fenced leader broadcasts (`source: 'leader'`) or peer deltas (`source: 'peer'`), and `createMemoryMultiTabHub` for deterministic multi-tab tests.
+
+## P2P RBSR mesh sync and multi-region room federation
+
+`plitejs/sync/mesh` reconciles `LocalOplog`, optional `BlobStore`, E2EE envelopes/DEK slots, and multi-region `SyncServer` rooms over any reliable ordered binary `MeshTransport` (WebRTC `RTCDataChannel`, LAN sockets, or BLE GATT).
+
+```ts
+import { createLocalOplog, memoryStorageAdapter } from "plitejs/sync/local";
+import {
+  createOplogMeshSource,
+  dataChannelMeshTransport,
+  MESH_FRAME_LIMITS,
+  syncMeshPeer,
+} from "plitejs/sync/mesh";
+
+const source = createOplogMeshSource(oplog, {
+  blobs: blobStore,
+  capabilityTrustRoots: [rootDid],
+  erasureTrustRoots: [erasureDid],
+});
+
+const transport = dataChannelMeshTransport(rtcDataChannel, {
+  frameSizeLimit: MESH_FRAME_LIMITS.webrtc,
+});
+
+const stats = await syncMeshPeer(source, transport, {
+  capabilityInvocation: invocationToken,
+  role: "initiator",
+  signer: peerIdentity,
+  staging: memoryStorageAdapter(),
+  trustRoots: [rootDid],
+});
+```
+
+- **Negentropy V1 RBSR (`createNegentropyStore`, `createNegentropySession`):** Computes O(1) range fingerprints via additive `mod 2^256` prefix sums and exact `bigint` canonical base-128 varints while respecting `frameSizeLimit` down to `MESH_FRAME_LIMITS.min` (`200` bytes; `ble: 244`, `webrtc: 16_384`, `lan: 65_536`) with bounded `PMESH1` framing and fragmentation.
+- **Control-before-data Willow streaming:** Authenticates peers with a mutual challenge-bound `CapabilityInvocation` handshake, filters outbound sets by whole-document clearance before RBSR, reconciles control records (`legal-hold`, `capability`, `revocation`, `key-epoch`, `dek-slot`, `erasure`) before data entries, skips erased or revoked payloads before reading bytes, and resumes interrupted transfers from peer-bound staging while purging staged bytes on SHA-256 mismatch or erasure.
+- **Multi-region `SyncServer` peering (`createRoomFederationPeer`):** Bridges independent regional `SyncServer` rooms over `MeshTransport` using `readProjectionDelta`, causal `onBehalfOf` oplog provenance, `server.applyFederated` (under reserved `SYNC_FEDERATION_ORIGIN = 'sync:federation'`, suppressing remote trigger/outbox re-firing so outbox intents stay origin-only), and `server.applyFederatedErasure` (preserving WORM legal holds and surfacing `SpoliationConflict` records). Pass `trustedRegionSigners` for every peer region signer and retain room history past the federation cursor; bare `resetEpoch` or compacted snapshot gaps fail closed with `MeshSyncError('federation-snapshot-gap')`.
 
 ## In-process loopback testing
 

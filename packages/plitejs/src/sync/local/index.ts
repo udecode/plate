@@ -227,6 +227,9 @@ export {
   type LocalOplog,
   type LocalOplogCryptoShredOptions,
   type LocalOplogEDiscoveryOptions,
+  type OplogApplyErasureOptions,
+  type OplogApplyErasureResult,
+  type OplogApplyRevocationsResult,
   type OplogBlameResult,
   type OplogCheckoutResult,
   type OplogCommitOptions,
@@ -243,7 +246,7 @@ export {
   type OplogRevertTarget,
   type OplogSignaturePolicy,
 } from './oplog';
-export type { OplogEntry } from './oplog-format';
+export type { OplogEntry, OplogEntryOnBehalfOf } from './oplog-format';
 export {
   localSync,
   type LocalSyncApi,

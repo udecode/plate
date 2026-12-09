@@ -258,6 +258,42 @@ Enable `e2ee.useShreddableDek: true` (with an optional `e2ee.retentionBucket`) t
 - **Cryptographic erasure (`cryptoShred`):** Call `oplog.cryptoShred({ signer, bucketIds?, epochIds?, reason? })` (or `relay.cryptoShred(spaceId, docId, options)`) to destroy matching write-once DEK slots, record anti-resurrection tombstones (`'crypto-shredded'`), purge warm in-memory state, and mint an Ed25519-signed NIST SP 800-88 Rev. 2 `ErasureCertificate` in the document compliance ledger. Plaintext oplogs refuse `cryptoShred` unless `allowPlaintextPurge: true` is passed explicitly, and bucket-scoped erasure refuses when a compacted snapshot mixes buckets (`'mixed-bucket-snapshot'`).
 - **Offline-verifiable e-discovery manifests:** Export a sealed `EDiscoveryManifest` via `oplog.exportEDiscoveryManifest({ matterId, signer })` and verify it offline with `verifyEDiscoveryManifest(manifest, { holdTrustRoots, erasureTrustRoots, expectedSealSigner, knownHolds })`. Verification catches signature forgery, missing `knownHolds`, and ledger-order or wall-clock spoliation conflicts. Note that client-side storage holds are advisory against local disk tampering; authoritative WORM enforcement lives on server or blind-relay storage.
 
+## P2P RBSR mesh sync and multi-region room federation
+
+Use `platejs/sync/mesh` to reconcile local oplogs, blobs, E2EE epochs/envelopes, and multi-region `SyncServer` rooms over WebRTC `RTCDataChannel`, LAN, or BLE links without a central relay.
+
+```ts title="p2p-mesh-sync.ts"
+import { memoryStorageAdapter } from "platejs/sync/local";
+import {
+  createOplogMeshSource,
+  dataChannelMeshTransport,
+  MESH_FRAME_LIMITS,
+  syncMeshPeer,
+} from "platejs/sync/mesh";
+
+const source = createOplogMeshSource(oplog, {
+  blobs: blobStore,
+  capabilityTrustRoots: [rootDid],
+  erasureTrustRoots: [erasureDid],
+});
+
+const transport = dataChannelMeshTransport(rtcDataChannel, {
+  frameSizeLimit: MESH_FRAME_LIMITS.webrtc,
+});
+
+const stats = await syncMeshPeer(source, transport, {
+  capabilityInvocation: invocationToken,
+  role: "initiator",
+  signer: peerIdentity,
+  staging: memoryStorageAdapter(),
+  trustRoots: [rootDid],
+});
+```
+
+- **Negentropy V1 RBSR and bounded framing:** `syncMeshPeer` runs additive `mod 2^256` Range-Based Set Reconciliation over reliable, ordered `MeshTransport` links down to 244-byte BLE GATT MTUs (`MESH_FRAME_LIMITS`: `min: 200`, `ble: 244`, `webrtc: 16_384`, `lan: 65_536`).
+- **Metadata-before-payload gating and resumable transfers:** Peers authenticate with a challenge-bound `CapabilityInvocation` handshake, reconcile legal holds, capabilities, revocations, key epochs, and erasure certificates before data entries, skip erased or revoked payloads before reading bytes, and resume interrupted payload streams from peer-bound staging that purges immediately on SHA-256 mismatch or erasure.
+- **Multi-region `SyncServer` peering:** Use `createRoomFederationPeer` (`platejs/sync/mesh`) to peer regional `SyncServer` rooms over `MeshTransport` while keeping transactional outbox triggers origin-only, enforcing causal revocation cutoffs across partitions, and preserving WORM legal holds.
+
 ## Sovereign E2EE Vault, Pairing & Recovery
 
 Install the copied console and recovery UI primitives alongside `platejs/e2ee-vault` to manage multi-document E2EE rooms without sending plaintext keys to the server:

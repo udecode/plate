@@ -289,6 +289,16 @@ export const verifyCapabilityInvocation = async (
     return capResult;
   }
 
+  // A live capability invocation is strictly post-cutoff; any verified
+  // revocation on the chain (including causal cutoff revocations) blocks live use.
+  if (capResult.verified.revocationCutoffs.length > 0) {
+    return Object.freeze({
+      code: 'revoked' as const,
+      ok: false as const,
+      reason: 'Capability chain has been revoked for live invocations.',
+    });
+  }
+
   if (options.seenNonce) {
     const replayed = await options.seenNonce(parsed.nonce, {
       audience: capability.audience,

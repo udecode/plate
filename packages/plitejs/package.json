@@ -137,6 +137,11 @@
       "import": "./dist/sync/local/index.js",
       "default": "./dist/sync/local/index.js"
     },
+    "./sync/mesh": {
+      "types": "./dist/sync/mesh/index.d.ts",
+      "import": "./dist/sync/mesh/index.js",
+      "default": "./dist/sync/mesh/index.js"
+    },
     "./sync/server": {
       "types": "./dist/sync/server/index.d.ts",
       "import": "./dist/sync/server/index.js",

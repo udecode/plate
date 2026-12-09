@@ -24,6 +24,7 @@ export default defineDirectPackageConfig(
       'spatial/index': 'src/spatial/index.ts',
       'sync/index': 'src/sync/index.ts',
       'sync/local/index': 'src/sync/local/index.ts',
+      'sync/mesh/index': 'src/sync/mesh/index.ts',
       'sync/server/index': 'src/sync/server/index.ts',
       'sync/cloudflare/index': 'src/sync/cloudflare/index.ts',
       'sync/postgres/index': 'src/sync/postgres/index.ts',
@@ -83,6 +84,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/sync/local/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/sync/mesh/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

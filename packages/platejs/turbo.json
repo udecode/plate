@@ -130,6 +130,7 @@
         "lint:partition:sync",
         "lint:partition:sync-cloudflare",
         "lint:partition:sync-local",
+        "lint:partition:sync-mesh",
         "lint:partition:sync-postgres",
         "lint:partition:sync-react",
         "lint:partition:sync-server",
@@ -610,6 +611,7 @@
         "!src/static/**",
         "!src/sync/**",
         "!src/sync/local/**",
+        "!src/sync/mesh/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
@@ -891,6 +893,9 @@
         "!test/sync/local/**",
         "!test/sync/local.*",
         "!test/sync/local-*",
+        "!test/sync/mesh/**",
+        "!test/sync/mesh.*",
+        "!test/sync/mesh-*",
         "!test/sync/server/**",
         "!test/sync/server.*",
         "!test/sync/server-*",
@@ -2225,6 +2230,9 @@
         "!test/sync/local/**",
         "!test/sync/local.*",
         "!test/sync/local-*",
+        "!test/sync/mesh/**",
+        "!test/sync/mesh.*",
+        "!test/sync/mesh-*",
         "!test/sync/server/**",
         "!test/sync/server.*",
         "!test/sync/server-*",
@@ -2625,6 +2633,7 @@
       "inputs": [
         "src/sync/**",
         "!src/sync/local/**",
+        "!src/sync/mesh/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
@@ -2635,6 +2644,9 @@
         "!test/sync/local/**",
         "!test/sync/local.*",
         "!test/sync/local-*",
+        "!test/sync/mesh/**",
+        "!test/sync/mesh.*",
+        "!test/sync/mesh-*",
         "!test/sync/server/**",
         "!test/sync/server.*",
         "!test/sync/server-*",
@@ -2671,6 +2683,18 @@
         "test/sync/local/**",
         "test/sync/local.*",
         "test/sync/local-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:sync-mesh": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/sync/mesh/**",
+        "test/sync/mesh/**",
+        "test/sync/mesh.*",
+        "test/sync/mesh-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -3509,6 +3533,7 @@
         "!src/static/**",
         "!src/sync/**",
         "!src/sync/local/**",
+        "!src/sync/mesh/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
@@ -4795,6 +4820,7 @@
       "inputs": [
         "src/sync/**",
         "!src/sync/local/**",
+        "!src/sync/mesh/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
@@ -4828,6 +4854,22 @@
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/sync/local/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:sync-mesh": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:sync",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/sync/mesh/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -6157,6 +6199,7 @@
         "!src/static/**",
         "!src/sync/**",
         "!src/sync/local/**",
+        "!src/sync/mesh/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
@@ -6438,6 +6481,9 @@
         "!test/sync/local/**",
         "!test/sync/local.*",
         "!test/sync/local-*",
+        "!test/sync/mesh/**",
+        "!test/sync/mesh.*",
+        "!test/sync/mesh-*",
         "!test/sync/server/**",
         "!test/sync/server.*",
         "!test/sync/server-*",
@@ -8451,6 +8497,9 @@
         "!test/sync/local/**",
         "!test/sync/local.*",
         "!test/sync/local-*",
+        "!test/sync/mesh/**",
+        "!test/sync/mesh.*",
+        "!test/sync/mesh-*",
         "!test/sync/server/**",
         "!test/sync/server.*",
         "!test/sync/server-*",
@@ -9085,6 +9134,7 @@
       "inputs": [
         "src/sync/**",
         "!src/sync/local/**",
+        "!src/sync/mesh/**",
         "!src/sync/server/**",
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
@@ -9095,6 +9145,9 @@
         "!test/sync/local/**",
         "!test/sync/local.*",
         "!test/sync/local-*",
+        "!test/sync/mesh/**",
+        "!test/sync/mesh.*",
+        "!test/sync/mesh-*",
         "!test/sync/server/**",
         "!test/sync/server.*",
         "!test/sync/server-*",
