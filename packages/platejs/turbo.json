@@ -7950,6 +7950,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:details",
+        "source-hash:partition:lock",
         "source-hash:partition:markdown",
         "source-hash:partition:math",
         "source-hash:partition:react",

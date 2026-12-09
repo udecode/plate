@@ -1,5 +1,14 @@
+import { type Element, ElementApi } from '../../facade';
 import type { Editor } from '../../lib/editor/Editor';
 import type { PluginReference } from '../../lib/plugin';
+
+export const isPlainTrailingBlock = (
+  node: unknown,
+  trailingType: string
+): node is Element =>
+  ElementApi.isElement(node) &&
+  node.type === trailingType &&
+  node.listType === undefined;
 
 export const resolveTrailingBlockType = (
   editor: Editor,

@@ -18,6 +18,7 @@ import {
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import { PLUGINS } from '../../utils/plate-keys';
 import type { Editor } from '../editor/Editor';
 import {
   PlateCaretSlots,
@@ -41,6 +42,10 @@ import {
   createPlateRenderedAttributeStore,
   PlateRenderedAttributeContext,
 } from '../internal/rendered-attributes';
+import {
+  isPointDrag,
+  tryFocusOrAppendTrailingBlockBelow,
+} from '../internal/trailingBlockClick.internal';
 import { EditorReadOnlyProvider } from '../plite-react';
 import { createPluginContext } from '../plugin/createPluginContext.internal';
 import { useEditor } from '../stores';
@@ -349,6 +354,12 @@ function EditorContentBranch<TExtra extends object>({
   );
   const modelRevision = React.use(PlateModelRevisionContext);
   const { pluginCache, shortcutTable } = getPlateRuntime(editor);
+  const hasTrailingBlockPlugin = Boolean(
+    getCompiledPlatePlugin(editor, PLUGINS.trailingBlock)
+  );
+  const trailingClickPointerDownRef = useRef<{ x: number; y: number } | null>(
+    null
+  );
   const domHandlerCache = pluginCache.on.dom;
   const pointerSelectionEndListeners = pluginCache.on.pointerSelectionEnd;
   const contentAttributes =
@@ -492,11 +503,65 @@ function EditorContentBranch<TExtra extends object>({
         : handled;
     };
 
+    if (hasTrailingBlockPlugin) {
+      const pipedPointerDown = nextProps.onPointerDown;
+      const pipedClick = nextProps.onClick;
+
+      nextProps.onPointerDown = (event, context) => {
+        trailingClickPointerDownRef.current =
+          event.target === event.currentTarget && event.button === 0
+            ? { x: event.clientX, y: event.clientY }
+            : null;
+
+        return pipedPointerDown?.(event, context);
+      };
+
+      nextProps.onClick = (event, context) => {
+        const down = trailingClickPointerDownRef.current;
+        trailingClickPointerDownRef.current = null;
+        pipedClick?.(event, context);
+
+        if (
+          event.isDefaultPrevented() ||
+          event.nativeEvent.defaultPrevented ||
+          event.button !== 0 ||
+          event.shiftKey ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.target !== event.currentTarget ||
+          isPointDrag(down, { x: event.clientX, y: event.clientY })
+        ) {
+          return;
+        }
+
+        const domSelection =
+          event.currentTarget.ownerDocument.defaultView?.getSelection();
+
+        if (
+          domSelection &&
+          !domSelection.isCollapsed &&
+          domSelection.anchorNode &&
+          event.currentTarget.contains(domSelection.anchorNode)
+        ) {
+          return;
+        }
+
+        const view = getHandlerView(context);
+
+        if (tryFocusOrAppendTrailingBlockBelow(view, event.clientY)) {
+          // native-override: prevent fallback nearest-text caret placement after focusing or appending a trailing block
+          event.preventDefault();
+        }
+      };
+    }
+
     return nextProps;
   }, [
     domHandlerCache,
     editor,
     handlerInput,
+    hasTrailingBlockPlugin,
     pointerSelectionEndListeners,
     renderElement,
     renderLeaf,

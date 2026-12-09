@@ -22,6 +22,10 @@ import {
   type NodeKey,
 } from '../../facade';
 import type { Editor } from '../editor/Editor';
+import {
+  isPointDrag,
+  tryFocusOrAppendTrailingBlockBelow,
+} from '../internal/trailingBlockClick.internal';
 import { useEditorEditableElement } from '../plite-react';
 import { useEditor } from '../stores/plate/useEditor';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
@@ -688,12 +692,16 @@ export function NodeSelectionDrag({
           lastAnchorPath?: Path;
           lastFocusPath?: Path;
           lastPaths: readonly Path[] | null;
+          modifiers: boolean;
+          moved: boolean;
           painted: ClientPoint;
           pointer: { x: number; y: number };
           pointerId: number;
           primaryButtonHeld: boolean;
           scale?: { x: number; y: number };
           start: MarqueeStart;
+          startClient: ClientPoint;
+          startedOnEditable: boolean;
         }
       | undefined;
 
@@ -864,13 +872,17 @@ export function NodeSelectionDrag({
     const startGesture = (
       point: { x: number; y: number },
       {
+        modifiers,
         pointerId,
         primaryButtonHeld,
         shiftKey,
+        startedOnEditable,
       }: {
+        modifiers: boolean;
         pointerId: number;
         primaryButtonHeld: boolean;
         shiftKey: boolean;
+        startedOnEditable: boolean;
       },
       clip: HTMLElement
     ) => {
@@ -905,11 +917,15 @@ export function NodeSelectionDrag({
         clip,
         invalid: 'none',
         lastPaths: null,
+        modifiers,
+        moved: false,
         painted: { x: nextRect.left, y: nextRect.top },
         pointer: point,
         pointerId,
         primaryButtonHeld,
         start: captureStart(point, candidates, contentOrigin(editableRect)),
+        startClient: point,
+        startedOnEditable,
       };
       try {
         editable.setPointerCapture?.(pointerId);
@@ -933,6 +949,9 @@ export function NodeSelectionDrag({
     };
     const moveGesture = (point: { x: number; y: number }) => {
       if (!gesture) return;
+      if (!gesture.moved && isPointDrag(gesture.startClient, point)) {
+        gesture.moved = true;
+      }
       gesture.pointer = point;
       scheduleUpdate();
     };
@@ -963,14 +982,12 @@ export function NodeSelectionDrag({
         .map(([, path]) => path);
       const committedAnchorPath = gesture.lastAnchorPath;
       const committedFocusPath = gesture.lastFocusPath;
-      const clickCaret =
-        committedPaths.length === 0
-          ? editor.api.dom.resolveEventRange({
-              clientX: gesture.pointer.x,
-              clientY: gesture.pointer.y,
-              target: editable,
-            })
-          : null;
+      const gesturePointer = gesture.pointer;
+      const isPlainEditableClick =
+        committedPaths.length === 0 &&
+        gesture.startedOnEditable &&
+        !gesture.moved &&
+        !gesture.modifiers;
       const committedChange = editor.read.lastCommit();
       const clearOwnedRoot = areaPress ? container : null;
 
@@ -983,6 +1000,20 @@ export function NodeSelectionDrag({
         syncActive();
       }, 0);
       setSelectionRect(null);
+      if (
+        isPlainEditableClick &&
+        tryFocusOrAppendTrailingBlockBelow(editor, gesturePointer.y)
+      ) {
+        return;
+      }
+      const clickCaret =
+        committedPaths.length === 0
+          ? editor.api.dom.resolveEventRange({
+              clientX: gesturePointer.x,
+              clientY: gesturePointer.y,
+              target: editable,
+            })
+          : null;
       // Typing can follow the pointerup before the next frame.
       if (clickCaret) {
         editor.update.selection.set(clickCaret);
@@ -1081,9 +1112,12 @@ export function NodeSelectionDrag({
         startGesture(
           { x: event.clientX, y: event.clientY },
           {
+            modifiers:
+              event.shiftKey || event.metaKey || event.ctrlKey || event.altKey,
             pointerId: event.pointerId,
             primaryButtonHeld: (event.buttons & 1) !== 0,
             shiftKey: event.shiftKey,
+            startedOnEditable: true,
           },
           editable
         );
@@ -1142,9 +1176,12 @@ export function NodeSelectionDrag({
         startGesture(
           { x: down.clientX, y: down.clientY },
           {
+            modifiers:
+              down.shiftKey || down.metaKey || down.ctrlKey || down.altKey,
             pointerId: event.pointerId,
             primaryButtonHeld: ((down.buttons | event.buttons) & 1) !== 0,
             shiftKey: down.shiftKey,
+            startedOnEditable: false,
           },
           clip
         );

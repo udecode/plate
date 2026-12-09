@@ -19,7 +19,10 @@ import type { PluginReference } from '../../lib/plugin';
 import { definePlugin } from '../../lib/plugin/definePlugin';
 import { BaseParagraphPlugin } from '../../lib/plugins/paragraph/BaseParagraphPlugin';
 import { PLUGINS } from '../plate-keys';
-import { resolveTrailingBlockType } from './resolveTrailingBlockType.internal';
+import {
+  isPlainTrailingBlock,
+  resolveTrailingBlockType,
+} from './resolveTrailingBlockType.internal';
 
 type SchemaElementReader = (type: string) => EditorSchemaElement | null;
 
@@ -178,8 +181,8 @@ export const TrailingBlockPlugin = definePlugin(PLUGINS.trailingBlock, {
       if (
         !ElementApi.isElement(lastNode) ||
         !ElementApi.isElement(prevNode) ||
-        lastNode.type !== trailingType ||
-        prevNode.type === trailingType ||
+        !isPlainTrailingBlock(lastNode, trailingType) ||
+        isPlainTrailingBlock(prevNode, trailingType) ||
         !state.nodes.isEmpty(lastNode)
       ) {
         return false;
