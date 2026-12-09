@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-code-block-lowlight-common-lazy",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-code-block-lowlight-common-lazy.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "update",
+  "summary": "Switch default code-block Lowlight bundle to common grammars with on-demand rare language loading",
+  "targets": [
+    {
+      "name": "code-block",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-lowlight.ts",
+        "apps/www/src/registry/components/editor/code-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-static",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-lowlight.ts",
+        "apps/www/src/registry/components/editor/code-block-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-code-block-lowlight-common-lazy-01",
+      "kind": "update",
+      "summary": "Switch `createCodeBlockLowlight()` from eager `lowlight/all` to `lowlight/common` plus dynamic `loadCodeBlockLanguage()` loading for the remaining 37 Highlight.js picker languages, cutting 81% from the default highlighting entry bundle while keeping `createCodeBlockLowlight(all)` as an explicit sync-all option.",
+      "details": [],
+      "migrationNotes": [
+        "Install `highlight.js` alongside `lowlight` when using `code-block-lowlight.ts`.",
+        "Pass `createCodeBlockLowlight(all)` (with `import { all } from 'lowlight'`) if you need synchronous SSR highlighting for non-common Highlight.js languages."
+      ],
+      "targets": ["code-block", "code-block-static"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-code-block-lowlight-common-lazy",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

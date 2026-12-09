@@ -352,7 +352,7 @@ its language, such as `mermaid`.
 ### Installation
 
 ```bash
-npm install platejs lowlight
+npm install platejs lowlight highlight.js
 ```
 
 ### Add plugins
@@ -375,7 +375,7 @@ const editor = createEditor({
 
 Configure each capability where it is owned. `CodeBlockPlugin` owns the multiline text and editing behavior. `CodeHighlightPlugin` owns highlighting.
 
-**Basic Setup with All Languages:**
+**Basic Setup (Common + On-Demand Languages):**
 
 ```tsx
 import { CodeBlockRules } from 'platejs';
@@ -455,7 +455,7 @@ const editor = createEditor({
   [`CodeBlockElement`](/docs/components/code-block) to render code block
   containers.
 - `inputRules`: Registers triple-backtick fence rules. `on: 'space'` commits ```` ```ts ```` on Space (revertible with Backspace), `on: 'break'` commits ```` ```ts ```` on Enter (revertible with undo), and `on: 'match'` commits a bare fence on the closing backtick. Pass `normalizeLanguage` to map fence aliases such as `ts` to `typescript`.
-- `CodeHighlightPlugin.initialState.lowlight`: Lowlight instance for syntax highlighting. The plugin reads the supplied registry without modifying it. The copied `createCodeBlockLowlight()` resource registers the shipped browser-safe Python grammar and its `py`, `gyp`, and `ipython` aliases before the editor uses it.
+- `CodeHighlightPlugin.initialState.lowlight`: Lowlight instance for syntax highlighting. The plugin reads the supplied registry without modifying it. The copied `createCodeBlockLowlight()` resource preloads the 37 common Highlight.js grammars and the browser-safe Python grammar (`py`, `gyp`, `ipython`), and `CodeBlockElement` dynamically loads the 37 remaining picker grammars on demand via `loadCodeBlockLanguage()`. Static rendering (`BaseCodeBlockKit` and `renderStaticHtml`) has no client effect, and non-picker Highlight.js languages (such as `nginx`, `cmake`, `http`, or `properties`) are not lazy-loaded; for synchronous SSR or non-picker languages, pass `createCodeBlockLowlight(all)` (with `import { all } from 'lowlight'`) to `BaseCodeHighlightPlugin` or `CodeHighlightPlugin`, or call `await loadCodeBlockLanguage(lowlight, language)` on your own `lowlight` instance before `renderStaticHtml`.
 - `CodeHighlightPlugin.initialState.defaultLanguage`: Default language when no language is specified.
 - `shortcuts.toggle`: Defines a keyboard [shortcut](/docs/plugin-shortcuts) to toggle code blocks.
 

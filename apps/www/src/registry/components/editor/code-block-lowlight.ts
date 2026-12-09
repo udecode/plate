@@ -1,4 +1,9 @@
-import { all, createLowlight, type LanguageFn } from 'lowlight';
+import { common, createLowlight, type LanguageFn } from 'lowlight';
+
+import {
+  findCodeBlockLanguage,
+  resolveCodeBlockLanguage,
+} from '@/registry/components/editor/code-block-languages';
 
 type HighlightMode = ReturnType<LanguageFn>['contains'][number];
 type HighlightLanguage = ReturnType<LanguageFn>;
@@ -384,11 +389,158 @@ const pythonBrowserSafe = (hljs: HighlightJs): HighlightLanguage => {
   };
 };
 
-export const createCodeBlockLowlight = () => {
-  const lowlight = createLowlight(all);
+type CodeBlockLowlightTarget = {
+  registered(aliasOrName: string): boolean;
+  register?: ReturnType<typeof createLowlight>['register'];
+  registerAlias?: ReturnType<typeof createLowlight>['registerAlias'];
+};
 
-  lowlight.register('python', pythonBrowserSafe);
-  lowlight.registerAlias('python', stablePythonAliases);
+type LazyLanguageLoader = () => Promise<Readonly<{ default: LanguageFn }>>;
+
+const lazyLanguageLoaders: Readonly<Record<string, LazyLanguageLoader>> = {
+  basic: () => import('highlight.js/lib/languages/basic'),
+  bnf: () => import('highlight.js/lib/languages/bnf'),
+  clojure: () => import('highlight.js/lib/languages/clojure'),
+  coffeescript: () => import('highlight.js/lib/languages/coffeescript'),
+  coq: () => import('highlight.js/lib/languages/coq'),
+  dart: () => import('highlight.js/lib/languages/dart'),
+  dockerfile: () => import('highlight.js/lib/languages/dockerfile'),
+  ebnf: () => import('highlight.js/lib/languages/ebnf'),
+  elixir: () => import('highlight.js/lib/languages/elixir'),
+  elm: () => import('highlight.js/lib/languages/elm'),
+  erlang: () => import('highlight.js/lib/languages/erlang'),
+  fortran: () => import('highlight.js/lib/languages/fortran'),
+  fsharp: () => import('highlight.js/lib/languages/fsharp'),
+  gherkin: () => import('highlight.js/lib/languages/gherkin'),
+  glsl: () => import('highlight.js/lib/languages/glsl'),
+  groovy: () => import('highlight.js/lib/languages/groovy'),
+  haskell: () => import('highlight.js/lib/languages/haskell'),
+  julia: () => import('highlight.js/lib/languages/julia'),
+  latex: () => import('highlight.js/lib/languages/latex'),
+  lisp: () => import('highlight.js/lib/languages/lisp'),
+  livescript: () => import('highlight.js/lib/languages/livescript'),
+  llvm: () => import('highlight.js/lib/languages/llvm'),
+  mathematica: () => import('highlight.js/lib/languages/mathematica'),
+  matlab: () => import('highlight.js/lib/languages/matlab'),
+  nix: () => import('highlight.js/lib/languages/nix'),
+  ocaml: () => import('highlight.js/lib/languages/ocaml'),
+  pascal: () => import('highlight.js/lib/languages/delphi'),
+  powershell: () => import('highlight.js/lib/languages/powershell'),
+  prolog: () => import('highlight.js/lib/languages/prolog'),
+  protobuf: () => import('highlight.js/lib/languages/protobuf'),
+  reasonml: () => import('highlight.js/lib/languages/reasonml'),
+  scala: () => import('highlight.js/lib/languages/scala'),
+  scheme: () => import('highlight.js/lib/languages/scheme'),
+  smalltalk: () => import('highlight.js/lib/languages/smalltalk'),
+  verilog: () => import('highlight.js/lib/languages/verilog'),
+  vhdl: () => import('highlight.js/lib/languages/vhdl'),
+  x86asm: () => import('highlight.js/lib/languages/x86asm'),
+};
+
+const lazyLanguageAliases: Readonly<Record<string, string>> = {
+  cson: 'coffeescript',
+  dfm: 'pascal',
+  dpr: 'pascal',
+  iced: 'coffeescript',
+  nixos: 'nix',
+  ps: 'powershell',
+  svh: 'verilog',
+  v: 'verilog',
+};
+
+const grammarPromises = new Map<string, Promise<LanguageFn>>();
+
+const loadGrammar = (canonical: string, loader: LazyLanguageLoader) => {
+  const cached = grammarPromises.get(canonical);
+
+  if (cached) return cached;
+
+  const pending = loader()
+    .then((mod) => mod.default)
+    .catch((error: unknown) => {
+      grammarPromises.delete(canonical);
+      throw error;
+    });
+
+  grammarPromises.set(canonical, pending);
+
+  return pending;
+};
+
+/**
+ * Create a Lowlight instance preloaded with `grammars` (defaulting to the 37
+ * common Highlight.js grammars) and the browser-safe Python grammar whenever
+ * `grammars` includes `python`. Pair with `loadCodeBlockLanguage` to load less
+ * common picker languages on demand, or pass `all` from `'lowlight'` for
+ * synchronous SSR highlighting of every Highlight.js grammar.
+ */
+export const createCodeBlockLowlight = (
+  grammars: Readonly<Record<string, LanguageFn>> = common
+) => {
+  const lowlight = createLowlight(grammars);
+
+  if ('python' in grammars) {
+    lowlight.register('python', pythonBrowserSafe);
+    lowlight.registerAlias('python', stablePythonAliases);
+  }
 
   return lowlight;
+};
+
+/**
+ * Dynamically load and register an optional Highlight.js grammar on `lowlight`
+ * when `language` is not already registered. Returns `true` when `lowlight`
+ * gained a registration for `language`.
+ */
+export const loadCodeBlockLanguage = async (
+  lowlight: CodeBlockLowlightTarget,
+  language: string | null | undefined
+): Promise<boolean> => {
+  if (!language || !lowlight.register || !lowlight.registerAlias) {
+    return false;
+  }
+
+  const normalized = language.trim().toLowerCase();
+
+  if (!normalized || normalized === 'plaintext') return false;
+  if (lowlight.registered(normalized)) return false;
+
+  const canonical =
+    lazyLanguageAliases[normalized] ?? resolveCodeBlockLanguage(normalized);
+
+  if (!canonical) return false;
+
+  const loader = lazyLanguageLoaders[canonical];
+
+  if (!loader) return false;
+
+  let grammar: LanguageFn;
+
+  try {
+    grammar = await loadGrammar(canonical, loader);
+  } catch {
+    return false;
+  }
+
+  if (lowlight.registered(normalized)) return false;
+
+  if (!lowlight.registered(canonical)) {
+    lowlight.register(canonical, grammar);
+  }
+
+  const aliases = new Set<string>(findCodeBlockLanguage(canonical)?.aliases);
+
+  if (normalized !== canonical) {
+    aliases.add(normalized);
+  }
+
+  const missingAliases = [...aliases].filter(
+    (alias) => !lowlight.registered(alias)
+  );
+
+  if (missingAliases.length > 0) {
+    lowlight.registerAlias(canonical, missingAliases);
+  }
+
+  return true;
 };

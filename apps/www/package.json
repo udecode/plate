@@ -108,6 +108,7 @@
     "fumadocs-typescript": "5.2.6",
     "fumadocs-ui": "16.10.5",
     "fzf": "0.5.2",
+    "highlight.js": "~11.11.0",
     "image-extensions": "^1.1.0",
     "is-url": "^1.2.4",
     "jotai": "2.8.4",

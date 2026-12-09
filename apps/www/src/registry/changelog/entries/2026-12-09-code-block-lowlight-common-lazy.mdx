@@ -1,0 +1,14 @@
+---
+id: 2026-12-09-code-block-lowlight-common-lazy
+date: 2026-12-09
+status: draft
+kind: update
+summary: 'Switch default code-block Lowlight bundle to common grammars with on-demand rare language loading'
+change: { 'type': 'source', 'date': '2026-12-09', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-09-code-block-lowlight-common-lazy-01","kind":"update","migrationNotes":["Install `highlight.js` alongside `lowlight` when using `code-block-lowlight.ts`.","Pass `createCodeBlockLowlight(all)` (with `import { all } from 'lowlight'`) if you need synchronous SSR highlighting for non-common Highlight.js languages."]} -->
+
+- **`code-block`**, **`code-block-static`**: Switch `createCodeBlockLowlight()` from eager `lowlight/all` to `lowlight/common` plus dynamic `loadCodeBlockLanguage()` loading for the remaining 37 Highlight.js picker languages, cutting 81% from the default highlighting entry bundle while keeping `createCodeBlockLowlight(all)` as an explicit sync-all option.
