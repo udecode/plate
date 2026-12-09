@@ -55,7 +55,7 @@ const COPY = {
     startersTitle: '免费起步编辑器',
     target: '目标 11 月 27 日',
     tasks: [
-      '交付 UI SDK、Base UI 与 Radix 编辑器套件',
+      '交付 ui-sdk、Base UI 与 Radix 编辑器套件',
       '检查浅色、深色与 RTL 对比度',
     ],
   },
@@ -98,7 +98,7 @@ const COPY = {
     startersTitle: 'Free starters',
     target: 'Target Nov 27',
     tasks: [
-      'Ship UI SDK, Base UI, and Radix editor kits',
+      'Ship ui-sdk, Base UI, and Radix editor kits',
       'Verify light, dark, and RTL contrast',
     ],
   },

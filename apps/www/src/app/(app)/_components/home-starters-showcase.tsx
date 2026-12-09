@@ -19,6 +19,11 @@ import type { CommentSubmitPayload } from '@/registry/blocks/editor-comment/comp
 import type { PromptChatMessage } from '@/registry/blocks/editor-prompt/components/editor/prompt-composer';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
+import {
+  homeAiStarterComments,
+  homeAiStarterValue,
+} from './home-ai-starter-value';
+
 type Locale = 'cn' | 'en';
 
 export const HOME_STARTERS = [
@@ -198,17 +203,7 @@ const PROMPT_MESSAGES: readonly PromptChatMessage[] = [
   {
     id: 'p-2',
     role: 'assistant',
-    text: 'Added a sliding-window limiter: 5 failed attempts per IP per minute, then a 429 with Retry-After. Want a test for the lockout path?',
-  },
-  {
-    id: 'p-3',
-    role: 'user',
-    text: 'Yes. Store the counters with <mention ref="file:src/lib/db.ts">src/lib/db.ts</mention> and reset them on a successful login.',
-  },
-  {
-    id: 'p-4',
-    role: 'assistant',
-    text: 'Done. Counters live in a login_attempts table with a 60s TTL, and a successful login clears the row. The new test covers lockout, reset, and two IPs sharing one account.',
+    text: 'Added a sliding-window limiter: 5 failed attempts per IP per minute, then a 429 with Retry-After. A successful login resets the counter.',
   },
 ];
 
@@ -225,7 +220,7 @@ const COMMENT_THREAD: ReadonlyArray<{
     author: 'Maya Lin',
     id: 'c-1',
     initials: 'ML',
-    text: 'Shipped the rate-limit middleware fix. Ready for a quick pass before we cut the release tag.',
+    text: '@Devon the rate-limit fix is on staging. Can you replay prod traffic before we cut the tag?',
     timestamp: '12m ago',
   },
   {
@@ -233,24 +228,8 @@ const COMMENT_THREAD: ReadonlyArray<{
     author: 'Devon Brooks',
     id: 'c-2',
     initials: 'DB',
-    text: 'p99 dropped from 84ms to 19ms on the staging replay. Attached the trace snapshot.',
+    text: 'Replayed it. p99 dropped from 84ms to 19ms. Trace attached, good to ship.',
     timestamp: '4m ago',
-  },
-  {
-    attachments: [],
-    author: 'Priya Shah',
-    id: 'c-3',
-    initials: 'PS',
-    text: '@Devon nice. Can we keep the old limiter behind a flag for one release in case EU traffic spikes?',
-    timestamp: '2m ago',
-  },
-  {
-    attachments: [],
-    author: 'Maya Lin',
-    id: 'c-4',
-    initials: 'ML',
-    text: 'Flag is in. Merging once CI is green.',
-    timestamp: '1m ago',
   },
 ];
 
@@ -304,7 +283,7 @@ function MarkdownStarter() {
 
   return (
     <LazyMarkdownEditor
-      className="h-full min-h-0 rounded-none border-0 shadow-none [&_[data-editor=true]]:px-[max(1.5rem,calc(50%-24rem))] [&_textarea]:px-[max(1.5rem,calc(50%-24rem))]"
+      className="h-full min-h-0 rounded-none border-0 shadow-none [&_[data-editor=true]]:px-[max(1.5rem,calc(50%-24rem))] [&_[data-editor=true]]:pt-3 sm:[&_[data-editor=true]]:pt-5 [&_[data-editor=true]>:first-child]:mt-0 [&_textarea]:px-[max(1.5rem,calc(50%-24rem))]"
       value={markdown}
       onChange={setMarkdown}
     />
@@ -329,7 +308,7 @@ function CommentStarter() {
   };
 
   return (
-    <div className="flex h-full flex-col-reverse overflow-y-auto overscroll-contain bg-muted/30 px-4 py-6 sm:px-8 dark:bg-background">
+    <div className="flex h-full flex-col overflow-y-auto overscroll-contain bg-muted/30 px-4 pt-4 pb-6 sm:px-8 dark:bg-background">
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
         <ol className="flex flex-col gap-3">
           {comments.map((comment) => (
@@ -381,7 +360,15 @@ function CommentStarter() {
 function StarterCanvas({ id }: { id: HomeStarterId }) {
   switch (id) {
     case 'ai': {
-      return <LazyAiEditor showSettings={false} />;
+      return (
+        <div className="h-full [&_[data-editor=true]]:pt-3 sm:[&_[data-editor=true]]:pt-5 [&_[data-editor=true]_h1:first-of-type]:mt-0">
+          <LazyAiEditor
+            initialComments={homeAiStarterComments}
+            initialValue={homeAiStarterValue}
+            showSettings={false}
+          />
+        </div>
+      );
     }
     case 'basic': {
       return (
@@ -404,10 +391,8 @@ function StarterCanvas({ id }: { id: HomeStarterId }) {
     }
     default: {
       return (
-        <div className="flex h-full flex-col overflow-y-auto overscroll-contain bg-muted/30 px-4 py-6 sm:px-8 dark:bg-background">
-          <div className="my-auto w-full">
-            <LazyPromptComposer initialMessages={PROMPT_MESSAGES} />
-          </div>
+        <div className="h-full overflow-y-auto overscroll-contain bg-muted/30 px-4 pt-4 pb-6 sm:px-8 dark:bg-background">
+          <LazyPromptComposer initialMessages={PROMPT_MESSAGES} />
         </div>
       );
     }
@@ -450,7 +435,7 @@ function InstallCommandButton({
     >
       <code className="min-w-0 truncate font-mono text-foreground">
         <span className="hidden sm:inline">{command}</span>
-        <span className="sm:hidden">{`add @plate/${registry}`}</span>
+        <span aria-hidden className="sm:hidden">{`@plate/${registry}`}</span>
       </code>
       <span
         aria-live="polite"

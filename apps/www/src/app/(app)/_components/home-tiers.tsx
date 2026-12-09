@@ -49,40 +49,24 @@ const TIERS: ReadonlyArray<{
     audience: { cn: '开发者与编码智能体', en: 'Developers & coding agents' },
     bullets: {
       cn: [
+        '6 个免费 MIT 起步模板，可在上方与 /create 实时体验',
         <>
-          6 个起步编辑器：<Product>Markdown</Product>、<Product>Prompt</Product>
-          、<Product>评论</Product>、<Product>基础</Product>、
-          <Product>分页</Product>与<Product>完整 AI</Product>
-        </>,
-        <>
-          用 <Code>npx shadcn@latest add @plate/editor-*</Code> 安装，或在{' '}
-          <Code>/create</Code> 中调整
+          通过 <Code>@plate/editor-*</Code> 安装任一起步模板
         </>,
         <>
           所有 <Code>platejs</Code> 包、插件、编解码器与视图
         </>,
-        <>
-          复制即拥有的 shadcn UI，支持 <Code>ui-sdk</Code>、Base UI 与 Radix
-        </>,
-        '可自托管的实时协作、BYOK AI 与版本匹配的 /llms.txt',
+        '自托管协作、BYOK AI 与版本匹配的 /llms.txt',
       ],
       en: [
+        'Six free MIT starters, live above and in /create',
         <>
-          Six starters: <Product>Markdown</Product>, <Product>Prompt</Product>,{' '}
-          <Product>Comment</Product>, <Product>Basic</Product>,{' '}
-          <Product>Paged</Product> & <Product>Full AI</Product>
-        </>,
-        <>
-          Install with <Code>npx shadcn@latest add @plate/editor-*</Code> or
-          tune in <Code>/create</Code>
+          Install any starter via <Code>@plate/editor-*</Code>
         </>,
         <>
           Every <Code>platejs</Code> package, plugin, codec, and view
         </>,
-        <>
-          Copy-owned shadcn UI on <Code>ui-sdk</Code>, Base UI & Radix
-        </>,
-        'Self-hostable sync, BYOK AI, and version-matched /llms.txt',
+        'Self-hosted sync, BYOK AI, and version-matched /llms.txt',
       ],
     },
     cta: {
@@ -298,7 +282,7 @@ export function HomeTiers({ locale }: { locale: Locale }) {
 
 function Code({ children }: { children: React.ReactNode }) {
   return (
-    <code className="rounded bg-muted px-1 py-px font-mono text-[0.85em] break-words">
+    <code className="rounded bg-muted px-1 py-px font-mono text-[0.85em] whitespace-nowrap">
       {children}
     </code>
   );

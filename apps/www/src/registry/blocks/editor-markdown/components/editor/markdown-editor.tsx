@@ -561,7 +561,7 @@ export function MarkdownEditor({
           <FixedToolbar className="justify-between gap-2 rounded-none border-b bg-background/95 px-2 py-1.5 backdrop-blur-sm">
             <div
               className={cn(
-                'flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pr-4 [mask-image:linear-gradient(to_right,black_calc(100%-16px),transparent)] scrollbar-none sm:pr-0 sm:[mask-image:none]',
+                'flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pr-7 [mask-image:linear-gradient(to_right,black_calc(100%-28px),transparent)] scrollbar-none sm:pr-0 sm:[mask-image:none]',
                 isSource && 'pointer-events-none opacity-40'
               )}
             >

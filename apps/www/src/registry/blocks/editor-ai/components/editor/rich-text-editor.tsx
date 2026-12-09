@@ -1,5 +1,7 @@
 'use client';
 
+import type { EditorDocumentValue } from 'platejs';
+import type { SavedComments } from 'platejs/comments';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
@@ -33,23 +35,27 @@ const DEFAULT_USERS: Readonly<Record<string, UserProfile>> = {
 };
 
 export function RichTextEditor({
+  initialComments = richTextEditorComments,
   initialUsers = DEFAULT_USERS,
+  initialValue = richTextEditorValue,
   showSettings = true,
   userId = 'user',
 }: {
+  initialComments?: SavedComments;
   initialUsers?: Readonly<Record<string, UserProfile>>;
+  initialValue?: EditorDocumentValue;
   showSettings?: boolean;
   userId?: string;
 } = {}) {
   const editor = useCreateEditor({
-    initialValue: richTextEditorValue,
+    initialValue,
     plugins: [
       ...EditorKit,
       ...CopilotKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
         initialState: {
-          initialComments: richTextEditorComments,
+          initialComments,
         },
       }),
     ],
