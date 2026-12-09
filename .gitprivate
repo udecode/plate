@@ -138,6 +138,7 @@ vitest.config.*
 /tooling/scripts/browse-reference.*
 /tooling/scripts/ceo/
 /tooling/scripts/check-agent-contracts.*
+/tooling/scripts/check-api-manifests.*
 /tooling/scripts/check-bill-security.*
 /tooling/scripts/check-declaration-consumer.*
 /tooling/scripts/check-land-speed.*

@@ -289,6 +289,21 @@ export const steps = [
     key: [],
   },
   {
+    name: 'entrypoint-owners',
+    land: true,
+    run: 'node tooling/scripts/migrate-platejs-entrypoint-imports.mjs --owners-only',
+    fix: 'Remove duplicate public symbol exports so each platejs/* entrypoint (and platejs / platejs/react roots) has a unique owner, then rerun node tooling/scripts/migrate-platejs-entrypoint-imports.mjs --owners-only',
+    invariant:
+      'Every public platejs/* feature entrypoint symbol has a single unique owner and is not duplicated on platejs or platejs/react roots.',
+    affected: touches(
+      'packages/platejs/src/',
+      'packages/platejs/package.json',
+      'tooling/entrypoints/',
+      'tooling/scripts/migrate-platejs-entrypoint-imports.mjs'
+    ),
+    key: [],
+  },
+  {
     name: 'entrypoint-graph',
     private: true,
     run: 'pnpm entrypoint:turbo:check',
@@ -664,6 +679,28 @@ export const steps = [
     affected: privateTemplatesTypecheckAffected,
     key: [],
     filesOnly: true,
+  },
+  {
+    name: 'private-api-manifests',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/check-api-manifests.mjs',
+    fix: 'Run `cd api && pnpm run build:pro-catalog` and `bun business/scripts/build-artifacts.ts` to refresh the generated manifests',
+    invariant:
+      'Generated api/src/pro/catalog-manifest.generated.ts and api/src/generated/business-manifest.generated.ts match api/pro/ and business/ sources.',
+    affected: touches(
+      'api/pro/registry/',
+      'api/pro/skills/',
+      'api/scripts/build-pro-catalog.ts',
+      'api/src/generated/business-manifest.generated.ts',
+      'api/src/pro/catalog-manifest.generated.ts',
+      'business/scripts/build-artifacts.ts',
+      'business/skills/',
+      'business/src/registry/',
+      'packages/platejs/package.json',
+      'tooling/scripts/check-api-manifests.mjs'
+    ),
+    key: [],
   },
   {
     name: 'private-api',

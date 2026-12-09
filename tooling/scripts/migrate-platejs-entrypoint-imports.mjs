@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 
 import { parse } from '@babel/parser';
 
@@ -11,19 +12,17 @@ import {
   publicFeatureReactEntrypoints,
   publicReactOnlyEntrypoints,
 } from '../entrypoints/entrypoint-dag.mjs';
-import { trackedFiles } from './private-files.mjs';
 
 const repoRoot = path.resolve(import.meta.dirname, '../..');
-const write = process.argv.includes('--write');
 const sourceExtensions = new Set([
-  '.cjs',
+  '.ts',
+  '.tsx',
+  '.mts',
   '.cts',
   '.js',
   '.jsx',
   '.mjs',
-  '.mts',
-  '.ts',
-  '.tsx',
+  '.cjs',
 ]);
 const documentationExtensions = new Set(['.md', '.mdx']);
 const jsCodeFenceLanguages = new Set([
@@ -108,53 +107,50 @@ const exportName = (node) =>
     ? (node.name ?? node.value)
     : undefined;
 
-const exportCache = new Map();
-const collectExports = (filename, stack = new Set()) => {
-  if (exportCache.has(filename)) return exportCache.get(filename);
-  if (stack.has(filename)) return new Set();
+const createExportCollector = () => {
+  const exportCache = new Map();
+  const collectExports = (filename, stack = new Set()) => {
+    if (exportCache.has(filename)) return exportCache.get(filename);
+    if (stack.has(filename)) return new Set();
 
-  const nextStack = new Set(stack).add(filename);
-  const source = fs.readFileSync(filename, 'utf-8');
-  const { program } = parse(source, {
-    plugins: ['jsx', 'typescript'],
-    sourceType: 'module',
-  });
-  const names = new Set();
+    const nextStack = new Set(stack).add(filename);
+    const source = fs.readFileSync(filename, 'utf-8');
+    const { program } = parse(source, {
+      plugins: ['jsx', 'typescript'],
+      sourceType: 'module',
+    });
+    const names = new Set();
 
-  for (const statement of program.body) {
-    if (statement.type === 'ExportAllDeclaration') {
-      if (!statement.source.value.startsWith('.')) continue;
+    for (const statement of program.body) {
+      if (statement.type === 'ExportAllDeclaration') {
+        if (!statement.source.value.startsWith('.')) continue;
 
-      const target = resolveLocalModule(filename, statement.source.value);
-      if (!target) {
-        throw new Error(
-          `Cannot resolve ${statement.source.value} from ${filename}`
-        );
+        const target = resolveLocalModule(filename, statement.source.value);
+        if (!target) {
+          throw new Error(
+            `Cannot resolve ${statement.source.value} from ${filename}`
+          );
+        }
+        for (const name of collectExports(target, nextStack)) names.add(name);
+        continue;
       }
-      for (const name of collectExports(target, nextStack)) names.add(name);
-      continue;
-    }
-    if (statement.type !== 'ExportNamedDeclaration') continue;
+      if (statement.type !== 'ExportNamedDeclaration') continue;
 
-    for (const name of declarationNames(statement.declaration)) names.add(name);
-    for (const specifier of statement.specifiers) {
-      const name = exportName(specifier.exported);
-      if (name) names.add(name);
+      for (const name of declarationNames(statement.declaration)) {
+        names.add(name);
+      }
+      for (const specifier of statement.specifiers) {
+        const name = exportName(specifier.exported);
+        if (name) names.add(name);
+      }
     }
-  }
 
-  exportCache.set(filename, names);
-  return names;
+    exportCache.set(filename, names);
+    return names;
+  };
+
+  return collectExports;
 };
-
-const entrypointIndex = (kind, name) =>
-  path.join(
-    repoRoot,
-    'packages/platejs/src',
-    kind === 'headless' ? 'features' : 'react/features',
-    name,
-    'index.ts'
-  );
 
 const addOwner = (owners, symbol, specifier) => {
   const previous = owners.get(symbol);
@@ -166,51 +162,65 @@ const addOwner = (owners, symbol, specifier) => {
   owners.set(symbol, specifier);
 };
 
-const headlessOwners = new Map();
-for (const name of Object.keys(publicFeatureDependencies)) {
-  for (const symbol of collectExports(entrypointIndex('headless', name))) {
-    addOwner(headlessOwners, symbol, `platejs/${name}`);
-  }
-}
-
-const reactOwners = new Map(headlessOwners);
-for (const name of [
-  ...publicFeatureReactEntrypoints,
-  ...publicReactOnlyEntrypoints,
-]) {
-  for (const symbol of collectExports(entrypointIndex('react', name))) {
-    addOwner(reactOwners, symbol, `platejs/${name}/react`);
-  }
-}
-
-const assertRootDoesNotOwnFeatureSymbols = ({
-  filename,
-  owners,
-  specifier,
-}) => {
-  const rootExports = collectExports(filename);
-  const duplicates = [...owners]
-    .filter(([symbol]) => rootExports.has(symbol))
-    .map(([symbol, owner]) => `${symbol} (${owner})`)
-    .sort((left, right) => left.localeCompare(right));
-
-  if (duplicates.length > 0) {
-    throw new Error(
-      `${specifier} duplicates feature-owned exports:\n${duplicates.join('\n')}`
+export const checkPlatejsEntrypointOwners = (root = repoRoot) => {
+  const collectExports = createExportCollector();
+  const entrypointIndex = (kind, name) =>
+    path.join(
+      root,
+      'packages/platejs/src',
+      kind === 'headless' ? 'features' : 'react/features',
+      name,
+      'index.ts'
     );
-  }
-};
 
-assertRootDoesNotOwnFeatureSymbols({
-  filename: path.join(repoRoot, 'packages/platejs/src/root.tsx'),
-  owners: headlessOwners,
-  specifier: 'platejs',
-});
-assertRootDoesNotOwnFeatureSymbols({
-  filename: path.join(repoRoot, 'packages/platejs/src/react/index.tsx'),
-  owners: reactOwners,
-  specifier: 'platejs/react',
-});
+  const headlessOwners = new Map();
+  for (const name of Object.keys(publicFeatureDependencies)) {
+    for (const symbol of collectExports(entrypointIndex('headless', name))) {
+      addOwner(headlessOwners, symbol, `platejs/${name}`);
+    }
+  }
+
+  const reactOwners = new Map(headlessOwners);
+  for (const name of [
+    ...publicFeatureReactEntrypoints,
+    ...publicReactOnlyEntrypoints,
+  ]) {
+    for (const symbol of collectExports(entrypointIndex('react', name))) {
+      addOwner(reactOwners, symbol, `platejs/${name}/react`);
+    }
+  }
+
+  const assertRootDoesNotOwnFeatureSymbols = ({
+    filename,
+    owners,
+    specifier,
+  }) => {
+    const rootExports = collectExports(filename);
+    const duplicates = [...owners]
+      .filter(([symbol]) => rootExports.has(symbol))
+      .map(([symbol, owner]) => `${symbol} (${owner})`)
+      .sort((left, right) => left.localeCompare(right));
+
+    if (duplicates.length > 0) {
+      throw new Error(
+        `${specifier} duplicates feature-owned exports:\n${duplicates.join('\n')}`
+      );
+    }
+  };
+
+  assertRootDoesNotOwnFeatureSymbols({
+    filename: path.join(root, 'packages/platejs/src/root.tsx'),
+    owners: headlessOwners,
+    specifier: 'platejs',
+  });
+  assertRootDoesNotOwnFeatureSymbols({
+    filename: path.join(root, 'packages/platejs/src/react/index.tsx'),
+    owners: reactOwners,
+    specifier: 'platejs/react',
+  });
+
+  return { headlessOwners, reactOwners };
+};
 
 const renderImport = (node, specifiers, moduleSpecifier, source) => {
   const typePrefix = node.importKind === 'type' ? ' type' : '';
@@ -247,7 +257,11 @@ const renderExport = (node, specifiers, moduleSpecifier, source) => {
     .join(', ')} } from '${moduleSpecifier}';`;
 };
 
-const rewriteModuleDeclaration = (node, source) => {
+const rewriteModuleDeclaration = (
+  node,
+  source,
+  { headlessOwners, reactOwners }
+) => {
   const moduleSpecifier = node.source?.value;
   if (!['platejs', 'platejs/react'].includes(moduleSpecifier)) return null;
 
@@ -290,118 +304,156 @@ const rewriteModuleDeclaration = (node, source) => {
   return statements.join('\n');
 };
 
-// List via git so ignored build artifacts such as apps/www/next-env.d.ts are
-// never read (ripgrep's multi-root parallel walk misses anchored .gitignore
-// entries), matching the exact tracked set step-reads covers.
-const files = trackedFiles(repoRoot, {
-  pathspecs: ['apps', 'content', 'packages', 'tooling'],
-  untracked: true,
-});
+const run = async () => {
+  const write = process.argv.includes('--write');
+  const ownersOnly = process.argv.includes('--owners-only');
+  const rootArg = process.argv.find((arg) => arg.startsWith('--root='));
+  const targetRoot = rootArg
+    ? path.resolve(rootArg.slice('--root='.length))
+    : repoRoot;
 
-const changed = [];
-for (const relativeFilename of files) {
-  if (relativeFilename.startsWith('apps/www/public/r/')) continue;
-
-  const filename = path.join(repoRoot, relativeFilename);
-  const extension = path.extname(filename);
-  if (
-    !sourceExtensions.has(extension) &&
-    !documentationExtensions.has(extension)
-  ) {
-    continue;
+  if (ownersOnly && write) {
+    console.error('Cannot combine --owners-only with --write.');
+    process.exit(1);
   }
-  if (!fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) continue;
 
-  const source = fs.readFileSync(filename, 'utf-8');
-  if (!source.includes("from 'platejs") && !source.includes('from "platejs')) {
-    continue;
+  const ownerMaps = checkPlatejsEntrypointOwners(targetRoot);
+  if (ownersOnly) {
+    console.log(
+      `Plate entrypoint symbol ownership is unique (${ownerMaps.headlessOwners.size} headless, ${ownerMaps.reactOwners.size} react symbols).`
+    );
+    return;
   }
-  if (documentationExtensions.has(extension)) {
-    const scanSource = maskNonJsMarkdownFences(source);
-    const importPattern =
-      /(?:import|export)\s+(?:type\s+)?(?:[$\w]+\s*,\s*)?\{[^}]*\}\s+from\s+(['"])platejs(?:\/react)?\1\s*;?/gu;
-    const replacements = [...scanSource.matchAll(importPattern)]
-      .map((match) => {
-        let statement;
-        try {
-          statement = parse(match[0], {
-            plugins: ['jsx', 'typescript'],
-            sourceType: 'module',
-          }).program.body[0];
-        } catch (error) {
-          throw new Error(
-            `Cannot parse import in ${relativeFilename}: ${error.message}`,
-            { cause: error }
+
+  const { trackedFiles } = await import('./private-files.mjs');
+  // List via git so ignored build artifacts such as apps/www/next-env.d.ts are
+  // never read (ripgrep's multi-root parallel walk misses anchored .gitignore
+  // entries), matching the exact tracked set step-reads covers.
+  const files = trackedFiles(targetRoot, {
+    pathspecs: ['apps', 'content', 'packages', 'tooling'],
+    untracked: true,
+  });
+
+  const changed = [];
+  for (const relativeFilename of files) {
+    if (relativeFilename.startsWith('apps/www/public/r/')) continue;
+
+    const filename = path.join(targetRoot, relativeFilename);
+    const extension = path.extname(filename);
+    if (
+      !sourceExtensions.has(extension) &&
+      !documentationExtensions.has(extension)
+    ) {
+      continue;
+    }
+    if (!fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) continue;
+
+    const source = fs.readFileSync(filename, 'utf-8');
+    if (
+      !source.includes("from 'platejs") &&
+      !source.includes('from "platejs')
+    ) {
+      continue;
+    }
+    if (documentationExtensions.has(extension)) {
+      const scanSource = maskNonJsMarkdownFences(source);
+      const importPattern =
+        /(?:import|export)\s+(?:type\s+)?(?:[$\w]+\s*,\s*)?\{[^}]*\}\s+from\s+(['"])platejs(?:\/react)?\1\s*;?/gu;
+      const replacements = [...scanSource.matchAll(importPattern)]
+        .map((match) => {
+          let statement;
+          try {
+            statement = parse(match[0], {
+              plugins: ['jsx', 'typescript'],
+              sourceType: 'module',
+            }).program.body[0];
+          } catch (error) {
+            throw new Error(
+              `Cannot parse import in ${relativeFilename}: ${error.message}`,
+              { cause: error }
+            );
+          }
+          const replacement = rewriteModuleDeclaration(
+            statement,
+            match[0],
+            ownerMaps
           );
-        }
-        const replacement = rewriteModuleDeclaration(statement, match[0]);
 
-        return replacement === null
-          ? null
-          : {
-              end: match.index + match[0].length,
-              replacement,
-              start: match.index,
-            };
-      })
-      .filter(Boolean)
-      .sort((left, right) => right.start - left.start);
+          return replacement === null
+            ? null
+            : {
+                end: match.index + match[0].length,
+                replacement,
+                start: match.index,
+              };
+        })
+        .filter(Boolean)
+        .sort((left, right) => right.start - left.start);
+      if (replacements.length === 0) continue;
+
+      let next = source;
+      for (const { end, replacement, start } of replacements) {
+        next = `${next.slice(0, start)}${replacement}${next.slice(end)}`;
+      }
+      changed.push(relativeFilename);
+      if (write) fs.writeFileSync(filename, next);
+      continue;
+    }
+
+    let program;
+    try {
+      ({ program } = parse(source, {
+        errorRecovery: false,
+        plugins: ['jsx', 'typescript'],
+        sourceType: 'unambiguous',
+      }));
+    } catch (error) {
+      throw new Error(`Cannot parse ${relativeFilename}: ${error.message}`, {
+        cause: error,
+      });
+    }
+
+    const replacements = program.body
+      .filter(
+        (node) =>
+          node.type === 'ImportDeclaration' ||
+          (node.type === 'ExportNamedDeclaration' && node.source)
+      )
+      .map((node) => ({
+        node,
+        replacement: rewriteModuleDeclaration(node, source, ownerMaps),
+      }))
+      .filter(({ replacement }) => replacement !== null)
+      .sort((left, right) => right.node.start - left.node.start);
     if (replacements.length === 0) continue;
 
     let next = source;
-    for (const { end, replacement, start } of replacements) {
-      next = `${next.slice(0, start)}${replacement}${next.slice(end)}`;
+    for (const { node, replacement } of replacements) {
+      next = `${next.slice(0, node.start)}${replacement}${next.slice(node.end)}`;
     }
     changed.push(relativeFilename);
     if (write) fs.writeFileSync(filename, next);
-    continue;
   }
 
-  let program;
-  try {
-    ({ program } = parse(source, {
-      errorRecovery: false,
-      plugins: ['jsx', 'typescript'],
-      sourceType: 'unambiguous',
-    }));
-  } catch (error) {
-    throw new Error(`Cannot parse ${relativeFilename}: ${error.message}`, {
-      cause: error,
-    });
+  if (!write && changed.length > 0) {
+    console.error(changed.join('\n'));
+    console.error(
+      `${changed.length} files import moved Plate symbols from a root entrypoint.`
+    );
+    process.exit(1);
   }
 
-  const replacements = program.body
-    .filter(
-      (node) =>
-        node.type === 'ImportDeclaration' ||
-        (node.type === 'ExportNamedDeclaration' && node.source)
-    )
-    .map((node) => ({
-      node,
-      replacement: rewriteModuleDeclaration(node, source),
-    }))
-    .filter(({ replacement }) => replacement !== null)
-    .sort((left, right) => right.node.start - left.node.start);
-  if (replacements.length === 0) continue;
-
-  let next = source;
-  for (const { node, replacement } of replacements) {
-    next = `${next.slice(0, node.start)}${replacement}${next.slice(node.end)}`;
-  }
-  changed.push(relativeFilename);
-  if (write) fs.writeFileSync(filename, next);
-}
-
-if (!write && changed.length > 0) {
-  console.error(changed.join('\n'));
-  console.error(
-    `${changed.length} files import moved Plate symbols from a root entrypoint.`
+  console.log(
+    write
+      ? `Migrated ${changed.length} files to canonical Plate feature entrypoints.`
+      : 'Plate root imports use canonical entrypoint owners.'
   );
-  process.exit(1);
-}
+};
 
-console.log(
-  write
-    ? `Migrated ${changed.length} files to canonical Plate feature entrypoints.`
-    : 'Plate root imports use canonical entrypoint owners.'
-);
+const isMain =
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  await run();
+}
