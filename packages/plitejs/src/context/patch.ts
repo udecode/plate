@@ -1,4 +1,4 @@
-import { runWithInternalBranchMergePolicy } from '../core/branch';
+import { createBranch, runWithInternalBranchMergePolicy } from '../core/branch';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { liftProjectedDocumentChange } from '../core/lens-change-lift';
 import { getViewLensSession, isEditorLensView } from '../core/lens-host';
@@ -102,7 +102,7 @@ export const applyStructuralPatch = (
     });
   }
 
-  const branch = workingView.branch();
+  const branch = createBranch(workingView);
   const conflicts: StructuralPatchConflict[] = [];
   const touchedBlockIds = new Set<string>();
   const touchedPaths: Array<{ path: Path; root?: NamedRootKey }> = [];

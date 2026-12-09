@@ -4,6 +4,7 @@ import {
   getInternalDocumentChangeRanges,
   getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
+  transformInternalDocumentChange,
   valueRootIndex,
   documentChangeBetween,
 } from '../../core/change/document-change';
@@ -44,6 +45,7 @@ import {
   recordOpsBetween,
 } from '../../core/record-store';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
+import { registerSettlementTransformHost } from '../../core/settlement-transform-host';
 import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { Path } from '../../interfaces/path';
 import { getDefined } from '../../internal/get-defined';
@@ -750,6 +752,7 @@ export const authoredAdmission: DocumentAdmission = {
       return repairOf(after, spared, [...compaction, ...rest], indexOf);
     }
 
+    registerSettlementTransformHost(transformInternalDocumentChange);
     const { change: settles, value: decidedValue } = decidedSettlement;
     const parts = [
       compacted === after

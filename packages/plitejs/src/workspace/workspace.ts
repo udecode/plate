@@ -2,7 +2,7 @@ import {
   getAuthoredSyncCapability,
   withAuthoredPreLiftedProposal,
 } from '../core/authored-runtime';
-import { runWithInternalBranchMergePolicy } from '../core/branch';
+import { createBranch, runWithInternalBranchMergePolicy } from '../core/branch';
 import {
   DocumentChange,
   documentChangeBetween,
@@ -3722,9 +3722,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       let docBranch: EditorBranch<TEditor>;
 
       try {
-        docBranch = (
+        docBranch = createBranch(
           liveEditor as unknown as Editor
-        ).branch() as unknown as EditorBranch<TEditor>;
+        ) as unknown as EditorBranch<TEditor>;
       } catch (error) {
         releasePin();
         throw error;
@@ -3903,9 +3903,9 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           initialValue: createOpts?.initialValue,
           summary: initialSummary,
         });
-        const branchEditor = (
+        const branchEditor = createBranch(
           rawEditor as unknown as Editor
-        ).branch() as unknown as EditorBranch<TEditor>;
+        ) as unknown as EditorBranch<TEditor>;
 
         // Destroy temporary seed editor; branchEditor holds its own copy-on-write state.
         (rawEditor as unknown as Editor).destroy();
@@ -4331,7 +4331,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             const liveEditor = fork.baseEditorRef as unknown as Editor;
 
             if (rebasedChange.empty) continue;
-            const probe = liveEditor.branch();
+            const probe = createBranch(liveEditor);
             let probeError: unknown = null;
             let probeBlockedMessage: string | null = null;
 

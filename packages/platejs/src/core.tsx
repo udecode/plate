@@ -43,6 +43,7 @@ export {
   composeLenses,
   composeSchemaLenses,
   convertValue,
+  createBranch,
   createEditorView,
   createORSet,
   createPNCounter,

@@ -120,7 +120,8 @@ export { defineStateField } from './core/state-field';
 export { defineRecordSet } from './core/record-schema';
 export { EditorRecordConstraintError } from './core/record-constraints';
 export { defineIndex, EditorIndexCycleError } from './core/index-bootstrap';
-export { isEditorBranch } from './core/branch';
+export { createBranch } from './core/branch';
+export { isEditorBranch } from './core/branch-host';
 export type {
   BlockIdSpanMap,
   BlockSpanEntry,

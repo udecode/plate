@@ -72,10 +72,10 @@ import type {
 } from './core/lens-runtime';
 import {
   getBranchAuthor,
-  registerViewAuthorHost,
   getEditorSessionRecords,
   getOwnerStore,
-  invokeBranchCreatorHost,
+  registerRawViewAuthorHost,
+  registerViewAuthorHost,
 } from './core/owner-store';
 import {
   createEditorViewPluginApis,
@@ -162,7 +162,6 @@ import {
   type ViewPresentation,
 } from './core/view-presentation';
 import { stepIteratorInFrame } from './core/view-read-policy';
-import type { EditorBranchOptions } from './interfaces/branch';
 import type {
   AnyEditor as Editor,
   EditorAnchorApi,
@@ -675,6 +674,11 @@ export const getViewAuthor = (editor: object): string | undefined =>
     : getBranchAuthor(editor);
 
 registerViewAuthorHost(getViewAuthor);
+registerRawViewAuthorHost((editor) =>
+  hasEditorRuntime(editor)
+    ? VIEW_STATES.get(getEditorRuntime(editor))?.authorId
+    : undefined
+);
 
 const followedArea = (target: ViewPolicyTarget, root: RootKey) => {
   const runtime = viewRuntimeOf(target.current());
@@ -3548,17 +3552,6 @@ export const createEditorViewRuntime = <
       return pluginApis?.api ?? sourceEditor.api;
     },
     anchor: createViewAnchor,
-    branch: function branch(
-      this: EditorRuntimeCarrier,
-      branchOptions?: EditorBranchOptions<V>
-    ) {
-      return invokeBranchCreatorHost(this, branchOptions, {
-        ...(document ? { documentViewSnapshot: document } : {}),
-        ...(viewState.authorId !== undefined
-          ? { viewAuthor: viewState.authorId }
-          : {}),
-      });
-    } as unknown as Editor<V, TPlugins>['branch'],
     can: viewCan,
     get children() {
       return viewRead.children();

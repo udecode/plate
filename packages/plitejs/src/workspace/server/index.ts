@@ -1,3 +1,4 @@
+import { createBranch } from '../../core/branch';
 import {
   DocumentChange,
   documentChangeBetween,
@@ -1593,7 +1594,7 @@ export const createWorkspaceSyncServer = <
 
         // Full admission at canonical head via temporary branch + current-head lens verification + onAdmit!
         const rawEditor = doc.editor as unknown as Editor;
-        const candidateBranch = rawEditor.branch();
+        const candidateBranch = createBranch(rawEditor);
         let headAfterDoc: EditorDocumentValue;
 
         try {

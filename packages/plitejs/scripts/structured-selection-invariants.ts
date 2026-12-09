@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import fc from 'fast-check';
 
 import {
+  createBranch,
   createEditor,
   createEditorView,
   createSelectionBookmark,
@@ -1437,7 +1438,7 @@ const runLaw3SelectionBookmark = (): void => {
     initialValue: makeParagraphsDoc(['first paragraph', 'second paragraph']),
     plugins: [...BASE_PLUGINS],
   });
-  const branch = branchEditor.branch();
+  const branch = createBranch(branchEditor);
   const branchBm = createSelectionBookmark(
     branchEditor,
     SelectionApi.multiRange([

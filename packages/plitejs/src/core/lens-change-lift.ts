@@ -313,7 +313,7 @@ export type LiftProjectedChangeOptions = Readonly<{
 
 /**
  * Lift a projected-space `DocumentChange` (recorded in lens-projected coordinates,
- * such as from `#3 lensView.branch().merge()`, projected `changes.apply`, or
+ * such as from `#3 createBranch(lensView).merge()`, projected `changes.apply`, or
  * `SyncServer` scoped writers) into a canonical `DocumentChange` bound to `canonicalBaseDoc`.
  *
  * - Maps `V4Place` root/index/offset slots through `viewToCanonical`, `basePath`, and `text.mask`.

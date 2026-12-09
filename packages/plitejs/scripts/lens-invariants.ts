@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import {
   composeLenses,
+  createBranch,
   createEditor,
   createEditorView,
   defineIndex,
@@ -812,7 +813,7 @@ runCase('branch-confinement-and-convergence', () => {
     const seed = startSeed + s;
     const parent = makeSeededEditor(seed, 'A');
     const lensView = createEditorView(parent, { lens: publicLens });
-    const branch = lensView.branch();
+    const branch = createBranch(lensView);
 
     // Branch sees ONLY projected blocks & projected record fields
     assert.deepEqual(

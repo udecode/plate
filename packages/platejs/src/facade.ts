@@ -524,6 +524,7 @@ export {
   captureTextQuoteAnchorInNodes,
   captureTextQuoteAnchorsInNodes,
   ContentSlice,
+  createBranch,
   createEditor,
   createEditorView,
   createSpeculativeDecorationSource,

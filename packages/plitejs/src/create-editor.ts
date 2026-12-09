@@ -5,11 +5,7 @@ import {
   authoredDocumentCapabilityPoint,
   type NativeAuthoredDocumentCapability,
 } from './core/authored-document-capability';
-import {
-  createDocumentBranch,
-  setDefaultBranchEditorCreator,
-  shareBranchDocumentStore,
-} from './core/branch';
+import { shareBranchDocumentStore } from './core/branch-host';
 import type { DocumentChange } from './core/change/document-change';
 import { createCommandDispatch } from './core/command-registry';
 import {
@@ -43,7 +39,7 @@ import {
   type InternalEditorSchemaApi,
 } from './core/editor-schema';
 import { loadElementIds } from './core/element-id';
-import { getOwnerStore, registerBranchCreatorHost } from './core/owner-store';
+import { getOwnerStore } from './core/owner-store';
 import {
   createEditorViewPluginApis,
   destroyEditor,
@@ -913,20 +909,9 @@ const createEditorImplementation = <
     }
   );
 
-  registerBranchCreatorHost(
-    createDocumentBranch as (
-      sourceEditor: unknown,
-      options?: unknown,
-      context?: unknown
-    ) => unknown
-  );
-
   const baseEditor: Editor<V, TPlugins> = {
     api: Object.create(null) as Editor<V, TPlugins>['api'],
     anchor: anchorApi,
-    branch(this, branchOptions) {
-      return createDocumentBranch(this, branchOptions);
-    },
     can,
     id: resolved.id ?? createEditorId(),
     plugin: undefined as unknown as Editor<V, TPlugins>['plugin'],
@@ -1157,45 +1142,3 @@ const createEditorImplementation = <
 
   return editor;
 };
-
-const flattenBranchPlugins = (
-  inputs: readonly PluginInput[]
-): PluginInput[] => {
-  const flat: PluginInput[] = [];
-  const visit = (item: unknown) => {
-    if (Array.isArray(item)) {
-      for (const child of item) visit(child);
-    } else if (item !== undefined && item !== null) {
-      flat.push(item as PluginInput);
-    }
-  };
-
-  for (const input of inputs) visit(input);
-
-  return flat;
-};
-
-setDefaultBranchEditorCreator((input) => {
-  const flatPlugins =
-    input.plugins && input.plugins.length > 0
-      ? flattenBranchPlugins(input.plugins)
-      : [];
-
-  return createBranchEditor<Value, readonly PluginInput[]>(
-    {
-      id: input.id,
-      ...(input.initialSelection !== undefined
-        ? { initialSelection: input.initialSelection }
-        : {}),
-      ...(input.trustedSharedSource
-        ? {}
-        : { initialValue: input.initialValue }),
-      ...(input.lifecycleErrorSink !== undefined
-        ? { lifecycleErrorSink: input.lifecycleErrorSink }
-        : {}),
-      ...(input.maxLength !== undefined ? { maxLength: input.maxLength } : {}),
-      ...(flatPlugins.length > 0 ? { plugins: flatPlugins } : {}),
-    },
-    input.trustedSharedSource
-  );
-});

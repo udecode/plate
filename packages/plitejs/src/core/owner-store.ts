@@ -874,31 +874,19 @@ export const resolveEditorCommitDefaultAuthor = (
   return DEFAULT_AUTHORS.get(owner)?.(activeView);
 };
 
-type BranchCreatorHost = (
-  sourceEditor: unknown,
-  options?: unknown,
-  context?: unknown
-) => unknown;
-
-let branchCreatorHost: BranchCreatorHost | null = null;
+let rawViewAuthorHost: ((editor: object) => string | undefined) | null = null;
 
 /** @internal */
-export const registerBranchCreatorHost = (creator: BranchCreatorHost): void => {
-  branchCreatorHost = creator;
+export const registerRawViewAuthorHost = (
+  resolver: (editor: object) => string | undefined
+): void => {
+  rawViewAuthorHost = resolver;
 };
 
 /** @internal */
-export const invokeBranchCreatorHost = (
-  sourceEditor: unknown,
-  options?: unknown,
-  context?: unknown
-): unknown => {
-  if (!branchCreatorHost) {
-    throw new Error('Document branch runtime host is not initialized.');
-  }
-
-  return branchCreatorHost(sourceEditor, options, context);
-};
+export const getRegisteredRawViewAuthor = (
+  editor: object
+): string | undefined => rawViewAuthorHost?.(editor);
 
 export const ensureContextSpecKeyOverlay = (
   editor: Editor,

@@ -6,6 +6,7 @@ import {
   type Anchor,
   BaseParagraphPlugin,
   ContentSlice,
+  createBranch,
   createEditorView,
   type Descendant,
   type Editor,
@@ -3917,7 +3918,7 @@ const createEditorAgentRuntime = (
     if (!prepared.ok) return prepared;
 
     if (budget !== undefined && confinedEditor) {
-      const probe = confinedEditor.branch();
+      const probe = createBranch(confinedEditor);
 
       try {
         const probeAccess: EditorAgentAccess =

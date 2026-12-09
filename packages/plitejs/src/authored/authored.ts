@@ -10,7 +10,7 @@ import {
   type SyncAuthoredCapability,
 } from '../core/authored-runtime';
 import { authoredVeto } from '../core/authored-veto';
-import { getBranchTrustedSource } from '../core/branch';
+import { getBranchTrustedSource } from '../core/branch-host';
 import { type DraftStep, UNSCOPED_ORIGINS } from '../core/change/builder';
 import {
   applyDocumentChangeValue,
@@ -27,6 +27,7 @@ import {
   getInternalDocumentRootChange,
   getV4RecordSteps,
   getV4Steps,
+  transformInternalDocumentChange,
   valueRoot,
   valueRootIndex,
   valueRootNodes,
@@ -163,6 +164,7 @@ import {
   tracksPlaces,
   uniquePropertiesOf,
 } from '../core/schema-compiler';
+import { registerSettlementTransformHost } from '../core/settlement-transform-host';
 import { isBoundToSharedRoom, readSyncWriterScope } from '../core/shared-room';
 import * as storedIds from '../core/stored-element-id';
 import { gridHoldersOf, gridRolesOf } from '../core/survival';
@@ -3506,6 +3508,7 @@ export const createAuthoredPlugin = (
           // One atomic step, so a refusal writes nothing and a read later in
           // the update sees the decided document.
           if (decided.settles) {
+            registerSettlementTransformHost(transformInternalDocumentChange);
             applyDocumentChange(owner, decided.change, {
               settles: 'content',
             });

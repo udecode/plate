@@ -381,10 +381,10 @@ Browser-side agents sharing a human collaborator's sync session use `SyncGrant.d
 
 When an app drives AI over a custom HTTP route, structured output response, or companion drawer without a live `editor_*` tool-calling loop, use the transport-agnostic workspace protocol in `platejs/ai`. It shares the same `EditorLens` visibility confinement, `AuthoredPlugin` proposed projection, and revision checks as `editor_read` and `editor_edit` while staying independent of any model SDK or schema library.
 
-Serialize visible blocks and AST-extracted record references on the client, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), request structured patches with `getAIEditPatchSchema`, validate untrusted model output with `parseAIEditPatches`, and either apply atomically with `applyAIEditPatches` or stage on an isolated `editor.branch()` and merge on approval with `commitAIEditBranch`:
+Serialize visible blocks and AST-extracted record references on the client, hydrate external records with `resolveAIContextRecords` (on the client or a zero-editor server route under your own ACL), request structured patches with `getAIEditPatchSchema`, validate untrusted model output with `parseAIEditPatches`, and either apply atomically with `applyAIEditPatches` or stage on an isolated `createBranch(editor)` and merge on approval with `commitAIEditBranch`:
 
 ```ts
-import { createEditorView, defineLens } from 'platejs';
+import { createBranch, createEditorView, defineLens } from 'platejs';
 import {
   type AIContextRecordProvider,
   applyAIEditPatches,
@@ -432,7 +432,7 @@ const parsed = parseAIEditPatches(rawOutput);
 
 if (parsed.ok) {
   const confinedView = createEditorView(editor, { lens: visibilityLens });
-  const branch = confinedView.branch();
+  const branch = createBranch(confinedView);
   const staged = applyAIEditPatches(branch, parsed.patches, {
     access: 'edit',
     authorId: 'ai',
@@ -462,7 +462,7 @@ Key protocol guarantees:
 - **Read-only AST extraction:** `AIContextRecordProvider.extract` receives the lens-projected, proposed-projected element and `editor.read` rather than the mutable `Editor`, so hidden blocks never leak record references.
 - **Zero-dependency strict validation:** `parseAIEditPatches` accepts an array of patches, `{ patches }`, `{ edits }`, or a single patch object with `blockId`, enforces the 50-patch batch cap, rejects unexpected keys, and strips nullish optional fields emitted by structured-output models while failing closed on missing required fields.
 - **Safe delivery defaults:** `applyAIEditPatches` and `commitAIEditBranch` default to `delivery: 'suggest'` (tracked `AuthoredPlugin` suggestions) and return `code: 'denied'` if `delivery: 'direct'` is requested without `access: 'edit'`.
-- **Conflict-aware branch staging:** Staging on `confinedView.branch()` mutates only the isolated branch without writing canonical mutations or sync outbox entries. On approval, `commitAIEditBranch` rechecks `expectedRevisions` and lock policy against the live target, returning `code: 'stale'` if any targeted block changed concurrently and merging via `branch.merge({ proposal })` when clean.
+- **Conflict-aware branch staging:** Staging on `createBranch(confinedView)` mutates only the isolated branch without writing canonical mutations or sync outbox entries. On approval, `commitAIEditBranch` rechecks `expectedRevisions` and lock policy against the live target, returning `code: 'stale'` if any targeted block changed concurrently and merging via `branch.merge({ proposal })` when clean.
 
 ### React hooks for agents, presence, and WebMCP
 

@@ -138,7 +138,6 @@ import {
   getV4RecordSteps,
   isInternalRecordsOnlyChange,
   isUnboundV4DocumentChange,
-  transformInternalDocumentChange,
   valueRoot,
   valueRootIndex,
   valueRootNodes,
@@ -408,6 +407,7 @@ import {
   settleShown,
   valueSite,
 } from './set-root';
+import { transformRegisteredSettlementChange } from './settlement-transform-host';
 import { isBoundToSharedRoom } from './shared-room';
 import { withoutPasteLossNotes } from './slice-landing';
 import {
@@ -4903,7 +4903,7 @@ const advanceSettlementSplit = (
 
     // The take-back and the edit are two edits even where they match, so a
     // re-inserted struck leaf never takes over a leaf the update inserted.
-    const { a, b } = transformInternalDocumentChange(
+    const { a, b } = transformRegisteredSettlementChange(
       carried.takeBack,
       edit,
       before,

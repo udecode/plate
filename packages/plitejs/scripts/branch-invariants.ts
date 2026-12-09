@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 
 import {
+  createBranch,
   createEditor,
   createEditorView,
   defineIndex,
@@ -166,7 +167,7 @@ const createInvEditor = (initialValue?: readonly Descendant[]) => {
 const runCuratedIsolationAndSharing = () => {
   const editor = createInvEditor();
   const baseVal = editor.read.value();
-  const branch = editor.branch();
+  const branch = createBranch(editor);
 
   assert.equal(isEditorBranch(branch), true);
   assert.equal(isEditorBranch(editor), false);
@@ -198,7 +199,7 @@ const runCuratedIsolationAndSharing = () => {
 
 const runCuratedAbaCheckpoints = () => {
   const editor = createInvEditor();
-  const branch = editor.branch();
+  const branch = createBranch(editor);
 
   branch.update((tx) => {
     tx.selection.set({
@@ -241,7 +242,7 @@ const runCuratedAbaCheckpoints = () => {
     branch.diff().head
   );
 
-  const other = editor.branch();
+  const other = createBranch(editor);
 
   assert.throws(() => other.restore(cpB), /does not belong/);
   assert.equal(branch.merge().status, 'merged');
@@ -264,7 +265,7 @@ const runCuratedCrdtAndSharedState = () => {
     });
   });
 
-  const branch = editor.branch();
+  const branch = createBranch(editor);
 
   editor.update((tx) => {
     tx.text.insert(' [p]', { at: { offset: 9, path: [0, 0] } });
@@ -318,7 +319,7 @@ const runCuratedConflictsAndClosure = () => {
     });
   });
 
-  const branch = editor.branch();
+  const branch = createBranch(editor);
 
   editor.update((tx) => {
     tx.text.insert('P', { at: { offset: 5, path: [0, 0] } });
@@ -370,7 +371,7 @@ const runCuratedConflictsAndClosure = () => {
 
 const runCuratedReentrantObserver = () => {
   const editor = createInvEditor();
-  const branch = editor.branch();
+  const branch = createBranch(editor);
   let fired = false;
 
   editor.subscribeCommit(() => {
@@ -408,13 +409,13 @@ const runCuratedReentrantObserver = () => {
 
 const runCuratedNestedAndIndexes = () => {
   const editor = createInvEditor();
-  const branch = editor.branch();
+  const branch = createBranch(editor);
 
   branch.update((tx) => {
     tx.text.insert('1234', { at: { offset: 0, path: [0, 0] } });
   });
 
-  const sub = branch.branch();
+  const sub = createBranch(branch);
 
   sub.update((tx) => {
     tx.records.put(tasksSet, 't1', {
@@ -461,7 +462,7 @@ const runCuratedConfinementAndDryRun = () => {
     authored: { intent: 'propose' },
     writePolicy: 'propose-only',
   });
-  const vb = proposeView.branch();
+  const vb = createBranch(proposeView);
 
   vb.update((tx) => {
     tx.text.insert('!', { at: { offset: 5, path: [0, 0] } });
@@ -476,7 +477,7 @@ const runCuratedConfinementAndDryRun = () => {
   assert.equal(vb.merge().status, 'merged');
 
   const guarded = createInvEditor();
-  const gb = guarded.branch();
+  const gb = createBranch(guarded);
   let blocked = true;
 
   registerEditorDraftGuard(
@@ -503,7 +504,7 @@ const runCuratedConfinementAndDryRun = () => {
 
 const runCuratedLineageAndSync = async () => {
   const editor = createInvEditor();
-  const b1 = editor.branch();
+  const b1 = createBranch(editor);
 
   b1.update((tx) => {
     tx.text.insert('X', { at: { offset: 0, path: [0, 0] } });
@@ -553,7 +554,7 @@ const runCuratedLineageAndSync = async () => {
 
   try {
     await peer.api.sync.whenSynced();
-    const branch = peer.branch();
+    const branch = createBranch(peer);
 
     assert.equal(branch.api.sync.status().connection, 'offline');
     branch.update((tx) => {
@@ -675,8 +676,8 @@ const applyRandomMutation = (
 const runSeededTrace = (seed: number, stepCount: number) => {
   const rng = createRng(seed);
   const editor = createInvEditor();
-  const b1 = editor.branch();
-  const b2 = editor.branch();
+  const b1 = createBranch(editor);
+  const b2 = createBranch(editor);
   const branches = [b1, b2] as const;
   const checkpoints: Array<EditorBranchCheckpoint | null> = [null, null];
 
@@ -776,7 +777,7 @@ const runCuratedClosePanelRegressions = () => {
   const edRep = createEditor({
     initialValue: [{ children: [{ text: 'Old' }], id: 'p1', type: 'p' }],
   });
-  const brRep = edRep.branch();
+  const brRep = createBranch(edRep);
 
   brRep.update((tx) => {
     tx.nodes.replace({ children: [{ text: 'New' }], type: 'p' }, { at: [0] });
@@ -790,7 +791,7 @@ const runCuratedClosePanelRegressions = () => {
   const edTxt = createEditor({
     initialValue: [{ children: [{ text: 'abcdefgh' }], id: 'p1', type: 'p' }],
   });
-  const brTxt = edTxt.branch();
+  const brTxt = createBranch(edTxt);
 
   edTxt.update((tx) => {
     tx.text.insert('P', { at: { offset: 1, path: [0, 0] } });
@@ -813,7 +814,7 @@ const runCuratedClosePanelRegressions = () => {
       { children: [{ text: 'C' }], id: 'p3', type: 'p' },
     ],
   });
-  const brMv = edMv.branch();
+  const brMv = createBranch(edMv);
 
   edMv.update((tx) => {
     tx.nodes.move({ at: [0], to: [2] });
@@ -828,13 +829,13 @@ const runCuratedClosePanelRegressions = () => {
 
   // 4. Nested sub-branch survives parent branch restore() and rebase().
   const edNest = createInvEditor();
-  const pBr = edNest.branch();
+  const pBr = createBranch(edNest);
   const cp = pBr.checkpoint();
 
   pBr.update((tx) => {
     tx.text.insert('Temp ', { at: { offset: 0, path: [0, 0] } });
   });
-  const sBr = pBr.branch();
+  const sBr = createBranch(pBr);
 
   sBr.update((tx) => {
     tx.text.insert('Sub ', { at: { offset: 0, path: [1, 0] } });
@@ -852,7 +853,7 @@ const runCuratedClosePanelRegressions = () => {
       { children: [{ text: 'hello world' }], id: 'p1', type: 'p' },
     ],
   });
-  const brConv = edConv.branch();
+  const brConv = createBranch(edConv);
 
   edConv.update((tx) => {
     tx.text.insert('A', { at: { offset: 5, path: [0, 0] } });
@@ -882,7 +883,7 @@ const runCuratedClosePanelRegressions = () => {
   const edSJ = createEditor({
     initialValue: [{ children: [{ text: '0123456789' }], id: 'p1', type: 'p' }],
   });
-  const brSJ = edSJ.branch();
+  const brSJ = createBranch(edSJ);
 
   edSJ.update((tx) => {
     tx.nodes.split({ at: { offset: 5, path: [0, 0] } });
@@ -930,7 +931,7 @@ const runCuratedOracleGapBoundaries = () => {
     initialValue: [{ children: [{ text: 'seed' }], id: 'p1', type: 'p' }],
     plugins: [propPlugin],
   });
-  const brReattach = edReattach.branch({ at: edReattach.read.value() });
+  const brReattach = createBranch(edReattach, { at: edReattach.read.value() });
 
   // Non-empty local edits that cancel back to base hit `mergeOut.kind === 'unchanged'` with `parentRef === null`.
   brReattach.update((tx) => {
@@ -989,7 +990,7 @@ const runCuratedOracleGapBoundaries = () => {
       ],
       plugins: [propPlugin],
     });
-    const brStrat = edStrat.branch();
+    const brStrat = createBranch(edStrat);
 
     edStrat.update((tx) => {
       tx.text.insert('P', { at: { offset: 1, path: [0, 0] } });
@@ -1031,7 +1032,7 @@ const runCuratedOracleGapBoundaries = () => {
       ],
       plugins: [propPlugin],
     });
-    const brRes = edRes.branch();
+    const brRes = createBranch(edRes);
 
     edRes.update((tx) => {
       tx.nodes.set({ align: 'right', tag: 'vP' }, { at: [0] });
@@ -1079,7 +1080,7 @@ const runCuratedOracleGapBoundaries = () => {
     tx.records.put(itemSet, 'r1', { note: 'init', status: 'open' });
     tx.records.put(itemSet, 'r2', { note: 'parent-only', status: 'open' });
   });
-  const brRec = edRec.branch();
+  const brRec = createBranch(edRec);
 
   edRec.update((tx) => {
     tx.text.delete({
@@ -1155,7 +1156,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
   edCounter.update((tx) => {
     tx.records.put(counterSet, 'c1', { count: 10, title: 'seed' });
   });
-  const brNetZero = edCounter.branch();
+  const brNetZero = createBranch(edCounter);
 
   edCounter.update((tx) => {
     tx.records.patch(counterSet, 'c1', { increment: { count: 5 } });
@@ -1174,7 +1175,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
   edCounter.update((tx) => {
     tx.records.put(counterSet, 'c2', { count: Number.MAX_SAFE_INTEGER - 1 });
   });
-  const brSat = edCounter.branch();
+  const brSat = createBranch(edCounter);
 
   edCounter.update((tx) => {
     tx.records.patch(counterSet, 'c2', { increment: { count: 1 } });
@@ -1192,7 +1193,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
   edCounter.update((tx) => {
     tx.records.put(counterSet, 'c3', { title: 'a' });
   });
-  const brDropPut = edCounter.branch();
+  const brDropPut = createBranch(edCounter);
 
   edCounter.update((tx) => {
     tx.records.patch(counterSet, 'c3', { increment: { count: 2 } });
@@ -1225,7 +1226,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
       },
     },
   });
-  const brRoot = edRoot.branch();
+  const brRoot = createBranch(edRoot);
 
   edRoot.update((tx) => {
     tx.roots.delete('side');
@@ -1267,7 +1268,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
       meta: { tag: 'v1' },
     },
   });
-  const brDet = edDet.branch();
+  const brDet = createBranch(edDet);
 
   brDet.update((tx) => {
     tx.text.insert('!', { at: { offset: 5, path: [0, 0] } });
@@ -1287,7 +1288,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
         { children: [{ text: 'second' }], id: 'p2', type: 'p' },
       ],
     });
-    const brRe = edRe.branch();
+    const brRe = createBranch(edRe);
 
     edRe.update((tx) => {
       tx.nodes.remove({ at: [0] });
@@ -1350,7 +1351,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
       { children: [{ text: 'beta' }], id: 'p2', type: 'p' },
     ],
   });
-  const brReOk = edReOk.branch();
+  const brReOk = createBranch(edReOk);
 
   edReOk.update((tx) => {
     tx.text.insert('P', { at: { offset: 0, path: [0, 0] } });
@@ -1381,7 +1382,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
       { children: [{ tags: ['a'], text: 'hello' }], id: 'p1', type: 'p' },
     ],
   });
-  const brFmt = edFmt.branch();
+  const brFmt = createBranch(edFmt);
 
   const parentFormatJson: DocumentChangeJson = {
     steps: [
@@ -1536,7 +1537,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
     ],
     plugins: [gridPlugin],
   });
-  const brGrid = edGrid.branch();
+  const brGrid = createBranch(edGrid);
 
   // Parent merges top row (c00.columnSpan=2, remove c01), edits text in surviving cell p11, and edits unrelated grid g1.
   // Branch merges left column (c00.rowSpan=2, remove c10). Disjoint IDs/keys hit canonicalizeRebasedGrids!
@@ -1743,7 +1744,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
     },
     plugins: [gridPlugin],
   });
-  const brGrid2 = edGrid2.branch();
+  const brGrid2 = createBranch(edGrid2);
 
   edGrid2.update((tx) => {
     tx.changes.apply(
@@ -1776,7 +1777,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
     'merged',
     `2-grid strategy:parent must resolve cleanly, got ${twoGridParentRes.status}`
   );
-  const brSide = edGrid2.branch();
+  const brSide = createBranch(edGrid2);
 
   edGrid2.update((tx) => {
     tx.changes.apply(
@@ -1829,7 +1830,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
       count: Number.MAX_SAFE_INTEGER - 1,
     });
   });
-  const brSat2 = edSat.branch();
+  const brSat2 = createBranch(edSat);
 
   edSat.update((tx) => {
     tx.records.patch(counterSet, 'sat-both', { increment: { count: 2 } });
@@ -1847,7 +1848,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
     'conflict',
     'parent-saturated concurrent counter stream must conflict'
   );
-  const satBranchOnly = edSat.branch();
+  const satBranchOnly = createBranch(edSat);
 
   satBranchOnly.update((tx) => {
     tx.records.patch(counterSet, 'sat-branch', { increment: { count: 2 } });
@@ -1873,7 +1874,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
       { children: [{ text: 'second' }], id: 'p2', type: 'p' },
     ],
   });
-  const brNest = edNest.branch();
+  const brNest = createBranch(edNest);
 
   edNest.update((tx) => {
     tx.text.insert('P', { at: { offset: 0, path: [0, 0] } });
@@ -1939,7 +1940,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
     tx.records.put(extSet, 'emptySet', { count: 0, label: 'base' });
     tx.records.put(extSet, 'reent', { count: 10, label: 'base' });
   });
-  const brExt = edExt.branch();
+  const brExt = createBranch(edExt);
 
   edExt.update((tx) => {
     tx.records.patch(extSet, 'big', { set: { label: 'parent' } });
@@ -1979,7 +1980,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
     edRecRe.update((tx) => {
       tx.records.put(extSet, 'c1', { count: 10, label: 'base' });
     });
-    const brRecRe = edRecRe.branch();
+    const brRecRe = createBranch(edRecRe);
 
     edRecRe.update((tx) => {
       tx.nodes.remove({ at: [0] });
@@ -2035,7 +2036,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
   edRecConf.update((tx) => {
     tx.records.put(extSet, 't1', { count: 0, label: 'init' });
   });
-  const brRecConf = edRecConf.branch();
+  const brRecConf = createBranch(edRecConf);
 
   edRecConf.update((tx) => {
     tx.records.patch(extSet, 't1', { set: { label: 'parent-title' } });
@@ -2079,7 +2080,7 @@ const runCuratedChangeAlgebraRelapseGuards = () => {
     tx.records.put(extSet, 's1', { count: 10, label: 'base' });
     tx.records.put(extSet, 'empty2', { count: 0, label: 'base' });
   });
-  const brCp = edCp.branch();
+  const brCp = createBranch(edCp);
   const preMergeCp = brCp.checkpoint();
 
   edCp.update((tx) => {

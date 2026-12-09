@@ -3,6 +3,7 @@
 import { FileTextIcon, PilcrowIcon, ScrollTextIcon, XIcon } from 'lucide-react';
 import {
   type Value,
+  createBranch,
   createEditorView,
   type EditorBranch,
   ElementApi,
@@ -778,7 +779,7 @@ export function useWorkspaceAiDrawerController({
         }
 
         if (confinedTarget) {
-          const branch = confinedTarget.branch();
+          const branch = createBranch(confinedTarget);
           const staged = applyAIEditPatches(branch, edits, {
             access: 'edit',
             authorId: access.agentId,

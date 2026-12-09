@@ -366,39 +366,6 @@ export const exactRunOn = (
     : null;
 };
 
-/**
- * The position of each letter of the run's source in `before` and of the
- * same letter where the run lands in `after`, paired by their order in the
- * run, so a mark change on a carried letter reads as a change to that letter.
- *
- * @internal
- */
-export const carriedLetterPairs = (
-  run: CarriedRun,
-  before: DocumentIndex,
-  after: DocumentIndex
-) => {
-  const lettersAt = (document: DocumentIndex, from: number, length: number) => {
-    const positions: number[] = [];
-    const { offsets, tokens } = document.slice(from, from + length);
-
-    tokens.forEach((token, index) => {
-      if (token.kind !== 'text') return;
-      for (let letter = 0; letter < token.text.length; letter++) {
-        positions.push(from + offsets[index] + letter);
-      }
-    });
-
-    return positions;
-  };
-  const sources = lettersAt(before, run.source, run.length);
-  const targets = lettersAt(after, run.at, run.landed);
-
-  return sources.length === targets.length
-    ? sources.map((from, index) => ({ from, to: targets[index] }))
-    : [];
-};
-
 type Pass = Readonly<{
   after: JsonEditorValue;
   before: JsonEditorValue;

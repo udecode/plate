@@ -77,7 +77,7 @@ export type EditorBranchDiff<V extends Value = Value> = Readonly<{
   parentChanged: boolean;
 }>;
 
-/** Options for `editor.branch(options?)`. */
+/** Options for `createBranch(editor, options?)`. */
 export type EditorBranchOptions<V extends Value = Value> = Readonly<{
   /**
    * Optional starting document snapshot or checkpoint. Defaults to the source

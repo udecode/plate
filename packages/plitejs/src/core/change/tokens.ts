@@ -395,16 +395,6 @@ export const hasMaterializedDocumentSliceTokens = (slice: PreparedTokenSlice) =>
 export const isDeferredPreparedDocumentSlice = (slice: PreparedTokenSlice) =>
   DOCUMENT_SLICE_DEFERRED_VIEWS.has(slice);
 
-/**
- * Returns already-materialized tokens for a `PreparedTokenSlice` without
- * forcing deferred or whole-document materialization.
- *
- * @internal
- */
-export const peekPreparedTokenSliceTokens = (
-  slice: PreparedTokenSlice
-): readonly JsonToken[] | null => DOCUMENT_SLICE_TOKENS.get(slice) ?? null;
-
 const EMPTY_TOKENS: readonly JsonToken[] = Object.freeze([]);
 const EMPTY_OFFSETS: readonly number[] = Object.freeze([]);
 

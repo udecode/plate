@@ -75,37 +75,3 @@ export const preserveSemanticUpdateMethod = <TMethod extends UpdateMethod>(
 
   return wrapped;
 };
-
-/**
- * Copy semantic one-shot command lowering from each function property of
- * `source` onto the matching function property of `wrapped`.
- *
- * @internal
- */
-export const preserveSemanticUpdateGroup = <TGroup extends object>(
-  source: TGroup,
-  wrapped: TGroup
-): TGroup => {
-  if (typeof source === 'function' && typeof wrapped === 'function') {
-    preserveSemanticUpdateMethod(
-      source as unknown as UpdateMethod,
-      wrapped as unknown as UpdateMethod
-    );
-  }
-  for (const key of Object.keys(wrapped) as Array<keyof TGroup>) {
-    const baseMethod = source[key];
-    const wrappedMethod = wrapped[key];
-
-    if (
-      typeof baseMethod === 'function' &&
-      typeof wrappedMethod === 'function'
-    ) {
-      preserveSemanticUpdateMethod(
-        baseMethod as UpdateMethod,
-        wrappedMethod as UpdateMethod
-      );
-    }
-  }
-
-  return Object.freeze(wrapped);
-};

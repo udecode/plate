@@ -121,6 +121,67 @@ type UntypedBaseTx = Readonly<{
   text: UntypedTxGroup;
 }>;
 
+const LENS_TX_ALLOWED_READS = {
+  marks: new Set<string>(),
+  nodes: new Set([
+    'above',
+    'block',
+    'blocks',
+    'children',
+    'elementReadOnly',
+    'entries',
+    'find',
+    'first',
+    'get',
+    'has',
+    'isContent',
+    'isEmpty',
+    'isSelectable',
+    'last',
+    'leaf',
+    'levels',
+    'next',
+    'parent',
+    'path',
+    'previous',
+    'revision',
+    'some',
+    'toArray',
+    'void',
+  ]),
+  points: new Set([
+    'after',
+    'before',
+    'end',
+    'get',
+    'isEdge',
+    'isEnd',
+    'isStart',
+    'isWordEnd',
+    'positions',
+    'start',
+  ]),
+  ranges: new Set(['edges', 'fromEntries', 'get', 'isEmpty', 'unhang']),
+  selection: new Set([
+    'contains',
+    'grid',
+    'intersects',
+    'isAcrossBlocks',
+    'isAtBlockEnd',
+    'isAtBlockStart',
+    'isCollapsed',
+    'isExpanded',
+    'isValid',
+    'isWithinBlock',
+    'nodeMode',
+    'nodes',
+    'ranges',
+    'value',
+  ]),
+  slice: new Set(['get']),
+  text: new Set(['string']),
+} as const;
+
 /**
  * Wrap a view-scoped `EditorUpdateTransaction` with full bidirectional lens
  * coordinate lifting, live projected draft reads, record ACL lifting, subtree
@@ -198,9 +259,11 @@ export const wrapLensTransaction = <V extends Value>(
   };
 
   const wrapReadGroup = <T extends Record<PropertyKey, unknown>>(
+    groupName: keyof typeof LENS_TX_ALLOWED_READS,
     group: T,
     overrides?: Record<PropertyKey, unknown>
   ): T => {
+    const allowedReads = LENS_TX_ALLOWED_READS[groupName];
     const out: Record<PropertyKey, unknown> = {};
 
     for (const key of Object.keys(group)) {
@@ -208,6 +271,15 @@ export const wrapLensTransaction = <V extends Value>(
       const val = group[key];
 
       if (typeof val === 'function') {
+        if (!allowedReads.has(key)) {
+          out[key] = () => {
+            throw new EditorLensError(
+              'confinement-violation',
+              `tx.${groupName}.${key}() is not allowed in a lens transaction.`
+            );
+          };
+          continue;
+        }
         out[key] = (...args: unknown[]) => {
           const result = runInLiveLensReadFrame(() =>
             (val as (...a: unknown[]) => unknown).apply(group, args)
@@ -730,11 +802,13 @@ export const wrapLensTransaction = <V extends Value>(
   // strictly projected without re-entering `withRootRead` (preventing double projection).
   if (Object.hasOwn(baseTx, 'points')) {
     wrapped.points = wrapReadGroup(
+      'points',
       baseTx.points as unknown as Record<PropertyKey, unknown>
     );
   }
   if (Object.hasOwn(baseTx, 'ranges')) {
     wrapped.ranges = wrapReadGroup(
+      'ranges',
       baseTx.ranges as unknown as Record<PropertyKey, unknown>
     );
   }
@@ -1536,6 +1610,7 @@ export const wrapLensTransaction = <V extends Value>(
 
   // `tx.nodes`
   wrapped.nodes = wrapReadGroup(
+    'nodes',
     baseTx.nodes as unknown as Record<PropertyKey, unknown>,
     {
       byId: (id: string) => {
@@ -1944,6 +2019,7 @@ export const wrapLensTransaction = <V extends Value>(
 
   // `tx.text`
   wrapped.text = wrapReadGroup(
+    'text',
     baseTx.text as unknown as Record<PropertyKey, unknown>,
     {
       delete: (options?: { at?: unknown; reverse?: boolean }) => {
@@ -2035,28 +2111,32 @@ export const wrapLensTransaction = <V extends Value>(
     Object.assign(
       (...args: Parameters<typeof baseTx.marks>) =>
         runInLiveLensReadFrame(() => baseTx.marks(...args)),
-      wrapReadGroup(baseTx.marks as unknown as Record<PropertyKey, unknown>, {
-        add: (key: string, value: unknown) => {
-          runMarkOp(() => {
-            rawTx.marks.add(key, value);
-          });
-        },
-        remove: (key: string) => {
-          runMarkOp(() => {
-            rawTx.marks.remove(key);
-          });
-        },
-        set: (marks: Record<string, unknown>) => {
-          runMarkOp(() => {
-            rawTx.marks.set(marks);
-          });
-        },
-        toggle: (key: string, value?: unknown) => {
-          runMarkOp(() => {
-            rawTx.marks.toggle(key, value);
-          });
-        },
-      })
+      wrapReadGroup(
+        'marks',
+        baseTx.marks as unknown as Record<PropertyKey, unknown>,
+        {
+          add: (key: string, value: unknown) => {
+            runMarkOp(() => {
+              rawTx.marks.add(key, value);
+            });
+          },
+          remove: (key: string) => {
+            runMarkOp(() => {
+              rawTx.marks.remove(key);
+            });
+          },
+          set: (marks: Record<string, unknown>) => {
+            runMarkOp(() => {
+              rawTx.marks.set(marks);
+            });
+          },
+          toggle: (key: string, value?: unknown) => {
+            runMarkOp(() => {
+              rawTx.marks.toggle(key, value);
+            });
+          },
+        }
+      )
     )
   );
 
@@ -2115,6 +2195,7 @@ export const wrapLensTransaction = <V extends Value>(
 
   // `tx.slice`
   wrapped.slice = wrapReadGroup(
+    'slice',
     baseTx.slice as unknown as Record<PropertyKey, unknown>,
     {
       delete: (options?: { at?: unknown }) => {
@@ -2154,202 +2235,221 @@ export const wrapLensTransaction = <V extends Value>(
   // `tx.selection`
   wrapped.selection = Object.assign(
     () => mapLiveSelectionForView(liveSnap()),
-    wrapReadGroup(baseTx.selection as unknown as Record<PropertyKey, unknown>, {
-      collapse: (options?: unknown) => {
-        rawTx.selection.collapse(options);
-        clampSelectionIfHidden();
-      },
-      move: (options?: { reverse?: boolean }) => {
-        const beforeSnap = liveSnap();
-        const beforeViewSel = mapLiveSelectionForView(beforeSnap);
+    wrapReadGroup(
+      'selection',
+      baseTx.selection as unknown as Record<PropertyKey, unknown>,
+      {
+        collapse: (options?: unknown) => {
+          rawTx.selection.collapse(options);
+          clampSelectionIfHidden();
+        },
+        move: (options?: { reverse?: boolean }) => {
+          const beforeSnap = liveSnap();
+          const beforeViewSel = mapLiveSelectionForView(beforeSnap);
 
-        if (!beforeViewSel) return;
-        rawTx.selection.move(options);
+          if (!beforeViewSel) return;
+          rawTx.selection.move(options);
 
-        // If canonical move stepped into a hidden block, skip to the next/previous visible block!
-        const afterSnap = liveSnap();
-        const afterLive = canonicalSelection();
-        const afterRoot = canonicalSelectionRoot();
+          // If canonical move stepped into a hidden block, skip to the next/previous visible block!
+          const afterSnap = liveSnap();
+          const afterLive = canonicalSelection();
+          const afterRoot = canonicalSelectionRoot();
 
-        if (!afterLive || afterRoot !== viewRoot) return;
-        if (session.mapSelectionToView(afterLive, afterRoot, afterSnap)) return;
+          if (!afterLive || afterRoot !== viewRoot) return;
+          if (session.mapSelectionToView(afterLive, afterRoot, afterSnap)) {
+            return;
+          }
 
-        const mapping = afterSnap.rootMappings.get(viewRoot);
+          const mapping = afterSnap.rootMappings.get(viewRoot);
 
-        if (!mapping || !SelectionApi.isText(beforeViewSel)) {
-          baseTx.selection.set(null);
-          return;
-        }
+          if (!mapping || !SelectionApi.isText(beforeViewSel)) {
+            baseTx.selection.set(null);
+            return;
+          }
 
-        const reverse = Boolean(options?.reverse);
-        const curViewIdx = getDefined(beforeViewSel.focus.path[0]);
-        const nextViewIdx = reverse ? curViewIdx - 1 : curViewIdx + 1;
+          const reverse = Boolean(options?.reverse);
+          const curViewIdx = getDefined(beforeViewSel.focus.path[0]);
+          const nextViewIdx = reverse ? curViewIdx - 1 : curViewIdx + 1;
 
-        if (nextViewIdx < 0 || nextViewIdx >= mapping.viewToCanonical.length) {
-          // Stay at boundary of visible view
-          const stayed = session.liftSelectionTarget(
-            beforeViewSel,
-            viewRoot,
-            beforeSnap
+          if (
+            nextViewIdx < 0 ||
+            nextViewIdx >= mapping.viewToCanonical.length
+          ) {
+            // Stay at boundary of visible view
+            const stayed = session.liftSelectionTarget(
+              beforeViewSel,
+              viewRoot,
+              beforeSnap
+            );
+
+            baseTx.selection.set(stayed);
+            return;
+          }
+
+          const targetCanonicalIdx = getDefined(
+            mapping.viewToCanonical[nextViewIdx]
           );
-
-          baseTx.selection.set(stayed);
-          return;
-        }
-
-        const targetCanonicalIdx = getDefined(
-          mapping.viewToCanonical[nextViewIdx]
-        );
-        const targetBlock = getDefined(
-          mapping.canonicalChildren[targetCanonicalIdx]
-        );
-        const targetBlockPath: Path = [...mapping.basePath, targetCanonicalIdx];
-        const landed = reverse
-          ? (() => {
-              const index = DocumentIndex.fromValue(
-                viewRoot === MAIN_ROOT_KEY
-                  ? afterSnap.baseDoc.children
-                  : (readNamedRootChildren(afterSnap.baseDoc.roots, viewRoot) ??
-                      [])
-              );
-              const end = index.node(targetBlockPath);
-
-              if (!end) return null;
-              // Last text leaf in targetBlock
-              const p: number[] = [...targetBlockPath];
-              let cur: Descendant = targetBlock;
-
-              while (ElementApi.isElement(cur) && cur.children.length > 0) {
-                const lastIdx = cur.children.length - 1;
-
-                p.push(lastIdx);
-                cur = getDefined(cur.children[lastIdx]);
-              }
-
-              return TextApi.isText(cur)
-                ? { offset: cur.text.length, path: p }
-                : null;
-            })()
-          : (() => {
-              const p: number[] = [...targetBlockPath];
-              let cur: Descendant = targetBlock;
-
-              while (ElementApi.isElement(cur) && cur.children.length > 0) {
-                p.push(0);
-                cur = getDefined(cur.children[0]);
-              }
-
-              return TextApi.isText(cur) ? { offset: 0, path: p } : null;
-            })();
-
-        if (landed) {
-          const point: Point =
-            viewRoot === MAIN_ROOT_KEY ? landed : { ...landed, root: viewRoot };
-
-          baseTx.selection.set({ anchor: point, focus: point });
-        }
-      },
-      set: (target: EditorSelectionTarget | null) => {
-        if (target == null) {
-          baseTx.selection.set(null);
-          return;
-        }
-        const snap = liveSnap();
-        const lifted = session.liftSelectionTarget(target, viewRoot, snap);
-
-        if (!lifted) {
-          throw new EditorLensError(
-            'hidden-target',
-            'Cannot set selection to a target outside this lens.'
+          const targetBlock = getDefined(
+            mapping.canonicalChildren[targetCanonicalIdx]
           );
-        }
-        baseTx.selection.set(lifted);
-      },
-      setNodes: (targets: readonly NodeTarget[], options?: unknown) => {
-        const snap = liveSnap();
-        const liftedTargets = targets.map((t) => {
-          const viewPath = session.resolveVisibleNodePath(t, viewRoot, snap);
+          const targetBlockPath: Path = [
+            ...mapping.basePath,
+            targetCanonicalIdx,
+          ];
+          const landed = reverse
+            ? (() => {
+                const index = DocumentIndex.fromValue(
+                  viewRoot === MAIN_ROOT_KEY
+                    ? afterSnap.baseDoc.children
+                    : (readNamedRootChildren(
+                        afterSnap.baseDoc.roots,
+                        viewRoot
+                      ) ?? [])
+                );
+                const end = index.node(targetBlockPath);
 
-          return session.liftViewPath(viewPath, 'existing', viewRoot, snap);
-        });
+                if (!end) return null;
+                // Last text leaf in targetBlock
+                const p: number[] = [...targetBlockPath];
+                let cur: Descendant = targetBlock;
 
-        rawTx.selection.setNodes(liftedTargets, options);
-      },
-      setPoint: (props: unknown, options?: unknown) => {
-        const snap = liveSnap();
-        const propsObj =
-          typeof props === 'object' && props !== null
-            ? (props as Partial<Point>)
-            : undefined;
+                while (ElementApi.isElement(cur) && cur.children.length > 0) {
+                  const lastIdx = cur.children.length - 1;
 
-        if (
-          propsObj?.root !== undefined &&
-          !session.isRootAllowedInSnapshot(toInternalRoot(propsObj.root), snap)
-        ) {
-          throw new EditorLensError(
-            'hidden-target',
-            `Cannot set selection point in hidden root "${propsObj.root}".`
-          );
-        }
-
-        const activeViewSel = mapLiveSelectionForView(snap);
-
-        if (!activeViewSel || !SelectionApi.isText(activeViewSel)) {
-          return;
-        }
-
-        const rawEdge =
-          typeof options === 'object' &&
-          options !== null &&
-          'edge' in options &&
-          typeof (options as { edge?: unknown }).edge === 'string'
-            ? (
-                options as {
-                  edge: 'anchor' | 'both' | 'end' | 'focus' | 'start';
+                  p.push(lastIdx);
+                  cur = getDefined(cur.children[lastIdx]);
                 }
-              ).edge
-            : 'both';
-        const resolvedEdge =
-          rawEdge === 'start'
-            ? RangeApi.isBackward(activeViewSel)
-              ? 'focus'
-              : 'anchor'
-            : rawEdge === 'end'
+
+                return TextApi.isText(cur)
+                  ? { offset: cur.text.length, path: p }
+                  : null;
+              })()
+            : (() => {
+                const p: number[] = [...targetBlockPath];
+                let cur: Descendant = targetBlock;
+
+                while (ElementApi.isElement(cur) && cur.children.length > 0) {
+                  p.push(0);
+                  cur = getDefined(cur.children[0]);
+                }
+
+                return TextApi.isText(cur) ? { offset: 0, path: p } : null;
+              })();
+
+          if (landed) {
+            const point: Point =
+              viewRoot === MAIN_ROOT_KEY
+                ? landed
+                : { ...landed, root: viewRoot };
+
+            baseTx.selection.set({ anchor: point, focus: point });
+          }
+        },
+        set: (target: EditorSelectionTarget | null) => {
+          if (target == null) {
+            baseTx.selection.set(null);
+            return;
+          }
+          const snap = liveSnap();
+          const lifted = session.liftSelectionTarget(target, viewRoot, snap);
+
+          if (!lifted) {
+            throw new EditorLensError(
+              'hidden-target',
+              'Cannot set selection to a target outside this lens.'
+            );
+          }
+          baseTx.selection.set(lifted);
+        },
+        setNodes: (targets: readonly NodeTarget[], options?: unknown) => {
+          const snap = liveSnap();
+          const liftedTargets = targets.map((t) => {
+            const viewPath = session.resolveVisibleNodePath(t, viewRoot, snap);
+
+            return session.liftViewPath(viewPath, 'existing', viewRoot, snap);
+          });
+
+          rawTx.selection.setNodes(liftedTargets, options);
+        },
+        setPoint: (props: unknown, options?: unknown) => {
+          const snap = liveSnap();
+          const propsObj =
+            typeof props === 'object' && props !== null
+              ? (props as Partial<Point>)
+              : undefined;
+
+          if (
+            propsObj?.root !== undefined &&
+            !session.isRootAllowedInSnapshot(
+              toInternalRoot(propsObj.root),
+              snap
+            )
+          ) {
+            throw new EditorLensError(
+              'hidden-target',
+              `Cannot set selection point in hidden root "${propsObj.root}".`
+            );
+          }
+
+          const activeViewSel = mapLiveSelectionForView(snap);
+
+          if (!activeViewSel || !SelectionApi.isText(activeViewSel)) {
+            return;
+          }
+
+          const rawEdge =
+            typeof options === 'object' &&
+            options !== null &&
+            'edge' in options &&
+            typeof (options as { edge?: unknown }).edge === 'string'
+              ? (
+                  options as {
+                    edge: 'anchor' | 'both' | 'end' | 'focus' | 'start';
+                  }
+                ).edge
+              : 'both';
+          const resolvedEdge =
+            rawEdge === 'start'
               ? RangeApi.isBackward(activeViewSel)
-                ? 'anchor'
-                : 'focus'
-              : rawEdge;
+                ? 'focus'
+                : 'anchor'
+              : rawEdge === 'end'
+                ? RangeApi.isBackward(activeViewSel)
+                  ? 'anchor'
+                  : 'focus'
+                : rawEdge;
 
-        const liveCanonSel = canonicalSelection();
-        const canonicalTextSel =
-          liveCanonSel && SelectionApi.isText(liveCanonSel)
-            ? liveCanonSel
-            : null;
-        const liftedAnchor =
-          resolvedEdge === 'both' || resolvedEdge === 'anchor'
-            ? session.liftViewPoint(
-                { ...activeViewSel.anchor, ...propsObj },
-                viewRoot,
-                snap
-              )
-            : (canonicalTextSel?.anchor ??
-              session.liftViewPoint(activeViewSel.anchor, viewRoot, snap));
-        const liftedFocus =
-          resolvedEdge === 'both' || resolvedEdge === 'focus'
-            ? session.liftViewPoint(
-                { ...activeViewSel.focus, ...propsObj },
-                viewRoot,
-                snap
-              )
-            : (canonicalTextSel?.focus ??
-              session.liftViewPoint(activeViewSel.focus, viewRoot, snap));
+          const liveCanonSel = canonicalSelection();
+          const canonicalTextSel =
+            liveCanonSel && SelectionApi.isText(liveCanonSel)
+              ? liveCanonSel
+              : null;
+          const liftedAnchor =
+            resolvedEdge === 'both' || resolvedEdge === 'anchor'
+              ? session.liftViewPoint(
+                  { ...activeViewSel.anchor, ...propsObj },
+                  viewRoot,
+                  snap
+                )
+              : (canonicalTextSel?.anchor ??
+                session.liftViewPoint(activeViewSel.anchor, viewRoot, snap));
+          const liftedFocus =
+            resolvedEdge === 'both' || resolvedEdge === 'focus'
+              ? session.liftViewPoint(
+                  { ...activeViewSel.focus, ...propsObj },
+                  viewRoot,
+                  snap
+                )
+              : (canonicalTextSel?.focus ??
+                session.liftViewPoint(activeViewSel.focus, viewRoot, snap));
 
-        baseTx.selection.set({
-          anchor: liftedAnchor,
-          focus: liftedFocus,
-        });
-      },
-    })
+          baseTx.selection.set({
+            anchor: liftedAnchor,
+            focus: liftedFocus,
+          });
+        },
+      }
+    )
   );
 
   return Object.freeze(wrapped) as unknown as EditorUpdateTransaction<V>;

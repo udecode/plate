@@ -77,7 +77,7 @@ export {
 export {
   getBranchDynamicPluginInputs,
   registerEditorBranchFactory,
-} from '../core/branch';
+} from '../core/branch-host';
 export { setEditorDefaultAuthor } from '../core/public-state';
 export {
   createAuthoredEditorView,

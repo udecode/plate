@@ -1,3 +1,4 @@
+import { createBranchEditor } from '../create-editor';
 import type {
   EditorBranch,
   EditorBranchCheckpoint,
@@ -19,7 +20,6 @@ import type {
   EditorLifecycleErrorSink,
   PersistedSelection,
   PluginInput,
-  PluginReference,
   Selection,
   Value,
   ValueOf,
@@ -36,6 +36,11 @@ import {
   resolveAuthoredAuthor,
   withAuthoredPreLiftedProposal,
 } from './authored-runtime';
+import {
+  getCustomBranchFactory,
+  markBranchObject,
+  resolveLiveBranchPlugins,
+} from './branch-host';
 import { computeThreeWayBranchMerge } from './branch-merge';
 import {
   bindV4DocumentChange,
@@ -71,7 +76,7 @@ import {
   areProjectedDocsEqual,
   diffProjectedDocuments,
 } from './document-equality';
-import { isDocumentView } from './document-view-read';
+import { getDocumentViewDocument, isDocumentView } from './document-view-read';
 import { getEditorLifetime } from './editor-lifetime';
 import {
   type EditorRuntimeCarrier,
@@ -88,13 +93,12 @@ import {
   type EditorOwnerStore,
   getEditorSessionRecords,
   getOwnerStore,
+  getRegisteredRawViewAuthor,
   peekOwnerStore,
   pruneBranchRefs,
   setBranchAuthor,
 } from './owner-store';
-import { getPluginCompartmentOwner } from './plugin-compartment';
-import { getCompiledEditorSchema, getPluginRegistry } from './plugin-registry';
-import { MAIN_ROOT_KEY } from './public-root';
+import { getCompiledEditorSchema } from './plugin-registry';
 import {
   getEditorDocumentValue,
   hasOpenDraft,
@@ -114,10 +118,7 @@ import {
   withValueRecords,
 } from './record-store';
 import { EditorReadOnlyError, EditorRefusalError } from './refusal';
-import {
-  internedUniquePropertiesOf,
-  schemaSetValuedResolver,
-} from './schema-compiler';
+import { schemaSetValuedResolver } from './schema-compiler';
 import { isBoundToSharedRoom, readSyncActorElementMint } from './shared-room';
 import { getLiveSelection } from './state-view';
 import type { SpeculativeUpdate } from './update-policy';
@@ -138,17 +139,27 @@ type CheckpointRecord = Readonly<{
   selection: Selection;
 }>;
 
-type EditorBranchFactoryInput = Readonly<{
-  initialSelection?: PersistedSelection;
-  initialValue: EditorDocumentValue;
-  id?: string;
-  sourceOwner: Editor;
-  trustedSharedSource?: Editor;
-}>;
+const BRANCH_CHECKPOINTS = new WeakMap<object, CheckpointRecord>();
+let branchIdCounter = 0;
 
-type EditorBranchFactory = (input: EditorBranchFactoryInput) => Editor;
+const flattenBranchPlugins = (
+  inputs: readonly PluginInput[]
+): PluginInput[] => {
+  const flat: PluginInput[] = [];
+  const visit = (item: unknown) => {
+    if (Array.isArray(item)) {
+      for (const child of item) visit(child);
+    } else if (item !== undefined && item !== null) {
+      flat.push(item as PluginInput);
+    }
+  };
 
-type DefaultBranchEditorCreator = (
+  for (const input of inputs) visit(input);
+
+  return flat;
+};
+
+const createDefaultBranchEditor = (
   input: Readonly<{
     id?: string;
     initialSelection?: PersistedSelection;
@@ -158,137 +169,30 @@ type DefaultBranchEditorCreator = (
     plugins?: readonly PluginInput[];
     trustedSharedSource?: Editor;
   }>
-) => Editor;
+): Editor => {
+  const flatPlugins =
+    input.plugins && input.plugins.length > 0
+      ? flattenBranchPlugins(input.plugins)
+      : [];
 
-const BRANCH_CHECKPOINTS = new WeakMap<object, CheckpointRecord>();
-const BRANCH_MARKERS = new WeakSet<object>();
-const CUSTOM_BRANCH_FACTORIES = new WeakMap<Editor, EditorBranchFactory>();
-let defaultBranchEditorCreator: DefaultBranchEditorCreator | null = null;
-let branchIdCounter = 0;
-
-/** @internal */
-export const setDefaultBranchEditorCreator = (
-  creator: DefaultBranchEditorCreator
-): void => {
-  defaultBranchEditorCreator = creator;
-};
-
-/**
- * Register a first-party branch editor factory (used by `platejs` to clone
- * compiled Plate plugins, `userId`, and `PLUGIN_STORES`).
- *
- * @internal
- */
-export const registerEditorBranchFactory = (
-  editor: EditorRuntimeCarrier,
-  factory: EditorBranchFactory
-): void => {
-  CUSTOM_BRANCH_FACTORIES.set(getEditorRuntimeOwner(editor), factory);
-};
-
-const BRANCH_TRUSTED_SOURCES = new WeakMap<Editor, Editor>();
-
-/** @internal */
-export const getBranchTrustedSource = (editor: Editor): Editor | undefined =>
-  BRANCH_TRUSTED_SOURCES.get(getEditorRuntimeOwner(editor));
-
-/**
- * Share the immutable persistent tree and record stores from `source` into `target`
- * when `target` was freshly created from `source`'s current document snapshot.
- *
- * @internal
- */
-export const shareBranchDocumentStore = (
-  source: EditorRuntimeCarrier,
-  target: EditorRuntimeCarrier,
-  targetCompiledSchema?: ReturnType<typeof getCompiledEditorSchema>
-): void => {
-  const sourceOwner = getEditorRuntimeOwner(source);
-  const targetOwner = getEditorRuntimeOwner(target);
-  const sourceStore = getOwnerStore(sourceOwner);
-  const targetStore = getOwnerStore(targetOwner);
-
-  BRANCH_TRUSTED_SOURCES.set(targetOwner, sourceOwner);
-  if (sourceStore.roots) targetStore.roots = sourceStore.roots;
-  if (sourceStore.children) targetStore.children = sourceStore.children;
-  targetStore.currentChildrenRoot = MAIN_ROOT_KEY;
-  targetStore.records = sourceStore.records;
-  targetStore.documentState = sourceStore.documentState
-    ? { ...sourceStore.documentState }
-    : undefined;
-  const resolvedSchema =
-    targetCompiledSchema ?? getCompiledEditorSchema(targetOwner);
-  if (
-    sourceStore.rootDirectory &&
-    sourceStore.rootDirectory.uniqueProperties ===
-      internedUniquePropertiesOf(resolvedSchema)
-  ) {
-    targetStore.rootDirectory = sourceStore.rootDirectory;
-  } else {
-    targetStore.rootDirectory = undefined;
-  }
-  targetStore.snapshotCache.clear();
-};
-
-const resolveLiveBranchPlugins = (
-  parentOwner: Editor,
-  inputs: readonly PluginInput[] | undefined
-): readonly PluginInput[] | undefined => {
-  if (!inputs || inputs.length === 0) return inputs;
-
-  const liveCompartments = new Map<object, PluginReference>();
-
-  for (const record of getPluginRegistry(parentOwner).plugins.values()) {
-    const owner = getPluginCompartmentOwner(record.descriptor);
-
-    if (owner) liveCompartments.set(owner, record.descriptor);
-  }
-
-  if (liveCompartments.size === 0) return inputs;
-
-  const rewrite = (item: unknown): unknown => {
-    if (Array.isArray(item)) return item.map(rewrite);
-    if (item && typeof item === 'object') {
-      const owner = getPluginCompartmentOwner(item as PluginReference);
-
-      if (owner && liveCompartments.has(owner)) {
-        return liveCompartments.get(owner);
-      }
-    }
-
-    return item;
-  };
-
-  return inputs.map((item) => rewrite(item) as PluginInput);
-};
-
-/**
- * Read runtime plugin inputs registered on `source` via `editor.install(...)`,
- * with live `PluginCompartment` descriptors resolved.
- *
- * @internal
- */
-export const getBranchDynamicPluginInputs = (
-  source: EditorRuntimeCarrier
-): readonly PluginInput[] => {
-  const owner = getEditorRuntimeOwner(source);
-
-  return (
-    resolveLiveBranchPlugins(owner, getOwnerStore(owner).branchPluginInputs) ??
-    []
+  return createBranchEditor<Value, readonly PluginInput[]>(
+    {
+      id: input.id,
+      ...(input.initialSelection !== undefined
+        ? { initialSelection: input.initialSelection }
+        : {}),
+      ...(input.trustedSharedSource
+        ? {}
+        : { initialValue: input.initialValue }),
+      ...(input.lifecycleErrorSink !== undefined
+        ? { lifecycleErrorSink: input.lifecycleErrorSink }
+        : {}),
+      ...(input.maxLength !== undefined ? { maxLength: input.maxLength } : {}),
+      ...(flatPlugins.length > 0 ? { plugins: flatPlugins } : {}),
+    },
+    input.trustedSharedSource
   );
 };
-
-/** Runtime type guard identifying a document branch created via `editor.branch()`. */
-export function isEditorBranch<TEditor extends EditorRuntimeCarrier>(
-  value: TEditor
-): value is TEditor & EditorBranchControls<ValueOf<TEditor>>;
-export function isEditorBranch(value: unknown): value is EditorBranch;
-export function isEditorBranch(value: unknown): boolean {
-  return (
-    typeof value === 'object' && value !== null && BRANCH_MARKERS.has(value)
-  );
-}
 
 const registerParentBranchRef = (
   parentStore: EditorOwnerStore,
@@ -584,7 +488,7 @@ const remintChangeForTarget = (
   );
 };
 
-export type CreateBranchContext = Readonly<{
+type CreateBranchContext = Readonly<{
   /** Optional frozen document snapshot when invoked on a `document` view. */
   documentViewSnapshot?: EditorDocumentValue;
   /** Optional view author inherited from the source view. */
@@ -635,12 +539,18 @@ export const runWithInternalBranchMergePolicy = <T>(
   }
 };
 
-export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
+/** Create an isolated, writable copy-on-write branch of an editor or view. */
+export const createBranch = <TEditor extends EditorRuntimeCarrier>(
+  sourceEditor: TEditor,
+  options?: EditorBranchOptions<ValueOf<TEditor>> | EditorBranchOptions
+): EditorBranch<TEditor> => createDocumentBranch(sourceEditor, options);
+
+const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   sourceEditor: TEditor,
   options?: EditorBranchOptions<ValueOf<TEditor>> | EditorBranchOptions,
   context: CreateBranchContext = {}
 ): EditorBranch<TEditor> => {
-  assertClosedOptions(options, ALLOWED_BRANCH_OPTIONS, 'editor.branch()');
+  assertClosedOptions(options, ALLOWED_BRANCH_OPTIONS, 'createBranch()');
 
   const sourceAsEditor: Editor = sourceEditor as unknown as Editor;
   const parentOwner = getEditorRuntimeOwner(sourceAsEditor);
@@ -655,9 +565,15 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   }
 
   const parentStore = getOwnerStore(parentOwner);
+  const documentViewSnapshot =
+    context.documentViewSnapshot ??
+    (getDocumentViewDocument(sourceAsEditor) as
+      | EditorDocumentValue
+      | undefined);
+  const viewAuthor =
+    context.viewAuthor ?? getRegisteredRawViewAuthor(sourceAsEditor);
   const isFromDocumentView =
-    context.documentViewSnapshot !== undefined ||
-    isDocumentView(sourceAsEditor);
+    documentViewSnapshot !== undefined || isDocumentView(sourceAsEditor);
   const sourceLensSession = getViewLensSession(sourceAsEditor);
   const confinementRequired = isProposeOnlyEditor(sourceAsEditor);
 
@@ -673,8 +589,8 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       : (options.at as EditorDocumentValue);
     sourceAsEditor.read.schema.assertDocument(initialDocument);
     detached = true;
-  } else if (context.documentViewSnapshot !== undefined) {
-    initialDocument = context.documentViewSnapshot;
+  } else if (documentViewSnapshot !== undefined) {
+    initialDocument = documentViewSnapshot;
     detached = true;
   } else if (sourceLensSession) {
     initialDocument = sourceLensSession.projectCurrent('stored').document;
@@ -686,7 +602,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
   const branchId =
     options?.id ?? `${parentOwner.id}:branch:${(branchIdCounter += 1)}`;
-  const customFactory = CUSTOM_BRANCH_FACTORIES.get(parentOwner);
+  const customFactory = getCustomBranchFactory(parentOwner);
 
   const inheritedOmitted = parentStore.omittedRequiredRecordFields;
   const isFieldOmittedByLens = (setName: string, fieldKey: string): boolean => {
@@ -719,11 +635,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         trustedSharedSource,
       });
     }
-    if (!defaultBranchEditorCreator) {
-      throw new Error('Default branch editor creator has not been registered.');
-    }
-
-    return defaultBranchEditorCreator({
+    return createDefaultBranchEditor({
       id: branchId,
       initialSelection: options?.selection,
       initialValue: initialDocument,
@@ -742,7 +654,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
     : buildBranch();
 
   const branchAuthor =
-    context.viewAuthor ?? resolveAuthoredAuthor(sourceAsEditor) ?? undefined;
+    viewAuthor ?? resolveAuthoredAuthor(sourceAsEditor) ?? undefined;
 
   if (hasAuthoredRuntime(branchEditor)) {
     setBranchAuthor(branchEditor, branchAuthor ?? branchEditor.id);
@@ -2404,7 +2316,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
     },
   });
 
-  BRANCH_MARKERS.add(branchEditor);
+  markBranchObject(branchEditor);
 
   return branchEditor as unknown as EditorBranch<TEditor>;
 };
@@ -2420,11 +2332,7 @@ export const createDetachedEditorAt = (
   const owner = getEditorRuntimeOwner(source);
   const store = getOwnerStore(owner);
 
-  if (!defaultBranchEditorCreator) {
-    throw new Error('Default branch editor creator has not been registered.');
-  }
-
-  return defaultBranchEditorCreator({
+  return createDefaultBranchEditor({
     id: `${owner.id}:detached`,
     initialValue,
     lifecycleErrorSink: getEditorLifecycleErrorSink(owner),
