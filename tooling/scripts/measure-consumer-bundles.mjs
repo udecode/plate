@@ -40,6 +40,36 @@ const round1 = (value) => Math.round(value * 10) / 10;
 const sha256Short = (data) =>
   createHash('sha256').update(data).digest('hex').slice(0, 16);
 
+const PACKAGE_SOURCE_PATHS = [
+  'packages/plitejs/src',
+  'packages/platejs/src',
+  'packages/plitejs/package.json',
+  'packages/platejs/package.json',
+  'packages/plitejs/tsdown.config.mts',
+  'packages/platejs/tsdown.config.mts',
+];
+
+export function detectDirtyPackageSources(root = REPO_ROOT) {
+  try {
+    const out = execFileSync(
+      'git',
+      ['status', '--porcelain', '--', ...PACKAGE_SOURCE_PATHS],
+      {
+        cwd: root,
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }
+    ).trimEnd();
+    if (!out) return [];
+    return out
+      .split('\n')
+      .map((line) => line.slice(3).trim())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 const readHeadCommit = (root) => {
   try {
     return execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
@@ -606,6 +636,7 @@ export function evaluateShrinkOnlyBudget(
 async function main() {
   const args = process.argv.slice(2);
   const shouldWrite = args.includes('--write');
+  const allowDirty = args.includes('--allow-dirty');
   const shouldCheck = args.includes('--check');
   const asJson = args.includes('--json');
   const packagesOnly = args.includes('--packages-only');
@@ -624,6 +655,16 @@ async function main() {
       'Refusing --write with --from-source: build dist artifacts and run without --from-source to refresh the baseline.'
     );
     process.exit(1);
+  }
+
+  if (shouldWrite && !allowDirty) {
+    const dirtySources = detectDirtyPackageSources(REPO_ROOT);
+    if (dirtySources.length > 0) {
+      console.error(
+        `Refusing --write with uncommitted package sources (commit package edits first so consumer-bundle-metrics.json stamps the real commit, or pass --allow-dirty): ${dirtySources.slice(0, 5).join(', ')}`
+      );
+      process.exit(1);
+    }
   }
 
   const result = await collectConsumerBundleMetrics(REPO_ROOT, {
