@@ -204,15 +204,17 @@ function partitionPaths(root, paths) {
     if (relPath.startsWith('private-apps/')) {
       const segments = relPath.split('/');
       const appDir = `${segments[0]}/${segments[1]}`;
-      const appRelPath = segments.slice(2).join('/');
-      if (PRIVATE_APP_SKIP_SEGMENT_RE.test(appRelPath)) continue;
-      slopTargets.push(relPath);
-      if (PRIVATE_APPS.has(appDir) && appRelPath) {
-        const group = privateAppGroups.get(appDir) ?? [];
-        group.push(appRelPath);
-        privateAppGroups.set(appDir, group);
+      if (PRIVATE_APPS.has(appDir)) {
+        const appRelPath = segments.slice(2).join('/');
+        if (PRIVATE_APP_SKIP_SEGMENT_RE.test(appRelPath)) continue;
+        slopTargets.push(relPath);
+        if (appRelPath) {
+          const group = privateAppGroups.get(appDir) ?? [];
+          group.push(appRelPath);
+          privateAppGroups.set(appDir, group);
+        }
+        continue;
       }
-      continue;
     }
 
     rootFiles.push(filePath);
@@ -381,9 +383,10 @@ function main() {
   let clean = true;
   if (rootFiles.length > 0) {
     run(['ultracite', 'fix', ...rootFiles]);
-    run(['oxfmt', ...rootFiles]);
+    run(['oxfmt', '--disable-nested-config', ...rootFiles]);
     const check = run([
       'oxfmt',
+      '--disable-nested-config',
       '--check',
       '--no-error-on-unmatched-pattern',
       ...rootFiles,
@@ -403,7 +406,10 @@ function main() {
       process.exit(2);
     }
     const rootLinted = Number(count);
-    linted += rootLinted;
+    const fmtCountMatch = check.output.match(/on (\d+) files? using/u)?.[1];
+    const rootFormatted =
+      fmtCountMatch === undefined ? 0 : Number(fmtCountMatch);
+    linted += Math.max(rootLinted, rootFormatted);
     if (check.status !== 0 || (rootLinted > 0 && typed.status !== 0)) {
       clean = false;
     }
