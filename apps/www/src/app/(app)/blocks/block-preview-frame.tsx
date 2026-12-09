@@ -23,6 +23,11 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 import {
+  BLOCK_FRAME_HEIGHT_CLASSES,
+  BLOCK_FRAME_HEIGHT_PX,
+  resolveBlockPreviewHeightTier,
+} from '@/lib/block-frame-height';
+import {
   getRegistryClipboardInstallCommand,
   getRegistryInstallCommand,
 } from '@/lib/registry-install';
@@ -105,16 +110,13 @@ type SourceState =
 const SOURCE_TIMEOUT_MS = 15_000;
 const PREVIEW_TIMEOUT_MS = 12_000;
 
-const CANVAS_HEIGHTS = {
-  default: 'h-[520px] md:h-[640px]',
-  tall: 'h-[660px] md:h-[780px]',
-} as const;
-
 export function BlockPreviewFrame({
   block,
+  iframeHeight,
   locale,
 }: {
   block: Block;
+  iframeHeight?: number;
   locale: 'cn' | 'en';
 }) {
   const copy = COPY[locale];
@@ -129,7 +131,11 @@ export function BlockPreviewFrame({
   const canvasRef = React.useRef<HTMLDivElement>(null);
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const previewHref = `/blocks/${block.slug}`;
-  const canvasHeight = CANVAS_HEIGHTS[block.previewHeight ?? 'default'];
+  const heightTier = resolveBlockPreviewHeightTier(
+    block.previewHeight,
+    iframeHeight
+  );
+  const canvasHeight = BLOCK_FRAME_HEIGHT_CLASSES[heightTier];
 
   // Mount the iframe once it nears the viewport and keep it mounted, so tab
   // switches only pay for the frames a reader scrolls to.
@@ -172,6 +178,8 @@ export function BlockPreviewFrame({
     <section
       aria-label={block.title}
       className="flex min-w-0 scroll-mt-40 flex-col gap-3 md:scroll-mt-32"
+      data-frame-height={BLOCK_FRAME_HEIGHT_PX[heightTier].desktop}
+      data-height-tier={heightTier}
       data-slot="block-preview-frame"
       id={block.slug}
     >

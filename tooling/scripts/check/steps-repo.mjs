@@ -409,9 +409,14 @@ export const steps = [
     run: 'node tooling/scripts/check-demo-craft.mjs --check',
     fix: 'node tooling/scripts/check-demo-craft.mjs',
     invariant:
-      'Registry demos tell a product story without QA-harness controls, synthetic copy, visible JSON dumps, or >300-line bloat.',
+      'Registry and preview demos tell a product story without QA-harness controls, synthetic copy, visible JSON dumps, >300-line bloat, ignored iframeHeight metadata, or hardcoded heights exceeding their /blocks frame.',
     affected: touches(
       'apps/www/src/registry/examples/',
+      'apps/www/src/previews/',
+      'apps/www/src/app/(app)/blocks/blocks-catalog.ts',
+      'apps/www/src/app/(app)/blocks/block-preview-frame.tsx',
+      'apps/www/src/lib/block-frame-height.ts',
+      'apps/www/src/registry/registry-examples.ts',
       'tooling/scripts/check-demo-craft.mjs',
       'tooling/scripts/check-demo-craft-baseline.json',
       'tooling/scripts/finding-baseline.mjs'

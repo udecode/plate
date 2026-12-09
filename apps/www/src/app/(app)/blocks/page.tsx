@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { siteConfig } from '@/config/site';
+import { getBlockIframeHeights } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
 
 import { BLOCKS } from './blocks-catalog';
@@ -29,5 +30,9 @@ export const metadata: Metadata = {
 };
 
 export default function BlocksPage() {
-  return <BlocksGallery locale="en" />;
+  const iframeHeights = getBlockIframeHeights(
+    BLOCKS.map((block) => block.slug)
+  );
+
+  return <BlocksGallery iframeHeights={iframeHeights} locale="en" />;
 }

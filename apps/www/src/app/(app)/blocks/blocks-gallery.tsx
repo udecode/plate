@@ -140,7 +140,13 @@ function getRailOverflow(rail: HTMLElement): RailOverflow {
   return right ? 'right' : 'none';
 }
 
-export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
+export function BlocksGallery({
+  iframeHeights,
+  locale,
+}: {
+  iframeHeights?: Readonly<Record<string, number>>;
+  locale: BlocksLocale;
+}) {
   const copy = COPY[locale];
   const [tab, setTab] = React.useState<BlockTab>('featured');
   const [hashTarget, setHashTarget] = React.useState<HashTarget | null>(null);
@@ -390,6 +396,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
         >
           {filtering ? (
             <FilteredBlocks
+              iframeHeights={iframeHeights}
               locale={locale}
               query={filterQuery}
               onClear={clearQuery}
@@ -411,6 +418,7 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
           ) : (
             <BlockList
               key={tab}
+              iframeHeights={iframeHeights}
               locale={locale}
               tab={tab}
               targetSlug={hashTarget?.slug}
@@ -423,10 +431,12 @@ export function BlocksGallery({ locale }: { locale: BlocksLocale }) {
 }
 
 function FilteredBlocks({
+  iframeHeights,
   locale,
   query,
   onClear,
 }: {
+  iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
   query: string;
   onClear: () => void;
@@ -481,7 +491,12 @@ function FilteredBlocks({
       </div>
       <div className="flex flex-col gap-14 md:gap-16">
         {blocks.map((block) => (
-          <BlockPreviewFrame key={block.slug} block={block} locale={locale} />
+          <BlockPreviewFrame
+            key={block.slug}
+            block={block}
+            iframeHeight={iframeHeights?.[block.slug]}
+            locale={locale}
+          />
         ))}
       </div>
     </div>
@@ -489,10 +504,12 @@ function FilteredBlocks({
 }
 
 function BlockList({
+  iframeHeights,
   locale,
   tab,
   targetSlug,
 }: {
+  iframeHeights?: Readonly<Record<string, number>>;
   locale: BlocksLocale;
   tab: BlockTab;
   targetSlug?: string;
@@ -510,7 +527,12 @@ function BlockList({
   return (
     <div className="flex flex-col gap-14 md:gap-16">
       {blocks.slice(0, visible).map((block) => (
-        <BlockPreviewFrame key={block.slug} block={block} locale={locale} />
+        <BlockPreviewFrame
+          key={block.slug}
+          block={block}
+          iframeHeight={iframeHeights?.[block.slug]}
+          locale={locale}
+        />
       ))}
       {hidden > 0 && (
         <Button

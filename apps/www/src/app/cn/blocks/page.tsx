@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { BLOCKS } from '@/app/(app)/blocks/blocks-catalog';
 import { BlocksGallery } from '@/app/(app)/blocks/blocks-gallery';
 import { siteConfig } from '@/config/site';
+import { getBlockIframeHeights } from '@/lib/blocks';
 import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = '区块';
@@ -28,5 +29,9 @@ export const metadata: Metadata = {
 };
 
 export default function CNBlocksPage() {
-  return <BlocksGallery locale="cn" />;
+  const iframeHeights = getBlockIframeHeights(
+    BLOCKS.map((block) => block.slug)
+  );
+
+  return <BlocksGallery iframeHeights={iframeHeights} locale="cn" />;
 }

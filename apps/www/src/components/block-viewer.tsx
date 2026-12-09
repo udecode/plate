@@ -27,6 +27,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { siteConfig } from '@/config/site';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import { BLOCK_FRAME_HEIGHT_PX } from '@/lib/block-frame-height';
 import {
   getRegistryClipboardInstallCommand,
   getRegistryInstallCommand,
@@ -261,7 +262,7 @@ export function BlockViewerProvider({
         className="group/block-view-wrapper flex min-w-0 flex-col items-stretch gap-4"
         style={
           {
-            '--height': `${item.meta?.iframeHeight ?? 650}px`,
+            '--height': `${item.meta?.iframeHeight ?? BLOCK_FRAME_HEIGHT_PX.default.desktop}px`,
           } as React.CSSProperties
         }
         data-view={view}

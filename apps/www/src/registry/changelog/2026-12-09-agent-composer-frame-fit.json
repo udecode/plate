@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-agent-composer-frame-fit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-agent-composer-frame-fit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Tighten Agent Composer demo chrome to fit the 760px /blocks frame",
+  "targets": [
+    {
+      "name": "agent-composer-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-composer-demo.tsx",
+        "apps/www/src/registry/examples/values/agent-composer-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-agent-composer-tighten-demo-chrome-fit-00583603",
+      "kind": "fix",
+      "summary": "Tighten Agent Composer demo chrome to fit the 760px /blocks frame",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-composer-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-agent-composer-frame-fit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

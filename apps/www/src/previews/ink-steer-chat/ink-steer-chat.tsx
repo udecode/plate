@@ -925,7 +925,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div
-          className="mx-auto flex max-w-2xl flex-col gap-4 px-3 py-4 sm:px-5"
+          className="mx-auto flex max-w-2xl flex-col gap-3 px-3 py-3 sm:px-5"
           ref={streamRef}
         >
           <Message align="end">
@@ -989,13 +989,13 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       </div>
 
       <form
-        className="shrink-0 border-t bg-background/95 px-3 py-2.5 backdrop-blur-xs sm:px-5"
+        className="shrink-0 border-t bg-background/95 px-3 py-2 backdrop-blur-xs sm:px-5"
         onSubmit={(event) => {
           event.preventDefault();
           void steer();
         }}
       >
-        <div className="mx-auto flex max-w-2xl flex-col gap-2">
+        <div className="mx-auto flex max-w-2xl flex-col gap-1.5">
           {failure && (
             <p className="text-xs text-destructive" role="status">
               {failure}
@@ -1024,17 +1024,20 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
               </button>
             </div>
           )}
-          <InputGroup>
+          <InputGroup className="h-auto items-end rounded-xl">
             <PromptEditor
               aria-label="Steer note"
-              className="max-h-28 overflow-y-auto p-3 text-sm"
+              className="max-h-24 min-h-10 overflow-y-auto py-2.5 pr-2 pl-3 text-sm"
               placeholder="Add a steer note, or tap Steer..."
               value={note}
               onChange={setNote}
             />
-            <InputGroupAddon align="block-end">
+            <InputGroupAddon
+              align="inline-end"
+              className="self-end py-1.5 pr-1.5"
+            >
               <InputGroupButton
-                className="ml-auto h-8 gap-1 rounded-full px-3.5"
+                className="h-7 gap-1 rounded-full px-3"
                 data-slot="ink-steer-submit"
                 disabled={!canSteer}
                 size="sm"

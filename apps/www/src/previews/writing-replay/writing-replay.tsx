@@ -751,7 +751,7 @@ export function WritingReplayPlayer({
       data-slot="writing-replay"
     >
       {/* Top workspace header */}
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 py-2 backdrop-blur-xs">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 py-1.5 backdrop-blur-xs">
         <div
           aria-label="Replay workspace mode"
           className="inline-flex items-center rounded-lg border bg-muted/50 p-0.5"
@@ -889,12 +889,12 @@ export function WritingReplayPlayer({
       {/* Authorship breakdown strip + interactive origin filters */}
       <section
         aria-label="Authorship breakdown"
-        className="shrink-0 space-y-2 border-b bg-card/60 px-3 py-2"
+        className="shrink-0 space-y-1.5 border-b bg-card/60 px-3 py-1.5"
         data-slot="writing-replay-breakdown"
       >
         <div
           aria-hidden="true"
-          className="flex h-2 w-full overflow-hidden rounded-full bg-muted"
+          className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted"
         >
           <div
             className="bg-emerald-500 transition-[width] duration-200 dark:bg-emerald-400"
@@ -1066,7 +1066,7 @@ export function WritingReplayPlayer({
 
       {/* Tactile timeline heat-strip scrubber & playback controls */}
       <footer
-        className="shrink-0 space-y-2 border-t bg-background px-3 py-2.5"
+        className="shrink-0 space-y-1.5 border-t bg-background px-3 py-2"
         data-slot="writing-replay-timeline"
       >
         <div
@@ -1079,7 +1079,7 @@ export function WritingReplayPlayer({
               ? `Frame ${clampedIndex + 1} of ${events.length}: ${activeEvent.summary}`
               : undefined
           }
-          className="relative flex h-11 w-full cursor-ew-resize touch-none items-end gap-[3px] rounded-lg border bg-muted/35 px-2.5 pt-2 pb-1.5 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          className="relative flex h-9 w-full cursor-ew-resize touch-none items-end gap-[3px] rounded-lg border bg-muted/35 px-2.5 pt-1.5 pb-1 select-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
           data-slot="writing-replay-scrubber"
           onKeyDown={handleScrubberKeyDown}
           onPointerDown={handleScrubberPointerDown}

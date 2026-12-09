@@ -132,7 +132,7 @@ export function AgentComposerDemo() {
   return (
     <div className="mx-auto max-w-3xl p-3 sm:p-4">
       <div
-        className="flex h-[min(640px,calc(100dvh-1.5rem))] min-h-[540px] w-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs"
+        className="flex h-[min(728px,calc(100dvh-1.5rem))] min-h-[480px] w-full flex-col overflow-hidden rounded-xl border bg-card shadow-xs"
         data-slot="agent-composer-demo"
       >
         <header className="flex h-11 shrink-0 items-center gap-2 border-b bg-muted/30 px-3">
@@ -174,7 +174,7 @@ export function AgentComposerDemo() {
         </div>
 
         <form
-          className="flex shrink-0 flex-col gap-2 border-t p-2.5 sm:p-3"
+          className="flex shrink-0 flex-col gap-1.5 border-t p-2 sm:p-2.5"
           onSubmit={send}
         >
           <PromptQueueRail
@@ -207,7 +207,7 @@ export function AgentComposerDemo() {
             {composer.pinned.length > 0 || composer.attachments.length > 0 ? (
               <InputGroupAddon
                 align="block-start"
-                className="flex-wrap gap-1 pb-0"
+                className="flex-wrap gap-1 pt-2 pb-0"
               >
                 <PinnedSkillBar
                   pinned={composer.pinned}
@@ -224,7 +224,7 @@ export function AgentComposerDemo() {
               {...composer.editorProps}
               ref={promptRef}
               aria-label="Message the agent"
-              className="px-3 py-2"
+              className="max-h-32 min-h-10 px-3 py-2"
               commands={COMMANDS}
               markdownReveal
               placeholder="Ask the agent, @ for context, # for refs, $ for skills"
@@ -234,7 +234,7 @@ export function AgentComposerDemo() {
             />
             <InputGroupAddon
               align="block-end"
-              className="flex-col items-stretch gap-2"
+              className="flex-col items-stretch gap-1.5 pt-1 pb-2"
             >
               <PromptSlotStrip
                 activeSlot={composer.activeSlot}

@@ -3,6 +3,7 @@ import {
   PRO_TEMPLATES,
   type ProSliceCategory,
 } from '@/app/(app)/account/account-catalog';
+import type { BlockPreviewHeightTier } from '@/lib/block-frame-height';
 
 export type BlockTier = 'Business' | 'MIT' | 'Pro';
 
@@ -12,8 +13,8 @@ export type Block = {
   category: 'viral' | ProSliceCategory;
   description: string;
   docHref: string;
-  /** `tall` fits demos that stage a phone frame or a full paged document. */
-  previewHeight?: 'tall';
+  /** `compact` fits short widgets; `tall` fits paged docs, phone shells, and dense workbenches. */
+  previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
   slug: string;
   tier: BlockTier;
   title: string;
@@ -64,188 +65,199 @@ const BUSINESS_SLICE_NAMES = new Set([
 
 // Gallery copy per live `/blocks/<slug>` route. Every slug must be a registry
 // example so the iframe route and `/api/registry-source/<slug>` both resolve.
-const SLICE_BLOCK_COPY: Record<string, { description: string; title: string }> =
+const SLICE_BLOCK_COPY: Record<
+  string,
   {
-    'approvals-demo': {
-      description:
-        'Sections lock on sign-off, edits ask for a fresh one, and the agent waits for approval.',
-      title: 'Formal approvals',
-    },
-    'agent-canvas-demo': {
-      description:
-        'Chat beside a three-mode Doc, Board and Budget Table canvas with ink steering and board fairies.',
-      title: 'Agent canvas',
-    },
-    'agent-composer-demo': {
-      description:
-        'A rich prompt editor with live Markdown styling, $ skills, # PR and issue refs, Tab-fill slots and Queue & Steer.',
-      title: 'Agent composer',
-    },
-    'agent-projects-memory-demo': {
-      description:
-        'Switch projects, confirm or forget what the agent remembers, chat in Incognito, and fork a thread from any checkpoint.',
-      title: 'Agent projects & memory',
-    },
-    'board-demo': {
-      description:
-        'A whiteboard with notes, shapes, arrows, frames and pen strokes.',
-      title: 'Board',
-    },
-    'branch-review-inbox-demo': {
-      description:
-        'Review multi-doc agent branch diffs across a folder tree, enforce write-scope limits, run locked-clause-safe find and replace, and merge approved files atomically.',
-      title: 'Branch review inbox',
-    },
-    'doc-audio-demo': {
-      description:
-        'Listen to a document read aloud with synced highlighting, generate a 2-speaker audio overview, and dictate with live voice commands.',
-      title: 'Document audio & voice',
-    },
-    'agent-skills-tasks-demo': {
-      description:
-        'Write reusable agent skills, schedule recurring tasks that land as tracked changes, and approve each tool call before it runs.',
-      title: 'Agent skills, tasks & approvals',
-    },
-    'deep-research-demo': {
-      description:
-        'Run a research plan that drafts a cited brief, where every [1] pill opens the exact quote it was verified against.',
-      title: 'Deep research & verified citations',
-    },
-    'doc-share-demo': {
-      description:
-        'Switch Owner, Editor, Commenter and Viewer roles with suggest-only locks, expiring guest links, comment tasks, named versions and two-doc compare.',
-      title: 'Document share & review',
-    },
-    'supertags-demo': {
-      description:
-        'Attach reusable #supertags with inherited typed properties, edit live .base Table, Board, and Cards views, evaluate bounded /= rollups, and trigger /button workspace actions.',
-      title: 'Workspace supertags & .base',
-    },
-    'workspace-migrator-demo': {
-      description:
-        'Drop a Notion ZIP, Obsidian vault, Logseq graph, Evernote .enex, Confluence dump, or .docx folder to migrate into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
-      title: 'Workspace migrator',
-    },
-    'chat-doc-artifact-demo': {
-      description:
-        'Split-screen AI chat beside co-editable Docs, Plans and Code with tracked diffs and turn rewind.',
-      title: 'Chat doc artifact',
-    },
-    'citations-demo': {
-      description:
-        'Margin sidenotes, cross-references and BibTeX/CSL bibliographies.',
-      title: 'Citations & sidenotes',
-    },
-    'context-chips-demo': {
-      description:
-        'An AI composer with @ context chips, slash commands and a Cmd+K bar.',
-      title: 'Context chips & command bar',
-    },
-    'database-portal-demo': {
-      description:
-        'Role-scoped vendor, approver and conditional intake portals over one live Plate database.',
-      title: 'Database portals',
-    },
-    'deck-demo': {
-      description:
-        'Edit slides inline on a 16:9 stage, restyle with themes or Shuffle, pin review comments, sketch with Ink, run Slide Agent readability fixes, then present with speaker notes.',
-      title: 'Deck',
-    },
-    'discussion-demo': {
-      description:
-        "Review each block's comments and suggestions in the margin.",
-      title: 'Floating discussion',
-    },
-    'document-tabs-demo': {
-      description:
-        'A launch dossier as nested tabs, each with its own page setup and outline.',
-      title: 'Document tabs',
-    },
-    'emailpress-demo': {
-      description:
-        'Write once, preview as inbox email, dark mode, web page or plain text.',
-      title: 'Newsletter & email',
-    },
-    'gitsync-demo': {
-      description:
-        'A living RFC with diff-minimal .md/.mdx patching and pre-PR checks.',
-      title: 'Git/MDX sync',
-    },
-    'guardrails-demo': {
-      description: 'Banned-claim and DLP rules with inline one-click fixes.',
-      title: 'Compliance guardrails',
-    },
-    'ink-demo': {
-      description:
-        'Pen markup over text and media, sent to the document agent in one tap.',
-      title: 'Ink review',
-    },
-    'mcp-app-artifact-demo': {
-      description:
-        'An MCP Apps widget sandboxed inside chat, with scoped chips and a live content-security shield.',
-      title: 'MCP Apps sandbox',
-    },
-    'meeting-to-spec-demo': {
-      description:
-        'Turn shorthand call notes into a tracked spec: bold anchors stay, and wikilinks and backlinks appear.',
-      title: 'Meeting to spec',
-    },
-    'mobile-diff-demo': {
-      description:
-        'Review tracked suggestions on mobile: swipe right to accept, left to reject.',
-      title: 'Swipe-to-accept diff',
-    },
-    'playbook-demo': {
-      description:
-        'Review a counterparty redline against a versioned clause playbook.',
-      title: 'Clause playbook review',
-    },
-    'procedure-demo': {
-      description:
-        'Run a rollback runbook with gated steps, inline fields and an ops agent.',
-      title: 'Procedures',
-    },
-    'records-demo': {
-      description:
-        'A quote workbook that reprices live through XLOOKUP, INDEX/MATCH and PMT.',
-      title: 'Records & calculated ledger',
-    },
-    'reference-demo': {
-      description:
-        'Wikilinks, a rename-safe backlinks panel and hover transclusion.',
-      title: 'References & backlinks',
-    },
-    'row-automations-demo': {
-      description:
-        'Row action buttons with disable rules, status triggers, schedules and scoped update requests.',
-      title: 'Row automations',
-    },
-    'smart-chip-demo': {
-      description:
-        'Live GitHub, Linear, HubSpot and Salesforce chips with per-viewer access and guarded write-back.',
-      title: 'Smart chips',
-    },
-    'synced-block-demo': {
-      description:
-        'Share one launch gate, vote and tracker between two documents.',
-      title: 'Synced blocks',
-    },
-    'agent-starter-demo': {
-      description:
-        'Agent workspace with a rich prompt editor, ask-user cards and live Docs, Board, Ink and Table artifacts.',
-      title: 'Plate Agent starter workspace',
-    },
-    'table-io-demo': {
-      description:
-        'Import CSV, Airtable and formula .xlsx files with primary-key merge diffs and styled workbook export.',
-      title: 'Table import & XLSX export',
-    },
-    'template-demo': {
-      description:
-        'Typed variables, conditional clauses, intake forms and mail-merge.',
-      title: 'Locked templates & intake',
-    },
-  };
+    description: string;
+    previewHeight?: Exclude<BlockPreviewHeightTier, 'default'>;
+    title: string;
+  }
+> = {
+  'approvals-demo': {
+    description:
+      'Sections lock on sign-off, edits ask for a fresh one, and the agent waits for approval.',
+    title: 'Formal approvals',
+  },
+  'agent-canvas-demo': {
+    description:
+      'Chat beside a three-mode Doc, Board and Budget Table canvas with ink steering and board fairies.',
+    title: 'Agent canvas',
+  },
+  'agent-composer-demo': {
+    description:
+      'A rich prompt editor with live Markdown styling, $ skills, # PR and issue refs, Tab-fill slots and Queue & Steer.',
+    title: 'Agent composer',
+  },
+  'agent-projects-memory-demo': {
+    description:
+      'Switch projects, confirm or forget what the agent remembers, chat in Incognito, and fork a thread from any checkpoint.',
+    title: 'Agent projects & memory',
+  },
+  'board-demo': {
+    description:
+      'A whiteboard with notes, shapes, arrows, frames and pen strokes.',
+    title: 'Board',
+  },
+  'branch-review-inbox-demo': {
+    description:
+      'Review multi-doc agent branch diffs across a folder tree, enforce write-scope limits, run locked-clause-safe find and replace, and merge approved files atomically.',
+    previewHeight: 'tall',
+    title: 'Branch review inbox',
+  },
+  'doc-audio-demo': {
+    description:
+      'Listen to a document read aloud with synced highlighting, generate a 2-speaker audio overview, and dictate with live voice commands.',
+    title: 'Document audio & voice',
+  },
+  'agent-skills-tasks-demo': {
+    description:
+      'Write reusable agent skills, schedule recurring tasks that land as tracked changes, and approve each tool call before it runs.',
+    title: 'Agent skills, tasks & approvals',
+  },
+  'deep-research-demo': {
+    description:
+      'Run a research plan that drafts a cited brief, where every [1] pill opens the exact quote it was verified against.',
+    title: 'Deep research & verified citations',
+  },
+  'doc-share-demo': {
+    description:
+      'Switch Owner, Editor, Commenter and Viewer roles with suggest-only locks, expiring guest links, comment tasks, named versions and two-doc compare.',
+    title: 'Document share & review',
+  },
+  'supertags-demo': {
+    description:
+      'Attach reusable #supertags with inherited typed properties, edit live .base Table, Board, and Cards views, evaluate bounded /= rollups, and trigger /button workspace actions.',
+    title: 'Workspace supertags & .base',
+  },
+  'workspace-migrator-demo': {
+    description:
+      'Drop a Notion ZIP, Obsidian vault, Logseq graph, Evernote .enex, Confluence dump, or .docx folder to migrate into clean .md + Records with rewritten [[wikilinks]], Loss & Fidelity Ledger, and CloudSafe quarantine.',
+    title: 'Workspace migrator',
+  },
+  'chat-doc-artifact-demo': {
+    description:
+      'Split-screen AI chat beside co-editable Docs, Plans and Code with tracked diffs and turn rewind.',
+    title: 'Chat doc artifact',
+  },
+  'citations-demo': {
+    description:
+      'Margin sidenotes, cross-references and BibTeX/CSL bibliographies.',
+    title: 'Citations & sidenotes',
+  },
+  'context-chips-demo': {
+    description:
+      'An AI composer with @ context chips, slash commands and a Cmd+K bar.',
+    title: 'Context chips & command bar',
+  },
+  'database-portal-demo': {
+    description:
+      'Role-scoped vendor, approver and conditional intake portals over one live Plate database.',
+    title: 'Database portals',
+  },
+  'deck-demo': {
+    description:
+      'Edit slides inline on a 16:9 stage, restyle with themes or Shuffle, pin review comments, sketch with Ink, run Slide Agent readability fixes, then present with speaker notes.',
+    title: 'Deck',
+  },
+  'discussion-demo': {
+    description: "Review each block's comments and suggestions in the margin.",
+    title: 'Floating discussion',
+  },
+  'document-tabs-demo': {
+    description:
+      'A launch dossier as nested tabs, each with its own page setup and outline.',
+    title: 'Document tabs',
+  },
+  'emailpress-demo': {
+    description:
+      'Write once, preview as inbox email, dark mode, web page or plain text.',
+    previewHeight: 'tall',
+    title: 'Newsletter & email',
+  },
+  'gitsync-demo': {
+    description:
+      'A living RFC with diff-minimal .md/.mdx patching and pre-PR checks.',
+    title: 'Git/MDX sync',
+  },
+  'guardrails-demo': {
+    description: 'Banned-claim and DLP rules with inline one-click fixes.',
+    title: 'Compliance guardrails',
+  },
+  'ink-demo': {
+    description:
+      'Pen markup over text and media, sent to the document agent in one tap.',
+    title: 'Ink review',
+  },
+  'mcp-app-artifact-demo': {
+    description:
+      'An MCP Apps widget sandboxed inside chat, with scoped chips and a live content-security shield.',
+    title: 'MCP Apps sandbox',
+  },
+  'meeting-to-spec-demo': {
+    description:
+      'Turn shorthand call notes into a tracked spec: bold anchors stay, and wikilinks and backlinks appear.',
+    title: 'Meeting to spec',
+  },
+  'mobile-diff-demo': {
+    description:
+      'Review tracked suggestions on mobile: swipe right to accept, left to reject.',
+    title: 'Swipe-to-accept diff',
+  },
+  'playbook-demo': {
+    description:
+      'Review a counterparty redline against a versioned clause playbook.',
+    previewHeight: 'tall',
+    title: 'Clause playbook review',
+  },
+  'procedure-demo': {
+    description:
+      'Run a rollback runbook with gated steps, inline fields and an ops agent.',
+    title: 'Procedures',
+  },
+  'records-demo': {
+    description:
+      'A quote workbook that reprices live through XLOOKUP, INDEX/MATCH and PMT.',
+    previewHeight: 'tall',
+    title: 'Records & calculated ledger',
+  },
+  'reference-demo': {
+    description:
+      'Wikilinks, a rename-safe backlinks panel and hover transclusion.',
+    title: 'References & backlinks',
+  },
+  'row-automations-demo': {
+    description:
+      'Row action buttons with disable rules, status triggers, schedules and scoped update requests.',
+    previewHeight: 'tall',
+    title: 'Row automations',
+  },
+  'smart-chip-demo': {
+    description:
+      'Live GitHub, Linear, HubSpot and Salesforce chips with per-viewer access and guarded write-back.',
+    title: 'Smart chips',
+  },
+  'synced-block-demo': {
+    description:
+      'Share one launch gate, vote and tracker between two documents.',
+    title: 'Synced blocks',
+  },
+  'agent-starter-demo': {
+    description:
+      'Agent workspace with a rich prompt editor, ask-user cards and live Docs, Board, Ink and Table artifacts.',
+    title: 'Plate Agent starter workspace',
+  },
+  'table-io-demo': {
+    description:
+      'Import CSV, Airtable and formula .xlsx files with primary-key merge diffs and styled workbook export.',
+    previewHeight: 'tall',
+    title: 'Table import & XLSX export',
+  },
+  'template-demo': {
+    description:
+      'Typed variables, conditional clauses, intake forms and mail-merge.',
+    title: 'Locked templates & intake',
+  },
+};
 
 // Extra demos a slice ships beside its `demoHref`. They inherit the owning
 // slice's category, docs and tier.
@@ -302,6 +314,7 @@ const VIRAL_BLOCKS = [
     description:
       'Play or scrub a 60-fps spotlight tour that stays locked to live text, a toolbar button and a block while you type or scroll.',
     docHref: '/docs/timeline',
+    previewHeight: 'compact' as const,
     slug: 'timeline-demo',
     title: 'Timeline spotlight tour',
   },
@@ -322,6 +335,7 @@ const VIRAL_BLOCKS = [
     description:
       'Speech bubbles on live carets and emoji bursts from teammate cursors.',
     docHref: '/docs/sync',
+    previewHeight: 'compact' as const,
     slug: 'cursor-chat-demo',
     title: 'Cursor chat & emote burst',
   },
@@ -446,6 +460,7 @@ const MIT_BLOCKS: Block[] = [
     description:
       'Chat composer with @ context chips, Tab inline ghost completion, reply quoting, and Queue & Steer.',
     docHref: '/docs/prompt-editor',
+    previewHeight: 'compact',
     slug: 'prompt-editor-demo',
     tier: 'MIT',
     title: 'Prompt editor',
@@ -482,6 +497,7 @@ const MIT_BLOCKS: Block[] = [
     description:
       'Reactive BYOK AI Autofill columns, multi-source Linked Views, an executive Dashboard, Feed and Map, conditional color rules and monotonic auto-IDs.',
     docHref: '/docs/table',
+    previewHeight: 'tall',
     slug: 'ai-autofill-views-demo',
     tier: 'MIT',
     title: 'AI autofill & linked views',
