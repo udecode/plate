@@ -171,6 +171,7 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/history/plite-history.internal.ts',
   'packages/platejs/src/hyperscript/index.ts',
   'packages/platejs/src/interchange/index.ts',
+  'packages/platejs/src/outline/index.ts',
   'packages/platejs/src/pagination/index.ts',
   'packages/platejs/src/pagination/react/index.ts',
   'packages/platejs/src/pagination/react/PaginationPlugin.tsx',
