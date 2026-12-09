@@ -24,6 +24,9 @@
   "references": [
     {
       "path": "./edge-crypto.json"
+    },
+    {
+      "path": "./edge-zip.json"
     }
   ]
 }

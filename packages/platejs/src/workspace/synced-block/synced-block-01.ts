@@ -16,9 +16,6 @@ export const HARD_MAX_SYNCED_DEPTH = 8;
 /** Constant default max synced components used by the workspace synced block graph, projection, and voting engine. */
 export const DEFAULT_MAX_SYNCED_COMPONENTS = 128;
 
-/** Constant default max synced nodes used by the workspace synced block graph, projection, and voting engine. */
-export const DEFAULT_MAX_SYNCED_NODES = 10_000;
-
 /** Constant max voting options used by the workspace synced block graph, projection, and voting engine. */
 export const MAX_VOTING_OPTIONS = 64;
 
@@ -291,25 +288,6 @@ export type SyncedDocumentLike = Readonly<{
   roots?: Readonly<Record<string, readonly unknown[]>>;
 }>;
 
-/** Structured flatten synced document options contract in the workspace synced block graph, projection, and voting engine. */
-export type FlattenSyncedDocumentOptions = Readonly<{
-  maxDepth?: number;
-  maxTotalNodes?: number;
-  paragraphType?: string;
-  unavailableText?: string;
-}>;
-
-/** Structured flatten synced document result contract in the workspace synced block graph, projection, and voting engine. */
-export type FlattenSyncedDocumentResult = Readonly<{
-  children: ReadonlyArray<Record<string, unknown>>;
-  cyclesDetected: readonly string[];
-  depthExceeded: readonly string[];
-  expandedCount: number;
-  nodeLimitReached: boolean;
-  roots?: Readonly<Record<string, readonly unknown[]>>;
-  unavailableIds: readonly string[];
-}>;
-
 export const PROTOTYPE_KEYS = new Set([
   '__proto__',
   'constructor',
@@ -386,11 +364,6 @@ export function toSyncedRootKey(syncedId: string): SyncedRootKey {
   return `${SYNCED_ROOT_PREFIX}${syncedId}`;
 }
 
-/** Evaluates is synced root key in the workspace synced block graph, projection, and voting engine. */
-export function isSyncedRootKey(rootKey: string): rootKey is SyncedRootKey {
-  return parseSyncedRootKey(rootKey) !== null;
-}
-
 /** Evaluates parse synced root key in the workspace synced block graph, projection, and voting engine. */
 export function parseSyncedRootKey(rootKey: string): string | null {
   if (typeof rootKey !== 'string') return null;
@@ -406,7 +379,7 @@ const pushReverse = (stack: unknown[], items: readonly unknown[]): void => {
   }
 };
 
-export const readSyncedBlockIdFromNode = (
+const readSyncedBlockIdFromNode = (
   node: Record<string, unknown>
 ): string | null => {
   if (node.type !== SYNCED_BLOCK_TYPE) return null;
@@ -498,84 +471,6 @@ export function extractSyncedEdges(stored: unknown): Record<string, string[]> {
     edges[sourceId] = [...refs];
   }
   return edges;
-}
-
-/** Evaluates has synced roots in the workspace synced block graph, projection, and voting engine. */
-export function hasSyncedRoots(persisted: unknown): boolean {
-  const doc = unwrapDocumentTarget(persisted);
-  if (!doc?.roots) return false;
-  return Object.keys(doc.roots).some((key) =>
-    key.startsWith(SYNCED_ROOT_PREFIX)
-  );
-}
-
-/** Evaluates strip synced roots in the workspace synced block graph, projection, and voting engine. */
-export function stripSyncedRoots<T>(persisted: T): T {
-  if (!isPlainObject(persisted)) return persisted;
-
-  const isEnvelope = isPlainObject(persisted.document);
-  const targetDoc = isEnvelope
-    ? (persisted.document as Record<string, unknown>)
-    : persisted;
-  const rawRoots = targetDoc.roots;
-  if (!isPlainObject(rawRoots)) return persisted;
-
-  const kept: Record<string, unknown> = {};
-  let removed = false;
-  let keptCount = 0;
-
-  for (const [key, value] of Object.entries(rawRoots)) {
-    if (key.startsWith(SYNCED_ROOT_PREFIX)) {
-      removed = true;
-    } else {
-      kept[key] = value;
-      keptCount += 1;
-    }
-  }
-
-  if (!removed) return persisted;
-
-  const { roots: _omitted, ...restDoc } = targetDoc;
-  const nextDoc = keptCount > 0 ? { ...restDoc, roots: kept } : restDoc;
-
-  if (isEnvelope) {
-    return { ...persisted, document: nextDoc };
-  }
-  return nextDoc as T;
-}
-
-/** Evaluates inject synced roots in the workspace synced block graph, projection, and voting engine. */
-export function injectSyncedRoots<T>(
-  persisted: T,
-  rows: ReadonlyMap<string, readonly unknown[]>
-): T {
-  if (!isPlainObject(persisted) || rows.size === 0) return persisted;
-
-  const ids = extractSyncedBlockIds(persisted);
-  if (ids.length === 0) return persisted;
-
-  const isEnvelope = isPlainObject(persisted.document);
-  const targetDoc = isEnvelope
-    ? (persisted.document as Record<string, unknown>)
-    : persisted;
-  const existingRoots = isPlainObject(targetDoc.roots) ? targetDoc.roots : {};
-
-  let injected: Record<string, unknown> | undefined;
-
-  for (const id of ids) {
-    const content = rows.get(id);
-    if (content === undefined) continue;
-    injected ??= { ...existingRoots };
-    injected[toSyncedRootKey(id)] = content;
-  }
-
-  if (!injected) return persisted;
-
-  const nextDoc = { ...targetDoc, roots: injected };
-  if (isEnvelope) {
-    return { ...persisted, document: nextDoc };
-  }
-  return nextDoc as T;
 }
 
 /** Evaluates extract synced subgraph in the workspace synced block graph, projection, and voting engine. */

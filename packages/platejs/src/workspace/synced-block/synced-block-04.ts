@@ -1,98 +1,16 @@
 import {
-  SYNCED_BLOCK_TYPE,
   SYNCED_COMPONENT_STATE_TYPE,
-  type SyncedDocumentLike,
   clampInt,
   isPlainObject,
   unwrapDocumentTarget,
 } from './synced-block-01';
-import {
-  type FindUnlinkedMentionsOptions,
-  type RenderSyncedMarkdownOptions,
-  type RenderSyncedMarkdownResult,
-  type SemanticMentionScore,
-  type UnlinkedMentionCandidate,
-  type UnlinkedMentionDocument,
-  type UnlinkedMentionTarget,
-  flattenSyncedDocument,
-  isValidSyncedTransclusionScope,
-  serializeInlineMarkdown,
+import type {
+  FindUnlinkedMentionsOptions,
+  SemanticMentionScore,
+  UnlinkedMentionCandidate,
+  UnlinkedMentionDocument,
+  UnlinkedMentionTarget,
 } from './synced-block-03';
-
-const serializeBlockMarkdown = (node: Record<string, unknown>): string => {
-  const type = typeof node.type === 'string' ? node.type : 'paragraph';
-  const children = Array.isArray(node.children) ? node.children : [];
-
-  if (type === 'heading' && typeof node.level === 'number') {
-    const level = clampInt(node.level, 1, 6);
-    return `${'#'.repeat(level)} ${serializeInlineMarkdown(children)}`;
-  }
-  if (/^h[1-6]$/.test(type)) {
-    const level = Number(type.slice(1));
-    return `${'#'.repeat(level)} ${serializeInlineMarkdown(children)}`;
-  }
-  if (type === 'blockquote') {
-    const text = serializeInlineMarkdown(children);
-    return text
-      .split('\n')
-      .map((line) => `> ${line}`)
-      .join('\n');
-  }
-  if (type === 'code_block' || type === 'codeBlock') {
-    const lang = typeof node.lang === 'string' ? node.lang : '';
-    const body = children
-      .map((line) =>
-        isPlainObject(line) && Array.isArray(line.children)
-          ? serializeInlineMarkdown(line.children)
-          : isPlainObject(line) && typeof line.text === 'string'
-            ? line.text
-            : ''
-      )
-      .join('\n');
-    return `\`\`\`${lang}\n${body}\n\`\`\``;
-  }
-  return serializeInlineMarkdown(children);
-};
-
-/** Evaluates render synced document markdown in the workspace synced block graph, projection, and voting engine. */
-export function renderSyncedDocumentMarkdown(
-  document: SyncedDocumentLike,
-  resolveRoot: (syncedId: string) => readonly unknown[] | null | undefined,
-  options?: RenderSyncedMarkdownOptions
-): RenderSyncedMarkdownResult {
-  const flat = flattenSyncedDocument(document, resolveRoot, options);
-  const lines: string[] = [];
-
-  if (options?.includeAttribution) {
-    for (const raw of document.children) {
-      if (!isPlainObject(raw) || raw.type !== SYNCED_BLOCK_TYPE) continue;
-      const docUrl = typeof raw.docUrl === 'string' ? raw.docUrl : undefined;
-      const scope = isValidSyncedTransclusionScope(raw.transclusionScope)
-        ? raw.transclusionScope
-        : undefined;
-      if (docUrl) {
-        lines.push(
-          `<!-- transclusion: ${docUrl}${scope ? ` scope=${scope}` : ''} -->`
-        );
-      }
-    }
-  }
-
-  for (const block of flat.children) {
-    const serialized = serializeBlockMarkdown(block).trimEnd();
-    if (serialized.length > 0) {
-      lines.push(serialized);
-    }
-  }
-
-  return {
-    cyclesDetected: flat.cyclesDetected,
-    depthExceeded: flat.depthExceeded,
-    expandedCount: flat.expandedCount,
-    markdown: lines.join('\n\n'),
-    unavailableIds: flat.unavailableIds,
-  };
-}
 
 const MENTION_STOPWORDS = new Set([
   'a',

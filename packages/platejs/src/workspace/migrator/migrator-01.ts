@@ -647,15 +647,6 @@ export function md5HexSync(input: string | Uint8Array): string {
   return hex;
 }
 
-const CRC32_TABLE = new Uint32Array(256);
-for (let i = 0; i < 256; i += 1) {
-  let c = i;
-  for (let k = 0; k < 8; k += 1) {
-    c = (c & 1) !== 0 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;
-  }
-  CRC32_TABLE[i] = c >>> 0;
-}
-
 export function stripControlChars(input: string, replacement = ''): string {
   let out = '';
   for (const ch of input) {
@@ -690,14 +681,6 @@ export function hasControlChar(input: string): boolean {
     if (code <= 0x1f || code === 0x7f) return true;
   }
   return false;
-}
-
-export function computeCrc32(bytes: Uint8Array): number {
-  let crc = 0xff_ff_ff_ff;
-  for (const byte of bytes) {
-    crc = CRC32_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  }
-  return (crc ^ 0xff_ff_ff_ff) >>> 0;
 }
 
 export function compareBytewise(a: string, b: string): number {

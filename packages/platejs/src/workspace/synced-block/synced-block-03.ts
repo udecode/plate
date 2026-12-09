@@ -1,15 +1,9 @@
 import {
-  DEFAULT_MAX_SYNCED_DEPTH,
-  DEFAULT_MAX_SYNCED_NODES,
   ENTITY_ID_RE,
-  type FlattenSyncedDocumentOptions,
-  type FlattenSyncedDocumentResult,
-  HARD_MAX_SYNCED_DEPTH,
   MAX_TRACKER_ITEMS,
   PROTOTYPE_KEYS,
   STATUS_ORDER,
   SYNCED_COMPONENT_STATE_TYPE,
-  SYNCED_ROOT_PREFIX,
   type StatusTrackerData,
   type StatusTrackerItem,
   type StatusTrackerMutation,
@@ -21,18 +15,11 @@ import {
   type SyncedComponentRootState,
   type SyncedDocumentLike,
   type VotingTableData,
-  clampInt,
   cloneJsonValue,
   isPlainObject,
   isValidStatus,
-  readSyncedBlockIdFromNode,
-  toSyncedRootKey,
 } from './synced-block-01';
-import {
-  isStatusTrackerData,
-  isVotingTableData,
-  summarizeVotingTable,
-} from './synced-block-02';
+import { isStatusTrackerData, isVotingTableData } from './synced-block-02';
 
 /** Evaluates apply status tracker mutation in the workspace synced block graph, projection, and voting engine. */
 export function applyStatusTrackerMutation(
@@ -315,210 +302,6 @@ export function buildComponentStateRoot(
   ];
 }
 
-const makeParagraph = (
-  paragraphType: string,
-  text: string
-): Record<string, unknown> => ({
-  children: [{ text }],
-  type: paragraphType,
-});
-
-const renderStructuredStateToParagraphs = (
-  state: SyncedComponentRootState,
-  paragraphType: string
-): Array<Record<string, unknown>> => {
-  if (state.componentKind === 'voting_table') {
-    const summary = summarizeVotingTable(state.componentData);
-    const lines: Array<Record<string, unknown>> = [
-      makeParagraph(
-        paragraphType,
-        `${state.componentData.title} (Quorum: ${summary.uniqueVoters.length}/${summary.quorum}${summary.closed ? ', Closed' : ''})`
-      ),
-    ];
-    for (const opt of summary.options) {
-      lines.push(
-        makeParagraph(
-          paragraphType,
-          `- ${opt.label}: ${opt.count} vote${opt.count === 1 ? '' : 's'}${opt.voters.length > 0 ? ` (${opt.voters.join(', ')})` : ''}`
-        )
-      );
-    }
-    return lines;
-  }
-
-  const summary = summarizeStatusTracker(state.componentData);
-  const lines: Array<Record<string, unknown>> = [
-    makeParagraph(
-      paragraphType,
-      `${state.componentData.title} (${summary.completedCount}/${summary.totalItems} completed, ${summary.completionPercent}%)`
-    ),
-  ];
-  for (const item of state.componentData.items) {
-    lines.push(
-      makeParagraph(
-        paragraphType,
-        `- [${item.status}] ${item.title} (${item.owner || 'Unassigned'}${item.dueDate ? `, due ${item.dueDate}` : ''})`
-      )
-    );
-  }
-  return lines;
-};
-
-/** Evaluates flatten synced document in the workspace synced block graph, projection, and voting engine. */
-export function flattenSyncedDocument(
-  document: SyncedDocumentLike,
-  resolveRoot: (syncedId: string) => readonly unknown[] | null | undefined,
-  options?: FlattenSyncedDocumentOptions
-): FlattenSyncedDocumentResult {
-  const maxDepth = clampInt(
-    options?.maxDepth ?? DEFAULT_MAX_SYNCED_DEPTH,
-    0,
-    HARD_MAX_SYNCED_DEPTH
-  );
-  const maxTotalNodes = clampInt(
-    options?.maxTotalNodes ?? DEFAULT_MAX_SYNCED_NODES,
-    1,
-    100_000
-  );
-  const paragraphType = options?.paragraphType ?? 'paragraph';
-  const unavailableText =
-    options?.unavailableText ?? 'Synced component unavailable.';
-
-  const cyclesDetected = new Set<string>();
-  const depthExceeded = new Set<string>();
-  const unavailableIds = new Set<string>();
-  let expandedCount = 0;
-  let emittedNodes = 0;
-  let nodeLimitReached = false;
-
-  const visitNodes = (
-    nodes: readonly unknown[],
-    ancestors: ReadonlySet<string>,
-    depth: number
-  ): Array<Record<string, unknown>> => {
-    const out: Array<Record<string, unknown>> = [];
-
-    for (const rawNode of nodes) {
-      if (emittedNodes >= maxTotalNodes) {
-        nodeLimitReached = true;
-        break;
-      }
-      if (!isPlainObject(rawNode)) continue;
-
-      if (rawNode.type === SYNCED_COMPONENT_STATE_TYPE) {
-        const state = extractComponentStateFromRoot([rawNode]);
-        if (state) {
-          const rendered = renderStructuredStateToParagraphs(
-            state,
-            paragraphType
-          );
-          for (const block of rendered) {
-            if (emittedNodes >= maxTotalNodes) {
-              nodeLimitReached = true;
-              break;
-            }
-            emittedNodes += 1;
-            out.push(block);
-          }
-          continue;
-        }
-      }
-
-      const syncedId = readSyncedBlockIdFromNode(rawNode);
-      if (syncedId !== null) {
-        if (ancestors.has(syncedId)) {
-          cyclesDetected.add(syncedId);
-          emittedNodes += 1;
-          out.push(
-            makeParagraph(
-              paragraphType,
-              `Cycle detected in synced component (${syncedId}).`
-            )
-          );
-          continue;
-        }
-        if (depth > maxDepth) {
-          depthExceeded.add(syncedId);
-          emittedNodes += 1;
-          out.push(
-            makeParagraph(
-              paragraphType,
-              `Synced component depth limit reached (${syncedId}).`
-            )
-          );
-          continue;
-        }
-
-        const resolvedFromCallback = resolveRoot(syncedId);
-        const syncedRootKey = toSyncedRootKey(syncedId);
-        const resolved =
-          resolvedFromCallback === undefined
-            ? document.roots && Object.hasOwn(document.roots, syncedRootKey)
-              ? document.roots[syncedRootKey]
-              : undefined
-            : resolvedFromCallback;
-
-        if (!resolved || !Array.isArray(resolved) || resolved.length === 0) {
-          unavailableIds.add(syncedId);
-          emittedNodes += 1;
-          out.push(makeParagraph(paragraphType, unavailableText));
-          continue;
-        }
-
-        expandedCount += 1;
-        const nextAncestors = new Set(ancestors);
-        nextAncestors.add(syncedId);
-        const expanded = visitNodes(resolved, nextAncestors, depth + 1);
-        out.push(...expanded);
-        continue;
-      }
-
-      emittedNodes += 1;
-      if (Array.isArray(rawNode.children)) {
-        const hasElementChildren = rawNode.children.some(
-          (child) => isPlainObject(child) && typeof child.type === 'string'
-        );
-        if (hasElementChildren) {
-          const nextChildren = visitNodes(rawNode.children, ancestors, depth);
-          out.push({
-            ...cloneJsonValue(rawNode),
-            children: nextChildren.length > 0 ? nextChildren : [{ text: '' }],
-          });
-          continue;
-        }
-      }
-      out.push(cloneJsonValue(rawNode));
-    }
-
-    return out;
-  };
-
-  const flattenedChildren = visitNodes(document.children, new Set(), 0);
-  const keptRoots: Record<string, readonly unknown[]> = {};
-  let keptRootCount = 0;
-
-  if (document.roots) {
-    for (const [key, value] of Object.entries(document.roots)) {
-      if (key.startsWith(SYNCED_ROOT_PREFIX)) continue;
-      keptRoots[key] = cloneJsonValue(value);
-      keptRootCount += 1;
-    }
-  }
-
-  return {
-    children:
-      flattenedChildren.length > 0
-        ? flattenedChildren
-        : [makeParagraph(paragraphType, '')],
-    cyclesDetected: [...cyclesDetected],
-    depthExceeded: [...depthExceeded],
-    expandedCount,
-    nodeLimitReached,
-    ...(keptRootCount > 0 ? { roots: keptRoots } : {}),
-    unavailableIds: [...unavailableIds],
-  };
-}
-
 /** Allowed synced transclusion scope values ('block' | 'document' | 'section') in the workspace synced block graph, projection, and voting engine. */
 export type SyncedTransclusionScope = 'block' | 'document' | 'section';
 
@@ -530,21 +313,6 @@ export type ParsedSyncedDocUrl = Readonly<{
   blockId?: string;
   docId: string;
   root?: string;
-}>;
-
-/** Structured render synced markdown options contract in the workspace synced block graph, projection, and voting engine. */
-export type RenderSyncedMarkdownOptions = FlattenSyncedDocumentOptions &
-  Readonly<{
-    includeAttribution?: boolean;
-  }>;
-
-/** Structured render synced markdown result contract in the workspace synced block graph, projection, and voting engine. */
-export type RenderSyncedMarkdownResult = Readonly<{
-  cyclesDetected: readonly string[];
-  depthExceeded: readonly string[];
-  expandedCount: number;
-  markdown: string;
-  unavailableIds: readonly string[];
 }>;
 
 /** Allowed unlinked mention match kind values ('alias' | 'exact' | 'semantic') in the workspace synced block graph, projection, and voting engine. */
@@ -613,13 +381,6 @@ export function isValidSyncedTransclusionScope(
   return value === 'block' || value === 'section' || value === 'document';
 }
 
-/** Evaluates is valid synced transclusion role in the workspace synced block graph, projection, and voting engine. */
-export function isValidSyncedTransclusionRole(
-  value: unknown
-): value is SyncedTransclusionRole {
-  return value === 'source' || value === 'embed';
-}
-
 /** Evaluates parse synced doc url in the workspace synced block graph, projection, and voting engine. */
 export function parseSyncedDocUrl(raw: string): ParsedSyncedDocUrl | null {
   if (typeof raw !== 'string' || !raw.startsWith('doc://')) return null;
@@ -668,60 +429,3 @@ export function parseSyncedDocUrl(raw: string): ParsedSyncedDocUrl | null {
     ...(root !== undefined ? { root } : {}),
   };
 }
-
-/** Evaluates format synced doc url in the workspace synced block graph, projection, and voting engine. */
-export function formatSyncedDocUrl(input: ParsedSyncedDocUrl): string {
-  if (!DOC_URL_ID_RE.test(input.docId) || PROTOTYPE_KEYS.has(input.docId)) {
-    throw new Error(`Invalid docId "${input.docId}" for doc:// URL`);
-  }
-  let url = `doc://${encodeURIComponent(input.docId)}`;
-  if (input.root !== undefined && input.root.length > 0) {
-    url += `?root=${encodeURIComponent(input.root)}`;
-  }
-  if (input.blockId !== undefined && input.blockId.length > 0) {
-    url += `#${encodeURIComponent(input.blockId)}`;
-  }
-  return url;
-}
-
-export const serializeInlineMarkdown = (nodes: readonly unknown[]): string => {
-  const parts: string[] = [];
-  for (const raw of nodes) {
-    if (!isPlainObject(raw)) continue;
-    if (typeof raw.text === 'string') {
-      let chunk = raw.text;
-      if (chunk.length === 0) continue;
-      if (raw.code === true) {
-        chunk = `\`${chunk.replaceAll('`', '\\`')}\``;
-      } else {
-        if (raw.bold === true) chunk = `**${chunk}**`;
-        if (raw.italic === true) chunk = `*${chunk}*`;
-      }
-      if (typeof raw.url === 'string' && raw.url.length > 0) {
-        chunk = `[${chunk}](${raw.url})`;
-      }
-      parts.push(chunk);
-      continue;
-    }
-    const type = typeof raw.type === 'string' ? raw.type : '';
-    const inner = Array.isArray(raw.children)
-      ? serializeInlineMarkdown(raw.children)
-      : '';
-    if (
-      (type === 'link' || type === 'a') &&
-      typeof raw.url === 'string' &&
-      raw.url.length > 0
-    ) {
-      parts.push(`[${inner || raw.url}](${raw.url})`);
-    } else if (type === 'reference' && typeof raw.ref === 'string') {
-      const label =
-        typeof raw.label === 'string' && raw.label.trim().length > 0
-          ? raw.label.trim()
-          : raw.ref;
-      parts.push(`[${label}](${raw.ref})`);
-    } else if (inner.length > 0) {
-      parts.push(inner);
-    }
-  }
-  return parts.join('');
-};

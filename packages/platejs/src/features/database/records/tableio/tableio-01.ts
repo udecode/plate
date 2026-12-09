@@ -519,18 +519,6 @@ const CP437_HIGH =
 const WINDOWS_1252_80_9F =
   '€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008DŽ\u008F\u0090‘’“”•–—˜™š›œ\u009DžŸ';
 
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let j = 0; j < 8; j++) {
-      c = (c & 1) !== 0 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-  return table;
-})();
-
 export const UTF8_ENCODER = new TextEncoder();
 
 export function nullProto<T>(): Record<string, T> {
@@ -611,14 +599,6 @@ export function resolveTableIoLimits(
       0
     ),
   };
-}
-
-export function crc32(bytes: Uint8Array): number {
-  let c = 0xff_ff_ff_ff;
-  for (const byte of bytes) {
-    c = (CRC32_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8)) >>> 0;
-  }
-  return (c ^ 0xff_ff_ff_ff) >>> 0;
 }
 
 export function decodeCp437(bytes: Uint8Array): string {

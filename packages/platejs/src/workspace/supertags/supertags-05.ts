@@ -7,13 +7,9 @@ import {
   type InlineFormulaValue,
   type PlanSupertagCellPatchInput,
   type PlanSupertagCellPatchResult,
-  SUPERTAG_PROPS_RECORD_KEY,
-  SUPERTAG_PROPS_RECORD_SET,
   type SupertagDocumentRecord,
-  type SupertagPropertyPatch,
   type SupertagScalarValue,
   isForbiddenPropertyKey,
-  isPlainObject,
   normalizePropertyKey,
   normalizeSupertagId,
   normalizeZero,
@@ -88,41 +84,6 @@ export const planSupertagCellPatch = (
       nextValue: input.nextValue,
       previousValue,
       storageTarget: 'record',
-    },
-  };
-};
-
-/** Evaluates apply supertag property patch to document in the workspace supertags schema, migration, and query engine. */
-export const applySupertagPropertyPatchToDocument = (
-  document: unknown,
-  patch: SupertagPropertyPatch
-): unknown => {
-  if (!isPlainObject(document)) return document;
-  const existingRecords = isPlainObject(document.records)
-    ? document.records
-    : {};
-  const existingPropsSet = isPlainObject(
-    existingRecords[SUPERTAG_PROPS_RECORD_SET]
-  )
-    ? existingRecords[SUPERTAG_PROPS_RECORD_SET]
-    : {};
-  const existingPropsRow = isPlainObject(
-    existingPropsSet[SUPERTAG_PROPS_RECORD_KEY]
-  )
-    ? existingPropsSet[SUPERTAG_PROPS_RECORD_KEY]
-    : {};
-
-  return {
-    ...document,
-    records: {
-      ...existingRecords,
-      [SUPERTAG_PROPS_RECORD_SET]: {
-        ...existingPropsSet,
-        [SUPERTAG_PROPS_RECORD_KEY]: {
-          ...existingPropsRow,
-          [patch.field]: patch.nextValue,
-        },
-      },
     },
   };
 };

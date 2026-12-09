@@ -353,6 +353,7 @@ export const entrypointDags = {
         privateDirectory('docx/internal', [
           'authored',
           'core',
+          'edge-zip',
           'page-chrome',
           'pagination',
         ])
@@ -391,9 +392,14 @@ export const entrypointDags = {
         })
       ),
       'database/records': headless(
-        directory('features/database/records', ['edge-crypto'], [], {
-          edgeSafe: true,
-        })
+        directory(
+          'features/database/records',
+          ['edge-crypto', 'edge-zip'],
+          [],
+          {
+            edgeSafe: true,
+          }
+        )
       ),
       'docx-html': client(privateDirectory('docx/html', ['core'])),
       approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
@@ -406,6 +412,9 @@ export const entrypointDags = {
       ),
       'edge-crypto': headless(
         privateDirectory('internal/edge-crypto', [], [], { edgeSafe: true })
+      ),
+      'edge-zip': headless(
+        privateDirectory('internal/edge-zip', [], [], { edgeSafe: true })
       ),
       emailpress: headless(directory('emailpress', [], [], { edgeSafe: true })),
       explainer: headless(directory('explainer', [], [], { edgeSafe: true })),
@@ -586,13 +595,17 @@ export const entrypointDags = {
         directory('workspace/branch-inbox', [], [], { edgeSafe: true })
       ),
       'workspace/document-tabs': headless(
-        directory('workspace/document-tabs', [], [], { edgeSafe: true })
+        directory('workspace/document-tabs', ['edge-zip'], [], {
+          edgeSafe: true,
+        })
       ),
       'workspace/gitsync': headless(
         directory('workspace/gitsync', ['edge-crypto'], [], { edgeSafe: true })
       ),
       'workspace/migrator': headless(
-        directory('workspace/migrator', ['edge-crypto'], [], { edgeSafe: true })
+        directory('workspace/migrator', ['edge-crypto', 'edge-zip'], [], {
+          edgeSafe: true,
+        })
       ),
       'workspace/query': headless(
         directory('workspace/query', [], ['plitejs/workspace/query'])
@@ -688,6 +701,7 @@ export const entrypointDags = {
         'docx-internal',
         'e2ee-vault',
         'edge-crypto',
+        'edge-zip',
         'emailpress',
         'explainer',
         'format-blocks',

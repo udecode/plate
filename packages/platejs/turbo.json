@@ -72,6 +72,7 @@
         "lint:partition:docx-paste",
         "lint:partition:e2ee-vault",
         "lint:partition:edge-crypto",
+        "lint:partition:edge-zip",
         "lint:partition:emailpress",
         "lint:partition:explainer",
         "lint:partition:field",
@@ -574,6 +575,7 @@
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
+        "!src/internal/edge-zip/**",
         "!src/emailpress/**",
         "!src/explainer/**",
         "!src/format-blocks/**",
@@ -783,6 +785,9 @@
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-zip/**",
+        "!test/internal/edge-zip.*",
+        "!test/internal/edge-zip-*",
         "!test/emailpress/**",
         "!test/emailpress.*",
         "!test/emailpress-*",
@@ -1362,6 +1367,18 @@
         "test/internal/edge-crypto/**",
         "test/internal/edge-crypto.*",
         "test/internal/edge-crypto-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:edge-zip": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/internal/edge-zip/**",
+        "test/internal/edge-zip/**",
+        "test/internal/edge-zip.*",
+        "test/internal/edge-zip-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2133,6 +2150,9 @@
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-zip/**",
+        "!test/internal/edge-zip.*",
+        "!test/internal/edge-zip-*",
         "!test/emailpress/**",
         "!test/emailpress.*",
         "!test/emailpress-*",
@@ -3507,6 +3527,7 @@
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
+        "!src/internal/edge-zip/**",
         "!src/emailpress/**",
         "!src/explainer/**",
         "!src/format-blocks/**",
@@ -3679,6 +3700,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-crypto",
+        "source-hash:partition:edge-zip",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -3880,6 +3902,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:authored",
+        "source-hash:partition:edge-zip",
         "source-hash:partition:page-chrome",
         "source-hash:partition:pagination",
         "source-hash:tsconfig"
@@ -3929,6 +3952,19 @@
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/internal/edge-crypto/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-zip": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-zip/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -5155,7 +5191,7 @@
     },
     "source-hash:partition:workspace-document-tabs": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:edge-zip", "source-hash:tsconfig"],
       "inputs": [
         "src/workspace/document-tabs/**",
         "!src/**/*.spec.*",
@@ -5186,6 +5222,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-crypto",
+        "source-hash:partition:edge-zip",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -5359,6 +5396,7 @@
         "test:partition:docx-paste",
         "test:partition:e2ee-vault",
         "test:partition:edge-crypto",
+        "test:partition:edge-zip",
         "test:partition:field",
         "test:partition:field-react",
         "test:partition:find",
@@ -6179,6 +6217,7 @@
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
         "!src/internal/edge-crypto/**",
+        "!src/internal/edge-zip/**",
         "!src/emailpress/**",
         "!src/explainer/**",
         "!src/format-blocks/**",
@@ -6388,6 +6427,9 @@
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-zip/**",
+        "!test/internal/edge-zip.*",
+        "!test/internal/edge-zip-*",
         "!test/emailpress/**",
         "!test/emailpress.*",
         "!test/emailpress-*",
@@ -7222,6 +7264,32 @@
         "test/internal/edge-crypto/**",
         "test/internal/edge-crypto.*",
         "test/internal/edge-crypto-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:edge-zip": {
+      "cache": true,
+      "dependsOn": [
+        "plitejs#source-hash:partition:testing",
+        "source-hash:partition:edge-zip",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/internal/edge-zip/**",
+        "test/internal/edge-zip/**",
+        "test/internal/edge-zip.*",
+        "test/internal/edge-zip-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
@@ -8419,6 +8487,9 @@
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-zip/**",
+        "!test/internal/edge-zip.*",
+        "!test/internal/edge-zip-*",
         "!test/emailpress/**",
         "!test/emailpress.*",
         "!test/emailpress-*",

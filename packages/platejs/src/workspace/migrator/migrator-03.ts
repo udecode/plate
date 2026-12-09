@@ -524,7 +524,7 @@ export function allocateUniqueVaultPath(
 
 // Hardened Web-Standard PKZIP Reader & Deterministic STORE Writer
 
-export const ZIP_EOCD_SIG = 0x06_05_4b_50;
+const ZIP_EOCD_SIG = 0x06_05_4b_50;
 
 export const ZIP_CDH_SIG = 0x02_01_4b_50;
 

@@ -10,6 +10,7 @@ import {
 } from '@zip.js/zip.js';
 import { SaxesParser } from 'saxes';
 
+import { computeCrc32 } from '../../internal/edge-zip';
 import { resolvePositiveIntegerLimits } from '../../internal/plugin/conversionLaws';
 import { throwIfDocxAborted } from './abort';
 import {
@@ -34,19 +35,6 @@ import {
 
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-
-const computeCrc32 = (bytes: Uint8Array): number => {
-  let crc = 0xff_ff_ff_ff;
-
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xed_b8_83_20 : 0);
-    }
-  }
-
-  return (crc ^ 0xff_ff_ff_ff) >>> 0;
-};
 
 const isValidZipExtraField = (
   headerId: number,

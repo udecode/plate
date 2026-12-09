@@ -1,3 +1,4 @@
+import { buildStoredZip, computeCrc32 } from '../../internal/edge-zip';
 import {
   type MigrationArchiveReadResult,
   type MigrationLimits,
@@ -7,7 +8,6 @@ import {
   UTF8_ENCODER,
   WorkspaceMigrationError,
   compareBytewise,
-  computeCrc32,
 } from './migrator-01';
 import {
   canonicalJson,
@@ -18,7 +18,6 @@ import {
   ZIP_CDH_SIG,
   ZIP_DATA_DESCRIPTOR_FLAG,
   ZIP_ENCRYPTION_MASK,
-  ZIP_EOCD_SIG,
   ZIP_LFH_SIG,
   ZIP_UTF8_FLAG,
   type ZipReadBudget,
@@ -417,84 +416,9 @@ export function buildDeterministicZipArchive(
   entries: ReadonlyArray<Readonly<{ bytes: Uint8Array; path: string }>>
 ): Uint8Array {
   const sorted = [...entries].sort((a, b) => compareBytewise(a.path, b.path));
-  const localParts: Uint8Array[] = [];
-  const cdParts: Uint8Array[] = [];
-  let offset = 0;
-
-  for (const entry of sorted) {
-    const nameBytes = UTF8_ENCODER.encode(entry.path);
-    const data = entry.bytes;
-    const crc = computeCrc32(data);
-
-    // Local File Header (fixed DOS time 00:00:00, date 1980-01-01 = 0x0021)
-    const lfh = new Uint8Array(30 + nameBytes.length);
-    const lv = new DataView(lfh.buffer);
-    lv.setUint32(0, ZIP_LFH_SIG, true);
-    lv.setUint16(4, 20, true);
-    lv.setUint16(6, ZIP_UTF8_FLAG, true);
-    lv.setUint16(8, 0, true);
-    lv.setUint16(10, 0, true);
-    lv.setUint16(12, 0x00_21, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, data.byteLength, true);
-    lv.setUint32(22, data.byteLength, true);
-    lv.setUint16(26, nameBytes.length, true);
-    lv.setUint16(28, 0, true);
-    lfh.set(nameBytes, 30);
-
-    localParts.push(lfh, data);
-
-    const cdh = new Uint8Array(46 + nameBytes.length);
-    const cv = new DataView(cdh.buffer);
-    cv.setUint32(0, ZIP_CDH_SIG, true);
-    cv.setUint16(4, 20, true);
-    cv.setUint16(6, 20, true);
-    cv.setUint16(8, ZIP_UTF8_FLAG, true);
-    cv.setUint16(10, 0, true);
-    cv.setUint16(12, 0, true);
-    cv.setUint16(14, 0x00_21, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, data.byteLength, true);
-    cv.setUint32(24, data.byteLength, true);
-    cv.setUint16(28, nameBytes.length, true);
-    cv.setUint16(30, 0, true);
-    cv.setUint16(32, 0, true);
-    cv.setUint16(34, 0, true);
-    cv.setUint16(36, 0, true);
-    cv.setUint32(38, 0, true);
-    cv.setUint32(42, offset, true);
-    cdh.set(nameBytes, 46);
-    cdParts.push(cdh);
-
-    offset += lfh.byteLength + data.byteLength;
-  }
-
-  let cdSize = 0;
-  for (const p of cdParts) cdSize += p.byteLength;
-
-  const eocd = new Uint8Array(22);
-  const ev = new DataView(eocd.buffer);
-  ev.setUint32(0, ZIP_EOCD_SIG, true);
-  ev.setUint16(4, 0, true);
-  ev.setUint16(6, 0, true);
-  ev.setUint16(8, sorted.length, true);
-  ev.setUint16(10, sorted.length, true);
-  ev.setUint32(12, cdSize, true);
-  ev.setUint32(16, offset, true);
-  ev.setUint16(20, 0, true);
-
-  const out = new Uint8Array(offset + cdSize + 22);
-  let pos = 0;
-  for (const p of localParts) {
-    out.set(p, pos);
-    pos += p.byteLength;
-  }
-  for (const p of cdParts) {
-    out.set(p, pos);
-    pos += p.byteLength;
-  }
-  out.set(eocd, pos);
-  return out;
+  return buildStoredZip(
+    sorted.map((entry) => ({ data: entry.bytes, name: entry.path }))
+  );
 }
 
 /** Evaluates export migrated vault zip in the workspace migrator and CloudSafe import engine. */

@@ -1,3 +1,4 @@
+import { buildStoredZip } from '../../internal/edge-zip';
 import {
   DOCUMENT_TABS_MANIFEST_ROOT,
   DOCUMENT_TAB_DEFAULT_TITLE,
@@ -416,28 +417,7 @@ export function relativeBundlePath(fromFile: string, toFile: string): string {
   return joined.startsWith('.') ? joined : `./${joined}`;
 }
 
-// IEEE 802.3 CRC-32 table for pure-TS zero-dependency ZIP archive packaging.
-const CRC32_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    let c = i;
-    for (let k = 0; k < 8; k += 1) {
-      c = (c & 1) !== 0 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;
-    }
-    table[i] = c >>> 0;
-  }
-
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let crc = 0xff_ff_ff_ff;
-  for (const byte of bytes) {
-    crc = (CRC32_TABLE[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
-  }
-
-  return (crc ^ 0xff_ff_ff_ff) >>> 0;
-}
+const UTF8_ENCODER = new TextEncoder();
 
 function sanitizeZipPath(rawPath: string): string {
   const cleaned = rawPath
@@ -460,88 +440,10 @@ function sanitizeZipPath(rawPath: string): string {
  * for multi-tab Markdown/HTML bundles.
  */
 export function buildZipArchive(files: readonly TabBundleFile[]): Uint8Array {
-  const encoder = new TextEncoder();
-  const localChunks: Uint8Array[] = [];
-  const centralChunks: Uint8Array[] = [];
-  let offset = 0;
-
-  for (const file of files) {
-    const safePath = sanitizeZipPath(file.path);
-    const nameBytes = encoder.encode(safePath);
-    const dataBytes = encoder.encode(file.content);
-    const checksum = crc32(dataBytes);
-
-    const localHeader = new Uint8Array(30 + nameBytes.length);
-    const localView = new DataView(localHeader.buffer);
-    localView.setUint32(0, 0x04_03_4b_50, true);
-    localView.setUint16(4, 20, true);
-    // UTF-8 filename flag (bit 11) + STORE method (0).
-    localView.setUint16(6, 0x08_00, true);
-    localView.setUint16(8, 0, true);
-    localView.setUint16(10, 0, true);
-    localView.setUint16(12, 0x21, true);
-    localView.setUint32(14, checksum, true);
-    localView.setUint32(18, dataBytes.length, true);
-    localView.setUint32(22, dataBytes.length, true);
-    localView.setUint16(26, nameBytes.length, true);
-    localView.setUint16(28, 0, true);
-    localHeader.set(nameBytes, 30);
-
-    const centralHeader = new Uint8Array(46 + nameBytes.length);
-    const centralView = new DataView(centralHeader.buffer);
-    centralView.setUint32(0, 0x02_01_4b_50, true);
-    centralView.setUint16(4, 20, true);
-    centralView.setUint16(6, 20, true);
-    centralView.setUint16(8, 0x08_00, true);
-    centralView.setUint16(10, 0, true);
-    centralView.setUint16(12, 0, true);
-    centralView.setUint16(14, 0x21, true);
-    centralView.setUint32(16, checksum, true);
-    centralView.setUint32(20, dataBytes.length, true);
-    centralView.setUint32(24, dataBytes.length, true);
-    centralView.setUint16(28, nameBytes.length, true);
-    centralView.setUint16(30, 0, true);
-    centralView.setUint16(32, 0, true);
-    centralView.setUint16(34, 0, true);
-    centralView.setUint16(36, 0, true);
-    centralView.setUint32(38, 0, true);
-    centralView.setUint32(42, offset, true);
-    centralHeader.set(nameBytes, 46);
-
-    localChunks.push(localHeader, dataBytes);
-    centralChunks.push(centralHeader);
-    offset += localHeader.length + dataBytes.length;
-  }
-
-  let centralSize = 0;
-  for (const chunk of centralChunks) {
-    centralSize += chunk.length;
-  }
-
-  const endRecord = new Uint8Array(22);
-  const endView = new DataView(endRecord.buffer);
-  endView.setUint32(0, 0x06_05_4b_50, true);
-  endView.setUint16(4, 0, true);
-  endView.setUint16(6, 0, true);
-  endView.setUint16(8, files.length, true);
-  endView.setUint16(10, files.length, true);
-  endView.setUint32(12, centralSize, true);
-  endView.setUint32(16, offset, true);
-  endView.setUint16(20, 0, true);
-
-  const totalSize = offset + centralSize + endRecord.length;
-  const archive = new Uint8Array(totalSize);
-  let cursor = 0;
-
-  for (const chunk of localChunks) {
-    archive.set(chunk, cursor);
-    cursor += chunk.length;
-  }
-  for (const chunk of centralChunks) {
-    archive.set(chunk, cursor);
-    cursor += chunk.length;
-  }
-  archive.set(endRecord, cursor);
-
-  return archive;
+  return buildStoredZip(
+    files.map((file) => ({
+      data: UTF8_ENCODER.encode(file.content),
+      name: sanitizeZipPath(file.path),
+    }))
+  );
 }

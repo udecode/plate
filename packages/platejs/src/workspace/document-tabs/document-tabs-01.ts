@@ -653,22 +653,6 @@ export function collectTabSubtreeIds(
   return Object.freeze(result);
 }
 
-/** Collect all root keys (`main` or `tab:<id>`) for `tabId` and its descendants. */
-export function collectTabSubtreeRoots(
-  extracted: DocumentTabsExtractionResult,
-  tabId: string
-): readonly string[] {
-  const ids = collectTabSubtreeIds(extracted, tabId);
-  const roots: string[] = [];
-
-  for (const id of ids) {
-    const rec = extracted.byId.get(id);
-    if (rec) roots.push(rec.rootKey);
-  }
-
-  return Object.freeze(roots);
-}
-
 export function getSubtreeHeight(
   nodes: readonly DocumentTabNode[],
   tabId: string

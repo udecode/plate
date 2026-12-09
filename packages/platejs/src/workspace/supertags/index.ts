@@ -18,7 +18,6 @@ export {
   type ResolvedEffectiveDocSchema,
   type ResolvedSupertagField,
   type ResolvedSupertagSchema,
-  SUPERTAG_MAX_SHAPE_FILTER_DEPTH,
   SUPERTAG_MAX_SHAPE_FILTER_NODES,
   SUPERTAG_PROPS_RECORD_KEY,
   SUPERTAG_PROPS_RECORD_SET,
@@ -66,10 +65,7 @@ export {
   evaluateSupertagBaseView,
   parseSupertagBaseYaml,
 } from './supertags-04';
-export {
-  applySupertagPropertyPatchToDocument,
-  planSupertagCellPatch,
-} from './supertags-05';
+export { planSupertagCellPatch } from './supertags-05';
 export {
   evaluateInlineFormula,
   evaluateWorkspaceButtonDisabled,

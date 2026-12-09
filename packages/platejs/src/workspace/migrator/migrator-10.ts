@@ -27,19 +27,6 @@ import {
 import { extractConfluenceEntries, extractDocxEntries } from './migrator-08';
 import { migrateNormalizedWorkspace } from './migrator-09';
 
-/** Evaluates compute migration report digest in the workspace migrator and CloudSafe import engine. */
-export function computeMigrationReportDigest(report: MigrationReport): string {
-  return sha256HexSync(
-    canonicalJson({
-      inputSha256: report.inputSha256,
-      ledgerSha256: report.ledgerSha256,
-      manifestSha256: report.manifestSha256,
-      outputSha256: report.outputSha256,
-      source: report.source,
-    })
-  );
-}
-
 /** Evaluates migrate workspace in the workspace migrator and CloudSafe import engine. */
 export async function migrateWorkspace(
   input: MigrationInput,

@@ -1,6 +1,9 @@
 import {
+  buildStoredZip,
+  computeCrc32 as crc32,
+} from '../../../../internal/edge-zip';
+import {
   assertSafeZipEntryName,
-  crc32,
   decodeCp437,
   type ResolvedTableIoLimits,
   resolveTableIoLimits,
@@ -554,87 +557,15 @@ export async function readSafeZipArchive(
 export function buildTableIoZipArchive(
   entries: readonly ZipArchiveEntryInput[]
 ): Uint8Array {
-  const prepared = entries.map((entry) => {
-    const nameBytes = UTF8_ENCODER.encode(entry.name);
-    const dataBytes =
-      typeof entry.data === 'string'
-        ? UTF8_ENCODER.encode(entry.data)
-        : entry.data;
-    return {
-      crc: crc32(dataBytes),
-      dataBytes,
-      nameBytes,
-      offset: 0,
-    };
-  });
-
-  let localTotal = 0;
-  let cdTotal = 0;
-  for (const item of prepared) {
-    item.offset = localTotal;
-    localTotal += 30 + item.nameBytes.length + item.dataBytes.length;
-    cdTotal += 46 + item.nameBytes.length;
-  }
-
-  const out = new Uint8Array(localTotal + cdTotal + 22);
-  const view = new DataView(out.buffer);
-  // Fixed deterministic DOS timestamp: 1980-01-01 00:00:00
-  const DOS_TIME = 0x00_00;
-  const DOS_DATE = 0x00_21;
-  const UTF8_FLAG = 0x08_00;
-  const STORE_METHOD = 0;
-
-  let cursor = 0;
-  for (const item of prepared) {
-    view.setUint32(cursor, 0x04_03_4b_50, true);
-    view.setUint16(cursor + 4, 20, true);
-    view.setUint16(cursor + 6, UTF8_FLAG, true);
-    view.setUint16(cursor + 8, STORE_METHOD, true);
-    view.setUint16(cursor + 10, DOS_TIME, true);
-    view.setUint16(cursor + 12, DOS_DATE, true);
-    view.setUint32(cursor + 14, item.crc, true);
-    view.setUint32(cursor + 18, item.dataBytes.length, true);
-    view.setUint32(cursor + 22, item.dataBytes.length, true);
-    view.setUint16(cursor + 26, item.nameBytes.length, true);
-    view.setUint16(cursor + 28, 0, true);
-    out.set(item.nameBytes, cursor + 30);
-    out.set(item.dataBytes, cursor + 30 + item.nameBytes.length);
-    cursor += 30 + item.nameBytes.length + item.dataBytes.length;
-  }
-
-  const cdStart = cursor;
-  for (const item of prepared) {
-    view.setUint32(cursor, 0x02_01_4b_50, true);
-    view.setUint16(cursor + 4, 20, true);
-    view.setUint16(cursor + 6, 20, true);
-    view.setUint16(cursor + 8, UTF8_FLAG, true);
-    view.setUint16(cursor + 10, STORE_METHOD, true);
-    view.setUint16(cursor + 12, DOS_TIME, true);
-    view.setUint16(cursor + 14, DOS_DATE, true);
-    view.setUint32(cursor + 16, item.crc, true);
-    view.setUint32(cursor + 20, item.dataBytes.length, true);
-    view.setUint32(cursor + 24, item.dataBytes.length, true);
-    view.setUint16(cursor + 28, item.nameBytes.length, true);
-    view.setUint16(cursor + 30, 0, true);
-    view.setUint16(cursor + 32, 0, true);
-    view.setUint16(cursor + 34, 0, true);
-    view.setUint16(cursor + 36, 0, true);
-    view.setUint32(cursor + 38, 0, true);
-    view.setUint32(cursor + 42, item.offset, true);
-    out.set(item.nameBytes, cursor + 46);
-    cursor += 46 + item.nameBytes.length;
-  }
-
-  view.setUint32(cursor, 0x06_05_4b_50, true);
-  view.setUint16(cursor + 4, 0, true);
-  view.setUint16(cursor + 6, 0, true);
-  view.setUint16(cursor + 8, prepared.length, true);
-  view.setUint16(cursor + 10, prepared.length, true);
-  view.setUint32(cursor + 12, cdTotal, true);
-  view.setUint32(cursor + 16, cdStart, true);
-  view.setUint16(cursor + 20, 0, true);
-
-  return out;
+  return buildStoredZip(
+    entries.map((entry) => ({
+      data:
+        typeof entry.data === 'string'
+          ? UTF8_ENCODER.encode(entry.data)
+          : entry.data,
+      name: entry.name,
+    }))
+  );
 }
 
 function isValidXml10CodePoint(cp: number): boolean {

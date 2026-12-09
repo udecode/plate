@@ -44,6 +44,7 @@
     "../src/doc-share/**/*",
     "../src/e2ee-vault/**/*",
     "../src/internal/edge-crypto/**/*",
+    "../src/internal/edge-zip/**/*",
     "../src/emailpress/**/*",
     "../src/explainer/**/*",
     "../src/format-blocks/**/*",

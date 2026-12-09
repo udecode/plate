@@ -1,6 +1,5 @@
 export {
   collectTabSubtreeIds,
-  collectTabSubtreeRoots,
   DOCUMENT_TAB_CONTENT_SLOT,
   DOCUMENT_TAB_DEFAULT_TITLE,
   DOCUMENT_TAB_ELEMENT_TYPE,

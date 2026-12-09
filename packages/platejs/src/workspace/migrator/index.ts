@@ -86,4 +86,4 @@ export {
   scanMigrationDlpMatches,
 } from './migrator-06';
 export { migrateNormalizedWorkspace } from './migrator-09';
-export { computeMigrationReportDigest, migrateWorkspace } from './migrator-10';
+export { migrateWorkspace } from './migrator-10';

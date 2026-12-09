@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/workspace/document-tabs/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./edge-zip.json"
+    }
+  ]
 }

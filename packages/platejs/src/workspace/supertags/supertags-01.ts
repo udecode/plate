@@ -13,9 +13,6 @@ export const SUPERTAG_TAGS_RECORD_KEY = '_tags' as const;
 /** Constant supertag max shape filter nodes used by the workspace supertags schema, migration, and query engine. */
 export const SUPERTAG_MAX_SHAPE_FILTER_NODES = 64 as const;
 
-/** Constant supertag max shape filter depth used by the workspace supertags schema, migration, and query engine. */
-export const SUPERTAG_MAX_SHAPE_FILTER_DEPTH = 8 as const;
-
 /** Allowed supertag field type values ('boolean' | 'date' | 'multi-select' | 'number' | 'relation' (8 variants)) in the workspace supertags schema, migration, and query engine. */
 export type SupertagFieldType =
   | 'boolean'
