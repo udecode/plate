@@ -2231,6 +2231,15 @@ async function checkPliteReleaseArtifacts({
     writeFileSync(join(consumerDirectory, 'ssr.mjs'), sources.ssr);
     writeTypeScriptConfigs(consumerDirectory);
 
+    const cliPackage = packedPackages.find(
+      ({ packageJson }) => packageJson.name === '@platejs/cli'
+    );
+    const cliBinPath = cliPackage
+      ? resolvePackageTarget(
+          cliPackage.packageDirectory,
+          cliPackage.packageJson.bin?.plate ?? './dist/bin.js'
+        )
+      : null;
     const bundles = {};
     const finalTasks = [
       {
@@ -2274,6 +2283,32 @@ async function checkPliteReleaseArtifacts({
             cwd: consumerDirectory,
           }),
       },
+      ...(cliBinPath
+        ? [
+            {
+              label: 'packed @platejs/cli NodeNext consumer',
+              run: () =>
+                verifyPackedCliGenerateAsync({
+                  cliBinPath,
+                  consumerDirectory,
+                  module: 'NodeNext',
+                  moduleResolution: 'NodeNext',
+                  name: 'cli-nodenext',
+                }),
+            },
+            {
+              label: 'packed @platejs/cli Bundler consumer',
+              run: () =>
+                verifyPackedCliGenerateAsync({
+                  cliBinPath,
+                  consumerDirectory,
+                  module: 'ESNext',
+                  moduleResolution: 'Bundler',
+                  name: 'cli-bundler',
+                }),
+            },
+          ]
+        : []),
       ...['baseline', 'bare', 'named'].map((name) => ({
         label: null,
         run: async () => {
@@ -3248,6 +3283,133 @@ async function runTypeScriptConsumerAsync(
     packageNames,
     result,
   });
+}
+
+async function verifyPackedCliGenerateAsync({
+  cliBinPath,
+  consumerDirectory,
+  module,
+  moduleResolution,
+  name,
+}) {
+  const projectDirectory = join(consumerDirectory, name);
+  const entryPath = join(projectDirectory, 'editor.ts');
+  const typesPath = join(projectDirectory, 'editor.generated.ts');
+  const schemaPath = join(projectDirectory, 'editor.schema.json');
+
+  ensureDirectory(projectDirectory);
+  writeJson(join(projectDirectory, 'package.json'), {
+    name: `plite-release-${name}`,
+    private: true,
+    type: 'module',
+  });
+  writeJson(join(projectDirectory, 'tsconfig.json'), {
+    compilerOptions: {
+      jsx: 'react-jsx',
+      module,
+      moduleResolution,
+      noEmit: true,
+      skipLibCheck: true,
+      strict: true,
+      target: 'ES2022',
+    },
+    include: ['./**/*'],
+  });
+  writeFileSync(
+    entryPath,
+    [
+      "import { definePlugin, property, schema as s } from 'platejs';",
+      '',
+      "const ParagraphPlugin = definePlugin('paragraph', {",
+      '  schema: {',
+      '    element: {',
+      "      content: s.content.text({ default: 'text', min: 1 }),",
+      '      properties: {',
+      '        meta: property.json({',
+      '          validate: (value: unknown): value is { tag: string } =>',
+      "            typeof value === 'object' && value !== null && 'tag' in value,",
+      '          validationVersion: 1,',
+      '        }),',
+      '      },',
+      "      type: 'paragraph',",
+      '    },',
+      '  },',
+      '});',
+      '',
+      'export const EditorKit = [ParagraphPlugin] as const;',
+      '',
+    ].join('\n')
+  );
+
+  await runCommandAsync(
+    process.execPath,
+    [cliBinPath, 'generate', 'editor.ts'],
+    {
+      cwd: projectDirectory,
+    }
+  );
+
+  if (!existsSync(typesPath) || !existsSync(schemaPath)) {
+    throw new Error(
+      `${name}: packed @platejs/cli generate did not write editor.generated.ts and editor.schema.json.`
+    );
+  }
+
+  const generatedTypes = readFileSync(typesPath, 'utf-8');
+  const generatedSchema = readFileSync(schemaPath, 'utf-8');
+
+  if (!generatedTypes.includes('readonly meta?: { readonly tag: string; };')) {
+    throw new Error(
+      `${name}: generated types did not materialize the JSON property shape.`
+    );
+  }
+
+  const typesMtime = statSync(typesPath).mtimeMs;
+  const schemaMtime = statSync(schemaPath).mtimeMs;
+
+  await runCommandAsync(
+    process.execPath,
+    [cliBinPath, 'generate', '--check', 'editor.ts'],
+    { cwd: projectDirectory }
+  );
+
+  if (
+    statSync(typesPath).mtimeMs !== typesMtime ||
+    statSync(schemaPath).mtimeMs !== schemaMtime ||
+    readFileSync(typesPath, 'utf-8') !== generatedTypes ||
+    readFileSync(schemaPath, 'utf-8') !== generatedSchema
+  ) {
+    throw new Error(
+      `${name}: packed @platejs/cli generate --check rewrote clean artifacts.`
+    );
+  }
+
+  const staleTypes = `${generatedTypes}\n// stale-release-check\n`;
+  writeFileSync(typesPath, staleTypes);
+
+  const staleResult = await spawnAsync(
+    process.execPath,
+    [cliBinPath, 'generate', '--check', 'editor.ts'],
+    {
+      cwd: projectDirectory,
+      env: {
+        ...process.env,
+        CI: 'true',
+      },
+    }
+  );
+
+  if (staleResult.error) throw staleResult.error;
+  if (staleResult.status !== 1) {
+    throw new Error(
+      `${name}: expected generate --check on stale artifact to exit 1, received ${staleResult.status ?? staleResult.signal}.`
+    );
+  }
+  if (readFileSync(typesPath, 'utf-8') !== staleTypes) {
+    throw new Error(
+      `${name}: packed @platejs/cli generate --check rewrote a stale artifact.`
+    );
+  }
 }
 
 async function bundleConsumerEntryAsync(

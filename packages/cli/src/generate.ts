@@ -80,9 +80,39 @@ const ANY_PATH_PATTERN = /.*/;
 const CSS_PATH_PATTERN = /\.css$/;
 const EDITOR_ENTRY_PATTERN = /^plate:editor$/;
 const PORTABLE_SHELL_PATH_PATTERN = /^[./A-Z_a-z\d-]+$/;
+const RUNTIME_IMPORT_EXTENSIONS: Readonly<Record<string, string>> = {
+  '.cjs': '.cjs',
+  '.cts': '.cjs',
+  '.ctsx': '.cjs',
+  '.js': '.js',
+  '.jsx': '.js',
+  '.mjs': '.mjs',
+  '.mts': '.mjs',
+  '.mtsx': '.mjs',
+  '.ts': '.js',
+  '.tsx': '.js',
+};
 const SHELL_EXPANSION_PATTERN = /["$`%!\r\n]/;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const resolveHelperImportSpecifier = (
+  helperPath: string,
+  entryPath: string
+) => {
+  const extension = extname(entryPath);
+  const runtimeExtension =
+    RUNTIME_IMPORT_EXTENSIONS[extension.toLowerCase()] ?? extension;
+  const targetPath = extension
+    ? `${entryPath.slice(0, -extension.length)}${runtimeExtension}`
+    : entryPath;
+  const relativeEntry = relative(dirname(helperPath), targetPath).replaceAll(
+    '\\',
+    '/'
+  );
+
+  return relativeEntry.startsWith('.') ? relativeEntry : `./${relativeEntry}`;
+};
 
 const bundleEditor = (entryPath: string) => {
   const configPath = findEditorConfig(entryPath);
@@ -371,13 +401,7 @@ const materializePropertyGroups = async (
         const helperPath = session.helperPath(entryPath);
 
         helperPaths.push(helperPath);
-        const relativeEntry = relative(
-          dirname(helperPath),
-          entryPath.slice(0, -extname(entryPath).length)
-        ).replaceAll('\\', '/');
-        const entryImport = relativeEntry.startsWith('.')
-          ? relativeEntry
-          : `./${relativeEntry}`;
+        const entryImport = resolveHelperImportSpecifier(helperPath, entryPath);
         const bindingByType = new Map(
           bindings.map((binding) => [binding.type, binding])
         );
