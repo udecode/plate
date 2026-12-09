@@ -2113,7 +2113,6 @@ const getOrCreateColdDndHub = (doc: Document): ColdDndDocumentHub => {
         const wake = hub.roots.get(el);
 
         if (wake) {
-          hub.roots.delete(el);
           wake(event as PointerEvent | DragEvent);
           return;
         }
@@ -2164,19 +2163,15 @@ const registerColdDndEditable = (
   };
 
   hub.count += 1;
-  hub.roots.set(editable, (event) => {
-    cleanup();
-    wake(event);
-  });
+  hub.roots.set(editable, wake);
 
   return cleanup;
 };
 
-type InitialDndWakeEvent = Readonly<{
+type InitialDndWakeState = Readonly<{
   editable: HTMLElement;
-  pointerType: string;
-  target: EventTarget | null;
-  type: string;
+  pointerOverTarget: EventTarget | null;
+  touchDown: boolean;
 }>;
 
 const shouldDndOverlayStartActive = (editor: Editor): boolean => {
@@ -2202,7 +2197,7 @@ function ActiveDndOverlayController({
   stateSetterRef,
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
-  initialWakeEventRef: React.RefObject<InitialDndWakeEvent | null>;
+  initialWakeEventRef: React.RefObject<InitialDndWakeState | null>;
   stateSetterRef: React.RefObject<
     React.Dispatch<React.SetStateAction<DndOverlayStateValue | null>>
   >;
@@ -2471,14 +2466,26 @@ function ActiveDndOverlayController({
 
     if (!editable) return undefined;
 
-    const handlePointerOver = (event: PointerEvent) =>
+    let cancelled = false;
+    const clearInitialWake = () => {
+      initialWakeEventRef.current = null;
+    };
+    const handlePointerOver = (event: PointerEvent) => {
+      clearInitialWake();
       onEditablePointerOver(editable, event);
-    const handlePointerOut = (event: PointerEvent) =>
+    };
+    const handlePointerOut = (event: PointerEvent) => {
+      clearInitialWake();
       onEditablePointerOut(event);
-    const handlePointerLeaveCapture = (event: PointerEvent) =>
+    };
+    const handlePointerLeaveCapture = (event: PointerEvent) => {
+      clearInitialWake();
       onEditablePointerLeaveCapture(editable, event);
-    const handlePointerDown = (event: PointerEvent) =>
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      clearInitialWake();
       onEditablePointerDown(event);
+    };
 
     editable.addEventListener('pointerover', handlePointerOver);
     editable.addEventListener('pointerout', handlePointerOut);
@@ -2487,28 +2494,30 @@ function ActiveDndOverlayController({
 
     const initialWake = initialWakeEventRef.current;
 
-    if (initialWake) {
-      initialWakeEventRef.current = null;
-      if (
-        initialWake.type === 'pointerover' &&
-        initialWake.editable === editable
-      ) {
+    if (initialWake && initialWake.editable === editable) {
+      if (initialWake.pointerOverTarget) {
         onEditablePointerOver(editable, {
-          pointerType: initialWake.pointerType,
-          target: initialWake.target,
-        } as PointerEvent);
-      } else if (
-        initialWake.type === 'pointerdown' &&
-        initialWake.editable === editable
-      ) {
-        onEditablePointerDown({
-          pointerType: initialWake.pointerType,
-          target: initialWake.target,
+          pointerType: 'mouse',
+          target: initialWake.pointerOverTarget,
         } as PointerEvent);
       }
+      if (initialWake.touchDown) {
+        onEditablePointerDown({
+          pointerType: 'touch',
+          target: initialWake.pointerOverTarget,
+        } as PointerEvent);
+      }
+      // Defer clearing past StrictMode's synchronous cleanup-and-remount pass
+      // so the second effect mount replays the wake event after cleanup clears hover.
+      queueMicrotask(() => {
+        if (!cancelled && initialWakeEventRef.current === initialWake) {
+          initialWakeEventRef.current = null;
+        }
+      });
     }
 
     return () => {
+      cancelled = true;
       editable.removeEventListener('pointerover', handlePointerOver);
       editable.removeEventListener('pointerout', handlePointerOut);
       editable.removeEventListener(
@@ -2679,8 +2688,6 @@ function ActiveDndOverlayController({
     stateSetterRef.current(stateValue);
   }, [stateSetterRef, stateValue]);
 
-  React.useEffect(() => () => stateSetterRef.current(null), [stateSetterRef]);
-
   return null;
 }
 
@@ -2692,21 +2699,34 @@ function subscribeColdDndWake({
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
   editor: ReturnType<typeof useEditor>;
-  initialWakeEventRef: React.RefObject<InitialDndWakeEvent | null>;
+  initialWakeEventRef: React.RefObject<InitialDndWakeState | null>;
   wake: () => void;
 }) {
   const editable = editableRef.current;
   const stopColdPointer = editable
     ? registerColdDndEditable(editable, (event) => {
-        initialWakeEventRef.current = {
-          editable,
-          pointerType:
-            'pointerType' in event && typeof event.pointerType === 'string'
-              ? event.pointerType
-              : 'mouse',
-          target: event.target,
-          type: event.type,
-        };
+        const prev =
+          initialWakeEventRef.current?.editable === editable
+            ? initialWakeEventRef.current
+            : null;
+
+        if (event.type === 'pointerover') {
+          initialWakeEventRef.current = {
+            editable,
+            pointerOverTarget: event.target,
+            touchDown: prev?.touchDown ?? false,
+          };
+        } else if (
+          event.type === 'pointerdown' &&
+          'pointerType' in event &&
+          event.pointerType === 'touch'
+        ) {
+          initialWakeEventRef.current = {
+            editable,
+            pointerOverTarget: prev?.pointerOverTarget ?? null,
+            touchDown: true,
+          };
+        }
         wake();
       })
     : undefined;
@@ -2755,7 +2775,7 @@ function ColdDndWakeEffect({
 }: {
   editableRef: React.RefObject<HTMLDivElement | null>;
   editor: ReturnType<typeof useEditor>;
-  initialWakeEventRef: React.RefObject<InitialDndWakeEvent | null>;
+  initialWakeEventRef: React.RefObject<InitialDndWakeState | null>;
   wakeRef: React.RefObject<() => void>;
 }) {
   React.useEffect(
@@ -2787,7 +2807,7 @@ function DndOverlayProvider({
   );
   const [overlayState, setOverlayState] =
     React.useState<DndOverlayStateValue | null>(null);
-  const initialWakeEventRef = React.useRef<InitialDndWakeEvent | null>(null);
+  const initialWakeEventRef = React.useRef<InitialDndWakeState | null>(null);
   const stateSetterRef = React.useRef(setOverlayState);
   const wakeRef = React.useRef(() => setActive(true));
 
