@@ -6,6 +6,7 @@ import {
   type InkStrokePlaybackPayload,
   type InkTool,
 } from '../../../features/ink/lib';
+import { setInkDrawOverlayActive } from '../../../internal/plugin/domFreeze.internal';
 import { isComposingKeyEvent, toReactPlugin } from '../../core';
 import {
   addAnchoredInkMark,
@@ -157,6 +158,9 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
         draft.hidden = hidden;
         if (hidden && draft.picked.length > 0) draft.picked = [];
       });
+      const next = viewStore.get();
+
+      setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
     },
     /**
      * Control how digitized marks render: `'hide'` omits them, `'dim'` draws
@@ -224,6 +228,9 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
         draft.tool = tool;
         if (tool?.type !== 'lasso' && draft.picked.length) draft.picked = [];
       });
+      const next = viewStore.get();
+
+      setInkDrawOverlayActive(editor, next.tool !== null && !next.hidden);
 
       return true;
     },

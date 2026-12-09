@@ -41,6 +41,7 @@ import {
   setPagedFootnoteHostActive,
   setPagedFootnoteOrdinals,
 } from '../../internal/plugin/pagedFootnotes.internal';
+import { setPagedLayoutIntrospector } from '../../internal/plugin/pagedLayout.internal';
 import {
   definePlugin,
   useEditableRef,
@@ -325,6 +326,18 @@ function PaginationFootnoteOrdinalsBridge({
 }>) {
   const editor = useEditor();
   const layout = usePlitePageLayout(editableRef);
+  const introspector = usePliteLayoutIntrospector(editableRef);
+  const lastHostRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const host = editableRef.current;
+
+    if (lastHostRef.current && lastHostRef.current !== host) {
+      setPagedLayoutIntrospector(editor, lastHostRef.current, null);
+    }
+    lastHostRef.current = host;
+    setPagedLayoutIntrospector(editor, host, enabled ? introspector : null);
+  }, [editableRef, editor, enabled, introspector]);
 
   useLayoutEffect(() => {
     if (!enabled || !layout) {
@@ -352,6 +365,8 @@ function PaginationFootnoteOrdinalsBridge({
 
   useLayoutEffect(
     () => () => {
+      setPagedLayoutIntrospector(editor, lastHostRef.current, null);
+      lastHostRef.current = null;
       setPagedFootnoteOrdinals(editor, null);
     },
     [editor]

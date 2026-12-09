@@ -906,6 +906,7 @@
     "test:partition:table-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs table-react",
     "test:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs testing-sim",
     "test:partition:toc": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc",
+    "test:partition:toc-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs toc-react",
     "test:partition:upload": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload",
     "test:partition:upload-react": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs upload-react",
     "test:partition:workspace": "node ../../tooling/scripts/run-entrypoint-task.mjs test platejs workspace",

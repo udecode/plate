@@ -17,6 +17,10 @@ import {
   getCompiledPlatePlugin,
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
+import {
+  isInkDrawOverlayActive,
+  subscribeInkDrawOverlayActive,
+} from '../../internal/plugin/domFreeze.internal';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import { PLUGINS } from '../../utils/plate-keys';
 import type { Editor } from '../editor/Editor';
@@ -38,7 +42,10 @@ import {
   type RuntimeEditableProps,
   useOptionalEditorContext,
 } from '../internal/plite-components';
-import { useComposedRef } from '../internal/react-helpers';
+import {
+  useComposedRef,
+  useIsomorphicLayoutEffect,
+} from '../internal/react-helpers';
 import {
   createPlateRenderedAttributeStore,
   PlateRenderedAttributeContext,
@@ -308,26 +315,60 @@ const useStableRecord = <T extends Record<string, unknown>>(
   return stable;
 };
 
+const GET_FALSE = () => false;
+
 function PlateEditable<TExtra extends object>({
   editable: Editable,
   editableExtra,
   editableProps,
+  editableRef,
   ref,
   virtualized,
 }: {
   editable: EditorContentEditable<TExtra>;
   editableExtra: TExtra;
   editableProps: Omit<RuntimeEditableProps, 'root'>;
+  editableRef: React.RefObject<HTMLDivElement | null>;
   ref?: React.Ref<HTMLDivElement>;
   virtualized?: EditorContentProps['virtualized'];
 }) {
+  const editor = useEditor();
   const domFrozen = React.use(PlateDOMEditabilityFreezeContext);
+  const subscribeInkDraw = React.useCallback(
+    (listener: () => void) => subscribeInkDrawOverlayActive(editor, listener),
+    [editor]
+  );
+  const getInkDrawSnapshot = React.useCallback(
+    () => isInkDrawOverlayActive(editor),
+    [editor]
+  );
+  const inkDrawActive = React.useSyncExternalStore(
+    subscribeInkDraw,
+    getInkDrawSnapshot,
+    GET_FALSE
+  );
+  const freezeActive = domFrozen || inkDrawActive;
+  const prevFreezeActiveRef = useRef(freezeActive);
+
+  useIsomorphicLayoutEffect(() => {
+    if (prevFreezeActiveRef.current === freezeActive) return;
+    prevFreezeActiveRef.current = freezeActive;
+
+    const editable = editableRef.current;
+
+    if (!editable) return;
+
+    const EventCtor = editable.ownerDocument?.defaultView?.Event ?? Event;
+
+    editable.dispatchEvent(new EventCtor('editor-dom-freeze-change'));
+  }, [editableRef, freezeActive]);
 
   return (
     <Editable
       {...editableExtra}
       {...editableProps}
       contentEditable={domFrozen ? false : editableProps.contentEditable}
+      data-editor-draw-active={freezeActive ? 'true' : undefined}
       data-ink-frozen={domFrozen ? 'true' : undefined}
       ref={ref}
       virtualized={virtualized}
@@ -682,6 +723,7 @@ function EditorContentBranch<TExtra extends object>({
         editable={Editable}
         editableExtra={editableExtra}
         editableProps={editableProps}
+        editableRef={editableRef}
         ref={ref}
         virtualized={virtualized}
       />

@@ -43,7 +43,6 @@ import {
   useDndDropIndicator,
 } from 'platejs/dnd/react';
 import { isComposingKeyEvent } from 'platejs/dom';
-import { BaseInkPlugin } from 'platejs/ink';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type Editor,
@@ -2062,25 +2061,35 @@ const isInsideActiveGutter = (
   return el?.closest(`[data-dnd-gutter-for="${CSS.escape(key)}"]`) !== null;
 };
 
-const subscribeNoop = () => () => {};
+const isInkFrozenEditable = (editable: HTMLElement | null): boolean =>
+  editable?.getAttribute('data-ink-frozen') === 'true' ||
+  editable?.getAttribute('data-editor-draw-active') === 'true';
+
+const subscribeInkFrozen = (
+  editable: HTMLElement | null,
+  listener: () => void
+): (() => void) => {
+  if (!editable) return () => {};
+
+  editable.addEventListener('editor-dom-freeze-change', listener);
+
+  return () => {
+    editable.removeEventListener('editor-dom-freeze-change', listener);
+  };
+};
+
 const readFalse = () => false;
 
-function useInkDrawActive(editor: Editor): boolean {
-  const ink = editor.plugin(BaseInkPlugin);
-  const store = ink.installed ? ink.viewStore : null;
-
+function useInkDrawActive(
+  editableRef: React.RefObject<HTMLDivElement | null>
+): boolean {
   return React.useSyncExternalStore(
     React.useCallback(
       (listener: () => void) =>
-        store ? store.subscribe(listener) : subscribeNoop(),
-      [store]
+        subscribeInkFrozen(editableRef.current, listener),
+      [editableRef]
     ),
-    () => {
-      if (!store) return false;
-      const state = store.get();
-
-      return state.tool !== null && !state.hidden;
-    },
+    () => isInkFrozenEditable(editableRef.current),
     readFalse
   );
 }
@@ -2181,13 +2190,6 @@ const shouldDndOverlayStartActive = (editor: Editor): boolean => {
   if (win && decodeBlockHash(win.location.hash)) return true;
   if (editor.read.selection() !== null) return true;
   if (collectOwnLockedKeys(editor).length > 0) return true;
-  const ink = editor.plugin(BaseInkPlugin);
-
-  if (ink.installed) {
-    const state = ink.viewStore.get();
-
-    if (state.tool !== null && !state.hidden) return true;
-  }
 
   return false;
 };
@@ -2204,7 +2206,7 @@ function ActiveDndOverlayController({
   >;
 }) {
   const editor = useEditor();
-  const inkDrawActive = useInkDrawActive(editor);
+  const inkDrawActive = useInkDrawActive(editableRef);
   const hasTableCellSelection = useEditorSelector(
     (innerEditor) => {
       if (innerEditor.read.selection() === null) return false;
@@ -2386,21 +2388,16 @@ function ActiveDndOverlayController({
   });
 
   React.useEffect(() => {
-    const ink = editor.plugin(BaseInkPlugin);
-    const store = ink.installed ? ink.viewStore : null;
+    const editable = editableRef.current;
 
-    if (!store) return undefined;
-
-    return store.subscribe(() => {
-      const state = store.get();
-
-      onInkDrawChange(state.tool !== null && !state.hidden);
+    return subscribeInkFrozen(editable, () => {
+      onInkDrawChange(isInkFrozenEditable(editable));
     });
-  }, [editor]);
+  }, [editableRef]);
 
   const onEditablePointerOver = React.useEffectEvent(
     (editable: HTMLElement, event: PointerEvent) => {
-      if (inkDrawActive) return;
+      if (inkDrawActive || isInkFrozenEditable(editable)) return;
       const target = resolveDraggableFromTarget(editor, editable, event.target);
 
       if (!target) return;
@@ -2452,7 +2449,7 @@ function ActiveDndOverlayController({
   );
 
   const onEditablePointerDown = React.useEffectEvent((event: PointerEvent) => {
-    if (inkDrawActive) return;
+    if (inkDrawActive || isInkFrozenEditable(editableRef.current)) return;
     if (event.pointerType === 'touch') {
       setTouchActive(true);
     }
@@ -2706,6 +2703,7 @@ function subscribeColdDndWake({
   const editable = editableRef.current;
   const stopColdPointer = editable
     ? registerColdDndEditable(editable, (event) => {
+        if (isInkFrozenEditable(editable)) return;
         const prev =
           initialWakeEventRef.current?.editable === editable
             ? initialWakeEventRef.current
@@ -2739,16 +2737,6 @@ function subscribeColdDndWake({
       wake();
     }
   });
-  const ink = editor.plugin(BaseInkPlugin);
-  const stopInk = ink.installed
-    ? ink.viewStore.subscribe(() => {
-        const state = ink.viewStore.get();
-
-        if (state.tool !== null && !state.hidden) {
-          wake();
-        }
-      })
-    : undefined;
 
   const win =
     editable?.ownerDocument.defaultView ??
@@ -2764,7 +2752,6 @@ function subscribeColdDndWake({
     stopHash?.();
     stopColdPointer?.();
     stopCommit();
-    stopInk?.();
   };
 }
 

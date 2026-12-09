@@ -5519,6 +5519,7 @@
         "test:partition:table-react",
         "test:partition:testing-sim",
         "test:partition:toc",
+        "test:partition:toc-react",
         "test:partition:upload",
         "test:partition:upload-react",
         "test:partition:workspace",
@@ -9500,6 +9501,32 @@
         "test/features/toc/**",
         "test/features/toc.*",
         "test/features/toc-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "NODE_ENV",
+        "PLATE_*",
+        "PLITE_*",
+        "TZ"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:toc-react": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:standard-basic-nodes-react",
+        "source-hash:partition:toc-react",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/react/features/toc/**",
+        "test/react/features/toc/**",
+        "test/react/features/toc.*",
+        "test/react/features/toc-*",
         "$TURBO_ROOT$/packages/platejs/tsconfig.json"
       ],
       "env": [
