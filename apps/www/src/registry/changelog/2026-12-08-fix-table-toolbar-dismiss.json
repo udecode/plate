@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Dismiss the table floating toolbar on Escape and pointer presses outside the table",
+  "summary": "Dismiss the table floating toolbar on Escape and outside presses of any duration",
   "targets": [
     {
       "name": "table",
@@ -28,7 +28,7 @@
     {
       "id": "2026-12-08-table-dismiss-floating-toolbar-escape-e673cb59",
       "kind": "fix",
-      "summary": "Dismiss the table floating toolbar on Escape and pointer presses outside the table",
+      "summary": "Dismiss the table floating toolbar on Escape and pointer presses outside the table regardless of press duration, reopening only on a press inside the table or keyboard entry into the table",
       "details": [],
       "migrationNotes": [],
       "targets": ["table"],
