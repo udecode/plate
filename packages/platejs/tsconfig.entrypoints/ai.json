@@ -32,6 +32,9 @@
   "include": ["../src/ai/**/*"],
   "references": [
     {
+      "path": "./ai-artifacts.json"
+    },
+    {
       "path": "./authored.json"
     },
     {
@@ -54,6 +57,9 @@
     },
     {
       "path": "./table.json"
+    },
+    {
+      "path": "./workspace.json"
     }
   ]
 }

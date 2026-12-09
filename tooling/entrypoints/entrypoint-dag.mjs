@@ -265,6 +265,7 @@ export const entrypointDags = {
         directory(
           'ai',
           [
+            'ai/artifacts',
             'authored',
             'comments',
             'context',
@@ -273,6 +274,7 @@ export const entrypointDags = {
             'markdown',
             'standard/list',
             'table',
+            'workspace',
           ],
           [],
           {
