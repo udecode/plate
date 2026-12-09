@@ -695,6 +695,27 @@ export const steps = [
     filesOnly: true,
   },
   {
+    name: 'consumer-bundle-packages',
+    land: true,
+    private: true,
+    run: 'node tooling/scripts/measure-consumer-bundles.mjs --from-source --packages-only --check',
+    fix: 'Trim plitejs/platejs consumer bundle growth or unintended lens-runtime leaks, or refresh tooling/scripts/ceo/consumer-bundle-metrics.json with node tooling/scripts/measure-consumer-bundles.mjs --write',
+    invariant:
+      'Minimal plitejs/platejs source consumer bundles stay within the recorded shrink-only gzip budget and never pull lens runtime modules into non-lens consumers.',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
+          file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
+          file === 'packages/plitejs/package.json' ||
+          file === 'packages/platejs/package.json' ||
+          ((file.startsWith('packages/plitejs/src/') ||
+            file.startsWith('packages/platejs/src/')) &&
+            !TEST.test(file))
+      ),
+    key: [],
+  },
+  {
     name: 'consumer-bundle-budget',
     cores: 2,
     holds: [
