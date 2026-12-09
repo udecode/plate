@@ -33,7 +33,6 @@ import {
   type Editor,
   getNodeKey as editorGetNodeKey,
   getPathByNodeKey as editorGetPathByNodeKey,
-  getSnapshot as editorGetSnapshot,
   hasPath as editorHasPath,
   getEditorRuntime,
   getNodeKeyDOMValue,
@@ -534,21 +533,13 @@ export const syncChangedTextToDOM = <V extends Value>(
   return result();
 };
 
-const readSnapshotDescendantAtPath = (
-  snapshot: { readonly children: readonly unknown[] },
-  path: readonly number[]
+const readLiveDescendantAtPath = (
+  editor: Editor,
+  path: Path
 ): Descendant | undefined => {
-  let cursor: unknown = snapshot;
+  const candidate = readRuntimeNode(editor, path);
 
-  for (const index of path) {
-    const children = (cursor as { readonly children?: readonly unknown[] })
-      ?.children;
-
-    if (!children) return undefined;
-    cursor = children[index];
-  }
-
-  return cursor && NodeApi.isDescendant(cursor) ? cursor : undefined;
+  return candidate && NodeApi.isDescendant(candidate) ? candidate : undefined;
 };
 
 const bindPliteNodeElement = ({
@@ -567,8 +558,7 @@ const bindPliteNodeElement = ({
   if (node.nodeType !== Node.ELEMENT_NODE) {
     return null;
   }
-  const snapshot = editorGetSnapshot(editor);
-  const path = providedPath ?? snapshot.index.pathOf(nodeKey);
+  const path = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
 
   if (!path) {
     return null;
@@ -580,7 +570,7 @@ const bindPliteNodeElement = ({
   if (providedPath && providedEditorNode) {
     editorNode = providedEditorNode;
   } else {
-    const livePliteNode = readSnapshotDescendantAtPath(snapshot, path);
+    const livePliteNode = readLiveDescendantAtPath(editor, path);
 
     editorNode =
       providedEditorNode === livePliteNode ? providedEditorNode : livePliteNode;
@@ -1034,15 +1024,12 @@ const syncPliteNodeRefStateAfterRender = (
   ) {
     // Update node weak-maps in place without removing/re-adding DOM attributes
     // or wiping applied NodeDecorations when the same element host re-renders.
-    const snapshot = providedEditorNode ? null : editorGetSnapshot(editor);
     const livePath = providedEditorNode
       ? null
-      : (providedPath ?? snapshot?.index.pathOf(nodeKey) ?? null);
+      : (providedPath ?? editorGetPathByNodeKey(editor, nodeKey));
     const nextNode =
       providedEditorNode ??
-      (snapshot && livePath
-        ? (readSnapshotDescendantAtPath(snapshot, livePath) ?? null)
-        : null);
+      (livePath ? (readLiveDescendantAtPath(editor, livePath) ?? null) : null);
 
     if (nextNode) {
       ELEMENT_TO_NODE.set(element, nextNode);
