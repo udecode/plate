@@ -874,8 +874,24 @@ export const attachInkCapture = ({
         kind: 'void' as const,
       };
     }
-    if (targets.some((target) => pointInBox(point, target.outer))) {
+    const outer = targets.find((target) => pointInBox(point, target.outer));
+
+    if (!outer) return undefined;
+    if (outer.box === undefined) {
       return { kind: 'outside-void-box' as const };
+    }
+    if (blocksAt(origin).length === 0) {
+      return {
+        hit: {
+          block: outer.block,
+          box: outer.box,
+          direction:
+            getComputedStyle(outer.block.element).direction === 'rtl'
+              ? ('rtl' as const)
+              : ('ltr' as const),
+        },
+        kind: 'void' as const,
+      };
     }
 
     return undefined;
@@ -1318,7 +1334,12 @@ export const attachInkCapture = ({
       origin
     );
 
-    if (voidHit?.kind === 'outside-void-box') return;
+    if (voidHit?.kind === 'outside-void-box') {
+      // native-override: block pen or finger-draw scrolling over unloaded zero-size media placeholders
+      event.preventDefault();
+
+      return;
+    }
 
     // native-override: keep active draw strokes from starting browser text selection, drags, or caret focus in the editable
     event.preventDefault();

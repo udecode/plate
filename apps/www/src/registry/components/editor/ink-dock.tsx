@@ -230,7 +230,21 @@ type FlyoutClose = 'escape' | 'layer' | 'outside' | 'pick';
 const keepFocus = (event: React.MouseEvent) => event.preventDefault();
 
 const editorContainerOf = (editable: HTMLElement | null) =>
-  editable?.closest('[data-slot="editor-container"]') ?? null;
+  editable?.closest<HTMLElement>('[data-slot="editor-container"]') ?? null;
+
+const dockScrollHostOf = (editable: HTMLElement | null) => {
+  const container = editorContainerOf(editable);
+
+  if (container) return container;
+
+  const parent = editable?.parentElement;
+
+  if (!parent) return null;
+
+  const { overflowY } = getComputedStyle(parent);
+
+  return overflowY === 'auto' || overflowY === 'scroll' ? parent : null;
+};
 
 const isEditableEventTarget = (target: EventTarget | null) => {
   if (!(target instanceof Element)) return false;
@@ -940,6 +954,7 @@ export function InkDock() {
   const [flyoutAnchor, setFlyoutAnchor] = React.useState<HTMLElement | null>(
     null
   );
+  const dockWrapperRef = React.useRef<HTMLDivElement | null>(null);
   const flyoutRef = React.useRef<HTMLDivElement | null>(null);
   const flyoutCloseRef = React.useRef<FlyoutClose | null>(null);
   const flyoutByKeyboardRef = React.useRef(false);
@@ -1242,8 +1257,50 @@ export function InkDock() {
   };
 
   const showLasso = pickedShown.length > 0 || pickedDigitized.length > 0;
+  const dockVisible = showTools || showLasso;
 
-  if (!showTools && !showLasso) return null;
+  React.useLayoutEffect(() => {
+    if (!dockVisible) return undefined;
+
+    const wrapper = dockWrapperRef.current;
+    const editable = editableRef.current;
+    const scroller = dockScrollHostOf(editable);
+
+    if (!wrapper || !scroller) return undefined;
+
+    const sync = () => {
+      const dockHeight = Math.ceil(wrapper.offsetHeight);
+
+      if (wrapper.dataset.inkDockMode === 'sticky') {
+        wrapper.style.setProperty('--ink-dock-pull', `${-dockHeight}px`);
+      }
+
+      const overflows = scroller.scrollHeight > scroller.clientHeight + 1;
+
+      if (overflows) {
+        wrapper.style.setProperty('--ink-dock-pull', `${-dockHeight}px`);
+        wrapper.dataset.inkDockMode = 'sticky';
+      } else {
+        wrapper.style.removeProperty('--ink-dock-pull');
+        delete wrapper.dataset.inkDockMode;
+      }
+    };
+
+    sync();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+
+    const observer = new ResizeObserver(sync);
+
+    observer.observe(scroller);
+    observer.observe(wrapper);
+    if (editable) observer.observe(editable);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [collapsed, dockVisible, editableRef, showLasso, showTools]);
+
+  if (!dockVisible) return null;
 
   const colors =
     activeKind === 'highlighter' ? INK_HIGHLIGHT_COLORS : INK_PEN_COLORS;
@@ -1287,8 +1344,9 @@ export function InkDock() {
 
   return (
     <div
-      className="pointer-events-none sticky top-[calc(100%-1rem)] bottom-4 z-50 flex h-0 items-end justify-center overflow-visible px-2 sm:px-4"
+      className="pointer-events-none absolute inset-x-0 bottom-4 z-50 flex justify-center px-2 data-[ink-dock-mode=sticky]:sticky data-[ink-dock-mode=sticky]:inset-x-auto data-[ink-dock-mode=sticky]:mt-[var(--ink-dock-pull,0px)] sm:px-4"
       data-ink-ui=""
+      ref={dockWrapperRef}
     >
       <div className="relative flex max-w-full min-w-0 flex-col items-center gap-2">
         {showLasso && (

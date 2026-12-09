@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-fix-ink-dock-safari-sticky",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-fix-ink-dock-safari-sticky.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep InkDock pinned at the bottom of scrolling editors on iPadOS Safari without height-zero sticky clipping",
+  "targets": [
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-ink-dock-keep-inkdock-pinned-at-d51a7e3d",
+      "kind": "fix",
+      "summary": "Keep InkDock pinned at the bottom of scrolling editors on iPadOS Safari without height-zero sticky clipping",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-dock"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-fix-ink-dock-safari-sticky",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
