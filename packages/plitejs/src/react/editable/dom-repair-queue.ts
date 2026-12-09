@@ -1000,33 +1000,51 @@ export const createDOMRepairQueue = ({
             kind === 'repair-caret-after-text-insert' &&
             pendingTextInputRepairPathKey === path.join(',') &&
             pendingTextInputRepairOffset != null;
+          const editorText =
+            kind === 'repair-caret-after-text-insert'
+              ? readRuntimeText(editor, path)?.text
+              : undefined;
 
           if (pendingTextInsertRepairTargetsSelection) {
             pliteOffset = pendingTextInputRepairOffset;
-
-            if (selection.anchor.offset !== pliteOffset) {
-              receipt = capturePlacement(
-                editor,
-                () => {
-                  editor.update((tx) => {
-                    tx.selection.set({
-                      anchor: { path, offset: pliteOffset },
-                      focus: { path, offset: pliteOffset },
-                    });
-                  });
-                },
-                receipt
-              );
-              if (placedSince(editor, receipt)) {
-                clearOwnedPendingNativeTextInputRepair(ownedRepair);
-                return false;
-              }
-            }
           }
+
+          const hasValidPendingRepairOffset =
+            editorText != null &&
+            pliteOffset >= 0 &&
+            pliteOffset <= editorText.length;
+          const syncPendingSelectionOffset = () => {
+            if (
+              !pendingTextInsertRepairTargetsSelection ||
+              selection.anchor.offset === pliteOffset
+            ) {
+              return true;
+            }
+            receipt = capturePlacement(
+              editor,
+              () => {
+                editor.update((tx) => {
+                  tx.selection.set({
+                    anchor: { path, offset: pliteOffset },
+                    focus: { path, offset: pliteOffset },
+                  });
+                });
+              },
+              receipt
+            );
+            if (placedSince(editor, receipt)) {
+              clearOwnedPendingNativeTextInputRepair(ownedRepair);
+              return false;
+            }
+            return true;
+          };
 
           const editable = rootRef.current;
 
           if (!editable || !isElementFocused(editable)) {
+            if (hasValidPendingRepairOffset && !syncPendingSelectionOffset()) {
+              return false;
+            }
             if (
               kind === 'repair-caret-after-text-insert' &&
               inputController.state.pendingNativeTextInputRepairPathKey ===
@@ -1041,11 +1059,18 @@ export const createDOMRepairQueue = ({
             return true;
           }
 
+          if (
+            pendingTextInsertRepairTargetsSelection &&
+            !hasValidPendingRepairOffset
+          ) {
+            return false;
+          }
+
           const domPoint = profileDOMRepairDuration('lookup-text-host', () =>
             resolveDOMPointInRoot(
               editor,
               { path, offset: pliteOffset },
-              rootRef.current ?? undefined
+              editable
             )
           );
           const targetElement = domPoint
@@ -1068,7 +1093,6 @@ export const createDOMRepairQueue = ({
           }
 
           if (kind === 'repair-caret-after-text-insert') {
-            const editorText = readRuntimeText(editor, path)?.text;
             const strings = getPliteTextHostStrings(textHost);
             const textHostText = (
               strings.length
@@ -1083,6 +1107,12 @@ export const createDOMRepairQueue = ({
             ) {
               return false;
             }
+          }
+
+          // Advance model selection to the pending native repair offset only
+          // after the deferred insert has committed and DOM text matches.
+          if (!syncPendingSelectionOffset()) {
+            return false;
           }
 
           const isDecoratedTextHost =

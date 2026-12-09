@@ -376,6 +376,11 @@ const repairPendingNativeTextInputModelSelection = ({
   }
 
   const path = [...selection.anchor.path];
+  const editorText = readRuntimeText(editor, path)?.text;
+
+  if (editorText == null || offset < 0 || offset > editorText.length) {
+    return false;
+  }
 
   editor.update((tx) => {
     tx.selection.set({
