@@ -465,7 +465,7 @@ export const setPendingPagedFootnoteFocus = (
   getHostRegistry(hostEditor).pendingFocus = pending;
 };
 
-export const consumePendingPagedFootnoteFocus = (
+export const getPendingPagedFootnoteFocus = (
   hostEditor: Editor,
   definitionKeys: ReadonlySet<string>
 ): PendingPagedFootnoteFocus | null => {
@@ -473,7 +473,17 @@ export const consumePendingPagedFootnoteFocus = (
   const pending = registry?.pendingFocus;
 
   if (!pending || !definitionKeys.has(pending.definitionKey)) return null;
-  registry.pendingFocus = null;
 
   return pending;
+};
+
+export const clearPendingPagedFootnoteFocus = (
+  hostEditor: Editor,
+  pending: PendingPagedFootnoteFocus
+): void => {
+  const registry = HOST_REGISTRIES.get(getViewPresentation(hostEditor));
+
+  if (registry?.pendingFocus === pending) {
+    registry.pendingFocus = null;
+  }
 };

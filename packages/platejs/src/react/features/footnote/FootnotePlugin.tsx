@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 
-import { ElementApi } from '../../../core';
+import { ElementApi, TextApi } from '../../../core';
 import { isEditorLensView, MAIN_ROOT_KEY, type NodeKey } from '../../../facade';
 import {
   BaseFootnoteDefinitionPlugin,
@@ -12,9 +12,10 @@ import {
 } from '../../../features/footnote/lib';
 import { getFootnoteTarget } from '../../../features/footnote/lib/internal/getFootnoteTarget';
 import {
-  consumePendingPagedFootnoteFocus,
+  clearPendingPagedFootnoteFocus,
   getPagedFootnoteHostEditor,
   getPagedFootnoteOrdinals,
+  getPendingPagedFootnoteFocus,
   getProjectedFootnoteTarget,
   isPagedFootnoteHostActive,
   type PagedFootnoteRenderContext,
@@ -130,27 +131,107 @@ export function resolveFootnoteTargetDOMNode(
   return hostEditor.api.dom.resolveDOMNode(nodeKey);
 }
 
+type IntraDefinitionSelection = Readonly<{
+  anchorOffset: number;
+  anchorTail: readonly number[];
+  focusOffset: number;
+  focusTail: readonly number[];
+}>;
+
+const resolveHostSelectionInDefinition = (
+  hostEditor: Editor,
+  definitionKey: string
+): IntraDefinitionSelection | null => {
+  const hostEditable = hostEditor.api.dom.editable();
+  const activeEl = hostEditable?.ownerDocument.activeElement;
+
+  if (!hostEditable || !activeEl || !hostEditable.contains(activeEl)) {
+    return null;
+  }
+
+  const selection = hostEditor.read.selection();
+
+  if (!selection) return null;
+
+  const anchorTop = selection.anchor.path[0];
+  const focusTop = selection.focus.path[0];
+
+  if (anchorTop === undefined || anchorTop !== focusTop) return null;
+
+  const topKey = hostEditor.read((state) => state.key([anchorTop]));
+
+  if (topKey !== definitionKey) return null;
+
+  return {
+    anchorOffset: selection.anchor.offset,
+    anchorTail: selection.anchor.path.slice(1),
+    focusOffset: selection.focus.offset,
+    focusTail: selection.focus.path.slice(1),
+  };
+};
+
 const focusProjectedDefinition = (
   lensEditor: Editor,
   ref: string,
   definitionKey: string,
   readOnly: boolean,
-  containerEl: HTMLElement | null
+  containerEl: HTMLElement | null,
+  preservedSelection: IntraDefinitionSelection | null = null
 ): boolean => {
   if (!lensEditor.api.dom.root()) return false;
 
-  if (
-    !readOnly &&
-    !lensEditor.update((tx) =>
-      tx.plugin(BaseFootnotePlugin).selectDefinition({ ref })
-    )
-  ) {
-    return false;
+  const entry = lensEditor.plugin(BaseFootnotePlugin).read.definition({ ref });
+
+  if (!entry) return false;
+
+  if (!readOnly) {
+    const lensTopIndex = entry[1][0];
+    let selected = false;
+
+    if (preservedSelection && lensTopIndex !== undefined) {
+      const anchorPath = [lensTopIndex, ...preservedSelection.anchorTail];
+      const focusPath = [lensTopIndex, ...preservedSelection.focusTail];
+
+      selected = lensEditor.read((state) => {
+        const anchorNode = state.nodes.get(anchorPath)?.[0];
+        const focusNode = state.nodes.get(focusPath)?.[0];
+
+        return (
+          TextApi.isText(anchorNode) &&
+          preservedSelection.anchorOffset <= anchorNode.text.length &&
+          TextApi.isText(focusNode) &&
+          preservedSelection.focusOffset <= focusNode.text.length
+        );
+      });
+
+      if (selected) {
+        lensEditor.update((tx) => {
+          tx.selection.set({
+            anchor: {
+              offset: preservedSelection.anchorOffset,
+              path: anchorPath,
+            },
+            focus: {
+              offset: preservedSelection.focusOffset,
+              path: focusPath,
+            },
+          });
+        });
+      }
+    }
+
+    if (
+      !selected &&
+      !lensEditor.update((tx) =>
+        tx.plugin(BaseFootnotePlugin).selectDefinition({ ref })
+      )
+    ) {
+      return false;
+    }
   }
 
-  const entry = lensEditor.plugin(BaseFootnotePlugin).read.definition({ ref });
   const target = lensEditor.read((state) =>
-    getFootnoteTarget(state, entry?.[1], 'definition')
+    getFootnoteTarget(state, entry[1], 'definition')
   );
 
   if (!target) return false;
@@ -237,12 +318,6 @@ function PagedFootnoteRun({
 
   return (
     <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
-      <PagedFootnoteLensBridge
-        containerRef={containerRef}
-        entries={entries}
-        hostEditor={hostEditor}
-        readOnly={readOnly}
-      />
       <EditorContent
         aria-label={`Page ${pageIndex + 1} footnotes`}
         className={editorClassName}
@@ -252,6 +327,13 @@ function PagedFootnoteRun({
         style={editorClassName ? undefined : { outline: 'none' }}
         onMouseDown={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
+      />
+      {/* Render after EditorContent so lensEditor.api.dom.root() is mounted before the bridge layout effect hands off focus. */}
+      <PagedFootnoteLensBridge
+        containerRef={containerRef}
+        entries={entries}
+        hostEditor={hostEditor}
+        readOnly={readOnly}
       />
     </EditorRoot>
   );
@@ -318,20 +400,33 @@ function PagedFootnoteLensBridge({
         ref,
         topKey,
         false,
-        containerRef.current
+        containerRef.current,
+        selection.focus.path[0] === topIndex
+          ? {
+              anchorOffset: selection.anchor.offset,
+              anchorTail: selection.anchor.path.slice(1),
+              focusOffset: selection.focus.offset,
+              focusTail: selection.focus.path.slice(1),
+            }
+          : null
       );
     };
 
-    const pending = consumePendingPagedFootnoteFocus(hostEditor, keySet);
+    const pending = getPendingPagedFootnoteFocus(hostEditor, keySet);
 
     if (pending) {
-      focusProjectedDefinition(
-        lensEditor,
-        pending.ref,
-        pending.definitionKey,
-        pending.readOnly,
-        containerRef.current
-      );
+      if (
+        focusProjectedDefinition(
+          lensEditor,
+          pending.ref,
+          pending.definitionKey,
+          pending.readOnly,
+          containerRef.current,
+          resolveHostSelectionInDefinition(hostEditor, pending.definitionKey)
+        )
+      ) {
+        clearPendingPagedFootnoteFocus(hostEditor, pending);
+      }
     } else {
       handoffHostSelectionIfNeeded();
     }
