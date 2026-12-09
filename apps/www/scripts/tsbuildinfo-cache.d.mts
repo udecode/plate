@@ -1,8 +1,3 @@
-export declare const TSBUILDINFO_CACHE_SCHEMA_VERSION: number;
-export declare const DEFAULT_TSBUILDINFO_FILES: string[];
-
-export declare function readTypescriptVersion(appRoot: string): string;
-
 export declare function resolveTsbuildinfoCacheDir(
   appRoot: string,
   options?: {
@@ -13,22 +8,6 @@ export declare function resolveTsbuildinfoCacheDir(
 ): string | null;
 
 export declare function isValidTsbuildinfoFile(filePath: string): boolean;
-
-export declare function copyFileFastAtomic(
-  sourcePath: string,
-  targetPath: string
-): void;
-
-export declare function shouldSaveTsbuildinfo(
-  appRoot: string,
-  cachedPath: string,
-  options?: {
-    env?: Record<string, string | undefined>;
-    forceSave?: boolean;
-    maxAgeMs?: number;
-    now?: number;
-  }
-): boolean;
 
 export declare function restoreTsbuildinfoFromCache(
   appRoot: string,

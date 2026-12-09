@@ -16,8 +16,8 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const TSBUILDINFO_CACHE_SCHEMA_VERSION = 1;
-export const DEFAULT_TSBUILDINFO_FILES = [
+const TSBUILDINFO_CACHE_SCHEMA_VERSION = 1;
+const DEFAULT_TSBUILDINFO_FILES = [
   'tsconfig.typecheck.tsbuildinfo',
   'tsconfig.package-integration.tsbuildinfo',
 ];
@@ -30,7 +30,7 @@ function isFreshRequested(env = process.env) {
   return !['', '0', 'false', undefined].includes(env.TURBO_FORCE);
 }
 
-export function readTypescriptVersion(appRoot) {
+function readTypescriptVersion(appRoot) {
   const candidates = [
     path.join(appRoot, 'node_modules/typescript/package.json'),
     path.join(appRoot, '../../node_modules/typescript/package.json'),
@@ -113,7 +113,7 @@ export function isValidTsbuildinfoFile(filePath) {
   }
 }
 
-export function copyFileFastAtomic(sourcePath, targetPath) {
+function copyFileFastAtomic(sourcePath, targetPath) {
   const targetDir = path.dirname(targetPath);
   mkdirSync(targetDir, { recursive: true });
   const tempPath = path.join(
@@ -164,7 +164,7 @@ function pruneStaleTempFiles(dir, now = Date.now()) {
   }
 }
 
-export function shouldSaveTsbuildinfo(
+function shouldSaveTsbuildinfo(
   appRoot,
   cachedPath,
   {
