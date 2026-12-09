@@ -2,7 +2,7 @@
 
 import { cn } from 'cn';
 import { ArrowDownToLineIcon, CopyIcon, Loader2Icon } from 'lucide-react';
-import { type Editor, NodeApi } from 'platejs';
+import { type Editor, HtmlPlugin, NodeApi } from 'platejs';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
 import { CommentsPlugin } from 'platejs/comments/react';
 import { MarkdownPlugin } from 'platejs/markdown';
@@ -42,6 +42,7 @@ import { EditorStatic } from './editor-static';
 
 type CleanProjection = 'accepted' | 'proposed';
 type ExportFormat = 'docx' | 'html' | 'markdown' | 'pdf';
+type HtmlOutputMode = 'semantic' | 'styled';
 type HtmlTheme = 'auto' | 'dark' | 'light';
 type PageSizePreset = 'a4' | 'default' | 'letter';
 type WordProjection = CleanProjection | 'review';
@@ -284,6 +285,11 @@ function ExportSelect<T extends string>({
   );
 }
 
+const HTML_OUTPUT_OPTIONS: ReadonlyArray<ExportSelectOption<HtmlOutputMode>> = [
+  { label: 'Styled page', value: 'styled' },
+  { label: 'Clean HTML', value: 'semantic' },
+];
+
 const HTML_THEME_OPTIONS: ReadonlyArray<ExportSelectOption<HtmlTheme>> = [
   { label: 'Match app', value: 'auto' },
   { label: 'Light', value: 'light' },
@@ -334,6 +340,7 @@ const buildPreflightSummary = ({
   commentCount,
   format,
   hasRetainedSource,
+  htmlOutput,
   htmlTheme,
   pageNumber,
   pageSize,
@@ -346,6 +353,7 @@ const buildPreflightSummary = ({
   commentCount: number;
   format: ExportFormat;
   hasRetainedSource: boolean;
+  htmlOutput: HtmlOutputMode;
   htmlTheme: HtmlTheme;
   pageNumber: boolean;
   pageSize: PageSizePreset;
@@ -372,13 +380,15 @@ const buildPreflightSummary = ({
   }
 
   if (format === 'html') {
-    const themeLabel =
-      htmlTheme === 'light'
-        ? 'Light theme'
-        : htmlTheme === 'dark'
-          ? 'Dark theme'
-          : 'Scoped app styles';
-    const parts = [`${stem}.html`, themeLabel];
+    const modeLabel =
+      htmlOutput === 'semantic'
+        ? 'Clean semantic HTML'
+        : htmlTheme === 'light'
+          ? 'Light theme'
+          : htmlTheme === 'dark'
+            ? 'Dark theme'
+            : 'Scoped app styles';
+    const parts = [`${stem}.html`, modeLabel];
 
     if (unresolved) {
       parts.push(
@@ -442,6 +452,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const editor = useEditor();
   const model = useModelEditor();
   const commentsInstalled = editor.plugin(CommentsPlugin).installed;
+  const htmlInstalled = editor.plugin(HtmlPlugin).installed;
   const markdownInstalled = editor.plugin(MarkdownPlugin).installed;
   const docxSource = useDocxSource();
   const docxSourceRef = React.useRef(docxSource);
@@ -458,6 +469,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const [open, setOpen] = React.useState(false);
   const [format, setFormat] = React.useState<ExportFormat>('docx');
   const [cleanCopy, setCleanCopy] = React.useState(false);
+  const [htmlOutput, setHtmlOutput] = React.useState<HtmlOutputMode>('styled');
   const [htmlTheme, setHtmlTheme] = React.useState<HtmlTheme>('auto');
   const [pageNumber, setPageNumber] = React.useState(false);
   const [pageSize, setPageSize] = React.useState<PageSizePreset>('default');
@@ -502,6 +514,8 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const hasStoredPageSettings = pageSettingsFlag === '1';
   const activeFormat: ExportFormat =
     format === 'markdown' && !markdownInstalled ? 'docx' : format;
+  const effectiveHtmlOutput: HtmlOutputMode =
+    htmlOutput === 'semantic' && !htmlInstalled ? 'styled' : htmlOutput;
   const hasRetainedSource = Boolean(docxSource?.source);
   const projection: CleanProjection =
     projectionChoice ??
@@ -581,30 +595,54 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   const getOwnerDocument = () =>
     editor.api.dom.resolveWindow()?.document ?? document;
 
-  const exportToHtml = () =>
-    runExclusive(async () => {
-      try {
-        const ownerDoc = getOwnerDocument();
-        const { stem, title } = naming(projection);
-        const result = await renderHtml({ variant: 'export' });
-        if (!mountedRef.current) return;
+  const serializeSemanticHtml = () => {
+    const htmlPlugin = model.plugin(HtmlPlugin);
 
-        const isDark =
-          htmlTheme === 'dark'
-            ? true
-            : htmlTheme === 'light'
-              ? false
-              : ownerDoc.documentElement.classList.contains('dark');
-        const rawBodyClass = isDark
-          ? ownerDoc.body.className
-          : stripDarkClass(ownerDoc.body.className);
-        const bodyClass = escapeHtml(rawBodyClass);
-        const styles = readAppStyles(ownerDoc, {
-          bodyClass: rawBodyClass,
-          html: result.data,
-          isDark,
-        });
-        const html = `<!DOCTYPE html>
+    if (!htmlPlugin.installed) {
+      toast.error('Clean HTML export is not available in this editor.');
+
+      return null;
+    }
+
+    const result = htmlPlugin.api.serialize({
+      lossPolicy: 'allow',
+      projection,
+    });
+
+    if (!result.ok) {
+      toast.error(
+        result.diagnostics.find(({ severity }) => severity === 'error')
+          ?.message ?? 'The HTML document could not be exported.'
+      );
+
+      return null;
+    }
+
+    return result;
+  };
+
+  const buildStyledHtmlDocument = async () => {
+    const ownerDoc = getOwnerDocument();
+    const { stem, title } = naming(projection);
+    const result = await renderHtml({ variant: 'export' });
+    if (!mountedRef.current) return null;
+
+    const isDark =
+      htmlTheme === 'dark'
+        ? true
+        : htmlTheme === 'light'
+          ? false
+          : ownerDoc.documentElement.classList.contains('dark');
+    const rawBodyClass = isDark
+      ? ownerDoc.body.className
+      : stripDarkClass(ownerDoc.body.className);
+    const bodyClass = escapeHtml(rawBodyClass);
+    const styles = readAppStyles(ownerDoc, {
+      bodyClass: rawBodyClass,
+      html: result.data,
+      isDark,
+    });
+    const html = `<!DOCTYPE html>
 <html lang="en"${isDark ? ' class="dark"' : ''}>
   <head>
     <meta charset="utf-8" />
@@ -618,15 +656,69 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
   </body>
 </html>`;
 
+    return {
+      diagnostics: result.diagnostics,
+      html,
+      ownerDoc,
+      stem,
+    };
+  };
+
+  const exportToHtml = () =>
+    runExclusive(async () => {
+      try {
+        if (effectiveHtmlOutput === 'semantic') {
+          const result = serializeSemanticHtml();
+
+          if (!result) return;
+          downloadBlob(
+            new Blob([result.data], { type: 'text/html' }),
+            `${naming(projection).stem}.html`,
+            getOwnerDocument()
+          );
+          toastWarnings(result.diagnostics);
+
+          return;
+        }
+
+        const built = await buildStyledHtmlDocument();
+
+        if (!built) return;
         downloadBlob(
-          new Blob([html], { type: 'text/html' }),
-          `${stem}.html`,
-          ownerDoc
+          new Blob([built.html], { type: 'text/html' }),
+          `${built.stem}.html`,
+          built.ownerDoc
         );
-        toastWarnings(result.diagnostics);
+        toastWarnings(built.diagnostics);
       } catch (error) {
         console.error('Could not export HTML.', error);
         toast.error('The HTML file could not be exported.');
+      }
+    });
+
+  const copyAsHtml = () =>
+    runExclusive(async () => {
+      try {
+        if (effectiveHtmlOutput === 'semantic') {
+          const result = serializeSemanticHtml();
+
+          if (!result) return;
+          await navigator.clipboard.writeText(result.data);
+          toast.success('Copied HTML to clipboard.');
+          toastWarnings(result.diagnostics);
+
+          return;
+        }
+
+        const built = await buildStyledHtmlDocument();
+
+        if (!built) return;
+        await navigator.clipboard.writeText(built.html);
+        toast.success('Copied HTML to clipboard.');
+        toastWarnings(built.diagnostics);
+      } catch (error) {
+        console.error('Could not copy HTML.', error);
+        toast.error('HTML could not be copied to the clipboard.');
       }
     });
 
@@ -783,16 +875,20 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         if (!mountedRef.current) return;
 
         const ownerDoc = getOwnerDocument();
-        const printBodyClass = escapeHtml(
-          stripDarkClass(ownerDoc.body.className)
-        );
+        const rawPrintBodyClass = stripDarkClass(ownerDoc.body.className);
+        const printBodyClass = escapeHtml(rawPrintBodyClass);
+        const printStyles = readAppStyles(ownerDoc, {
+          bodyClass: rawPrintBodyClass,
+          html: result.data,
+          isDark: false,
+        });
         // Print on white paper whatever theme the app shows.
         const html = `<!DOCTYPE html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <title>${escapeHtml(title)}</title>
-    ${readAppStyles(ownerDoc)}
+    ${printStyles}
     <style>
       ${pageRule}
       html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }
@@ -869,6 +965,13 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
     );
   };
 
+  const handleCopyHtml = () => {
+    if (exportingRef.current) return;
+    suppressFinalFocusRef.current = false;
+    setOpen(false);
+    void copyAsHtml();
+  };
+
   const showSuggestions = unresolved && !(activeFormat === 'docx' && cleanCopy);
   const preflightSummary = open
     ? buildPreflightSummary({
@@ -876,6 +979,7 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
         commentCount,
         format: activeFormat,
         hasRetainedSource,
+        htmlOutput: effectiveHtmlOutput,
         htmlTheme,
         pageNumber,
         pageSize: effectivePageSizeChoice,
@@ -1019,21 +1123,43 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           )}
 
           {activeFormat === 'html' && (
-            <div className="grid grid-cols-[1fr_auto] items-center gap-3">
-              <Label
-                className="text-sm font-normal text-foreground"
-                htmlFor={`${fieldId}-html-theme`}
-              >
-                Theme
-              </Label>
-              <ExportSelect<HtmlTheme>
-                id={`${fieldId}-html-theme`}
-                disabled={isExporting}
-                options={HTML_THEME_OPTIONS}
-                value={htmlTheme}
-                onValueChange={setHtmlTheme}
-              />
-            </div>
+            <>
+              {htmlInstalled && (
+                <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+                  <Label
+                    className="text-sm font-normal text-foreground"
+                    htmlFor={`${fieldId}-html-output`}
+                  >
+                    Output
+                  </Label>
+                  <ExportSelect<HtmlOutputMode>
+                    id={`${fieldId}-html-output`}
+                    disabled={isExporting}
+                    options={HTML_OUTPUT_OPTIONS}
+                    value={effectiveHtmlOutput}
+                    onValueChange={setHtmlOutput}
+                  />
+                </div>
+              )}
+
+              {effectiveHtmlOutput === 'styled' && (
+                <div className="grid grid-cols-[1fr_auto] items-center gap-3">
+                  <Label
+                    className="text-sm font-normal text-foreground"
+                    htmlFor={`${fieldId}-html-theme`}
+                  >
+                    Theme
+                  </Label>
+                  <ExportSelect<HtmlTheme>
+                    id={`${fieldId}-html-theme`}
+                    disabled={isExporting}
+                    options={HTML_THEME_OPTIONS}
+                    value={htmlTheme}
+                    onValueChange={setHtmlTheme}
+                  />
+                </div>
+              )}
+            </>
           )}
 
           <p
@@ -1055,19 +1181,34 @@ export function ExportToolbarButton({ filename }: { filename?: string } = {}) {
           >
             {activeFormat === 'pdf' ? 'Print / Save as PDF' : 'Export'}
           </Button>
-          {markdownInstalled && (
+          {activeFormat === 'html' ? (
             <Button
-              aria-label="Copy as Markdown"
+              aria-label="Copy as HTML"
               className="shrink-0"
               disabled={isExporting}
               size="sm"
               type="button"
               variant="outline"
-              onClick={handleCopyMarkdown}
+              onClick={handleCopyHtml}
             >
               <CopyIcon className="size-3.5" />
-              Copy MD
+              Copy HTML
             </Button>
+          ) : (
+            markdownInstalled && (
+              <Button
+                aria-label="Copy as Markdown"
+                className="shrink-0"
+                disabled={isExporting}
+                size="sm"
+                type="button"
+                variant="outline"
+                onClick={handleCopyMarkdown}
+              >
+                <CopyIcon className="size-3.5" />
+                Copy MD
+              </Button>
+            )
           )}
         </div>
       </FloatingPopoverContent>

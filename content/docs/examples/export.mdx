@@ -10,7 +10,7 @@ demo mounts it in the fixed toolbar.
 
 ## Demo
 
-<ComponentPreview name="export-demo" caption="Open Export to pick a format, configure page layout, HTML theme, or Clean copy, and download or copy Markdown." />
+<ComponentPreview name="export-demo" caption="Open Export to pick a format, choose Styled page or Clean HTML, configure page layout or Clean copy, and download or copy." />
 
 ## Toolbar source
 
@@ -32,14 +32,14 @@ included metadata before export.
 | Word (`.docx`)      | `exportDocx(model, { comments, pageNumber, pageSize, projection, source, styles })` from `platejs/docx/export` (omits `styles` when `source` is retained for `review`) | `<stem>.docx` |
 | PDF / Print         | `renderStaticHtml(...)` rendered in a light-mode sandboxed hidden iframe with `@page` size (defaulting to persisted `PaginationPlugin` `layout.page` settings when present, or `Letter`/`A4`), optional `@bottom-center` page numbers, and `window.print()` | Browser print dialog |
 | Markdown (`.md`)    | `model.plugin(MarkdownPlugin).api.serialize({ projection })` (shown when `MarkdownPlugin` is installed) | `<stem>.md` |
-| HTML (`.html`)      | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` from `platejs/static`, with selectable **Theme** (`Match app`, `Light`, `Dark`) and DOM-matched CSS pruning | `<stem>.html` |
-| Copy MD             | `model.plugin(MarkdownPlugin).api.serialize({ projection })` written via `navigator.clipboard.writeText` (footer button when `MarkdownPlugin` is installed; forces `projection: 'accepted'` while Word **Clean copy** is enabled) | Clipboard text |
+| HTML (`.html`)      | `renderStaticHtml(model, { component: EditorStatic, presentation: BaseEditorKit, projection })` for **Styled page** (with selectable **Theme** and DOM-matched CSS pruning) or `model.plugin(HtmlPlugin).api.serialize({ lossPolicy: 'allow', projection })` for **Clean HTML** (semantic markup without app CSS, when `HtmlPlugin` is installed) | `<stem>.html` |
+| Copy MD / Copy HTML | Footer clipboard button: copies projected Markdown (`Copy MD` on Word, PDF / Print, and Markdown when `MarkdownPlugin` is installed; forces `projection: 'accepted'` while Word **Clean copy** is enabled) or copies the selected HTML output (`Copy HTML` on HTML) | Clipboard text |
 
 Format-specific controls adapt to the selected format:
 
 - **Word (`.docx`)**: **Clean copy** forces `projection: 'accepted'`, skips `toDocxComments`, and omits retained Word source packages so external copies contain accepted text only. **Page size** defaults to **Original** when a retained Word source is present (keeping exact byte-for-byte reuse on unchanged documents) or **Letter** otherwise, with **Letter** and **A4** presets. **Page numbers** enables `pageNumber: true` to add a page-number footer.
 - **PDF / Print**: **Page size** defaults to **Document** when persisted `PaginationPlugin` `layout.page` settings exist (or **Letter** otherwise) with **Letter** and **A4** presets. **Page numbers** adds CSS Paged Media `@bottom-center` page numbering (`counter(page) / counter(pages)`).
-- **HTML (`.html`)**: **Theme** chooses **Match app**, **Light**, or **Dark**, independent of the host app's current dark mode setting.
+- **HTML (`.html`)**: **Output** chooses **Styled page** (standalone document with pruned app CSS) or **Clean HTML** (semantic HTML markup via `HtmlPlugin` without CSS, ready for CMS or email paste). Under **Styled page**, **Theme** chooses **Match app**, **Light**, or **Dark**, independent of the host app's current dark mode setting. Click **Copy HTML** in the footer to copy the selected output to the clipboard.
 
 Every format captures the same complete document and explicit authored
 projection from `useModelEditor()`. Export reads model content rather than the
@@ -54,7 +54,7 @@ static component, HTML export draws its content without one and adds a
 `missing-static-presentation` warning. Word export compiles the model directly
 to OOXML through installed `formats.docx` mappings and optional typed `styles`.
 
-The HTML file prunes unused host-site CSS rules against the rendered document while keeping theme/base layers, `:root`/`.dark` tokens, `@font-face`, and matched Tailwind rules, and copies the page's `body` classes. Cross-origin stylesheets stay as links. Print / Save as PDF always prints on white paper inside a sandboxed hidden iframe regardless of the app's dark mode setting.
+Both **Styled page** HTML export and **PDF / Print** prune unused host-site CSS rules against the rendered document while keeping theme/base layers, `:root`/`.dark` tokens, `@font-face`, and matched Tailwind rules, and copy the page's `body` classes. Cross-origin stylesheets stay as links. Print / Save as PDF always prints on white paper inside a sandboxed hidden iframe regardless of the app's dark mode setting.
 
 ## Suggestions
 

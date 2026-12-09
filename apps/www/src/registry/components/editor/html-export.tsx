@@ -16,6 +16,12 @@ import { BaseEditorKit } from './plugins-static';
 
 const subscribeNever = () => () => {};
 
+const stripDarkClass = (className: string) =>
+  className
+    .split(/\s+/)
+    .filter((token) => token && token !== 'dark')
+    .join(' ');
+
 function useThemedHtml(html: string, serverTheme?: string) {
   const { resolvedTheme } = useTheme();
   const hydrated = React.useSyncExternalStore(
@@ -28,10 +34,13 @@ function useThemedHtml(html: string, serverTheme?: string) {
     if (!hydrated) return html;
 
     const doc = new DOMParser().parseFromString(html, 'text/html');
+    const isDark = resolvedTheme === 'dark';
 
-    doc.body.className = document.body.className;
+    doc.body.className = isDark
+      ? document.body.className
+      : stripDarkClass(document.body.className);
     if (serverTheme !== resolvedTheme) {
-      doc.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
+      doc.documentElement.classList.toggle('dark', isDark);
     }
 
     return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
