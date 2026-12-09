@@ -13,6 +13,7 @@ import {
   createReservedElementIdProperty,
   type ElementIdMint,
 } from '../reserved-element-id';
+import { isDeeplyFrozenDeclaration } from './overrides';
 import { canonicalDescriptor, clonePropertyDescriptor } from './properties';
 import { getCompiledSchemaPropertyId } from './targets';
 import {
@@ -1686,34 +1687,38 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
   revision: number,
   elementIdMint?: ElementIdMint
 ): CompiledEditorSchema => {
-  const existingRoot = REBIND_CACHE_ROOT.get(schema);
-  let trieNode: RebindTrieNode;
+  const cacheable = records.every((record) =>
+    isDeeplyFrozenDeclaration(record.contribution)
+  );
+  let trieNode: RebindTrieNode | null = null;
 
-  if (existingRoot) {
-    trieNode = existingRoot;
-  } else {
-    trieNode = {};
-    REBIND_CACHE_ROOT.set(schema, trieNode);
+  if (cacheable) {
+    let node: RebindTrieNode = REBIND_CACHE_ROOT.get(schema) ?? {};
+
+    if (!REBIND_CACHE_ROOT.has(schema)) {
+      REBIND_CACHE_ROOT.set(schema, node);
+    }
+
+    for (const record of records) {
+      const { contribution } = record;
+      let { children } = node;
+
+      if (!children) {
+        children = new WeakMap();
+        node.children = children;
+      }
+      let next = children.get(contribution);
+
+      if (!next) {
+        next = {};
+        children.set(contribution, next);
+      }
+      node = next;
+    }
+    trieNode = node;
   }
 
-  for (const record of records) {
-    const { contribution } = record;
-    let { children } = trieNode;
-
-    if (!children) {
-      children = new WeakMap();
-      trieNode.children = children;
-    }
-    let next = children.get(contribution);
-
-    if (!next) {
-      next = {};
-      children.set(contribution, next);
-    }
-    trieNode = next;
-  }
-
-  if (trieNode.value) {
+  if (trieNode?.value) {
     const mint =
       elementIdMint ??
       ('elementIdMint' in schema
@@ -1735,10 +1740,12 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
   const recordSets = compileSchemaRecordSets(records);
 
   if (isBoundTo(schema, current, recordSets, revision, elementIdMint)) {
-    trieNode.value = {
-      properties: schema.properties,
-      recordSets: schema.recordSets,
-    };
+    if (trieNode) {
+      trieNode.value = {
+        properties: schema.properties,
+        recordSets: schema.recordSets,
+      };
+    }
     return schema;
   }
 
@@ -1764,10 +1771,12 @@ export const rebindCompiledEditorSchemaRuntimeValidations = (
     elementIdMint
   );
 
-  trieNode.value = {
-    properties: compiled.properties,
-    recordSets: compiled.recordSets,
-  };
+  if (trieNode) {
+    trieNode.value = {
+      properties: compiled.properties,
+      recordSets: compiled.recordSets,
+    };
+  }
 
   return compiled;
 };

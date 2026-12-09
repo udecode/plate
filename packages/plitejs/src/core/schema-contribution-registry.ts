@@ -10,6 +10,7 @@ import {
   createCompiledEditorSchemaDelta,
   type EditorSchemaContributionRecord,
   getEditorSchemaDeclarationKey,
+  isDeeplyFrozenDeclaration,
   rebindCompiledEditorSchemaRuntimeValidations,
   stripCompiledEditorSchemaRuntimeValidations,
   type StructuralCompiledEditorSchema,
@@ -146,7 +147,7 @@ const getCachedDeclarationKey = (
     if (
       !contribution ||
       typeof contribution !== 'object' ||
-      !Object.isFrozen(contribution)
+      !isDeeplyFrozenDeclaration(contribution)
     ) {
       return getEditorSchemaDeclarationKey(recordList);
     }

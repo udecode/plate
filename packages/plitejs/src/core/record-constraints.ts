@@ -718,7 +718,16 @@ export const enforceRecordConstraintsAtCommit = (
                 .sort();
 
               if (toRemove.length > 0) {
-                remove[fieldKey] = toRemove;
+                if (fieldKey === '__proto__') {
+                  Object.defineProperty(remove, fieldKey, {
+                    configurable: true,
+                    enumerable: true,
+                    value: toRemove,
+                    writable: true,
+                  });
+                } else {
+                  remove[fieldKey] = toRemove;
+                }
               }
             } else if (
               typeof value === 'string' &&

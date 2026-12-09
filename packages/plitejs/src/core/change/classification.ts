@@ -4,7 +4,7 @@ import type {
   SnapshotIndex,
   TopLevelRuntimeRange,
 } from '../../interfaces/editor';
-import { IS_PRODUCTION } from '../is-production';
+import { freezeInternal } from '../freeze-collections';
 import type { DocumentIndex, IndexedNodeRange } from './document-index';
 import { jsonEqual } from './json';
 import type { RootChange } from './root-change';
@@ -22,9 +22,6 @@ const TRUSTED_ROOT_CLASSIFICATIONS =
 export const isTrustedRootClassification = (
   value: DocumentChangeRootClassification
 ): boolean => TRUSTED_ROOT_CLASSIFICATIONS.has(value);
-
-const freezeInternal = <T>(value: T): T =>
-  IS_PRODUCTION ? value : Object.freeze(value);
 
 export type DocumentChangeRootClassification = Readonly<{
   paths: ReadonlyArray<readonly number[]>;

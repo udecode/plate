@@ -161,7 +161,11 @@ import {
   retainPresentation,
   type ViewPresentation,
 } from './core/view-presentation';
-import { stepIteratorInFrame } from './core/view-read-policy';
+import {
+  EMPTY_LENS_FIELD_DOC,
+  stepIteratorInFrame,
+  VIEW_SCHEMA_READ_METHODS,
+} from './core/view-read-policy';
 import type {
   AnyEditor as Editor,
   EditorAnchorApi,
@@ -1214,9 +1218,16 @@ const copyDynamicKeys = (
   }
 };
 
-const EMPTY_LENS_FIELD_DOC: EditorDocumentValue = Object.freeze({
-  children: Object.freeze([]),
-});
+const projectViewLensSnapshot = (
+  viewState: Pick<ViewState, 'document' | 'lensSession'>
+) =>
+  viewState.document
+    ? getDefined(viewState.lensSession).project(
+        viewState.document,
+        EMPTY_RECORD_STORE,
+        'document'
+      )
+    : getDefined(viewState.lensSession).projectCurrent('stored');
 
 const createNodesReadTable = <V extends Value>(
   editor: Editor,
@@ -1264,7 +1275,7 @@ const createNodesReadTable = <V extends Value>(
     previous: 'root-read',
     revision: customPolicy((base) => (id: string) => {
       if (viewState.lensSession) {
-        const snap = viewState.lensSession.projectCurrent('stored');
+        const snap = projectViewLensSnapshot(viewState);
 
         return readStoredElementRevision(
           editor,
@@ -1833,7 +1844,6 @@ const withViewTransaction = <V extends Value>(
   getViewEditor?: () => Editor<V> | null
 ): EditorUpdateTransaction<V, any> => {
   let scopedTx: EditorUpdateTransaction<V, any>;
-  const viewDocument = viewState.document;
   const hasExplicitTarget = (options: { at?: unknown } | undefined) =>
     options?.at !== undefined;
   const runSelectionMutation = <T>(fn: () => T): T | undefined =>
@@ -2246,11 +2256,7 @@ const withViewTransaction = <V extends Value>(
     unique: createUniqueReadTable(),
     value: {
       [VIEW_CALLABLE]: true,
-      call: viewDocument
-        ? valuePolicy(
-            () => viewDocument as unknown as EditorDocumentValue<ReadValue<V>>
-          )
-        : 'passthrough',
+      call: 'passthrough',
       members: {
         replace: valuePolicy(replaceValue),
       },
@@ -3367,13 +3373,7 @@ export const createEditorViewRuntime = <
         if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
 
         if (viewState.lensSession) {
-          const snap = viewState.document
-            ? viewState.lensSession.project(
-                viewState.document,
-                EMPTY_RECORD_STORE,
-                'document'
-              )
-            : viewState.lensSession.projectCurrent('stored');
+          const snap = projectViewLensSnapshot(viewState);
 
           return readStoredElementRevision(
             runtimeEditor,
@@ -3396,13 +3396,7 @@ export const createEditorViewRuntime = <
         if (!viewState.document) assertNoDocumentViewRead(runtimeEditor);
 
         if (viewState.lensSession) {
-          const snap = viewState.document
-            ? viewState.lensSession.project(
-                viewState.document,
-                EMPTY_RECORD_STORE,
-                'document'
-              )
-            : viewState.lensSession.projectCurrent('stored');
+          const snap = projectViewLensSnapshot(viewState);
 
           return readStoredDocumentRevision(runtimeEditor, snap.document);
         }
@@ -3421,6 +3415,7 @@ export const createEditorViewRuntime = <
     get(target, key, receiver) {
       if (
         typeof key === 'string' &&
+        VIEW_SCHEMA_READ_METHODS.has(key) &&
         Object.hasOwn(VIEW_SCHEMA_TABLE, key) &&
         VIEW_SCHEMA_TABLE[key as keyof EditorStateSchemaApi] === 'view-read'
       ) {

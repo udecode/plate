@@ -81,6 +81,7 @@ import {
   type FitDocumentOptions,
   type FitDocumentPositions,
   type FittedDocumentPositions,
+  schemaHasCustomValidator,
 } from './document-fit';
 import {
   getEditorDocumentShapeIssueMessage,
@@ -751,39 +752,6 @@ type DocumentChangeValidationInput = Readonly<{
   indexedBefore: ReadonlyMap<string, DocumentIndex>;
 }>;
 
-const structurallyEqual = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => structurallyEqual(value, right[index]))
-    );
-  }
-  if (
-    typeof left !== 'object' ||
-    left === null ||
-    typeof right !== 'object' ||
-    right === null
-  ) {
-    return false;
-  }
-
-  const leftRecord = left as Readonly<Record<string, unknown>>;
-  const rightRecord = right as Readonly<Record<string, unknown>>;
-  const keys = Object.keys(leftRecord);
-
-  return (
-    keys.length === Object.keys(rightRecord).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(rightRecord, key) &&
-        structurallyEqual(leftRecord[key], rightRecord[key])
-    )
-  );
-};
-
 const nodePropertiesEqual = (
   left: Readonly<Record<string, unknown>>,
   right: Readonly<Record<string, unknown>>,
@@ -799,10 +767,7 @@ const nodePropertiesEqual = (
     return false;
   }
   for (const key of rightKeys) {
-    if (
-      !Object.hasOwn(left, key) ||
-      !structurallyEqual(left[key], right[key])
-    ) {
+    if (!Object.hasOwn(left, key) || !jsonEqual(left[key], right[key])) {
       return false;
     }
   }
@@ -825,8 +790,8 @@ export const contentProgramsEqual = (
     [...left.allowedElementTypes].every((type) =>
       right.allowedElementTypes.has(type)
     ) &&
-    structurallyEqual(left.defaultPlan, right.defaultPlan) &&
-    structurallyEqual(left.prefix, right.prefix) &&
+    jsonEqual(left.defaultPlan, right.defaultPlan) &&
+    jsonEqual(left.prefix, right.prefix) &&
     contentProgramsEqual(left.remainder ?? null, right.remainder ?? null));
 
 const CONFLICTING_TEXT_KEY_INDEX = new WeakMap<
@@ -1408,30 +1373,6 @@ const isDeepFrozenNode = (node: Descendant): boolean => {
 // rebound validator compiles a new schema even when its identity is equal.
 const VALIDATED_ROOT_NODES = new WeakMap<object, WeakMap<object, RootKey>>();
 const VALIDATED_OWNED_DOCUMENTS = new WeakMap<object, Set<string>>();
-const SCHEMA_HAS_CUSTOM_VALIDATOR = new WeakMap<
-  CompiledEditorSchema,
-  boolean
->();
-
-const schemaHasCustomValidator = (
-  schema: CompiledEditorSchema | null
-): boolean => {
-  if (!schema) return false;
-  const cached = SCHEMA_HAS_CUSTOM_VALIDATOR.get(schema);
-
-  if (cached !== undefined) return cached;
-  let hasCustom = false;
-
-  for (const property of schema.properties.byId.values()) {
-    if (property.descriptor.validate !== undefined) {
-      hasCustom = true;
-      break;
-    }
-  }
-  SCHEMA_HAS_CUSTOM_VALIDATOR.set(schema, hasCustom);
-
-  return hasCustom;
-};
 const SCHEMA_COPY_MODE = new WeakMap<
   CompiledEditorSchema,
   'full' | 'none' | 'reserved-id-only'
@@ -2683,7 +2624,7 @@ export const createEditorSchema = <V extends Value = Value>(
         ElementApi.isElement(child) &&
         getElementType(child) === slot.type &&
         Object.entries(slot.properties).every(([key, value]) =>
-          structurallyEqual(getProperty(child, key, options), value)
+          jsonEqual(getProperty(child, key, options), value)
         )
       );
     }
@@ -3030,6 +2971,8 @@ export const createEditorSchema = <V extends Value = Value>(
 
     const canUseDefaultTemplate =
       !filled &&
+      masked === null &&
+      draws === null &&
       creating.size === 0 &&
       !options.ancestors?.length &&
       !options.path?.length &&
@@ -3241,6 +3184,16 @@ export const createEditorSchema = <V extends Value = Value>(
           if (schema.properties.byId.get(propertyId)?.descriptor.generate) {
             hasGeneratedProp = true;
             break;
+          }
+        }
+        if (!hasGeneratedProp) {
+          for (const propertyId of schema.properties.textAllowedByParentType.get(
+            type
+          ) ?? []) {
+            if (schema.properties.byId.get(propertyId)?.descriptor.generate) {
+              hasGeneratedProp = true;
+              break;
+            }
           }
         }
         const canCacheTemplate =
@@ -3501,7 +3454,7 @@ export const createEditorSchema = <V extends Value = Value>(
     root: RootKey,
     inputPaths: FitInputPaths
   ): readonly EditorSchemaRepair[] => {
-    if (structurallyEqual(input, output)) return Object.freeze([]);
+    if (jsonEqual(input, output)) return Object.freeze([]);
     const declarative = getDeclarativeSchema();
 
     if (!declarative) {
@@ -3584,11 +3537,7 @@ export const createEditorSchema = <V extends Value = Value>(
           const had = Object.hasOwn(sourceRecord, key);
           const has = Object.hasOwn(targetRecord, key);
 
-          if (
-            had &&
-            has &&
-            structurallyEqual(sourceRecord[key], targetRecord[key])
-          ) {
+          if (had && has && jsonEqual(sourceRecord[key], targetRecord[key])) {
             continue;
           }
           if (
@@ -3736,7 +3685,7 @@ export const createEditorSchema = <V extends Value = Value>(
     revision: getRegistry().schemaRevision,
     schema: getDeclarativeSchema(),
     schemaApi: api,
-    structurallyEqual,
+    structurallyEqual: jsonEqual,
     validateDeclarativeChildren,
     validateSliceVocabulary,
   }));
@@ -4160,10 +4109,7 @@ export const createEditorSchema = <V extends Value = Value>(
 
         if (output) {
           (output as Record<string, unknown>)[key] = nextVal;
-        } else if (
-          !Object.is(nextVal, value) &&
-          !structurallyEqual(value, nextVal)
-        ) {
+        } else if (!Object.is(nextVal, value) && !jsonEqual(value, nextVal)) {
           ensureOutput(key)[key] = nextVal;
         }
       } catch (error) {
@@ -4253,7 +4199,7 @@ export const createEditorSchema = <V extends Value = Value>(
       sourceKeys.every(
         (key) =>
           Object.hasOwn(canonicalOutput, key) &&
-          structurallyEqual(source[key], canonicalOutput[key])
+          jsonEqual(source[key], canonicalOutput[key])
       )
       ? source
       : canonicalOutput;
@@ -5336,8 +5282,7 @@ export const createEditorSchema = <V extends Value = Value>(
         Object.fromEntries(
           Object.entries(wanted).filter(
             ([key, value]) =>
-              Object.hasOwn(canonical, key) &&
-              structurallyEqual(canonical[key], value)
+              Object.hasOwn(canonical, key) && jsonEqual(canonical[key], value)
           )
         );
 
@@ -5441,7 +5386,7 @@ export const createEditorSchema = <V extends Value = Value>(
             ([key, value]) =>
               lands('element', key, value, context) &&
               (!Object.hasOwn(slotFixed, key) ||
-                structurallyEqual(slotFixed[key], value))
+                jsonEqual(slotFixed[key], value))
           )
         );
 

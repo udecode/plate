@@ -9,13 +9,13 @@ import {
 import type { DocumentIndex } from './change/document-index';
 import { RootChange, type RootChangeSection } from './change/root-change';
 import { isElementNode, type JsonNode } from './change/tokens';
-import { canonicalJsonKey } from './change/transform';
 import { generateElementPropertyValue } from './editor-schema';
 import {
   type CompiledEditorSchema,
   type CompiledSchemaProperty,
   uniquePropertiesOf,
 } from './schema-compiler';
+import { uniqueKeyOf } from './unique-hash-map';
 
 const DRAWS = 8;
 
@@ -147,10 +147,9 @@ export const repairLoadedUniqueValues = (
         const raw = node[key];
 
         if (raw === undefined) continue;
-        const value =
-          typeof raw === 'string'
-            ? `\u0000${raw}`
-            : `\u0001${canonicalJsonKey(raw)}`;
+        const value = uniqueKeyOf(raw);
+
+        if (value === null) continue;
         const values = getDefined(held.get(key));
 
         if (values.has(value)) {
@@ -176,15 +175,14 @@ export const repairLoadedUniqueValues = (
   const renames = repeats.map(({ key, path, root }) => {
     const property = getDefined(properties.get(key));
     const values = getDefined(held.get(key));
-    const encode = (candidate: unknown) =>
-      typeof candidate === 'string'
-        ? `\u0000${candidate}`
-        : `\u0001${canonicalJsonKey(candidate)}`;
-    const value = drawFresh(key, property, (candidate) =>
-      values.has(encode(candidate))
-    );
+    const value = drawFresh(key, property, (candidate) => {
+      const encoded = uniqueKeyOf(candidate);
 
-    values.add(encode(value));
+      return encoded !== null && values.has(encoded);
+    });
+    const encoded = uniqueKeyOf(value);
+
+    if (encoded !== null) values.add(encoded);
 
     return { from: indexOf(root).nodeRange(path).from, key, path, root, value };
   });
@@ -237,7 +235,7 @@ export const repairUniqueHolders = (
 ): DocumentChange | null => {
   const properties = uniquePropertiesOf(input.schema);
   const claimOf = (key: string, value: unknown) =>
-    `${key}\u0000${canonicalJsonKey(value)}`;
+    `${key}\u0000${uniqueKeyOf(value)}`;
   const claimed = new Set<string>();
   const renames: Array<
     Readonly<{ from: number; key: string; root: string; value: unknown }>

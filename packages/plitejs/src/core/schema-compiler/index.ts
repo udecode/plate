@@ -31,7 +31,10 @@ export {
   uniquePropertiesOf,
   uniqueRefusalOf,
 } from './derived-queries';
-export { getEditorSchemaDeclarationKey } from './overrides';
+export {
+  getEditorSchemaDeclarationKey,
+  isDeeplyFrozenDeclaration,
+} from './overrides';
 export {
   getCompiledPropertyCandidates,
   getCompiledPropertyMergeStrategy,

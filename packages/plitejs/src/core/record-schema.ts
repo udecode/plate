@@ -99,7 +99,9 @@ const activeTagsOf = (
   spec: CompiledSchemaRecordSet,
   record: Readonly<Record<string, unknown>>
 ): readonly string[] => {
-  if (!spec.tagField || !spec.mixins) return [];
+  if (!spec.tagField || !spec.mixins || !Object.hasOwn(record, spec.tagField)) {
+    return [];
+  }
   const raw = record[spec.tagField];
 
   if (typeof raw === 'string') return [raw];

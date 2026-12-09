@@ -1751,7 +1751,7 @@ const mapChangedNodeKeys = (
   available: KeyAvailability,
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
   lane: ProjectionLane = 'stored',
-  isKeyLiveInOtherRoot?: (key: NodeKey) => boolean
+  isKeyLiveInOtherRoot?: (key: NodeKey, changedRootsOnly?: boolean) => boolean
 ) => {
   const publishNodeKeys = binding !== 'inherited';
   const sourcePaths = new Map<string, Path>();
@@ -2002,8 +2002,9 @@ const mapChangedNodeKeys = (
 
     if (
       nodeKey &&
-      (index.pathOf(nodeKey) != null ||
-        isKeyLiveInOtherRoot?.(nodeKey) !== true)
+      (index.pathOf(nodeKey) != null
+        ? isKeyLiveInOtherRoot?.(nodeKey, true) !== true
+        : isKeyLiveInOtherRoot?.(nodeKey) !== true)
     ) {
       claim(nodeKey, targetPath, targetKey);
     }
@@ -2065,7 +2066,13 @@ const mapChangedNodeKeys = (
         ] as Path;
         const nodeKey = index.keyAt(sourcePath);
 
-        if (nodeKey && claim(nodeKey, targetPath, targetKey)) break;
+        if (
+          nodeKey &&
+          isKeyLiveInOtherRoot?.(nodeKey, true) !== true &&
+          claim(nodeKey, targetPath, targetKey)
+        ) {
+          break;
+        }
       }
     }
   }
@@ -2074,7 +2081,13 @@ const mapChangedNodeKeys = (
     const targetPath = mapPathForward(segment, sourcePath);
     const nodeKey = index.keyAt(sourcePath);
 
-    if (targetPath && nodeKey) claim(nodeKey, targetPath);
+    if (
+      targetPath &&
+      nodeKey &&
+      isKeyLiveInOtherRoot?.(nodeKey, true) !== true
+    ) {
+      claim(nodeKey, targetPath);
+    }
   }
 
   for (const targetPath of orderedTargets) {
@@ -2089,6 +2102,10 @@ const mapChangedNodeKeys = (
       currentNodeKey &&
       !discarded.has(currentNodeKey) &&
       !usedNodeKeys.has(currentNodeKey) &&
+      isKeyLiveInOtherRoot?.(
+        currentNodeKey,
+        index.pathOf(currentNodeKey) != null
+      ) !== true &&
       claim(currentNodeKey, targetPath, targetKey)
     ) {
       continue;
@@ -2449,13 +2466,14 @@ export const mapSnapshotIndexThroughChange = (
   runtimeCandidates?: readonly DocumentChangeRuntimeCandidate[],
   binding: NodeKeyBinding = 'publish',
   lane: ProjectionLane = 'stored',
-  isKeyLiveInOtherRoot?: (key: NodeKey) => boolean
+  isKeyLiveInOtherRoot?: (key: NodeKey, changedRootsOnly?: boolean) => boolean,
+  hasMultipleChangedRoots = false
 ): SnapshotIndex => {
   assertMappingLengths(before, after, change);
   let crossRootCollided = false;
   const checkOtherRoot = isKeyLiveInOtherRoot
-    ? (key: NodeKey) => {
-        const hit = isKeyLiveInOtherRoot(key);
+    ? (key: NodeKey, changedRootsOnly?: boolean) => {
+        const hit = isKeyLiveInOtherRoot(key, changedRootsOnly);
 
         if (hit) crossRootCollided = true;
 
@@ -2463,7 +2481,9 @@ export const mapSnapshotIndexThroughChange = (
       }
     : undefined;
   const repeatable =
-    discardedNodeKeys.size === 0 && (runtimeCandidates?.length ?? 0) === 0;
+    !hasMultipleChangedRoots &&
+    discardedNodeKeys.size === 0 &&
+    (runtimeCandidates?.length ?? 0) === 0;
   const known = repeatable
     ? MAPPED.get(index)?.get(change)?.get(after)
     : undefined;

@@ -215,7 +215,7 @@ const SCHEMA_HAS_CUSTOM_VALIDATOR = new WeakMap<
   boolean
 >();
 
-const schemaHasCustomValidator = (
+export const schemaHasCustomValidator = (
   schema: CompiledEditorSchema | null
 ): boolean => {
   if (!schema) return false;

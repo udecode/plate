@@ -32,7 +32,7 @@ import {
   readStoredDocumentRevision,
   readStoredElementRevision,
 } from './document-revisions';
-import { getEditorSchema } from './editor-runtime';
+import { copyCompiledEditorSchemaApi, getEditorSchema } from './editor-runtime';
 import { liftProjectedDocumentChange } from './lens-change-lift';
 import type {
   ActiveLensDraftScope,
@@ -50,11 +50,12 @@ import { EditorReadOnlyError } from './refusal';
 import { snapshotIndexOf } from './snapshot-index';
 import { readStateFieldFromDocumentValue } from './state-field-runtime';
 import { getLiveSelection, getLiveSelectionRoot } from './state-view';
-import { isIterableIterator, stepIteratorInFrame } from './view-read-policy';
-
-const EMPTY_LENS_FIELD_DOC: EditorDocumentValue = Object.freeze({
-  children: Object.freeze([]),
-});
+import {
+  EMPTY_LENS_FIELD_DOC,
+  isIterableIterator,
+  stepIteratorInFrame,
+  VIEW_SCHEMA_READ_METHODS,
+} from './view-read-policy';
 
 const asNodeArray = <T extends Descendant>(value: T | readonly T[]): T[] =>
   Array.isArray(value) ? [...value] : [value as T];
@@ -781,6 +782,7 @@ export const wrapLensTransaction = <V extends Value>(
     'records',
     'revision',
     'roots',
+    'schema',
     'selection',
     'setField',
     'slice',
@@ -811,6 +813,39 @@ export const wrapLensTransaction = <V extends Value>(
       'ranges',
       baseTx.ranges as unknown as Record<PropertyKey, unknown>
     );
+  }
+  if (Object.hasOwn(baseTx, 'schema')) {
+    const baseSchema = baseTx.schema as unknown as Record<PropertyKey, unknown>;
+    const wrappedSchema: Record<PropertyKey, unknown> = {};
+
+    for (const key of Reflect.ownKeys(baseSchema)) {
+      const value = baseSchema[key];
+
+      if (
+        typeof key === 'string' &&
+        VIEW_SCHEMA_READ_METHODS.has(key) &&
+        typeof value === 'function'
+      ) {
+        wrappedSchema[key] = (...args: unknown[]) =>
+          runInLiveLensReadFrame(() =>
+            Reflect.apply(
+              value as (...innerArgs: unknown[]) => unknown,
+              baseSchema,
+              args
+            )
+          );
+      } else {
+        wrappedSchema[key] = value;
+      }
+    }
+
+    const frozenSchema = Object.freeze(wrappedSchema);
+
+    copyCompiledEditorSchemaApi(
+      baseTx.schema,
+      frozenSchema as unknown as typeof baseTx.schema
+    );
+    wrapped.schema = frozenSchema;
   }
   if (Object.hasOwn(baseTx, 'index')) {
     const baseIndex = (

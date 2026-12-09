@@ -598,7 +598,14 @@ export const createTransactionSpecContext = (
     }
     baseRuntimeIndexes.set(currentChildrenRoot, () => baseSnapshot.index);
   }
-  const records = getEditorDocumentRecords(editor);
+  const records =
+    !parent && baseViewDocument
+      ? getValueRecords(baseViewDocument)
+      : getEditorDocumentRecords(editor);
+  const initialDocumentState =
+    !parent && baseViewDocument
+      ? copyDocumentState(baseViewDocument.meta)
+      : copyDocumentState(getDocumentState(editor));
   const sessionRecords = getEditorSessionRecords(editor);
   const source =
     parentSnapshot?.builder ??
@@ -626,7 +633,7 @@ export const createTransactionSpecContext = (
     contentSliceRoots: new Set(parentSnapshot?.contentSliceRoots),
     deletedRoots: new Set(),
     dirtyStateKeys: new Set(),
-    documentState: copyDocumentState(getDocumentState(editor)),
+    documentState: copyDocumentState(initialDocumentState),
     discardedNodeKeys: new Set(),
     scopedAnchors: new Set(),
     effects: [],
@@ -687,7 +694,7 @@ export const createTransactionSpecContext = (
     currentChildrenRoot,
     deferValidation,
     depth: 1,
-    documentState: copyDocumentState(getDocumentState(editor)),
+    documentState: copyDocumentState(initialDocumentState),
     draftEpoch: parent?.draftEpoch ?? 0,
     baseCaret: caret,
     caret,

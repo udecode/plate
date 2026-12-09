@@ -1,3 +1,20 @@
+import type { EditorDocumentValue } from '../interfaces/editor';
+
+export const EMPTY_LENS_FIELD_DOC: EditorDocumentValue = Object.freeze({
+  children: Object.freeze([]),
+});
+
+/**
+ * Schema methods whose result depends on the active document/root view
+ * projection. Shared between `view.read.schema` and lens `tx.schema`.
+ */
+export const VIEW_SCHEMA_READ_METHODS = new Set<string>([
+  'canPlace',
+  'canWrap',
+  'copy',
+  'createDefaultChild',
+]);
+
 /**
  * Shared generator-stepping helper so view read wrappers and lens transaction
  * read wrappers keep lazy iterators confined to their active projection frame.

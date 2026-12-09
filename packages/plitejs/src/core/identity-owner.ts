@@ -225,7 +225,9 @@ const keyAddress = (
   if (nodeKey.startsWith('d')) {
     const ordinal = Number.parseInt(nodeKey.slice(1), 36);
 
-    return Number.isSafeInteger(ordinal)
+    return Number.isSafeInteger(ordinal) &&
+      ordinal >= 0 &&
+      `d${ordinal.toString(36)}` === nodeKey
       ? { address: ordinal * 2 + 1, live: false }
       : null;
   }

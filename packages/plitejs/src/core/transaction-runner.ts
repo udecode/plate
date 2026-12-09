@@ -4582,8 +4582,10 @@ const inheritDocumentChangeStepNodeKeys = (
           after,
           classification
         );
+        const hasMultipleChangedRoots = changedEntries.length > 1;
         const pathStable =
           publishNodeKeys &&
+          !hasMultipleChangedRoots &&
           classification &&
           !classification.structure &&
           property !== 'restamp' &&
@@ -4612,7 +4614,8 @@ const inheritDocumentChangeStepNodeKeys = (
                 step.runtimeCandidates.get(root),
                 publishNodeKeys ? 'publish' : 'inherited',
                 lane,
-                makeIsKeyLiveInOtherRoot(root, lane)
+                makeIsKeyLiveInOtherRoot(root, lane),
+                hasMultipleChangedRoots
               )
         );
       } finally {
@@ -4657,10 +4660,10 @@ const inheritDocumentChangeStepNodeKeys = (
   const makeIsKeyLiveInOtherRoot = (
     currentRoot: string,
     lane: ProjectionLane
-  ): ((key: NodeKey) => boolean) | undefined => {
+  ): ((key: NodeKey, changedRootsOnly?: boolean) => boolean) | undefined => {
     if (!hasMultipleRoots) return undefined;
 
-    return (key: NodeKey) => {
+    return (key: NodeKey, changedRootsOnly = false) => {
       for (const [mappedRoot, pair] of indexes) {
         if (
           mappedRoot !== currentRoot &&
@@ -4685,6 +4688,7 @@ const inheritDocumentChangeStepNodeKeys = (
           return true;
         }
       }
+      if (changedRootsOnly) return false;
       if (!unchangedRootIndexesCache) {
         unchangedRootIndexesCache = new Map();
         const allAfterRoots = [MAIN_ROOT_KEY, ...afterNamedRoots];

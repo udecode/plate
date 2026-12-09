@@ -129,6 +129,39 @@ const canonicalDeclaration = (
 };
 
 const SCHEMA_CONTRIBUTION_DECLARATION_KEYS = new WeakMap<object, string>();
+const DEEPLY_FROZEN_DECLARATIONS = new WeakSet<object>();
+
+export const isDeeplyFrozenDeclaration = (
+  value: unknown,
+  seen?: WeakSet<object>
+): boolean => {
+  if (value === null || typeof value !== 'object') return true;
+  if (DEEPLY_FROZEN_DECLARATIONS.has(value)) return true;
+  if (!Object.isFrozen(value)) return false;
+
+  const visited = seen ?? new WeakSet<object>();
+
+  if (visited.has(value)) return true;
+  visited.add(value);
+
+  for (const key of Reflect.ownKeys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+
+    if (!desc) continue;
+    if ('get' in desc || 'set' in desc) return false;
+    if (
+      desc.value !== null &&
+      typeof desc.value === 'object' &&
+      !isDeeplyFrozenDeclaration(desc.value, visited)
+    ) {
+      return false;
+    }
+  }
+
+  if (!seen) DEEPLY_FROZEN_DECLARATIONS.add(value);
+
+  return true;
+};
 
 const remapSchemaType = (type: string, renames: ReadonlyMap<string, string>) =>
   renames.get(type) ?? type;
@@ -588,14 +621,20 @@ export const prepareEditorSchemaRecords = (
 const getSchemaContributionDeclarationKey = (
   contribution: EditorSchemaDeclaration
 ) => {
-  const known = SCHEMA_CONTRIBUTION_DECLARATION_KEYS.get(contribution);
+  const cacheable = isDeeplyFrozenDeclaration(contribution);
 
-  if (known) return known;
+  if (cacheable) {
+    const known = SCHEMA_CONTRIBUTION_DECLARATION_KEYS.get(contribution);
+
+    if (known) return known;
+  }
   const key = hashSchemaIdentityString(
     JSON.stringify(canonicalDeclaration(contribution))
   );
 
-  SCHEMA_CONTRIBUTION_DECLARATION_KEYS.set(contribution, key);
+  if (cacheable) {
+    SCHEMA_CONTRIBUTION_DECLARATION_KEYS.set(contribution, key);
+  }
 
   return key;
 };
