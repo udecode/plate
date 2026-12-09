@@ -687,6 +687,34 @@ export const steps = [
     filesOnly: true,
   },
   {
+    name: 'consumer-bundle-budget',
+    cores: 2,
+    holds: [
+      'packages/plitejs/dist',
+      'packages/platejs/dist',
+      'private-apps/space/dist',
+    ],
+    private: true,
+    run: 'sh -c "cd private-apps/space && node tooling/sync-plate.mjs --local --packages-only && bun run build && cd ../.. && node tooling/scripts/measure-consumer-bundles.mjs --check"',
+    fix: 'Trim consumer bundle or Space document route preload growth, or refresh tooling/scripts/ceo/consumer-bundle-metrics.json with node tooling/scripts/measure-consumer-bundles.mjs --write',
+    invariant:
+      'Minimal plitejs/platejs consumer bundles and Space document route preloads stay within the recorded shrink-only gzip and chunk-count baseline.',
+    affected: (files) =>
+      files.some(
+        (file) =>
+          file === 'tooling/scripts/measure-consumer-bundles.mjs' ||
+          file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
+          file === 'packages/plitejs/package.json' ||
+          file === 'packages/platejs/package.json' ||
+          ((file.startsWith('packages/plitejs/src/') ||
+            file.startsWith('packages/platejs/src/') ||
+            file.startsWith('private-apps/space/')) &&
+            !TEST.test(file))
+      ),
+    key: [],
+    filesOnly: true,
+  },
+  {
     name: 'private-paper',
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,

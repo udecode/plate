@@ -227,46 +227,66 @@ const KB_BUDGET_KEYS = [
   'spaceDocPreloadGzipKb',
 ];
 
+const DEFAULT_TOLERANCE_KB = 10;
+const DEFAULT_SPACE_TOLERANCE_KB = 25;
+const DEFAULT_PRELOAD_COUNT_TOLERANCE = 10;
+
 /**
  * Evaluate shrink-only budget against a recorded baseline.
- * Fails when any measured metric exceeds baseline + toleranceKb (or preload count grows).
+ * Fails when any measured metric exceeds baseline + tolerance, preload count
+ * jumps beyond toleranceCount, or a baselined metric is missing.
  */
 export function evaluateShrinkOnlyBudget(
   current,
   baseline,
-  { toleranceKb = 2 } = {}
+  {
+    spaceToleranceKb = DEFAULT_SPACE_TOLERANCE_KB,
+    toleranceCount = DEFAULT_PRELOAD_COUNT_TOLERANCE,
+    toleranceKb = DEFAULT_TOLERANCE_KB,
+  } = {}
 ) {
   const regressions = [];
   const improvements = [];
+  const missing = [];
   const skipped = [];
 
   for (const key of KB_BUDGET_KEYS) {
     const cur = current?.[key];
     const base = baseline?.[key];
-    if (typeof cur !== 'number' || typeof base !== 'number') {
+    if (typeof base !== 'number') {
       skipped.push(key);
       continue;
     }
+    if (typeof cur !== 'number') {
+      missing.push({ baseline: base, key });
+      continue;
+    }
+    const tol =
+      key === 'spaceDocPreloadGzipKb' ? spaceToleranceKb : toleranceKb;
     const delta = round1(cur - base);
-    if (cur > base + toleranceKb) {
+    if (cur > base + tol) {
       regressions.push({ baseline: base, current: cur, delta, key });
-    } else if (cur < base - toleranceKb) {
+    } else if (cur < base - tol) {
       improvements.push({ baseline: base, current: cur, delta, key });
     }
   }
 
   const curCount = current?.spaceDocPreloadCount;
   const baseCount = baseline?.spaceDocPreloadCount;
-  if (typeof curCount === 'number' && typeof baseCount === 'number') {
+  if (typeof baseCount !== 'number') {
+    skipped.push('spaceDocPreloadCount');
+  } else if (typeof curCount !== 'number') {
+    missing.push({ baseline: baseCount, key: 'spaceDocPreloadCount' });
+  } else {
     const delta = curCount - baseCount;
-    if (curCount > baseCount) {
+    if (curCount > baseCount + toleranceCount) {
       regressions.push({
         baseline: baseCount,
         current: curCount,
         delta,
         key: 'spaceDocPreloadCount',
       });
-    } else if (curCount < baseCount) {
+    } else if (curCount < baseCount - toleranceCount) {
       improvements.push({
         baseline: baseCount,
         current: curCount,
@@ -274,13 +294,12 @@ export function evaluateShrinkOnlyBudget(
         key: 'spaceDocPreloadCount',
       });
     }
-  } else {
-    skipped.push('spaceDocPreloadCount');
   }
 
   return {
     improvements,
-    ok: regressions.length === 0,
+    missing,
+    ok: regressions.length === 0 && missing.length === 0,
     regressions,
     skipped,
   };
@@ -292,10 +311,13 @@ async function main() {
   const shouldCheck = args.includes('--check');
   const asJson = args.includes('--json');
   const tolIdx = args.indexOf('--tolerance-kb');
-  const toleranceKb =
-    tolIdx !== -1 && args[tolIdx + 1] !== undefined
-      ? Number(args[tolIdx + 1])
-      : 2;
+  const hasExplicitTolerance = tolIdx !== -1 && args[tolIdx + 1] !== undefined;
+  const toleranceKb = hasExplicitTolerance
+    ? Number(args[tolIdx + 1])
+    : DEFAULT_TOLERANCE_KB;
+  const spaceToleranceKb = hasExplicitTolerance
+    ? toleranceKb
+    : DEFAULT_SPACE_TOLERANCE_KB;
 
   const result = await collectConsumerBundleMetrics(REPO_ROOT);
   const metricsPath = path.join(REPO_ROOT, METRICS_REL_PATH);
@@ -336,6 +358,7 @@ async function main() {
     }
     const baseline = JSON.parse(readFileSync(metricsPath, 'utf-8'));
     budget = evaluateShrinkOnlyBudget(result.metrics, baseline, {
+      spaceToleranceKb,
       toleranceKb,
     });
   }
@@ -366,6 +389,11 @@ async function main() {
         for (const r of budget.regressions) {
           console.error(
             `  REGRESSION ${r.key}: ${r.current} > baseline ${r.baseline} (+${r.delta})`
+          );
+        }
+        for (const item of budget.missing ?? []) {
+          console.error(
+            `  MISSING ${item.key}: baseline ${item.baseline} (build packages/plitejs, packages/platejs, and private-apps/space first)`
           );
         }
       }

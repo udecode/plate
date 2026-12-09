@@ -241,7 +241,7 @@ export const planAffected = (files, retargeted = [], versions = () => null) => {
 
 const LAND_SPEED_WARN_MS = 5000;
 const LAND_SPEED_FAIL_MS = 15_000;
-// Cached APFS CoW tsbuildinfo typecheck (~4-7s cold, ~36s on barrel edits); owner-approved on sync land.
+// Fast bun check typecheck (~5-13s); owner-approved on sync land.
 const OWNER_APPROVED_LAND_STEPS = new Set(['www']);
 
 const legacyHeavyLandSteps = (repoRoot = root) => {
