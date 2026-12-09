@@ -78,7 +78,7 @@ const editorVariants = cva(
     'group/editor ignore-click-outside/toolbar',
     'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words',
     'rounded-md ring-offset-background caret-editor-primary selection:bg-editor-primary/25 focus-visible:outline-none',
-    '**:data-editor-placeholder:!top-1/2 **:data-editor-placeholder:-translate-y-1/2 placeholder:text-muted-foreground/80 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary',
+    'placeholder:text-muted-foreground/80 **:data-editor-placeholder:text-muted-foreground/80 **:data-editor-placeholder:opacity-100! print:**:data-editor-placeholder:hidden **:data-editor-drop-cursor:z-20 **:data-editor-drop-cursor:rounded-full **:data-editor-drop-cursor:bg-editor-primary **:data-editor-inactive-selection:bg-editor-primary/20 dark:**:data-editor-inactive-selection:bg-editor-primary/25 **:data-editor-inactive-selection-caret:z-20 **:data-editor-inactive-selection-caret:w-0.5 **:data-editor-inactive-selection-caret:bg-editor-primary',
     '[&_strong]:font-bold [print-color-adjust:exact]',
     '[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_16%,transparent)] dark:[--node-selection-tint:color-mix(in_oklab,var(--editor-primary,_var(--primary))_22%,transparent)]'
   ),

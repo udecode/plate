@@ -73,27 +73,24 @@ type ReferenceItem = Readonly<{ index: number; label: string }>;
 const CLOSED_REFERENCE_ITEMS: readonly ReferenceItem[] = [];
 
 const sameDefinitionState = (
-  left: FootnoteDefinitionState | null,
+  left: FootnoteDefinitionState,
   right: FootnoteDefinitionState
 ) =>
-  left !== null &&
   left.duplicateReplacementRef === right.duplicateReplacementRef &&
   left.isDuplicateDefinition === right.isDuplicateDefinition &&
   left.referenceCount === right.referenceCount;
 
 const sameReferenceItems = (
-  left: readonly ReferenceItem[] | null,
+  left: readonly ReferenceItem[],
   right: readonly ReferenceItem[]
 ) =>
-  left !== null &&
   left.length === right.length &&
   left.every(
     (item, index) =>
       item.index === right[index].index && item.label === right[index].label
   );
 
-const sameOptions = (left: FootnoteOptions | null, right: FootnoteOptions) =>
-  left !== null &&
+const sameOptions = (left: FootnoteOptions, right: FootnoteOptions) =>
   left.nextRef === right.nextRef &&
   left.footnotes.length === right.footnotes.length &&
   left.footnotes.every(

@@ -642,7 +642,7 @@ function CommentInput({
       enterKeyHint="send"
       className={cn(
         showAvatar
-          ? 'min-h-[24px] w-full py-0.5 leading-5 **:data-editor-placeholder:top-0.5! **:data-editor-placeholder:translate-y-0!'
+          ? 'min-h-[24px] w-full py-0.5 leading-5'
           : 'min-h-[24px] min-w-0 grow basis-0 py-0.5 leading-5',
         saving &&
           '**:data-editor-inactive-selection-caret:hidden **:data-editor-inactive-selection:bg-transparent'
