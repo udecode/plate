@@ -95,6 +95,7 @@ const SITE_URL_CONST_RE =
 
 const ANY_BETA_ORIGIN_RE = /https:\/\/beta\.platejs\.org\b/gu;
 const ANY_GA_ORIGIN_RE = /https:\/\/platejs\.org\b/u;
+const PRO_IFRAME_RE = /<iframe\b[^>]*\bpro\.platejs\.org\b/iu;
 
 const PUBLIC_SITE_URL_JSON_RE = /"PUBLIC_SITE_URL"\s*:\s*"(https:\/\/[^"]+)"/u;
 
@@ -145,6 +146,10 @@ export function checkBuyerReleaseChannel(root = DEFAULT_ROOT) {
       if (isCode) {
         const trimmed = line.trim();
         if (trimmed.startsWith('//') || trimmed.startsWith('*')) continue;
+      } else if (rel.startsWith('content/docs/') && PRO_IFRAME_RE.test(line)) {
+        errors.push(
+          `${rel}:${i + 1}: embeds a pro.platejs.org iframe; link /docs/pro, /docs/business, or /pricing instead.`
+        );
       }
 
       for (const match of line.matchAll(CLI_INVOCATION_RE)) {
