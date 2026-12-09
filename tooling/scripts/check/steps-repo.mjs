@@ -561,6 +561,7 @@ export const steps = [
         'packages/plitejs/package.json',
         'packages/test/LICENSE',
         'packages/test/package.json',
+        'plate-verify/package.json',
         'private-apps/',
         'tooling/scripts/ceo/go-live-sensors.mjs',
         'tooling/scripts/check-prod-guard.mjs',
