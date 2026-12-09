@@ -28,7 +28,6 @@ export { isEditorClosingOrDestroyed } from '../core/plugin-lifecycle';
 export { refuseWritePolicy } from '../core/view-presentation';
 export { isEditorDraftView } from '../core/document-recorder';
 export { readingCovered } from '../core/property-validity';
-export { observeAnchorStateWork } from '../core/anchor-state';
 export {
   captureHistoryAnchor,
   getAnchorRuntimeId,
@@ -151,7 +150,6 @@ export type {
 export type {
   EditorSchemaSourceProvider,
   EditorSchemaPluginProvider,
-  SchemaNodeTypeProvider,
 } from '../core/schema-source.internal';
 export { getEditorRuntimeOwner as getInternalEditorRuntimeOwner } from '../core/editor-runtime';
 export {
@@ -191,7 +189,6 @@ export {
   isEditorDryRun,
   isEditorPublishingCommit,
   scheduleAfterCommitNotification,
-  setChildren as setEditorChildren,
   setEditorPluginInputValidator,
   setEditorTransactionViewTransform,
   setEditorStateViewTransform,

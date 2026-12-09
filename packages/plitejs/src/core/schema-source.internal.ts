@@ -18,15 +18,6 @@ export interface EditorSchemaSourceProvider<
 }
 
 /** @internal */
-export interface SchemaNodeTypeProvider<
-  TElement extends Element = Element,
-  TText extends Text = Text,
-> {
-  readonly element: () => TElement;
-  readonly text: () => TText;
-}
-
-/** @internal */
 export type SchemaElementInNode<TNode> = '~schema.node' extends keyof TNode
   ? NonNullable<TNode[Extract<'~schema.node', keyof TNode>]> extends Readonly<{
       element: infer TElement;

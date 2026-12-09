@@ -2788,6 +2788,7 @@ export const repairEditorValue = (editor: Editor) => {
   }
 };
 
+/** @internal */
 export const setChildren = (
   editor: Editor,
   children: Descendant[],

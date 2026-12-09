@@ -229,6 +229,7 @@ const STAGED_ANCHOR_HISTORY = new WeakMap<
   }>
 >();
 
+/** @internal */
 export const observeAnchorStateWork = (
   editor: Editor,
   observer: (work: AnchorStateWork) => void

@@ -325,7 +325,6 @@ export {
   runTrustedUpdate,
   samePlace,
   scheduleAfterCommitNotification,
-  setChildren,
   setCurrentMarks,
   setCurrentSelection,
   setEditorPluginInputValidator,

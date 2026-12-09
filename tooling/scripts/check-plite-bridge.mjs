@@ -259,14 +259,8 @@ if (bridge) {
   }
 }
 
-// TypeScript .d.ts emission in platejs references these carrier types structurally
-// without an explicit source import (TS2883 if omitted from plitejs/internal).
-const DTS_CARRIER_BRIDGES = new Set(['SchemaNodeTypeProvider']);
-
 function findDeadBridgeBindings(rootDir, names) {
-  const remaining = new Set(
-    [...names].filter((name) => !DTS_CARRIER_BRIDGES.has(name))
-  );
+  const remaining = new Set(names);
   const scanDirs = [
     'packages/platejs',
     'packages/plitejs/test',

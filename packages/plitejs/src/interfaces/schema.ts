@@ -1,7 +1,6 @@
 import type {
   EditorSchemaSourceProvider,
   EditorSchemaPluginProvider,
-  SchemaNodeTypeProvider,
   SchemaValueBrand,
 } from '../core/schema-source.internal';
 import type { Element } from './element';
@@ -2201,10 +2200,10 @@ type SchemaNodeElementFor<
 
 type SchemaNodeTypeProviderFor<TSchema extends EditorSchemaSource> =
   TSchema extends EditorSchemaSource
-    ? SchemaNodeTypeProvider<
-        Extract<SchemaNodeElementFor<TSchema>, Element>,
-        Extract<SchemaText<TSchema>, Text>
-      >
+    ? Readonly<{
+        element: () => Extract<SchemaNodeElementFor<TSchema>, Element>;
+        text: () => Extract<SchemaText<TSchema>, Text>;
+      }>
     : never;
 
 /**
