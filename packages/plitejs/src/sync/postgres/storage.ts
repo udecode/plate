@@ -2448,6 +2448,7 @@ export const postgresStorage = ({
     reset: (name, create, expected) =>
       inTx(async (tx): Promise<SyncRoomUpdateResult> => {
         await lockRoom(tx, name);
+        const current = await readRoom(tx, name, 'update');
         const complianceRes = await tx.query(
           `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
           [name]
@@ -2465,7 +2466,11 @@ export const postgresStorage = ({
           const effectiveNow = Math.max(highWater, create.checkpoint.at);
           const holdCheck = evaluateActiveLegalHolds(
             materializeHoldStates(entries).values(),
-            { docId: name, room: name },
+            {
+              docId: name,
+              ...(current ? { epochId: current.epoch } : {}),
+              room: name,
+            },
             { highWaterAt: effectiveNow, now: effectiveNow }
           );
 
@@ -2477,7 +2482,6 @@ export const postgresStorage = ({
             });
           }
         }
-        const current = await readRoom(tx, name, 'update');
 
         if (expected && !matchesExpected(current, expected)) {
           return { actual: current, ok: false };
@@ -2800,7 +2804,7 @@ export const postgresStorage = ({
 
               ({ held } = evaluateActiveLegalHolds(
                 materializeHoldStates(entries).values(),
-                { docId: name, room: name },
+                { docId: name, epochId: current.epoch, room: name },
                 { highWaterAt: effectiveNow, now: effectiveNow }
               ));
             }

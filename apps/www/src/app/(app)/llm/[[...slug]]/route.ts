@@ -6,6 +6,7 @@ import {
   getMarkdownResponseHeaders,
   getPlateLLMPageMarkdownFromPage,
   getRegistryDocLLMPageMarkdown,
+  safeGetPlateLLMPage,
   stripMarkdownSuffixFromSlug,
 } from '@/lib/llm';
 import { getPlateLLMSource } from '@/lib/llm-source';
@@ -17,7 +18,7 @@ export async function GET(
   const source = getPlateLLMSource();
   const { slug } = await params;
   const pageSlug = stripMarkdownSuffixFromSlug(slug);
-  const page = source.getPage(pageSlug, 'en');
+  const page = safeGetPlateLLMPage(source, pageSlug, 'en');
   const fallbackDocUrl = pageSlug?.length
     ? getAbsoluteUrl(`/docs/${pageSlug.join('/')}`)
     : getAbsoluteUrl('/docs');
@@ -35,7 +36,7 @@ export async function GET(
   }
 
   return new NextResponse(content, {
-    headers: getMarkdownResponseHeaders(content, docUrl),
+    headers: getMarkdownResponseHeaders(content, docUrl, { varyAccept: true }),
   });
 }
 

@@ -356,19 +356,7 @@ export const createRelayComplianceMethods = (
           0
         );
         const now = Math.max(highWater, shredOptions.now ?? Date.now());
-        const holdCheck = evaluateActiveLegalHolds(
-          materializeHoldStates(entries).values(),
-          { docId },
-          { highWaterAt: now, now }
-        );
-
-        if (holdCheck.held) {
-          throw new LocalSyncError(
-            'legal-hold-active',
-            `Cannot shred relay DEKs for doc "${docId}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
-          );
-        }
-
+        const holdStates = [...materializeHoldStates(entries).values()];
         const [ledgerBefore, dekChunks] = await Promise.all([
           buildComplianceLedger(docId, entries),
           storage.loadRange([RELAY_NAMESPACE, spaceId, docId, 'deks']),
@@ -380,10 +368,13 @@ export const createRelayComplianceMethods = (
           ? new Set(shredOptions.bucketIds)
           : null;
 
-        const destroyedKeyDigests: string[] = [];
-        const shreddedDekIds: string[] = [];
-        const shreddedBuckets = new Set<string>();
-        const shreddedEpochs = new Set<KeyEpochId>();
+        const matchingChunks: Array<
+          Readonly<{
+            chunk: (typeof dekChunks)[number];
+            slot: ShreddableDekSlot;
+          }>
+        > = [];
+        const candidateEpochIds = new Set<string>(shredOptions.epochIds);
 
         for (const chunk of dekChunks) {
           const parsed = decodeJsonBytes(chunk.data);
@@ -393,6 +384,45 @@ export const createRelayComplianceMethods = (
           if (targetBuckets && !targetBuckets.has(parsed.retentionBucket)) {
             continue;
           }
+          matchingChunks.push({ chunk, slot: parsed });
+          candidateEpochIds.add(parsed.epochId);
+        }
+
+        const blockingHoldIds = new Set<string>();
+        const docHoldCheck = evaluateActiveLegalHolds(
+          holdStates,
+          { docId },
+          { highWaterAt: now, now }
+        );
+
+        for (const id of docHoldCheck.blockingHoldIds) {
+          blockingHoldIds.add(id);
+        }
+        for (const epochId of candidateEpochIds) {
+          const epochHoldCheck = evaluateActiveLegalHolds(
+            holdStates,
+            { docId, epochId },
+            { highWaterAt: now, now }
+          );
+
+          for (const id of epochHoldCheck.blockingHoldIds) {
+            blockingHoldIds.add(id);
+          }
+        }
+
+        if (blockingHoldIds.size > 0) {
+          throw new LocalSyncError(
+            'legal-hold-active',
+            `Cannot shred relay DEKs for doc "${docId}" while active WORM legal hold(s) [${[...blockingHoldIds].sort().join(', ')}] are in effect.`
+          );
+        }
+
+        const destroyedKeyDigests: string[] = [];
+        const shreddedDekIds: string[] = [];
+        const shreddedBuckets = new Set<string>();
+        const shreddedEpochs = new Set<KeyEpochId>();
+
+        for (const { slot: parsed } of matchingChunks) {
           destroyedKeyDigests.push(
             await computeDestroyedKeyDigest({
               dekId: parsed.dekId,
@@ -406,7 +436,6 @@ export const createRelayComplianceMethods = (
           shreddedDekIds.push(parsed.dekId);
           shreddedBuckets.add(parsed.retentionBucket);
           shreddedEpochs.add(parsed.epochId);
-          await storage.remove(chunk.key);
         }
 
         if (shreddedDekIds.length === 0) {
@@ -436,6 +465,10 @@ export const createRelayComplianceMethods = (
             scope: 'document',
           },
         });
+
+        for (const { chunk } of matchingChunks) {
+          await storage.remove(chunk.key);
+        }
         const nextSeq = entries.length + 1;
 
         await storage.save(

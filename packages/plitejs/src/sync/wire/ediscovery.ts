@@ -188,6 +188,11 @@ export const materializeHoldStates = (
 
   for (const entry of entries) {
     if (entry.kind === 'legal-hold' || entry.kind === 'legal-hold-extension') {
+      const prev = holds.get(entry.holdId);
+
+      if (prev && prev.latest.holdHash === entry.holdHash) {
+        continue;
+      }
       holds.set(entry.holdId, Object.freeze({ latest: entry }));
     } else if (entry.kind === 'legal-hold-release') {
       const prev = holds.get(entry.holdId);

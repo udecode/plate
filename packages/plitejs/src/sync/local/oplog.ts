@@ -1916,25 +1916,49 @@ export const createLocalOplog = (
     }
   };
 
-  const evaluateDocHolds = (now?: number) => {
+  const evaluateDocHolds = (now?: number, epochIds?: readonly string[]) => {
     const effectiveNow = Math.max(complianceHighWaterAt, now ?? Date.now());
-
-    return evaluateActiveLegalHolds(
-      materializeHoldStates(complianceLedgerEntries).values(),
-      {
-        docId,
-        sensitivity: readDocumentSensitivity(currentDocument, {
-          lattice: sensitivityLattice,
-        }).maxLabel,
-      },
-      {
-        allowLocalComplianceExpiry,
-        clientAdvisoryClock: true,
-        highWaterAt: effectiveNow,
-        now: effectiveNow,
-        sensitivityLattice,
-      }
+    const holdStates = [
+      ...materializeHoldStates(complianceLedgerEntries).values(),
+    ];
+    const sensitivity = readDocumentSensitivity(currentDocument, {
+      lattice: sensitivityLattice,
+    }).maxLabel;
+    const evalOptions = {
+      allowLocalComplianceExpiry,
+      clientAdvisoryClock: true,
+      highWaterAt: effectiveNow,
+      now: effectiveNow,
+      sensitivityLattice,
+    };
+    const baseCheck = evaluateActiveLegalHolds(
+      holdStates,
+      { docId, sensitivity },
+      evalOptions
     );
+
+    if (!epochIds || epochIds.length === 0) {
+      return baseCheck;
+    }
+
+    const blockingHoldIds = new Set(baseCheck.blockingHoldIds);
+
+    for (const epochId of new Set(epochIds)) {
+      const epochCheck = evaluateActiveLegalHolds(
+        holdStates,
+        { docId, epochId, sensitivity },
+        evalOptions
+      );
+
+      for (const id of epochCheck.blockingHoldIds) {
+        blockingHoldIds.add(id);
+      }
+    }
+
+    return Object.freeze({
+      blockingHoldIds: Object.freeze([...blockingHoldIds].sort()),
+      held: blockingHoldIds.size > 0,
+    });
   };
 
   const ensureActiveRetentionDek = async (
@@ -6108,6 +6132,27 @@ export const createLocalOplog = (
       // 1. Scan ALL epoch prefixes for this doc so superseded old-epoch chunks are also reclaimed,
       //    while recording full entries, pending, and shallowBaseVv for exact coverage proofs.
       const existingChunks = await storage.loadRange([namespace, docId]);
+      const touchedEpochIds = new Set<string>();
+
+      for (const chunk of existingChunks) {
+        const epochSeg = chunk.key[2];
+
+        if (isValidKeyEpochId(epochSeg)) {
+          touchedEpochIds.add(epochSeg);
+        }
+      }
+      if (touchedEpochIds.size > 0) {
+        const epochHoldCheck = evaluateDocHolds(undefined, [
+          ...touchedEpochIds,
+        ]);
+
+        if (epochHoldCheck.held) {
+          throw new LocalSyncError(
+            'legal-hold-active',
+            `Cannot compact doc "${docId}" while active WORM legal hold(s) [${epochHoldCheck.blockingHoldIds.join(', ')}] are in effect.`
+          );
+        }
+      }
       const loadedEntriesByKey: Array<
         Readonly<{
           entries: readonly OplogEntry[];
@@ -6263,7 +6308,7 @@ export const createLocalOplog = (
         complianceHighWaterAt,
         shredOptions.now ?? Date.now()
       );
-      const holdCheck = evaluateDocHolds(now);
+      const holdCheck = evaluateDocHolds(now, shredOptions.epochIds);
 
       if (holdCheck.held) {
         throw new LocalSyncError(
@@ -6327,6 +6372,7 @@ export const createLocalOplog = (
         const allEntries = topologicalOrder(readyEntries);
         const shreddedHeaders = buildShreddedHeaders(allEntries);
         const erasedEnvelopeIds: string[] = [];
+        const keysToRemove: StorageKey[] = [];
 
         if (storage) {
           const allChunks = await storage.loadRange([namespace, docId]);
@@ -6336,7 +6382,7 @@ export const createLocalOplog = (
             const id = chunk.key.at(-1);
 
             if (id) erasedEnvelopeIds.push(id);
-            await storage.remove(chunk.key);
+            keysToRemove.push(chunk.key);
           }
         }
         const digest = await computeDestroyedKeyDigest({
@@ -6344,8 +6390,6 @@ export const createLocalOplog = (
           erasedEnvelopeIds,
           method: 'storage-purge',
         });
-
-        purgeWarmState();
 
         const cert = await issueErasureCertificate({
           basis: shredOptions.basis ?? 'gdpr-art-17',
@@ -6362,6 +6406,13 @@ export const createLocalOplog = (
           signer: shredOptions.signer,
           target: { docId, scope: 'document' },
         });
+
+        if (storage) {
+          for (const key of keysToRemove) {
+            await storage.remove(key);
+          }
+        }
+        purgeWarmState();
 
         await appendComplianceEntry(cert);
 
@@ -6447,6 +6498,31 @@ export const createLocalOplog = (
           'crypto-shred-requires-dek',
           `Doc "${docId}" has no shreddable DEK slots to destroy.`
         );
+      }
+
+      const candidateEpochIds = new Set<string>(shredOptions.epochIds);
+
+      for (const { slot } of dekSlots) {
+        if (targetEpochFilter && !targetEpochFilter.has(slot.epochId)) {
+          continue;
+        }
+        if (
+          targetBucketFilter &&
+          !targetBucketFilter.has(slot.retentionBucket)
+        ) {
+          continue;
+        }
+        candidateEpochIds.add(slot.epochId);
+      }
+      if (candidateEpochIds.size > 0) {
+        const epochHoldCheck = evaluateDocHolds(now, [...candidateEpochIds]);
+
+        if (epochHoldCheck.held) {
+          throw new LocalSyncError(
+            'legal-hold-active',
+            `Cannot erase doc "${docId}" while active WORM legal hold(s) [${epochHoldCheck.blockingHoldIds.join(', ')}] are in effect.`
+          );
+        }
       }
 
       let survivorDekId: string | null = null;
@@ -6554,16 +6630,6 @@ export const createLocalOplog = (
         shreddedSlotDekIds.push(entry.slot.dekId);
         shreddedSlotBuckets.add(entry.slot.retentionBucket);
         shreddedSlotEpochs.add(entry.slot.epochId);
-        await storage.remove(entry.key);
-        const epochBucketKey = `${entry.slot.epochId}\u0000${entry.slot.retentionBucket}`;
-        const activeDek = activeDekByEpochBucket.get(epochBucketKey);
-
-        if (activeDek?.dekId === entry.slot.dekId) {
-          activeDekByEpochBucket.delete(epochBucketKey);
-        }
-        dekCacheById.delete(
-          `${entry.slot.epochId}\u0000${entry.slot.retentionBucket}\u0000${entry.slot.dekId}`
-        );
       }
 
       const erasedEnvelopeIds = encryptedEnvelopes
@@ -6575,50 +6641,24 @@ export const createLocalOplog = (
         .map((item) => item.envelopeId);
 
       const shreddedHeaders = buildShreddedHeaders(erasedEntries);
-
-      if (scope === 'document' && !targetEpochFilter && !targetBucketFilter) {
-        purgeWarmState();
-      } else if (scope === 'before-frontier') {
-        const targetFrontiers = shredOptions.shallowFrontier
-          ? normalizeFrontiers(shredOptions.shallowFrontier)
-          : currentFrontiers;
-        const targetVv = computeFrontiersToVv(targetFrontiers);
-
-        if (targetVv) {
-          const ancMap = collectAncestors(
-            targetFrontiers.map(formatOpId),
-            readyEntries
-          );
-          const materializedAtRoot = materializeSubset(ancMap);
-          let nextFloor = shallowLamportFloorState;
-
-          for (const ancEntry of ancMap.values()) {
-            if (ancEntry.lamport > nextFloor) nextFloor = ancEntry.lamport;
-          }
-          const nextShallowRootHashes = resolveDepHashes(targetFrontiers);
-
-          baseDocument = cloneJson(materializedAtRoot.document);
-          for (const ancKey of ancMap.keys()) readyEntries.delete(ancKey);
-          shallowRootState = targetFrontiers;
-          shallowRootHashesState = nextShallowRootHashes ?? null;
-          shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
-          shallowLamportFloorState = nextFloor;
-          shallowRecordCrdtState =
-            mutableRecordSets.size > 0
-              ? cloneJson(materializedAtRoot.recordCrdt)
-              : null;
-          if (nextFloor > maxLamport) maxLamport = nextFloor;
-          rebuildMaterializedState();
-        }
-      }
+      const beforeFrontierTarget =
+        scope === 'before-frontier'
+          ? shredOptions.shallowFrontier
+            ? normalizeFrontiers(shredOptions.shallowFrontier)
+            : currentFrontiers
+          : null;
+      const certFrontiers =
+        beforeFrontierTarget && computeFrontiersToVv(beforeFrontierTarget)
+          ? beforeFrontierTarget
+          : shallowRootState;
 
       const cert = await issueErasureCertificate({
         basis: shredOptions.basis ?? 'gdpr-art-17',
         coveredEnvelopeIds: erasedEnvelopeIds,
         destroyedKeyDigests,
         erasedAt: now,
-        ...(scope === 'before-frontier' && shallowRootState
-          ? { frontiers: shallowRootState }
+        ...(scope === 'before-frontier' && certFrontiers
+          ? { frontiers: certFrontiers }
           : {}),
         ledgerHeadHash: ledgerBefore.headHash,
         method: 'cryptographic-erasure',
@@ -6637,6 +6677,52 @@ export const createLocalOplog = (
           scope,
         },
       });
+
+      for (const entry of matchingSlots) {
+        await storage.remove(entry.key);
+        const epochBucketKey = `${entry.slot.epochId}\u0000${entry.slot.retentionBucket}`;
+        const activeDek = activeDekByEpochBucket.get(epochBucketKey);
+
+        if (activeDek?.dekId === entry.slot.dekId) {
+          activeDekByEpochBucket.delete(epochBucketKey);
+        }
+        dekCacheById.delete(
+          `${entry.slot.epochId}\u0000${entry.slot.retentionBucket}\u0000${entry.slot.dekId}`
+        );
+      }
+
+      if (scope === 'document' && !targetEpochFilter && !targetBucketFilter) {
+        purgeWarmState();
+      } else if (beforeFrontierTarget) {
+        const targetVv = computeFrontiersToVv(beforeFrontierTarget);
+
+        if (targetVv) {
+          const ancMap = collectAncestors(
+            beforeFrontierTarget.map(formatOpId),
+            readyEntries
+          );
+          const materializedAtRoot = materializeSubset(ancMap);
+          let nextFloor = shallowLamportFloorState;
+
+          for (const ancEntry of ancMap.values()) {
+            if (ancEntry.lamport > nextFloor) nextFloor = ancEntry.lamport;
+          }
+          const nextShallowRootHashes = resolveDepHashes(beforeFrontierTarget);
+
+          baseDocument = cloneJson(materializedAtRoot.document);
+          for (const ancKey of ancMap.keys()) readyEntries.delete(ancKey);
+          shallowRootState = beforeFrontierTarget;
+          shallowRootHashesState = nextShallowRootHashes ?? null;
+          shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
+          shallowLamportFloorState = nextFloor;
+          shallowRecordCrdtState =
+            mutableRecordSets.size > 0
+              ? cloneJson(materializedAtRoot.recordCrdt)
+              : null;
+          if (nextFloor > maxLamport) maxLamport = nextFloor;
+          rebuildMaterializedState();
+        }
+      }
 
       await appendComplianceEntry(cert);
 
@@ -6798,7 +6884,16 @@ export const createLocalOplog = (
       ) {
         await loadComplianceState();
         if (!evaluateDocHolds().held) {
-          await oplog.compact({ shallow: false });
+          try {
+            await oplog.compact({ shallow: false });
+          } catch (error) {
+            if (
+              !(error instanceof LocalSyncError) ||
+              error.code !== 'legal-hold-active'
+            ) {
+              throw error;
+            }
+          }
         }
       }
 

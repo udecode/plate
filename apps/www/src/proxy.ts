@@ -40,7 +40,10 @@ export function prefersMarkdown(acceptHeader: string | null): boolean {
   const mdQuality = parseMediaQuality(acceptHeader, 'text/markdown');
   if (mdQuality === null || mdQuality <= 0) return false;
 
-  const htmlQuality = parseMediaQuality(acceptHeader, 'text/html');
+  const htmlQuality =
+    parseMediaQuality(acceptHeader, 'text/html') ??
+    parseMediaQuality(acceptHeader, 'text/*') ??
+    parseMediaQuality(acceptHeader, '*/*');
   if (htmlQuality !== null && htmlQuality > mdQuality) return false;
 
   return true;

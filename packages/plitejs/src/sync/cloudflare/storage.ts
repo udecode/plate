@@ -303,6 +303,17 @@ export const sqliteStorage = (
   const { sql } = storage;
   const rows = (query: string, ...bindings: SqlValue[]) =>
     sql.exec(query, ...bindings).toArray();
+  let complianceAppendTail: Promise<unknown> = Promise.resolve();
+  const enqueueComplianceAppend = <T>(fn: () => Promise<T>): Promise<T> => {
+    const next = complianceAppendTail.then(fn, fn);
+
+    complianceAppendTail = next.then(
+      () => undefined,
+      () => undefined
+    );
+
+    return next;
+  };
   const ensureColumn = (table: string, column: string, definition: string) => {
     const columns = rows(`PRAGMA table_info(${table})`);
 
@@ -1845,64 +1856,92 @@ export const sqliteStorage = (
       }),
     appendComplianceEntry: async (name, input, options) => {
       own(name);
-      const readEntriesSync = (): ComplianceLedgerEntry[] => {
-        const loaded: ComplianceLedgerEntry[] = [];
 
-        for (const row of rows(
-          'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
-        )) {
-          loaded.push(
-            JSON.parse(row.payload as string) as ComplianceLedgerEntry
-          );
-        }
+      return enqueueComplianceAppend(
+        async (): Promise<SyncComplianceAppendResult> => {
+          const readEntriesSync = (): ComplianceLedgerEntry[] => {
+            const loaded: ComplianceLedgerEntry[] = [];
 
-        return loaded;
-      };
-      const existing = readEntriesSync();
-      const highWater = existing.reduce(
-        (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-        0
-      );
-      const recordedAt = Math.max(highWater, complianceEntryTimestamp(input));
+            for (const row of rows(
+              'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
+            )) {
+              loaded.push(
+                JSON.parse(row.payload as string) as ComplianceLedgerEntry
+              );
+            }
 
-      if (input.kind !== 'erasure-certificate') {
-        const holds = materializeHoldStates(existing);
-        const checked = await validateHoldTransition(
-          holds.get(input.holdId),
-          input,
-          {
-            ...(options?.trustRoots ? { trustRoots: options.trustRoots } : {}),
+            return loaded;
+          };
+
+          for (let attempt = 0; attempt < 4; attempt += 1) {
+            const existing = readEntriesSync();
+            const highWater = existing.reduce(
+              (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+              0
+            );
+            const recordedAt = Math.max(
+              highWater,
+              complianceEntryTimestamp(input)
+            );
+
+            if (input.kind !== 'erasure-certificate') {
+              const holds = materializeHoldStates(existing);
+              const checked = await validateHoldTransition(
+                holds.get(input.holdId),
+                input,
+                {
+                  ...(options?.trustRoots
+                    ? { trustRoots: options.trustRoots }
+                    : {}),
+                }
+              );
+
+              if (!checked.ok) {
+                return Object.freeze({
+                  message: checked.reason,
+                  ok: false,
+                  reason: 'worm-violation' as const,
+                });
+              }
+            }
+
+            const committed = storage.transactionSync(
+              (): SyncComplianceAppendResult | null => {
+                const latest = readEntriesSync();
+
+                if (latest.length !== existing.length) {
+                  return null;
+                }
+                const latestHigh = latest.reduce(
+                  (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+                  0
+                );
+                const effectiveAt = Math.max(latestHigh, recordedAt);
+                const sequence = latest.length + 1;
+
+                sql.exec(
+                  'INSERT INTO compliance_ledger (sequence, kind, recorded_at, payload) VALUES (?, ?, ?, ?)',
+                  sequence,
+                  input.kind,
+                  effectiveAt,
+                  JSON.stringify(input)
+                );
+
+                return Object.freeze({ entry: input, ok: true, sequence });
+              }
+            );
+
+            if (committed) return committed;
           }
-        );
 
-        if (!checked.ok) {
           return Object.freeze({
-            message: checked.reason,
+            message:
+              'Concurrent compliance ledger modification prevented atomic WORM validation.',
             ok: false,
             reason: 'worm-violation' as const,
           });
         }
-      }
-
-      return storage.transactionSync((): SyncComplianceAppendResult => {
-        const latest = readEntriesSync();
-        const latestHigh = latest.reduce(
-          (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-          0
-        );
-        const effectiveAt = Math.max(latestHigh, recordedAt);
-        const sequence = latest.length + 1;
-
-        sql.exec(
-          'INSERT INTO compliance_ledger (sequence, kind, recorded_at, payload) VALUES (?, ?, ?, ?)',
-          sequence,
-          input.kind,
-          effectiveAt,
-          JSON.stringify(input)
-        );
-
-        return Object.freeze({ entry: input, ok: true, sequence });
-      });
+      );
     },
     listComplianceEntries: (name) =>
       asStorageCall(() => {
@@ -1921,6 +1960,7 @@ export const sqliteStorage = (
         own(name);
 
         return storage.transactionSync((): SyncRoomUpdateResult => {
+          const current = stored();
           const complianceEntries = rows(
             'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
           ).map(
@@ -1935,7 +1975,11 @@ export const sqliteStorage = (
             const effectiveNow = Math.max(highWater, create.checkpoint.at);
             const holdCheck = evaluateActiveLegalHolds(
               materializeHoldStates(complianceEntries).values(),
-              { docId: name, room: name },
+              {
+                docId: name,
+                ...(current ? { epochId: current.epoch } : {}),
+                room: name,
+              },
               { highWaterAt: effectiveNow, now: effectiveNow }
             );
 
@@ -1947,12 +1991,8 @@ export const sqliteStorage = (
               });
             }
           }
-          if (expected) {
-            const current = stored();
-
-            if (!matchesExpected(current, expected)) {
-              return { actual: current, ok: false };
-            }
+          if (expected && !matchesExpected(current, expected)) {
+            return { actual: current, ok: false };
           }
 
           sql.exec('DELETE FROM room');
@@ -2250,7 +2290,7 @@ export const sqliteStorage = (
                 complianceEntries.length > 0
                   ? evaluateActiveLegalHolds(
                       materializeHoldStates(complianceEntries).values(),
-                      { docId: name, room: name },
+                      { docId: name, epochId: current.epoch, room: name },
                       { highWaterAt: effectiveNow, now: effectiveNow }
                     )
                   : { held: false };

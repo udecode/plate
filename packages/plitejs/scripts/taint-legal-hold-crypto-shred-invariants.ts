@@ -1341,6 +1341,498 @@ const verifyLegalHoldCryptoShredAndEDiscovery = async () => {
     'Cloudflare SQLite held room must still commit writes'
   );
   await assert.rejects(() => cfSrv.resetEpoch(docId), /legal hold/i);
+
+  // Epoch-scoped holds must block compaction, resetEpoch, and cryptoShred on both memory and SQLite,
+  // and concurrent conflicting extensions must serialize without corrupting the WORM compliance ledger.
+  for (const [label, makeStorage] of [
+    ['memory', () => ({ cleanup: () => {}, storage: memoryStorage() })],
+    [
+      'sqlite',
+      () => {
+        const db = new Database(':memory:');
+        return {
+          cleanup: () => db.close(),
+          storage: sqliteStorage(
+            'epoch-hold-doc',
+            createBunRoomStorage(db) as never
+          ),
+        };
+      },
+    ],
+  ] as const) {
+    const { cleanup, storage } = makeStorage();
+
+    try {
+      const epochDocId = 'epoch-hold-doc';
+      const epochSrv = createSyncServer({
+        authorize: () => editGrant,
+        checkpointEvery: 1,
+        editor: () =>
+          createEditor({
+            initialValue: [{ children: [{ text: '' }], id: 'b0', type: 'p' }],
+          }),
+        holdTrustRoots: [didKeyOf(legalAuthority)],
+        retentionMs: 0,
+        storage,
+      });
+
+      await epochSrv.update(epochDocId, editGrant, (tx) => {
+        tx.text.insert('e1 ', { at: { offset: 0, path: [0, 0] } });
+      });
+      const beforeHold = await storage.peek(epochDocId);
+
+      assert.ok(beforeHold?.epoch, `${label}: room must have an epoch`);
+      const epochHold = await issueLegalHold({
+        holdId: `hold-epoch-${label}`,
+        issuedAt: now,
+        issuer: legalAuthority,
+        matterId: 'matter-epoch-hold',
+        mode: 'compliance',
+        retainUntil: now + 3_600_000,
+        scope: { epochIds: [beforeHold.epoch] },
+      });
+
+      await epochSrv.applyHoldRecord(epochDocId, epochHold, { now });
+      for (let i = 0; i < 4; i += 1) {
+        await epochSrv.update(epochDocId, editGrant, (tx) => {
+          tx.text.insert(`e${i + 2} `, { at: { offset: 0, path: [0, 0] } });
+        });
+      }
+      const afterWrite = await storage.peek(epochDocId);
+
+      assert.equal(
+        afterWrite?.floor,
+        0,
+        `${label}: epoch-scoped hold must block compaction even with checkpointEvery=1`
+      );
+      await assert.rejects(
+        () => epochSrv.resetEpoch(epochDocId),
+        /legal hold/i,
+        `${label}: epoch-scoped hold must block resetEpoch`
+      );
+      await assert.rejects(
+        () =>
+          epochSrv.cryptoShred(epochDocId, {
+            allowPlaintextPurge: true,
+            now: now + 1000,
+            signer: legalAuthority,
+          }),
+        /legal hold/i,
+        `${label}: epoch-scoped hold must block cryptoShred`
+      );
+
+      const [extA, extB] = await Promise.all([
+        extendLegalHold({
+          extendedAt: now + 2000,
+          hold: epochHold,
+          retainUntil: now + 7_200_000,
+          signer: legalAuthority,
+        }),
+        extendLegalHold({
+          extendedAt: now + 2001,
+          hold: epochHold,
+          retainUntil: now + 7_300_000,
+          signer: legalAuthority,
+        }),
+      ]);
+      const { appendComplianceEntry, listComplianceEntries } = storage;
+
+      assert.ok(
+        appendComplianceEntry && listComplianceEntries,
+        `${label}: storage must expose compliance ledger methods`
+      );
+      const [resA, resB] = await Promise.all([
+        appendComplianceEntry(epochDocId, extA, {
+          trustRoots: [didKeyOf(legalAuthority)],
+        }),
+        appendComplianceEntry(epochDocId, extB, {
+          trustRoots: [didKeyOf(legalAuthority)],
+        }),
+      ]);
+      const okCount = [resA, resB].filter((r) => r.ok).length;
+      const failCount = [resA, resB].filter(
+        (r) => !r.ok && r.reason === 'worm-violation'
+      ).length;
+
+      assert.equal(
+        okCount,
+        1,
+        `${label}: exactly one concurrent hold extension must commit`
+      );
+      assert.equal(
+        failCount,
+        1,
+        `${label}: second concurrent hold extension must fail with worm-violation`
+      );
+      const ledger = await buildComplianceLedger(
+        epochDocId,
+        await listComplianceEntries(epochDocId)
+      );
+      const verified = await verifyComplianceLedger(ledger, {
+        holdTrustRoots: [didKeyOf(legalAuthority)],
+      });
+
+      assert.equal(
+        verified.ok,
+        true,
+        `${label}: compliance ledger must remain valid after concurrent extensions`
+      );
+
+      // Governance hold release + idempotent retry of original hold must stay released (not reactivated).
+      const govRetryHold = await issueLegalHold({
+        holdId: `hold-gov-retry-${label}`,
+        issuedAt: now + 3000,
+        issuer: legalAuthority,
+        matterId: 'matter-gov-retry',
+        mode: 'governance',
+        releaseAuthorities: [didKeyOf(legalAuthority)],
+        retainUntil: now + 10_000,
+        scope: { rooms: [epochDocId] },
+      });
+      const govRetryRelease = await releaseLegalHold({
+        hold: govRetryHold,
+        reason: 'matter closed',
+        releasedAt: now + 4000,
+        signer: legalAuthority,
+      });
+
+      await epochSrv.applyHoldRecord(epochDocId, govRetryHold, {
+        now: now + 3000,
+      });
+      await epochSrv.applyHoldRecord(epochDocId, govRetryRelease, {
+        now: now + 4000,
+      });
+      // Re-applying identical hold after release must not reactivate it or allow extensions.
+      await epochSrv.applyHoldRecord(epochDocId, govRetryHold, {
+        now: now + 4500,
+      });
+      const postReleaseExt = await extendLegalHold({
+        extendedAt: now + 5000,
+        hold: govRetryHold,
+        retainUntil: now + 50_000,
+        signer: legalAuthority,
+      });
+      const extAfterRetry = await appendComplianceEntry(
+        epochDocId,
+        postReleaseExt,
+        { trustRoots: [didKeyOf(legalAuthority)] }
+      );
+
+      assert.equal(
+        extAfterRetry.ok,
+        false,
+        `${label}: retried hold after release must remain released and reject extensions`
+      );
+    } finally {
+      cleanup();
+    }
+  }
+
+  // SyncServer cryptoShred atomicity, backdated clock high-water, shreddedEpochIds, and concurrency.
+  {
+    const shredStorage = memoryStorage();
+    const shredRoom = 'shred-contract-room';
+    const shredSrv = createSyncServer({
+      authorize: () => editGrant,
+      checkpointEvery: 1,
+      editor: () =>
+        createEditor({
+          initialValue: [{ children: [{ text: '' }], id: 'b0', type: 'p' }],
+        }),
+      holdTrustRoots: [didKeyOf(legalAuthority)],
+      retentionMs: 0,
+      storage: shredStorage,
+    });
+
+    await shredSrv.update(shredRoom, editGrant, (tx) => {
+      tx.text.insert('keep-me', { at: { offset: 0, path: [0, 0] } });
+    });
+    const beforeInvalid = await shredStorage.peek(shredRoom);
+
+    await assert.rejects(
+      () =>
+        shredSrv.cryptoShred(shredRoom, {
+          allowPlaintextPurge: true,
+          now: now + 100,
+          reason: '',
+          signer: legalAuthority,
+        }),
+      /Invalid erasure reason/
+    );
+    const afterInvalid = await shredStorage.peek(shredRoom);
+
+    assert.equal(
+      afterInvalid?.epoch,
+      beforeInvalid?.epoch,
+      'invalid cryptoShred reason must not reset room epoch'
+    );
+    assert.equal(
+      afterInvalid?.head,
+      beforeInvalid?.head,
+      'invalid cryptoShred reason must not delete history'
+    );
+
+    // Expired hold + later release + backdated now override must produce a verifier-clean certificate.
+    const shortHold = await issueLegalHold({
+      holdId: 'hold-short-expired',
+      issuedAt: now,
+      issuer: legalAuthority,
+      matterId: 'matter-short',
+      mode: 'compliance',
+      retainUntil: now + 500,
+      scope: { rooms: [shredRoom] },
+    });
+    const laterGov = await issueLegalHold({
+      holdId: 'hold-later-gov',
+      issuedAt: now + 2000,
+      issuer: legalAuthority,
+      matterId: 'matter-later',
+      mode: 'governance',
+      releaseAuthorities: [didKeyOf(legalAuthority)],
+      retainUntil: now + 10_000,
+      scope: { rooms: [shredRoom] },
+    });
+    const laterGovRelease = await releaseLegalHold({
+      hold: laterGov,
+      reason: 'done',
+      releasedAt: now + 3000,
+      signer: legalAuthority,
+    });
+
+    await shredSrv.applyHoldRecord(shredRoom, shortHold, { now });
+    await shredSrv.applyHoldRecord(shredRoom, laterGov, { now: now + 2000 });
+    await shredSrv.applyHoldRecord(shredRoom, laterGovRelease, {
+      now: now + 3000,
+    });
+
+    const peekedBeforeConcurrent = await shredStorage.peek(shredRoom);
+
+    assert.ok(peekedBeforeConcurrent?.epoch, 'room must exist before purge');
+    const epochBeforeConcurrent = peekedBeforeConcurrent.epoch;
+    // Backdated now inside expired hold window must still fail closed at caller clock.
+    await assert.rejects(
+      () =>
+        shredSrv.cryptoShred(shredRoom, {
+          allowPlaintextPurge: true,
+          now: now + 200,
+          signer: legalAuthority,
+        }),
+      /legal hold/i,
+      'backdated cryptoShred now inside hold window must be blocked'
+    );
+    // A future-dated unrelated ledger record must NOT prematurely expire an active compliance hold.
+    {
+      const futureStorage = memoryStorage();
+      const futureRoom = 'future-record-room';
+      const futureSrv = createSyncServer({
+        authorize: () => editGrant,
+        editor: () =>
+          createEditor({
+            initialValue: [{ children: [{ text: '' }], id: 'b0', type: 'p' }],
+          }),
+        holdTrustRoots: [didKeyOf(legalAuthority)],
+        retentionMs: 0,
+        storage: futureStorage,
+      });
+
+      await futureSrv.update(futureRoom, editGrant, (tx) => {
+        tx.text.insert('still-held', { at: { offset: 0, path: [0, 0] } });
+      });
+      const activeCompHold = await issueLegalHold({
+        holdId: 'hold-active-comp',
+        issuedAt: now,
+        issuer: legalAuthority,
+        matterId: 'matter-active-comp',
+        mode: 'compliance',
+        retainUntil: now + 86_400_000,
+        scope: { rooms: [futureRoom] },
+      });
+      const futureUnrelatedHold = await issueLegalHold({
+        holdId: 'hold-future-other',
+        issuedAt: now + 2 * 86_400_000,
+        issuer: legalAuthority,
+        matterId: 'matter-future-other',
+        mode: 'governance',
+        releaseAuthorities: [didKeyOf(legalAuthority)],
+        retainUntil: now + 3 * 86_400_000,
+        scope: { rooms: ['other-room'] },
+      });
+
+      await futureSrv.applyHoldRecord(futureRoom, activeCompHold, { now });
+      await futureSrv.applyHoldRecord(futureRoom, futureUnrelatedHold, { now });
+      await assert.rejects(
+        () =>
+          futureSrv.cryptoShred(futureRoom, {
+            allowPlaintextPurge: true,
+            now: now + 1000,
+            signer: legalAuthority,
+          }),
+        /legal hold/i,
+        'future-dated unrelated ledger entry must not expire an active compliance hold'
+      );
+    }
+
+    // After shortHold expired (now + 600 >= now + 500), concurrent purges serialize cleanly and
+    // stamp erasedAt >= highWater (now + 3000) so offline verification passes.
+    const [cert1, cert2] = await Promise.all([
+      shredSrv.cryptoShred(shredRoom, {
+        allowPlaintextPurge: true,
+        now: now + 600,
+        signer: legalAuthority,
+      }),
+      shredSrv.cryptoShred(shredRoom, {
+        allowPlaintextPurge: true,
+        now: now + 650,
+        signer: legalAuthority,
+      }),
+    ]);
+
+    assert.deepEqual(
+      cert1.shreddedEpochIds,
+      [epochBeforeConcurrent],
+      'cryptoShred certificate must record shreddedEpochIds for offline epoch-hold verification'
+    );
+    assert.notEqual(
+      cert1.shreddedEpochIds[0],
+      cert2.shreddedEpochIds[0],
+      'concurrent cryptoShred calls must serialize and certify distinct epochs'
+    );
+    assert.ok(
+      cert1.erasedAt >= now + 3000,
+      'cryptoShred erasedAt must respect compliance ledger high-water timestamp'
+    );
+    const { listComplianceEntries: listShredEntries } = shredStorage;
+
+    assert.ok(
+      listShredEntries,
+      'memoryStorage must expose listComplianceEntries'
+    );
+    const shredLedger = await buildComplianceLedger(
+      shredRoom,
+      await listShredEntries(shredRoom)
+    );
+    const shredVerified = await verifyComplianceLedger(shredLedger, {
+      erasureTrustRoots: [didKeyOf(legalAuthority)],
+      holdTrustRoots: [didKeyOf(legalAuthority)],
+    });
+
+    assert.equal(
+      shredVerified.ok,
+      true,
+      'concurrent cryptoShred + backdated now ledger must pass offline verification'
+    );
+  }
+
+  // BlindRelay + LocalOplog epoch-only legal holds must block compact and cryptoShred.
+  {
+    const epochLocalStorage = memoryStorageAdapter();
+    const epochOplog = createLocalOplog({
+      docId,
+      e2ee: {
+        identity: device,
+        initialEpochs: [genesis.epochRecord],
+        retentionBucket: 'default',
+        spaceId,
+        trustedGenesisEpochId: genesis.epochRecord.epochId,
+        useShreddableDek: true,
+      },
+      holdTrustRoots: [didKeyOf(legalAuthority)],
+      storage: epochLocalStorage,
+    });
+
+    const epochDiff = documentChangeBetween(
+      epochOplog.document(),
+      {
+        children: [{ children: [{ text: 'secret' }], id: 'p1', type: 'p' }],
+      },
+      { isSetValued: () => false }
+    );
+
+    epochOplog.commit(epochDiff);
+    await epochOplog.flush();
+    // Invalid erasure reason on E2EE LocalOplog must fail BEFORE deleting any DEK slot or warm state.
+    await assert.rejects(
+      () =>
+        epochOplog.cryptoShred({
+          now: now + 100,
+          reason: '',
+          signer: legalAuthority,
+        }),
+      /Invalid erasure reason/
+    );
+    const deksAfterInvalid = await epochLocalStorage.loadRange([
+      'oplog',
+      docId,
+      'compliance',
+      'deks',
+    ]);
+
+    assert.ok(
+      deksAfterInvalid.length > 0,
+      'E2EE LocalOplog.cryptoShred with invalid reason must not delete DEK slots'
+    );
+    assert.equal(
+      JSON.stringify(epochOplog.document()).includes('secret'),
+      true,
+      'E2EE LocalOplog.cryptoShred with invalid reason must not purge warm state'
+    );
+    const localEpochHold = await issueLegalHold({
+      holdId: 'hold-local-epoch-only',
+      issuedAt: now,
+      issuer: legalAuthority,
+      matterId: 'matter-local-epoch',
+      mode: 'compliance',
+      retainUntil: now + 3_600_000,
+      scope: { epochIds: [genesis.epochRecord.epochId] },
+    });
+
+    await epochOplog.applyHoldRecord(localEpochHold, { now });
+    await assert.rejects(
+      () => epochOplog.compact(),
+      (e: unknown) =>
+        e instanceof LocalSyncError && e.code === 'legal-hold-active',
+      'LocalOplog.compact must block under epoch-only hold'
+    );
+    await assert.rejects(
+      () =>
+        epochOplog.cryptoShred({
+          epochIds: [genesis.epochRecord.epochId],
+          now: now + 500,
+          signer: legalAuthority,
+        }),
+      (e: unknown) =>
+        e instanceof LocalSyncError && e.code === 'legal-hold-active',
+      'LocalOplog.cryptoShred must block under epoch-only hold'
+    );
+
+    const epochRelay = createBlindRelay({
+      holdTrustRoots: [didKeyOf(legalAuthority)],
+    });
+
+    await epochRelay.publishEpoch(genesis.epochRecord);
+    const { slot: dekSlot } = await createShreddableDekSlot({
+      docId,
+      epochKey: genesis.epochKey,
+      epochRecord: genesis.epochRecord,
+      identity: device,
+      retentionBucket: 'default',
+      spaceId,
+    });
+
+    await epochRelay.publishDekSlot(dekSlot);
+    await epochRelay.applyHoldRecord(spaceId, docId, localEpochHold);
+    await assert.rejects(
+      () =>
+        epochRelay.cryptoShred(spaceId, docId, {
+          epochIds: [genesis.epochRecord.epochId],
+          now: now + 500,
+          signer: legalAuthority,
+        }),
+      (e: unknown) =>
+        e instanceof LocalSyncError && e.code === 'legal-hold-active',
+      'BlindRelay.cryptoShred must block under epoch-only hold'
+    );
+  }
   cfDb.close();
 
   const pgSql = postgresSyncSchemaSql('custom_schema');

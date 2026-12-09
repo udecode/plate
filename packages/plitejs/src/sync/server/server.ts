@@ -144,6 +144,7 @@ import type { DidKey, SigningInput } from '../wire/did-key';
 import {
   buildComplianceLedger,
   type ComplianceLedger,
+  complianceEntryTimestamp,
   createEDiscoveryManifest,
   type EDiscoveryManifest,
   materializeHoldStates,
@@ -270,6 +271,7 @@ import type {
   SyncProjectionCursorCommitResult,
   SyncProjectionDelta,
   SyncSchemaBoundary,
+  SyncStorageExpected,
   SyncStorage,
 } from './storage';
 import {
@@ -9304,6 +9306,96 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       options
     ).then((outcome) => outcome.receipt);
 
+  const resetEpochInTurn = async (
+    name: string,
+    slot: Slot,
+    options?: Readonly<{ at?: number; expected?: SyncStorageExpected }>
+  ): Promise<StoredRoom> => {
+    try {
+      const editor = createRoomEditor();
+      const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
+        editor,
+        authored
+      );
+      const schema = await schemaFingerprintOf(editor);
+      const schemaIdentity = editor.read.schema.identity();
+      const document = valueOf(editor);
+      const resetResult = await withUncertainStorageWrite(slot, () =>
+        storage.reset(
+          name,
+          {
+            checkpoint: { at: options?.at ?? nowMs(), document, version: 0 },
+            owners: () =>
+              seedOwnersOf(
+                roomAuthored.claimsIn(document),
+                roomAuthored.decidedIn(document)
+              ),
+            rules: SYNC_RULES,
+            schema,
+            schemaIdentity,
+            scopes: () => seedScopesOf(document),
+          },
+          options?.expected
+        )
+      );
+
+      if (!resetResult.ok) {
+        if (resetResult.reason === 'legal-hold') {
+          throw new Error(
+            `Room ${name} reset blocked by active WORM legal hold(s): [${resetResult.blockingHoldIds.join(', ')}].`
+          );
+        }
+        throw new Error(`Room ${name} reset failed unexpectedly.`);
+      }
+
+      const stored = resetResult.room;
+      const room: LoadedRoom = {
+        actorMints: new Map(),
+        authored: roomAuthored,
+        checkpointed: stored.floor,
+        editor,
+        epoch: stored.epoch,
+        estimatedDocBytes: null,
+        floor: stored.floor,
+        gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
+        hasAuthored,
+        head: stored.head,
+        headEntry: null,
+        isSetValued: setValuedIn(editor),
+        logged: 0,
+        name,
+        pendingRollback: null,
+        prevProjectionCache: new Map(),
+        prevProjectionCacheVersion: -1,
+        projectionCache: new Map(),
+        projectionCacheVersion: -1,
+        revision: stored.revision,
+        rules: stored.rules,
+        schema,
+        schemaBoundaries: [],
+        schemaIdentity: stored.schemaIdentity,
+        serving: false,
+        upgradeVersion: stored.upgradeVersion,
+        value: document,
+      };
+
+      serveFromHead(room);
+      slot.room = room;
+      clearServerPresenceLeases(name, slot, false);
+      refuseOtherEpochs(room, slot);
+
+      return stored;
+    } catch (error) {
+      const shouldRecover = slot.needsReconcile;
+
+      slot.room = null;
+      if (shouldRecover) {
+        await recoverSlotFailClosed(name, slot);
+      }
+      throw error;
+    }
+  };
+
   /**
    * Atomically resets a room's stored epoch and history to the current
    * schema's initial document, refusing any peers still attached to the prior
@@ -9312,92 +9404,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const resetEpoch = (name: string): Promise<StoredRoom> => {
     const slot = slotOf(name);
 
-    return enqueueSlotTurn(
-      name,
-      slot,
-      async () => {
-        try {
-          const editor = createRoomEditor();
-          const { authored: roomAuthored, hasAuthored } = resolveRoomAuthored(
-            editor,
-            authored
-          );
-          const schema = await schemaFingerprintOf(editor);
-          const schemaIdentity = editor.read.schema.identity();
-          const document = valueOf(editor);
-          const resetResult = await withUncertainStorageWrite(slot, () =>
-            storage.reset(name, {
-              checkpoint: { at: nowMs(), document, version: 0 },
-              owners: () =>
-                seedOwnersOf(
-                  roomAuthored.claimsIn(document),
-                  roomAuthored.decidedIn(document)
-                ),
-              rules: SYNC_RULES,
-              schema,
-              schemaIdentity,
-              scopes: () => seedScopesOf(document),
-            })
-          );
-
-          if (!resetResult.ok) {
-            if (resetResult.reason === 'legal-hold') {
-              throw new Error(
-                `Room ${name} reset blocked by active WORM legal hold(s): [${resetResult.blockingHoldIds.join(', ')}].`
-              );
-            }
-            throw new Error(`Room ${name} reset failed unexpectedly.`);
-          }
-
-          const stored = resetResult.room;
-          const room: LoadedRoom = {
-            actorMints: new Map(),
-            authored: roomAuthored,
-            checkpointed: stored.floor,
-            editor,
-            epoch: stored.epoch,
-            estimatedDocBytes: null,
-            floor: stored.floor,
-            gridSpec: gridSchemaSpecOf(getCompiledEditorSchema(editor)),
-            hasAuthored,
-            head: stored.head,
-            headEntry: null,
-            isSetValued: setValuedIn(editor),
-            logged: 0,
-            name,
-            pendingRollback: null,
-            prevProjectionCache: new Map(),
-            prevProjectionCacheVersion: -1,
-            projectionCache: new Map(),
-            projectionCacheVersion: -1,
-            revision: stored.revision,
-            rules: stored.rules,
-            schema,
-            schemaBoundaries: [],
-            schemaIdentity: stored.schemaIdentity,
-            serving: false,
-            upgradeVersion: stored.upgradeVersion,
-            value: document,
-          };
-
-          serveFromHead(room);
-          slot.room = room;
-          clearServerPresenceLeases(name, slot, false);
-          refuseOtherEpochs(room, slot);
-
-          return stored;
-        } catch (error) {
-          const shouldRecover = slot.needsReconcile;
-
-          slot.room = null;
-          if (shouldRecover) {
-            await recoverSlotFailClosed(name, slot);
-          }
-          throw error;
-        }
-      },
-      { checkUnload: true, nestedKind: 'write' }
-    );
+    return enqueueSlotTurn(name, slot, () => resetEpochInTurn(name, slot), {
+      checkUnload: true,
+      nestedKind: 'write',
+    });
   };
 
   /**
@@ -10784,25 +10794,36 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     record: LegalHoldExtensionRecord | LegalHoldRecord | LegalHoldReleaseRecord,
     _options?: Readonly<{ now?: number }>
   ): Promise<ComplianceLedger> => {
-    if (!storage.appendComplianceEntry || !storage.listComplianceEntries) {
+    const { appendComplianceEntry, listComplianceEntries } = storage;
+
+    if (!appendComplianceEntry || !listComplianceEntries) {
       throw new Error(
         'SyncStorage does not support WORM compliance ledger operations (appendComplianceEntry/listComplianceEntries).'
       );
     }
-    const appended = await storage.appendComplianceEntry(name, record, {
-      ...(configuredHoldTrustRoots
-        ? { trustRoots: configuredHoldTrustRoots }
-        : {}),
-    });
+    const slot = slotOf(name);
 
-    if (!appended.ok) {
-      throw new Error(
-        `WORM legal hold rejected for room "${name}": ${appended.message}`
-      );
-    }
-    const entries = await storage.listComplianceEntries(name);
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async () => {
+        const appended = await appendComplianceEntry(name, record, {
+          ...(configuredHoldTrustRoots
+            ? { trustRoots: configuredHoldTrustRoots }
+            : {}),
+        });
 
-    return buildComplianceLedger(name, entries);
+        if (!appended.ok) {
+          throw new Error(
+            `WORM legal hold rejected for room "${name}": ${appended.message}`
+          );
+        }
+        const entries = await listComplianceEntries(name);
+
+        return buildComplianceLedger(name, entries);
+      },
+      { checkUnload: false, nestedKind: 'write' }
+    );
   };
 
   const listComplianceLedger = async (
@@ -10825,57 +10846,108 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         `SyncServer room "${name}" stores plaintext checkpoints without shreddable DEKs; pass allowPlaintextPurge: true for storage-purge or use E2EE BlindRelay cryptographic erasure.`
       );
     }
-    if (!storage.appendComplianceEntry || !storage.listComplianceEntries) {
+    const { appendComplianceEntry, listComplianceEntries } = storage;
+
+    if (!appendComplianceEntry || !listComplianceEntries) {
       throw new Error(
         'SyncStorage does not support WORM compliance ledger operations.'
       );
     }
-    const now = options.now ?? nowMs();
-    const entriesBefore = await storage.listComplianceEntries(name);
-    const holdCheck = evaluateActiveLegalHolds(
-      materializeHoldStates(entriesBefore).values(),
-      { docId: name, room: name },
-      { highWaterAt: now, now }
+    const slot = slotOf(name);
+
+    return enqueueSlotTurn(
+      name,
+      slot,
+      async () => {
+        const now = options.now ?? nowMs();
+        const [entriesBefore, priorRoom] = await Promise.all([
+          listComplianceEntries(name),
+          storage.peek(name),
+        ]);
+        const effectiveNow = entriesBefore.reduce(
+          (max, entry) => Math.max(max, complianceEntryTimestamp(entry)),
+          now
+        );
+        const holdStates = [...materializeHoldStates(entriesBefore).values()];
+        const holdTarget = {
+          docId: name,
+          ...(priorRoom ? { epochId: priorRoom.epoch } : {}),
+          room: name,
+        };
+        const currentClockHoldCheck = evaluateActiveLegalHolds(
+          holdStates,
+          holdTarget,
+          { highWaterAt: now, now }
+        );
+        const highWaterHoldCheck = evaluateActiveLegalHolds(
+          holdStates,
+          holdTarget,
+          { highWaterAt: effectiveNow, now: effectiveNow }
+        );
+        const blockingHoldIds = [
+          ...new Set([
+            ...currentClockHoldCheck.blockingHoldIds,
+            ...highWaterHoldCheck.blockingHoldIds,
+          ]),
+        ].sort();
+
+        if (blockingHoldIds.length > 0) {
+          throw new Error(
+            `Cannot erase room "${name}" while active WORM legal hold(s) [${blockingHoldIds.join(', ')}] are in effect.`
+          );
+        }
+        const [ledgerBefore, destroyedDigest] = await Promise.all([
+          buildComplianceLedger(name, entriesBefore),
+          computeDestroyedKeyDigest({
+            epoch: priorRoom?.epoch ?? null,
+            head: priorRoom?.head ?? 0,
+            method: 'storage-purge',
+            room: name,
+          }),
+        ]);
+        const cert = await issueErasureCertificate({
+          basis: options.basis ?? 'gdpr-art-17',
+          destroyedKeyDigests: [destroyedDigest],
+          erasedAt: effectiveNow,
+          ledgerHeadHash: ledgerBefore.headHash,
+          method: 'storage-purge',
+          ...(options.reason !== undefined ? { reason: options.reason } : {}),
+          replicaScope: 'local-replica',
+          ...(priorRoom ? { shreddedEpochIds: [priorRoom.epoch] } : {}),
+          signer: options.signer,
+          target: {
+            docId: name,
+            ...(priorRoom ? { epochIds: [priorRoom.epoch] } : {}),
+            room: name,
+            scope: 'room',
+          },
+        });
+
+        await resetEpochInTurn(name, slot, {
+          at: effectiveNow,
+          ...(priorRoom
+            ? {
+                expected: {
+                  epoch: priorRoom.epoch,
+                  head: priorRoom.head,
+                  revision: priorRoom.revision,
+                },
+              }
+            : {}),
+        });
+
+        const appended = await appendComplianceEntry(name, cert);
+
+        if (!appended.ok) {
+          throw new Error(
+            `Failed to record erasure certificate for room "${name}": ${appended.message}`
+          );
+        }
+
+        return cert;
+      },
+      { checkUnload: true, nestedKind: 'write' }
     );
-
-    if (holdCheck.held) {
-      throw new Error(
-        `Cannot erase room "${name}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
-      );
-    }
-    const [ledgerBefore, priorRoom] = await Promise.all([
-      buildComplianceLedger(name, entriesBefore),
-      storage.peek(name),
-    ]);
-
-    await resetEpoch(name);
-
-    const destroyedDigest = await computeDestroyedKeyDigest({
-      epoch: priorRoom?.epoch ?? null,
-      head: priorRoom?.head ?? 0,
-      method: 'storage-purge',
-      room: name,
-    });
-    const cert = await issueErasureCertificate({
-      basis: options.basis ?? 'gdpr-art-17',
-      destroyedKeyDigests: [destroyedDigest],
-      erasedAt: now,
-      ledgerHeadHash: ledgerBefore.headHash,
-      method: 'storage-purge',
-      ...(options.reason !== undefined ? { reason: options.reason } : {}),
-      replicaScope: 'local-replica',
-      signer: options.signer,
-      target: { docId: name, room: name, scope: 'room' },
-    });
-    const appended = await storage.appendComplianceEntry(name, cert);
-
-    if (!appended.ok) {
-      throw new Error(
-        `Failed to record erasure certificate for room "${name}": ${appended.message}`
-      );
-    }
-
-    return cert;
   };
 
   const exportEDiscoveryManifest = async (

@@ -34,6 +34,7 @@ import {
   type SyncActorLease,
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
+  type SyncComplianceAppendResult,
   type SyncOutboxAckResult,
   type SyncOutboxDiscardResult,
   type SyncOutboxNackEntry,
@@ -367,6 +368,28 @@ export const createMemoryStorageWithClock = (
   const leasesByRoom = new Map<string, Map<string, SyncActorLease>>();
   const complianceByRoom = new Map<string, ComplianceLedgerEntry[]>();
   const complianceHighWaterByRoom = new Map<string, number>();
+  const complianceAppendTailByRoom = new Map<string, Promise<unknown>>();
+
+  const enqueueComplianceAppend = <T>(
+    name: string,
+    fn: () => Promise<T>
+  ): Promise<T> => {
+    const prev = complianceAppendTailByRoom.get(name) ?? Promise.resolve();
+    const next = prev.then(fn, fn);
+    const settled = next.then(
+      () => undefined,
+      () => undefined
+    );
+
+    complianceAppendTailByRoom.set(name, settled);
+    void settled.finally(() => {
+      if (complianceAppendTailByRoom.get(name) === settled) {
+        complianceAppendTailByRoom.delete(name);
+      }
+    });
+
+    return next;
+  };
 
   const complianceOf = (name: string): ComplianceLedgerEntry[] => {
     let entries = complianceByRoom.get(name);
@@ -387,12 +410,17 @@ export const createMemoryStorageWithClock = (
     }
     const prevHigh = complianceHighWaterByRoom.get(name) ?? 0;
     const effectiveNow = Math.max(prevHigh, now ?? clock.now());
+    const epochId = rooms.get(name)?.epoch;
 
     complianceHighWaterByRoom.set(name, effectiveNow);
 
     return evaluateActiveLegalHolds(
       materializeHoldStates(entries).values(),
-      { docId: name, room: name },
+      {
+        docId: name,
+        ...(epochId !== undefined ? { epochId } : {}),
+        room: name,
+      },
       { highWaterAt: effectiveNow, now: effectiveNow }
     );
   };
@@ -1594,39 +1622,48 @@ export const createMemoryStorageWithClock = (
 
         return { ok: true, removed: true };
       }),
-    appendComplianceEntry: async (name, input, options) => {
-      const entries = complianceOf(name);
-      const prevHigh = complianceHighWaterByRoom.get(name) ?? 0;
-      const recordedAt = Math.max(prevHigh, complianceEntryTimestamp(input));
+    appendComplianceEntry: (name, input, options) =>
+      enqueueComplianceAppend(
+        name,
+        async (): Promise<SyncComplianceAppendResult> => {
+          const entries = complianceOf(name);
+          const prevHigh = complianceHighWaterByRoom.get(name) ?? 0;
+          const recordedAt = Math.max(
+            prevHigh,
+            complianceEntryTimestamp(input)
+          );
 
-      if (input.kind !== 'erasure-certificate') {
-        const holds = materializeHoldStates(entries);
-        const checked = await validateHoldTransition(
-          holds.get(input.holdId),
-          input,
-          {
-            ...(options?.trustRoots ? { trustRoots: options.trustRoots } : {}),
+          if (input.kind !== 'erasure-certificate') {
+            const holds = materializeHoldStates(entries);
+            const checked = await validateHoldTransition(
+              holds.get(input.holdId),
+              input,
+              {
+                ...(options?.trustRoots
+                  ? { trustRoots: options.trustRoots }
+                  : {}),
+              }
+            );
+
+            if (!checked.ok) {
+              return Object.freeze({
+                message: checked.reason,
+                ok: false,
+                reason: 'worm-violation' as const,
+              });
+            }
           }
-        );
 
-        if (!checked.ok) {
+          entries.push(input);
+          complianceHighWaterByRoom.set(name, recordedAt);
+
           return Object.freeze({
-            message: checked.reason,
-            ok: false,
-            reason: 'worm-violation' as const,
+            entry: input,
+            ok: true,
+            sequence: entries.length,
           });
         }
-      }
-
-      entries.push(input);
-      complianceHighWaterByRoom.set(name, recordedAt);
-
-      return Object.freeze({
-        entry: input,
-        ok: true,
-        sequence: entries.length,
-      });
-    },
+      ),
     listComplianceEntries: (name) =>
       asStorageCall(() =>
         Object.freeze([...(complianceByRoom.get(name) ?? [])])

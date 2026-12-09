@@ -117,6 +117,70 @@ export function getLLMsTextResponseHeaders(
   };
 }
 
+const SAFE_NOT_FOUND_PATH_REGEX =
+  /^\/(?:cn\/)?docs(?:\/[A-Za-z0-9._-]+){0,12}$/;
+const MAX_NOT_FOUND_PATH_LENGTH = 160;
+const UNSAFE_RAW_URL_REGEX = /[\s\\?#]/;
+
+function hasControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+
+  return false;
+}
+
+function formatSafeNotFoundDocUrl(docUrl: string): string | null {
+  if (
+    !docUrl ||
+    docUrl.length > SITE_URL.length + MAX_NOT_FOUND_PATH_LENGTH ||
+    UNSAFE_RAW_URL_REGEX.test(docUrl) ||
+    hasControlChar(docUrl) ||
+    docUrl.includes('..')
+  ) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(docUrl);
+    const expectedOrigin = new URL(SITE_URL).origin;
+
+    if (
+      parsed.origin !== expectedOrigin ||
+      parsed.search ||
+      parsed.hash ||
+      parsed.href !== docUrl ||
+      parsed.pathname.length > MAX_NOT_FOUND_PATH_LENGTH ||
+      !SAFE_NOT_FOUND_PATH_REGEX.test(parsed.pathname)
+    ) {
+      return null;
+    }
+
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+export function safeGetPlateLLMPage<
+  S extends {
+    getPage: (
+      slugs: string[] | undefined,
+      language?: string
+    ) => PlateLLMPage | undefined;
+  },
+>(source: S, slug: string[] | undefined, locale?: string) {
+  try {
+    return source.getPage(slug, locale);
+  } catch (error) {
+    if (error instanceof URIError) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 export function createMarkdownNotFoundResponse({
   docUrl,
   locale = 'en',
@@ -125,10 +189,14 @@ export function createMarkdownNotFoundResponse({
   locale?: 'cn' | 'en';
 }) {
   const prefix = locale === 'cn' ? '/cn' : '';
+  const safeDocUrl = formatSafeNotFoundDocUrl(docUrl);
+  const notFoundLine = safeDocUrl
+    ? `No Plate documentation page exists at ${safeDocUrl}.`
+    : 'No Plate documentation page exists at the requested URL.';
   const body = [
     '# 404: Page not found',
     '',
-    `No Plate documentation page exists at ${docUrl}.`,
+    notFoundLine,
     '',
     'Where to look next:',
     '',
@@ -152,6 +220,7 @@ export function createMarkdownNotFoundResponse({
         `<${getAbsoluteUrl('/llms.txt')}>; rel="describedby"; type="text/plain"`,
         `<${getAbsoluteUrl('/.well-known/skills/index.json')}>; rel="service-meta"`,
       ].join(', '),
+      Vary: 'Accept',
       'X-Markdown-Tokens': String(estimateMarkdownTokens(body)),
       'X-Robots-Tag': 'noindex',
     },
@@ -749,7 +818,9 @@ export function getCategoryIndexLLMPageMarkdown({
 }) {
   if (slug?.length !== 1) return null;
 
-  const meta = CATEGORY_INDEX_META[slug[0]];
+  const meta = Object.hasOwn(CATEGORY_INDEX_META, slug[0])
+    ? CATEGORY_INDEX_META[slug[0]]
+    : undefined;
 
   if (!meta) return null;
 

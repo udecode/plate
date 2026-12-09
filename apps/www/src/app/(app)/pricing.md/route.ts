@@ -8,7 +8,9 @@ export function GET() {
 
   return new NextResponse(markdown, {
     headers: {
-      ...getMarkdownResponseHeaders(markdown, getAbsoluteUrl('/pricing')),
+      ...getMarkdownResponseHeaders(markdown, getAbsoluteUrl('/pricing'), {
+        varyAccept: true,
+      }),
       'X-Robots-Tag': 'noindex',
     },
   });
