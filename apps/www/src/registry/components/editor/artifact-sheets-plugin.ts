@@ -327,11 +327,30 @@ export function createInitialSheetDatabaseState(): SheetDatabaseState {
   };
 }
 
+const MAX_FORMULA_LENGTH = 500;
+const MAX_FORMULA_TOKENS = 128;
+const MAX_FORMULA_DEPTH = 32;
+const MAX_DECIMAL_FRACTION_DIGITS = 24;
+const MAX_RATIONAL_DIGITS = 80;
+export const MAX_SHEET_DATABASE_ROWS = 500;
+
 type Rational = { d: bigint; n: bigint };
 
 class FormulaError extends Error {
   override name = 'FormulaError';
 }
+
+const assertRationalBounds = ({ d, n }: Rational): Rational => {
+  const absN = n < 0n ? -n : n;
+  const absD = d < 0n ? -d : d;
+  if (
+    absN.toString().length > MAX_RATIONAL_DIGITS ||
+    absD.toString().length > MAX_RATIONAL_DIGITS
+  ) {
+    throw new FormulaError('Rational overflow');
+  }
+  return { d, n };
+};
 
 const gcd = (a: bigint, b: bigint): bigint => {
   let x = a < 0n ? -a : a;
@@ -344,7 +363,10 @@ const reduce = ({ d, n }: Rational): Rational => {
   if (d === 0n) throw new FormulaError('Division by zero');
   const sign = d < 0n ? -1n : 1n;
   const divisor = gcd(n, d);
-  return { d: (sign * d) / divisor, n: (sign * n) / divisor };
+  return assertRationalBounds({
+    d: (sign * d) / divisor,
+    n: (sign * n) / divisor,
+  });
 };
 
 const DECIMAL = /^(-)?(\d+)(?:\.(\d+))?$/;
@@ -353,6 +375,12 @@ const parseDecimal = (text: string): Rational => {
   const match = DECIMAL.exec(text);
   if (!match) throw new FormulaError(`Invalid number ${text}`);
   const fraction = match[3] ?? '';
+  if (
+    fraction.length > MAX_DECIMAL_FRACTION_DIGITS ||
+    match[2].length + fraction.length > MAX_RATIONAL_DIGITS
+  ) {
+    throw new FormulaError('Number too large');
+  }
   const n = BigInt(`${match[2]}${fraction}`);
   return reduce({
     d: 10n ** BigInt(fraction.length),
@@ -402,14 +430,17 @@ export function evaluateSheetFormula(
   const tokens: string[] = [];
   TOKEN.lastIndex = 0;
   const source = expression.trim();
+  if (source.length === 0 || source.length > MAX_FORMULA_LENGTH) return null;
   while (TOKEN.lastIndex < source.length) {
     const match = TOKEN.exec(source);
     if (!match) return null;
     tokens.push(match[1] ?? match[2] ?? match[3] ?? '');
+    if (tokens.length > MAX_FORMULA_TOKENS) return null;
   }
   if (tokens.length === 0) return null;
 
   let index = 0;
+  let depth = 0;
   const peek = () => tokens[index];
   const next = () => {
     const token = tokens[index];
@@ -418,25 +449,33 @@ export function evaluateSheetFormula(
   };
 
   const factor = (): Rational => {
-    const token = next();
-    if (token === undefined) throw new FormulaError('Unexpected end');
-    if (token === '-') {
-      const inner = factor();
-      return { d: inner.d, n: -inner.n };
+    depth += 1;
+    if (depth > MAX_FORMULA_DEPTH) {
+      throw new FormulaError('Formula nesting limit exceeded');
     }
-    if (token === '+') return factor();
-    if (token === '(') {
-      const inner = expr();
-      if (next() !== ')') throw new FormulaError('Missing )');
-      return inner;
+    try {
+      const token = next();
+      if (token === undefined) throw new FormulaError('Unexpected end');
+      if (token === '-') {
+        const inner = factor();
+        return { d: inner.d, n: -inner.n };
+      }
+      if (token === '+') return factor();
+      if (token === '(') {
+        const inner = expr();
+        if (next() !== ')') throw new FormulaError('Missing )');
+        return inner;
+      }
+      if (/^\d/.test(token)) return parseDecimal(token);
+      const propertyId = lookup.get(normalizeKey(token));
+      const value = propertyId ? row.cells[propertyId] : undefined;
+      if (typeof value !== 'number') {
+        throw new FormulaError(`Missing value for ${token}`);
+      }
+      return fromNumber(value);
+    } finally {
+      depth -= 1;
     }
-    if (/^\d/.test(token)) return parseDecimal(token);
-    const propertyId = lookup.get(normalizeKey(token));
-    const value = propertyId ? row.cells[propertyId] : undefined;
-    if (typeof value !== 'number') {
-      throw new FormulaError(`Missing value for ${token}`);
-    }
-    return fromNumber(value);
   };
 
   const term = (): Rational => {
@@ -470,9 +509,12 @@ export function evaluateSheetFormula(
   try {
     const result = expr();
     if (index !== tokens.length) return null;
-    return toRoundedNumber(result);
+    const rounded = toRoundedNumber(result);
+    return Number.isFinite(rounded) ? rounded : null;
   } catch (error) {
-    if (error instanceof FormulaError) return null;
+    if (error instanceof FormulaError || error instanceof RangeError) {
+      return null;
+    }
     throw error;
   }
 }
@@ -880,6 +922,12 @@ export function applySheetDatabaseAgentUpdate(
         errors.push(`No row matches "${change.rowId ?? ''}".`);
         continue;
       }
+      if (rows.length >= MAX_SHEET_DATABASE_ROWS) {
+        errors.push(
+          `Row limit (${MAX_SHEET_DATABASE_ROWS}) reached for database.`
+        );
+        continue;
+      }
       const id = createDatabaseKey();
       rows.push({
         canOpen: true,
@@ -961,8 +1009,9 @@ export function synthesizeSheetAutofill(input: {
     (prop) => prop.id === input.propertyId
   );
   if (!target || target.type !== 'text') return { cells: [] };
+  const uniqueRowIds = [...new Set(input.rowIds)];
   return {
-    cells: input.rowIds.flatMap((rowId) => {
+    cells: uniqueRowIds.flatMap((rowId) => {
       const row = input.database.rows.find((item) => item.id === rowId);
       if (!row) return [];
       const facts = describeSheetRow(input.database, row, input.propertyId)
