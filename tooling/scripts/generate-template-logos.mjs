@@ -1,36 +1,34 @@
 #!/usr/bin/env node
-// Generates canonical PlateAiIcon (2 dots + plate) SVG, PNG, and ICO brand
-// assets for all Plate templates (`private-apps/{space,paper,agent}`) from
-// `apps/www/src/registry/components/editor/plate-ai-icon.tsx`.
+// Generates canonical PlateProIcon (fixed bar + centered dot) SVG, PNG, and
+// ICO brand assets for all Plate templates (`private-apps/{space,paper,agent}`)
+// from `apps/www/src/components/plate-pro-icon.tsx`.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const PLATE_AI_ICON_PATH = path.join(
+const PLATE_PRO_ICON_PATH = path.join(
   REPO_ROOT,
-  'apps/www/src/registry/components/editor/plate-ai-icon.tsx'
+  'apps/www/src/components/plate-pro-icon.tsx'
 );
 
-const CANONICAL_IDLE_MARK = {
-  leftEye: { cx: '8.2', cy: '9.3', r: '1.85' },
-  plate: { d: 'M4.25 16.25h15.5', strokeWidth: '2.25' },
-  rightEye: { cx: '15.8', cy: '9.3', r: '1.85' },
+const CANONICAL_PRO_MARK = {
+  dot: { cx: '12', cy: '12', r: '2.65' },
+  plate: { d: 'M5 12h14', strokeWidth: '2' },
 };
 
-const assertCanonicalPlateAiIcon = () => {
-  const source = readFileSync(PLATE_AI_ICON_PATH, 'utf-8');
+const assertCanonicalPlateProIcon = () => {
+  const source = readFileSync(PLATE_PRO_ICON_PATH, 'utf-8');
   const expectedSnippets = [
-    `cx={${CANONICAL_IDLE_MARK.leftEye.cx}} cy={${CANONICAL_IDLE_MARK.leftEye.cy}} fill="currentColor" r={${CANONICAL_IDLE_MARK.leftEye.r}}`,
-    `cx={${CANONICAL_IDLE_MARK.rightEye.cx}} cy={${CANONICAL_IDLE_MARK.rightEye.cy}} fill="currentColor" r={${CANONICAL_IDLE_MARK.rightEye.r}}`,
-    `d="${CANONICAL_IDLE_MARK.plate.d}"`,
-    `strokeWidth={${CANONICAL_IDLE_MARK.plate.strokeWidth}}`,
+    `d="${CANONICAL_PRO_MARK.plate.d}"`,
+    `strokeWidth={${CANONICAL_PRO_MARK.plate.strokeWidth}}`,
+    `cx={${CANONICAL_PRO_MARK.dot.cx}} cy={${CANONICAL_PRO_MARK.dot.cy}} fill="currentColor" r={${CANONICAL_PRO_MARK.dot.r}}`,
   ];
   for (const snippet of expectedSnippets) {
     if (!source.includes(snippet)) {
       throw new Error(
-        `Canonical PlateAiIcon idle geometry drifted in ${PLATE_AI_ICON_PATH}: missing ${snippet}`
+        `Canonical PlateProIcon geometry drifted in ${PLATE_PRO_ICON_PATH}: missing ${snippet}`
       );
     }
   }
@@ -45,8 +43,10 @@ const loadSharp = () => {
   return nextRequire('sharp');
 };
 
-const buildAdaptiveFaviconSvg =
-  () => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+const buildAdaptiveFaviconSvg = () => {
+  const scale = 0.88;
+  const offset = ((24 * (1 - scale)) / 2).toFixed(2);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
   <style>
     .bg { fill: #111111; }
     .fg { fill: #fafafa; }
@@ -58,25 +58,24 @@ const buildAdaptiveFaviconSvg =
     }
   </style>
   <rect class="bg" width="24" height="24" rx="6" />
-  <g transform="translate(1.44 1.132) scale(0.88)">
-    <circle class="fg" cx="${CANONICAL_IDLE_MARK.leftEye.cx}" cy="${CANONICAL_IDLE_MARK.leftEye.cy}" r="${CANONICAL_IDLE_MARK.leftEye.r}" />
-    <circle class="fg" cx="${CANONICAL_IDLE_MARK.rightEye.cx}" cy="${CANONICAL_IDLE_MARK.rightEye.cy}" r="${CANONICAL_IDLE_MARK.rightEye.r}" />
-    <path class="fg-stroke" d="${CANONICAL_IDLE_MARK.plate.d}" stroke-linecap="round" stroke-width="${CANONICAL_IDLE_MARK.plate.strokeWidth}" />
+  <g transform="translate(${offset} ${offset}) scale(${scale})">
+    <path class="fg-stroke" d="${CANONICAL_PRO_MARK.plate.d}" stroke-linecap="round" stroke-width="${CANONICAL_PRO_MARK.plate.strokeWidth}" />
+    <circle class="fg" cx="${CANONICAL_PRO_MARK.dot.cx}" cy="${CANONICAL_PRO_MARK.dot.cy}" r="${CANONICAL_PRO_MARK.dot.r}" />
   </g>
 </svg>
 `;
+};
 
 const buildBadgeSvg = (size, { opaque = false, scale = 0.88 } = {}) => {
-  const offset = (24 * (1 - scale)) / 2;
+  const offset = ((24 * (1 - scale)) / 2).toFixed(3);
   const ring = opaque
     ? ''
     : '\n  <rect x="0.25" y="0.25" width="23.5" height="23.5" rx="5.75" stroke="#ffffff" stroke-opacity="0.14" stroke-width="0.5" />';
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none">
   <rect width="24" height="24" rx="${opaque ? 0 : 6}" fill="#111111" />${ring}
-  <g transform="translate(${offset.toFixed(3)} ${(offset - 0.35 * scale).toFixed(3)}) scale(${scale})">
-    <circle cx="${CANONICAL_IDLE_MARK.leftEye.cx}" cy="${CANONICAL_IDLE_MARK.leftEye.cy}" r="${CANONICAL_IDLE_MARK.leftEye.r}" fill="#fafafa" />
-    <circle cx="${CANONICAL_IDLE_MARK.rightEye.cx}" cy="${CANONICAL_IDLE_MARK.rightEye.cy}" r="${CANONICAL_IDLE_MARK.rightEye.r}" fill="#fafafa" />
-    <path d="${CANONICAL_IDLE_MARK.plate.d}" stroke="#fafafa" stroke-linecap="round" stroke-width="${CANONICAL_IDLE_MARK.plate.strokeWidth}" />
+  <g transform="translate(${offset} ${offset}) scale(${scale})">
+    <path d="${CANONICAL_PRO_MARK.plate.d}" stroke="#fafafa" stroke-linecap="round" stroke-width="${CANONICAL_PRO_MARK.plate.strokeWidth}" />
+    <circle cx="${CANONICAL_PRO_MARK.dot.cx}" cy="${CANONICAL_PRO_MARK.dot.cy}" r="${CANONICAL_PRO_MARK.dot.r}" fill="#fafafa" />
   </g>
 </svg>
 `;
@@ -118,7 +117,7 @@ const renderPng = (sharp, svg, size, { flatten = false } = {}) => {
 };
 
 const buildAssets = async () => {
-  assertCanonicalPlateAiIcon();
+  assertCanonicalPlateProIcon();
   const sharp = loadSharp();
 
   const adaptiveFaviconSvg = Buffer.from(buildAdaptiveFaviconSvg(), 'utf-8');
@@ -202,7 +201,7 @@ const main = async () => {
   if (checkOnly) {
     if (stale.length > 0) {
       console.error(
-        `Template brand assets are out of sync with PlateAiIcon:\n${stale.map((f) => `  - ${f}`).join('\n')}\nRun: node tooling/scripts/generate-template-logos.mjs`
+        `Template brand assets are out of sync with PlateProIcon:\n${stale.map((f) => `  - ${f}`).join('\n')}\nRun: node tooling/scripts/generate-template-logos.mjs`
       );
       process.exitCode = 1;
       return;
@@ -212,7 +211,7 @@ const main = async () => {
   }
 
   console.info(
-    `Generated ${targets.length} canonical PlateAiIcon brand assets.`
+    `Generated ${targets.length} canonical PlateProIcon brand assets.`
   );
 };
 

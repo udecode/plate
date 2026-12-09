@@ -245,11 +245,10 @@ export const scanPlateBrandText = (file, source) => {
   return findings;
 };
 
-const CANONICAL_AI_ICON_SVG_SNIPPETS = [
-  'cx="8.2" cy="9.3" r="1.85"',
-  'cx="15.8" cy="9.3" r="1.85"',
-  'd="M4.25 16.25h15.5"',
-  'stroke-width="2.25"',
+const CANONICAL_PRO_ICON_SVG_SNIPPETS = [
+  'd="M5 12h14"',
+  'stroke-width="2"',
+  'cx="12" cy="12" r="2.65"',
 ];
 
 const LEGACY_TEMPLATE_LOGO_RE =
@@ -274,7 +273,7 @@ export const scanTemplateLogoText = (file, source) => {
       file,
       line: 1,
       rule: 'no-legacy-template-logo',
-      text: 'Legacy rainbow gradient or flask template logo detected; use PlateAiIcon instead.',
+      text: 'Legacy rainbow gradient or flask template logo detected; use PlateProIcon instead.',
     });
   }
   if (
@@ -282,13 +281,13 @@ export const scanTemplateLogoText = (file, source) => {
     file.endsWith('/public/assets/icons/logo.svg') ||
     file === 'private-apps/agent/src/app/icon.svg'
   ) {
-    for (const snippet of CANONICAL_AI_ICON_SVG_SNIPPETS) {
+    for (const snippet of CANONICAL_PRO_ICON_SVG_SNIPPETS) {
       if (!source.includes(snippet)) {
         findings.push({
           file,
           line: 1,
-          rule: 'template-icon-must-use-plate-ai-icon',
-          text: `Missing canonical PlateAiIcon geometry (${snippet}). Run node tooling/scripts/generate-template-logos.mjs.`,
+          rule: 'template-icon-must-use-plate-pro-icon',
+          text: `Missing canonical PlateProIcon geometry (${snippet}). Run node tooling/scripts/generate-template-logos.mjs.`,
         });
         break;
       }
@@ -297,25 +296,25 @@ export const scanTemplateLogoText = (file, source) => {
   if (
     (file === 'private-apps/space/src/components/ui/icons.tsx' ||
       file === 'private-apps/paper/src/components/ui/icons.tsx') &&
-    !/\blogo\s*:\s*PlateAiIcon\b/u.test(source)
+    !/\blogo\s*:\s*PlateProIcon\b/u.test(source)
   ) {
     findings.push({
       file,
       line: 1,
-      rule: 'template-logo-must-use-plate-ai-icon',
-      text: 'Icons.logo must reference PlateAiIcon.',
+      rule: 'template-logo-must-use-plate-pro-icon',
+      text: 'Icons.logo must reference PlateProIcon (keep PlateAiIcon for AI only).',
     });
   }
   if (file === 'private-apps/paper/src/components/header/docs-header.tsx') {
     const homeLinkMatch = /aria-label="Paper home"[\s\S]{0,400}<\/Link>/u.exec(
       source
     );
-    if (!homeLinkMatch || !homeLinkMatch[0].includes('<PlateAiIcon')) {
+    if (!homeLinkMatch || !homeLinkMatch[0].includes('<PlateProIcon')) {
       findings.push({
         file,
         line: 1,
-        rule: 'template-logo-must-use-plate-ai-icon',
-        text: 'Paper DocsHeader home link must render <PlateAiIcon /> instead of a bespoke icon.',
+        rule: 'template-logo-must-use-plate-pro-icon',
+        text: 'Paper DocsHeader home link must render <PlateProIcon /> instead of PlateAiIcon or a bespoke icon.',
       });
     }
   }
@@ -348,7 +347,7 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
         file: legacyLogoIcon,
         line: 1,
         rule: 'no-legacy-template-logo',
-        text: 'Delete legacy LogoIcon.tsx and render PlateAiIcon directly.',
+        text: 'Delete legacy LogoIcon.tsx and render PlateProIcon directly.',
       });
     }
 
@@ -366,7 +365,7 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
         findings.push({
           file: rel,
           line: 1,
-          rule: 'template-icon-must-use-plate-ai-icon',
+          rule: 'template-icon-must-use-plate-pro-icon',
           text: `Missing required template brand file: ${rel}`,
         });
         continue;
@@ -425,7 +424,7 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
       findings.push({
         file: agentIconRel,
         line: 1,
-        rule: 'template-icon-must-use-plate-ai-icon',
+        rule: 'template-icon-must-use-plate-pro-icon',
         text: 'Missing Plate Agent icon.svg.',
       });
     } else {

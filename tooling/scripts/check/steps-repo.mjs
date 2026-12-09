@@ -442,6 +442,7 @@ export const steps = [
       'apps/www/src/app/cn/page.tsx',
       'apps/www/src/app/cn/pricing',
       'apps/www/src/app/cn/account',
+      'apps/www/src/components/plate-pro-icon.tsx',
       'apps/www/src/components/sink/',
       'apps/www/src/lib/docs-markdown.ts',
       'apps/www/src/lib/editor-comparison.ts',

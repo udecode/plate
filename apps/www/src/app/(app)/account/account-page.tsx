@@ -19,6 +19,7 @@ import Link from 'next/link';
 import * as React from 'react';
 
 import { Icons } from '@/components/icons';
+import { PlateProIcon } from '@/components/plate-pro-icon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -40,7 +41,6 @@ import {
   useAccountSession,
 } from '@/lib/account-session';
 import { getTierCheckoutHref } from '@/lib/pricing';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
 import {
   type AccountLocale,
@@ -819,7 +819,7 @@ export function AccountPageClient({
                     )}
                     {state.data.entitlement.isFoundingPlus && (
                       <Badge variant="outline">
-                        <PlateAiIcon className="mr-1 size-3" />
+                        <PlateProIcon className="mr-1 size-3" />
                         {t.foundingDiscountBadge}
                       </Badge>
                     )}
