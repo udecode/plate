@@ -8289,6 +8289,7 @@
         "source-hash:partition:sync-postgres",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",
+        "source-hash:partition:template",
         "source-hash:partition:workspace",
         "source-hash:partition:workspace-blobs",
         "source-hash:partition:workspace-query",
