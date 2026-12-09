@@ -1,6 +1,5 @@
 import {
   getInternalEditorRuntimeOwner,
-  getInstalledPlugin,
   getViewAuthor,
   type RuntimeAnyEditor,
 } from '../../facade';
@@ -65,7 +64,10 @@ export const readEditorAuthor = (editor: RuntimeAnyEditor): string => {
     throw new Error('This editor has no user. Create it with createEditor.');
   }
   if (userId !== LOCAL_USER_ID) return userId;
-  if (!warnedEditors.has(owner) && getInstalledPlugin(editor, 'sync')) {
+  if (
+    !warnedEditors.has(owner) &&
+    'sync' in ((owner as { api?: Record<string, unknown> }).api ?? {})
+  ) {
     warnedEditors.add(owner);
     editor
       .plugin(DebugPlugin)

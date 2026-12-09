@@ -106,7 +106,7 @@ export type DecorationSlice = Readonly<{
   start: number;
 }>;
 
-export const DECORATION_REFRESH_DEADLINE_MS = 250;
+const DECORATION_REFRESH_DEADLINE_MS = 250;
 
 const DECORATION_SLICE_IDENTITIES = new WeakMap<DecorationSlice, string>();
 

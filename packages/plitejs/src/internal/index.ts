@@ -13,10 +13,8 @@ export type {
   EditorNodeTypeProvider,
   EditorStateViewProvider,
   EditorValueTypeProvider,
-  EditorUpdateTransactionOf,
   EditorUpdateTransactionProvider,
 } from '../interfaces/editor';
-export { readEditorOptions } from './editor-options';
 export { getEditorCommitSnapshot, getEditorCommitValue } from '../core/commit';
 export { subscribePublishedCommits } from '../core/commit-publication';
 export {
@@ -31,18 +29,16 @@ export { readingCovered } from '../core/property-validity';
 export {
   captureHistoryAnchor,
   getAnchorRuntimeId,
-  type HistoryRangeAnchor,
   isRangeReplacedAsSlice,
   mapHistoryAnchor,
   resolveStoredAnchor,
   restoreHistoryAnchor,
 } from '../core/anchor';
-export { readCoreWork, type CoreWork } from '../core/work';
+export { readCoreWork } from '../core/work';
 export {
   getRecordSetVersion,
   getValueRecords,
   readRecord,
-  type RecordSetVersion,
   recordSetChanges,
 } from '../core/record-store';
 export {
@@ -55,7 +51,6 @@ export {
   subscribeShownViewUse,
 } from '../core/root-target';
 export { sameResult } from '../core/same-result';
-export { isTextRun } from './text-run';
 export {
   dispatchCommand,
   evaluateCommand,
@@ -65,7 +60,6 @@ export {
 export { txStored } from '../core/tx-only';
 export { createDetachedContentSlice } from '../core/content-slice';
 export { notePasteLoss } from '../core/slice-landing';
-export { findEndMatterLandingIndex } from '../core/slice-end-matter';
 export {
   assertDetachedSelectionSupported,
   mapDetachedSelectionThroughChange,
@@ -83,8 +77,6 @@ export {
 export {
   getBranchDynamicPluginInputs,
   registerEditorBranchFactory,
-  shareBranchDocumentStore,
-  type EditorBranchFactoryInput,
 } from '../core/branch';
 export { setEditorDefaultAuthor } from '../core/public-state';
 export {
@@ -105,20 +97,14 @@ export {
 export {
   getStateViewPresentation,
   onPresentationRelease,
-  type ViewPresentation,
 } from '../core/view-presentation';
 export {
   getCaretOwner,
-  holdsCaret,
   setSelectionAsView,
   setShownSelectionAsView,
 } from '../core/view-carets';
 export { createEditorOwner } from '../core/editor-owner';
-export {
-  preserveCompiledSchemaPropertyIdentity,
-  tracksPlaces,
-  type CompiledEditorSchema,
-} from '../core/schema-compiler';
+export { preserveCompiledSchemaPropertyIdentity } from '../core/schema-compiler';
 export { getSchemaElementSourceReference } from '../core/schema-definition';
 export { getPluginCompartmentInput } from '../core/plugin-compartment';
 export { setDOMClipboardFormatKey } from './clipboard-format-key';
@@ -126,7 +112,6 @@ export {
   containsCompleteEditorSchema,
   brandPluginDescriptor,
   compilePluginInput,
-  getInstalledPlugin,
   isPlugin,
   reportEditorLifecycleError,
   resolveInstalledPlugin,
@@ -141,26 +126,12 @@ export {
   getCompiledEditorSchemaFromApi,
   withMintingFitDocument,
 } from '../core/editor-schema';
-export type { InternalEditorSchemaApi } from '../core/editor-schema';
-export type {
-  AuthoredDocumentReview,
-  AuthoredDocumentReviewMark,
-  NativeAuthoredDocumentCapability,
-} from '../core/authored-document-capability';
-export type {
-  EditorSchemaSourceProvider,
-  EditorSchemaPluginProvider,
-} from '../core/schema-source.internal';
 export { getEditorRuntimeOwner as getInternalEditorRuntimeOwner } from '../core/editor-runtime';
 export {
   createPluginUpdateProxy,
   resolvePluginMethod,
 } from '../core/plugin-dispatch';
 export { isTxOnlyMethod } from '../core/tx-only';
-export type {
-  InternalCompiledPluginPublicationEntry,
-  InternalPluginPublicationEntry,
-} from '../core/editor-runtime';
 export { isEditorLensView } from '../core/lens-host';
 export {
   getCompiledEditorSchema,
@@ -178,7 +149,6 @@ export {
   getActiveTransactionEndedHandlers,
   getCommitDocumentValue,
   afterActiveTransactionEnds,
-  getEditorRuntimeRootKeys,
   getEditorUpdateRoot,
   fitSlicePlacements,
   getMutationVersion,
@@ -207,7 +177,6 @@ export {
   subscribeSharedEditorViewState,
   withEditorUpdateRootScope,
 } from '../core/public-state';
-export type { ElementPropertyWrite } from '../core/public-state';
 export { EditorRefusalError, subscribeEditorRefusals } from '../core/refusal';
 export {
   hasNonWritableAt,
@@ -219,28 +188,15 @@ export {
   visitDocumentChangeSections,
 } from '../core/change-sections';
 export { skipHistoryIfOnlyProperties } from '../core/history-skip';
-export { HISTORY_ABSORB_DELETED_TAG } from '../core/update-policy';
 export { mapSemanticUpdateMethodArguments } from '../core/semantic-update-method';
-export { getSelectionDOMRange } from '../core/selection-protocol';
-export {
-  assertEditorDocumentContainers,
-  type EditorDocumentShapeIssue,
-  type EditorRecordIssue,
-  getEditorDocumentShapeIssueMessage,
-  readDocumentRecord,
-  readPersistedEnvelope,
-} from '../core/document-shape';
-export {
-  cloneEditorJsonValue,
-  snapshotEditorJsonValue,
-} from '../core/value-codec';
+export { readDocumentRecord } from '../core/document-shape';
+export { snapshotEditorJsonValue } from '../core/value-codec';
 export {
   authoredDirectProperties,
   configureAuthoredView,
   getAuthoredUpdateView,
   getAuthoredViewCommit,
   getViewCommitSource,
-  hasAuthoredRuntime,
   liftAuthoredRange,
   liftAuthoredViewRange,
   readAuthoredChangeBridge,
@@ -257,14 +213,11 @@ export {
   isDocumentView,
   withDocumentViewRead,
 } from '../core/document-view-read';
-export { vetoesWrite } from '../core/node-write-veto';
-export { buildDefaultChild } from '../editor/insert-default-child';
 export {
   normalizeSelectorDependencies,
   selectorDependenciesSubscriptionKey,
 } from '../core/selector-dependencies';
 export { createEditorSelectorStore } from '../core/selector-store';
-export { isGeckoDOMHost } from './dom-host-engine';
 export {
   setDOMTextSyncRendererCapability,
   setElementFactoryRendererCapability,
@@ -275,4 +228,3 @@ export {
   registerEditableKeyDownFallback,
   runEditableKeyDownFallback,
 } from './editable-key-down-fallback';
-export { FOREIGN_CONTENTEDITABLE_SELECTOR } from './shadow-dom';

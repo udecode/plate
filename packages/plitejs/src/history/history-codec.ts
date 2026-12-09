@@ -106,7 +106,7 @@ import {
   remintForeignRestoredV4Change,
 } from './history-v4-adapters';
 
-export type HistoryBatchJSON = Readonly<{
+type HistoryBatchJSON = Readonly<{
   author?: string;
   change: ReturnType<DocumentChange['toJSON']>;
   effects: readonly SerializedEditorEffect[];

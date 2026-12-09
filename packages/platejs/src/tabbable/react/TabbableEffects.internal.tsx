@@ -19,11 +19,13 @@ import {
   isDOMElement,
   isDOMNode,
 } from '../../dom/plite-dom.internal';
-import { FOREIGN_CONTENTEDITABLE_SELECTOR } from '../../facade';
 import { useEditor, useEditorReadOnly, usePluginStore } from '../../react/core';
 import { registerEditableKeyDownFallback } from '../../react/utils/editableKeyDown.internal';
 import { TabbablePlugin } from './TabbablePlugin';
 import type { TabbableEntry } from './TabbablePluginTypes';
+
+const FOREIGN_CONTENTEDITABLE_SELECTOR =
+  '[contenteditable]:not([contenteditable="false" i]):not([contenteditable="inherit" i]):not([data-editor="true"])';
 
 type TabbableStop = {
   domNode: FocusableElement;

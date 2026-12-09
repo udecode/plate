@@ -101,10 +101,7 @@ export const isSchemaLensWrapperId = (id: string): boolean =>
   id.startsWith(SCHEMA_LENS_WRAPPER_PREFIX);
 
 /** Deterministically derives an injective wrapper element ID from `(wrapper, innerId)`. */
-export const deriveSchemaLensWrapperId = (
-  wrapper: string,
-  innerId: string
-): string =>
+const deriveSchemaLensWrapperId = (wrapper: string, innerId: string): string =>
   `${SCHEMA_LENS_WRAPPER_PREFIX}${wrapper.length}_${wrapper}_${innerId}`;
 
 const RESERVED_ELEMENT_KEYS = new Set(['children', 'id', 'text', 'type']);

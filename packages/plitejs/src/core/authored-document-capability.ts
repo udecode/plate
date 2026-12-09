@@ -74,7 +74,7 @@ export type AuthoredBlocksProjection = Readonly<{
 }>;
 
 /** Minimal authored mark view exposed through the private authored document capability. */
-export type AuthoredDocumentReviewMark = Readonly<{
+type AuthoredDocumentReviewMark = Readonly<{
   at: number;
   author: string;
   change: string;
@@ -93,7 +93,7 @@ export type AuthoredDocumentReviewMark = Readonly<{
 }>;
 
 /** Pending authored review state of one node inside a stored document. */
-export type AuthoredDocumentReview = Readonly<{
+type AuthoredDocumentReview = Readonly<{
   accepted: Readonly<Record<string, EditorJsonValue | undefined>>;
   hidden: boolean;
   marks: readonly AuthoredDocumentReviewMark[];

@@ -163,7 +163,7 @@ export type PageBreakEntry = Readonly<{
   targetTop?: number;
 }>;
 
-export type PageSliceWork = Readonly<{
+type PageSliceWork = Readonly<{
   blocksVisited: number;
   breaksWritten: number;
   copiedSuffix: number;
@@ -495,19 +495,8 @@ export const pageContentStart = (
   metrics: ResolvedPageMetrics
 ) => pageTopOffset(pageIndex, metrics) + metrics.margins.top;
 
-export const pageContentEnd = (
-  pageIndex: number,
-  metrics: ResolvedPageMetrics
-) => pageContentStart(pageIndex, metrics) + metrics.contentHeight;
-
-export const totalPagedHeight = (
-  pageCount: number,
-  metrics: ResolvedPageMetrics
-) => {
-  const count = Math.max(1, pageCount);
-
-  return count * metrics.pageHeight + (count - 1) * metrics.pageGap;
-};
+const pageContentEnd = (pageIndex: number, metrics: ResolvedPageMetrics) =>
+  pageContentStart(pageIndex, metrics) + metrics.contentHeight;
 
 export const totalPagesHeight = (
   pages: readonly PageLayoutPage[],

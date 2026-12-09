@@ -10,7 +10,6 @@ import type {
 import type { EditorJsonValue } from '../interfaces/json';
 import { lazyRootOf } from './change/lazy-root';
 import {
-  cloneValue,
   freezeOwnedJsonValue,
   isOwnedArray,
   isOwnedJsonValue,
@@ -373,8 +372,6 @@ export const textPropertiesEqual = (left: Text, right: Text) => {
 
   return leftCount === rightCount;
 };
-
-export const cloneEditorJsonValue = <T>(value: T): T => cloneValue(value);
 
 /**
  * Validate, detach, and freeze JSON-compatible data in one pass.

@@ -78,7 +78,7 @@ export type DecisionSite = Readonly<{
   spares: SpareGuard | null;
 }>;
 
-export type WindowedDecision = Readonly<{
+type WindowedDecision = Readonly<{
   change: DocumentChange;
   indexedAfter: ReadonlyMap<string, DocumentIndex>;
   indexedBefore: ReadonlyMap<string, DocumentIndex>;

@@ -46,7 +46,7 @@ import {
   type HeightMapEntryInput,
   type HeightMapFoldedInterval,
 } from '../src/core/height-map';
-import { DOMCoverage } from '../src/dom/plugin/dom-coverage';
+import { createDOMCoverageSession } from '../src/dom/plugin/dom-coverage';
 import {
   buildFoldingRegions,
   computeFoldingRegions,
@@ -1060,7 +1060,7 @@ const verifyRevealAndSearchAutoUnfold = () => {
   );
 
   // 2. Root-isolated DOMCoverage.revealRange (Sol C5 + Neon C3)
-  const coverage = DOMCoverage.create(ed);
+  const coverage = createDOMCoverageSession(ed);
   let materializedMain = false;
 
   coverage.registerBoundary({

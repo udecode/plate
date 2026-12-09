@@ -168,7 +168,7 @@ export const nodesIn = (nodes: readonly JsonNode[]): number =>
 export const readLedgerWork = (): Readonly<LedgerWork> => ({ ...work });
 
 /** A window the gate weighed, and whether it adopted a written run there. */
-export type GateWindow = Readonly<{
+type GateWindow = Readonly<{
   adopted: boolean;
   blocks: readonly JsonNode[];
 }>;
@@ -204,7 +204,7 @@ export const resetLedgerWork = () => {
 };
 
 /** A container's facts a level folded from its children, at its depth. */
-export type LevelFacts = Readonly<{
+type LevelFacts = Readonly<{
   depth: number;
   facts: unknown;
   node: JsonNode;

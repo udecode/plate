@@ -740,7 +740,7 @@ const alignedByCharacters = (
  * position inside merged pieces keeps its place, or null when that walk does
  * not give `accepted`. The walk reads the main root alone.
  */
-export const structuralAcceptedChange = (
+const structuralAcceptedChange = (
   stored: JsonEditorValue,
   accepted: JsonEditorValue
 ): DocumentChange | null => {

@@ -592,23 +592,6 @@ const compareBoundaries = (
   return boundary.boundaryId.localeCompare(another.boundaryId);
 };
 
-/**
- * Tracks model ranges that are intentionally missing or summarized in the DOM.
- *
- * Staged, virtualized, app-hidden, and atom-like content register boundaries so
- * selection, copy, find, and Plite-to-DOM conversion can follow explicit
- * policies instead of assuming every node is mounted.
- */
-export const DOMCoverage = {
-  boundaryEdgeAttribute: DOM_COVERAGE_BOUNDARY_EDGE_ATTRIBUTE,
-  boundaryElementAttribute: DOM_COVERAGE_BOUNDARY_ATTRIBUTE,
-
-  /** Create independent coverage for one mounted view of an editor. */
-  create(editor: EditorType) {
-    return createDOMCoverageSession(editor);
-  },
-};
-
 /** Bind runtime coverage to its exact DOM root without adding a public view selector. @internal */
 export const createDOMCoverageSession = (
   editor: EditorType,
@@ -943,7 +926,7 @@ export const createDOMCoverageSession = (
 };
 
 /** Boundary and materialization state owned by one mounted editor view. */
-export type DOMCoverageSession = ReturnType<typeof DOMCoverage.create>;
+export type DOMCoverageSession = ReturnType<typeof createDOMCoverageSession>;
 
 const getBoundaryEdge = (element: DOMElement): DOMCoverageBoundaryEdge => {
   const edge = element.getAttribute(DOM_COVERAGE_BOUNDARY_EDGE_ATTRIBUTE);

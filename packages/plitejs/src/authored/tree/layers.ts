@@ -11,7 +11,7 @@ export type FormatWrite =
   | Readonly<{ kind: 'remove' }>
   | Readonly<{ kind: 'set'; value: EditorJsonValue }>;
 
-export type FormatLink = Readonly<{ id: string; write: FormatWrite }>;
+type FormatLink = Readonly<{ id: string; write: FormatWrite }>;
 
 /**
  * One property write of one change. Nothing edits a tag after it is written.
@@ -48,7 +48,7 @@ export type FormatTag = Readonly<{
   write: FormatWrite;
 }>;
 
-export type IsAccepted = (
+type IsAccepted = (
   member: Readonly<{ at: number; change: string; inc?: string }>
 ) => boolean;
 
@@ -57,10 +57,10 @@ export type IsLanded = (write: string) => boolean;
 
 export type Standing = Readonly<{ accepted: IsAccepted; landed: IsLanded }>;
 
-export type LayerOutcome = (tag: FormatTag) => 'accept' | 'keep' | 'reject';
+type LayerOutcome = (tag: FormatTag) => 'accept' | 'keep' | 'reject';
 
 /** Whether `value` is what a split leaves on `key`: absent, a default some place fills, or a generated value. */
-export type IsSplitOutput = (key: string, value: LayerValue) => boolean;
+type IsSplitOutput = (key: string, value: LayerValue) => boolean;
 
 export type ValueReading = Standing & Readonly<{ output: IsSplitOutput }>;
 

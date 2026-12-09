@@ -44,36 +44,12 @@
       "createTabIndexRestorationQueue",
       "findTabDestination"
     ],
-    "packages/plitejs/src/authored/facts/compact.ts": ["expandContexts"],
-    "packages/plitejs/src/authored/facts/facts.ts": [
-      "addCounts",
-      "insertionsIn",
-      "isCompletedJoin",
-      "rememberInsertions"
-    ],
-    "packages/plitejs/src/authored/facts/records.ts": [
-      "AUTHORED_MAX_META_BYTES",
-      "dropMeta",
-      "unbuiltReserveNodesIn",
-      "verdictIdOf"
-    ],
+    "packages/plitejs/src/authored/facts/records.ts": ["verdictIdOf"],
     "packages/plitejs/src/authored/facts/replay.ts": [
-      "decideWithdrawal",
       "withoutDecisionBookkeeping"
     ],
-    "packages/plitejs/src/authored/ledger/cards.ts": ["olderEntry"],
-    "packages/plitejs/src/authored/tree/alignment.ts": [
-      "structuralAcceptedChange"
-    ],
     "packages/plitejs/src/authored/tree/layers.ts": ["keySteps"],
-    "packages/plitejs/src/authored/tree/marks.ts": ["onlyPlacesItsBlock"],
-    "packages/plitejs/src/authored/tree/resolve.ts": [
-      "linksIn",
-      "projectAuthoredFragment"
-    ],
-    "packages/plitejs/src/core/anchor-state.ts": ["RECOVERY_RECORD_SIZE"],
     "packages/plitejs/src/core/change-events.ts": ["forEachEditorNodeChange"],
-    "packages/plitejs/src/core/change/record.ts": ["FactsJsonError"],
     "packages/plitejs/src/core/change/v4/types.ts": [
       "readV4BuilderFallbackDiffs",
       "resetV4BuilderFallbackDiffs"
@@ -82,48 +58,20 @@
       "registerEditorViewLifetimeCleanup"
     ],
     "packages/plitejs/src/core/height-map.ts": ["inspectHeightMapBalance"],
-    "packages/plitejs/src/core/schema-lens.ts": ["deriveSchemaLensWrapperId"],
     "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
     "packages/plitejs/src/core/snapshot-index.ts": ["buildSnapshotIndex"],
     "packages/plitejs/src/core/view-state.ts": ["isEditorCompositionPending"],
-    "packages/plitejs/src/diff/lib/comparison-internal.ts": [
-      "createAbortError",
-      "hasComparisonElementIds"
-    ],
-    "packages/plitejs/src/diff/lib/merge-tree.ts": [
-      "renameCollidingBranchIds",
-      "scalarPropsOf"
-    ],
     "packages/plitejs/src/dom/plugin/dom-clipboard-runtime.ts": [
       "writeDOMFragmentData"
     ],
-    "packages/plitejs/src/dom/plugin/dom-coverage.ts": ["DOMCoverage"],
-    "packages/plitejs/src/dom/plugin/dom-editor.ts": ["FOCUS_SETTLE_TIMEOUT"],
     "packages/plitejs/src/dom/plugin/dom-geometry.ts": [
       "getVerticalNavigationCaretX"
-    ],
-    "packages/plitejs/src/dom/plugin/dom-text-display.ts": [
-      "formatDisplayedDOMStringData",
-      "readDOMStringModelText"
     ],
     "packages/plitejs/src/dom/plugin/dom-text-proofs.ts": [
       "auditDOMTextProofs"
     ],
-    "packages/plitejs/src/editor-runtime-view.ts": [
-      "getProposeOnlyViewCapability",
-      "matchesPresentationOf"
-    ],
-    "packages/plitejs/src/editor/fragment.ts": ["fragment"],
-    "packages/plitejs/src/editor/reach.ts": ["skippedAbove"],
     "packages/plitejs/src/internal/root-location.ts": [
-      "getSelectionPatchInverseRoot",
-      "getSelectionPatchRoot",
-      "hasSelectionPatchExplicitRoot",
       "stripImplicitPointRoot"
-    ],
-    "packages/plitejs/src/pagination/page-slicer.internal.ts": [
-      "pageContentEnd",
-      "totalPagedHeight"
     ],
     "packages/plitejs/src/react/components/editable-rendered-element.tsx": [
       "isPliteReactDevelopmentEnvironment"
@@ -131,9 +79,6 @@
     "packages/plitejs/src/react/components/editable-text.tsx": ["EditableText"],
     "packages/plitejs/src/react/components/editable.tsx": [
       "defaultScrollSelectionIntoView"
-    ],
-    "packages/plitejs/src/react/decoration-source.ts": [
-      "DECORATION_REFRESH_DEADLINE_MS"
     ],
     "packages/plitejs/src/react/editable/composition-state.ts": [
       "commitChromeCompositionEndFallback"
@@ -164,17 +109,11 @@
     "packages/plitejs/src/react/editable/runtime-root-lifecycle.ts": [
       "attachEditableOutsideFocusBoundaryListener"
     ],
-    "packages/plitejs/src/react/editable/runtime-selection-engine.ts": [
-      "SELECTION_IMPORT_THROTTLE"
-    ],
     "packages/plitejs/src/react/hooks/use-editable-clip.tsx": [
       "createEditableClip"
     ],
     "packages/plitejs/src/react/hooks/use-node-selector.tsx": [
       "useNodeSelector"
-    ],
-    "packages/plitejs/src/react/render-profiler.ts": [
-      "createPliteReactRenderCounter"
     ],
     "packages/plitejs/src/sync/client/presence.ts": [
       "mapWireSelectionThroughChange"
@@ -183,83 +122,9 @@
       "deriveX25519KeyPairFromSecret"
     ],
     "packages/plitejs/src/sync/plugin.ts": ["registerSyncTestDrivers"],
-    "packages/plitejs/src/sync/wire/multi-tab-mux.ts": ["encodeMuxOpen"],
     "packages/plitejs/src/sync/wire/transport.ts": ["readServerMessage"],
-    "packages/plitejs/src/transforms-text/insert-text.ts": ["createTypedText"],
-    "packages/plitejs/src/utils/node-keys.ts": ["MAX_DEFERRED_NODE_KEY_STEPS"],
-    "packages/plitejs/src/utils/string.ts": [
-      "codepointsIteratorRTL",
-      "getWordDistance",
-      "getWordSegments",
-      "splitByCharacterDistance"
-    ]
+    "packages/plitejs/src/utils/string.ts": ["codepointsIteratorRTL"]
   },
   "knip/unused-file": {},
-  "knip/unused-type": {
-    "packages/plitejs/src/authored/comparison.ts": [
-      "AuthoredComparisonBatchUnit"
-    ],
-    "packages/plitejs/src/authored/decision.ts": ["WindowedDecision"],
-    "packages/plitejs/src/authored/facts/facts.ts": [
-      "EventFrontier",
-      "NodesPerIncarnation"
-    ],
-    "packages/plitejs/src/authored/facts/grant.ts": ["Refusal"],
-    "packages/plitejs/src/authored/facts/writes.ts": ["ReserveSite"],
-    "packages/plitejs/src/authored/ledger/preview-lens.ts": ["Lifted"],
-    "packages/plitejs/src/authored/ledger/slots.ts": ["SlotLeaf"],
-    "packages/plitejs/src/authored/ledger/work.ts": [
-      "GateWindow",
-      "LevelFacts"
-    ],
-    "packages/plitejs/src/authored/tree/layers.ts": [
-      "FormatLink",
-      "IsAccepted",
-      "IsSplitOutput",
-      "LayerOutcome"
-    ],
-    "packages/plitejs/src/authored/tree/marks.ts": ["AuthoredMarkKind"],
-    "packages/plitejs/src/authored/tree/record-completion.ts": [
-      "DeferredBuild"
-    ],
-    "packages/plitejs/src/authored/tree/record.ts": [
-      "AuthoredRecordResult",
-      "RecordedTextStrike"
-    ],
-    "packages/plitejs/src/authored/tree/resolve.ts": ["DecidingCards"],
-    "packages/plitejs/src/diff/lib/comparison-align.ts": [
-      "Anchor",
-      "WholeRange"
-    ],
-    "packages/plitejs/src/diff/lib/comparison-index.ts": [
-      "ComparisonRootIndex",
-      "ComparisonTextSegment"
-    ],
-    "packages/plitejs/src/editor-runtime-view.ts": [
-      "ProjectedEditorViewCommit"
-    ],
-    "packages/plitejs/src/history/history-codec.ts": ["HistoryBatchJSON"],
-    "packages/plitejs/src/internal/root-location.ts": ["RootVisibility"],
-    "packages/plitejs/src/pagination/frame-cache.internal.ts": [
-      "CachedTableRowMetrics",
-      "PaginationFrameCacheEntry",
-      "PaginationFrameCacheKey"
-    ],
-    "packages/plitejs/src/pagination/page-slicer.internal.ts": [
-      "PageSliceWork"
-    ],
-    "packages/plitejs/src/react/editable/browser-handle.ts": [
-      "PliteBrowserHandle"
-    ],
-    "packages/plitejs/src/react/editable/editing-kernel.ts": [
-      "EditableCommandDefinition"
-    ],
-    "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "RootInteractionEditor"
-    ],
-    "packages/plitejs/src/transforms-text/delete-text-grid.ts": [
-      "GridSafeStep"
-    ],
-    "packages/plitejs/src/utils/string.ts": ["WordSegment"]
-  }
+  "knip/unused-type": {}
 }

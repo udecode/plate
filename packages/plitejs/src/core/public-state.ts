@@ -241,7 +241,6 @@ export {
   withEditorViewRead,
   withEditorViewSelectionRead,
 } from './state-view';
-export type { ElementPropertyWrite } from './state-view';
 export {
   advanceRecordingFrontier,
   advanceSnapshotIndex,

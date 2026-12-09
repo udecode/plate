@@ -37,7 +37,7 @@ import { reportEditorLifecycleError } from './lifecycle-error';
 import { toPublicRoot } from './public-root';
 import { getValueRecords, withValueRecords } from './record-store';
 
-export const RECOVERY_RECORD_SIZE = 7;
+const RECOVERY_RECORD_SIZE = 7;
 export const RECOVERY_ID = 0;
 export const RECOVERY_ROOT = 1;
 export const RECOVERY_FLAGS = 2;

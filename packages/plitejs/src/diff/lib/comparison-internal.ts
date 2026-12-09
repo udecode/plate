@@ -206,10 +206,6 @@ export const comparisonElementIdCoverage = (
   return withoutId === 0 ? 'all' : 'partial';
 };
 
-export const hasComparisonElementIds = <V extends Value>(
-  document: ComparisonDocument<V>
-): boolean => comparisonElementIdCoverage(document) !== 'none';
-
 export const stripComparisonElementIds = <V extends Value>(
   document: ComparisonDocument<V>
 ): ComparisonDocument<V> => {
@@ -480,7 +476,7 @@ export const mergeGroups = (
   });
 };
 
-export const createAbortError = () => {
+const createAbortError = () => {
   const error = new Error('The comparison was aborted.');
 
   error.name = 'AbortError';

@@ -215,7 +215,7 @@ const PAGE_TO_FOCUS_REQUEST_OWNER = new WeakMap<
   { editor: WeakRef<EditorType> | null }
 >();
 
-export const FOCUS_SETTLE_TIMEOUT = 50;
+const FOCUS_SETTLE_TIMEOUT = 50;
 
 export const registerFocusRetryCancel = (
   editor: EditorType,

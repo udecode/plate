@@ -39,11 +39,10 @@ import {
   getActiveEditorTransaction,
   getAuthoredUpdateView,
   getEditorCommitNode,
-  getEditorRuntimeRootKeys,
+  getEditorCommitValue,
   getSnapshotVersion,
   getViewAuthor,
   hasNonWritableAt,
-  HISTORY_ABSORB_DELETED_TAG,
   isEditorPublishingCommit,
   readAuthoredView,
   registerEditorTransactionGuard,
@@ -436,8 +435,11 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
       slot: NodeKey,
       drafts: readonly Element[]
     ) => tx.blocks.insert(drafts, { after: slot, replaceEmpty: false });
+    const rootKeysOf = (
+      value: Readonly<{ roots?: Readonly<Record<string, unknown>> }>
+    ) => ['main', ...Object.keys(value.roots ?? {})];
     const slotIn = (commit: EditorCommit, key: NodeKey, kind: UploadKind) =>
-      getEditorRuntimeRootKeys(editor).some((root) => {
+      rootKeysOf(getEditorCommitValue(commit)).some((root) => {
         const node = getEditorCommitNode(commit, key, root)?.[0];
 
         return (
@@ -743,7 +745,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
           owner.update(
             {
               history: 'skip',
-              tags: [UPLOAD_COMMIT_TAG, HISTORY_ABSORB_DELETED_TAG],
+              tags: [UPLOAD_COMMIT_TAG, 'history-absorb-deleted'],
             },
             (tx) => {
               const entry = tx.nodes.get(upload.key);
@@ -1179,7 +1181,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             }
           }
           const before = new Set(beforeBlocks);
-          const roots = new Set(getEditorRuntimeRootKeys(editor));
+          const roots = new Set(rootKeysOf(state.value()));
           const pasted = next();
 
           if (pasted === false) return false;
@@ -1194,7 +1196,7 @@ export const BaseUploadPlugin = definePlugin(PLUGINS.upload, {
             const imageRule = rules.image;
             if (!imageRule) return;
 
-            const suggestingLosesPaste = getEditorRuntimeRootKeys(editor).some(
+            const suggestingLosesPaste = rootKeysOf(tx.value()).some(
               (root) => !roots.has(root)
             );
             const blocks = readTargetBlocks(tx);

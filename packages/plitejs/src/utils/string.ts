@@ -79,7 +79,7 @@ export const getCharacterDistance = (str: string, isRTL = false): number => {
 
 type WordSegmentKind = 'emoji' | 'separator' | 'word';
 
-export type WordSegment = {
+type WordSegment = {
   kind: WordSegmentKind;
   length: number;
 };
@@ -236,10 +236,7 @@ const consumeContinuations = (text: string, offset: number) => {
   return cursor;
 };
 
-export const getWordSegments = (
-  text: string,
-  isRTL: boolean
-): WordSegment[] => {
+const getWordSegments = (text: string, isRTL: boolean): WordSegment[] => {
   const segments: WordSegment[] = [];
 
   for (let offset = 0; offset < text.length;) {
@@ -343,31 +340,6 @@ export const getWordDistances = (text: string, isRTL = false): number[] => {
   }
 
   return distances;
-};
-
-/**
- * Get the distance to the end of the first word in a string of text.
- */
-
-export const getWordDistance = (text: string, isRTL = false): number =>
-  getWordDistances(text, isRTL)[0] ?? 0;
-
-/**
- * Split a string in two parts at a given distance starting from the end when
- * `isRTL` is set to `true`.
- */
-
-export const splitByCharacterDistance = (
-  str: string,
-  dist: number,
-  isRTL?: boolean
-): [string, string] => {
-  if (isRTL) {
-    const at = str.length - dist;
-    return [str.slice(at), str.slice(0, at)];
-  }
-
-  return [str.slice(0, dist), str.slice(dist)];
 };
 
 /**

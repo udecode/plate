@@ -213,7 +213,7 @@ export type AuthoredRecordInput = Readonly<{
   writer: string;
 }>;
 
-export type RecordedTextStrike = Readonly<{
+type RecordedTextStrike = Readonly<{
   author: string;
   blockPath: readonly number[];
   change: string;
@@ -221,7 +221,7 @@ export type RecordedTextStrike = Readonly<{
   root: string;
 }>;
 
-export type AuthoredRecordResult = Readonly<{
+type AuthoredRecordResult = Readonly<{
   anchorChange: (plainAfter: (root: string) => DocumentIndex) => DocumentChange;
   change: DocumentChange;
   facts?: ChangeFacts;

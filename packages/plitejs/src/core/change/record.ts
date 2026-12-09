@@ -106,7 +106,7 @@ export type ChangeFactsJson =
     }>
   | Readonly<{ kind: 'unknown' }>;
 
-export class FactsJsonError extends Error {
+class FactsJsonError extends Error {
   override name = 'FactsJsonError';
 }
 

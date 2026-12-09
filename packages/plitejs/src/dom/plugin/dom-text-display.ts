@@ -10,7 +10,6 @@ import { getPliteTextHostStrings } from './dom-geometry';
 import { getDOMTextFlowRestoreSegments } from './dom-text-flow-index';
 
 export {
-  formatDisplayedDOMStringData,
   formatDOMStringText,
   isTrailingDisplayNewline,
   resolveTextZeroWidthDisplay,
@@ -70,32 +69,6 @@ const readLeafSliceBounds = (stringElement: Element) => {
   }
 
   return { end, start };
-};
-
-export const readDOMStringModelText = (
-  stringElement: Element,
-  rawText?: string
-) => {
-  const text = (rawText ?? stringElement.textContent ?? '').replaceAll(
-    '\uFEFF',
-    ''
-  );
-
-  if (stringElement.hasAttribute('data-editor-zero-width')) {
-    return text;
-  }
-
-  const expectedLength = readDeclaredStringLength(stringElement);
-
-  if (
-    expectedLength !== null &&
-    text.length === expectedLength + 1 &&
-    text.endsWith('\n\n')
-  ) {
-    return text.slice(0, expectedLength);
-  }
-
-  return text;
 };
 
 export const isCanonicalDOMTextHostDisplay = (

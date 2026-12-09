@@ -308,7 +308,7 @@
       "export type ContentRootNavigationEditor = Pick<"
     ],
     "packages/plitejs/src/react/editable/root-interaction-controller.ts": [
-      "export type RootInteractionEditor = ReactRuntimeEditor &"
+      "type RootInteractionEditor = ReactRuntimeEditor &"
     ],
     "packages/plitejs/src/react/hooks/use-editor-dom-scope.ts": [
       "type DOMScopeEditor = {"

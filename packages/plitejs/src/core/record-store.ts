@@ -302,15 +302,6 @@ export const recordSetChanges = (
 export const recordSetIds = (version: RecordSetVersion) =>
   recordSetChanges(null, version);
 
-/** `store` without any record of `set`. */
-export const withoutRecordSet = (store: RecordStore, set: string) => {
-  if (!Object.hasOwn(store, set)) return store;
-
-  const { [set]: _dropped, ...rest } = store;
-
-  return Object.freeze(rest);
-};
-
 /**
  * Each record in the set, in id order.
  *

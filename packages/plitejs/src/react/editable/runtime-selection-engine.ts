@@ -50,7 +50,7 @@ import type { UnreadPress } from './unread-press';
 
 export type { RuntimeSelectionChangeHandler } from './selection-timers';
 
-export const SELECTION_IMPORT_THROTTLE = 100;
+const SELECTION_IMPORT_THROTTLE = 100;
 
 const cancelRuntimeSelectionChangeFlush = ({
   inputController,

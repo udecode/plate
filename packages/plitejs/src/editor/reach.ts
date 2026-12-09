@@ -24,7 +24,7 @@ export const isSkippedElement = (
     (!getEditorSchema(editor).isInline(node) &&
       (!origin || !PathApi.isAncestor(path, origin.path))));
 
-export const skippedAbove = (
+const skippedAbove = (
   editor: Editor,
   location: Path | Point,
   reach: Reach,

@@ -25,7 +25,7 @@ export type ParsedMuxFrame =
 const isValidMuxChannelId = (ch: string): boolean =>
   CHANNEL_ID_PATTERN.test(ch);
 
-export const encodeMuxOpen = (ch: string, metaJson: string): string =>
+const encodeMuxOpen = (ch: string, metaJson: string): string =>
   `${SYNC_MUX_PREFIX}o:${ch}:${metaJson}`;
 
 export const encodeMuxData = (ch: string, data: string): string =>

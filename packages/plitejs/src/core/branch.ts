@@ -137,7 +137,7 @@ type CheckpointRecord = Readonly<{
   selection: Selection;
 }>;
 
-export type EditorBranchFactoryInput = Readonly<{
+type EditorBranchFactoryInput = Readonly<{
   initialSelection?: PersistedSelection;
   initialValue: EditorDocumentValue;
   id?: string;

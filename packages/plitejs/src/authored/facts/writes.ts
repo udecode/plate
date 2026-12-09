@@ -93,7 +93,7 @@ export type SetKey = Readonly<{
   key: string;
 }>;
 
-export type ReserveSite =
+type ReserveSite =
   | Readonly<{ kind: 'element'; path: Path; root: string }>
   | Readonly<{ kind: 'root'; root: string }>;
 

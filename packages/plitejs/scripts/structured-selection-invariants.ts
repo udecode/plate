@@ -47,7 +47,7 @@ import {
   resolveGridSelectionInWindow,
 } from '../src/core/grid-selection';
 import { getCompiledEditorSchema } from '../src/core/plugin-registry';
-import { DOMCoverage } from '../src/dom/plugin/dom-coverage';
+import { createDOMCoverageSession } from '../src/dom/plugin/dom-coverage';
 import { history } from '../src/history';
 import {
   extractSelectionCellsForGrid,
@@ -2027,7 +2027,7 @@ const runLaw3SelectionBookmark = (): void => {
     '[GRID_SELECTION_OCCUPANCY_AND_CLOSURE] readEditorRowTracks must skip leading caption and return schema row keys'
   );
   // registerGridCoverageBoundaries translates logical rows <-> AST rows around caption and promotes { row: 0, col: 2 }.
-  const captionCoverage = DOMCoverage.create(gridMarksAndWindowEditor);
+  const captionCoverage = createDOMCoverageSession(gridMarksAndWindowEditor);
   const promoted: Array<{ col: number; row: number }> = [];
   const scrolled: Array<{ col: number; row: number }> = [];
   const cleanupCoverage = registerGridCoverageBoundaries({

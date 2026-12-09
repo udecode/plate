@@ -70,7 +70,7 @@ import {
   verdictProbeOf,
 } from './records';
 
-export type EventFrontier = Readonly<{
+type EventFrontier = Readonly<{
   maxClocks: Readonly<Record<string, number>>;
   maxLamport: number;
 }>;
@@ -796,7 +796,7 @@ export const factsOf = (value: Value): ReviewFacts => {
 
 export const NO_FACTS: ReviewFacts = factsOf({ children: EMPTY });
 
-export type NodesPerIncarnation = ReadonlyMap<string, number>;
+type NodesPerIncarnation = ReadonlyMap<string, number>;
 
 type Undo = Readonly<{
   next: IncarnationCounts;
@@ -888,7 +888,7 @@ const NONE: NodesPerIncarnation = new Map();
 const SUMMARIES = new WeakMap<object, NodesPerIncarnation>();
 const INSERTIONS = new WeakMap<NodeList<unknown>, Insertions>();
 
-export const addCounts = (
+const addCounts = (
   counts: Map<string, number>,
   added: NodesPerIncarnation,
   sign: 1 | -1
@@ -901,7 +901,7 @@ export const addCounts = (
   }
 };
 
-export const insertionsIn = (
+const insertionsIn = (
   node: unknown,
   facts: ReviewFacts
 ): NodesPerIncarnation => {
@@ -971,7 +971,7 @@ export const insertionsOf = (value: Value): Insertions => {
   return rememberInsertions(value, IncarnationCounts.of(counts));
 };
 
-export const rememberInsertions = (
+const rememberInsertions = (
   value: Value,
   counts: IncarnationCounts
 ): Insertions => {
@@ -1313,7 +1313,7 @@ export const standingClaimsOf = (
   );
 };
 
-export const isCompletedJoin = (facts: ReviewFacts, mark: AuthoredMark) =>
+const isCompletedJoin = (facts: ReviewFacts, mark: AuthoredMark) =>
   mark.kind === 'join' &&
   mark.key !== undefined &&
   facts.completedJoin(linkOf(mark));

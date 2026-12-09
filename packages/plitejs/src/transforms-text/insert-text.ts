@@ -122,7 +122,7 @@ export const copyExplicitReplacementMarks = (
  * New text takes the marks of the text it replaces or the marks set for it,
  * without the properties the schema drops on copy, such as review marks.
  */
-export const createTypedText = (
+const createTypedText = (
   editor: Editor,
   text: string,
   marks: TextMarks | null,

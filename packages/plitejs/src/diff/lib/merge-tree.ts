@@ -148,7 +148,7 @@ export const indexDocumentElements = (
   return { allIds, duplicateId, elements, roots };
 };
 
-export const renameCollidingBranchIds = <V extends Value>(
+const renameCollidingBranchIds = <V extends Value>(
   document: ComparisonDocument<V>,
   baseIds: ReadonlySet<string>,
   forbiddenIds: ReadonlySet<string>,
@@ -275,7 +275,7 @@ export const reconcileBranchDocument = async <V extends Value>(
   );
 };
 
-export const scalarPropsOf = (
+const scalarPropsOf = (
   node: JsonElementNode
 ): Readonly<Record<string, unknown>> => {
   const props = nodeProps(node);

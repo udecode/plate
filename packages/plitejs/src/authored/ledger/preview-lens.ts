@@ -76,7 +76,7 @@ export type PreviewLens = Readonly<{
   toView: (selection: Selection, root: string, leans?: boolean) => Selection;
 }>;
 
-export type Lifted =
+type Lifted =
   | Readonly<{
       kind: 'stored';
       shownInBuilt?: true;

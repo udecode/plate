@@ -17,7 +17,7 @@ type SlotBranch = {
   sums: number[];
 };
 
-export type SlotLeaf = {
+type SlotLeaf = {
   least: Slot | null;
   parent: SlotBranch | null;
   size: number;

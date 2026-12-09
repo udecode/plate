@@ -461,14 +461,6 @@ export const reserveNodesIn = (store: RecordStore): Element[] =>
     ([, json]) => (JSON.parse(json) as ReserveRecord).node
   );
 
-/** The node of every spare `store` holds for a root's own content that no build took. */
-export const unbuiltReserveNodesIn = (store: RecordStore): Element[] =>
-  [...getRecordEntries(store, RESERVES)].flatMap(([, json]) => {
-    const record = JSON.parse(json) as ReserveRecord;
-
-    return record.built ? [] : [record.node];
-  });
-
 /**
  * The ops that delete every spare record `store` holds for one of `roots`,
  * which a change removes, so no record outlives its root.
@@ -599,7 +591,7 @@ export type MetaRecord = Readonly<{
   inc?: string;
 }>;
 
-export const AUTHORED_MAX_META_BYTES = 16 * 1024;
+const AUTHORED_MAX_META_BYTES = 16 * 1024;
 const AUTHORED_MAX_META_RECORD_BYTES = AUTHORED_MAX_META_BYTES + 2048;
 const META_FIELDS = new Set(['at', 'author', 'change', 'data', 'inc']);
 
@@ -692,14 +684,6 @@ export const putMeta = (records: readonly MetaRecord[]): RecordOps => {
   }
 
   return writes.size === 0 ? NO_RECORD_OPS : new Map([[META, writes]]);
-};
-
-export const dropMeta = (ids: Iterable<string>): RecordOps => {
-  const drops = new Map<string, null>();
-
-  for (const id of ids) drops.set(id, null);
-
-  return drops.size === 0 ? NO_RECORD_OPS : new Map([[META, drops]]);
 };
 
 const deepFreezeJson = <T>(value: T): T => {

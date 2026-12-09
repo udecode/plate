@@ -161,7 +161,7 @@ const isInlineElementTextFlowHost = (host: HTMLElement) =>
     '[data-editor-inline="true"]'
   ) === true;
 
-export type RootInteractionEditor = ReactRuntimeEditor &
+type RootInteractionEditor = ReactRuntimeEditor &
   PliteFocusableEditor & {
     api: ReactRuntimeEditor['api'] &
       PliteFocusableEditor['api'] & {

@@ -2,6 +2,7 @@ import {
   BaseParagraphPlugin,
   ContentSlice,
   ElementApi,
+  NodeApi,
   PLUGINS,
   PathApi,
   PointApi,
@@ -27,9 +28,9 @@ import {
 import {
   cloneEditorJsonValue,
   MAIN_ROOT_KEY,
-  findEndMatterLandingIndex,
   getPluginContributions,
   getUpdateStartValue,
+  type InternalEditorSchemaApi,
   isProposeOnlyView,
   nodeWriteVeto,
   nonWritableRoot,
@@ -1538,11 +1539,59 @@ export const BaseFootnotePlugin = withStaticReuseKey(
           : undefined;
         const trailingTypes = trailingType ? [trailingType] : undefined;
 
-        return findEndMatterLandingIndex(editor, tx.children(), [node], {
-          minIndex: 1,
-          root: tx.view.root() ?? MAIN_ROOT_KEY,
-          ...(trailingTypes ? { trailingTypes } : {}),
+        const schemaApi = tx.schema as unknown as InternalEditorSchemaApi;
+        const root = tx.view.root() ?? MAIN_ROOT_KEY;
+        const children = tx.children();
+        const trailing = schemaApi.tryCreateDefaultChild({
+          at: [children.length],
+          root: root === MAIN_ROOT_KEY ? undefined : root,
         });
+        const acceptedTypes = new Set<string>(trailingTypes);
+
+        if (NodeApi.isElement(trailing)) acceptedTypes.add(trailing.type);
+
+        const holdsNoContent = (element: Element): boolean =>
+          element.children.every((child) => {
+            if (NodeApi.isText(child)) return child.text === '';
+            const childBehavior = schemaApi.getElementBehavior(child);
+
+            return (
+              !childBehavior.void &&
+              !childBehavior.atom &&
+              !childBehavior.object &&
+              Object.keys(schemaApi.getElementContentRoots(child)).length ===
+                0 &&
+              holdsNoContent(child)
+            );
+          });
+
+        let boundary = children.length;
+
+        while (boundary > 1) {
+          const candidate = children[boundary - 1];
+          const behavior = NodeApi.isElement(candidate)
+            ? schemaApi.getElementBehavior(candidate)
+            : null;
+
+          if (
+            !NodeApi.isElement(candidate) ||
+            !behavior ||
+            behavior.void ||
+            behavior.atom ||
+            behavior.object ||
+            !acceptedTypes.has(candidate.type) ||
+            !holdsNoContent(candidate) ||
+            !schemaApi.canPlaceAt(null, children, [node], boundary - 1, {
+              removing: [],
+              root,
+            })
+          ) {
+            break;
+          }
+          boundary -= 1;
+        }
+
+        return boundary;
       };
       const createDefinition = ({
         focus = true,

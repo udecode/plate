@@ -39,7 +39,7 @@ export type CardEntry = {
   starts: boolean;
 };
 
-export const olderEntry = (left: CardEntry, right: CardEntry) =>
+const olderEntry = (left: CardEntry, right: CardEntry) =>
   left.createdAt < right.createdAt ||
   (left.createdAt === right.createdAt && left.id < right.id);
 

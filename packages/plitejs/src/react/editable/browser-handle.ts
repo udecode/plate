@@ -105,7 +105,7 @@ import {
 import { syncEditableDOMSelectionToEditor } from './selection-export';
 import { syncEditorSelectionFromDOM } from './selection-import';
 
-export type PliteBrowserHandle = {
+type PliteBrowserHandle = {
   applyChange: (
     change: ReturnType<DocumentChange['toJSON']>,
     policy?: EditorUpdatePolicyFor<ReactRuntimeEditor>

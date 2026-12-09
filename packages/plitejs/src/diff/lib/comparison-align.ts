@@ -23,7 +23,7 @@ export type Unit = Readonly<{
   to: number;
 }>;
 
-export type WholeRange = {
+type WholeRange = {
   effects: Set<string>;
   end: number;
   footprints: Footprint[];
@@ -37,7 +37,7 @@ export type Classified = Readonly<{
 
 export type DescribedPairs = ReadonlyMap<string, Range>;
 
-export type Anchor = Readonly<{
+type Anchor = Readonly<{
   after: number;
   before: number;
   ranges: Sides<WholeRange> | null;

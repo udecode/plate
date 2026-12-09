@@ -2,41 +2,237 @@ import {
   ContentSlice,
   ElementApi,
   NodeApi,
+  nodeWriteVeto,
   PointApi,
-  TextApi,
   type Descendant,
   type Editor,
   type EditorCommit,
+  type EditorCoreStateView,
   type EditorDocumentRecords,
   type EditorDocumentValue,
+  type EditorSchemaDeclaration,
+  type EditorSchemaIdentity,
+  type EditorSchemaPlugin,
+  type EditorUpdateTransaction,
   type NamedRootKey,
   type NodeEntry,
   type NodeKey,
-  type NodeTextRangeView,
   type Path,
+  type PluginsOf,
   type Point,
   type Range,
   type RootKey,
+  type ValueOf,
 } from 'plitejs';
 import {
   type AnyEditor,
-  assertEditorDocumentContainers,
-  type CompiledEditorSchema,
-  type EditorDocumentShapeIssue,
+  type compilePluginInput,
+  type captureHistoryAnchor,
+  type createDetachedEditorSchema,
+  type EditorUpdateTransactionProvider,
+  getActiveEditorTransaction,
+  getCaretOwner,
+  type getCompiledEditorSchema,
+  type getEditorAuthoredDocumentCapability,
   getEditorCommitSnapshot,
   getEditorCommitValue,
   getPluginContributions,
   getRecordSetVersion,
   getValueRecords,
+  getViewPresentation,
+  type initializePluginEntries,
   isDocumentView,
-  isTextRun,
   nonWritableContent,
   nonWritableRoot,
   readAuthoredView,
+  type readCoreWork,
   readDocumentRecord,
+  type readElementPropertyWrites,
   readRecord,
   recordSetChanges,
+  type registerEditorBranchFactory,
 } from 'plitejs/internal';
+
+import {
+  assertEditorDocumentContainers,
+  cloneEditorJsonValue,
+  type EditorDocumentShapeIssue,
+  type EditorRecordIssue,
+  getEditorDocumentShapeIssueMessage,
+  isAuthoredFormatOnlyPropertyWrite,
+  readEditorOptions,
+  rejectFacadeRecordIssue,
+} from './internal/document/facadeHelpers.internal';
+
+export {
+  assertEditorDocumentContainers,
+  cloneEditorJsonValue,
+  type EditorDocumentShapeIssue,
+  type EditorRecordIssue,
+  getEditorDocumentShapeIssueMessage,
+  isAuthoredFormatOnlyPropertyWrite,
+  readEditorOptions,
+};
+
+export type CompiledEditorSchema = NonNullable<
+  ReturnType<typeof getCompiledEditorSchema>
+>;
+export type CoreWork = ReturnType<typeof readCoreWork>;
+export type EditorBranchFactoryInput =
+  typeof registerEditorBranchFactory extends (
+    editor: never,
+    factory: infer TFactory
+  ) => unknown
+    ? TFactory extends (input: infer TInput) => unknown
+      ? TInput
+      : never
+    : never;
+export type EditorUpdateTransactionOf<TEditor> =
+  TEditor extends EditorUpdateTransactionProvider<infer TTransactionFactory>
+    ? ReturnType<TTransactionFactory>
+    : EditorUpdateTransaction<ValueOf<TEditor>, PluginsOf<TEditor>>;
+export interface EditorSchemaSourceProvider<
+  TDeclarationFactory extends () => EditorSchemaDeclaration =
+    () => EditorSchemaDeclaration,
+> {
+  readonly '~schema.source': TDeclarationFactory;
+}
+export interface EditorSchemaPluginProvider<
+  TSchemaFactory extends () => EditorSchemaPlugin = () => EditorSchemaPlugin,
+> {
+  readonly '~schema.plugins': TSchemaFactory;
+}
+export type ElementPropertyWrite = NonNullable<
+  ReturnType<typeof readElementPropertyWrites>
+>[number];
+export type HistoryRangeAnchor = ReturnType<typeof captureHistoryAnchor>;
+export type InternalCompiledPluginPublicationEntry = ReturnType<
+  typeof compilePluginInput
+>;
+export type InternalEditorSchemaApi = ReturnType<
+  typeof createDetachedEditorSchema
+>;
+export type InternalPluginPublicationEntry =
+  typeof initializePluginEntries extends (
+    editor: never,
+    entries: ReadonlyArray<infer TEntry>,
+    ...args: never[]
+  ) => unknown
+    ? TEntry
+    : never;
+export type NativeAuthoredDocumentCapability = NonNullable<
+  ReturnType<typeof getEditorAuthoredDocumentCapability>
+>;
+export type AuthoredDocumentReview = ReturnType<
+  NativeAuthoredDocumentCapability['reviewOf']
+>;
+export type AuthoredDocumentReviewMark =
+  AuthoredDocumentReview['marks'][number];
+export type RecordSetVersion = ReturnType<typeof getRecordSetVersion>;
+export type ViewPresentation = ReturnType<typeof getViewPresentation>;
+
+export const vetoesWrite = (
+  editor: AnyEditor,
+  input: Readonly<
+    {
+      node: import('plitejs').Element;
+      path: Path;
+      root: RootKey;
+    } & ({ kind: 'retype'; type: string } | { kind: 'unwrap' | 'wrap' })
+  >
+): boolean => {
+  const vetoes = getPluginContributions(editor, nodeWriteVeto);
+
+  if (vetoes.length === 0) return false;
+
+  const evaluate = (state: EditorCoreStateView) =>
+    vetoes.some((veto) => veto(input, state));
+  const activeTransaction = getActiveEditorTransaction(editor);
+
+  if (activeTransaction) {
+    return evaluate(activeTransaction as unknown as EditorCoreStateView);
+  }
+
+  return editor.read((state) =>
+    evaluate(state as unknown as EditorCoreStateView)
+  );
+};
+
+const isFilledString = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0;
+
+export const readPersistedEnvelope = (
+  input: unknown
+): Readonly<{
+  document: unknown;
+  schema: EditorSchemaIdentity;
+  selection?: unknown;
+}> => {
+  const envelope = readDocumentRecord(
+    input,
+    { document: 'required', schema: 'required', selection: 'optional' },
+    rejectFacadeRecordIssue('Persisted document envelope')
+  );
+  const rejectSchema = (
+    issue: EditorRecordIssue | Readonly<{ kind: 'identity' }>
+  ): never => {
+    if (issue.kind === 'identity') {
+      throw new TypeError(
+        'Persisted document schema is not a schema identity.'
+      );
+    }
+
+    return rejectFacadeRecordIssue('Persisted document schema')(issue);
+  };
+  const { kind } = readDocumentRecord(
+    envelope.schema,
+    {
+      fingerprint: 'required',
+      id: 'optional',
+      kind: 'required',
+      version: 'optional',
+    },
+    rejectSchema
+  );
+  let schemaIdentity: EditorSchemaIdentity;
+
+  if (kind === 'derived') {
+    const { fingerprint } = readDocumentRecord(
+      envelope.schema,
+      { fingerprint: 'required', kind: 'required' },
+      rejectSchema
+    );
+
+    if (!isFilledString(fingerprint)) return rejectSchema({ kind: 'identity' });
+    schemaIdentity = Object.freeze({ fingerprint, kind });
+  } else if (kind === 'named') {
+    const { fingerprint, id, version } = readDocumentRecord(
+      envelope.schema,
+      {
+        fingerprint: 'required',
+        id: 'required',
+        kind: 'required',
+        version: 'required',
+      },
+      rejectSchema
+    );
+
+    if (
+      !isFilledString(fingerprint) ||
+      !isFilledString(id) ||
+      typeof version !== 'number' ||
+      !Number.isSafeInteger(version) ||
+      version < 0
+    ) {
+      return rejectSchema({ kind: 'identity' });
+    }
+    schemaIdentity = Object.freeze({ fingerprint, id, kind, version });
+  } else {
+    return rejectSchema({ kind: 'identity' });
+  }
+
+  return { ...envelope, schema: schemaIdentity };
+};
 
 export const MAIN_ROOT_KEY = 'main';
 
@@ -248,42 +444,6 @@ export const readDocumentRange = (
   };
 };
 
-export const getTextSearchScope = (
-  schema: NodeTextRangeView['schema'] | undefined,
-  before: readonly Descendant[],
-  after: readonly Descendant[]
-): Path | null => {
-  const path: number[] = [];
-  let beforeChildren = before;
-  let afterChildren = after;
-
-  while (
-    beforeChildren.length === afterChildren.length &&
-    !isTextRun(schema, beforeChildren) &&
-    !isTextRun(schema, afterChildren)
-  ) {
-    let slot = -1;
-
-    for (let index = 0; index < afterChildren.length; index += 1) {
-      if (beforeChildren[index] === afterChildren[index]) continue;
-      if (slot !== -1) return path.length > 0 ? path : null;
-      slot = index;
-    }
-    if (slot === -1) break;
-
-    const beforeChild = beforeChildren[slot];
-    const afterChild = afterChildren[slot];
-
-    path.push(slot);
-    if (TextApi.isText(beforeChild) || TextApi.isText(afterChild)) return path;
-
-    beforeChildren = beforeChild.children;
-    afterChildren = afterChild.children;
-  }
-
-  return path.length > 0 ? path : null;
-};
-
 export const splitTopLevelEndMatter = (
   slice: ContentSlice,
   schema: CompiledEditorSchema | null
@@ -333,6 +493,19 @@ export const hasNonWritableContributors = (editor: AnyEditor): boolean =>
   getPluginContributions(editor, nonWritableContent).length > 0 ||
   getPluginContributions(editor, nonWritableRoot).length > 0;
 
+export const hasAuthoredRuntime = (view: Editor): boolean =>
+  readAuthoredView(view) !== undefined;
+
+export const holdsCaret = (view: Editor): boolean => {
+  const owner = getCaretOwner(view);
+
+  return (
+    !!owner &&
+    owner.presentation === getViewPresentation(view) &&
+    (owner.root ?? MAIN_ROOT_KEY) === (view.read.view.root() ?? MAIN_ROOT_KEY)
+  );
+};
+
 export const readStoredEditorDocument = (
   input: unknown,
   reject: (issue: EditorDocumentShapeIssue) => never,
@@ -344,94 +517,6 @@ export const readStoredEditorDocument = (
   assertEditorDocumentContainers(record, reject);
 
   return record as EditorDocumentValue;
-};
-
-const isJsonRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const jsonValuesEqual = (left: unknown, right: unknown): boolean => {
-  if (Object.is(left, right)) return true;
-
-  if (Array.isArray(left) || Array.isArray(right)) {
-    return (
-      Array.isArray(left) &&
-      Array.isArray(right) &&
-      left.length === right.length &&
-      left.every((value, index) => jsonValuesEqual(value, right[index]))
-    );
-  }
-
-  if (!isJsonRecord(left) || !isJsonRecord(right)) return false;
-
-  const keys = Object.keys(left);
-
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every(
-      (key) =>
-        Object.hasOwn(right, key) && jsonValuesEqual(left[key], right[key])
-    )
-  );
-};
-
-const isAllowedAuthoredFormatMark = (
-  entry: unknown,
-  allowedKeys: readonly string[]
-): boolean => {
-  if (typeof entry !== 'object' || entry === null) return false;
-
-  const record = entry as Record<string, unknown>;
-
-  return (
-    record.kind === 'format' &&
-    typeof record.key === 'string' &&
-    allowedKeys.includes(record.key)
-  );
-};
-
-export const isAuthoredFormatOnlyPropertyWrite = (
-  element: object,
-  modification: Readonly<{
-    key: string;
-    type: string;
-    value?: unknown;
-    values?: readonly unknown[];
-  }>,
-  allowedKeys: readonly string[]
-): boolean => {
-  if (modification.key !== 'authored') return false;
-
-  if (modification.type === 'add' || modification.type === 'remove') {
-    return (
-      Array.isArray(modification.values) &&
-      modification.values.every((entry) =>
-        isAllowedAuthoredFormatMark(entry, allowedKeys)
-      )
-    );
-  }
-
-  const beforeRaw = (element as Record<string, unknown>).authored;
-  const before = Array.isArray(beforeRaw) ? beforeRaw : [];
-  const after =
-    modification.type === 'set' && Array.isArray(modification.value)
-      ? modification.value
-      : modification.type === 'unset'
-        ? []
-        : null;
-
-  if (after === null) return false;
-
-  const beforeRest = before.filter(
-    (entry) => !isAllowedAuthoredFormatMark(entry, allowedKeys)
-  );
-  const afterRest = after.filter(
-    (entry) => !isAllowedAuthoredFormatMark(entry, allowedKeys)
-  );
-
-  return (
-    beforeRest.length === afterRest.length &&
-    beforeRest.every((entry, index) => jsonValuesEqual(entry, afterRest[index]))
-  );
 };
 
 export {
@@ -671,48 +756,27 @@ export type { EditorSchemaContract } from 'plitejs/compiler';
 export type {
   AnyEditor,
   AnyEditor as RuntimeAnyEditor,
-  AuthoredDocumentReview,
-  AuthoredDocumentReviewMark,
-  CompiledEditorSchema,
-  CoreWork,
-  EditorBranchFactoryInput,
   EditorDirectUpdate,
-  EditorDocumentShapeIssue,
   EditorGenericMethod,
   EditorNodeTypeProvider,
-  EditorRecordIssue,
-  EditorSchemaPluginProvider,
-  EditorSchemaSourceProvider,
   EditorStateViewProvider,
-  EditorUpdateTransactionOf,
   EditorUpdateTransactionProvider,
   EditorValueTypeProvider,
-  ElementPropertyWrite,
-  HistoryRangeAnchor,
-  InternalCompiledPluginPublicationEntry,
-  InternalEditorSchemaApi,
-  InternalPluginPublicationEntry,
-  NativeAuthoredDocumentCapability,
   PluginDependencyContractReference as RuntimePluginDependencyContractReference,
   PluginDependencyReferenceFor as RuntimePluginDependencyReferenceFor,
   PluginInstalledCapabilitiesOf as RuntimePluginInstalledCapabilitiesOf,
   PluginTypeProviderOf as RuntimePluginTypeProviderOf,
   PluginWitnessFor as RuntimePluginWitnessFor,
-  RecordSetVersion,
   StripTxOnly,
-  ViewPresentation,
 } from 'plitejs/internal';
 export {
   afterActiveTransactionEnds,
   assertDetachedSelectionSupported,
-  assertEditorDocumentContainers,
   attachTransactionSpecAfterCommit,
   authoredDirectProperties,
   brandPluginDescriptor as brandRuntimePluginDescriptor,
-  buildDefaultChild,
   canPlaceBlocksAtPath,
   captureHistoryAnchor,
-  cloneEditorJsonValue,
   compilePluginInput,
   completePersistedDocumentFields,
   configureAuthoredView,
@@ -731,10 +795,8 @@ export {
   EditorRefusalError,
   evaluateCommand,
   exportContentSlice,
-  findEndMatterLandingIndex,
   fingerprintEditorDocumentValue,
   fitSlicePlacements,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
   getActiveCommandEditor,
   getActiveEditorTransaction,
   getActiveEditorUpdateId,
@@ -754,17 +816,13 @@ export {
   getEditorAuthoredDocumentCapability,
   getEditorCommitSnapshot,
   getEditorCommitValue,
-  getEditorDocumentShapeIssueMessage,
-  getEditorRuntimeRootKeys,
   getEditorUpdateRoot,
-  getInstalledPlugin,
   getInternalEditorRuntimeOwner,
   getMutationVersion,
   getPluginCompartmentInput,
   getPluginContributions,
   getRecordSetVersion,
   getSchemaElementSourceReference,
-  getSelectionDOMRange,
   getSnapshotVersion,
   getStateFieldEqualityFn,
   getStateViewPresentation,
@@ -773,11 +831,8 @@ export {
   getViewAuthor,
   getViewCommitSource,
   getViewPresentation,
-  hasAuthoredRuntime,
   hasChangeListeners,
   hasNonWritableAt,
-  HISTORY_ABSORB_DELETED_TAG,
-  holdsCaret,
   initializePluginEntries,
   isDocumentView,
   isEditorClosingOrDestroyed,
@@ -785,12 +840,10 @@ export {
   isEditorDryRun,
   isEditorLensView,
   isEditorPublishingCommit,
-  isGeckoDOMHost,
   isPersistedEffect,
   isPlugin as isRuntimePlugin,
   isProposeOnlyView,
   isRangeReplacedAsSlice,
-  isTextRun,
   isTxOnlyMethod,
   joinKeepsPrefixOccupant,
   landNodePropertiesAt,
@@ -820,12 +873,10 @@ export {
   readDocumentRecord,
   readEditorCommitChangesHistoryTopStep,
   readEditorCommitHistoryEntry,
-  readEditorOptions,
   readEditorSyncAccess,
   readElementPropertyWrites,
   readingCovered,
   readOptionalRuntimeRootEditorLookup,
-  readPersistedEnvelope,
   readRecord,
   readRootContentTarget,
   readRootViewContentUse,
@@ -866,7 +917,6 @@ export {
   setRetainedTextFlowRendererCapability,
   setSelectionAsView,
   setShownSelectionAsView,
-  shareBranchDocumentStore,
   skipHistoryIfOnlyProperties,
   snapshotEditorJsonValue,
   subscribeCaretTarget,
@@ -878,7 +928,6 @@ export {
   subscribeSharedEditorViewState,
   subscribeShownViewUse,
   txStored,
-  vetoesWrite,
   visitDocumentChangeSections,
   withCompiledEditorSchemaCapabilityEntries,
   withDocumentViewRead,

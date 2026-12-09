@@ -10,7 +10,6 @@ import {
   editorCommands,
   ElementApi,
   getActiveCommandEditor,
-  isGeckoDOMHost,
   NodeApi,
   PathApi,
   SelectionApi,
@@ -25,6 +24,25 @@ import {
 import type { Editor } from '../../editor';
 import { definePlugin, type DefinitionOf } from '../../plugin';
 import { DOMPlugin } from '../dom/DOMPlugin';
+
+const isGeckoDOMHost = (source: unknown): boolean => {
+  const doc =
+    source && typeof source === 'object'
+      ? ('ownerDocument' in source && source.ownerDocument) || source
+      : null;
+  const view =
+    doc && typeof doc === 'object' && 'defaultView' in doc
+      ? (doc as Document).defaultView
+      : globalThis;
+  const nav = (view as { navigator?: { userAgent?: string } } | null)
+    ?.navigator;
+  const ua = nav?.userAgent ?? '';
+
+  return (
+    /\bGecko\/\d/i.test(ua) &&
+    !/\b(?:Chrome|Chromium|Edg|OPR|Safari)\b/i.test(ua)
+  );
+};
 
 type AffinityEdgeNodes =
   | [NodeEntry<Element | Text>, NodeEntry<Element | Text>]

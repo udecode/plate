@@ -567,7 +567,7 @@ const REGISTERED_PROJECTION_DOCUMENTS = new WeakMap<
   WeakMap<object, Set<NonStoredProjectionLane>>
 >();
 
-export const MAX_DEFERRED_NODE_KEY_STEPS = 32;
+const MAX_DEFERRED_NODE_KEY_STEPS = 32;
 
 export const deferNodeKeys = (
   editor: Editor,

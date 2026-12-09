@@ -123,7 +123,7 @@ export type { EditableCommand } from './editable-command-types';
 
 type EditableCommandKind = EditableCommand['kind'];
 
-export type EditableCommandDefinition<
+type EditableCommandDefinition<
   TKind extends EditableCommandKind = EditableCommandKind,
 > = Readonly<{
   inputFamilies: readonly EditableBrowserEventFamily[];

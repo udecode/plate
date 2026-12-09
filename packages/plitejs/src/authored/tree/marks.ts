@@ -19,7 +19,7 @@ type ContentMarkKind = 'delete' | 'insert';
 type BoundaryMarkKind = 'join' | 'split';
 type EnclosureMarkKind = 'unwrap' | 'wrap';
 
-export type AuthoredMarkKind =
+type AuthoredMarkKind =
   | BoundaryMarkKind
   | ContentMarkKind
   | EnclosureMarkKind
@@ -254,7 +254,7 @@ export const followsOf = (mark: AuthoredMark) =>
  * An Editing claim that follows a join only moves its block, which its
  * accepted write already keeps.
  */
-export const onlyPlacesItsBlock = (mark: AuthoredMark) =>
+const onlyPlacesItsBlock = (mark: AuthoredMark) =>
   isEditingChange(mark.change) && followsOf(mark) !== undefined;
 
 export const pinsHeldValues = (mark: AuthoredMark) =>

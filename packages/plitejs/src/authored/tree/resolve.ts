@@ -321,7 +321,7 @@ const isLive = (link: string, holder: AuthoredMark['kind'] | undefined) =>
  * live link places its line with the nearest such join of its suggestion
  * before the line, or else the first after it.
  */
-export const linksIn = <N>(
+const linksIn = <N>(
   visit: (each: (node: N, index: number) => void) => void,
   claimsOf: (node: N) => readonly AuthoredMark[],
   isPending: (mark: AuthoredMark) => boolean
@@ -701,7 +701,7 @@ export type AuthoredResolveOptions = Readonly<{
   documentRoots?: Readonly<Record<string, readonly JsonNode[]>>;
 }>;
 
-export type DecidingCards = Readonly<{
+type DecidingCards = Readonly<{
   authors: ReadonlySet<string>;
   changes: ReadonlySet<string>;
 }>;
@@ -4834,32 +4834,6 @@ export const projectAuthoredValue = (
     projection === 'proposed' ? 'accept' : 'reject',
     schema
   );
-
-/**
- * Read nodes of the document as one projection reads them: the whole document
- * is projected first, so a node under a struck ancestor is not read as live.
- * A node a decision removed or merged into the block before it, a text the
- * canonical form merged with its neighbour, or a node the canonical pass after
- * completion rewrote reads as `null`.
- */
-export const projectAuthoredFragment = (
-  value: JsonEditorValue,
-  projection: 'accepted' | 'proposed',
-  paths: ReadonlyArray<readonly number[]>,
-  schema: AuthoredResolveSchema | null = null
-) => {
-  const resolution = projectAuthoredValue(value, projection, schema);
-
-  return paths.map((path) => {
-    let node: unknown = { children: value.children };
-
-    for (const index of path) {
-      node = (node as { children?: readonly unknown[] }).children?.[index];
-    }
-
-    return resolution.resolvedOf(node);
-  });
-};
 
 export const collectOrderedPrefixContractions = <N>(
   beforeNodes: readonly N[],

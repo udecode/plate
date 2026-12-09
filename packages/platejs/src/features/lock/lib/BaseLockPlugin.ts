@@ -7,6 +7,7 @@ import {
   editorCommands,
   ElementApi,
   locateAt,
+  NodeApi,
   nodeWriteVeto,
   PathApi,
   property,
@@ -31,15 +32,17 @@ import {
 import {
   type AnyEditor,
   authoredDirectProperties,
-  buildDefaultChild,
+  canPlaceBlocksAtPath,
   claimsHistoryReplay,
   EditorRefusalError,
   getActiveEditorTransaction,
   getActiveEditorUpdateId,
   getActiveEditorUpdateIds,
+  type InternalEditorSchemaApi,
   getEditorCommitSnapshot,
   getInternalEditorRuntimeOwner,
   getPluginContributions,
+  hasNonWritableAt,
   isEditorDryRun,
   MAIN_ROOT_KEY,
   nonWritableContent,
@@ -1726,7 +1729,40 @@ export const BaseLockPlugin = definePlugin('lock', {
       const insertPath = isAtStart
         ? highestLockedPath
         : PathApi.next(highestLockedPath);
-      const defaultChild = buildDefaultChild(editor, insertPath, root);
+      const parentPath = PathApi.parent(insertPath);
+      const schemaApi = state.schema as unknown as InternalEditorSchemaApi;
+      const parent =
+        parentPath.length > 0 ? state.nodes.get(parentPath)?.[0] : null;
+      const endsInText = (candidate: Element) => {
+        let current: unknown = candidate;
+        let last: Element = candidate;
+
+        while (NodeApi.isElement(current)) {
+          last = current;
+          current = current.children.at(-1);
+        }
+
+        return NodeApi.isText(last.children.at(-1));
+      };
+      const candidateBlock =
+        hasNonWritableAt(editor, parentPath, {
+          includeReadOnly: true,
+          root,
+        }) ||
+        (NodeApi.isElement(parent) && !schemaApi.element(parent.type)?.content)
+          ? null
+          : schemaApi.tryCreateDefaultChild({
+              at: insertPath,
+              root: root === MAIN_ROOT_KEY ? undefined : root,
+            });
+      const defaultChild =
+        NodeApi.isElement(candidateBlock) &&
+        canPlaceBlocksAtPath(state.schema, insertPath, [candidateBlock], {
+          root,
+        }) &&
+        endsInText(candidateBlock)
+          ? candidateBlock
+          : null;
 
       if (!defaultChild) {
         return refuseBreak(

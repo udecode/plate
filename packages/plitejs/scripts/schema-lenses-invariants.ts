@@ -27,10 +27,7 @@ import {
   createRecordStamp,
   materializeRecordCrdtState,
 } from '../src/core/record-crdt';
-import {
-  deriveSchemaLensWrapperId,
-  translateRecordCrdtStateWithSchemaLens,
-} from '../src/core/schema-lens';
+import { translateRecordCrdtStateWithSchemaLens } from '../src/core/schema-lens';
 import {
   canonicalJsonString,
   composeSchemaLenses,
@@ -64,6 +61,9 @@ import {
 } from '../src/sync/server/index';
 import { createMemoryLocks } from '../src/sync/wire/locks';
 import { assertCalibration, assertReached } from './oracle-assertions';
+
+const deriveSchemaLensWrapperId = (wrapper: string, innerId: string): string =>
+  `slw_${wrapper.length}_${wrapper}_${innerId}`;
 
 const isLight = process.argv.includes('--light');
 const seedArg = process.argv.find((arg) => arg.startsWith('--seed='));

@@ -62,7 +62,7 @@ export const readDocumentRootChildren = <
     ? document.children
     : readNamedRootChildren(document.roots, root);
 
-export type RootVisibility = 'explicit' | 'implicit';
+type RootVisibility = 'explicit' | 'implicit';
 
 export type PointRootMeta = {
   root: string;
@@ -95,23 +95,6 @@ export const getRangeRoot = (
     focus,
     root: anchor.root === focus.root ? anchor.root : null,
   };
-};
-
-export const getSelectionPatchRoot = (
-  patch: Partial<Range> | Range | null,
-  fallback = MAIN_ROOT_KEY
-): string | undefined => {
-  if (!patch) {
-    return undefined;
-  }
-
-  const { anchor, focus } = patch;
-
-  if (anchor && focus) {
-    return getRangeRoot({ anchor, focus }, fallback).root ?? undefined;
-  }
-
-  return anchor?.root ?? focus?.root;
 };
 
 export const getLocationRoot = (
@@ -175,28 +158,6 @@ export const getCommonLocationRoot = (
   }
 
   return root;
-};
-
-export const hasSelectionPatchExplicitRoot = (
-  patch: Partial<Range> | Range | null
-): boolean =>
-  Boolean(
-    patch?.anchor?.root !== undefined || patch?.focus?.root !== undefined
-  );
-
-export const getSelectionPatchInverseRoot = (
-  restoredPatch: Partial<Range> | Range,
-  replacedPatch: Partial<Range> | Range | null,
-  fallback = MAIN_ROOT_KEY
-): string | undefined => {
-  if (
-    !hasSelectionPatchExplicitRoot(restoredPatch) &&
-    hasSelectionPatchExplicitRoot(replacedPatch)
-  ) {
-    return getSelectionPatchRoot(restoredPatch);
-  }
-
-  return getSelectionPatchRoot(restoredPatch, fallback);
 };
 
 export const withImplicitPointRoot = (point: Point, root: string): Point =>

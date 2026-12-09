@@ -16,19 +16,19 @@ import type { TableRowCellSpan } from './page-slicer.internal';
  * across different neighbors or table instances.
  */
 
-export type PaginationFrameCacheKey = Readonly<{
+type PaginationFrameCacheKey = Readonly<{
   blockHash: string;
   contentWidthPx: number;
   styleHash: string;
 }>;
 
-export type CachedTableRowMetrics = Readonly<{
+type CachedTableRowMetrics = Readonly<{
   firstRowOffset: number;
   rowHeights: readonly number[];
   rowSpans: ReadonlyArray<readonly TableRowCellSpan[]>;
 }>;
 
-export type PaginationFrameCacheEntry = Readonly<{
+type PaginationFrameCacheEntry = Readonly<{
   flowFlags: number;
   marginBottom: number;
   marginTop: number;

@@ -41,7 +41,7 @@ import { stripLocationRoots } from '../internal/root-location';
 import { removeNodes } from '../transforms-node';
 import { getCurrentNode } from './delete-text-plan';
 
-export type GridSafeStep =
+type GridSafeStep =
   | Readonly<{ kind: 'cells'; at: readonly Path[] }>
   | Readonly<{ kind: 'node'; at: Path }>
   | Readonly<{ kind: 'range'; at: Range }>;

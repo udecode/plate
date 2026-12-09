@@ -899,25 +899,6 @@ export const ownIncarnationsRemovedBy = (
   ];
 };
 
-export const decideWithdrawal = (
-  before: JsonEditorValue,
-  changes: readonly string[],
-  schema: CompiledEditorSchema
-) => {
-  const decided = decideForReplay(
-    before,
-    {
-      actions: new Map(changes.map((change) => [change, 'reject'] as const)),
-      token: () => '',
-      withdraws: true,
-    },
-    storedDecisionSiteOf(schema, before),
-    schema
-  );
-
-  return decided && decided.verdicts.length === 0 ? decided : null;
-};
-
 export const replaysWithdrawal = (
   step: Pick<AuthoredStep, 'after' | 'before'>,
   changes: readonly string[],

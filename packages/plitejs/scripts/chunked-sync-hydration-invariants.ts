@@ -44,7 +44,7 @@ import {
   SYNC_DEFAULT_CHUNK_BYTES,
   utf8ByteLength,
 } from '../src/sync/wire/chunking';
-import { encodeMuxData, encodeMuxOpen } from '../src/sync/wire/multi-tab-mux';
+import { encodeMuxData, SYNC_MUX_PREFIX } from '../src/sync/wire/multi-tab-mux';
 import {
   schemaFingerprintOf,
   SYNC_PROTOCOL,
@@ -1664,7 +1664,9 @@ const runClosePanelRegressions = async (): Promise<void> => {
     });
     const longCh = 'c'.repeat(64);
 
-    mux.receive(encodeMuxOpen(longCh, JSON.stringify({ actor: 'alice' })));
+    mux.receive(
+      `${SYNC_MUX_PREFIX}o:${longCh}:${JSON.stringify({ actor: 'alice' })}`
+    );
     mux.receive(
       encodeMuxData(
         longCh,

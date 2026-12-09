@@ -16,7 +16,7 @@ import type { ComparisonDocument } from './comparison-internal';
 import { comparisonHash, stableStringify } from './comparison-internal';
 import type { ComparisonSpan } from './comparison-types';
 
-export type ComparisonTextSegment = Readonly<{
+type ComparisonTextSegment = Readonly<{
   from: number;
   offsetFrom: number;
   offsetTo: number;
@@ -50,7 +50,7 @@ export type ComparisonIndexNode = Readonly<{
   void: boolean;
 }>;
 
-export type ComparisonRootIndex = Readonly<{
+type ComparisonRootIndex = Readonly<{
   length: number;
   name: string | null;
   nodeIndexes: readonly number[];

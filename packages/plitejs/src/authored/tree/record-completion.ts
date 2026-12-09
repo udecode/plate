@@ -86,7 +86,7 @@ export type RecordCompletionInput = Readonly<{
  * content: its host, at its path after the fills, the slot it fills and its
  * place among the children completion gives.
  */
-export type DeferredBuild = SpareSite &
+type DeferredBuild = SpareSite &
   Readonly<{
     index: number;
     node: Element;

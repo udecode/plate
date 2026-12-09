@@ -111,7 +111,7 @@ export type AuthoredComparisonImportResult =
     }>
   | Readonly<{ reason: 'actor'; status: 'unavailable' }>;
 
-export type AuthoredComparisonBatchUnit = Readonly<{
+type AuthoredComparisonBatchUnit = Readonly<{
   at: number;
   changeId: string;
   data?: EditorJsonObject;

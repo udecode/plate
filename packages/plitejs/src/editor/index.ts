@@ -8,7 +8,6 @@ export * from './delete-slice';
 export * from './edges';
 export * from './element-read-only';
 export * from './first';
-export * from './fragment';
 export * from './get-void';
 export * from './has-blocks';
 export * from './has-inlines';

@@ -1,10 +1,5 @@
 import { canonicalJsonKey } from '../../core/change/transform';
-import {
-  deriveValue,
-  getValueRecords,
-  showValueRecords,
-  withoutRecordSet,
-} from '../../core/record-store';
+import { deriveValue } from '../../core/record-store';
 import { hashSchemaIdentityString } from '../../core/schema-compiler';
 import type { EditorDocumentRecords } from '../../interfaces/editor';
 import { getDefined } from '../../internal/get-defined';
@@ -23,11 +18,9 @@ import {
   contextFor,
   factsOf,
   insertionsOf,
-  membersOf,
   type IncarnationCounts,
 } from './facts';
 import {
-  CONTEXTS,
   type ContextRecord,
   incarnationOf,
   memberOf,
@@ -69,24 +62,6 @@ const mapNodes = (
 
   return changed ? next : nodes;
 };
-
-const mapValue = <V extends Value>(
-  value: V,
-  rewrite: (node: Node) => Node
-): V =>
-  deriveValue(value, {
-    children: mapNodes(value.children, rewrite),
-    ...(value.roots
-      ? {
-          roots: Object.fromEntries(
-            Object.entries(value.roots).map(([root, nodes]) => [
-              root,
-              mapNodes(nodes, rewrite),
-            ])
-          ),
-        }
-      : {}),
-  } as Partial<V>);
 
 const insertsOf = (node: unknown) =>
   readAuthoredMarks(node).filter(isContextInsertion);
@@ -233,29 +208,5 @@ export const compactClaims = <V extends Value>(
         : {}),
     } as Partial<V>,
     putContexts(minted.values())
-  );
-};
-
-export const expandContexts = <V extends Value>(value: V): V => {
-  const facts = factsOf(value);
-  const expanded = mapValue(value, (node) => {
-    const contexts = readRestsOn(node);
-
-    if (contexts.length === 0) return node;
-
-    const members = contexts.flatMap(({ ctx }) => membersOf(facts, ctx));
-
-    return withRestsOn(
-      withAuthoredMarks(node, [
-        ...readAuthoredMarks(node),
-        ...members.map((member) => ({ ...member, kind: 'insert' as const })),
-      ]),
-      null
-    );
-  });
-
-  return showValueRecords(
-    { ...expanded },
-    withoutRecordSet(getValueRecords(value), CONTEXTS)
   );
 };

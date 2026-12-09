@@ -114,7 +114,7 @@ import {
   type SetKey,
 } from './writes';
 
-export type Refusal =
+type Refusal =
   | Readonly<{ kind: 'uncovered'; write: AuthoredWrite }>
   /**
    * It puts and drops verdict records, drops one its base lacks, or names an

@@ -2462,7 +2462,7 @@ export const projectLiveEditorViewCommit = <V extends Value>(
   );
 };
 
-export type ProjectedEditorViewCommit<V extends Value = Value> = {
+type ProjectedEditorViewCommit<V extends Value = Value> = {
   commit: EditorCommit<V>;
   getBeforeSnapshot: () => EditorSnapshot<V>;
   getSnapshot: () => EditorSnapshot<V>;
@@ -3750,7 +3750,7 @@ export const getViewPresentation = (editor: Editor) =>
   getOwnViewPresentation(editor) ??
   getBaseViewPresentation(getEditorRuntimeOwner(editor));
 
-export const getProposeOnlyViewCapability = (
+const getProposeOnlyViewCapability = (
   editor: object
 ): ProposeOnlyCapability | undefined =>
   hasEditorRuntime(editor)
@@ -3759,17 +3759,6 @@ export const getProposeOnlyViewCapability = (
 
 export const isProposeOnlyView = (editor: object): boolean =>
   getProposeOnlyViewCapability(editor) !== undefined;
-
-export const matchesPresentationOf = (editor: object) => {
-  const presentation =
-    hasEditorRuntime(editor) &&
-    !Object.is(editor, getEditorRuntimeOwner(editor))
-      ? getViewPresentation(editor)
-      : null;
-
-  return (view: Editor) =>
-    !presentation || getViewPresentation(view) === presentation;
-};
 
 export const retainViewPresentation = (editor: Editor) =>
   retainPresentation(getViewPresentation(editor));
