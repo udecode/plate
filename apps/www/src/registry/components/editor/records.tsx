@@ -1355,6 +1355,7 @@ export function LedgerTableElement(
     <LedgerTableContext value={evaluation}>
       <TableElement
         {...props}
+        tableMinWidth={Math.max(660, evaluation.colCount * 136)}
         afterTable={
           evaluation.colCount > 0 ? (
             <LedgerViewsPanel evaluation={evaluation} readOnly={!hasControls} />
@@ -1377,10 +1378,10 @@ export function LedgerTableElement(
                 <div className="flex flex-col gap-1">
                   {summary.sum && (
                     <div className="flex flex-col gap-0.5">
-                      <span className="font-mono font-medium text-foreground">
+                      <span className="font-mono font-medium whitespace-nowrap text-foreground tabular-nums">
                         SUM {formatRoundedDecimal(summary.sum.value, 2)}
                       </span>
-                      <span className="text-[10px] text-muted-foreground">
+                      <span className="text-[10px] whitespace-nowrap text-muted-foreground tabular-nums">
                         AVG{' '}
                         {summary.avg
                           ? formatRoundedDecimal(summary.avg.value, 2)
@@ -1460,7 +1461,7 @@ export function LedgerTableCellElement(
       {props.children}
       <div
         className={cn(
-          'mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium select-none',
+          'mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-xs font-medium whitespace-nowrap tabular-nums select-none',
           cellResult.error
             ? 'bg-destructive/15 text-destructive'
             : 'bg-primary/15 text-foreground'

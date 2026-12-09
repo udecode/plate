@@ -3384,6 +3384,8 @@ const TABLE_PASSIVE_WRAPPER_CLASS =
 export function TableElement(
   props: EditorElementProps<typeof TablePlugin> & {
     afterTable?: React.ReactNode;
+    /** Minimum table width in px so narrow viewports scroll instead of crushing columns. */
+    tableMinWidth?: number;
   }
 ) {
   const {
@@ -3404,11 +3406,21 @@ export function TableElement(
   const tableWrapper = (
     <div className={TABLE_PASSIVE_WRAPPER_CLASS} data-table-wrapper="true">
       <table
-        className="me-0 table h-px w-full table-fixed border-collapse"
+        className={cn(
+          'me-0 table h-px w-full table-fixed border-collapse',
+          props.tableMinWidth !== undefined && 'min-w-(--table-min-width)'
+        )}
         data-editor-repeat-header-rows={
           stickyHeader === true ? 'true' : undefined
         }
         data-table-passive="true"
+        style={
+          props.tableMinWidth === undefined
+            ? undefined
+            : ({
+                '--table-min-width': `${props.tableMinWidth}px`,
+              } as React.CSSProperties)
+        }
       >
         <tbody className="min-w-full">{props.children}</tbody>
       </table>

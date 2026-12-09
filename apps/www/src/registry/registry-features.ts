@@ -448,6 +448,23 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Spreadsheet artifact workspace pairing an exact-decimal ledger with a synced 7-view database: formula columns recomputed on every write, Calculate footers, AI autofill, and a side-peek row drawer with notes and quote-to-chat, persisted as document records for room sync and agent tools.',
+    files: [
+      {
+        path: 'components/editor/artifact-sheets-plugin.ts',
+        type: 'registry:lib',
+      },
+      {
+        path: 'components/editor/artifact-sheets.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-sheets',
+    title: 'Artifact Sheets',
+    type: 'registry:component',
+  },
+  {
     dependencies: ['use-file-picker@2.1.2'],
     files: [
       {
