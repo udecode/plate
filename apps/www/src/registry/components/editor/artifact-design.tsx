@@ -392,111 +392,111 @@ export function ArtifactDesignWorkspace({
   };
 
   return (
-    <div
-      className={cn(
-        '@container flex h-full min-h-0 flex-col bg-background',
-        className
-      )}
-      data-slot="artifact-design-pane"
-    >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <PaletteIcon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-sm font-medium">{title}</span>
+    <EditorRoot editor={editor}>
+      <div
+        className={cn(
+          '@container flex h-full min-h-0 flex-col bg-background',
+          className
+        )}
+        data-slot="artifact-design-pane"
+      >
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <PaletteIcon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate text-sm font-medium">{title}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {syncStatusSlot}
+            {onReloadBlocks ? (
+              <Button
+                aria-label="Reload blocks"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs"
+                disabled={reloadingBlocks}
+                onClick={() => void onReloadBlocks(editor)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <PlateAiIcon className="size-3.5" />
+                <span className="hidden sm:inline">
+                  {reloadingBlocks ? 'Reloading…' : 'Reload blocks'}
+                </span>
+              </Button>
+            ) : null}
+            {onSaveBlockState ? (
+              <Button
+                aria-label="Save state"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs"
+                disabled={savingState}
+                onClick={() => void onSaveBlockState()}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                <RefreshCwIcon
+                  className={cn('size-3.5', savingState && 'animate-spin')}
+                />
+                <span className="hidden sm:inline">Save state</span>
+              </Button>
+            ) : null}
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {syncStatusSlot}
-          {onReloadBlocks ? (
-            <Button
-              aria-label="Reload blocks"
-              className="extend-touch-target h-7 gap-1 px-2 text-xs"
-              disabled={reloadingBlocks}
-              onClick={() => void onReloadBlocks(editor)}
-              size="sm"
-              type="button"
-              variant="outline"
-            >
-              <PlateAiIcon className="size-3.5" />
-              <span className="hidden sm:inline">
-                {reloadingBlocks ? 'Reloading…' : 'Reload blocks'}
-              </span>
-            </Button>
-          ) : null}
-          {onSaveBlockState ? (
-            <Button
-              aria-label="Save state"
-              className="extend-touch-target h-7 gap-1 px-2 text-xs"
-              disabled={savingState}
-              onClick={() => void onSaveBlockState()}
-              size="sm"
-              type="button"
-              variant="ghost"
-            >
-              <RefreshCwIcon
-                className={cn('size-3.5', savingState && 'animate-spin')}
-              />
-              <span className="hidden sm:inline">Save state</span>
-            </Button>
-          ) : null}
-        </div>
-      </div>
 
-      {status ? (
-        <div
-          className="flex shrink-0 items-center gap-1.5 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
-          role="status"
-        >
-          {status.ok ? (
-            <CheckIcon className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
-          ) : (
-            <TriangleAlertIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
-          )}
-          <span className="min-w-0 truncate" title={status.text}>
-            {status.text}
-          </span>
-        </div>
-      ) : null}
-
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain @4xl:flex-row @4xl:overflow-hidden">
-        <div className="min-w-0 shrink-0 p-3 sm:p-5 @4xl:min-h-0 @4xl:flex-1 @4xl:shrink @4xl:overflow-y-auto">
+        {status ? (
           <div
-            className={cn(
-              'mx-auto max-w-2xl transition-[background-color,border-color,box-shadow] duration-200',
-              getArtifactDesignClasses(designRecord)
-            )}
-            data-artifact-node={DESIGN_FRAME_ID}
+            className="flex shrink-0 items-center gap-1.5 border-b bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
+            role="status"
           >
-            <EditorRoot editor={editor}>
+            {status.ok ? (
+              <CheckIcon className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+            ) : (
+              <TriangleAlertIcon className="size-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
+            )}
+            <span className="min-w-0 truncate" title={status.text}>
+              {status.text}
+            </span>
+          </div>
+        ) : null}
+
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain @4xl:flex-row @4xl:overflow-hidden">
+          <div className="min-w-0 shrink-0 p-3 sm:p-5 @4xl:min-h-0 @4xl:flex-1 @4xl:shrink @4xl:overflow-y-auto">
+            <div
+              className={cn(
+                'mx-auto max-w-2xl transition-[background-color,border-color,box-shadow] duration-200',
+                getArtifactDesignClasses(designRecord)
+              )}
+              data-artifact-node={DESIGN_FRAME_ID}
+            >
               <EditorContent
                 aria-label="Design canvas"
                 className="min-h-full px-4 py-4 outline-none [&_h2]:mb-2 [&_h2]:text-xl [&_h2]:font-semibold [&_p]:mb-3 [&_p]:text-sm [&_p]:text-muted-foreground"
               />
-            </EditorRoot>
+            </div>
           </div>
-        </div>
 
-        <aside
-          aria-label="Design inspector"
-          className="flex shrink-0 flex-col gap-3 border-t bg-muted/20 p-3 @4xl:w-72 @4xl:overflow-y-auto @4xl:border-s @4xl:border-t-0"
-        >
-          <DesignPresetsCard
-            active={activePreset}
-            onApply={(preset) => applyTokens(preset.tokens)}
-            onDelete={onDeletePreset}
-            onSave={onSavePreset}
-            presets={presets}
-            tokens={tokens}
-          />
-          <ArtifactDesignInspector
-            canUndo={canUndo}
-            className="w-full max-w-none shadow-none"
-            onChange={applyTokens}
-            onUndo={() => editor.api.history.undo()}
-            target="Live block surface"
-            value={tokens}
-          />
-        </aside>
+          <aside
+            aria-label="Design inspector"
+            className="flex shrink-0 flex-col gap-3 border-t bg-muted/20 p-3 @4xl:w-72 @4xl:overflow-y-auto @4xl:border-s @4xl:border-t-0"
+          >
+            <DesignPresetsCard
+              active={activePreset}
+              onApply={(preset) => applyTokens(preset.tokens)}
+              onDelete={onDeletePreset}
+              onSave={onSavePreset}
+              presets={presets}
+              tokens={tokens}
+            />
+            <ArtifactDesignInspector
+              canUndo={canUndo}
+              className="w-full max-w-none shadow-none"
+              onChange={applyTokens}
+              onUndo={() => editor.api.history.undo()}
+              target="Live block surface"
+              value={tokens}
+            />
+          </aside>
+        </div>
       </div>
-    </div>
+    </EditorRoot>
   );
 }

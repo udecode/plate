@@ -828,7 +828,7 @@ export function ArtifactSandboxPane({
               ) : null}
               {sandboxProxyUrl ? (
                 <iframe
-                  key={reloadKey}
+                  key={`${sandboxProxyUrl}:${reloadKey}`}
                   ref={iframeRef}
                   className="min-h-0 w-full flex-1"
                   referrerPolicy="no-referrer"
@@ -838,7 +838,7 @@ export function ArtifactSandboxPane({
                 />
               ) : (
                 <iframe
-                  key={reloadKey}
+                  key={`srcdoc:${reloadKey}`}
                   ref={iframeRef}
                   className="min-h-0 w-full flex-1"
                   referrerPolicy="no-referrer"

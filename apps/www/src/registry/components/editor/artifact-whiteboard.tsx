@@ -260,67 +260,67 @@ export function ArtifactWhiteboardWorkspace({
   };
 
   return (
-    <div
-      className={cn('flex h-full min-h-0 flex-col bg-background', className)}
-      data-slot="artifact-whiteboard-pane"
-    >
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Grid2X2Icon className="size-4 shrink-0 text-muted-foreground" />
-          <span className="truncate text-sm font-medium">{title}</span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {syncStatusSlot}
-          <Button
-            aria-label="Add note"
-            className="extend-touch-target h-7 gap-1 px-2 text-xs"
-            onClick={addStickyNote}
-            size="sm"
-            type="button"
-            variant="ghost"
-          >
-            <StickyNoteIcon className="size-3.5" />
-            <span className="hidden sm:inline">Add note</span>
-          </Button>
-          <Button
-            aria-pressed={inkEnabled}
-            className="extend-touch-target h-7 gap-1 px-2 text-xs"
-            onClick={toggleInk}
-            size="sm"
-            type="button"
-            variant={inkEnabled ? 'secondary' : 'ghost'}
-          >
-            <PenLineIcon className="size-3.5" />
-            Ink
-          </Button>
-          {onQuoteToChat ? (
+    <EditorRoot editor={editor}>
+      <div
+        className={cn('flex h-full min-h-0 flex-col bg-background', className)}
+        data-slot="artifact-whiteboard-pane"
+      >
+        <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Grid2X2Icon className="size-4 shrink-0 text-muted-foreground" />
+            <span className="truncate text-sm font-medium">{title}</span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {syncStatusSlot}
             <Button
-              aria-label="Cite @board"
+              aria-label="Add note"
               className="extend-touch-target h-7 gap-1 px-2 text-xs"
-              onClick={() =>
-                onQuoteToChat(
-                  'Synthesize the @board sticky notes (Price anchor, Annual discount, Overage risk, Lazy hydration) into the Q4 Launch Spec.'
-                )
-              }
+              onClick={addStickyNote}
               size="sm"
               type="button"
-              variant="outline"
+              variant="ghost"
             >
-              <QuoteIcon className="size-3.5" />
-              <span className="hidden sm:inline">Cite @board</span>
+              <StickyNoteIcon className="size-3.5" />
+              <span className="hidden sm:inline">Add note</span>
             </Button>
-          ) : null}
+            <Button
+              aria-pressed={inkEnabled}
+              className="extend-touch-target h-7 gap-1 px-2 text-xs"
+              onClick={toggleInk}
+              size="sm"
+              type="button"
+              variant={inkEnabled ? 'secondary' : 'ghost'}
+            >
+              <PenLineIcon className="size-3.5" />
+              Ink
+            </Button>
+            {onQuoteToChat ? (
+              <Button
+                aria-label="Cite @board"
+                className="extend-touch-target h-7 gap-1 px-2 text-xs"
+                onClick={() =>
+                  onQuoteToChat(
+                    'Synthesize the @board sticky notes (Price anchor, Annual discount, Overage risk, Lazy hydration) into the Q4 Launch Spec.'
+                  )
+                }
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <QuoteIcon className="size-3.5" />
+                <span className="hidden sm:inline">Cite @board</span>
+              </Button>
+            ) : null}
+          </div>
         </div>
-      </div>
 
-      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
-        <EditorRoot editor={editor}>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain p-3 sm:p-4">
           <EditorContent
             aria-label="Whiteboard canvas"
             className="min-h-[460px] outline-none"
           />
-        </EditorRoot>
+        </div>
       </div>
-    </div>
+    </EditorRoot>
   );
 }
