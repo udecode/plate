@@ -18,36 +18,46 @@ import {
 import { getEffectTypeRuntime } from './state-handles';
 import { createEditorEffect } from './transaction-values';
 
-const getFunctionSource = (value: object) =>
-  Function.prototype.toString.call(value);
-const arrayConstructorSource = getFunctionSource(Array);
-const objectConstructorSource = getFunctionSource(Object);
-
-const hasIntrinsicConstructor = (
-  prototype: object,
-  constructorSource: string
-) => {
+const hasIntrinsicConstructor = (prototype: object): boolean => {
   const descriptor = Object.getOwnPropertyDescriptor(prototype, 'constructor');
 
   return (
-    Object.hasOwn(descriptor ?? {}, 'value') &&
-    typeof descriptor?.value === 'function' &&
-    getFunctionSource(descriptor.value) === constructorSource
+    descriptor !== undefined &&
+    Object.hasOwn(descriptor, 'value') &&
+    !descriptor.enumerable &&
+    typeof descriptor.value === 'function' &&
+    descriptor.value.prototype === prototype
   );
 };
 
-// This realm's prototypes pass by identity. Any other prototype passes when it
-// looks intrinsic, so a plain value from another realm reads as one.
-const isObjectPrototype = (prototype: object | null) =>
+const hasIntrinsicHasOwnProperty = (prototype: object): boolean => {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    prototype,
+    'hasOwnProperty'
+  );
+
+  return (
+    descriptor !== undefined &&
+    Object.hasOwn(descriptor, 'value') &&
+    !descriptor.enumerable &&
+    typeof descriptor.value === 'function'
+  );
+};
+
+// This realm's prototypes pass by identity. Foreign prototypes pass when they
+// satisfy ECMA-262 intrinsic Object.prototype / Array.prototype invariants.
+const isObjectPrototype = (prototype: object | null): boolean =>
   prototype === null ||
   prototype === Object.prototype ||
   (Object.getPrototypeOf(prototype) === null &&
-    hasIntrinsicConstructor(prototype, objectConstructorSource));
+    hasIntrinsicConstructor(prototype) &&
+    hasIntrinsicHasOwnProperty(prototype));
 
-const isArrayPrototype = (prototype: object | null) =>
+const isArrayPrototype = (prototype: object | null): boolean =>
   prototype === Array.prototype ||
   (prototype !== null &&
-    hasIntrinsicConstructor(prototype, arrayConstructorSource) &&
+    Array.isArray(prototype) &&
+    hasIntrinsicConstructor(prototype) &&
     isObjectPrototype(Object.getPrototypeOf(prototype)));
 
 /**
@@ -157,7 +167,8 @@ export const getEditorJsonRecordEntries = (
 export const isEditorJsonValue = (
   value: unknown,
   seen?: WeakSet<object>,
-  depth = 0
+  depth = 0,
+  validated?: WeakSet<object>
 ): value is EditorJsonValue => {
   if (value === null) return true;
 
@@ -175,7 +186,11 @@ export const isEditorJsonValue = (
       if (owned) {
         return true;
       }
+      if (validated?.has(value)) {
+        return true;
+      }
       const nextSeen = seen ?? (depth > 8 ? new WeakSet<object>() : undefined);
+      const nextValidated = validated ?? new WeakSet<object>();
 
       if (nextSeen) {
         if (nextSeen.has(value)) return false;
@@ -208,7 +223,9 @@ export const isEditorJsonValue = (
             }
             const item = descriptor.value;
 
-            if (!isEditorJsonValue(item, nextSeen, depth + 1)) return false;
+            if (!isEditorJsonValue(item, nextSeen, depth + 1, nextValidated)) {
+              return false;
+            }
             if (
               allOwned &&
               item !== null &&
@@ -219,6 +236,7 @@ export const isEditorJsonValue = (
             }
           }
           if (allOwned) ownJsonValue(value);
+          nextValidated.add(value);
 
           return true;
         }
@@ -243,7 +261,9 @@ export const isEditorJsonValue = (
             if (!lazy) return false;
             item = lazy.value;
           }
-          if (!isEditorJsonValue(item, nextSeen, depth + 1)) return false;
+          if (!isEditorJsonValue(item, nextSeen, depth + 1, nextValidated)) {
+            return false;
+          }
           if (
             allOwned &&
             item !== null &&
@@ -254,6 +274,7 @@ export const isEditorJsonValue = (
           }
         }
         if (allOwned) ownJsonValue(value);
+        nextValidated.add(value);
 
         return true;
       } finally {
@@ -378,7 +399,6 @@ export const textPropertiesEqual = (left: Text, right: Text) => {
  *
  * @internal
  */
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const UNIQUE_OWNED_LISTS = new WeakSet<object>();
 
 export const isUniqueOwnedList = (value: unknown): boolean =>
@@ -431,38 +451,26 @@ export const snapshotEditorJsonValue = <T>(
           if (Array.isArray(input)) {
             if (!isArrayPrototype(Object.getPrototypeOf(input))) invalid();
             const len = input.length;
+            const keys = Reflect.ownKeys(input);
+
+            if (
+              keys.length !== len + 1 ||
+              (keys[len] !== 'length' && !keys.includes('length'))
+            ) {
+              invalid();
+            }
             const out = new Array<unknown>(len);
 
-            if (IS_PRODUCTION) {
-              for (let index = 0; index < len; index += 1) {
-                const item = input[index];
-
-                if (item === undefined) invalid();
-                out[index] = clone(item, nextSeen, depth + 1);
-              }
-            } else {
-              const keys = Reflect.ownKeys(input);
+            for (let index = 0; index < len; index += 1) {
+              const descriptor = Object.getOwnPropertyDescriptor(input, index);
 
               if (
-                keys.length !== len + 1 ||
-                (keys[len] !== 'length' && !keys.includes('length'))
+                !descriptor?.enumerable ||
+                !Object.hasOwn(descriptor, 'value')
               ) {
                 invalid();
               }
-              for (let index = 0; index < len; index += 1) {
-                const descriptor = Object.getOwnPropertyDescriptor(
-                  input,
-                  index
-                );
-
-                if (
-                  !descriptor?.enumerable ||
-                  !Object.hasOwn(descriptor, 'value')
-                ) {
-                  invalid();
-                }
-                out[index] = clone(descriptor.value, nextSeen, depth + 1);
-              }
+              out[index] = clone(descriptor.value, nextSeen, depth + 1);
             }
 
             const result = freezeOwnedJsonValue(out);
@@ -477,34 +485,6 @@ export const snapshotEditorJsonValue = <T>(
           if (!isObjectPrototype(proto)) invalid();
           const out: Record<string, unknown> = {};
           const lazyFields = LAZY_JSON_FIELDS.get(input);
-
-          if (
-            IS_PRODUCTION &&
-            proto === Object.prototype &&
-            !lazyFields &&
-            !lazyRootOf(input, 'children')
-          ) {
-            const record = input as Record<string, unknown>;
-
-            for (const key in record) {
-              if (!Object.hasOwn(record, key)) continue;
-              const cloned = clone(record[key], nextSeen, depth + 1);
-
-              if (key === '__proto__') {
-                Object.defineProperty(out, key, {
-                  configurable: true,
-                  enumerable: true,
-                  value: cloned,
-                  writable: true,
-                });
-              } else {
-                out[key] = cloned;
-              }
-            }
-
-            return freezeOwnedJsonValue(out);
-          }
-
           const keys = Reflect.ownKeys(input);
 
           for (const key of keys) {
@@ -592,6 +572,7 @@ export const normalizeEditorValuePersistence = <
   for (const [savedVersion, decode] of Object.entries(legacyDecoders ?? {})) {
     const version = Number(savedVersion);
     if (
+      String(version) !== savedVersion ||
       !Number.isSafeInteger(version) ||
       version < 1 ||
       version >= persistence.version ||

@@ -387,11 +387,9 @@ export const ownJsonValue = (value: object) => {
   OWNED_JSON_VALUES.add(value);
 };
 
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
-
 /** Register a detached immutable value whose JSON reads are stable. */
 export const freezeOwnedJsonValue = <T extends object>(value: T): T => {
-  if (!IS_PRODUCTION) Object.freeze(value);
+  Object.freeze(value);
   OWNED_JSON_VALUES.add(value);
 
   return value;

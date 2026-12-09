@@ -3,7 +3,8 @@ import { ElementApi } from '../interfaces/element';
 import type { EditorLens, EditorLensTextMask } from '../interfaces/lens';
 import type { Descendant } from '../interfaces/node';
 import { TextApi } from '../interfaces/text';
-import { attachLensSensitivity, defineLens } from './lens';
+import { attachLensSensitivity } from './lens';
+import { defineLens } from './lens-bootstrap';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
   DEFAULT_SENSITIVITY_PROPERTY,

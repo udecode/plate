@@ -4,6 +4,7 @@ import {
   pushTelemetrySuppression,
   TELEMETRY_WORK_COUNTER_INDEX,
 } from '../telemetry/internal';
+import { IS_PRODUCTION } from './is-production';
 
 /**
  * The work core does, so a test can check that a key's work follows the edit
@@ -380,8 +381,6 @@ export const coreWork: CoreWork = {
   v4RebaseIndexedNodes: 0,
   v4PointMapIndexedNodes: 0,
 };
-
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const CORE_WORK_TO_TELEMETRY_INDEX: Partial<Record<keyof CoreWork, number>> = {
   allocatedNodes: TELEMETRY_WORK_COUNTER_INDEX.allocatedNodes,

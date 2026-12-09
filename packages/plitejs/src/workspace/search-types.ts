@@ -1,5 +1,5 @@
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
-import { composeLenses } from '../core/lens';
+import { composeLenses } from '../core/lens-bootstrap';
 import type {
   Editor,
   EditorLens,

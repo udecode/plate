@@ -1,5 +1,6 @@
+import { IS_PRODUCTION } from './is-production';
+
 const DEFAULT_IMMUTABLE_MESSAGE = 'Compiled editor schemas are immutable.';
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 export const freezeInternal = <T extends object>(value: T): T =>
   IS_PRODUCTION ? value : Object.freeze(value);

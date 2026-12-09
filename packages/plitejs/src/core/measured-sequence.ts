@@ -204,6 +204,27 @@ const mergeSmall = <T extends Measured>(
   }
 };
 
+const spliceArray = <T>(
+  items: readonly T[],
+  index: number,
+  deleteCount: number,
+  inserted: readonly T[]
+): T[] => {
+  const tailStart = index + deleteCount;
+  const tailLen = items.length - tailStart;
+  const next = new Array<T>(index + inserted.length + tailLen);
+
+  for (let i = 0; i < index; i += 1) next[i] = getDefined(items[i]);
+  for (let i = 0; i < inserted.length; i += 1) {
+    next[index + i] = getDefined(inserted[i]);
+  }
+  for (let i = 0; i < tailLen; i += 1) {
+    next[index + inserted.length + i] = getDefined(items[tailStart + i]);
+  }
+
+  return next;
+};
+
 const spliceNode = <T extends Measured>(
   node: SequenceNode<T>,
   index: number,
@@ -211,9 +232,13 @@ const spliceNode = <T extends Measured>(
   inserted: readonly T[]
 ): Array<SequenceNode<T>> => {
   if (!isBranch(node)) {
-    const items = used(node.items, node.size);
+    const items = spliceArray(
+      used(node.items, node.size),
+      index,
+      deleteCount,
+      inserted
+    );
 
-    items.splice(index, deleteCount, ...inserted);
     countCopiedSlots(inserted.length);
 
     return items.length === 0 ? [] : leavesOf(items);
@@ -612,11 +637,9 @@ export class MeasuredSequence<T extends Measured> {
 
     refuseOver(size);
     if (this.height === 1 || size <= WIDTH) {
-      const items = this.toArray();
-
-      items.splice(index, deleteCount, ...inserted);
-
-      return MeasuredSequence.from(items);
+      return MeasuredSequence.from(
+        spliceArray(this.toArray(), index, deleteCount, inserted)
+      );
     }
     const nodes = spliceNode(this.root, index, deleteCount, inserted);
 

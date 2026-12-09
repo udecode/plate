@@ -4,6 +4,7 @@ import type {
   SnapshotIndex,
   TopLevelRuntimeRange,
 } from '../../interfaces/editor';
+import { IS_PRODUCTION } from '../is-production';
 import type { DocumentIndex, IndexedNodeRange } from './document-index';
 import { jsonEqual } from './json';
 import type { RootChange } from './root-change';
@@ -14,8 +15,6 @@ import {
   pathKey,
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
-
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
 const TRUSTED_ROOT_CLASSIFICATIONS =
   new WeakSet<DocumentChangeRootClassification>();
@@ -300,13 +299,18 @@ const getDocumentRangePaths = (
 const getTopLevelRange = (
   paths: ReadonlyArray<readonly number[]>
 ): TopLevelRuntimeRange | null => {
-  const indices = paths.flatMap((path) =>
-    path[0] === undefined ? [] : [path[0]]
-  );
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
 
-  return indices.length === 0
-    ? null
-    : Object.freeze([Math.min(...indices), Math.max(...indices)]);
+  for (const path of paths) {
+    const first = path[0];
+
+    if (first === undefined) continue;
+    if (first < min) min = first;
+    if (first > max) max = first;
+  }
+
+  return min <= max ? Object.freeze([min, max]) : null;
 };
 
 /**

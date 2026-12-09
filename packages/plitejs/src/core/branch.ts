@@ -67,6 +67,10 @@ import {
   V4_RECORD_META_SET,
   V4_REGISTER_SET,
 } from './change/v4/types';
+import {
+  areProjectedDocsEqual,
+  diffProjectedDocuments,
+} from './document-equality';
 import { isDocumentView } from './document-view-read';
 import { getEditorLifetime } from './editor-lifetime';
 import {
@@ -75,11 +79,7 @@ import {
   getEditorRuntimeOwner,
   hasEditorRuntime,
 } from './editor-runtime';
-import {
-  getLensRuntimeHost,
-  getViewLensSession,
-  isEditorLensView,
-} from './lens-host';
+import { getViewLensSession, isEditorLensView } from './lens-host';
 import { getEditorLifecycleErrorSink } from './lifecycle-error';
 import {
   type BranchCommitNode,
@@ -961,14 +961,14 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           const currentProjectedParent =
             sourceLensSession.projectCurrent('stored').document;
 
-          parentChanged = !getLensRuntimeHost().areProjectedDocsEqual(
+          parentChanged = !areProjectedDocsEqual(
             withLocalMeta(base, currentProjectedParent),
             currentProjectedParent
           );
         } else if (detached) {
           const currentParentDoc = getEditorDocumentValue(parentOwner);
 
-          parentChanged = !getLensRuntimeHost().areProjectedDocsEqual(
+          parentChanged = !areProjectedDocsEqual(
             withLocalMeta(base, currentParentDoc),
             currentParentDoc
           );
@@ -1137,13 +1137,10 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         : lineage.changes;
       const effectiveParentChanges: readonly DocumentChange[] =
         sourceLensSession
-          ? getLensRuntimeHost().areProjectedDocsEqual(
-              withLocalMeta(base, parentHead),
-              parentHead
-            )
+          ? areProjectedDocsEqual(withLocalMeta(base, parentHead), parentHead)
             ? []
             : [
-                getLensRuntimeHost().diffProjectedDocuments(
+                diffProjectedDocuments(
                   withLocalMeta(base, parentHead),
                   parentHead,
                   getCompiledEditorSchema(parentOwner)
@@ -1410,13 +1407,10 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           : lineage.changes;
 
         parentChanges = sourceLensSession
-          ? getLensRuntimeHost().areProjectedDocsEqual(
-              withLocalMeta(base, targetHead),
-              targetHead
-            )
+          ? areProjectedDocsEqual(withLocalMeta(base, targetHead), targetHead)
             ? []
             : [
-                getLensRuntimeHost().diffProjectedDocuments(
+                diffProjectedDocuments(
                   withLocalMeta(base, targetHead),
                   targetHead,
                   getCompiledEditorSchema(parentOwner)
@@ -1791,11 +1785,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           ).document
         : rawLandedDoc;
       const landedChange = sourceLensSession
-        ? getLensRuntimeHost().diffProjectedDocuments(
-            targetHead,
-            landedDoc,
-            compiled
-          )
+        ? diffProjectedDocuments(targetHead, landedDoc, compiled)
         : (published?.commit.changes ?? changeToApply);
       const reentrantWrites = reentrantDuringMerge;
 

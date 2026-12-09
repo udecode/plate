@@ -232,7 +232,7 @@ await runCase('single-selectionchange-transport', () => {
     options?: boolean | AddEventListenerOptions
   ) => {
     if (type === 'selectionchange') rawSelectionChangeAdds += 1;
-    return origDocAdd(type, listener, options);
+    origDocAdd(type, listener, options);
   }) as typeof domWindow.document.addEventListener;
 
   let subscribedNotify: (() => void) | null = null;
@@ -1616,7 +1616,20 @@ await runCase('tx-roots-fork-four-arm-selection-carry-and-lens-guard', () => {
   });
   const lensView = createEditorView(lensEditor, { lens: hideCardRootLens });
 
-  lensView.update((tx) => {
+  // Elements directly owning denied childRoots are hidden from the lens view,
+  // so both selecting the hidden host and forking its owned root fail closed.
+  assert.throws(
+    () => {
+      lensView.update((tx) => {
+        tx.selection.set(SelectionApi.nodes([[0]], { mode: 'block' }));
+      });
+    },
+    (error: unknown) =>
+      error instanceof EditorLensError && error.code === 'hidden-target',
+    'Lens must hide elements directly owning a denied childRoot'
+  );
+
+  lensEditor.update((tx) => {
     tx.selection.set(SelectionApi.nodes([[0]], { mode: 'block' }));
   });
 
@@ -1628,7 +1641,7 @@ await runCase('tx-roots-fork-four-arm-selection-carry-and-lens-guard', () => {
     },
     (error: unknown) =>
       error instanceof EditorLensError && error.code === 'hidden-target',
-    'Lens tx.roots.fork with omitted `at` under NodeSelection must reject hidden owned root'
+    'Lens tx.roots.fork with omitted `at` under canonical NodeSelection must reject hidden owned root'
   );
   assertReached('tx-roots-fork-four-arm-selection-carry-and-lens-guard', true);
   lensEditor.destroy();

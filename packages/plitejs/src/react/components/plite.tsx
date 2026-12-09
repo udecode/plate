@@ -33,7 +33,7 @@ import {
 import { isRootSelectionChanged } from '../../core/commit';
 import { isDocumentView } from '../../core/document-view-read';
 import { startOwnedEditor } from '../../core/editor-owner';
-import { composeLenses } from '../../core/lens';
+import { composeLenses } from '../../core/lens-bootstrap';
 import { getEditorViewLens } from '../../core/lens-host';
 import { runEditorObserver } from '../../core/lifecycle-error';
 import {

@@ -5,11 +5,7 @@ import {
   defineLens as defineLensRaw,
 } from './lens';
 import { registerLensRuntimeHost } from './lens-host';
-import {
-  areProjectedDocsEqual,
-  diffProjectedDocuments,
-  LensSession,
-} from './lens-runtime';
+import { LensSession } from './lens-runtime';
 import { wrapLensTransaction } from './lens-transaction';
 
 let registered = false;
@@ -44,9 +40,7 @@ const ensureLensRuntimeHost = (): void => {
   if (registered) return;
   registered = true;
   registerLensRuntimeHost({
-    areProjectedDocsEqual,
     lensSessionOf,
-    diffProjectedDocuments,
     wrapLensTransaction,
   });
 };

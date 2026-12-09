@@ -21,7 +21,8 @@ import {
   fractionalKeyBetween,
   fractionalKeysBetween,
 } from '../core/fractional-index';
-import { composeLenses, defineLens, getInternalEditorLens } from '../core/lens';
+import { getInternalEditorLens } from '../core/lens';
+import { composeLenses, defineLens } from '../core/lens-bootstrap';
 import {
   liftLensChange,
   projectDocumentWithLens,

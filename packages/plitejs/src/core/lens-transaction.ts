@@ -50,6 +50,7 @@ import { EditorReadOnlyError } from './refusal';
 import { snapshotIndexOf } from './snapshot-index';
 import { readStateFieldFromDocumentValue } from './state-field-runtime';
 import { getLiveSelection, getLiveSelectionRoot } from './state-view';
+import { isIterableIterator, stepIteratorInFrame } from './view-read-policy';
 
 const EMPTY_LENS_FIELD_DOC: EditorDocumentValue = Object.freeze({
   children: Object.freeze([]),
@@ -207,10 +208,15 @@ export const wrapLensTransaction = <V extends Value>(
       const val = group[key];
 
       if (typeof val === 'function') {
-        out[key] = (...args: unknown[]) =>
-          runInLiveLensReadFrame(() =>
+        out[key] = (...args: unknown[]) => {
+          const result = runInLiveLensReadFrame(() =>
             (val as (...a: unknown[]) => unknown).apply(group, args)
           );
+
+          return isIterableIterator(result)
+            ? stepIteratorInFrame(result, runInLiveLensReadFrame)
+            : result;
+        };
       } else {
         out[key] = val;
       }
@@ -964,39 +970,43 @@ export const wrapLensTransaction = <V extends Value>(
         } else {
           const activeSelection = mapLiveSelectionForView(snap);
 
-          if (activeSelection) {
-            if (SelectionApi.isText(activeSelection)) {
-              const lifted = session.liftViewRange(
-                {
-                  anchor: activeSelection.anchor,
-                  focus: activeSelection.focus,
-                },
-                viewRoot,
-                snap
-              );
+          if (!activeSelection) {
+            throw new EditorLensError(
+              'hidden-target',
+              'Cannot fork a root without a visible selection target in this lens.'
+            );
+          }
+          if (SelectionApi.isText(activeSelection)) {
+            const lifted = session.liftViewRange(
+              {
+                anchor: activeSelection.anchor,
+                focus: activeSelection.focus,
+              },
+              viewRoot,
+              snap
+            );
 
-              canonicalTargetPath = lifted.range.anchor.path;
-            } else if (SelectionApi.isNode(activeSelection)) {
-              canonicalTargetPath = session.liftViewPath(
-                activeSelection.anchorPath,
-                'existing',
-                viewRoot,
-                snap
-              );
-            } else if (SelectionApi.isGrid(activeSelection)) {
-              canonicalTargetPath = session.liftViewPath(
-                activeSelection.anchorCellPath,
-                'existing',
-                viewRoot,
-                snap
-              );
-            } else if (SelectionApi.isMultiRange(activeSelection)) {
-              const primary =
-                activeSelection.ranges[activeSelection.primaryIndex];
-              const lifted = session.liftViewRange(primary, viewRoot, snap);
+            canonicalTargetPath = lifted.range.anchor.path;
+          } else if (SelectionApi.isNode(activeSelection)) {
+            canonicalTargetPath = session.liftViewPath(
+              activeSelection.anchorPath,
+              'existing',
+              viewRoot,
+              snap
+            );
+          } else if (SelectionApi.isGrid(activeSelection)) {
+            canonicalTargetPath = session.liftViewPath(
+              activeSelection.anchorCellPath,
+              'existing',
+              viewRoot,
+              snap
+            );
+          } else if (SelectionApi.isMultiRange(activeSelection)) {
+            const primary =
+              activeSelection.ranges[activeSelection.primaryIndex];
+            const lifted = session.liftViewRange(primary, viewRoot, snap);
 
-              canonicalTargetPath = lifted.range.anchor.path;
-            }
+            canonicalTargetPath = lifted.range.anchor.path;
           }
         }
 

@@ -1,6 +1,5 @@
 import type {
   AnyEditor as Editor,
-  EditorDocumentValue,
   EditorUpdateTransaction,
   RootKey,
   Value,
@@ -15,23 +14,12 @@ import {
   type Selection,
   SelectionApi,
 } from '../interfaces/selection';
-import type { DocumentChange } from './change/document-change';
 import type { LensSession } from './lens-runtime';
 import { toInternalRoot } from './public-root';
-import type { CompiledEditorSchema } from './schema-compiler';
 import { filterRecordSelectionIds } from './selection-helpers';
 
 export type LensRuntimeHost = Readonly<{
-  areProjectedDocsEqual: (
-    left: EditorDocumentValue,
-    right: EditorDocumentValue
-  ) => boolean;
   lensSessionOf: (owner: Editor, lens: EditorLens) => LensSession;
-  diffProjectedDocuments: (
-    beforeDoc: EditorDocumentValue,
-    afterDoc: EditorDocumentValue,
-    schema?: CompiledEditorSchema | null
-  ) => DocumentChange;
   wrapLensTransaction: <V extends Value>(
     owner: Editor,
     viewTx: EditorUpdateTransaction<V>,

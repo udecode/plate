@@ -21,7 +21,7 @@ import {
   getEditorRuntimeRoot,
   setEditorRuntime,
 } from '../core/editor-runtime';
-import { composeLenses } from '../core/lens';
+import { composeLenses } from '../core/lens-bootstrap';
 import { getOwnerStore, syncInternalConverge } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';

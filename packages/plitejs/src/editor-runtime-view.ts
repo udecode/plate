@@ -161,6 +161,7 @@ import {
   retainPresentation,
   type ViewPresentation,
 } from './core/view-presentation';
+import { stepIteratorInFrame } from './core/view-read-policy';
 import type { EditorBranchOptions } from './interfaces/branch';
 import type {
   AnyEditor as Editor,
@@ -863,22 +864,7 @@ const withRootGenerator = <T>(
         );
   const iterator = runStep(() => create()[Symbol.iterator]());
 
-  return (function* iterateViewRoot() {
-    let done = false;
-
-    try {
-      while (true) {
-        const result = runStep(() => iterator.next());
-        if (result.done) {
-          done = true;
-          return;
-        }
-        yield result.value;
-      }
-    } finally {
-      if (!done) runStep(() => iterator.return?.());
-    }
-  })();
+  return stepIteratorInFrame(iterator, runStep);
 };
 
 const VIEW_PAGE = Symbol('view page');

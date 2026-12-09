@@ -6009,20 +6009,19 @@ export class RootChange {
 
       if (localized) continue;
 
-      const topLevelRanges = current
-        .nodeRangesTouching(replacement.from, replacement.to)
-        .filter((entry) => entry.path.length === 1);
-      const firstTopLevelIndex = Math.min(
-        ...topLevelRanges.map((entry) => entry.path[0])
-      );
-      const lastTopLevelIndex = Math.max(
-        ...topLevelRanges.map((entry) => entry.path[0])
-      );
+      let firstTopLevelIndex = Number.POSITIVE_INFINITY;
+      let lastTopLevelIndex = Number.NEGATIVE_INFINITY;
+      for (const { path } of current.nodeRangesTouching(
+        replacement.from,
+        replacement.to
+      )) {
+        if (path.length === 1) {
+          firstTopLevelIndex = Math.min(firstTopLevelIndex, path[0]);
+          lastTopLevelIndex = Math.max(lastTopLevelIndex, path[0]);
+        }
+      }
 
-      if (
-        Number.isFinite(firstTopLevelIndex) &&
-        Number.isFinite(lastTopLevelIndex)
-      ) {
+      if (firstTopLevelIndex <= lastTopLevelIndex) {
         const firstRange = current.nodeRange([firstTopLevelIndex]);
         const lastRange = current.nodeRange([lastTopLevelIndex]);
 

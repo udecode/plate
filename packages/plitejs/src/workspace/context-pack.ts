@@ -12,7 +12,7 @@ import {
   type PackedContextItem,
   type TextQuoteNodesSchema,
 } from '../context';
-import { composeLenses } from '../core/lens';
+import { composeLenses } from '../core/lens-bootstrap';
 import { projectDocumentWithLens } from '../core/lens-change-project';
 import { createEditorViewRuntime } from '../editor-runtime-view';
 import type { AnyEditor, Descendant, EditorDocumentValue } from '../interfaces';
