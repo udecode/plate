@@ -269,34 +269,60 @@ const isDisallowedRemoteUrl = (
 const isMediaLikeElement = (node: Element): boolean =>
   MEDIA_ELEMENT_TYPES.has(node.type);
 
-const collectNestedRecordUrls = (
+const NESTED_MEDIA_URL_KEYS = new Set(['href', 'poster', 'src', 'url']);
+const STRUCTURED_MEDIA_URL_KEYS = new Set([
+  'action',
+  'formAction',
+  'poster',
+  'src',
+  'url',
+]);
+const MAX_STRUCTURED_MEDIA_SCAN_DEPTH = 24;
+
+const collectDisallowedObjectUrls = (
   value: unknown,
+  urlKeys: ReadonlySet<string>,
   allowRemoteMediaUrl: ((url: string) => boolean) | undefined,
   found: string[],
-  seen: Set<object>
+  seen: Set<object>,
+  maxDepth: number,
+  depth = 0
 ): void => {
   if (!value || typeof value !== 'object') return;
-  if (seen.has(value)) return;
+  if (depth > maxDepth || seen.has(value)) return;
   seen.add(value);
 
   if (Array.isArray(value)) {
     for (const item of value) {
-      collectNestedRecordUrls(item, allowRemoteMediaUrl, found, seen);
+      collectDisallowedObjectUrls(
+        item,
+        urlKeys,
+        allowRemoteMediaUrl,
+        found,
+        seen,
+        maxDepth,
+        depth + 1
+      );
     }
 
     return;
   }
 
   for (const [key, entry] of Object.entries(value)) {
-    if (
-      typeof entry === 'string' &&
-      (key === 'url' || key === 'src' || key === 'poster' || key === 'href')
-    ) {
+    if (typeof entry === 'string' && urlKeys.has(key)) {
       if (isDisallowedRemoteUrl(entry, allowRemoteMediaUrl)) {
         found.push(entry);
       }
     } else if (entry && typeof entry === 'object') {
-      collectNestedRecordUrls(entry, allowRemoteMediaUrl, found, seen);
+      collectDisallowedObjectUrls(
+        entry,
+        urlKeys,
+        allowRemoteMediaUrl,
+        found,
+        seen,
+        maxDepth,
+        depth + 1
+      );
     }
   }
 };
@@ -337,63 +363,19 @@ const getElementDisallowedMediaUrls = (
     for (const [key, value] of Object.entries(record)) {
       if (key === 'children' || key === 'type') continue;
       if (value && typeof value === 'object') {
-        collectNestedRecordUrls(value, allowRemoteMediaUrl, found, seen);
+        collectDisallowedObjectUrls(
+          value,
+          NESTED_MEDIA_URL_KEYS,
+          allowRemoteMediaUrl,
+          found,
+          seen,
+          Number.POSITIVE_INFINITY
+        );
       }
     }
   }
 
   return found;
-};
-
-const STRUCTURED_MEDIA_URL_KEYS = new Set([
-  'action',
-  'formAction',
-  'poster',
-  'src',
-  'url',
-]);
-const MAX_STRUCTURED_MEDIA_SCAN_DEPTH = 24;
-
-const collectStructuredBlockMediaUrls = (
-  value: unknown,
-  allowRemoteMediaUrl: ((url: string) => boolean) | undefined,
-  found: string[],
-  seen: Set<object>,
-  depth: number
-): void => {
-  if (!value || typeof value !== 'object') return;
-  if (depth > MAX_STRUCTURED_MEDIA_SCAN_DEPTH || seen.has(value)) return;
-  seen.add(value);
-
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      collectStructuredBlockMediaUrls(
-        item,
-        allowRemoteMediaUrl,
-        found,
-        seen,
-        depth + 1
-      );
-    }
-
-    return;
-  }
-
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === 'string' && STRUCTURED_MEDIA_URL_KEYS.has(key)) {
-      if (isDisallowedRemoteUrl(entry, allowRemoteMediaUrl)) {
-        found.push(entry);
-      }
-    } else if (entry && typeof entry === 'object') {
-      collectStructuredBlockMediaUrls(
-        entry,
-        allowRemoteMediaUrl,
-        found,
-        seen,
-        depth + 1
-      );
-    }
-  }
 };
 
 /**
@@ -409,12 +391,13 @@ export const findDisallowedRemoteMediaUrlsInStructuredBlock = (
 ): readonly string[] => {
   const found: string[] = [];
 
-  collectStructuredBlockMediaUrls(
+  collectDisallowedObjectUrls(
     props,
+    STRUCTURED_MEDIA_URL_KEYS,
     allowRemoteMediaUrl,
     found,
     new Set<object>(),
-    0
+    MAX_STRUCTURED_MEDIA_SCAN_DEPTH
   );
 
   return found;

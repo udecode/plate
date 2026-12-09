@@ -1,4 +1,5 @@
 import { type Descendant, ElementApi, TextApi } from '../../core';
+import { diffTokenSequences } from './aiOutputLanding.internal';
 
 /** One coalesced diff span returned by `computeAIDraftDiff`. */
 export type AIDiffSegment = Readonly<{
@@ -100,22 +101,6 @@ const tokenize = (text: string): string[] => {
   return text.match(/\n|[ \t\r\f\v]+|[^\s]+/g) ?? [];
 };
 
-const pushSegment = (
-  segments: Array<{ kind: AIDiffSegment['kind']; text: string }>,
-  kind: AIDiffSegment['kind'],
-  text: string
-) => {
-  if (text.length === 0) return;
-
-  const last = segments.at(-1);
-
-  if (last && last.kind === kind) {
-    last.text += text;
-  } else {
-    segments.push({ kind, text });
-  }
-};
-
 /**
  * Compute a pure, bounded word-and-whitespace-preserving diff between original
  * content and streaming or completed AI draft content. Emits zero editor
@@ -166,102 +151,15 @@ export const computeAIDraftDiff = (
     options?.maxTokens !== undefined && options.maxTokens > 0
       ? Math.floor(options.maxTokens)
       : DEFAULT_MAX_TOKENS;
-
-  const beforeTokens = tokenize(beforeText);
-  const afterTokens = tokenize(afterText);
-
-  let prefixLen = 0;
-
-  while (
-    prefixLen < beforeTokens.length &&
-    prefixLen < afterTokens.length &&
-    beforeTokens[prefixLen] === afterTokens[prefixLen]
-  ) {
-    prefixLen += 1;
-  }
-
-  let beforeEnd = beforeTokens.length;
-  let afterEnd = afterTokens.length;
-
-  while (
-    beforeEnd > prefixLen &&
-    afterEnd > prefixLen &&
-    beforeTokens[beforeEnd - 1] === afterTokens[afterEnd - 1]
-  ) {
-    beforeEnd -= 1;
-    afterEnd -= 1;
-  }
-
-  const segments: Array<{ kind: AIDiffSegment['kind']; text: string }> = [];
-
-  if (prefixLen > 0) {
-    pushSegment(segments, 'equal', beforeTokens.slice(0, prefixLen).join(''));
-  }
-
-  const midBefore = beforeTokens.slice(prefixLen, beforeEnd);
-  const midAfter = afterTokens.slice(prefixLen, afterEnd);
-  const maxCells = maxTokens * maxTokens;
-  let truncated = false;
-
-  if (midBefore.length === 0) {
-    pushSegment(segments, 'insert', midAfter.join(''));
-  } else if (midAfter.length === 0) {
-    pushSegment(segments, 'delete', midBefore.join(''));
-  } else if ((midBefore.length + 1) * (midAfter.length + 1) > maxCells) {
-    truncated = true;
-    pushSegment(segments, 'delete', midBefore.join(''));
-    pushSegment(segments, 'insert', midAfter.join(''));
-  } else {
-    const rows = midBefore.length + 1;
-    const cols = midAfter.length + 1;
-    const lengths = new Uint32Array(rows * cols);
-
-    for (let i = midBefore.length - 1; i >= 0; i -= 1) {
-      const b = midBefore[i];
-
-      for (let j = midAfter.length - 1; j >= 0; j -= 1) {
-        lengths[i * cols + j] =
-          b === midAfter[j]
-            ? (lengths[(i + 1) * cols + j + 1] ?? 0) + 1
-            : Math.max(
-                lengths[(i + 1) * cols + j] ?? 0,
-                lengths[i * cols + j + 1] ?? 0
-              );
-      }
-    }
-
-    let i = 0;
-    let j = 0;
-
-    while (i < midBefore.length || j < midAfter.length) {
-      const b = midBefore[i];
-      const a = midAfter[j];
-
-      if (i < midBefore.length && j < midAfter.length && b === a) {
-        pushSegment(segments, 'equal', b);
-        i += 1;
-        j += 1;
-      } else if (
-        i < midBefore.length &&
-        (j === midAfter.length ||
-          (lengths[(i + 1) * cols + j] ?? 0) >=
-            (lengths[i * cols + j + 1] ?? 0))
-      ) {
-        pushSegment(segments, 'delete', b);
-        i += 1;
-      } else {
-        pushSegment(segments, 'insert', a);
-        j += 1;
-      }
-    }
-  }
-
-  if (beforeEnd < beforeTokens.length) {
-    pushSegment(segments, 'equal', beforeTokens.slice(beforeEnd).join(''));
-  }
-
+  const { chunks, truncated } = diffTokenSequences(
+    tokenize(beforeText),
+    tokenize(afterText),
+    maxTokens * maxTokens
+  );
   const frozenSegments = Object.freeze(
-    segments.map((segment) => Object.freeze({ ...segment }))
+    chunks.map((chunk) =>
+      Object.freeze({ kind: chunk.kind, text: chunk.items.join('') })
+    )
   );
 
   return Object.freeze({

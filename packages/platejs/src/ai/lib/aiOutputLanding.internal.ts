@@ -22,6 +22,112 @@ import {
   isListItem,
 } from '../../features/list/lib/listIndex.internal';
 
+type TokenDiffChunk = {
+  items: string[];
+  kind: 'delete' | 'equal' | 'insert';
+};
+
+export const diffTokenSequences = (
+  before: readonly string[],
+  after: readonly string[],
+  maxCells: number
+): Readonly<{ chunks: TokenDiffChunk[]; truncated: boolean }> => {
+  const chunks: TokenDiffChunk[] = [];
+  const append = (kind: TokenDiffChunk['kind'], item: string) => {
+    const previous = chunks.at(-1);
+
+    if (previous?.kind === kind) previous.items.push(item);
+    else chunks.push({ items: [item], kind });
+  };
+
+  let prefixLen = 0;
+
+  while (
+    prefixLen < before.length &&
+    prefixLen < after.length &&
+    before[prefixLen] === after[prefixLen]
+  ) {
+    prefixLen += 1;
+  }
+
+  let beforeEnd = before.length;
+  let afterEnd = after.length;
+
+  while (
+    beforeEnd > prefixLen &&
+    afterEnd > prefixLen &&
+    before[beforeEnd - 1] === after[afterEnd - 1]
+  ) {
+    beforeEnd -= 1;
+    afterEnd -= 1;
+  }
+
+  for (const item of before.slice(0, prefixLen)) append('equal', item);
+
+  const midBefore = before.slice(prefixLen, beforeEnd);
+  const midAfter = after.slice(prefixLen, afterEnd);
+  let truncated = false;
+
+  if (midBefore.length === 0) {
+    for (const item of midAfter) append('insert', item);
+  } else if (midAfter.length === 0) {
+    for (const item of midBefore) append('delete', item);
+  } else if ((midBefore.length + 1) * (midAfter.length + 1) > maxCells) {
+    truncated = true;
+    for (const item of midBefore) append('delete', item);
+    for (const item of midAfter) append('insert', item);
+  } else {
+    const rows = midBefore.length + 1;
+    const cols = midAfter.length + 1;
+    const lengths = new Uint32Array(rows * cols);
+
+    for (let i = midBefore.length - 1; i >= 0; i -= 1) {
+      const b = midBefore[i];
+
+      for (let j = midAfter.length - 1; j >= 0; j -= 1) {
+        lengths[i * cols + j] =
+          b === midAfter[j]
+            ? (lengths[(i + 1) * cols + j + 1] ?? 0) + 1
+            : Math.max(
+                lengths[(i + 1) * cols + j] ?? 0,
+                lengths[i * cols + j + 1] ?? 0
+              );
+      }
+    }
+
+    let i = 0;
+    let j = 0;
+
+    while (i < midBefore.length || j < midAfter.length) {
+      const b = midBefore[i];
+      const a = midAfter[j];
+
+      if (b !== undefined && a !== undefined && b === a) {
+        append('equal', b);
+        i += 1;
+        j += 1;
+      } else if (
+        b !== undefined &&
+        (j === midAfter.length ||
+          (lengths[(i + 1) * cols + j] ?? 0) >=
+            (lengths[i * cols + j + 1] ?? 0))
+      ) {
+        append('delete', b);
+        i += 1;
+      } else if (a !== undefined) {
+        append('insert', a);
+        j += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  for (const item of before.slice(beforeEnd)) append('equal', item);
+
+  return { chunks, truncated };
+};
+
 const hasListItems = (nodes: readonly Descendant[]): boolean =>
   nodes.some(
     (node) =>
@@ -91,130 +197,8 @@ export const fillEmptyListItem = (
 
 const ALIGN_CELL_LIMIT = 1_000_000;
 
-type SequenceChunk = {
-  items: string[];
-  kind: 'delete' | 'equal' | 'insert';
-};
-
-const diffSequences = (before: readonly string[], after: readonly string[]) => {
-  const chunks: SequenceChunk[] = [];
-  const append = (kind: SequenceChunk['kind'], item: string) => {
-    const previous = chunks.at(-1);
-
-    if (previous?.kind === kind) previous.items.push(item);
-    else chunks.push({ items: [item], kind });
-  };
-  const isSubsequence = (
-    source: readonly string[],
-    target: readonly string[]
-  ) => {
-    let sourceIndex = 0;
-
-    for (const item of target) {
-      if (source[sourceIndex] === item) sourceIndex += 1;
-    }
-
-    return sourceIndex === source.length;
-  };
-
-  if (isSubsequence(before, after)) {
-    let beforeIndex = 0;
-
-    for (const item of after) {
-      if (before[beforeIndex] === item) {
-        append('equal', item);
-        beforeIndex += 1;
-      } else {
-        append('insert', item);
-      }
-    }
-
-    return chunks;
-  }
-  if (isSubsequence(after, before)) {
-    let afterIndex = 0;
-
-    for (const item of before) {
-      if (after[afterIndex] === item) {
-        append('equal', item);
-        afterIndex += 1;
-      } else {
-        append('delete', item);
-      }
-    }
-
-    return chunks;
-  }
-  if ((before.length + 1) * (after.length + 1) <= ALIGN_CELL_LIMIT) {
-    const lengths = Array.from(
-      { length: before.length + 1 },
-      () => new Uint32Array(after.length + 1)
-    );
-
-    for (let left = before.length - 1; left >= 0; left -= 1) {
-      for (let right = after.length - 1; right >= 0; right -= 1) {
-        lengths[left][right] =
-          before[left] === after[right]
-            ? lengths[left + 1][right + 1] + 1
-            : Math.max(lengths[left + 1][right], lengths[left][right + 1]);
-      }
-    }
-
-    let left = 0;
-    let right = 0;
-
-    while (left < before.length && right < after.length) {
-      if (before[left] === after[right]) {
-        append('equal', before[left]);
-        left += 1;
-        right += 1;
-      } else if (lengths[left + 1][right] >= lengths[left][right + 1]) {
-        append('delete', before[left]);
-        left += 1;
-      } else {
-        append('insert', after[right]);
-        right += 1;
-      }
-    }
-    for (; left < before.length; left += 1) append('delete', before[left]);
-    for (; right < after.length; right += 1) append('insert', after[right]);
-
-    return chunks;
-  }
-
-  let prefix = 0;
-
-  while (
-    prefix < before.length &&
-    prefix < after.length &&
-    before[prefix] === after[prefix]
-  ) {
-    prefix += 1;
-  }
-
-  let suffix = 0;
-
-  while (
-    suffix < before.length - prefix &&
-    suffix < after.length - prefix &&
-    before.at(-suffix - 1) === after.at(-suffix - 1)
-  ) {
-    suffix += 1;
-  }
-
-  for (const item of before.slice(0, prefix)) append('equal', item);
-  for (const item of before.slice(prefix, before.length - suffix)) {
-    append('delete', item);
-  }
-  for (const item of after.slice(prefix, after.length - suffix)) {
-    append('insert', item);
-  }
-  for (const item of before.slice(before.length - suffix)) {
-    append('equal', item);
-  }
-
-  return chunks;
-};
+const diffSequences = (before: readonly string[], after: readonly string[]) =>
+  diffTokenSequences(before, after, ALIGN_CELL_LIMIT).chunks;
 
 // Words, whitespace runs and single other characters, so a rewrite proposes
 // whole-word replacements instead of letters interleaved from two words.
