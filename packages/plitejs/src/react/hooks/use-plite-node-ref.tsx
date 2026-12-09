@@ -33,6 +33,7 @@ import {
   type Editor,
   getNodeKey as editorGetNodeKey,
   getPathByNodeKey as editorGetPathByNodeKey,
+  getSnapshot as editorGetSnapshot,
   hasPath as editorHasPath,
   getEditorRuntime,
   getNodeKeyDOMValue,
@@ -533,6 +534,23 @@ export const syncChangedTextToDOM = <V extends Value>(
   return result();
 };
 
+const readSnapshotDescendantAtPath = (
+  snapshot: { readonly children: readonly unknown[] },
+  path: readonly number[]
+): Descendant | undefined => {
+  let cursor: unknown = snapshot;
+
+  for (const index of path) {
+    const children = (cursor as { readonly children?: readonly unknown[] })
+      ?.children;
+
+    if (!children) return undefined;
+    cursor = children[index];
+  }
+
+  return cursor && NodeApi.isDescendant(cursor) ? cursor : undefined;
+};
+
 const bindPliteNodeElement = ({
   editor,
   node,
@@ -546,9 +564,13 @@ const bindPliteNodeElement = ({
   providedPath?: Path | null;
   nodeKey: NodeKey;
 }) => {
-  const path = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
+  if (node.nodeType !== Node.ELEMENT_NODE) {
+    return null;
+  }
+  const snapshot = editorGetSnapshot(editor);
+  const path = providedPath ?? snapshot.index.pathOf(nodeKey);
 
-  if (!path || node.nodeType !== Node.ELEMENT_NODE) {
+  if (!path) {
     return null;
   }
   const element = node as HTMLElement;
@@ -558,13 +580,7 @@ const bindPliteNodeElement = ({
   if (providedPath && providedEditorNode) {
     editorNode = providedEditorNode;
   } else {
-    const livePliteNode = editor.read((state) => {
-      const candidate = state.nodes.get(path)?.[0];
-
-      return candidate && NodeApi.isDescendant(candidate)
-        ? candidate
-        : undefined;
-    });
+    const livePliteNode = readSnapshotDescendantAtPath(snapshot, path);
 
     editorNode =
       providedEditorNode === livePliteNode ? providedEditorNode : livePliteNode;
@@ -1018,17 +1034,14 @@ const syncPliteNodeRefStateAfterRender = (
   ) {
     // Update node weak-maps in place without removing/re-adding DOM attributes
     // or wiping applied NodeDecorations when the same element host re-renders.
-    const livePath = providedPath ?? editorGetPathByNodeKey(editor, nodeKey);
+    const snapshot = providedEditorNode ? null : editorGetSnapshot(editor);
+    const livePath = providedEditorNode
+      ? null
+      : (providedPath ?? snapshot?.index.pathOf(nodeKey) ?? null);
     const nextNode =
       providedEditorNode ??
-      (livePath
-        ? editor.read((state) => {
-            const candidate = state.nodes.get(livePath)?.[0];
-
-            return candidate && NodeApi.isDescendant(candidate)
-              ? candidate
-              : null;
-          })
+      (snapshot && livePath
+        ? (readSnapshotDescendantAtPath(snapshot, livePath) ?? null)
         : null);
 
     if (nextNode) {

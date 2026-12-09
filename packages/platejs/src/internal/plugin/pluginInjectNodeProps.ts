@@ -112,6 +112,40 @@ const PLAIN_INJECT_PLUGIN_CONTEXT_CACHE = new WeakMap<
   Map<string, PlainInjectPluginContextEntry>
 >();
 
+const extendPluginContext = (
+  base: Record<string, unknown>,
+  defaults: Record<string, unknown> | undefined,
+  overrides: Record<string, unknown>
+): Record<string, unknown> => {
+  const result = Object.create(base) as Record<string, unknown>;
+
+  if (defaults) {
+    for (const key in defaults) {
+      if (Object.hasOwn(defaults, key) && !(key in base)) {
+        Object.defineProperty(result, key, {
+          configurable: true,
+          enumerable: true,
+          value: defaults[key],
+          writable: true,
+        });
+      }
+    }
+  }
+
+  for (const key in overrides) {
+    if (Object.hasOwn(overrides, key)) {
+      Object.defineProperty(result, key, {
+        configurable: true,
+        enumerable: true,
+        value: overrides[key],
+        writable: true,
+      });
+    }
+  }
+
+  return result;
+};
+
 const getPlainInjectPluginContext = (
   editor: Editor,
   pluginName: string
@@ -130,12 +164,10 @@ const getPlainInjectPluginContext = (
     return cached.context;
   }
 
-  const context = {
-    ...(createPluginContext(editor, pluginName) as unknown as Record<
-      string,
-      unknown
-    >),
-  };
+  const context = createPluginContext(editor, pluginName) as unknown as Record<
+    string,
+    unknown
+  >;
 
   byPlugin.set(pluginName, { context, runtime });
 
@@ -181,12 +213,11 @@ export const pluginInjectNodeProps = (
 
   if (hasQuery) {
     const queryResult = Reflect.apply(query, undefined, [
-      {
-        ...getPluginContext(),
+      extendPluginContext(getPluginContext(), undefined, {
         nodeKey,
         nodeProps,
         styleKey,
-      },
+      }),
     ]);
 
     if (!queryResult) return undefined;
@@ -199,12 +230,14 @@ export const pluginInjectNodeProps = (
   const hasTransformNodeValue = typeof transformNodeValue === 'function';
   const value = hasTransformNodeValue
     ? (Reflect.apply(transformNodeValue, undefined, [
-        {
-          ...nodeProps,
-          ...getPluginContext(),
-          nodeValue,
-          value: undefined,
-        },
+        extendPluginContext(
+          getPluginContext(),
+          nodeProps as unknown as Record<string, unknown>,
+          {
+            nodeValue,
+            value: undefined,
+          }
+        ),
       ]) ?? nodeValue)
     : nodeValue;
 
@@ -220,13 +253,15 @@ export const pluginInjectNodeProps = (
   if (hasTransformProps) {
     newProps =
       Reflect.apply(transformProps, undefined, [
-        {
-          ...nodeProps,
-          ...getPluginContext(),
-          nodeValue,
-          props: newProps,
-          value,
-        },
+        extendPluginContext(
+          getPluginContext(),
+          nodeProps as unknown as Record<string, unknown>,
+          {
+            nodeValue,
+            props: newProps,
+            value,
+          }
+        ),
       ]) ?? newProps;
     if ('style' in newProps && newProps.style !== undefined) {
       if (

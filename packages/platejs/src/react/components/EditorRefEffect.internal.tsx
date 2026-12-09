@@ -40,10 +40,16 @@ function ViewElementAttributesHookProgram({
 }) {
   const editor = useEditor();
   const view = useEditorContext();
-  const entries = useViewElementAttributes({
-    ...createPluginContext(editor, plugin),
-    view,
-  });
+  const entries = useViewElementAttributes(
+    Object.create(createPluginContext(editor, plugin), {
+      view: {
+        configurable: true,
+        enumerable: true,
+        value: view,
+        writable: true,
+      },
+    })
+  );
 
   usePublishPlateRenderedAttributes(plugin.name, sourceOrder, entries);
 

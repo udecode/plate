@@ -6,7 +6,9 @@ import type {
 import type { IndexSchemaView } from '../interfaces/index-engine';
 import {
   type EditorRuntimeCarrier,
+  type EditorRuntimeSlot,
   getEditorRuntimeOwner,
+  getEditorRuntimeSlot,
 } from './editor-runtime';
 
 export type LensIndexHost = Readonly<{
@@ -97,21 +99,66 @@ type ActiveScopeStackEntry = {
 
 const ACTIVE_SCOPE_STACK = new WeakMap<Editor, ActiveScopeStackEntry[]>();
 
+const resolveOwnerSlot = (
+  editor: EditorRuntimeCarrier
+): EditorRuntimeSlot | undefined =>
+  getEditorRuntimeSlot(editor)?.ownerSlot ??
+  getEditorRuntimeSlot(getEditorRuntimeOwner(editor));
+
+const readActiveScopeStack = (
+  editor: EditorRuntimeCarrier
+): ActiveScopeStackEntry[] | undefined => {
+  const ownerSlot = resolveOwnerSlot(editor);
+
+  if (ownerSlot) {
+    return ownerSlot.activeScopeStack as ActiveScopeStackEntry[] | undefined;
+  }
+
+  return ACTIVE_SCOPE_STACK.get(getEditorRuntimeOwner(editor));
+};
+
+const getOrCreateActiveScopeStack = (
+  editor: EditorRuntimeCarrier
+): ActiveScopeStackEntry[] => {
+  const ownerSlot = resolveOwnerSlot(editor);
+
+  if (ownerSlot) {
+    let stack = ownerSlot.activeScopeStack as
+      | ActiveScopeStackEntry[]
+      | undefined;
+
+    if (!stack) {
+      stack = [];
+      ownerSlot.activeScopeStack = stack;
+    }
+
+    return stack;
+  }
+
+  const owner = getEditorRuntimeOwner(editor);
+  let stack = ACTIVE_SCOPE_STACK.get(owner);
+
+  if (!stack) {
+    stack = [];
+    ACTIVE_SCOPE_STACK.set(owner, stack);
+  }
+
+  return stack;
+};
+
 /** Read the innermost dynamic scope frame active on `editor`'s runtime owner. */
 export const getActiveScopeFrame = (
   editor: EditorRuntimeCarrier
 ): ActiveScopeFrame =>
-  ACTIVE_SCOPE_STACK.get(getEditorRuntimeOwner(editor))?.at(-1)?.frame ??
-  EMPTY_ACTIVE_SCOPE_FRAME;
+  readActiveScopeStack(editor)?.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
 
 /** Push a derived dynamic scope frame and return a LIFO restore callback. */
 export const pushActiveScopeFrame = (
   editor: EditorRuntimeCarrier,
   patch: Partial<ActiveScopeFrame>
 ): (() => void) => {
-  const owner = getEditorRuntimeOwner(editor);
-  let stack = ACTIVE_SCOPE_STACK.get(owner);
-  const previous = stack?.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
+  const stack = getOrCreateActiveScopeStack(editor);
+  const previous = stack.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
   const entry: ActiveScopeStackEntry = {
     frame: {
       ...previous,
@@ -120,31 +167,24 @@ export const pushActiveScopeFrame = (
     patch,
   };
 
-  if (stack) {
-    stack.push(entry);
-  } else {
-    stack = [entry];
-    ACTIVE_SCOPE_STACK.set(owner, stack);
-  }
+  stack.push(entry);
 
   let restored = false;
 
   return () => {
     if (restored) return;
     restored = true;
-    const currentStack = ACTIVE_SCOPE_STACK.get(owner);
 
-    if (!currentStack) return;
-    if (currentStack.at(-1) === entry) {
-      currentStack.pop();
+    if (stack.at(-1) === entry) {
+      stack.pop();
     } else {
-      const index = currentStack.lastIndexOf(entry);
+      const index = stack.lastIndexOf(entry);
 
       if (index !== -1) {
-        currentStack.splice(index, 1);
-        for (let i = index; i < currentStack.length; i += 1) {
-          const base = currentStack[i - 1]?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
-          const current = currentStack[i];
+        stack.splice(index, 1);
+        for (let i = index; i < stack.length; i += 1) {
+          const base = stack[i - 1]?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
+          const current = stack[i];
 
           if (!current) continue;
           current.frame = {
@@ -163,8 +203,7 @@ export const withActiveScopeFrame = <T>(
   patch: Partial<ActiveScopeFrame>,
   fn: () => T
 ): T => {
-  const owner = getEditorRuntimeOwner(editor);
-  const stack = ACTIVE_SCOPE_STACK.get(owner);
+  const stack = readActiveScopeStack(editor);
   const previous = stack?.at(-1)?.frame ?? EMPTY_ACTIVE_SCOPE_FRAME;
   let changed = false;
 

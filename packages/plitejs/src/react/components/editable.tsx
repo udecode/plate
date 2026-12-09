@@ -462,7 +462,7 @@ export const EditableDOMRoot = (
   const supportsBeforeInput = useSyncExternalStore(
     runtime.subscribeHostFacts,
     () => runtime.supportsBeforeInput,
-    () => false
+    () => true
   );
   const hydrated = useHydrated();
   const replacementInputFeaturesAllowed = !hydrated || supportsBeforeInput;

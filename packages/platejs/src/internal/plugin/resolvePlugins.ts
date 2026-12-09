@@ -20,12 +20,14 @@ import {
   setLazyPluginStore,
   snapshotPluginState,
 } from './pluginStore';
+import { isStaticResolvedPlugin } from './resolvePlugin';
 import {
   isStaticResolvedPluginList,
   resolveAndSortPlugins,
 } from './resolvePluginGraph';
 
 const SNAPSHOTTED_STATIC_PLUGIN_LISTS = new WeakSet<object>();
+const SNAPSHOTTED_STATIC_PLUGINS = new WeakSet<AnyBasePlugin>();
 
 export {
   collectPlatePluginSourceCandidates,
@@ -117,7 +119,16 @@ export const resolvePlugins = (
     const snapshotState = createPluginStateSnapshot();
 
     resolvedPlugins.forEach((plugin) => {
+      if (
+        isStaticResolvedPlugin(plugin) &&
+        SNAPSHOTTED_STATIC_PLUGINS.has(plugin)
+      ) {
+        return;
+      }
       plugin.initialState = snapshotState(plugin.initialState);
+      if (isStaticResolvedPlugin(plugin)) {
+        SNAPSHOTTED_STATIC_PLUGINS.add(plugin);
+      }
     });
     if (isStaticResolvedPluginList(resolvedPlugins)) {
       SNAPSHOTTED_STATIC_PLUGIN_LISTS.add(resolvedPlugins);

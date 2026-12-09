@@ -27,7 +27,10 @@ import {
 import { subscribePublishedCommits } from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { assertEditorNotDestroyed } from '../../core/editor-lifetime';
-import type { ViewPolicyTarget } from '../../core/editor-runtime';
+import {
+  EDITOR_RUNTIME_SLOT,
+  type ViewPolicyTarget,
+} from '../../core/editor-runtime';
 import {
   releaseEditorViewLifetime,
   runCleanupsLifo,
@@ -503,6 +506,8 @@ export const createReactRuntimeViewEditor = <
     plugin: _plugin,
     ...descriptors
   } = Object.getOwnPropertyDescriptors(view);
+
+  Reflect.deleteProperty(descriptors, EDITOR_RUNTIME_SLOT);
   const editor = Object.create(Object.getPrototypeOf(view)) as EditorView<
     V,
     TPlugins

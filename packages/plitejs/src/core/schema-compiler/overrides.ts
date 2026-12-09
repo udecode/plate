@@ -611,8 +611,10 @@ export const getEditorSchemaDeclarationKey = (
       contribution: getSchemaContributionDeclarationKey(contribution),
       pluginName,
     }))
-    .sort((left, right) =>
-      JSON.stringify(left).localeCompare(JSON.stringify(right))
+    .sort(
+      (left, right) =>
+        left.contribution.localeCompare(right.contribution) ||
+        left.pluginName.localeCompare(right.pluginName)
     );
 
   return `schema-declaration:${hashSchemaIdentityString(

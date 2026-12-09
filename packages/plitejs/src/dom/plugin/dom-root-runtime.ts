@@ -2287,7 +2287,7 @@ export class DOMRootRuntime<TRoot extends HTMLElement = HTMLElement> {
   }
 
   get supportsBeforeInput() {
-    return this.facts?.beforeInput ?? false;
+    return this.facts?.beforeInput ?? true;
   }
 
   hasHostQuirk(quirk: DOMRootQuirk) {

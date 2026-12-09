@@ -3125,8 +3125,6 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
   const handleNativeBlockFlowFallback = React.useCallback(() => {
     setFallbackScope(nativeScope);
   }, [nativeScope]);
-  const [activeNativeMode, setActiveNativeMode] =
-    React.useState<boolean>(false);
   const supportsBlockFlowViewport =
     !viewportPlan ||
     viewportPlan.coordinateSpace === 'flow' ||
@@ -3150,6 +3148,9 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     supportsBlockFlowViewport &&
     rootBlockIndex.foldByStartKey.size === 0 &&
     !hasStructuralDecorations;
+  const [activeNativeMode, setActiveNativeMode] = React.useState<boolean>(
+    eligibleNativeBlockFlow
+  );
   const useNativeBlockFlow = hasActiveCompositionLease
     ? activeNativeMode && baseCanUseNativeBlockFlow && supportsBlockFlowViewport
     : eligibleNativeBlockFlow;

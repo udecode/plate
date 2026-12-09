@@ -43,6 +43,7 @@ import {
   createEditorUpdateApi,
 } from './core/editor-lifecycle-api';
 import {
+  EDITOR_RUNTIME_SLOT,
   type EditorRuntimeCarrier,
   type EditorRuntimeOwnerOf,
   getEditorRuntime,
@@ -3593,6 +3594,7 @@ export const createEditorViewRuntime = <
   };
 
   for (const key of Reflect.ownKeys(sourceEditor)) {
+    if (key === EDITOR_RUNTIME_SLOT) continue;
     const descriptor = Object.getOwnPropertyDescriptor(sourceEditor, key);
     if (descriptor && !Object.hasOwn(view, key)) {
       Object.defineProperty(view, key, descriptor);

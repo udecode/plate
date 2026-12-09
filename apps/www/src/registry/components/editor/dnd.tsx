@@ -2094,11 +2094,14 @@ function DndOverlayProvider({
 }) {
   const editor = useEditor();
   const inkDrawActive = useInkDrawActive(editor);
-  const hasTableCellSelection = useEditorSelector((innerEditor) => {
-    const dnd = innerEditor.plugin(BaseDndPlugin);
+  const hasTableCellSelection = useEditorSelector(
+    (innerEditor) => {
+      const dnd = innerEditor.plugin(BaseDndPlugin);
 
-    return dnd.installed && dnd.read.hasTableCellSelection();
-  });
+      return dnd.installed && dnd.read.hasTableCellSelection();
+    },
+    { dependsOn: 'selection' }
+  );
   const [activeMenu, setActiveMenu] = React.useState<DndActiveMenu | null>(
     null
   );

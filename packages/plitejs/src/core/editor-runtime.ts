@@ -245,6 +245,7 @@ export type InternalEditorRuntime<V extends Value = Value> =
     };
 
 export type EditorRuntimeSlot = {
+  activeScopeStack?: unknown[];
   owner: Editor;
   ownerSlot: EditorRuntimeSlot | undefined;
   ownerStore: unknown;
@@ -253,7 +254,7 @@ export type EditorRuntimeSlot = {
   self: Editor;
 };
 
-const EDITOR_RUNTIME_SLOT = Symbol('editor.runtimeSlot');
+export const EDITOR_RUNTIME_SLOT = Symbol('editor.runtimeSlot');
 const EDITOR_RUNTIME = new WeakMap<Editor, InternalEditorRuntime>();
 const EDITOR_RUNTIME_OWNER = new WeakMap<Editor, Editor>();
 const EDITOR_RUNTIME_ROOT = new WeakMap<Editor, RootKey>();
@@ -300,15 +301,23 @@ export const setEditorRuntime = <V extends Value>(
     resolveOwner: () => owner,
   });
 
-  if (owner !== editor || root !== 'main') return;
+  const rawSlot = (editor as { [EDITOR_RUNTIME_SLOT]?: EditorRuntimeSlot })[
+    EDITOR_RUNTIME_SLOT
+  ];
 
-  const existing = getEditorRuntimeSlot(editor);
+  if (rawSlot !== undefined && rawSlot.self !== editor) {
+    return;
+  }
+
+  const existing = rawSlot;
+  const resolvedOwnerSlot =
+    owner === editor ? existing : getEditorRuntimeSlot(owner);
 
   if (existing) {
     existing.runtime = runtimeValue;
     existing.owner = owner;
     existing.root = root;
-    existing.ownerSlot = existing;
+    existing.ownerSlot = owner === editor ? existing : resolvedOwnerSlot;
   } else if (Object.isExtensible(editor)) {
     const slot: EditorRuntimeSlot = {
       owner,
@@ -319,7 +328,7 @@ export const setEditorRuntime = <V extends Value>(
       self: editor,
     };
 
-    slot.ownerSlot = slot;
+    slot.ownerSlot = owner === editor ? slot : resolvedOwnerSlot;
     Object.defineProperty(editor, EDITOR_RUNTIME_SLOT, {
       configurable: true,
       enumerable: false,

@@ -482,7 +482,8 @@ const isPluginSchemaDeclaration = (
 export const evaluatePluginSchemaDeclaration = (
   editor: Editor,
   plugin: AnyBasePlugin,
-  references: PendingReference[] = []
+  references: PendingReference[] = [],
+  onEditorDependentRead?: () => void
 ): PluginSchemaDeclaration | null => {
   const declaration = plugin.schema;
 
@@ -517,6 +518,7 @@ export const evaluatePluginSchemaDeclaration = (
       });
     },
     targetType: (targetPlugin) => {
+      onEditorDependentRead?.();
       if (
         typeof targetPlugin !== 'string' &&
         !isNominalPluginReference(targetPlugin)
@@ -546,12 +548,23 @@ export const evaluatePluginSchemaDeclaration = (
       return targetBinding.authoredTypes[index];
     },
   });
-  const context: PluginSchemaContext = Object.freeze({
-    initialState: plugin.initialState,
-    name: plugin.name,
-    plugins,
-    targetElementTypes: targetBinding.authoredTypes,
-  });
+  const context: PluginSchemaContext = onEditorDependentRead
+    ? Object.freeze({
+        initialState: plugin.initialState,
+        name: plugin.name,
+        plugins,
+        get targetElementTypes() {
+          onEditorDependentRead();
+
+          return targetBinding.authoredTypes;
+        },
+      })
+    : Object.freeze({
+        initialState: plugin.initialState,
+        name: plugin.name,
+        plugins,
+        targetElementTypes: targetBinding.authoredTypes,
+      });
 
   const result = Reflect.apply(declaration, undefined, [context]);
 
@@ -647,9 +660,29 @@ const createDetachedPluginSchemaView = (
   plugin: AnyBasePlugin,
   liveSchema: object
 ): Readonly<Record<PropertyKey, unknown>> | null => {
-  if (typeof plugin.schema === 'function') return null;
+  const isFactorySchema = typeof plugin.schema === 'function';
+  let dependsOnEditor = false;
+  const declaration = evaluatePluginSchemaDeclaration(
+    editor,
+    plugin,
+    [],
+    isFactorySchema
+      ? () => {
+          dependsOnEditor = true;
+        }
+      : undefined
+  );
 
-  const declaration = evaluatePluginSchemaDeclaration(editor, plugin);
+  if (
+    isFactorySchema &&
+    (dependsOnEditor ||
+      !declaration ||
+      declaration.element?.type !== undefined ||
+      declaration.element?.properties !== undefined ||
+      declaration.mark !== undefined)
+  ) {
+    return null;
+  }
 
   if (
     declaration?.properties &&
