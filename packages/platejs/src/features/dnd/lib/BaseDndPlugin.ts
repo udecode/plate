@@ -5,12 +5,10 @@ import {
   ElementApi,
   type NodeEntry,
   type NodeKey,
-  NodeApi,
   type NodeSelection,
   PathApi,
   PLUGINS,
   SelectionApi,
-  TextApi,
 } from '../../../core';
 import { BaseLockPlugin } from '../../lock';
 import { BaseTablePlugin } from '../../table';
@@ -60,34 +58,6 @@ export type DndBlockActions = Readonly<{
   locked: boolean;
   selection: NodeSelection | null;
 }>;
-
-/** Extract a single-line plain-text snippet from a block, separating nested cells. */
-export const readBlockSnippet = (element: Element): string =>
-  element.children.some((child) => TextApi.isText(child))
-    ? NodeApi.string(element)
-    : element.children
-        .map((child) =>
-          ElementApi.isElement(child) ? readBlockSnippet(child) : ''
-        )
-        .filter(Boolean)
-        .join(' ');
-
-/** Count total words and characters across a list of block entries. */
-export const countBlocksText = (
-  entries: readonly NodeEntry[]
-): Readonly<{ characters: number; words: number }> => {
-  let characters = 0;
-  let words = 0;
-
-  for (const [node] of entries) {
-    const text = NodeApi.string(node);
-
-    characters += text.length;
-    words += text.match(/\S+/g)?.length ?? 0;
-  }
-
-  return { characters, words };
-};
 
 const initialDndState: DndPluginState = {
   announcements: {

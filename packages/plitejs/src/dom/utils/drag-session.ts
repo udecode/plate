@@ -1,14 +1,4 @@
-import {
-  type Anchor,
-  ElementApi,
-  type NodeKey,
-  type Range,
-  SelectionApi,
-} from '../..';
-import {
-  getEditorRuntimeOwner,
-  getEditorSchema,
-} from '../../core/editor-runtime';
+import type { Anchor, NodeKey, Range } from '../..';
 import type { AnyEditor } from '../../interfaces/editor';
 import { clearDropIndicators } from './drop-indicator';
 
@@ -18,27 +8,51 @@ const HTML_FORMAT = 'text/html';
 const PLAIN_TEXT_FORMAT = 'text/plain';
 const EDITOR_FRAGMENT_ATTRIBUTE = /data-editor-fragment="([^"]+)"/;
 const DRAGGING_ATTRIBUTE = 'data-editor-dragging';
-const SESSIONS = new WeakMap<Document, ActiveDragSession>();
-const ORIGINS = new WeakMap<Document, number>();
-const LAST_DRAG_OVER = new WeakMap<
-  Document,
-  Readonly<{ clientX: number; clientY: number; target: EventTarget | null }>
->();
-const REPAINTS = new WeakMap<
-  Document,
-  Readonly<{ owner: object; repaint: () => void }>
->();
-const RESTS = new WeakMap<
-  Document,
-  Readonly<{
+
+type LastDragOver = Readonly<{
+  clientX: number;
+  clientY: number;
+  target: EventTarget | null;
+}>;
+
+type DocumentDragState = {
+  active: ActiveDragSession | null;
+  consumedId: string | null;
+  lastDragOver: LastDragOver | null;
+  originX: number | undefined;
+  ownerId: string | null;
+  repaint: Readonly<{ owner: object; repaint: () => void }> | null;
+  rest: Readonly<{
     key: string;
     owner: object;
     timer: ReturnType<typeof setTimeout>;
-  }>
->();
-const CONSUMED = new WeakMap<Document, string>();
+  }> | null;
+};
+
+const DRAG_STATES = new WeakMap<Document, DocumentDragState>();
 const CONSUMED_TRANSFERS = new WeakSet<DataTransfer>();
-const TAKEN = new WeakMap<Document, PendingSettle>();
+
+const readDragState = (document: Document): DocumentDragState | undefined =>
+  DRAG_STATES.get(document);
+
+const getOrCreateDragState = (document: Document): DocumentDragState => {
+  let state = DRAG_STATES.get(document);
+
+  if (!state) {
+    state = {
+      active: null,
+      consumedId: null,
+      lastDragOver: null,
+      originX: undefined,
+      ownerId: null,
+      repaint: null,
+      rest: null,
+    };
+    DRAG_STATES.set(document, state);
+  }
+
+  return state;
+};
 
 export type DragSession = Readonly<{
   copyOnly: boolean;
@@ -56,12 +70,6 @@ type ActiveDragSession = DragSession & {
   readonly html: string | null;
   readonly plainText: string | null;
   readonly release: () => void;
-};
-
-type PendingSettle = {
-  readonly session: ActiveDragSession;
-  targetEditor: AnyEditor | null;
-  targetVersionBefore: number | null;
 };
 
 type ReadableDataTransfer = Pick<DataTransfer, 'types'> &
@@ -186,17 +194,19 @@ const matchesSessionHtml = (
 
 /** Cancels the pending rest, or only `owner`'s, as when a drag leaves its view. */
 export const cancelDragRest = (document: Document, owner?: object) => {
-  const rest = RESTS.get(document);
+  const state = readDragState(document);
+  const rest = state?.rest;
 
   if (!rest || (owner && rest.owner !== owner)) return;
 
   globalThis.clearTimeout(rest.timer);
-  RESTS.delete(document);
+  state.rest = null;
 };
 
 const endSession = (document: Document, session: ActiveDragSession) => {
-  if (SESSIONS.get(document) === session) SESSIONS.delete(document);
-  if (TAKEN.get(document)?.session === session) TAKEN.delete(document);
+  const state = readDragState(document);
+
+  if (state?.active === session) state.active = null;
   session.release();
 };
 
@@ -218,7 +228,8 @@ export const beginDragSession = ({
   hosts?: readonly HTMLElement[];
   originX?: number;
 }): DragSession | null => {
-  const previous = SESSIONS.get(document);
+  const state = getOrCreateDragState(document);
+  const previous = state.active;
 
   if (previous) endSession(document, previous);
 
@@ -236,12 +247,13 @@ export const beginDragSession = ({
   }
 
   CONSUMED_TRANSFERS.delete(dataTransfer);
+  state.consumedId = null;
 
   for (const host of hosts) host.setAttribute(DRAGGING_ATTRIBUTE, 'true');
 
   let released = false;
   const end = () => {
-    const current = SESSIONS.get(document);
+    const current = readDragState(document)?.active;
 
     if (current?.id === id) endSession(document, current);
   };
@@ -255,16 +267,24 @@ export const beginDragSession = ({
   };
   const trackDragOver = (event: DragEvent) => {
     if (event.clientX !== 0 || event.clientY !== 0) {
-      LAST_DRAG_OVER.set(document, {
-        clientX: event.clientX,
-        clientY: event.clientY,
-        target: event.target,
-      });
+      const current = readDragState(document);
+
+      if (current?.ownerId === id) {
+        current.lastDragOver = {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          target: event.target,
+        };
+      }
     }
   };
   // Browsers repeat dragover for a held pointer only periodically, so content
   // scrolling under it would leave the indicator at stale viewport coordinates.
-  const repaint = () => REPAINTS.get(document)?.repaint();
+  const repaint = () => {
+    const current = readDragState(document);
+
+    if (current?.ownerId === id) current.repaint?.repaint();
+  };
   const next: ActiveDragSession = {
     ...session,
     document,
@@ -281,10 +301,16 @@ export const beginDragSession = ({
       document.removeEventListener('pointerup', endAfterPointerUp, true);
       document.removeEventListener('pointermove', endAfterRelease, true);
       document.removeEventListener('scroll', repaint, true);
-      REPAINTS.delete(document);
-      ORIGINS.delete(document);
-      LAST_DRAG_OVER.delete(document);
-      cancelDragRest(document);
+      // Only clear transient session fields while this session still owns the
+      // document state, and preserve `consumedId` so bubbling drops with a
+      // distinct `DataTransfer` wrapper still see `'consumed'`.
+      if (state.ownerId === id) {
+        state.repaint = null;
+        state.originX = undefined;
+        state.lastDragOver = null;
+        cancelDragRest(document);
+        state.ownerId = null;
+      }
       for (const host of hosts) host.removeAttribute(DRAGGING_ATTRIBUTE);
       // A cancelled drag reaches no dragleave on the view it was over.
       clearDropIndicators();
@@ -304,8 +330,12 @@ export const beginDragSession = ({
     capture: true,
     passive: true,
   });
-  SESSIONS.set(document, next);
-  if (originX !== undefined) ORIGINS.set(document, originX);
+  cancelDragRest(document);
+  state.active = next;
+  state.ownerId = id;
+  state.originX = originX;
+  state.lastDragOver = null;
+  state.repaint = null;
 
   return next;
 };
@@ -316,21 +346,27 @@ export const setDragScrollRepaint = (
   owner: object,
   repaint: () => void
 ) => {
-  if (SESSIONS.has(document)) REPAINTS.set(document, { owner, repaint });
+  const state = readDragState(document);
+
+  if (state?.active) state.repaint = { owner, repaint };
 };
 
 /** Drops `owner`'s repaint, as when the pointer leaves its view. */
 export const clearDragScrollRepaint = (document: Document, owner: object) => {
-  if (REPAINTS.get(document)?.owner === owner) REPAINTS.delete(document);
+  const state = readDragState(document);
+
+  if (state?.repaint?.owner === owner) state.repaint = null;
 };
 
 export const isDragScrollRepaintActive = (
   document: Document,
   sessionId: string,
   owner: object
-) =>
-  SESSIONS.get(document)?.id === sessionId &&
-  REPAINTS.get(document)?.owner === owner;
+) => {
+  const state = readDragState(document);
+
+  return state?.active?.id === sessionId && state.repaint?.owner === owner;
+};
 
 /**
  * Runs `settle` once the active drag has rested on `key` of `owner` for
@@ -344,45 +380,37 @@ export const restDrag = (
   delay: number,
   settle: (key: string) => void
 ) => {
-  const rest = RESTS.get(document);
+  const state = readDragState(document);
+  const rest = state?.rest;
 
   if (rest?.owner === owner && rest.key === key) return;
 
   cancelDragRest(document);
 
-  if (key === null || !SESSIONS.has(document)) return;
+  if (key === null || !state?.active) return;
 
   const timer = globalThis.setTimeout(() => {
-    RESTS.delete(document);
+    if (state.rest?.timer === timer) state.rest = null;
     settle(key);
   }, delay);
 
-  RESTS.set(document, { key, owner, timer });
+  state.rest = { key, owner, timer };
 };
 
 // Outlives `takeDragSession`, so the drop resolves the target the hover painted.
-export const readDragOriginX = (document: Document) => ORIGINS.get(document);
+export const readDragOriginX = (document: Document) =>
+  readDragState(document)?.originX;
 
 // Outlives `takeDragSession` until `settleDragSession`, so WebKit touch drops
 // that emit (0, 0) coordinates still land where the last dragover pointed.
 export const readLastDragOver = (document: Document) =>
-  LAST_DRAG_OVER.get(document) ?? null;
-
-export const noteDropTargetEditor = (document: Document, editor: AnyEditor) => {
-  const pending = TAKEN.get(document);
-
-  if (!pending || !pending.session.draggedBlock) return;
-
-  pending.targetEditor = editor;
-  pending.targetVersionBefore =
-    editor.read((state) => state.lastCommit()?.version) ?? null;
-};
+  readDragState(document)?.lastDragOver ?? null;
 
 export const clearDragSession = (
   document: Document,
   sourceEditor?: AnyEditor
 ) => {
-  const session = SESSIONS.get(document);
+  const session = readDragState(document)?.active;
 
   if (!session || (sourceEditor && session.sourceEditor !== sourceEditor)) {
     return;
@@ -399,7 +427,7 @@ export const readDragSession = (
   document: Document,
   dataTransfer: ReadableDataTransfer | null
 ): DragSession | null => {
-  const session = SESSIONS.get(document);
+  const session = readDragState(document)?.active;
 
   if (!session || !dataTransfer) return null;
 
@@ -456,7 +484,7 @@ export const isDragSessionClaimed = (
 ) => {
   const token = readToken(dataTransfer);
 
-  return !!token && SESSIONS.get(document)?.id === token;
+  return !!token && readDragState(document)?.active?.id === token;
 };
 
 export const takeDragSession = ({
@@ -468,11 +496,12 @@ export const takeDragSession = ({
 }): DragSession | 'consumed' | null => {
   if (CONSUMED_TRANSFERS.has(dataTransfer)) return 'consumed';
 
-  const session = SESSIONS.get(document);
+  const state = readDragState(document);
+  const session = state?.active ?? null;
   const token = readToken(dataTransfer);
 
-  if (token && CONSUMED.get(document) === token) return 'consumed';
-  if (!session) return null;
+  if (token && state?.consumedId === token) return 'consumed';
+  if (!state || !session) return null;
 
   const types = Array.from(dataTransfer.types);
   let matched = token === session.id;
@@ -496,82 +525,13 @@ export const takeDragSession = ({
 
   if (!matched) return null;
 
-  SESSIONS.delete(document);
-  CONSUMED.set(document, session.id);
+  state.active = null;
+  state.consumedId = session.id;
   CONSUMED_TRANSFERS.add(dataTransfer);
-  TAKEN.set(document, {
-    session,
-    targetEditor: null,
-    targetVersionBefore: null,
-  });
 
   return session;
 };
 
-// Cross-editor block drops copy into an editor that may not mount a visual
-// NodeSelection highlight; placing a collapsed caret in a non-void text block
-// prevents immediate typing from silently replacing the dropped block.
-const collapseCrossEditorBlockDropSelection = (
-  session: ActiveDragSession,
-  targetEditor: AnyEditor | null,
-  versionBefore: number | null
-) => {
-  if (!session.draggedBlock || !targetEditor) return;
-  if (
-    getEditorRuntimeOwner(targetEditor) ===
-    getEditorRuntimeOwner(session.sourceEditor)
-  ) {
-    return;
-  }
-
-  const versionAfter =
-    targetEditor.read((state) => state.lastCommit()?.version) ?? null;
-
-  if (versionAfter === versionBefore) return;
-
-  const selection = targetEditor.read.selection.value();
-
-  if (!SelectionApi.isNode(selection) || selection.paths.length === 0) return;
-
-  const landedPath = selection.paths.at(-1);
-
-  if (!landedPath) return;
-
-  const entry = targetEditor.read.nodes.get(landedPath);
-  const schema = getEditorSchema(targetEditor);
-
-  if (!entry || !ElementApi.isElement(entry[0]) || schema.isVoid(entry[0])) {
-    return;
-  }
-
-  const end = targetEditor.read.points.end(landedPath);
-
-  if (!end) return;
-
-  const insideVoid = targetEditor.read.nodes.above({
-    at: end.path,
-    match: (node) => ElementApi.isElement(node) && schema.isVoid(node),
-  });
-
-  if (insideVoid) return;
-
-  targetEditor.update((tx) => {
-    tx.selection.set({ anchor: end, focus: end });
-  });
-};
-
 export const settleDragSession = (session: DragSession) => {
-  const active = session as ActiveDragSession;
-  const pending = TAKEN.get(active.document);
-
-  if (pending?.session === active) {
-    TAKEN.delete(active.document);
-    collapseCrossEditorBlockDropSelection(
-      active,
-      pending.targetEditor,
-      pending.targetVersionBefore
-    );
-  }
-
-  active.release();
+  (session as ActiveDragSession).release();
 };

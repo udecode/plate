@@ -1,9 +1,15 @@
 import { type DragEvent, useCallback } from 'react';
 
 import type { TransferOutcome } from '../..';
+import { isDOMNode } from '../../dom';
+import {
+  cancelDragRest,
+  clearDragScrollRepaint,
+} from '../../dom/utils/drag-session';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import {
   applyEditableDragEnd,
+  applyEditableDragEnter,
   applyEditableDragOver,
   applyEditableDragStart,
   applyEditableDrop,
@@ -22,6 +28,8 @@ export const useRuntimeDragEvents = ({
   editor,
   inputController,
   onDragEnd,
+  onDragEnter,
+  onDragLeave,
   onDragOver,
   onDragStart,
   onDrop,
@@ -35,6 +43,8 @@ export const useRuntimeDragEvents = ({
   editor: ReactRuntimeEditor;
   inputController: EditableInputController;
   onDragEnd?: DragHandler;
+  onDragEnter?: DragHandler;
+  onDragLeave?: DragHandler;
   onDragOver?: DragHandler;
   onDragStart?: DragHandler;
   onDrop?: DragHandler;
@@ -45,6 +55,33 @@ export const useRuntimeDragEvents = ({
   state: EditableInputControllerState;
   trace: EditableEventRuntime['trace'];
 }) => {
+  const handleDragEnter = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      onDragEnter?.(event);
+      applyEditableDragEnter({ editor, event, readOnly });
+    },
+    [editor, onDragEnter, readOnly]
+  );
+
+  const handleDragLeave = useCallback(
+    (event: DragEvent<HTMLDivElement>): boolean => {
+      const { relatedTarget } = event;
+      const leftRoot =
+        !isDOMNode(relatedTarget) ||
+        !event.currentTarget.contains(relatedTarget);
+
+      if (leftRoot) {
+        editor.api.dom.drag.indicate(null);
+        clearDragScrollRepaint(event.currentTarget.ownerDocument, editor);
+        cancelDragRest(event.currentTarget.ownerDocument, editor);
+      }
+      onDragLeave?.(event);
+
+      return leftRoot;
+    },
+    [editor, onDragLeave]
+  );
+
   const handleDragEnd = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
       const decision = prepareEditableClipboardKernel({
@@ -166,6 +203,8 @@ export const useRuntimeDragEvents = ({
 
   return {
     onDragEnd: handleDragEnd,
+    onDragEnter: handleDragEnter,
+    onDragLeave: handleDragLeave,
     onDragOver: handleDragOver,
     onDragStart: handleDragStart,
     onDrop: handleDrop,

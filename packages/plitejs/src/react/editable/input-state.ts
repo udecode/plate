@@ -271,8 +271,6 @@ export type EditableInputControllerState = {
     modelCommitted: boolean;
     text: string | null;
   } | null;
-  draggedBlock: boolean;
-  draggedRange: Range | null;
   exportTokenSeq: number;
   hiddenAnchorPress: HiddenAnchorPress | null;
   compositionTarget?: OpenedInput;
@@ -460,8 +458,6 @@ export const createEditableInputControllerState = (
       clearedNodeSelectionState: null,
       compositionReceipt: null,
       compositionSession: null,
-      draggedBlock: false,
-      draggedRange: null,
       exportTokenSeq: 0,
       hiddenAnchorPress: null,
       isComposing: false,

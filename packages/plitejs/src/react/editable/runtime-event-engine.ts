@@ -45,6 +45,8 @@ type EditableRootCallbackProps = Pick<
   | 'onCopy'
   | 'onCut'
   | 'onDragEnd'
+  | 'onDragEnter'
+  | 'onDragLeave'
   | 'onDragOver'
   | 'onDragStart'
   | 'onDrop'
@@ -266,6 +268,8 @@ export const useEditableEventRuntime = ({
     editor,
     inputController,
     onDragEnd: callbacks.onDragEnd,
+    onDragEnter: callbacks.onDragEnter,
+    onDragLeave: callbacks.onDragLeave,
     onDragOver: callbacks.onDragOver,
     onDragStart: callbacks.onDragStart,
     onDrop: callbacks.onDrop,

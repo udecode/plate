@@ -30,7 +30,7 @@ docs:
 
 ### Installation
 
-`DndKit` builds on `platejs/dnd` (`BaseDndPlugin`) and `platejs/dnd/react` (`DndPlugin`, `DndExternalDropProvider`, `useDndDropIndicator`, `useDndGutterPosition`, `useDndBlockHover`, `startNativeBlockDrag`, `setExternalDragGhost`, `copyBlockLink`). It adds a handle to each selectable block at any depth, such as blocks inside blockquotes, details, columns and table cells, and shows only the handle of the innermost hovered block. Rows, cells, column items, the details summary and the blocks inside an object, such as a board's note, shape or arrow label, get none. It also paints the drop indicator, routes external drops (such as sidebar pages) onto block edges or pane side docks, and binds the keyboard moves. Drag and drop uses the browser's native events; it needs no external drag library or extra dependency.
+`DndKit` builds on `platejs/dnd` (`BaseDndPlugin`) and `platejs/dnd/react` (`DndPlugin`, `DndExternalDropProvider`, `useDndDropIndicator`, `readDndGutterTop`, `startNativeBlockDrag`, `setExternalDragGhost`, `copyBlockLink`). It adds a handle to each selectable block at any depth, such as blocks inside blockquotes, details, columns and table cells, and shows only the handle of the innermost hovered block. Rows, cells, column items, the details summary and the blocks inside an object, such as a board's note, shape or arrow label, get none. It also paints the drop indicator, routes external drops (such as sidebar pages) onto block edges or pane side docks, and binds the keyboard moves. Drag and drop uses the browser's native events; it needs no external drag library or extra dependency.
 
 <ComponentSource name="dnd" />
 

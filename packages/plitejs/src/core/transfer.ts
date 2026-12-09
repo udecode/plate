@@ -2,6 +2,7 @@ import { createEditorViewRuntime } from '../editor-runtime-view';
 import type {
   AnyEditor,
   ContentSlice,
+  Editor,
   EditorStateView,
   NodeKey,
   NodeTarget,
@@ -19,11 +20,13 @@ import { deleteText, resolveDeletedRange } from '../transforms-text';
 import type { Anchor } from './anchor';
 import { readAuthoredView } from './authored-runtime';
 import type { DocumentIndex } from './change/document-index';
+import { landTextWrite } from './content-landing';
 import { ContentSlice as ContentSliceValue } from './content-slice';
 import { isDocumentView } from './document-view-read';
 import { readDraftTrack, trackDraftSpans } from './draft-track';
 import { editorReads } from './editor-reads';
 import {
+  getEditorRuntime,
   getEditorRuntimeOwner,
   getEditorRuntimeRoot,
   getEditorSchema,
@@ -46,7 +49,7 @@ import {
   transferVeto,
 } from './landing';
 import { collectMovedAnchors, placeMovedAnchors } from './moved-anchors';
-import { hasNonWritableAt } from './non-writable';
+import { hasNonWritableAt, hasReadOnlyAncestorOrOwner } from './non-writable';
 import { definePlugin } from './plugin';
 import {
   getCompiledEditorSchema,
@@ -360,6 +363,22 @@ const checkTextLanding = (
 
   if (hasNonWritableAt(editor, point, { includeReadOnly: false })) {
     refuse('policy');
+  }
+
+  const effectivePoint = landTextWrite(
+    editor as Editor,
+    point,
+    state.children()
+  );
+  const effectiveRoot = effectivePoint.root ?? getEditorRuntimeRoot(editor);
+
+  if (
+    hasReadOnlyAncestorOrOwner(editor, effectivePoint.path, effectiveRoot) ||
+    getEditorRuntime(editor).void({
+      at: { anchor: effectivePoint, focus: effectivePoint },
+    })
+  ) {
+    refuse('schema');
   }
 
   checkEndMatterPoint(editor, state, admission.slice, point);
@@ -1173,7 +1192,41 @@ const runTransfer = (
       });
       if (moved) placeMovedAnchors(runtime, moved, draft.current.track);
       holdNodes(nodes);
-      if (select) tx.selection.set(nodes);
+      if (select) {
+        let targetSelection: NodeSelection | Range = nodes;
+
+        if (
+          source.kind === 'nodes' &&
+          relation === 'independent' &&
+          COLLAPSE_INDEPENDENT_BLOCK_SELECTION.has(editor)
+        ) {
+          const landedPath = paths.at(-1);
+          const entry = landedPath ? tx.nodes.get(landedPath) : null;
+
+          if (
+            landedPath &&
+            entry &&
+            ElementApi.isElement(entry[0]) &&
+            !schema.isVoid(entry[0])
+          ) {
+            const end = tx.points.end(landedPath);
+            const insideVoid = end
+              ? tx.nodes.above({
+                  at: end.path,
+                  match: (node) =>
+                    ElementApi.isElement(node) && schema.isVoid(node),
+                  voids: true,
+                })
+              : null;
+
+            if (end && !insideVoid) {
+              targetSelection = { anchor: end, focus: end };
+            }
+          }
+        }
+
+        tx.selection.set(targetSelection);
+      }
 
       return true;
     });
@@ -1268,6 +1321,25 @@ const readHeld = (
   );
 
   return SelectionApi.nodes([first, ...rest], { mode: 'block' });
+};
+
+const COLLAPSE_INDEPENDENT_BLOCK_SELECTION = new WeakMap<AnyEditor, number>();
+
+/** @internal */
+export const withCollapseIndependentBlockSelection = <T>(
+  editor: AnyEditor,
+  run: () => T
+): T => {
+  const depth = COLLAPSE_INDEPENDENT_BLOCK_SELECTION.get(editor) ?? 0;
+
+  COLLAPSE_INDEPENDENT_BLOCK_SELECTION.set(editor, depth + 1);
+
+  try {
+    return run();
+  } finally {
+    if (depth === 0) COLLAPSE_INDEPENDENT_BLOCK_SELECTION.delete(editor);
+    else COLLAPSE_INDEPENDENT_BLOCK_SELECTION.set(editor, depth);
+  }
 };
 
 const CHECKS = new WeakMap<

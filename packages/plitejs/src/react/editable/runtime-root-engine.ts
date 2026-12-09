@@ -75,6 +75,8 @@ type EditableRootCallbackProps = Pick<
   | 'onCopy'
   | 'onCut'
   | 'onDragEnd'
+  | 'onDragEnter'
+  | 'onDragLeave'
   | 'onDragOver'
   | 'onDragStart'
   | 'onDrop'
@@ -96,6 +98,8 @@ type EditableRootEventBindings = Pick<
   | 'onCopy'
   | 'onCut'
   | 'onDragEnd'
+  | 'onDragEnter'
+  | 'onDragLeave'
   | 'onDragOver'
   | 'onDragStart'
   | 'onDrop'
@@ -427,6 +431,8 @@ export const useEditableRootRuntime = ({
         onCopy: eventHandlers.onCopy,
         onCut: eventHandlers.onCut,
         onDragEnd: eventHandlers.onDragEnd,
+        onDragEnter: eventHandlers.onDragEnter,
+        onDragLeave: eventHandlers.onDragLeave,
         onDragOver: eventHandlers.onDragOver,
         onDragStart: eventHandlers.onDragStart,
         onDrop: eventHandlers.onDrop,

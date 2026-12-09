@@ -24,15 +24,10 @@ import {
 import { watchFocusSuperseded } from '../../dom/plugin/dom-editor';
 import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
 import {
-  cancelDragRest,
-  clearDragScrollRepaint,
-} from '../../dom/utils/drag-session';
-import {
   ARIA_MULTILINE_ROLES,
   ARIA_READONLY_ROLES,
   resolveEffectiveRole,
 } from '../editable/aria-roles';
-import { applyEditableDragEnter } from '../editable/clipboard-input-strategy';
 import type {
   EditableDOMRuntime,
   EditableHistoryReplayEvent,
@@ -175,6 +170,23 @@ const getEditableDropCursorRect = ({
       NodeApi.isElement(editorNode) &&
       editorIsVoid(editor, editorNode));
 
+  const rootRect = rootElement.getBoundingClientRect();
+  // DOMRects are viewport-space after CSS transforms; absolute children need
+  // root-local CSS pixels (including scroll and border insets) so neither the
+  // transform nor root scroll shifts the drop cursor.
+  const { x: scaleX, y: scaleY } = getElementTransformScale(
+    rootElement,
+    rootRect
+  );
+  const localX = (value: number) =>
+    (value - rootRect.left) / scaleX +
+    rootElement.scrollLeft -
+    rootElement.clientLeft;
+  const localY = (value: number) =>
+    (value - rootRect.top) / scaleY +
+    rootElement.scrollTop -
+    rootElement.clientTop;
+
   if (!isVoidTarget) {
     const geometry = createDOMGeometryKernel({
       root: rootElement,
@@ -194,17 +206,12 @@ const getEditableDropCursorRect = ({
       return null;
     }
 
-    const rootRect = rootElement.getBoundingClientRect();
-    const { x: scaleX, y: scaleY } = getElementTransformScale(
-      rootElement,
-      rootRect
-    );
     const thickness = DROP_CURSOR_THICKNESS / scaleX;
 
     return {
       height: caretRect.height / scaleY,
-      left: (caretRect.left - rootRect.left) / scaleX - thickness / 2,
-      top: (caretRect.top - rootRect.top) / scaleY,
+      left: localX(caretRect.left) - thickness / 2,
+      top: localY(caretRect.top),
       width: thickness,
     };
   }
@@ -215,20 +222,10 @@ const getEditableDropCursorRect = ({
       ? editor.api.dom.resolveDOMNode(editorNode)?.getBoundingClientRect()
       : null) ??
     targetElement.getBoundingClientRect();
-  const rootRect = rootElement.getBoundingClientRect();
 
   if (targetRect.width <= 0 || targetRect.height <= 0) {
     return null;
   }
-
-  // DOMRects are viewport-space after CSS transforms; absolute children need
-  // root-local CSS pixels so the root transform is not applied twice.
-  const { x: scaleX, y: scaleY } = getElementTransformScale(
-    rootElement,
-    rootRect
-  );
-  const localX = (value: number) => (value - rootRect.left) / scaleX;
-  const localY = (value: number) => (value - rootRect.top) / scaleY;
 
   const isInlineVoid =
     voidElement?.getAttribute('data-editor-inline') === 'true' ||
@@ -400,8 +397,6 @@ export const EditableDOMRoot = (
     style: userStyle = {},
     as: Component = 'div',
     disableDefaultStyles = false,
-    onDragEnter: propsOnDragEnter,
-    onDragLeave: propsOnDragLeave,
     onFocusCapture: propsOnFocusCapture,
     onInputCapture: propsOnInputCapture,
     onKeyDownCapture: propsOnKeyDownCapture,
@@ -493,23 +488,10 @@ export const EditableDOMRoot = (
       editableEventBindings.onDragEnd?.(event);
       clearEditableDropCursor(event.currentTarget);
     },
-    onDragEnter: (event: React.DragEvent<HTMLDivElement>) => {
-      propsOnDragEnter?.(event);
-      applyEditableDragEnter({ editor, event, readOnly });
-    },
     onDragLeave: (event: React.DragEvent<HTMLDivElement>) => {
-      const { relatedTarget } = event;
-
-      if (
-        !isDOMNode(relatedTarget) ||
-        !event.currentTarget.contains(relatedTarget)
-      ) {
+      if (editableEventBindings.onDragLeave?.(event)) {
         clearEditableDropCursor(event.currentTarget);
-        editor.api.dom.drag.indicate(null);
-        clearDragScrollRepaint(event.currentTarget.ownerDocument, editor);
-        cancelDragRest(event.currentTarget.ownerDocument, editor);
       }
-      propsOnDragLeave?.(event);
     },
     onDragOver: (event: React.DragEvent<HTMLDivElement>) => {
       const shouldHandleDragOver = editableEventBindings.onDragOver?.(event);

@@ -13,7 +13,10 @@ import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
 import { endCutSession } from '../../core/moved-anchors';
 import { hasNonWritableAt } from '../../core/non-writable';
 import { isModelOnlySelection } from '../../core/selection-protocol';
-import { checkTransfer } from '../../core/transfer';
+import {
+  checkTransfer,
+  withCollapseIndependentBlockSelection,
+} from '../../core/transfer';
 import { isDOMElement, isDOMNode } from '../../dom';
 import {
   type DOMCoverageSession,
@@ -114,8 +117,6 @@ type EditablePasteHandler = (
 type EditableDragHandler = (event: DragEvent<HTMLDivElement>) => boolean | void;
 
 type EditableDragState = {
-  draggedBlock: boolean;
-  draggedRange: Range | null;
   isDraggingInternally: boolean;
 };
 
@@ -980,8 +981,6 @@ export const applyEditableDragStart = ({
   ) {
     const doc = dragEventDocument(event);
     if (doc && isDragSessionClaimed(doc, event.dataTransfer)) {
-      state.draggedBlock = true;
-      state.draggedRange = null;
       state.isDraggingInternally = true;
 
       return;
@@ -1040,8 +1039,6 @@ export const applyEditableDragStart = ({
         : range;
     }
 
-    state.draggedBlock = draggedBlock;
-    state.draggedRange = draggedRange;
     state.isDraggingInternally = true;
     event.dataTransfer.effectAllowed = 'copyMove';
 
@@ -1136,11 +1133,15 @@ const applySessionDrop = ({
     return clipboardResult({ command: null });
   }
 
-  const outcome = (copy ? transfer.copy : transfer.move)({
-    ...payload,
-    from,
-    to,
-  });
+  const run = () =>
+    (copy ? transfer.copy : transfer.move)({
+      ...payload,
+      from,
+      to,
+    });
+  const outcome = session.draggedBlock
+    ? withCollapseIndependentBlockSelection(editor, run)
+    : run();
 
   reportDrop(outcome);
   if (outcome.status === 'refused') return clipboardResult({ command: null });

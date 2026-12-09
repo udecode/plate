@@ -20,7 +20,6 @@ import { type AnyEditor, isBlock } from '../../interfaces/editor';
 import {
   type DragSession,
   beginDragSession,
-  noteDropTargetEditor,
   readDragOriginX,
   readDragSession,
   readLastDragOver,
@@ -894,8 +893,6 @@ export const resolveDOMDropTarget = (
     const target = editor.read.nodes.get(check.to.key)?.[0];
     const targetHost = dom.resolveDOMNode(check.to.key);
 
-    noteDropTargetEditor(document, editor);
-
     return {
       axis:
         target && ElementApi.isElement(target) && targetHost
@@ -990,8 +987,6 @@ export const resolveDOMDropTarget = (
         'move'
       ).admitted
     ) {
-      noteDropTargetEditor(document, editor);
-
       return { key: anchor.key, side };
     }
   }

@@ -1,12 +1,11 @@
 import * as React from 'react';
 
-import { type Element, ElementApi } from '../../../core';
+import { type Element, ElementApi, NodeApi, TextApi } from '../../../core';
 import type { DOMDropEdge } from '../../../dom';
 import {
   BaseDndPlugin,
   BLOCK_LINK_KEYS,
   type CopyBlockLinkResult,
-  readBlockSnippet,
 } from '../../../features/dnd';
 import { BaseTablePlugin } from '../../../features/table';
 import {
@@ -15,10 +14,8 @@ import {
   toReactPlugin,
   useDropIndicator,
   useEditor,
-  useEditorSelector,
   useViewStore,
 } from '../../core';
-import { useIsomorphicLayoutEffect } from '../../internal/react-helpers';
 
 /** The side of the editor pane an external drag can drop on. */
 export type ExternalDropEdge = 'left' | 'right';
@@ -95,7 +92,17 @@ const SCROLL_PANE = /auto|scroll/;
  * exists so an edge dock spans the full document surface, including above-body
  * headers.
  */
-export const readVisibleEditorRect = (editor: Editor): DndDropRect | null => {
+const readBlockSnippet = (element: Element): string =>
+  element.children.some((child) => TextApi.isText(child))
+    ? NodeApi.string(element)
+    : element.children
+        .map((child) =>
+          ElementApi.isElement(child) ? readBlockSnippet(child) : ''
+        )
+        .filter(Boolean)
+        .join(' ');
+
+const readVisibleEditorRect = (editor: Editor): DndDropRect | null => {
   const root = editor.api.dom.root();
   const win = root?.ownerDocument.defaultView;
 
@@ -200,8 +207,7 @@ const resolveExternalBlockDrop = (
   return target && 'edge' in target ? target : null;
 };
 
-/** Clear active external drop indicators on the given editor view. */
-export const clearExternalDrop = (editor: Editor) => {
+const clearExternalDrop = (editor: Editor) => {
   editor.api.dom.drag.indicate(null);
 
   const dnd = editor.plugin(DndPlugin);
@@ -393,54 +399,6 @@ export const DndPlugin = toReactPlugin(BaseDndPlugin, {
 /** Definition type inferred from `DndPlugin`. */
 export type DndDefinition = DefinitionOf<typeof DndPlugin>;
 
-const DndTableCellSelectionContext = React.createContext<boolean | null>(null);
-
-/**
- * Provides one shared multi-cell table selection subscription for every block
- * handle in the editor view.
- */
-export function DndTableSelectionProvider({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const hasTableCellSelection = useEditorSelector((editor) => {
-    const dnd = editor.plugin(BaseDndPlugin);
-
-    if (dnd.installed) return dnd.read.hasTableCellSelection();
-
-    const table = editor.plugin(BaseTablePlugin);
-    const cells = table.installed ? (table.read.selection()?.cells ?? []) : [];
-
-    if (cells.length < 2) return false;
-
-    const cellKeys = new Set(cells.map(([cell]) => editor.key(cell)));
-
-    return editor.read.selection
-      .nodes()
-      .every(([node]) => cellKeys.has(editor.key(node)));
-  });
-
-  return (
-    <DndTableCellSelectionContext value={hasTableCellSelection}>
-      {children}
-    </DndTableCellSelectionContext>
-  );
-}
-
-/** Whether the nearest `DndTableSelectionProvider` has a multi-cell table selection. */
-export function useDndTableCellSelection(): boolean {
-  const value = React.useContext(DndTableCellSelectionContext);
-
-  if (value === null) {
-    throw new Error(
-      'useDndTableCellSelection must be used inside DndTableSelectionProvider.'
-    );
-  }
-
-  return value;
-}
-
 /**
  * Routes external drags over this mounted editor view to `handler` while
  * mounted. Pass `null` to turn external drops off for this view.
@@ -513,8 +471,7 @@ export function useDndDropIndicator() {
   return { active, activeEdgeDrop, indicator, win };
 }
 
-/** Attach a temporary DOM drag image for the browser's `dragstart` snapshot and remove it on the next animation frame. */
-export const attachDragImage = (
+const attachDragImage = (
   document: Document,
   dataTransfer: DataTransfer,
   image: HTMLElement,
@@ -785,161 +742,3 @@ export const readDndGutterTop = (
     (Number.parseFloat(style?.paddingTop ?? '') || 0)
   );
 };
-
-/** Write `--editor-gutter-top` onto a draggable wrapper without React re-renders. */
-export const writeDndGutterTop = (
-  draggable: HTMLElement,
-  top: number | null
-) => {
-  if (top !== null) {
-    draggable.style.setProperty('--editor-gutter-top', `${Math.round(top)}px`);
-  }
-};
-
-// Handles mounting in one commit measure together: every read runs before any
-// write, so a long document lays out once instead of once per block.
-const pendingGutters = new Map<HTMLElement, () => number | null>();
-
-const queueGutterTop = (draggable: HTMLElement, read: () => number | null) => {
-  if (pendingGutters.size === 0) {
-    queueMicrotask(() => {
-      const entries = [...pendingGutters];
-
-      pendingGutters.clear();
-
-      const tops = entries.map(([node, readTop]) => [node, readTop()] as const);
-
-      for (const [node, top] of tops) writeDndGutterTop(node, top);
-    });
-  }
-
-  pendingGutters.set(draggable, read);
-};
-
-/**
- * Batch-measure and sync `--editor-gutter-top` before paint when `enabled` is
- * true, skipping unmounted or hidden nested gutters so large tables stay cheap.
- */
-export function useDndGutterPosition({
-  draggableRef,
-  editor,
-  element,
-  enabled,
-  handleHeight = 24,
-}: {
-  draggableRef: React.RefObject<HTMLElement | null>;
-  editor: Editor;
-  element: Element;
-  enabled: boolean;
-  handleHeight?: number;
-}) {
-  useIsomorphicLayoutEffect(() => {
-    const draggable = draggableRef.current;
-
-    if (!draggable || !enabled) return undefined;
-
-    queueGutterTop(draggable, () =>
-      readDndGutterTop(editor, element, draggable, handleHeight)
-    );
-
-    return () => {
-      pendingGutters.delete(draggable);
-    };
-  }, [draggableRef, editor, element, enabled, handleHeight]);
-}
-
-// One pointer hovers one block, so a single pending close is enough. Leaving a
-// block keeps its handle for a short grace so the pointer can cross the gap to
-// the gutter; hovering any other block ends that grace at once.
-const HOVER_CLOSE_GRACE_MS = 175;
-
-let pendingHoverClose: {
-  close: () => void;
-  draggable: HTMLElement;
-  timer: ReturnType<typeof setTimeout>;
-} | null = null;
-
-const cancelHoverClose = (draggable: HTMLElement) => {
-  if (pendingHoverClose?.draggable !== draggable) return;
-  clearTimeout(pendingHoverClose.timer);
-  pendingHoverClose = null;
-  draggable.removeAttribute('data-hover-grace');
-};
-
-const claimHover = (draggable: HTMLElement) => {
-  const pending = pendingHoverClose;
-
-  if (!pending) return;
-  cancelHoverClose(pending.draggable);
-  if (pending.draggable !== draggable) pending.close();
-};
-
-const scheduleHoverClose = (draggable: HTMLElement, close: () => void) => {
-  claimHover(draggable);
-  draggable.setAttribute('data-hover-grace', '');
-
-  const timer = setTimeout(() => {
-    cancelHoverClose(draggable);
-    close();
-  }, HOVER_CLOSE_GRACE_MS);
-
-  pendingHoverClose = { close, draggable, timer };
-};
-
-/**
- * Manage innermost-block hover and the 175ms gutter grace period purely via DOM
- * attributes (`data-hovered`, `data-hover-grace`) so pointer movement causes
- * zero React re-renders.
- */
-export function useDndBlockHover({
-  draggableRef,
-  editor,
-  element,
-  handleHeight = 24,
-  onHoverChange,
-  selector = '.editor-draggable',
-}: {
-  draggableRef: React.RefObject<HTMLElement | null>;
-  editor: Editor;
-  element: Element;
-  handleHeight?: number;
-  onHoverChange?: (hovered: boolean) => void;
-  selector?: string;
-}) {
-  React.useEffect(() => {
-    const draggable = draggableRef.current;
-
-    return () => {
-      if (draggable) cancelHoverClose(draggable);
-    };
-  }, [draggableRef]);
-
-  const setHovered = (draggable: HTMLElement, hovered: boolean) => {
-    if (hovered) claimHover(draggable);
-    else cancelHoverClose(draggable);
-    if (hovered && !draggable.hasAttribute('data-hovered')) {
-      writeDndGutterTop(
-        draggable,
-        readDndGutterTop(editor, element, draggable, handleHeight)
-      );
-    }
-
-    draggable.toggleAttribute('data-hovered', hovered);
-    onHoverChange?.(hovered);
-  };
-
-  return {
-    onPointerLeave: (event: React.PointerEvent<HTMLElement>) => {
-      const draggable = event.currentTarget;
-
-      scheduleHoverClose(draggable, () => setHovered(draggable, false));
-    },
-    onPointerOver: (event: React.PointerEvent<HTMLElement>) => {
-      setHovered(
-        event.currentTarget,
-        (event.target as globalThis.Element).closest(selector) ===
-          event.currentTarget
-      );
-    },
-  };
-}

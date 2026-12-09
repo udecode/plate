@@ -12,7 +12,7 @@ import { SelectionApi } from '../interfaces/selection';
 import { readNamedRootChildren } from '../internal/root-location';
 import { editorReads } from './editor-reads';
 import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
-import { hasNonWritableAt } from './non-writable';
+import { hasNonWritableAt, hasReadOnlyAncestorOrOwner } from './non-writable';
 import { definePluginPoint } from './plugin-point';
 import {
   getCompiledEditorSchema,
@@ -390,8 +390,15 @@ export const judgeLanding = (
   { edge, input, target: [, path] }: ResolvedLanding,
   adopted: Adopted | null
 ): Landed => {
-  if (hasNonWritableAt(editor, path.slice(0, -1), { includeReadOnly: false })) {
+  const parentPath = path.slice(0, -1);
+
+  if (hasNonWritableAt(editor, parentPath, { includeReadOnly: false })) {
     refuse('policy');
+  }
+  if (
+    hasReadOnlyAncestorOrOwner(editor, parentPath, getEditorRuntimeRoot(editor))
+  ) {
+    refuse('schema');
   }
   checkPlacement(
     editor,
@@ -570,8 +577,10 @@ export const landBeside = (
   const anchorEntry = liveTarget(editor, anchor);
   const [, anchorPath] = anchorEntry;
 
+  const anchorParentPath = anchorPath.slice(0, -1);
+
   if (
-    hasNonWritableAt(editor, anchorPath.slice(0, -1), {
+    hasNonWritableAt(editor, anchorParentPath, {
       includeReadOnly: false,
     }) ||
     (replaced &&
@@ -582,6 +591,15 @@ export const landBeside = (
       ))
   ) {
     refuse('policy');
+  }
+
+  const runtimeRoot = getEditorRuntimeRoot(editor);
+
+  if (
+    hasReadOnlyAncestorOrOwner(editor, anchorParentPath, runtimeRoot) ||
+    (replaced && hasReadOnlyAncestorOrOwner(editor, targetPath, runtimeRoot))
+  ) {
+    refuse('schema');
   }
 
   const filled = withSlot(wrap.shell, wrap.payload, request.fit);

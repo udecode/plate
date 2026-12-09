@@ -15,12 +15,18 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
 } from 'lucide-react';
-import { type Element, type NodeKey, ElementApi, SelectionApi } from 'platejs';
+import {
+  type Element,
+  ElementApi,
+  NodeApi,
+  type NodeEntry,
+  type NodeKey,
+  SelectionApi,
+} from 'platejs';
 import { BaseCalloutPlugin } from 'platejs/callout';
 import {
   BaseDndPlugin,
   BLOCK_LINK_KEYS,
-  countBlocksText,
   type DndBlockActions,
   DUPLICATE_BLOCK_KEYS,
 } from 'platejs/dnd';
@@ -29,14 +35,12 @@ import {
   copyBlockLink as copyNativeBlockLink,
   DndExternalDropProvider,
   DndPlugin as BaseReactDndPlugin,
-  DndTableSelectionProvider,
   type ExternalDropEdge,
   type ExternalDropHandler,
   readDndGutterTop,
   setExternalDragGhost as setNativeExternalDragGhost,
   startNativeBlockDrag,
   useDndDropIndicator,
-  useDndTableCellSelection,
 } from 'platejs/dnd/react';
 import { isComposingKeyEvent } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
@@ -411,6 +415,22 @@ const formatEditedAt = (value: Date | number | string) => {
     month: 'short',
     year: 'numeric',
   });
+};
+
+const countBlocksText = (
+  entries: readonly NodeEntry[]
+): Readonly<{ characters: number; words: number }> => {
+  let characters = 0;
+  let words = 0;
+
+  for (const [node] of entries) {
+    const text = NodeApi.string(node);
+
+    characters += text.length;
+    words += text.match(/\S+/g)?.length ?? 0;
+  }
+
+  return { characters, words };
 };
 
 /**
@@ -2048,7 +2068,11 @@ function DndOverlayProvider({
   editableRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const editor = useEditor();
-  const hasTableCellSelection = useDndTableCellSelection();
+  const hasTableCellSelection = useEditorSelector((innerEditor) => {
+    const dnd = innerEditor.plugin(BaseDndPlugin);
+
+    return dnd.installed && dnd.read.hasTableCellSelection();
+  });
   const [activeMenu, setActiveMenu] = React.useState<DndActiveMenu | null>(
     null
   );
@@ -2748,11 +2772,9 @@ function DropIndicator(): React.ReactElement | null {
 function DndRoot({ children, editableRef }: WrapRootProps) {
   return (
     <TooltipProvider>
-      <DndTableSelectionProvider>
-        <DndOverlayProvider editableRef={editableRef}>
-          {children}
-        </DndOverlayProvider>
-      </DndTableSelectionProvider>
+      <DndOverlayProvider editableRef={editableRef}>
+        {children}
+      </DndOverlayProvider>
     </TooltipProvider>
   );
 }
