@@ -28,6 +28,11 @@ const PRIVATE_APPS = new Set([
   'private-apps/paper',
   'private-apps/agent',
 ]);
+const PRIVATE_SHARED_OXLINT_CONFIGS = [
+  'private-apps/space/oxlint.config.ts',
+  'private-apps/paper/oxlint.config.ts',
+  'private-apps/agent/oxlint.config.ts',
+];
 const PRIVATE_APP_SKIP_SEGMENT_RE =
   /(?:^|\/)(?:node_modules|\.next|\.open-next|dist|\.wrangler)(?:\/|$)/u;
 const COMMENT_SLOP_RE =
@@ -186,6 +191,7 @@ function runTool(args, { binPath, cwd, quiet = false }) {
 function partitionPaths(root, paths) {
   const rootFiles = [];
   const privateAppGroups = new Map();
+  const sharedPrivateFiles = [];
   const slopTargets = [];
 
   for (const filePath of paths) {
@@ -198,6 +204,15 @@ function partitionPaths(root, paths) {
       const group = privateAppGroups.get(relPath) ?? [];
       group.push('.');
       privateAppGroups.set(relPath, group);
+      continue;
+    }
+
+    if (
+      relPath === 'private-apps/shared' ||
+      relPath.startsWith('private-apps/shared/')
+    ) {
+      sharedPrivateFiles.push(relPath);
+      slopTargets.push(relPath);
       continue;
     }
 
@@ -221,7 +236,7 @@ function partitionPaths(root, paths) {
     slopTargets.push(relPath);
   }
 
-  return { privateAppGroups, rootFiles, slopTargets };
+  return { privateAppGroups, rootFiles, sharedPrivateFiles, slopTargets };
 }
 
 function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
@@ -308,6 +323,109 @@ function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
   };
 }
 
+function runPrivateSharedLint(root, rootBin, sharedRelFiles) {
+  const binPath = `${rootBin}${delimiter}${process.env.PATH ?? ''}`;
+  const runAtRoot = (args, options = {}) =>
+    runTool(args, { binPath, cwd: root, ...options });
+  const configs = PRIVATE_SHARED_OXLINT_CONFIGS.filter((cfg) =>
+    existsSync(join(root, cfg))
+  );
+  const lintTargets = sharedRelFiles.filter((relPath) => {
+    const stat = lstatSync(join(root, relPath), { throwIfNoEntry: false });
+    return stat?.isDirectory() || CODE_FILE_RE.test(relPath);
+  });
+
+  let lintCount = 0;
+  let lintStatus = 0;
+  if (lintTargets.length > 0) {
+    for (const config of configs) {
+      const lint = runAtRoot([
+        'oxlint',
+        '--fix',
+        '--no-error-on-unmatched-pattern',
+        '--format=default',
+        '-c',
+        config,
+        ...lintTargets,
+      ]);
+      const count = lint.output.match(/on (\d+) files? with/u)?.[1];
+      if (count === undefined) {
+        console.error(
+          `oxlint with ${config} did not report how many files it read, so lint did not run.`
+        );
+        process.exit(2);
+      }
+      lintCount = Math.max(lintCount, Number(count));
+      if (lint.status !== 0) lintStatus = lint.status;
+    }
+  }
+
+  let fmt = runAtRoot(
+    [
+      'oxfmt',
+      '--disable-nested-config',
+      '--check',
+      '--no-error-on-unmatched-pattern',
+      ...sharedRelFiles,
+    ],
+    { quiet: true }
+  );
+  if (fmt.status !== 0) {
+    runAtRoot(
+      [
+        'oxfmt',
+        '--disable-nested-config',
+        '--write',
+        '--no-error-on-unmatched-pattern',
+        ...sharedRelFiles,
+      ],
+      { quiet: true }
+    );
+    fmt = runAtRoot([
+      'oxfmt',
+      '--disable-nested-config',
+      '--check',
+      '--no-error-on-unmatched-pattern',
+      ...sharedRelFiles,
+    ]);
+    if (fmt.status === 0 && lintTargets.length > 0 && lintStatus === 0) {
+      for (const config of configs) {
+        const recheck = runAtRoot(
+          [
+            'oxlint',
+            '--no-error-on-unmatched-pattern',
+            '--format=default',
+            '-c',
+            config,
+            ...lintTargets,
+          ],
+          { quiet: true }
+        );
+        if (recheck.status !== 0 && recheck.output) {
+          console.info(recheck.output);
+        }
+        if (recheck.status !== 0) lintStatus = recheck.status;
+      }
+    }
+  } else if (fmt.output) {
+    console.info(fmt.output);
+  }
+
+  const fmtCountMatch = fmt.output.match(/on (\d+) files? using/u)?.[1];
+  if (fmt.status === 0 && fmtCountMatch === undefined) {
+    console.error(
+      'oxfmt on private-apps/shared did not report how many files it read, so format check did not run.'
+    );
+    process.exit(2);
+  }
+  const fmtCount = fmtCountMatch === undefined ? 0 : Number(fmtCountMatch);
+
+  return {
+    clean: lintStatus === 0 && fmt.status === 0,
+    linted: Math.max(lintCount, fmtCount),
+  };
+}
+
 function main() {
   const root = process.cwd();
   const BIN = join(root, 'node_modules', '.bin');
@@ -327,10 +445,8 @@ function main() {
     console.error(`No such file: ${missing.join(', ')}`);
     process.exit(2);
   }
-  const { privateAppGroups, rootFiles, slopTargets } = partitionPaths(
-    root,
-    paths
-  );
+  const { privateAppGroups, rootFiles, sharedPrivateFiles, slopTargets } =
+    partitionPaths(root, paths);
 
   // Type-aware rules read every file a linted file imports, so a pass covers
   // only this tree, or one that differs in prose outside these paths.
@@ -417,6 +533,12 @@ function main() {
 
   for (const [appDir, appRelFiles] of privateAppGroups) {
     const result = runPrivateAppLint(root, BIN, appDir, appRelFiles);
+    linted += result.linted;
+    if (!result.clean) clean = false;
+  }
+
+  if (sharedPrivateFiles.length > 0) {
+    const result = runPrivateSharedLint(root, BIN, sharedPrivateFiles);
     linted += result.linted;
     if (!result.clean) clean = false;
   }
