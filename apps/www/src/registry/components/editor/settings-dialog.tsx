@@ -164,6 +164,9 @@ export const models: Model[] = [
   { label: 'Llama 4 Maverick', value: 'meta/llama-4-maverick' },
   { label: 'Llama 4 Scout', value: 'meta/llama-4-scout' },
 
+  // MiniMax Models
+  { label: 'MiniMax M4', value: 'minimax/minimax-m4' },
+
   // Mistral Models
   { label: 'Codestral', value: 'mistral/codestral' },
   { label: 'Devstral Small', value: 'mistral/devstral-small' },
