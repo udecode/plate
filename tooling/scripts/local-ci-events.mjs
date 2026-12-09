@@ -553,10 +553,15 @@ export const shouldEmitTriageEvent = (
   kind,
   tip,
   issues,
-  now = Date.now()
+  now = Date.now(),
+  repo = null
 ) => {
   if (!Array.isArray(issues) || issues.length === 0) return false;
-  const last = events.findLast((event) => event.kind === kind);
+  const last = events.findLast(
+    (event) =>
+      event.kind === kind &&
+      (repo == null || (event.repo ?? 'plate-private') === repo)
+  );
   if (!last) return true;
   if (tip && last.tip === tip) return false;
   const prev = new Set(Array.isArray(last.issues) ? last.issues : []);
@@ -565,8 +570,13 @@ export const shouldEmitTriageEvent = (
   return !Number.isFinite(lastAt) || now - lastAt >= TRIAGE_DRIFT_COOLDOWN_MS;
 };
 
-export const shouldEmitTriageDrift = (events, tip, issues, now = Date.now()) =>
-  shouldEmitTriageEvent(events, 'triage-drift', tip, issues, now);
+export const shouldEmitTriageDrift = (
+  events,
+  tip,
+  issues,
+  now = Date.now(),
+  repo = null
+) => shouldEmitTriageEvent(events, 'triage-drift', tip, issues, now, repo);
 
 const OPERATOR_RELOAD_PATH =
   /^(?:\.agents\/(?:skills\/operator\/|rules\/operator(?:\.mdc|\/))|tooling\/scripts\/(?:local-ci|dispatch)[^/]*\.mjs$)/u;
