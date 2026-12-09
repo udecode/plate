@@ -65,12 +65,11 @@ import {
 } from './history-replay';
 import { mapSelectiveHistoryMapping } from './history-selective';
 import {
-  claimTimeIndex,
+  applySettledSessionEntry,
   mapSessionReplayEffects,
-  placeSettledSessionEntry,
-  resolveSessionSettlementBase,
   type SessionReplaySettlementInput,
   settleSessionBranches,
+  settleSkippedSessionBranches,
   trimmedRedoOf,
 } from './history-session-replay';
 import {
@@ -1382,14 +1381,32 @@ export const settlePendingHistoryReplay = <V extends Value>(
     replacePendingReplay(editor, store, null);
     return null;
   }
-  if (!input.change || !input.effects) {
-    throw new Error('Applied history replay settlement requires a batch.');
-  }
 
   const drops: DropSink = [];
   const listed = store.redoFreeze ? null : store.redos;
   const undos = resolveAll(editor, drops, store.undos);
   const redos = resolveAll(editor, drops, listed);
+  if (input.status === 'skipped') {
+    publish(editor, withDrops(store, drops), {
+      pendingReplay: null,
+      ...settleSkippedSessionBranches({
+        direction: pending.direction,
+        identity: pending.identity,
+        listed,
+        maxDepth: store.maxDepth,
+        rebuildBranch,
+        redos,
+        storeRedos: store.redos,
+        undos,
+      }),
+    });
+    return null;
+  }
+  const { change, effects } = input;
+  if (!change || !effects) {
+    throw new Error('Applied history replay settlement requires a batch.');
+  }
+
   const source = pending.direction === 'undo' ? undos.entries : redos.entries;
   const attached = source.find(
     (candidate) => candidate.identity === pending.identity
@@ -1406,72 +1423,45 @@ export const settlePendingHistoryReplay = <V extends Value>(
   }
 
   const forward = input.forward ?? DocumentChange.empty;
-  let nextUndos = [...undos.entries];
-  let nextRedos = [...redos.entries];
-  let insertionIndex: number | null = null;
-  let replayBase = !forward.empty && input.after ? input.after : claimed.base;
-  let replayEffects = mapSessionReplayEffects(
-    input.effects,
-    pending.replayMappings
-      ? journalEntries(pending.replayMappings).map((m) => m.change)
-      : []
-  );
-
-  if (pending.direction === 'undo') {
-    nextUndos = nextUndos.filter((c) => c.identity !== pending.identity);
-  } else {
-    nextRedos = nextRedos.filter((c) => c.identity !== pending.identity);
-    if (pending.edited) {
-      insertionIndex = claimTimeIndex(nextUndos, pending.undosAtClaim);
-
-      if (insertionIndex >= 0 && insertionIndex < store.maxDepth) {
-        const latestUndo = nextUndos.at(-1);
-        const anchorBase =
-          nextUndos[insertionIndex]?.base ??
-          (latestUndo
-            ? latestUndo.batch.change.apply(latestUndo.base)
-            : claimed.base);
-        ({ replayBase, replayEffects } = resolveSessionSettlementBase({
-          anchorBase,
-          claimedBase: claimed.base,
-          forward,
-          replayEffects,
-        }));
-      }
-    }
-  }
-
-  const replayed = Object.freeze({
-    ...claimed,
-    base: replayBase,
-    kept: null,
-    origin:
-      (pending.edited && replayBase !== claimed.base) ||
-      pending.replayMappings !== null
-        ? null
-        : createOrigin(editor, replayBase, input.change),
-    replay: recordHistoryReplay(
-      historyReplaySchemaOf(editor),
-      replayBase,
-      input.change,
-      pending.direction === 'undo' ? 'redo' : 'undo'
-    ),
-    batch: Object.freeze({
-      ...claimed.batch,
-      change: input.change,
-      effects: replayEffects.toReversed().map(invertEffect),
-    }),
-  });
-
-  placeSettledSessionEntry({
+  const { nextRedos, nextUndos } = applySettledSessionEntry({
+    buildReplayed: (replayBase, replayEffects) =>
+      Object.freeze({
+        ...claimed,
+        base: replayBase,
+        kept: null,
+        origin:
+          (pending.edited && replayBase !== claimed.base) ||
+          pending.replayMappings !== null
+            ? null
+            : createOrigin(editor, replayBase, change),
+        replay: recordHistoryReplay(
+          historyReplaySchemaOf(editor),
+          replayBase,
+          change,
+          pending.direction === 'undo' ? 'redo' : 'undo'
+        ),
+        batch: Object.freeze({
+          ...claimed.batch,
+          change,
+          effects: replayEffects.toReversed().map(invertEffect),
+        }),
+      }),
+    claimed,
     direction: pending.direction,
     edited: pending.edited,
-    effects: input.effects,
-    insertionIndex,
+    effects,
+    forward,
     maxDepth: store.maxDepth,
-    nextRedos,
-    nextUndos,
-    replayed,
+    redos: redos.entries,
+    replayBase: !forward.empty && input.after ? input.after : claimed.base,
+    replayEffects: mapSessionReplayEffects(
+      effects,
+      pending.replayMappings
+        ? journalEntries(pending.replayMappings).map((m) => m.change)
+        : []
+    ),
+    undos: undos.entries,
+    undosAtClaim: pending.undosAtClaim,
   });
 
   const settled = settleSessionBranches({

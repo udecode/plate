@@ -81,6 +81,14 @@ const parseFirstWrite = (result: unknown): EditorEffectHistoryReplayResult => {
         if (typeof reason === 'string') {
           parsed = Object.freeze({ reason, status });
         }
+      } else if (status === 'skipped') {
+        const reason = 'reason' in result ? result.reason : undefined;
+
+        if (reason === undefined || typeof reason === 'string') {
+          parsed = Object.freeze(
+            reason === undefined ? { status } : { reason, status }
+          );
+        }
       }
     }
   } catch (error) {
@@ -118,7 +126,9 @@ export const observeFirstWrite = (
       write,
       value.status === 'blocked'
         ? { kind: 'blocked', reason: value.reason }
-        : { kind: 'applied' }
+        : value.status === 'skipped'
+          ? { kind: 'blocked', reason: value.reason ?? 'skipped' }
+          : { kind: 'applied' }
     );
 
     return value;

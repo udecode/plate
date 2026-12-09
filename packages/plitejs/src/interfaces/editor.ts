@@ -522,7 +522,8 @@ export type StateFieldHistoryPolicy = 'push' | 'skip';
 /** Result of replaying one live-session history effect. */
 export type EditorEffectHistoryReplayResult<TValue = unknown> =
   | Readonly<{ status: 'applied'; value: TValue }>
-  | Readonly<{ reason: string; status: 'blocked' }>;
+  | Readonly<{ reason: string; status: 'blocked' }>
+  | Readonly<{ reason?: string; status: 'skipped' }>;
 
 /** What History hands a session effect's replay beside the step's value. */
 export type EditorEffectHistoryReplayContext<TValue = unknown> = Readonly<{
@@ -577,12 +578,11 @@ export type HistorySettlement =
       reason: string;
       status: 'blocked';
     }>
+  | Readonly<{ status: 'empty' }>
   | Readonly<{ status: 'failed' }>;
 
 /** Outcome of an undo, redo, or revert that has finished. */
-export type HistoryOutcome =
-  | HistorySettlement
-  | Readonly<{ status: 'busy' | 'empty' }>;
+export type HistoryOutcome = HistorySettlement | Readonly<{ status: 'busy' }>;
 
 /**
  * Result of one undo or redo call. A document batch has already applied or

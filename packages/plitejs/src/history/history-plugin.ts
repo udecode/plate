@@ -789,7 +789,7 @@ type HistoryReplayClaim = Readonly<{
 
 type HistoryReplaySettlement = Readonly<{
   request: number;
-  status: 'applied' | 'blocked';
+  status: 'applied' | 'blocked' | 'skipped';
 }>;
 
 const historyReplaySettlement = defineUpdateAnnotation<HistoryReplaySettlement>(
@@ -1745,7 +1745,8 @@ const createHistoryPlugin = <
       // when a mapping removed the step meanwhile, so a redo the step froze
       // clears and a late answer of that write changes nothing.
       if (
-        replaySettlement.status === 'applied' &&
+        (replaySettlement.status === 'applied' ||
+          replaySettlement.status === 'skipped') &&
         claim?.direction === 'undo'
       ) {
         const step = claim.identity;
@@ -2637,6 +2638,17 @@ const createHistoryPlugin = <
             { ignoreGuardRefusals: true }
           );
         };
+        const settleSkipped = () => {
+          getEditorRuntime(owner).update(
+            (tx) => {
+              tx.annotations.set(historyReplaySettlement, {
+                request,
+                status: 'skipped',
+              });
+            },
+            { ignoreGuardRefusals: true }
+          );
+        };
         const fail = (cause: unknown): HistorySettlement => {
           if (holdsClaim()) {
             try {
@@ -2671,27 +2683,64 @@ const createHistoryPlugin = <
 
         const settle = (
           ownerResult: EditorEffectHistoryReplayResult
-        ): HistorySettlement => {
+        ): HistoryResult => {
           try {
             if (!holdsClaim()) {
               return ownerResult.status === 'applied'
                 ? Object.freeze({ status: 'applied' })
-                : ownerResult;
+                : ownerResult.status === 'skipped'
+                  ? EMPTY_HISTORY_RESULT
+                  : ownerResult;
             }
             if (ownerResult.status === 'blocked') {
               settleBlocked();
               return ownerResult;
             }
 
-            const replayedEffect = createEditorEffect(
-              sessionEffect.type,
-              ownerResult.value
-            );
             const companionChange = survivingSessionRecordChange(
               entry.base,
               getEditorDocumentValue(owner),
               entry.origin?.outside ?? null,
               keptHistoryChange(editor, entry.batch.change)
+            );
+            if (ownerResult.status === 'skipped') {
+              if (companionChange.empty) {
+                settleSkipped();
+                if (holdsClaim()) {
+                  settleBlocked();
+                  return FAILED_HISTORY_RESULT;
+                }
+                return replayHead(direction);
+              }
+              getEditorRuntime(owner).update(
+                (tx) => {
+                  runHistoricUpdate(editor, root, tx, entry.batch, () => {
+                    applyDocumentChange(owner, companionChange);
+                  });
+                  tx.annotations.set(historyReplaySettlement, {
+                    request,
+                    status: 'applied',
+                  });
+                },
+                { ignoreGuardRefusals: true }
+              );
+              const receipt = runtime.preparedReplays.get(request);
+              runtime.preparedReplays.delete(request);
+              if (holdsClaim()) {
+                settleBlocked();
+                return FAILED_HISTORY_RESULT;
+              }
+              const result = Object.freeze({
+                status: 'applied',
+              }) satisfies HistorySettlement;
+
+              if (receipt) recordEditorHistoryReplayReceipt(result, receipt);
+              return result;
+            }
+
+            const replayedEffect = createEditorEffect(
+              sessionEffect.type,
+              ownerResult.value
             );
             getEditorRuntime(owner).update(
               (tx) => {
@@ -2753,11 +2802,15 @@ const createHistoryPlugin = <
         // A first write that answers `blocked` first withdraws the step and
         // settles this undo; the owner's later answer is dropped.
         let withdrawn = false;
-        const owned = Promise.resolve(ownerResult).then(
+        const owned: Promise<HistorySettlement> = Promise.resolve(
+          ownerResult
+        ).then(
           (result) => {
             if (withdrawn) return FAILED_HISTORY_RESULT;
             if (write) write.settleUndo = null;
-            return settle(result);
+            const settled = settle(result);
+            if (settled.status === 'pending') return settled.settled;
+            return settled.status === 'busy' ? FAILED_HISTORY_RESULT : settled;
           },
           (error: unknown) => {
             if (withdrawn) return FAILED_HISTORY_RESULT;

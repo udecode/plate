@@ -13,7 +13,7 @@ export type SessionReplaySettlementInput<V extends Value> = Readonly<{
   effects?: readonly EditorEffect[];
   forward?: DocumentChange;
   request: number;
-  status: 'applied' | 'blocked';
+  status: 'applied' | 'blocked' | 'skipped';
 }>;
 
 export const mapSessionReplayEffects = (
@@ -30,7 +30,7 @@ export const mapSessionReplayEffects = (
     [...effects]
   );
 
-export const resolveSessionSettlementBase = <V extends Value>({
+const resolveSessionSettlementBase = <V extends Value>({
   anchorBase,
   claimedBase,
   forward,
@@ -128,7 +128,7 @@ export const trimmedRedoOf = <P extends WaitingClaim>(
     : {};
 };
 
-export const claimTimeIndex = (
+const claimTimeIndex = (
   undos: ReadonlyArray<Readonly<{ identity: object }>>,
   undosAtClaim: ClaimStep | 'trimmed' | null
 ) => {
@@ -146,7 +146,7 @@ export const claimTimeIndex = (
   return undos.length;
 };
 
-export const placeSettledSessionEntry = <
+const placeSettledSessionEntry = <
   E extends Readonly<{
     batch: Readonly<{
       change: DocumentChange;
@@ -190,6 +190,174 @@ export const placeSettledSessionEntry = <
   ) {
     nextUndos.splice(insertionIndex, 0, replayed);
   }
+};
+
+export const settleSkippedSessionBranches = <
+  E extends Readonly<{ identity: unknown }>,
+  B,
+>({
+  direction,
+  identity,
+  listed,
+  maxDepth,
+  rebuildBranch,
+  redos,
+  storeRedos,
+  undos,
+}: Readonly<{
+  direction: 'redo' | 'undo';
+  identity: unknown;
+  listed: B | null;
+  maxDepth: number;
+  rebuildBranch: (entries: readonly E[], maxDepth: number) => B | null;
+  redos: Readonly<{ branch: B | null; entries: readonly E[] }>;
+  storeRedos: B | null;
+  undos: Readonly<{ branch: B | null; entries: readonly E[] }>;
+}>): Readonly<{ redos: B | null; undos: B | null }> => ({
+  redos:
+    direction === 'redo'
+      ? rebuildBranch(
+          redos.entries.filter((c) => c.identity !== identity),
+          maxDepth
+        )
+      : listed
+        ? redos.branch
+        : storeRedos,
+  undos:
+    direction === 'undo'
+      ? rebuildBranch(
+          undos.entries.filter((c) => c.identity !== identity),
+          maxDepth
+        )
+      : undos.branch,
+});
+
+const resolveEditedRedoSettlement = <
+  V extends Value,
+  E extends Readonly<{
+    base: EditorDocumentValue<V>;
+    batch: Readonly<{ change: DocumentChange }>;
+    identity: object;
+  }>,
+>({
+  claimedBase,
+  fallbackBase,
+  forward,
+  maxDepth,
+  nextUndos,
+  replayEffects,
+  undosAtClaim,
+}: Readonly<{
+  claimedBase: EditorDocumentValue<V>;
+  fallbackBase: EditorDocumentValue<V>;
+  forward: DocumentChange;
+  maxDepth: number;
+  nextUndos: readonly E[];
+  replayEffects: readonly EditorEffect[];
+  undosAtClaim: ClaimStep | 'trimmed' | null;
+}>): Readonly<{
+  insertionIndex: number;
+  replayBase: EditorDocumentValue<V>;
+  replayEffects: readonly EditorEffect[];
+}> => {
+  const insertionIndex = claimTimeIndex(nextUndos, undosAtClaim);
+  if (insertionIndex < 0 || insertionIndex >= maxDepth) {
+    return { insertionIndex, replayBase: fallbackBase, replayEffects };
+  }
+  const latestUndo = nextUndos.at(-1);
+  const anchorBase =
+    nextUndos[insertionIndex]?.base ??
+    (latestUndo ? latestUndo.batch.change.apply(latestUndo.base) : claimedBase);
+  return {
+    insertionIndex,
+    ...resolveSessionSettlementBase({
+      anchorBase,
+      claimedBase,
+      forward,
+      replayEffects,
+    }),
+  };
+};
+
+export const applySettledSessionEntry = <
+  V extends Value,
+  E extends Readonly<{
+    base: EditorDocumentValue<V>;
+    batch: Readonly<{
+      change: DocumentChange;
+      effects: readonly EditorEffect[];
+    }>;
+    identity: object;
+  }>,
+>({
+  buildReplayed,
+  claimed,
+  direction,
+  edited,
+  effects,
+  forward,
+  maxDepth,
+  replayBase,
+  replayEffects,
+  redos,
+  undos,
+  undosAtClaim,
+}: Readonly<{
+  buildReplayed: (
+    replayBase: EditorDocumentValue<V>,
+    replayEffects: readonly EditorEffect[]
+  ) => E;
+  claimed: E;
+  direction: 'redo' | 'undo';
+  edited: boolean;
+  effects: readonly EditorEffect[];
+  forward: DocumentChange;
+  maxDepth: number;
+  redos: readonly E[];
+  replayBase: EditorDocumentValue<V>;
+  replayEffects: readonly EditorEffect[];
+  undos: readonly E[];
+  undosAtClaim: ClaimStep | 'trimmed' | null;
+}>): Readonly<{ nextRedos: E[]; nextUndos: E[] }> => {
+  let nextUndos = [...undos];
+  let nextRedos = [...redos];
+  let insertionIndex: number | null = null;
+  let nextReplayBase = replayBase;
+  let nextReplayEffects = replayEffects;
+
+  if (direction === 'undo') {
+    nextUndos = nextUndos.filter((c) => c.identity !== claimed.identity);
+  } else {
+    nextRedos = nextRedos.filter((c) => c.identity !== claimed.identity);
+    if (edited) {
+      ({
+        insertionIndex,
+        replayBase: nextReplayBase,
+        replayEffects: nextReplayEffects,
+      } = resolveEditedRedoSettlement({
+        claimedBase: claimed.base,
+        fallbackBase: nextReplayBase,
+        forward,
+        maxDepth,
+        nextUndos,
+        replayEffects: nextReplayEffects,
+        undosAtClaim,
+      }));
+    }
+  }
+
+  placeSettledSessionEntry({
+    direction,
+    edited,
+    effects,
+    insertionIndex,
+    maxDepth,
+    nextRedos,
+    nextUndos,
+    replayed: buildReplayed(nextReplayBase, nextReplayEffects),
+  });
+
+  return { nextRedos, nextUndos };
 };
 
 export const settleSessionBranches = <V extends Value, B>({

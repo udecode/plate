@@ -280,7 +280,7 @@ export function createDatabaseHistory({
 
               return null;
             }
-            if (settled.status === 'blocked') return null;
+            if (settled.status !== 'applied') return null;
             if (settled.value.unanswered || settled.value.before === null) {
               if (!givenUp) step = skipReplay(step, 'the change was not saved');
 
