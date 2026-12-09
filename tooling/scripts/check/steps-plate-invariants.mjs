@@ -562,4 +562,22 @@ export const steps = [
     ),
     key: [],
   },
+  {
+    name: 'book-studio-invariants',
+    cores: 1,
+    land: false,
+    run: 'pnpm check:book-studio-invariants',
+    light: 'pnpm check:book-studio-invariants --light',
+    invariant:
+      'Live Book Studio consumes LayoutIntrospector as its single page-to-block authority, bounds page cloning and pointer hit-testing to O(blocks-on-page) without MutationObserver or full-book DOM scans, and enforces mutually exclusive turn/cover stage transitions with confined closed-cover shadows.',
+    fix: 'Fix the reported Book Studio stage, slice, work-count, or single-authority invariant and rerun pnpm check book-studio-invariants',
+    affected: runsScript(
+      'apps/www/scripts/book-studio-invariants.ts',
+      'apps/www/src/registry/components/editor/book-studio.tsx',
+      'apps/www/src/registry/components/editor/book-studio.spec.ts',
+      'apps/www/src/registry/examples/book-demo.tsx',
+      'packages/plitejs/src/pagination/introspector.internal.ts'
+    ),
+    key: [],
+  },
 ];

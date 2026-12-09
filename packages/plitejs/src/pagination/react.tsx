@@ -4368,9 +4368,17 @@ export function PaginationSurface({
 
       // Fast incremental path for same-length table-free edits (absorbed line wraps):
       // measure ONLY dirty blocks and their immediate neighbors instead of all N blocks.
+      const sparseFlowActive = Boolean(
+        flowSnapshotRef.current && flowSnapshotRef.current.blocks.size > 0
+      );
+      const sparseLineBreaksActive = Boolean(
+        HOST_LAYOUT_STORES.get(editable)?.lineBreakListeners.size
+      );
       const canUseSparseIncremental =
         !isChildVirtualized &&
         !settingsHasMultiColumn(layoutSettings) &&
+        !sparseFlowActive &&
+        !sparseLineBreaksActive &&
         mode === 'incremental' &&
         prev !== null &&
         !hasTableRef.current &&
@@ -4613,16 +4621,27 @@ export function PaginationSurface({
           sparseBlockByKey,
           zoom
         );
-        publish(
-          editable,
-          buildPageLayoutSnapshot(
-            nextState.pageCount,
-            settings,
-            pageGap,
-            nextState.pages,
-            true
-          )
+        const sparseHostStore = HOST_LAYOUT_STORES.get(editable);
+        const nextSnapshot = buildPageLayoutSnapshot(
+          nextState.pageCount,
+          settings,
+          pageGap,
+          nextState.pages,
+          true
         );
+        const nextIntrospector = createLayoutIntrospector({
+          blockPages: nextState.blockPages,
+          blockTops: nextState.blockTops,
+          converged: true,
+          heights: nextState.heights,
+          iterations: 1,
+          keys: nextState.keys,
+          pages: nextState.pages,
+          previousLocations: sparseHostStore?.introspector?._locations,
+          settings,
+        });
+
+        publish(editable, nextSnapshot, nextIntrospector, EMPTY_LINE_BREAKS);
         return;
       }
 
@@ -4704,9 +4723,26 @@ export function PaginationSurface({
                   undefined,
                   true
                 ).pages;
+          const emptySnapshot = buildPageLayoutSnapshot(
+            1,
+            settings,
+            pageGap,
+            emptyPages,
+            true
+          );
+
           publish(
             editable,
-            buildPageLayoutSnapshot(1, settings, pageGap, emptyPages, true)
+            emptySnapshot,
+            createLayoutIntrospector({
+              blockPages: [],
+              converged: true,
+              iterations: 1,
+              keys: [],
+              pages: emptySnapshot.pages,
+              settings,
+            }),
+            EMPTY_LINE_BREAKS
           );
           setPagedPlanVersion((v) => v + 1);
           return;
@@ -5130,7 +5166,9 @@ export function PaginationSurface({
         const nextIntrospector = createLayoutIntrospector({
           blockEndPages: nextBlockEndPages,
           blockPages: nextState.blockPages,
+          blockTops: nextState.blockTops,
           converged: isConverged,
+          heights: nextState.heights,
           iterations: iterCount,
           keys: nextState.keys,
           markersByKey,
@@ -5286,9 +5324,26 @@ export function PaginationSurface({
                 undefined,
                 true
               ).pages;
+        const emptySnapshot = buildPageLayoutSnapshot(
+          1,
+          settings,
+          pageGap,
+          emptyPages,
+          true
+        );
+
         publish(
           editable,
-          buildPageLayoutSnapshot(1, settings, pageGap, emptyPages, true)
+          emptySnapshot,
+          createLayoutIntrospector({
+            blockPages: [],
+            converged: true,
+            iterations: 1,
+            keys: [],
+            pages: emptySnapshot.pages,
+            settings,
+          }),
+          EMPTY_LINE_BREAKS
         );
         return;
       }
@@ -5701,7 +5756,9 @@ export function PaginationSurface({
       const nextIntrospector = createLayoutIntrospector({
         blockEndPages: nextBlockEndPages,
         blockPages: nextState.blockPages,
+        blockTops: nextState.blockTops,
         converged: isConverged,
+        heights: nextState.heights,
         iterations: iterCount,
         keys: nextState.keys,
         markersByKey,

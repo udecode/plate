@@ -31,7 +31,9 @@ export const MAX_LAYOUT_INTROSPECTION_ITERS = 5;
 export type LayoutIntrospectorInput = Readonly<{
   blockEndPages?: readonly number[];
   blockPages: readonly number[];
+  blockTops?: readonly number[];
   converged: boolean;
+  heights?: readonly number[];
   iterations: number;
   keys: readonly string[];
   markersByKey?: ReadonlyMap<string, readonly PageFlowMarker[]>;
@@ -99,7 +101,9 @@ export const createLayoutIntrospector = (
   const {
     blockEndPages,
     blockPages,
+    blockTops,
     converged,
+    heights,
     iterations,
     keys,
     markersByKey,
@@ -140,8 +144,35 @@ export const createLayoutIntrospector = (
       const key = keys[i];
 
       if (!key) continue;
-      const startPage = blockPages[i] ?? 0;
-      const endPage = blockEndPages?.[i] ?? startPage;
+      const startPage = Math.max(
+        0,
+        Math.min(pageCount - 1, blockPages[i] ?? 0)
+      );
+      let endPage = blockEndPages?.[i] ?? startPage;
+
+      if (blockEndPages === undefined && blockTops && heights) {
+        const top = blockTops[i];
+        const height = heights[i];
+
+        if (top !== undefined && height !== undefined && height > 0) {
+          const bottom = top + height;
+          const startLayout = pages[startPage];
+          const startLimit = startLayout
+            ? startLayout.top +
+              startLayout.contentRect.top +
+              startLayout.contentRect.height
+            : Number.POSITIVE_INFINITY;
+
+          if (bottom > startLimit + 0.5) {
+            while (endPage + 1 < pageCount) {
+              const nextPage = pages[endPage + 1];
+
+              if (!nextPage || bottom <= nextPage.top + 0.5) break;
+              endPage += 1;
+            }
+          }
+        }
+      }
 
       locations.set(key, makeLocation(key, startPage, endPage));
     }
@@ -379,7 +410,9 @@ export const convergePageLayout = (
     const candidateIntrospector = createLayoutIntrospector({
       blockEndPages,
       blockPages: slice.blockPages,
+      blockTops: slice.blockTops,
       converged: false,
+      heights: slice.heights,
       iterations: iter,
       keys: slice.keys,
       markersByKey,
@@ -410,7 +443,9 @@ export const convergePageLayout = (
       const convergedIntrospector = createLayoutIntrospector({
         blockEndPages,
         blockPages: slice.blockPages,
+        blockTops: slice.blockTops,
         converged: true,
+        heights: slice.heights,
         iterations: iter,
         keys: slice.keys,
         markersByKey,
