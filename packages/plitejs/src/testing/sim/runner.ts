@@ -10,7 +10,11 @@ import {
   type SimNetwork,
   type SocketFaultProfile,
 } from './network';
-import type { SimOracle, SimViolation } from './oracles';
+import {
+  getSimOracleInternalHooks,
+  type SimOracle,
+  type SimViolation,
+} from './oracles';
 
 /** JSON-serializable, replayable counterexample trace. */
 export type SimTrace<TStep, TInitial = undefined> = Readonly<{
@@ -176,6 +180,9 @@ const runTraceInternal = async <TWorld, TStep, TInitial>(
         reach,
         stepIndex,
       });
+      for (const oracle of scenario.oracles) {
+        getSimOracleInternalHooks(oracle)?.afterApply?.(world);
+      }
       const stepViolations = await evaluateOracles(
         scenario.oracles,
         world,
@@ -190,10 +197,16 @@ const runTraceInternal = async <TWorld, TStep, TInitial>(
       }
     }
 
+    for (const oracle of scenario.oracles) {
+      getSimOracleInternalHooks(oracle)?.beforeQuiesce?.(world);
+    }
     if (scenario.quiesce) {
       await scenario.quiesce(world, network);
     } else {
       await network.quiesce();
+    }
+    for (const oracle of scenario.oracles) {
+      getSimOracleInternalHooks(oracle)?.afterQuiesce?.(world);
     }
 
     const finalViolations = await evaluateOracles(
@@ -302,6 +315,9 @@ export const runSimulation = async <TWorld, TStep, TInitial = undefined>(
           await oracle.beforeStep?.(world, stepIndex);
         }
         await scenario.apply(world, step, { reach: recordReach, stepIndex });
+        for (const oracle of scenario.oracles) {
+          getSimOracleInternalHooks(oracle)?.afterApply?.(world);
+        }
 
         const stepViolations = await evaluateOracles(
           scenario.oracles,
@@ -317,10 +333,16 @@ export const runSimulation = async <TWorld, TStep, TInitial = undefined>(
       }
 
       if (!firstViolation) {
+        for (const oracle of scenario.oracles) {
+          getSimOracleInternalHooks(oracle)?.beforeQuiesce?.(world);
+        }
         if (scenario.quiesce) {
           await scenario.quiesce(world, network);
         } else {
           await network.quiesce();
+        }
+        for (const oracle of scenario.oracles) {
+          getSimOracleInternalHooks(oracle)?.afterQuiesce?.(world);
         }
         const finalViolations = await evaluateOracles(
           scenario.oracles,

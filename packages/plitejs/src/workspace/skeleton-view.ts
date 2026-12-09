@@ -440,150 +440,173 @@ export const createDocumentSkeletonView = (
       ...buildKnownHashes(targetIds),
       ...query.knownHashes,
     };
+    const pinnedKnownIds = Object.keys(mergedKnown);
+
+    for (const id of pinnedKnownIds) {
+      inFlightKnownHashCounts.set(
+        id,
+        (inFlightKnownHashCounts.get(id) ?? 0) + 1
+      );
+    }
+
     const requestEpoch = revisionEpoch;
     const verifiedLocalBlocks: HydratedDocumentBlock[] = [];
     const verifiedLocalIds = new Set<string>();
 
-    // 1. Check injectable local #9 SQLite cache first when present, computing
-    // `hashDocumentBlock(blk.node)` and matching against the authoritative primary skeleton.
-    if (localSource && targetIds.length > 0) {
-      const verifiedUnchangedIds: string[] = [];
-      const localLookupIds: string[] = [];
+    try {
+      // 1. Check injectable local #9 SQLite cache first when present, computing
+      // `hashDocumentBlock(blk.node)` and matching against the authoritative primary skeleton.
+      if (localSource && targetIds.length > 0) {
+        const verifiedUnchangedIds: string[] = [];
+        const localLookupIds: string[] = [];
 
-      for (const id of targetIds) {
-        const idx = indexById.get(id);
-        const meta = idx === undefined ? undefined : skeletonBlocks[idx];
-
-        if (!meta) continue;
-        if (mergedKnown[id] === meta.hash) {
-          verifiedUnchangedIds.push(id);
-        } else {
-          localLookupIds.push(id);
-        }
-      }
-
-      if (localLookupIds.length > 0) {
-        const localBatch = await localSource.hydrateBlocks(
-          docId,
-          {
-            blockIds: localLookupIds,
-            ...(query.maxBytes === undefined
-              ? {}
-              : { maxBytes: query.maxBytes }),
-          },
-          { signal }
-        );
-
-        if (isClosedOrRevoked()) return null;
-        if (localBatch && revisionEpoch === requestEpoch) {
-          for (const blk of localBatch.blocks) {
-            const idx = indexById.get(blk.id);
-            const meta = idx === undefined ? undefined : skeletonBlocks[idx];
-
-            if (
-              meta &&
-              blk.hash === meta.hash &&
-              hashDocumentBlock(blk.node) === meta.hash
-            ) {
-              verifiedLocalBlocks.push(blk);
-              verifiedLocalIds.add(blk.id);
-              mergedKnown[blk.id] = meta.hash;
-            }
-          }
-        }
-      }
-
-      if (
-        !hasUnloadedRangeIndex &&
-        revisionEpoch === requestEpoch &&
-        targetIds.every((id) => {
+        for (const id of targetIds) {
           const idx = indexById.get(id);
           const meta = idx === undefined ? undefined : skeletonBlocks[idx];
 
-          return (
-            meta !== undefined &&
-            (verifiedLocalIds.has(id) || mergedKnown[id] === meta.hash)
-          );
-        })
-      ) {
-        for (const blk of verifiedLocalBlocks) {
-          cachePut(blk);
+          if (!meta) continue;
+          if (mergedKnown[id] === meta.hash) {
+            verifiedUnchangedIds.push(id);
+          } else {
+            localLookupIds.push(id);
+          }
         }
-        notify();
 
-        return Object.freeze({
-          blocks: Object.freeze(verifiedLocalBlocks),
-          missingIds: Object.freeze([]),
-          unchangedIds: Object.freeze(verifiedUnchangedIds),
-          viewRevision,
-        });
+        if (localLookupIds.length > 0) {
+          const localBatch = await localSource.hydrateBlocks(
+            docId,
+            {
+              blockIds: localLookupIds,
+              ...(query.maxBytes === undefined
+                ? {}
+                : { maxBytes: query.maxBytes }),
+            },
+            { signal }
+          );
+
+          if (isClosedOrRevoked()) return null;
+          if (localBatch && revisionEpoch === requestEpoch) {
+            for (const blk of localBatch.blocks) {
+              const idx = indexById.get(blk.id);
+              const meta = idx === undefined ? undefined : skeletonBlocks[idx];
+
+              if (
+                meta &&
+                blk.hash === meta.hash &&
+                hashDocumentBlock(blk.node) === meta.hash
+              ) {
+                verifiedLocalBlocks.push(blk);
+                verifiedLocalIds.add(blk.id);
+                mergedKnown[blk.id] = meta.hash;
+              }
+            }
+          }
+        }
+
+        if (
+          !hasUnloadedRangeIndex &&
+          revisionEpoch === requestEpoch &&
+          targetIds.every((id) => {
+            const idx = indexById.get(id);
+            const meta = idx === undefined ? undefined : skeletonBlocks[idx];
+
+            return (
+              meta !== undefined &&
+              (verifiedLocalIds.has(id) || mergedKnown[id] === meta.hash)
+            );
+          })
+        ) {
+          for (const blk of verifiedLocalBlocks) {
+            cachePut(blk);
+          }
+          notify();
+
+          return Object.freeze({
+            blocks: Object.freeze(verifiedLocalBlocks),
+            missingIds: Object.freeze([]),
+            unchangedIds: Object.freeze(verifiedUnchangedIds),
+            viewRevision,
+          });
+        }
       }
-    }
 
-    // 2. Fetch missing/updated blocks from primary source (WorkspaceSyncServer or local doc).
-    const batch = await primarySource.hydrateBlocks(
-      docId,
-      {
-        ...query,
-        expectedRevision: query.expectedRevision ?? viewRevision,
-        knownHashes: mergedKnown,
-      },
-      { signal }
-    );
-
-    if (isClosedOrRevoked()) return null;
-    if (!batch) {
-      status = 'revoked';
-      blockCache.clear();
-      measuredHeightById.clear();
-      notify();
-
-      return null;
-    }
-
-    if (batch.revisionMismatch) {
-      if (query.expectedRevision !== undefined) {
-        return batch;
-      }
-      const refreshed = await refreshSkeleton(signal);
-
-      if (!refreshed) return null;
-
-      return hydrateFromSources(
+      // 2. Fetch missing/updated blocks from primary source (WorkspaceSyncServer or local doc).
+      const batch = await primarySource.hydrateBlocks(
+        docId,
         {
           ...query,
-          expectedRevision: refreshed.viewRevision,
+          expectedRevision: query.expectedRevision ?? viewRevision,
+          knownHashes: mergedKnown,
         },
-        signal
+        { signal }
       );
-    }
 
-    if (revisionEpoch !== requestEpoch) {
+      if (isClosedOrRevoked()) return null;
+      if (!batch) {
+        status = 'revoked';
+        activeViewportIds = new Set();
+        inFlightKnownHashCounts.clear();
+        cacheClear();
+        measuredHeightById.clear();
+        notify();
+
+        return null;
+      }
+
+      if (batch.revisionMismatch) {
+        if (query.expectedRevision !== undefined) {
+          return batch;
+        }
+        const refreshed = await refreshSkeleton(signal);
+
+        if (!refreshed) return null;
+
+        return await hydrateFromSources(
+          {
+            ...query,
+            expectedRevision: refreshed.viewRevision,
+          },
+          signal
+        );
+      }
+
+      if (revisionEpoch !== requestEpoch) {
+        return batch;
+      }
+
+      for (const blk of verifiedLocalBlocks) {
+        cachePut(blk);
+      }
+      for (const blk of batch.blocks) {
+        cachePut(blk);
+      }
+      notify();
+
+      if (verifiedLocalBlocks.length > 0) {
+        const combinedBlocks = [...verifiedLocalBlocks, ...batch.blocks];
+        const filteredUnchanged = batch.unchangedIds.filter(
+          (id) => !verifiedLocalIds.has(id)
+        );
+
+        return Object.freeze({
+          ...batch,
+          blocks: Object.freeze(combinedBlocks),
+          unchangedIds: Object.freeze(filteredUnchanged),
+        });
+      }
+
       return batch;
-    }
+    } finally {
+      for (const id of pinnedKnownIds) {
+        const nextCount = (inFlightKnownHashCounts.get(id) ?? 0) - 1;
 
-    for (const blk of verifiedLocalBlocks) {
-      cachePut(blk);
+        if (nextCount <= 0) {
+          inFlightKnownHashCounts.delete(id);
+        } else {
+          inFlightKnownHashCounts.set(id, nextCount);
+        }
+      }
     }
-    for (const blk of batch.blocks) {
-      cachePut(blk);
-    }
-    notify();
-
-    if (verifiedLocalBlocks.length > 0) {
-      const combinedBlocks = [...verifiedLocalBlocks, ...batch.blocks];
-      const filteredUnchanged = batch.unchangedIds.filter(
-        (id) => !verifiedLocalIds.has(id)
-      );
-
-      return Object.freeze({
-        ...batch,
-        blocks: Object.freeze(combinedBlocks),
-        unchangedIds: Object.freeze(filteredUnchanged),
-      });
-    }
-
-    return batch;
   };
 
   const visibleRange = (

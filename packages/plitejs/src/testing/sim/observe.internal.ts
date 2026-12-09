@@ -259,6 +259,12 @@ export const canonicalObserveEncode = (value: unknown): ObserveNode => {
       }
 
       return { entries, t: 'obj' };
+    } catch (error) {
+      return {
+        message: error instanceof Error ? error.message : String(error),
+        name: error instanceof Error ? error.name : 'Error',
+        t: 'getter-error',
+      };
     } finally {
       seen.delete(obj);
     }

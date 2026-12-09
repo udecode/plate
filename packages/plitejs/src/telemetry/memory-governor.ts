@@ -462,3 +462,21 @@ export const attachMemoryGovernor = (
     }
   };
 };
+
+/**
+ * Detach any `MemoryPressureGovernor` and clear governor listeners for a destroyed host
+ * so the governor never retains strong references to destroyed runtimes.
+ */
+export const detachMemoryGovernor = (host: object): void => {
+  if (typeof host !== 'object' || host === null) return;
+  const initial = GOVERNOR_HOSTS.get(host);
+  const owner = initial?.resolveOwner ? initial.resolveOwner() : host;
+  const attached = ATTACHED_GOVERNORS.get(owner);
+
+  if (attached) {
+    ATTACHED_GOVERNORS.delete(owner);
+    attached.disposer();
+  }
+  notifyGovernorListeners(owner, null);
+  GOVERNOR_LISTENERS.delete(owner);
+};

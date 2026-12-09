@@ -1,6 +1,7 @@
 import {
   getActiveTelemetrySink,
   runTelemetrySyncSpan,
+  runTelemetrySyncSpanWithWork,
   TELEMETRY_WORK_COUNTER_INDEX,
 } from '../telemetry/internal';
 import { TelemetryOp } from '../telemetry/types';
@@ -765,19 +766,25 @@ export const computePageBreaks = (
     return computePageBreaksInner(items, metrics, settings, convergence);
   }
 
-  return runTelemetrySyncSpan(
+  return runTelemetrySyncSpanWithWork(
     sink,
     TelemetryOp.PaginationFull,
     () => {
-      sink.countWorkByIndex(
-        TELEMETRY_WORK_COUNTER_INDEX.paginationBlocksSliced,
-        items.length
+      const state = computePageBreaksInner(
+        items,
+        metrics,
+        settings,
+        convergence
       );
 
-      return computePageBreaksInner(items, metrics, settings, convergence);
+      sink.countWorkByIndex(
+        TELEMETRY_WORK_COUNTER_INDEX.paginationBlocksSliced,
+        state.work.blocksVisited
+      );
+
+      return state;
     },
-    0,
-    items.length
+    (state) => state.work.blocksVisited
   );
 };
 
@@ -1589,16 +1596,11 @@ export const computeIncrementalPageBreaks = (
     );
   }
 
-  return runTelemetrySyncSpan(
+  return runTelemetrySyncSpanWithWork(
     sink,
     TelemetryOp.PaginationIncremental,
     () => {
-      sink.countWorkByIndex(
-        TELEMETRY_WORK_COUNTER_INDEX.paginationBlocksSliced,
-        Math.max(dirtyIndices.length, 1)
-      );
-
-      return computeIncrementalPageBreaksInner(
+      const state = computeIncrementalPageBreaksInner(
         prev,
         items,
         dirtyIndices,
@@ -1606,9 +1608,15 @@ export const computeIncrementalPageBreaks = (
         settings,
         options
       );
+
+      sink.countWorkByIndex(
+        TELEMETRY_WORK_COUNTER_INDEX.paginationBlocksSliced,
+        state.work.blocksVisited
+      );
+
+      return state;
     },
-    0,
-    dirtyIndices.length
+    (state) => state.work.blocksVisited
   );
 };
 
@@ -1636,7 +1644,7 @@ const computeIncrementalPageBreaksInner = (
     settingsChanged ||
     dirtyIndices.length === 0
   ) {
-    return computePageBreaks(items, metrics, settings);
+    return computePageBreaksInner(items, metrics, settings);
   }
 
   const nextCount = items.length;
@@ -1743,7 +1751,7 @@ const computeIncrementalPageBreaksInner = (
   // Multi-section documents can change variable sheet tops and odd/even parity
   // downstream of an edit; recompute exact per-section layout when blocks change.
   if (settings?.sections && settings.sections.length > 1) {
-    return computePageBreaks(items, metrics, settings);
+    return computePageBreaksInner(items, metrics, settings);
   }
 
   // Multi-column documents treat each balanced page/band as an atomic relayout
@@ -1754,14 +1762,14 @@ const computeIncrementalPageBreaksInner = (
     const activeColumns = resolveSectionColumns(settings, 0);
 
     if (!activeColumns || activeColumns.count <= 1) {
-      return computePageBreaks(items, metrics, settings);
+      return computePageBreaksInner(items, metrics, settings);
     }
 
     let start = sortedDirty[0] ?? 0;
     const maxDirty = sortedDirty.at(-1) ?? start;
 
     if (start > prevCount) {
-      return computePageBreaks(items, metrics, settings);
+      return computePageBreaksInner(items, metrics, settings);
     }
 
     // Rewind to the first block on `prev.blockPages[start] - 1` (so shrinking
@@ -1833,7 +1841,7 @@ const computeIncrementalPageBreaksInner = (
 
     // If the rewind reached page 0, run the clean full multi-column slicer directly.
     if (start === 0) {
-      return computePageBreaks(items, metrics, settings);
+      return computePageBreaksInner(items, metrics, settings);
     }
 
     // Verify prefix integrity before reusing pages [0 .. startPage - 1].
@@ -1846,7 +1854,7 @@ const computeIncrementalPageBreaksInner = (
           prev.keys[i] !== item.key ||
           (prev.flowFlags[i] ?? 0) !== blockFlowFlags(item)
         ) {
-          return computePageBreaks(items, metrics, settings);
+          return computePageBreaksInner(items, metrics, settings);
         }
       }
     }
@@ -1856,7 +1864,7 @@ const computeIncrementalPageBreaksInner = (
     const startPage =
       prev.blockPages[start] ?? (prev.blockPages[start - 1] ?? 0) + 1;
     const delta = nextCount - prevCount;
-    const suffixSlice = computePageBreaks(
+    const suffixSlice = computePageBreaksInner(
       items.slice(start),
       effectiveMetrics,
       settings,
@@ -2099,7 +2107,7 @@ const computeIncrementalPageBreaksInner = (
   }
 
   if (start > prevCount) {
-    return computePageBreaks(items, metrics, settings);
+    return computePageBreaksInner(items, metrics, settings);
   }
 
   // Verify prefix integrity up to `start` BEFORE mutating `prev`; if keys or
@@ -2113,7 +2121,7 @@ const computeIncrementalPageBreaksInner = (
         prev.keys[start - 1] !== boundary.key ||
         (prev.flowFlags[start - 1] ?? 0) !== blockFlowFlags(boundary)
       ) {
-        return computePageBreaks(items, metrics, settings);
+        return computePageBreaksInner(items, metrics, settings);
       }
     }
   } else {
@@ -2125,7 +2133,7 @@ const computeIncrementalPageBreaksInner = (
         prev.keys[i] !== item.key ||
         (prev.flowFlags[i] ?? 0) !== blockFlowFlags(item)
       ) {
-        return computePageBreaks(items, metrics, settings);
+        return computePageBreaksInner(items, metrics, settings);
       }
     }
   }

@@ -1,5 +1,6 @@
 export {
   attachMemoryGovernor,
+  detachMemoryGovernor,
   getAttachedMemoryGovernor,
   registerMemoryGovernorHost,
   subscribeAttachedMemoryGovernor,
@@ -15,6 +16,8 @@ export {
   pushTelemetrySuppression,
   registerTelemetryHost,
   runTelemetrySyncSpan,
+  runTelemetrySyncSpanWithWork,
+  runWithTelemetryHostScope,
 } from './ring-buffer';
 export { createS3FifoCache } from './s3-fifo.internal';
 export { TELEMETRY_WORK_COUNTER_INDEX } from './types';

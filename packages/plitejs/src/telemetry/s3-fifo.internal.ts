@@ -174,6 +174,15 @@ export const createS3FifoCache = <TValue>(
 
   const smallMaxBytes = Math.max(1, Math.floor(maxBytes * smallRatio));
   const mainMaxBytes = Math.max(1, maxBytes - smallMaxBytes);
+  const entryLimit = maxEntries ?? Number.POSITIVE_INFINITY;
+  const smallMaxEntries =
+    maxEntries !== undefined
+      ? Math.max(1, Math.floor(maxEntries * smallRatio))
+      : Number.POSITIVE_INFINITY;
+  const mainMaxEntries =
+    maxEntries !== undefined
+      ? Math.max(1, maxEntries - smallMaxEntries)
+      : Number.POSITIVE_INFINITY;
   const maxGhostEntries = Math.max(
     1,
     Math.floor(options.maxGhostEntries ?? maxEntries ?? 4096)
@@ -247,9 +256,12 @@ export const createS3FifoCache = <TValue>(
 
   /**
    * Evict or promote from `S`, inspecting at most `S.size` entries.
-   * Returns bytes evicted directly (`0` if every candidate was promoted or pinned).
+   * Returns actual bytes evicted (either directly from `S` or from `M` when a promotion trims `M`).
    */
-  const evictStepFromSmall = (reason: 'capacity' | 'governor'): number => {
+  const evictStepFromSmall = (
+    reason: 'capacity' | 'governor',
+    maxBytesToFree?: number
+  ): number => {
     const limit = small.size;
 
     for (let i = 0; i < limit; i += 1) {
@@ -267,13 +279,24 @@ export const createS3FifoCache = <TValue>(
         candidate.location = 'main';
         main.pushHead(candidate);
         promotions += 1;
-        // Trim main if promotion pushed it over main budget.
-        while (main.bytes > mainMaxBytes) {
+        let freedFromMain = 0;
+
+        // Trim main if promotion pushed it over main byte or entry budget.
+        while (main.bytes > mainMaxBytes || main.size > mainMaxEntries) {
           const freed = evictOneFromMain(reason);
 
           if (freed === 0) break;
+          freedFromMain += freed;
+          if (maxBytesToFree !== undefined && freedFromMain >= maxBytesToFree) {
+            return freedFromMain;
+          }
         }
-        continue;
+        if (freedFromMain > 0) {
+          return freedFromMain;
+        }
+
+        // One promotion shrank S by one entry; let caller re-check budgets before touching newer S entries.
+        return 0;
       }
 
       insertGhost(candidate.key);
@@ -285,30 +308,24 @@ export const createS3FifoCache = <TValue>(
   };
 
   const enforceLocalBudget = (): void => {
-    // First drain S when S exceeds its 10% budget.
-    let guard = small.size + main.size + 1;
-
-    while (small.bytes > smallMaxBytes && guard > 0) {
-      guard -= 1;
-      const prevSmallBytes = small.bytes;
-      const freed = evictStepFromSmall('capacity');
-
-      if (freed === 0 && small.bytes >= prevSmallBytes) {
-        break;
-      }
-    }
-
-    // Then enforce aggregate maxBytes and maxEntries.
-    const entryLimit = maxEntries ?? Number.POSITIVE_INFINITY;
-
+    // Only evict once aggregate maxBytes or maxEntries is exceeded so unused M capacity stays usable.
     while (small.bytes + main.bytes > maxBytes || map.size > entryLimit) {
       let freed = 0;
 
-      if (small.size > 0 && (small.bytes > smallMaxBytes || main.size === 0)) {
+      if (
+        small.size > 0 &&
+        (small.bytes > smallMaxBytes ||
+          small.size > smallMaxEntries ||
+          main.size === 0)
+      ) {
         const prevSmall = small.bytes;
+        const prevSmallSize = small.size;
 
         freed = evictStepFromSmall('capacity');
-        if (freed === 0 && small.bytes < prevSmall) {
+        if (
+          freed === 0 &&
+          (small.bytes < prevSmall || small.size < prevSmallSize)
+        ) {
           // Promoted from S -> M; continue loop to trim M.
           continue;
         }
@@ -376,11 +393,15 @@ export const createS3FifoCache = <TValue>(
     }
 
     if (existing !== undefined) {
+      const previousValue = existing.value;
       const queue = existing.location === 'small' ? small : main;
 
       queue.bytes += bytes - existing.bytes;
       existing.bytes = bytes;
       existing.value = value;
+      if (previousValue !== value) {
+        onEvict?.(key, previousValue, 'capacity');
+      }
       if (existing.freq < MAX_FREQ) {
         existing.freq += 1;
       }
@@ -459,10 +480,15 @@ export const createS3FifoCache = <TValue>(
     // 1. Drain zero-freq S entries first (one-hit scans).
     while (freedTotal < targetBytes && small.size > 0) {
       const prevSmall = small.bytes;
-      const freed = evictStepFromSmall('governor');
+      const prevSmallSize = small.size;
+      const freed = evictStepFromSmall('governor', targetBytes - freedTotal);
 
       freedTotal += freed;
-      if (freed === 0 && small.bytes >= prevSmall) {
+      if (
+        freed === 0 &&
+        small.bytes >= prevSmall &&
+        small.size >= prevSmallSize
+      ) {
         break;
       }
     }

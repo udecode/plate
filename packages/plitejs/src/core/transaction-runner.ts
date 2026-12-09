@@ -61,7 +61,9 @@ import {
 } from '../internal/root-location';
 import {
   getAttachedTelemetrySink,
+  isTelemetryActive,
   runTelemetrySyncSpan,
+  runWithTelemetryHostScope,
 } from '../telemetry/internal';
 import { TelemetryOp } from '../telemetry/types';
 import {
@@ -2560,16 +2562,19 @@ export const readEditor = <
       : () => {};
 
   try {
-    return getTransactionRunnerHost().withActiveReadViewScope(
-      editor,
-      undefined,
-      () =>
-        withEditorDocumentProjection(editor, undefined, () =>
-          withAuthoredViewRead(editor, editor, () =>
-            fn(getTransactionRunnerHost().getStateView(editor))
+    const run = () =>
+      getTransactionRunnerHost().withActiveReadViewScope(
+        editor,
+        undefined,
+        () =>
+          withEditorDocumentProjection(editor, undefined, () =>
+            withAuthoredViewRead(editor, editor, () =>
+              fn(getTransactionRunnerHost().getStateView(editor))
+            )
           )
-        )
-    );
+      );
+
+    return isTelemetryActive() ? runWithTelemetryHostScope(owner, run) : run();
   } finally {
     restoreDraft();
     exitRead();

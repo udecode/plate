@@ -606,10 +606,14 @@ const verifyS3FifoAndMemoryGovernor = async () => {
   exactS3.set('eq-s', 'a'.repeat(20));
   assert.equal(exactS3.stats().smallBytes, 20);
   assert.equal(exactS3.stats().mainBytes, 0);
-  // Push 3 distinct items out of S into ghost (maxGhostEntries = 2) -> oldest ghost must be evicted.
+  // Fill past maxBytes (100B) to push 3 distinct items out of S into ghost (maxGhostEntries = 2).
   exactS3.set('g1', 'b'.repeat(20));
   exactS3.set('g2', 'c'.repeat(20));
   exactS3.set('g3', 'd'.repeat(20));
+  exactS3.set('g4', 'e'.repeat(20));
+  exactS3.set('g5', 'f'.repeat(20));
+  exactS3.set('g6', 'g'.repeat(20));
+  exactS3.set('g7', 'h'.repeat(20));
   assert.equal(exactS3.stats().ghostSize, 2);
   // Fill M to exact mainMaxBytes (80B) via direct > smallMaxBytes admits (40B + 40B = 80B) -> neither evicted.
   exactS3.clear();
@@ -1291,7 +1295,486 @@ const verifySimOraclesAndShrinking = async () => {
   assert.equal(checkWorkBudget(measured.work, { allocatedNodes: 0 }).ok, false);
 };
 
-// 5. Calibration Canaries & Reachability Checks
+// 5. Targeted Regression Probes (GC, URL leaks, S3-FIFO, Ring Cursor, Skeleton, Workspace, Pagination, Sim)
+const verifyRegressionProbes = async () => {
+  // R1. editor.destroy() must detach its salsa pool from MemoryPressureGovernor.
+  const destroyGov = createMemoryPressureGovernor({ maxBytes: 100_000 });
+  const destroyEd = createEditor({ initialValue: docWith(p('destroy-me')) });
+
+  attachMemoryGovernor(destroyEd, destroyGov);
+  assert.equal(destroyGov.snapshot().pools.length, 1);
+  destroyEd.destroy();
+  assert.equal(
+    destroyGov.snapshot().pools.length,
+    0,
+    'Destroyed editor must unregister its MemoryPressureGovernor pool'
+  );
+
+  // R2. Concurrent BlobUrlCache.acquire with distinct flightKeys & idleMaxBytes > 0 never leaks or double-revokes URLs.
+  const r2Store = createBlobStore({ storage: memoryStorageAdapter() });
+  const r2Bytes = new TextEncoder().encode('concurrent-blob-payload');
+  const r2Meta = await r2Store.put(r2Bytes);
+  const createdUrls: string[] = [];
+  const revokedUrls: string[] = [];
+  let r2Seq = 0;
+  let releaseFlight1!: () => void;
+  const flight1Gate = new Promise<void>((resolve) => {
+    releaseFlight1 = resolve;
+  });
+  const gatedStore = {
+    ...r2Store,
+    read: async (
+      uri: typeof r2Meta.uri,
+      opts?: Parameters<typeof r2Store.read>[1]
+    ) => {
+      if (opts?.maxBytes === 100) {
+        await flight1Gate;
+      }
+
+      return r2Store.read(uri, opts);
+    },
+  };
+  const r2Cache = createBlobUrlCache(gatedStore, {
+    idleMaxBytes: 4096,
+    urlApi: {
+      createObjectURL: () => {
+        r2Seq += 1;
+        const u = `blob:r2-${r2Seq}`;
+
+        createdUrls.push(u);
+
+        return u;
+      },
+      revokeObjectURL: (u: string) => {
+        revokedUrls.push(u);
+      },
+    },
+  });
+
+  const p1 = r2Cache.acquire(r2Meta.uri, { maxBytes: 100 });
+  const h2 = await r2Cache.acquire(r2Meta.uri, { maxBytes: 200 });
+
+  assert.ok(h2);
+  h2.release();
+  releaseFlight1();
+  const h1 = await p1;
+
+  assert.ok(h1);
+  assert.equal(
+    r2Cache.size(),
+    1,
+    'Concurrent acquire must promote idlePool entry instead of minting duplicate'
+  );
+  assert.equal(createdUrls.length, 1);
+  h1.release();
+  r2Cache.dispose();
+  assert.deepEqual(
+    revokedUrls,
+    createdUrls,
+    'Every created object URL must be revoked exactly once on dispose'
+  );
+
+  // S3-FIFO distinct value overwrite invokes onEvict for replaced handle.
+  const overwritten: string[] = [];
+  const overwriteCache = createS3FifoCache<{ id: string }>({
+    maxBytes: 1000,
+    onEvict: (_k, val) => {
+      overwritten.push(val.id);
+    },
+    sizeOf: () => 50,
+  });
+
+  overwriteCache.set('k', { id: 'old' });
+  overwriteCache.set('k', { id: 'new' });
+  assert.deepEqual(overwritten, ['old']);
+
+  // R3. S3-FIFO evictBytes reports exact freed bytes and stops once targetBytes is met during S -> M promotion.
+  const promoCache = createS3FifoCache<string>({
+    maxBytes: 1000,
+    sizeOf: (v) => v.length,
+    smallRatio: 0.2,
+  });
+
+  // Admit m1, m2, m3 (250B each = 750B) directly into M (> smallMaxBytes 200B).
+  promoCache.set('m1', 'a'.repeat(250));
+  promoCache.set('m2', 'b'.repeat(250));
+  promoCache.set('m3', 'c'.repeat(250));
+  // Admit s1, s2 (100B each = 200B) into S and touch both so freq = 1.
+  promoCache.set('s1', 'd'.repeat(100));
+  promoCache.set('s2', 'e'.repeat(100));
+  promoCache.get('s1');
+  promoCache.get('s2');
+  const beforePromoBytes = promoCache.totalBytes;
+  const reportedPromoFreed = promoCache.evictBytes(100);
+  const actualPromoFreed = beforePromoBytes - promoCache.totalBytes;
+
+  assert.equal(beforePromoBytes, 950);
+  assert.equal(reportedPromoFreed, actualPromoFreed);
+  assert.equal(
+    reportedPromoFreed,
+    250,
+    'Must stop after evicting m1 (250B >= 100B target) without over-evicting m2'
+  );
+
+  // R4. Entry-capped S3-FIFO evicts S scans before M hot set when maxEntries binds before smallMaxBytes.
+  const entryCapCache = createS3FifoCache<string>({
+    maxBytes: 100_000,
+    maxEntries: 10,
+    sizeOf: (v) => v.length,
+    smallRatio: 0.2,
+  });
+
+  // Seed 5 hot entries into M.
+  for (let i = 0; i < 5; i += 1) {
+    entryCapCache.set(`hot-${i}`, 'h'.repeat(200));
+    entryCapCache.get(`hot-${i}`);
+  }
+  // Stream 12 one-hit scans into S (each 200B << smallMaxBytes 20_000B).
+  for (let i = 0; i < 12; i += 1) {
+    entryCapCache.set(`scan-${i}`, 's'.repeat(200));
+  }
+  for (let i = 0; i < 5; i += 1) {
+    assert.ok(
+      entryCapCache.has(`hot-${i}`),
+      `Entry-capped S3-FIFO must preserve hot-${i} in M against one-hit scans`
+    );
+  }
+  assert.ok(entryCapCache.size <= 10);
+
+  // R5. Ring-buffer cursor reads inside subscribeCommit never drop outer sync spans; mid-span reset drops pre-reset spans.
+  const r5Sink = createTelemetrySink({ capacity: 256 });
+  const r5Editor = createEditor({ initialValue: docWith(p('cursor')) });
+  const detachR5 = attachTelemetry(r5Editor, r5Sink);
+  let cursor = 0;
+  const exportedIds: number[] = [];
+  const collectorTracer = {
+    startSpan: (
+      _name: string,
+      opts?: { attributes?: Record<string, unknown> }
+    ) => {
+      const id = opts?.attributes?.['editor.span_id'];
+
+      if (typeof id === 'number') exportedIds.push(id);
+
+      return { end: () => {} };
+    },
+  };
+
+  r5Editor.subscribeCommit(() => {
+    // Export while CommitTransaction outer span is still open.
+    const mid = exportTelemetryToOtel(r5Sink, collectorTracer, {
+      sinceSpanId: cursor,
+    });
+
+    cursor = mid.lastSpanId;
+  });
+  r5Editor.update((tx) => {
+    tx.text.insert('!', { at: { offset: 6, path: [0, 0] } });
+  });
+  const after = exportTelemetryToOtel(r5Sink, collectorTracer, {
+    sinceSpanId: cursor,
+  });
+
+  cursor = after.lastSpanId;
+  const fullSnapIds = r5Sink.snapshot().spans.map((s) => s.spanId);
+
+  assert.ok(
+    fullSnapIds.some((id) => exportedIds.includes(id)),
+    'Expected spans exported after commit completion'
+  );
+  assert.deepEqual(
+    exportedIds,
+    fullSnapIds,
+    'Cursor export inside subscribeCommit must never drop outer sync spans'
+  );
+
+  // Mid-span reset() must discard pre-reset outer span so post-reset cursors never miss anything.
+  const r5ResetSink = createTelemetrySink({ capacity: 128 });
+  const r5ResetEd = createEditor({ initialValue: docWith(p('reset')) });
+  const detachR5Reset = attachTelemetry(r5ResetEd, r5ResetSink);
+
+  r5ResetEd.subscribeCommit(() => {
+    r5ResetSink.reset();
+    r5ResetSink.recordSpan(TelemetryOp.CalcFlush, 1, 2, 'ok', 1);
+  });
+  r5ResetEd.update((tx) => {
+    tx.text.insert('?', { at: { offset: 5, path: [0, 0] } });
+  });
+  const postResetSpans = r5ResetSink.snapshot().spans;
+
+  assert.equal(
+    postResetSpans.some((s) => s.op === TelemetryOp.CommitTransaction),
+    false,
+    'Pre-reset outer span must not be written into post-reset ring'
+  );
+  assert.equal(
+    postResetSpans.some((s) => s.op === TelemetryOp.CalcFlush),
+    true
+  );
+  detachR5();
+  detachR5Reset();
+
+  // R6A & R6B. DocumentSkeletonView clears accounting on revocation and pins blocks() knownHashes in-flight.
+  let r6Revoked = false;
+  let releaseR6Blocks!: () => void;
+  const r6Gate = new Promise<void>((resolve) => {
+    releaseR6Blocks = resolve;
+  });
+  let r6Calls = 0;
+  const r6View = createDocumentSkeletonView({
+    docId: 'doc-r6',
+    initialSkeleton: {
+      blockCount: 1,
+      blocks: [
+        {
+          byteLength: 100,
+          hash: 'h0',
+          heightHint: 100,
+          id: 'b0',
+          type: 'paragraph',
+        },
+      ],
+      schema: 's1',
+      start: 0,
+      viewRevision: '1',
+    },
+    primarySource: {
+      getDocumentSkeleton: () => Promise.resolve(null),
+      hydrateBlocks: async (_docId, query) => {
+        r6Calls += 1;
+        if (r6Revoked) return null;
+        if (r6Calls === 2) {
+          await r6Gate;
+
+          return {
+            blocks: [],
+            missingIds: [],
+            unchangedIds: Object.keys(query.knownHashes ?? {}),
+            viewRevision: '1',
+          };
+        }
+
+        return {
+          blocks: [{ hash: 'h0', id: 'b0', index: 0, node: p('hello', 'b0') }],
+          missingIds: [],
+          unchangedIds: [],
+          viewRevision: '1',
+        };
+      },
+    },
+  });
+  const r6Gov = createMemoryPressureGovernor({ maxBytes: 10_000 });
+
+  attachMemoryGovernor(r6View, r6Gov);
+  await r6View.blocks({ blockIds: ['b0'] });
+  assert.ok(r6View.getCachedBlock('b0') !== null);
+  // Start second blocks() request sending knownHashes.b0; reclaim mid-flight MUST NOT evict b0.
+  const inflightBlocks = r6View.blocks({ blockIds: ['b0'] });
+  const midFlightFreed = r6Gov.reclaim(1_000_000);
+
+  assert.equal(
+    midFlightFreed,
+    0,
+    'In-flight blocks() knownHashes must pin b0 against mid-flight eviction'
+  );
+  releaseR6Blocks();
+  await inflightBlocks;
+  assert.ok(r6View.getCachedBlock('b0') !== null);
+  // Now trigger revocation -> usedBytes and pinnedBytes MUST drop to 0.
+  r6Revoked = true;
+  await r6View.blocks({ blockIds: ['b0'] });
+  assert.equal(r6View.snapshot().status, 'revoked');
+  assert.equal(r6Gov.snapshot().usedBytes, 0);
+  assert.equal(r6Gov.snapshot().pinnedBytes, 0);
+  r6View.close();
+
+  // R7. Workspace openSkeleton() after attachMemoryGovernor detaches cleanly on detachGov() and hydration marks dirty.
+  const r7Ws = createWorkspace({
+    createEditor: ({ initialValue }) =>
+      createEditor({ initialValue: initialValue ?? docWith(p('doc')) }),
+    maxOpenDocs: 10,
+  });
+
+  r7Ws.create({ id: 'd1', initialValue: docWith(p('doc-one')) });
+  r7Ws.create({ id: 'd2', initialValue: docWith(p('doc-two')) });
+  const r7Gov = createMemoryPressureGovernor({ maxBytes: 512 });
+  const detachR7Gov = attachMemoryGovernor(r7Ws, r7Gov);
+  const r7Skel = await r7Ws.openSkeleton('d2');
+
+  assert.ok(r7Skel);
+  assert.ok(
+    r7Gov.snapshot().pools.some((pool) => pool.id.startsWith('skeleton-view:')),
+    'Post-attach openSkeleton() must register on workspace governor'
+  );
+  detachR7Gov();
+  assert.equal(
+    r7Gov.snapshot().pools.length,
+    0,
+    'Detaching workspace governor must also detach post-attach skeleton pools'
+  );
+  r7Skel.close();
+  r7Ws.destroy();
+
+  // R8. Pagination incremental work count reports actual blocksVisited and never double-counts fallback.
+  const r8Sink = createTelemetrySink({ capacity: 128 });
+  const r8Metrics = resolveSectionPageMetrics(DEFAULT_PAGE_SETTINGS, 0, 20);
+  const r8Blocks = Array.from({ length: 100 }, (_, i) => ({
+    height: 30,
+    key: `k-${i}`,
+    marginBottom: 0,
+    marginTop: 0,
+  }));
+  const r8Prev = computePageBreaks(r8Blocks, r8Metrics, DEFAULT_PAGE_SETTINGS);
+  const r8Resized = r8Blocks.map((b, idx) =>
+    idx === 0 ? { ...b, height: 120 } : b
+  );
+  const r8IncState = withTelemetry(r8Sink, () =>
+    computeIncrementalPageBreaks(
+      r8Prev,
+      r8Resized,
+      [0],
+      r8Metrics,
+      DEFAULT_PAGE_SETTINGS
+    )
+  );
+
+  assert.equal(
+    r8Sink.readWorkCounter('paginationBlocksSliced'),
+    r8IncState.work.blocksVisited,
+    'paginationBlocksSliced must match actual blocksVisited'
+  );
+  assert.ok(r8IncState.work.blocksVisited > 1);
+  assert.equal(
+    r8Sink.snapshot().spans.at(-1)?.workCount,
+    r8IncState.work.blocksVisited
+  );
+  // Fallback (prev = null): emits exactly 1 incremental span, 0 full spans, and exact count = 100.
+  r8Sink.reset();
+  withTelemetry(r8Sink, () =>
+    computeIncrementalPageBreaks(
+      null,
+      r8Blocks,
+      [0],
+      r8Metrics,
+      DEFAULT_PAGE_SETTINGS
+    )
+  );
+  const r8FallbackSpans = r8Sink.snapshot().spans;
+
+  assert.equal(
+    r8FallbackSpans.filter((s) => s.op === TelemetryOp.PaginationFull).length,
+    0,
+    'Incremental fallback must not emit a duplicate PaginationFull span'
+  );
+  assert.equal(
+    r8FallbackSpans.filter((s) => s.op === TelemetryOp.PaginationIncremental)
+      .length,
+    1
+  );
+  assert.equal(r8Sink.readWorkCounter('paginationBlocksSliced'), 100);
+
+  // R9. workBudgetOracle total excludes generateStep and sibling oracle work (zero false flaky failures).
+  const r9Index = defineIndex('r9-count', {
+    compute: (ctx): number => ctx.nodes.byType('paragraph').length,
+  });
+  const r9Sim = await runSimulation(
+    {
+      apply: () => {},
+      createWorld: () => {
+        const sink = createTelemetrySink({ capacity: 128 });
+        const editor = createEditor({ initialValue: docWith(p('r9')) });
+
+        attachTelemetry(editor, sink);
+
+        return { editor, sink };
+      },
+      generateStep: (world) => {
+        // Generator reads Salsa index on every step; must NOT contaminate workBudgetOracle.total!
+        world.editor.read.index(r9Index);
+
+        return 'noop';
+      },
+      oracles: [
+        {
+          check: (world) => {
+            // Sibling oracle runs BEFORE workBudgetOracle and reads Salsa index; must NOT contaminate!
+            world.editor.read.index(r9Index);
+
+            return undefined;
+          },
+          name: 'sibling-reader',
+        },
+        workBudgetOracle({
+          perStep: { salsaReads: 0 },
+          sink: (w) => w.sink,
+          total: { salsaReads: 0 },
+        }),
+      ],
+      steps: 5,
+    },
+    { seeds: [1] }
+  );
+
+  assert.equal(
+    r9Sim.ok,
+    true,
+    'workBudgetOracle must exclude generateStep and sibling oracle work from perStep and total budgets'
+  );
+
+  // R10A. canonicalObserveEncode handles revoked Proxy without throwing.
+  const revocableA = Proxy.revocable({}, {});
+  const revocableB = Proxy.revocable({}, {});
+
+  revocableA.revoke();
+  revocableB.revoke();
+  const revokedSym = checkExistenceNonInterference({
+    absent: revocableA.proxy,
+    present: revocableB.proxy,
+  });
+
+  assert.equal(revokedSym.ok, true);
+  const revokedVsPlain = checkExistenceNonInterference({
+    absent: {},
+    present: revocableA.proxy,
+  });
+
+  assert.equal(revokedVsPlain.ok, false);
+
+  // R10B. Unattached editorB.read.value()/children() inside attached editorA.subscribeCommit never leaks into sinkA.
+  const r10SinkA = createTelemetrySink({ capacity: 128 });
+  const r10EdA = createEditor({ initialValue: docWith(p('A')) });
+  const r10EdB = createEditor({ initialValue: docWith(p('B')) });
+  const detachR10A = attachTelemetry(r10EdA, r10SinkA);
+  let baselineCopied = 0;
+  let baselineDocVals = 0;
+  let afterReadCopied = 0;
+  let afterReadDocVals = 0;
+
+  r10EdA.subscribeCommit(() => {
+    baselineCopied = r10SinkA.readWorkCounter('copiedSlots');
+    baselineDocVals = r10SinkA.readWorkCounter('documentValues');
+    r10EdB.read.value();
+    r10EdB.read.children();
+    afterReadCopied = r10SinkA.readWorkCounter('copiedSlots');
+    afterReadDocVals = r10SinkA.readWorkCounter('documentValues');
+  });
+  r10EdA.update((tx) => {
+    tx.text.insert('!', { at: { offset: 1, path: [0, 0] } });
+  });
+  assert.equal(
+    afterReadCopied,
+    baselineCopied,
+    'Unattached editorB.read.value()/children() must not leak copiedSlots into sinkA'
+  );
+  assert.equal(
+    afterReadDocVals,
+    baselineDocVals,
+    'Unattached editorB.read.value()/children() must not leak documentValues into sinkA'
+  );
+  detachR10A();
+};
+
+// 6. Calibration Canaries & Reachability Checks
 const verifyCalibrations = () => {
   assertCalibration('existence-oracle-catches-leak', 'LAW-EXISTENCE', () => {
     const probe = checkExistenceNonInterference({
@@ -1333,6 +1816,7 @@ const main = async () => {
   await verifyHostScopingAndSubsystems();
   await verifyS3FifoAndMemoryGovernor();
   await verifySimOraclesAndShrinking();
+  await verifyRegressionProbes();
   verifyCalibrations();
   console.log(
     `telemetry-governor-sim-invariants: PASS (${light ? 'light' : 'full'}, ${Object.keys(reached).length} reach witnesses verified)`

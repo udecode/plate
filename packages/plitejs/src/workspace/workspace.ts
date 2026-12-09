@@ -680,6 +680,29 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   const shapeSubs = new Map<string, InternalShapeSub>();
   type InternalSkeletonView = ReturnType<typeof createDocumentSkeletonView>;
   const activeSkeletonViews = new Map<DocId, Set<InternalSkeletonView>>();
+  const skeletonGovernorDisposers = new WeakMap<object, () => void>();
+  const cachedEditorJsonBytes = new WeakMap<Editor, number>();
+  const editorByteCommitUnsubs = new WeakMap<Editor, () => void>();
+  const cachedEvictedDocBytes = new WeakMap<object, number>();
+
+  const attachSkeletonGovernor = (
+    view: InternalSkeletonView,
+    governor: MemoryPressureGovernor
+  ): void => {
+    skeletonGovernorDisposers.get(view)?.();
+    skeletonGovernorDisposers.set(view, attachMemoryGovernor(view, governor));
+  };
+
+  const detachSkeletonGovernor = (view: InternalSkeletonView): void => {
+    skeletonGovernorDisposers.get(view)?.();
+    skeletonGovernorDisposers.delete(view);
+  };
+
+  const clearEditorByteTracking = (editorObj: Editor): void => {
+    editorByteCommitUnsubs.get(editorObj)?.();
+    editorByteCommitUnsubs.delete(editorObj);
+    cachedEditorJsonBytes.delete(editorObj);
+  };
   const pendingSkeletonOpens = new Map<DocId, number>();
   const pendingSkeletonRequests = new Map<
     string,
@@ -5787,6 +5810,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           maxCachedBlocks: openOpts?.maxCachedBlocks,
           onClose: () => {
             if (!registered) return;
+            detachSkeletonGovernor(registered);
             const set = activeSkeletonViews.get(docId);
 
             if (set) {
@@ -5818,7 +5842,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         const wsGovernor = getAttachedMemoryGovernor(frozenWorkspace);
 
         if (wsGovernor) {
-          attachMemoryGovernor(view, wsGovernor);
+          attachSkeletonGovernor(view, wsGovernor);
         }
 
         return view;
@@ -6457,12 +6481,16 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     const editorObj = event.editor;
 
     if (event.kind === 'hydrated') {
+      const wsGovernor = getAttachedMemoryGovernor(frozenWorkspace);
+
       syncChildAttachmentsForEditor(
         editorObj,
         getAttachedTelemetrySink(frozenWorkspace),
-        getAttachedMemoryGovernor(frozenWorkspace)
+        wsGovernor
       );
+      wsGovernor?.markDirty();
     } else if (event.kind === 'beforeEvict') {
+      clearEditorByteTracking(editorObj);
       childTelemetryDisposers.get(editorObj)?.();
       childTelemetryDisposers.delete(editorObj);
       childGovernorDisposers.get(editorObj)?.();
@@ -6491,11 +6519,41 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
   let workspacePoolSeq = 0;
 
+  const getEditorJsonBytes = (editorObj: Editor): number => {
+    const cached = cachedEditorJsonBytes.get(editorObj);
+
+    if (cached !== undefined) return cached;
+    const bytes = estimateDocJsonBytes(editorObj.read.persisted());
+
+    cachedEditorJsonBytes.set(editorObj, bytes);
+    if (!editorByteCommitUnsubs.has(editorObj)) {
+      editorByteCommitUnsubs.set(
+        editorObj,
+        editorObj.subscribeCommit(() => {
+          cachedEditorJsonBytes.delete(editorObj);
+          getAttachedMemoryGovernor(frozenWorkspace)?.markDirty();
+        })
+      );
+    }
+
+    return bytes;
+  };
+
+  const getEvictedDocBytes = (evictedDoc: object): number => {
+    const cached = cachedEvictedDocBytes.get(evictedDoc);
+
+    if (cached !== undefined) return cached;
+    const bytes = estimateDocJsonBytes(evictedDoc);
+
+    cachedEvictedDocBytes.set(evictedDoc, bytes);
+
+    return bytes;
+  };
+
   registerMemoryGovernorHost(frozenWorkspace, {
     attach: (governor) => {
       workspacePoolSeq += 1;
       const poolId = `workspace:${workspacePoolSeq}`;
-      const skeletonDisposers = new Set<() => void>();
 
       for (const entry of handles.values()) {
         if (entry.status === 'ready' && entry.editor !== null) {
@@ -6510,7 +6568,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       }
       for (const set of activeSkeletonViews.values()) {
         for (const view of set) {
-          skeletonDisposers.add(attachMemoryGovernor(view, governor));
+          attachSkeletonGovernor(view, governor);
         }
       }
 
@@ -6523,8 +6581,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
         for (const entry of handles.values()) {
           if (entry.status === 'ready' && entry.editor !== null) {
-            const docJsonBytes = estimateDocJsonBytes(
-              (entry.editor as unknown as Editor).read.persisted()
+            const docJsonBytes = getEditorJsonBytes(
+              entry.editor as unknown as Editor
             );
             const totalDocBytes = EDITOR_RUNTIME_OVERHEAD_BYTES + docJsonBytes;
             const evictable =
@@ -6543,7 +6601,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
               pinned += docJsonBytes;
             }
           } else if (entry.evictedDocument) {
-            const retainedBytes = estimateDocJsonBytes(entry.evictedDocument);
+            const retainedBytes = getEvictedDocBytes(entry.evictedDocument);
 
             used += retainedBytes;
             pinned += retainedBytes;
@@ -6576,8 +6634,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
             ) {
               continue;
             }
-            const docJsonBytes = estimateDocJsonBytes(
-              (candidate.editor as unknown as Editor).read.persisted()
+            const docJsonBytes = getEditorJsonBytes(
+              candidate.editor as unknown as Editor
             );
             const retainsJsonOnEvict =
               !transportConn &&
@@ -6604,14 +6662,16 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           if (entry.editor !== null) {
             const editorObj = entry.editor as unknown as Editor;
 
+            clearEditorByteTracking(editorObj);
             childGovernorDisposers.get(editorObj)?.();
             childGovernorDisposers.delete(editorObj);
           }
         }
-        for (const stop of skeletonDisposers) {
-          stop();
+        for (const set of activeSkeletonViews.values()) {
+          for (const view of set) {
+            detachSkeletonGovernor(view);
+          }
         }
-        skeletonDisposers.clear();
       };
 
       destroyListeners.add(detachAll);

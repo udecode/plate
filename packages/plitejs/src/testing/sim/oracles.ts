@@ -595,10 +595,53 @@ export type WorkBudgetOracleOptions<TWorld> = Readonly<{
 }>;
 
 /**
+ * Internal runner lifecycle hooks used by `workBudgetOracle` to measure strictly across
+ * `scenario.apply` and `quiesce`, excluding `generateStep` and sibling oracle `check()` work.
+ */
+type SimOracleInternalHooks<TWorld = unknown> = Readonly<{
+  afterApply?: (world: TWorld) => void;
+  afterQuiesce?: (world: TWorld) => void;
+  beforeQuiesce?: (world: TWorld) => void;
+}>;
+
+const SIM_ORACLE_INTERNAL_HOOKS = new WeakMap<
+  object,
+  SimOracleInternalHooks<any>
+>();
+
+export const getSimOracleInternalHooks = <TWorld>(
+  oracle: SimOracle<TWorld>
+): SimOracleInternalHooks<TWorld> | undefined =>
+  SIM_ORACLE_INTERNAL_HOOKS.get(oracle);
+
+const createZeroWorkCounts = (): Record<TelemetryWorkCounterName, number> => {
+  const counts = {} as Record<TelemetryWorkCounterName, number>;
+
+  for (const counter of TELEMETRY_WORK_COUNTER_NAMES) {
+    counts[counter] = 0;
+  }
+
+  return counts;
+};
+
+const addWorkDelta = (
+  target: Record<TelemetryWorkCounterName, number>,
+  delta: TelemetryWorkSnapshot
+): void => {
+  for (const counter of TELEMETRY_WORK_COUNTER_NAMES) {
+    target[counter] += delta[counter] ?? 0;
+  }
+};
+
+const freezeWorkCounts = (
+  counts: Record<TelemetryWorkCounterName, number>
+): TelemetryWorkSnapshot => Object.freeze({ ...counts });
+
+/**
  * Built-in `#35` `SimOracle` asserting deterministic work-count budgets per step
- * and/or across the full simulation. Uses `SimOracle.begin` and `SimOracle.beforeStep`
- * runner hooks so step 0 is always measured cleanly and neither `createWorld`,
- * `generateStep`, nor other oracles contaminate step deltas.
+ * and/or across the full simulation. Brackets `scenario.apply` and `quiesce` directly
+ * so step 0 is always measured cleanly and neither `createWorld`, `generateStep`,
+ * nor sibling oracles contaminate per-step or total deltas.
  */
 export const workBudgetOracle = <TWorld>(
   options: WorkBudgetOracleOptions<TWorld>
@@ -607,41 +650,124 @@ export const workBudgetOracle = <TWorld>(
   const baselines = new Map<
     unknown,
     {
+      accumulatedTotal: Record<TelemetryWorkCounterName, number>;
+      hasApplySample: boolean;
+      lastStepDelta: TelemetryWorkSnapshot;
+      quiesceBaseline: TelemetryWorkSnapshot | null;
+      resetCounter: TelemetryWorkCounterName | null;
       sink: TelemetrySink;
+      sinkSwapped: boolean;
       stepBaseline: TelemetryWorkSnapshot;
-      totalBaseline: TelemetryWorkSnapshot;
     }
   >();
 
-  return Object.freeze({
-    beforeStep: (world) => {
-      const sink = options.sink(world);
-      const current = sink.readWork();
-      const existing = baselines.get(world);
+  const captureSinkRead = (
+    world: TWorld,
+    kind:
+      | 'afterApply'
+      | 'afterQuiesce'
+      | 'beforeQuiesce'
+      | 'beforeStep'
+      | 'begin'
+  ): void => {
+    let sink: TelemetrySink;
 
-      if (existing) {
-        existing.stepBaseline = current;
-      } else {
-        baselines.set(world, {
-          sink,
-          stepBaseline: current,
-          totalBaseline: current,
-        });
-      }
-    },
-    begin: (world) => {
-      const sink = options.sink(world);
-      const initial = sink.readWork();
+    try {
+      sink = options.sink(world);
+    } catch {
+      return;
+    }
 
+    const current = sink.readWork();
+
+    if (kind === 'begin') {
       // Prevent unbounded growth if a caller never hits 'final' on aborted worlds.
       if (baselines.size > 128) {
         baselines.clear();
       }
       baselines.set(world, {
+        accumulatedTotal: createZeroWorkCounts(),
+        hasApplySample: false,
+        lastStepDelta: freezeWorkCounts(createZeroWorkCounts()),
+        quiesceBaseline: null,
+        resetCounter: null,
         sink,
-        stepBaseline: initial,
-        totalBaseline: initial,
+        sinkSwapped: false,
+        stepBaseline: current,
       });
+
+      return;
+    }
+
+    let tracked = baselines.get(world);
+
+    if (!tracked) {
+      tracked = {
+        accumulatedTotal: createZeroWorkCounts(),
+        hasApplySample: false,
+        lastStepDelta: freezeWorkCounts(createZeroWorkCounts()),
+        quiesceBaseline: null,
+        resetCounter: null,
+        sink,
+        sinkSwapped: false,
+        stepBaseline: current,
+      };
+      baselines.set(world, tracked);
+    } else if (tracked.sink !== sink) {
+      tracked.sinkSwapped = true;
+
+      return;
+    }
+
+    if (kind === 'beforeStep') {
+      tracked.stepBaseline = current;
+      tracked.hasApplySample = false;
+
+      return;
+    }
+
+    if (kind === 'afterApply') {
+      const { delta, resetCounter } = subtractWorkSnapshots(
+        tracked.stepBaseline,
+        current
+      );
+
+      if (resetCounter !== null && tracked.resetCounter === null) {
+        tracked.resetCounter = resetCounter;
+      }
+      tracked.lastStepDelta = delta;
+      tracked.hasApplySample = true;
+      addWorkDelta(tracked.accumulatedTotal, delta);
+
+      return;
+    }
+
+    if (kind === 'beforeQuiesce') {
+      tracked.quiesceBaseline = current;
+
+      return;
+    }
+
+    if (kind === 'afterQuiesce' && tracked.quiesceBaseline !== null) {
+      const { delta, resetCounter } = subtractWorkSnapshots(
+        tracked.quiesceBaseline,
+        current
+      );
+
+      if (resetCounter !== null && tracked.resetCounter === null) {
+        tracked.resetCounter = resetCounter;
+      }
+      addWorkDelta(tracked.accumulatedTotal, delta);
+      tracked.quiesceBaseline = null;
+    }
+  };
+
+  const oracle: SimOracle<TWorld> = Object.freeze({
+    beforeStep: (world) => {
+      captureSinkRead(world, 'beforeStep');
+    },
+    begin: (world) => {
+      captureSinkRead(world, 'begin');
     },
     check: (world, ctx) => {
       let sink: TelemetrySink;
@@ -660,7 +786,11 @@ export const workBudgetOracle = <TWorld>(
       const tracked = baselines.get(world);
       const after = sink.readWork();
 
-      if (tracked && tracked.sink !== sink) {
+      if (tracked && (tracked.sinkSwapped || tracked.sink !== sink)) {
+        if (ctx.phase === 'final') {
+          baselines.delete(world);
+        }
+
         return Object.freeze({
           detail:
             'workBudgetOracle detected TelemetrySink swap mid-simulation.',
@@ -670,16 +800,32 @@ export const workBudgetOracle = <TWorld>(
         });
       }
 
-      const baseline =
-        ctx.phase === 'step'
-          ? (tracked?.stepBaseline ?? after)
-          : (tracked?.totalBaseline ?? after);
+      let delta: TelemetryWorkSnapshot;
+      let resetCounter = tracked?.resetCounter ?? null;
 
-      if (ctx.phase === 'final') {
+      if (ctx.phase === 'step') {
+        if (tracked?.hasApplySample) {
+          delta = tracked.lastStepDelta;
+        } else {
+          const { delta: fallbackDelta, resetCounter: fallbackReset } =
+            subtractWorkSnapshots(tracked?.stepBaseline ?? after, after);
+
+          delta = fallbackDelta;
+          resetCounter ??= fallbackReset;
+          if (tracked) {
+            addWorkDelta(tracked.accumulatedTotal, delta);
+          }
+        }
+      } else if (tracked) {
+        delta = freezeWorkCounts(tracked.accumulatedTotal);
         baselines.delete(world);
-      }
+      } else {
+        const { delta: fallbackDelta, resetCounter: fallbackReset } =
+          subtractWorkSnapshots(after, after);
 
-      const { delta, resetCounter } = subtractWorkSnapshots(baseline, after);
+        delta = fallbackDelta;
+        resetCounter ??= fallbackReset;
+      }
 
       if (resetCounter !== null) {
         return Object.freeze({
@@ -729,4 +875,21 @@ export const workBudgetOracle = <TWorld>(
     },
     name,
   });
+
+  SIM_ORACLE_INTERNAL_HOOKS.set(
+    oracle,
+    Object.freeze({
+      afterApply: (world: TWorld) => {
+        captureSinkRead(world, 'afterApply');
+      },
+      afterQuiesce: (world: TWorld) => {
+        captureSinkRead(world, 'afterQuiesce');
+      },
+      beforeQuiesce: (world: TWorld) => {
+        captureSinkRead(world, 'beforeQuiesce');
+      },
+    })
+  );
+
+  return oracle;
 };

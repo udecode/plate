@@ -17,6 +17,7 @@ type CacheEntry = {
   byteLength: number;
   mimeType: string;
   refs: number;
+  revoked: boolean;
   url: string;
 };
 
@@ -80,13 +81,18 @@ export const createBlobUrlCache = (
       : 0;
   const entries = new Map<BlobUri, CacheEntry>();
   const pending = new Map<string, PendingEntry>();
+  const revokeEntry = (entry: CacheEntry): void => {
+    if (entry.revoked) return;
+    entry.revoked = true;
+    urlApi.revokeObjectURL(entry.url);
+  };
   const idlePool =
     idleMaxBytes > 0
       ? createS3FifoCache<CacheEntry>({
           maxBytes: idleMaxBytes,
           onEvict: (_uri, evicted, reason) => {
             if (reason !== 'delete') {
-              urlApi.revokeObjectURL(evicted.url);
+              revokeEntry(evicted);
             }
           },
           sizeOf: (entry) => Math.max(1, entry.byteLength),
@@ -113,12 +119,12 @@ export const createBlobUrlCache = (
             const stored = idlePool.set(uri, entry);
 
             if (!stored) {
-              urlApi.revokeObjectURL(entry.url);
+              revokeEntry(entry);
             } else {
               getAttachedMemoryGovernor(cache)?.markDirty();
             }
           } else {
-            urlApi.revokeObjectURL(entry.url);
+            revokeEntry(entry);
           }
         }
       },
@@ -275,18 +281,27 @@ export const createBlobUrlCache = (
       let entry = entries.get(uri);
 
       if (!entry) {
-        const owned = new Uint8Array(loaded.byteLength);
+        const idleEntry = idlePool?.get(uri);
 
-        owned.set(loaded.bytes);
-        const blob = new Blob([owned], { type: loaded.mimeType });
-        const url = urlApi.createObjectURL(blob);
+        if (idleEntry && !idleEntry.revoked) {
+          idlePool?.delete(uri);
+          idleEntry.refs = 0;
+          entry = idleEntry;
+        } else {
+          const owned = new Uint8Array(loaded.byteLength);
 
-        entry = {
-          byteLength: loaded.byteLength,
-          mimeType: loaded.mimeType,
-          refs: 0,
-          url,
-        };
+          owned.set(loaded.bytes);
+          const blob = new Blob([owned], { type: loaded.mimeType });
+          const url = urlApi.createObjectURL(blob);
+
+          entry = {
+            byteLength: loaded.byteLength,
+            mimeType: loaded.mimeType,
+            refs: 0,
+            revoked: false,
+            url,
+          };
+        }
         entries.set(uri, entry);
         activeBytes += entry.byteLength;
       }
@@ -311,7 +326,7 @@ export const createBlobUrlCache = (
     }
     pending.clear();
     for (const entry of entries.values()) {
-      urlApi.revokeObjectURL(entry.url);
+      revokeEntry(entry);
     }
     entries.clear();
     activeBytes = 0;

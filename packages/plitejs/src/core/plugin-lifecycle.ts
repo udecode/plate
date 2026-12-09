@@ -4,6 +4,7 @@ import type {
   PluginCleanupContext,
   PluginDefinitionInput,
 } from '../interfaces/editor';
+import { detachMemoryGovernor } from '../telemetry/internal';
 import { getEditorLifetime, setEditorLifetime } from './editor-lifetime';
 import { getEditorRuntimeRoot } from './editor-runtime';
 import { createEditorSchema } from './editor-schema';
@@ -239,6 +240,7 @@ const runEditorTeardown = (editor: Editor, destroy: boolean) => {
         }
       }
       setEditorLifetime(editor, 'destroyed');
+      detachMemoryGovernor(editor);
       const ownerStore = peekOwnerStore(editor);
 
       if (ownerStore) {

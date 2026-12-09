@@ -140,6 +140,7 @@ export const createTelemetrySink = (
 
   // Monotonic spanId survives reset() so existing cursors never alias new spans.
   let nextSpanId = 1;
+  let resetMinSpanId = 1;
   let writeCursor = 0;
   let retainedCount = 0;
   let totalSpans = 0;
@@ -234,6 +235,15 @@ export const createTelemetrySink = (
       parentSpanId = syncDepth > 0 ? syncParentStack[syncDepth - 1] : 0;
     }
 
+    // Drop spans opened before reset() so they never trail behind a post-reset cursor.
+    if (spanId < resetMinSpanId) {
+      return;
+    }
+
+    if (parentSpanId < resetMinSpanId) {
+      parentSpanId = 0;
+    }
+
     const endMs = safeNow();
 
     writeCompletedSpan(
@@ -324,6 +334,7 @@ export const createTelemetrySink = (
     );
 
   const reset = (): void => {
+    resetMinSpanId = nextSpanId;
     writeCursor = 0;
     retainedCount = 0;
     totalSpans = 0;
@@ -339,12 +350,24 @@ export const createTelemetrySink = (
     const out: TelemetrySpanRecord[] = [];
     const oldestCursor = writeCursor - retainedCount;
     let lastSpanId = sinceSpanId;
+    // Hold back spans at or above the oldest still-open post-reset sync span so
+    // cursor readers never jump past an outer span that has not completed yet.
+    let minOpenSpanId = Number.POSITIVE_INFINITY;
+
+    for (let i = 0; i < syncDepth; i += 1) {
+      const openId = syncParentStack[i];
+
+      if (openId >= resetMinSpanId) {
+        minOpenSpanId = openId;
+        break;
+      }
+    }
 
     for (let i = 0; i < retainedCount; i += 1) {
       const slot = (oldestCursor + i) & mask;
       const spanId = spanIds[slot];
 
-      if (spanId <= sinceSpanId) continue;
+      if (spanId <= sinceSpanId || spanId >= minOpenSpanId) continue;
       const op = ops[slot] as TelemetryOpId;
       const start = startTimes[slot];
       const end = endTimes[slot];
@@ -512,6 +535,75 @@ export const runTelemetrySyncSpan = <T>(
       workCount,
       detailId
     );
+    activeSink = prev;
+  }
+};
+
+/**
+ * Like `runTelemetrySyncSpan`, but derives the span's `workCount` from the callback's return value
+ * so callers record actual work performed (for example `blocksVisited`) instead of an upfront guess.
+ */
+export const runTelemetrySyncSpanWithWork = <T>(
+  hostSink: InternalTelemetrySink | null,
+  op: TelemetryOpId,
+  fn: () => T,
+  workOf: (result: T) => number,
+  detailId = 0
+): T => {
+  const effective = suppressedDepth > 0 ? null : (hostSink ?? ambientSink);
+  const prev = activeSink;
+
+  activeSink = effective;
+
+  if (effective === null) {
+    try {
+      return fn();
+    } finally {
+      activeSink = prev;
+    }
+  }
+
+  const spanId = effective.enterSyncSpan();
+  const startMs = effective.now();
+  let statusByte: 0 | 1 = 0;
+  let workCount = 0;
+
+  try {
+    const result = fn();
+
+    workCount = workOf(result);
+
+    return result;
+  } catch (error) {
+    statusByte = 1;
+    throw error;
+  } finally {
+    effective.exitSyncSpan(
+      spanId,
+      op,
+      startMs,
+      statusByte,
+      workCount,
+      detailId
+    );
+    activeSink = prev;
+  }
+};
+
+/**
+ * Mask any outer host sink to `host`'s attached sink (or `ambientSink` if unattached)
+ * for synchronous read entrypoints so cross-editor reads inside listeners never bill the caller.
+ */
+export const runWithTelemetryHostScope = <T>(host: object, fn: () => T): T => {
+  if (suppressedDepth > 0 || (activeSink === null && ambientSink === null)) {
+    return fn();
+  }
+  const prev = activeSink;
+
+  activeSink = getAttachedTelemetrySink(host) ?? ambientSink;
+  try {
+    return fn();
+  } finally {
     activeSink = prev;
   }
 };
