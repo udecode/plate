@@ -586,6 +586,37 @@ export const createLazyInverseDocumentChange = (
 
 const EMPTY_ROOT_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
+const PROJECTION_BASE_CHANGES = new WeakMap<
+  JsonEditorValue,
+  WeakSet<DocumentChange>
+>();
+
+/**
+ * Record that `change`'s positional projection was derived directly from `base`
+ * without retaining a strong pointer from `change` to `base`.
+ *
+ * @internal
+ */
+export const markDocumentChangeProjectionBase = (
+  base: JsonEditorValue,
+  change: DocumentChange
+): void => {
+  if (change.empty) return;
+
+  let set = PROJECTION_BASE_CHANGES.get(base);
+
+  if (!set) {
+    set = new WeakSet<DocumentChange>();
+    PROJECTION_BASE_CHANGES.set(base, set);
+  }
+  set.add(change);
+};
+
+const isDocumentChangeProjectionBase = (
+  base: JsonEditorValue,
+  change: DocumentChange
+): boolean => PROJECTION_BASE_CHANGES.get(base)?.has(change) ?? false;
+
 /** @internal */
 export const isSameLazyDocumentValue = (
   left: JsonEditorValue,
@@ -2487,7 +2518,11 @@ export class DocumentChange {
     ) => void,
     options: DocumentChangeIterChangedRangesOptions = {}
   ) {
-    if (this.#state.lazyInverse !== null && options.base === undefined) {
+    if (
+      this.#state.lazyInverse !== null &&
+      (options.base === undefined ||
+        isSameLazyDocumentValue(this.#state.lazyInverse.after, options.base))
+    ) {
       this.#state.lazyInverse.forward.iterChangedRanges(
         (root, fromA, toA, fromB, toB) => {
           visit(root, fromB, toB, fromA, toA);
@@ -2514,7 +2549,10 @@ export class DocumentChange {
       return;
     }
 
-    if (options.base !== undefined) {
+    if (
+      options.base !== undefined &&
+      !isDocumentChangeProjectionBase(options.base, this)
+    ) {
       const sameSnapshotBase =
         this.#state.lazySteps?.kind === 'snapshot' &&
         this.#state.lazySteps.before === options.base;

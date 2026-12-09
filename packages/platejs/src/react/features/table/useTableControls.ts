@@ -263,64 +263,67 @@ export const useTableControls = ({
 
       return Boolean(table && authored?.gridLocked(table));
     },
-    { dependsOn: ['document', 'authored'] }
+    { dependsOn: ['structure', 'properties', 'authored'] }
   );
-  const selectedCellKey = useEditorSelector((innerEditor) => {
-    const view = innerEditor.plugin(TablePlugin).read.selection();
+  const {
+    hasMultiCellSelection,
+    hasMultiRowSelection,
+    selectedCellKey,
+    selectedColumnIndex,
+  } = useEditorSelector(
+    (innerEditor) => {
+      const view = innerEditor.plugin(TablePlugin).read.selection();
 
-    return tableNodeKey && view?.tableKey === tableNodeKey ? view.focus : null;
-  });
-  const hasMultiCellSelection = useEditorSelector((innerEditor) => {
-    const view = innerEditor.plugin(TablePlugin).read.selection();
+      if (!tableNodeKey || view?.tableKey !== tableNodeKey) {
+        return {
+          hasMultiCellSelection: false,
+          hasMultiRowSelection: false,
+          selectedCellKey: null,
+          selectedColumnIndex: null,
+        };
+      }
 
-    return Boolean(
-      tableNodeKey && view?.tableKey === tableNodeKey && view.cells.length > 1
-    );
-  });
-  const hasMultiRowSelection = useEditorSelector((innerEditor) => {
-    const view = innerEditor.plugin(TablePlugin).read.selection();
+      const multiCell = view.cells.length > 1;
+      const multiRow = Boolean(
+        view.rectangular && multiCell && view.bounds.maxRow > view.bounds.minRow
+      );
+      let columnIndex: number | null = null;
 
-    return Boolean(
-      tableNodeKey &&
-      view?.rectangular &&
-      view.tableKey === tableNodeKey &&
-      view.cells.length > 1 &&
-      view.bounds.maxRow > view.bounds.minRow
-    );
-  });
-  const selectedColumnIndex = useEditorSelector((innerEditor) => {
-    const view = innerEditor.plugin(TablePlugin).read.selection();
+      if (view.rectangular && view.cells.length > 0) {
+        const isWholeTableNodeSelection =
+          innerEditor.read.selection.nodeMode() !== null &&
+          innerEditor.read.selection
+            .nodes()
+            .every(([, path]) => path.length === view.table[1].length);
+        const totalRows = element.children.length;
 
-    if (
-      !tableNodeKey ||
-      !view?.rectangular ||
-      view.tableKey !== tableNodeKey ||
-      view.cells.length === 0
-    ) {
-      return null;
+        if (
+          !isWholeTableNodeSelection &&
+          totalRows > 0 &&
+          view.bounds.minCol === view.bounds.maxCol &&
+          view.bounds.minRow === 0 &&
+          view.bounds.maxRow === totalRows - 1
+        ) {
+          columnIndex = view.bounds.minCol;
+        }
+      }
+
+      return {
+        hasMultiCellSelection: multiCell,
+        hasMultiRowSelection: multiRow,
+        selectedCellKey: view.focus,
+        selectedColumnIndex: columnIndex,
+      };
+    },
+    {
+      dependsOn: ['selection', 'structure'],
+      equalityFn: (a, b) =>
+        a.selectedCellKey === b.selectedCellKey &&
+        a.hasMultiCellSelection === b.hasMultiCellSelection &&
+        a.hasMultiRowSelection === b.hasMultiRowSelection &&
+        a.selectedColumnIndex === b.selectedColumnIndex,
     }
-    if (
-      innerEditor.read.selection.nodeMode() !== null &&
-      innerEditor.read.selection
-        .nodes()
-        .every(([, path]) => path.length === view.table[1].length)
-    ) {
-      return null;
-    }
-
-    const totalRows = element.children.length;
-
-    if (
-      totalRows > 0 &&
-      view.bounds.minCol === view.bounds.maxCol &&
-      view.bounds.minRow === 0 &&
-      view.bounds.maxRow === totalRows - 1
-    ) {
-      return view.bounds.minCol;
-    }
-
-    return null;
-  });
+  );
   const baseColSizes = usePluginStore(
     TablePlugin,
     () => api.columnWidths(element),

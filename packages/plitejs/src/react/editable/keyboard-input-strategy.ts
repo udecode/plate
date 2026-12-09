@@ -1005,23 +1005,66 @@ export const applyEditableKeyDown = ({
       return keyDownHandled();
     }
 
-    if (
-      selectionSpansNativeTextInputBoundary({
-        editor,
-        selection: selectionRange,
-      }) &&
-      isPlainTextKeyboardInput(nativeEvent)
-    ) {
-      // native-override: model replaces selections spanning inline, void, or non-writable boundaries
-      event.preventDefault();
-      const repair = applyModelOwnedTextInput({
-        data: nativeEvent.key,
-        editor,
-        inputController,
-        inputType: 'insertText',
-        selection: selectionRange,
-      });
-      return keyDownHandled(repair);
+    if (isPlainTextKeyboardInput(nativeEvent)) {
+      if (
+        selectionSpansNativeTextInputBoundary({
+          editor,
+          selection: selectionRange,
+        })
+      ) {
+        // native-override: model replaces selections spanning inline, void, or non-writable boundaries
+        event.preventDefault();
+        const repair = applyModelOwnedTextInput({
+          data: nativeEvent.key,
+          editor,
+          inputController,
+          inputType: 'insertText',
+          selection: selectionRange,
+        });
+        return keyDownHandled(repair);
+      }
+
+      if (
+        isViewportRuntime(viewportRuntime) &&
+        viewportBackedSelection &&
+        !isCollapsedSelectionBackedByEditableTextDOM({
+          editor,
+          inputController,
+          selection: selectionRange,
+        }) &&
+        selection
+      ) {
+        // native-override: virtualized viewport-backed selection lacks mounted DOM, so model applies text input
+        event.preventDefault();
+        const repair = applyModelOwnedTextInput({
+          data: nativeEvent.key,
+          editor,
+          inputController,
+          inputType: 'insertText',
+          selection,
+        });
+        return keyDownHandled(repair);
+      }
+
+      if (
+        !supportsDOMBeforeInput(nativeEvent) &&
+        selectionRange &&
+        RangeApi.isExpanded(selectionRange) &&
+        !ReactEditor.isComposing(editor)
+      ) {
+        // native-override: browsers without beforeinput require keydown model replacement for expanded ranges
+        event.preventDefault();
+        const repair = applyModelOwnedTextInput({
+          data: nativeEvent.key,
+          editor,
+          inputController,
+          inputType: 'insertText',
+          selection: selectionRange,
+        });
+        return keyDownHandled(repair);
+      }
+
+      return keyDownUnhandled();
     }
 
     const selectedTopLevelIndex = SelectionApi.isNode(selection)
@@ -1047,29 +1090,6 @@ export const applyEditableKeyDown = ({
       // native-override: model owns undo and redo because prevented beforeinput leaves browser history out of sync
       event.preventDefault();
       return keyDownHandled();
-    }
-
-    if (
-      isViewportRuntime(viewportRuntime) &&
-      viewportBackedSelection &&
-      !isCollapsedSelectionBackedByEditableTextDOM({
-        editor,
-        inputController,
-        selection: selectionRange,
-      }) &&
-      selection &&
-      isPlainTextKeyboardInput(nativeEvent)
-    ) {
-      // native-override: virtualized viewport-backed selection lacks mounted DOM, so model applies text input
-      event.preventDefault();
-      const repair = applyModelOwnedTextInput({
-        data: nativeEvent.key,
-        editor,
-        inputController,
-        inputType: 'insertText',
-        selection,
-      });
-      return keyDownHandled(repair);
     }
 
     const largeDocumentVerticalSelection =
@@ -1376,37 +1396,20 @@ export const applyEditableKeyDown = ({
       );
     }
 
-    // COMPAT: Browsers without beforeinput still need keydown fallbacks for
-    // expanded-range typing and transpose-character (breaks and deletes are
+    // COMPAT: Browsers without beforeinput still need keydown fallback for
+    // transpose-character (expanded-range typing, breaks, and deletes are
     // already handled above when supportsDOMBeforeInput is false).
-    if (!supportsDOMBeforeInput(nativeEvent)) {
-      if (
-        selectionRange &&
-        RangeApi.isExpanded(selectionRange) &&
-        isPlainTextKeyboardInput(nativeEvent) &&
-        !ReactEditor.isComposing(editor)
-      ) {
-        // native-override: browsers without beforeinput require keydown model replacement for expanded ranges
-        event.preventDefault();
-        const repair = applyModelOwnedTextInput({
-          data: nativeEvent.key,
-          editor,
-          inputController,
-          inputType: 'insertText',
-          selection: selectionRange,
-        });
-        return keyDownHandled(repair);
-      }
-
-      if (Hotkeys.isTransposeCharacter(nativeEvent)) {
-        // native-override: browsers without beforeinput lack insertTranspose, so model transposes on keydown
-        event.preventDefault();
-        applyEditableCommand({
-          command: { kind: 'transpose-character' },
-          editor,
-        });
-        return keyDownHandled(DEFAULT_MODEL_COMMAND_REPAIR);
-      }
+    if (
+      !supportsDOMBeforeInput(nativeEvent) &&
+      Hotkeys.isTransposeCharacter(nativeEvent)
+    ) {
+      // native-override: browsers without beforeinput lack insertTranspose, so model transposes on keydown
+      event.preventDefault();
+      applyEditableCommand({
+        command: { kind: 'transpose-character' },
+        editor,
+      });
+      return keyDownHandled(DEFAULT_MODEL_COMMAND_REPAIR);
     }
   } else if (
     !readOnly &&

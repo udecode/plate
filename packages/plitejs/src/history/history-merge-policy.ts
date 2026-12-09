@@ -366,78 +366,81 @@ export const createHistoryBatchGroup = (
   }
 
   const textInsertIntent = intent?.kind === 'text-insert';
-  const textChanged = commit.changed.has('text', publicRoot);
-  const structureChanged = commit.changed.has('structure', publicRoot);
-  const propertiesChanged = commit.changed.has('properties', publicRoot);
 
-  if (
-    textInsertIntent &&
-    changedSpan &&
-    replacedSelection &&
-    afterPoint &&
-    structureChanged
-  ) {
-    const afterLeafKey = getEditorCommitSnapshot(
-      commit,
-      root,
-      'after'
-    ).index.keyAt(afterPoint.path);
+  if (textInsertIntent || range) {
+    const textChanged = commit.changed.has('text', publicRoot);
+    const structureChanged = commit.changed.has('structure', publicRoot);
+    const propertiesChanged = commit.changed.has('properties', publicRoot);
 
-    return Object.freeze({
-      afterPoint,
-      beforePoint,
-      fromAfter: changedSpan[2],
-      fromBefore: changedSpan[0],
-      kind: 'text',
-      mode: 'structural-replace',
-      replacedSelection: true,
-      root,
-      target: Object.freeze({
-        path: pathKey(afterPoint.path),
-        ...(afterLeafKey ? { nodeKey: afterLeafKey } : {}),
-      }),
-      toAfter: changedSpan[3],
-      toBefore: changedSpan[1],
-    });
-  }
-
-  const opensLeafInsert =
-    textInsertIntent && !replacedSelection && structureChanged;
-
-  if (
-    range &&
-    (opensLeafInsert || (textChanged && !structureChanged)) &&
-    !propertiesChanged
-  ) {
-    const textTarget = getTarget(
-      commit,
-      root,
-      afterPoint?.path ?? beforePoint?.path ?? null
-    );
-
-    if (textTarget) {
-      const beforeLength = range[1] - range[0];
-      const afterLength = range[3] - range[2];
-      const mode =
-        opensLeafInsert || (beforeLength === 0 && afterLength > 0)
-          ? 'insert'
-          : beforeLength > 0 && afterLength === 0
-            ? 'delete'
-            : 'replace';
+    if (
+      textInsertIntent &&
+      changedSpan &&
+      replacedSelection &&
+      afterPoint &&
+      structureChanged
+    ) {
+      const afterLeafKey = getEditorCommitSnapshot(
+        commit,
+        root,
+        'after'
+      ).index.keyAt(afterPoint.path);
 
       return Object.freeze({
         afterPoint,
         beforePoint,
-        fromAfter: range[2],
-        fromBefore: range[0],
+        fromAfter: changedSpan[2],
+        fromBefore: changedSpan[0],
         kind: 'text',
-        mode,
-        replacedSelection,
+        mode: 'structural-replace',
+        replacedSelection: true,
         root,
-        target: textTarget,
-        toAfter: range[3],
-        toBefore: range[1],
+        target: Object.freeze({
+          path: pathKey(afterPoint.path),
+          ...(afterLeafKey ? { nodeKey: afterLeafKey } : {}),
+        }),
+        toAfter: changedSpan[3],
+        toBefore: changedSpan[1],
       });
+    }
+
+    const opensLeafInsert =
+      textInsertIntent && !replacedSelection && structureChanged;
+
+    if (
+      range &&
+      (opensLeafInsert || (textChanged && !structureChanged)) &&
+      !propertiesChanged
+    ) {
+      const textTarget = getTarget(
+        commit,
+        root,
+        afterPoint?.path ?? beforePoint?.path ?? null
+      );
+
+      if (textTarget) {
+        const beforeLength = range[1] - range[0];
+        const afterLength = range[3] - range[2];
+        const mode =
+          opensLeafInsert || (beforeLength === 0 && afterLength > 0)
+            ? 'insert'
+            : beforeLength > 0 && afterLength === 0
+              ? 'delete'
+              : 'replace';
+
+        return Object.freeze({
+          afterPoint,
+          beforePoint,
+          fromAfter: range[2],
+          fromBefore: range[0],
+          kind: 'text',
+          mode,
+          replacedSelection,
+          root,
+          target: textTarget,
+          toAfter: range[3],
+          toBefore: range[1],
+        });
+      }
     }
   }
 

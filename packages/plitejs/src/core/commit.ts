@@ -37,6 +37,7 @@ import {
   bindDocumentChangeNodeKeys,
   createLazyInverseDocumentChange,
   type DocumentChange,
+  markDocumentChangeProjectionBase,
   getInternalDocumentChangeClassification,
   getInternalDocumentChangeEntries,
   getInternalDocumentChangeRecords,
@@ -1789,6 +1790,10 @@ export const createEditorCommit = <V extends Value>(
     tags: Object.freeze([...body.tags]),
     version: versions.version,
   } as EditorCommit<V>;
+
+  if (!body.changes.empty) {
+    markDocumentChangeProjectionBase(beforeValue, body.changes);
+  }
 
   if (!hasV4StepsSource(body.changes) && !body.changes.empty) {
     const compiled = schemas?.after ?? getCompiledEditorSchema(editor);
