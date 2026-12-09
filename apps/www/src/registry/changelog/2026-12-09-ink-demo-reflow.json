@@ -31,7 +31,7 @@
     {
       "id": "2026-12-09-ink-pre-mark-demo-reflowable-7f8166ea",
       "kind": "behavior",
-      "summary": "Pre-mark Ink demo with 1D underlines, highlighter, vertical margin span, margin cue, and 2D hand-drawn circles with default-playing live auto-reflow, a Pause/Play toggle, draggable column resize handle, and deferred AgentChat sidebar reveal until ink capture completes",
+      "summary": "Pre-mark Ink demo with 1D underlines, highlighter, vertical margin span, margin cue, and 2D hand-drawn circles with a one-shot auto-reflow intro that settles paused, a Play/Pause replay toggle, draggable column resize handle, and deferred AgentChat sidebar reveal until ink capture completes",
       "details": [],
       "migrationNotes": [],
       "targets": ["ink-demo"],

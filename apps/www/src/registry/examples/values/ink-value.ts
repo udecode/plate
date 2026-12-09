@@ -518,11 +518,15 @@ const startInkColumnDrag = ({
 
 const startInkAutoReflow = ({
   frameWidth,
+  initialDelayMs,
   initialWidth,
+  onDone,
   onWidth,
 }: {
   frameWidth: number;
+  initialDelayMs: number;
   initialWidth: number;
+  onDone: () => void;
   onWidth: (width: number) => void;
 }) => {
   if (frameWidth < 540) return undefined;
@@ -534,27 +538,21 @@ const startInkAutoReflow = ({
 
   if (wideW - narrowW < 60) return undefined;
 
-  const loopSegments: ReadonlyArray<readonly [number, number, number]> = [
-    [restW, narrowW, 2000],
-    [narrowW, narrowW, 2200],
-    [narrowW, wideW, 2200],
-    [wideW, wideW, 1400],
-    [wideW, restW, 1400],
-    [restW, restW, 1600],
+  const segments: Array<readonly [number, number, number]> = [
+    ...(initialDelayMs > 0
+      ? ([[startW, startW, initialDelayMs]] as const)
+      : []),
+    [startW, narrowW, 1800],
+    [narrowW, narrowW, 1800],
+    [narrowW, wideW, 1800],
+    [wideW, wideW, 900],
+    [wideW, restW, 1200],
   ];
-  let initial = true;
   let index = 0;
   let segStart = performance.now();
   let lastWidth = startW;
   let rafId = 0;
   let stopped = false;
-
-  const activeSegment = (): readonly [number, number, number] =>
-    initial
-      ? index === 0
-        ? [startW, startW, 1200]
-        : [startW, narrowW, 2000]
-      : loopSegments[index];
 
   const step = (now: number) => {
     if (stopped) return;
@@ -565,7 +563,7 @@ const startInkAutoReflow = ({
       return;
     }
 
-    const [from, to, duration] = activeSegment();
+    const [from, to, duration] = segments[index];
     const t = Math.min(1, (now - segStart) / duration);
     const next = Math.round(from + (to - from) * easeInOut(t));
 
@@ -575,13 +573,13 @@ const startInkAutoReflow = ({
     }
 
     if (t >= 1) {
-      segStart = now;
-      if (initial) {
-        if (index !== 0) initial = false;
-        index = 1;
-      } else {
-        index = (index + 1) % loopSegments.length;
+      index += 1;
+      if (index >= segments.length) {
+        onDone();
+
+        return;
       }
+      segStart = now;
     }
 
     rafId = requestAnimationFrame(step);
@@ -636,8 +634,10 @@ export const useInkDemoReflow = ({
     readReducedMotion,
     readFalse
   );
-  const [autoReflow, setAutoReflow] = React.useState(true);
-  const playing = autoReflow && !reducedMotion;
+  const [autoReflow, setAutoReflow] = React.useState<'idle' | 'intro' | 'play'>(
+    'intro'
+  );
+  const playing = autoReflow !== 'idle' && !reducedMotion;
   const [inView, setInView] = React.useState(true);
   const [seeded, setSeeded] = React.useState(seededInitially);
 
@@ -665,13 +665,18 @@ export const useInkDemoReflow = ({
 
     return startInkAutoReflow({
       frameWidth: frameRef.current?.clientWidth ?? 0,
+      initialDelayMs: autoReflow === 'intro' ? 1200 : 0,
       initialWidth: columnWidthRef.current,
+      onDone: () => setAutoReflow('idle'),
       onWidth: setColumnWidth,
     });
-  }, [frameRef, inView, playing, seeded]);
+  }, [autoReflow, frameRef, inView, playing, seeded]);
 
-  const pause = React.useCallback(() => setAutoReflow(false), []);
-  const toggle = React.useCallback(() => setAutoReflow((value) => !value), []);
+  const pause = React.useCallback(() => setAutoReflow('idle'), []);
+  const toggle = React.useCallback(
+    () => setAutoReflow((value) => (value === 'idle' ? 'play' : 'idle')),
+    []
+  );
   const markSeeded = React.useCallback(() => setSeeded(true), []);
 
   const handleProps = {
