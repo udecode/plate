@@ -3,6 +3,17 @@ import type { Descendant } from '../interfaces/node';
 import { type Path, PathApi } from '../interfaces/path';
 import { getDefined } from '../internal/get-defined';
 import {
+  emptyRangeMap,
+  type RangeMap,
+  rangeMapDelete,
+  rangeMapDeleteRuns,
+  rangeMapForEach,
+  rangeMapFromSorted,
+  rangeMapGet,
+  rangeMapNodeCount,
+  rangeMapSet,
+} from './range-map';
+import {
   emptyUniqueHashMap,
   hashMapDelete,
   hashMapDiff,
@@ -13,177 +24,10 @@ import {
   uniqueKeyOf,
   uniqueLookupKeyOf,
 } from './unique-hash-map';
-import { type CoreWork, countCoreWork } from './work';
+import { countCoreWork } from './work';
 
 const WIDTH = 32;
 const MIN = 16;
-const BITS = 5;
-
-type DirNode = { edit: object | null; size: number; slots: unknown[] };
-
-declare const directoryValue: unique symbol;
-
-type Directory<V> = Readonly<{
-  depth: number;
-  root: DirNode | null;
-  size: number;
-  [directoryValue]?: V;
-}>;
-
-const EMPTY_DIRECTORY: Directory<never> = Object.freeze({
-  depth: 1,
-  root: null,
-  size: 0,
-});
-
-const emptyDirectory = <V>() => EMPTY_DIRECTORY as Directory<V>;
-
-const digit = (address: number, level: number) => {
-  const shift = level * BITS;
-
-  if (address < 0x1_00_00_00_00) {
-    return shift >= 32 ? 0 : (address >>> shift) & (WIDTH - 1);
-  }
-
-  return Math.floor(address / 2 ** shift) % WIDTH;
-};
-
-const dirCapacity = (depth: number) =>
-  depth <= 6 ? 1 << (depth * BITS) : 2 ** (depth * BITS);
-
-type SlotCounter = keyof CoreWork;
-
-const ownedNode = (
-  node: DirNode | null,
-  edit: object,
-  copied?: SlotCounter
-): DirNode => {
-  if (node && node.edit === edit) return node;
-  countCoreWork('identityDirectoryNodesCopied');
-  if (!node) return { edit, size: 0, slots: [] };
-  if (copied) countCoreWork(copied, node.slots.length);
-
-  return { edit, size: node.size, slots: [...node.slots] };
-};
-
-const dirGet = <V>(dir: Directory<V>, address: number): V | undefined => {
-  if (address < 0 || address >= dirCapacity(dir.depth)) return undefined;
-  let node = dir.root;
-
-  for (let level = dir.depth - 1; level > 0; level--) {
-    if (!node) return undefined;
-    node = node.slots[digit(address, level)] as DirNode | null;
-  }
-
-  return node ? (node.slots[digit(address, 0)] as V | undefined) : undefined;
-};
-
-const dirSet = <V>(
-  dir: Directory<V>,
-  address: number,
-  value: V,
-  edit: object,
-  copied?: SlotCounter
-): Directory<V> => {
-  let { depth, root } = dir;
-
-  while (address >= dirCapacity(depth)) {
-    if (root) {
-      countCoreWork('identityDirectoryNodesCopied');
-      root = { edit, size: 1, slots: [root] };
-    }
-    depth += 1;
-  }
-  const top = ownedNode(root, edit, copied);
-  let node = top;
-  let added = false;
-
-  for (let level = depth - 1; level > 0; level--) {
-    const at = digit(address, level);
-    const child = node.slots[at] as DirNode | undefined;
-    const owned = ownedNode(child ?? null, edit, copied);
-
-    if (!child) node.size += 1;
-    node.slots[at] = owned;
-    node = owned;
-  }
-  const at = digit(address, 0);
-
-  if (node.slots[at] === undefined) {
-    node.size += 1;
-    added = true;
-  }
-  node.slots[at] = value;
-
-  return { depth, root: top, size: dir.size + (added ? 1 : 0) };
-};
-
-const dirDelete = <V>(
-  dir: Directory<V>,
-  address: number,
-  edit: object,
-  copied?: SlotCounter
-): Directory<V> => {
-  if (dirGet(dir, address) === undefined) return dir;
-  const path: Array<[DirNode, number]> = [];
-  const top = ownedNode(dir.root, edit, copied);
-  let node = top;
-
-  for (let level = dir.depth - 1; level > 0; level--) {
-    const at = digit(address, level);
-    const owned = ownedNode(node.slots[at] as DirNode, edit, copied);
-
-    node.slots[at] = owned;
-    path.push([node, at]);
-    node = owned;
-  }
-  node.slots[digit(address, 0)] = undefined;
-  node.size -= 1;
-  for (let index = path.length - 1; index >= 0 && node.size === 0; index--) {
-    const [parent, at] = path[index];
-
-    parent.slots[at] = undefined;
-    parent.size -= 1;
-    node = parent;
-  }
-
-  return {
-    depth: dir.depth,
-    root: top.size === 0 ? null : top,
-    size: dir.size - 1,
-  };
-};
-
-const dirForEach = <V>(
-  dir: Directory<V>,
-  visit: (value: V, address: number) => void
-) => {
-  const walk = (node: DirNode, level: number, base: number) => {
-    node.slots.forEach((slot, at) => {
-      if (slot === undefined) return;
-      const address = base + at * 2 ** (level * BITS);
-
-      if (level === 0) visit(slot as V, address);
-      else walk(slot as DirNode, level - 1, address);
-    });
-  };
-
-  if (dir.root) walk(dir.root, dir.depth - 1, 0);
-};
-
-const dirNodeCount = (dir: Directory<unknown>) => {
-  let count = 0;
-  const walk = (node: DirNode, level: number) => {
-    count += 1;
-    if (level === 0) return;
-    for (const slot of node.slots) {
-      if (slot !== undefined) walk(slot as DirNode, level - 1);
-    }
-  };
-
-  if (dir.root) walk(dir.root, dir.depth - 1);
-  return count;
-};
 
 const isBase36Char = (code: number) =>
   (code >= 48 && code <= 57) || (code >= 97 && code <= 122);
@@ -209,18 +53,22 @@ const parseLiveKeyOrdinal = (nodeKey: NodeKey): number => {
   return Number.isSafeInteger(value) ? value : -1;
 };
 
-const keyAddress = (
-  nodeKey: NodeKey
-): Readonly<{ address: number; live: boolean }> | null => {
+let resolvedKeyLive = false;
+
+const resolveKeySlot = (nodeKey: NodeKey): number => {
   const liveOrdinal = parseLiveKeyOrdinal(nodeKey);
 
-  if (liveOrdinal >= 0) return { address: liveOrdinal, live: true };
+  if (liveOrdinal >= 0) {
+    resolvedKeyLive = true;
+    return liveOrdinal;
+  }
+  resolvedKeyLive = false;
   if (nodeKey.startsWith('p')) {
     const ordinal = Number(nodeKey.slice(1));
 
     return Number.isSafeInteger(ordinal) && `p${ordinal}` === nodeKey
-      ? { address: ordinal * 2, live: false }
-      : null;
+      ? ordinal * 2
+      : -1;
   }
   if (nodeKey.startsWith('d')) {
     const ordinal = Number.parseInt(nodeKey.slice(1), 36);
@@ -228,14 +76,16 @@ const keyAddress = (
     return Number.isSafeInteger(ordinal) &&
       ordinal >= 0 &&
       `d${ordinal.toString(36)}` === nodeKey
-      ? { address: ordinal * 2 + 1, live: false }
-      : null;
+      ? ordinal * 2 + 1
+      : -1;
   }
 
-  return null;
+  return -1;
 };
 
 const TYPE_ADDRESSES = new Map<string, number>();
+const ADDRESS_TO_TYPE: string[] = [];
+const KIND_MASKS: bigint[] = [];
 
 const typeAddress = (type: string) => {
   let address = TYPE_ADDRESSES.get(type);
@@ -243,54 +93,48 @@ const typeAddress = (type: string) => {
   if (address === undefined) {
     address = TYPE_ADDRESSES.size;
     TYPE_ADDRESSES.set(type, address);
+    ADDRESS_TO_TYPE.push(type);
+    KIND_MASKS.push(1n << BigInt(address));
   }
 
   return address;
 };
 
+const kindMask = (kind: number): bigint =>
+  kind < 0 ? 0n : (KIND_MASKS[kind] ?? 1n << BigInt(kind));
+
 export type KeyOf = (node: Descendant, path: Path) => NodeKey | null;
 
-const keyCell = (
-  topology: Readonly<{ keys: Directory<number>; spareKeys: Directory<number> }>,
-  nodeKey: NodeKey
-) => {
-  const liveOrdinal = parseLiveKeyOrdinal(nodeKey);
-
-  if (liveOrdinal >= 0) return dirGet(topology.keys, liveOrdinal);
-  const address = keyAddress(nodeKey);
-
-  if (!address) return undefined;
-  return dirGet(
-    address.live ? topology.keys : topology.spareKeys,
-    address.address
-  );
-};
-
-const TEXT_KIND = -1;
-export const ROOT_LIST = -1;
-const NO_PARENT_PAGE = -1;
 const NO_TREE = -1;
+const NO_PARENT_PAGE = -1;
+const SOLE_CHILD_PAGE = -2;
+export const ROOT_LIST = -1;
+const TEXT_KIND = -1;
 
 type SoleHolder = number;
-
-type HolderSet = Directory<true>;
-
-type Holders = SoleHolder | HolderSet;
-
-const HOLDER_SLOTS = 'uniqueHolderSlotsCopied';
+type Holders = SoleHolder | RangeMap<true>;
 
 const addHolder = (
   holders: Holders | undefined,
   cell: number,
   edit: object
 ): Holders => {
-  if (holders === undefined) return cell;
-  const set =
-    typeof holders === 'number'
-      ? dirSet(emptyDirectory<true>(), holders, true, edit, HOLDER_SLOTS)
-      : holders;
+  if (holders === undefined || holders === cell) return cell;
+  if (typeof holders === 'number') {
+    let set = rangeMapSet(
+      emptyRangeMap<true>(),
+      holders,
+      true,
+      edit,
+      'uniqueHolderSlotsCopied'
+    );
 
-  return dirSet(set, cell, true, edit, HOLDER_SLOTS);
+    set = rangeMapSet(set, cell, true, edit, 'uniqueHolderSlotsCopied');
+
+    return set;
+  }
+
+  return rangeMapSet(holders, cell, true, edit, 'uniqueHolderSlotsCopied');
 };
 
 const dropHolder = (
@@ -298,21 +142,31 @@ const dropHolder = (
   cell: number,
   edit: object
 ): Holders | undefined => {
-  if (typeof holders === 'number') return undefined;
-  const rest = dirDelete(holders, cell, edit, HOLDER_SLOTS);
+  if (typeof holders === 'number') {
+    return holders === cell ? undefined : holders;
+  }
+  const rest = rangeMapDelete(holders, cell, edit, 'uniqueHolderSlotsCopied');
 
-  if (rest.size > 1) return rest;
-  let sole = cell;
+  if (rest.size === 0) return undefined;
+  if (rest.size === 1) {
+    let sole: number | undefined;
 
-  dirForEach(rest, (_, held) => {
-    sole = held;
-  });
-  return sole;
+    rangeMapForEach(rest, (_, address) => {
+      sole = address;
+    });
+
+    return sole;
+  }
+
+  return rest;
 };
 
 const forEachHolder = (holders: Holders, visit: (cell: number) => void) => {
-  if (typeof holders === 'number') visit(holders);
-  else dirForEach(holders, (_, cell) => visit(cell));
+  if (typeof holders === 'number') {
+    visit(holders);
+    return;
+  }
+  rangeMapForEach(holders, (_, cell) => visit(cell));
 };
 
 export type ContentRootSlots = Readonly<{
@@ -329,25 +183,21 @@ export type OwnerPlace = Readonly<{
 export const NO_ROOT_OWNERS: readonly OwnerPlace[] = Object.freeze([]);
 
 const rootNameAt = (childRoots: unknown, slot: string): NamedRootKey | null => {
-  if (typeof childRoots !== 'object' || childRoots === null) return null;
-  const root = Object.hasOwn(childRoots, slot)
-    ? (childRoots as Readonly<Record<string, unknown>>)[slot]
-    : undefined;
+  if (!childRoots || typeof childRoots !== 'object') return null;
+  if (!Object.hasOwn(childRoots, slot)) return null;
+  const value = (childRoots as Record<string, unknown>)[slot];
 
-  return typeof root === 'string' && root.length > 0 ? root : null;
+  return typeof value === 'string' && value.length > 0 && value !== 'main'
+    ? value
+    : null;
 };
 
 export const sameNamedRoots = (
   before: unknown,
   after: unknown,
   slots: readonly string[]
-) => {
-  if (before === after) return true;
-  for (const slot of slots) {
-    if (rootNameAt(before, slot) !== rootNameAt(after, slot)) return false;
-  }
-  return true;
-};
+) =>
+  slots.every((slot) => rootNameAt(before, slot) === rootNameAt(after, slot));
 
 const OWNER_KINDS = new WeakMap<ContentRootSlots, ReadonlySet<number>>();
 
@@ -361,20 +211,138 @@ const ownerKindsOf = (contentRoots: ContentRootSlots) => {
   return kinds;
 };
 
+const sumNumbers = (values: readonly number[]): number => {
+  let sum = 0;
+
+  for (const v of values) sum += v;
+  return sum;
+};
+
+const pageLength = (row: Page): number =>
+  row.leaf ? row.items.length : sumNumbers(row.counts);
+
+const heldOfNode = (
+  node: Descendant,
+  kind: number,
+  uniqueProperties: readonly string[]
+): ReadonlyArray<string | null> | null => {
+  const count = uniqueProperties.length;
+
+  if (kind === TEXT_KIND || count === 0) return null;
+  if (count === 1) {
+    const key = uniqueKeyOf(node[uniqueProperties[0]]);
+
+    return key === null ? null : [key];
+  }
+  let held: Array<string | null> | null = null;
+
+  for (let at = 0; at < count; at += 1) {
+    const key = uniqueKeyOf(node[uniqueProperties[at]]);
+
+    if (key === null) continue;
+    if (!held) held = new Array<string | null>(count).fill(null);
+    held[at] = key;
+  }
+
+  return held;
+};
+
+const holdUniqueValue = (
+  holders: Array<UniqueHashMap<Holders>>,
+  at: number,
+  key: string,
+  cell: number,
+  edit: object
+) => {
+  countCoreWork('uniqueHolderWrites');
+  const map = holders[at];
+
+  holders[at] = hashMapSet(
+    map,
+    key,
+    addHolder(hashMapGet(map, key), cell, edit),
+    edit
+  );
+};
+
+const packBranchLevels = (
+  initialPages: number[],
+  initialCounts: number[],
+  initialSums: TypeSummary[],
+  emitBranch: (
+    items: number[],
+    counts: number[],
+    childSummaries: TypeSummary[],
+    summary: TypeSummary
+  ) => number
+): Readonly<{ address: number; summary: TypeSummary }> => {
+  let levelPages = initialPages;
+  let levelCounts = initialCounts;
+  let levelSums = initialSums;
+
+  while (levelPages.length > 1) {
+    const branchCount =
+      levelPages.length <= WIDTH ? 1 : Math.ceil(levelPages.length / BULK_PACK);
+    const base = Math.floor(levelPages.length / branchCount);
+    const rem = levelPages.length % branchCount;
+    const nextPages = new Array<number>(branchCount);
+    const nextCounts = new Array<number>(branchCount);
+    const nextSums = new Array<TypeSummary>(branchCount);
+    let cursor = 0;
+
+    for (let i = 0; i < branchCount; i += 1) {
+      const len = base + (i < rem ? 1 : 0);
+      const end = cursor + len;
+      const items = levelPages.slice(cursor, end);
+      const childCounts = levelCounts.slice(cursor, end);
+      const childSummaries = levelSums.slice(cursor, end);
+      const sum = summarizeList(childSummaries);
+
+      nextPages[i] = emitBranch(items, childCounts, childSummaries, sum);
+      nextCounts[i] = sumNumbers(childCounts);
+      nextSums[i] = sum;
+      cursor = end;
+    }
+
+    levelPages = nextPages;
+    levelCounts = nextCounts;
+    levelSums = nextSums;
+  }
+
+  return { address: levelPages[0], summary: levelSums[0] };
+};
+
+type TypeSummary = Readonly<{ count: number; mask: bigint }>;
+
+const sameSummary = (a: TypeSummary, b: TypeSummary): boolean =>
+  a.mask === b.mask && a.count === b.count;
+
 type Cell = Readonly<{
+  /**
+   * When `sole` is true, holds the single child's cell address directly
+   * (no Page allocated). Otherwise `NO_TREE` (-1) or a Page address.
+   */
   children: number;
-  /** The key of each unique property's value, in the topology's order. */
   held: ReadonlyArray<string | null> | null;
   key: NodeKey | null;
   kind: number;
+  /** Parent cell address when `page === SOLE_CHILD_PAGE`, else ignored. */
+  owner: number;
   page: number;
+  sole: boolean;
+  sum: TypeSummary;
 }>;
 
+const EMPTY_SUBS: readonly TypeSummary[] = Object.freeze([]);
+const BULK_PACK = 28;
+
 type Page = Readonly<{
-  items: readonly number[];
   counts: readonly number[];
+  items: readonly number[];
   leaf: boolean;
   owner: number;
+  subs: readonly TypeSummary[];
+  sum: TypeSummary;
   up: number;
 }>;
 
@@ -387,16 +355,15 @@ class PlacementVersion {
 }
 
 export type Topology = Readonly<{
-  cells: Directory<Cell>;
+  cells: RangeMap<Cell>;
   contentRoots: ContentRootSlots;
-  elements: Directory<Directory<true>>;
   /** For each unique property, the cells that hold each value's key. */
   holders: ReadonlyArray<UniqueHashMap<Holders>>;
-  keys: Directory<number>;
-  pages: Directory<Page>;
+  keys: RangeMap<number>;
   ownerOrder: OwnerOrderVersion;
+  pages: RangeMap<Page>;
   placement: PlacementVersion;
-  spareKeys: Directory<number>;
+  spareKeys: RangeMap<number>;
   top: number;
   uniqueProperties: readonly string[];
 }>;
@@ -434,15 +401,26 @@ const elementKind = (node: Descendant) =>
       );
 
 type TopologyReadSource = Readonly<{
-  cells: Directory<Cell>;
-  keys: Directory<number>;
-  pages: Directory<Page>;
-  spareKeys: Directory<number>;
+  cells: RangeMap<Cell>;
+  keys: RangeMap<number>;
+  pages: RangeMap<Page>;
+  spareKeys: RangeMap<number>;
   top: number;
 }>;
 
+const keyCell = (
+  source: TopologyReadSource,
+  nodeKey: NodeKey
+): number | undefined => {
+  const ord = resolveKeySlot(nodeKey);
+
+  return ord < 0
+    ? undefined
+    : rangeMapGet(resolvedKeyLive ? source.keys : source.spareKeys, ord);
+};
+
 const readCell = (source: TopologyReadSource, address: number): Cell => {
-  const cell = dirGet(source.cells, address);
+  const cell = rangeMapGet(source.cells, address);
 
   if (!cell) throw new Error(`Identity cell ${address} is missing.`);
   return cell;
@@ -450,7 +428,7 @@ const readCell = (source: TopologyReadSource, address: number): Cell => {
 
 const readPage = (source: TopologyReadSource, address: number): Page => {
   countCoreWork('identityPagesExamined');
-  const page = dirGet(source.pages, address);
+  const page = rangeMapGet(source.pages, address);
 
   if (!page) throw new Error(`Identity page ${address} is missing.`);
   return page;
@@ -467,57 +445,91 @@ const readCellOfKey = (
     : undefined;
 };
 
-const readPageCount = (source: TopologyReadSource, page: number): number => {
-  const row = readPage(source, page);
+const readPageCount = (source: TopologyReadSource, page: number): number =>
+  pageLength(readPage(source, page));
 
-  if (row.leaf) return row.items.length;
-  let sum = 0;
+let lastLeafBase = 0;
+let lastLeafRest = 0;
 
-  for (const count of row.counts) sum += count;
-  return sum;
-};
-
-const readTreeAt = (
+const readTreeLeaf = (
   source: TopologyReadSource,
   tree: number,
   index: number
-): number | undefined => {
+): Page | undefined => {
   let row = readPage(source, tree);
+  let base = 0;
   let rest = index;
 
   while (!row.leaf) {
     let child = 0;
 
     while (child < row.counts.length && rest >= row.counts[child]) {
-      rest -= row.counts[child];
+      const c = row.counts[child];
+
+      rest -= c;
+      base += c;
       child += 1;
     }
     if (child === row.counts.length) return undefined;
     row = readPage(source, row.items[child]);
   }
 
-  return row.items[rest];
+  lastLeafBase = base;
+  lastLeafRest = rest;
+  return row;
+};
+
+const readTreeAt = (
+  source: TopologyReadSource,
+  tree: number,
+  index: number
+): number | undefined => readTreeLeaf(source, tree, index)?.items[lastLeafRest];
+
+const descendFromCell = (
+  source: TopologyReadSource,
+  startCell: number,
+  path: Path
+): number | undefined => {
+  let cell = startCell;
+
+  for (let depth = 1; depth < path.length; depth += 1) {
+    const row = readCell(source, cell);
+    const index = path[depth];
+
+    if (row.sole) {
+      if (index !== 0) return undefined;
+      cell = row.children;
+    } else if (row.children === NO_TREE) {
+      return undefined;
+    } else {
+      const next = readTreeAt(source, row.children, index);
+
+      if (next === undefined) return undefined;
+      cell = next;
+    }
+  }
+
+  return cell;
 };
 
 const readCellAt = (
   source: TopologyReadSource,
   path: Path
 ): number | undefined => {
-  let tree = source.top;
-  let cell: number | undefined;
+  if (path.length === 0 || source.top === NO_TREE) return undefined;
+  const cell = readTreeAt(source, source.top, path[0]);
 
-  for (const index of path) {
-    if (tree === NO_TREE) return undefined;
-    cell = readTreeAt(source, tree, index);
-    if (cell === undefined) return undefined;
-    tree = readCell(source, cell).children;
-  }
-
-  return cell;
+  return cell === undefined ? undefined : descendFromCell(source, cell, path);
 };
 
 const readLocate = (source: TopologyReadSource, cell: number) => {
-  let pageAddress = readCell(source, cell).page;
+  const cellRow = readCell(source, cell);
+  let pageAddress = cellRow.page;
+
+  if (pageAddress === SOLE_CHILD_PAGE) {
+    return { index: 0, owner: cellRow.owner };
+  }
+
   let row = readPage(source, pageAddress);
   let index = row.items.indexOf(cell);
 
@@ -526,7 +538,7 @@ const readLocate = (source: TopologyReadSource, cell: number) => {
     const parent = readPage(source, row.up);
     const at = parent.items.indexOf(pageAddress);
 
-    for (let child = 0; child < at; child++) index += parent.counts[child];
+    for (let child = 0; child < at; child += 1) index += parent.counts[child];
     pageAddress = row.up;
     row = parent;
   }
@@ -565,35 +577,79 @@ const forEachCellOf = (
     const row = readPage(source, address);
 
     if (row.leaf) {
-      for (const cell of row.items) {
-        visit(cell, index);
+      for (const item of row.items) {
+        visit(item, index);
         index += 1;
       }
       return;
     }
-    for (const childPage of row.items) walk(childPage);
+    for (const item of row.items) walk(item);
   };
 
   walk(tree);
 };
 
+const addChildSummary = (
+  kind: number,
+  child: TypeSummary | null
+): TypeSummary => ({
+  count: (kind === TEXT_KIND ? 0 : 1) + (child?.count ?? 0),
+  mask: kindMask(kind) | (child?.mask ?? 0n),
+});
+
+const summarizeItems = <T>(
+  items: readonly T[],
+  read: (item: T) => TypeSummary
+): TypeSummary => {
+  let mask = 0n;
+  let count = 0;
+
+  for (const item of items) {
+    const row = read(item);
+
+    mask |= row.mask;
+    count += row.count;
+  }
+
+  return { count, mask };
+};
+
+const summarizeCells = (
+  source: TopologyReadSource,
+  items: readonly number[]
+): TypeSummary => summarizeItems(items, (item) => readCell(source, item).sum);
+
+const summarizeList = (summaries: readonly TypeSummary[]): TypeSummary =>
+  summarizeItems(summaries, (row) => row);
+
 export class TopologyBuilder {
-  cells: Directory<Cell>;
+  private readonly bulk: boolean;
+  private readonly bulkCellBase: number = 0;
+  private readonly bulkCells: Cell[] = [];
+  private bulkKeyCells: number[] = [];
+  private bulkKeyOrds: number[] = [];
+  private bulkKeysActive = false;
+  private readonly bulkPageBase: number = 0;
+  private readonly bulkPages: Page[] = [];
+  cells: RangeMap<Cell>;
   private contentRoots: ContentRootSlots;
+  private readonly droppedPages: number[] = [];
   private edit = {};
-  elements: Directory<Directory<true>>;
   private firstNewCell = nextCellAddress;
+  private readonly hasContentRootOwners: boolean;
   private holders: ReadonlyArray<UniqueHashMap<Holders>>;
   private holdersOwned: boolean;
-  private readonly hasContentRootOwners: boolean;
-  keys: Directory<number>;
+  keys: RangeMap<number>;
+  private lastBulkKey = -1;
   private ownerOrder: OwnerOrderVersion;
-  pages: Directory<Page>;
+  pages: RangeMap<Page>;
   private placed = false;
   private placement: PlacementVersion;
-  private released: number[] = [];
+  private readonly releasedCells: number[] = [];
+  private readonly releasedLiveKeys: number[] = [];
+  private readonly releasedSpareKeys: number[] = [];
   private reordered = false;
-  spareKeys: Directory<number>;
+  spareKeys: RangeMap<number>;
   top: number;
   uniqueProperties: readonly string[];
 
@@ -601,16 +657,23 @@ export class TopologyBuilder {
   constructor(
     source: null,
     uniqueProperties: readonly string[],
-    contentRoots: ContentRootSlots
+    contentRoots: ContentRootSlots,
+    bulk?: boolean
   );
   constructor(
     source: Topology | null,
     uniqueProperties?: readonly string[],
-    contentRoots?: ContentRootSlots
+    contentRoots?: ContentRootSlots,
+    bulk = false
   ) {
-    this.cells = source?.cells ?? emptyDirectory();
+    this.bulk = bulk && source === null;
+    if (this.bulk) {
+      this.bulkCellBase = nextCellAddress;
+      this.bulkPageBase = nextPageAddress;
+      this.bulkKeysActive = true;
+    }
+    this.cells = source?.cells ?? emptyRangeMap();
     this.contentRoots = source?.contentRoots ?? getDefined(contentRoots);
-    this.elements = source?.elements ?? emptyDirectory();
     this.uniqueProperties =
       source?.uniqueProperties ?? getDefined(uniqueProperties);
     this.holders =
@@ -618,24 +681,50 @@ export class TopologyBuilder {
       this.uniqueProperties.map(() => emptyUniqueHashMap<Holders>());
     this.holdersOwned = source === null;
     this.hasContentRootOwners = ownerKindsOf(this.contentRoots).size > 0;
-    this.keys = source?.keys ?? emptyDirectory();
-    this.pages = source?.pages ?? emptyDirectory();
+    this.keys = source?.keys ?? emptyRangeMap();
+    this.pages = source?.pages ?? emptyRangeMap();
     this.ownerOrder = source?.ownerOrder ?? new OwnerOrderVersion();
     this.placement = source?.placement ?? new PlacementVersion();
-    this.spareKeys = source?.spareKeys ?? emptyDirectory();
+    this.spareKeys = source?.spareKeys ?? emptyRangeMap();
     this.top = source ? source.top : NO_TREE;
   }
 
-  finish(): Topology {
-    for (const cell of this.released) {
-      const row = this.cell(cell);
+  private drainQueue<V>(map: RangeMap<V>, queue: number[]): RangeMap<V> {
+    if (queue.length === 0) return map;
+    const next = rangeMapDeleteRuns(map, queue, this.edit);
 
-      this.removeMember(row.kind, cell);
-      this.cells = dirDelete(this.cells, cell, this.edit);
-      if (row.children === NO_TREE) continue;
-      for (const page of this.pagesOf(row.children)) this.dropPage(page);
+    queue.length = 0;
+    return next;
+  }
+
+  finish(): Topology {
+    if (this.bulk) {
+      const cellBase = this.bulkCellBase;
+      const pageBase = this.bulkPageBase;
+
+      this.cells = rangeMapFromSorted(
+        this.bulkCells,
+        (i) => cellBase + i,
+        null
+      );
+      this.pages = rangeMapFromSorted(
+        this.bulkPages,
+        (i) => pageBase + i,
+        null
+      );
+      if (this.bulkKeysActive) {
+        this.bulkKeysActive = false;
+        this.keys = rangeMapFromSorted(
+          this.bulkKeyCells,
+          (i) => this.bulkKeyOrds[i],
+          null
+        );
+      }
+    } else {
+      this.cells = this.drainQueue(this.cells, this.releasedCells);
+      this.pages = this.drainQueue(this.pages, this.droppedPages);
+      this.flushPendingKeys();
     }
-    this.released = [];
     if (this.reordered) this.ownerOrder = new OwnerOrderVersion();
     if (this.reordered || this.placed) this.placement = new PlacementVersion();
     this.reordered = false;
@@ -644,7 +733,6 @@ export class TopologyBuilder {
     const topology = Object.freeze({
       cells: this.cells,
       contentRoots: this.contentRoots,
-      elements: this.elements,
       holders: this.holders,
       keys: this.keys,
       ownerOrder: this.ownerOrder,
@@ -655,7 +743,6 @@ export class TopologyBuilder {
       uniqueProperties: this.uniqueProperties,
     });
 
-    // The topology shares every node this edit owns, so later writes copy.
     this.edit = {};
     this.holdersOwned = false;
     return topology;
@@ -684,11 +771,7 @@ export class TopologyBuilder {
   }
 
   private hold(at: number, key: string, cell: number) {
-    countCoreWork('uniqueHolderWrites');
-    const map = this.holders[at];
-    const holders = addHolder(hashMapGet(map, key), cell, this.edit);
-
-    this.writableHolders()[at] = hashMapSet(map, key, holders, this.edit);
+    holdUniqueValue(this.writableHolders(), at, key, cell, this.edit);
   }
 
   private holdAll(cell: number, held: Cell['held']) {
@@ -696,7 +779,7 @@ export class TopologyBuilder {
     for (let at = 0; at < held.length; at += 1) {
       const key = held[at];
 
-      if (key !== null) this.hold(at, key, cell);
+      if (key !== null && key !== undefined) this.hold(at, key, cell);
     }
   }
 
@@ -712,185 +795,303 @@ export class TopologyBuilder {
   }
 
   private heldOf(node: Descendant, kind: number) {
-    if (kind === TEXT_KIND) return null;
-    const count = this.uniqueProperties.length;
-
-    if (count === 0) return null;
-    if (count === 1) {
-      const key = uniqueKeyOf(node[this.uniqueProperties[0]]);
-
-      return key === null ? null : [key];
-    }
-    let held: Array<string | null> | null = null;
-
-    for (let at = 0; at < count; at += 1) {
-      const key = uniqueKeyOf(node[this.uniqueProperties[at]]);
-
-      if (key === null) continue;
-      if (!held) held = new Array<string | null>(count).fill(null);
-      held[at] = key;
-    }
-    return held;
+    return heldOfNode(node, kind, this.uniqueProperties);
   }
 
   cell(address: number) {
+    if (this.bulk) {
+      return getDefined(this.bulkCells[address - this.bulkCellBase]);
+    }
+
     return readCell(this, address);
   }
 
   page(address: number) {
+    if (this.bulk) {
+      countCoreWork('identityPagesExamined');
+      return getDefined(this.bulkPages[address - this.bulkPageBase]);
+    }
+
     return readPage(this, address);
   }
 
   setCell(address: number, cell: Cell) {
-    this.cells = dirSet(this.cells, address, Object.freeze(cell), this.edit);
+    if (this.bulk) {
+      this.bulkCells[address - this.bulkCellBase] = cell;
+      return;
+    }
+    this.cells = rangeMapSet(this.cells, address, cell, this.edit);
   }
 
   setPage(address: number, page: Page) {
-    this.pages = dirSet(this.pages, address, Object.freeze(page), this.edit);
+    if (this.bulk) {
+      this.bulkPages[address - this.bulkPageBase] = page;
+      return;
+    }
+    this.pages = rangeMapSet(this.pages, address, page, this.edit);
   }
 
-  newPage(leaf: boolean, owner: number, up: number, items: number[]) {
+  private newPage(
+    leaf: boolean,
+    owner: number,
+    up: number,
+    items: readonly number[],
+    counts: readonly number[] = [],
+    subs: readonly TypeSummary[] = EMPTY_SUBS
+  ) {
     const address = takePageAddress();
+    const resolvedSubs = leaf ? EMPTY_SUBS : subs;
+    const sum = leaf
+      ? summarizeCells(this, items)
+      : summarizeList(resolvedSubs);
 
-    this.setPage(address, { counts: [], items, leaf, owner, up });
+    this.setPage(address, {
+      counts,
+      items,
+      leaf,
+      owner,
+      subs: resolvedSubs,
+      sum,
+      up,
+    });
     return address;
+  }
+
+  private flushPendingKeys() {
+    this.keys = this.drainQueue(this.keys, this.releasedLiveKeys);
+    this.spareKeys = this.drainQueue(this.spareKeys, this.releasedSpareKeys);
   }
 
   cellOfKey(nodeKey: NodeKey) {
+    this.flushPendingKeys();
     return readCellOfKey(this, nodeKey);
   }
 
-  setKey(nodeKey: NodeKey, cell: number) {
-    const liveOrdinal = parseLiveKeyOrdinal(nodeKey);
-
-    if (liveOrdinal >= 0) {
-      const held = dirGet(this.keys, liveOrdinal);
-
-      if (held !== undefined && held !== cell && dirGet(this.cells, held)) {
-        throw new Error(
-          `Identity owner already places ${
-            this.cell(held).key
-          } where ${nodeKey} goes.`
-        );
-      }
-      this.keys = dirSet(this.keys, liveOrdinal, cell, this.edit);
-      return;
+  private flushBulkKeys() {
+    if (!this.bulkKeysActive) return;
+    this.bulkKeysActive = false;
+    if (this.bulkKeyOrds.length > 0) {
+      this.keys = rangeMapFromSorted(
+        this.bulkKeyCells,
+        (i) => this.bulkKeyOrds[i],
+        this.edit
+      );
+      this.bulkKeyOrds = [];
+      this.bulkKeyCells = [];
     }
+  }
 
-    const address = keyAddress(nodeKey);
+  setKey(nodeKey: NodeKey, cell: number) {
+    this.flushPendingKeys();
+    const ord = resolveKeySlot(nodeKey);
 
-    if (address === null) {
+    if (ord < 0) {
       throw new Error(`Identity owner cannot address node key ${nodeKey}.`);
     }
-    const held = dirGet(
-      address.live ? this.keys : this.spareKeys,
-      address.address
-    );
+    const live = resolvedKeyLive;
 
-    if (held !== undefined && held !== cell && dirGet(this.cells, held)) {
+    if (this.bulkKeysActive && live) {
+      if (ord > this.lastBulkKey) {
+        this.lastBulkKey = ord;
+        this.bulkKeyOrds.push(ord);
+        this.bulkKeyCells.push(cell);
+        return;
+      }
+      this.flushBulkKeys();
+    }
+
+    const map = live ? this.keys : this.spareKeys;
+    const held = rangeMapGet(map, ord);
+
+    if (
+      held !== undefined &&
+      held !== cell &&
+      (this.bulk
+        ? this.bulkCells[held - this.bulkCellBase] !== undefined
+        : rangeMapGet(this.cells, held) !== undefined)
+    ) {
       throw new Error(
-        `Identity owner already places ${
-          this.cell(held).key
-        } where ${nodeKey} goes.`
+        `Identity owner already places ${this.cell(held).key} where ${nodeKey} goes.`
       );
     }
-    if (address.live) {
-      this.keys = dirSet(this.keys, address.address, cell, this.edit);
-    } else {
-      this.spareKeys = dirSet(this.spareKeys, address.address, cell, this.edit);
-    }
+    const next = rangeMapSet(map, ord, cell, this.edit);
+
+    if (live) this.keys = next;
+    else this.spareKeys = next;
   }
 
   deleteKey(nodeKey: NodeKey) {
-    const address = keyAddress(nodeKey);
+    const ord = resolveKeySlot(nodeKey);
 
-    if (!address) return;
-    if (address.live) {
-      this.keys = dirDelete(this.keys, address.address, this.edit);
-    } else {
-      this.spareKeys = dirDelete(this.spareKeys, address.address, this.edit);
+    if (ord < 0) return;
+    if (resolvedKeyLive) this.releasedLiveKeys.push(ord);
+    else this.releasedSpareKeys.push(ord);
+  }
+
+  private pageSummary(
+    leaf: boolean,
+    items: readonly number[],
+    childSummaries: readonly TypeSummary[]
+  ): TypeSummary {
+    return leaf ? summarizeCells(this, items) : summarizeList(childSummaries);
+  }
+
+  private reparentItems(
+    leaf: boolean,
+    items: readonly number[],
+    page: number,
+    owner: number
+  ) {
+    for (const item of items) {
+      if (leaf) this.setCellLocation(item, page, owner);
+      else this.setUp(item, page);
     }
   }
 
-  addMember(kind: number, cell: number) {
-    if (kind === TEXT_KIND) return;
-    countCoreWork('identityMembershipsTouched');
-    const bucket = dirGet(this.elements, kind) ?? emptyDirectory<true>();
+  private refreshSummariesUpFromPage(startPage: number) {
+    const leafRow = this.page(startPage);
+    let summary = this.pageSummary(leafRow.leaf, leafRow.items, leafRow.subs);
 
-    this.elements = dirSet(
-      this.elements,
-      kind,
-      dirSet(bucket, cell, true, this.edit),
-      this.edit
-    );
+    if (sameSummary(leafRow.sum, summary)) return;
+    this.setPage(startPage, { ...leafRow, sum: summary });
+
+    let childAddr = startPage;
+    let pageAddress = leafRow.up;
+    let { owner } = leafRow;
+
+    while (pageAddress !== NO_PARENT_PAGE) {
+      const row = this.page(pageAddress);
+      const slot = row.items.indexOf(childAddr);
+      const subs = [...row.subs];
+
+      if (slot !== -1) subs[slot] = summary;
+      const nextSummary = summarizeList(subs);
+      const changed = !sameSummary(row.sum, nextSummary);
+
+      this.setPage(pageAddress, { ...row, subs, sum: nextSummary });
+      if (!changed) return;
+      summary = nextSummary;
+      childAddr = pageAddress;
+      ({ owner } = row);
+      pageAddress = row.up;
+    }
+
+    if (owner !== ROOT_LIST) this.refreshCellSummaryUp(owner);
   }
 
-  removeMember(kind: number, cell: number) {
-    if (kind === TEXT_KIND) return;
-    countCoreWork('identityMembershipsTouched');
-    const bucket = dirGet(this.elements, kind);
+  private refreshCellSummaryUp(cellAddress: number) {
+    let current = cellAddress;
 
-    if (!bucket) return;
-    const next = dirDelete(bucket, cell, this.edit);
+    while (current !== ROOT_LIST) {
+      const row = this.cell(current);
+      const childSummary: TypeSummary | null = row.sole
+        ? this.cell(row.children).sum
+        : row.children !== NO_TREE
+          ? this.page(row.children).sum
+          : null;
+      const sum = addChildSummary(row.kind, childSummary);
 
-    this.elements =
-      next.size === 0
-        ? dirDelete(this.elements, kind, this.edit)
-        : dirSet(this.elements, kind, next, this.edit);
+      if (sameSummary(row.sum, sum)) return;
+      this.setCell(current, { ...row, sum });
+
+      if (row.page === SOLE_CHILD_PAGE) {
+        current = row.owner;
+      } else if (row.page >= 0) {
+        this.refreshSummariesUpFromPage(row.page);
+        return;
+      } else {
+        return;
+      }
+    }
   }
 
-  count(page: number): number {
-    return readPageCount(this, page);
+  childCountOf(owner: number): number {
+    if (owner === ROOT_LIST) {
+      return this.top === NO_TREE ? 0 : readPageCount(this, this.top);
+    }
+    const row = this.cell(owner);
+
+    if (row.sole) return 1;
+    if (row.children === NO_TREE) return 0;
+
+    return readPageCount(this, row.children);
   }
 
-  at(tree: number, index: number): number | undefined {
-    return readTreeAt(this, tree, index);
-  }
+  childAt(owner: number, index: number): number | undefined {
+    if (owner === ROOT_LIST) {
+      return this.top === NO_TREE
+        ? undefined
+        : readTreeAt(this, this.top, index);
+    }
+    const row = this.cell(owner);
 
-  locate(cell: number) {
-    return readLocate(this, cell);
-  }
+    if (row.sole) return index === 0 ? row.children : undefined;
+    if (row.children === NO_TREE) return undefined;
 
-  rawPathOfCell(cell: number): number[] {
-    return readRawPathOfCell(this, cell);
-  }
-
-  pathOfCell(cell: number): Path {
-    return readPathOfCell(this, cell);
+    return readTreeAt(this, row.children, index);
   }
 
   private setUp(page: number, up: number) {
+    const row = this.page(page);
+
+    if (row.up === up) return;
     countCoreWork('identityLocationsRepaired');
-    this.setPage(page, { ...this.page(page), up });
+    this.setPage(page, { ...row, up });
   }
 
-  private setCellPage(cell: number, page: number) {
+  private setCellLocation(cell: number, page: number, owner: number) {
     const row = this.cell(cell);
 
-    if (row.page === page) return;
-    countCoreWork('identityLocationsRepaired');
-    this.setCell(cell, { ...row, page });
-  }
-
-  private rootOf(tree: number) {
-    let row = this.page(tree);
-    let address = tree;
-
-    while (row.up !== NO_PARENT_PAGE) {
-      address = row.up;
-      row = this.page(address);
+    if (
+      row.page === page &&
+      (page !== SOLE_CHILD_PAGE || row.owner === owner)
+    ) {
+      return;
     }
-
-    return address;
+    countCoreWork('identityLocationsRepaired');
+    this.setCell(cell, { ...row, owner, page });
   }
 
-  private setTreeRoot(owner: number, root: number) {
+  private setOwnerTree(owner: number, root: number, sole = false) {
     if (owner === ROOT_LIST) {
       this.top = root;
       return;
     }
     countCoreWork('identityLocationsRepaired');
-    this.setCell(owner, { ...this.cell(owner), children: root });
+    const row = this.cell(owner);
+
+    this.setCell(owner, { ...row, children: root, sole });
+    this.refreshCellSummaryUp(owner);
+  }
+
+  private ensureOwnerPage(owner: number): number {
+    if (owner === ROOT_LIST) {
+      if (this.top === NO_TREE) {
+        this.top = this.newPage(true, ROOT_LIST, NO_PARENT_PAGE, []);
+      }
+
+      return this.top;
+    }
+    const row = this.cell(owner);
+
+    if (row.sole) {
+      const sole = row.children;
+      const page = this.newPage(true, owner, NO_PARENT_PAGE, [sole]);
+
+      this.setCellLocation(sole, page, owner);
+      this.setCell(owner, { ...row, children: page, sole: false });
+
+      return page;
+    }
+    if (row.children === NO_TREE) {
+      const page = this.newPage(true, owner, NO_PARENT_PAGE, []);
+
+      this.setCell(owner, { ...row, children: page, sole: false });
+
+      return page;
+    }
+
+    return row.children;
   }
 
   private descend(tree: number, index: number, inserting: boolean) {
@@ -917,229 +1118,588 @@ export class TopologyBuilder {
     return { leaf: address, offset: rest, trail };
   }
 
-  insertAt(tree: number, index: number, cell: number) {
-    const { leaf, offset, trail } = this.descend(tree, index, true);
-    const row = this.page(leaf);
-    const items = [...row.items];
+  private updateTrail(
+    trail: ReadonlyArray<{ page: number; slot: number }>,
+    leafSummary: TypeSummary,
+    delta: number
+  ) {
+    let childSummary = leafSummary;
 
-    this.placed = true;
-    if (cell < this.firstNewCell) this.reordered = true;
-    items.splice(offset, 0, cell);
-    this.setPage(leaf, { ...row, items });
-    this.setCellPage(cell, leaf);
-    for (const { page, slot } of trail) {
+    for (let i = trail.length - 1; i >= 0; i -= 1) {
+      const { page, slot } = trail[i];
       const branch = this.page(page);
       const counts = [...branch.counts];
+      const subs = [...branch.subs];
 
-      counts[slot] += 1;
-      this.setPage(page, { ...branch, counts });
+      counts[slot] += delta;
+      subs[slot] = childSummary;
+      childSummary = this.writePage(page, branch, branch.items, counts, subs);
     }
-    this.splitIfFull(leaf, trail, offset);
   }
 
-  private splitIfFull(
-    address: number,
-    trail: Array<{ page: number; slot: number }>,
-    insertedAt: number
+  private collapseRootToSoleOrEmpty(
+    owner: number,
+    page: number,
+    items: readonly number[]
   ) {
-    let current = address;
-    let inserted = insertedAt;
+    this.droppedPages.push(page);
+    if (items.length === 1) {
+      this.setCellLocation(items[0], SOLE_CHILD_PAGE, owner);
+      this.setOwnerTree(owner, items[0], true);
+    } else {
+      this.setOwnerTree(owner, NO_TREE, false);
+    }
+  }
 
-    for (let depth = trail.length; depth >= 0; depth--) {
-      const row = this.page(current);
+  insertAt(owner: number, index: number, cell: number) {
+    this.placed = true;
+    if (cell < this.firstNewCell) this.reordered = true;
 
-      if (row.items.length <= WIDTH) return;
-      const half =
-        inserted === row.items.length - 1
-          ? WIDTH
-          : Math.min(
-              Math.max(inserted + 1, WIDTH / 4),
-              row.items.length - WIDTH / 4
-            );
-      const right = this.newPage(
-        row.leaf,
-        row.owner,
-        row.up,
-        row.items.slice(half)
-      );
+    if (owner !== ROOT_LIST) {
+      const ownerRow = this.cell(owner);
 
-      this.setPage(current, {
-        ...row,
-        counts: row.leaf ? [] : row.counts.slice(0, half),
-        items: row.items.slice(0, half),
-      });
-      if (!row.leaf) {
-        this.setPage(right, {
-          ...this.page(right),
-          counts: row.counts.slice(half),
-        });
-      }
-      for (const item of row.items.slice(half)) {
-        if (row.leaf) this.setCellPage(item, right);
-        else this.setUp(item, right);
-      }
-      const leftCount = this.count(current);
-      const rightCount = this.count(right);
-
-      if (depth === 0) {
-        const root = this.newPage(false, row.owner, NO_PARENT_PAGE, [
-          current,
-          right,
-        ]);
-
-        this.setPage(root, {
-          ...this.page(root),
-          counts: [leftCount, rightCount],
-        });
-        this.setUp(current, root);
-        this.setUp(right, root);
-        this.setTreeRoot(row.owner, root);
+      if (!ownerRow.sole && ownerRow.children === NO_TREE && index === 0) {
+        this.setCellLocation(cell, SOLE_CHILD_PAGE, owner);
+        this.setOwnerTree(owner, cell, true);
         return;
       }
-      const { page: parentAddress, slot } = trail[depth - 1];
-      const parent = this.page(parentAddress);
-      const items = [...parent.items];
-      const counts = [...parent.counts];
-
-      items.splice(slot + 1, 0, right);
-      counts.splice(slot, 1, leftCount, rightCount);
-      this.setPage(parentAddress, { ...parent, counts, items });
-      this.setUp(right, parentAddress);
-      current = parentAddress;
-      inserted = slot + 1;
     }
+
+    const tree = this.ensureOwnerPage(owner);
+    const { leaf, offset, trail } = this.descend(tree, index, true);
+    const row = this.page(leaf);
+
+    if (row.items.length >= WIDTH) {
+      this.insertRange(owner, index, [cell], true);
+      return;
+    }
+
+    const items = [...row.items];
+
+    items.splice(offset, 0, cell);
+    this.setCellLocation(cell, leaf, owner);
+    const summary = this.writePage(leaf, row, items, [], EMPTY_SUBS);
+
+    this.updateTrail(trail, summary, 1);
+    if (owner !== ROOT_LIST) this.refreshCellSummaryUp(owner);
   }
 
-  replaceAt(tree: number, index: number, cell: number) {
+  private writePage(
+    address: number,
+    row: Page,
+    items: readonly number[],
+    counts: readonly number[],
+    subs: readonly TypeSummary[]
+  ): TypeSummary {
+    const sum = this.pageSummary(row.leaf, items, subs);
+
+    this.setPage(address, { ...row, counts, items, subs, sum });
+    return sum;
+  }
+
+  private packLeaves(
+    total: number,
+    owner: number,
+    buildLeaf: (
+      address: number,
+      start: number,
+      len: number
+    ) => Readonly<{ items: number[]; summary: TypeSummary }>
+  ): Readonly<{ address: number; summary: TypeSummary }> {
+    const leafCount = total <= WIDTH ? 1 : Math.ceil(total / BULK_PACK);
+    const leafBase = Math.floor(total / leafCount);
+    const leafRem = total % leafCount;
+    const levelPages = new Array<number>(leafCount);
+    const levelCounts = new Array<number>(leafCount);
+    const levelSums = new Array<TypeSummary>(leafCount);
+    let cursor = 0;
+
+    for (let leaf = 0; leaf < leafCount; leaf += 1) {
+      const len = leafBase + (leaf < leafRem ? 1 : 0);
+      const address = takePageAddress();
+      const { items, summary } = buildLeaf(address, cursor, len);
+
+      cursor += len;
+      this.setPage(address, {
+        counts: [],
+        items,
+        leaf: true,
+        owner,
+        subs: EMPTY_SUBS,
+        sum: summary,
+        up: NO_PARENT_PAGE,
+      });
+      levelPages[leaf] = address;
+      levelCounts[leaf] = len;
+      levelSums[leaf] = summary;
+    }
+
+    return packBranchLevels(
+      levelPages,
+      levelCounts,
+      levelSums,
+      (items, counts, subs, sum) => {
+        const branch = takePageAddress();
+
+        this.setPage(branch, {
+          counts,
+          items,
+          leaf: false,
+          owner,
+          subs,
+          sum,
+          up: NO_PARENT_PAGE,
+        });
+        for (const childPage of items) {
+          if (this.bulk) {
+            const slot = childPage - this.bulkPageBase;
+
+            this.bulkPages[slot] = { ...this.bulkPages[slot], up: branch };
+          } else {
+            this.setUp(childPage, branch);
+          }
+        }
+        return branch;
+      }
+    );
+  }
+
+  replaceAt(owner: number, index: number, cell: number): number {
+    if (owner !== ROOT_LIST) {
+      const ownerRow = this.cell(owner);
+
+      if (ownerRow.sole && index === 0) {
+        const previous = ownerRow.children;
+
+        if (previous !== cell && cell < this.firstNewCell) {
+          this.reordered = true;
+        }
+        this.setCellLocation(cell, SOLE_CHILD_PAGE, owner);
+        this.setOwnerTree(owner, cell, true);
+        return previous;
+      }
+    }
+
+    const tree = this.ensureOwnerPage(owner);
     const { leaf, offset } = this.descend(tree, index, false);
     const row = this.page(leaf);
     const items = [...row.items];
     const [previous] = items.splice(offset, 1, cell);
 
     if (previous !== cell && cell < this.firstNewCell) this.reordered = true;
+    this.setCellLocation(cell, leaf, owner);
     this.setPage(leaf, { ...row, items });
-    this.setCellPage(cell, leaf);
+    this.refreshSummariesUpFromPage(leaf);
 
-    return previous;
+    return getDefined(previous);
   }
 
-  deleteAt(tree: number, index: number) {
+  deleteAt(owner: number, index: number): number {
+    this.placed = true;
+    if (owner !== ROOT_LIST) {
+      const ownerRow = this.cell(owner);
+
+      if (ownerRow.sole && index === 0) {
+        const previous = ownerRow.children;
+
+        this.setOwnerTree(owner, NO_TREE, false);
+        return previous;
+      }
+    }
+
+    const tree = this.ensureOwnerPage(owner);
     const { leaf, offset, trail } = this.descend(tree, index, false);
     const row = this.page(leaf);
+
+    if (trail.length > 0 && row.items.length <= MIN) {
+      return getDefined(this.extractRange(owner, index, 1, true)[0]);
+    }
+
     const items = [...row.items];
     const [cell] = items.splice(offset, 1);
 
+    if (owner !== ROOT_LIST && trail.length === 0 && items.length <= 1) {
+      this.collapseRootToSoleOrEmpty(owner, leaf, items);
+      return getDefined(cell);
+    }
+
+    const summary = this.writePage(leaf, row, items, [], EMPTY_SUBS);
+
+    this.updateTrail(trail, summary, -1);
+    if (owner !== ROOT_LIST) this.refreshCellSummaryUp(owner);
+
+    return getDefined(cell);
+  }
+
+  private pageHeight(address: number): number {
+    let h = 0;
+    let row = this.page(address);
+
+    while (!row.leaf) {
+      h += 1;
+      row = this.page(row.items[0]);
+    }
+
+    return h;
+  }
+
+  private buildPageTree(items: readonly number[], owner: number): number {
+    if (items.length === 0) return NO_TREE;
+
+    return this.packLeaves(items.length, owner, (leaf, start, len) => {
+      const chunk = items.slice(start, start + len);
+
+      this.reparentItems(true, chunk, leaf, owner);
+      return { items: chunk, summary: summarizeCells(this, chunk) };
+    }).address;
+  }
+
+  private joinPageTrees(left: number, right: number, owner: number): number {
+    if (left === NO_TREE) return right;
+    if (right === NO_TREE) return left;
+
+    const hL = this.pageHeight(left);
+    const hR = this.pageHeight(right);
+    const { first, second } = this.joinPagesRec(left, hL, right, hR, owner);
+
+    if (second === NO_TREE) {
+      this.setUp(first, NO_PARENT_PAGE);
+      return first;
+    }
+
+    const firstRow = this.page(first);
+    const secondRow = this.page(second);
+    const root = this.newPage(
+      false,
+      owner,
+      NO_PARENT_PAGE,
+      [first, second],
+      [pageLength(firstRow), pageLength(secondRow)],
+      [firstRow.sum, secondRow.sum]
+    );
+
+    this.setUp(first, root);
+    this.setUp(second, root);
+    return root;
+  }
+
+  private mergeOrBalanceSiblings(
+    left: number,
+    leftRow: Page,
+    right: number,
+    rightRow: Page,
+    owner: number
+  ): Readonly<{ first: number; merged: boolean; second: number }> {
+    const total = leftRow.items.length + rightRow.items.length;
+    const { leaf } = leftRow;
+    const allItems = [...leftRow.items, ...rightRow.items];
+    const allCounts = leaf ? [] : [...leftRow.counts, ...rightRow.counts];
+    const allSubs = leaf ? EMPTY_SUBS : [...leftRow.subs, ...rightRow.subs];
+
+    if (total <= WIDTH) {
+      this.reparentItems(leaf, rightRow.items, left, owner);
+      this.writePage(left, leftRow, allItems, allCounts, allSubs);
+      this.droppedPages.push(right);
+      return { first: left, merged: true, second: NO_TREE };
+    }
+
+    if (leftRow.items.length >= MIN && rightRow.items.length >= MIN) {
+      return { first: left, merged: false, second: right };
+    }
+
+    const half = total >>> 1;
+    const leftLen = leftRow.items.length;
+
+    if (leftLen !== half) {
+      this.reparentItems(
+        leaf,
+        allItems.slice(Math.min(leftLen, half), Math.max(leftLen, half)),
+        leftLen < half ? left : right,
+        owner
+      );
+    }
+
+    this.writePage(
+      left,
+      leftRow,
+      allItems.slice(0, half),
+      leaf ? [] : allCounts.slice(0, half),
+      leaf ? EMPTY_SUBS : allSubs.slice(0, half)
+    );
+    this.writePage(
+      right,
+      rightRow,
+      allItems.slice(half),
+      leaf ? [] : allCounts.slice(half),
+      leaf ? EMPTY_SUBS : allSubs.slice(half)
+    );
+    return { first: left, merged: false, second: right };
+  }
+
+  private spliceBranchJoin(
+    branch: number,
+    row: Page,
+    slot: number,
+    sub: Readonly<{ first: number; second: number }>,
+    owner: number
+  ): Readonly<{ first: number; second: number }> {
+    const items = [...row.items];
+    const counts = [...row.counts];
+    const subs = [...row.subs];
+    const firstRow = this.page(sub.first);
+
+    items[slot] = sub.first;
+    counts[slot] = pageLength(firstRow);
+    subs[slot] = firstRow.sum;
+    this.setUp(sub.first, branch);
+    if (sub.second !== NO_TREE) {
+      const secondRow = this.page(sub.second);
+
+      items.splice(slot + 1, 0, sub.second);
+      counts.splice(slot + 1, 0, pageLength(secondRow));
+      subs.splice(slot + 1, 0, secondRow.sum);
+      this.setUp(sub.second, branch);
+    }
+
+    if (items.length <= WIDTH) {
+      this.writePage(branch, row, items, counts, subs);
+      return { first: branch, second: NO_TREE };
+    }
+
+    const half = items.length >>> 1;
+    const rightItems = items.slice(half);
+    const newRight = this.newPage(
+      false,
+      owner,
+      row.up,
+      rightItems,
+      counts.slice(half),
+      subs.slice(half)
+    );
+
+    for (const item of rightItems) this.setUp(item, newRight);
+    this.writePage(
+      branch,
+      row,
+      items.slice(0, half),
+      counts.slice(0, half),
+      subs.slice(0, half)
+    );
+    return { first: branch, second: newRight };
+  }
+
+  private joinPagesRec(
+    left: number,
+    hL: number,
+    right: number,
+    hR: number,
+    owner: number
+  ): Readonly<{ first: number; second: number }> {
+    if (hL === hR) {
+      return this.mergeOrBalanceSiblings(
+        left,
+        this.page(left),
+        right,
+        this.page(right),
+        owner
+      );
+    }
+
+    const descendLeft = hL > hR;
+    const branch = descendLeft ? left : right;
+    const row = this.page(branch);
+    const slot = descendLeft ? row.items.length - 1 : 0;
+    const sub = descendLeft
+      ? this.joinPagesRec(row.items[slot], hL - 1, right, hR, owner)
+      : this.joinPagesRec(left, hL, row.items[slot], hR - 1, owner);
+
+    return this.spliceBranchJoin(branch, row, slot, sub, owner);
+  }
+
+  private wrapBranchSlice(
+    row: Page,
+    start: number,
+    end: number,
+    owner: number
+  ): number {
+    const len = end - start;
+
+    if (len <= 0) return NO_TREE;
+    if (len === 1) {
+      this.setUp(row.items[start], NO_PARENT_PAGE);
+      return row.items[start];
+    }
+    const items = row.items.slice(start, end);
+    const page = this.newPage(
+      false,
+      owner,
+      NO_PARENT_PAGE,
+      items,
+      row.counts.slice(start, end),
+      row.subs.slice(start, end)
+    );
+
+    for (const sibling of items) this.setUp(sibling, page);
+    return page;
+  }
+
+  private splitPageTree(
+    tree: number,
+    index: number,
+    owner: number
+  ): Readonly<{ left: number; right: number }> {
+    if (tree === NO_TREE) return { left: NO_TREE, right: NO_TREE };
+    if (index <= 0) {
+      this.setUp(tree, NO_PARENT_PAGE);
+      return { left: NO_TREE, right: tree };
+    }
+    if (index >= readPageCount(this, tree)) {
+      this.setUp(tree, NO_PARENT_PAGE);
+      return { left: tree, right: NO_TREE };
+    }
+
+    const row = this.page(tree);
+
+    if (row.leaf) {
+      const leftItems = row.items.slice(0, index);
+      const rightItems = row.items.slice(index);
+
+      this.setPage(tree, {
+        ...row,
+        items: leftItems,
+        sum: summarizeCells(this, leftItems),
+        up: NO_PARENT_PAGE,
+      });
+      const rightPage = this.newPage(true, owner, NO_PARENT_PAGE, rightItems);
+
+      this.reparentItems(true, rightItems, rightPage, owner);
+      return { left: tree, right: rightPage };
+    }
+
+    let childIdx = 0;
+    let rest = index;
+
+    while (childIdx < row.counts.length && rest >= row.counts[childIdx]) {
+      rest -= row.counts[childIdx];
+      childIdx += 1;
+    }
+
+    const midChild = row.items[childIdx];
+
+    this.droppedPages.push(tree);
+    const sub =
+      rest === 0
+        ? { left: NO_TREE, right: midChild }
+        : this.splitPageTree(midChild, rest, owner);
+
+    return {
+      left: this.joinPageTrees(
+        this.wrapBranchSlice(row, 0, childIdx, owner),
+        sub.left,
+        owner
+      ),
+      right: this.joinPageTrees(
+        sub.right,
+        this.wrapBranchSlice(row, childIdx + 1, row.items.length, owner),
+        owner
+      ),
+    };
+  }
+
+  private dropTree(pageAddr: number, onCell: (cell: number) => void) {
+    const row = this.page(pageAddr);
+
+    this.droppedPages.push(pageAddr);
+    if (row.leaf) {
+      for (const item of row.items) onCell(item);
+      return;
+    }
+    for (const child of row.items) this.dropTree(child, onCell);
+  }
+
+  /**
+   * Range-aware O(log N) removal of `[lo .. lo + count - 1]` from `owner`'s child
+   * list, returning the removed cell addresses in order without per-item deletes.
+   */
+  extractRange(
+    owner: number,
+    lo: number,
+    count: number,
+    forceSplit = false
+  ): number[] {
+    if (count <= 0) return [];
     this.placed = true;
-    this.setPage(leaf, { ...row, items });
-    for (const { page, slot } of trail) {
-      const branch = this.page(page);
-      const counts = [...branch.counts];
+    if (count === 1 && !forceSplit) return [this.deleteAt(owner, lo)];
 
-      counts[slot] -= 1;
-      this.setPage(page, { ...branch, counts });
-    }
-    this.rebalance(leaf, trail);
+    const tree = this.ensureOwnerPage(owner);
+    const { left, right: rest } = this.splitPageTree(tree, lo, owner);
+    const { left: mid, right } = this.splitPageTree(rest, count, owner);
+    const removed: number[] = [];
 
-    return cell;
-  }
+    if (mid !== NO_TREE) this.dropTree(mid, (cell) => removed.push(cell));
 
-  private rebalance(
-    address: number,
-    trail: Array<{ page: number; slot: number }>
-  ) {
-    let current = address;
+    const joined = this.joinPageTrees(left, right, owner);
 
-    for (let depth = trail.length; depth > 0; depth--) {
-      const row = this.page(current);
+    if (owner !== ROOT_LIST && joined !== NO_TREE) {
+      const rootRow = this.page(joined);
 
-      if (row.items.length >= MIN) return;
-      const { page: parentAddress, slot } = trail[depth - 1];
-      const parent = this.page(parentAddress);
-      const siblingSlot = slot > 0 ? slot - 1 : slot + 1;
-
-      if (siblingSlot >= parent.items.length) return;
-      const siblingAddress = parent.items[siblingSlot];
-      const sibling = this.page(siblingAddress);
-      const [leftAddress, rightAddress] =
-        siblingSlot < slot
-          ? [siblingAddress, current]
-          : [current, siblingAddress];
-      const [left, right] =
-        siblingSlot < slot ? [sibling, row] : [row, sibling];
-      const leftSlot = Math.min(slot, siblingSlot);
-
-      if (left.items.length + right.items.length <= WIDTH) {
-        for (const item of right.items) {
-          if (row.leaf) this.setCellPage(item, leftAddress);
-          else this.setUp(item, leftAddress);
-        }
-        this.setPage(leftAddress, {
-          ...left,
-          counts: row.leaf ? [] : [...left.counts, ...right.counts],
-          items: [...left.items, ...right.items],
-        });
-        this.dropPage(rightAddress);
-        const items = [...parent.items];
-        const counts = [...parent.counts];
-
-        items.splice(leftSlot + 1, 1);
-        counts.splice(leftSlot, 2, counts[leftSlot] + counts[leftSlot + 1]);
-        this.setPage(parentAddress, { ...parent, counts, items });
-      } else {
-        const all = [...left.items, ...right.items];
-        const allCounts = row.leaf ? [] : [...left.counts, ...right.counts];
-        const half = Math.floor(all.length / 2);
-
-        this.setPage(leftAddress, {
-          ...left,
-          counts: allCounts.slice(0, half),
-          items: all.slice(0, half),
-        });
-        this.setPage(rightAddress, {
-          ...right,
-          counts: allCounts.slice(half),
-          items: all.slice(half),
-        });
-        all.forEach((item, at) => {
-          const target = at < half ? leftAddress : rightAddress;
-
-          if (row.leaf) this.setCellPage(item, target);
-          else if (this.page(item).up !== target) this.setUp(item, target);
-        });
-        const counts = [...parent.counts];
-
-        counts[leftSlot] = this.count(leftAddress);
-        counts[leftSlot + 1] = this.count(rightAddress);
-        this.setPage(parentAddress, { ...this.page(parentAddress), counts });
-        return;
+      if (rootRow.leaf && rootRow.items.length <= 1) {
+        this.collapseRootToSoleOrEmpty(owner, joined, rootRow.items);
+        return removed;
       }
-      current = parentAddress;
     }
-    const root = this.page(current);
 
-    if (!root.leaf && root.items.length === 1) {
-      const child = root.items[0];
-
-      this.dropPage(current);
-      this.setUp(child, NO_PARENT_PAGE);
-      this.setTreeRoot(root.owner, child);
+    if (owner === ROOT_LIST && joined === NO_TREE) {
+      this.top = this.newPage(true, ROOT_LIST, NO_PARENT_PAGE, []);
+    } else {
+      this.setOwnerTree(owner, joined, false);
     }
+
+    return removed;
   }
 
-  cellsOf(tree: number): number[] {
-    const row = this.page(tree);
+  /**
+   * Range-aware O(log N + cells.length) insertion of `cells` at `lo` in `owner`.
+   */
+  insertRange(
+    owner: number,
+    lo: number,
+    cells: readonly number[],
+    forceSplit = false
+  ) {
+    if (cells.length === 0) return;
+    if (cells.length === 1 && !forceSplit) {
+      this.insertAt(owner, lo, cells[0]);
+      return;
+    }
 
-    return row.leaf
-      ? [...row.items]
-      : row.items.flatMap((page) => this.cellsOf(page));
-  }
+    this.placed = true;
+    for (const cell of cells) {
+      if (cell < this.firstNewCell) {
+        this.reordered = true;
+        break;
+      }
+    }
 
-  pagesOf(tree: number): number[] {
-    const row = this.page(tree);
+    const insertedTree = this.buildPageTree(cells, owner);
 
-    return row.leaf
-      ? [tree]
-      : [tree, ...row.items.flatMap((page) => this.pagesOf(page))];
+    if (this.childCountOf(owner) === 0) {
+      if (owner === ROOT_LIST && this.top !== NO_TREE) {
+        this.droppedPages.push(this.top);
+      }
+      this.setOwnerTree(owner, insertedTree, false);
+      return;
+    }
+
+    const tree = this.ensureOwnerPage(owner);
+    const { left, right } = this.splitPageTree(tree, lo, owner);
+    const joined = this.joinPageTrees(
+      this.joinPageTrees(left, insertedTree, owner),
+      right,
+      owner
+    );
+
+    this.setOwnerTree(owner, joined, false);
   }
 
   release(cell: number, kept: ReadonlySet<number>) {
@@ -1150,33 +1710,113 @@ export class TopologyBuilder {
       if (key !== null) this.unhold(at, key, cell);
     });
     this.reorderOwnersOf(row.kind);
-    this.released.push(cell);
-    if (row.children === NO_TREE) return;
-    for (const child of this.cellsOf(row.children)) {
-      if (!kept.has(child)) this.release(child, kept);
+    this.releasedCells.push(cell);
+
+    if (row.sole) {
+      if (!kept.has(row.children)) this.release(row.children, kept);
+      return;
+    }
+    if (row.children !== NO_TREE) {
+      this.dropTree(row.children, (child) => {
+        if (!kept.has(child)) this.release(child, kept);
+      });
     }
   }
 
-  dropPage(page: number) {
-    this.pages = dirDelete(this.pages, page, this.edit);
-  }
-
-  admit(node: Descendant, path: Path, keyOf: KeyOf, page = -1): number {
+  private admitNode(
+    node: Descendant,
+    path: Path,
+    keyOf: KeyOf,
+    page: number,
+    owner: number
+  ): Readonly<{ address: number; summary: TypeSummary }> {
     const kind = elementKind(node);
     const cell = takeCellAddress();
     const nodeKey = keyOf(node, path);
-    const children =
-      kind === TEXT_KIND
-        ? NO_TREE
-        : this.admitList(childrenOfNode(node) ?? [], cell, path, keyOf);
+    let childSummary: TypeSummary | null = null;
+    let children = NO_TREE;
+    let soleChild = false;
+
+    if (kind !== TEXT_KIND) {
+      const childNodes = childrenOfNode(node) ?? [];
+
+      if (childNodes.length === 1) {
+        const sub = this.admitNode(
+          childNodes[0],
+          keyOf.length >= 2 ? [...path, 0] : path,
+          keyOf,
+          SOLE_CHILD_PAGE,
+          cell
+        );
+
+        children = sub.address;
+        soleChild = true;
+        childSummary = sub.summary;
+      } else if (childNodes.length > 1) {
+        const sub = this.admitListInternal(childNodes, cell, path, keyOf);
+
+        children = sub.address;
+        childSummary = sub.summary;
+      }
+    }
+
+    const summary = addChildSummary(kind, childSummary);
     const held = this.heldOf(node, kind);
 
-    this.setCell(cell, { children, held, key: nodeKey, kind, page });
+    this.setCell(cell, {
+      children,
+      held,
+      key: nodeKey,
+      kind,
+      owner,
+      page,
+      sole: soleChild,
+      sum: summary,
+    });
     if (nodeKey) this.setKey(nodeKey, cell);
-    this.addMember(kind, cell);
-    this.reorderOwnersOf(kind);
+    if (!this.bulk) this.reorderOwnersOf(kind);
     this.holdAll(cell, held);
-    return cell;
+    return { address: cell, summary };
+  }
+
+  admit(
+    node: Descendant,
+    path: Path,
+    keyOf: KeyOf,
+    page = NO_PARENT_PAGE,
+    owner = ROOT_LIST
+  ): number {
+    return this.admitNode(node, path, keyOf, page, owner).address;
+  }
+
+  private admitListInternal(
+    nodes: readonly Descendant[],
+    owner: number,
+    prefix: Path,
+    keyOf: KeyOf
+  ): Readonly<{ address: number; summary: TypeSummary }> {
+    const needsPath = keyOf.length >= 2;
+
+    return this.packLeaves(nodes.length, owner, (address, start, len) => {
+      const items = new Array<number>(len);
+      const subs = new Array<TypeSummary>(len);
+
+      for (let j = 0; j < len; j += 1) {
+        const nodeIdx = start + j;
+        const sub = this.admitNode(
+          nodes[nodeIdx],
+          needsPath ? [...prefix, nodeIdx] : prefix,
+          keyOf,
+          address,
+          owner
+        );
+
+        items[j] = sub.address;
+        subs[j] = sub.summary;
+      }
+
+      return { items, summary: summarizeList(subs) };
+    });
   }
 
   admitList(
@@ -1185,85 +1825,7 @@ export class TopologyBuilder {
     prefix: Path,
     keyOf: KeyOf
   ): number {
-    const needsPath = keyOf.length >= 2;
-
-    if (nodes.length <= WIDTH) {
-      const address = takePageAddress();
-      const items = new Array<number>(nodes.length);
-
-      for (let index = 0; index < nodes.length; index += 1) {
-        items[index] = this.admit(
-          nodes[index],
-          needsPath ? [...prefix, index] : prefix,
-          keyOf,
-          address
-        );
-      }
-      this.setPage(address, {
-        counts: [],
-        items,
-        leaf: true,
-        owner,
-        up: NO_PARENT_PAGE,
-      });
-
-      return address;
-    }
-
-    const levels: number[][] = [];
-    let width = Math.max(1, Math.ceil(nodes.length / WIDTH));
-
-    while (true) {
-      levels.push(Array.from({ length: width }, takePageAddress));
-      if (width === 1) break;
-      width = Math.ceil(width / WIDTH);
-    }
-    const counts = levels.map((pages) => pages.map(() => 0));
-    const leafItems: number[][] = levels[0].map(() => []);
-
-    for (let index = 0; index < nodes.length; index += 1) {
-      const leaf = (index / WIDTH) | 0;
-
-      leafItems[leaf].push(
-        this.admit(
-          nodes[index],
-          needsPath ? [...prefix, index] : prefix,
-          keyOf,
-          levels[0][leaf]
-        )
-      );
-      counts[0][leaf] += 1;
-    }
-    levels.forEach((pages, level) => {
-      const up = levels[level + 1];
-
-      pages.forEach((address, at) => {
-        const children =
-          level === 0
-            ? []
-            : levels[level - 1].slice(at * WIDTH, (at + 1) * WIDTH);
-        const childCounts =
-          level === 0
-            ? []
-            : counts[level - 1].slice(at * WIDTH, (at + 1) * WIDTH);
-
-        if (level > 0) {
-          counts[level][at] = childCounts.reduce(
-            (sum, count) => sum + count,
-            0
-          );
-        }
-        this.setPage(address, {
-          counts: childCounts,
-          items: level === 0 ? leafItems[at] : children,
-          leaf: level === 0,
-          owner,
-          up: up ? up[Math.floor(at / WIDTH)] : NO_PARENT_PAGE,
-        });
-      });
-    });
-
-    return getDefined(levels.at(-1))[0];
+    return this.admitListInternal(nodes, owner, prefix, keyOf).address;
   }
 
   stamp(cell: number, node: Descendant) {
@@ -1275,7 +1837,7 @@ export class TopologyBuilder {
     this.reorderOwnersOf(row.kind);
     this.reorderOwnersOf(kind);
 
-    for (let at = 0; at < this.uniqueProperties.length; at++) {
+    for (let at = 0; at < this.uniqueProperties.length; at += 1) {
       const was = row.held?.[at] ?? null;
       const now = held?.[at] ?? null;
 
@@ -1285,11 +1847,11 @@ export class TopologyBuilder {
       if (now !== null) this.hold(at, now, cell);
     }
     if (row.kind === kind && !changed) return;
-    if (row.kind !== kind) {
-      this.removeMember(row.kind, cell);
-      this.addMember(kind, cell);
-    }
+
     this.setCell(cell, { ...row, held, kind });
+    if (row.kind !== kind) {
+      this.refreshCellSummaryUp(cell);
+    }
   }
 
   reindex(
@@ -1303,22 +1865,28 @@ export class TopologyBuilder {
     this.uniqueProperties = uniqueProperties;
     this.contentRoots = contentRoots;
     this.holders = uniqueProperties.map(() => emptyUniqueHashMap<Holders>());
-    const visit = (tree: number, list: readonly Descendant[]) => {
-      this.cellsOf(tree).forEach((cell, at) => {
-        const node = getDefined(list[at]);
-        const row = this.cell(cell);
-        const held = this.heldOf(node, row.kind);
+    const visitCell = (cell: number, node: Descendant) => {
+      const row = this.cell(cell);
+      const held = this.heldOf(node, row.kind);
 
-        if (held || row.held) this.setCell(cell, { ...row, held });
-        this.holdAll(cell, held);
-        if (row.children !== NO_TREE) {
-          visit(row.children, childrenOfNode(node) ?? []);
-        }
+      if (held || row.held) this.setCell(cell, { ...row, held });
+      this.holdAll(cell, held);
+      const childNodes = childrenOfNode(node) ?? [];
+
+      if (row.sole) {
+        visitCell(row.children, getDefined(childNodes[0]));
+      } else if (row.children !== NO_TREE) {
+        visitTree(row.children, childNodes);
+      }
+    };
+    const visitTree = (tree: number, list: readonly Descendant[]) => {
+      forEachCellOf(this, tree, (cell, at) => {
+        visitCell(cell, getDefined(list[at]));
       });
     };
 
     countCoreWork('wholeListPasses');
-    if (this.top !== NO_TREE) visit(this.top, nodes);
+    if (this.top !== NO_TREE) visitTree(this.top, nodes);
   }
 
   rekey(cell: number, nodeKey: NodeKey) {
@@ -1333,10 +1901,6 @@ export class TopologyBuilder {
   cellAt(path: Path): number | undefined {
     return readCellAt(this, path);
   }
-
-  treeOf(cell: number) {
-    return this.rootOf(this.cell(cell).children);
-  }
 }
 
 export const topologyKeyAt = (
@@ -1347,6 +1911,41 @@ export const topologyKeyAt = (
   const cell = readCellAt(topology, path);
 
   return cell === undefined ? null : readCell(topology, cell).key;
+};
+
+/**
+ * Batch lookup for path-stable updates (e.g. bulk marks over 500 blocks):
+ * caches the active root leaf page so sequential top-level paths avoid
+ * repeated root B-tree descents.
+ */
+export const createTopologyKeyReader = (topology: Topology) => {
+  let cachedLeafStart = -1;
+  let cachedLeafEnd = -1;
+  let cachedLeafItems: readonly number[] | null = null;
+
+  return (path: Path): NodeKey | null => {
+    if (path.length === 0) return null;
+    const index = path[0];
+    let topCell: number | undefined;
+
+    if (cachedLeafItems && index >= cachedLeafStart && index < cachedLeafEnd) {
+      topCell = cachedLeafItems[index - cachedLeafStart];
+    } else if (topology.top !== NO_TREE) {
+      const row = readTreeLeaf(topology, topology.top, index);
+
+      if (row) {
+        cachedLeafStart = lastLeafBase;
+        cachedLeafEnd = lastLeafBase + row.items.length;
+        cachedLeafItems = row.items;
+        topCell = row.items[lastLeafRest];
+      }
+    }
+
+    if (topCell === undefined) return null;
+    const cell = descendFromCell(topology, topCell, path);
+
+    return cell === undefined ? null : readCell(topology, cell).key;
+  };
 };
 
 export const topologyRootKeys = (topology: Topology): readonly NodeKey[] => {
@@ -1374,18 +1973,96 @@ export const topologyPathOf = (
 export const topologyEntries = (topology: Topology) => {
   countCoreWork('wholeListPasses');
   const entries: Array<readonly [NodeKey, Path]> = [];
-  const visit = (tree: number, prefix: readonly number[]) => {
-    forEachCellOf(topology, tree, (cell, index) => {
-      const row = readCell(topology, cell);
-      const path = Object.freeze([...prefix, index]);
+  const visitCell = (cell: number, path: Path) => {
+    const row = readCell(topology, cell);
 
-      if (row.key) entries.push(Object.freeze([row.key, path] as const));
-      if (row.children !== NO_TREE) visit(row.children, path);
+    if (row.key) entries.push(Object.freeze([row.key, path] as const));
+    if (row.sole) {
+      visitCell(row.children, Object.freeze([...path, 0]));
+    } else if (row.children !== NO_TREE) {
+      visitTree(row.children, path);
+    }
+  };
+  const visitTree = (tree: number, prefix: readonly number[]) => {
+    forEachCellOf(topology, tree, (cell, index) => {
+      visitCell(cell, Object.freeze([...prefix, index]));
     });
   };
 
-  visit(topology.top, []);
+  if (topology.top !== NO_TREE) visitTree(topology.top, []);
   return Object.freeze(entries);
+};
+
+const buildTypeQuery = (types: Iterable<string>): bigint => {
+  let mask = 0n;
+
+  for (const type of types) {
+    const kind = TYPE_ADDRESSES.get(type);
+
+    if (kind !== undefined) mask |= kindMask(kind);
+  }
+
+  return mask;
+};
+
+const visitElementsMatching = (
+  topology: Topology,
+  query: bigint,
+  visit: (cell: number, row: Cell, path: Path) => void
+) => {
+  if (topology.top === NO_TREE || query === 0n) return;
+
+  const visitCell = (cell: number, path: number[]) => {
+    const row = readCell(topology, cell);
+
+    if ((row.sum.mask & query) === 0n) return;
+    if ((kindMask(row.kind) & query) !== 0n) {
+      visit(cell, row, Object.freeze(path.slice()));
+    }
+
+    if (row.sole) {
+      path.push(0);
+      visitCell(row.children, path);
+      path.pop();
+    } else if (row.children !== NO_TREE) {
+      visitPage(row.children, path, 0);
+    }
+  };
+
+  const visitPage = (
+    pageAddr: number,
+    path: number[],
+    baseIndex: number
+  ): number => {
+    const page = readPage(topology, pageAddr);
+
+    if ((page.sum.mask & query) === 0n) return baseIndex + pageLength(page);
+
+    if (page.leaf) {
+      for (let i = 0; i < page.items.length; i += 1) {
+        path.push(baseIndex + i);
+        visitCell(page.items[i], path);
+        path.pop();
+      }
+
+      return baseIndex + page.items.length;
+    }
+
+    let cursor = baseIndex;
+
+    for (let i = 0; i < page.items.length; i += 1) {
+      const childSummary = page.subs[i];
+
+      if (childSummary && (childSummary.mask & query) !== 0n) {
+        visitPage(page.items[i], path, cursor);
+      }
+      cursor += page.counts[i];
+    }
+
+    return cursor;
+  };
+
+  visitPage(topology.top, [], 0);
 };
 
 export const topologyElements = (
@@ -1393,38 +2070,25 @@ export const topologyElements = (
   types: readonly string[]
 ) => {
   const found: Array<{ path: Path; nodeKey: NodeKey; type: string }> = [];
-  const requested = [...new Set(types)];
 
-  for (const type of requested) {
-    const bucket = dirGet(topology.elements, typeAddress(type));
-
-    if (!bucket) continue;
-    dirForEach(bucket, (_, cell) => {
+  visitElementsMatching(
+    topology,
+    buildTypeQuery(new Set(types)),
+    (_cell, row, path) => {
       countCoreWork('identityMembersExamined');
-      const row = readCell(topology, cell);
-
       if (row.key) {
-        found.push({
-          path: readPathOfCell(topology, cell),
-          nodeKey: row.key,
-          type,
-        });
+        found.push(
+          Object.freeze({
+            path,
+            nodeKey: row.key,
+            type: ADDRESS_TO_TYPE[row.kind] ?? '',
+          })
+        );
       }
-    });
-  }
-
-  return found.sort((left, right) => {
-    for (
-      let index = 0;
-      index < Math.min(left.path.length, right.path.length);
-      index++
-    ) {
-      const difference = left.path[index] - right.path[index];
-
-      if (difference !== 0) return difference;
     }
-    return left.path.length - right.path.length;
-  });
+  );
+
+  return found;
 };
 
 type OwnerList = Readonly<{
@@ -1440,13 +2104,17 @@ type TopAt = (index: number) => Descendant;
 const nodeAtPath = (topAt: TopAt, path: Path) => {
   let node = topAt(path[0]);
 
-  for (let depth = 1; depth < path.length; depth++) {
+  for (let depth = 1; depth < path.length; depth += 1) {
     node = getDefined(childrenOfNode(node)?.[path[depth]]);
   }
   return node;
 };
 
 const orderOwners = (topology: Topology, topAt: TopAt): OwnerList => {
+  if (topology.contentRoots.byType.size === 0) {
+    return { cellOfPlace: [], places: NO_ROOT_OWNERS };
+  }
+
   const owners: Array<{
     cell: number;
     childRoots: unknown;
@@ -1454,28 +2122,26 @@ const orderOwners = (topology: Topology, topAt: TopAt): OwnerList => {
     slots: readonly string[];
   }> = [];
 
-  for (const [type, slots] of topology.contentRoots.byType) {
-    const members = dirGet(topology.elements, typeAddress(type));
+  visitElementsMatching(
+    topology,
+    buildTypeQuery(topology.contentRoots.byType.keys()),
+    (cell, row, path) => {
+      const type = ADDRESS_TO_TYPE[row.kind] ?? '';
+      const slots = topology.contentRoots.byType.get(type);
 
-    if (!members) continue;
-    dirForEach(members, (_, cell) => {
+      if (!slots) return;
       countCoreWork('identityMembersExamined');
       countCoreWork('ownerPathsResolved');
-      const path = readPathOfCell(topology, cell);
       const { childRoots } = nodeAtPath(topAt, path);
 
       if (slots.some((slot) => rootNameAt(childRoots, slot))) {
         owners.push({ cell, childRoots, path, slots });
       }
-    });
-  }
+    }
+  );
+
   if (owners.length === 0) return { cellOfPlace: [], places: NO_ROOT_OWNERS };
   countCoreWork('ownerOrderBuilds');
-  owners.sort(
-    (left, right) =>
-      PathApi.compare(left.path, right.path) ||
-      left.path.length - right.path.length
-  );
   const cellOfPlace: number[] = [];
   const places: OwnerPlace[] = [];
 
@@ -1541,30 +2207,24 @@ export const reorderRootOwners = (topology: Topology): Topology => {
 };
 
 export const topologyRetained = (topology: Topology) => {
-  let memberships = 0;
-
-  dirForEach(topology.elements, (bucket) => {
-    memberships += bucket.size;
-  });
-  let directoryNodes =
-    dirNodeCount(topology.keys) +
-    dirNodeCount(topology.spareKeys) +
-    dirNodeCount(topology.cells) +
-    dirNodeCount(topology.pages) +
-    dirNodeCount(topology.elements);
-
-  dirForEach(topology.elements, (bucket) => {
-    directoryNodes += dirNodeCount(bucket);
-  });
+  const memberships =
+    topology.top === NO_TREE
+      ? 0
+      : (rangeMapGet(topology.pages, topology.top)?.sum.count ?? 0);
+  const directoryNodes =
+    rangeMapNodeCount(topology.keys) +
+    rangeMapNodeCount(topology.spareKeys) +
+    rangeMapNodeCount(topology.cells) +
+    rangeMapNodeCount(topology.pages);
   let depth = 0;
 
-  dirForEach(topology.pages, (page) => {
+  rangeMapForEach(topology.pages, (page) => {
     let levels = 1;
     let { up } = page;
 
     while (up !== NO_PARENT_PAGE) {
       levels += 1;
-      ({ up } = getDefined(dirGet(topology.pages, up)));
+      ({ up } = getDefined(rangeMapGet(topology.pages, up)));
     }
     depth = Math.max(depth, levels);
   });
@@ -1579,19 +2239,31 @@ export const topologyRetained = (topology: Topology) => {
   };
 };
 
+/**
+ * Bulk cold-mount admission: builds `cells`, `pages`, and `keys` in linear O(N)
+ * bottom-up passes via `rangeMapFromSorted` instead of O(N log N) per-node sets,
+ * and omits `Page` allocations for all 1-child elements (`soleChild`).
+ */
 export const admitRoot = (
-  children: Readonly<{
+  rootChildren: Readonly<{
     forEach: (visit: (node: Descendant, index: number) => void) => void;
   }>,
   keyOf: KeyOf,
   uniqueProperties: readonly string[],
-  contentRoots: ContentRootSlots
+  contentRoots: ContentRootSlots,
+  countPass = true
 ): Topology => {
-  countCoreWork('wholeListPasses');
-  const builder = new TopologyBuilder(null, uniqueProperties, contentRoots);
+  if (countPass) countCoreWork('wholeListPasses');
   const nodes: Descendant[] = [];
 
-  children.forEach((child) => nodes.push(child));
+  rootChildren.forEach((child) => nodes.push(child));
+  const builder = new TopologyBuilder(
+    null,
+    uniqueProperties,
+    contentRoots,
+    true
+  );
+
   builder.top = builder.admitList(nodes, ROOT_LIST, [], keyOf);
   return builder.finish();
 };
@@ -1642,7 +2314,7 @@ export const topologyUniqueEntries = (topology: Topology) => {
 
     hashMapForEach(map, (key, holders) => {
       forEachHolder(holders, (cell) => {
-        const path = dirGet(topology.cells, cell)
+        const path = rangeMapGet(topology.cells, cell)
           ? readRawPathOfCell(topology, cell)
           : null;
 
@@ -1671,15 +2343,15 @@ export const topologyMatchesUniqueValues = (
   let matched = 0;
 
   const checkCell = (cell: number, node: Descendant): boolean => {
-    const row = dirGet(topology.cells, cell);
+    const row = rangeMapGet(topology.cells, cell);
 
     if (!row) return false;
     const childNodes = childrenOfNode(node);
 
-    if (!childNodes) return row.children === NO_TREE;
+    if (!childNodes) return !row.sole && row.children === NO_TREE;
     const rowHeld = row.held;
 
-    for (let at = 0; at < uniqueProperties.length; at++) {
+    for (let at = 0; at < uniqueProperties.length; at += 1) {
       const value = node[uniqueProperties[at]];
       const expected = rowHeld ? rowHeld[at] : null;
 
@@ -1702,7 +2374,7 @@ export const topologyMatchesUniqueValues = (
         } else if (
           held !== undefined &&
           typeof held !== 'number' &&
-          dirGet(held, cell) === true
+          rangeMapGet(held, cell) === true
         ) {
           matched += 1;
         } else {
@@ -1712,8 +2384,13 @@ export const topologyMatchesUniqueValues = (
     }
     if (childNodes.length === 0) {
       return (
-        row.children === NO_TREE || readPageCount(topology, row.children) === 0
+        !row.sole &&
+        (row.children === NO_TREE ||
+          readPageCount(topology, row.children) === 0)
       );
+    }
+    if (row.sole) {
+      return childNodes.length === 1 && checkCell(row.children, childNodes[0]);
     }
 
     return row.children !== NO_TREE && checkList(row.children, childNodes);
@@ -1730,7 +2407,7 @@ export const topologyMatchesUniqueValues = (
     const page = readPage(topology, pageAddress);
 
     if (page.leaf) {
-      for (let i = 0; i < page.items.length; i++) {
+      for (let i = 0; i < page.items.length; i += 1) {
         const node = list.at(offset + i);
 
         if (!node || !checkCell(page.items[i], node)) return -1;
@@ -1741,8 +2418,8 @@ export const topologyMatchesUniqueValues = (
 
     let cursor = offset;
 
-    for (const childPage of page.items) {
-      cursor = checkPage(childPage, list, cursor);
+    for (const item of page.items) {
+      cursor = checkPage(item, list, cursor);
       if (cursor < 0) return -1;
     }
 

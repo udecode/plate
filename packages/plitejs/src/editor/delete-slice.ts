@@ -298,6 +298,7 @@ export const applyDeleteSlice = (
           activeTx && state
             ? readWholeBlockLanding(state, landingTarget, {
                 root: targetRoot,
+                skipWholeDefault: true,
                 tripleClicked: null,
               })
             : null;

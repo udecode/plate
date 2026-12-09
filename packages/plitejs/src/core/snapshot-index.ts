@@ -51,6 +51,7 @@ import { isStructurallyImmutable } from './clone';
 import {
   admitRoot,
   childrenOfNode,
+  createTopologyKeyReader,
   type KeyOf,
   NO_ROOT_OWNERS,
   ROOT_LIST,
@@ -2510,14 +2511,14 @@ export const mapSnapshotIndexThroughChange = (
       : versionOf(sourceTopology, editor);
   const segment: MappingSegment = Object.freeze({ after, before, change });
   const builder = new TopologyBuilder(sourceTopology);
-  const treeAt = (parent: Path) => {
-    if (parent.length === 0) return builder.top;
+  const ownerAt = (parent: Path) => {
+    if (parent.length === 0) return ROOT_LIST;
     const cell = builder.cellAt(parent);
 
     if (cell === undefined) {
       throw new Error(`Identity owner holds no node at [${parent}].`);
     }
-    return builder.treeOf(cell);
+    return cell;
   };
   const ancestors = new Map<string, Path>();
   const retyped = new Map<string, Path>();
@@ -2547,15 +2548,42 @@ export const mapSnapshotIndexThroughChange = (
   let windows: readonly Window[] = [];
   const assignments = new Map<string, NodeKey>();
 
+  const finishMapped = (topology: ReturnType<typeof admitRoot>) => {
+    const mapped = versionOf(topology, editor, after);
+
+    if (repeatable && !crossRootCollided) {
+      let byChange = MAPPED.get(index);
+
+      if (!byChange) {
+        byChange = new WeakMap();
+        MAPPED.set(index, byChange);
+      }
+      let byAfter = byChange.get(change);
+
+      if (!byAfter) {
+        byAfter = new WeakMap();
+        byChange.set(change, byAfter);
+      }
+      byAfter.set(after, {
+        before: new WeakRef(before),
+        binding,
+        lane,
+        result: mapped,
+      });
+    }
+
+    return mapped;
+  };
+
   if (moved && movesWhole) {
     const sourceParent = moved.path.slice(0, -1) as Path;
     const targetParent = moved.targetPath.slice(0, -1) as Path;
     const mappedSourceParent =
       sourceParent.length === 0 ? [] : mapPathForward(segment, sourceParent);
 
-    builder.deleteAt(treeAt(sourceParent), getDefined(moved.path.at(-1)));
+    builder.deleteAt(ownerAt(sourceParent), getDefined(moved.path.at(-1)));
     builder.insertAt(
-      treeAt(targetParent),
+      ownerAt(targetParent),
       getDefined(moved.targetPath.at(-1)),
       getDefined(movedCell)
     );
@@ -2563,7 +2591,7 @@ export const mapSnapshotIndexThroughChange = (
     keepAbove(moved.targetPath);
   } else {
     const found = changedWindowsOf(segment, (parent) =>
-      builder.count(treeAt(parent))
+      builder.childCountOf(ownerAt(parent))
     );
 
     ({ windows } = found);
@@ -2691,96 +2719,190 @@ export const mapSnapshotIndexThroughChange = (
       return nodeKey;
     };
 
+    // O(1) full-root reset when replacing the entire root with a few fresh
+    // nodes (e.g. select-all-delete): avoids releasing hundreds of old nodes
+    // and unique holders one by one.
+    const firstWindow = windows[0];
+    const singleFullRootReset =
+      windows.length === 1 &&
+      firstWindow !== undefined &&
+      firstWindow.parentBefore.length === 0 &&
+      firstWindow.loBefore === 0 &&
+      firstWindow.hiBefore === before.size - 1 &&
+      firstWindow.hiAfter - firstWindow.loAfter + 1 <= 4 &&
+      ancestors.size === 0 &&
+      retyped.size === 0;
+
+    if (singleFullRootReset && firstWindow) {
+      const resetCount = firstWindow.hiAfter - firstWindow.loAfter + 1;
+      const freshRoots: Descendant[] = [];
+      let allFresh = true;
+
+      for (let i = 0; i < resetCount; i += 1) {
+        const node = after.child(i) as unknown as Descendant;
+
+        if (getNodeKeyForNode(node, editor, lane) !== null) {
+          allFresh = false;
+          break;
+        }
+        freshRoots.push(node);
+      }
+
+      if (allFresh) {
+        return finishMapped(
+          admitRoot(
+            freshRoots,
+            keyOf,
+            sourceTopology.uniqueProperties,
+            sourceTopology.contentRoots,
+            false
+          )
+        );
+      }
+    }
+
     const parents = windows.map((window) =>
       window.parentBefore.length === 0
         ? ROOT_LIST
         : getDefined(builder.cellAt(window.parentBefore))
     );
-    const listOf = (parent: number) =>
-      parent === ROOT_LIST ? builder.top : builder.treeOf(parent);
-    const removed: Array<readonly [number, Descendant]> = [];
+    const hasPotentialSurvivor = windows.some((window) => {
+      for (let i = window.loAfter; i <= window.hiAfter; i += 1) {
+        if (
+          getNodeKeyForNode(
+            after.node([...window.parentAfter, i]),
+            editor,
+            lane
+          ) !== null
+        ) {
+          return true;
+        }
+      }
+
+      return false;
+    });
+
+    const removedCells: number[] = [];
+    const survivors = hasPotentialSurvivor ? new Map<object, number>() : null;
 
     windows.forEach((window, at) => {
       const oldSpan = window.hiBefore - window.loBefore + 1;
       const newSpan = window.hiAfter - window.loAfter + 1;
       const shared = Math.min(oldSpan, newSpan);
+      const owner = getDefined(parents[at]);
 
       if (oldSpan > WINDOW_PAGE && newSpan > WINDOW_PAGE) {
         countCoreWork('wholeListPasses');
       }
-      const oldNode = (offset: number) =>
-        before.node([
-          ...window.parentBefore,
-          window.loBefore + offset,
-        ]) as unknown as Descendant;
 
-      for (let offset = oldSpan - 1; offset >= shared; offset--) {
-        removed.push([
-          builder.deleteAt(listOf(parents[at]), window.loBefore + offset),
-          oldNode(offset),
-        ]);
+      if (oldSpan > shared) {
+        const extracted = builder.extractRange(
+          owner,
+          window.loBefore + shared,
+          oldSpan - shared
+        );
+
+        for (let i = 0; i < extracted.length; i += 1) {
+          const cell = getDefined(extracted[i]);
+
+          removedCells.push(cell);
+          if (survivors) {
+            survivors.set(
+              before.node([
+                ...window.parentBefore,
+                window.loBefore + shared + i,
+              ]),
+              cell
+            );
+          }
+        }
       }
-      for (let offset = 0; offset < shared; offset++) {
-        removed.push([
-          getDefined(builder.at(listOf(parents[at]), window.loBefore + offset)),
-          oldNode(offset),
-        ]);
+
+      for (let offset = 0; offset < shared; offset += 1) {
+        const cell = getDefined(
+          builder.childAt(owner, window.loBefore + offset)
+        );
+
+        removedCells.push(cell);
+        if (survivors) {
+          survivors.set(
+            before.node([...window.parentBefore, window.loBefore + offset]),
+            cell
+          );
+        }
       }
     });
-    const survivors = new Map<object, number>();
 
-    for (const [cell, node] of removed) survivors.set(node, cell);
     const reused = windows.map(() => new Map<number, number>());
     const reusedCells = new Set<number>();
 
-    windows.forEach((window, at) => {
-      const newSpan = window.hiAfter - window.loAfter + 1;
+    if (survivors && survivors.size > 0) {
+      windows.forEach((window, at) => {
+        const newSpan = window.hiAfter - window.loAfter + 1;
 
-      for (let offset = 0; offset < newSpan; offset++) {
-        const path = [...window.parentAfter, window.loAfter + offset] as Path;
-        const node = after.node(path) as unknown as Descendant;
-        const cell = survivors.get(node);
+        for (let offset = 0; offset < newSpan; offset++) {
+          const path = [...window.parentAfter, window.loAfter + offset] as Path;
+          const node = after.node(path) as unknown as Descendant;
+          const cell = survivors.get(node);
 
-        if (cell === undefined) continue;
-        const nodeKey = builder.cell(cell).key;
-        const claim = assignments.get(pathKey(path));
+          if (cell === undefined) continue;
+          const nodeKey = builder.cell(cell).key;
+          const claim = assignments.get(pathKey(path));
 
-        if (
-          nodeKey &&
-          !discardedNodeKeys.has(nodeKey) &&
-          getNodeKeyForNode(node, editor, lane) === nodeKey &&
-          (claim === undefined
-            ? !usedNodeKeys.has(nodeKey)
-            : claim === nodeKey) &&
-          !claimedInside.has(pathKey(path))
-        ) {
-          reused[at].set(offset, cell);
-          reusedCells.add(cell);
-          survivors.delete(node);
+          if (
+            nodeKey &&
+            !discardedNodeKeys.has(nodeKey) &&
+            getNodeKeyForNode(node, editor, lane) === nodeKey &&
+            (claim === undefined
+              ? !usedNodeKeys.has(nodeKey)
+              : claim === nodeKey) &&
+            !claimedInside.has(pathKey(path))
+          ) {
+            getDefined(reused[at]).set(offset, cell);
+            reusedCells.add(cell);
+            survivors.delete(node);
+          }
         }
-      }
-    });
-    for (const [cell] of removed) {
+      });
+    }
+
+    for (const cell of removedCells) {
       if (!reusedCells.has(cell)) builder.release(cell, reusedCells);
     }
+
     for (let at = windows.length - 1; at >= 0; at--) {
-      const window = windows[at];
+      const window = getDefined(windows[at]);
       const oldSpan = window.hiBefore - window.loBefore + 1;
       const newSpan = window.hiAfter - window.loAfter + 1;
       const shared = Math.min(oldSpan, newSpan);
+      const owner = getDefined(parents[at]);
+      const reusedAt = getDefined(reused[at]);
 
-      for (let offset = 0; offset < newSpan; offset++) {
+      for (let offset = 0; offset < shared; offset += 1) {
         const path = [...window.parentAfter, window.loAfter + offset] as Path;
         const cell =
-          reused[at].get(offset) ??
+          reusedAt.get(offset) ??
           builder.admit(after.node(path) as unknown as Descendant, path, keyOf);
-        const list = listOf(parents[at]);
 
-        if (offset < shared) {
-          builder.replaceAt(list, window.loAfter + offset, cell);
-        } else {
-          builder.insertAt(list, window.loAfter + offset, cell);
+        builder.replaceAt(owner, window.loAfter + offset, cell);
+      }
+
+      if (newSpan > shared) {
+        const toInsert: number[] = [];
+
+        for (let offset = shared; offset < newSpan; offset += 1) {
+          const path = [...window.parentAfter, window.loAfter + offset] as Path;
+          const cell =
+            reusedAt.get(offset) ??
+            builder.admit(
+              after.node(path) as unknown as Descendant,
+              path,
+              keyOf
+            );
+
+          toInsert.push(cell);
         }
+        builder.insertRange(owner, window.loAfter + shared, toInsert);
       }
     }
   }
@@ -2811,30 +2933,7 @@ export const mapSnapshotIndexThroughChange = (
     if (nodeKey && own !== nodeKey) bindNodeKey(node, editor, nodeKey);
   }
 
-  const mapped = versionOf(builder.finish(), editor, after);
-
-  if (repeatable && !crossRootCollided) {
-    let byChange = MAPPED.get(index);
-
-    if (!byChange) {
-      byChange = new WeakMap();
-      MAPPED.set(index, byChange);
-    }
-    let byAfter = byChange.get(change);
-
-    if (!byAfter) {
-      byAfter = new WeakMap();
-      byChange.set(change, byAfter);
-    }
-    byAfter.set(after, {
-      before: new WeakRef(before),
-      binding,
-      lane,
-      result: mapped,
-    });
-  }
-
-  return mapped;
+  return finishMapped(builder.finish());
 };
 
 /** @internal */
@@ -2868,6 +2967,7 @@ export const advancePathStableSnapshotIndex = (
     TOPOLOGIES.get(index) === topology && !forks
       ? index
       : versionOf(topology, editor);
+  const readKey = createTopologyKeyReader(topology);
   const keyed = (runtimeCandidates ?? []).map((candidate) => {
     const { path } = candidate;
 
@@ -2877,7 +2977,7 @@ export const advancePathStableSnapshotIndex = (
       );
     }
 
-    return { node: candidate.node, nodeKey: source.keyAt(path) };
+    return { node: candidate.node, nodeKey: readKey(path) };
   });
 
   if (
@@ -2921,7 +3021,7 @@ export const advancePathStableSnapshotIndex = (
           sealed.add(key);
           countCoreWork('identityClaimsExamined');
           const node = after.node(prefix) as unknown as Descendant;
-          const nodeKey = source.keyAt(prefix);
+          const nodeKey = readKey(prefix);
 
           if (nodeKey && getNodeKeyForNode(node, editor, lane) !== nodeKey) {
             bindNodeKey(node, editor, nodeKey);

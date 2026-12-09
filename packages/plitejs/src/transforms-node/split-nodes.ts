@@ -1,4 +1,5 @@
 import { type Anchor, createScopedAnchor } from '../core/anchor';
+import type { SplitChainLevel } from '../core/change/atomic-ops';
 import { valueRootIndex } from '../core/change/document-change';
 import { getEditorSchema } from '../core/editor-runtime';
 import {
@@ -166,6 +167,7 @@ const getTextEndForwardPoint = (
 
 const isTextStartSplit = (node: Node, point: Point, path: Path) =>
   NodeApi.isText(node) &&
+  node.text.length > 0 &&
   PathApi.equals(path, point.path) &&
   point.offset === 0;
 
@@ -457,7 +459,20 @@ const runSplitNodes = (
         let didSplitDescendant = false;
         let preservedStartTextProps: Record<string, unknown> | null = null;
 
+        const plannedSplits: SplitChainLevel[] = [];
+        const flushPlannedSplits = () => {
+          if (plannedSplits.length === 0) return;
+          const batch = plannedSplits.splice(0);
+
+          applyBuiltDocumentChange(editor, (builder, root) =>
+            builder.splitChain(root, batch)
+          );
+        };
+
         profileCoreDuration('split-nodes-levels-loop', () => {
+          const activeRoot = getActiveUpdateRoot(editor) ?? 'main';
+          const point = getDefined(beforeAnchor.resolve());
+
           for (const [node, path] of editorLevels(editor, {
             at: lowestPath,
             reverse: true,
@@ -475,8 +490,8 @@ const runSplitNodes = (
               break;
             }
 
-            const point = getDefined(beforeAnchor.resolve());
-            const isEnd = editorIsEnd(editor, point, path);
+            const isEnd =
+              !didSplitDescendant && editorIsEnd(editor, point, path);
 
             if (
               (textEndForwardPoint && PathApi.equals(path, splitPoint.path)) ||
@@ -492,11 +507,7 @@ const runSplitNodes = (
               ) {
                 const preserved = getEditorSchema(
                   editor
-                ).textPropertiesForSplitAt(
-                  node,
-                  path,
-                  getActiveUpdateRoot(editor) ?? 'main'
-                );
+                ).textPropertiesForSplitAt(node, path, activeRoot);
 
                 if (Object.keys(preserved).length > 0) {
                   preservedStartTextProps = preserved;
@@ -514,7 +525,7 @@ const runSplitNodes = (
               if (keepType && !startsParentNewHalf && NodeApi.isElement(node)) {
                 const placed = getEditorSchema(editor).placeElementAt(node, {
                   at: PathApi.next(path),
-                  root: getActiveUpdateRoot(editor) ?? 'main',
+                  root: activeRoot,
                 });
 
                 if (placed && placed.type !== node.type) {
@@ -524,28 +535,25 @@ const runSplitNodes = (
                 }
               }
 
-              applyBuiltDocumentChange(editor, (builder, root) =>
-                builder.splitNode(
-                  root,
+              plannedSplits.push({
+                path,
+                position,
+                properties: getSplitProperties(
+                  editor,
+                  node,
                   path,
-                  position,
-                  getSplitProperties(
-                    editor,
-                    node,
-                    path,
-                    root,
-                    keepType || startsParentNewHalf
-                  )
-                )
-              );
+                  activeRoot,
+                  keepType || startsParentNewHalf
+                ),
+              });
 
               if (
                 preservedStartTextProps &&
                 position === 0 &&
                 NodeApi.isElement(node)
               ) {
+                flushPlannedSplits();
                 const emptyText = { ...preservedStartTextProps, text: '' };
-                const activeRoot = getActiveUpdateRoot(editor) ?? 'main';
 
                 if (
                   getEditorSchema(editor).canContain(node, emptyText) &&
@@ -567,6 +575,8 @@ const runSplitNodes = (
 
             position = getDefined(path.at(-1)) + (split || isEnd ? 1 : 0);
           }
+
+          flushPlannedSplits();
         });
 
         if (options.at == null) {

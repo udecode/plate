@@ -6904,71 +6904,6 @@ export const removeNodeChange = (
   return RootChange.create(document, range);
 };
 
-export const setNodesChange = (
-  document: DocumentIndex,
-  updates: ReadonlyArray<
-    Readonly<{
-      newProperties: JsonRecord;
-      path: readonly number[];
-      properties: JsonRecord;
-    }>
-  >,
-  isSetValued: DocumentSetPropertyResolver = () => false,
-  root: string | null = null,
-  preserveNull = false
-) => {
-  const changes = updates.flatMap(
-    ({ newProperties, path, properties }): RootChangeSection[] => {
-      const node = document.node(path);
-      const context = getDocumentPropertyContext(document, path, root);
-      const next = { ...node } as JsonRecord;
-
-      for (const key of Object.keys(properties)) {
-        if (!Object.hasOwn(newProperties, key)) delete next[key];
-      }
-
-      for (const [key, value] of Object.entries(newProperties)) {
-        if (value === null && !preserveNull) delete next[key];
-        else next[key] = value;
-      }
-
-      const modifications = semanticPropertyModifications(
-        nodeProps(node),
-        nodeProps(next as JsonNode),
-        (key) => isSetValued(node, key, context)
-      );
-
-      if (modifications.length === 0) return [];
-      const range = document.nodeRange(path);
-
-      return [
-        {
-          from: range.from,
-          properties: propertyDeltaFromModifications(modifications),
-          to: range.from + 1,
-        },
-      ];
-    }
-  );
-
-  return RootChange.create(document, changes);
-};
-
-export const setNodeChange = (
-  document: DocumentIndex,
-  path: readonly number[],
-  newProperties: JsonRecord,
-  properties: JsonRecord = {},
-  isSetValued: DocumentSetPropertyResolver = () => false,
-  root: string | null = null
-) =>
-  setNodesChange(
-    document,
-    [{ newProperties, path, properties }],
-    isSetValued,
-    root
-  );
-
 /**
  * Build a path-targeted property section for transform adapters.
  *
@@ -7262,22 +7197,33 @@ export const replaceChildRunsChange = (
       throw new Error(`Node at [${path}] is not an element.`);
     }
 
-    const removed = (parent ? parent.children : document.nodes).slice(
-      index,
-      index + removeCount
+    const totalLength = parent ? parent.children.length : document.nodes.length;
+    const clampedIndex = Math.max(0, Math.min(index, totalLength));
+    const effectiveRemove = Math.max(
+      0,
+      Math.min(removeCount, totalLength - clampedIndex)
     );
 
-    if (
-      removed.length === children.length &&
-      removed.every((node, i) => jsonEqual(node, children[i]))
-    ) {
-      continue;
+    if (effectiveRemove === children.length) {
+      let allEqual = true;
+
+      for (let i = 0; i < effectiveRemove; i += 1) {
+        const existing = parent
+          ? parent.children[clampedIndex + i]
+          : document.child(clampedIndex + i);
+
+        if (!jsonEqual(existing, children[i])) {
+          allEqual = false;
+          break;
+        }
+      }
+      if (allEqual) continue;
     }
 
     patches.push({
-      from: document.childPosition(path, index),
+      from: document.childPosition(path, clampedIndex),
       insert: PreparedTokenSlice.fromNodes(children),
-      to: document.childPosition(path, index + removed.length),
+      to: document.childPosition(path, clampedIndex + effectiveRemove),
     });
   }
 
@@ -7391,56 +7337,5 @@ export const mergeNodeChange = (
   return RootChange.create(document, {
     from: boundary - 1,
     to: boundary + 1,
-  });
-};
-
-export const splitNodeChange = (
-  document: DocumentIndex,
-  path: readonly number[],
-  position: number,
-  properties: JsonRecord
-) => {
-  const index = path.at(-1);
-
-  if (index === undefined) throw new Error('Cannot split the document root.');
-
-  const node = document.node(path);
-  let after: JsonNode;
-
-  if (isTextNode(node)) {
-    if (position < 0 || position > node.text.length) {
-      throw new Error(`Cannot split text at offset ${position}.`);
-    }
-
-    after = { ...properties, text: '' };
-  } else {
-    if (position < 0 || position > node.children.length) {
-      throw new Error(`Cannot split element at child index ${position}.`);
-    }
-
-    after = {
-      ...(typeof properties.type === 'string'
-        ? { type: properties.type }
-        : typeof node.type === 'string'
-          ? { type: node.type }
-          : {}),
-      ...properties,
-      children: [],
-    };
-  }
-
-  const nodeKind = isTextNode(node) ? 'text' : 'element';
-  const boundary = isTextNode(node)
-    ? document.positionAt({ path, offset: position })
-    : document.childPosition(path, position);
-
-  // The split boundary preserves points on both sides and the left node's key.
-  // A whole-document diff can reinterpret that boundary as sibling insertion.
-  return RootChange.create(document, {
-    from: boundary,
-    insert: PreparedTokenSlice.fromTokens([
-      closeToken(nodeKind),
-      openToken(nodeKind, nodeProps(after)),
-    ]),
   });
 };

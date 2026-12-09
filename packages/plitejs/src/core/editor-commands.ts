@@ -53,7 +53,9 @@ import {
 } from '../transforms-text/insert-text';
 import type { TextUnit } from '../types/types';
 import {
+  type CommandLiveWriter,
   defineCommand,
+  defineLiveCommand,
   registerCommandFanout,
   registerCommandInputNormalizer,
   registerCommandProbeEligibility,
@@ -171,10 +173,10 @@ const selectMovedTarget = (
   return false;
 };
 
-const breakAfterLanding = (
+const planBreakAfterLanding = (
   state: CommandStateView,
   write: (tx: EditorTransactionSpecBuilder) => void
-) => {
+): CommandLiveWriter => {
   const target = readCommandTarget(state, undefined);
   const range = readLandingRange(state, target);
   const root = rootOrUpdateRoot(range?.anchor.root ?? range?.focus.root);
@@ -193,7 +195,7 @@ const breakAfterLanding = (
     refuseCrossing(getSetSite(getActiveCommandEditor()), range, over.root);
   }
 
-  return state.transaction((tx) => {
+  return (tx) => {
     selectMovedTarget(tx, state, undefined, target);
     if (range && over && canLand) {
       writeWholeBlockLanding(tx, over.landing, {
@@ -202,7 +204,7 @@ const breakAfterLanding = (
       });
     }
     write(tx);
-  });
+  };
 };
 
 const locateOptionsAt = <
@@ -334,24 +336,27 @@ export type EditorCommands = Readonly<{
 
 /** Typed semantic command tokens exposed to plugin command handlers. */
 export const editorCommands: EditorCommands = Object.freeze({
-  addMark: defineCommand<AddMarkCommand>('mark.add', {
+  addMark: defineLiveCommand<AddMarkCommand>('mark.add', {
     locate: false,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         tx.marks.add(input.key, input.value);
-      }),
+      },
   }),
-  collapse: defineCommand<CollapseSelectionCommand>('selection.collapse', {
+  collapse: defineLiveCommand<CollapseSelectionCommand>('selection.collapse', {
     selection: true,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         tx.selection.collapse(input.options);
-      }),
+      },
   }),
-  delete: defineCommand<DeleteCommand>('content.delete', {
+  delete: defineLiveCommand<DeleteCommand>('content.delete', {
     locate: false,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         const options = { unit: input.unit };
 
         if (input.direction === 'backward') {
@@ -359,9 +364,9 @@ export const editorCommands: EditorCommands = Object.freeze({
         } else {
           tx.text.deleteForward(options);
         }
-      }),
+      },
   }),
-  deleteSlice: defineCommand<DeleteSliceCommand>('slice.delete', {
+  deleteSlice: defineLiveCommand<DeleteSliceCommand>('slice.delete', {
     locate: (input, place) => {
       removesAtPlace(place, input.at);
       if (input.at === undefined) return input;
@@ -370,7 +375,7 @@ export const editorCommands: EditorCommands = Object.freeze({
 
       return at === null ? null : { ...input, at };
     },
-    build: ({ input, state }) => {
+    plan: ({ input, state }) => {
       const target = readCommandTarget(state, input.at) ?? undefined;
       const at =
         SelectionApi.isNode(target) ||
@@ -399,6 +404,7 @@ export const editorCommands: EditorCommands = Object.freeze({
         at !== undefined && range
           ? readWholeBlockLanding(state, at, {
               root,
+              skipWholeDefault: input.at === undefined,
               tripleClicked: RangeApi.isRange(at)
                 ? readLastCommitAnnotation(state, tripleClickedBlock, range)
                 : null,
@@ -418,7 +424,7 @@ export const editorCommands: EditorCommands = Object.freeze({
           root
         )
       ) {
-        return state.transaction((tx) => {
+        return (tx) => {
           const activeEditor = getActiveCommandEditor();
 
           writeWholeBlockLanding(tx, landing, {
@@ -430,10 +436,10 @@ export const editorCommands: EditorCommands = Object.freeze({
               { targetRoot: root }
             ),
           });
-        });
+        };
       }
 
-      return state.transaction((tx) => {
+      return (tx) => {
         if (
           SelectionApi.isNode(target) &&
           !preservesSelectionForExplicitTarget(
@@ -451,19 +457,20 @@ export const editorCommands: EditorCommands = Object.freeze({
           direction: input.direction,
           ...(at === undefined ? {} : { at }),
         });
-      });
+      };
     },
   }),
-  insertBreak: defineCommand('break.insert', {
-    build: ({ state }) =>
-      breakAfterLanding(state, (tx) => {
+  insertBreak: defineLiveCommand('break.insert', {
+    plan: ({ state }) =>
+      planBreakAfterLanding(state, (tx) => {
         tx.break.insert();
       }),
   }),
-  insertNodes: defineCommand<InsertNodesCommand>('node.insert', {
+  insertNodes: defineLiveCommand<InsertNodesCommand>('node.insert', {
     locate: locateOptionsAt,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         (
           tx.nodes.insert as (
             nodes: Descendant | readonly Descendant[],
@@ -472,15 +479,15 @@ export const editorCommands: EditorCommands = Object.freeze({
             >
           ) => void
         )(input.nodes, input.options);
-      }),
+      },
   }),
-  insertSoftBreak: defineCommand('break.insertSoft', {
-    build: ({ state }) =>
-      breakAfterLanding(state, (tx) => {
+  insertSoftBreak: defineLiveCommand('break.insertSoft', {
+    plan: ({ state }) =>
+      planBreakAfterLanding(state, (tx) => {
         tx.break.insertSoft();
       }),
   }),
-  insertText: defineCommand<InsertTextCommand>('text.insert', {
+  insertText: defineLiveCommand<InsertTextCommand>('text.insert', {
     locate: (input, place) => {
       const resolvedAt = resolveComposedTextInsertAt(place, input.options?.at);
       const effectiveInput = (() => {
@@ -501,7 +508,7 @@ export const editorCommands: EditorCommands = Object.freeze({
 
       return located;
     },
-    build: ({ input, state }) => {
+    plan: ({ input, state }) => {
       const nodeSelection = getCurrentNodeSelection(state);
 
       if (input.options?.at === undefined && nodeSelection) {
@@ -547,7 +554,7 @@ export const editorCommands: EditorCommands = Object.freeze({
 
         if (!nodeReplacement) return false;
 
-        return state.transaction((tx) => {
+        return (tx) => {
           const activeEditor = getActiveCommandEditor();
           const apply = () => {
             replaceSelectedBlocks(tx, nodeReplacement);
@@ -559,7 +566,7 @@ export const editorCommands: EditorCommands = Object.freeze({
             apply();
           }
           if (typing) setNextKeyMarks(activeEditor);
-        });
+        };
       }
 
       const explicitReplacementMarks = getExplicitReplacementMarks(
@@ -600,7 +607,7 @@ export const editorCommands: EditorCommands = Object.freeze({
       ) {
         const { landing } = over;
 
-        return state.transaction((tx) => {
+        return (tx) => {
           const activeEditor = getActiveCommandEditor();
           const preservesSelection = preservesSelectionForExplicitTarget(
             activeEditor,
@@ -634,7 +641,7 @@ export const editorCommands: EditorCommands = Object.freeze({
             apply();
           }
           if (typing) setNextKeyMarks(activeEditor);
-        });
+        };
       }
 
       const replacement = range
@@ -659,7 +666,7 @@ export const editorCommands: EditorCommands = Object.freeze({
           rangeRoot
         )
       ) {
-        return state.transaction((tx) => {
+        return (tx) => {
           const activeEditor = getActiveCommandEditor();
           const preservesSelection = preservesSelectionForExplicitTarget(
             activeEditor,
@@ -684,10 +691,10 @@ export const editorCommands: EditorCommands = Object.freeze({
             replace();
           }
           if (typing) setNextKeyMarks(activeEditor);
-        });
+        };
       }
 
-      return state.transaction((tx) => {
+      return (tx) => {
         selectMovedTarget(tx, state, input.options?.at, target);
         writeComposedText(
           getActiveCommandEditor(),
@@ -695,52 +702,58 @@ export const editorCommands: EditorCommands = Object.freeze({
           input.text,
           () => tx.text.insert(input.text, input.options)
         );
-      });
+      };
     },
   }),
-  move: defineCommand<MoveSelectionCommand>('selection.move', {
+  move: defineLiveCommand<MoveSelectionCommand>('selection.move', {
     selection: true,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         tx.selection.move(input.options);
-      }),
+      },
   }),
-  removeMark: defineCommand<RemoveMarkCommand>('mark.remove', {
+  removeMark: defineLiveCommand<RemoveMarkCommand>('mark.remove', {
     locate: false,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         tx.marks.remove(input.key);
-      }),
+      },
   }),
-  removeNodes: defineCommand<RemoveNodesCommand>('node.remove', {
+  removeNodes: defineLiveCommand<RemoveNodesCommand>('node.remove', {
     locate: locateOptionsAt,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         tx.nodes.remove(input.options);
-      }),
+      },
   }),
-  select: defineCommand<SelectCommand>('selection.select', {
+  select: defineLiveCommand<SelectCommand>('selection.select', {
     selection: true,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         tx.selection.set(input.target);
-      }),
+      },
   }),
-  setNodes: defineCommand<SetNodesCommand>('node.set', {
+  setNodes: defineLiveCommand<SetNodesCommand>('node.set', {
     locate: locateOptionsAt,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         tx.nodes.set(input.props, input.options as NodeSetNodesOptions);
-      }),
+      },
   }),
-  setSelection: defineCommand<SetSelectionCommand>('selection.update', {
+  setSelection: defineLiveCommand<SetSelectionCommand>('selection.update', {
     selection: true,
-    build: ({ input, state }) =>
-      state.transaction((tx) => {
+    plan:
+      ({ input }) =>
+      (tx) => {
         const selection = tx.selection();
 
         if (selection) tx.selection.set({ ...selection, ...input.props });
-      }),
+      },
   }),
   replaceSlice: defineCommand<ReplaceSliceCommand>('slice.replace', {
     locate: locateTextOptionsAt,
@@ -754,8 +767,8 @@ export const editorCommands: EditorCommands = Object.freeze({
       return written ? written.spec : false;
     },
   }),
-  transposeCharacter: defineCommand('text.transpose', {
-    build: ({ state }) => {
+  transposeCharacter: defineLiveCommand('text.transpose', {
+    plan: ({ state }) => {
       if (getCurrentNodeSelection(state)) return false;
 
       const selection = state.selection();
@@ -808,41 +821,41 @@ export const editorCommands: EditorCommands = Object.freeze({
         path: [...start.path],
       };
 
-      return state.transaction((tx) => {
+      return (tx) => {
         tx.text.insert(swapped, { at: { anchor: start, focus: end } });
         tx.selection.set({ anchor: caret, focus: caret });
-      });
+      };
     },
   }),
-  toggleMark: defineCommand<ToggleMarkCommand>('mark.toggle', {
+  toggleMark: defineLiveCommand<ToggleMarkCommand>('mark.toggle', {
     locate: false,
-    build: ({ input, state }) => {
+    plan: ({ input }) => {
       const { collapse } = input.options ?? {};
 
-      return state.transaction((tx) => {
+      return (tx) => {
         tx.marks.toggle(input.key, input.value);
 
         if (collapse) {
           tx.selection.collapse(collapse === true ? undefined : collapse);
         }
-      });
+      };
     },
   }),
-  toggleBlock: defineCommand<ToggleBlockCommand>('block.toggle', {
+  toggleBlock: defineLiveCommand<ToggleBlockCommand>('block.toggle', {
     locate: locateOptionsAt,
-    build: ({ input, state }) => {
+    mayCancelInWrite: true,
+    plan: ({ input }) => {
       const { collapse, ...options } = input.options ?? {};
 
-      let applied = false;
-      const spec = state.transaction((tx) => {
-        applied = tx.blocks.toggle(input.props, options);
+      return (tx) => {
+        const applied = tx.blocks.toggle(input.props, options);
 
         if (applied && collapse) {
           tx.selection.collapse(collapse === true ? undefined : collapse);
         }
-      });
 
-      return applied ? spec : false;
+        return applied;
+      };
     },
   }),
 });

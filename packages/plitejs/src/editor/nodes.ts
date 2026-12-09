@@ -182,11 +182,13 @@ export function* nodes<T extends Node>(
     return;
   }
 
-  const nodeEntries = NodeApi.nodes(editor, {
+  const nodeEntries = walkForward(
+    [editor, []],
+    getEditorRuntime(editor).getChildList(),
     from,
     to,
-    pass: (entry) => !descend(entry),
-  });
+    descend
+  );
 
   const matches: Array<NodeEntry<T>> = [];
   let hit: NodeEntry<T> | undefined;
@@ -243,6 +245,38 @@ export function* nodes<T extends Node>(
   // yield all of the matches after iterating.
   if (universal) {
     yield* reverse ? matches.reverse() : matches;
+  }
+}
+
+// Pre-order forward walk over indexed NodeList children in [from, to],
+// avoiding materializing editor.children on large documents.
+function* walkForward(
+  [node, path]: NodeEntry,
+  children: NodeList<Descendant> | null,
+  from: Path,
+  to: Path,
+  descend: (entry: NodeEntry) => boolean
+): Generator<NodeEntry, void, undefined> {
+  if (PathApi.isAfter(path, to)) return;
+  yield [node, path];
+
+  if (!children || children.length === 0 || !descend([node, path])) return;
+
+  const first = PathApi.isAncestor(path, from) ? from[path.length] : 0;
+  const last = PathApi.isAncestor(path, to)
+    ? Math.min(to[path.length], children.length - 1)
+    : children.length - 1;
+
+  for (let index = first; index <= last; index += 1) {
+    const child = getDefined(children.at(index));
+
+    yield* walkForward(
+      [child, path.concat(index)],
+      NodeApi.isText(child) ? null : child.children,
+      from,
+      to,
+      descend
+    );
   }
 }
 

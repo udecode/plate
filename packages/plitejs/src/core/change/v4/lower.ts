@@ -3,6 +3,7 @@ import {
   readDocumentRootChildren,
   readNamedRootChildren,
 } from '../../../internal/root-location';
+import { setNodeChange, splitNodeChange } from '../atomic-ops';
 import {
   classifyRootChange,
   type DocumentChangeRootClassification,
@@ -22,8 +23,6 @@ import {
   replaceChildRunsChange,
   RootChange,
   type RootChangeJson,
-  setNodeChange,
-  splitNodeChange,
 } from '../root-change';
 import {
   closeToken,

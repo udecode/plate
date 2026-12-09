@@ -14,6 +14,7 @@ import type {
 import { getDefined } from '../internal/get-defined';
 import { readDocumentRootChildren } from '../internal/root-location';
 import { inheritNodeKey } from '../utils/node-keys';
+import { setNodesChange } from './change/atomic-ops';
 import type { SinceValidated } from './change/builder';
 import {
   createInternalDocumentChange,
@@ -35,7 +36,6 @@ import {
   RootChange,
   reconcileChildrenStep,
   type SectionData,
-  setNodesChange,
 } from './change/root-change';
 import {
   type JsonEditorValue,
@@ -2249,6 +2249,31 @@ export const constructCanonicalDocumentChange = (
       profileCoreDuration('representation-window-discovery', () => {
         rootChange.iterChangedRanges(
           (_fromBefore, _toBefore, fromAfter, toAfter) => {
+            if (textOnlyRepresentationChange && fromAfter + 1 === toAfter) {
+              const entry = document.nodeStartingAt(fromAfter);
+
+              if (entry) {
+                const index = entry.path.at(-1);
+
+                if (index !== undefined) {
+                  const node = document.node(entry.path);
+
+                  if (
+                    TextApi.isText(node) ||
+                    (ElementApi.isElement(node) && schema.isInline(node))
+                  ) {
+                    addChildWindow(
+                      windows,
+                      entry.path.slice(0, -1),
+                      index,
+                      index + 1
+                    );
+                  }
+                }
+                return;
+              }
+            }
+
             for (const position of [fromAfter, toAfter]) {
               const boundary = document.childBoundaryAt(position);
 
@@ -2342,10 +2367,7 @@ export const constructCanonicalDocumentChange = (
         if (!rootCarried && depthPaths.length > 0) {
           for (const donePath of depthPaths) {
             if (donePath.length === 0) continue;
-            const doneNode = getDescendant(
-              draft.document.nodes as NodeList<Descendant>,
-              donePath
-            );
+            const doneNode = draft.document.find(donePath);
 
             if (doneNode && ElementApi.isElement(doneNode)) {
               canonicalizedChildren.add(doneNode);

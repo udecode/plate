@@ -4288,17 +4288,20 @@ export const applyBuiltDocumentChange = (
   const { nodeKeyTransfers, storedCopies, ...applyOptions } = options;
 
   if (storedCopies?.length) {
-    const before = getDocumentRootChildren(step.before, root);
-    const after = getDocumentRootChildren(step.after, root);
+    const beforeIndex =
+      step.indexedBefore.get(root) ?? valueRootIndex(step.before, root);
+    const afterIndex =
+      step.indexedAfter.get(root) ?? valueRootIndex(step.after, root);
     const owner = getEditorRuntimeOwner(editor);
 
     for (const { path, source } of storedCopies) {
-      const copy = nodeAtPath(after, path);
+      const copy = afterIndex.find(path) as Descendant | undefined;
+      const beforeNode = beforeIndex.find(path) as Descendant | undefined;
       const earlier = getStoredCopy(source, owner);
 
       if (
         copy &&
-        copy !== nodeAtPath(before, path) &&
+        copy !== beforeNode &&
         !(
           earlier &&
           getTransactionRunnerHost().resolveLiveCopyKey(owner, earlier)
@@ -4591,6 +4594,8 @@ const inheritDocumentChangeStepNodeKeys = (
           property !== 'restamp' &&
           snapshot.discardedNodeKeys.size === 0;
 
+        const stepCandidates = step.runtimeCandidates.get(root);
+
         return profileCoreDuration('transaction-runtime-map-index', () =>
           pathStable
             ? advancePathStableSnapshotIndex(
@@ -4599,10 +4604,11 @@ const inheritDocumentChangeStepNodeKeys = (
                 rootChange,
                 source,
                 owner,
-                step.runtimeCandidates.get(root),
+                stepCandidates,
                 'publish',
                 property === 'reroot',
-                lane
+                lane,
+                (stepCandidates?.length ?? 0) > 0
               )
             : mapSnapshotIndexThroughChange(
                 before,
@@ -4611,7 +4617,7 @@ const inheritDocumentChangeStepNodeKeys = (
                 source,
                 owner,
                 snapshot.discardedNodeKeys,
-                step.runtimeCandidates.get(root),
+                stepCandidates,
                 publishNodeKeys ? 'publish' : 'inherited',
                 lane,
                 makeIsKeyLiveInOtherRoot(root, lane),

@@ -15,8 +15,10 @@ import type {
 } from '../interfaces/editor';
 import {
   canProbeCommandDefault,
+  type CommandLiveWriter,
   commandCrossingPolicy,
   getCommandFanout,
+  getCommandLivePlanner,
   getCommandRegistrationRuntime,
   getCommandRuntime,
   isImplicitTargetCommand,
@@ -30,7 +32,14 @@ import {
   probeInEditorCommandFrame,
   runInEditorCommandFrame,
 } from './command-frame';
-import { getEditorRuntimeOwner, getEditorRuntimeRoot } from './editor-runtime';
+import {
+  applyCommandEvaluationResult,
+  assertSelectionCommandUnchanged,
+  createLazySpecSentinel,
+  runLiveWriterInTransaction,
+  runWithCommandPlacement,
+} from './command-live';
+import { getEditorRuntimeOwner } from './editor-runtime';
 import { isEditorLensView } from './lens-host';
 import {
   type CompiledCommandPipeline,
@@ -44,7 +53,6 @@ import {
   enterEditorRead,
   getActiveEditorUpdateTags,
   getActiveEditorTransaction,
-  getTargetRuntime,
   hasCommandTargetRuntime,
   type ImplicitTargetResolution,
   isBuildingTransactionSpec,
@@ -52,9 +60,7 @@ import {
   isInTransaction,
   isTransactionSpec,
   isTransactionSpecContinuation,
-  registerLazyTransactionSpecResolver,
   resolveCommandImplicitTarget,
-  withEditorTargetRuntime,
   withTransactionSpecDraftRead,
 } from './public-state';
 import {
@@ -62,7 +68,6 @@ import {
   EditorRefusalError,
   publishEditorRefusal,
 } from './refusal';
-import { withViewPlacement } from './view-carets';
 
 export { defineCommand } from './command-definition';
 
@@ -202,6 +207,11 @@ const assertCommandResult = (
   throw new Error(`Command "${id}" must return false or a transaction spec.`);
 };
 
+type LiveCommandDispatch = Readonly<{
+  releaseRead: () => void;
+  run: (writer: CommandLiveWriter) => boolean;
+}>;
+
 const evaluateCommandChainInRead = <
   Input,
   TEditor extends BaseEditor<any, any>,
@@ -211,8 +221,9 @@ const evaluateCommandChainInRead = <
   input: Input,
   state: EditorStateView<any, any>,
   resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution,
-  probeMode = false
-): EditorCommandEvaluation => {
+  probeMode = false,
+  liveDispatch?: LiveCommandDispatch
+): EditorCommandEvaluation & Readonly<{ liveApplied?: boolean }> => {
   if (state.view.isReadOnly()) {
     throw new EditorReadOnlyError('Cannot update a read-only editor view.');
   }
@@ -240,6 +251,7 @@ const evaluateCommandChainInRead = <
 
   const entries = getCommandRegistry(owner).get(command)?.entries ?? [];
   const runtime = getCommandRuntime(command);
+  const livePlanner = liveDispatch ? getCommandLivePlanner(command) : undefined;
   const restores: Array<() => void> = [];
   let cachedReadState = state as unknown as
     | EditorCommandContext<Input, TEditor>['state']
@@ -272,6 +284,10 @@ const evaluateCommandChainInRead = <
   const tags = () => getActiveEditorUpdateTags(owner);
   let defaultResult: EditorCommandResult | undefined;
   let probeSentinel: TransactionSpec | undefined;
+  let pendingLiveWriter: CommandLiveWriter | undefined;
+  let pendingLiveSentinel: TransactionSpec | undefined;
+  let liveMaterialized = false;
+  let liveMaterializedResult: EditorCommandResult | undefined;
   let inputOverridden = false;
   let materialHandlers: Set<string> | null = null;
   const markMaterial = (name: string) => {
@@ -296,6 +312,43 @@ const evaluateCommandChainInRead = <
       : entries[index];
 
     if (!registration) {
+      if (
+        liveDispatch &&
+        livePlanner &&
+        !livePlanner.mayCancelInWrite &&
+        !probeMode &&
+        !isBuildingTransactionSpec(owner)
+      ) {
+        const currentState = readState();
+        const writer = livePlanner.plan({
+          input: preparedInput,
+          state: currentState,
+          tags: tags(),
+        });
+
+        if (writer === false) {
+          defaultResult = false;
+
+          return false;
+        }
+
+        const lazySentinel = createLazySpecSentinel(() => {
+          liveMaterialized = true;
+          liveMaterializedResult = currentState.transaction((tx) => {
+            writer(tx);
+          });
+
+          return liveMaterializedResult;
+        });
+
+        probeSentinel = lazySentinel;
+        pendingLiveSentinel = lazySentinel;
+        pendingLiveWriter = writer;
+        defaultResult = lazySentinel;
+
+        return lazySentinel;
+      }
+
       const runDefault = () =>
         assertCommandResult(
           command.id,
@@ -316,57 +369,10 @@ const evaluateCommandChainInRead = <
           tags: tags(),
         })
       ) {
-        let materialized: EditorCommandResult | undefined;
-        let didMaterialize = false;
-        const materialize = () => {
-          if (!didMaterialize) {
-            didMaterialize = true;
-            materialized = profiling
-              ? profileCoreDuration(`command-${command.id}-default`, runDefault)
-              : runDefault();
-          }
-
-          return materialized;
-        };
-        const lazySentinel = new Proxy(
-          {},
-          {
-            get(_target, prop) {
-              const real = materialize();
-
-              return real && typeof real === 'object'
-                ? Reflect.get(real, prop, real)
-                : undefined;
-            },
-            getOwnPropertyDescriptor(_target, prop) {
-              const real = materialize();
-              const desc =
-                real && typeof real === 'object'
-                  ? Reflect.getOwnPropertyDescriptor(real, prop)
-                  : undefined;
-
-              return desc ? { ...desc, configurable: true } : undefined;
-            },
-            has(_target, prop) {
-              const real = materialize();
-
-              return real && typeof real === 'object'
-                ? Reflect.has(real, prop)
-                : false;
-            },
-            ownKeys() {
-              const real = materialize();
-
-              return real && typeof real === 'object'
-                ? Reflect.ownKeys(real)
-                : [];
-            },
-          }
-        ) as unknown as TransactionSpec;
-
-        registerLazyTransactionSpecResolver(
-          lazySentinel,
-          () => materialize() ?? false
+        const lazySentinel = createLazySpecSentinel(() =>
+          profiling
+            ? profileCoreDuration(`command-${command.id}-default`, runDefault)
+            : runDefault()
         );
 
         probeSentinel = lazySentinel;
@@ -527,14 +533,58 @@ const evaluateCommandChainInRead = <
   commandStacks.set(owner, stack);
   activeCommandEditors.push(editor);
   try {
+    if (entries.length === 0 && liveDispatch && livePlanner) {
+      const preparedInput = normalizeCommandInput(command, input);
+      const writer = livePlanner.plan({
+        input: preparedInput,
+        state: readState(),
+        tags: tags(),
+      });
+
+      if (writer === false) {
+        return NOTHING_EVALUATED;
+      }
+
+      liveDispatch.releaseRead();
+      const applied = liveDispatch.run(writer);
+
+      return {
+        liveApplied: applied,
+        materialHandlers: EMPTY_MATERIAL_HANDLERS,
+        nativeEquivalent: true,
+        result: false,
+      };
+    }
+
     const result = isCoreProfilingActive()
       ? profileCoreDuration(`command-${command.id}-dispatch`, () =>
           dispatch(0, input)
         )
       : dispatch(0, input);
 
+    if (
+      liveDispatch &&
+      pendingLiveWriter &&
+      result === pendingLiveSentinel &&
+      !liveMaterialized
+    ) {
+      liveDispatch.releaseRead();
+      const applied = liveDispatch.run(pendingLiveWriter);
+
+      return {
+        liveApplied: applied,
+        materialHandlers: EMPTY_MATERIAL_HANDLERS,
+        nativeEquivalent: true,
+        result: false,
+      };
+    }
+
+    const resolvedResult =
+      result === pendingLiveSentinel && liveMaterialized
+        ? (liveMaterializedResult ?? false)
+        : result;
     const nativeEquivalent =
-      result !== false &&
+      resolvedResult !== false &&
       result === defaultResult &&
       !inputOverridden &&
       materialHandlers === null;
@@ -545,9 +595,10 @@ const evaluateCommandChainInRead = <
           ? EMPTY_MATERIAL_HANDLERS
           : Object.freeze([...materialHandlers]),
       nativeEquivalent,
-      result,
+      result: resolvedResult,
     });
   } finally {
+    liveDispatch?.releaseRead();
     for (let index = restores.length - 1; index >= 0; index -= 1) {
       restores[index]?.();
     }
@@ -562,8 +613,9 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   command: EditorCommand<Input, TEditor>,
   input: Input,
   resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution,
-  probeMode = false
-): EditorCommandEvaluation => {
+  probeMode = false,
+  liveRun?: (writer: CommandLiveWriter) => boolean
+): EditorCommandEvaluation & Readonly<{ liveApplied?: boolean }> => {
   const owner = getEditorRuntimeOwner(editor);
   const readState = () => editor.read((state) => state);
   const state =
@@ -571,6 +623,13 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       ? withTransactionSpecDraftRead(owner, readState)
       : readState();
   const exitRead = enterEditorRead(owner);
+  let readReleased = false;
+  const releaseRead = () => {
+    if (!readReleased) {
+      readReleased = true;
+      exitRead();
+    }
+  };
 
   try {
     return evaluateCommandChainInRead(
@@ -579,67 +638,12 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       input,
       state,
       resolveImplicit,
-      probeMode
+      probeMode,
+      liveRun ? { releaseRead, run: liveRun } : undefined
     );
   } finally {
-    exitRead();
+    releaseRead();
   }
-};
-
-const assertSelectionCommandUnchanged = <
-  Input,
-  TEditor extends BaseEditor<any, any>,
->(
-  command: EditorCommand<Input, TEditor>,
-  spec: TransactionSpec
-) => {
-  if (getCommandRuntime(command).selection && !spec.changes.empty) {
-    throw new Error(
-      `Command "${command.id}" declares selection: true, so it cannot change content.`
-    );
-  }
-};
-
-const runWithCommandPlacement = <T>(
-  editor: BaseEditor<any, any>,
-  fn: () => T
-): T =>
-  withViewPlacement(editor, () => {
-    const owner = getEditorRuntimeOwner(editor);
-    const isolatesOwnerRuntime =
-      editor !== owner &&
-      getEditorRuntimeRoot(editor) !== getEditorRuntimeRoot(owner) &&
-      !getTargetRuntime(editor);
-
-    return isolatesOwnerRuntime
-      ? withEditorTargetRuntime(owner, null, fn)
-      : fn();
-  });
-
-const applyCommandEvaluation = <Input, TEditor extends BaseEditor<any, any>>(
-  editor: TEditor,
-  command: EditorCommand<Input, TEditor>,
-  evaluation: EditorCommandEvaluation
-) => {
-  const { result } = evaluation;
-
-  if (result === false) return false;
-  assertSelectionCommandUnchanged(command, result);
-
-  const owner = getEditorRuntimeOwner(editor);
-
-  if (!isInTransaction(owner)) {
-    return editor.update({ tags: 'semantic-command' }, () => {
-      applyTransactionSpec(owner, result);
-
-      return true;
-    });
-  }
-
-  getActiveEditorTransaction(owner)?.tags.add('semantic-command');
-  applyTransactionSpec(owner, result);
-
-  return true;
 };
 
 const runCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
@@ -676,13 +680,25 @@ const runPlacedCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
     isImplicitTargetCommand(command, input) && hasCommandTargetRuntime(editor);
   const runUnframed = () => {
     const located = locateCommandInput(command, input, unframedPlace(editor));
+    const canRunLive =
+      !isEditorLensView(editor) && !isBuildingTransactionSpec(owner);
 
     return (
       located !== null &&
-      applyCommandEvaluation(
+      applyCommandEvaluationResult(
         editor,
         command,
-        evaluateCommandChain(editor, command, located, resolveTargetFor)
+        evaluateCommandChain(
+          editor,
+          command,
+          located,
+          resolveTargetFor,
+          false,
+          canRunLive
+            ? (writer) =>
+                runLiveWriterInTransaction(editor, owner, command, writer)
+            : undefined
+        )
       )
     );
   };

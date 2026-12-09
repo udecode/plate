@@ -1,7 +1,9 @@
+import type { JsonNode } from '../core/change/tokens';
 import { getEditorSchema } from '../core/editor-runtime';
 import { toPublicRoot } from '../core/public-root';
 import {
   applyBuiltDocumentChange,
+  getChildList,
   getEditorUpdateRoot,
   getSetSite,
   profileCoreDuration,
@@ -15,10 +17,8 @@ import {
   SelectionApi,
 } from '../interfaces';
 import type { AnyEditor as Editor } from '../interfaces/editor';
-import {
-  getChildren as editorGetChildren,
-  isBlock as editorIsBlock,
-} from '../interfaces/editor';
+import { isBlock as editorIsBlock } from '../interfaces/editor';
+import { getDefined } from '../internal/get-defined';
 import { readSharedGridCell } from './delete-text-grid';
 import type { DeleteRangePlan } from './delete-text-plan';
 
@@ -51,27 +51,24 @@ export const getWholeTopLevelBlockRange = (
 
   const startIndex = plan.start.path[0];
   const endIndex = plan.end.path[0];
-  const editorChildren = editorGetChildren(editor);
+  const editorChildren = getChildList(editor);
 
   if (startIndex == null || endIndex == null) {
+    return null;
+  }
+
+  const startNode = editorChildren.at(startIndex);
+  const endNode = editorChildren.at(endIndex);
+
+  if (!startNode || !endNode) {
     return null;
   }
 
   const coversWholeEdgeRange = profileCoreDuration(
     'delete-whole-range-edge-check',
     () =>
-      isStructuralEdge(
-        NodeApi.get(editor, [startIndex]),
-        [startIndex],
-        plan.start,
-        'start'
-      ) &&
-      isStructuralEdge(
-        NodeApi.get(editor, [endIndex]),
-        [endIndex],
-        plan.end,
-        'end'
-      )
+      isStructuralEdge(startNode, [startIndex], plan.start, 'start') &&
+      isStructuralEdge(endNode, [endIndex], plan.end, 'end')
   );
 
   if (
@@ -85,7 +82,7 @@ export const getWholeTopLevelBlockRange = (
     'delete-whole-range-block-scan',
     () => {
       for (let index = startIndex; index <= endIndex; index += 1) {
-        const node = editorChildren[index];
+        const node = editorChildren.at(index);
 
         if (!NodeApi.isElement(node) || !editorIsBlock(editor, node)) {
           return false;
@@ -101,10 +98,7 @@ export const getWholeTopLevelBlockRange = (
   }
 
   if (startIndex === 0 && endIndex === editorChildren.length - 1) {
-    return canReplaceChildrenWithText(
-      getEditorSchema(editor),
-      editorChildren[startIndex]
-    )
+    return canReplaceChildrenWithText(getEditorSchema(editor), startNode)
       ? { endIndex, landing: { offset: 0, path: [0, 0] }, startIndex }
       : null;
   }
@@ -124,17 +118,14 @@ export const deleteWholeTopLevelBlockRange = (
   select = true
 ): Point => {
   const { endIndex, landing, startIndex } = range;
-  const children = editorGetChildren(editor);
-  const startBlock = children[startIndex];
-  const removedChildren = profileCoreDuration(
-    'delete-whole-range-children-slice',
-    () => children.slice(startIndex, endIndex + 1)
-  );
-  const wholeDocument = removedChildren.length === children.length;
+  const children = getChildList(editor);
+  const startBlock = getDefined(children.at(startIndex));
+  const removedCount = endIndex - startIndex + 1;
+  const wholeDocument = removedCount === children.length;
   const root = getEditorUpdateRoot(editor);
   const schema = getEditorSchema(editor);
   const rootContent = schema.getRootContent(root);
-  const remainingCount = children.length - removedChildren.length;
+  const remainingCount = children.length - removedCount;
   let requiredRemainder: Descendant | null = null;
   let requiredRemainderCaret: Point | null = null;
 
@@ -150,7 +141,7 @@ export const deleteWholeTopLevelBlockRange = (
         root: toPublicRoot(root),
       });
       const removing = Array.from(
-        { length: removedChildren.length },
+        { length: removedCount },
         (_, offset) => startIndex + offset
       );
 
@@ -179,19 +170,17 @@ export const deleteWholeTopLevelBlockRange = (
     (landing.path[0] > endIndex
       ? {
           ...landing,
-          path: [
-            landing.path[0] - removedChildren.length,
-            ...landing.path.slice(1),
-          ],
+          path: [landing.path[0] - removedCount, ...landing.path.slice(1)],
         }
       : landing);
 
   profileCoreDuration('delete-whole-range-apply', () => {
-    const replacements = wholeDocument
-      ? [{ ...startBlock, children: [{ text: '' }] }]
-      : requiredRemainder
-        ? [requiredRemainder]
-        : [];
+    const replacements: readonly JsonNode[] =
+      wholeDocument && NodeApi.isElement(startBlock)
+        ? [{ ...startBlock, children: [{ text: '' }] }]
+        : requiredRemainder
+          ? [requiredRemainder]
+          : [];
 
     applyBuiltDocumentChange(
       editor,
@@ -200,7 +189,7 @@ export const deleteWholeTopLevelBlockRange = (
           root,
           [],
           startIndex,
-          removedChildren.length,
+          removedCount,
           replacements
         ),
       select

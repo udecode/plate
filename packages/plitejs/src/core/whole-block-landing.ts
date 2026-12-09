@@ -39,7 +39,7 @@ import {
 import { toCompiledNodeContext } from './schema-compiler';
 import { defineUpdateAnnotation } from './transaction-values';
 import { areEditorJsonValuesEqual } from './value-codec';
-import { holdsWritableText } from './writable-text';
+import { canReplaceChildrenWithText, holdsWritableText } from './writable-text';
 
 type LandingStateView = Pick<
   EditorCoreStateView,
@@ -80,7 +80,12 @@ export type WholeBlockLanding = {
   readonly blocks: ReadonlyArray<NodeEntry<Element>>;
   readonly root: NamedRootKey | undefined;
 } & (
-  | Readonly<{ keeps: 'first'; spansLines: boolean; text: Range }>
+  | Readonly<{
+      canEmptyAtomically: boolean;
+      keeps: 'first';
+      spansLines: boolean;
+      text: Range;
+    }>
   | Readonly<{ keeps: 'next' }>
   | Readonly<{ keeps: 'previous' }>
   | Readonly<{
@@ -160,14 +165,8 @@ export const getFullySelectedSiblingBlocks = (
   if (RangeApi.isCollapsed(range)) return null;
 
   const [start, end] = RangeApi.edges(range);
-  const blocks = state.nodes.toArray({
-    at: range,
-    match: (node): node is Element =>
-      NodeApi.isElement(node) && state.schema.isBlock(node),
-    mode: 'highest',
-  });
-  const startBlock = blocks[0];
-  const endBlock = blocks.at(-1);
+  const startBlock = state.nodes.block({ at: start, mode: 'highest' });
+  const endBlock = state.nodes.block({ at: end, mode: 'highest' });
 
   if (!startBlock || !endBlock) return null;
 
@@ -199,7 +198,33 @@ export const getFullySelectedSiblingBlocks = (
     return null;
   }
 
-  return endsAtBlockEnd ? blocks : blocks.slice(0, -1);
+  const parentPath = PathApi.parent(startPath);
+  const firstIndex = getDefined(startPath.at(-1));
+  const lastIndex = getDefined(endPath.at(-1)) - (endsAtBlockEnd ? 0 : 1);
+  const publicRoot = start.root ?? end.root;
+  const inRoot = publicRoot ? { root: publicRoot } : {};
+  const blocks: Array<NodeEntry<Element>> = [startBlock];
+
+  for (let index = firstIndex + 1; index <= lastIndex; index += 1) {
+    if (endsAtBlockEnd && index === lastIndex) {
+      blocks.push(endBlock);
+      break;
+    }
+
+    const childPath = parentPath.concat(index);
+    const child = state.nodes.get({
+      offset: 0,
+      path: childPath,
+      ...inRoot,
+    })?.[0];
+
+    if (!NodeApi.isElement(child) || !state.schema.isBlock(child)) {
+      return null;
+    }
+    blocks.push([child, childPath]);
+  }
+
+  return blocks;
 };
 
 export const canApplyCommandWholeBlockLanding = (
@@ -406,7 +431,15 @@ export const typesInPlace = (
 export const readWholeBlockLanding = (
   state: LandingStateView,
   at: NodeTarget,
-  { root, tripleClicked }: { root: string; tripleClicked: NodeKey | null }
+  {
+    root,
+    skipWholeDefault = false,
+    tripleClicked,
+  }: {
+    root: string;
+    skipWholeDefault?: boolean;
+    tripleClicked: NodeKey | null;
+  }
 ): WholeBlockLanding | null => {
   const range = resolveLandingRange(state, at);
   const blocks = range && getFullySelectedSiblingBlocks(state, range);
@@ -459,12 +492,24 @@ export const readWholeBlockLanding = (
       const [startLine, endLine] = RangeApi.edges(text).map((point) =>
         state.nodes.block({ at: point, mode: 'lowest' })
       );
+      const spansLines =
+        !!startLine && !!endLine && !PathApi.equals(startLine[1], endLine[1]);
+      const canEmptyAtomically =
+        blocks.length > 1 &&
+        !spansLines &&
+        first.children.every(NodeApi.isText) &&
+        canReplaceChildrenWithText(
+          getInternalEditorSchemaFromApi(state.schema),
+          first
+        ) &&
+        isStructuralEdge(first, firstPath, RangeApi.start(text), 'start') &&
+        isStructuralEdge(first, firstPath, RangeApi.end(text), 'end');
 
       return {
         ...landing,
+        canEmptyAtomically,
         keeps: 'first',
-        spansLines:
-          !!startLine && !!endLine && !PathApi.equals(startLine[1], endLine[1]),
+        spansLines,
         text,
       };
     }
@@ -473,6 +518,8 @@ export const readWholeBlockLanding = (
   } else if (next) {
     return { ...landing, keeps: 'next' };
   }
+
+  if (skipWholeDefault && !keepsFirst) return null;
 
   const block = blockReplacing(
     state,
@@ -579,6 +626,38 @@ export const writeWholeBlockLanding = (
     return;
   }
   if (landing.keeps === 'first') {
+    if (
+      landing.canEmptyAtomically &&
+      !selectsText &&
+      !RangeApi.isCollapsed(landing.text)
+    ) {
+      const [first] = getDefined(blocks[0]);
+      let consistentMarks: Record<string, unknown> | null | undefined;
+
+      for (const child of first.children) {
+        if (!NodeApi.isText(child) || child.text.length === 0) continue;
+        const marks = getTextMarks(child);
+
+        if (consistentMarks === undefined) {
+          consistentMarks = marks;
+          continue;
+        }
+        if (!areEditorJsonValuesEqual(consistentMarks, marks)) {
+          consistentMarks = null;
+          break;
+        }
+      }
+
+      replace(parentPath, index, blocks.length, [
+        { ...first, children: [{ text: '' }] },
+      ]);
+      collapse({ offset: 0, path: [...firstPath, 0] });
+      if (!preservesSelection && consistentMarks) {
+        tx.marks.set(consistentMarks);
+      }
+      return;
+    }
+
     replace(parentPath, index + 1, blocks.length - 1);
     if (RangeApi.isCollapsed(landing.text)) {
       collapse(landing.text.anchor);

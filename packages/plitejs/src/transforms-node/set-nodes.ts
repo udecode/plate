@@ -1,5 +1,6 @@
 import { createScopedAnchor } from '../core/anchor';
-import { getEditorSchema } from '../core/editor-runtime';
+import { getEditorCommandDocument } from '../core/command-document';
+import { getEditorRuntimeOwner, getEditorSchema } from '../core/editor-runtime';
 import { refuseVetoedWrite } from '../core/node-write-veto';
 import {
   applyBuiltDocumentChange,
@@ -261,6 +262,47 @@ export const setNodes = ((
       at = editorUnhangRange(editor, at, { voids });
     }
 
+    const diffNodeProps = (
+      node: Node,
+      path: Path,
+      compareFn: (prop: unknown, nodeProp: unknown) => boolean
+    ) => {
+      const properties: Record<string, unknown> = {};
+      const newProperties: Record<string, unknown> = {};
+      let hasChanges = false;
+
+      for (const k in props) {
+        if (NON_SETTABLE_NODE_PROPERTIES.has(k)) continue;
+        const value: unknown = Object.hasOwn(node, k)
+          ? node[k as keyof Node]
+          : undefined;
+        const newValue: unknown = props[k as keyof Node];
+
+        if (
+          k === 'id' &&
+          NodeApi.isElement(node) &&
+          Object.hasOwn(node, 'id')
+        ) {
+          if (newValue === value) continue;
+          throw new Error('Element property "id" cannot be changed.');
+        }
+
+        if (compareFn(newValue, value)) {
+          hasChanges = true;
+          if (Object.hasOwn(node, k)) properties[k] = value;
+          if (merge) {
+            if (newValue != null) newProperties[k] = merge(value, newValue);
+          } else if (newValue != null) {
+            newProperties[k] = marks
+              ? schema.mergeTextPropertyAt(k, value, newValue, path, root)
+              : newValue;
+          }
+        }
+      }
+
+      return { hasChanges, newProperties, properties };
+    };
+
     if (split && RangeApi.isRange(at)) {
       if (
         RangeApi.isCollapsed(at) &&
@@ -270,6 +312,65 @@ export const setNodes = ((
         // set that won't get normalized away
         return;
       }
+
+      // Single-leaf atomic mark split + set: avoids 2 intermediate splitNodes
+      // steps + 1 separate setNodes step on inline mark toggles/formatting.
+      if (
+        marks &&
+        !optionCompare &&
+        !merge &&
+        !RangeApi.isCollapsed(at) &&
+        PathApi.equals(at.anchor.path, at.focus.path) &&
+        !getEditorCommandDocument(getEditorRuntimeOwner(editor))
+      ) {
+        const [start, end] = RangeApi.edges(at);
+        const leafNode = NodeApi.get(editor, start.path);
+        const nodeMatch = getDefined(match);
+
+        if (
+          NodeApi.isText(leafNode) &&
+          start.offset < end.offset &&
+          (start.offset > 0 || end.offset < leafNode.text.length) &&
+          nodeMatch(leafNode, start.path) &&
+          !isSoleText(editor, start.path)
+        ) {
+          const { hasChanges, newProperties, properties } = diffNodeProps(
+            leafNode,
+            start.path,
+            (a, b) => a !== b
+          );
+
+          if (hasChanges) {
+            const targetPath =
+              start.offset > 0 ? PathApi.next(start.path) : start.path;
+            const nextStart: Point = { offset: 0, path: targetPath };
+            const nextEnd: Point = {
+              offset: end.offset - start.offset,
+              path: targetPath,
+            };
+            const preservedRange = RangeApi.isBackward(at)
+              ? { anchor: nextEnd, focus: nextStart }
+              : { anchor: nextStart, focus: nextEnd };
+
+            applyBuiltDocumentChange(editor, (builder, innerRoot) =>
+              builder.splitAndSetTextMarks(
+                innerRoot,
+                start.path,
+                start.offset,
+                end.offset,
+                newProperties,
+                properties
+              )
+            );
+            if (options.at == null) {
+              withoutPlacement(editor, () => select(editor, preservedRange));
+            }
+          }
+
+          return;
+        }
+      }
+
       const rangeAnchor = createScopedAnchor(editor, at, {
         association: 'inward',
         deletion: 'nearest',
@@ -373,9 +474,6 @@ export const setNodes = ((
     }
 
     for (const [node, path] of nodeEntries) {
-      const properties: Record<string, unknown> = {};
-      const newProperties: Record<string, unknown> = {};
-
       // You can't set properties on the editor node.
       if (path.length === 0) {
         continue;
@@ -388,44 +486,11 @@ export const setNodes = ((
         continue;
       }
 
-      let hasChanges = false;
-
-      for (const k in props) {
-        if (NON_SETTABLE_NODE_PROPERTIES.has(k)) {
-          continue;
-        }
-
-        const value: unknown = Object.hasOwn(node, k)
-          ? node[k as keyof Node]
-          : undefined;
-
-        const newValue: unknown = props[k as keyof Node];
-
-        if (
-          k === 'id' &&
-          NodeApi.isElement(node) &&
-          Object.hasOwn(node, 'id')
-        ) {
-          if (newValue === value) {
-            continue;
-          }
-          throw new Error('Element property "id" cannot be changed.');
-        }
-
-        if (compare(newValue, value)) {
-          hasChanges = true;
-          // Omit new properties from the old properties list
-          if (Object.hasOwn(node, k)) properties[k] = value;
-          // Omit properties that have been removed from the new properties list
-          if (merge) {
-            if (newValue != null) newProperties[k] = merge(value, newValue);
-          } else if (newValue != null) {
-            newProperties[k] = marks
-              ? schema.mergeTextPropertyAt(k, value, newValue, path, root)
-              : newValue;
-          }
-        }
-      }
+      const { hasChanges, newProperties, properties } = diffNodeProps(
+        node,
+        path,
+        compare
+      );
 
       if (hasChanges) {
         if (NodeApi.isElement(node) && typeof newProperties.type === 'string') {

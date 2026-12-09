@@ -1,4 +1,5 @@
 import { getDefined } from '../../../internal/get-defined';
+import { mergeNodeProps } from '../atomic-ops';
 import type { DocumentIndex } from '../document-index';
 import { cloneJson, jsonEqual, type JsonRecord } from '../json';
 import {
@@ -38,7 +39,7 @@ type PendingPlaceholderId = Readonly<{
   root: string;
 }>;
 
-export type ResolvedPendingId = Readonly<{
+type ResolvedPendingId = Readonly<{
   id: string;
   path: readonly number[];
   root: string;
@@ -460,7 +461,7 @@ const placeForPath = (
   return { id: info.parentId, index: info.childIndex };
 };
 
-export type V4RecorderSnapshot = Readonly<{
+type V4RecorderSnapshot = Readonly<{
   deletedRoots: readonly string[];
   nextPlaceholder: number;
   pending: readonly PendingNodeId[];
@@ -468,7 +469,7 @@ export type V4RecorderSnapshot = Readonly<{
   steps: readonly V4Step[] | null;
 }>;
 
-export class V4BuilderRecorder {
+class V4BuilderRecorder {
   private steps: V4Step[] | null = [];
   private pending: PendingNodeId[] = [];
   private pendingPlaceholders: PendingPlaceholderId[] = [];
@@ -1214,7 +1215,8 @@ export class V4BuilderRecorder {
     root: string,
     path: readonly number[],
     position: number,
-    properties: JsonRecord
+    properties: JsonRecord,
+    textSplit?: Readonly<{ leafIndex: number; offset: number }>
   ) {
     if (this.steps === null) return;
     const node = document.node(path);
@@ -1240,7 +1242,9 @@ export class V4BuilderRecorder {
     }
 
     const at = isTextBearingElement(node)
-      ? textOffsetAtChildPath(node, position)
+      ? textSplit
+        ? textOffsetAtChildPath(node, textSplit.leafIndex) + textSplit.offset
+        : textOffsetAtChildPath(node, position)
       : position;
     const baseProps = nodeProps(node);
     const propsDiff: JsonRecord = {};
@@ -1278,6 +1282,37 @@ export class V4BuilderRecorder {
         root,
         stepIndex,
       });
+    }
+  }
+
+  recordSplitChain(
+    document: DocumentIndex,
+    root: string,
+    splits: ReadonlyArray<
+      Readonly<{
+        path: readonly number[];
+        position: number;
+        properties: JsonRecord;
+      }>
+    >
+  ) {
+    let textSplit: Readonly<{ leafIndex: number; offset: number }> | undefined;
+
+    for (let i = 0; i < splits.length; i += 1) {
+      if (this.steps === null) return;
+      const { path, position, properties } = getDefined(splits[i]);
+
+      if (i === 0 && isTextNode(document.node(path))) {
+        textSplit = { leafIndex: getDefined(path.at(-1)), offset: position };
+      }
+      this.recordSplitNode(
+        document,
+        root,
+        path,
+        position,
+        properties,
+        i === 1 ? textSplit : undefined
+      );
     }
   }
 
@@ -1321,26 +1356,24 @@ export class V4BuilderRecorder {
     path: readonly number[],
     newProperties: JsonRecord,
     properties: JsonRecord,
-    isSetValued: DocumentSetPropertyResolver
+    isSetValued: DocumentSetPropertyResolver,
+    textRange?: Readonly<{ end: number; start: number }>
   ) {
     if (this.steps === null) return;
     const node = document.node(path);
-    const beforeProps = isElementNode(node)
-      ? nodeProps(node)
-      : (() => {
-          const { text: _t, ...rest } = node;
 
-          return rest as JsonRecord;
-        })();
-    const afterProps: JsonRecord = { ...beforeProps };
+    if (textRange && !isTextNode(node)) {
+      this.invalidate();
+      return;
+    }
 
-    for (const key of Object.keys(properties)) {
-      if (!Object.hasOwn(newProperties, key)) delete afterProps[key];
-    }
-    for (const [key, value] of Object.entries(newProperties)) {
-      if (value === undefined) delete afterProps[key];
-      else afterProps[key] = value;
-    }
+    const beforeProps = nodeProps(node);
+    const afterProps = mergeNodeProps(
+      node,
+      properties,
+      newProperties,
+      !textRange
+    );
 
     const context = getDocumentPropertyContext(
       document,
@@ -1351,9 +1384,8 @@ export class V4BuilderRecorder {
       isSetValued(node, key, context)
     );
 
-    if (isEmptyPropDelta(delta)) return;
-
     if (isElementNode(node)) {
+      if (isEmptyPropDelta(delta)) return;
       const targetId = idOf(node);
 
       if (!targetId) {
@@ -1366,12 +1398,31 @@ export class V4BuilderRecorder {
 
     const info = parentElementOf(document, path);
 
-    if (!info) {
+    if (!info || (textRange && !isTextBearingElement(info.parent))) {
       this.invalidate();
       return;
     }
 
-    if (node.text.length === 0) {
+    if (textRange) {
+      const addedLeaves =
+        (textRange.start > 0 ? 1 : 0) +
+        (textRange.end < node.text.length ? 1 : 0);
+
+      if (addedLeaves > 0) {
+        this.shiftPendingForSplice(
+          root,
+          path.slice(0, -1),
+          info.childIndex + 1,
+          0,
+          addedLeaves
+        );
+        if (this.steps === null) return;
+      }
+    }
+
+    if (isEmptyPropDelta(delta)) return;
+
+    if (!textRange && node.text.length === 0) {
       if (info.parent.children.length === 1) {
         this.steps.push({
           ...delta,
@@ -1386,8 +1437,10 @@ export class V4BuilderRecorder {
 
     this.steps.push({
       ...delta,
-      length: node.text.length,
-      offset: textOffsetAtChildPath(info.parent, info.childIndex),
+      length: textRange ? textRange.end - textRange.start : node.text.length,
+      offset:
+        textOffsetAtChildPath(info.parent, info.childIndex) +
+        (textRange?.start ?? 0),
       op: 'format_text',
       target: info.parentId,
     });
@@ -2192,3 +2245,21 @@ export class V4BuilderRecorder {
     return this.resolvePendingIdsWithInfo(getIndex) !== null;
   }
 }
+
+export type DeferredV4Op = (recorder: V4BuilderRecorder) => void;
+
+export const replayDeferredV4Ops = (
+  ops: readonly DeferredV4Op[],
+  fromOp = 0
+): readonly V4Step[] | null => {
+  const recorder = new V4BuilderRecorder();
+  let fromSteps = 0;
+
+  for (let i = 0; i < ops.length; i += 1) {
+    if (i === fromOp) fromSteps = recorder.stepCount;
+    getDefined(ops[i])(recorder);
+    if (!recorder.active) return null;
+  }
+
+  return fromOp === 0 ? recorder.recorded : recorder.sliceRecorded(fromSteps);
+};

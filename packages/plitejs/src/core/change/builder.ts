@@ -4,6 +4,13 @@ import type { OrderedPrefixEvent } from '../content-completion';
 import { getValueRecords, type RecordStore } from '../record-store';
 import { countCoreWork } from '../work';
 import {
+  setNodeChange,
+  setNodesChangeWithIndex,
+  splitAndSetTextMarksChange,
+  type SplitChainLevel,
+  splitChainChange,
+} from './atomic-ops';
+import {
   type CarriedRun,
   carriedRunOfMove,
   carriesRun,
@@ -19,6 +26,7 @@ import {
 } from './classification';
 import {
   applyDocumentChangeWithIndexes,
+  attachLazyV4Compute,
   attachLazyV4Steps,
   attachV4Steps,
   bindV4DocumentChange,
@@ -35,6 +43,7 @@ import {
   getInternalDocumentChangeRootKeys,
   getInternalDocumentRootChange,
   getV4RecordSteps,
+  hasAttachedV4Steps,
   isInternalRecordsOnlyChange,
   isLoweredV4DocumentChange,
   rootsComposeRebuilds,
@@ -78,9 +87,6 @@ import {
   replaceChildrenChange,
   type ChildRun,
   replaceChildRunsChange,
-  setNodeChange,
-  setNodesChange,
-  splitNodeChange,
 } from './root-change';
 import {
   type PreparedTokenSlice,
@@ -91,10 +97,7 @@ import {
   PROPERTY_SECTION_LENGTH,
 } from './tokens';
 import { applyV4Steps } from './v4/apply';
-import {
-  V4BuilderRecorder,
-  type V4RecorderSnapshot,
-} from './v4/builder-recorder';
+import { type DeferredV4Op, replayDeferredV4Ops } from './v4/builder-recorder';
 import { extractV4Between } from './v4/extract';
 import { countV4BuilderFallbackDiff, type V4Step } from './v4/types';
 
@@ -488,7 +491,7 @@ export type DraftCheckpoint = Readonly<{
     facts: DraftFacts | null;
   }> | null;
   steps: readonly DraftStep[];
-  v4: V4RecorderSnapshot;
+  v4: readonly DeferredV4Op[] | null;
 }>;
 
 /** @internal */
@@ -515,7 +518,7 @@ type PreparedDocumentChange = Readonly<{
     string,
     readonly DocumentChangeRuntimeCandidate[]
   >;
-  v4Steps: readonly V4Step[] | null;
+  v4Ops: readonly DeferredV4Op[] | null;
 }>;
 
 const PREPARED_DOCUMENT_CHANGES = new WeakMap<object, PreparedDocumentChange>();
@@ -594,7 +597,7 @@ export class ChangeDraft {
     change: DocumentChange,
     after: JsonEditorValue
   ) => void;
-  private readonly v4Recorder = new V4BuilderRecorder();
+  private v4Ops: DeferredV4Op[] | null = [];
   private changeRevisionCounter = 0;
   private readonly draftTrackStepChangesLog: DocumentChange[] = [];
   private draftTrackResetEpochCounter = 0;
@@ -659,7 +662,7 @@ export class ChangeDraft {
       options.preparationAuthority ?? Object.freeze({});
     this.preparationRevision = options.preparationRevision;
     this.recordV4 = options.recordV4 ?? true;
-    if (!this.recordV4) this.v4Recorder.invalidate();
+    if (!this.recordV4) this.v4Ops = null;
     this.trackChanges = options.trackChanges ?? true;
     this.tracksPlaces = options.tracksPlaces ?? false;
     this.tracksPrefixEvents = options.tracksPrefixEvents ?? true;
@@ -671,20 +674,52 @@ export class ChangeDraft {
     this.accumulated = DocumentChange.empty;
   }
 
+  private snapshotIndexGetter(
+    indexesSnap: ReadonlyMap<string, DocumentIndex>,
+    valueSnap: JsonEditorValue
+  ): (root: string) => DocumentIndex {
+    return (root: string) =>
+      indexesSnap.get(root) ?? valueRootIndex(valueSnap, root);
+  }
+
+  private attachDeferredOrFallbackV4(
+    change: DocumentChange,
+    before: JsonEditorValue,
+    after: JsonEditorValue,
+    fromBuilder: boolean
+  ) {
+    const ops = this.v4Ops ? this.v4Ops.slice() : null;
+
+    if (ops !== null) {
+      attachLazyV4Compute(
+        change,
+        () => replayDeferredV4Ops(ops),
+        {
+          after,
+          before,
+          fromBuilder,
+          isSetValued: this.isSetValued,
+        },
+        { attached: true, overwrite: true }
+      );
+    } else {
+      attachLazyV4Steps(change, before, after, {
+        fromBuilder,
+        isSetValued: this.isSetValued,
+      });
+    }
+  }
+
   get change() {
     const accumulated = this.getAccumulated();
 
     if (!accumulated.empty) {
-      const { recorded } = this.v4Recorder;
-
-      if (recorded) {
-        attachV4Steps(accumulated, recorded);
-      } else {
-        attachLazyV4Steps(accumulated, this.source, this.current, {
-          fromBuilder: true,
-          isSetValued: this.isSetValued,
-        });
-      }
+      this.attachDeferredOrFallbackV4(
+        accumulated,
+        this.source,
+        this.current,
+        true
+      );
     }
 
     return accumulated;
@@ -695,23 +730,34 @@ export class ChangeDraft {
     indexedBefore: ReadonlyMap<string, DocumentIndex>,
     indexedAfter: ReadonlyMap<string, DocumentIndex>
   ) {
-    if (change.empty) return;
+    if (change.empty || !this.v4Ops) return;
 
-    const attached =
-      getAttachedV4Steps(change) ??
-      (isLoweredV4DocumentChange(change)
-        ? getAuthoritativeV4Steps(change)
-        : null);
+    const attached = getAttachedV4Steps(change);
 
     if (attached) {
-      if (this.v4Recorder.active) this.v4Recorder.appendRaw(attached);
+      this.v4Ops.push((r) => r.appendRaw(attached));
+      return;
+    }
+
+    if (hasAttachedV4Steps(change) || isLoweredV4DocumentChange(change)) {
+      this.v4Ops.push((r) => {
+        const steps = getAuthoritativeV4Steps(change);
+
+        if (steps) r.appendRaw(steps);
+        else r.invalidate();
+      });
       return;
     }
 
     if (documentChangeFillsOnlyMissingElementIds(change, indexedBefore)) {
-      if (this.v4Recorder.active) {
-        this.v4Recorder.resolvePendingIds((root) => this.getIndex(root));
-      }
+      const getIndexSnap = this.snapshotIndexGetter(
+        new Map(this.indexes),
+        this.current
+      );
+
+      this.v4Ops.push((r) => {
+        r.resolvePendingIds(getIndexSnap);
+      });
       return;
     }
 
@@ -723,22 +769,27 @@ export class ChangeDraft {
         change.createRoots.has(root)
       )
     ) {
-      if (this.v4Recorder.active) {
-        for (const root of change.createRoots) {
-          const afterIndex = indexedAfter.get(root) ?? this.getIndex(root);
+      const getIndexSnap = this.snapshotIndexGetter(
+        new Map(this.indexes),
+        this.current
+      );
 
-          this.v4Recorder.recordCreateRoot(root, afterIndex.value);
+      this.v4Ops.push((r) => {
+        for (const root of change.createRoots) {
+          const afterIndex = indexedAfter.get(root) ?? getIndexSnap(root);
+
+          r.recordCreateRoot(root, afterIndex.value);
         }
-      }
+      });
       return;
     }
 
-    this.v4Recorder.invalidate();
+    this.v4Ops = null;
   }
 
   /** Recorded semantic v4 steps for this draft when available. @internal */
   get v4Steps(): readonly V4Step[] | null {
-    return this.v4Recorder.recorded;
+    return this.v4Ops ? replayDeferredV4Ops(this.v4Ops) : null;
   }
 
   /** Append-only step change log for `draft-track` (survives cancel-out resets). @internal */
@@ -965,7 +1016,7 @@ export class ChangeDraft {
           }
         : null,
       steps: [...this.appliedSteps],
-      v4: this.v4Recorder.snapshot(),
+      v4: this.v4Ops ? this.v4Ops.slice() : null,
     };
   }
 
@@ -1015,7 +1066,7 @@ export class ChangeDraft {
           facts: checkpoint.provenance.facts?.clone() ?? null,
         }
       : null;
-    this.v4Recorder.restore(checkpoint.v4);
+    this.v4Ops = checkpoint.v4 ? checkpoint.v4.slice() : null;
 
     return step;
   }
@@ -1200,6 +1251,11 @@ export class ChangeDraft {
     return this.current;
   }
 
+  /** @internal */
+  get isCanonical(): boolean {
+    return this.cursor.validationCursor.canonical;
+  }
+
   /**
    * Reuse the builder's canonical indexes for publication.
    *
@@ -1302,17 +1358,15 @@ export class ChangeDraft {
       );
     }
 
-    const recordedV4 = this.v4Recorder.recorded;
+    const recordedOps = this.v4Ops ? this.v4Ops.slice() : null;
 
     if (!classifiedChange.empty) {
-      if (recordedV4) {
-        attachV4Steps(classifiedChange, recordedV4);
-      } else {
-        attachLazyV4Steps(classifiedChange, this.source, this.current, {
-          fromBuilder: true,
-          isSetValued: this.isSetValued,
-        });
-      }
+      this.attachDeferredOrFallbackV4(
+        classifiedChange,
+        this.source,
+        this.current,
+        true
+      );
     }
 
     const token = Object.freeze({});
@@ -1333,7 +1387,7 @@ export class ChangeDraft {
         revision: this.preparationRevision?.(),
         runtimeCandidates:
           this.runtimeCandidatesByChange.get(classifiedChange) ?? new Map(),
-        v4Steps: recordedV4,
+        v4Ops: recordedOps,
       })
     );
 
@@ -1397,14 +1451,14 @@ export class ChangeDraft {
         payload.runtimeCandidates
       );
     }
-    if (this.v4Recorder.active) {
-      if (payload.v4Steps !== null) {
-        this.v4Recorder.appendRaw(payload.v4Steps);
+    if (this.v4Ops) {
+      if (payload.v4Ops !== null) {
+        this.v4Ops.push(...payload.v4Ops);
       } else {
-        this.v4Recorder.invalidate();
+        this.v4Ops = null;
       }
     }
-    this.cursor.recordMark = this.v4Recorder.stepCount;
+    this.cursor.recordMark = this.v4Ops?.length ?? 0;
     this.current = payload.after;
 
     return Object.freeze({
@@ -1455,20 +1509,16 @@ export class ChangeDraft {
       freezeReadonlyMap(runtimeCandidates)
     );
     const existingSteps = getAttachedV4Steps(change);
-    const recordedSteps =
-      existingSteps === null && change === this.accumulated
-        ? this.v4Recorder.recorded
-        : null;
 
     if (!classifiedChange.empty) {
       copyV4StepsMetadata(change, classifiedChange);
-      if (recordedSteps) {
-        attachV4Steps(classifiedChange, recordedSteps);
-      } else if (existingSteps === null && change === this.accumulated) {
-        attachLazyV4Steps(classifiedChange, this.source, this.current, {
-          fromBuilder: true,
-          isSetValued: this.isSetValued,
-        });
+      if (existingSteps === null && change === this.accumulated) {
+        this.attachDeferredOrFallbackV4(
+          classifiedChange,
+          this.source,
+          this.current,
+          true
+        );
       }
     }
 
@@ -1567,13 +1617,25 @@ export class ChangeDraft {
       indexedAfter
     );
 
-    if (!attachedSteps && !classifiedChange.empty) {
-      const recordedSlice = options.v4Recorded
-        ? this.v4Recorder.sliceRecorded(this.cursor.recordMark)
-        : null;
+    if (
+      !attachedSteps &&
+      !hasAttachedV4Steps(classifiedChange) &&
+      !classifiedChange.empty
+    ) {
+      const ops = options.v4Recorded && this.v4Ops ? this.v4Ops.slice() : null;
+      const fromOp = this.cursor.recordMark;
 
-      if (recordedSlice) {
-        attachV4Steps(classifiedChange, recordedSlice);
+      if (ops !== null && fromOp < ops.length) {
+        attachLazyV4Compute(
+          classifiedChange,
+          () => replayDeferredV4Ops(ops, fromOp),
+          {
+            after: current,
+            before,
+            isSetValued: this.isSetValued,
+          },
+          { attached: true }
+        );
       } else {
         attachLazyV4Steps(classifiedChange, before, current, {
           isSetValued: this.isSetValued,
@@ -1653,7 +1715,7 @@ export class ChangeDraft {
     if (!options.v4Recorded) {
       this.syncExternalV4Change(change, indexedBefore, indexedAfter);
     }
-    this.cursor.recordMark = this.v4Recorder.stepCount;
+    this.cursor.recordMark = this.v4Ops?.length ?? 0;
 
     return Object.freeze({
       after: current,
@@ -1789,8 +1851,8 @@ export class ChangeDraft {
     const registerSteps = getV4RecordSteps(change);
 
     if (registerSteps.length > 0) {
-      this.v4Recorder.appendRaw(registerSteps);
-      this.cursor.recordMark = this.v4Recorder.stepCount;
+      this.v4Ops?.push((r) => r.appendRaw(registerSteps));
+      this.cursor.recordMark = this.v4Ops?.length ?? 0;
     }
 
     this.appendAccumulated(change);
@@ -2040,7 +2102,7 @@ export class ChangeDraft {
       this.runtimeCandidatesByChange.set(change, frozenRuntimeCandidates);
     }
     this.syncExternalV4Change(change, indexedBefore, indexedAfter);
-    this.cursor.recordMark = this.v4Recorder.stepCount;
+    this.cursor.recordMark = this.v4Ops?.length ?? 0;
 
     this.current = current;
     this.standValidated();
@@ -2132,29 +2194,49 @@ export class ChangeDraft {
 
     this.cursor.projectionMark.spanStart = this.cursor.stepCount;
 
-    if (this.v4Recorder.active) {
-      if (!step) {
-        this.v4Recorder.resolvePendingIds((root) => this.getIndex(root));
-      } else if (
-        constructionChange &&
-        documentChangeFillsOnlyMissingElementIds(
-          constructionChange,
-          step.indexedBefore
-        )
-      ) {
-        this.v4Recorder.resolvePendingIds((root) => this.getIndex(root));
-      } else {
-        const hadPending = this.v4Recorder.hasPending;
-        const resolvedIds = this.v4Recorder.resolvePendingIdsWithInfo((root) =>
-          this.getIndex(root)
-        );
-        const attachedConstruction = constructionChange
-          ? getAttachedV4Steps(constructionChange)
-          : null;
+    if (this.v4Ops) {
+      const getIndexSnap = this.snapshotIndexGetter(
+        new Map(this.indexes),
+        this.current
+      );
 
-        if (attachedConstruction && !hadPending) {
-          this.v4Recorder.appendRaw(attachedConstruction);
-        } else {
+      if (
+        !step ||
+        (constructionChange &&
+          documentChangeFillsOnlyMissingElementIds(
+            constructionChange,
+            step.indexedBefore
+          ))
+      ) {
+        this.v4Ops?.push((r) => {
+          r.resolvePendingIds(getIndexSnap);
+        });
+      } else {
+        const getSourceIndexSnap = this.snapshotIndexGetter(
+          new Map(this.sourceIndexes),
+          this.source
+        );
+        const total = this.getAccumulated();
+        const preservedRegisters = getV4RecordSteps(total);
+        const sourceSnap = this.source;
+        const { isSetValued } = this;
+        const { recordV4 } = this;
+
+        this.v4Ops?.push((r) => {
+          const hadPending = r.hasPending;
+          const resolvedIds = r.resolvePendingIdsWithInfo(getIndexSnap);
+          const attachedConstruction = constructionChange
+            ? (getAttachedV4Steps(constructionChange) ??
+              (hasAttachedV4Steps(constructionChange)
+                ? getAuthoritativeV4Steps(constructionChange)
+                : null))
+            : null;
+
+          if (attachedConstruction && !hadPending) {
+            r.appendRaw(attachedConstruction);
+            return;
+          }
+
           const rewritesExistingElementId =
             !!constructionChange &&
             [...getInternalDocumentChangeEntries(constructionChange)].some(
@@ -2170,7 +2252,7 @@ export class ChangeDraft {
             constructionChange.deleteRoots.size === 0 &&
             getInternalDocumentChangeRecords(constructionChange).size === 0
           ) {
-            const beforeRepairSnap = this.v4Recorder.snapshot();
+            const beforeRepairSnap = r.snapshot();
 
             recordedRepair = true;
             for (const [root, rootChange] of getInternalDocumentChangeEntries(
@@ -2182,12 +2264,12 @@ export class ChangeDraft {
               if (
                 !beforeIndex ||
                 !afterIndex ||
-                !this.v4Recorder.recordRootChangeRepair(
+                !r.recordRootChangeRepair(
                   root,
                   rootChange,
                   beforeIndex,
                   afterIndex,
-                  this.isSetValued,
+                  isSetValued,
                   resolvedIds,
                   true
                 )
@@ -2197,59 +2279,53 @@ export class ChangeDraft {
               }
             }
             if (!recordedRepair) {
-              this.v4Recorder.restore(beforeRepairSnap);
+              r.restore(beforeRepairSnap);
             }
           }
 
-          if (!recordedRepair) {
-            const total = this.getAccumulated();
-            const preservedRegisters = getV4RecordSteps(total);
+          if (
+            !recordedRepair &&
+            recordV4 &&
+            !total.empty &&
+            total.createRoots.size === 0 &&
+            total.deleteRoots.size === 0 &&
+            getInternalDocumentChangeRecords(total).size === 0
+          ) {
+            const beforeResetSnap = r.snapshot();
 
-            if (
-              this.recordV4 &&
-              !total.empty &&
-              total.createRoots.size === 0 &&
-              total.deleteRoots.size === 0 &&
-              getInternalDocumentChangeRecords(total).size === 0
-            ) {
-              const beforeResetSnap = this.v4Recorder.snapshot();
-
-              this.v4Recorder.resetTo([]);
-              recordedRepair = true;
-              for (const [root, rootChange] of getInternalDocumentChangeEntries(
-                total
-              )) {
-                if (
-                  !this.v4Recorder.recordRootChangeRepair(
-                    root,
-                    rootChange,
-                    this.getSourceIndex(root),
-                    this.getIndex(root),
-                    this.isSetValued
-                  )
-                ) {
-                  recordedRepair = false;
-                  break;
-                }
+            r.resetTo([]);
+            recordedRepair = true;
+            for (const [root, rootChange] of getInternalDocumentChangeEntries(
+              total
+            )) {
+              if (
+                !r.recordRootChangeRepair(
+                  root,
+                  rootChange,
+                  getSourceIndexSnap(root),
+                  getIndexSnap(root),
+                  isSetValued
+                )
+              ) {
+                recordedRepair = false;
+                break;
               }
-              if (recordedRepair) {
-                if (preservedRegisters.length > 0) {
-                  this.v4Recorder.appendRaw(preservedRegisters);
-                }
-              } else {
-                this.v4Recorder.restore(beforeResetSnap);
+            }
+            if (recordedRepair) {
+              if (preservedRegisters.length > 0) {
+                r.appendRaw(preservedRegisters);
               }
+            } else {
+              r.restore(beforeResetSnap);
             }
           }
 
           if (!recordedRepair) {
             try {
               const recordedSoFar =
-                hadPending || this.v4Recorder.stepCount > 0
-                  ? this.v4Recorder.recorded
-                  : null;
+                hadPending || r.stepCount > 0 ? r.recorded : null;
               const repairBefore = recordedSoFar
-                ? applyV4Steps(this.source, recordedSoFar)
+                ? applyV4Steps(sourceSnap, recordedSoFar)
                 : step.before;
               const repairSteps = extractV4Between(repairBefore, step.after, {
                 ...(recordedSoFar
@@ -2258,20 +2334,20 @@ export class ChangeDraft {
                       indexedAfter: step.indexedAfter,
                       indexedBefore: step.indexedBefore,
                     }),
-                isSetValued: this.isSetValued,
+                isSetValued,
               });
 
               if (repairSteps.length > 0) {
                 countV4BuilderFallbackDiff();
-                this.v4Recorder.appendRaw(repairSteps);
+                r.appendRaw(repairSteps);
               }
             } catch {
-              this.v4Recorder.invalidate();
+              r.invalidate();
             }
           }
-        }
+        });
       }
-      this.cursor.recordMark = this.v4Recorder.stepCount;
+      this.cursor.recordMark = this.v4Ops?.length ?? 0;
     }
 
     // Composing the correction drops the classification of each root both
@@ -2297,7 +2373,7 @@ export class ChangeDraft {
       this.cursor.stepCount = 0;
       this.cursor.projectionMark.spanStart = 0;
       this.cursor.projectionMark.hasRootLifecycle = false;
-      if (this.recordV4) this.v4Recorder.resetTo([]);
+      if (this.recordV4) this.v4Ops = [];
       this.cursor.recordMark = 0;
       this.indexes.clear();
       for (const [root, index] of this.sourceIndexes) {
@@ -2459,7 +2535,7 @@ export class ChangeDraft {
       const document = DocumentIndex.fromValue([]);
       const rootChange = replaceChildrenChange(document, [], 0, 0, children);
 
-      this.v4Recorder.recordCreateRoot(root, children);
+      this.v4Ops?.push((r) => r.recordCreateRoot(root, children));
       createRoots.add(root);
       if (!rootChange.empty) rootChanges.set(root, rootChange);
     }
@@ -2498,7 +2574,7 @@ export class ChangeDraft {
         []
       );
 
-      this.v4Recorder.recordDeleteRoot(root, () => document.value);
+      this.v4Ops?.push((r) => r.recordDeleteRoot(root, () => document.value));
       deleteRoots.add(root);
       if (!rootChange.empty) rootChanges.set(root, rootChange);
     }
@@ -2522,7 +2598,9 @@ export class ChangeDraft {
   insertNode(root: string, path: readonly number[], node: JsonNode) {
     const document = this.getIndex(root);
 
-    this.v4Recorder.recordInsertNode(document, root, path, node);
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) => r.recordInsertNode(document, root, pathCopy, node));
 
     return this.applyRoot(
       root,
@@ -2540,7 +2618,11 @@ export class ChangeDraft {
   ) {
     const document = this.getIndex(root);
 
-    this.v4Recorder.recordInsertText(document, path, offset, text);
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) =>
+      r.recordInsertText(document, pathCopy, offset, text)
+    );
 
     return this.applyRoot(
       root,
@@ -2561,7 +2643,9 @@ export class ChangeDraft {
         ? [[from - 1]]
         : [];
 
-    this.v4Recorder.recordMergeNode(document, root, path);
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) => r.recordMergeNode(document, root, pathCopy));
     this.recordPrefixEvent(root, 'join', document, path);
 
     return this.applyRoot(
@@ -2589,7 +2673,12 @@ export class ChangeDraft {
     const change = moveNodeChange(document, path, newPath);
     const moved = this.movedRun(root, document, path, change);
 
-    this.v4Recorder.recordMoveNode(document, root, path, newPath);
+    const pathCopy = [...path];
+    const newPathCopy = [...newPath];
+
+    this.v4Ops?.push((r) =>
+      r.recordMoveNode(document, root, pathCopy, newPathCopy)
+    );
 
     const step = this.applyRoot(
       root,
@@ -2619,7 +2708,9 @@ export class ChangeDraft {
   removeNode(root: string, path: readonly number[]) {
     const document = this.getIndex(root);
 
-    this.v4Recorder.recordRemoveNode(document, root, path);
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) => r.recordRemoveNode(document, root, pathCopy));
     this.recordPrefixEvent(root, 'remove', document, path);
 
     return this.applyRoot(
@@ -2646,7 +2737,11 @@ export class ChangeDraft {
       throw new Error(`Removed text does not match the draft at [${path}].`);
     }
 
-    this.v4Recorder.recordRemoveText(document, path, offset, text);
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) =>
+      r.recordRemoveText(document, pathCopy, offset, text)
+    );
 
     return this.applyRoot(
       root,
@@ -2665,13 +2760,17 @@ export class ChangeDraft {
     const document = this.getIndex(root);
     const after = document.withSplicedNodes(path, index, removeCount, children);
 
-    this.v4Recorder.recordReplaceChildren(
-      document,
-      root,
-      path,
-      index,
-      removeCount,
-      children
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) =>
+      r.recordReplaceChildren(
+        document,
+        root,
+        pathCopy,
+        index,
+        removeCount,
+        children
+      )
     );
     if (this.tracksPrefixEvents && removeCount > 0 && children.length === 0) {
       for (let i = 0; i < removeCount; i += 1) {
@@ -2714,16 +2813,15 @@ export class ChangeDraft {
     const document = this.getIndex(root);
     const children =
       path.length === 0
-        ? document.nodes.slice(index, index + count)
+        ? Array.from({ length: count }, (_, offset) =>
+            getDefined(document.child(index + offset))
+          )
         : (document.node(path).children ?? []).slice(index, index + count);
 
-    this.v4Recorder.recordWrapChildren(
-      document,
-      root,
-      path,
-      index,
-      count,
-      wrapper
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) =>
+      r.recordWrapChildren(document, root, pathCopy, index, count, wrapper)
     );
 
     return this.applyRoot(
@@ -2738,7 +2836,9 @@ export class ChangeDraft {
   unwrapNode(root: string, path: readonly number[]) {
     const document = this.getIndex(root);
 
-    this.v4Recorder.recordUnwrapNode(document, root, path);
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) => r.recordUnwrapNode(document, root, pathCopy));
 
     return this.applyRoot(
       root,
@@ -2757,7 +2857,7 @@ export class ChangeDraft {
     const document = this.getIndex(root);
     const change = replaceChildRunsChange(document, runs);
 
-    this.v4Recorder.recordReplaceChildRuns(document, root, runs);
+    this.v4Ops?.push((r) => r.recordReplaceChildRuns(document, root, runs));
     for (const run of runs) {
       if (run.removeCount > 0 && run.children.length === 0) {
         for (let i = 0; i < run.removeCount; i += 1) {
@@ -2795,11 +2895,8 @@ export class ChangeDraft {
     const after = change.empty ? document : change.apply(document);
 
     if (!change.empty) {
-      this.v4Recorder.recordReplaceRoot(
-        document,
-        after,
-        root,
-        this.isSetValued
+      this.v4Ops?.push((r) =>
+        r.recordReplaceRoot(document, after, root, this.isSetValued)
       );
     }
 
@@ -2828,13 +2925,8 @@ export class ChangeDraft {
     const after = change.empty ? document : change.apply(document);
 
     if (!change.empty) {
-      this.v4Recorder.recordReplaceSlice(
-        document,
-        after,
-        root,
-        from,
-        to,
-        this.isSetValued
+      this.v4Ops?.push((r) =>
+        r.recordReplaceSlice(document, after, root, from, to, this.isSetValued)
       );
     }
 
@@ -2849,13 +2941,17 @@ export class ChangeDraft {
   ) {
     const document = this.getIndex(root);
 
-    this.v4Recorder.recordSetNode(
-      document,
-      root,
-      path,
-      newProperties,
-      properties,
-      this.isSetValued
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) =>
+      r.recordSetNode(
+        document,
+        root,
+        pathCopy,
+        newProperties,
+        properties,
+        this.isSetValued
+      )
     );
 
     return this.applyRoot(
@@ -2884,26 +2980,95 @@ export class ChangeDraft {
   ) {
     const document = this.getIndex(root);
 
-    for (const update of updates) {
-      this.v4Recorder.recordSetNode(
+    this.v4Ops?.push((r) => {
+      for (const update of updates) {
+        r.recordSetNode(
+          document,
+          root,
+          update.path,
+          update.newProperties,
+          update.properties,
+          this.isSetValued
+        );
+      }
+    });
+
+    const { change, indexedAfter } = setNodesChangeWithIndex(
+      document,
+      updates,
+      this.isSetValued,
+      root === 'main' ? null : root
+    );
+
+    return this.applyRoot(root, 'props', change, indexedAfter);
+  }
+
+  splitAndSetTextMarks(
+    root: string,
+    path: readonly number[],
+    startOffset: number,
+    endOffset: number,
+    newProperties: JsonRecord,
+    properties: JsonRecord
+  ) {
+    const document = this.getIndex(root);
+
+    const pathCopy = [...path];
+
+    this.v4Ops?.push((r) =>
+      r.recordSetNode(
         document,
         root,
-        update.path,
-        update.newProperties,
-        update.properties,
-        this.isSetValued
+        pathCopy,
+        newProperties,
+        properties,
+        this.isSetValued,
+        { end: endOffset, start: startOffset }
+      )
+    );
+
+    const { change, indexedAfter } = splitAndSetTextMarksChange(
+      document,
+      path,
+      startOffset,
+      endOffset,
+      newProperties,
+      properties,
+      this.isSetValued,
+      root === 'main' ? null : root
+    );
+    const { from } = document.nodeRange(path);
+    const node = document.node(path);
+    const textLength = isTextNode(node) ? node.text.length : 0;
+    const heirs: Heir[] = [];
+    const relocations: Relocation[] | undefined = this.tracksPlaces
+      ? []
+      : undefined;
+    const addSplit = (openAt: number) => {
+      heirs.push([openAt, from]);
+      relocations?.push({ at: openAt, length: 1, root, source: from });
+    };
+
+    if (startOffset > 0) {
+      addSplit(
+        document.positionAt({ offset: startOffset, path: pathCopy }) + 1
+      );
+    }
+    if (endOffset < textLength) {
+      addSplit(
+        document.positionAt({ offset: endOffset, path: pathCopy }) +
+          (startOffset > 0 ? 3 : 1)
       );
     }
 
     return this.applyRoot(
       root,
-      'props',
-      setNodesChange(
-        document,
-        updates,
-        this.isSetValued,
-        root === 'main' ? null : root
-      )
+      'split',
+      change,
+      indexedAfter,
+      relocations,
+      undefined,
+      { carries: [], cuts: [], heirs, merges: [] }
     );
   }
 
@@ -2913,26 +3078,47 @@ export class ChangeDraft {
     position: number,
     properties: JsonRecord
   ) {
-    const document = this.getIndex(root);
-    const change = splitNodeChange(document, path, position, properties);
-    const heir = this.splitHeir(document, path, position);
-    const cuts: Cut[] =
-      historyFollowsAllFacts() && !isTextNode(document.node(path))
-        ? [[heir[0] - 1]]
-        : [];
+    return this.splitChain(root, [{ path, position, properties }]);
+  }
 
-    this.v4Recorder.recordSplitNode(document, root, path, position, properties);
+  splitChain(root: string, splits: readonly SplitChainLevel[]) {
+    const document = this.getIndex(root);
+    const { boundary, change } = splitChainChange(document, splits);
+    const count = splits.length;
+    const heirs: Heir[] = [];
+    const cuts: Cut[] = [];
+    const relocations: Relocation[] | undefined = this.tracksPlaces
+      ? []
+      : undefined;
+    const trackCuts = historyFollowsAllFacts();
+
+    for (let i = 0; i < count; i += 1) {
+      const level = getDefined(splits[i]);
+      const openAt = boundary + count + (count - 1 - i);
+      const source = document.nodeRange(level.path).from;
+      const heir: Heir = [openAt, source];
+
+      heirs.push(heir);
+      if (relocations) {
+        relocations.push({ at: openAt, length: 1, root, source });
+      }
+      if (trackCuts && !isTextNode(document.node(level.path))) {
+        cuts.push([openAt - 1]);
+      }
+    }
+
+    const splitsCopy = [...splits];
+
+    this.v4Ops?.push((r) => r.recordSplitChain(document, root, splitsCopy));
 
     return this.applyRoot(
       root,
       'split',
       change,
       undefined,
-      this.tracksPlaces
-        ? [{ at: heir[0], length: 1, root, source: heir[1] }]
-        : undefined,
+      relocations,
       undefined,
-      { carries: [], cuts, heirs: [heir], merges: [] }
+      { carries: [], cuts, heirs, merges: [] }
     );
   }
 
@@ -2976,7 +3162,9 @@ export class ChangeDraft {
   ): readonly Relocation[] {
     const siblings =
       path.length === 0
-        ? document.nodes.slice(index, index + removeCount)
+        ? Array.from({ length: removeCount }, (_, offset) =>
+            getDefined(document.child(index + offset))
+          )
         : (document.node(path).children ?? []).slice(
             index,
             index + removeCount
@@ -3024,20 +3212,6 @@ export class ChangeDraft {
         },
       ];
     });
-  }
-
-  /** The new node's open token continues the split node's. */
-  private splitHeir(
-    document: DocumentIndex,
-    path: readonly number[],
-    position: number
-  ): Heir {
-    const node = document.node(path);
-    const boundary = isTextNode(node)
-      ? document.positionAt({ offset: position, path: [...path] })
-      : document.childPosition(path, position);
-
-    return [boundary + 1, document.nodeRange(path).from];
   }
 
   private applyRoot(

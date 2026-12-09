@@ -10,6 +10,7 @@ import type {
   EditorCommandRegistration,
   EditorCommandResult,
   EditorStateView,
+  EditorTransactionSpecBuilder,
   Editor,
 } from '../interfaces/editor';
 
@@ -207,6 +208,90 @@ export const canProbeCommandDefault = <
   const predicate = COMMAND_PROBE_ELIGIBILITY.get(command);
 
   return predicate ? predicate(context) : false;
+};
+
+export type CommandLiveWriter = (
+  tx: EditorTransactionSpecBuilder
+) => boolean | void;
+
+type CommandLivePlanner<
+  Input = unknown,
+  TEditor extends BaseEditor<any, any> = Editor,
+> = (
+  context: EditorCommandContext<Input, TEditor>
+) => false | CommandLiveWriter;
+
+type CommandLiveRegistration<
+  Input = unknown,
+  TEditor extends BaseEditor<any, any> = Editor,
+> = Readonly<{
+  mayCancelInWrite: boolean;
+  plan: CommandLivePlanner<Input, TEditor>;
+}>;
+
+const COMMAND_LIVE_PLANNERS = new WeakMap<
+  object,
+  CommandLiveRegistration<any, any>
+>();
+
+/** @internal */
+export const getCommandLivePlanner = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>
+): CommandLiveRegistration<Input, TEditor> | undefined =>
+  COMMAND_LIVE_PLANNERS.get(command);
+
+type LiveCommandSpec<Input> = Readonly<
+  {
+    mayCancelInWrite?: boolean;
+    plan: CommandLivePlanner<Input>;
+  } & (
+    | {
+        locate?:
+          | ((input: Input, place: EditorCommandPlace) => Input | null)
+          | false;
+        selection?: never;
+      }
+    | {
+        locate?: never;
+        selection: true;
+      }
+  )
+>;
+
+/** @internal */
+export const defineLiveCommand = <Input = void>(
+  id: string,
+  spec: LiveCommandSpec<Input>
+): EditorCommand<Input> => {
+  const { mayCancelInWrite, plan } = spec;
+  const build = (context: Parameters<CommandLivePlanner<Input>>[0]) => {
+    const writer = plan(context);
+
+    if (writer === false) return false;
+    let cancelled = false;
+    const txSpec = context.state.transaction((tx) => {
+      if (writer(tx) === false) cancelled = true;
+    });
+
+    return cancelled ? false : txSpec;
+  };
+  const command =
+    spec.selection === true
+      ? defineCommand<Input>(id, { build, selection: true })
+      : defineCommand<Input>(id, {
+          build,
+          locate: spec.locate ?? false,
+        });
+
+  COMMAND_LIVE_PLANNERS.set(command, {
+    mayCancelInWrite: mayCancelInWrite === true,
+    plan,
+  });
+
+  return command;
 };
 
 export const createCommandRegistration = <
