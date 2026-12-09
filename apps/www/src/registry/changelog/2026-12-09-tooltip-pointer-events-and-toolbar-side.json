@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-tooltip-pointer-events-and-toolbar-side",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-tooltip-pointer-events-and-toolbar-side.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Stop open tooltips from blocking clicks on nearby controls, and add `tooltipSide` to `Toolbar` to set where its button tooltips open",
+  "targets": [
+    {
+      "name": "editor-tooltip",
+      "files": [
+        "apps/www/src/registry/bases/base/tooltip.tsx",
+        "apps/www/src/registry/bases/radix/tooltip.tsx",
+        "apps/www/src/registry/bases/ui-sdk/tooltip.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toolbar",
+      "files": [
+        "apps/www/src/registry/bases/base/toolbar.tsx",
+        "apps/www/src/registry/bases/radix/toolbar.tsx",
+        "apps/www/src/registry/bases/ui-sdk/toolbar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-editor-tooltip-stop-open-tooltips-from-7e720fea",
+      "kind": "fix",
+      "summary": "Stop open tooltips from blocking clicks on nearby controls, and add `tooltipSide` to `Toolbar` to set where its button tooltips open",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-tooltip", "toolbar"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-tooltip-pointer-events-and-toolbar-side",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

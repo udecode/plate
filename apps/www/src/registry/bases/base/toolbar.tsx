@@ -40,76 +40,84 @@ function isToolbarItemVisible(item: HTMLElement, root: Element): boolean {
   return true;
 }
 
+type TooltipSide = React.ComponentProps<typeof TooltipContent>['side'];
+
+const ToolbarTooltipSideContext = React.createContext<TooltipSide>(undefined);
+
 export function Toolbar({
   className,
   onKeyDown,
   onOverlayOpenChange,
   ref,
+  tooltipSide,
   ...props
 }: ToolbarPrimitive.Root.Props & {
   onOverlayOpenChange?: (open: boolean) => void;
   ref?: React.Ref<HTMLDivElement>;
+  tooltipSide?: TooltipSide;
 }) {
   const [element, setElement] = React.useState<HTMLDivElement | null>(null);
   const rootRef = useComposedRef(ref, setElement);
 
   return (
-    <ToolbarOverlayProvider
-      element={element}
-      onOpenChange={onOverlayOpenChange}
-    >
-      <ToolbarPrimitive.Root
-        ref={rootRef}
-        className={cn('relative flex select-none items-center', className)}
-        onKeyDown={(event) => {
-          onKeyDown?.(event);
-          if (
-            event.defaultPrevented ||
-            (event.key !== 'Home' && event.key !== 'End') ||
-            event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.shiftKey
-          ) {
-            return;
-          }
+    <ToolbarTooltipSideContext.Provider value={tooltipSide}>
+      <ToolbarOverlayProvider
+        element={element}
+        onOpenChange={onOverlayOpenChange}
+      >
+        <ToolbarPrimitive.Root
+          ref={rootRef}
+          className={cn('relative flex select-none items-center', className)}
+          onKeyDown={(event) => {
+            onKeyDown?.(event);
+            if (
+              event.defaultPrevented ||
+              (event.key !== 'Home' && event.key !== 'End') ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey
+            ) {
+              return;
+            }
 
-          const target = event.target as Node | null;
-          const targetElement =
-            target && target.nodeType === 1
-              ? (target as Element)
-              : (target?.parentElement ?? null);
+            const target = event.target as Node | null;
+            const targetElement =
+              target && target.nodeType === 1
+                ? (target as Element)
+                : (target?.parentElement ?? null);
 
-          if (
-            !targetElement ||
-            !event.currentTarget.contains(targetElement) ||
-            targetElement.closest(
-              'input, textarea, select, [contenteditable="true"]'
-            )
-          ) {
-            return;
-          }
+            if (
+              !targetElement ||
+              !event.currentTarget.contains(targetElement) ||
+              targetElement.closest(
+                'input, textarea, select, [contenteditable="true"]'
+              )
+            ) {
+              return;
+            }
 
-          const items = Array.from(
-            event.currentTarget.querySelectorAll<HTMLElement>(
-              'button:not(:disabled):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
-            )
-          ).filter(
-            (candidate) =>
-              !candidate.closest(
-                '[data-slot="fixed-toolbar-scroll-controls"]'
-              ) && isToolbarItemVisible(candidate, event.currentTarget)
-          );
-          const destination = event.key === 'Home' ? items[0] : items.at(-1);
+            const items = Array.from(
+              event.currentTarget.querySelectorAll<HTMLElement>(
+                'button:not(:disabled):not([data-disabled]), [role="button"]:not([aria-disabled="true"]):not([data-disabled])'
+              )
+            ).filter(
+              (candidate) =>
+                !candidate.closest(
+                  '[data-slot="fixed-toolbar-scroll-controls"]'
+                ) && isToolbarItemVisible(candidate, event.currentTarget)
+            );
+            const destination = event.key === 'Home' ? items[0] : items.at(-1);
 
-          if (destination) {
-            event.preventDefault();
-            destination.focus();
-          }
-        }}
-        {...props}
-      />
-    </ToolbarOverlayProvider>
+            if (destination) {
+              event.preventDefault();
+              destination.focus();
+            }
+          }}
+          {...props}
+        />
+      </ToolbarOverlayProvider>
+    </ToolbarTooltipSideContext.Provider>
   );
 }
 
@@ -157,6 +165,7 @@ export function ToolbarButton({
   >;
 } & Omit<ToolbarPrimitive.Button.Props, 'render'> &
   VariantProps<typeof toggleVariants>) {
+  const defaultTooltipSide = React.useContext(ToolbarTooltipSideContext);
   const overlayButtonProps = useToolbarOverlayButtonProps({
     'aria-expanded': props['aria-expanded'],
     'aria-haspopup': props['aria-haspopup'],
@@ -200,10 +209,11 @@ export function ToolbarButton({
     <Tooltip {...tooltipProps}>
       <TooltipTrigger render={button} {...tooltipTriggerProps} />
       <TooltipContent
+        side={defaultTooltipSide}
         sideOffset={4}
         {...tooltipContentProps}
         className={cn(
-          'data-closed:invisible data-closed:animate-none! data-instant:animate-none!',
+          'pointer-events-none data-closed:invisible data-closed:animate-none! data-instant:animate-none!',
           tooltipContentProps?.className
         )}
       >

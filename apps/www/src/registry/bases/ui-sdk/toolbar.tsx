@@ -23,29 +23,37 @@ import {
   useToolbarOverlayButtonProps,
 } from '@/registry/components/editor/toolbar-overlay';
 
+type TooltipSide = React.ComponentProps<typeof TooltipContent>['side'];
+
+const ToolbarTooltipSideContext = React.createContext<TooltipSide>(undefined);
+
 export function Toolbar({
   className,
   onOverlayOpenChange,
   ref,
+  tooltipSide,
   ...props
 }: React.ComponentProps<typeof ToolbarPrimitiveRoot> & {
   onOverlayOpenChange?: (open: boolean) => void;
   ref?: React.Ref<HTMLDivElement>;
+  tooltipSide?: TooltipSide;
 }) {
   const [element, setElement] = React.useState<HTMLDivElement | null>(null);
   const rootRef = useComposedRef(ref, setElement);
 
   return (
-    <ToolbarOverlayProvider
-      element={element}
-      onOpenChange={onOverlayOpenChange}
-    >
-      <ToolbarPrimitiveRoot
-        ref={rootRef}
-        className={cn('relative flex select-none items-center', className)}
-        {...props}
-      />
-    </ToolbarOverlayProvider>
+    <ToolbarTooltipSideContext.Provider value={tooltipSide}>
+      <ToolbarOverlayProvider
+        element={element}
+        onOpenChange={onOverlayOpenChange}
+      >
+        <ToolbarPrimitiveRoot
+          ref={rootRef}
+          className={cn('relative flex select-none items-center', className)}
+          {...props}
+        />
+      </ToolbarOverlayProvider>
+    </ToolbarTooltipSideContext.Provider>
   );
 }
 
@@ -102,6 +110,7 @@ export function ToolbarButton({
     null
   );
   const buttonRef = useComposedRef(ref, setButtonEl);
+  const defaultTooltipSide = React.useContext(ToolbarTooltipSideContext);
   const body = useOverlayPortalContainer(
     buttonEl,
     tooltipContentProps?.container
@@ -152,10 +161,11 @@ export function ToolbarButton({
       <TooltipTrigger render={button} {...tooltipTriggerProps} />
       <TooltipContent
         container={body}
+        side={defaultTooltipSide}
         sideOffset={4}
         {...tooltipContentProps}
         className={cn(
-          'data-closed:invisible data-closed:animate-none! data-instant:animate-none!',
+          'pointer-events-none data-closed:invisible data-closed:animate-none! data-instant:animate-none!',
           tooltipContentProps?.className
         )}
       >

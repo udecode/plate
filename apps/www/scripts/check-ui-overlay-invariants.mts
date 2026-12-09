@@ -158,6 +158,14 @@ const TOOLTIP_NO_EXIT_FADE_FILES = new Set([
   'private-apps/space/src/registry/components/editor/tooltip.tsx',
 ]);
 
+const TOOLTIP_POINTER_EVENTS_NONE_FILES = new Set([
+  ...TOOLTIP_NO_EXIT_FADE_FILES,
+  'apps/www/src/components/ui/tooltip.tsx',
+]);
+
+const TOOLTIP_CONTENT_TAG_RE =
+  /(?:TooltipContent|^TooltipPrimitive\.Content)$/u;
+
 const DATA_CLOSED_HIDDEN_RE = /\bdata-(?:closed|\[state=closed\]):hidden\b/u;
 const UNBANGED_ANIMATE_NONE_RE =
   /\bdata-(?:closed|instant|open|\[state=(?:closed|open)\]):animate-none(?![!\w-])/u;
@@ -600,6 +608,28 @@ export function checkUiOverlaySource(
     }
 
     if (
+      TOOLTIP_POINTER_EVENTS_NONE_FILES.has(normalized) &&
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      TOOLTIP_CONTENT_TAG_RE.test(node.tagName.getText(sourceFile))
+    ) {
+      const classNameAttr = node.attributes.properties.find(
+        (attr) =>
+          ts.isJsxAttribute(attr) &&
+          ts.isIdentifier(attr.name) &&
+          attr.name.text === 'className'
+      );
+
+      if (!classNameAttr?.getText(sourceFile).includes('pointer-events-none')) {
+        violations.push({
+          file: normalized,
+          fix: `Add pointer-events-none to the <${node.tagName.getText(sourceFile)}> className so an open tooltip never intercepts clicks on the controls it covers.`,
+          invariant: 'tooltip-pointer-events-none',
+          line: lineOf(sourceFile, node),
+        });
+      }
+    }
+
+    if (
       isRegistryBaseAdapter(normalized) &&
       ts.isArrowFunction(node) &&
       isDocumentBodyAccess(node.body)
@@ -798,7 +828,7 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
     }
   }
 
-  for (const rel of TOOLTIP_NO_EXIT_FADE_FILES) {
+  for (const rel of TOOLTIP_POINTER_EVENTS_NONE_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
     }
