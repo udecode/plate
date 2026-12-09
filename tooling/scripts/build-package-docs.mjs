@@ -22,6 +22,8 @@ const {
   renderSpecListMarkdownFromDomain,
   renderToolbarButtonsCatalogMarkdownFromItems,
 } = await import('../../apps/www/src/lib/docs-reference-markdown.ts');
+const { getAppPreviewMetadata } =
+  await import('../../apps/www/src/previews/manifest.ts');
 
 export const DOCS_DIR = 'dist/docs';
 export const PLATE_SKILL_DIR = 'dist/skills/plate';
@@ -213,17 +215,13 @@ function referenceTagAsMarkdown(tag, root = ROOT) {
   return '';
 }
 
-function registryTagAsText(
-  getRegistryContext,
-  file,
-  { caption, kind, name, src },
-  root = ROOT
-) {
+export function registryTagAsText(getRegistryContext, file, tag, root = ROOT) {
+  const { caption, kind, name, src } = tag;
   const withCaption = (line) =>
     caption ? (line ? `${line}\n\n_${caption}_` : `_${caption}_`) : line;
-  const sourceNote = (label, files) =>
+  const sourceNote = (label, files, baseDir = 'apps/www/src/registry') =>
     `_${label} in the Plate repository: ${files
-      .map((source) => `\`apps/www/src/registry/${source}\``)
+      .map((source) => `\`${baseDir}/${source}\``)
       .join(', ')}._`;
 
   if (!name) {
@@ -239,8 +237,24 @@ function registryTagAsText(
   }
 
   const files = registryFiles.get(name);
-  if (!files) throw new Error(`${file}: unknown registry item ${name}`);
-  return withCaption(sourceNote(`Example \`${name}\``, files));
+  if (files) return withCaption(sourceNote(`Example \`${name}\``, files));
+
+  if (kind === 'Preview') {
+    const preview = getAppPreviewMetadata(name);
+    if (
+      preview &&
+      preview.files.length > 0 &&
+      preview.files.every((source) =>
+        existsSync(path.join(root, 'apps/www/src', source))
+      )
+    ) {
+      return withCaption(
+        sourceNote(`Preview \`${name}\``, preview.files, 'apps/www/src')
+      );
+    }
+  }
+
+  throw new Error(`${file}: unknown registry item ${name}`);
 }
 
 function renderToolbarButtonsCatalogMarkdown(registryItems) {

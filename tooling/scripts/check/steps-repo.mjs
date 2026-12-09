@@ -175,6 +175,7 @@ export const steps = [
         'apps/www/src/generated/spec-evidence-manifest.json',
         'apps/www/src/lib/docs-markdown.ts',
         'apps/www/src/lib/docs-reference-markdown.ts',
+        'apps/www/src/previews/manifest.ts',
         'content/docs/',
         'skills/plate/',
         'tooling/config/tsdown.config.ts',

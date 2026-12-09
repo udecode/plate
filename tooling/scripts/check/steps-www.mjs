@@ -89,6 +89,7 @@ export const steps = [
         'apps/www/src/app/(app)/account/account-catalog.ts',
         'apps/www/src/app/cn/docs/',
         'apps/www/src/lib/',
+        'apps/www/src/previews/manifest.ts',
         'apps/www/src/registry/registry',
         'content/',
         'docs/plite/reference/',

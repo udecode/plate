@@ -22,6 +22,7 @@ import { hrefWithLocale } from '@/lib/withLocale';
 import { registryExamples } from '@/registry/registry-examples';
 import type { SidebarNavItem } from '@/types/nav';
 
+import { registryTagAsText } from '../../../tooling/scripts/build-package-docs.mjs';
 import { collectWorkspacePlateExports } from '../../../tooling/scripts/plate-public-exports.mjs';
 import docsRedirects from '../docs-redirects.json';
 
@@ -31,7 +32,8 @@ const CJK_REGEX = /\p{Script=Han}/u;
 const HASH_OR_QUERY_REGEX = /[#?].*$/;
 const META_PAGE_HREF_REGEX = /\]\(([^)]+)\)$/;
 const TRAILING_SLASH_REGEX = /\/$/;
-const CONTENT_DIR = path.join(process.cwd(), '../../content/docs');
+const REPO_ROOT = path.resolve(process.cwd(), '../..');
+const CONTENT_DIR = path.join(REPO_ROOT, 'content/docs');
 const META_FILE = path.join(CONTENT_DIR, 'meta.json');
 const PLITE_META_FILE = path.join(CONTENT_DIR, 'plite/meta.json');
 const PRO_META_FILE = path.join(CONTENT_DIR, 'pro/meta.json');
@@ -723,6 +725,15 @@ async function checkPlateDocsHouseStyle(
     ...sourceRoutes,
     '/docs/examples/huge-document',
   ]);
+  const registryFiles = new Map(
+    registry.items.map((item) => [
+      item.name,
+      (item.files ?? []).map((entry) =>
+        typeof entry === 'string' ? entry : entry.path
+      ),
+    ])
+  );
+  const getRegistryContext = () => ({ registryFiles });
   const findings: string[] = [];
   const incomingLinks = new Set<string>(registryLinkedDocs);
   const exampleRoutes: Array<{ rel: string; route: string }> = [];
@@ -883,7 +894,16 @@ async function checkPlateDocsHouseStyle(
 
     const renderedMarkdown = replaceMdxPrimitives(
       replaceReferenceTags(
-        replaceComponentTags(body, () => ''),
+        replaceComponentTags(body, (tag) => {
+          try {
+            return registryTagAsText(getRegistryContext, rel, tag, REPO_ROOT);
+          } catch (error) {
+            findings.push(
+              error instanceof Error ? error.message : String(error)
+            );
+            return '';
+          }
+        }),
         () => ''
       ),
       {
