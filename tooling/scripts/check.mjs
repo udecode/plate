@@ -321,6 +321,7 @@ const runStep = (
       ...process.env,
       ...freshEnv,
       CHECK_CORES: String(cores),
+      TURBO_DAEMON: 'false',
     },
     stdio: ['ignore', output, output],
   });
