@@ -5,6 +5,7 @@ import type {
 } from '..';
 import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { getViewLensSession } from '../core/lens-host';
+import { reportEditorLifecycleError } from '../core/lifecycle-error';
 import { getPluginRegistry } from '../core/plugin-registry';
 import { getEffectTypeRuntime } from '../core/state-handles';
 import type { AnyEditor } from '../interfaces/editor';
@@ -23,7 +24,6 @@ type HistoryOwnerKeyEntry = {
 
 type HistoryOwnerScope = {
   byKey: Map<string, HistoryOwnerKeyEntry>;
-  flushing: boolean;
   tokens: HistoryOwnerToken[];
 };
 
@@ -34,13 +34,23 @@ type AdmittedEffectEntry = {
 
 type HistoryOwnerTable = {
   admitted: Map<string, AdmittedEffectEntry>;
+  flushing: boolean;
   scopes: WeakMap<object, HistoryOwnerScope>;
 };
 
+type RecordedSessionStepScope = Readonly<{
+  fallbackToRoot: boolean;
+  scope: object;
+}>;
+
 const HISTORY_OWNER_TABLES = new WeakMap<object, HistoryOwnerTable>();
+const RECORDED_STEP_SCOPES = new WeakMap<object, RecordedSessionStepScope>();
 
 const resolveScopeKey = (editor: AnyEditor): object =>
   getViewLensSession(editor) ?? getEditorRuntimeOwner(editor);
+
+const isPassthroughLens = (editor: AnyEditor): boolean =>
+  getViewLensSession(editor)?.getStateFieldsPolicy() === 'passthrough';
 
 const getOwnerTable = (editor: AnyEditor): HistoryOwnerTable => {
   const runtimeOwner = getEditorRuntimeOwner(editor);
@@ -49,6 +59,7 @@ const getOwnerTable = (editor: AnyEditor): HistoryOwnerTable => {
   if (!table) {
     table = {
       admitted: new Map(),
+      flushing: false,
       scopes: new WeakMap(),
     };
     HISTORY_OWNER_TABLES.set(runtimeOwner, table);
@@ -153,7 +164,6 @@ export const registerHistorySessionOwner = <TValue>(
   if (!scope) {
     scope = {
       byKey: new Map(),
-      flushing: false,
       tokens: [],
     };
     table.scopes.set(scopeKey, scope);
@@ -216,11 +226,12 @@ export const retainAdmittedSessionEffect = (
   effect: EditorEffectType
 ): (() => void) => retainAdmitted(getOwnerTable(editor), effect);
 
-export const resolveHistorySessionReplay = <TValue = unknown>(
-  editor: AnyEditor,
+const resolveReplayInScope = <TValue = unknown>(
+  table: HistoryOwnerTable | undefined,
+  scopeKey: object,
   effect: EditorEffectType<TValue>
 ): HistorySessionReplay<TValue> | undefined => {
-  const scope = peekOwnerTable(editor)?.scopes.get(resolveScopeKey(editor));
+  const scope = table?.scopes.get(scopeKey);
   const entry = scope?.byKey.get(effect.key);
 
   if (!entry || entry.effect !== effect) return undefined;
@@ -236,26 +247,139 @@ export const resolveHistorySessionReplay = <TValue = unknown>(
   return undefined;
 };
 
-export const hasHistorySessionReplay = (
+export const resolveHistorySessionRecordScope = (
   editor: AnyEditor,
   effect: EditorEffectType
-): boolean => resolveHistorySessionReplay(editor, effect) !== undefined;
+): RecordedSessionStepScope | null => {
+  const table = peekOwnerTable(editor);
+  const runtimeOwner = getEditorRuntimeOwner(editor);
+  const scope = resolveScopeKey(editor);
 
-export const flushHistorySessionOwners = (editor: AnyEditor): void => {
-  const scope = peekOwnerTable(editor)?.scopes.get(resolveScopeKey(editor));
+  if (resolveReplayInScope(table, scope, effect)) {
+    return { fallbackToRoot: false, scope };
+  }
 
-  if (!scope || scope.flushing || scope.tokens.length === 0) return;
+  if (
+    scope !== runtimeOwner &&
+    isPassthroughLens(editor) &&
+    resolveReplayInScope(table, runtimeOwner, effect)
+  ) {
+    return { fallbackToRoot: true, scope };
+  }
 
-  scope.flushing = true;
+  return null;
+};
+
+export const recordHistorySessionStepScope = (
+  stepIdentity: object,
+  scope: object,
+  fallbackToRoot: boolean
+): void => {
+  RECORDED_STEP_SCOPES.set(stepIdentity, { fallbackToRoot, scope });
+};
+
+export const isSessionStepAllowedInScope = (
+  editor: AnyEditor,
+  stepIdentity: object
+): boolean => {
+  const recorded = RECORDED_STEP_SCOPES.get(stepIdentity);
+
+  if (!recorded) return true;
+
+  const runtimeOwner = getEditorRuntimeOwner(editor);
+
+  if (recorded.scope === runtimeOwner) return true;
+
+  const callerScope = resolveScopeKey(editor);
+
+  return callerScope === runtimeOwner || callerScope === recorded.scope;
+};
+
+export const resolveHistorySessionReplay = <TValue = unknown>(
+  editor: AnyEditor,
+  effect: EditorEffectType<TValue>,
+  stepIdentity?: object
+): HistorySessionReplay<TValue> | undefined => {
+  const table = peekOwnerTable(editor);
+  const runtimeOwner = getEditorRuntimeOwner(editor);
+  const recorded = stepIdentity
+    ? RECORDED_STEP_SCOPES.get(stepIdentity)
+    : undefined;
+
+  if (recorded) {
+    const direct = resolveReplayInScope(table, recorded.scope, effect);
+
+    if (direct) return direct;
+    if (recorded.scope !== runtimeOwner && recorded.fallbackToRoot) {
+      return resolveReplayInScope(table, runtimeOwner, effect);
+    }
+
+    return undefined;
+  }
+
+  const scopeKey = resolveScopeKey(editor);
+  const direct = resolveReplayInScope(table, scopeKey, effect);
+
+  if (direct) return direct;
+  if (scopeKey !== runtimeOwner && isPassthroughLens(editor)) {
+    return resolveReplayInScope(table, runtimeOwner, effect);
+  }
+
+  return undefined;
+};
+
+export const isFlushingHistorySessionOwners = (editor: AnyEditor): boolean =>
+  peekOwnerTable(editor)?.flushing === true;
+
+export const flushHistorySessionOwners = (
+  editor: AnyEditor,
+  direction: 'redo' | 'undo'
+): void => {
+  const table = peekOwnerTable(editor);
+
+  if (!table || table.flushing) return;
+
+  const runtimeOwner = getEditorRuntimeOwner(editor);
+  const scopeKey = resolveScopeKey(editor);
+  const primaryScope = table.scopes.get(scopeKey);
+  const rootScope =
+    scopeKey !== runtimeOwner && isPassthroughLens(editor)
+      ? table.scopes.get(runtimeOwner)
+      : undefined;
+
+  const tokens: HistoryOwnerToken[] = [];
+
+  if (primaryScope) {
+    for (const token of primaryScope.tokens) {
+      if (!token.disposed && token.flush) tokens.push(token);
+    }
+  }
+  if (rootScope) {
+    for (const token of rootScope.tokens) {
+      if (!token.disposed && token.flush) tokens.push(token);
+    }
+  }
+
+  if (tokens.length === 0) return;
+
+  table.flushing = true;
   try {
-    const snapshot = [...scope.tokens];
-
-    for (const token of snapshot) {
+    for (const token of tokens) {
       if (token.disposed || !token.flush) continue;
-      token.flush();
+      try {
+        token.flush();
+      } catch (error) {
+        reportEditorLifecycleError({
+          cause: error,
+          direction,
+          editor,
+          phase: 'replay',
+          source: 'history',
+        });
+      }
     }
   } finally {
-    scope.flushing = false;
+    table.flushing = false;
   }
 };
 

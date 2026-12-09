@@ -186,8 +186,11 @@ import {
   clearHistorySessionOwners,
   flushHistorySessionOwners,
   getAdmittedSessionEffect,
-  hasHistorySessionReplay,
+  isFlushingHistorySessionOwners,
+  isSessionStepAllowedInScope,
+  recordHistorySessionStepScope,
   registerHistorySessionOwner,
+  resolveHistorySessionRecordScope,
   resolveHistorySessionReplay,
   retainAdmittedSessionEffect,
 } from './history-owners';
@@ -812,7 +815,9 @@ const historyReplaySettlement = defineUpdateAnnotation<HistoryReplaySettlement>(
 );
 
 type HistoryRecordToken = {
+  readonly fallbackToRoot: boolean;
   published: boolean;
+  readonly scope: object;
   readonly write: FirstWrite | null;
 };
 
@@ -1482,13 +1487,20 @@ const recordHistoryStep = (
       `History records only session effects; "${effect.key}" is not a session effect.`
     );
   }
-  if (!hasHistorySessionReplay(editor, effect)) {
+  const recordScope = resolveHistorySessionRecordScope(editor, effect);
+
+  if (!recordScope) {
     throw new Error(
       `History records only registered session effects; "${effect.key}" has no active replay owner.`
     );
   }
 
-  const token: HistoryRecordToken = { published: false, write };
+  const token: HistoryRecordToken = {
+    fallbackToRoot: recordScope.fallbackToRoot,
+    published: false,
+    scope: recordScope.scope,
+    write,
+  };
   let blocked: HistoryOutcome | null;
 
   try {
@@ -2470,6 +2482,11 @@ const createHistoryPlugin = <
 
       if (freezes) joinRedoFreeze(editor, identity);
       if (recordToken) {
+        recordHistorySessionStepScope(
+          identity,
+          recordToken.scope,
+          recordToken.fallbackToRoot
+        );
         ON_COMMIT_PUBLISHED.set(commit, () => {
           recordToken.published = true;
           if (recordToken.write) startFirstWrite(recordToken.write, identity);
@@ -2624,7 +2641,8 @@ const createHistoryPlugin = <
 
         const replayOwner = resolveHistorySessionReplay(
           editor,
-          sessionEffect.type
+          sessionEffect.type,
+          entry.identity
         );
 
         const owner = getEditorRuntimeOwner(editor);
@@ -2906,9 +2924,20 @@ const createHistoryPlugin = <
             'History replay cannot run inside editor.update or a transaction spec.'
           );
         }
-        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        if (
+          readPendingHistoryReplay(editor) ||
+          isFlushingHistorySessionOwners(editor)
+        ) {
+          return BUSY_HISTORY_RESULT;
+        }
         if (shouldFlush) {
-          flushHistorySessionOwners(editor);
+          flushHistorySessionOwners(editor, direction);
+          if (editor !== owner && editor.read.view.isReadOnly()) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+          if (isProposeOnlyView(editor)) {
+            return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+          }
           if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
         }
 
@@ -2988,6 +3017,9 @@ const createHistoryPlugin = <
             entry.batch.effects.length > 0 &&
             lensSession.getStateFieldsPolicy() !== 'passthrough'
           ) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+          if (!isSessionStepAllowedInScope(editor, entry.identity)) {
             return Object.freeze({ reason: 'read-only', status: 'blocked' });
           }
           try {
@@ -3314,9 +3346,20 @@ const createHistoryPlugin = <
             'History replay cannot run inside editor.update or a transaction spec.'
           );
         }
-        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        if (
+          readPendingHistoryReplay(editor) ||
+          isFlushingHistorySessionOwners(editor)
+        ) {
+          return BUSY_HISTORY_RESULT;
+        }
         if (shouldFlush) {
-          flushHistorySessionOwners(editor);
+          flushHistorySessionOwners(editor, direction);
+          if (editor !== owner && editor.read.view.isReadOnly()) {
+            return Object.freeze({ reason: 'read-only', status: 'blocked' });
+          }
+          if (isProposeOnlyView(editor)) {
+            return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+          }
           if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
         }
         if (direction === 'redo' && isRedoFrozen(editor)) {
@@ -3361,8 +3404,19 @@ const createHistoryPlugin = <
             'History revert cannot run inside editor.update or a transaction spec.'
           );
         }
-        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
-        flushHistorySessionOwners(editor);
+        if (
+          readPendingHistoryReplay(editor) ||
+          isFlushingHistorySessionOwners(editor)
+        ) {
+          return BUSY_HISTORY_RESULT;
+        }
+        flushHistorySessionOwners(editor, 'undo');
+        if (editor !== owner && editor.read.view.isReadOnly()) {
+          return Object.freeze({ reason: 'read-only', status: 'blocked' });
+        }
+        if (isProposeOnlyView(editor)) {
+          return Object.freeze({ reason: 'propose-only', status: 'blocked' });
+        }
         if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
 
         const { entries } = resolveHistoryStackEntries(editor, 'undos');
@@ -3709,6 +3763,9 @@ const createHistoryPlugin = <
             entry.batch.effects.length > 0 &&
             lensSession.getStateFieldsPolicy() !== 'passthrough'
           ) {
+            return false;
+          }
+          if (!isSessionStepAllowedInScope(editor, entry.identity)) {
             return false;
           }
           try {

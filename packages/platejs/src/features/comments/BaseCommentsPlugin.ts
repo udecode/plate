@@ -274,6 +274,7 @@ const commentCreationHistoryEffect =
   });
 
 type CommentResolutionHistoryTransition = Readonly<{
+  direction: 'redo' | 'undo';
   previous: CommentResolution;
   threadId: string;
   value: CommentResolution;
@@ -282,7 +283,8 @@ type CommentResolutionHistoryTransition = Readonly<{
 const commentResolutionHistoryEffect =
   defineEffect<CommentResolutionHistoryTransition>({
     history: 'session',
-    invert: ({ previous, threadId, value }) => ({
+    invert: ({ direction, previous, threadId, value }) => ({
+      direction: direction === 'undo' ? 'redo' : 'undo',
       previous: value,
       threadId,
       value: previous,
@@ -4689,6 +4691,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           value: {
             status: 'applied',
             value: Object.freeze({
+              direction: transition.direction,
               previous: current.resolution,
               threadId: transition.threadId,
               value: canonicalThread
@@ -4700,7 +4703,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       } catch (error) {
         reportEditorLifecycleError({
           cause: error,
-          direction: transition.value ? 'redo' : 'undo',
+          direction: transition.direction,
           editor: replayEditor,
           phase: 'replay',
           source: 'history',
@@ -4811,6 +4814,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               }
               if (!commandEditor.plugin(HistoryPlugin).installed) return null;
               return Object.freeze({
+                direction: 'redo',
                 previous: current.resolution,
                 threadId: id,
                 value: canonical.resolution,
