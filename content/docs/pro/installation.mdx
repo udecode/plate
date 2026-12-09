@@ -28,11 +28,13 @@ curl -sS -H "Authorization: Bearer $PLATE_API_KEY" https://api.platejs.org/whoam
 
 ## 2. Configure `components.json`
 
-Add the `@plate-pro` registry entry to `components.json` (add `@plate-business` as well if your organization holds a Business plan):
+Configure `iconLibrary`, `@plate`, and `@plate-pro` in `components.json` (add `@plate-business` as well if your organization holds a Business plan). Styled `@plate` registry items use `iconLibrary` (`lucide`, `tabler`, `hugeicons`, `phosphor`, or `remixicon`) to transform icon imports during `shadcn add`, and `@plate-pro/*` modules pull their MIT `@plate/*` dependencies from `@plate`:
 
 ```json title="components.json"
 {
+  "iconLibrary": "lucide",
   "registries": {
+    "@plate": "https://beta.platejs.org/r/{style}/{name}.json",
     "@plate-pro": {
       "url": "https://api.platejs.org/r/{name}.json",
       "headers": {
@@ -48,6 +50,8 @@ Add the `@plate-pro` registry entry to `components.json` (add `@plate-business` 
   }
 }
 ```
+
+Keep `"@plate"` pointed at `https://beta.platejs.org/r/{style}/{name}.json` so `{style}` matches your `components.json` style (`ui-sdk-*`, `base-*`, or `radix-*`). Without `iconLibrary`, styled `@plate/*` components leave untransformed `@/components/icon-placeholder` imports.
 
 ## 3. Install `@plate-pro/*` modules
 

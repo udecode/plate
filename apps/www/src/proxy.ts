@@ -2,6 +2,7 @@ import { rewritePath } from 'fumadocs-core/negotiation';
 import { type NextRequest, NextResponse } from 'next/server';
 
 const MARKDOWN_EXTENSION_REGEX = /\.md$/;
+const UNSTYLED_REGISTRY_ITEM_REGEX = /^\/r\/([a-z0-9-]+\.json)$/;
 const AGENT_DISCOVERY_LINK =
   '</llms.txt>; rel="describedby"; type="text/plain", </.well-known/skills/index.json>; rel="service-meta"';
 const markdownRewrites = [
@@ -96,6 +97,15 @@ export function proxy(request: NextRequest) {
     return NextResponse.rewrite(url);
   }
 
+  const registryItemMatch = UNSTYLED_REGISTRY_ITEM_REGEX.exec(requestPathname);
+
+  if (registryItemMatch && registryItemMatch[1] !== 'registries.json') {
+    const url = request.nextUrl.clone();
+    url.pathname = `/r/default/${registryItemMatch[1]}`;
+
+    return NextResponse.rewrite(url);
+  }
+
   const pathname = getMarkdownRewrite(requestPathname);
 
   if (!pathname || pathname === requestPathname) {
@@ -129,6 +139,7 @@ export const config = {
     '/dev',
     '/dev/:path*',
     '/og.png',
+    '/r/:name',
     '/docs',
     '/docs.md',
     '/docs/:path*',

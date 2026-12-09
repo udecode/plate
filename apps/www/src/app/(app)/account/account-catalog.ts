@@ -1255,8 +1255,9 @@ export function getComponentsJsonSnippet(
   const bearerHeader = ['Bearer $', '{PLATE_API_KEY}'].join('');
   const registries: Record<
     string,
-    { headers: { Authorization: string }; url: string }
+    string | { headers: { Authorization: string }; url: string }
   > = {
+    '@plate': 'https://beta.platejs.org/r/{style}/{name}.json',
     '@plate-pro': {
       headers: {
         Authorization: bearerHeader,
@@ -1274,7 +1275,7 @@ export function getComponentsJsonSnippet(
     };
   }
 
-  return JSON.stringify({ registries }, null, 2);
+  return JSON.stringify({ iconLibrary: 'lucide', registries }, null, 2);
 }
 
 export function getCatalogAccess(entitlement: CatalogEntitlement) {

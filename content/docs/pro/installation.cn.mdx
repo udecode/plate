@@ -28,11 +28,13 @@ curl -sS -H "Authorization: Bearer $PLATE_API_KEY" https://api.platejs.org/whoam
 
 ## 2. 配置 `components.json`
 
-在 `components.json` 中添加 `@plate-pro` 注册表配置（如组织已开通 Business 方案，请同时添加 `@plate-business`）：
+在 `components.json` 中配置 `iconLibrary`、`@plate` 与 `@plate-pro` 注册表（如组织已开通 Business 方案，请同时添加 `@plate-business`）。带样式的 `@plate` 组件需要 `iconLibrary`（可选 `lucide`、`tabler`、`hugeicons`、`phosphor` 或 `remixicon`）在 `shadcn add` 时替换图标导入，`@plate-pro/*` 模块也会从 `@plate` 拉取所需的 MIT `@plate/*` 依赖：
 
 ```json title="components.json"
 {
+  "iconLibrary": "lucide",
   "registries": {
+    "@plate": "https://beta.platejs.org/r/{style}/{name}.json",
     "@plate-pro": {
       "url": "https://api.platejs.org/r/{name}.json",
       "headers": {
@@ -48,6 +50,8 @@ curl -sS -H "Authorization: Bearer $PLATE_API_KEY" https://api.platejs.org/whoam
   }
 }
 ```
+
+请将 `"@plate"` 指向 `https://beta.platejs.org/r/{style}/{name}.json`，使 `{style}` 匹配项目 `components.json` 中的样式（`ui-sdk-*`、`base-*` 或 `radix-*`）。若缺少 `iconLibrary`，带样式的 `@plate/*` 组件会保留未转换的 `@/components/icon-placeholder` 导入。
 
 ## 3. 安装 `@plate-pro/*` 模块
 
