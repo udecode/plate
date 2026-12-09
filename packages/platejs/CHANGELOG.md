@@ -1,5 +1,13 @@
 # platejs
 
+## 54.0.0-beta.39
+
+### Patch Changes
+
+- [`341f726`](https://github.com/udecode/plate/commit/341f726e7c39f61178394b7f51b712fdebf1d22c) by [@zbeyens](https://github.com/zbeyens) – Add headless artifact turn protocol helpers (`listTargets`, `targetAtPath`, `describeTarget`, `selectArtifactTarget`, `pointAtOffset`, `spansToHunks`) to `platejs/ai/artifacts` and `writeProposal`, `decideChange`, and `createArtifactTurnController` with workspace checkpoint rewind to `platejs/ai`.
+
+- [`0768561`](https://github.com/udecode/plate/commit/07685614d0298cc6e5a47454ba13a91cfba0cb54) by [@zbeyens](https://github.com/zbeyens) – Synthesize obstacle-avoiding topological contours with personal hand-style residuals for wrapped 2D ink enclosures and compound callouts while keeping draw-width offscreen VLM capture and exact raw-stroke restoration.
+
 ## 54.0.0-beta.38
 
 ### Minor Changes

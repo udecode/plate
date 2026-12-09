@@ -1,5 +1,11 @@
 # plite
 
+## 54.0.0-beta.39
+
+### Patch Changes
+
+- [`b998eed`](https://github.com/udecode/plate/commit/b998eed41dfacc182db21eec894406222fe83a75) by [@zbeyens](https://github.com/zbeyens) – Fix lens and document-view scoping on `nodes.revision`, `tx.schema`, and `state.transaction`, prevent stale schema template/declaration caches, and preserve unique live node keys across multi-root `replaceChildren` spec acceptance
+
 ## 54.0.0-beta.38
 
 ### Minor Changes
