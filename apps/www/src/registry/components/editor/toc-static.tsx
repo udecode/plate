@@ -1,6 +1,7 @@
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
 import { ElementApi } from 'platejs';
+import type { LayoutIntrospector } from 'platejs/pagination';
 import { type EditorElementProps, EditorElement } from 'platejs/static';
 import { BaseTocPlugin } from 'platejs/toc';
 import * as React from 'react';
@@ -8,7 +9,7 @@ import * as React from 'react';
 import { buttonVariants } from '@/components/ui/button';
 
 const headingItemVariants = cva(
-  'block h-auto w-full truncate rounded-sm px-0.5 py-1.5 text-start font-medium text-muted-foreground',
+  'flex h-auto w-full items-baseline justify-between gap-2 rounded-sm px-0.5 py-1.5 text-start font-medium text-muted-foreground',
   {
     variants: {
       level: {
@@ -25,10 +26,14 @@ const headingItemVariants = cva(
 
 const indentLevels = [1, 2, 3, 4, 5, 6] as const;
 
-export function TocElementStatic(
-  props: EditorElementProps<typeof BaseTocPlugin>
-) {
-  const headingList = props.editor.plugin(BaseTocPlugin).read.headings();
+export function TocElementStatic({
+  layoutIntrospector,
+  ...props
+}: EditorElementProps<typeof BaseTocPlugin> & {
+  layoutIntrospector?: LayoutIntrospector | null;
+}) {
+  const toc = props.editor.plugin(BaseTocPlugin);
+  const headingList = toc.read.headings();
   const minLevel =
     headingList.length > 0
       ? Math.min(...headingList.map((item) => item.level))
@@ -45,6 +50,11 @@ export function TocElementStatic(
             const levelClassName = headingItemVariants({
               level: indentLevels[item.level - minLevel] ?? 1,
             });
+            const pageNumber =
+              layoutIntrospector !== undefined
+                ? (toc.read.pageOfHeading(item.key, layoutIntrospector)
+                    ?.displayPageNumber ?? null)
+                : (item.pageNumber ?? null);
 
             return headingId ? (
               <a
@@ -52,15 +62,33 @@ export function TocElementStatic(
                 className={cn(
                   buttonVariants({ variant: 'ghost' }),
                   levelClassName,
-                  'cursor-pointer underline decoration-[0.5px] underline-offset-4 hover:bg-accent hover:text-foreground'
+                  'cursor-pointer hover:bg-accent hover:text-foreground'
                 )}
                 href={`#heading-${headingId}`}
               >
-                {item.title}
+                <span className="min-w-0 truncate underline decoration-[0.5px] underline-offset-4">
+                  {item.title}
+                </span>
+                {pageNumber !== null && (
+                  <span
+                    className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums"
+                    data-slot="toc-page-number"
+                  >
+                    {pageNumber}
+                  </span>
+                )}
               </a>
             ) : (
               <span key={item.key} className={cn(levelClassName, 'text-sm')}>
-                {item.title}
+                <span className="min-w-0 truncate">{item.title}</span>
+                {pageNumber !== null && (
+                  <span
+                    className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums"
+                    data-slot="toc-page-number"
+                  >
+                    {pageNumber}
+                  </span>
+                )}
               </span>
             );
           })

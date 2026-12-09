@@ -5035,6 +5035,7 @@
     "source-hash:partition:toc": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:pagination",
         "source-hash:partition:standard-basic-nodes",
         "source-hash:tsconfig"
       ],
@@ -5051,7 +5052,7 @@
     "source-hash:partition:toc-react": {
       "cache": true,
       "dependsOn": [
-        "source-hash:partition:react-core",
+        "source-hash:partition:pagination-react",
         "source-hash:partition:toc",
         "source-hash:tsconfig"
       ],

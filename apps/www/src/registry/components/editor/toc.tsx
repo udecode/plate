@@ -12,13 +12,13 @@ import {
   useEditorSelector,
 } from 'platejs/react';
 import type { Heading } from 'platejs/toc';
-import { TocPlugin } from 'platejs/toc/react';
+import { TocPlugin, useTocHeadingPage } from 'platejs/toc/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 
 const headingItemVariants = cva(
-  'block h-auto w-full cursor-pointer truncate rounded-sm px-0.5 py-1.5 text-start font-medium text-muted-foreground underline decoration-[0.5px] underline-offset-4 hover:bg-accent hover:text-foreground',
+  'flex h-auto w-full cursor-pointer items-baseline justify-between gap-2 rounded-sm px-0.5 py-1.5 text-start font-medium text-muted-foreground hover:bg-accent hover:text-foreground',
   {
     variants: {
       level: {
@@ -87,6 +87,49 @@ const navigateToHeading = (
   }
 };
 
+function TocHeadingButton({
+  isScroll,
+  item,
+  level,
+  topOffset,
+}: {
+  isScroll: boolean;
+  item: Heading;
+  level: (typeof indentLevels)[number];
+  topOffset: number;
+}) {
+  const editor = useEditor();
+  const pageLocation = useTocHeadingPage(item.key);
+  const pageNumber = pageLocation?.displayPageNumber ?? null;
+
+  return (
+    <Button
+      variant="ghost"
+      className={headingItemVariants({ level })}
+      onClick={(event) => {
+        event.preventDefault();
+        navigateToHeading(editor, item.key, {
+          flashClassName: 'rounded-md bg-highlight/30',
+          scroll: isScroll,
+          topOffset,
+        });
+      }}
+    >
+      <span className="min-w-0 truncate underline decoration-[0.5px] underline-offset-4">
+        {item.title}
+      </span>
+      {pageNumber !== null && (
+        <span
+          className="shrink-0 text-xs font-normal text-muted-foreground tabular-nums"
+          data-slot="toc-page-number"
+        >
+          {pageNumber}
+        </span>
+      )}
+    </Button>
+  );
+}
+
 export function TocElement({
   isScroll = true,
   topOffset = 80,
@@ -95,7 +138,6 @@ export function TocElement({
   isScroll?: boolean;
   topOffset?: number;
 }) {
-  const editor = useEditor();
   const headingList = useEditorSelector(
     (innerEditor) => innerEditor.plugin(TocPlugin).read.headings(),
     { dependsOn: 'document', equalityFn: sameHeadingList }
@@ -115,23 +157,13 @@ export function TocElement({
       >
         {headingList.length > 0 ? (
           headingList.map((item) => (
-            <Button
+            <TocHeadingButton
+              isScroll={isScroll}
+              item={item}
               key={item.key}
-              variant="ghost"
-              className={headingItemVariants({
-                level: indentLevels[item.level - minLevel] ?? 1,
-              })}
-              onClick={(event) => {
-                event.preventDefault();
-                navigateToHeading(editor, item.key, {
-                  flashClassName: 'rounded-md bg-highlight/30',
-                  scroll: isScroll,
-                  topOffset,
-                });
-              }}
-            >
-              {item.title}
-            </Button>
+              level={indentLevels[item.level - minLevel] ?? 1}
+              topOffset={topOffset}
+            />
           ))
         ) : (
           <div className="text-sm text-muted-foreground">
@@ -145,7 +177,7 @@ export function TocElement({
 }
 
 const sidebarItemVariants = cva(
-  'block h-auto w-full truncate rounded-md px-2 py-1 text-start text-xs leading-5',
+  'flex h-auto w-full items-baseline justify-between gap-2 rounded-md px-2 py-1 text-start text-xs leading-5',
   {
     variants: {
       active: {
@@ -163,6 +195,48 @@ const sidebarItemVariants = cva(
 
 const sidebarDepths = [0, 1, 2] as const;
 const tickWidths = ['14px', '10px', '7px'] as const;
+
+function TocSidebarItem({
+  active,
+  depth,
+  item,
+  topOffset,
+}: {
+  active: boolean;
+  depth: (typeof sidebarDepths)[number];
+  item: Heading;
+  topOffset: number;
+}) {
+  const editor = useEditor();
+  const pageLocation = useTocHeadingPage(item.key);
+  const pageNumber = pageLocation?.displayPageNumber ?? null;
+
+  return (
+    <Button
+      aria-current={active ? 'location' : undefined}
+      className={sidebarItemVariants({ active, depth })}
+      onClick={(event) => {
+        event.preventDefault();
+        navigateToHeading(editor, item.key, {
+          flashClassName: 'rounded-md bg-highlight/25',
+          scroll: true,
+          topOffset,
+        });
+      }}
+      variant="ghost"
+    >
+      <span className="min-w-0 truncate">{item.title}</span>
+      {pageNumber !== null && (
+        <span
+          className="shrink-0 text-[11px] font-normal text-muted-foreground tabular-nums"
+          data-slot="toc-page-number"
+        >
+          {pageNumber}
+        </span>
+      )}
+    </Button>
+  );
+}
 
 /**
  * A rail of heading ticks in the editor's left gutter. Hovering or focusing it
@@ -287,31 +361,15 @@ export function TocSidebar({
             )}
           >
             <div className="max-h-96 w-[240px] max-w-[calc(100vw-24px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-md">
-              {headingList.map((item) => {
-                const active = item.key === activeKey;
-
-                return (
-                  <Button
-                    aria-current={active ? 'location' : undefined}
-                    className={sidebarItemVariants({
-                      active,
-                      depth: depthOf(item),
-                    })}
-                    key={item.key}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      navigateToHeading(editor, item.key, {
-                        flashClassName: 'rounded-md bg-highlight/25',
-                        scroll: true,
-                        topOffset,
-                      });
-                    }}
-                    variant="ghost"
-                  >
-                    {item.title}
-                  </Button>
-                );
-              })}
+              {headingList.map((item) => (
+                <TocSidebarItem
+                  active={item.key === activeKey}
+                  depth={depthOf(item)}
+                  item={item}
+                  key={item.key}
+                  topOffset={topOffset}
+                />
+              ))}
             </div>
           </nav>
         </div>

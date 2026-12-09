@@ -1,6 +1,7 @@
 import {
   type Editor,
   type EditorIndex,
+  defineIndex,
   definePluginPoint,
   getPluginContributions,
   getViewPresentation,
@@ -12,9 +13,23 @@ type PagedFlowFootnoteCitation = Readonly<{
   originTextOffset?: number;
 }>;
 
+type PagedFlowFloatHint = Readonly<{
+  clearancePx?: number;
+  estimatedHeight?: number;
+  id: string;
+  placement: 'bottom' | 'top';
+}>;
+
+type PagedFlowMarker = Readonly<{
+  kind: string;
+  value: string;
+}>;
+
 type PagedFlowBlockHint = Readonly<{
+  floats?: readonly PagedFlowFloatHint[];
   footnotes?: readonly PagedFlowFootnoteCitation[];
   layoutDependent?: boolean;
+  markers?: readonly PagedFlowMarker[];
   orphans?: number;
   widows?: number;
 }>;
@@ -23,6 +38,220 @@ export type PagedFlowSnapshot = Readonly<{
   blocks: ReadonlyMap<string, PagedFlowBlockHint>;
   footnoteDefinitionKeys?: ReadonlySet<string>;
 }>;
+
+const EMPTY_PAGED_FLOW: PagedFlowSnapshot = Object.freeze({
+  blocks: new Map<string, PagedFlowBlockHint>(),
+});
+
+const sameStringSet = (
+  left: ReadonlySet<string> | undefined,
+  right: ReadonlySet<string> | undefined
+): boolean => {
+  const leftSize = left?.size ?? 0;
+  const rightSize = right?.size ?? 0;
+
+  if (leftSize !== rightSize) return false;
+  if (leftSize === 0 || !left || !right) return true;
+  for (const key of left) {
+    if (!right.has(key)) return false;
+  }
+
+  return true;
+};
+
+const samePagedFlowBlockHint = (
+  left: PagedFlowBlockHint,
+  right: PagedFlowBlockHint | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!right) return false;
+  if (
+    Boolean(left.layoutDependent) !== Boolean(right.layoutDependent) ||
+    left.orphans !== right.orphans ||
+    left.widows !== right.widows
+  ) {
+    return false;
+  }
+  const lf = left.footnotes;
+  const rf = right.footnotes;
+
+  if ((lf?.length ?? 0) !== (rf?.length ?? 0)) return false;
+  if (lf && rf) {
+    for (let i = 0; i < lf.length; i += 1) {
+      if (
+        lf[i].definitionKey !== rf[i].definitionKey ||
+        lf[i].id !== rf[i].id ||
+        lf[i].originTextOffset !== rf[i].originTextOffset
+      ) {
+        return false;
+      }
+    }
+  }
+  const lfl = left.floats;
+  const rfl = right.floats;
+
+  if ((lfl?.length ?? 0) !== (rfl?.length ?? 0)) return false;
+  if (lfl && rfl) {
+    for (let i = 0; i < lfl.length; i += 1) {
+      if (
+        lfl[i].id !== rfl[i].id ||
+        lfl[i].placement !== rfl[i].placement ||
+        lfl[i].estimatedHeight !== rfl[i].estimatedHeight ||
+        lfl[i].clearancePx !== rfl[i].clearancePx
+      ) {
+        return false;
+      }
+    }
+  }
+  const lm = left.markers;
+  const rm = right.markers;
+
+  if ((lm?.length ?? 0) !== (rm?.length ?? 0)) return false;
+  if (lm && rm) {
+    for (let i = 0; i < lm.length; i += 1) {
+      if (lm[i].kind !== rm[i].kind || lm[i].value !== rm[i].value) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
+const samePagedFlowSnapshot = (
+  prev: PagedFlowSnapshot,
+  next: PagedFlowSnapshot
+): boolean => {
+  if (prev === next) return true;
+  if (
+    !sameStringSet(prev.footnoteDefinitionKeys, next.footnoteDefinitionKeys)
+  ) {
+    return false;
+  }
+  if (prev.blocks.size !== next.blocks.size) return false;
+  for (const [key, prevHint] of prev.blocks) {
+    if (!samePagedFlowBlockHint(prevHint, next.blocks.get(key))) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const mergePagedFlowHints = (
+  existing: PagedFlowBlockHint,
+  incoming: PagedFlowBlockHint
+): PagedFlowBlockHint => {
+  let { footnotes } = existing;
+
+  if (incoming.footnotes && incoming.footnotes.length > 0) {
+    if (!footnotes || footnotes.length === 0) {
+      ({ footnotes } = incoming);
+    } else {
+      const seen = new Set(footnotes.map((entry) => entry.definitionKey));
+      const merged = [...footnotes];
+
+      for (const entry of incoming.footnotes) {
+        if (!seen.has(entry.definitionKey)) {
+          seen.add(entry.definitionKey);
+          merged.push(entry);
+        }
+      }
+      footnotes = Object.freeze(merged);
+    }
+  }
+
+  const floats =
+    existing.floats && incoming.floats
+      ? Object.freeze([...existing.floats, ...incoming.floats])
+      : (incoming.floats ?? existing.floats);
+  const markers =
+    existing.markers && incoming.markers
+      ? Object.freeze([...existing.markers, ...incoming.markers])
+      : (incoming.markers ?? existing.markers);
+  const layoutDependent =
+    existing.layoutDependent || incoming.layoutDependent ? true : undefined;
+  const orphans = incoming.orphans ?? existing.orphans;
+  const widows = incoming.widows ?? existing.widows;
+
+  return Object.freeze({
+    ...(floats !== undefined ? { floats } : {}),
+    ...(footnotes !== undefined ? { footnotes } : {}),
+    ...(layoutDependent !== undefined ? { layoutDependent } : {}),
+    ...(markers !== undefined ? { markers } : {}),
+    ...(orphans !== undefined ? { orphans } : {}),
+    ...(widows !== undefined ? { widows } : {}),
+  });
+};
+
+type ComposedFlowTrie = {
+  children: WeakMap<EditorIndex<PagedFlowSnapshot>, ComposedFlowTrie>;
+  index?: EditorIndex<PagedFlowSnapshot>;
+};
+
+const COMPOSED_FLOW_TRIE: ComposedFlowTrie = { children: new WeakMap() };
+
+const getComposedPaginationFlow = (
+  sources: ReadonlyArray<EditorIndex<PagedFlowSnapshot>>
+): EditorIndex<PagedFlowSnapshot> => {
+  let node = COMPOSED_FLOW_TRIE;
+
+  for (const source of sources) {
+    let next = node.children.get(source);
+
+    if (!next) {
+      next = { children: new WeakMap() };
+      node.children.set(source, next);
+    }
+    node = next;
+  }
+
+  if (node.index) return node.index;
+
+  const frozenSources = sources.slice();
+  const composed = defineIndex<PagedFlowSnapshot>('pagination.flow.composed', {
+    compute: (ctx): PagedFlowSnapshot => {
+      const blocks = new Map<string, PagedFlowBlockHint>();
+      let footnoteDefinitionKeys: Set<string> | undefined;
+
+      for (const source of frozenSources) {
+        const snap = ctx.index(source);
+
+        if (
+          snap.footnoteDefinitionKeys &&
+          snap.footnoteDefinitionKeys.size > 0
+        ) {
+          footnoteDefinitionKeys ??= new Set<string>();
+          for (const key of snap.footnoteDefinitionKeys) {
+            footnoteDefinitionKeys.add(key);
+          }
+        }
+        for (const [blockKey, hint] of snap.blocks) {
+          const existing = blocks.get(blockKey);
+
+          blocks.set(
+            blockKey,
+            existing ? mergePagedFlowHints(existing, hint) : hint
+          );
+        }
+      }
+
+      if (blocks.size === 0 && !footnoteDefinitionKeys) {
+        return EMPTY_PAGED_FLOW;
+      }
+
+      return Object.freeze({
+        blocks,
+        ...(footnoteDefinitionKeys ? { footnoteDefinitionKeys } : {}),
+      });
+    },
+    equals: samePagedFlowSnapshot,
+  });
+
+  node.index = composed;
+
+  return composed;
+};
 
 type PagedFootnoteItem = Readonly<{
   continuedFromPrev: boolean;
@@ -60,8 +289,14 @@ export const paginationFootnotesRenderer =
 
 export const resolveContributedPaginationFlow = (
   editor: Editor
-): EditorIndex<PagedFlowSnapshot> | undefined =>
-  getPluginContributions(editor, paginationFlowSource).at(-1);
+): EditorIndex<PagedFlowSnapshot> | undefined => {
+  const sources = getPluginContributions(editor, paginationFlowSource);
+
+  if (sources.length === 0) return undefined;
+  if (sources.length === 1) return sources[0];
+
+  return getComposedPaginationFlow(sources);
+};
 
 export const resolveContributedFootnotesRenderer = (
   editor: Editor

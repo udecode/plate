@@ -24,6 +24,9 @@
       "path": "./core.json"
     },
     {
+      "path": "./pagination.json"
+    },
+    {
       "path": "./standard-basic-nodes.json"
     }
   ]

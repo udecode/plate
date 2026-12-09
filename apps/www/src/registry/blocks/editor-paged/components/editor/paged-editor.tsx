@@ -93,6 +93,7 @@ import {
 } from '@/registry/components/editor/page-setup-dialog';
 import { TableKit } from '@/registry/components/editor/table';
 import { TableToolbarButton } from '@/registry/components/editor/table-toolbar-button';
+import { TocKit } from '@/registry/components/editor/toc';
 import { ToolbarGroup } from '@/registry/components/editor/toolbar';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { TurnIntoToolbarButton } from '@/registry/components/editor/turn-into-toolbar-button';
@@ -119,6 +120,7 @@ const PagedEditorKit = [
   ...ListKit,
   ...LinkKit,
   ...TableKit,
+  ...TocKit,
   ...FieldKit,
   ...PageChromeKit,
   ...ExitBreakKit,

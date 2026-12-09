@@ -73,6 +73,7 @@ export const pagedEditorValue: EditorDocumentValue = {
       text('Prepared for Engineering Leadership · ', { italic: true }),
       text('Q4 Operating Baseline', { bold: true })
     ),
+    { children: [text('')], type: 'toc' },
     h('1. Executive Summary', 2, { keepWithNext: true }),
     p(
       text(

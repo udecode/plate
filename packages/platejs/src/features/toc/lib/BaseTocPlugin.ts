@@ -17,10 +17,15 @@ import {
 } from '../../../core';
 import { insertVoidBlockAndLandCaret } from '../../../internal/plugin/blockInsertion';
 import { getCompiledPlatePlugin } from '../../../internal/plugin/compilePlateModel';
+import { paginationFlowSource } from '../../../internal/plugin/pagedFootnotes.internal';
 import type {
   BlockInsertOptions,
   BlockUpsertOptions,
 } from '../../../lib/editor/pluginRuntimeTypes';
+import type {
+  LayoutIntrospector,
+  PageBlockLocation,
+} from '../../../pagination';
 import { BaseHeadingPlugin, type HeadingLevel } from '../../basic-nodes';
 
 const isTocHeadingLevel = (value: unknown): value is HeadingLevel =>
@@ -108,7 +113,115 @@ const readDetachedTocHeadings = ({
 export type Heading = {
   key: NodeKey;
   level: HeadingLevel;
+  /** Resolved 1-based display page number when pagination layout metadata is present. */
+  pageNumber?: number;
   title: string;
+};
+
+/** Model-only pagination flow hint emitted by `tocPageFlowIndex` for TOC blocks. */
+export type TocPageFlowBlockHint = Readonly<{
+  layoutDependent: true;
+}>;
+
+/** Snapshot produced by `tocPageFlowIndex`, structurally compatible with `PageFlowSnapshot`. */
+export type TocPageFlowSnapshot = Readonly<{
+  blocks: ReadonlyMap<string, TocPageFlowBlockHint>;
+}>;
+
+const TOC_LAYOUT_DEPENDENT_HINT: TocPageFlowBlockHint = Object.freeze({
+  layoutDependent: true,
+});
+
+const EMPTY_TOC_PAGE_FLOW: TocPageFlowSnapshot = Object.freeze({
+  blocks: new Map<string, TocPageFlowBlockHint>(),
+});
+
+const sameTocPageFlow = (
+  prev: TocPageFlowSnapshot,
+  next: TocPageFlowSnapshot
+): boolean => {
+  if (prev === next) return true;
+  if (prev.blocks.size !== next.blocks.size) return false;
+  for (const key of prev.blocks.keys()) {
+    if (!next.blocks.has(key)) return false;
+  }
+
+  return true;
+};
+
+/**
+ * Reactive flow index marking top-level blocks containing a `toc` element as
+ * `layoutDependent` so pagination bypasses stale intrinsic frame caches while
+ * live TOC page numbers converge.
+ */
+export const tocPageFlowIndex = defineIndex<TocPageFlowSnapshot>(
+  'toc.pageFlow',
+  {
+    compute: (ctx): TocPageFlowSnapshot => {
+      const tocType = ctx.schema.elementType(PLUGINS.toc);
+
+      if (!tocType) return EMPTY_TOC_PAGE_FLOW;
+
+      const children = ctx.nodes.children();
+      const blocks = new Map<string, TocPageFlowBlockHint>();
+
+      for (const entry of ctx.nodes.byType(tocType, { paths: true })) {
+        const topIndex = entry.path[0];
+        const topNode = topIndex !== undefined ? children[topIndex] : undefined;
+
+        if (!topNode) continue;
+        const blockKey = ctx.key(topNode);
+
+        if (blockKey) {
+          blocks.set(blockKey, TOC_LAYOUT_DEPENDENT_HINT);
+        }
+      }
+
+      if (blocks.size === 0) return EMPTY_TOC_PAGE_FLOW;
+
+      return Object.freeze({ blocks });
+    },
+    equals: sameTocPageFlow,
+  }
+);
+
+const resolveTocHeadingBlockKey = (
+  state: EditorStateView,
+  key: NodeKey
+): NodeKey | null => {
+  const entry = state.nodes.get(key);
+
+  if (!entry) return null;
+
+  const [, path] = entry;
+
+  if (path.length === 1) return key;
+
+  const topIndex = path[0];
+
+  return topIndex !== undefined ? state.key([topIndex]) : null;
+};
+
+const readTocHeadingPage = ({
+  introspector,
+  key,
+  state,
+}: Readonly<{
+  introspector?: LayoutIntrospector | null;
+  key: NodeKey;
+  state: EditorStateView;
+}>): PageBlockLocation | null => {
+  if (!introspector) return null;
+
+  const direct = introspector.getPageOfBlock(key);
+
+  if (direct) return direct;
+
+  const blockKey = resolveTocHeadingBlockKey(state, key);
+
+  return blockKey && blockKey !== key
+    ? introspector.getPageOfBlock(blockKey)
+    : null;
 };
 
 const sameHeadings = (
@@ -192,20 +305,43 @@ const readContentText = (node: Descendant, state: EditorStateView): string => {
 /**
  * Lists every titled content heading in `state`, in document order, at the
  * level the installed `BaseHeadingPlugin` reads. Skips non-content subtrees,
- * inline void text, and whitespace-only titles. A read override filters this
- * list to change which headings a table of contents shows. `editor`'s heading
- * plugin reads each level, so pass the `editor` and `state` of one read.
+ * inline void text, and whitespace-only titles. When `introspector` is supplied,
+ * resolves each heading's `pageNumber` via `introspector.getPageOfBlock`
+ * (including headings nested inside container blocks). A read override filters
+ * this list to change which headings a table of contents shows. `editor`'s
+ * heading plugin reads each level, so pass the `editor` and `state` of one read.
  */
 export const readTocHeadings = ({
   editor,
+  introspector,
   state,
-}: Readonly<{ editor: Editor; state: EditorStateView }>): Heading[] => {
+}: Readonly<{
+  editor: Editor;
+  introspector?: LayoutIntrospector | null;
+  state: EditorStateView;
+}>): Heading[] => {
   const compiledHeading = getCompiledPlatePlugin(editor, BaseHeadingPlugin);
 
   if (!compiledHeading) return [];
 
+  const attachPage = (heading: Heading): Heading => {
+    if (!introspector) return heading;
+
+    const pageNumber = readTocHeadingPage({
+      introspector,
+      key: heading.key,
+      state,
+    })?.displayPageNumber;
+
+    return pageNumber !== null && pageNumber !== undefined
+      ? { ...heading, pageNumber }
+      : heading;
+  };
+
   if (compiledHeading.read === BaseHeadingPlugin.read) {
-    return state.index(tocHeadingsIndex).map((heading) => ({ ...heading }));
+    return state
+      .index(tocHeadingsIndex)
+      .map((heading) => attachPage({ ...heading }));
   }
 
   const heading = editor.plugin(BaseHeadingPlugin);
@@ -222,7 +358,7 @@ export const readTocHeadings = ({
         const title = readContentText(node, state).trim();
 
         if (title) {
-          headings.push({ key: state.key(node), level, title });
+          headings.push(attachPage({ key: state.key(node), level, title }));
         }
       }
 
@@ -237,10 +373,32 @@ export const readTocHeadings = ({
   return headings;
 };
 
-/** Headless table of contents plugin owning the void `toc` block, `read.headings()`, and HTML, Markdown, and DOCX format mappings. */
+/** Headless table of contents plugin owning the void `toc` block, `read.headings()`, `read.pageOfHeading()`, and HTML, Markdown, and DOCX format mappings. */
 export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
-  read: ({ editor, state }) => ({
-    headings: () => readTocHeadings({ editor, state }),
+  initialState: {
+    layoutIntrospector: null as LayoutIntrospector | null,
+  },
+  read: ({ editor, state, store }) => ({
+    blockKey: (key: NodeKey): NodeKey | null =>
+      resolveTocHeadingBlockKey(state, key),
+    headings: () =>
+      readTocHeadings({
+        editor,
+        introspector: store.get('layoutIntrospector'),
+        state,
+      }),
+    pageOfHeading: (
+      key: NodeKey,
+      introspector?: LayoutIntrospector | null
+    ): PageBlockLocation | null =>
+      readTocHeadingPage({
+        introspector:
+          introspector === undefined
+            ? store.get('layoutIntrospector')
+            : introspector,
+        key,
+        state,
+      }),
   }),
   render: { readsDocument: true },
   schema: {
@@ -281,6 +439,7 @@ export const BaseTocPlugin = definePlugin(PLUGINS.toc, {
     ),
   }),
 }).extend(({ defineFormats, schema: { type } }) => ({
+  contributions: [paginationFlowSource.of(tocPageFlowIndex)],
   formats: defineFormats({
     docx: {
       decode: ({ node }) =>

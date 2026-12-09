@@ -21,6 +21,12 @@
   "include": ["../src/react/features/toc/**/*"],
   "references": [
     {
+      "path": "./core.json"
+    },
+    {
+      "path": "./pagination-react.json"
+    },
+    {
       "path": "./react-core.json"
     },
     {
