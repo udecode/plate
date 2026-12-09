@@ -14,7 +14,10 @@ import {
   type TelemetryWorkSnapshot,
 } from './types';
 
+/** Default power-of-two span capacity for `createTelemetrySink`. */
 export const DEFAULT_TELEMETRY_CAPACITY = 4096;
+
+/** Maximum allowed power-of-two span capacity for `createTelemetrySink`. */
 export const MAX_TELEMETRY_CAPACITY = 1_048_576;
 const MAX_SYNC_SPAN_DEPTH = 64;
 const MAX_PROFILE_DETAIL_LABELS = 2048;

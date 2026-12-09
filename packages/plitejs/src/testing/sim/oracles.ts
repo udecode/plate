@@ -359,6 +359,7 @@ export const checkExistenceNonInterference = (
   });
 };
 
+/** Paired absent/present (and optional variant) observations for one restricted observer. */
 export type ExistenceNonInterferenceObservation = Readonly<{
   absent: unknown;
   observerId: string;
@@ -366,6 +367,7 @@ export type ExistenceNonInterferenceObservation = Readonly<{
   variants?: Readonly<Record<string, unknown>>;
 }>;
 
+/** Configuration options for `existenceNonInterferenceOracle`. */
 export type ExistenceNonInterferenceOracleOptions<TWorld> = Readonly<{
   canaries?: (world: TWorld, observerId: string) => readonly string[];
   /** Check after every step as well as final quiescence (default `true` to catch transient leaks). */
@@ -480,12 +482,14 @@ export type WorkBudgetSpec = Partial<
   Readonly<Record<TelemetryWorkCounterName, number>>
 >;
 
+/** Single counter limit exceeded during `checkWorkBudget`. */
 export type WorkBudgetViolation = Readonly<{
   actual: number;
   counter: TelemetryWorkCounterName;
   limit: number;
 }>;
 
+/** Result returned by `checkWorkBudget`. */
 export type WorkBudgetCheckResult = Readonly<{
   ok: boolean;
   violations: readonly WorkBudgetViolation[];
@@ -547,6 +551,7 @@ const subtractWorkSnapshots = (
   };
 };
 
+/** Return value, sink, and deterministic work delta captured by `measureTelemetryWork`. */
 export type MeasureTelemetryWorkResult<T> = Readonly<{
   result: T;
   sink: TelemetrySink;
@@ -574,6 +579,7 @@ export const measureTelemetryWork = <T>(
   });
 };
 
+/** Configuration options for `workBudgetOracle`. */
 export type WorkBudgetOracleOptions<TWorld> = Readonly<{
   name?: string;
   /** Per-step deterministic work budget (measured strictly across `scenario.apply`). */

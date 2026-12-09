@@ -1,3 +1,4 @@
+/** Subsystem domain owning a recorded telemetry span. */
 export type TelemetryDomain =
   | 'calc'
   | 'commit'
@@ -9,6 +10,7 @@ export type TelemetryDomain =
   | 'search'
   | 'sync';
 
+/** Outcome recorded when a telemetry span completes. */
 export type TelemetrySpanStatus = 'error' | 'ok';
 
 /** Numeric operation IDs for zero-allocation hot-path span recording. */
@@ -38,6 +40,7 @@ export const TelemetryOp = Object.freeze({
   SyncSettle: 50,
 } as const);
 
+/** Numeric identifier union for all built-in `TelemetryOp` values. */
 export type TelemetryOpId = (typeof TelemetryOp)[keyof typeof TelemetryOp];
 
 const OP_METADATA: Readonly<
@@ -137,9 +140,11 @@ const OP_METADATA: Readonly<
   }),
 });
 
+/** Return the `TelemetryDomain` associated with a numeric `TelemetryOpId`. */
 export const telemetryDomainOfOp = (op: TelemetryOpId): TelemetryDomain =>
   OP_METADATA[op]?.domain ?? 'core';
 
+/** Return the canonical dot-delimited name for a numeric `TelemetryOpId`. */
 export const telemetryOpName = (op: TelemetryOpId): string =>
   OP_METADATA[op]?.name ?? `op.${op}`;
 
@@ -179,6 +184,7 @@ export const TELEMETRY_WORK_COUNTER_NAMES = Object.freeze([
   'memoryEvictedBytes',
 ] as const);
 
+/** Name of any curated deterministic work counter tracked by a `TelemetrySink`. */
 export type TelemetryWorkCounterName =
   (typeof TELEMETRY_WORK_COUNTER_NAMES)[number];
 
@@ -192,6 +198,7 @@ export const TELEMETRY_WORK_COUNTER_INDEX: Readonly<
 
 export const TELEMETRY_WORK_COUNTER_COUNT = TELEMETRY_WORK_COUNTER_NAMES.length;
 
+/** Frozen mapping from every `TelemetryWorkCounterName` to its recorded count. */
 export type TelemetryWorkSnapshot = Readonly<
   Record<TelemetryWorkCounterName, number>
 >;
@@ -222,6 +229,7 @@ export type TelemetrySnapshot = Readonly<{
   work: TelemetryWorkSnapshot;
 }>;
 
+/** Configuration options for `createTelemetrySink`. */
 export type CreateTelemetrySinkOptions = Readonly<{
   /** Power-of-two ring capacity in completed span slots (default `4096`). */
   capacity?: number;
@@ -276,6 +284,7 @@ export type OtelTracerLike = Readonly<{
   ) => OtelSpanLike;
 }>;
 
+/** Configuration options for `exportTelemetryToOtel`. */
 export type ExportTelemetryToOtelOptions = Readonly<{
   /** Span name prefix (default `'editor'`). */
   namePrefix?: string;
@@ -285,6 +294,7 @@ export type ExportTelemetryToOtelOptions = Readonly<{
   timeOriginMs?: number;
 }>;
 
+/** Cursor and count summary returned by `exportTelemetryToOtel`. */
 export type ExportTelemetryToOtelResult = Readonly<{
   exported: number;
   lastSpanId: number;
@@ -301,6 +311,7 @@ export type MemoryPressureState = 'critical' | 'fair' | 'nominal' | 'serious';
  */
 export type MemoryTier = 0 | 1 | 2;
 
+/** Pressure state and trigger reason passed to `MemoryPool.evictBytes`. */
 export type MemoryPoolEvictionContext = Readonly<{
   pressure: MemoryPressureState;
   reason: 'budget' | 'external-pressure' | 'manual';
@@ -318,6 +329,7 @@ export type MemoryPool = Readonly<{
   usedBytes: () => number;
 }>;
 
+/** Per-pool memory accounting entry inside `MemoryGovernorSnapshot`. */
 export type MemoryGovernorPoolSnapshot = Readonly<{
   evictableBytes: number;
   id: string;
@@ -326,6 +338,7 @@ export type MemoryGovernorPoolSnapshot = Readonly<{
   usedBytes: number;
 }>;
 
+/** Aggregate memory usage, pressure, and pool breakdown from `MemoryPressureGovernor.snapshot()`. */
 export type MemoryGovernorSnapshot = Readonly<{
   evictableBytes: number;
   externalPressure: MemoryPressureState;
@@ -338,6 +351,7 @@ export type MemoryGovernorSnapshot = Readonly<{
   usedBytes: number;
 }>;
 
+/** Configuration options for `createMemoryPressureGovernor`. */
 export type CreateMemoryGovernorOptions = Readonly<{
   /** Target total RAM ceiling in bytes across all governed pools. */
   maxBytes: number;
