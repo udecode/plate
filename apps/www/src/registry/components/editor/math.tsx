@@ -21,6 +21,7 @@ import {
   useEditor,
   useEditorReadOnly,
   useElement,
+  useForeignSurface,
 } from 'platejs/react';
 import * as React from 'react';
 import TextareaAutosize, {
@@ -318,6 +319,15 @@ function useEquationPopover({
   const plugin = isInline ? InlineEquationPlugin : EquationPlugin;
   const element = useElement(plugin);
   const key = editor.key(element);
+  const {
+    attach: surfaceAttach,
+    exit: exitSurface,
+    surfaceProps,
+  } = useForeignSurface({
+    at: element,
+    exitOnEscape: open ? false : isInline ? 'forward' : 'block',
+    undo: { focusPolicy: 'restore-root', mode: 'host' },
+  });
   const [state, setState] = React.useState({
     open,
     source: element.latex,
@@ -361,20 +371,16 @@ function useEquationPopover({
   };
 
   const close = (commit: boolean, direction: 'after' | 'before' = 'after') => {
-    const current = editor.read.nodes.get(key);
     settledRef.current = true;
     setOpen(false);
     // Move the selection before saving: undoing the save restores the
     // selection from before it, and a caret inside an inline equation would
     // reopen its input.
-    if (isInline) {
-      const point = editor.read.points[direction](element);
-      if (point) editor.update.selection.set(point);
-    } else if (current) {
-      editor.update.selection.setNodes([current[1]]);
-    }
+    const exited = exitSurface(
+      isInline ? (direction === 'before' ? 'backward' : 'forward') : 'block'
+    );
     if (commit) save();
-    editor.api.dom.focus();
+    if (!exited) editor.api.dom.focus();
   };
 
   // Arrow keys leave toward the visual edge, so right-to-left text swaps sides.
@@ -428,6 +434,8 @@ function useEquationPopover({
     remove,
     setDraft: (value: string) =>
       setState({ open, source: element.latex, value }),
+    surfaceAttach,
+    surfaceProps,
   };
 }
 
@@ -442,9 +450,18 @@ export function EquationElement(
   const [open, setOpen] = React.useState(() =>
     isTextSelectedOnMount(editor, element)
   );
-  const popover = useEquationPopover({ isInline: false, open, setOpen });
+  const {
+    close,
+    draft,
+    leave,
+    onOpenChange,
+    remove,
+    setDraft,
+    surfaceAttach,
+    surfaceProps,
+  } = useEquationPopover({ isInline: false, open, setOpen });
   const katexRef = React.useRef<HTMLSpanElement | null>(null);
-  const latex = open ? popover.draft : element.latex;
+  const latex = open ? draft : element.latex;
   const openRef = React.useRef(open);
   const readOnlyRef = React.useRef(readOnly);
 
@@ -469,13 +486,11 @@ export function EquationElement(
 
   return (
     <EditorElement className="group/selected my-1" {...props}>
-      <FloatingPopover
-        open={open}
-        onOpenChange={popover.onOpenChange}
-        modal={false}
-      >
+      <FloatingPopover open={open} onOpenChange={onOpenChange} modal={false}>
         <FloatingPopoverTrigger>
           <button
+            {...surfaceProps}
+            ref={surfaceAttach}
             aria-label={
               element.latex.length > 0 ? 'Edit equation' : 'Add equation'
             }
@@ -483,7 +498,6 @@ export function EquationElement(
               'group flex w-full cursor-pointer select-none items-center justify-center rounded-sm hover:bg-editor-primary/10 group-data-[editor-selection-mode~=text]/selected:bg-editor-primary/10',
               latex.length === 0 ? 'bg-muted p-3 pe-9' : 'px-2 py-1'
             )}
-            contentEditable={false}
             type="button"
           >
             {latex.length > 0 ? (
@@ -499,16 +513,16 @@ export function EquationElement(
         </FloatingPopoverTrigger>
 
         <EquationPopoverContent
-          draft={popover.draft}
+          draft={draft}
           isInline={false}
           open={open}
           placeholder={
             'f(x) = \\begin{cases}\n  x^2, &\\quad x > 0 \\\\\n  0, &\\quad x = 0 \\\\\n  -x^2, &\\quad x < 0\n\\end{cases}'
           }
-          setDraft={popover.setDraft}
-          onClose={popover.close}
-          onLeave={popover.leave}
-          onRemove={popover.remove}
+          setDraft={setDraft}
+          onClose={close}
+          onLeave={leave}
+          onRemove={remove}
         />
       </FloatingPopover>
 
@@ -528,8 +542,17 @@ export function InlineEquationElement(
     isTextSelectedOnMount(editor, element, true)
   );
   const openAtPointerDownRef = React.useRef(false);
-  const popover = useEquationPopover({ isInline: true, open, setOpen });
-  const latex = open ? popover.draft : element.latex;
+  const {
+    close,
+    draft,
+    leave,
+    onOpenChange,
+    remove,
+    setDraft,
+    surfaceAttach,
+    surfaceProps,
+  } = useEquationPopover({ isInline: true, open, setOpen });
+  const latex = open ? draft : element.latex;
 
   useEquation({ katexRef, latex, options: INLINE_KATEX_OPTIONS });
 
@@ -553,13 +576,11 @@ export function InlineEquationElement(
       attributes={{ ...props.attributes, contentEditable: false }}
       className="group/selected mx-1 inline-block rounded-sm select-none"
     >
-      <FloatingPopover
-        open={open}
-        onOpenChange={popover.onOpenChange}
-        modal={false}
-      >
+      <FloatingPopover open={open} onOpenChange={onOpenChange} modal={false}>
         <FloatingPopoverTrigger>
           <button
+            {...surfaceProps}
+            ref={surfaceAttach}
             aria-label={
               element.latex.length > 0 ? 'Edit equation' : 'Add equation'
             }
@@ -571,7 +592,6 @@ export function InlineEquationElement(
               latex.length === 0 &&
                 'text-muted-foreground after:bg-muted-foreground/10'
             )}
-            contentEditable={false}
             draggable={!readOnly && !open}
             onClick={(event) => {
               if (event.detail === 0 || openAtPointerDownRef.current) return;
@@ -606,13 +626,13 @@ export function InlineEquationElement(
 
         <EquationPopoverContent
           className="my-auto"
-          draft={popover.draft}
+          draft={draft}
           open={open}
           placeholder="E = mc^2"
-          setDraft={popover.setDraft}
-          onClose={popover.close}
-          onLeave={popover.leave}
-          onRemove={popover.remove}
+          setDraft={setDraft}
+          onClose={close}
+          onLeave={leave}
+          onRemove={remove}
           isInline
         />
       </FloatingPopover>
@@ -678,7 +698,6 @@ function EquationPopoverContent({
         if (isInline) event.preventDefault();
       }}
       onEscapeKeyDown={(event) => event.preventDefault()}
-      contentEditable={false}
     >
       <div className="flex items-start gap-2">
         <TextareaAutosize

@@ -24,7 +24,9 @@ import { CalloutPlugin } from 'platejs/callout/react';
 import {
   type EditorElementProps,
   EditorElement,
+  useComposedRef,
   useEditorReadOnly,
+  useForeignSurface,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -341,6 +343,16 @@ export function CalloutElement(
   const [addingAction, setAddingAction] = React.useState(false);
   const actionLabelInputRef = React.useRef<HTMLInputElement>(null);
   const { bodyRef, iconRef } = useCalloutFirstLineAlign(element.children[0]);
+  const iconSurface = useForeignSurface({
+    at: element,
+    exitOnEscape: hideAuthorChrome ? false : 'block',
+    onExit: () =>
+      Boolean(iconRef.current?.querySelector('[aria-expanded="true"]')),
+    undo: hideAuthorChrome
+      ? undefined
+      : { focusPolicy: 'preserve', mode: 'host' },
+  });
+  const setIconRef = useComposedRef(iconRef, iconSurface.attach);
   const variant = element.variant
     ? VARIANT_BY_NAME.get(element.variant)
     : undefined;
@@ -362,7 +374,11 @@ export function CalloutElement(
       }}
     >
       <div className="group/callout-row flex w-full items-start gap-[0.625em]">
-        <div ref={iconRef} className={CALLOUT_ICON_SLOT_CLASS}>
+        <div
+          {...iconSurface.surfaceProps}
+          ref={setIconRef}
+          className={CALLOUT_ICON_SLOT_CLASS}
+        >
           <CalloutIconPickerButton
             editor={editor}
             element={element}
@@ -384,21 +400,18 @@ export function CalloutElement(
             {props.children}
           </div>
 
-          {/* Stable non-editable mount boundary so Plite's DOM integrity observer never reverts React action-section mounts. */}
-          <div contentEditable={false}>
-            {(actions.length > 0 || addingAction) && (
-              <CalloutActionsSection
-                actionCtx={actionCtx}
-                actions={actions}
-                addingAction={addingAction}
-                editor={editor}
-                element={element}
-                hideAuthorChrome={hideAuthorChrome}
-                labelInputRef={actionLabelInputRef}
-                setAddingAction={setAddingAction}
-              />
-            )}
-          </div>
+          {(actions.length > 0 || addingAction) && (
+            <CalloutActionsSection
+              actionCtx={actionCtx}
+              actions={actions}
+              addingAction={addingAction}
+              editor={editor}
+              element={element}
+              hideAuthorChrome={hideAuthorChrome}
+              labelInputRef={actionLabelInputRef}
+              setAddingAction={setAddingAction}
+            />
+          )}
         </div>
       </div>
 
@@ -437,7 +450,6 @@ function CalloutIconPickerButton({
       variant="ghost"
       className="size-[1.5em] shrink-0 p-0 text-[1em] leading-none select-none hover:bg-muted-foreground/15 disabled:opacity-100"
       style={{ fontFamily: EMOJI_FONT_FAMILY }}
-      contentEditable={false}
       onClick={
         !mounted && !hideAuthorChrome ? () => setMounted(true) : undefined
       }
@@ -535,6 +547,28 @@ function CalloutActionsSection({
     pendingConfirmRuntime?.status === 'running' ||
     !actionCtx?.onAction
   );
+  const actionsSurface = useForeignSurface({
+    at: element,
+    exitOnEscape: hideAuthorChrome && !pendingConfirmAction ? false : 'block',
+    onExit: () => {
+      if (pendingConfirmAction) {
+        const actionId = pendingConfirmAction.id;
+        setPendingConfirmId(null);
+        restoreActionFocus(actionId);
+        return true;
+      }
+      if (addingAction) {
+        setAddingAction(false);
+        editor.api.dom.focus();
+        return true;
+      }
+      return false;
+    },
+    undo: hideAuthorChrome
+      ? undefined
+      : { focusPolicy: 'preserve', mode: 'host' },
+  });
+  const setSectionRef = useComposedRef(sectionRef, actionsSurface.attach);
 
   const commitActions = (next: readonly CalloutAction[]): boolean => {
     try {
@@ -599,9 +633,9 @@ function CalloutActionsSection({
 
   return (
     <div
-      ref={sectionRef}
+      {...actionsSurface.surfaceProps}
+      ref={setSectionRef}
       className="mt-3 flex flex-col gap-2 outline-none select-none"
-      contentEditable={false}
       data-slot="callout-actions"
       tabIndex={-1}
     >
@@ -827,13 +861,25 @@ function CalloutAppearanceMenu({
 }) {
   const [open, setOpen] = React.useState(false);
   const picked = React.useRef(false);
+  const { attach: attachMenuSurface, surfaceProps: menuSurfaceProps } =
+    useForeignSurface({
+      at: element,
+      exitOnEscape: open ? false : 'block',
+      undo: { focusPolicy: 'preserve', mode: 'host' },
+    });
 
-  if (!open) {
-    return (
-      <div
-        className="absolute end-1.5 top-1.5 opacity-0 transition-opacity select-none group-focus-within/callout:opacity-100 group-hover/callout:opacity-100"
-        contentEditable={false}
-      >
+  return (
+    <div
+      {...menuSurfaceProps}
+      ref={attachMenuSurface}
+      className={cn(
+        'absolute end-1.5 top-1.5 transition-opacity select-none',
+        open
+          ? 'opacity-100'
+          : 'opacity-0 group-focus-within/callout:opacity-100 group-hover/callout:opacity-100'
+      )}
+    >
+      {!open ? (
         <Button
           aria-expanded={false}
           aria-haspopup="menu"
@@ -847,145 +893,138 @@ function CalloutAppearanceMenu({
         >
           <PaletteIcon />
         </Button>
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="absolute end-1.5 top-1.5 opacity-100 transition-opacity select-none"
-      contentEditable={false}
-    >
-      <DropdownMenu
-        open={open}
-        onOpenChange={(next) => {
-          if (next) picked.current = false;
-          setOpen(next);
-        }}
-        modal={false}
-      >
-        <DropdownMenuTrigger>
-          <Button
-            aria-label="Callout appearance"
-            variant="ghost"
-            className="size-6 p-1 text-muted-foreground hover:bg-muted-foreground/15 hover:text-foreground"
-          >
-            <PaletteIcon />
-          </Button>
-        </DropdownMenuTrigger>
-
-        <DropdownMenuContent
-          className="min-w-0"
-          align="end"
-          onFinalFocus={(event) => {
-            if (!picked.current || !editor.read.selection()) return;
-
-            event.preventDefault();
-            editor.api.dom.focus();
+      ) : (
+        <DropdownMenu
+          open={open}
+          onOpenChange={(next) => {
+            if (next) picked.current = false;
+            setOpen(next);
           }}
+          modal={false}
         >
-          <DropdownMenuRadioGroup
-            value={variant?.value ?? 'default'}
-            onValueChange={(value) => {
-              picked.current = true;
-              const next = CALLOUT_VARIANTS.find(
-                (item) => item.value === value
-              );
+          <DropdownMenuTrigger>
+            <Button
+              aria-label="Callout appearance"
+              variant="ghost"
+              className="size-6 p-1 text-muted-foreground hover:bg-muted-foreground/15 hover:text-foreground"
+            >
+              <PaletteIcon />
+            </Button>
+          </DropdownMenuTrigger>
 
-              if (next) {
-                editor.update.nodes.set(
-                  { variant: next.value },
-                  { at: element }
+          <DropdownMenuContent
+            className="min-w-0"
+            align="end"
+            onFinalFocus={(event) => {
+              if (!picked.current || !editor.read.selection()) return;
+
+              event.preventDefault();
+              editor.api.dom.focus();
+            }}
+          >
+            <DropdownMenuRadioGroup
+              value={variant?.value ?? 'default'}
+              onValueChange={(value) => {
+                picked.current = true;
+                const next = CALLOUT_VARIANTS.find(
+                  (item) => item.value === value
                 );
-              } else {
-                editor.update.nodes.unset('variant', { at: element });
-              }
-            }}
-          >
-            <DropdownMenuRadioItem className="min-w-[160px]" value="default">
-              <CircleIcon />
-              Default
-            </DropdownMenuRadioItem>
-            {CALLOUT_VARIANTS.map((item) => (
-              <DropdownMenuRadioItem
-                key={item.value}
-                className="min-w-[160px]"
-                value={item.value}
-              >
-                {item.menuIcon}
-                {item.label}
+
+                if (next) {
+                  editor.update.nodes.set(
+                    { variant: next.value },
+                    { at: element }
+                  );
+                } else {
+                  editor.update.nodes.unset('variant', { at: element });
+                }
+              }}
+            >
+              <DropdownMenuRadioItem className="min-w-[160px]" value="default">
+                <CircleIcon />
+                Default
               </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
+              {CALLOUT_VARIANTS.map((item) => (
+                <DropdownMenuRadioItem
+                  key={item.value}
+                  className="min-w-[160px]"
+                  value={item.value}
+                >
+                  {item.menuIcon}
+                  {item.label}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
 
-          <DropdownMenuSeparator />
-          <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
-            Background
-          </div>
-          <ColorDropdownMenuItems
-            className="px-2 pb-1"
-            color={element.backgroundColor}
-            colors={DEFAULT_BACKGROUND_COLORS}
-            label="Background"
-            updateColor={(backgroundColor) => {
-              picked.current = true;
-              editor.update.nodes.set({ backgroundColor }, { at: element });
-              setOpen(false);
-            }}
-          />
-
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            finalFocus={onFocusActionInput}
-            onSelect={() => {
-              onAddAction();
-              setOpen(false);
-            }}
-          >
-            <PlusIcon />
-            Add workflow action
-          </DropdownMenuItem>
-
-          {(element.icon || element.backgroundColor || actionsCount > 0) && (
             <DropdownMenuSeparator />
-          )}
-          {element.icon && (
-            <DropdownMenuItem
-              onSelect={() => {
+            <div className="px-2 py-1.5 text-xs font-semibold text-muted-foreground select-none">
+              Background
+            </div>
+            <ColorDropdownMenuItems
+              className="px-2 pb-1"
+              color={element.backgroundColor}
+              colors={DEFAULT_BACKGROUND_COLORS}
+              label="Background"
+              updateColor={(backgroundColor) => {
                 picked.current = true;
-                editor.update.nodes.unset('icon', { at: element });
+                editor.update.nodes.set({ backgroundColor }, { at: element });
+                setOpen(false);
+              }}
+            />
+
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              finalFocus={onFocusActionInput}
+              onSelect={() => {
+                onAddAction();
+                setOpen(false);
               }}
             >
-              <RotateCcwIcon />
-              Reset icon
+              <PlusIcon />
+              Add workflow action
             </DropdownMenuItem>
-          )}
-          {element.backgroundColor && (
-            <DropdownMenuItem
-              onSelect={() => {
-                picked.current = true;
-                editor.update.nodes.unset('backgroundColor', {
-                  at: element,
-                });
-              }}
-            >
-              <RotateCcwIcon />
-              Reset background
-            </DropdownMenuItem>
-          )}
-          {actionsCount > 0 && (
-            <DropdownMenuItem
-              onSelect={() => {
-                picked.current = true;
-                editor.update.nodes.unset('actions', { at: element });
-              }}
-            >
-              <Trash2Icon />
-              Clear workflow actions
-            </DropdownMenuItem>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+
+            {(element.icon || element.backgroundColor || actionsCount > 0) && (
+              <DropdownMenuSeparator />
+            )}
+            {element.icon && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  picked.current = true;
+                  editor.update.nodes.unset('icon', { at: element });
+                }}
+              >
+                <RotateCcwIcon />
+                Reset icon
+              </DropdownMenuItem>
+            )}
+            {element.backgroundColor && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  picked.current = true;
+                  editor.update.nodes.unset('backgroundColor', {
+                    at: element,
+                  });
+                }}
+              >
+                <RotateCcwIcon />
+                Reset background
+              </DropdownMenuItem>
+            )}
+            {actionsCount > 0 && (
+              <DropdownMenuItem
+                onSelect={() => {
+                  picked.current = true;
+                  editor.update.nodes.unset('actions', { at: element });
+                }}
+              >
+                <Trash2Icon />
+                Clear workflow actions
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </div>
   );
 }

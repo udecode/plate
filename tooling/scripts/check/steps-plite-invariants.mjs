@@ -600,7 +600,10 @@ export const steps = [
       'packages/plitejs/src/react/components/editable.tsx',
       'packages/plitejs/src/react/editable/interaction-owner.ts',
       'packages/plitejs/src/react/editable/external-text-runtime.ts',
-      'apps/www/src/registry/components/editor/database.tsx'
+      'apps/www/src/registry/components/editor/board.tsx',
+      'apps/www/src/registry/components/editor/callout.tsx',
+      'apps/www/src/registry/components/editor/database.tsx',
+      'apps/www/src/registry/components/editor/math.tsx'
     ),
     key: [],
   },

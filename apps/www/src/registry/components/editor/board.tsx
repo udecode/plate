@@ -54,6 +54,7 @@ import {
   useBoardView,
   useStrokePath,
 } from 'platejs/board/react';
+import { getActiveElement } from 'platejs/dom';
 import { BaseLockPlugin } from 'platejs/lock';
 import type { ImageElement } from 'platejs/media';
 import { ImagePlugin } from 'platejs/media/react';
@@ -61,6 +62,7 @@ import {
   type EditorElementProps,
   useEditor,
   useEditorSelector,
+  useForeignSurface,
   usePath,
 } from 'platejs/react';
 import * as React from 'react';
@@ -618,9 +620,17 @@ export function BoardToolbar() {
     { dependsOn: ['structure', 'properties', 'authored'] }
   );
   const { fit, removeFrame, setTool, zoomIn, zoomOut } = useBoardActions();
+  const { attach: attachSurface, surfaceProps } = useForeignSurface({
+    exitOnEscape: false,
+    undo: { focusPolicy: 'preserve', mode: 'host' },
+  });
 
   return (
-    <Toolbar className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-wrap justify-center gap-y-0.5 rounded-xl border bg-background/95 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]">
+    <Toolbar
+      {...surfaceProps}
+      ref={attachSurface}
+      className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-wrap justify-center gap-y-0.5 rounded-xl border bg-background/95 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]"
+    >
       <BoardToolbarGroup>
         {TOOLS.map(({ icon, key, label, tool: itemTool }) =>
           itemTool === 'geo' ? (
@@ -925,13 +935,26 @@ function BoardStylePanelContent({
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const panel = React.useRef<HTMLDivElement>(null);
   const isOpen = open;
+  const { attach: attachSurface, surfaceProps } = useForeignSurface({
+    exitOnEscape: isOpen ? 'block' : false,
+    onExit: () => {
+      buttonRef.current?.focus();
+      setOpen(false);
+      return true;
+    },
+    onFocusChange: (focused) => {
+      if (!focused) setOpen(false);
+    },
+    undo: { focusPolicy: 'preserve', mode: 'host' },
+  });
   const setRootRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       rootRef.current = node;
+      attachSurface(node);
       if (typeof ref === 'function') ref(node);
       else if (ref) ref.current = node;
     },
-    [ref]
+    [attachSurface, ref]
   );
 
   React.useLayoutEffect(() => {
@@ -986,22 +1009,14 @@ function BoardStylePanelContent({
     return () => {
       observer?.disconnect();
 
-      const rootNode = node.getRootNode();
-      const active =
-        rootNode.nodeType === 11 && 'activeElement' in rootNode
-          ? (rootNode as ShadowRoot).activeElement
-          : node.ownerDocument.activeElement;
+      const active = getActiveElement(node.ownerDocument);
 
       if (!active || !node.contains(active)) return;
 
       queueMicrotask(() => {
         if (!boardHost?.isConnected || node.isConnected) return;
 
-        const nextRoot = boardHost.getRootNode();
-        const after =
-          nextRoot.nodeType === 11 && 'activeElement' in nextRoot
-            ? (nextRoot as ShadowRoot).activeElement
-            : node.ownerDocument.activeElement;
+        const after = getActiveElement(node.ownerDocument);
 
         if (!after || after === node.ownerDocument.body) focus();
       });
@@ -1034,6 +1049,7 @@ function BoardStylePanelContent({
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- [P1 local-invariant] A press anywhere on the panel keeps focus where it is, so a shape being edited keeps its caret, and the narrow-board panel closes on blur or Escape.
     <div
       {...props}
+      {...surfaceProps}
       ref={setRootRef}
       className={cn(
         'absolute top-2 end-2 z-10 flex max-h-[calc(100%-5.5rem)] flex-col items-end gap-1',
@@ -1041,17 +1057,10 @@ function BoardStylePanelContent({
       )}
       aria-label="Styles"
       data-board-dock={dock}
-      data-editor-root-chrome-ignore="true"
       role="group"
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-      }}
       onKeyDown={(event) => {
-        if (event.key !== 'Escape' || !isOpen) return;
-        event.preventDefault();
-        event.stopPropagation();
-        buttonRef.current?.focus();
-        setOpen(false);
+        props.onKeyDown?.(event);
+        surfaceProps.onKeyDown(event);
       }}
       onMouseDown={(event) => event.preventDefault()}
     >
