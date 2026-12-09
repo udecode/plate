@@ -68,13 +68,26 @@ export const RTL_SCRIPT_MATCHER = new RegExp(
 );
 
 export const getTextDirection = (value: string): TextDirection => {
-  for (const character of value) {
-    const mark = MARK_DIRECTIONS[character];
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
 
-    if (mark) return mark;
-    if (!LETTER_MATCHER.test(character)) continue;
-    if (RTL_SCRIPT_MATCHER.test(character)) return 'rtl';
-    if (!SHARED_MODIFIER_MATCHER.test(character)) return 'ltr';
+    if (code < 0x80) {
+      if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+        return 'ltr';
+      }
+      continue;
+    }
+
+    for (const character of value.slice(i)) {
+      const mark = MARK_DIRECTIONS[character];
+
+      if (mark) return mark;
+      if (!LETTER_MATCHER.test(character)) continue;
+      if (RTL_SCRIPT_MATCHER.test(character)) return 'rtl';
+      if (!SHARED_MODIFIER_MATCHER.test(character)) return 'ltr';
+    }
+
+    return 'neutral';
   }
 
   return 'neutral';

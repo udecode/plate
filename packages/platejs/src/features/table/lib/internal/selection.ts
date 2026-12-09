@@ -76,10 +76,23 @@ type TableSelectionViewMetrics = Readonly<{
 }>;
 
 type SelectionViewCacheEntry = Readonly<{
-  key: string;
-  view: TableSelectionView | null;
+  cellTypes: readonly string[];
+  expansion: TableSelectionExpansion;
+  root: string;
+  selection: EditorSelection | null;
+  tableType: string;
   version: number;
+  view: TableSelectionView | null;
 }>;
+
+const sameCellTypes = (a: readonly string[], b: readonly string[]) => {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+};
 
 const selectionViewCache = new WeakMap<
   ReturnType<TableSelectionState['runtime']['snapshot']>,
@@ -232,14 +245,20 @@ export const readTableSelection = (
 ): TableSelectionView | null => {
   const snapshot = state.runtime.snapshot();
   const currentSelection = state.selection.value();
-  const cacheable = !isTransactionState(state);
-  const cacheKey =
-    cacheable && at === undefined
-      ? `${tableType}\u0000${expansion}\u0000${cellTypes.join('\u0000')}\u0000${JSON.stringify(currentSelection)}\u0000${state.view.root() ?? ''}`
-      : null;
-  const cached = cacheKey ? selectionViewCache.get(snapshot) : undefined;
+  const cacheable = !isTransactionState(state) && at === undefined;
+  const rootKey = cacheable ? (state.view.root() ?? '') : '';
+  const cached = cacheable ? selectionViewCache.get(snapshot) : undefined;
 
-  if (cached?.key === cacheKey && cached.version === snapshot.version) {
+  if (
+    cached &&
+    cached.version === snapshot.version &&
+    (cached.selection === currentSelection ||
+      SelectionApi.equals(cached.selection, currentSelection)) &&
+    cached.tableType === tableType &&
+    cached.expansion === expansion &&
+    cached.root === rootKey &&
+    sameCellTypes(cached.cellTypes, cellTypes)
+  ) {
     cacheHitCount += 1;
 
     return cached.view;
@@ -252,10 +271,18 @@ export const readTableSelection = (
     cellTypes.some((cellType) => cellType === node.type);
 
   const publish = (view: TableSelectionView | null) => {
-    if (cacheKey) {
+    if (cacheable) {
       selectionViewCache.set(
         snapshot,
-        Object.freeze({ key: cacheKey, version: snapshot.version, view })
+        Object.freeze({
+          cellTypes,
+          expansion,
+          root: rootKey,
+          selection: currentSelection,
+          tableType,
+          version: snapshot.version,
+          view,
+        })
       );
     }
 

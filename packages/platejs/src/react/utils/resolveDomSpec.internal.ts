@@ -311,7 +311,11 @@ export const createPlateElementDomSpecResolver = ({
             })
           : renderAttrsSource;
 
-      if (renderAttrs && typeof renderAttrs === 'object') {
+      if (
+        renderAttrs &&
+        typeof renderAttrs === 'object' &&
+        hasOwnDefinedEntry(renderAttrs as Record<string, unknown>)
+      ) {
         extraAttributes = extraAttributes
           ? mergeNodeAttributes(
               extraAttributes,

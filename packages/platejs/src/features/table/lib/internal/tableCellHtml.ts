@@ -406,12 +406,19 @@ export const setSpan = (
   }
 };
 
+const EMPTY_TABLE_CELL_HTML_PROPS: Readonly<{
+  colSpan?: number;
+  rowSpan?: number;
+}> = Object.freeze({});
+
 export const getTableCellHtmlProps = (element?: Descendant) => {
-  if (!element || !('children' in element)) return {};
+  if (!element || !('children' in element)) return EMPTY_TABLE_CELL_HTML_PROPS;
 
   const cell = element as TableCellSpan;
   const colSpan = getColSpan(cell);
   const rowSpan = getRowSpan(cell);
+
+  if (colSpan <= 1 && rowSpan <= 1) return EMPTY_TABLE_CELL_HTML_PROPS;
 
   return {
     colSpan: colSpan > 1 ? colSpan : undefined,

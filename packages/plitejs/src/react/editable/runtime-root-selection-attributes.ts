@@ -74,6 +74,14 @@ const setAttr = (el: HTMLElement, name: string, value: string | null) => {
   }
 };
 
+const isPathPrefix = (prefix: readonly number[], target: readonly number[]) => {
+  if (prefix.length > target.length) return false;
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (prefix[i] !== target[i]) return false;
+  }
+  return true;
+};
+
 const stampSelection = (el: HTMLElement, match: SelectionMatch | null) => {
   setAttr(el, ATTR_SELECTED, match ? 'true' : null);
   setAttr(el, ATTR_MODE, match && match !== 'intersects' ? match : null);
@@ -409,25 +417,176 @@ export const useEditableRootSelectionAttributes = ({
         for (let d = 1; d < next.singlePath.length; d += 1) {
           mark(index.keyAt(next.singlePath.slice(0, d)), next.mode);
         }
-      } else {
-        for (const [nodeKey, elements] of EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(
-          owner
-        ) ?? []) {
-          let hasEl = false;
+      } else if (next.nodePaths) {
+        const exactKeys = new Set<NodeKey>();
+        const visitedAncestors = new Set<NodeKey>();
+        const visitedSubtrees = new Set<NodeKey>();
 
-          for (const el of elements) {
-            if (isElementHost(el)) {
-              hasEl = true;
-              break;
+        for (const candidate of next.nodePaths) {
+          const key = index.keyAt(candidate);
+
+          if (key) {
+            exactKeys.add(key);
+            mark(key, next.mode);
+          }
+        }
+
+        const markDescendants = (node: unknown, path: readonly number[]) => {
+          if (!node || typeof node !== 'object' || !('children' in node)) {
+            return;
+          }
+          const { children } = node as { children?: readonly unknown[] };
+
+          if (!Array.isArray(children)) return;
+          for (let i = 0; i < children.length; i += 1) {
+            const child = children[i];
+
+            if (!child || typeof child !== 'object' || !('children' in child)) {
+              continue;
+            }
+            const childPath = [...path, i];
+            const childKey = index.keyAt(childPath);
+
+            if (childKey) {
+              if (visitedSubtrees.has(childKey)) continue;
+              visitedSubtrees.add(childKey);
+              if (!exactKeys.has(childKey)) mark(childKey, 'intersects');
+            }
+            markDescendants(child, childPath);
+          }
+        };
+
+        for (const candidate of next.nodePaths) {
+          for (let d = candidate.length - 1; d >= 1; d -= 1) {
+            const ancKey = index.keyAt(candidate.slice(0, d));
+
+            if (!ancKey || visitedAncestors.has(ancKey)) break;
+            visitedAncestors.add(ancKey);
+            if (!exactKeys.has(ancKey)) mark(ancKey, 'intersects');
+          }
+          markDescendants(getEditorLiveNode(editor, candidate), candidate);
+        }
+      } else {
+        const runtimeMap = EDITOR_TO_RUNTIME_ID_TO_ELEMENTS.get(owner);
+
+        if (runtimeMap && runtimeMap.size > 0) {
+          const ranges = next.ranges ?? [];
+          let useTreeWalk = runtimeMap.size > 256 && ranges.length > 0;
+
+          if (useTreeWalk) {
+            let estimatedBlocks = 0;
+
+            for (const [startPath, endPath] of ranges) {
+              if (startPath.length === 0 || endPath.length === 0) {
+                useTreeWalk = false;
+                break;
+              }
+              estimatedBlocks += Math.max(0, endPath[0] - startPath[0] + 1);
+              if (estimatedBlocks > runtimeMap.size) {
+                useTreeWalk = false;
+                break;
+              }
             }
           }
-          if (!hasEl) continue;
-          const path = index.pathOf(nodeKey);
-          const match = path?.length
-            ? matchPathSelectionMode(next, path)
-            : null;
 
-          if (match) mark(nodeKey, match);
+          if (useTreeWalk) {
+            const markedKeys = new Set<NodeKey>();
+            const markOnce = (nodeKey: NodeKey | null) => {
+              if (!nodeKey || markedKeys.has(nodeKey)) return;
+              markedKeys.add(nodeKey);
+              mark(nodeKey, next.mode);
+            };
+            const walkIntersecting = (
+              children: readonly unknown[],
+              prefix: readonly number[],
+              startPath: Path,
+              endPath: Path
+            ) => {
+              const lo = isPathPrefix(prefix, startPath)
+                ? (startPath[prefix.length] ?? 0)
+                : 0;
+              const hi = isPathPrefix(prefix, endPath)
+                ? Math.min(
+                    endPath[prefix.length] ?? children.length - 1,
+                    children.length - 1
+                  )
+                : children.length - 1;
+
+              for (let i = lo; i <= hi; i += 1) {
+                const child = children[i];
+
+                if (
+                  !child ||
+                  typeof child !== 'object' ||
+                  !('children' in child)
+                ) {
+                  continue;
+                }
+                const childPath = [...prefix, i];
+
+                markOnce(index.keyAt(childPath));
+                const grandChildren = (
+                  child as { children?: readonly unknown[] }
+                ).children;
+
+                if (Array.isArray(grandChildren)) {
+                  walkIntersecting(
+                    grandChildren,
+                    childPath,
+                    startPath,
+                    endPath
+                  );
+                }
+              }
+            };
+
+            for (const [startPath, endPath] of ranges) {
+              for (let i = startPath[0]; i <= endPath[0]; i += 1) {
+                const block = getEditorLiveNode(editor, [i]);
+
+                if (
+                  !block ||
+                  typeof block !== 'object' ||
+                  !('children' in block)
+                ) {
+                  continue;
+                }
+                const blockPath = [i];
+
+                markOnce(index.keyAt(blockPath));
+                const blockChildren = (
+                  block as { children?: readonly unknown[] }
+                ).children;
+
+                if (Array.isArray(blockChildren)) {
+                  walkIntersecting(
+                    blockChildren,
+                    blockPath,
+                    startPath,
+                    endPath
+                  );
+                }
+              }
+            }
+          } else {
+            for (const [nodeKey, elements] of runtimeMap) {
+              let hasEl = false;
+
+              for (const el of elements) {
+                if (isElementHost(el)) {
+                  hasEl = true;
+                  break;
+                }
+              }
+              if (!hasEl) continue;
+              const path = index.pathOf(nodeKey);
+              const match = path?.length
+                ? matchPathSelectionMode(next, path)
+                : null;
+
+              if (match) mark(nodeKey, match);
+            }
+          }
         }
       }
 

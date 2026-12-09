@@ -654,7 +654,7 @@ const observeTablePageSlices = (
     });
   };
 
-  const syncResizeTargets = () => {
+  const syncResizeTargets = (): boolean => {
     const gapTargets: Element[] = [];
 
     for (const node of tbody.children) {
@@ -674,7 +674,7 @@ const observeTablePageSlices = (
         resizeObserver = null;
         observedGapTargets = [];
       }
-      return;
+      return false;
     }
 
     if (!resizeObserver && typeof ResizeObserver !== 'undefined') {
@@ -683,7 +683,7 @@ const observeTablePageSlices = (
       resizeObserver.observe(wrapper);
     }
 
-    if (!resizeObserver) return;
+    if (!resizeObserver) return true;
 
     const sameTargets =
       gapTargets.length === observedGapTargets.length &&
@@ -698,10 +698,15 @@ const observeTablePageSlices = (
       }
       observedGapTargets = gapTargets;
     }
+
+    return true;
   };
 
   const measure = () => {
-    syncResizeTargets();
+    if (!syncResizeTargets()) {
+      onSlices([]);
+      return;
+    }
     const next = measureTablePageSlices(table, wrapper);
 
     if (next === null) {
@@ -3457,6 +3462,11 @@ export function TableRowElement(
   );
 }
 
+const PASSIVE_ROW_DOM_SPEC = Object.freeze({
+  className: ROW_NO_CONTROLS_CLASS,
+  tag: 'tr' as const,
+});
+
 TableRowElement.domSpec = ({
   element,
 }: {
@@ -3464,9 +3474,11 @@ TableRowElement.domSpec = ({
 }) => {
   const rowSize = element.height;
 
+  if (!rowSize) return PASSIVE_ROW_DOM_SPEC;
+
   return {
     className: ROW_NO_CONTROLS_CLASS,
-    style: rowSize ? { '--tableRowMinHeight': `${rowSize}px` } : undefined,
+    style: { '--tableRowMinHeight': `${rowSize}px` },
     tag: 'tr',
   };
 };
@@ -3550,19 +3562,46 @@ export function TableCellElement(
   );
 }
 
+const PASSIVE_CELL_NORMAL_DOM_SPEC = Object.freeze({
+  className: CELL_PASSIVE_NORMAL_CLASS,
+  tag: 'td' as const,
+});
+
+const PASSIVE_CELL_HEADER_DOM_SPEC = Object.freeze({
+  className: CELL_PASSIVE_HEADER_CLASS,
+  tag: 'th' as const,
+});
+
 TableCellElement.domSpec = ({
   element,
 }: {
   element: EditorElementProps<typeof TableCellPlugin>['element'];
 }) => {
   const isHeader = element.header === true;
-  const { backgroundColor, colSpan, rowSpan } = element;
+  const { backgroundColor, borders, colSpan, rowSpan, verticalAlign } = element;
+  const hasColSpan = Boolean(colSpan && colSpan > 1);
+  const hasRowSpan = Boolean(rowSpan && rowSpan > 1);
+
+  if (
+    !backgroundColor &&
+    !verticalAlign &&
+    !borders &&
+    !hasColSpan &&
+    !hasRowSpan
+  ) {
+    return isHeader
+      ? PASSIVE_CELL_HEADER_DOM_SPEC
+      : PASSIVE_CELL_NORMAL_DOM_SPEC;
+  }
 
   return {
-    attrs: {
-      ...(colSpan && colSpan > 1 ? { colSpan } : {}),
-      ...(rowSpan && rowSpan > 1 ? { rowSpan } : {}),
-    },
+    attrs:
+      hasColSpan || hasRowSpan
+        ? {
+            ...(hasColSpan ? { colSpan } : {}),
+            ...(hasRowSpan ? { rowSpan } : {}),
+          }
+        : undefined,
     className: buildPassiveCellClassName(element),
     style: backgroundColor
       ? { '--cellBackground': backgroundColor }
@@ -4077,14 +4116,23 @@ function usePassiveTableDom(
   const subscribe = React.useCallback(
     (onStoreChange: () => void) => {
       if (!tableNodeKey) return () => {};
-      const stopCommit = editor.subscribeCommit(onStoreChange);
+      let observer: MutationObserver | null = null;
+      const syncAndCheck = () => {
+        if (observer && resolvePassiveTableDom(editor, tableNodeKey)) {
+          observer.disconnect();
+          observer = null;
+        }
+        onStoreChange();
+      };
+      const stopCommit = editor.subscribeCommit(syncAndCheck);
       const root = editor.api.dom.root();
-      const observer =
-        root && typeof MutationObserver !== 'undefined'
-          ? new MutationObserver(onStoreChange)
-          : null;
 
-      if (root && observer) {
+      if (
+        root &&
+        typeof MutationObserver !== 'undefined' &&
+        !resolvePassiveTableDom(editor, tableNodeKey)
+      ) {
+        observer = new MutationObserver(syncAndCheck);
         observer.observe(root, { childList: true, subtree: true });
       }
 
@@ -4220,6 +4268,14 @@ export function TableActiveOverlay() {
     if (!root) return undefined;
     const tableApi = editor.plugin(TablePlugin).api;
     const liveTables = root.getElementsByTagName('table');
+    const syncedTableState = new WeakMap<
+      HTMLTableElement,
+      Readonly<{
+        colCount: number;
+        columnWidths: TableElementNode['columnWidths'];
+        defaultTableWidth: number | null;
+      }>
+    >();
 
     const syncTables = () => {
       if (liveTables.length === 0) return;
@@ -4242,6 +4298,21 @@ export function TableActiveOverlay() {
         })?.[0];
 
         if (!element) continue;
+        const firstRow = element.children[0];
+        const colCount =
+          firstRow && ElementApi.isElement(firstRow)
+            ? firstRow.children.length
+            : 0;
+        const prevSynced = syncedTableState.get(tableEl);
+
+        if (
+          prevSynced &&
+          prevSynced.columnWidths === element.columnWidths &&
+          prevSynced.colCount === colCount &&
+          prevSynced.defaultTableWidth === defaultTableWidth
+        ) {
+          continue;
+        }
         const hasStoredWidths = Boolean(
           element.columnWidths?.some(
             (width) => typeof width === 'number' && width > 0
@@ -4258,6 +4329,11 @@ export function TableActiveOverlay() {
           defaultTableWidth === null &&
           !hasExistingColgroup
         ) {
+          syncedTableState.set(tableEl, {
+            colCount,
+            columnWidths: element.columnWidths,
+            defaultTableWidth,
+          });
           continue;
         }
         syncPassiveTableColumnWidths(
@@ -4267,6 +4343,11 @@ export function TableActiveOverlay() {
           tableApi.columnWidths(element),
           defaultTableWidth
         );
+        syncedTableState.set(tableEl, {
+          colCount,
+          columnWidths: element.columnWidths,
+          defaultTableWidth,
+        });
       }
     };
 
