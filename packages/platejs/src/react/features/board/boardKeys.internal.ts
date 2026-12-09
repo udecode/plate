@@ -13,6 +13,7 @@ import type {
   BoardRestackDirection,
   BoardSize,
 } from '../../../features/board/lib';
+import type { BoardStyleSize } from '../../../features/board/lib/boardStyle.internal';
 import { attachBoardConnect } from './boardConnect.internal';
 import type { BoardBox, BoardShapeLayout } from './boardIndex.internal';
 import {
@@ -592,6 +593,15 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
       if (!event.repeat) core.setToolLocked(!core.state().toolLocked);
     } else if (letter && TOOL_KEYS[letter]) {
       core.setTool(TOOL_KEYS[letter]);
+    } else if (
+      (event.key === '[' || event.key === ']') &&
+      core.state().tool === 'pen' &&
+      core.writable()
+    ) {
+      const current = core.penStyle().strokeWidth ?? 'm';
+      const next = stepPenWidth(current, event.key === ']' ? 1 : -1);
+
+      if (next !== current) core.setStyle({ strokeWidth: next });
     } else if (RESTACK_KEYS[event.key]) {
       core.commit({ direction: RESTACK_KEYS[event.key], ids, kind: 'restack' });
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -612,6 +622,19 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     return true;
   };
 
+  const PEN_WIDTH_ORDER: readonly BoardStyleSize[] = ['s', 'm', 'l', 'xl'];
+
+  const stepPenWidth = (
+    current: BoardStyleSize,
+    delta: -1 | 1
+  ): BoardStyleSize =>
+    PEN_WIDTH_ORDER[
+      Math.min(
+        PEN_WIDTH_ORDER.length - 1,
+        Math.max(0, PEN_WIDTH_ORDER.indexOf(current) + delta)
+      )
+    ] ?? current;
+
   const focusKey = (event: KeyboardEvent) => {
     const letter = !event.shiftKey ? boardLetterOf(event) : undefined;
 
@@ -625,6 +648,15 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
       if (!event.repeat) core.setToolLocked(!core.state().toolLocked);
     } else if (letter && TOOL_KEYS[letter]) {
       core.setTool(TOOL_KEYS[letter]);
+    } else if (
+      (event.key === '[' || event.key === ']') &&
+      core.state().tool === 'pen' &&
+      core.writable()
+    ) {
+      const current = core.penStyle().strokeWidth ?? 'm';
+      const next = stepPenWidth(current, event.key === ']' ? 1 : -1);
+
+      if (next !== current) core.setStyle({ strokeWidth: next });
     } else if (
       // WebKit navigates back on Backspace outside an editable element.
       event.key !== 'Backspace' &&

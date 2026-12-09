@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-ink-board-draw-craft",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-ink-board-draw-craft.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Upgrade Ink dock and Board style controls with tactile pen craft",
+  "targets": [
+    {
+      "name": "ink-dock",
+      "files": ["apps/www/src/registry/components/editor/ink-dock.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ink",
+      "files": ["apps/www/src/registry/components/editor/ink.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-ink-dock-upgrade-board-style-controls-00d95dcc",
+      "kind": "behavior",
+      "summary": "Upgrade `InkDock` with lit 3D nibs, collapse-to-disc, quadratic width slider, inline hex/EyeDropper picker, and active-Draw shortcuts; switch `ink` to `InkContent`'s dual-ring cursor; add an opacity slider and subtle tray sheen to `board`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["ink-dock", "ink", "board"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-ink-board-draw-craft",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

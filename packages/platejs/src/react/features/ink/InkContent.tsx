@@ -20,6 +20,7 @@ import {
 } from '../../core';
 import { PlateDOMEditabilityFreezeContext } from '../../internal/plate-context';
 import { registerInkLayerHost } from './inkAnchor.internal';
+import { InkBrushCursor } from './InkBrushCursor.internal';
 import { attachInkCapture } from './inkCapture.internal';
 import {
   clearActiveInkView,
@@ -785,6 +786,7 @@ function InkLayer({
   }, [digitizedMode, hidden, picked, surface]);
 
   const touchAction = fingerDraws ? INK_FINGER_TOUCH_ACTION : INK_TOUCH_ACTION;
+  const layerCursor = activeTool ? 'var(--ink-cursor, crosshair)' : undefined;
   const freezeSelectStyle: React.CSSProperties = activeTool
     ? {
         WebkitTouchCallout: 'none',
@@ -802,7 +804,7 @@ function InkLayer({
       style={{
         ...style,
         ...freezeSelectStyle,
-        cursor: activeTool ? 'var(--ink-cursor, crosshair)' : undefined,
+        cursor: layerCursor,
         inset: 0,
         outline: activeTool ? 'none' : undefined,
         pointerEvents: activeTool ? 'auto' : 'none',
@@ -828,11 +830,12 @@ function InkLayer({
           strokeWidth={1.5}
         />
       </svg>
+      <InkBrushCursor activeTool={activeTool} layer={layer} />
       <div
         data-ink-capture=""
         style={{
           ...freezeSelectStyle,
-          cursor: activeTool ? 'var(--ink-cursor, crosshair)' : undefined,
+          cursor: layerCursor,
           inset: 0,
           pointerEvents: 'inherit',
           position: 'absolute',

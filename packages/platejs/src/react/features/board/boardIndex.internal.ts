@@ -31,14 +31,16 @@ import {
   flooredSizeKeepingRatio,
 } from '../../../features/board/lib/boardRatio.internal';
 import {
-  BOARD_STROKE_REACH,
+  BOARD_STROKE_MAX_REACH,
   type BoardInkPoint,
   boardInkIn,
   boardStrokePath,
   type BoardStrokePath,
   boardStrokePointsOf,
   type BoardStrokePoints,
+  boardStrokeWidthOf,
 } from '../../../features/board/lib/boardStroke.internal';
+import type { BoardStyleSize } from '../../../features/board/lib/boardStyle.internal';
 import type { BoardTypes } from '../../../features/board/lib/boardTypes.internal';
 import { lineSide, segmentGap } from '../../../internal/penStroke.internal';
 import {
@@ -61,6 +63,7 @@ export type BoardShapeLayout = Readonly<{
   key: NodeKey;
   kind: BoardMemberEntry['kind'];
   rank: number;
+  strokeWidth?: BoardStyleSize;
 }>;
 
 export type BoardShapeGrow = 'both' | 'height' | 'none';
@@ -285,7 +288,7 @@ const inkOnBoard = (layout: BoardShapeLayout, ink: BoardStrokePoints) => {
   let drawn = drawnInk.get(layout);
 
   if (!drawn) {
-    drawn = boardInkIn(ink, layout.box);
+    drawn = boardInkIn(ink, layout.box, layout.strokeWidth);
     drawnInk.set(layout, drawn);
   }
 
@@ -353,7 +356,13 @@ const reaches = (layout: BoardShapeLayout, at: BoardPlace, zoom: number) => {
     }
     default: {
       return layout.ink
-        ? onInk(inkOnBoard(layout, layout.ink), at, at, zoom)
+        ? onInk(
+            inkOnBoard(layout, layout.ink),
+            at,
+            at,
+            zoom,
+            layout.strokeWidth
+          )
         : inBox(layout.box, at);
     }
   }
@@ -404,7 +413,10 @@ export const createBoardIndex = ({
   let placements = new Map<string, BoardShapePlacement>();
   const previewPlacements = new WeakMap<BoardBox, BoardShapePlacement>();
   const arrowListeners = new Map<NodeKey, Set<() => void>>();
-  const strokePaths = new WeakMap<BoardStrokePoints, BoardStrokePath>();
+  const strokePaths = new WeakMap<
+    BoardStrokePoints,
+    Readonly<{ path: BoardStrokePath; strokeWidth: BoardStyleSize }>
+  >();
   const measuredSizes = new Map<
     string,
     Readonly<{ height: number; width?: number }>
@@ -635,7 +647,9 @@ export const createBoardIndex = ({
       entry.node.type === previous.node.type &&
       growOf(entry.node, types.note(), types.text()) ===
         growOf(previous.node, types.note(), types.text()) &&
-      (!isStroke(entry) || entry.node.points === previous.node.points) &&
+      (!isStroke(entry) ||
+        (entry.node.points === previous.node.points &&
+          boardStrokeWidthOf(entry) === boardStrokeWidthOf(previous))) &&
       (entry.kind === 'frame' ||
         (previous.kind === 'shape' && previous.frame === entry.frame)) &&
       !!shown &&
@@ -812,6 +826,7 @@ export const createBoardIndex = ({
         stored && previous?.ink && sameInk(previous.ink, stored)
           ? previous.ink
           : stored;
+      const strokeWidth = ink ? boardStrokeWidthOf(entry) : undefined;
       const takesText = takesTextIn(entry.node);
       const keepsRatio = keepsRatioIn(entry.node);
 
@@ -865,6 +880,7 @@ export const createBoardIndex = ({
           previous.takesText === takesText &&
           previous.keepsRatio === keepsRatio &&
           previous.ink === ink &&
+          previous.strokeWidth === strokeWidth &&
           sameBox(previous.box, box)
           ? previous
           : {
@@ -872,7 +888,7 @@ export const createBoardIndex = ({
               takesText,
               id: entry.id,
               keepsRatio,
-              ...(ink ? { ink } : {}),
+              ...(ink ? { ink, strokeWidth } : {}),
               key: entry.key,
               kind: entry.kind,
               rank,
@@ -981,7 +997,13 @@ export const createBoardIndex = ({
       }
       default: {
         if (layout.ink) {
-          return onInk(inkOnBoard(layout, layout.ink), from, to, zoom);
+          return onInk(
+            inkOnBoard(layout, layout.ink),
+            from,
+            to,
+            zoom,
+            layout.strokeWidth
+          );
         }
 
         const target = targets.get(layout.id);
@@ -1199,7 +1221,7 @@ export const createBoardIndex = ({
     shapesAlong: (from: BoardPlace, to: BoardPlace, zoom: number) => {
       // A stroke resized below twice its line's radius draws past its box,
       // by up to that radius.
-      const reach = INK_SLOP_PX / zoom + BOARD_STROKE_REACH;
+      const reach = INK_SLOP_PX / zoom + BOARD_STROKE_MAX_REACH;
       const ids: string[] = [];
 
       for (const key of searchTree({
@@ -1312,15 +1334,21 @@ export const createBoardIndex = ({
       if (!layout || !ink) return undefined;
 
       const { height, width } = layout.box;
-      const drawn = strokePaths.get(ink);
+      const strokeWidth = layout.strokeWidth ?? 'm';
+      const cached = strokePaths.get(ink);
 
-      if (drawn && drawn.height === height && drawn.width === width) {
-        return drawn;
+      if (
+        cached &&
+        cached.strokeWidth === strokeWidth &&
+        cached.path.height === height &&
+        cached.path.width === width
+      ) {
+        return cached.path;
       }
 
-      const next = boardStrokePath(ink, layout.box);
+      const next = boardStrokePath(ink, layout.box, strokeWidth);
 
-      strokePaths.set(ink, next);
+      strokePaths.set(ink, { path: next, strokeWidth });
 
       return next;
     },

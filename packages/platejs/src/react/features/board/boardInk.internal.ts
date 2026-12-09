@@ -3,6 +3,7 @@ import {
   type BoardInkPoint,
   boardStrokeRadius,
 } from '../../../features/board/lib/boardStroke.internal';
+import type { BoardStyleSize } from '../../../features/board/lib/boardStyle.internal';
 import { segmentGap } from '../../../internal/penStroke.internal';
 
 /** How many screen pixels past its line a press still reaches a stroke. */
@@ -17,7 +18,8 @@ export const onInk = (
   ink: readonly BoardInkPoint[],
   from: BoardPlace,
   to: BoardPlace,
-  zoom: number
+  zoom: number,
+  strokeWidth: BoardStyleSize = 'm'
 ) => {
   const slop = INK_SLOP_PX / zoom;
   const minX = Math.min(from.x, to.x);
@@ -27,7 +29,11 @@ export const onInk = (
   let previous: (BoardPlace & { radius: number }) | undefined;
 
   for (const [x, y, pressure] of ink) {
-    const point = { radius: boardStrokeRadius(pressure), x, y };
+    const point = {
+      radius: boardStrokeRadius(pressure, strokeWidth),
+      x,
+      y,
+    };
     const start = previous ?? point;
     const reach = Math.max(point.radius, start.radius) + slop;
 

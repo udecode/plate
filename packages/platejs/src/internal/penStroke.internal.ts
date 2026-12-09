@@ -82,6 +82,12 @@ const POLYGON_SCALE = 100;
 const unscaled = (outline: readonly number[][]) =>
   outline.map(([x, y]) => [x / POLYGON_SCALE, y / POLYGON_SCALE] as const);
 
+export type StrokePolygonShape = Readonly<{
+  flatEnds?: boolean;
+  size: number;
+  thinning: number;
+}>;
+
 /**
  * The outline of a pen line through `points`, `size` wide at half pressure and
  * `thinning` thinner as pressure falls, as an SVG path of straight edges
@@ -89,15 +95,86 @@ const unscaled = (outline: readonly number[][]) =>
  * full-pressure radius, `size * (1 + thinning) / 2`, of the line through them.
  * `last` draws the line's end at its last point, for a finished line.
  */
-export const strokePolygon = (
+const convexCurvedPathOf = (
+  outline: ReadonlyArray<readonly number[]>,
+  maxFillet: number
+) => {
+  const count = outline.length;
+
+  if (count === 0) return '';
+  if (count < 3) return polygonPathOf(outline);
+
+  let twiceArea = 0;
+
+  for (let i = 0; i < count; i++) {
+    const [ax, ay] = outline[i];
+    const [bx, by] = outline[(i + 1) % count];
+
+    twiceArea += ax * by - bx * ay;
+  }
+
+  const sign = twiceArea >= 0 ? 1 : -1;
+  const parts: string[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const prev = outline[(i - 1 + count) % count];
+    const curr = outline[i];
+    const next = outline[(i + 1) % count];
+    const ax = curr[0] - prev[0];
+    const ay = curr[1] - prev[1];
+    const bx = next[0] - curr[0];
+    const by = next[1] - curr[1];
+    const lenA = Math.hypot(ax, ay);
+    const lenB = Math.hypot(bx, by);
+    const cross = (ax * by - ay * bx) * sign;
+
+    if (cross > 0 && lenA > 0 && lenB > 0) {
+      const fillet = Math.min(lenA * 0.45, lenB * 0.45, maxFillet);
+      const inX = curr[0] - (ax / lenA) * fillet;
+      const inY = curr[1] - (ay / lenA) * fillet;
+      const outX = curr[0] + (bx / lenB) * fillet;
+      const outY = curr[1] + (by / lenB) * fillet;
+
+      parts.push(
+        parts.length === 0
+          ? `M${round(inX)},${round(inY)}`
+          : `L${round(inX)},${round(inY)}`,
+        `Q${round(curr[0])},${round(curr[1])} ${round(outX)},${round(outY)}`
+      );
+    } else {
+      parts.push(
+        parts.length === 0
+          ? `M${round(curr[0])},${round(curr[1])}`
+          : `L${round(curr[0])},${round(curr[1])}`
+      );
+    }
+  }
+
+  return `${parts.join('')}Z`;
+};
+
+/**
+ * Smooth quadratic-Bezier path inscribed inside `strokePolygonPoints` by
+ * filleting convex outer vertices with a radius-capped curve while keeping
+ * concave inner corners exact, so curved ink strokes stay within
+ * `size * (1 + thinning) / 2` of their samples. Flat-ended brushes
+ * (`flatEnds: true`, such as highlighters) keep crisp chisel edges.
+ */
+export const strokeCurvedPolygon = (
   points: readonly PenPoint[],
-  shape: Readonly<{ size: number; thinning: number }>,
+  shape: StrokePolygonShape,
   last: boolean
-) => polygonPathOf(strokePolygonPoints(points, shape, last));
+) => {
+  const outline = strokePolygonPoints(points, shape, last);
+
+  return shape.flatEnds
+    ? polygonPathOf(outline)
+    : convexCurvedPathOf(outline, shape.size * 0.35);
+};
 
 export const strokePolygonPoints = (
   points: readonly PenPoint[],
-  { size, thinning }: Readonly<{ size: number; thinning: number }>,
+  { flatEnds, size, thinning }: StrokePolygonShape,
   last: boolean
 ) =>
   unscaled(
@@ -111,6 +188,9 @@ export const strokePolygonPoints = (
         { size: 0, streamline: 0 }
       ),
       {
+        ...(flatEnds
+          ? { end: { cap: false, taper: 0 }, start: { cap: false, taper: 0 } }
+          : {}),
         last,
         simulatePressure: false,
         size: size * POLYGON_SCALE,

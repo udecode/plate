@@ -323,6 +323,7 @@ export type BoardViewCore = Readonly<{
   pan: (viewFraction: BoardPlace) => void;
   paste: (data: DataTransfer) => boolean;
   pasteNote: (data: DataTransfer, point: BoardPlace) => boolean;
+  penStyle: () => BoardStyle;
   place: (
     tool: BoardPlaceTool,
     box: BoardBox,
@@ -343,6 +344,7 @@ export type BoardViewCore = Readonly<{
   selectBoard: () => void;
   selectedShapes: () => BoardShapeLayout[];
   setCamera: (camera: BoardCamera) => void;
+  setStyle: (style: BoardStyle) => void;
   setTool: (tool: BoardTool) => void;
   setToolLocked: (locked: boolean) => void;
   canRemove: (ids: readonly string[]) => boolean;
@@ -567,6 +569,7 @@ export const createBoardView = (
     toolLocked: false,
     writable: writable(),
   };
+  let penStyle: BoardStyle = {};
   const stateListeners = new Set<() => void>();
   const shapeListeners = new Map<string, Set<() => void>>();
   const everyShapeListeners = new Set<() => void>();
@@ -778,11 +781,30 @@ export const createBoardView = (
   const stylesOf = (target: BoardViewState) =>
     styleView.stylesOf({
       isSelect: target.tool === 'select',
-      nextStyle: target.nextStyle,
+      nextStyle: target.tool === 'pen' ? penStyle : target.nextStyle,
       nextType: toolShapes[target.tool]?.(),
       previous: state.styles,
       selectedShapes: target.selectedShapes,
     });
+
+  const applyViewStyle = (style: BoardStyle) => {
+    const valid = styleView.applyStyle(style, state.tool === 'select');
+
+    if (!valid) return;
+    if (state.tool === 'pen') {
+      penStyle = { ...penStyle, ...valid };
+      publish({ ...state, styles: stylesOf(state) });
+
+      return;
+    }
+
+    const selected = state.tool === 'select' ? selectedShapes() : [];
+
+    if (selected.length > 0 && selected.every((shape) => shape.ink)) {
+      penStyle = { ...penStyle, ...valid };
+    }
+    setState({ nextStyle: { ...state.nextStyle, ...valid } });
+  };
 
   const setState = (next: Partial<Omit<BoardViewState, 'styles'>>) => {
     const merged = { ...state, ...next };
@@ -1257,6 +1279,7 @@ export const createBoardView = (
     pan: camera.pan,
     paste: landing.paste,
     pasteNote: landing.pasteNote,
+    penStyle: () => penStyle,
     place: placeShape,
     redo: () => {
       if (writable()) history?.redo();
@@ -1282,6 +1305,7 @@ export const createBoardView = (
     },
     selectedShapes,
     setCamera: camera.setCamera,
+    setStyle: applyViewStyle,
     setTool: (tool) => {
       if (
         (interaction?.kind === 'connect' || interaction?.kind === 'draw') &&
@@ -1469,11 +1493,7 @@ export const createBoardView = (
     },
     removeFrame: (id) => commit({ id, kind: 'removeFrame' }),
     resetZoom: core.resetZoom,
-    setStyle: (style) => {
-      const valid = styleView.applyStyle(style, state.tool === 'select');
-
-      if (valid) setState({ nextStyle: { ...state.nextStyle, ...valid } });
-    },
+    setStyle: applyViewStyle,
     setTool: core.setTool,
     setToolLocked: core.setToolLocked,
     upload: (files) => {

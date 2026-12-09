@@ -562,8 +562,8 @@ function BoardZoomLevel() {
 
 function BoardToolbarGroup({ children }: { children: React.ReactNode }) {
   return (
-    <ToolbarGroup>
-      <div className="flex flex-wrap items-center justify-center gap-y-0.5">
+    <ToolbarGroup className="max-w-full min-w-0 shrink [&>div:first-child]:max-w-full [&>div:first-child]:min-w-0 [&>div:first-child]:shrink">
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-y-0.5">
         {children}
       </div>
     </ToolbarGroup>
@@ -620,7 +620,7 @@ export function BoardToolbar() {
   const { fit, removeFrame, setTool, zoomIn, zoomOut } = useBoardActions();
 
   return (
-    <Toolbar className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-wrap justify-center gap-y-0.5 rounded-lg border bg-background p-1 shadow-sm">
+    <Toolbar className="absolute inset-x-0 bottom-2 z-10 mx-auto w-max max-w-[calc(100%-1rem)] flex-wrap justify-center gap-y-0.5 rounded-xl border bg-background/95 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)]">
       <BoardToolbarGroup>
         {TOOLS.map(({ icon, key, label, tool: itemTool }) =>
           itemTool === 'geo' ? (
@@ -777,10 +777,129 @@ function BoardStyleOptions<TValue extends string>({
   );
 }
 
+function BoardOpacitySlider({
+  color,
+  shown,
+  onPick,
+}: {
+  color: string;
+  shown: BoardShownStyle<number>;
+  onPick: (opacity: number) => void;
+}) {
+  const trackRef = React.useRef<HTMLDivElement>(null);
+  const draggingRef = React.useRef(false);
+  const pressedXRef = React.useRef(0);
+  const [tracking, setTracking] = React.useState(false);
+  const value = shown.mixed ? 1 : shown.value;
+  const pct = Math.min(1, Math.max(0, (value - 0.1) / 0.9));
+  const at = `calc(6px + ${pct} * (100% - 12px))`;
+  const display = shown.mixed ? 'Mixed' : `${Math.round(value * 100)}%`;
+
+  const valueAt = (clientX: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+
+    if (!rect) return value;
+
+    const usable = Math.max(1, rect.width - 12);
+    const t = Math.min(1, Math.max(0, (clientX - rect.left - 6) / usable));
+
+    return Math.round((0.1 + t * 0.9) * 20) / 20;
+  };
+
+  return (
+    <div className="flex flex-col gap-1 px-0.5 pt-0.5">
+      <div className="flex items-center justify-between text-xs leading-none text-muted-foreground">
+        <span>Opacity</span>
+        <span className="tabular-nums">{display}</span>
+      </div>
+      <div
+        ref={trackRef}
+        aria-label="Opacity"
+        aria-valuemax={100}
+        aria-valuemin={10}
+        aria-valuenow={Math.round(value * 100)}
+        aria-valuetext={display}
+        className="relative flex h-5 cursor-pointer touch-none items-center outline-none select-none before:absolute before:inset-x-0 before:-inset-y-1.5 focus-visible:[&_[data-slider-knob]]:ring-[3px] focus-visible:[&_[data-slider-knob]]:ring-ring/50"
+        data-dragging={tracking || undefined}
+        role="slider"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            onPick(Math.min(1, Math.round((value + 0.05) * 20) / 20));
+          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            onPick(Math.max(0.1, Math.round((value - 0.05) * 20) / 20));
+          } else if (event.key === 'Home') {
+            event.preventDefault();
+            onPick(0.1);
+          } else if (event.key === 'End') {
+            event.preventDefault();
+            onPick(1);
+          }
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          setTracking(false);
+        }}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } catch {
+            // Pointer capture can throw on synthetic events.
+          }
+          draggingRef.current = true;
+          pressedXRef.current = event.clientX;
+          setTracking(false);
+          onPick(valueAt(event.clientX));
+        }}
+        onPointerMove={(event) => {
+          if (!draggingRef.current) return;
+          if (Math.abs(event.clientX - pressedXRef.current) > 4) {
+            setTracking(true);
+          }
+          onPick(valueAt(event.clientX));
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+          setTracking(false);
+        }}
+      >
+        <span className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <span
+            aria-hidden
+            className="absolute inset-0 bg-[repeating-conic-gradient(var(--border)_0%_25%,transparent_0%_50%)] bg-size-[6px_6px] opacity-80"
+          />
+          <span
+            className={cn(
+              'absolute inset-y-0 left-0 rounded-full',
+              !tracking && 'transition-[width] duration-200 ease-out'
+            )}
+            style={{
+              background: color,
+              opacity: value,
+              width: at,
+            }}
+          />
+        </span>
+        <span
+          className={cn(
+            'pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-foreground/20 bg-background shadow-sm',
+            !tracking && 'transition-[left] duration-200 ease-out'
+          )}
+          data-slider-knob=""
+          style={{ left: at }}
+        />
+      </div>
+    </div>
+  );
+}
+
 /**
  * Styles the selected shapes, or the next shape while a drawing tool is
- * active, with a row for each style they take other than opacity. On a board
- * narrower than 36rem it folds behind a Styles button.
+ * active, with a row for each style they take. On a board narrower than 36rem
+ * it folds behind a Styles button.
  */
 export function BoardStylePanel(props: React.ComponentProps<'div'>) {
   const styles = useBoardView((view) => view.styles);
@@ -958,7 +1077,7 @@ function BoardStylePanelContent({
       <div
         className={cn(
           isOpen ? 'flex' : 'hidden',
-          'min-h-0 w-36 flex-col gap-2 overflow-y-auto overscroll-contain rounded-lg border bg-background p-2 shadow-sm @min-[36rem]:flex'
+          'min-h-0 w-36 flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl border bg-background/95 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.08)] backdrop-blur-md dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_2px_8px_rgba(0,0,0,0.35),0_8px_20px_rgba(0,0,0,0.28)] @min-[36rem]:flex'
         )}
         aria-label={isOpen ? 'Styles' : undefined}
         ref={panel}
@@ -1010,6 +1129,21 @@ function BoardStylePanelContent({
             options={TEXT_OPTIONS}
             shown={styles.textSize}
             onPick={(textSize) => setStyle({ textSize })}
+          />
+        )}
+        {styles.opacity && (
+          <BoardOpacitySlider
+            color={
+              styles.strokeColor && !styles.strokeColor.mixed
+                ? paint(styles.strokeColor.value)
+                : styles.fill &&
+                    !styles.fill.mixed &&
+                    styles.fill.value !== 'none'
+                  ? paint(styles.fill.value)
+                  : 'currentColor'
+            }
+            shown={styles.opacity}
+            onPick={(opacity) => setStyle({ opacity })}
           />
         )}
       </div>

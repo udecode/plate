@@ -120,6 +120,7 @@ import {
   boardStrokePath,
   type BoardStrokePath,
   boardStrokePointsOf,
+  boardStrokeWidthOf,
 } from './boardStroke.internal';
 import {
   BOARD_ARROW_STYLES,
@@ -673,7 +674,9 @@ export const BaseBoardPlugin = definePlugin('board', {
 
             const points = boardStrokePointsOf(entry, types.stroke());
 
-            return points ? boardStrokePath(points, entry.size) : null;
+            return points
+              ? boardStrokePath(points, entry.size, boardStrokeWidthOf(entry))
+              : null;
           },
         };
       },

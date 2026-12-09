@@ -5,10 +5,10 @@ import {
   CheckCheckIcon,
   CheckIcon,
   ChevronDownIcon,
-  ChevronUpIcon,
   EyeIcon,
   EyeOffIcon,
   HandIcon,
+  PipetteIcon,
   RotateCcw,
   Trash2Icon,
   X,
@@ -181,10 +181,43 @@ const DIGITIZED_MODE_TOOLTIPS: Record<InkDigitizedMode, string> = {
 const SENT_FLASH_MS = 1600;
 
 const HEX_COLOR = /^#[\da-f]{6}$/i;
+const SHORT_HEX_COLOR = /^#?([\da-f]{3})$/i;
+const FULL_HEX_COLOR = /^#?([\da-f]{6})$/i;
 
-/** `<input type="color">` only accepts `#rrggbb`. */
-const colorInputValue = (color: string) =>
-  HEX_COLOR.test(color) ? color : '#1a1a1a';
+const normalizeHex = (raw: string): string | null => {
+  const trimmed = raw.trim();
+  const full = FULL_HEX_COLOR.exec(trimmed);
+
+  if (full) return `#${full[1].toLowerCase()}`;
+
+  const short = SHORT_HEX_COLOR.exec(trimmed);
+
+  if (short) {
+    const [r, g, b] = short[1];
+
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+
+  return null;
+};
+
+const SIZE_RANGES: Readonly<
+  Record<
+    Exclude<InkToolKind, 'lasso'>,
+    Readonly<{ max: number; min: number; step: number }>
+  >
+> = {
+  eraser: { max: 40, min: 8, step: 2 },
+  highlighter: { max: 32, min: 8, step: 1 },
+  pen: { max: 10, min: 1, step: 0.5 },
+};
+
+const TOOL_SHORTCUTS: Readonly<Record<string, InkToolKind>> = {
+  e: 'eraser',
+  h: 'highlighter',
+  l: 'lasso',
+  p: 'pen',
+};
 
 const SIZE_NAMES = [
   ['Small', 'S'],
@@ -199,60 +232,232 @@ const keepFocus = (event: React.MouseEvent) => event.preventDefault();
 const editorContainerOf = (editable: HTMLElement | null) =>
   editable?.closest('[data-slot="editor-container"]') ?? null;
 
-function PenNib({ color }: { color: string }) {
+const isEditableEventTarget = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) return false;
+
+  const tag = target.tagName;
+
   return (
-    <svg aria-hidden fill="none" viewBox="0 0 24 24">
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.getAttribute('contenteditable') === 'true'
+  );
+};
+
+function PenNib({ color, gauge }: { color: string; gauge?: number }) {
+  const uid = React.useId().replaceAll(':', '');
+  const barrelId = `pb-${uid}`;
+  const shadeId = `ps-${uid}`;
+  const tipId = `pt-${uid}`;
+
+  return (
+    <svg aria-hidden fill="none" viewBox="0 0 30 64">
+      <defs>
+        <linearGradient
+          gradientUnits="userSpaceOnUse"
+          id={barrelId}
+          x1="5"
+          x2="25"
+          y1="0"
+          y2="0"
+        >
+          <stop offset="0" stopColor="var(--ink-barrel-1)" />
+          <stop offset="0.22" stopColor="var(--ink-barrel-3)" />
+          <stop offset="0.58" stopColor="var(--ink-barrel-2)" />
+          <stop offset="0.82" stopColor="var(--ink-barrel-4)" />
+          <stop offset="0.92" stopColor="var(--ink-barrel-2)" />
+          <stop offset="1" stopColor="var(--ink-barrel-5)" />
+        </linearGradient>
+        <linearGradient
+          gradientUnits="userSpaceOnUse"
+          id={shadeId}
+          x1="5"
+          x2="25"
+          y1="0"
+          y2="0"
+        >
+          <stop offset="0" stopColor="#000" stopOpacity="0.22" />
+          <stop offset="0.22" stopColor="#fff" stopOpacity="0.24" />
+          <stop offset="0.62" stopColor="#000" stopOpacity="0.04" />
+          <stop offset="0.84" stopColor="#000" stopOpacity="0.24" />
+          <stop offset="0.93" stopColor="#fff" stopOpacity="0.08" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.2" />
+        </linearGradient>
+        <linearGradient id={tipId} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#000" stopOpacity="0.22" />
+          <stop offset="0.28" stopColor="#fff" stopOpacity="0.26" />
+          <stop offset="0.78" stopColor="#000" stopOpacity="0.2" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.14" />
+        </linearGradient>
+      </defs>
+      {/* Tapered barrel */}
       <path
-        d="M8.5 24V13.5L12 3l3.5 10.5V24"
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth={1.5}
+        d="M5.5 64V26.5L11.5 11h7L24.5 26.5V64Z"
+        fill={`url(#${barrelId})`}
+        stroke="rgba(0,0,0,0.12)"
+        strokeWidth="0.6"
       />
-      <path d="M10.6 7.2 12 3l1.4 4.2Z" fill={color} />
+      {/* Colored tip */}
+      <path d="M11.5 11 14.2 3.4a.85.85 0 0 1 1.6 0L18.5 11Z" fill={color} />
+      <path
+        d="M11.5 11 14.2 3.4a.85.85 0 0 1 1.6 0L18.5 11Z"
+        fill={`url(#${tipId})`}
+      />
+      {/* Ink band */}
+      <rect fill={color} height="5.5" width="19" x="5.5" y="28.5" />
+      <rect
+        fill={`url(#${shadeId})`}
+        height="5.5"
+        width="19"
+        x="5.5"
+        y="28.5"
+      />
+      {gauge !== undefined && (
+        <text
+          fill="currentColor"
+          fillOpacity="0.46"
+          fontSize="7.5"
+          fontWeight="600"
+          textAnchor="middle"
+          x="15"
+          y="46"
+        >
+          {Number.isInteger(gauge) ? gauge : gauge.toFixed(1)}
+        </text>
+      )}
     </svg>
   );
 }
 
-function HighlighterNib({ color }: { color: string }) {
+function HighlighterNib({ color, gauge }: { color: string; gauge?: number }) {
+  const uid = React.useId().replaceAll(':', '');
+  const barrelId = `hb-${uid}`;
+  const shadeId = `hs-${uid}`;
+  const tipId = `ht-${uid}`;
+
   return (
-    <svg aria-hidden fill="none" viewBox="0 0 24 24">
+    <svg aria-hidden fill="none" viewBox="0 0 30 64">
+      <defs>
+        <linearGradient
+          gradientUnits="userSpaceOnUse"
+          id={barrelId}
+          x1="4"
+          x2="26"
+          y1="0"
+          y2="0"
+        >
+          <stop offset="0" stopColor="var(--ink-barrel-1)" />
+          <stop offset="0.22" stopColor="var(--ink-barrel-3)" />
+          <stop offset="0.58" stopColor="var(--ink-barrel-2)" />
+          <stop offset="0.82" stopColor="var(--ink-barrel-4)" />
+          <stop offset="0.92" stopColor="var(--ink-barrel-2)" />
+          <stop offset="1" stopColor="var(--ink-barrel-5)" />
+        </linearGradient>
+        <linearGradient
+          gradientUnits="userSpaceOnUse"
+          id={shadeId}
+          x1="4"
+          x2="26"
+          y1="0"
+          y2="0"
+        >
+          <stop offset="0" stopColor="#000" stopOpacity="0.2" />
+          <stop offset="0.22" stopColor="#fff" stopOpacity="0.24" />
+          <stop offset="0.62" stopColor="#000" stopOpacity="0.04" />
+          <stop offset="0.84" stopColor="#000" stopOpacity="0.22" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.18" />
+        </linearGradient>
+        <linearGradient id={tipId} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#000" stopOpacity="0.16" />
+          <stop offset="0.28" stopColor="#fff" stopOpacity="0.28" />
+          <stop offset="0.8" stopColor="#000" stopOpacity="0.18" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.1" />
+        </linearGradient>
+      </defs>
+      {/* Angled chisel felt tip */}
+      <path d="M9.5 16.5V9.2L20.5 4.8v11.7Z" fill={color} />
+      <path d="M9.5 16.5V9.2L20.5 4.8v11.7Z" fill={`url(#${tipId})`} />
+      {/* Broad barrel */}
       <path
-        d="M6.5 24v-9.5h11V24"
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth={1.5}
+        d="M4.5 64V24l3.5-7.5h14l3.5 7.5V64Z"
+        fill={`url(#${barrelId})`}
+        stroke="rgba(0,0,0,0.12)"
+        strokeWidth="0.6"
       />
-      <path
-        d="M8 14.5V10l8-3v7.5Z"
-        fill={color}
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth={1.5}
-      />
+      {/* Ink band */}
+      <rect fill={color} height="6" width="21" x="4.5" y="27.5" />
+      <rect fill={`url(#${shadeId})`} height="6" width="21" x="4.5" y="27.5" />
+      {gauge !== undefined && (
+        <text
+          fill="currentColor"
+          fillOpacity="0.46"
+          fontSize="7.5"
+          fontWeight="600"
+          textAnchor="middle"
+          x="15"
+          y="46"
+        >
+          {Math.round(gauge)}
+        </text>
+      )}
     </svg>
   );
 }
 
 function EraserNib() {
+  const uid = React.useId().replaceAll(':', '');
+  const barrelId = `eb-${uid}`;
+  const rubberId = `er-${uid}`;
+  const metalId = `em-${uid}`;
+
   return (
-    <svg aria-hidden fill="none" viewBox="0 0 24 24">
-      <path
-        d="M7 24V10.5A2.5 2.5 0 0 1 9.5 8h5a2.5 2.5 0 0 1 2.5 2.5V24"
-        fill="none"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth={1.5}
-      />
+    <svg aria-hidden fill="none" viewBox="0 0 30 64">
+      <defs>
+        <linearGradient
+          gradientUnits="userSpaceOnUse"
+          id={barrelId}
+          x1="5"
+          x2="25"
+          y1="0"
+          y2="0"
+        >
+          <stop offset="0" stopColor="var(--ink-barrel-1)" />
+          <stop offset="0.24" stopColor="var(--ink-barrel-3)" />
+          <stop offset="0.65" stopColor="var(--ink-barrel-2)" />
+          <stop offset="0.88" stopColor="var(--ink-barrel-4)" />
+          <stop offset="1" stopColor="var(--ink-barrel-5)" />
+        </linearGradient>
+        <linearGradient id={rubberId} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#e39ba6" />
+          <stop offset="0.28" stopColor="#fbc7cf" />
+          <stop offset="0.72" stopColor="#ee9eab" />
+          <stop offset="1" stopColor="#d4818e" />
+        </linearGradient>
+        <linearGradient id={metalId} x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stopColor="#8e9198" />
+          <stop offset="0.3" stopColor="#d9dbe0" />
+          <stop offset="0.68" stopColor="#a7aab2" />
+          <stop offset="1" stopColor="#777a82" />
+        </linearGradient>
+      </defs>
+      {/* Rubber eraser tip */}
       <rect
-        fill="currentColor"
-        fillOpacity={0.28}
-        height={5}
-        rx={1.75}
-        width={8.5}
-        x={7.75}
-        y={8.75}
+        fill={`url(#${rubberId})`}
+        height="17"
+        rx="4"
+        width="17"
+        x="6.5"
+        y="6.5"
+      />
+      {/* Metal ferrule */}
+      <rect fill={`url(#${metalId})`} height="5" width="18.5" x="5.75" y="21" />
+      {/* Sleeve */}
+      <path
+        d="M5.5 64V26h19v38Z"
+        fill={`url(#${barrelId})`}
+        stroke="rgba(0,0,0,0.12)"
+        strokeWidth="0.6"
       />
     </svg>
   );
@@ -265,7 +470,7 @@ function LassoNib() {
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
-      strokeWidth={1.5}
+      strokeWidth={1.6}
       viewBox="0 0 24 24"
     >
       <ellipse
@@ -273,11 +478,11 @@ function LassoNib() {
         cy={9.5}
         rx={7.25}
         ry={4.5}
-        strokeDasharray="2 2"
+        strokeDasharray="2.2 2.2"
         transform="rotate(-18 12 9.5)"
       />
       <path d="M8.5 14c-1.5 1.3-2 3-1 4.4 1 1.4 3.2 1.4 4.4.3" />
-      <circle cx={12.2} cy={18.5} fill="currentColor" r={1.3} stroke="none" />
+      <circle cx={12.2} cy={18.5} fill="currentColor" r={1.4} stroke="none" />
     </svg>
   );
 }
@@ -362,32 +567,294 @@ function SwatchRow({
   ));
 }
 
-function CustomColorInput({
+function InkSizeSlider({
+  color,
+  label,
+  max,
+  min,
+  step,
+  value,
+  onChange,
+}: {
+  color: string;
+  label: string;
+  max: number;
+  min: number;
+  step: number;
+  value: number;
+  onChange: (size: number) => void;
+}) {
+  const trackRef = React.useRef<HTMLDivElement>(null);
+  const draggingRef = React.useRef(false);
+  const pressedXRef = React.useRef(0);
+  const [tracking, setTracking] = React.useState(false);
+  const clamped = Math.min(max, Math.max(min, value));
+  // Quadratic curve gives fine control at narrow editorial pen widths.
+  const pct = Math.sqrt((clamped - min) / (max - min));
+  const at = `calc(7px + ${pct} * (100% - 14px))`;
+  const display = `${Number.isInteger(clamped) ? clamped : clamped.toFixed(1)}px`;
+
+  const snap = (raw: number) => {
+    const snapped = Math.round(raw / step) * step;
+
+    return Math.min(max, Math.max(min, Math.round(snapped * 10) / 10));
+  };
+
+  const valueAt = (clientX: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+
+    if (!rect) return clamped;
+
+    const usable = Math.max(1, rect.width - 14);
+    const t = Math.min(1, Math.max(0, (clientX - rect.left - 7) / usable));
+
+    return snap(min + (max - min) * t * t);
+  };
+
+  return (
+    <div className="flex flex-col gap-1 px-0.5">
+      <div className="flex items-center justify-between text-xs leading-none text-muted-foreground">
+        <span>{label}</span>
+        <span className="tabular-nums">{display}</span>
+      </div>
+      <div
+        ref={trackRef}
+        aria-label={label}
+        aria-valuemax={max}
+        aria-valuemin={min}
+        aria-valuenow={clamped}
+        aria-valuetext={display}
+        className="relative flex h-6 cursor-pointer touch-none items-center outline-none select-none before:absolute before:inset-x-0 before:-inset-y-1.5 focus-visible:[&_[data-slider-knob]]:ring-[3px] focus-visible:[&_[data-slider-knob]]:ring-ring/50"
+        data-dragging={tracking || undefined}
+        role="slider"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            onChange(snap(clamped + step));
+          } else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            onChange(snap(clamped - step));
+          } else if (event.key === 'Home') {
+            event.preventDefault();
+            onChange(min);
+          } else if (event.key === 'End') {
+            event.preventDefault();
+            onChange(max);
+          }
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+          setTracking(false);
+        }}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+          } catch {
+            // Pointer capture can throw on synthetic events.
+          }
+          draggingRef.current = true;
+          pressedXRef.current = event.clientX;
+          setTracking(false);
+          onChange(valueAt(event.clientX));
+        }}
+        onPointerMove={(event) => {
+          if (!draggingRef.current) return;
+          if (Math.abs(event.clientX - pressedXRef.current) > 4) {
+            setTracking(true);
+          }
+          onChange(valueAt(event.clientX));
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+          setTracking(false);
+        }}
+      >
+        <span className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted">
+          <span
+            className={cn(
+              'absolute inset-y-0 left-0 rounded-full',
+              !tracking && 'transition-[width] duration-200 ease-out'
+            )}
+            style={{
+              backgroundColor: color === 'currentColor' ? undefined : color,
+              width: at,
+            }}
+            data-adaptive={color === 'currentColor' ? 'true' : undefined}
+          />
+          {color === 'currentColor' && (
+            <span
+              className={cn(
+                'absolute inset-y-0 left-0 rounded-full bg-foreground/80',
+                !tracking && 'transition-[width] duration-200 ease-out'
+              )}
+              style={{ width: at }}
+            />
+          )}
+        </span>
+        <span
+          className={cn(
+            'pointer-events-none absolute top-1/2 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-foreground/20 bg-background shadow-sm',
+            !tracking && 'transition-[left] duration-200 ease-out'
+          )}
+          data-slider-knob=""
+          style={{ left: at }}
+        />
+      </div>
+    </div>
+  );
+}
+
+type EyeDropperCtor = new () => {
+  open: (options?: { signal?: AbortSignal }) => Promise<{ sRGBHex: string }>;
+};
+
+function InkHexField({
+  color,
+  onPick,
+}: {
+  color: string;
+  onPick: (hex: string) => void;
+}) {
+  const [draft, setDraft] = React.useState(
+    HEX_COLOR.test(color) ? color : '#1a1a1a'
+  );
+  const [editing, setEditing] = React.useState(false);
+  const displayValue = editing
+    ? draft
+    : HEX_COLOR.test(color)
+      ? color
+      : '#1a1a1a';
+  const hasEyeDropper =
+    typeof window !== 'undefined' &&
+    typeof (window as unknown as { EyeDropper?: EyeDropperCtor }).EyeDropper ===
+      'function';
+
+  const pickWithEyeDropper = async () => {
+    const Ctor = (window as unknown as { EyeDropper?: EyeDropperCtor })
+      .EyeDropper;
+
+    if (!Ctor) return;
+
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+
+    window.addEventListener('blur', cancel, { once: true });
+    try {
+      const result = await new Ctor().open({ signal: controller.signal });
+      const hex = normalizeHex(result.sRGBHex);
+
+      if (hex) {
+        setDraft(hex);
+        onPick(hex);
+      }
+    } catch {
+      // Cancelled by user or window blur.
+    } finally {
+      window.removeEventListener('blur', cancel);
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-1.5 border-t border-border/70 pt-2">
+      <span
+        aria-hidden
+        className="size-4 shrink-0 rounded-full border border-black/15 dark:border-white/15"
+        style={{
+          backgroundColor: color === 'currentColor' ? undefined : color,
+        }}
+      />
+      <input
+        aria-label="Custom hex color"
+        className="h-7 w-24 rounded-md border bg-background px-2 font-mono text-xs tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        data-ink-hex-input=""
+        maxLength={7}
+        placeholder="#1a1a1a"
+        spellCheck={false}
+        type="text"
+        value={displayValue}
+        onBlur={() => {
+          setEditing(false);
+          const hex = normalizeHex(draft);
+
+          if (hex) onPick(hex);
+        }}
+        onChange={(event) => {
+          const next = event.currentTarget.value;
+
+          setDraft(next);
+          const hex = normalizeHex(next);
+
+          if (hex) onPick(hex);
+        }}
+        onFocus={(event) => {
+          setEditing(true);
+          setDraft(HEX_COLOR.test(color) ? color : '#1a1a1a');
+          event.currentTarget.select();
+        }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === 'Enter') {
+            const hex = normalizeHex(draft);
+
+            if (hex) onPick(hex);
+            event.currentTarget.blur();
+          } else if (event.key === 'Escape') {
+            setEditing(false);
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      {hasEyeDropper && (
+        <button
+          aria-label="Pick color from screen"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          title="Pick color from screen"
+          type="button"
+          onClick={() => void pickWithEyeDropper()}
+          onMouseDown={keepFocus}
+        >
+          <PipetteIcon className="size-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function CustomColorTrigger({
   brush,
   className,
   colors,
-  onPick,
+  onOpen,
 }: {
   brush: InkBrush;
   className?: string;
   colors: typeof INK_HIGHLIGHT_COLORS | typeof INK_PEN_COLORS;
-  onPick: (color: string) => void;
+  onOpen: () => void;
 }) {
+  const isCustom = !colors.some((swatch) => swatch.value === brush.color);
+
   return (
-    <input
+    <button
       aria-label="Custom color"
       className={cn(
-        'size-5 shrink-0 cursor-pointer appearance-none rounded-full border-0 bg-[conic-gradient(#f43f5e,#f59e0b,#22c55e,#06b6d4,#6366f1,#d946ef,#f43f5e)] p-0 data-[custom=true]:ring-2 data-[custom=true]:ring-foreground/80 data-[custom=true]:ring-offset-2 data-[custom=true]:ring-offset-background [&::-moz-color-swatch]:rounded-full [&::-moz-color-swatch]:border-2 [&::-moz-color-swatch]:border-background [&::-webkit-color-swatch]:rounded-full [&::-webkit-color-swatch]:border-2 [&::-webkit-color-swatch]:border-background [&::-webkit-color-swatch-wrapper]:p-[3px]',
+        'relative flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[conic-gradient(#f43f5e,#f59e0b,#22c55e,#06b6d4,#6366f1,#d946ef,#f43f5e)] transition-transform outline-none hover:scale-110 focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[custom=true]:ring-2 data-[custom=true]:ring-foreground/80 data-[custom=true]:ring-offset-2 data-[custom=true]:ring-offset-background',
         className
       )}
-      data-custom={
-        colors.some((swatch) => swatch.value === brush.color) ? 'false' : 'true'
-      }
-      onInput={(event) => onPick(event.currentTarget.value)}
+      data-custom={isCustom ? 'true' : 'false'}
       title="Custom color"
-      type="color"
-      value={colorInputValue(brush.color)}
-    />
+      type="button"
+      onClick={onOpen}
+      onMouseDown={keepFocus}
+    >
+      {isCustom && (
+        <span
+          className="size-2.5 rounded-full border border-background"
+          style={{ backgroundColor: brush.color }}
+        />
+      )}
+    </button>
   );
 }
 
@@ -470,6 +937,9 @@ export function InkDock() {
   const [optionsEl, setOptionsEl] = React.useState<HTMLButtonElement | null>(
     null
   );
+  const [flyoutAnchor, setFlyoutAnchor] = React.useState<HTMLElement | null>(
+    null
+  );
   const flyoutRef = React.useRef<HTMLDivElement | null>(null);
   const flyoutCloseRef = React.useRef<FlyoutClose | null>(null);
   const flyoutByKeyboardRef = React.useRef(false);
@@ -499,9 +969,10 @@ export function InkDock() {
     setFlyoutOpen(false);
   }, []);
 
-  const openFlyout = (byKeyboard: boolean) => {
+  const openFlyout = (byKeyboard: boolean, anchor?: HTMLElement | null) => {
     flyoutCloseRef.current = null;
     flyoutByKeyboardRef.current = byKeyboard;
+    setFlyoutAnchor(anchor ?? null);
     setFlyoutOpen(true);
   };
 
@@ -572,11 +1043,11 @@ export function InkDock() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
-        event.key !== 'Escape' ||
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
-        isComposingKeyEvent(event)
+        isComposingKeyEvent(event) ||
+        isEditableEventTarget(event.target)
       ) {
         return;
       }
@@ -592,12 +1063,58 @@ export function InkDock() {
 
       const ink = editor.plugin(InkPlugin);
 
-      event.preventDefault();
-      if (ink.viewStore.get('picked').length > 0) {
-        ink.api.setPicked([]);
-      } else {
-        pendingExitFocusRef.current = true;
-        ink.api.setTool(null);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (ink.viewStore.get('picked').length > 0) {
+          ink.api.setPicked([]);
+        } else {
+          pendingExitFocusRef.current = true;
+          ink.api.setTool(null);
+        }
+
+        return;
+      }
+
+      if (event.shiftKey) return;
+
+      const shortcutKind = TOOL_SHORTCUTS[event.key.toLowerCase()];
+
+      if (shortcutKind) {
+        event.preventDefault();
+        ink.api.setTool(toolForInkKind(getInkBrushPrefs(editor), shortcutKind));
+
+        return;
+      }
+
+      if (event.key === '[' || event.key === ']') {
+        const current = ink.viewStore.get('tool');
+
+        if (!current || current.type === 'lasso') return;
+
+        const kind = classifyInkToolKind(current);
+
+        if (kind === 'lasso') return;
+
+        const range = SIZE_RANGES[kind];
+        const delta = event.key === ']' ? range.step : -range.step;
+        const sizeNow =
+          current.type === 'erase' ? current.size : current.brush.size;
+        const nextSize = Math.min(
+          range.max,
+          Math.max(range.min, Math.round((sizeNow + delta) * 10) / 10)
+        );
+
+        event.preventDefault();
+        if (nextSize !== sizeNow) {
+          if (current.type === 'erase') {
+            ink.api.setTool({ size: nextSize, type: 'erase' });
+          } else {
+            ink.api.setTool({
+              brush: { ...current.brush, size: nextSize },
+              type: 'draw',
+            });
+          }
+        }
       }
     };
 
@@ -691,10 +1208,14 @@ export function InkDock() {
     });
   };
 
-  const setKind = (kind: InkToolKind, byKeyboard: boolean) => {
+  const setKind = (
+    kind: InkToolKind,
+    byKeyboard: boolean,
+    anchor?: HTMLElement | null
+  ) => {
     if (kind === activeKind && kind !== 'lasso') {
       if (showFlyout) closeFlyout('pick');
-      else openFlyout(byKeyboard);
+      else openFlyout(byKeyboard, anchor);
 
       return;
     }
@@ -736,17 +1257,31 @@ export function InkDock() {
     activeTool?.type === 'erase' ? activeTool.size : activeBrush?.size;
   const tools = [
     {
-      icon: <PenNib color={prefs.pen.color} />,
+      icon: (
+        <PenNib
+          color={prefs.pen.color}
+          gauge={activeKind === 'pen' ? prefs.pen.size : undefined}
+        />
+      ),
       kind: 'pen',
       label: 'Pen',
+      shortcut: 'P',
     },
     {
-      icon: <HighlighterNib color={prefs.highlighter.color} />,
+      icon: (
+        <HighlighterNib
+          color={prefs.highlighter.color}
+          gauge={
+            activeKind === 'highlighter' ? prefs.highlighter.size : undefined
+          }
+        />
+      ),
       kind: 'highlighter',
       label: 'Highlighter',
+      shortcut: 'H',
     },
-    { icon: <EraserNib />, kind: 'eraser', label: 'Eraser' },
-    { icon: <LassoNib />, kind: 'lasso', label: 'Lasso' },
+    { icon: <EraserNib />, kind: 'eraser', label: 'Eraser', shortcut: 'E' },
+    { icon: <LassoNib />, kind: 'lasso', label: 'Lasso', shortcut: 'L' },
   ] as const;
   const activeIcon = tools.find((item) => item.kind === activeKind)?.icon;
 
@@ -826,7 +1361,13 @@ export function InkDock() {
         {showTools && (
           <Toolbar
             aria-label="Ink tools"
-            className="pointer-events-auto max-w-full min-w-0 gap-0.5 overflow-x-auto rounded-2xl border bg-background/95 px-1.5 py-1 shadow-lg backdrop-blur-md sm:gap-1 sm:px-2 sm:py-1.5"
+            className={cn(
+              'pointer-events-auto max-w-full min-w-0 items-center overflow-x-auto overflow-y-hidden rounded-full border border-border/80 bg-gradient-to-b from-background to-muted/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.09)] backdrop-blur-md transition-[padding,border-radius,transform] duration-300 ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none dark:from-card dark:to-background/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_8px_rgba(0,0,0,0.4),0_8px_20px_rgba(0,0,0,0.3)]',
+              '[--ink-barrel-1:#d4d2ce] [--ink-barrel-2:#f4f3f0] [--ink-barrel-3:#ffffff] [--ink-barrel-4:#dedcd8] [--ink-barrel-5:#c5c3be] dark:[--ink-barrel-1:#323238] dark:[--ink-barrel-2:#4a4a52] dark:[--ink-barrel-3:#5a5a64] dark:[--ink-barrel-4:#3b3b42] dark:[--ink-barrel-5:#28282d]',
+              collapsed
+                ? 'size-11 justify-center p-0'
+                : 'h-11 gap-0.5 px-2 sm:gap-1 sm:px-2.5'
+            )}
             data-ink-dock=""
             data-state={collapsed ? 'collapsed' : 'expanded'}
             ref={setPill}
@@ -834,35 +1375,48 @@ export function InkDock() {
             {collapsed ? (
               <ToolbarButton
                 aria-label="Expand ink tools"
-                className="h-8 gap-1 px-1.5 [&_svg:first-child]:size-6"
+                className={cn(
+                  'size-11 rounded-full p-0 hover:bg-transparent',
+                  activeKind === 'lasso'
+                    ? 'items-center justify-center [&_svg]:size-5!'
+                    : 'items-end justify-center overflow-hidden [&_svg]:h-10! [&_svg]:w-6! [&_svg]:translate-y-1.5 [&_svg]:transition-transform [&_svg]:duration-200 hover:[&_svg]:translate-y-0.5'
+                )}
                 onClick={() => setCollapsed(false)}
                 tooltip="Expand ink tools"
               >
                 {activeIcon}
-                <ChevronUpIcon className="size-3.5 text-muted-foreground" />
               </ToolbarButton>
             ) : (
               <>
-                {tools.map((item) => (
-                  <ToolbarButton
-                    className={
-                      item.kind === 'lasso'
-                        ? 'size-8 p-0 aria-pressed:bg-muted [&_svg]:size-5!'
-                        : 'size-8 items-end overflow-hidden p-0 aria-pressed:bg-muted [&_svg]:size-7! [&_svg]:translate-y-1.5 [&_svg]:transition-transform aria-pressed:[&_svg]:translate-y-0'
-                    }
-                    key={item.kind}
-                    onClick={(event) => setKind(item.kind, event.detail === 0)}
-                    pressed={activeKind === item.kind}
-                    tooltip={item.label}
-                  >
-                    {item.icon}
-                  </ToolbarButton>
-                ))}
+                <div className="flex h-full items-end gap-0.5 overflow-hidden px-0.5">
+                  {tools.map((item) => (
+                    <ToolbarButton
+                      aria-label={item.label}
+                      className={
+                        item.kind === 'lasso'
+                          ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
+                          : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none'
+                      }
+                      key={item.kind}
+                      onClick={(event) =>
+                        setKind(
+                          item.kind,
+                          event.detail === 0,
+                          event.currentTarget
+                        )
+                      }
+                      pressed={activeKind === item.kind}
+                      tooltip={`${item.label} (${item.shortcut})`}
+                    >
+                      {item.icon}
+                    </ToolbarButton>
+                  ))}
+                </div>
 
                 <div
                   aria-hidden
                   className={cn(
-                    'h-5 w-px shrink-0 bg-border sm:mx-0.5',
+                    'h-5 w-px shrink-0 bg-border/80 sm:mx-0.5',
                     activeKind === 'lasso' && 'hidden sm:block'
                   )}
                 />
@@ -885,10 +1439,10 @@ export function InkDock() {
                           onPick={(color) => setBrush({ color })}
                         />
                       </div>
-                      <CustomColorInput
+                      <CustomColorTrigger
                         brush={activeBrush}
                         colors={colors}
-                        onPick={(color) => setBrush({ color })}
+                        onOpen={() => openFlyout(true, optionsEl)}
                       />
                     </div>
                   ) : (
@@ -901,14 +1455,17 @@ export function InkDock() {
                   {activeKind !== 'lasso' && (
                     <ToolbarButton
                       aria-expanded={showFlyout}
-                      className="size-8 p-0 [&_svg]:size-5!"
+                      aria-label="Brush options"
+                      className="size-8 rounded-full p-0 [&_svg]:size-5!"
                       onClick={(event) => {
                         if (showFlyout) closeFlyout('pick');
-                        else openFlyout(event.detail === 0);
+                        else {
+                          openFlyout(event.detail === 0, event.currentTarget);
+                        }
                       }}
                       pressed={showFlyout}
                       ref={setOptionsEl}
-                      tooltip="Brush options"
+                      tooltip="Brush options ([ / ])"
                     >
                       <BrushSizeDot
                         color={activeBrush?.color ?? 'currentColor'}
@@ -918,110 +1475,112 @@ export function InkDock() {
                     </ToolbarButton>
                   )}
                 </div>
+
+                <div
+                  aria-hidden
+                  className="h-5 w-px shrink-0 bg-border/80 sm:mx-0.5"
+                />
+                {hasDigitized && (
+                  <ToolbarButton
+                    aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
+                    className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                    data-digitized-mode={digitizedMode}
+                    data-slot="ink-dim-toggle"
+                    onClick={handleCycleDigitizedMode}
+                    pressed={digitizedMode !== 'hide'}
+                    tooltip={DIGITIZED_MODE_TOOLTIPS[digitizedMode]}
+                  >
+                    {digitizedMode === 'hide' ? (
+                      <EyeOffIcon />
+                    ) : (
+                      <EyeIcon
+                        className={cn(digitizedMode === 'dim' && 'opacity-50')}
+                      />
+                    )}
+                    <span className="text-xs font-medium max-sm:sr-only">
+                      {DIGITIZED_MODE_LABELS[digitizedMode]}
+                    </span>
+                  </ToolbarButton>
+                )}
+                {hasApproveHandler && (
+                  <ToolbarButton
+                    aria-label="Approve answers"
+                    className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                    data-slot="ink-approve-button"
+                    disabled={!canEdit}
+                    onClick={handleApprove}
+                    tooltip="Approve answers"
+                  >
+                    <CheckCheckIcon />
+                    <span className="text-xs font-medium max-sm:sr-only">
+                      Approve
+                    </span>
+                  </ToolbarButton>
+                )}
+                {hasSendHandler && (
+                  <ToolbarButton
+                    aria-label={
+                      sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
+                    }
+                    className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                    data-slot="ink-send-button"
+                    data-state={sentFlash ? 'sent' : undefined}
+                    disabled={!canEdit || ownLiveCount === 0}
+                    onClick={handleSendOwn}
+                    tooltip="Send your ink to agent"
+                  >
+                    {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
+                    <span className="text-xs font-medium max-sm:sr-only">
+                      {sentFlash ? 'Sent' : 'Send'}
+                    </span>
+                  </ToolbarButton>
+                )}
+                <ToolbarButton
+                  className="size-8 rounded-full p-0"
+                  onClick={() => {
+                    setFlyoutOpen(false);
+                    setCollapsed(true);
+                  }}
+                  tooltip="Collapse ink tools"
+                >
+                  <ChevronDownIcon />
+                </ToolbarButton>
+                <ToolbarButton
+                  className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                  onClick={(event) => {
+                    const pointerType = donePointerTypeRef.current;
+
+                    donePointerTypeRef.current = '';
+                    const isTouchOrPen =
+                      pointerType === 'touch' || pointerType === 'pen';
+                    const active = document.activeElement;
+                    const focusFromDock =
+                      !isTouchOrPen &&
+                      (event.detail === 0 ||
+                        active === null ||
+                        active === document.body ||
+                        !!pill?.contains(active) ||
+                        !!editorContainerOf(editableRef.current)?.contains(
+                          active
+                        ));
+
+                    if (focusFromDock) {
+                      pendingExitFocusRef.current = true;
+                    }
+                    editor.plugin(InkPlugin).api.setTool(null);
+                  }}
+                  onPointerDown={(event) => {
+                    donePointerTypeRef.current = event.pointerType;
+                  }}
+                  tooltip="Done"
+                >
+                  <CheckIcon />
+                  <span className="text-xs font-medium max-sm:sr-only">
+                    Done
+                  </span>
+                </ToolbarButton>
               </>
             )}
-
-            <div
-              aria-hidden
-              className="h-5 w-px shrink-0 bg-border sm:mx-0.5"
-            />
-            {hasDigitized && (
-              <ToolbarButton
-                aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
-                className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                data-digitized-mode={digitizedMode}
-                data-slot="ink-dim-toggle"
-                onClick={handleCycleDigitizedMode}
-                pressed={digitizedMode !== 'hide'}
-                tooltip={DIGITIZED_MODE_TOOLTIPS[digitizedMode]}
-              >
-                {digitizedMode === 'hide' ? (
-                  <EyeOffIcon />
-                ) : (
-                  <EyeIcon
-                    className={cn(digitizedMode === 'dim' && 'opacity-50')}
-                  />
-                )}
-                <span className="text-xs font-medium max-sm:sr-only">
-                  {DIGITIZED_MODE_LABELS[digitizedMode]}
-                </span>
-              </ToolbarButton>
-            )}
-            {hasApproveHandler && (
-              <ToolbarButton
-                aria-label="Approve answers"
-                className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                data-slot="ink-approve-button"
-                disabled={!canEdit}
-                onClick={handleApprove}
-                tooltip="Approve answers"
-              >
-                <CheckCheckIcon />
-                <span className="text-xs font-medium max-sm:sr-only">
-                  Approve
-                </span>
-              </ToolbarButton>
-            )}
-            {hasSendHandler && (
-              <ToolbarButton
-                aria-label={
-                  sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
-                }
-                className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                data-slot="ink-send-button"
-                data-state={sentFlash ? 'sent' : undefined}
-                disabled={!canEdit || ownLiveCount === 0}
-                onClick={handleSendOwn}
-                tooltip="Send your ink to agent"
-              >
-                {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
-                <span className="text-xs font-medium max-sm:sr-only">
-                  {sentFlash ? 'Sent' : 'Send'}
-                </span>
-              </ToolbarButton>
-            )}
-            {!collapsed && (
-              <ToolbarButton
-                className="size-8 p-0"
-                onClick={() => {
-                  setFlyoutOpen(false);
-                  setCollapsed(true);
-                }}
-                tooltip="Collapse ink tools"
-              >
-                <ChevronDownIcon />
-              </ToolbarButton>
-            )}
-            <ToolbarButton
-              className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-              onClick={(event) => {
-                const pointerType = donePointerTypeRef.current;
-
-                donePointerTypeRef.current = '';
-                const isTouchOrPen =
-                  pointerType === 'touch' || pointerType === 'pen';
-                const active = document.activeElement;
-                const focusFromDock =
-                  !isTouchOrPen &&
-                  (event.detail === 0 ||
-                    active === null ||
-                    active === document.body ||
-                    !!pill?.contains(active) ||
-                    !!editorContainerOf(editableRef.current)?.contains(active));
-
-                if (focusFromDock) {
-                  pendingExitFocusRef.current = true;
-                }
-                editor.plugin(InkPlugin).api.setTool(null);
-              }}
-              onPointerDown={(event) => {
-                donePointerTypeRef.current = event.pointerType;
-              }}
-              tooltip="Done"
-            >
-              <CheckIcon />
-              <span className="text-xs font-medium max-sm:sr-only">Done</span>
-            </ToolbarButton>
           </Toolbar>
         )}
 
@@ -1032,9 +1591,9 @@ export function InkDock() {
           }}
           open={showFlyout}
         >
-          <FloatingPopoverAnchor element={optionsEl ?? pill} />
+          <FloatingPopoverAnchor element={flyoutAnchor ?? optionsEl ?? pill} />
           <FloatingPopoverContent
-            className="w-auto p-2"
+            className="w-52 rounded-2xl p-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_2px_6px_rgba(0,0,0,0.08),0_10px_24px_rgba(0,0,0,0.12)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45),0_12px_28px_rgba(0,0,0,0.35)]"
             data-ink-brush-flyout=""
             onFinalFocus={(event) => {
               event.preventDefault();
@@ -1055,20 +1614,29 @@ export function InkDock() {
             }}
             ref={flyoutRef}
             side="top"
-            sideOffset={8}
+            sideOffset={10}
           >
             {activeKind && activeKind !== 'lasso' && (
               <div className="flex flex-col gap-2">
+                <InkSizeSlider
+                  color={activeBrush?.color ?? 'currentColor'}
+                  label={activeKind === 'eraser' ? 'Eraser size' : 'Size'}
+                  max={SIZE_RANGES[activeKind].max}
+                  min={SIZE_RANGES[activeKind].min}
+                  step={SIZE_RANGES[activeKind].step}
+                  value={currentSize ?? sizes[1]}
+                  onChange={setSize}
+                />
                 <div
                   aria-label={activeKind === 'eraser' ? 'Eraser size' : 'Width'}
-                  className="flex items-center gap-1"
+                  className="grid grid-cols-3 gap-1"
                   role="group"
                 >
                   {sizes.map((size, index) => (
                     <button
                       aria-label={SIZE_NAMES[index][0]}
                       aria-pressed={currentSize === size}
-                      className="flex h-8 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:size-4"
+                      className="flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-pressed:bg-accent aria-pressed:text-accent-foreground [&_svg]:size-3.5"
                       key={size}
                       onClick={() => {
                         setSize(size);
@@ -1088,24 +1656,24 @@ export function InkDock() {
                   ))}
                 </div>
                 {activeBrush && (
-                  <div
-                    aria-label="Colors"
-                    className="flex items-center gap-2 px-1 pb-0.5 sm:hidden"
-                    role="group"
-                  >
-                    <SwatchRow
-                      brush={activeBrush}
-                      className="size-7"
-                      colors={colors}
+                  <>
+                    <div
+                      aria-label="Colors"
+                      className="flex items-center gap-2 px-0.5 pt-0.5 sm:hidden"
+                      role="group"
+                    >
+                      <SwatchRow
+                        brush={activeBrush}
+                        className="size-6"
+                        colors={colors}
+                        onPick={(color) => setBrush({ color })}
+                      />
+                    </div>
+                    <InkHexField
+                      color={activeBrush.color}
                       onPick={(color) => setBrush({ color })}
                     />
-                    <CustomColorInput
-                      brush={activeBrush}
-                      className="size-7"
-                      colors={colors}
-                      onPick={(color) => setBrush({ color })}
-                    />
-                  </div>
+                  </>
                 )}
                 <button
                   aria-pressed={fingerDraws}

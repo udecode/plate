@@ -82,11 +82,6 @@ const STEER_PEN: InkTool = {
   type: 'draw',
 };
 
-// Felt-tip nib with its hotspot on the tip, white-edged so it reads on dark.
-const PEN_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><path d="M2 20l2.2-6.4L15.6 2.2a2 2 0 0 1 2.8 0l1.4 1.4a2 2 0 0 1 0 2.8L8.4 17.8z" fill="#dc2626" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M2 20l2.2-6.4 4.2 4.2z" fill="#7f1d1d"/></svg>'
-)}") 2 20, crosshair`;
-
 const GESTURE_TONE: Readonly<Record<InkSteerTarget['gesture'], string>> = {
   circle:
     'border-violet-300/70 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300',
@@ -133,7 +128,7 @@ function InkSteerLayerContent(props: { children: React.ReactNode }) {
   return (
     <InkContent
       {...props}
-      style={{ '--ink-cursor': PEN_CURSOR } as React.CSSProperties}
+      style={{ '--ink-cursor': 'none' } as React.CSSProperties}
     />
   );
 }

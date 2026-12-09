@@ -397,12 +397,30 @@ export const drawGuides = (
   );
 };
 
+const BOARD_NAMED_COLOR = /^[a-z][a-z0-9-]*$/i;
+
+const previewColorOf = (color: string | undefined) => {
+  if (!color || color === 'currentColor') return 'currentColor';
+
+  return BOARD_NAMED_COLOR.test(color)
+    ? `var(--board-${color}, ${color})`
+    : color;
+};
+
 /** The line a pen drag shows in `layer`, drawn in board coordinates. */
-export const previewStroke = (layer: HTMLElement | null, rank: number) => {
+export const previewStroke = (
+  layer: HTMLElement | null,
+  rank: number,
+  style?: Readonly<{ opacity?: number; strokeColor?: string }>
+) => {
   const svg = previewSvg(layer, 'data-board-stroke-preview', rank);
   const path = svg.ownerDocument.createElementNS(SVG_NS, 'path');
+  const strokeColor = style?.strokeColor;
 
   path.setAttribute('fill', 'currentColor');
+  path.style.color = previewColorOf(strokeColor);
+  if (strokeColor) path.setAttribute('data-board-stroke-color', strokeColor);
+  if (style?.opacity !== undefined) path.style.opacity = String(style.opacity);
   svg.append(path);
 
   return path;

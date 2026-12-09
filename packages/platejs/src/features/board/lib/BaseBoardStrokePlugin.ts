@@ -17,9 +17,9 @@ import {
   stackingKeyAboveLayer,
 } from './boardGeometry.internal';
 import {
-  BOARD_STROKE_REACH,
   BOARD_STROKE_TYPE,
   type BoardInkPoint,
+  boardStrokeReach,
   isBoardStrokePoints,
 } from './boardStroke.internal';
 import {
@@ -94,7 +94,9 @@ export const BaseBoardStrokePlugin = definePlugin(BOARD_STROKE_TYPE, {
           height: Math.max(...ys) - from.y,
           width: Math.max(...xs) - from.x,
         };
-        const reach = BOARD_STROKE_REACH;
+        const reach = boardStrokeReach(
+          styles.strokeWidth ?? BOARD_STROKE_STYLES.strokeWidth
+        );
         const place = { x: from.x - reach, y: from.y - reach };
         const size = {
           height: extent.height + 2 * reach,

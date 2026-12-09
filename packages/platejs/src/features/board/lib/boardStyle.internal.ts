@@ -159,6 +159,7 @@ export const BOARD_ARROW_STYLES = {
 export const BOARD_STROKE_STYLES = {
   opacity: 1,
   strokeColor: 'currentColor',
+  strokeWidth: 'm',
 } as const;
 
 export const isBoardStyleKey = (key: string): key is BoardStyleKey =>

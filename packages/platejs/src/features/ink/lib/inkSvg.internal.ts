@@ -13,7 +13,7 @@ import {
   TextApi,
   type TextQuoteAnchor,
 } from '../../../facade';
-import { strokePolygon } from '../../../internal/penStroke.internal';
+import { strokeCurvedPolygon } from '../../../internal/penStroke.internal';
 import type {
   InkCopy,
   InkLine,
@@ -583,6 +583,7 @@ type PlacedStroke = Readonly<{
 const strokePathFor = (
   samples: readonly InkSample[],
   size: number,
+  opacity: number,
   dx: number,
   dy: number
 ): Readonly<{
@@ -594,11 +595,11 @@ const strokePathFor = (
   const shifted = samples.map(
     ([x, y, pressure]) => [x + dx, y + dy, pressure] as const
   );
-  const d = strokePolygon(
-    shifted,
-    { size: size / (1 + INK_THINNING), thinning: INK_THINNING },
-    true
-  );
+  const shape =
+    opacity < 1
+      ? { flatEnds: true, size, thinning: 0 }
+      : { size: size / (1 + INK_THINNING), thinning: INK_THINNING };
+  const d = strokeCurvedPolygon(shifted, shape, true);
 
   if (!d) return null;
 
@@ -912,7 +913,13 @@ export function renderInkPassageSvgFor(
     let mMaxY = Number.NEGATIVE_INFINITY;
 
     for (const stroke of strokes) {
-      const rendered = strokePathFor(stroke, mark.brush.size, dx, dy);
+      const rendered = strokePathFor(
+        stroke,
+        mark.brush.size,
+        mark.brush.opacity,
+        dx,
+        dy
+      );
 
       if (!rendered) continue;
       paths.push(rendered.d);

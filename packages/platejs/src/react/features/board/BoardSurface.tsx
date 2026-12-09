@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { BOARD_SHAPES_SLOT } from '../../../features/board/lib/boardShape.internal';
+import { BOARD_STROKE_WIDTHS } from '../../../features/board/lib/boardStroke.internal';
 import {
   EditorElement,
   type EditorElementProps,
@@ -10,6 +11,7 @@ import {
   useElementSelected,
   useRootEditor,
 } from '../../core';
+import { INK_SLOP_PX } from './boardInk.internal';
 import { keepToolbarArrowFromBrowser } from './boardKeys.internal';
 import type { BoardPlugin } from './BoardPlugin';
 import {
@@ -117,14 +119,70 @@ export function BoardSurface({
     [view]
   );
   const history = useEditorHistory({ editor: mounted });
-  const readHand = () => view.state().tool === 'hand';
-  const hand = React.useSyncExternalStore(view.subscribe, readHand, readHand);
+  const cursorRef = React.useRef<SVGSVGElement | null>(null);
+  const readTool = () => view.state().tool;
+  const tool = React.useSyncExternalStore(view.subscribe, readTool, readTool);
+  const readWritable = () => view.state().writable;
+  const writable = React.useSyncExternalStore(
+    view.subscribe,
+    readWritable,
+    readWritable
+  );
+  const readZoom = () => view.state().camera.zoom;
+  const zoom = React.useSyncExternalStore(view.subscribe, readZoom, readZoom);
+  const readPenWidth = () => {
+    const shown = view.state().styles.strokeWidth;
+
+    return shown && !shown.mixed ? shown.value : 'm';
+  };
+  const penWidth = React.useSyncExternalStore(
+    view.subscribe,
+    readPenWidth,
+    readPenWidth
+  );
+  const hand = tool === 'hand';
+  const brushCursor =
+    writable && (tool === 'pen' || tool === 'eraser') ? tool : null;
+  const brushRadius =
+    brushCursor === 'eraser'
+      ? Math.max(INK_SLOP_PX + 2, 8)
+      : Math.max((BOARD_STROKE_WIDTHS[penWidth] * zoom) / 2, 3.5);
+
+  const hideBrushCursor = React.useCallback(() => {
+    const ring = cursorRef.current;
+
+    if (ring) ring.style.opacity = '0';
+  }, []);
+
+  const moveBrushCursor = React.useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      const ring = cursorRef.current;
+
+      if (!ring || !brushCursor) return;
+      if (
+        event.pointerType === 'touch' ||
+        (event.target instanceof Element &&
+          event.target.closest('[data-board-toolbar]'))
+      ) {
+        ring.style.opacity = '0';
+
+        return;
+      }
+
+      ring.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0)`;
+      ring.style.opacity = '1';
+    },
+    [brushCursor]
+  );
 
   React.useLayoutEffect(
     () => view.renderWith({ history, messages }),
     [history, messages, view]
   );
   React.useEffect(() => view.connect(), [view]);
+
+  const cursorBox = Math.ceil(brushRadius + 4) * 2;
+  const cursorCenter = cursorBox / 2;
 
   return (
     <BoardViewContext.Provider value={view}>
@@ -134,9 +192,12 @@ export function BoardSurface({
           ...props.attributes,
           'data-board': view.root,
           'data-selected': selected || undefined,
+          onPointerDown: moveBrushCursor,
+          onPointerLeave: hideBrushCursor,
+          onPointerMove: moveBrushCursor,
         }}
         style={{
-          cursor: hand ? 'grab' : undefined,
+          cursor: hand ? 'grab' : brushCursor ? 'none' : undefined,
           height: height ?? element.height,
           overflow: 'clip',
           position: 'relative',
@@ -187,6 +248,91 @@ export function BoardSurface({
           ref={holdPictureHost}
           style={PICTURE_HOST}
         />
+        {brushCursor && (
+          <svg
+            aria-hidden
+            data-board-brush-cursor={brushCursor}
+            data-editor-root-chrome-ignore="true"
+            height={cursorBox}
+            ref={cursorRef}
+            style={{
+              left: -cursorCenter,
+              opacity: 0,
+              pointerEvents: 'none',
+              position: 'fixed',
+              top: -cursorCenter,
+              transition: 'opacity 120ms ease-out',
+              zIndex: 60,
+            }}
+            viewBox={`0 0 ${cursorBox} ${cursorBox}`}
+            width={cursorBox}
+          >
+            {brushCursor === 'eraser' && (
+              <circle
+                cx={cursorCenter}
+                cy={cursorCenter}
+                fill="rgba(128,128,128,0.08)"
+                r={brushRadius}
+              />
+            )}
+            <circle
+              cx={cursorCenter}
+              cy={cursorCenter}
+              fill="none"
+              r={brushRadius}
+              stroke="rgba(255,255,255,0.9)"
+              strokeWidth={2.5}
+            />
+            <circle
+              cx={cursorCenter}
+              cy={cursorCenter}
+              fill="none"
+              r={brushRadius}
+              stroke="rgba(17,17,17,0.72)"
+              strokeWidth={1}
+            />
+            {brushCursor === 'eraser' && (
+              <>
+                <line
+                  stroke="rgba(255,255,255,0.9)"
+                  strokeLinecap="round"
+                  strokeWidth={2.2}
+                  x1={cursorCenter - 3}
+                  x2={cursorCenter + 3}
+                  y1={cursorCenter}
+                  y2={cursorCenter}
+                />
+                <line
+                  stroke="rgba(255,255,255,0.9)"
+                  strokeLinecap="round"
+                  strokeWidth={2.2}
+                  x1={cursorCenter}
+                  x2={cursorCenter}
+                  y1={cursorCenter - 3}
+                  y2={cursorCenter + 3}
+                />
+                <line
+                  stroke="rgba(17,17,17,0.72)"
+                  strokeLinecap="round"
+                  strokeWidth={1}
+                  x1={cursorCenter - 3}
+                  x2={cursorCenter + 3}
+                  y1={cursorCenter}
+                  y2={cursorCenter}
+                />
+                <line
+                  stroke="rgba(17,17,17,0.72)"
+                  strokeLinecap="round"
+                  strokeWidth={1}
+                  x1={cursorCenter}
+                  x2={cursorCenter}
+                  y1={cursorCenter - 3}
+                  y2={cursorCenter + 3}
+                />
+              </>
+            )}
+          </svg>
+        )}
         {toolbar && (
           <div
             contentEditable={false}

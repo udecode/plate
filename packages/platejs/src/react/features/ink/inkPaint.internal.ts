@@ -5,22 +5,25 @@ import type {
   InkSample,
 } from '../../../features/ink/lib';
 import {
-  strokePolygon,
+  strokeCurvedPolygon,
   strokePolygonPoints,
 } from '../../../internal/penStroke.internal';
 import type { InkPlaced } from './inkPlacement.internal';
 
 // perfect-freehand draws a point's radius as size * (0.5 - thinning * (0.5 -
 // pressure)), so a full-pressure point reaches size * (1 + thinning) / 2.
-// Painting at brush.size / (1 + thinning) keeps that reach at brush.size / 2,
-// the radius capture and placement test words against, while a pen still shows
-// its pressure.
+// Painting opaque pens at brush.size / (1 + thinning) keeps that reach at
+// brush.size / 2 while showing pressure; translucent highlighters hold constant
+// width (thinning 0) with flat chisel ends.
 const INK_THINNING = 0.25;
 
-const shapeOf = ({ size }: InkBrush) => ({
-  size: size / (1 + INK_THINNING),
-  thinning: INK_THINNING,
-});
+const shapeOf = ({ opacity, size }: InkBrush) =>
+  opacity < 1
+    ? { flatEnds: true, size, thinning: 0 }
+    : {
+        size: size / (1 + INK_THINNING),
+        thinning: INK_THINNING,
+      };
 
 export const inkStrokeOutlinesPoints = (
   brush: InkBrush,
@@ -45,7 +48,7 @@ export const inkOutline = (
   brush: InkBrush,
   { dx = 0, dy = 0, last = true } = {}
 ) =>
-  strokePolygon(
+  strokeCurvedPolygon(
     samples.map(([x, y, pressure]) => [x + dx, y + dy, pressure] as const),
     shapeOf(brush),
     last
