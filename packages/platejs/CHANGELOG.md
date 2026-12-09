@@ -1,5 +1,99 @@
 # platejs
 
+## 54.0.0-beta.38
+
+### Minor Changes
+
+- [`fee2c16`](https://github.com/udecode/plate/commit/fee2c16b3c66ca08ce158806abc79dbd6aae5cb6) by [@zbeyens](https://github.com/zbeyens) – Add derived sequential footnote display numbering (`numbering: 'literal' | 'document' | 'page'` and `numberingFormat: 'decimal' | 'lower-roman' | 'upper-roman' | 'lower-alpha' | 'upper-alpha' | 'symbol'`), `BaseFootnotePlugin.read.label({ ref })`, `formatFootnoteOrdinal`, `useFootnoteLabel({ ref })`, and explicit `tx.footnote.renumber()` while keeping stored `ref` keys stable for CRDT sync and GFM Markdown. Also update `PagedFootnotesBand` to stay reactive on ref renames and render page-bottom notes in citation order.
+
+- [`c95c708`](https://github.com/udecode/plate/commit/c95c7081a173747ecd5404487508b2bfb7973ee9) by [@zbeyens](https://github.com/zbeyens) – Replace `editor.branch(options?)` with standalone `createBranch(editor, options?)` (exported from `plitejs` and `platejs` roots) and lazily host authored settlement transforms, cutting bare `createEditor()` browser bundles by ~209 KB minified (~53 KB gzipped). Also harden lens transaction read wrappers to fail closed on unlisted methods.
+
+### Patch Changes
+
+- [`482cabd`](https://github.com/udecode/plate/commit/482cabd9e2689af926a041e60c65b2812c76a44d) by [@zbeyens](https://github.com/zbeyens) – Keep range comments attached across suggested block and table row moves (in previews and on accept/reject) and recover moved or re-identified anchors with fuzzy `TextQuoteSelector` relocation.
+
+- [`c1ec9d2`](https://github.com/udecode/plate/commit/c1ec9d2ed233c205ea61e4d7fe3d97a9e3fbb045) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix retained-source `exportDocx` dropping tracked-change review metadata when merging into alternate-prefix `fontTable.xml`, `numbering.xml`, or `styles.xml` parts
+  - Fix retained-source `exportDocx` returning unchanged source bytes when `getAuthor` swaps display names between tracked-change authors
+  - Fix paragraph spacing and indent tracked-change revisions losing previous values during DOCX export
+
+- [`41e1f5d`](https://github.com/udecode/plate/commit/41e1f5d0259bb51a2deecc4f6a29a4e4dba74ccd) by [@felixfeng33](https://github.com/felixfeng33) – Enforce strict 1D reflow for Plate Ink so broken 2D annotations pin rigidly at dimmed opacity instead of slicing or stretching across wrapped lines
+
+- [`1fc82cf`](https://github.com/udecode/plate/commit/1fc82cfe1d0bdb00e1c32d7b8151d47b328074a8) by [@felixfeng33](https://github.com/felixfeng33) – Capture unedited Plate Ink passage images offscreen at draw-time block width with real typography, letter/word spacing, and zero-drift active width buckets
+
+- [`3758661`](https://github.com/udecode/plate/commit/375866171e3d9067f9311bec89aa8f96d1d1c3a8) by [@zbeyens](https://github.com/zbeyens) – Add `encodeMdast` and `decodeMdast` on `platejs/markdown` and `editor.api.markdown` to convert directly between Plate documents and standard `mdast` `Root` (`MdRoot`) trees without requiring `unified`, `remark-parse`, or `remark-stringify` at runtime.
+
+- [`0c5faf5`](https://github.com/udecode/plate/commit/0c5faf5542827508cca236c95f2655ab49053824) by [@zbeyens](https://github.com/zbeyens) – Add `MarkdownRemarkPluginDescriptor` (`{ local?, phase?, plugin, unsafe? }`) to `MarkdownSyncPluggable` to replace runtime `Function.prototype.toString` sniffing for parse-only and local remark plugins, and eliminate redundant full-document fallback serialization and per-block runtime recompilation in `serializeMarkdownPreservingSpans`.
+
+  **Migration:** If your custom `MarkdownPlugin` config passes bare `remarkEmoji` directly instead of `MarkdownKit`, wrap it in a descriptor so it stays parse-only, preserves streaming fast paths, and escapes literal shortcodes on serialize:
+
+  ```ts
+  MarkdownPlugin.configure({
+    initialState: {
+      remarkPlugins: [
+        {
+          local: true,
+          phase: 'parse',
+          plugin: remarkEmoji,
+          unsafe: [
+            {
+              after: '(?:\\+1|-1|[\\w-]+):',
+              character: ':',
+              inConstruct: 'phrasing',
+            },
+          ],
+        },
+      ],
+    },
+  });
+  ```
+
+- [`9edcc07`](https://github.com/udecode/plate/commit/9edcc07fb613035583b71d32f46ce214f429668a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix comment undo/redo so diverged threads skip cleanly instead of blocking `Cmd+Z`, allow anchorless range threads on `api.createThread`, and re-verify comment anchors after whole-document replacements
+
+- [`d256b72`](https://github.com/udecode/plate/commit/d256b7252f8736c91ce272c5abdf52b8efbcbdb8) by [@zbeyens](https://github.com/zbeyens) – Fix deterministic code-unit sorting in `evaluateBasesQuery`, stack-safe `calculateColumn` min/max/range and iterative Tarjan cycle checks, and back `projectTimelineView` CPM with `platejs/calc`'s `computeCriticalPath`
+
+- [`05656ee`](https://github.com/udecode/plate/commit/05656ee5c6ba409dc7f52adc028dd509573ff615) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Harden HTML clipboard parsing against `iframe[name]` and DOM property clobbering, align browser paste `maxDepth` limits on text and `<template>` nodes with server parsing, and compare static element props by own properties.
+
+- [`fe390d5`](https://github.com/udecode/plate/commit/fe390d590c1452356559c488b6f6a8c7bfd6b692) by [@zbeyens](https://github.com/zbeyens) – Mirror `platejs/telemetry` (`createTelemetrySink`, `attachTelemetry`, `withTelemetry`, `exportTelemetryToOtel`, `createMemoryPressureGovernor`, `attachMemoryGovernor`) and `platejs/testing/sim` existence-oracle and work-count budget assertions
+
+- [`2773cf9`](https://github.com/udecode/plate/commit/2773cf9dfdadfeaa0e37b22356a9886c42b4f9f7) by [@zbeyens](https://github.com/zbeyens) – Re-export workspace checkpoint bookmark, comparison, and branch lineage types from `platejs/workspace`
+
+- [`148dc9f`](https://github.com/udecode/plate/commit/148dc9f9e52b989bfbeb69726fa0df82002fbe03) by [@zbeyens](https://github.com/zbeyens) – Remove unused internal helper exports from `platejs/workspace/migrator`, `platejs/workspace/supertags`, `platejs/workspace/document-tabs`, and `platejs/workspace/synced-block` (`computeMigrationReportDigest`, `SUPERTAG_MAX_SHAPE_FILTER_DEPTH`, `applySupertagPropertyPatchToDocument`, `collectTabSubtreeRoots`, `DEFAULT_MAX_SYNCED_NODES`, `isSyncedRootKey`, `hasSyncedRoots`, `stripSyncedRoots`, `injectSyncedRoots`, `flattenSyncedDocument`, `isValidSyncedTransclusionRole`, `formatSyncedDocUrl`, and `renderSyncedDocumentMarkdown`), and deduplicate internal PKZIP STORE / CRC-32 encoding across workspace, database, and DOCX modules.
+
+- [`8c8beac`](https://github.com/udecode/plate/commit/8c8beac1db4fc78775d24d1f8e817d559595cc80) by [@zbeyens](https://github.com/zbeyens) – Replace `EditorVisibilityFilter`, `createAIEditPatchSession`, and `editor_debug_inspect` in `platejs/ai` with `EditorLens` confinement (`lens: 'allow-all' | EditorLens`), `commitAIEditBranch` over `editor.branch()`, and `MutationBudget` guards; speed up Plate `editor.branch()` forks.
+
+  **Migration:**
+
+  - Pass a `defineLens(...)` policy (or `'allow-all'`) to `lens`, or pass a lens-confined `EditorView` directly to `createEditorAgent`, `createSyncServerAgent`, `applyAIEditPatches`, `serializeAIWorkspaceContext`, `serializeAIEditContext`, `serializeAISelectionMarkdown`, `AIPlugin.api.start`, `CopilotPlugin`, and `useEditorAgent`.
+  - Replace `createAIEditPatchSession` staging with `const branch = view.branch()`, `applyAIEditPatches(branch, edits, { access: 'edit', authorId, delivery: 'direct' })`, and `commitAIEditBranch(branch, view, { authorId, delivery, expectedRevisions, reason })`.
+  - Remove `debug: true` from `getEditorTools` / `createEditorAgent` / `useEditorAgent` options.
+
+- [`03728bd`](https://github.com/udecode/plate/commit/03728bdfeb4f32378afad5ee07c6f4def159ad1e) by [@zbeyens](https://github.com/zbeyens) – Add `Mod+Alt+F` (`mod+alt+keyf`) shortcut to insert and focus a footnote and unify `Escape` inside `footnoteDefinition` blocks across Pageless and Paged views to return focus to the matching inline reference.
+
+- [`3aeb1d1`](https://github.com/udecode/plate/commit/3aeb1d11766aff8bbc9e8b8a16d0a897b828104f) by [@zbeyens](https://github.com/zbeyens) – Re-export `plitejs` foreign-surface bridge, Shadow DOM helpers (`platejs/dom`), `useForeignSurface` and `<Plate nested>` (`platejs/react`), and `createNestedEditorSearchSource` (`platejs/search`).
+
+- [`cc2863a`](https://github.com/udecode/plate/commit/cc2863a312dcb15d1ebc65dbf825584d33df0cf7) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `strokeWidth` (`s` | `m` | `l` | `xl`), live stroke color and opacity preview, coalesced pointer sampling, Shift 8-way straight-line lock, `[` / `]` width stepping, pen-local style memory, and zoom-aware dual-ring pen/eraser cursors to `platejs/board` and `platejs/board/react`
+  - Add smooth quadratic-Bezier pen outlines, flat chisel highlighter ends, and an adaptive dual-ring brush cursor to `platejs/ink` and `platejs/ink/react`
+
+- [`498f31b`](https://github.com/udecode/plate/commit/498f31bd0596b6f2c7b28ca659d641c8130cd447) by [@felixfeng33](https://github.com/felixfeng33) – Freeze editable DOM editability, native text selection, and iOS callouts during active Ink Draw without toggling logical `readOnly`, seal strokes on `lostpointercapture` while holding the live preview until the committed mark paints, keep `Cmd+Z`, `Escape`, and lasso `Backspace`/`Delete` working from the ink layer without focusing the editable on pen or touch, and ignore stylus `pointerType === 'pen'` in `NodeSelection` marquee drags.
+
+- [`6ee702b`](https://github.com/udecode/plate/commit/6ee702bf7cb0bf9031cfe5ade1891c553867bbb8) by [@zbeyens](https://github.com/zbeyens) – Improve ink annotation capture and reflow for circled phrases, em-dash word joins, wavy underlines, text-to-margin callouts, and margin symbols across column resizes.
+
+- [`a256f4e`](https://github.com/udecode/plate/commit/a256f4e034b6aa33727e360f443e334fe8886511) by [@felixfeng33](https://github.com/felixfeng33) – Fix Ink annotations that slightly graze an adjacent paragraph's empty padding or rim from turning into multi-block marks, keeping word circles and strokes attached to their wrapped words across column reflow.
+
+- [`105b77c`](https://github.com/udecode/plate/commit/105b77cf771468ab28c700d9f3f7dad23f3d9962) by [@felixfeng33](https://github.com/felixfeng33) – Allow Ink Draw strokes started in the whitespace beside a loaded centered media or void block to capture ink cleanly instead of dropping input as a dead zone, while still skipping unloaded zero-size media placeholders.
+
+- [`43012db`](https://github.com/udecode/plate/commit/43012db41e2791370c76993414637f603121e5a4) by [@zbeyens](https://github.com/zbeyens) – Fix stale `render.mark.placement` caching across editors sharing the same mark plugin
+
+- [`13ebede`](https://github.com/udecode/plate/commit/13ebedebaca91279d93a828a73858a7dea0fdb5b) by [@zbeyens](https://github.com/zbeyens) – Add pagination `LayoutIntrospector.getPageOfBlock` support to `BaseTocPlugin` (`read.pageOfHeading`, `read.blockKey`, `readTocHeadings({ introspector })`, `tocPageFlowIndex`) and `TocPlugin` (`useTocHeadingPage`) for live and static TOC page numbers.
+
 ## 54.0.0-beta.37
 
 ### Patch Changes
