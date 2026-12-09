@@ -113,6 +113,7 @@ import {
   CellText,
   CommitInput,
   canEditAsText,
+  canWrapInEditor,
   type EditEnd,
   ListValueCell,
   formatDay,
@@ -944,7 +945,11 @@ export function AddPropertyMenu({
   );
 }
 
-type Editing = { cell: GridCell; text: string | null };
+type Editing = {
+  anchor: HTMLElement | null;
+  cell: GridCell;
+  text: string | null;
+};
 
 function TitleCell({
   edit,
@@ -959,10 +964,13 @@ function TitleCell({
   openPage: (pageId: string) => void;
   row: DatabaseRow;
 }) {
+  const overlayEditing = Boolean(edit && editing?.anchor);
+  const inlineEditing = Boolean(edit && editing && !editing.anchor);
+
   return (
     <div className="group flex items-center gap-2">
       {row.icon && <span>{row.icon}</span>}
-      {edit && editing ? (
+      {inlineEditing && edit && editing ? (
         <div className="min-w-0 flex-1">
           <CellEditor
             edit={edit}
@@ -982,7 +990,17 @@ function TitleCell({
           {row.title || 'Untitled'}
         </span>
       )}
-      {row.canOpen && (
+      {overlayEditing && edit && editing && (
+        <CellEditor
+          anchor={editing.anchor}
+          edit={edit}
+          onEnd={onEnd}
+          property={{ type: 'title' }}
+          row={row}
+          text={editing.text}
+        />
+      )}
+      {row.canOpen && !(edit && editing) && (
         <button
           className="shrink-0 rounded border border-border px-1.5 text-xs text-muted-foreground opacity-0 group-hover:opacity-100 hover:bg-accent focus-visible:opacity-100"
           onClick={() => openPage(row.id)}
@@ -1074,6 +1092,22 @@ function TableCell({
       );
     }
     if (editing) {
+      if (editing.anchor && canWrapInEditor(property)) {
+        return (
+          <>
+            <CellText people={people} property={property} row={row} />
+            <CellEditor
+              anchor={editing.anchor}
+              edit={edit}
+              onEnd={onEnd}
+              property={property}
+              row={row}
+              text={editing.text}
+            />
+          </>
+        );
+      }
+
       return (
         <CellEditor
           edit={edit}
@@ -1178,16 +1212,19 @@ const pickGridCellAriaProps = (props: GridCellDOMProps): GridCellAriaProps => ({
   'data-editor-grid-cell': props['data-editor-grid-cell'],
 });
 
+const findCellElement = (table: HTMLTableElement | null, cell: GridCell) =>
+  table?.querySelector<HTMLElement>(
+    `[data-row="${CSS.escape(cell.rowId ?? '')}"][data-column="${CSS.escape(
+      cell.columnId
+    )}"]`
+  ) ?? null;
+
 const focusCell = (
   table: HTMLTableElement | null,
   cell: GridCell,
   preventScroll = false
 ) => {
-  const element = table?.querySelector<HTMLElement>(
-    `[data-row="${CSS.escape(cell.rowId ?? '')}"][data-column="${CSS.escape(
-      cell.columnId
-    )}"]`
-  );
+  const element = findCellElement(table, cell);
 
   if (element) {
     element.focus(preventScroll ? { preventScroll: true } : undefined);
@@ -1810,7 +1847,7 @@ export function DatabaseTable({
       shape,
       signature,
     });
-    setEditing({ cell, text: null });
+    setEditing({ anchor: null, cell, text: null });
   } else if (grid.signature !== signature) {
     const added = newRowId !== null && shape.rowIds.includes(newRowId);
     const repaired = repairCell(
@@ -1832,7 +1869,7 @@ export function DatabaseTable({
     });
     if (added) {
       setNewRowId(null);
-      setEditing({ cell, text: null });
+      setEditing({ anchor: null, cell, text: null });
     } else if (
       editing &&
       !(
@@ -1980,7 +2017,7 @@ export function DatabaseTable({
 
       if (height > 0) measureRow(index, key, height);
     }
-  }, [gridMap, measureRow, mountedRows]);
+  }, [gridMap, measureRow, mountedRows, rows]);
 
   const activeRow = activeCell?.row ?? null;
   const activeCol = activeCell?.col ?? null;
@@ -2074,7 +2111,7 @@ export function DatabaseTable({
       return;
     }
 
-    setEditing({ cell, text });
+    setEditing({ anchor: findCellElement(tableRef.current, cell), cell, text });
     select(cell, false);
   };
 
@@ -2124,7 +2161,7 @@ export function DatabaseTable({
       !edit ||
       !hit?.row ||
       !canEditAsText(hit.property) ||
-      (target as Element).closest('a, button, input')
+      (target as Element).closest('a, button, input, textarea')
     ) {
       return;
     }

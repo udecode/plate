@@ -202,6 +202,7 @@ function BoardCard({
           autoFocus
           className="font-medium"
           keepDraftOnFailure
+          multiline
           onCommit={(title) => edit.write([{ rowId: row.id, title }])}
           onDone={() => {
             onDone();

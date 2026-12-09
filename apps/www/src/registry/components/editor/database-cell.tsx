@@ -1,5 +1,6 @@
 'use client';
 
+import { autoUpdate } from '@floating-ui/react';
 import {
   CalendarIcon,
   CheckIcon,
@@ -35,13 +36,18 @@ import {
 } from 'platejs/database';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
+  type ChangeEventHandler,
   type ComponentProps,
+  type FocusEventHandler,
   type KeyboardEvent,
+  type KeyboardEventHandler,
   type ReactNode,
+  type RefObject,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 import { cn } from '@/lib/utils';
 import {
@@ -50,6 +56,7 @@ import {
   FloatingPopoverTrigger,
 } from '@/registry/components/editor/floating-popover';
 import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
+import { resolveOverlayPortalContainer } from '@/registry/components/editor/toolbar-overlay';
 
 export type EditEnd = 'blur' | 'down' | 'left' | 'right' | 'stay';
 
@@ -301,9 +308,168 @@ export function FileChip({
 const commitInputClassName =
   'w-full min-w-0 select-text bg-transparent outline-none placeholder:text-muted-foreground';
 
+const autoResizeTextareaClassName =
+  'col-start-1 row-start-1 w-full min-w-0 resize-none overflow-hidden bg-transparent whitespace-pre-wrap outline-none select-text placeholder:text-muted-foreground pointer-coarse:text-base';
+
+const CELL_OVERLAY_MIN_WIDTH = 240;
+const CELL_OVERLAY_MAX_HEIGHT = 320;
+const CELL_OVERLAY_VIEWPORT_MARGIN = 8;
+
+function stripLineBreaks(value: string, replacement: string) {
+  return value.replace(/[\r\n]+/g, replacement);
+}
+
+function AutoResizeTextarea({
+  'aria-invalid': ariaInvalid,
+  'aria-label': ariaLabel,
+  autoFocus,
+  className,
+  maxLength,
+  onBlur,
+  onChange,
+  onKeyDown,
+  placeholder,
+  textareaRef,
+  value,
+  wrapClassName = 'break-words',
+}: {
+  'aria-invalid'?: boolean;
+  'aria-label'?: string;
+  autoFocus?: boolean;
+  className?: string;
+  maxLength?: number;
+  onBlur?: FocusEventHandler<HTMLTextAreaElement>;
+  onChange: ChangeEventHandler<HTMLTextAreaElement>;
+  onKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>;
+  placeholder?: string;
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  value: string;
+  wrapClassName?: string;
+}) {
+  return (
+    <div className="grid min-h-5 w-full">
+      <span
+        aria-hidden="true"
+        className={cn(
+          'invisible col-start-1 row-start-1 min-h-5 whitespace-pre-wrap',
+          wrapClassName,
+          className
+        )}
+      >
+        {`${value}\u200B`}
+      </span>
+      <textarea
+        aria-invalid={ariaInvalid}
+        aria-label={ariaLabel}
+        autoFocus={autoFocus}
+        className={cn(autoResizeTextareaClassName, wrapClassName, className)}
+        maxLength={maxLength}
+        onBlur={onBlur}
+        onChange={onChange}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        ref={textareaRef}
+        rows={1}
+        value={value}
+      />
+    </div>
+  );
+}
+
+function CellOverlay({
+  anchor,
+  children,
+  textareaRef,
+}: {
+  anchor: HTMLElement;
+  children: ReactNode;
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+}) {
+  const overlayRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const overlay = overlayRef.current;
+
+    if (!overlay) return undefined;
+
+    const position = () => {
+      const rect = anchor.getBoundingClientRect();
+      const win = anchor.ownerDocument.defaultView;
+      const viewportWidth = win?.innerWidth ?? 0;
+      const viewportHeight = win?.innerHeight ?? 0;
+      const margin = CELL_OVERLAY_VIEWPORT_MARGIN;
+      const maxWidth =
+        viewportWidth > margin * 2
+          ? viewportWidth - margin * 2
+          : Number.POSITIVE_INFINITY;
+      const width = Math.min(
+        Math.max(rect.width + 1, CELL_OVERLAY_MIN_WIDTH),
+        maxWidth
+      );
+      const left =
+        viewportWidth > margin * 2
+          ? Math.max(
+              margin,
+              Math.min(rect.left - 1, viewportWidth - width - margin)
+            )
+          : rect.left - 1;
+      const minHeight = Math.max(rect.height + 1, 32);
+      const maxHeight =
+        viewportHeight > margin * 2
+          ? Math.min(CELL_OVERLAY_MAX_HEIGHT, viewportHeight - margin * 2)
+          : CELL_OVERLAY_MAX_HEIGHT;
+
+      overlay.style.left = `${left}px`;
+      overlay.style.width = `${width}px`;
+      overlay.style.minHeight = `${minHeight}px`;
+      overlay.style.maxHeight = `${maxHeight}px`;
+
+      const renderedHeight = Math.min(
+        Math.max(overlay.scrollHeight, minHeight),
+        maxHeight
+      );
+      const top =
+        viewportHeight > margin * 2
+          ? Math.max(
+              margin,
+              Math.min(rect.top - 1, viewportHeight - renderedHeight - margin)
+            )
+          : rect.top - 1;
+
+      overlay.style.top = `${top}px`;
+    };
+
+    position();
+
+    return autoUpdate(anchor, overlay, position);
+  }, [anchor]);
+
+  const portalRoot =
+    resolveOverlayPortalContainer(anchor) ?? anchor.ownerDocument.body;
+
+  return createPortal(
+    // oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- Overlay padding forwards clicks into the textarea without blurring it.
+    <div
+      className="fixed z-50 overflow-y-auto rounded-md border border-border bg-popover px-2 py-1.5 text-sm text-popover-foreground shadow-md ring-2 ring-ring/40"
+      data-cell-editor=""
+      onMouseDown={(event) => {
+        if (event.target !== textareaRef.current) {
+          event.preventDefault();
+          textareaRef.current?.focus();
+        }
+      }}
+      ref={overlayRef}
+    >
+      {children}
+    </div>,
+    portalRoot
+  );
+}
+
 export function CommitInput({
   className,
   keepDraftOnFailure = false,
+  multiline = false,
   onCommit,
   onDone,
   value,
@@ -313,10 +479,28 @@ export function CommitInput({
   'defaultValue' | 'onBlur' | 'onKeyDown' | 'value'
 > & {
   keepDraftOnFailure?: boolean;
+  multiline?: boolean;
   onCommit: (value: string) => unknown;
   onDone?: () => void;
   value: string;
 }) {
+  if (multiline) {
+    return (
+      <CommitTextarea
+        aria-label={props['aria-label']}
+        autoFocus={props.autoFocus}
+        className={className}
+        keepDraftOnFailure={keepDraftOnFailure}
+        key={value}
+        maxLength={props.maxLength}
+        onCommit={onCommit}
+        onDone={onDone}
+        placeholder={props.placeholder}
+        value={value}
+      />
+    );
+  }
+
   return (
     <input
       {...props}
@@ -342,6 +526,82 @@ export function CommitInput({
           event.currentTarget.blur();
         }
       }}
+    />
+  );
+}
+
+function CommitTextarea({
+  'aria-label': ariaLabel,
+  autoFocus,
+  className,
+  keepDraftOnFailure,
+  maxLength,
+  onCommit,
+  onDone,
+  placeholder,
+  value,
+}: {
+  'aria-label'?: string;
+  autoFocus?: boolean;
+  className?: string;
+  keepDraftOnFailure: boolean;
+  maxLength?: number;
+  onCommit: (value: string) => unknown;
+  onDone?: () => void;
+  placeholder?: string;
+  value: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const revertedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const element = textareaRef.current;
+
+    if (!autoFocus || !element) return;
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+  }, [autoFocus]);
+
+  return (
+    <AutoResizeTextarea
+      aria-label={ariaLabel}
+      className={className}
+      maxLength={maxLength}
+      onBlur={() => {
+        const next = revertedRef.current ? value : stripLineBreaks(draft, ' ');
+
+        revertedRef.current = false;
+        if (next !== value && onCommit(next) === false) {
+          if (keepDraftOnFailure) return;
+
+          setDraft(value);
+        }
+        onDone?.();
+      }}
+      onChange={(event) => {
+        const raw = event.currentTarget.value;
+        const composing = (event.nativeEvent as InputEvent).isComposing;
+
+        setDraft(composing ? raw : stripLineBreaks(raw, ' '));
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+
+        if (isComposingKeyEvent(event)) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          revertedRef.current = true;
+          setDraft(value);
+          event.currentTarget.blur();
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          event.currentTarget.blur();
+        }
+      }}
+      placeholder={placeholder}
+      textareaRef={textareaRef}
+      value={draft}
     />
   );
 }
@@ -429,7 +689,16 @@ export function canEditAsText(property: ValueProperty | { type: 'title' }) {
   );
 }
 
+export function canWrapInEditor(property: ValueProperty | { type: 'title' }) {
+  return (
+    property.type === 'text' ||
+    property.type === 'title' ||
+    property.type === 'url'
+  );
+}
+
 export function CellEditor({
+  anchor,
   edit,
   onEnd,
   property,
@@ -441,28 +710,43 @@ export function CellEditor({
   property: ValueProperty | { type: 'title' };
   row: DatabaseRow;
   text: string | null;
+  anchor?: HTMLElement | null;
 }) {
   const [draft] = useState(() => draftFor(edit, property, row));
+  const [value, setValue] = useState(() =>
+    draft ? (draft.type === 'date' ? draft.value : (text ?? draft.value)) : ''
+  );
   const [invalid, setInvalid] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
   const ended = useRef(false);
+  const wraps = canWrapInEditor(property);
+  const allowsNewlines = property.type === 'text';
 
   useLayoutEffect(() => {
-    const element = input.current;
+    const element = wraps ? textarea.current : input.current;
 
     if (!element) return;
     element.focus();
-    if (element.type !== 'date') {
+    if (!('type' in element) || element.type !== 'date') {
       element.setSelectionRange(element.value.length, element.value.length);
     }
-  }, []);
+  }, [wraps]);
 
   if (!draft) return null;
 
-  const end = (value: string, to: EditEnd, revert: boolean) => {
+  const sanitize = (raw: string) =>
+    allowsNewlines
+      ? raw
+      : stripLineBreaks(raw, property.type === 'url' ? '' : ' ');
+
+  const end = (nextValue: string, to: EditEnd, revert: boolean) => {
     if (ended.current) return;
-    if (value !== draft.value) {
-      const saved = draft.commit(value);
+
+    const normalized = sanitize(nextValue);
+
+    if (normalized !== draft.value) {
+      const saved = draft.commit(normalized);
 
       if (saved !== true && !revert) {
         setInvalid(saved === 'invalid');
@@ -475,6 +759,66 @@ export function CellEditor({
     onEnd(to);
   };
 
+  if (wraps) {
+    const editorNode = (
+      <AutoResizeTextarea
+        aria-invalid={invalid || undefined}
+        aria-label={draft.label}
+        className={property.type === 'title' ? 'font-medium' : undefined}
+        maxLength={draft.maxLength}
+        onBlur={(event) => {
+          if (document.hasFocus()) {
+            end(event.currentTarget.value, 'blur', true);
+          }
+        }}
+        onChange={(event) => {
+          const raw = event.currentTarget.value;
+          const composing = (event.nativeEvent as InputEvent).isComposing;
+
+          setInvalid(false);
+          setValue(composing || allowsNewlines ? raw : sanitize(raw));
+        }}
+        onKeyDown={(event) => {
+          if (isComposingKeyEvent(event)) {
+            return;
+          }
+
+          const current = event.currentTarget.value;
+
+          if (event.key === 'Enter') {
+            if (event.shiftKey && allowsNewlines) return;
+
+            event.preventDefault();
+            if (!event.shiftKey) {
+              end(current, 'down', false);
+            }
+          } else if (event.key === 'Tab') {
+            event.preventDefault();
+            end(current, event.shiftKey ? 'left' : 'right', false);
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            end(draft.value, 'stay', true);
+          }
+        }}
+        placeholder={draft.placeholder}
+        textareaRef={textarea}
+        value={value}
+        wrapClassName={property.type === 'url' ? 'break-all' : 'break-words'}
+      />
+    );
+
+    if (anchor) {
+      return (
+        <CellOverlay anchor={anchor} textareaRef={textarea}>
+          {editorNode}
+        </CellOverlay>
+      );
+    }
+
+    return <div>{editorNode}</div>;
+  }
+
   return (
     <div>
       <input
@@ -482,8 +826,7 @@ export function CellEditor({
         aria-label={draft.label}
         className={cn(
           'w-full min-w-0 bg-transparent outline-none select-text placeholder:text-muted-foreground pointer-coarse:text-base',
-          property.type === 'number' && 'text-right tabular-nums',
-          property.type === 'title' && 'font-medium'
+          property.type === 'number' && 'text-right tabular-nums'
         )}
         defaultValue={
           draft.type === 'date' ? draft.value : (text ?? draft.value)
@@ -501,16 +844,17 @@ export function CellEditor({
             return;
           }
 
-          const { value } = event.currentTarget;
+          const { value: current } = event.currentTarget;
 
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
-            end(value, 'down', false);
+            end(current, 'down', false);
           } else if (event.key === 'Tab') {
             event.preventDefault();
-            end(value, event.shiftKey ? 'left' : 'right', false);
+            end(current, event.shiftKey ? 'left' : 'right', false);
           } else if (event.key === 'Escape') {
             event.preventDefault();
+            event.stopPropagation();
             end(draft.value, 'stay', true);
           }
         }}
@@ -597,7 +941,11 @@ export function CellText({
       ) : null;
     }
     case 'text': {
-      return <span className="whitespace-pre-wrap">{view.value ?? ''}</span>;
+      return (
+        <span className="break-words whitespace-pre-wrap">
+          {view.value ?? ''}
+        </span>
+      );
     }
     case 'url': {
       const href = linkHref(view.value);

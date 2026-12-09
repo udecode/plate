@@ -127,11 +127,11 @@ export function DatabaseRowProperties({
     >
       {properties.map((property, index) => (
         <div
-          className="flex min-h-8 items-center gap-2"
+          className="flex min-h-8 items-start gap-2"
           data-property={property.id}
           key={property.id}
         >
-          <div className="flex w-32 shrink-0 items-center gap-1.5 text-muted-foreground sm:w-40 [&_svg]:size-3.5 [&_svg]:shrink-0">
+          <div className="flex w-32 shrink-0 items-center gap-1.5 py-1.5 text-muted-foreground sm:w-40 [&_svg]:size-3.5 [&_svg]:shrink-0">
             {PROPERTY_TYPES[property.type].icon}
             <span className="truncate">{property.name}</span>
             {property.ai?.autoUpdate && (
@@ -144,7 +144,7 @@ export function DatabaseRowProperties({
               </span>
             )}
           </div>
-          <div className="group/value flex min-w-0 flex-1 items-center gap-1 px-1.5 py-1">
+          <div className="group/value flex min-w-0 flex-1 items-start gap-1 rounded px-1.5 py-1 has-[input:focus,textarea:focus]:bg-background has-[input:focus,textarea:focus]:ring-2 has-[input:focus,textarea:focus]:ring-ring/40">
             <div className="min-w-0 flex-1">
               <PropertyValue
                 edit={edit}
@@ -292,7 +292,7 @@ function PropertyValue({
   return (
     <button
       aria-label={property.name}
-      className="block min-h-5 w-full text-left"
+      className="block min-h-5 w-full text-left break-words"
       onClick={onEdit}
       type="button"
     >
