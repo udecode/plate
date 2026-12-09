@@ -1090,6 +1090,7 @@ const compileDocxImportTarget = <V extends Value>(
             let claimedLineHeight = false;
             let claimedSpaceBefore = false;
             let claimedSpaceAfter = false;
+            let claimedTabStops = false;
             let claimedList = false;
 
             for (const decoder of propertyDecoders) {
@@ -1155,6 +1156,13 @@ const compileDocxImportTarget = <V extends Value>(
                   claimedSpaceAfter = true;
                 }
                 if (
+                  props.tabStops !== undefined &&
+                  props.tabStops.length > 0 &&
+                  decoder.key === 'tabStops'
+                ) {
+                  claimedTabStops = true;
+                }
+                if (
                   props.list !== undefined &&
                   (decoder.key === 'listType' ||
                     decoder.key === 'listStyle' ||
@@ -1186,6 +1194,13 @@ const compileDocxImportTarget = <V extends Value>(
               (props.spaceAfterPx !== undefined && !claimedSpaceAfter)
             ) {
               recordDroppedProp('paragraph-spacing');
+            }
+            if (
+              props.tabStops !== undefined &&
+              props.tabStops.length > 0 &&
+              !claimedTabStops
+            ) {
+              recordDroppedProp('tab-stops');
             }
             if (props.list !== undefined && !claimedList) {
               recordDroppedProp('listType');
@@ -3735,10 +3750,13 @@ const compileDocxImportTarget = <V extends Value>(
               'colSizes',
               'colSpan',
               'columnWidths',
+              'firstLineIndent',
               'height',
               'heightPx',
               'id',
               'indent',
+              'indentEnd',
+              'indentStart',
               'latex',
               'level',
               'lineHeight',
@@ -3752,6 +3770,9 @@ const compileDocxImportTarget = <V extends Value>(
               'ref',
               'rowSpan',
               'size',
+              'spaceAfter',
+              'spaceBefore',
+              'tabStops',
               'textAlign',
               'type',
               'url',
@@ -3765,25 +3786,75 @@ const compileDocxImportTarget = <V extends Value>(
 
               return '';
             };
-            const canonicalListStyle = (
-              listType: string | undefined,
-              listStyle: unknown
+            const defaultListStyleForType = (
+              listType: string | undefined
             ): string | undefined => {
-              if (typeof listStyle === 'string' && listStyle.length > 0) {
-                return listStyle;
-              }
               if (listType === 'numbered') return 'decimal';
               if (listType === 'bulleted') return 'disc';
 
               return undefined;
             };
-            const canonicalListLevels = (
-              value: unknown
+            const canonicalListStyle = (
+              listType: string | undefined,
+              listStyle: unknown,
+              listLevels: unknown,
+              indent: number
             ): string | undefined => {
-              if (!value || typeof value !== 'object' || Array.isArray(value)) {
-                return undefined;
+              if (typeof listStyle === 'string' && listStyle.length > 0) {
+                return listStyle;
               }
-              const normalized: Record<string, Record<string, unknown>> = {};
+              if (
+                listType &&
+                listLevels &&
+                typeof listLevels === 'object' &&
+                !Array.isArray(listLevels)
+              ) {
+                const depthKey = String(Math.max(1, indent));
+                const levelEntry = (listLevels as Record<string, unknown>)[
+                  depthKey
+                ];
+
+                if (
+                  levelEntry &&
+                  typeof levelEntry === 'object' &&
+                  !Array.isArray(levelEntry)
+                ) {
+                  const levelStyle = (levelEntry as Record<string, unknown>)
+                    .style;
+
+                  if (typeof levelStyle === 'string' && levelStyle.length > 0) {
+                    return levelStyle;
+                  }
+                }
+              }
+
+              return defaultListStyleForType(listType);
+            };
+            type NormalizedListLevelEntry = Readonly<{
+              extra: string | undefined;
+              label: string | undefined;
+              restartAfter: number | undefined;
+              start: number | undefined;
+              style: string | undefined;
+            }>;
+            const parseListLevels = (
+              value: unknown
+            ): Readonly<{
+              levels:
+                | Readonly<Record<string, NormalizedListLevelEntry>>
+                | undefined;
+              raw: string | undefined;
+            }> => {
+              if (value === undefined) {
+                return { levels: undefined, raw: undefined };
+              }
+              if (!value || typeof value !== 'object' || Array.isArray(value)) {
+                return {
+                  levels: undefined,
+                  raw: JSON.stringify(canonicalizeValue(value)),
+                };
+              }
+              const levels: Record<string, NormalizedListLevelEntry> = {};
 
               for (const key of Object.keys(value).sort()) {
                 const entry = (value as Record<string, unknown>)[key];
@@ -3793,26 +3864,225 @@ const compileDocxImportTarget = <V extends Value>(
                   typeof entry !== 'object' ||
                   Array.isArray(entry)
                 ) {
-                  continue;
+                  return {
+                    levels: undefined,
+                    raw: JSON.stringify(canonicalizeValue(value)),
+                  };
                 }
                 const rec = entry as Record<string, unknown>;
-                const normEntry: Record<string, unknown> = {};
+                const extraRecord: Record<string, unknown> = {};
+                let label: string | undefined;
+                let restartAfter: number | undefined;
+                let start: number | undefined;
+                let style: string | undefined;
 
                 for (const prop of Object.keys(rec).sort()) {
                   const val = rec[prop];
 
-                  if (val !== undefined) {
-                    normEntry[prop] = canonicalizeValue(val);
+                  if (val === undefined) continue;
+                  if (prop === 'label' && typeof val === 'string') {
+                    if (val !== `%${key}.`) label = val;
+                  } else if (
+                    prop === 'start' &&
+                    typeof val === 'number' &&
+                    Number.isFinite(val)
+                  ) {
+                    if (val !== 1) start = val;
+                  } else if (
+                    prop === 'restartAfter' &&
+                    typeof val === 'number' &&
+                    Number.isFinite(val)
+                  ) {
+                    restartAfter = val;
+                  } else if (
+                    prop === 'style' &&
+                    typeof val === 'string' &&
+                    val.length > 0
+                  ) {
+                    style = val;
+                  } else {
+                    extraRecord[prop] = canonicalizeValue(val);
                   }
                 }
-                if (Object.keys(normEntry).length > 0) {
-                  normalized[key] = normEntry;
+                const extra =
+                  Object.keys(extraRecord).length > 0
+                    ? JSON.stringify(extraRecord)
+                    : undefined;
+
+                if (
+                  label !== undefined ||
+                  restartAfter !== undefined ||
+                  start !== undefined ||
+                  style !== undefined ||
+                  extra !== undefined
+                ) {
+                  levels[key] = { extra, label, restartAfter, start, style };
                 }
               }
 
-              return Object.keys(normalized).length > 0
-                ? JSON.stringify(normalized)
-                : undefined;
+              return {
+                levels: Object.keys(levels).length > 0 ? levels : undefined,
+                raw: undefined,
+              };
+            };
+            const listLevelsMatch = (
+              a: NormalizedBlock,
+              b: NormalizedBlock
+            ): boolean => {
+              if (a.listLevelsRaw !== b.listLevelsRaw) return false;
+              if (a.listLevels === undefined) return true;
+              const defaultStyle = defaultListStyleForType(a.listType);
+              const depthKey = String(Math.max(1, a.indent));
+              const keys = new Set([
+                ...Object.keys(a.listLevels),
+                ...(b.listLevels ? Object.keys(b.listLevels) : []),
+              ]);
+
+              for (const key of keys) {
+                const aEntry = a.listLevels[key];
+                const bEntry = b.listLevels?.[key];
+
+                if (!aEntry) {
+                  if (!bEntry) continue;
+                  // ooxmlBuilder pads omitted levels 1..9 with default format/label/start.
+                  if (
+                    bEntry.extra !== undefined ||
+                    bEntry.label !== undefined ||
+                    bEntry.start !== undefined ||
+                    bEntry.restartAfter !== undefined ||
+                    (bEntry.style !== undefined &&
+                      bEntry.style !== defaultStyle)
+                  ) {
+                    return false;
+                  }
+                  continue;
+                }
+                if (
+                  aEntry.extra !== bEntry?.extra ||
+                  aEntry.label !== bEntry?.label ||
+                  aEntry.start !== bEntry?.start ||
+                  aEntry.restartAfter !== bEntry?.restartAfter
+                ) {
+                  return false;
+                }
+                const aStyle =
+                  aEntry.style ??
+                  (key === depthKey ? a.listStyle : undefined) ??
+                  defaultStyle;
+                const bStyle =
+                  bEntry?.style ??
+                  (key === depthKey ? b.listStyle : undefined) ??
+                  defaultStyle;
+
+                if (aStyle !== bStyle) return false;
+              }
+
+              return true;
+            };
+            type TwipScalar = Readonly<{
+              num: number | undefined;
+              raw: string | undefined;
+            }>;
+            const parseTwipScalar = (value: unknown): TwipScalar => {
+              if (value === undefined) {
+                return { num: undefined, raw: undefined };
+              }
+              if (typeof value === 'number' && Number.isFinite(value)) {
+                return { num: value, raw: undefined };
+              }
+
+              return {
+                num: undefined,
+                raw: JSON.stringify(canonicalizeValue(value)),
+              };
+            };
+            const twipScalarMatch = (a: TwipScalar, b: TwipScalar): boolean => {
+              if (a.raw !== b.raw) return false;
+              if (a.num === undefined && b.num === undefined) return true;
+              if (a.num === undefined || b.num === undefined) return false;
+
+              return Math.abs(a.num - b.num) <= 0.1;
+            };
+            type NormalizedTabStops = Readonly<{
+              raw: string | undefined;
+              stops:
+                | ReadonlyArray<
+                    Readonly<{ alignment: string; positionPx: number }>
+                  >
+                | undefined;
+            }>;
+            const parseNormalizedTabStops = (
+              value: unknown
+            ): NormalizedTabStops => {
+              if (value === undefined) {
+                return { raw: undefined, stops: undefined };
+              }
+              if (!Array.isArray(value)) {
+                return {
+                  raw: JSON.stringify(canonicalizeValue(value)),
+                  stops: undefined,
+                };
+              }
+              const stops: Array<
+                Readonly<{ alignment: string; positionPx: number }>
+              > = [];
+
+              for (const item of value) {
+                if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                  return {
+                    raw: JSON.stringify(canonicalizeValue(value)),
+                    stops: undefined,
+                  };
+                }
+                const rec = item as Record<string, unknown>;
+                const keys = Object.keys(rec).filter(
+                  (k) => rec[k] !== undefined
+                );
+
+                if (
+                  keys.length !== 2 ||
+                  typeof rec.alignment !== 'string' ||
+                  typeof rec.positionPx !== 'number' ||
+                  !Number.isFinite(rec.positionPx)
+                ) {
+                  return {
+                    raw: JSON.stringify(canonicalizeValue(value)),
+                    stops: undefined,
+                  };
+                }
+                stops.push({
+                  alignment: rec.alignment,
+                  positionPx: rec.positionPx,
+                });
+              }
+
+              return {
+                raw: undefined,
+                stops: stops.length > 0 ? stops : undefined,
+              };
+            };
+            const tabStopsMatch = (
+              a: NormalizedTabStops,
+              b: NormalizedTabStops
+            ): boolean => {
+              if (a.raw !== b.raw) return false;
+              const aStops = a.stops;
+              const bStops = b.stops;
+
+              if (aStops === undefined && bStops === undefined) return true;
+              if (!aStops || !bStops || aStops.length !== bStops.length) {
+                return false;
+              }
+
+              return aStops.every((stop, idx) => {
+                const other = bStops[idx];
+
+                return (
+                  other !== undefined &&
+                  stop.alignment === other.alignment &&
+                  Math.abs(stop.positionPx - other.positionPx) <= 0.1
+                );
+              });
             };
             const parseColumnWidths = (
               value: unknown
@@ -3922,24 +4192,33 @@ const compileDocxImportTarget = <V extends Value>(
               colSpan: number;
               columnWidths: readonly number[] | undefined;
               columnWidthsRaw: string | undefined;
+              firstLineIndent: TwipScalar;
               ignoreIndent: boolean;
               imageHeight: number | undefined;
               imageRawHeight: string | undefined;
               imageRawWidth: string | undefined;
               imageWidth: number | undefined;
               indent: number;
+              indentEnd: TwipScalar;
+              indentStart: TwipScalar;
               inlines: readonly InlineToken[];
               isLeaf: boolean;
               latex: string | undefined;
               level: number | undefined;
               lineHeight: number | undefined;
-              listLevels: string | undefined;
+              listLevels:
+                | Readonly<Record<string, NormalizedListLevelEntry>>
+                | undefined;
+              listLevelsRaw: string | undefined;
               listRestart: number | undefined;
               listStyle: string | undefined;
               listType: string | undefined;
               otherProps: string;
               ref: string | undefined;
               rowSpan: number;
+              spaceAfter: TwipScalar;
+              spaceBefore: TwipScalar;
+              tabStops: NormalizedTabStops;
               textAlign: string;
               type: string;
               url: string | undefined;
@@ -4009,6 +4288,12 @@ const compileDocxImportTarget = <V extends Value>(
                   const captionInlines = collectInlines(node.children);
                   const dims = effectiveImageDimensions(record);
 
+                  const imgIndent =
+                    typeof record.indent === 'number' && record.indent > 0
+                      ? record.indent
+                      : 0;
+                  const imgListLevels = parseListLevels(record.listLevels);
+
                   out.push({
                     alt:
                       typeof record.alt === 'string' && record.alt.length > 0
@@ -4020,36 +4305,50 @@ const compileDocxImportTarget = <V extends Value>(
                     colSpan: 1,
                     columnWidths: undefined,
                     columnWidthsRaw: undefined,
+                    firstLineIndent: parseTwipScalar(record.firstLineIndent),
                     ignoreIndent: ignoreQuoteChildIndent,
                     imageHeight: dims.height,
                     imageRawHeight: dims.rawHeight,
                     imageRawWidth: dims.rawWidth,
                     imageWidth: dims.width,
-                    indent:
-                      typeof record.indent === 'number' && record.indent > 0
-                        ? record.indent
-                        : 0,
+                    indent: imgIndent,
+                    indentEnd: parseTwipScalar(record.indentEnd),
+                    indentStart: parseTwipScalar(record.indentStart),
                     inlines: [],
                     isLeaf: true,
                     latex: undefined,
                     level: undefined,
                     lineHeight: undefined,
-                    listLevels: canonicalListLevels(record.listLevels),
+                    listLevels: imgListLevels.levels,
+                    listLevelsRaw: imgListLevels.raw,
                     listRestart:
                       typeof record.listRestart === 'number'
                         ? record.listRestart
                         : undefined,
-                    listStyle: canonicalListStyle(listType, record.listStyle),
+                    listStyle: canonicalListStyle(
+                      listType,
+                      record.listStyle,
+                      record.listLevels,
+                      imgIndent
+                    ),
                     listType,
                     otherProps: otherBlockPropsOf(record),
                     ref: undefined,
                     rowSpan: 1,
+                    spaceAfter: parseTwipScalar(record.spaceAfter),
+                    spaceBefore: parseTwipScalar(record.spaceBefore),
+                    tabStops: parseNormalizedTabStops(record.tabStops),
                     textAlign: canonicalAlign(record.textAlign),
                     type: node.type,
                     url:
                       typeof record.url === 'string' ? record.url : undefined,
                   });
                   if (captionInlines.length > 0) {
+                    const emptyTwip: TwipScalar = {
+                      num: undefined,
+                      raw: undefined,
+                    };
+
                     out.push({
                       alt: undefined,
                       backgroundColor: '',
@@ -4058,24 +4357,31 @@ const compileDocxImportTarget = <V extends Value>(
                       colSpan: 1,
                       columnWidths: undefined,
                       columnWidthsRaw: undefined,
+                      firstLineIndent: emptyTwip,
                       ignoreIndent: true,
                       imageHeight: undefined,
                       imageRawHeight: undefined,
                       imageRawWidth: undefined,
                       imageWidth: undefined,
                       indent: 0,
+                      indentEnd: emptyTwip,
+                      indentStart: emptyTwip,
                       inlines: captionInlines,
                       isLeaf: true,
                       latex: undefined,
                       level: undefined,
                       lineHeight: undefined,
                       listLevels: undefined,
+                      listLevelsRaw: undefined,
                       listRestart: undefined,
                       listStyle: undefined,
                       listType: undefined,
                       otherProps: '',
                       ref: undefined,
                       rowSpan: 1,
+                      spaceAfter: emptyTwip,
+                      spaceBefore: emptyTwip,
+                      tabStops: { raw: undefined, stops: undefined },
                       textAlign: '',
                       type: defaultBlockType,
                       url: undefined,
@@ -4100,6 +4406,11 @@ const compileDocxImportTarget = <V extends Value>(
                       ignoreQuoteChildIndent || node.type === 'blockquote'
                     );
                 const colWidths = parseColumnWidths(record.columnWidths);
+                const blockIndent =
+                  typeof record.indent === 'number' && record.indent > 0
+                    ? record.indent
+                    : 0;
+                const blockListLevels = parseListLevels(record.listLevels);
 
                 out.push({
                   alt:
@@ -4118,15 +4429,15 @@ const compileDocxImportTarget = <V extends Value>(
                       : 1,
                   columnWidths: colWidths.nums,
                   columnWidthsRaw: colWidths.raw,
+                  firstLineIndent: parseTwipScalar(record.firstLineIndent),
                   ignoreIndent: ignoreQuoteChildIndent,
                   imageHeight: undefined,
                   imageRawHeight: undefined,
                   imageRawWidth: undefined,
                   imageWidth: undefined,
-                  indent:
-                    typeof record.indent === 'number' && record.indent > 0
-                      ? record.indent
-                      : 0,
+                  indent: blockIndent,
+                  indentEnd: parseTwipScalar(record.indentEnd),
+                  indentStart: parseTwipScalar(record.indentStart),
                   inlines,
                   isLeaf,
                   latex:
@@ -4140,12 +4451,18 @@ const compileDocxImportTarget = <V extends Value>(
                     Number.isFinite(record.lineHeight)
                       ? Math.round(record.lineHeight * 100) / 100
                       : undefined,
-                  listLevels: canonicalListLevels(record.listLevels),
+                  listLevels: blockListLevels.levels,
+                  listLevelsRaw: blockListLevels.raw,
                   listRestart:
                     typeof record.listRestart === 'number'
                       ? record.listRestart
                       : undefined,
-                  listStyle: canonicalListStyle(listType, record.listStyle),
+                  listStyle: canonicalListStyle(
+                    listType,
+                    record.listStyle,
+                    record.listLevels,
+                    blockIndent
+                  ),
                   listType,
                   otherProps: otherBlockPropsOf(record),
                   ref: typeof record.ref === 'string' ? record.ref : undefined,
@@ -4153,6 +4470,9 @@ const compileDocxImportTarget = <V extends Value>(
                     typeof record.rowSpan === 'number' && record.rowSpan > 1
                       ? record.rowSpan
                       : 1,
+                  spaceAfter: parseTwipScalar(record.spaceAfter),
+                  spaceBefore: parseTwipScalar(record.spaceBefore),
+                  tabStops: parseNormalizedTabStops(record.tabStops),
                   textAlign: canonicalAlign(record.textAlign),
                   type: node.type,
                   url: typeof record.url === 'string' ? record.url : undefined,
@@ -4241,9 +4561,15 @@ const compileDocxImportTarget = <V extends Value>(
                 a.listType !== b.listType ||
                 a.listStyle !== b.listStyle ||
                 a.listRestart !== b.listRestart ||
-                (a.listLevels !== undefined && a.listLevels !== b.listLevels) ||
+                !listLevelsMatch(a, b) ||
                 a.columnWidthsRaw !== b.columnWidthsRaw ||
                 !columnWidthsMatch(a.columnWidths, b.columnWidths) ||
+                !twipScalarMatch(a.indentStart, b.indentStart) ||
+                !twipScalarMatch(a.indentEnd, b.indentEnd) ||
+                !twipScalarMatch(a.firstLineIndent, b.firstLineIndent) ||
+                !twipScalarMatch(a.spaceBefore, b.spaceBefore) ||
+                !twipScalarMatch(a.spaceAfter, b.spaceAfter) ||
+                !tabStopsMatch(a.tabStops, b.tabStops) ||
                 a.imageRawWidth !== b.imageRawWidth ||
                 a.imageRawHeight !== b.imageRawHeight ||
                 !imageDimensionsMatch(a.imageWidth, b.imageWidth) ||
@@ -6065,78 +6391,132 @@ const substituteReviewBindings = (
     }
   }
 
+  // `''` encodes an id-less stored list (unset `listId` on unreplaced siblings).
   const decodedToStoredListId = new Map<string, string | null>();
-  const recordListIdPair = (storedId: unknown, decodedId: unknown) => {
-    if (
-      typeof storedId !== 'string' ||
-      storedId.length === 0 ||
-      typeof decodedId !== 'string' ||
-      decodedId.length === 0 ||
-      storedId === decodedId
-    ) {
-      return;
-    }
-    const existing = decodedToStoredListId.get(decodedId);
+  const decodedToStoredListLevels = new Map<
+    string,
+    Readonly<Record<string, unknown>> | null
+  >();
+  const recordListIdPair = (
+    storedNode: Readonly<Record<string, unknown>>,
+    decodedNode: Readonly<Record<string, unknown>>
+  ) => {
+    const decodedId = decodedNode.listId;
 
-    if (existing === undefined) {
-      decodedToStoredListId.set(decodedId, storedId);
-    } else if (existing !== storedId) {
-      decodedToStoredListId.set(decodedId, null);
+    if (typeof decodedId !== 'string' || decodedId.length === 0) return;
+    const rawStoredId = storedNode.listId;
+    const storedId =
+      typeof rawStoredId === 'string' && rawStoredId.length > 0
+        ? rawStoredId
+        : '';
+
+    if (storedId !== decodedId) {
+      const existing = decodedToStoredListId.get(decodedId);
+
+      if (existing === undefined) {
+        decodedToStoredListId.set(decodedId, storedId);
+      } else if (existing !== storedId) {
+        decodedToStoredListId.set(decodedId, null);
+      }
+    }
+
+    const storedLevels = storedNode.listLevels;
+
+    if (
+      storedLevels &&
+      typeof storedLevels === 'object' &&
+      !Array.isArray(storedLevels)
+    ) {
+      const levelsKey = `${decodedId}\0${String(storedNode.listType)}`;
+      const existingLevels = decodedToStoredListLevels.get(levelsKey);
+
+      if (existingLevels === undefined) {
+        decodedToStoredListLevels.set(
+          levelsKey,
+          storedLevels as Readonly<Record<string, unknown>>
+        );
+      } else if (
+        existingLevels !== null &&
+        JSON.stringify(existingLevels) !== JSON.stringify(storedLevels)
+      ) {
+        decodedToStoredListLevels.set(levelsKey, null);
+      }
     }
   };
+  const pairNodeTrees = (
+    storedNodes: readonly Descendant[],
+    decodedNodes: readonly Descendant[]
+  ): void => {
+    if (storedNodes.length === decodedNodes.length) {
+      for (let i = 0; i < storedNodes.length; i += 1) {
+        const storedRaw = storedNodes[i];
+        const decodedRaw = decodedNodes[i];
 
-  for (const group of groups) {
-    const replacedNodes = decoded.nodes.slice(group.from, group.to + 1);
-
-    if (group.nodes.length === replacedNodes.length) {
-      for (let i = 0; i < group.nodes.length; i += 1) {
-        const storedNode = group.nodes[i] as Readonly<Record<string, unknown>>;
-        const decodedNode = replacedNodes[i] as Readonly<
-          Record<string, unknown>
-        >;
+        if (
+          !ElementApi.isElement(storedRaw) ||
+          !ElementApi.isElement(decodedRaw)
+        ) {
+          continue;
+        }
+        const storedNode = storedRaw as Readonly<Record<string, unknown>>;
+        const decodedNode = decodedRaw as Readonly<Record<string, unknown>>;
 
         if (
           typeof storedNode.listType === 'string' &&
           storedNode.listType === decodedNode.listType
         ) {
-          recordListIdPair(storedNode.listId, decodedNode.listId);
+          recordListIdPair(storedNode, decodedNode);
+        }
+        if (storedRaw.children.length > 0 && decodedRaw.children.length > 0) {
+          pairNodeTrees(storedRaw.children, decodedRaw.children);
         }
       }
-    } else {
-      for (const storedRaw of group.nodes) {
-        const storedNode = storedRaw as Readonly<Record<string, unknown>>;
 
-        if (typeof storedNode.listType !== 'string') continue;
-        const matchingDecoded = replacedNodes.filter((candidateRaw) => {
-          const candidate = candidateRaw as Readonly<Record<string, unknown>>;
+      return;
+    }
 
-          return (
-            candidate.listType === storedNode.listType &&
-            typeof candidate.listId === 'string' &&
-            candidate.listId.length > 0
-          );
-        });
-        const uniqueDecodedIds = new Set(
-          matchingDecoded.map(
-            (candidate) =>
-              (candidate as Readonly<Record<string, unknown>>).listId as string
-          )
+    for (const storedRaw of storedNodes) {
+      if (!ElementApi.isElement(storedRaw)) continue;
+      const storedNode = storedRaw as Readonly<Record<string, unknown>>;
+
+      if (typeof storedNode.listType !== 'string') continue;
+      const matchingDecoded = decodedNodes.filter((candidateRaw) => {
+        if (!ElementApi.isElement(candidateRaw)) return false;
+        const candidate = candidateRaw as Readonly<Record<string, unknown>>;
+
+        return (
+          candidate.listType === storedNode.listType &&
+          typeof candidate.listId === 'string' &&
+          candidate.listId.length > 0
         );
+      });
+      const uniqueDecodedIds = new Set(
+        matchingDecoded.map(
+          (candidate) =>
+            (candidate as Readonly<Record<string, unknown>>).listId as string
+        )
+      );
 
-        if (uniqueDecodedIds.size === 1) {
-          recordListIdPair(storedNode.listId, [...uniqueDecodedIds][0]);
-        }
+      if (uniqueDecodedIds.size === 1) {
+        recordListIdPair(storedNode, matchingDecoded[0]);
       }
     }
+  };
+
+  for (const group of groups) {
+    pairNodeTrees(group.nodes, decoded.nodes.slice(group.from, group.to + 1));
   }
 
   const unreplacedDecodedListIds = new Set<string>();
+  let hasUnreplacedIdlessList = false;
   const collectDecodedListIds = (node: Descendant): void => {
     if (!ElementApi.isElement(node)) return;
     const record = node as Readonly<Record<string, unknown>>;
 
     if (typeof record.listId === 'string' && record.listId.length > 0) {
       unreplacedDecodedListIds.add(record.listId);
+    } else if (typeof record.listType === 'string') {
+      hasUnreplacedIdlessList = true;
     }
     for (const child of node.children) {
       collectDecodedListIds(child);
@@ -6157,20 +6537,47 @@ const substituteReviewBindings = (
     }
   }
 
+  const targetStoredCounts = new Map<string, number>();
+
+  for (const storedId of decodedToStoredListId.values()) {
+    if (storedId !== null) {
+      targetStoredCounts.set(
+        storedId,
+        (targetStoredCounts.get(storedId) ?? 0) + 1
+      );
+    }
+  }
+
   const listIdRemap = new Map<string, string>();
 
   for (const [decodedId, storedId] of decodedToStoredListId) {
-    if (storedId !== null && !unreplacedDecodedListIds.has(storedId)) {
+    if (storedId === null) continue;
+    if (storedId === '') {
+      if (!hasUnreplacedIdlessList && targetStoredCounts.get('') === 1) {
+        listIdRemap.set(decodedId, '');
+      }
+    } else if (!unreplacedDecodedListIds.has(storedId)) {
       listIdRemap.set(decodedId, storedId);
     }
   }
 
   const remapUnreplacedNodeListId = (node: Descendant): Descendant => {
-    if (listIdRemap.size === 0 || !ElementApi.isElement(node)) return node;
+    if (
+      (listIdRemap.size === 0 && decodedToStoredListLevels.size === 0) ||
+      !ElementApi.isElement(node)
+    ) {
+      return node;
+    }
     const record = node as Readonly<Record<string, unknown>>;
+    const decodedListId =
+      typeof record.listId === 'string' && record.listId.length > 0
+        ? record.listId
+        : undefined;
     const mappedListId =
-      typeof record.listId === 'string'
-        ? listIdRemap.get(record.listId)
+      decodedListId !== undefined ? listIdRemap.get(decodedListId) : undefined;
+    const restoredLevels =
+      decodedListId !== undefined && typeof record.listType === 'string'
+        ? decodedToStoredListLevels.get(`${decodedListId}\0${record.listType}`)
         : undefined;
     let childrenChanged = false;
     const nextChildren = node.children.map((child) => {
@@ -6181,13 +6588,42 @@ const substituteReviewBindings = (
       return mappedChild;
     });
 
-    if (mappedListId === undefined && !childrenChanged) return node;
+    if (mappedListId === undefined && !restoredLevels && !childrenChanged) {
+      return node;
+    }
 
-    return {
+    const nextNode: Record<string, unknown> = {
       ...node,
-      ...(mappedListId !== undefined ? { listId: mappedListId } : {}),
       children: nextChildren,
     };
+
+    if (mappedListId === '') {
+      delete nextNode.listId;
+    } else if (mappedListId !== undefined) {
+      nextNode.listId = mappedListId;
+    }
+
+    if (restoredLevels) {
+      nextNode.listLevels = restoredLevels;
+      const depthKey = String(
+        typeof record.indent === 'number' && record.indent > 0
+          ? record.indent
+          : 1
+      );
+      const levelEntry = restoredLevels[depthKey];
+      const levelStyle =
+        levelEntry &&
+        typeof levelEntry === 'object' &&
+        !Array.isArray(levelEntry)
+          ? (levelEntry as Record<string, unknown>).style
+          : undefined;
+
+      if (typeof levelStyle === 'string' && record.listStyle === levelStyle) {
+        delete nextNode.listStyle;
+      }
+    }
+
+    return nextNode as Descendant;
   };
 
   const resultNodes: Descendant[] = [];

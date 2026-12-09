@@ -1,5 +1,5 @@
+import { parseCssColorToHex } from '../../internal/colors';
 import { el, xmlDocument, type XmlChild } from '../../internal/xmlWriter';
-import { parseCssColorToHex } from './colors';
 import type {
   DocxExportStyles,
   DocxParagraphStyle,

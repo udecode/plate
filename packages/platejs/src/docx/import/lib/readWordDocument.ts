@@ -1420,7 +1420,31 @@ export const readWordStory = (
     );
 
     if (!imageData) {
-      if (reportUnsupported) sawUnsupportedDrawing = true;
+      // Header text watermarks (`PowerPlusWaterMarkObject*`) are decoded into `pageChrome.watermark`.
+      const vmlShapes =
+        container.local === 'hdr'
+          ? descendants.filter(
+              (el) => el.uri === VML_NS && el.local === 'shape'
+            )
+          : [];
+      const isDecodedWatermarkOnly =
+        vmlShapes.length > 0 &&
+        vmlShapes.every(
+          (shape) =>
+            (xmlGetAttribute(shape, 'id') ?? '').startsWith(
+              'PowerPlusWaterMarkObject'
+            ) &&
+            xmlChildElements(shape).some(
+              (child) =>
+                child.uri === VML_NS &&
+                child.local === 'textpath' &&
+                Boolean(xmlGetAttribute(child, 'string')?.trim())
+            )
+        );
+
+      if (reportUnsupported && !isDecodedWatermarkOnly) {
+        sawUnsupportedDrawing = true;
+      }
 
       return null;
     }

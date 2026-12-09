@@ -11,6 +11,7 @@ import type {
 } from '../../../lib/plugin/DocxNodeMapping';
 import type { PageSettings } from '../../../pagination';
 import { throwIfDocxAborted } from '../../internal/abort';
+import { parseCssColorToHex } from '../../internal/colors';
 import { writeDocxPackage } from '../../internal/docxPackage';
 import {
   type PageLineNumbersConfig,
@@ -40,7 +41,6 @@ import {
   type XmlChild,
   type XmlRaw,
 } from '../../internal/xmlWriter';
-import { parseCssColorToHex } from './colors';
 import {
   isQuoteParagraphBlock,
   type CompiledBlock,
@@ -504,12 +504,8 @@ export const toWordLvlText = (
 ): string => {
   switch (style) {
     case 'upper-alpha-bracket-end':
-    case 'lower-alpha-bracket-end':
-    case 'decimal-bracket-end': {
+    case 'lower-alpha-bracket-end': {
       return `%${level + 1})`;
-    }
-    case 'decimal-bracket': {
-      return `(%${level + 1})`;
     }
     default: {
       return `%${level + 1}.`;

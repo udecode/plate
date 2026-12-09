@@ -135,7 +135,7 @@ for (const diagnostic of result.diagnostics) {
 }
 ```
 
-Import evaluates Word style inheritance (`docDefaults`, `styles.xml` `basedOn` chains, and direct `pPr`/`rPr`) and keeps supported marks and block properties: bold, italic, underline, strikethrough, code, kbd, subscript, superscript, yellow highlight, text color, background color, paragraph center, right, end, or justified alignment, proportional line spacing (`w:lineRule="auto"` or omitted), and positive non-list paragraph start/left indentation (`w:ind`) when their plugins are installed. Word's other named highlight colors import as a background color in the color Word draws. When a run has both highlight and shading, the highlight wins and the shading counts as dropped. A color or shading of `auto` reads as unset. A theme color or patterned shading counts as dropped. Unsupported properties inherited from a custom Word style or set directly on a run or paragraph (such as font size, font family, caps, small caps, double strike, character spacing, exact/at-least line spacing, first-line/hanging or end indent, unsupported `w:jc` alignment values, or a mark or property whose plugin is not installed) return one `property-dropped` warning per feature with a count.
+Import evaluates Word style inheritance (`docDefaults`, `styles.xml` `basedOn` chains, and direct `pPr`/`rPr`) and keeps supported marks and block properties: bold, italic, underline, strikethrough, code, kbd, subscript, superscript, yellow highlight, text color, background color, paragraph center, right, end, or justified alignment, proportional line spacing (`w:lineRule="auto"` or omitted), paragraph before/after spacing (`w:spacing` `before`/`after`), non-list paragraph start/left, end/right, and first-line/hanging indentation (`w:ind`), and direct left, center, and right paragraph tab stops (`w:tabs`) when their plugins are installed. Word's other named highlight colors import as a background color in the color Word draws. When a run has both highlight and shading, the highlight wins and the shading counts as dropped. A color or shading of `auto` reads as unset. A theme color or patterned shading counts as dropped. Unsupported properties inherited from a custom Word style or set directly on a run or paragraph (such as font size, font family, caps, small caps, double strike, character spacing, exact/at-least line spacing, unsupported `w:jc` alignment values, or a mark or property whose plugin is not installed) return one `property-dropped` warning per feature with a count.
 
 Table import preserves matching `w:tblGrid` column widths, positive `w:tblInd` left margin, `w:trHeight` row height (warning `row-height` when Word sets `hRule="exact"`), cell vertical alignment (`w:vAlign`), direct cell/row/table shading (`w:shd`), and explicit cell or table borders (`w:tcBorders` / `w:tblBorders`, including hidden `nil` edges; unsupported Word border styles fall back to `solid` and report `border-style`). Table-style fills (`styles.xml`), paragraph shading, filled text boxes, and page backgrounds still count as dropped `background-color`. A run color whose contrast ratio against white (or its cell's preserved background) is below 1.5:1 imports only when the run carries its own background or yellow highlight; otherwise it counts as a dropped `text-color` so light text on a dropped dark fill never becomes white on white.
 
@@ -367,7 +367,7 @@ Before returning a generated file, export checks the written package against the
 
 ### Source-aware export
 
-With a valid `source`, an unchanged `review` export returns the admitted file byte for byte. Exact reuse requires the same compiled schema, an unchanged review document, unchanged resolved `getAuthor` display names, unchanged or omitted comments, no `title`, `margins`, `orientation`, `pageSize`, `styles`, or `fontFamily` option, and no `pageNumber: true`.
+With a valid `source`, an unchanged `review` export returns the admitted file byte for byte. Exact reuse requires the same compiled schema, an unchanged review document, unchanged resolved `getAuthor` display names, unchanged or omitted comments, no `title`, `margins`, `orientation`, `pageSize`, `styles`, `fontFamily`, enabled `lineNumbers`, or active `watermark` option, and no `pageNumber: true`.
 
 When the document, comments, projection, or layout options change on a Transitional `source` without an explicit `styles` or `fontFamily` override, `exportDocx` runs atomic OOXML envelope patching instead of discarding untouched Word markup:
 
@@ -466,8 +466,10 @@ importDocx(
 
 `DocxImportOptions` requires `plugins` and accepts `schema`, `getAuthor`
 (using the shared `DocxCommentAuthor` type to verify restored review-part user
-IDs against visible Word `w:author` names), a cooperative `signal`,
-`lossPolicy`, partial `limits` overrides, and `retainSource`. Import captures
+IDs against visible Word `w:author` names), `blobs` (`DocxBlobSink`) and
+`blobInlineThresholdBytes` (to persist large embedded images as workspace blob
+references), a cooperative `signal`, `lossPolicy`, partial `limits` overrides,
+and `retainSource`. Import captures
 that detached target before its first await and never reads a live editor or
 mutable plugin store. Every limit must be a positive safe integer. Literal
 `retainSource: true` conditionally adds `source: DocxSource | null` to a
@@ -487,7 +489,7 @@ successful result; omitted or literal `false` does not.
 | `maxXmlDepth`      |     128 |
 | `maxXmlNodes`      | 500,000 |
 
-A successful result contains `document`, `comments`, and structured `diagnostics`. A retained success also contains `source`, which is `null` when exact export cannot admit the package. A failed result contains only `diagnostics`.
+A successful result contains `document`, `comments`, and structured `diagnostics`, plus optional `pageChrome` (`DocxImportPageChrome`, carrying imported `lineNumbers` and header text `watermark` when present). A retained success also contains `source`, which is `null` when exact export cannot admit the package. A failed result contains only `diagnostics`.
 
 ### `DocxSource`
 
@@ -522,7 +524,9 @@ exportDocx(
 | `comments`              | `readonly DocxComment[]`                 | Comment records whose ranges address the stored document |
 | `getAuthor`             | `(userId: string) => DocxCommentAuthor \| null \| undefined` | Resolves tracked-change user IDs to human Word `w:author` display names; shares `DocxCommentAuthor` with `toDocxComments` and `importDocx` |
 | `allowRemoteImages`     | `boolean`                                | Fetch remote HTTP(S) images to embed; defaults to `false` |
+| `blobs`                 | `DocxBlobSource`                         | Resolves `blob:<id>` workspace image references during export |
 | `fontFamily`            | `string`                                 | Document body font when `styles.body.run.fontFamily` is omitted; rebuilds an unchanged `source` |
+| `lineNumbers`           | `PageLineNumbersConfig`                  | Section line numbering written as `w:lnNumType` when `enabled`; rebuilds an unchanged `source` |
 | `lossPolicy`            | `'allow' \| 'reject'`                    | Fail on dropped content, or return it as warnings; defaults to `'reject'` |
 | `margins`               | `Margins`                                | Page margins in twips (twentieths of a point) or CSS unit strings (`px`, `pt`, `in`, `cm`, `mm`) |
 | `orientation`           | `'landscape' \| 'portrait'`              | Page orientation                                   |
@@ -532,6 +536,7 @@ exportDocx(
 | `source`                | `DocxSource \| null`                     | Retained source correspondence for exact or safe export |
 | `styles`                | `DocxExportStyles`                       | Typed visual preset over neutral Word defaults; rebuilds an unchanged `source` |
 | `title`                 | `string`                                 | Document metadata title                            |
+| `watermark`             | `PageWatermarkConfig`                    | Header text watermark (`PowerPlusWaterMarkObject`) written into every header when `enabled` with non-blank text; rebuilds an unchanged `source` |
 
 A successful result (`ok: true`) contains `blob` and `readonly DocxWarningDiagnostic[]` (warnings only). A failed result (`ok: false`) contains a nonempty error-first diagnostic tuple (`readonly [DocxErrorDiagnostic, ...DocxDiagnostic[]]`) and no `blob`. `platejs/docx/export` exports `DocxDiagnostic`, `DocxErrorDiagnostic`, and `DocxWarningDiagnostic`.
 

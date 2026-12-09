@@ -68,6 +68,7 @@ import {
   BaseFontColorPlugin,
   BaseFontSizePlugin,
   BaseLineHeightPlugin,
+  BasePageFlowPlugin,
   BaseTextAlignPlugin,
 } from '../src/features/basic-styles';
 import { BaseCodeBlockPlugin } from '../src/features/code-block';
@@ -10095,7 +10096,446 @@ const checkLossPolicyHonesty = async (): Promise<number> => {
     }
   }
 
-  return cases.length + 73;
+  // Case 74: Semantic listLevels review round-trip (level-0 custom labels,
+  // partial 3-level outline, redundant listStyle + listLevels) and fail-closed forgery check.
+  {
+    const listReviewPlugins = [
+      BaseParagraphPlugin,
+      BaseIndentPlugin,
+      BaseListPlugin,
+      AuthoredPlugin,
+    ];
+    const insMark = [
+      {
+        at: 1_700_000_000_000,
+        author: 'alice',
+        change: 'alice:74',
+        kind: 'insert',
+      },
+    ];
+    const variants: ReadonlyArray<
+      Readonly<{
+        label: string;
+        node: Record<string, unknown>;
+      }>
+    > = [
+      {
+        label: 'level-0 lower-roman %1)',
+        node: {
+          children: [{ text: 'Alpha ' }, { authored: insMark, text: 'added' }],
+          indent: 1,
+          listId: 'L74-a',
+          listLevels: { '1': { label: '%1)', style: 'lower-roman' } },
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      },
+      {
+        label: 'level-0 decimal (%1)',
+        node: {
+          children: [{ text: 'Beta ' }, { authored: insMark, text: 'added' }],
+          indent: 1,
+          listId: 'L74-b',
+          listLevels: { '1': { label: '(%1)', style: 'decimal' } },
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      },
+      {
+        label: 'partial 3-level outline',
+        node: {
+          children: [{ text: 'Gamma ' }, { authored: insMark, text: 'added' }],
+          indent: 1,
+          listId: 'L74-c',
+          listLevels: {
+            '1': { label: '%1.', style: 'upper-roman' },
+            '2': { label: '%2.', style: 'upper-alpha' },
+            '3': { label: '%3.', style: 'decimal' },
+          },
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      },
+      {
+        label: 'redundant listStyle + listLevels',
+        node: {
+          children: [{ text: 'Delta ' }, { authored: insMark, text: 'added' }],
+          indent: 1,
+          listId: 'L74-d',
+          listLevels: {
+            '1': { style: 'upper-roman' },
+            '2': { style: 'lower-alpha' },
+          },
+          listStyle: 'upper-roman',
+          listType: 'numbered',
+          type: 'paragraph',
+        },
+      },
+    ];
+
+    for (const variant of variants) {
+      const ed = createEditor({
+        initialValue: { children: [variant.node] } as unknown as Value,
+        plugins: listReviewPlugins,
+      });
+      const exp = await exportDocx(ed, {
+        lossPolicy: 'reject',
+        projection: 'review',
+      });
+
+      if (!exp.ok) {
+        throw new Error(
+          `Case 74 (${variant.label}) export failed: ${exp.diagnostics.map((d) => d.message).join('; ')}`
+        );
+      }
+      const imp = await importDocx(await exp.blob.arrayBuffer(), {
+        lossPolicy: 'reject',
+        plugins: listReviewPlugins,
+      });
+
+      if (!imp.ok) {
+        throw new Error(
+          `Case 74 (${variant.label}) import failed: ${imp.diagnostics.map((d) => d.message).join('; ')}`
+        );
+      }
+      const first = imp.document.children[0] as Record<string, unknown>;
+      const restored = (first.children as Array<Record<string, unknown>>).some(
+        (c) =>
+          Array.isArray(c.authored)
+            ? (c.authored as Array<Record<string, unknown>>).some(
+                (m) => m.change === 'alice:74'
+              )
+            : false
+      );
+
+      if (!restored || first.listId !== variant.node.listId) {
+        throw new Error(
+          `Case 74 (${variant.label}) dropped review binding or listId: ${JSON.stringify(first)}`
+        );
+      }
+    }
+
+    // Forged deeper-level listLevels style in customXml must still fail closed.
+    const ed74f = createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [
+              { text: 'Forged ' },
+              { authored: insMark, text: 'check' },
+            ],
+            indent: 1,
+            listId: 'L74-f',
+            listLevels: {
+              '1': { style: 'upper-roman' },
+              '2': { style: 'upper-alpha' },
+            },
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+        ],
+      },
+      plugins: listReviewPlugins,
+    });
+    const exp74f = await exportDocx(ed74f, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp74f.ok) throw new Error('Case 74f export failed.');
+    const pkg74f = await readBoundedDocxPackage(
+      exp74f.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const enc74 = new TextEncoder();
+    const dec74 = new TextDecoder();
+    const mutatedEntries74 = new Map(pkg74f.entries);
+    const reviewXml74 = dec74
+      .decode(mutatedEntries74.get('customXml/item1.xml'))
+      .replace('upper-alpha', 'lower-roman');
+
+    mutatedEntries74.set('customXml/item1.xml', enc74.encode(reviewXml74));
+    const forgedBlob74 = await writeDocxPackage(mutatedEntries74);
+    const forgedImp74 = await importDocx(await forgedBlob74.arrayBuffer(), {
+      lossPolicy: 'allow',
+      plugins: listReviewPlugins,
+    });
+
+    if (
+      !forgedImp74.ok ||
+      !forgedImp74.diagnostics.some((d) => d.code === 'lossy-content')
+    ) {
+      throw new Error(
+        'Case 74f admitted a review part with forged deeper-level listLevels style.'
+      );
+    }
+  }
+
+  // Case 75: Twip-quantized layout props (tabStops, continuous indents, paragraph spacing)
+  // survive review round-trip while forged >1px shifts fail closed.
+  {
+    const layoutReviewPlugins = [
+      BaseParagraphPlugin,
+      BaseIndentPlugin,
+      BaseLineHeightPlugin,
+      BasePageFlowPlugin,
+      AuthoredPlugin,
+    ];
+    const insMark = [
+      {
+        at: 1_700_000_000_000,
+        author: 'alice',
+        change: 'alice:75',
+        kind: 'insert',
+      },
+    ];
+    const ed75 = createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [
+              { text: 'Spaced ' },
+              { authored: insMark, text: 'clause' },
+            ],
+            firstLineIndent: -18.5,
+            indentEnd: 12.7,
+            indentStart: 10.3,
+            keepWithNext: true,
+            spaceAfter: 11.2,
+            spaceBefore: 7.5,
+            tabStops: [
+              { alignment: 'left', positionPx: 72.5 },
+              { alignment: 'right', positionPx: 412.3 },
+            ],
+            type: 'paragraph',
+          },
+        ],
+      },
+      plugins: layoutReviewPlugins,
+    });
+    const exp75 = await exportDocx(ed75, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp75.ok) {
+      throw new Error(
+        `Case 75 export failed: ${exp75.diagnostics.map((d) => d.message).join('; ')}`
+      );
+    }
+    const imp75 = await importDocx(await exp75.blob.arrayBuffer(), {
+      lossPolicy: 'reject',
+      plugins: layoutReviewPlugins,
+    });
+
+    if (!imp75.ok) {
+      throw new Error(
+        `Case 75 import failed: ${imp75.diagnostics.map((d) => d.message).join('; ')}`
+      );
+    }
+    const first75 = imp75.document.children[0] as Record<string, unknown>;
+    const restored75 = (
+      first75.children as Array<Record<string, unknown>>
+    ).some(
+      (c) =>
+        Array.isArray(c.authored) &&
+        (c.authored as Array<Record<string, unknown>>).some(
+          (m) => m.change === 'alice:75'
+        )
+    );
+
+    if (
+      !restored75 ||
+      first75.indentStart !== 10.3 ||
+      first75.spaceBefore !== 7.5 ||
+      first75.keepWithNext !== true
+    ) {
+      throw new Error(
+        `Case 75 dropped review part or quantized props: ${JSON.stringify(first75)}`
+      );
+    }
+
+    // Forged >1px tabStop shift in review part must fail closed.
+    const pkg75 = await readBoundedDocxPackage(
+      exp75.blob,
+      DEFAULT_DOCX_IMPORT_LIMITS
+    );
+    const mutated75 = new Map(pkg75.entries);
+    const forgedXml75 = new TextDecoder()
+      .decode(mutated75.get('customXml/item1.xml'))
+      .replace('72.5', '172.5');
+
+    mutated75.set('customXml/item1.xml', new TextEncoder().encode(forgedXml75));
+    const forgedBlob75 = await writeDocxPackage(mutated75);
+    const forgedImp75 = await importDocx(await forgedBlob75.arrayBuffer(), {
+      lossPolicy: 'allow',
+      plugins: layoutReviewPlugins,
+    });
+
+    if (
+      !forgedImp75.ok ||
+      !forgedImp75.diagnostics.some((d) => d.code === 'lossy-content')
+    ) {
+      throw new Error(
+        'Case 75 admitted a review part with a forged 100px tabStop shift.'
+      );
+    }
+  }
+
+  // Case 76: Id-less reviewed list preserves continuous list identity with unreplaced sibling,
+  // and remapped sibling harmonizes listLevels without splitting.
+  {
+    const listPlugins = [
+      BaseParagraphPlugin,
+      BaseIndentPlugin,
+      BaseListPlugin,
+      AuthoredPlugin,
+    ];
+    const insMark = [
+      {
+        at: 1_700_000_000_000,
+        author: 'alice',
+        change: 'alice:76',
+        kind: 'insert',
+      },
+    ];
+    const ed76 = createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [{ text: 'First item' }],
+            indent: 1,
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+          {
+            children: [
+              { text: 'Second ' },
+              { authored: insMark, text: 'item' },
+            ],
+            indent: 1,
+            listType: 'numbered',
+            type: 'paragraph',
+          },
+        ],
+      },
+      plugins: listPlugins,
+    });
+    const exp76 = await exportDocx(ed76, {
+      lossPolicy: 'reject',
+      projection: 'review',
+    });
+
+    if (!exp76.ok) throw new Error('Case 76 export failed.');
+    const imp76 = await importDocx(await exp76.blob.arrayBuffer(), {
+      lossPolicy: 'reject',
+      plugins: listPlugins,
+    });
+
+    if (!imp76.ok) throw new Error('Case 76 import failed.');
+    const [first76, second76] = imp76.document.children as Array<
+      Record<string, unknown>
+    >;
+
+    if (first76.listId !== second76.listId) {
+      throw new Error(
+        `Case 76 split id-less reviewed list across siblings: ${JSON.stringify([first76.listId, second76.listId])}`
+      );
+    }
+  }
+
+  // Case 77: Page chrome (watermark + lineNumbers) round-trips through exportDocx -> importDocx
+  // and passes outputSafety + passive source eligibility.
+  {
+    const ed77 = createEditor({
+      initialValue: {
+        children: [
+          { children: [{ text: 'Confidential memo' }], type: 'paragraph' },
+        ],
+      },
+      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+    });
+    const exp77 = await exportDocx(ed77, {
+      lineNumbers: { enabled: true, restart: 'newPage', start: 1, step: 5 },
+      lossPolicy: 'reject',
+      projection: 'proposed',
+      watermark: {
+        angleDeg: 315,
+        color: '#999999',
+        enabled: true,
+        layout: 'diagonal',
+        opacity: 0.25,
+        text: 'DRAFT',
+      },
+    });
+
+    if (!exp77.ok) {
+      throw new Error(
+        `Case 77 export failed: ${exp77.diagnostics.map((d) => d.message).join('; ')}`
+      );
+    }
+    const imp77 = await importDocx(await exp77.blob.arrayBuffer(), {
+      lossPolicy: 'reject',
+      plugins: [BaseParagraphPlugin, BasePaginationPlugin],
+      retainSource: true,
+    });
+
+    if (!imp77.ok) {
+      throw new Error(
+        `Case 77 import failed: ${imp77.diagnostics.map((d) => d.message).join('; ')}`
+      );
+    }
+    if (
+      imp77.source === null ||
+      imp77.pageChrome?.watermark?.text !== 'DRAFT' ||
+      imp77.pageChrome?.lineNumbers?.enabled !== true ||
+      imp77.pageChrome?.lineNumbers?.step !== 5
+    ) {
+      throw new Error(
+        `Case 77 failed watermark/lineNumbers round-trip or source admission: ${JSON.stringify(imp77.pageChrome)}`
+      );
+    }
+    imp77.source.dispose();
+  }
+
+  // Case 78: Unclaimed tabStops emit a property-dropped('tab-stops') warning when BaseIndentPlugin is absent.
+  {
+    const ed78 = createEditor({
+      initialValue: {
+        children: [
+          {
+            children: [{ text: 'Tabbed line' }],
+            tabStops: [{ alignment: 'left', positionPx: 96 }],
+            type: 'paragraph',
+          },
+        ],
+      },
+      plugins: [BaseParagraphPlugin, BaseIndentPlugin],
+    });
+    const exp78 = await exportDocx(ed78, {
+      lossPolicy: 'reject',
+      projection: 'proposed',
+    });
+
+    if (!exp78.ok) throw new Error('Case 78 export failed.');
+    const imp78 = await importDocx(await exp78.blob.arrayBuffer(), {
+      lossPolicy: 'reject',
+      plugins: [BaseParagraphPlugin],
+    });
+
+    if (!imp78.ok) throw new Error('Case 78 import failed.');
+    if (
+      !imp78.diagnostics.some(
+        (d) => d.code === 'property-dropped' && d.feature === 'tab-stops'
+      )
+    ) {
+      throw new Error(
+        `Case 78 silently dropped tabStops without property-dropped diagnostic: ${JSON.stringify(imp78.diagnostics)}`
+      );
+    }
+  }
+
+  return cases.length + 78;
 };
 
 const main = async () => {

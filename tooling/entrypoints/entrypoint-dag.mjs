@@ -391,9 +391,7 @@ export const entrypointDags = {
           edgeSafe: true,
         })
       ),
-      'docx-html': client(
-        privateDirectory('docx/html', ['core', 'docx-internal'])
-      ),
+      'docx-html': client(privateDirectory('docx/html', ['core'])),
       approvals: headless(directory('approvals', [], [], { edgeSafe: true })),
       citations: headless(directory('citations', [], [], { edgeSafe: true })),
       deck: headless(directory('deck', [], [], { edgeSafe: true })),

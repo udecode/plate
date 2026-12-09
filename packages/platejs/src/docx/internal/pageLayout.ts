@@ -23,7 +23,14 @@ import {
   type PageStoryRoots,
   pageSettingsCodec,
 } from '../../pagination';
-import { xmlChildElements, xmlGetAttribute, type XmlElement } from './xmlTree';
+import {
+  isWordElement,
+  wordAttr,
+  wordChild,
+  xmlChildElements,
+  xmlGetAttribute,
+  type XmlElement,
+} from './xmlTree';
 
 export {
   normalizeWatermarkConfig,
@@ -87,25 +94,6 @@ export type ParsedWordSection = Readonly<{
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isWordEl = (el: XmlElement | undefined, local: string): boolean =>
-  el !== undefined &&
-  el.local === local &&
-  (el.uri === 'http://schemas.openxmlformats.org/wordprocessingml/2006/main' ||
-    el.uri === 'http://purl.oclc.org/ooxml/wordprocessingml/main');
-
-const findWordChild = (
-  parent: XmlElement | undefined,
-  local: string
-): XmlElement | undefined =>
-  parent
-    ? xmlChildElements(parent).find((child) => isWordEl(child, local))
-    : undefined;
-
-const wordAttr = (
-  el: XmlElement | undefined,
-  local: string
-): string | undefined => (el ? xmlGetAttribute(el, local) : undefined);
 
 const SHARED_STATE_RECORD_SET = 'shared-state';
 
@@ -474,12 +462,12 @@ export const parseWordSectionProperties = (
   relTargetById: ReadonlyMap<string, string>,
   afterBlockIndex?: number
 ): ParsedWordSection => {
-  const pgSz = findWordChild(sectPr, 'pgSz');
-  const pgMar = findWordChild(sectPr, 'pgMar');
-  const colsEl = findWordChild(sectPr, 'cols');
-  const typeEl = findWordChild(sectPr, 'type');
-  const titlePg = findWordChild(sectPr, 'titlePg');
-  const hasSectPrChange = findWordChild(sectPr, 'sectPrChange') !== undefined;
+  const pgSz = wordChild(sectPr, 'pgSz');
+  const pgMar = wordChild(sectPr, 'pgMar');
+  const colsEl = wordChild(sectPr, 'cols');
+  const typeEl = wordChild(sectPr, 'type');
+  const titlePg = wordChild(sectPr, 'titlePg');
+  const hasSectPrChange = wordChild(sectPr, 'sectPrChange') !== undefined;
 
   const wTwips = parseTwipsAttr(pgSz, 'w') ?? 12_240;
   const hTwips = parseTwipsAttr(pgSz, 'h') ?? 15_840;
@@ -525,7 +513,7 @@ export const parseWordSectionProperties = (
       equalWidthAttr === '0' ||
       equalWidthAttr === 'false' ||
       equalWidthAttr === 'off' ||
-      xmlChildElements(colsEl).some((c) => isWordEl(c, 'col'));
+      xmlChildElements(colsEl).some((c) => isWordElement(c, 'col'));
 
     if (hasUnequalCols) {
       unsupportedFeatures.push({
@@ -576,15 +564,15 @@ export const parseWordSectionProperties = (
       ? true
       : undefined;
 
-  if (findWordChild(sectPr, 'pgBorders')) {
+  if (wordChild(sectPr, 'pgBorders')) {
     unsupportedFeatures.push({
       feature: 'page-borders',
       lossy: false,
       message: 'DOCX section page borders were omitted.',
     });
   }
-  const lineNumbers = readWordLineNumbers(findWordChild(sectPr, 'lnNumType'));
-  const pgNumType = findWordChild(sectPr, 'pgNumType');
+  const lineNumbers = readWordLineNumbers(wordChild(sectPr, 'lnNumType'));
+  const pgNumType = wordChild(sectPr, 'pgNumType');
   const pgNumStartRaw = wordAttr(pgNumType, 'start');
   const pgNumStart =
     pgNumStartRaw !== undefined
@@ -609,7 +597,7 @@ export const parseWordSectionProperties = (
       message: 'DOCX section page numbering format was omitted.',
     });
   }
-  const vAlign = findWordChild(sectPr, 'vAlign');
+  const vAlign = wordChild(sectPr, 'vAlign');
   const vAlignVal = wordAttr(vAlign, 'val')?.toLowerCase();
 
   if (vAlignVal && vAlignVal !== 'top') {
@@ -631,8 +619,8 @@ export const parseWordSectionProperties = (
   const footerParts: { default?: string; even?: string; first?: string } = {};
 
   for (const child of xmlChildElements(sectPr)) {
-    const isHeader = isWordEl(child, 'headerReference');
-    const isFooter = isWordEl(child, 'footerReference');
+    const isHeader = isWordElement(child, 'headerReference');
+    const isFooter = isWordElement(child, 'footerReference');
 
     if (!isHeader && !isFooter) continue;
     const slotRaw = wordAttr(child, 'type') ?? 'default';
