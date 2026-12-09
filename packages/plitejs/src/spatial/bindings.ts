@@ -199,6 +199,7 @@ export type SpatialBindingReader = Readonly<{
   records: Pick<IndexReadRecordsApi, 'get' | 'has'>;
 }>;
 
+/** Options controlling whether binding lookups include edges whose source or target record is missing. */
 export type ReadBindingsOptions = Readonly<{
   /** Include edges whose `fromId` or `toId` is absent (default `false`, filtering concurrent-delete orphans). */
   includeDangling?: boolean;
@@ -351,6 +352,7 @@ export type SpatialBindingHooks<
   ) => void;
 }>;
 
+/** Configuration for creating a binding lifecycle plugin with hooks and a transaction convergence limit. */
 export type CreateBindingPluginSpec<
   TName extends string,
   TFromSpec extends SchemaRecordSet,

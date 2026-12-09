@@ -22,17 +22,20 @@ import {
 } from './router-grid';
 import type { ReadonlySpatialTree } from './rtree';
 
+/** Start or end anchor for orthogonal connector routing, with optional host bounds and preferred exit side. */
 export type ConnectorEndpoint = Readonly<{
   bounds?: AABB;
   point: Vec2;
   side?: CardinalSide;
 }>;
 
+/** Named axis-aligned obstacle box avoided by orthogonal connector routing. */
 export type ConnectorObstacle = Readonly<{
   bounds: AABB;
   id: string;
 }>;
 
+/** Parameters for orthogonal A* connector routing, including endpoints, obstacle source, padding, stub length, and bend cost. */
 export type ConnectorRouteInput = Readonly<{
   bendPenalty?: number;
   corridorMargin?: number;
@@ -45,6 +48,7 @@ export type ConnectorRouteInput = Readonly<{
   stubLength?: number;
 }>;
 
+/** Computed orthogonal polyline route with inferred endpoint sides, bend count, total length, and detour status. */
 export type ConnectorRoute = Readonly<{
   bends: number;
   endSide: CardinalSide;
@@ -542,6 +546,7 @@ const tryOuterPerimeterDetour = (
   return best;
 };
 
+/** Route an orthogonal polyline between two endpoints around obstacles using a visibility-grid A* search with corridor cutoff. */
 export const routeOrthogonalConnector = (
   input: ConnectorRouteInput
 ): ConnectorRoute => {

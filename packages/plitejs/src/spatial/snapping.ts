@@ -7,8 +7,10 @@ import {
   polygonBounds,
 } from './geometry';
 
+/** Coordinate axis along which alignment or gap snapping operates. */
 export type SnapAxis = 'x' | 'y';
 
+/** Visual alignment line or equal-spacing gap segment returned for snapped feedback. */
 export type SnapGuide = Readonly<{
   axis: SnapAxis;
   from: Vec2;
@@ -16,6 +18,7 @@ export type SnapGuide = Readonly<{
   to: Vec2;
 }>;
 
+/** Edge or corner handle dragged during a bounds resize operation. */
 export type SnapResizeHandle =
   | 'bottom'
   | 'bottomLeft'
@@ -26,6 +29,7 @@ export type SnapResizeHandle =
   | 'topLeft'
   | 'topRight';
 
+/** Source of neighbor bounding boxes for snapping, supplied either as a flat list or a band query callback. */
 export type SnapCandidateSource =
   | Readonly<{
       candidates: readonly AABB[];
@@ -36,6 +40,7 @@ export type SnapCandidateSource =
       queryCandidates: (band: AABB) => readonly AABB[];
     }>;
 
+/** Parameters for snapping a translated bounding box against neighbor edges, centers, and equal gaps. */
 export type SnapBoundsMoveInput = SnapCandidateSource &
   Readonly<{
     delta: Vec2;
@@ -46,12 +51,14 @@ export type SnapBoundsMoveInput = SnapCandidateSource &
     zoom: number;
   }>;
 
+/** Snapped translation delta, applied nudge offset, and visual snap guides from `snapBoundsMove`. */
 export type SnapBoundsMoveResult = Readonly<{
   delta: Vec2;
   guides: readonly SnapGuide[];
   nudge: Vec2;
 }>;
 
+/** Parameters for snapping one or both moving edges during a handle resize, with optional aspect-ratio or center modifiers. */
 export type SnapBoundsResizeInput = SnapCandidateSource &
   Readonly<{
     axes?: readonly SnapAxis[];
@@ -72,18 +79,21 @@ export type SnapBoundsResizeInput = SnapCandidateSource &
     zoom: number;
   }>;
 
+/** Snapped bounding box, applied edge nudge, and visual snap guides from `snapBoundsResize`. */
 export type SnapBoundsResizeResult = Readonly<{
   bounds: AABB;
   guides: readonly SnapGuide[];
   nudge: Vec2;
 }>;
 
+/** Candidate shape outline and optional priority anchor handles for point snapping. */
 export type SnapOutlineTarget = Readonly<{
   handles?: readonly Vec2[];
   id: string;
   shape: OutlineShape;
 }>;
 
+/** Parameters for snapping a free point onto the nearest handle or outline of target shapes. */
 export type SnapPointToOutlinesInput = Readonly<{
   point: Vec2;
   targets: readonly SnapOutlineTarget[];
@@ -91,6 +101,7 @@ export type SnapPointToOutlinesInput = Readonly<{
   zoom: number;
 }>;
 
+/** Snapped point, normalized target anchor, matched target ID, nudge offset, and alignment guides from `snapPointToOutlines`. */
 export type SnapPointToOutlinesResult = Readonly<{
   anchor: Vec2 | null;
   guides: readonly SnapGuide[];
@@ -429,6 +440,7 @@ const evenGuidesAt = (
   });
 };
 
+/** Snap a moving bounding box to nearby neighbor edges, centers, and equal-spacing gaps within zoom-scaled pixel reach. */
 export const snapBoundsMove = (
   input: SnapBoundsMoveInput
 ): SnapBoundsMoveResult => {
@@ -564,6 +576,7 @@ const defaultResizeProject =
     return { maxX, maxY, minX, minY };
   };
 
+/** Snap moving resize edges against nearby neighbors while respecting minimum size, center scaling, and aspect-ratio lock. */
 export const snapBoundsResize = (
   input: SnapBoundsResizeInput
 ): SnapBoundsResizeResult => {
@@ -750,6 +763,7 @@ const outlineGuidesFor = (snapped: Vec2, bounds: AABB): SnapGuide[] => {
   return guides;
 };
 
+/** Snap a point to the closest priority handle or shape outline within zoom-scaled pixel reach. */
 export const snapPointToOutlines = (
   input: SnapPointToOutlinesInput
 ): SnapPointToOutlinesResult => {

@@ -1,8 +1,10 @@
+/** Two-dimensional point or vector in canvas coordinates. */
 export type Vec2 = Readonly<{
   x: number;
   y: number;
 }>;
 
+/** Axis-aligned bounding box defined by inclusive minimum and maximum coordinates. */
 export type AABB = Readonly<{
   maxX: number;
   maxY: number;
@@ -10,6 +12,7 @@ export type AABB = Readonly<{
   minY: number;
 }>;
 
+/** Rectangle defined by top-left origin `(x, y)` and non-negative `width` and `height`. */
 export type Rect = Readonly<{
   height: number;
   width: number;
@@ -17,8 +20,10 @@ export type Rect = Readonly<{
   y: number;
 }>;
 
+/** Axis-aligned side of a bounding box used for connector ports and routing stubs. */
 export type CardinalSide = 'bottom' | 'left' | 'right' | 'top';
 
+/** Closed 2D shape outline supported for nearest-point projection and connector outline snapping. */
 export type OutlineShape =
   | Readonly<{ bounds: AABB; kind: 'diamond' }>
   | Readonly<{ bounds: AABB; kind: 'ellipse' }>
@@ -26,6 +31,7 @@ export type OutlineShape =
   | Readonly<{ bounds: AABB; kind: 'triangle' }>
   | Readonly<{ kind: 'polygon'; points: readonly Vec2[] }>;
 
+/** Closest point projected onto a shape outline along with its Euclidean distance from the query point. */
 export type NearestOutlinePoint = Readonly<{
   distance: number;
   point: Vec2;
@@ -33,9 +39,11 @@ export type NearestOutlinePoint = Readonly<{
 
 const GEOMETRY_EPS = 1e-9;
 
+/** Return whether both coordinates of a 2D point are finite numbers. */
 export const isFiniteVec2 = (point: Vec2): boolean =>
   Number.isFinite(point.x) && Number.isFinite(point.y);
 
+/** Return whether an AABB has finite coordinates with `minX <= maxX` and `minY <= maxY`. */
 export const isFiniteAabb = (bounds: AABB): boolean =>
   Number.isFinite(bounds.minX) &&
   Number.isFinite(bounds.minY) &&
@@ -44,6 +52,7 @@ export const isFiniteAabb = (bounds: AABB): boolean =>
   bounds.minX <= bounds.maxX &&
   bounds.minY <= bounds.maxY;
 
+/** Convert an origin-and-size rectangle into an axis-aligned bounding box. */
 export const aabbFromRect = (rect: Rect): AABB => ({
   maxX: rect.x + rect.width,
   maxY: rect.y + rect.height,
@@ -51,6 +60,7 @@ export const aabbFromRect = (rect: Rect): AABB => ({
   minY: rect.y,
 });
 
+/** Convert an axis-aligned bounding box into an origin-and-size rectangle. */
 export const rectFromAabb = (bounds: AABB): Rect => ({
   height: bounds.maxY - bounds.minY,
   width: bounds.maxX - bounds.minX,
@@ -58,21 +68,25 @@ export const rectFromAabb = (bounds: AABB): Rect => ({
   y: bounds.minY,
 });
 
+/** Return whether two AABBs have identical min and max coordinates. */
 export const aabbEquals = (a: AABB, b: AABB): boolean =>
   a.minX === b.minX &&
   a.minY === b.minY &&
   a.maxX === b.maxX &&
   a.maxY === b.maxY;
 
+/** Return whether two AABBs overlap, including shared edges or corners. */
 export const aabbIntersects = (a: AABB, b: AABB): boolean =>
   a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
 
+/** Return whether `outer` fully encloses `inner`, including touching boundaries. */
 export const aabbContains = (outer: AABB, inner: AABB): boolean =>
   outer.minX <= inner.minX &&
   outer.minY <= inner.minY &&
   outer.maxX >= inner.maxX &&
   outer.maxY >= inner.maxY;
 
+/** Inflate an AABB outward on all four sides by `margin` (or inset when negative). */
 export const aabbExpand = (bounds: AABB, margin: number): AABB => ({
   maxX: bounds.maxX + margin,
   maxY: bounds.maxY + margin,
@@ -80,6 +94,7 @@ export const aabbExpand = (bounds: AABB, margin: number): AABB => ({
   minY: bounds.minY - margin,
 });
 
+/** Return the smallest AABB enclosing both input boxes. */
 export const aabbUnion = (a: AABB, b: AABB): AABB => ({
   maxX: Math.max(a.maxX, b.maxX),
   maxY: Math.max(a.maxY, b.maxY),
@@ -87,10 +102,12 @@ export const aabbUnion = (a: AABB, b: AABB): AABB => ({
   minY: Math.min(a.minY, b.minY),
 });
 
+/** Compute the area of an AABB, clamping degenerate negative spans to zero. */
 export const aabbArea = (bounds: AABB): number =>
   Math.max(0, bounds.maxX - bounds.minX) *
   Math.max(0, bounds.maxY - bounds.minY);
 
+/** Return whether a point lies inside or on the boundary of an AABB. */
 export const pointInAabb = (point: Vec2, bounds: AABB): boolean =>
   point.x >= bounds.minX &&
   point.x <= bounds.maxX &&
@@ -126,6 +143,7 @@ const closestPointOnSegment = (
   };
 };
 
+/** Compute the shortest Euclidean distance from a point to the finite segment `[a, b]`. */
 export const distancePointToSegment = (point: Vec2, a: Vec2, b: Vec2): number =>
   closestPointOnSegment(point, a, b).distance;
 
@@ -142,6 +160,7 @@ const pointOnSegment = (point: Vec2, a: Vec2, b: Vec2): boolean => {
   return distancePointToSegment(point, a, b) <= GEOMETRY_EPS;
 };
 
+/** Return whether a point lies inside or on the boundary of a closed polygon. */
 export const pointInPolygon = (
   point: Vec2,
   polygon: readonly Vec2[]
@@ -209,6 +228,7 @@ const clipSegmentToAabb = (
   return [tMin, tMax];
 };
 
+/** Return whether the finite segment `[from, to]` intersects or touches an AABB. */
 export const segmentIntersectsAabb = (
   from: Vec2,
   to: Vec2,
@@ -218,6 +238,7 @@ export const segmentIntersectsAabb = (
 const cross2 = (a: Vec2, b: Vec2, c: Vec2): number =>
   (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 
+/** Return whether two finite line segments intersect or share a boundary point. */
 export const segmentIntersectsSegment = (
   a1: Vec2,
   a2: Vec2,
@@ -253,6 +274,7 @@ export const segmentIntersectsSegment = (
   );
 };
 
+/** Compute the tightest AABB enclosing a polygon's vertices, or `null` when empty. */
 export const polygonBounds = (polygon: readonly Vec2[]): AABB | null => {
   if (polygon.length === 0) return null;
 
@@ -271,6 +293,7 @@ export const polygonBounds = (polygon: readonly Vec2[]): AABB | null => {
   return { maxX, maxY, minX, minY };
 };
 
+/** Return whether a polygon (or degenerate 1-2 vertex path) overlaps an AABB. */
 export const polygonIntersectsAabb = (
   polygon: readonly Vec2[],
   bounds: AABB
@@ -385,6 +408,7 @@ const segmentContainedInPolygon = (
   return true;
 };
 
+/** Return whether a closed polygon completely encloses an AABB, including boundary contact. */
 export const polygonContainsAabb = (
   polygon: readonly Vec2[],
   bounds: AABB
@@ -612,6 +636,7 @@ const nearestPointOnEllipse = (
   };
 };
 
+/** Project a point onto the closest point on a closed outline shape and report the distance. */
 export const nearestPointOnOutline = (
   shape: OutlineShape,
   point: Vec2

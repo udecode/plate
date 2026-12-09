@@ -28,34 +28,41 @@ import {
   type RTreeNode,
 } from './rtree-ops';
 
+/** Indexed item pairing an identifier with its axis-aligned bounding box. */
 export type SpatialEntry<TId = string> = Readonly<{
   bounds: AABB;
   id: TId;
 }>;
 
+/** Configuration options for creating a persistent R-tree index. */
 export type SpatialTreeOptions = Readonly<{
   maxEntries?: number;
 }>;
 
+/** Options for point hit-testing against a spatial tree, including search tolerance and fine filtering. */
 export type SpatialPointQueryOptions<TId = string> = Readonly<{
   hitTest?: (id: TId, point: Vec2, bounds: AABB) => boolean;
   tolerance?: number;
 }>;
 
+/** Options for line-segment queries against a spatial tree, including search tolerance and fine filtering. */
 export type SpatialSegmentQueryOptions<TId = string> = Readonly<{
   hitTest?: (id: TId, from: Vec2, to: Vec2, bounds: AABB) => boolean;
   tolerance?: number;
 }>;
 
+/** Options controlling whether rectangular marquee queries match intersecting or fully contained entries. */
 export type SpatialMarqueeQueryOptions = Readonly<{
   mode?: 'contain' | 'intersect';
 }>;
 
+/** Options for polygon lasso queries, controlling intersection vs containment and optional fine hit-testing. */
 export type SpatialLassoQueryOptions<TId = string> = Readonly<{
   hitTest?: (id: TId, polygon: readonly Vec2[], bounds: AABB) => boolean;
   mode?: 'contain' | 'intersect';
 }>;
 
+/** Immutable snapshot view of an R-tree supporting viewport, point, segment, marquee, and lasso queries. */
 export interface ReadonlySpatialTree<TId = string> {
   readonly size: number;
   bounds(): AABB | null;
@@ -83,6 +90,7 @@ export interface ReadonlySpatialTree<TId = string> {
   queryViewport(bounds: AABB): readonly TId[];
 }
 
+/** Mutable persistent R-tree supporting OMT bulk-load, incremental updates, and O(1) immutable snapshots. */
 export interface SpatialTree<TId = string> extends ReadonlySpatialTree<TId> {
   clear(): void;
   insert(id: TId, bounds: AABB): void;
@@ -585,6 +593,7 @@ class SpatialTreeImpl<TId>
   }
 }
 
+/** Create an empty persistent R-tree with optional node fan-out (`maxEntries`, minimum 4, default 9). */
 export const createSpatialTree = <TId = string>(
   options?: SpatialTreeOptions
 ): SpatialTree<TId> => {

@@ -2039,6 +2039,7 @@ export type EncryptedEnvelopeV1 = Readonly<{
   writerDeviceId: string;
 }>;
 
+/** Version 2 encrypted oplog or snapshot envelope whose payload uses a shreddable retention DEK. */
 export type EncryptedEnvelopeV2 = Readonly<{
   algorithm: 'aes-256-gcm+hkdf+ed25519';
   ciphertext: string;
@@ -2055,6 +2056,7 @@ export type EncryptedEnvelopeV2 = Readonly<{
   writerDeviceId: string;
 }>;
 
+/** Signed and authenticated sync envelope in either v1 epoch-key or v2 shreddable-DEK format. */
 export type EncryptedEnvelope = EncryptedEnvelopeV1 | EncryptedEnvelopeV2;
 
 /** In-memory shreddable retention DEK bound to one `(epochId, retentionBucket, dekId)`. */
@@ -2093,12 +2095,15 @@ export type ResolveEnvelopeDek = (
 
 const VALID_DEK_OR_BUCKET_PATTERN = /^[A-Za-z0-9._:@-]{1,128}$/;
 
+/** Check whether a value is a valid retention bucket identifier for shreddable DEK scoping. */
 export const isValidRetentionBucket = (value: unknown): value is string =>
   typeof value === 'string' && VALID_DEK_OR_BUCKET_PATTERN.test(value);
 
+/** Check whether a value is a valid data encryption key identifier for v2 envelopes and DEK slots. */
 export const isValidDekId = (value: unknown): value is string =>
   typeof value === 'string' && VALID_DEK_OR_BUCKET_PATTERN.test(value);
 
+/** Type guard verifying that a value has the signed v1 persisted shreddable DEK slot shape. */
 export const isShreddableDekSlot = (
   value: unknown
 ): value is ShreddableDekSlot =>
