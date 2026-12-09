@@ -13,14 +13,12 @@ import {
   readContentTypes,
   readRelationships,
   relationshipPartFor,
-  type DocxContentTypeIndex,
   type DocxRelationship,
 } from '../../internal/packageParts';
 import type { DocxSourceLease } from '../../internal/source';
 import {
   docxMainPartOnEdit,
   docxRootPartOnEdit,
-  isDocxHyperlinkTarget,
 } from '../../internal/sourceEligibility';
 import { collectHiddenStyleInfo } from '../../internal/sourceEnvelope';
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
@@ -34,20 +32,29 @@ import {
   xmlChildElements,
   xmlCloneElement,
   xmlCreateElement,
-  xmlElements,
   xmlGetAttribute,
   xmlInsertBefore,
-  xmlRemoveNode,
-  xmlSetAttribute,
   type XmlDocument,
   type XmlElement,
 } from '../../internal/xmlTree';
 import type { CompiledDocxDocument } from './compileAst';
+import { FOOTER_FILE_NAME, type BuiltOoxmlPackage } from './ooxmlBuilder';
 import {
-  buildFinalReviewPartEntries,
-  FOOTER_FILE_NAME,
-  type BuiltOoxmlPackage,
-} from './ooxmlBuilder';
+  activePart,
+  appendRelationshipElement,
+  attachFinalReviewPart,
+  collectTransitiveSourceParts,
+  commitTransitiveParts,
+  CUSTOM_PROPERTIES_RELATIONSHIP,
+  encodeXml,
+  nextDocumentRelationshipId,
+  OFFICE_RELATIONSHIPS_NAMESPACE,
+  omissionDiagnostic,
+  relativeTargetFrom,
+  sanitizeCustomPropertiesXml,
+  sourceUnavailableOverlayDiagnostic,
+  WORD_NAMESPACE,
+} from './opcPackageAssembly';
 import { OUTPUT_LIMITS } from './outputSafety';
 import {
   sanitizeNonReviewElement,
@@ -55,224 +62,21 @@ import {
   tryPatchDocxEnvelope,
 } from './sourceEnvelopePatcher';
 
-const PACKAGE_RELATIONSHIPS_NAMESPACE =
-  'http://schemas.openxmlformats.org/package/2006/relationships';
-const OFFICE_RELATIONSHIPS_NAMESPACE =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const HYPERLINK_RELATIONSHIP = `${OFFICE_RELATIONSHIPS_NAMESPACE}/hyperlink`;
-const CUSTOM_PROPERTIES_RELATIONSHIP = `${OFFICE_RELATIONSHIPS_NAMESPACE}/custom-properties`;
-const WORD_NAMESPACE =
-  'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-
-type Candidate =
-  | Readonly<{
-      contentTypes: ReadonlyMap<string, string>;
-      ok: true;
-      parts: ReadonlySet<string>;
-    }>
-  | Readonly<{
-      ok: false;
-      part: string;
-      reason:
-        | 'active-content'
-        | 'conflict'
-        | 'external-relationship'
-        | 'unreachable';
-    }>;
-
-const encodeXml = (source: string) => new TextEncoder().encode(source);
-
-const activePart = (part: string) =>
-  /(?:^|\/)(?:_xmlsignatures|activex|controls|embeddings)(?:\/|$)/i.test(
-    part
-  ) || /(?:vbaproject|oleobject|macros?)(?:\.|\/|$)/i.test(part);
-
-const activeClaim = (value: string) =>
-  /(?:digital-signature|vbaproject|macroenabled|activex|oleobject|\/control(?:s|\/|$))/i.test(
-    value
-  );
-
-const collectCandidate = (
-  start: string,
-  sourceEntries: ReadonlyMap<string, Uint8Array>,
-  generatedParts: ReadonlySet<string>,
-  copiedParts: ReadonlySet<string>,
-  sourceContentTypes: DocxContentTypeIndex,
-  generatedContentTypes: DocxContentTypeIndex
-): Candidate => {
-  const queue = [start];
-  const parts = new Set<string>();
-  const contentTypes = new Map<string, string>();
-
-  while (queue.length > 0) {
-    const part = queue.shift();
-
-    if (part === undefined) break;
-
-    const partKey = part.toLowerCase();
-
-    if (parts.has(part) || copiedParts.has(partKey)) continue;
-    if (!sourceEntries.has(part)) {
-      return { ok: false, part, reason: 'unreachable' };
-    }
-    if (activePart(part)) {
-      return { ok: false, part, reason: 'active-content' };
-    }
-    if (generatedParts.has(partKey)) {
-      return { ok: false, part, reason: 'conflict' };
-    }
-    const sourceContentType = contentTypeFor(sourceContentTypes, part);
-
-    if (!sourceContentType) {
-      return { ok: false, part, reason: 'conflict' };
-    }
-    if (activeClaim(sourceContentType)) {
-      return { ok: false, part, reason: 'active-content' };
-    }
-    const generatedContentType = generatedContentTypes.overrides.get(partKey);
-
-    if (
-      generatedContentType !== undefined &&
-      generatedContentType !== sourceContentType
-    ) {
-      return { ok: false, part, reason: 'conflict' };
-    }
-
-    parts.add(part);
-    contentTypes.set(part, sourceContentType);
-    const relationshipsPart = relationshipPartFor(part);
-    const relationships = readRelationships(sourceEntries, part);
-
-    if (sourceEntries.has(relationshipsPart)) {
-      if (activePart(relationshipsPart)) {
-        return {
-          ok: false,
-          part: relationshipsPart,
-          reason: 'active-content',
-        };
-      }
-      if (generatedParts.has(relationshipsPart.toLowerCase())) {
-        return { ok: false, part: relationshipsPart, reason: 'conflict' };
-      }
-      parts.add(relationshipsPart);
-      const relationshipContentType = contentTypeFor(
-        sourceContentTypes,
-        relationshipsPart
-      );
-
-      if (!relationshipContentType) {
-        return { ok: false, part: relationshipsPart, reason: 'conflict' };
-      }
-      contentTypes.set(relationshipsPart, relationshipContentType);
-    }
-
-    for (const relationship of relationships) {
-      if (relationship.external) {
-        if (
-          relationship.type === HYPERLINK_RELATIONSHIP &&
-          isDocxHyperlinkTarget(relationship.target)
-        ) {
-          continue;
-        }
-
-        return {
-          ok: false,
-          part,
-          reason: 'external-relationship',
-        };
-      }
-      if (activeClaim(relationship.type)) {
-        return { ok: false, part, reason: 'active-content' };
-      }
-      if (!relationship.targetPart) {
-        return { ok: false, part, reason: 'unreachable' };
-      }
-      queue.push(relationship.targetPart);
-    }
-  }
-
-  return Object.freeze({
-    contentTypes: Object.freeze(contentTypes),
-    ok: true,
-    parts: Object.freeze(parts),
-  });
-};
-
-const relationshipRoot = (document: XmlDocument): XmlElement => {
-  if (document.root.local !== 'Relationships') {
-    throw new Error('DOCX relationship part has an invalid root.');
-  }
-
-  return document.root;
-};
-
-const nextRelationshipId = (document: XmlDocument, prefix: string): string => {
-  const used = new Set(
-    xmlElements(document)
-      .filter((element) => element.local === 'Relationship')
-      .map((element) => xmlGetAttribute(element, 'Id'))
-      .filter((id): id is string => Boolean(id))
-  );
-  let index = 1;
-
-  while (used.has(`${prefix}${index}`)) index += 1;
-
-  return `${prefix}${index}`;
-};
-
-const relativeTargetFromWordDocument = (targetPart: string): string =>
-  targetPart.startsWith('word/')
-    ? targetPart.slice('word/'.length)
-    : `../${targetPart}`;
-
-const appendRelationship = (
+const appendDocRelationship = (
   document: XmlDocument,
   relationship: DocxRelationship,
   id: string,
   targetOverride?: string
 ) => {
-  const root = relationshipRoot(document);
-  const element = xmlCreateElement(
-    'Relationship',
-    root.uri || PACKAGE_RELATIONSHIPS_NAMESPACE,
-    [
-      xmlAttr('Id', id),
-      xmlAttr('Type', relationship.type),
-      xmlAttr('Target', targetOverride ?? relationship.target),
-    ]
-  );
-
-  xmlAppendChild(root, element);
+  if (document.root.local !== 'Relationships') {
+    throw new Error('DOCX relationship part has an invalid root.');
+  }
+  appendRelationshipElement(document.root, {
+    id,
+    target: targetOverride ?? relationship.target,
+    type: relationship.type,
+  });
 };
-
-const omissionDiagnostic = (
-  part: string,
-  reason: Extract<DocxDiagnostic, { code: 'source-part-omitted' }>['reason']
-): DocxDiagnostic => ({
-  code: 'source-part-omitted',
-  message: `Source part ${part} was omitted because ${
-    {
-      'active-content': 'it contains or reaches active content',
-      conflict: 'the generated package owns the same part',
-      'external-relationship': 'it reaches an external relationship',
-      invalidated: 'export regenerated the document without it',
-      'multiple-sections':
-        'header and footer ownership is ambiguous across multiple sections',
-      unreachable: 'it is not reachable from a preserved relationship',
-    }[reason]
-  }.`,
-  part,
-  reason,
-  severity: 'warning',
-});
-
-const sourceUnavailableDiagnostic = (reason: 'invalid'): DocxDiagnostic => ({
-  code: 'source-unavailable',
-  message:
-    'The retained DOCX source could not be safely overlaid; the document was generated from editor content.',
-  reason,
-  severity: 'warning',
-});
 
 const relAttr = (element: XmlElement, local: string) =>
   xmlGetAttribute(element, local, OFFICE_RELATIONSHIPS_NAMESPACE) ??
@@ -355,38 +159,6 @@ const copyEvenOddFlag = (
   );
 
   return true;
-};
-
-/**
- * Strip `linkTarget` custom properties from `docProps/custom.xml` because the
- * bookmarks they reference may no longer exist in regenerated `word/document.xml`,
- * and renumber remaining property `pid` attributes starting from `2` per ECMA-376.
- * Returns `null` when every custom property was linked so the part is omitted cleanly.
- */
-const sanitizeCustomPropertiesXml = (bytes: Uint8Array): Uint8Array | null => {
-  const doc = parseXmlTree(decodeXml(bytes));
-  const props = xmlChildElements(doc.root).filter(
-    (element) => element.local === 'property'
-  );
-  let removedAny = false;
-  const kept: XmlElement[] = [];
-
-  for (const prop of props) {
-    if (xmlGetAttribute(prop, 'linkTarget') !== undefined) {
-      xmlRemoveNode(prop);
-      removedAny = true;
-    } else {
-      kept.push(prop);
-    }
-  }
-  if (!removedAny) return bytes;
-  if (kept.length === 0) return null;
-
-  kept.forEach((prop, index) => {
-    xmlSetAttribute(prop, xmlAttr('pid', String(index + 2)));
-  });
-
-  return encodeXml(serializeXmlTree(doc, true));
 };
 
 const collectMainPartsByDisposition = (
@@ -512,10 +284,13 @@ export const preserveDocxSource = async (
   Readonly<{ blob: Blob; diagnostics: readonly DocxDiagnostic[] }>
 > => {
   throwIfDocxAborted(signal);
+  let fallbackEntries: ReadonlyMap<string, Uint8Array> | null = null;
   const fallbackBlob = async () =>
-    generated instanceof Blob
-      ? generated
-      : writeDocxPackage(generated, { signal });
+    fallbackEntries
+      ? writeDocxPackage(fallbackEntries, { signal })
+      : generated instanceof Blob
+        ? generated
+        : writeDocxPackage(generated, { signal });
   const [sourcePackage, generatedEntries] = await Promise.all([
     options?.sourcePackage
       ? Promise.resolve(options.sourcePackage)
@@ -565,91 +340,12 @@ export const preserveDocxSource = async (
         if (signal?.aborted) throwIfDocxAborted(signal);
         if (!(error instanceof DocxPackageError)) throw error;
       }
-    } else if (
-      options.compiled.reviewBindings.length > 0 ||
-      options.compiled.reviewRecords !== undefined
-    ) {
-      // Envelope patching declined while skipReviewPart was set; restore generated review part before legacy overlay.
-      const restored = buildFinalReviewPartEntries(
-        generatedEntries,
-        'word/document.xml',
-        options.compiled.reviewBindings,
-        options.compiled.reviewRecords
-      );
+    }
 
-      if (restored) {
-        generatedEntries.set(
-          'customXml/item1.xml',
-          encodeXml(restored.itemXml)
-        );
-        generatedEntries.set(
-          'customXml/itemProps1.xml',
-          encodeXml(restored.itemPropsXml)
-        );
-        generatedEntries.set(
-          'customXml/_rels/item1.xml.rels',
-          encodeXml(restored.itemRelsXml)
-        );
-        const relsBytes = generatedEntries.get('word/_rels/document.xml.rels');
-
-        if (relsBytes) {
-          const relsDoc = parseXmlTree(decodeXml(relsBytes));
-          const hasReviewRel = xmlElements(relsDoc).some(
-            (el) =>
-              el.local === 'Relationship' &&
-              xmlGetAttribute(el, 'Target') === '../customXml/item1.xml'
-          );
-
-          if (!hasReviewRel) {
-            xmlAppendChild(
-              relsDoc.root,
-              xmlCreateElement(
-                'Relationship',
-                relsDoc.root.uri || PACKAGE_RELATIONSHIPS_NAMESPACE,
-                [
-                  xmlAttr('Id', nextRelationshipId(relsDoc, 'rIdReview')),
-                  xmlAttr(
-                    'Type',
-                    `${OFFICE_RELATIONSHIPS_NAMESPACE}/customXml`
-                  ),
-                  xmlAttr('Target', '../customXml/item1.xml'),
-                ]
-              )
-            );
-            generatedEntries.set(
-              'word/_rels/document.xml.rels',
-              encodeXml(serializeXmlTree(relsDoc, true))
-            );
-          }
-        }
-        const ctBytes = generatedEntries.get('[Content_Types].xml');
-
-        if (ctBytes) {
-          const ctDoc = parseXmlTree(decodeXml(ctBytes));
-          const hasOverride = xmlElements(ctDoc).some(
-            (el) =>
-              el.local === 'Override' &&
-              xmlGetAttribute(el, 'PartName') === '/customXml/itemProps1.xml'
-          );
-
-          if (!hasOverride) {
-            xmlAppendChild(
-              ctDoc.root,
-              xmlCreateElement('Override', ctDoc.root.uri, [
-                xmlAttr('PartName', '/customXml/itemProps1.xml'),
-                xmlAttr(
-                  'ContentType',
-                  'application/vnd.openxmlformats-officedocument.customXmlProperties+xml'
-                ),
-              ])
-            );
-            generatedEntries.set(
-              '[Content_Types].xml',
-              encodeXml(serializeXmlTree(ctDoc, true))
-            );
-          }
-        }
-      }
+    // Envelope patching declined or failed validation while skipReviewPart was set;
+    // restore the generated review part before legacy overlay or clean fallback.
+    if (attachFinalReviewPart(generatedEntries, options.compiled)) {
+      fallbackEntries = new Map(generatedEntries);
     }
   }
   yieldFooterNameToSource(sourcePackage.entries, generatedEntries);
@@ -671,7 +367,7 @@ export const preserveDocxSource = async (
   ) {
     return Object.freeze({
       blob: await fallbackBlob(),
-      diagnostics: Object.freeze([sourceUnavailableDiagnostic('invalid')]),
+      diagnostics: Object.freeze([sourceUnavailableOverlayDiagnostic()]),
     });
   }
   const sourceContentTypes = readContentTypes(sourceContentTypesSource);
@@ -694,21 +390,18 @@ export const preserveDocxSource = async (
     diagnosed.add(key);
     diagnostics.push(omissionDiagnostic(part, reason));
   };
-  const acceptCandidate = (
-    candidate: Extract<Candidate, { ok: true }>,
-    overrides?: ReadonlyMap<string, Uint8Array>
-  ) => {
-    for (const part of candidate.parts) {
-      const value = overrides?.get(part) ?? sourcePackage.entries.get(part);
-
-      if (!value) throw new Error(`Accepted DOCX part ${part} is missing.`);
-      generatedEntries.set(part, value);
-      copiedParts.add(part.toLowerCase());
-    }
-    for (const [part, contentType] of candidate.contentTypes) {
-      copiedContentTypes.set(part, contentType);
-    }
-  };
+  const collectOverlayCandidate = (start: string) =>
+    collectTransitiveSourceParts(
+      start,
+      sourcePackage.entries,
+      sourceContentTypes,
+      copiedParts,
+      {
+        generatedContentTypes,
+        generatedParts,
+        missingContentTypeReason: 'conflict',
+      }
+    );
 
   const generatedRootRelationships = parseXmlTree(
     decodeXml(generatedRootRelationshipsSource)
@@ -727,14 +420,7 @@ export const preserveDocxSource = async (
     }
     switch (onEdit) {
       case 'carry': {
-        const candidate = collectCandidate(
-          part,
-          sourcePackage.entries,
-          generatedParts,
-          copiedParts,
-          sourceContentTypes,
-          generatedContentTypes
-        );
+        const candidate = collectOverlayCandidate(part);
 
         if (!candidate.ok) {
           diagnose(candidate.part, candidate.reason);
@@ -757,11 +443,17 @@ export const preserveDocxSource = async (
             }
           }
         }
-        acceptCandidate(candidate, partOverrides);
-        appendRelationship(
+        commitTransitiveParts(
+          candidate,
+          generatedEntries,
+          copiedParts,
+          copiedContentTypes,
+          partOverrides
+        );
+        appendDocRelationship(
           generatedRootRelationships,
           relationship,
-          nextRelationshipId(generatedRootRelationships, 'rIdSource')
+          nextDocumentRelationshipId(generatedRootRelationships, 'rIdSource')
         );
         break;
       }
@@ -856,14 +548,7 @@ export const preserveDocxSource = async (
           displacedParts.add(relationship.targetPart);
           continue;
         }
-        const candidate = collectCandidate(
-          relationship.targetPart,
-          sourcePackage.entries,
-          generatedParts,
-          copiedParts,
-          sourceContentTypes,
-          generatedContentTypes
-        );
+        const candidate = collectOverlayCandidate(relationship.targetPart);
 
         if (!candidate.ok) {
           diagnose(candidate.part, candidate.reason);
@@ -902,17 +587,23 @@ export const preserveDocxSource = async (
             }
           }
         }
-        acceptCandidate(candidate, headerFooterOverrides);
-        const id = nextRelationshipId(
+        commitTransitiveParts(
+          candidate,
+          generatedEntries,
+          copiedParts,
+          copiedContentTypes,
+          headerFooterOverrides
+        );
+        const id = nextDocumentRelationshipId(
           generatedDocumentRelationships,
           'rIdSource'
         );
 
-        appendRelationship(
+        appendDocRelationship(
           generatedDocumentRelationships,
           relationship,
           id,
-          relativeTargetFromWordDocument(relationship.targetPart)
+          relativeTargetFrom('word/document.xml', relationship.targetPart)
         );
         const referenceType = wordAttr(reference, 'type');
         const clone = xmlCreateElement(`w:${reference.local}`, WORD_NAMESPACE, [
@@ -1053,7 +744,7 @@ export const preserveDocxSource = async (
 
     return Object.freeze({
       blob: await fallbackBlob(),
-      diagnostics: Object.freeze([sourceUnavailableDiagnostic('invalid')]),
+      diagnostics: Object.freeze([sourceUnavailableOverlayDiagnostic()]),
     });
   }
 

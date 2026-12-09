@@ -1,7 +1,12 @@
-import type { Descendant } from '../../core';
+import {
+  ElementApi,
+  type Descendant,
+  type EditorDocumentValue,
+} from '../../core';
 import type { BoundedDocxPackage } from './docxPackage';
 import { decodeXml, readRelationships } from './packageParts';
 import {
+  isToggleDisabled,
   isWordElement,
   parseXmlTree,
   serializeXmlTree,
@@ -64,9 +69,43 @@ export type DocxSourceEnvelope = Readonly<{
   finalSectPrXml: string | null;
   isStrict: boolean;
   maxIds: DocxSourceMaxIds;
+  revisionAuthorNames: Readonly<Record<string, string>>;
   revisionAuthors: readonly string[];
   sectionCount: number;
 }>;
+
+export const collectStoredAuthorIds = (
+  stored: EditorDocumentValue
+): ReadonlySet<string> => {
+  const authors = new Set<string>();
+  const visit = (nodes: readonly Descendant[]) => {
+    for (const node of nodes) {
+      const record = node as Record<string, unknown>;
+
+      if (Array.isArray(record.authored)) {
+        for (const member of record.authored) {
+          if (
+            member &&
+            typeof member === 'object' &&
+            typeof (member as Record<string, unknown>).author === 'string'
+          ) {
+            authors.add((member as Record<string, unknown>).author as string);
+          }
+        }
+      }
+      if (ElementApi.isElement(node)) {
+        visit(node.children);
+      }
+    }
+  };
+
+  visit(stored.children);
+  for (const nodes of Object.values(stored.roots ?? {})) {
+    visit(nodes);
+  }
+
+  return authors;
+};
 
 const canonicalJson = (value: unknown): string => {
   if (value === null) return 'null';
@@ -105,11 +144,6 @@ export const hashDocxBlock = (value: unknown): string => {
 
   return `${hi.toString(16).padStart(8, '0')}${lo.toString(16).padStart(8, '0')}`;
 };
-
-const isToggleDisabled = (value: string | undefined): boolean =>
-  value === '0' ||
-  value?.toLowerCase() === 'false' ||
-  value?.toLowerCase() === 'off';
 
 const isToggleEnabled = (value: string | undefined): boolean =>
   !isToggleDisabled(value);
@@ -756,7 +790,8 @@ export const buildDocxSourceEnvelope = ({
   expectedBodyNodeCount,
   footnoteDefCount,
   pkg,
-  resultChildren,
+  resolveBaselineAuthorName,
+  resultDocument,
   spans,
 }: Readonly<{
   bodyElement: XmlElement;
@@ -764,9 +799,11 @@ export const buildDocxSourceEnvelope = ({
   expectedBodyNodeCount: number;
   footnoteDefCount: number;
   pkg: BoundedDocxPackage;
-  resultChildren: readonly Descendant[];
+  resolveBaselineAuthorName?: (userId: string) => string;
+  resultDocument: EditorDocumentValue;
   spans: readonly DocxRawBodySpan[];
 }>): DocxSourceEnvelope => {
+  const resultChildren = resultDocument.children;
   const isStrict = documentRoot.uri === STRICT_WORD_NAMESPACE;
   const allBodyChildren = xmlChildElements(bodyElement);
   const lastChild = allBodyChildren.at(-1);
@@ -792,22 +829,31 @@ export const buildDocxSourceEnvelope = ({
   }
 
   const { maxIds, revisionAuthors } = scanPackageIds(pkg);
+  const revisionAuthorNamesMap: Record<string, string> = {};
+
+  for (const authorId of collectStoredAuthorIds(resultDocument)) {
+    revisionAuthorNamesMap[authorId] = resolveBaselineAuthorName
+      ? resolveBaselineAuthorName(authorId)
+      : authorId;
+  }
+  const revisionAuthorNames = Object.freeze(revisionAuthorNamesMap);
   const hiddenStyles = collectHiddenStyleInfo(pkg);
+  const emptyEnvelope = (): DocxSourceEnvelope =>
+    Object.freeze({
+      bodyUnits: Object.freeze([]),
+      finalSectPrXml,
+      isStrict,
+      maxIds,
+      revisionAuthorNames,
+      revisionAuthors,
+      sectionCount,
+    });
 
   const canAlign =
     expectedBodyNodeCount > 0 &&
     resultChildren.length === expectedBodyNodeCount + footnoteDefCount;
 
-  if (!canAlign) {
-    return Object.freeze({
-      bodyUnits: Object.freeze([]),
-      finalSectPrXml,
-      isStrict,
-      maxIds,
-      revisionAuthors,
-      sectionCount,
-    });
-  }
+  if (!canAlign) return emptyEnvelope();
 
   const seenBlockIds = new Set<string>();
   const units: DocxSourceBodyUnit[] = [];
@@ -821,14 +867,7 @@ export const buildDocxSourceEnvelope = ({
       span.blockEnd > expectedBodyNodeCount ||
       span.blockStart > span.blockEnd
     ) {
-      return Object.freeze({
-        bodyUnits: Object.freeze([]),
-        finalSectPrXml,
-        isStrict,
-        maxIds,
-        revisionAuthors,
-        sectionCount,
-      });
+      return emptyEnvelope();
     }
 
     const blockIds: string[] = [];
@@ -840,14 +879,7 @@ export const buildDocxSourceEnvelope = ({
         typeof node?.id === 'string' && node.id.length > 0 ? node.id : null;
 
       if (!id || seenBlockIds.has(id)) {
-        return Object.freeze({
-          bodyUnits: Object.freeze([]),
-          finalSectPrXml,
-          isStrict,
-          maxIds,
-          revisionAuthors,
-          sectionCount,
-        });
+        return emptyEnvelope();
       }
       seenBlockIds.add(id);
       blockIds.push(id);
@@ -902,6 +934,7 @@ export const buildDocxSourceEnvelope = ({
     finalSectPrXml,
     isStrict,
     maxIds,
+    revisionAuthorNames,
     revisionAuthors,
     sectionCount,
   });

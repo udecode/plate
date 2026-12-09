@@ -310,6 +310,14 @@ export const xmlGetAttribute = (
   return fallback;
 };
 
+/** Whether an OOXML toggle attribute value explicitly disables the flag (`0`, `false`, `off`). */
+export const isToggleDisabled = (value: string | undefined): boolean => {
+  if (value === undefined) return false;
+  const lower = value.trim().toLowerCase();
+
+  return lower === '0' || lower === 'false' || lower === 'off';
+};
+
 /** Read a WordprocessingML attribute (transitional, strict, or unprefixed). */
 export const wordAttr = (
   element: XmlElement | undefined,

@@ -70,6 +70,7 @@ import {
   type DocxSource,
   type DocxSourceLease,
 } from '../../internal/source';
+import { collectStoredAuthorIds } from '../../internal/sourceEnvelope';
 import type {
   DocxComment,
   DocxCommentAuthor,
@@ -451,39 +452,6 @@ const createExportAuthorResolver = (
   };
 
   return { diagnostics, resolve };
-};
-
-const collectStoredAuthorIds = (
-  stored: EditorDocumentValue
-): ReadonlySet<string> => {
-  const authors = new Set<string>();
-  const visit = (nodes: readonly Descendant[]) => {
-    for (const node of nodes) {
-      const record = node as Record<string, unknown>;
-
-      if (Array.isArray(record.authored)) {
-        for (const member of record.authored) {
-          if (
-            member &&
-            typeof member === 'object' &&
-            typeof (member as Record<string, unknown>).author === 'string'
-          ) {
-            authors.add((member as Record<string, unknown>).author as string);
-          }
-        }
-      }
-      if (ElementApi.isElement(node)) {
-        visit(node.children);
-      }
-    }
-  };
-
-  visit(stored.children);
-  for (const nodes of Object.values(stored.roots ?? {})) {
-    visit(nodes);
-  }
-
-  return authors;
 };
 
 const isHeaderOrFooterRoot = (key: string): boolean =>
@@ -1152,7 +1120,7 @@ const resolveSourceExport = (
   options: CapturedOutputOptions,
   hasCommentsOption: boolean,
   comments: readonly DocxComment[],
-  resolvedRevisionAuthors: ReadonlySet<string>
+  resolvedRevisionAuthors: ReadonlyMap<string, string>
 ): SourceExportResolution => {
   if (!options.source) return renderWithoutSource([]);
   const acquisition = acquireDocxSource(options.source);
@@ -1185,14 +1153,22 @@ const resolveSourceExport = (
   if (hasCommentsOption && !dequal(comments, lease.comments)) {
     reasons.push('comments-changed');
   }
-  const baselineAuthors = new Set(lease.envelope?.revisionAuthors);
   let dirtyRevisionAuthors = false;
 
   if (options.getAuthor && resolvedRevisionAuthors.size > 0) {
-    for (const resolvedName of resolvedRevisionAuthors) {
-      if (!baselineAuthors.has(resolvedName)) {
-        dirtyRevisionAuthors = true;
-        break;
+    const baselineAuthorNames = lease.envelope?.revisionAuthorNames;
+
+    if (!baselineAuthorNames) {
+      dirtyRevisionAuthors = true;
+    } else {
+      for (const [authorId, resolvedName] of resolvedRevisionAuthors) {
+        if (
+          Object.hasOwn(baselineAuthorNames, authorId) &&
+          baselineAuthorNames[authorId] !== resolvedName
+        ) {
+          dirtyRevisionAuthors = true;
+          break;
+        }
       }
     }
   }
@@ -1311,11 +1287,11 @@ const prepareSyncDocxExport = (
   detachedSchema?: CompiledEditorSchema
 ): SyncDocxCaptureResult => {
   const authorResolver = createExportAuthorResolver(captured.getAuthor);
-  const resolvedRevisionAuthors = new Set<string>();
+  const resolvedRevisionAuthors = new Map<string, string>();
 
   if (captured.projection === 'review') {
     for (const authorId of collectStoredAuthorIds(snapshot.stored)) {
-      resolvedRevisionAuthors.add(authorResolver.resolve(authorId));
+      resolvedRevisionAuthors.set(authorId, authorResolver.resolve(authorId));
     }
   }
   const sourceResolution = resolveSourceExport(

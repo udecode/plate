@@ -30,6 +30,7 @@ import {
 } from '../../internal/sourceEnvelope';
 import type { DocxDiagnostic, DocxErrorDiagnostic } from '../../internal/types';
 import {
+  isToggleDisabled,
   isWordElement,
   parseXmlTree,
   wordAttr,
@@ -360,11 +361,6 @@ const STORY_ROOT_LOCALS = new Set([
   'ftr',
   'hdr',
 ]);
-
-const isToggleDisabled = (value: string | undefined): boolean =>
-  value === '0' ||
-  value?.toLowerCase() === 'false' ||
-  value?.toLowerCase() === 'off';
 
 const findNonReviewDisclosureLeak = (
   pkg: BoundedDocxPackage

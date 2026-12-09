@@ -7,7 +7,6 @@ import {
   TextApi,
   type Descendant,
   type EditorApplicationSchema,
-  type EditorDocumentRecords,
   type EditorDocumentValue,
   type EditorSchemaIdentity,
   type EditorStateSchemaApi,
@@ -47,7 +46,6 @@ import {
 } from '../../../internal/utils/urlPolicy';
 import { withPlateFormatCompilation } from '../../../lib/editor/withPlite';
 import type {
-  DocxDecodeContext,
   DocxFormatDiagnosticInput,
   DocxImportBlock,
   DocxImportBlockProps,
@@ -60,7 +58,6 @@ import type {
 import { coalesceAdjacentText } from '../../../lib/plugins/html/htmlWhitespace.internal';
 import { PAGE_SETTINGS_FIELD_KEY } from '../../../pagination';
 import { abortReason, throwIfDocxAborted } from '../../internal/abort';
-import { parseCssColorToHex } from '../../internal/colors';
 import {
   docxLossyContent,
   docxPropertyDropped,
@@ -74,15 +71,12 @@ import {
   type BoundedDocxPackage,
 } from '../../internal/docxPackage';
 import {
-  decodeXml,
   readContentTypes,
-  relationshipPartFor,
   readRelationships,
 } from '../../internal/packageParts';
 import {
   buildPageSettingsFromWordSections,
   encodeDocumentPageSettingsRecord,
-  normalizeWatermarkConfig,
   type PageLineNumbersConfig,
   type PageWatermarkConfig,
   type ParsedWordSection,
@@ -93,16 +87,6 @@ import {
   createDocxNumberingResolver,
   readDocxNumbering,
 } from '../../internal/readDocxNumbering';
-import {
-  isCustomXmlItem,
-  parseReviewPart,
-  REVIEW_PART_NAMESPACE,
-  reviewBindingBookmarks,
-  reviewBindingFingerprints,
-  reviewPackageKeys,
-  type ReviewPart,
-  type ReviewPartBinding,
-} from '../../internal/reviewPart';
 import { retainDocxSource, type DocxSource } from '../../internal/source';
 import {
   describeDocxSourceViolation,
@@ -110,31 +94,19 @@ import {
 } from '../../internal/sourceEligibility';
 import {
   buildDocxSourceEnvelope,
-  type DocxRawBodySpan,
   type DocxSourceEnvelope,
 } from '../../internal/sourceEnvelope';
 import { fromDocxCellBorders } from '../../internal/tableBorders';
 import type {
   DocxComment,
   DocxCommentAuthor,
-  DocxCommentReaction,
   DocxDiagnostic,
   DocxErrorDiagnostic,
   DocxImportLimits,
   DocxSourceLocation,
   DocxWarningDiagnostic,
 } from '../../internal/types';
-import {
-  parseXmlTree,
-  XMLNS_NAMESPACE,
-  xmlChildElements,
-  xmlElements,
-  xmlFindChild,
-  xmlGetAttribute,
-  xmlTextContent,
-  type XmlDocument,
-  type XmlElement,
-} from '../../internal/xmlTree';
+import { xmlChildElements, xmlFindChild } from '../../internal/xmlTree';
 import {
   readPartHyperlinks,
   readPartImages,
@@ -148,6 +120,23 @@ import {
   type WordBlockNode,
   type WordInlineNode,
 } from './readWordDocument';
+import {
+  parseOptionalXml,
+  readCommentRecords,
+  readWordWatermark,
+  replacePlaceholderImageUrls,
+  reviewLoss,
+  verifyReviewBindings,
+  type DecodedStoryResult,
+} from './reviewRestore';
+import {
+  mapBodySpansThroughDecoded,
+  substituteReviewBindings,
+} from './substituteReviewBindings';
+import {
+  verifyRestoredReviewDocument,
+  type ElementDecoderEntry,
+} from './verifyRestoredReview';
 import {
   createWordStyleIndex,
   findXmlNoteElements,
@@ -300,17 +289,6 @@ type DocxSchemaRepairDiagnostic = Extract<
   { code: 'schema-repair' }
 >;
 
-type CommentMetadata = Omit<DocxComment, 'body' | 'target'>;
-
-type ElementDecoderEntry = Readonly<{
-  decode: (
-    context: DocxDecodeContext
-  ) => Descendant | readonly Descendant[] | null | undefined;
-  node: DocxImportNodeKind;
-  owner: string;
-  targetType: string;
-}>;
-
 type MarkDecoderEntry = Readonly<{
   decode: (context: DocxMarkDecodeContext) => unknown;
   key: string;
@@ -322,16 +300,6 @@ type PropertyDecoderEntry = Readonly<{
   decode: (context: DocxPropertyDecodeContext) => unknown;
   key: string;
   owner: string;
-}>;
-
-type DecodedStoryResult = Readonly<{
-  bindingIdsByBlock: ReadonlyMap<Descendant, readonly string[]>;
-  endpoints: ReadonlyMap<
-    string,
-    Readonly<{ end?: Point; ref?: Point; start?: Point }>
-  >;
-  nodeRangeByBlock: ReadonlyArray<Readonly<{ end: number; start: number }>>;
-  nodes: readonly Descendant[];
 }>;
 
 type DocxImportTarget<V extends Value> = Readonly<{
@@ -883,6 +851,35 @@ const compileDocxImportTarget = <V extends Value>(
             part
           );
 
+          const decodeNode = (
+            node: DocxImportBlock | DocxImportInline,
+            options?: Readonly<{
+              decodeBlocks?: (
+                items: readonly DocxImportBlock[]
+              ) => Descendant[];
+              decodeInlines?: (
+                items: readonly DocxImportInline[]
+              ) => Descendant[];
+              predicate?: (decoder: ElementDecoderEntry) => boolean;
+              report?: (input: DocxFormatDiagnosticInput) => void;
+            }>
+          ) =>
+            tryDecodeElement(
+              node.kind,
+              (decoder) =>
+                decoder.decode({
+                  ...readFormatContext(decoder.owner),
+                  decodeBlocks:
+                    options?.decodeBlocks ?? ((items) => decodeIrBlocks(items)),
+                  decodeInlines:
+                    options?.decodeInlines ??
+                    ((items) => decodeIrInlines(items)),
+                  node,
+                  report: options?.report ?? makeReport(),
+                }),
+              options?.predicate
+            );
+
           const isVisible = (active: readonly ActiveWordRevision[]) =>
             mode === 'review' ||
             active.every(({ id, mode: revMode }) =>
@@ -1303,11 +1300,16 @@ const compileDocxImportTarget = <V extends Value>(
                 pendingStarts.push(inline.id);
                 continue;
               }
-              if (inline.kind === 'commentEnd') {
+              if (
+                inline.kind === 'commentEnd' ||
+                inline.kind === 'commentRef'
+              ) {
+                const anchorKind = inline.kind === 'commentEnd' ? 'end' : 'ref';
+
                 if (lastTextLeaf && TextApi.isText(lastTextLeaf)) {
                   addAnchor(lastTextLeaf, {
                     id: inline.id,
-                    kind: 'end',
+                    kind: anchorKind,
                     offset: lastTextLeaf.text.length,
                   });
                 } else {
@@ -1316,28 +1318,7 @@ const compileDocxImportTarget = <V extends Value>(
                   flushPendingStartsOnto(emptyLeaf);
                   addAnchor(emptyLeaf, {
                     id: inline.id,
-                    kind: 'end',
-                    offset: 0,
-                  });
-                  out.push(emptyLeaf);
-                  lastTextLeaf = emptyLeaf;
-                }
-                continue;
-              }
-              if (inline.kind === 'commentRef') {
-                if (lastTextLeaf && TextApi.isText(lastTextLeaf)) {
-                  addAnchor(lastTextLeaf, {
-                    id: inline.id,
-                    kind: 'ref',
-                    offset: lastTextLeaf.text.length,
-                  });
-                } else {
-                  const emptyLeaf: Descendant = { text: '' };
-
-                  flushPendingStartsOnto(emptyLeaf);
-                  addAnchor(emptyLeaf, {
-                    id: inline.id,
-                    kind: 'ref',
+                    kind: anchorKind,
                     offset: 0,
                   });
                   out.push(emptyLeaf);
@@ -1388,15 +1369,10 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'inlineEquation') {
-                const match = tryDecodeElement('inlineEquation', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (items) => decodeIrBlocks(items),
-                    decodeInlines: (items) => decodeIrInlines(items),
-                    node: { kind: 'inlineEquation', latex: inline.latex },
-                    report: makeReport(),
-                  })
-                );
+                const match = decodeNode({
+                  kind: 'inlineEquation',
+                  latex: inline.latex,
+                });
 
                 if (match) {
                   if (match.decoded) {
@@ -1423,15 +1399,10 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'footnoteReference') {
-                const match = tryDecodeElement('footnoteReference', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (items) => decodeIrBlocks(items),
-                    decodeInlines: (items) => decodeIrInlines(items),
-                    node: { kind: 'footnoteReference', ref: inline.ref },
-                    report: makeReport(),
-                  })
-                );
+                const match = decodeNode({
+                  kind: 'footnoteReference',
+                  ref: inline.ref,
+                });
 
                 if (match?.decoded) {
                   const items = Array.isArray(match.decoded)
@@ -1448,15 +1419,10 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'checkbox') {
-                const match = tryDecodeElement('checkbox', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (items) => decodeIrBlocks(items),
-                    decodeInlines: (items) => decodeIrInlines(items),
-                    node: { checked: inline.checked, kind: 'checkbox' },
-                    report: makeReport(),
-                  })
-                );
+                const match = decodeNode({
+                  checked: inline.checked,
+                  kind: 'checkbox',
+                });
 
                 if (match) {
                   if (match.decoded) {
@@ -1485,19 +1451,11 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'wordField') {
-                const match = tryDecodeElement('wordField', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (items) => decodeIrBlocks(items),
-                    decodeInlines: (items) => decodeIrInlines(items),
-                    node: {
-                      instruction: inline.instruction,
-                      kind: 'wordField',
-                      text: inline.text,
-                    },
-                    report: makeReport(),
-                  })
-                );
+                const match = decodeNode({
+                  instruction: inline.instruction,
+                  kind: 'wordField',
+                  text: inline.text,
+                });
 
                 if (match) {
                   if (consumedInventoryStarts && inline.inventoryStarts) {
@@ -1536,21 +1494,13 @@ const compileDocxImportTarget = <V extends Value>(
                 continue;
               }
               if (inline.kind === 'mention') {
-                const match = tryDecodeElement('mention', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (items) => decodeIrBlocks(items),
-                    decodeInlines: (items) => decodeIrInlines(items),
-                    node: {
-                      kind: 'mention',
-                      ...(inline.label !== undefined
-                        ? { label: inline.label }
-                        : {}),
-                      ref: inline.ref,
-                    },
-                    report: makeReport(),
-                  })
-                );
+                const match = decodeNode({
+                  kind: 'mention',
+                  ...(inline.label !== undefined
+                    ? { label: inline.label }
+                    : {}),
+                  ref: inline.ref,
+                });
 
                 if (match) {
                   if (match.decoded) {
@@ -1600,23 +1550,13 @@ const compileDocxImportTarget = <V extends Value>(
 
                   if (linkText.startsWith('@') && mailtoRef.length > 0) {
                     const label = linkText.slice(1).trim();
-                    const mentionMatch = tryDecodeElement(
-                      'mention',
-                      (decoder) =>
-                        decoder.decode({
-                          ...readFormatContext(decoder.owner),
-                          decodeBlocks: (items) => decodeIrBlocks(items),
-                          decodeInlines: (items) => decodeIrInlines(items),
-                          node: {
-                            kind: 'mention',
-                            ...(label.length > 0 && label !== mailtoRef
-                              ? { label }
-                              : {}),
-                            ref: mailtoRef,
-                          },
-                          report: makeReport(),
-                        })
-                    );
+                    const mentionMatch = decodeNode({
+                      kind: 'mention',
+                      ...(label.length > 0 && label !== mailtoRef
+                        ? { label }
+                        : {}),
+                      ref: mailtoRef,
+                    });
 
                     if (mentionMatch) {
                       if (mentionMatch.decoded) {
@@ -1663,18 +1603,13 @@ const compileDocxImportTarget = <V extends Value>(
 
                   return decodedLinkChildren;
                 };
-                const linkMatch = tryDecodeElement('link', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (items) => decodeIrBlocks(items),
-                    decodeInlines: () => getLinkChildren(),
-                    node: {
-                      children: [],
-                      kind: 'link',
-                      url: urlDecision.ok ? urlDecision.url : '',
-                    },
-                    report: makeReport(),
-                  })
+                const linkMatch = decodeNode(
+                  {
+                    children: [],
+                    kind: 'link',
+                    url: urlDecision.ok ? urlDecision.url : '',
+                  },
+                  { decodeInlines: () => getLinkChildren() }
                 );
 
                 if (linkMatch) {
@@ -2002,30 +1937,24 @@ const compileDocxImportTarget = <V extends Value>(
               }
               const dummyChildren: Descendant[] = [{ text: '' }];
               let prevNode: Descendant | null = null;
-              const prevMatch = tryDecodeElement(fmt.previousKind, (decoder) =>
-                decoder.decode({
-                  ...readFormatContext(decoder.owner),
-                  decodeBlocks: (b) => decodeIrBlocks(b),
-                  decodeInlines: () => dummyChildren,
-                  node:
-                    fmt.previousKind === 'heading'
-                      ? {
-                          children: [],
-                          kind: 'heading',
-                          level: fmt.previousLevel ?? 1,
-                          ...(fmt.previousProps
-                            ? { props: fmt.previousProps }
-                            : {}),
-                        }
-                      : {
-                          children: [],
-                          kind: 'paragraph',
-                          ...(fmt.previousProps
-                            ? { props: fmt.previousProps }
-                            : {}),
-                        },
-                  report: () => {},
-                })
+              const prevMatch = decodeNode(
+                fmt.previousKind === 'heading'
+                  ? {
+                      children: [],
+                      kind: 'heading',
+                      level: fmt.previousLevel ?? 1,
+                      ...(fmt.previousProps
+                        ? { props: fmt.previousProps }
+                        : {}),
+                    }
+                  : {
+                      children: [],
+                      kind: 'paragraph',
+                      ...(fmt.previousProps
+                        ? { props: fmt.previousProps }
+                        : {}),
+                    },
+                { decodeInlines: () => dummyChildren, report: () => {} }
               );
 
               if (
@@ -2096,37 +2025,40 @@ const compileDocxImportTarget = <V extends Value>(
               mergedLastBlockIntoPrev = false;
               if (!isVisible(block.revisions)) continue;
 
-              if (block.kind === 'paragraph') {
+              if (block.kind === 'paragraph' || block.kind === 'heading') {
+                const isHeading = block.kind === 'heading';
                 const irChildren = toImportInlines(block.children);
-                let decodedParagraphChildren: Descendant[] | undefined;
-                const getParagraphChildren = () => {
-                  decodedParagraphChildren ??= decodeWordInlines(
-                    block.children
-                  );
+                let decodedChildren: Descendant[] | undefined;
+                const getChildren = () => {
+                  decodedChildren ??= decodeWordInlines(block.children);
 
-                  return decodedParagraphChildren;
+                  return decodedChildren;
                 };
-                const match = tryDecodeElement('paragraph', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (b) => decodeIrBlocks(b),
+                const match = decodeNode(
+                  isHeading
+                    ? {
+                        children: irChildren,
+                        kind: 'heading',
+                        level: block.level,
+                        ...(block.props ? { props: block.props } : {}),
+                      }
+                    : {
+                        children: irChildren,
+                        kind: 'paragraph',
+                        ...(block.props ? { props: block.props } : {}),
+                      },
+                  {
                     decodeInlines: (items) =>
                       items === irChildren
-                        ? getParagraphChildren()
+                        ? getChildren()
                         : decodeIrInlines(items),
-                    node: {
-                      children: irChildren,
-                      kind: 'paragraph',
-                      ...(block.props ? { props: block.props } : {}),
-                    },
-                    report: makeReport(),
-                  })
+                  }
                 );
 
                 if (match) {
                   if (
                     consumedInventoryStarts &&
-                    decodedParagraphChildren === undefined
+                    decodedChildren === undefined
                   ) {
                     const consumeFieldStarts = (
                       items: readonly WordInlineNode[]
@@ -2146,113 +2078,38 @@ const compileDocxImportTarget = <V extends Value>(
                   }
                   if (match.decoded) {
                     if (block.formatRevision) {
-                      const formatted = applyBlockFormatRevision(
-                        match.decoded,
-                        block
+                      pushDecoded(
+                        applyBlockFormatRevision(match.decoded, block),
+                        { ...block, props: undefined }
                       );
-
-                      pushDecoded(formatted, { ...block, props: undefined });
                     } else {
                       pushDecoded(match.decoded, block);
                     }
                   }
                   continue;
                 }
-                const children = getParagraphChildren();
+                const children = getChildren();
 
-                if (block.formatRevision) {
-                  const formatted = applyBlockFormatRevision(
-                    { children, type: defaultBlockType },
-                    block
+                if (isHeading) {
+                  diagnostics.push(
+                    docxUnsupportedContent({
+                      action: 'unwrapped',
+                      feature: 'heading',
+                      impact: 'lossy',
+                      message:
+                        'DOCX heading was unwrapped because no heading plugin is installed.',
+                      part,
+                    })
                   );
-
-                  pushDecoded(formatted, { ...block, props: undefined });
-                } else {
-                  pushDecoded({ children, type: defaultBlockType }, block);
                 }
-                continue;
-              }
-
-              if (block.kind === 'heading') {
-                const irChildren = toImportInlines(block.children);
-                let decodedHeadingChildren: Descendant[] | undefined;
-                const getHeadingChildren = () => {
-                  decodedHeadingChildren ??= decodeWordInlines(block.children);
-
-                  return decodedHeadingChildren;
-                };
-                const match = tryDecodeElement('heading', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: (items) =>
-                      items === irChildren
-                        ? getHeadingChildren()
-                        : decodeIrInlines(items),
-                    node: {
-                      children: irChildren,
-                      kind: 'heading',
-                      level: block.level,
-                      ...(block.props ? { props: block.props } : {}),
-                    },
-                    report: makeReport(),
-                  })
-                );
-
-                if (match) {
-                  if (
-                    consumedInventoryStarts &&
-                    decodedHeadingChildren === undefined
-                  ) {
-                    const consumeFieldStarts = (
-                      items: readonly WordInlineNode[]
-                    ) => {
-                      for (const item of items) {
-                        if (item.kind === 'wordField' && item.inventoryStarts) {
-                          for (const start of item.inventoryStarts) {
-                            consumedInventoryStarts.add(start);
-                          }
-                        } else if (item.kind === 'link') {
-                          consumeFieldStarts(item.children);
-                        }
-                      }
-                    };
-
-                    consumeFieldStarts(block.children);
-                  }
-                  if (match.decoded) {
-                    if (block.formatRevision) {
-                      const formatted = applyBlockFormatRevision(
-                        match.decoded,
-                        block
-                      );
-
-                      pushDecoded(formatted, { ...block, props: undefined });
-                    } else {
-                      pushDecoded(match.decoded, block);
-                    }
-                  }
-                  continue;
-                }
-                const children = getHeadingChildren();
-
-                diagnostics.push(
-                  docxUnsupportedContent({
-                    action: 'unwrapped',
-                    feature: 'heading',
-                    impact: 'lossy',
-                    message:
-                      'DOCX heading was unwrapped because no heading plugin is installed.',
-                    part,
-                  })
-                );
                 if (block.formatRevision) {
-                  const formatted = applyBlockFormatRevision(
-                    { children, type: defaultBlockType },
-                    block
+                  pushDecoded(
+                    applyBlockFormatRevision(
+                      { children, type: defaultBlockType },
+                      block
+                    ),
+                    { ...block, props: undefined }
                   );
-
-                  pushDecoded(formatted, { ...block, props: undefined });
                 } else {
                   pushDecoded({ children, type: defaultBlockType }, block);
                 }
@@ -2261,18 +2118,13 @@ const compileDocxImportTarget = <V extends Value>(
 
               if (block.kind === 'blockquote') {
                 const childBlocks = decodeWordBlocks(block.children, false);
-                const match = tryDecodeElement('blockquote', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: () => childBlocks,
-                    decodeInlines: (i) => decodeIrInlines(i),
-                    node: {
-                      children: [],
-                      kind: 'blockquote',
-                      ...(block.props ? { props: block.props } : {}),
-                    },
-                    report: makeReport(),
-                  })
+                const match = decodeNode(
+                  {
+                    children: [],
+                    kind: 'blockquote',
+                    ...(block.props ? { props: block.props } : {}),
+                  },
+                  { decodeBlocks: () => childBlocks }
                 );
 
                 if (match) {
@@ -2296,15 +2148,7 @@ const compileDocxImportTarget = <V extends Value>(
               }
 
               if (block.kind === 'horizontalRule') {
-                const match = tryDecodeElement('horizontalRule', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: (i) => decodeIrInlines(i),
-                    node: { kind: 'horizontalRule' },
-                    report: makeReport(),
-                  })
-                );
+                const match = decodeNode({ kind: 'horizontalRule' });
 
                 if (match) {
                   if (match.decoded) {
@@ -2349,17 +2193,9 @@ const compileDocxImportTarget = <V extends Value>(
                     listTypePropIds.some((id) => allowedProps.has(id))
                   );
                 };
-                const blockMatch = tryDecodeElement(
-                  'blockEquation',
-                  (decoder) =>
-                    decoder.decode({
-                      ...readFormatContext(decoder.owner),
-                      decodeBlocks: (b) => decodeIrBlocks(b),
-                      decodeInlines: (i) => decodeIrInlines(i),
-                      node: { kind: 'blockEquation', latex: block.latex },
-                      report: makeReport(),
-                    }),
-                  blockEquationAllowsList
+                const blockMatch = decodeNode(
+                  { kind: 'blockEquation', latex: block.latex },
+                  { predicate: blockEquationAllowsList }
                 );
 
                 if (blockMatch) {
@@ -2374,17 +2210,10 @@ const compileDocxImportTarget = <V extends Value>(
                   }
                   continue;
                 }
-                const inlineMatch = tryDecodeElement(
-                  'inlineEquation',
-                  (decoder) =>
-                    decoder.decode({
-                      ...readFormatContext(decoder.owner),
-                      decodeBlocks: (b) => decodeIrBlocks(b),
-                      decodeInlines: (i) => decodeIrInlines(i),
-                      node: { kind: 'inlineEquation', latex: block.latex },
-                      report: makeReport(),
-                    })
-                );
+                const inlineMatch = decodeNode({
+                  kind: 'inlineEquation',
+                  latex: block.latex,
+                });
 
                 if (inlineMatch) {
                   if (inlineMatch.decoded) {
@@ -2933,18 +2762,13 @@ const compileDocxImportTarget = <V extends Value>(
 
               if (block.kind === 'codeBlock') {
                 const children = decodeWordInlines(block.children);
-                const match = tryDecodeElement('codeBlock', (decoder) =>
-                  decoder.decode({
-                    ...readFormatContext(decoder.owner),
-                    decodeBlocks: (b) => decodeIrBlocks(b),
-                    decodeInlines: () => children,
-                    node: {
-                      children: [],
-                      kind: 'codeBlock',
-                      ...(block.props ? { props: block.props } : {}),
-                    },
-                    report: makeReport(),
-                  })
+                const match = decodeNode(
+                  {
+                    children: [],
+                    kind: 'codeBlock',
+                    ...(block.props ? { props: block.props } : {}),
+                  },
+                  { decodeInlines: () => children }
                 );
 
                 if (match) {
@@ -3076,15 +2900,7 @@ const compileDocxImportTarget = <V extends Value>(
             const out: Descendant[] = [];
 
             for (const block of items) {
-              const match = tryDecodeElement(block.kind, (decoder) =>
-                decoder.decode({
-                  ...readFormatContext(decoder.owner),
-                  decodeBlocks: (b) => decodeIrBlocks(b),
-                  decodeInlines: (i) => decodeIrInlines(i),
-                  node: block,
-                  report: makeReport(),
-                })
-              );
+              const match = decodeNode(block);
 
               if (match) {
                 if (match.decoded) {
@@ -3194,2419 +3010,28 @@ const compileDocxImportTarget = <V extends Value>(
             wordRevisionAuthors,
             hasUnbackedPendingMarks,
             hasReviewBindings,
-            resolveAuthorName = (userId: string) => userId
-          ) => {
-            if (hasUnbackedPendingMarks) return false;
-            const linkDecoders = elementDecoders.get('link') ?? [];
-            const imageDecoders = elementDecoders.get('blockImage') ?? [];
-            const urlProps = ['url', 'href', 'src'] as const;
-            const collectNativeUrls = (
-              nodes: readonly Descendant[],
-              urls = new Set<string>()
-            ): Set<string> => {
-              for (const node of nodes) {
-                if (!ElementApi.isElement(node)) continue;
-                const record = node as Record<string, unknown>;
-
-                for (const prop of urlProps) {
-                  if (typeof record[prop] === 'string') {
-                    urls.add(`${node.type}\0${prop}\0${record[prop]}`);
-                  }
-                }
-                collectNativeUrls(node.children, urls);
-              }
-
-              return urls;
-            };
-            const collectTypes = (
-              nodes: readonly Descendant[],
-              types = new Set<string>()
-            ): Set<string> => {
-              for (const node of nodes) {
-                if (!ElementApi.isElement(node)) continue;
-                types.add(node.type);
-                collectTypes(node.children, types);
-              }
-
-              return types;
-            };
-            const admittedElementTypes = collectTypes(nativeReview.children);
-
-            admittedElementTypes.add(defaultBlockType);
-            for (const entries of elementDecoders.values()) {
-              for (const entry of entries) {
-                admittedElementTypes.add(entry.targetType);
-              }
-            }
-            const nativeUrls = collectNativeUrls(nativeReview.children);
-            const isUrlProp = (key: string): boolean =>
-              key === 'url' || key === 'href' || key === 'src';
-            const admitsUrlValue = (
-              nodeType: string,
-              prop: string,
-              value: string
-            ): boolean => {
-              if (!nativeUrls.has(`${nodeType}\0${prop}\0${value}`)) {
-                return false;
-              }
-              const linkDecoder = linkDecoders.findLast(
-                (entry) => entry.targetType === nodeType
-              );
-
-              if (linkDecoder && prop === 'url') {
-                const decoded = linkDecoder.decode({
-                  ...readFormatContext(linkDecoder.owner),
-                  decodeBlocks: () => [],
-                  decodeInlines: () => [{ text: '' }],
-                  node: { children: [], kind: 'link', url: value },
-                  report: () => {},
-                });
-
-                return Boolean(
-                  decoded &&
-                  !Array.isArray(decoded) &&
-                  ElementApi.isElement(decoded) &&
-                  decoded.type === linkDecoder.targetType &&
-                  typeof decoded.url === 'string'
-                );
-              }
-              if (
-                imageDecoders.some((entry) => entry.targetType === nodeType) &&
-                prop === 'url'
-              ) {
-                return decideUrl('image', value).ok;
-              }
-
-              return (
-                decideUrl('navigation', value).ok ||
-                decideUrl('image', value).ok
-              );
-            };
-            const admitsPropertyValue = (
-              nodeType: string,
-              key: string,
-              value: unknown
-            ): boolean => {
-              if (droppedDocxPropertyKeys.has(key)) return false;
-              if (key === 'type') {
-                return (
-                  typeof value === 'string' && admittedElementTypes.has(value)
-                );
-              }
-              if (isUrlProp(key) && typeof value === 'string') {
-                return admitsUrlValue(nodeType, key, value);
-              }
-
-              return true;
-            };
-            const admitsWrite = (
-              nodeType: string,
-              key: string,
-              write: unknown
-            ): boolean => {
-              if (!write || typeof write !== 'object' || Array.isArray(write)) {
-                return true;
-              }
-              const rec = write as Record<string, unknown>;
-
-              if (rec.kind === 'set') {
-                return admitsPropertyValue(nodeType, key, rec.value);
-              }
-
-              return true;
-            };
-            const admitsOverWrites = (
-              nodeType: string,
-              key: string,
-              over: unknown
-            ): boolean => {
-              if (!Array.isArray(over)) return true;
-
-              for (const item of over) {
-                if (Array.isArray(item)) {
-                  if (!admitsOverWrites(nodeType, key, item)) return false;
-                  continue;
-                }
-                if (item && typeof item === 'object') {
-                  const rec = item as Record<string, unknown>;
-
-                  if (!admitsWrite(nodeType, key, rec.write)) return false;
-                }
-              }
-
-              return true;
-            };
-            const admitsAuthoredMembers = (
-              nodeType: string,
-              authoredMembers: unknown
-            ): boolean => {
-              if (!Array.isArray(authoredMembers)) return true;
-
-              for (const member of authoredMembers) {
-                if (
-                  !member ||
-                  typeof member !== 'object' ||
-                  Array.isArray(member)
-                ) {
-                  continue;
-                }
-                const entry = member as Record<string, unknown>;
-
-                if (entry.kind === 'format' && typeof entry.key === 'string') {
-                  if (droppedDocxPropertyKeys.has(entry.key)) return false;
-                  if (
-                    entry.over === undefined &&
-                    entry.write &&
-                    typeof entry.write === 'object' &&
-                    !Array.isArray(entry.write)
-                  ) {
-                    const writeRec = entry.write as Record<string, unknown>;
-
-                    if (
-                      (writeRec.kind === 'remove' &&
-                        (entry.before === undefined ||
-                          entry.before === false)) ||
-                      (writeRec.kind === 'set' &&
-                        'before' in entry &&
-                        dequal(entry.before, writeRec.value))
-                    ) {
-                      return false;
-                    }
-                  }
-                  if (
-                    'before' in entry &&
-                    entry.before !== undefined &&
-                    !admitsPropertyValue(nodeType, entry.key, entry.before)
-                  ) {
-                    return false;
-                  }
-                  if (!admitsWrite(nodeType, entry.key, entry.write)) {
-                    return false;
-                  }
-                  if (!admitsWrite(nodeType, entry.key, entry.base)) {
-                    return false;
-                  }
-                  if (!admitsOverWrites(nodeType, entry.key, entry.over)) {
-                    return false;
-                  }
-                }
-                if (
-                  entry.kind === 'as' &&
-                  entry.values &&
-                  typeof entry.values === 'object' &&
-                  !Array.isArray(entry.values)
-                ) {
-                  for (const [key, value] of Object.entries(entry.values)) {
-                    if (!admitsPropertyValue(nodeType, key, value)) {
-                      return false;
-                    }
-                  }
-                }
-                if (entry.kind === 'split') {
-                  if (
-                    entry.kept &&
-                    typeof entry.kept === 'object' &&
-                    !Array.isArray(entry.kept)
-                  ) {
-                    for (const [key, value] of Object.entries(entry.kept)) {
-                      if (!admitsPropertyValue(nodeType, key, value)) {
-                        return false;
-                      }
-                    }
-                  }
-                  if (
-                    entry.gave &&
-                    typeof entry.gave === 'object' &&
-                    !Array.isArray(entry.gave)
-                  ) {
-                    for (const [key, value] of Object.entries(entry.gave)) {
-                      if (
-                        droppedDocxPropertyKeys.has(key) ||
-                        !admitsWrite(nodeType, key, value)
-                      ) {
-                        return false;
-                      }
-                    }
-                  }
-                }
-                if (
-                  entry.kind === 'reserve' &&
-                  entry.node &&
-                  typeof entry.node === 'object' &&
-                  !Array.isArray(entry.node) &&
-                  !admitsReviewNodes([entry.node as Descendant])
-                ) {
-                  return false;
-                }
-              }
-
-              return true;
-            };
-            const admitsReviewNodes = (
-              nodes: readonly Descendant[]
-            ): boolean => {
-              for (const node of nodes) {
-                const record = node as Record<string, unknown>;
-                const nodeType = ElementApi.isElement(node) ? node.type : '';
-
-                for (const key of droppedDocxPropertyKeys) {
-                  if (record[key] !== undefined) return false;
-                }
-                if (!admitsAuthoredMembers(nodeType, record.authored)) {
-                  return false;
-                }
-                if (!ElementApi.isElement(node)) continue;
-                if (!admittedElementTypes.has(node.type)) return false;
-                for (const prop of urlProps) {
-                  const value = record[prop];
-
-                  if (typeof value !== 'string') continue;
-                  if (!admitsUrlValue(node.type, prop, value)) {
-                    return false;
-                  }
-                }
-                if (!admitsReviewNodes(node.children)) return false;
-              }
-
-              return true;
-            };
-
-            const project = (
-              doc: EditorDocumentValue,
-              projection: 'accepted' | 'proposed'
-            ) =>
-              authored
-                ? authored.projectDecided(doc, projection, compiled)
-                : projectAuthoredDocument(doc, { projection });
-
-            const projectedProposed = project(review, 'proposed');
-            const projectedAccepted = project(review, 'accepted');
-            const nativeAccepted = project(nativeReview, 'accepted');
-
-            if (
-              !projectedProposed.ok ||
-              !projectedAccepted.ok ||
-              !nativeAccepted.ok
-            ) {
-              return false;
-            }
-            const fittedProposedDoc = editorSchema.fitDocument(
-              projectedProposed.document
-            );
-            const fittedAcceptedDoc = editorSchema.fitDocument(
-              projectedAccepted.document
-            );
-            const fittedNativeAccepted = editorSchema.fitDocument(
-              nativeAccepted.document
-            ).children;
-
-            if (
-              !admitsReviewNodes(review.children) ||
-              !admitsReviewNodes(fittedProposedDoc.children) ||
-              !admitsReviewNodes(fittedAcceptedDoc.children)
-            ) {
-              return false;
-            }
-            const reserveRecords = review.records?.['authored-reserves'];
-
-            if (reserveRecords && typeof reserveRecords === 'object') {
-              for (const entry of Object.values(reserveRecords)) {
-                if (
-                  entry &&
-                  typeof entry === 'object' &&
-                  !Array.isArray(entry) &&
-                  'node' in entry &&
-                  entry.node &&
-                  typeof entry.node === 'object' &&
-                  !Array.isArray(entry.node) &&
-                  !admitsReviewNodes([entry.node as Descendant])
-                ) {
-                  return false;
-                }
-              }
-            }
-
-            const canonicalizeValue = (value: unknown): unknown => {
-              if (Array.isArray(value)) return value.map(canonicalizeValue);
-              if (value && typeof value === 'object') {
-                const sorted: Record<string, unknown> = {};
-
-                for (const key of Object.keys(value).sort()) {
-                  const entry = (value as Record<string, unknown>)[key];
-
-                  if (entry !== undefined) {
-                    sorted[key] = canonicalizeValue(entry);
-                  }
-                }
-
-                return sorted;
-              }
-
-              return value;
-            };
-            const normalizeLatex = (value: string): string =>
-              value
-                .replaceAll(/\s+/g, '')
-                .replaceAll(/\{([A-Za-z0-9])\}/g, '$1');
-            const INLINE_IGNORED_KEYS = new Set([
-              'authored',
-              'children',
-              'id',
-              'type',
-            ]);
-            const inlinePropsOf = (record: Record<string, unknown>): string => {
-              const payload: Record<string, unknown> = {};
-
-              for (const key of Object.keys(record).sort()) {
-                if (
-                  INLINE_IGNORED_KEYS.has(key) ||
-                  generated.element.has(key)
-                ) {
-                  continue;
-                }
-                const value = record[key];
-
-                if (value !== undefined) {
-                  payload[key] =
-                    key === 'latex' && typeof value === 'string'
-                      ? normalizeLatex(value)
-                      : canonicalizeValue(value);
-                }
-              }
-
-              return Object.keys(payload).length > 0
-                ? JSON.stringify(payload)
-                : '';
-            };
-            const canonicalColor = (value: unknown): string => {
-              if (typeof value !== 'string') return '';
-              const trimmed = value.trim();
-
-              if (trimmed.length === 0) return '';
-
-              return parseCssColorToHex(trimmed) ?? trimmed.toLowerCase();
-            };
-
-            type TextMarksSig = Readonly<{
-              color: string;
-              fill: string;
-              highlight: boolean;
-              other: string;
-            }>;
-
-            const textMarksOf = (
-              record: Record<string, unknown>
-            ): TextMarksSig => {
-              const otherParts: string[] = [];
-
-              for (const key of Object.keys(record).sort()) {
-                if (
-                  key === 'text' ||
-                  key === 'authored' ||
-                  key === 'color' ||
-                  key === 'backgroundColor' ||
-                  key === 'highlight'
-                ) {
-                  continue;
-                }
-                const value = record[key];
-
-                if (value === undefined || value === false) continue;
-                otherParts.push(
-                  `${key}=${JSON.stringify(canonicalizeValue(value))}`
-                );
-              }
-
-              return {
-                color: canonicalColor(record.color),
-                fill:
-                  canonicalColor(record.backgroundColor) ||
-                  (record.highlight === true
-                    ? ''
-                    : canonicalColor(record.highlight)),
-                highlight: record.highlight === true,
-                other: otherParts.join(';'),
-              };
-            };
-            const isLightHighlightHex = (hex: string): boolean => {
-              if (hex.length !== 6 || hex === 'FFFFFF') return false;
-              const r = Number.parseInt(hex.slice(0, 2), 16);
-              const g = Number.parseInt(hex.slice(2, 4), 16);
-              const b = Number.parseInt(hex.slice(4, 6), 16);
-
-              return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128;
-            };
-            const textMarksMatch = (
-              reviewMarks: TextMarksSig,
-              wordMarks: TextMarksSig
-            ): boolean => {
-              if (
-                reviewMarks.other !== wordMarks.other ||
-                reviewMarks.color !== wordMarks.color
-              ) {
-                return false;
-              }
-              if (reviewMarks.highlight && reviewMarks.fill === '') {
-                return (
-                  wordMarks.highlight || isLightHighlightHex(wordMarks.fill)
-                );
-              }
-
-              return (
-                reviewMarks.fill === wordMarks.fill &&
-                reviewMarks.highlight === wordMarks.highlight
-              );
-            };
-
-            type InlineToken =
-              | Readonly<{
-                  children: readonly InlineToken[];
-                  detail: string;
-                  kind: 'inline';
-                  type: string;
-                }>
-              | Readonly<{
-                  kind: 'text';
-                  marks: TextMarksSig;
-                  text: string;
-                }>;
-
-            const inlineTokensMatch = (
-              reviewTokens: readonly InlineToken[],
-              wordTokens: readonly InlineToken[]
-            ): boolean => {
-              if (reviewTokens.length !== wordTokens.length) return false;
-              for (let i = 0; i < reviewTokens.length; i += 1) {
-                const a = reviewTokens[i];
-                const b = wordTokens[i];
-
-                if (a.kind !== b.kind) {
-                  return false;
-                }
-                if (a.kind === 'text' && b.kind === 'text') {
-                  if (a.text !== b.text || !textMarksMatch(a.marks, b.marks)) {
-                    return false;
-                  }
-                } else if (
-                  a.kind === 'inline' &&
-                  b.kind === 'inline' &&
-                  (a.type !== b.type ||
-                    a.detail !== b.detail ||
-                    !inlineTokensMatch(a.children, b.children))
-                ) {
-                  return false;
-                }
-              }
-
-              return true;
-            };
-
-            const collectInlines = (
-              nodes: readonly Descendant[],
-              out: InlineToken[] = []
-            ): InlineToken[] => {
-              for (const node of nodes) {
-                if (TextApi.isText(node)) {
-                  if (node.text.length === 0) continue;
-                  const marks = textMarksOf(node);
-                  const prev = out.at(-1);
-
-                  if (prev?.kind === 'text' && dequal(prev.marks, marks)) {
-                    out[out.length - 1] = {
-                      kind: 'text',
-                      marks,
-                      text: prev.text + node.text,
-                    };
-                  } else {
-                    out.push({
-                      kind: 'text',
-                      marks,
-                      text: node.text,
-                    });
-                  }
-                } else if (editorSchema.isInline(node)) {
-                  out.push({
-                    children: editorSchema.isVoid(node)
-                      ? []
-                      : collectInlines(node.children),
-                    detail: inlinePropsOf(node),
-                    kind: 'inline',
-                    type: node.type,
-                  });
-                }
-              }
-
-              return out;
-            };
-
-            const BLOCK_CHECKED_OR_EPHEMERAL_KEYS = new Set([
-              'align',
-              'alt',
-              'authored',
-              'backgroundColor',
-              'caption',
-              'checked',
-              'children',
-              'colSizes',
-              'colSpan',
-              'columnWidths',
-              'firstLineIndent',
-              'height',
-              'heightPx',
-              'id',
-              'indent',
-              'indentEnd',
-              'indentStart',
-              'latex',
-              'level',
-              'lineHeight',
-              'listId',
-              'listLevels',
-              'listRestart',
-              'listStyle',
-              'listType',
-              'naturalHeight',
-              'naturalWidth',
-              'ref',
-              'rowSpan',
-              'size',
-              'spaceAfter',
-              'spaceBefore',
-              'tabStops',
-              'textAlign',
-              'type',
-              'url',
-              'width',
-              'widthPx',
-            ]);
-            const canonicalAlign = (value: unknown): string => {
-              if (typeof value !== 'string') return '';
-              if (value === 'end' || value === 'right') return 'right';
-              if (value === 'center' || value === 'justify') return value;
-
-              return '';
-            };
-            const defaultListStyleForType = (
-              listType: string | undefined
-            ): string | undefined => {
-              if (listType === 'numbered') return 'decimal';
-              if (listType === 'bulleted') return 'disc';
-
-              return undefined;
-            };
-            const canonicalListStyle = (
-              listType: string | undefined,
-              listStyle: unknown,
-              listLevels: unknown,
-              indent: number
-            ): string | undefined => {
-              if (typeof listStyle === 'string' && listStyle.length > 0) {
-                return listStyle;
-              }
-              if (
-                listType &&
-                listLevels &&
-                typeof listLevels === 'object' &&
-                !Array.isArray(listLevels)
-              ) {
-                const depthKey = String(Math.max(1, indent));
-                const levelEntry = (listLevels as Record<string, unknown>)[
-                  depthKey
-                ];
-
-                if (
-                  levelEntry &&
-                  typeof levelEntry === 'object' &&
-                  !Array.isArray(levelEntry)
-                ) {
-                  const levelStyle = (levelEntry as Record<string, unknown>)
-                    .style;
-
-                  if (typeof levelStyle === 'string' && levelStyle.length > 0) {
-                    return levelStyle;
-                  }
-                }
-              }
-
-              return defaultListStyleForType(listType);
-            };
-            type NormalizedListLevelEntry = Readonly<{
-              extra: string | undefined;
-              label: string | undefined;
-              restartAfter: number | undefined;
-              start: number | undefined;
-              style: string | undefined;
-            }>;
-            const parseListLevels = (
-              value: unknown
-            ): Readonly<{
-              levels:
-                | Readonly<Record<string, NormalizedListLevelEntry>>
-                | undefined;
-              raw: string | undefined;
-            }> => {
-              if (value === undefined) {
-                return { levels: undefined, raw: undefined };
-              }
-              if (!value || typeof value !== 'object' || Array.isArray(value)) {
-                return {
-                  levels: undefined,
-                  raw: JSON.stringify(canonicalizeValue(value)),
-                };
-              }
-              const levels: Record<string, NormalizedListLevelEntry> = {};
-
-              for (const key of Object.keys(value).sort()) {
-                const entry = (value as Record<string, unknown>)[key];
-
-                if (
-                  !entry ||
-                  typeof entry !== 'object' ||
-                  Array.isArray(entry)
-                ) {
-                  return {
-                    levels: undefined,
-                    raw: JSON.stringify(canonicalizeValue(value)),
-                  };
-                }
-                const rec = entry as Record<string, unknown>;
-                const extraRecord: Record<string, unknown> = {};
-                let label: string | undefined;
-                let restartAfter: number | undefined;
-                let start: number | undefined;
-                let style: string | undefined;
-
-                for (const prop of Object.keys(rec).sort()) {
-                  const val = rec[prop];
-
-                  if (val === undefined) continue;
-                  if (prop === 'label' && typeof val === 'string') {
-                    if (val !== `%${key}.`) label = val;
-                  } else if (
-                    prop === 'start' &&
-                    typeof val === 'number' &&
-                    Number.isFinite(val)
-                  ) {
-                    if (val !== 1) start = val;
-                  } else if (
-                    prop === 'restartAfter' &&
-                    typeof val === 'number' &&
-                    Number.isFinite(val)
-                  ) {
-                    restartAfter = val;
-                  } else if (
-                    prop === 'style' &&
-                    typeof val === 'string' &&
-                    val.length > 0
-                  ) {
-                    style = val;
-                  } else {
-                    extraRecord[prop] = canonicalizeValue(val);
-                  }
-                }
-                const extra =
-                  Object.keys(extraRecord).length > 0
-                    ? JSON.stringify(extraRecord)
-                    : undefined;
-
-                if (
-                  label !== undefined ||
-                  restartAfter !== undefined ||
-                  start !== undefined ||
-                  style !== undefined ||
-                  extra !== undefined
-                ) {
-                  levels[key] = { extra, label, restartAfter, start, style };
-                }
-              }
-
-              return {
-                levels: Object.keys(levels).length > 0 ? levels : undefined,
-                raw: undefined,
-              };
-            };
-            const listLevelsMatch = (
-              a: NormalizedBlock,
-              b: NormalizedBlock
-            ): boolean => {
-              if (a.listLevelsRaw !== b.listLevelsRaw) return false;
-              if (a.listLevels === undefined) return true;
-              const defaultStyle = defaultListStyleForType(a.listType);
-              const depthKey = String(Math.max(1, a.indent));
-              const keys = new Set([
-                ...Object.keys(a.listLevels),
-                ...(b.listLevels ? Object.keys(b.listLevels) : []),
-              ]);
-
-              for (const key of keys) {
-                const aEntry = a.listLevels[key];
-                const bEntry = b.listLevels?.[key];
-
-                if (!aEntry) {
-                  if (!bEntry) continue;
-                  // ooxmlBuilder pads omitted levels 1..9 with default format/label/start.
-                  if (
-                    bEntry.extra !== undefined ||
-                    bEntry.label !== undefined ||
-                    bEntry.start !== undefined ||
-                    bEntry.restartAfter !== undefined ||
-                    (bEntry.style !== undefined &&
-                      bEntry.style !== defaultStyle)
-                  ) {
-                    return false;
-                  }
-                  continue;
-                }
-                if (
-                  aEntry.extra !== bEntry?.extra ||
-                  aEntry.label !== bEntry?.label ||
-                  aEntry.start !== bEntry?.start ||
-                  aEntry.restartAfter !== bEntry?.restartAfter
-                ) {
-                  return false;
-                }
-                const aStyle =
-                  aEntry.style ??
-                  (key === depthKey ? a.listStyle : undefined) ??
-                  defaultStyle;
-                const bStyle =
-                  bEntry?.style ??
-                  (key === depthKey ? b.listStyle : undefined) ??
-                  defaultStyle;
-
-                if (aStyle !== bStyle) return false;
-              }
-
-              return true;
-            };
-            type TwipScalar = Readonly<{
-              num: number | undefined;
-              raw: string | undefined;
-            }>;
-            const parseTwipScalar = (value: unknown): TwipScalar => {
-              if (value === undefined) {
-                return { num: undefined, raw: undefined };
-              }
-              if (typeof value === 'number' && Number.isFinite(value)) {
-                return { num: value, raw: undefined };
-              }
-
-              return {
-                num: undefined,
-                raw: JSON.stringify(canonicalizeValue(value)),
-              };
-            };
-            const twipScalarMatch = (a: TwipScalar, b: TwipScalar): boolean => {
-              if (a.raw !== b.raw) return false;
-              if (a.num === undefined && b.num === undefined) return true;
-              if (a.num === undefined || b.num === undefined) return false;
-
-              return Math.abs(a.num - b.num) <= 0.1;
-            };
-            type NormalizedTabStops = Readonly<{
-              raw: string | undefined;
-              stops:
-                | ReadonlyArray<
-                    Readonly<{ alignment: string; positionPx: number }>
-                  >
-                | undefined;
-            }>;
-            const parseNormalizedTabStops = (
-              value: unknown
-            ): NormalizedTabStops => {
-              if (value === undefined) {
-                return { raw: undefined, stops: undefined };
-              }
-              if (!Array.isArray(value)) {
-                return {
-                  raw: JSON.stringify(canonicalizeValue(value)),
-                  stops: undefined,
-                };
-              }
-              const stops: Array<
-                Readonly<{ alignment: string; positionPx: number }>
-              > = [];
-
-              for (const item of value) {
-                if (!item || typeof item !== 'object' || Array.isArray(item)) {
-                  return {
-                    raw: JSON.stringify(canonicalizeValue(value)),
-                    stops: undefined,
-                  };
-                }
-                const rec = item as Record<string, unknown>;
-                const keys = Object.keys(rec).filter(
-                  (k) => rec[k] !== undefined
-                );
-
-                if (
-                  keys.length !== 2 ||
-                  typeof rec.alignment !== 'string' ||
-                  typeof rec.positionPx !== 'number' ||
-                  !Number.isFinite(rec.positionPx)
-                ) {
-                  return {
-                    raw: JSON.stringify(canonicalizeValue(value)),
-                    stops: undefined,
-                  };
-                }
-                stops.push({
-                  alignment: rec.alignment,
-                  positionPx: rec.positionPx,
-                });
-              }
-
-              return {
-                raw: undefined,
-                stops: stops.length > 0 ? stops : undefined,
-              };
-            };
-            const tabStopsMatch = (
-              a: NormalizedTabStops,
-              b: NormalizedTabStops
-            ): boolean => {
-              if (a.raw !== b.raw) return false;
-              const aStops = a.stops;
-              const bStops = b.stops;
-
-              if (aStops === undefined && bStops === undefined) return true;
-              if (!aStops || !bStops || aStops.length !== bStops.length) {
-                return false;
-              }
-
-              return aStops.every((stop, idx) => {
-                const other = bStops[idx];
-
-                return (
-                  other !== undefined &&
-                  stop.alignment === other.alignment &&
-                  Math.abs(stop.positionPx - other.positionPx) <= 0.1
-                );
-              });
-            };
-            const parseColumnWidths = (
-              value: unknown
-            ): Readonly<{
-              nums: readonly number[] | undefined;
-              raw: string | undefined;
-            }> => {
-              if (value === undefined) {
-                return { nums: undefined, raw: undefined };
-              }
-              if (
-                Array.isArray(value) &&
-                value.every(
-                  (entry) =>
-                    typeof entry === 'number' &&
-                    Number.isFinite(entry) &&
-                    entry > 0
-                )
-              ) {
-                return { nums: value as number[], raw: undefined };
-              }
-
-              return {
-                nums: undefined,
-                raw: JSON.stringify(canonicalizeValue(value)),
-              };
-            };
-            const columnWidthsMatch = (
-              reviewWidths: readonly number[] | undefined,
-              wordWidths: readonly number[] | undefined
-            ): boolean => {
-              if (reviewWidths === undefined) return true;
-              if (!wordWidths || reviewWidths.length !== wordWidths.length) {
-                return false;
-              }
-
-              return reviewWidths.every(
-                (w, idx) => Math.abs(w - wordWidths[idx]) <= 3
-              );
-            };
-            const parsePxNumber = (value: unknown): number | undefined => {
-              if (
-                typeof value === 'number' &&
-                Number.isFinite(value) &&
-                value > 0
-              ) {
-                return value;
-              }
-              if (
-                typeof value === 'string' &&
-                /^\d+(?:\.\d+)?px$/i.test(value.trim())
-              ) {
-                const parsed = Number.parseFloat(value);
-
-                return Number.isFinite(parsed) && parsed > 0
-                  ? parsed
-                  : undefined;
-              }
-
-              return undefined;
-            };
-            const nonPxDimension = (value: unknown): string | undefined => {
-              if (value === undefined) return undefined;
-              if (parsePxNumber(value) !== undefined) return undefined;
-
-              return JSON.stringify(canonicalizeValue(value));
-            };
-            const effectiveImageDimensions = (
-              record: Record<string, unknown>
-            ): Readonly<{
-              height: number | undefined;
-              rawHeight: string | undefined;
-              rawWidth: string | undefined;
-              width: number | undefined;
-            }> => {
-              const rawWidth = nonPxDimension(record.width);
-              const rawHeight = nonPxDimension(record.height);
-              const naturalWidth = parsePxNumber(record.naturalWidth);
-              const naturalHeight = parsePxNumber(record.naturalHeight);
-              const width = parsePxNumber(record.width) ?? naturalWidth;
-              const explicitHeight = parsePxNumber(record.height);
-              const height =
-                explicitHeight ??
-                (width !== undefined &&
-                naturalWidth !== undefined &&
-                naturalHeight !== undefined
-                  ? Math.round((width / naturalWidth) * naturalHeight)
-                  : naturalHeight);
-
-              return { height, rawHeight, rawWidth, width };
-            };
-            const imageDimensionsMatch = (
-              reviewDim: number | undefined,
-              wordDim: number | undefined
-            ): boolean => {
-              if (reviewDim === undefined) return true;
-              if (wordDim === undefined) return false;
-
-              return Math.abs(reviewDim - wordDim) <= 2;
-            };
-
-            type NormalizedBlock = Readonly<{
-              alt: string | undefined;
-              backgroundColor: string;
-              checked: boolean | undefined;
-              children: readonly NormalizedBlock[];
-              colSpan: number;
-              columnWidths: readonly number[] | undefined;
-              columnWidthsRaw: string | undefined;
-              firstLineIndent: TwipScalar;
-              ignoreIndent: boolean;
-              imageHeight: number | undefined;
-              imageRawHeight: string | undefined;
-              imageRawWidth: string | undefined;
-              imageWidth: number | undefined;
-              indent: number;
-              indentEnd: TwipScalar;
-              indentStart: TwipScalar;
-              inlines: readonly InlineToken[];
-              isLeaf: boolean;
-              latex: string | undefined;
-              level: number | undefined;
-              lineHeight: number | undefined;
-              listLevels:
-                | Readonly<Record<string, NormalizedListLevelEntry>>
-                | undefined;
-              listLevelsRaw: string | undefined;
-              listRestart: number | undefined;
-              listStyle: string | undefined;
-              listType: string | undefined;
-              otherProps: string;
-              ref: string | undefined;
-              rowSpan: number;
-              spaceAfter: TwipScalar;
-              spaceBefore: TwipScalar;
-              tabStops: NormalizedTabStops;
-              textAlign: string;
-              type: string;
-              url: string | undefined;
-            }>;
-
-            const isNormalizedListedNonPlainQuote = (
-              block: NormalizedBlock
-            ): boolean => {
-              if (block.type !== 'blockquote' || block.listType === undefined) {
-                return false;
-              }
-              const first = block.children[0];
-
-              if (!first) return false;
-
-              return (
-                first.type !== defaultBlockType || first.listType !== undefined
-              );
-            };
-            const otherBlockPropsOf = (
-              record: Record<string, unknown>
-            ): string => {
-              const payload: Record<string, unknown> = {};
-
-              for (const key of Object.keys(record).sort()) {
-                if (
-                  BLOCK_CHECKED_OR_EPHEMERAL_KEYS.has(key) ||
-                  generated.element.has(key)
-                ) {
-                  continue;
-                }
-                const value = record[key];
-
-                if (value !== undefined) {
-                  payload[key] = canonicalizeValue(value);
-                }
-              }
-
-              return Object.keys(payload).length > 0
-                ? JSON.stringify(payload)
-                : '';
-            };
-            const normalizeTree = (
-              nodes: readonly Descendant[],
-              ignoreQuoteChildIndent = false
-            ): NormalizedBlock[] => {
-              const out: NormalizedBlock[] = [];
-
-              for (const node of nodes) {
-                if (
-                  !ElementApi.isElement(node) ||
-                  editorSchema.isInline(node)
-                ) {
-                  continue;
-                }
-                const record = node as Record<string, unknown>;
-                const isVoid = editorSchema.isVoid(node);
-                const isImageBlock = imageDecoders.some(
-                  (entry) => entry.targetType === node.type
-                );
-                const listType =
-                  typeof record.listType === 'string'
-                    ? record.listType
-                    : undefined;
-
-                if (isImageBlock) {
-                  const captionInlines = collectInlines(node.children);
-                  const dims = effectiveImageDimensions(record);
-
-                  const imgIndent =
-                    typeof record.indent === 'number' && record.indent > 0
-                      ? record.indent
-                      : 0;
-                  const imgListLevels = parseListLevels(record.listLevels);
-
-                  out.push({
-                    alt:
-                      typeof record.alt === 'string' && record.alt.length > 0
-                        ? record.alt
-                        : undefined,
-                    backgroundColor: '',
-                    checked: undefined,
-                    children: [],
-                    colSpan: 1,
-                    columnWidths: undefined,
-                    columnWidthsRaw: undefined,
-                    firstLineIndent: parseTwipScalar(record.firstLineIndent),
-                    ignoreIndent: ignoreQuoteChildIndent,
-                    imageHeight: dims.height,
-                    imageRawHeight: dims.rawHeight,
-                    imageRawWidth: dims.rawWidth,
-                    imageWidth: dims.width,
-                    indent: imgIndent,
-                    indentEnd: parseTwipScalar(record.indentEnd),
-                    indentStart: parseTwipScalar(record.indentStart),
-                    inlines: [],
-                    isLeaf: true,
-                    latex: undefined,
-                    level: undefined,
-                    lineHeight: undefined,
-                    listLevels: imgListLevels.levels,
-                    listLevelsRaw: imgListLevels.raw,
-                    listRestart:
-                      typeof record.listRestart === 'number'
-                        ? record.listRestart
-                        : undefined,
-                    listStyle: canonicalListStyle(
-                      listType,
-                      record.listStyle,
-                      record.listLevels,
-                      imgIndent
-                    ),
-                    listType,
-                    otherProps: otherBlockPropsOf(record),
-                    ref: undefined,
-                    rowSpan: 1,
-                    spaceAfter: parseTwipScalar(record.spaceAfter),
-                    spaceBefore: parseTwipScalar(record.spaceBefore),
-                    tabStops: parseNormalizedTabStops(record.tabStops),
-                    textAlign: canonicalAlign(record.textAlign),
-                    type: node.type,
-                    url:
-                      typeof record.url === 'string' ? record.url : undefined,
-                  });
-                  if (captionInlines.length > 0) {
-                    const emptyTwip: TwipScalar = {
-                      num: undefined,
-                      raw: undefined,
-                    };
-
-                    out.push({
-                      alt: undefined,
-                      backgroundColor: '',
-                      checked: undefined,
-                      children: [],
-                      colSpan: 1,
-                      columnWidths: undefined,
-                      columnWidthsRaw: undefined,
-                      firstLineIndent: emptyTwip,
-                      ignoreIndent: true,
-                      imageHeight: undefined,
-                      imageRawHeight: undefined,
-                      imageRawWidth: undefined,
-                      imageWidth: undefined,
-                      indent: 0,
-                      indentEnd: emptyTwip,
-                      indentStart: emptyTwip,
-                      inlines: captionInlines,
-                      isLeaf: true,
-                      latex: undefined,
-                      level: undefined,
-                      lineHeight: undefined,
-                      listLevels: undefined,
-                      listLevelsRaw: undefined,
-                      listRestart: undefined,
-                      listStyle: undefined,
-                      listType: undefined,
-                      otherProps: '',
-                      ref: undefined,
-                      rowSpan: 1,
-                      spaceAfter: emptyTwip,
-                      spaceBefore: emptyTwip,
-                      tabStops: { raw: undefined, stops: undefined },
-                      textAlign: '',
-                      type: defaultBlockType,
-                      url: undefined,
-                    });
-                  }
-                  continue;
-                }
-
-                const hasElementChild =
-                  !isVoid &&
-                  node.children.some(
-                    (c) => ElementApi.isElement(c) && !editorSchema.isInline(c)
-                  );
-                const isLeaf = isVoid || !hasElementChild;
-                const inlines =
-                  isLeaf && !isVoid ? collectInlines(node.children) : [];
-
-                const childBlocks = isLeaf
-                  ? []
-                  : normalizeTree(
-                      node.children,
-                      ignoreQuoteChildIndent || node.type === 'blockquote'
-                    );
-                const colWidths = parseColumnWidths(record.columnWidths);
-                const blockIndent =
-                  typeof record.indent === 'number' && record.indent > 0
-                    ? record.indent
-                    : 0;
-                const blockListLevels = parseListLevels(record.listLevels);
-
-                out.push({
-                  alt:
-                    typeof record.alt === 'string' && record.alt.length > 0
-                      ? record.alt
-                      : undefined,
-                  backgroundColor: canonicalColor(record.backgroundColor),
-                  checked:
-                    typeof record.checked === 'boolean'
-                      ? record.checked
-                      : undefined,
-                  children: childBlocks,
-                  colSpan:
-                    typeof record.colSpan === 'number' && record.colSpan > 1
-                      ? record.colSpan
-                      : 1,
-                  columnWidths: colWidths.nums,
-                  columnWidthsRaw: colWidths.raw,
-                  firstLineIndent: parseTwipScalar(record.firstLineIndent),
-                  ignoreIndent: ignoreQuoteChildIndent,
-                  imageHeight: undefined,
-                  imageRawHeight: undefined,
-                  imageRawWidth: undefined,
-                  imageWidth: undefined,
-                  indent: blockIndent,
-                  indentEnd: parseTwipScalar(record.indentEnd),
-                  indentStart: parseTwipScalar(record.indentStart),
-                  inlines,
-                  isLeaf,
-                  latex:
-                    typeof record.latex === 'string'
-                      ? normalizeLatex(record.latex)
-                      : undefined,
-                  level:
-                    typeof record.level === 'number' ? record.level : undefined,
-                  lineHeight:
-                    typeof record.lineHeight === 'number' &&
-                    Number.isFinite(record.lineHeight)
-                      ? Math.round(record.lineHeight * 100) / 100
-                      : undefined,
-                  listLevels: blockListLevels.levels,
-                  listLevelsRaw: blockListLevels.raw,
-                  listRestart:
-                    typeof record.listRestart === 'number'
-                      ? record.listRestart
-                      : undefined,
-                  listStyle: canonicalListStyle(
-                    listType,
-                    record.listStyle,
-                    record.listLevels,
-                    blockIndent
-                  ),
-                  listType,
-                  otherProps: otherBlockPropsOf(record),
-                  ref: typeof record.ref === 'string' ? record.ref : undefined,
-                  rowSpan:
-                    typeof record.rowSpan === 'number' && record.rowSpan > 1
-                      ? record.rowSpan
-                      : 1,
-                  spaceAfter: parseTwipScalar(record.spaceAfter),
-                  spaceBefore: parseTwipScalar(record.spaceBefore),
-                  tabStops: parseNormalizedTabStops(record.tabStops),
-                  textAlign: canonicalAlign(record.textAlign),
-                  type: node.type,
-                  url: typeof record.url === 'string' ? record.url : undefined,
-                });
-              }
-
-              return out;
-            };
-            const isEmptyNormalizedBlock = (
-              block: NormalizedBlock
-            ): boolean => {
-              if (block.type === defaultBlockType && block.isLeaf) {
-                return block.inlines.length === 0 && block.otherProps === '';
-              }
-              if (block.type === 'blockquote' && !block.isLeaf) {
-                return block.children.every(isEmptyNormalizedBlock);
-              }
-
-              return false;
-            };
-            const isEmptyNormalizedTableRow = (
-              block: NormalizedBlock
-            ): boolean =>
-              block.type === 'tableRow' &&
-              !block.isLeaf &&
-              block.children.every(
-                (cell) =>
-                  cell.type === 'tableCell' &&
-                  cell.backgroundColor === '' &&
-                  cell.children.every(isEmptyNormalizedBlock)
-              );
-            const stripHiddenRevisionEmpties = (
-              reviewBlocks: readonly NormalizedBlock[],
-              wordBlocks: readonly NormalizedBlock[],
-              stripEmptyParagraphs: boolean,
-              stripEmptyTableRows: boolean
-            ): readonly NormalizedBlock[] => {
-              let next = wordBlocks;
-
-              if (
-                stripEmptyParagraphs &&
-                next.length > reviewBlocks.length &&
-                next.some(isEmptyNormalizedBlock)
-              ) {
-                const filtered = next.filter(
-                  (block) => !isEmptyNormalizedBlock(block)
-                );
-
-                if (filtered.length === reviewBlocks.length) {
-                  next = filtered;
-                }
-              }
-              if (
-                stripEmptyTableRows &&
-                next.length > reviewBlocks.length &&
-                next.some(isEmptyNormalizedTableRow)
-              ) {
-                const filtered = next.filter(
-                  (block) => !isEmptyNormalizedTableRow(block)
-                );
-
-                if (filtered.length === reviewBlocks.length) {
-                  next = filtered;
-                }
-              }
-
-              return next;
-            };
-            const singleNormalizedBlockMatches = (
-              a: NormalizedBlock,
-              b: NormalizedBlock,
-              stripEmptyParagraphs: boolean,
-              stripEmptyTableRows: boolean
-            ): boolean => {
-              if (
-                a.type !== b.type ||
-                a.isLeaf !== b.isLeaf ||
-                a.level !== b.level ||
-                a.checked !== b.checked ||
-                a.url !== b.url ||
-                a.alt !== b.alt ||
-                a.latex !== b.latex ||
-                a.ref !== b.ref ||
-                a.textAlign !== b.textAlign ||
-                a.lineHeight !== b.lineHeight ||
-                a.listType !== b.listType ||
-                a.listStyle !== b.listStyle ||
-                a.listRestart !== b.listRestart ||
-                !listLevelsMatch(a, b) ||
-                a.columnWidthsRaw !== b.columnWidthsRaw ||
-                !columnWidthsMatch(a.columnWidths, b.columnWidths) ||
-                !twipScalarMatch(a.indentStart, b.indentStart) ||
-                !twipScalarMatch(a.indentEnd, b.indentEnd) ||
-                !twipScalarMatch(a.firstLineIndent, b.firstLineIndent) ||
-                !twipScalarMatch(a.spaceBefore, b.spaceBefore) ||
-                !twipScalarMatch(a.spaceAfter, b.spaceAfter) ||
-                !tabStopsMatch(a.tabStops, b.tabStops) ||
-                a.imageRawWidth !== b.imageRawWidth ||
-                a.imageRawHeight !== b.imageRawHeight ||
-                !imageDimensionsMatch(a.imageWidth, b.imageWidth) ||
-                !imageDimensionsMatch(a.imageHeight, b.imageHeight) ||
-                a.colSpan !== b.colSpan ||
-                a.rowSpan !== b.rowSpan ||
-                a.backgroundColor !== b.backgroundColor ||
-                a.otherProps !== b.otherProps
-              ) {
-                return false;
-              }
-              if (!a.ignoreIndent && !b.ignoreIndent && a.indent !== b.indent) {
-                return false;
-              }
-
-              return (
-                inlineTokensMatch(a.inlines, b.inlines) &&
-                normalizedBlocksMatch(
-                  a.children,
-                  b.children,
-                  stripEmptyParagraphs,
-                  stripEmptyTableRows
-                )
-              );
-            };
-            const matchListedNonPlainQuoteLocally = (
-              quote: NormalizedBlock,
-              wordBlocks: readonly NormalizedBlock[],
-              startIdx: number,
-              stripEmptyParagraphs: boolean,
-              stripEmptyTableRows: boolean
-            ): number => {
-              const marker = wordBlocks[startIdx];
-
-              if (
-                !marker ||
-                !isEmptyNormalizedBlock(marker) ||
-                marker.type !== defaultBlockType ||
-                marker.listType !== quote.listType ||
-                marker.listStyle !== quote.listStyle ||
-                marker.listRestart !== quote.listRestart ||
-                marker.indent !== quote.indent
-              ) {
-                return -1;
-              }
-              let cursor = startIdx + 1;
-
-              for (const child of quote.children) {
-                if (cursor >= wordBlocks.length) return -1;
-                const wordBlock = wordBlocks[cursor];
-
-                if (
-                  child.type === defaultBlockType &&
-                  wordBlock.type === 'blockquote' &&
-                  wordBlock.children.length === 1 &&
-                  singleNormalizedBlockMatches(
-                    { ...child, ignoreIndent: true },
-                    { ...wordBlock.children[0], ignoreIndent: true },
-                    stripEmptyParagraphs,
-                    stripEmptyTableRows
-                  )
-                ) {
-                  cursor += 1;
-                  continue;
-                }
-                if (
-                  !singleNormalizedBlockMatches(
-                    { ...child, ignoreIndent: true },
-                    { ...wordBlock, ignoreIndent: true },
-                    stripEmptyParagraphs,
-                    stripEmptyTableRows
-                  )
-                ) {
-                  return -1;
-                }
-                cursor += 1;
-                if (
-                  child.type === 'table' &&
-                  cursor < wordBlocks.length &&
-                  isEmptyNormalizedBlock(wordBlocks[cursor]) &&
-                  wordBlocks[cursor].listType === undefined
-                ) {
-                  cursor += 1;
-                }
-              }
-
-              return cursor;
-            };
-            const normalizedBlocksMatch = (
-              reviewBlocks: readonly NormalizedBlock[],
-              wordBlocks: readonly NormalizedBlock[],
-              stripEmptyParagraphs: boolean,
-              stripEmptyTableRows: boolean
-            ): boolean => {
-              const alignedWordBlocks = stripHiddenRevisionEmpties(
-                reviewBlocks,
-                wordBlocks,
-                stripEmptyParagraphs,
-                stripEmptyTableRows
-              );
-              let wordIdx = 0;
-
-              for (const a of reviewBlocks) {
-                if (isNormalizedListedNonPlainQuote(a)) {
-                  const nextIdx = matchListedNonPlainQuoteLocally(
-                    a,
-                    alignedWordBlocks,
-                    wordIdx,
-                    stripEmptyParagraphs,
-                    stripEmptyTableRows
-                  );
-
-                  if (nextIdx !== -1) {
-                    wordIdx = nextIdx;
-                    continue;
-                  }
-                }
-                if (wordIdx >= alignedWordBlocks.length) return false;
-                if (
-                  !singleNormalizedBlockMatches(
-                    a,
-                    alignedWordBlocks[wordIdx],
-                    stripEmptyParagraphs,
-                    stripEmptyTableRows
-                  )
-                ) {
-                  return false;
-                }
-                wordIdx += 1;
-              }
-
-              return wordIdx === alignedWordBlocks.length;
-            };
-            const treesMatch = (
-              reviewNodes: readonly Descendant[],
-              wordNodes: readonly Descendant[],
-              stripEmptyParagraphs: boolean,
-              stripEmptyTableRows: boolean
-            ): boolean =>
-              normalizedBlocksMatch(
-                normalizeTree(reviewNodes),
-                normalizeTree(wordNodes),
-                stripEmptyParagraphs,
-                stripEmptyTableRows
-              );
-
-            const hasPendingMarks = (nodes: readonly Descendant[]): boolean =>
-              nodes.some(
-                (n) =>
-                  ('authored' in n && n.authored !== undefined) ||
-                  (ElementApi.isElement(n) && hasPendingMarks(n.children))
-              );
-            const hasAnyReviewRecords = (
-              records: EditorDocumentRecords | undefined
-            ): boolean =>
-              Boolean(
-                records &&
-                Object.values(records).some(
-                  (set) =>
-                    Boolean(set) &&
-                    typeof set === 'object' &&
-                    Object.keys(set).length > 0
-                )
-              );
-            const admitsZeroRevisionRecords = (
-              records: EditorDocumentRecords | undefined
-            ): boolean => {
-              if (!records) return true;
-              const decidedChanges = new Set<string>();
-              const verdicts = records['authored-verdicts'];
-
-              if (verdicts && typeof verdicts === 'object') {
-                for (const entry of Object.values(verdicts)) {
-                  if (
-                    entry &&
-                    typeof entry === 'object' &&
-                    typeof (entry as Record<string, unknown>).change ===
-                      'string'
-                  ) {
-                    decidedChanges.add(
-                      (entry as Record<string, unknown>).change as string
-                    );
-                  }
-                }
-              }
-              for (const [bucketKey, bucket] of Object.entries(records)) {
-                if (
-                  !bucket ||
-                  typeof bucket !== 'object' ||
-                  Object.keys(bucket).length === 0
-                ) {
-                  continue;
-                }
-                if (bucketKey === 'authored-verdicts') continue;
-                if (bucketKey !== 'authored-events') return false;
-                for (const entry of Object.values(bucket)) {
-                  if (
-                    !entry ||
-                    typeof entry !== 'object' ||
-                    typeof (entry as Record<string, unknown>).change !==
-                      'string' ||
-                    !decidedChanges.has(
-                      (entry as Record<string, unknown>).change as string
-                    )
-                  ) {
-                    return false;
-                  }
-                }
-              }
-
-              return true;
-            };
-
-            const hasWordRevisions = hasPendingMarks(nativeReview.children);
-
-            if (
-              !hasWordRevisions &&
-              (hasReviewBindings ||
-                hasPendingMarks(review.children) ||
-                !admitsZeroRevisionRecords(review.records))
-            ) {
-              return false;
-            }
-            if (hasAnyReviewRecords(review.records)) {
-              const liveChanges = new Set<string>();
-              const liveCtxIds = new Set<string>();
-              const collectOverRefs = (over: unknown): void => {
-                if (!Array.isArray(over)) return;
-                for (const item of over) {
-                  if (Array.isArray(item)) {
-                    collectOverRefs(item);
-                    continue;
-                  }
-                  if (!item || typeof item !== 'object') continue;
-                  const rec = item as Record<string, unknown>;
-
-                  if (typeof rec.change === 'string') {
-                    liveChanges.add(rec.change);
-                  }
-                  if (typeof rec.ctx === 'string') {
-                    liveCtxIds.add(rec.ctx);
-                  }
-                  if (rec.member && typeof rec.member === 'object') {
-                    const member = rec.member as Record<string, unknown>;
-
-                    if (typeof member.change === 'string') {
-                      liveChanges.add(member.change);
-                    }
-                    if (typeof member.ctx === 'string') {
-                      liveCtxIds.add(member.ctx);
-                    }
-                  }
-                }
-              };
-              const collectLiveRefs = (nodes: readonly Descendant[]): void => {
-                for (const node of nodes) {
-                  const record = node as Record<string, unknown>;
-
-                  if (Array.isArray(record.authored)) {
-                    for (const member of record.authored) {
-                      if (
-                        !member ||
-                        typeof member !== 'object' ||
-                        Array.isArray(member)
-                      ) {
-                        continue;
-                      }
-                      const entry = member as Record<string, unknown>;
-
-                      if (typeof entry.change === 'string') {
-                        liveChanges.add(entry.change);
-                      }
-                      if (typeof entry.ctx === 'string') {
-                        liveCtxIds.add(entry.ctx);
-                      }
-                      collectOverRefs(entry.over);
-                      if (
-                        entry.kind === 'reserve' &&
-                        entry.node &&
-                        typeof entry.node === 'object' &&
-                        !Array.isArray(entry.node)
-                      ) {
-                        collectLiveRefs([entry.node as Descendant]);
-                      }
-                    }
-                  }
-                  if (ElementApi.isElement(node)) {
-                    collectLiveRefs(node.children);
-                  }
-                }
-              };
-
-              collectLiveRefs(review.children);
-
-              const contexts = review.records?.['authored-contexts'];
-
-              if (contexts && typeof contexts === 'object') {
-                const reachableCtxIds = new Set<string>();
-                const queue = [...liveCtxIds];
-
-                while (queue.length > 0) {
-                  const ctxId = queue.pop();
-
-                  if (!ctxId || reachableCtxIds.has(ctxId)) continue;
-                  const entry = contexts[ctxId];
-
-                  if (!entry || typeof entry !== 'object') continue;
-                  reachableCtxIds.add(ctxId);
-                  const rec = entry as Record<string, unknown>;
-
-                  if (typeof rec.base === 'string') queue.push(rec.base);
-                  if (
-                    rec.member &&
-                    typeof rec.member === 'object' &&
-                    typeof (rec.member as Record<string, unknown>).change ===
-                      'string'
-                  ) {
-                    liveChanges.add(
-                      (rec.member as Record<string, unknown>).change as string
-                    );
-                  }
-                }
-                for (const key of Object.keys(contexts)) {
-                  if (!reachableCtxIds.has(key)) return false;
-                }
-              }
-
-              const hasChangeIn = (
-                set: Record<string, Record<string, unknown>> | undefined,
-                allowed: ReadonlySet<string>
-              ): boolean => {
-                if (!set || typeof set !== 'object') return true;
-                for (const entry of Object.values(set)) {
-                  if (
-                    !entry ||
-                    typeof entry !== 'object' ||
-                    Array.isArray(entry)
-                  ) {
-                    return false;
-                  }
-                  if (
-                    typeof entry.change !== 'string' ||
-                    !allowed.has(entry.change)
-                  ) {
-                    return false;
-                  }
-                }
-
-                return true;
-              };
-
-              if (
-                !hasChangeIn(
-                  review.records?.['authored-reserves'],
-                  liveChanges
-                ) ||
-                !hasChangeIn(review.records?.['authored-landed'], liveChanges)
-              ) {
-                return false;
-              }
-
-              const meta = review.records?.['authored-meta'];
-
-              if (meta && typeof meta === 'object') {
-                for (const changeId of Object.keys(meta)) {
-                  if (!liveChanges.has(changeId)) return false;
-                }
-              }
-
-              const events = review.records?.['authored-events'];
-              const eventEntries =
-                events && typeof events === 'object'
-                  ? Object.values(events)
-                  : [];
-              const verdicts = review.records?.['authored-verdicts'];
-              const allowedEventChanges = new Set<string>(liveChanges);
-
-              if (verdicts && typeof verdicts === 'object') {
-                for (const entry of Object.values(verdicts)) {
-                  if (
-                    !entry ||
-                    typeof entry !== 'object' ||
-                    Array.isArray(entry) ||
-                    typeof entry.change !== 'string' ||
-                    (entry.order !== undefined &&
-                      (typeof entry.order !== 'number' ||
-                        !Number.isSafeInteger(entry.order) ||
-                        entry.order < 1 ||
-                        entry.order > eventEntries.length))
-                  ) {
-                    return false;
-                  }
-                  allowedEventChanges.add(entry.change);
-                }
-              }
-
-              const nodeAuthorsByChange = new Map<string, Set<string>>();
-              const collectChangeAuthors = (value: unknown): void => {
-                if (Array.isArray(value)) {
-                  for (const item of value) collectChangeAuthors(item);
-
-                  return;
-                }
-                if (!value || typeof value !== 'object') return;
-                const rec = value as Record<string, unknown>;
-
-                if (
-                  typeof rec.change === 'string' &&
-                  typeof rec.author === 'string'
-                ) {
-                  let set = nodeAuthorsByChange.get(rec.change);
-
-                  if (!set) {
-                    set = new Set();
-                    nodeAuthorsByChange.set(rec.change, set);
-                  }
-                  set.add(rec.author);
-                }
-                if (Array.isArray(rec.authored)) {
-                  collectChangeAuthors(rec.authored);
-                }
-                if (Array.isArray(rec.over)) collectChangeAuthors(rec.over);
-                if (rec.member) collectChangeAuthors(rec.member);
-                if (Array.isArray(rec.children)) {
-                  collectChangeAuthors(rec.children);
-                }
-              };
-
-              collectChangeAuthors(review.children);
-              if (contexts && typeof contexts === 'object') {
-                collectChangeAuthors(Object.values(contexts));
-              }
-
-              if (eventEntries.length > 0) {
-                const scopeClocks = new Map<string, Set<number>>();
-
-                for (const entry of eventEntries) {
-                  if (
-                    !entry ||
-                    typeof entry !== 'object' ||
-                    Array.isArray(entry) ||
-                    typeof entry.author !== 'string' ||
-                    typeof entry.change !== 'string' ||
-                    !allowedEventChanges.has(entry.change) ||
-                    typeof entry.scope !== 'string' ||
-                    typeof entry.clock !== 'number' ||
-                    !Number.isSafeInteger(entry.clock) ||
-                    entry.clock < 1 ||
-                    typeof entry.lamport !== 'number' ||
-                    !Number.isSafeInteger(entry.lamport) ||
-                    entry.lamport < 1 ||
-                    entry.lamport > eventEntries.length
-                  ) {
-                    return false;
-                  }
-                  const expectedAuthors = nodeAuthorsByChange.get(entry.change);
-
-                  if (expectedAuthors && !expectedAuthors.has(entry.author)) {
-                    return false;
-                  }
-                  let clocks = scopeClocks.get(entry.scope);
-
-                  if (!clocks) {
-                    clocks = new Set<number>();
-                    scopeClocks.set(entry.scope, clocks);
-                  }
-                  if (clocks.has(entry.clock)) return false;
-                  clocks.add(entry.clock);
-                }
-                for (const entry of eventEntries) {
-                  const rec = entry as Record<string, unknown>;
-                  const scope = rec.scope as string;
-                  const clock = rec.clock as number;
-                  const scopeMax = scopeClocks.get(scope)?.size ?? 0;
-
-                  if (clock > scopeMax) return false;
-                  if (rec.vv && typeof rec.vv === 'object') {
-                    for (const [seenScope, seenClock] of Object.entries(
-                      rec.vv as Record<string, unknown>
-                    )) {
-                      if (
-                        typeof seenClock !== 'number' ||
-                        !Number.isSafeInteger(seenClock) ||
-                        seenClock < 1 ||
-                        seenClock > (scopeClocks.get(seenScope)?.size ?? 0)
-                      ) {
-                        return false;
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            const collectAuthoredAuthors = (
-              nodes: readonly Descendant[],
-              excludeKinds: ReadonlySet<string>,
-              out = new Set<string>()
-            ): Set<string> => {
-              const addFromOver = (over: unknown): void => {
-                if (!Array.isArray(over)) return;
-                for (const item of over) {
-                  if (Array.isArray(item)) {
-                    addFromOver(item);
-                    continue;
-                  }
-                  if (!item || typeof item !== 'object') continue;
-                  const rec = item as Record<string, unknown>;
-
-                  if (typeof rec.author === 'string') out.add(rec.author);
-                  if (rec.member && typeof rec.member === 'object') {
-                    const member = rec.member as Record<string, unknown>;
-
-                    if (
-                      typeof member.author === 'string' &&
-                      (typeof member.kind !== 'string' ||
-                        !excludeKinds.has(member.kind))
-                    ) {
-                      out.add(member.author);
-                    }
-                  }
-                }
-              };
-
-              for (const node of nodes) {
-                const record = node as Record<string, unknown>;
-
-                if (Array.isArray(record.authored)) {
-                  const movedStandingOf = excludeKinds.has('moved')
-                    ? movedStandingOfMarks(record.authored)
-                    : null;
-
-                  for (const member of record.authored) {
-                    if (
-                      !member ||
-                      typeof member !== 'object' ||
-                      Array.isArray(member)
-                    ) {
-                      continue;
-                    }
-                    const entry = member as Record<string, unknown>;
-
-                    if (
-                      typeof entry.kind === 'string' &&
-                      excludeKinds.has(entry.kind)
-                    ) {
-                      continue;
-                    }
-                    if (
-                      movedStandingOf &&
-                      entry.kind === 'insert' &&
-                      typeof entry.change === 'string' &&
-                      typeof entry.at === 'number' &&
-                      movedStandingOf.has(
-                        JSON.stringify([entry.change, entry.at])
-                      )
-                    ) {
-                      continue;
-                    }
-                    if (typeof entry.author === 'string') {
-                      out.add(entry.author);
-                    }
-                    addFromOver(entry.over);
-                  }
-                }
-                if (ElementApi.isElement(node)) {
-                  collectAuthoredAuthors(node.children, excludeKinds, out);
-                }
-              }
-
-              return out;
-            };
-            const collectAuthorEditSegments = (
-              nodes: readonly Descendant[],
-              ancestorInsAuthors: ReadonlySet<string> = new Set(),
-              ancestorDelAuthors: ReadonlySet<string> = new Set(),
-              ancestorFormatAuthors: ReadonlySet<string> = new Set(),
-              out = {
-                del: new Map<string, string[]>(),
-                dual: new Map<string, string[]>(),
-                formatText: new Map<string, string[]>(),
-                ins: new Map<string, string[]>(),
-                touchedText: new Map<string, string[]>(),
-                voids: new Map<string, number>(),
+            resolveAuthorName
+          ) =>
+            verifyRestoredReviewDocument(
+              {
+                authored,
+                compiled,
+                defaultBlockType,
+                droppedDocxPropertyKeys,
+                editorSchema,
+                elementDecoders,
+                generated,
+                readFormatContext,
               },
-              mapAuthor: (userId: string) => string = (userId) => userId
-            ): {
-              del: Map<string, string[]>;
-              dual: Map<string, string[]>;
-              formatText: Map<string, string[]>;
-              ins: Map<string, string[]>;
-              touchedText: Map<string, string[]>;
-              voids: Map<string, number>;
-            } => {
-              const pushText = (
-                map: Map<string, string[]>,
-                key: string,
-                text: string
-              ) => {
-                let list = map.get(key);
-
-                if (!list) {
-                  list = [];
-                  map.set(key, list);
-                }
-                list.push(text);
-              };
-              const bumpVoid = (key: string) => {
-                out.voids.set(key, (out.voids.get(key) ?? 0) + 1);
-              };
-
-              for (const node of nodes) {
-                const record = node as Record<string, unknown>;
-                const ownIns = new Set<string>();
-                const ownDel = new Set<string>();
-                const ownFormat = new Set<string>();
-
-                if (Array.isArray(record.authored)) {
-                  const movedStandingOf = movedStandingOfMarks(record.authored);
-                  for (const member of record.authored) {
-                    if (!member || typeof member !== 'object') continue;
-                    const { at, author, change, kind } = member as Record<
-                      string,
-                      unknown
-                    >;
-
-                    if (typeof author !== 'string') continue;
-                    const resolved = mapAuthor(author);
-
-                    if (kind === 'insert') {
-                      if (
-                        typeof change === 'string' &&
-                        typeof at === 'number' &&
-                        movedStandingOf.has(JSON.stringify([change, at]))
-                      ) {
-                        continue;
-                      }
-                      ownIns.add(resolved);
-                    } else if (kind === 'delete') ownDel.add(resolved);
-                    else if (
-                      kind === 'format' ||
-                      kind === 'wrap' ||
-                      kind === 'unwrap' ||
-                      kind === 'as'
-                    ) {
-                      ownFormat.add(resolved);
-                    }
-                  }
-                }
-                const insAuthors =
-                  ownIns.size > 0 ? ownIns : ancestorInsAuthors;
-                const delAuthors =
-                  ownDel.size > 0 ? ownDel : ancestorDelAuthors;
-                const formatAuthors =
-                  ownFormat.size > 0
-                    ? new Set([...ancestorFormatAuthors, ...ownFormat])
-                    : ancestorFormatAuthors;
-
-                if (TextApi.isText(node)) {
-                  if (node.text.length > 0) {
-                    for (const author of insAuthors) {
-                      pushText(out.touchedText, author, node.text);
-                    }
-                    for (const author of delAuthors) {
-                      pushText(out.touchedText, author, node.text);
-                    }
-                    for (const author of formatAuthors) {
-                      pushText(out.formatText, author, node.text);
-                      pushText(out.touchedText, author, node.text);
-                    }
-                    if (insAuthors.size > 0 && delAuthors.size === 0) {
-                      for (const author of insAuthors) {
-                        pushText(out.ins, author, node.text);
-                      }
-                    } else if (delAuthors.size > 0 && insAuthors.size === 0) {
-                      for (const author of delAuthors) {
-                        pushText(out.del, author, node.text);
-                      }
-                    } else if (insAuthors.size > 0 && delAuthors.size > 0) {
-                      for (const insAuthor of insAuthors) {
-                        for (const delAuthor of delAuthors) {
-                          pushText(
-                            out.dual,
-                            `${insAuthor}\0${delAuthor}`,
-                            node.text
-                          );
-                        }
-                      }
-                    }
-                  }
-                } else {
-                  const isVoidOrObj =
-                    editorSchema.isVoid(node) || editorSchema.isObject(node);
-
-                  if (isVoidOrObj) {
-                    for (const author of insAuthors) {
-                      bumpVoid(`${author}\0insert\0${node.type}`);
-                      if (delAuthors.has(author)) {
-                        bumpVoid(`${author}\0format\0${node.type}`);
-                      }
-                    }
-                    for (const author of delAuthors) {
-                      bumpVoid(`${author}\0delete\0${node.type}`);
-                    }
-                    for (const author of ownFormat) {
-                      bumpVoid(`${author}\0format\0${node.type}`);
-                    }
-                  }
-                  if (!editorSchema.isVoid(node)) {
-                    collectAuthorEditSegments(
-                      node.children,
-                      insAuthors,
-                      delAuthors,
-                      isVoidOrObj ? ancestorFormatAuthors : formatAuthors,
-                      out,
-                      mapAuthor
-                    );
-                  }
-                }
-              }
-
-              return out;
-            };
-            const segmentsOrderedInText = (
-              segments: readonly string[],
-              haystack: string
-            ): boolean => {
-              let offset = 0;
-
-              for (const segment of segments) {
-                const found = haystack.indexOf(segment, offset);
-
-                if (found === -1) return false;
-                offset = found + segment.length;
-              }
-
-              return true;
-            };
-            if (hasWordRevisions) {
-              const nativeAuthors = collectAuthoredAuthors(
-                nativeRawReview.children,
-                new Set()
-              );
-
-              for (const author of wordRevisionAuthors) {
-                nativeAuthors.add(author);
-              }
-              const reviewAuthors = collectAuthoredAuthors(
-                review.children,
-                new Set(['joined', 'moved'])
-              );
-
-              for (const author of reviewAuthors) {
-                if (!nativeAuthors.has(resolveAuthorName(author))) return false;
-              }
-              const reviewAuthorText = collectAuthorEditSegments(
-                review.children,
-                new Set(),
-                new Set(),
-                new Set(),
-                undefined,
-                resolveAuthorName
-              );
-              const nativeAuthorText = collectAuthorEditSegments(
-                nativeRawReview.children
-              );
-
-              for (const [author, segments] of reviewAuthorText.ins) {
-                const nativeJoined = (
-                  nativeAuthorText.ins.get(author) ?? []
-                ).join('');
-
-                if (!segmentsOrderedInText(segments, nativeJoined)) {
-                  return false;
-                }
-              }
-              for (const [author, segments] of reviewAuthorText.del) {
-                const nativeJoined = (
-                  nativeAuthorText.del.get(author) ?? []
-                ).join('');
-
-                if (!segmentsOrderedInText(segments, nativeJoined)) {
-                  return false;
-                }
-              }
-              for (const [pairKey, segments] of reviewAuthorText.dual) {
-                const nativeJoined = (
-                  nativeAuthorText.dual.get(pairKey) ?? []
-                ).join('');
-
-                if (!segmentsOrderedInText(segments, nativeJoined)) {
-                  return false;
-                }
-              }
-              for (const [author, segments] of reviewAuthorText.formatText) {
-                const nativeTouched = (
-                  nativeAuthorText.touchedText.get(author) ?? []
-                ).join('');
-
-                if (!segmentsOrderedInText(segments, nativeTouched)) {
-                  return false;
-                }
-              }
-              for (const [voidKey, count] of reviewAuthorText.voids) {
-                let nativeCount = nativeAuthorText.voids.get(voidKey) ?? 0;
-
-                if (nativeCount < count) {
-                  const [author, kind, nodeType] = voidKey.split('\0');
-
-                  if (kind === 'format') {
-                    nativeCount += Math.min(
-                      nativeAuthorText.voids.get(
-                        `${author}\0insert\0${nodeType}`
-                      ) ?? 0,
-                      nativeAuthorText.voids.get(
-                        `${author}\0delete\0${nodeType}`
-                      ) ?? 0
-                    );
-                  }
-                }
-                if (nativeCount < count) {
-                  return false;
-                }
-              }
-            }
-
-            const collectDualMarkedContent = (
-              nodes: readonly Descendant[],
-              ancestorIns = false,
-              ancestorDel = false,
-              out = {
-                blocks: 0,
-                currentSegment: '',
-                segments: [] as string[],
-                text: '',
-              }
-            ): {
-              blocks: number;
-              currentSegment: string;
-              segments: string[];
-              text: string;
-            } => {
-              const flushSegment = () => {
-                if (out.currentSegment.length > 0) {
-                  out.segments.push(out.currentSegment);
-                  out.currentSegment = '';
-                }
-              };
-
-              for (const node of nodes) {
-                const record = node as Record<string, unknown>;
-                let hasIns = ancestorIns;
-                let hasDel = ancestorDel;
-
-                if (Array.isArray(record.authored)) {
-                  const movedStandingOf = movedStandingOfMarks(record.authored);
-                  for (const member of record.authored) {
-                    if (!member || typeof member !== 'object') continue;
-                    const { at, change, kind } = member as Record<
-                      string,
-                      unknown
-                    >;
-
-                    if (kind === 'insert') {
-                      if (
-                        typeof change === 'string' &&
-                        typeof at === 'number' &&
-                        movedStandingOf.has(JSON.stringify([change, at]))
-                      ) {
-                        continue;
-                      }
-                      hasIns = true;
-                    } else if (kind === 'delete') hasDel = true;
-                  }
-                }
-                if (TextApi.isText(node)) {
-                  if (hasIns && hasDel) {
-                    if (node.text.length > 0) {
-                      out.text += node.text;
-                      out.currentSegment += node.text;
-                    }
-                  } else if (node.text.length > 0) {
-                    flushSegment();
-                  }
-                } else {
-                  const isInline = editorSchema.isInline(node);
-
-                  if (!isInline) flushSegment();
-                  const isVoidOrObj =
-                    editorSchema.isVoid(node) || editorSchema.isObject(node);
-                  const isEmptyDualBlock =
-                    !isVoidOrObj &&
-                    hasIns &&
-                    hasDel &&
-                    node.children.every(
-                      (c) => TextApi.isText(c) && c.text.length === 0
-                    );
-
-                  if ((isVoidOrObj && hasIns && hasDel) || isEmptyDualBlock) {
-                    out.blocks += 1;
-                  }
-                  if (!editorSchema.isVoid(node)) {
-                    collectDualMarkedContent(
-                      node.children,
-                      hasIns,
-                      hasDel,
-                      out
-                    );
-                  }
-                  if (!isInline) flushSegment();
-                }
-              }
-              flushSegment();
-
-              return out;
-            };
-            const dualSegmentsBacked = (
-              reviewSegments: readonly string[],
-              nativeSegments: readonly string[]
-            ): boolean => {
-              let segIndex = 0;
-              let charOffset = 0;
-
-              for (const segment of reviewSegments) {
-                let matched = false;
-
-                while (segIndex < nativeSegments.length) {
-                  const found = nativeSegments[segIndex].indexOf(
-                    segment,
-                    charOffset
-                  );
-
-                  if (found !== -1) {
-                    charOffset = found + segment.length;
-                    matched = true;
-                    break;
-                  }
-                  segIndex += 1;
-                  charOffset = 0;
-                }
-                if (!matched) return false;
-              }
-
-              return true;
-            };
-            const reserveNodeHasUnbackedContent = (
-              node: Descendant
-            ): boolean => {
-              if (TextApi.isText(node)) {
-                return node.text.length > 0;
-              }
-              if (editorSchema.isVoid(node) || editorSchema.isObject(node)) {
-                return true;
-              }
-
-              return node.children.some((child) =>
-                reserveNodeHasUnbackedContent(child)
-              );
-            };
-            const collectReserveNodes = (
-              nodes: readonly Descendant[],
-              out: Descendant[] = []
-            ): Descendant[] => {
-              for (const node of nodes) {
-                const record = node as Record<string, unknown>;
-
-                if (Array.isArray(record.authored)) {
-                  for (const member of record.authored) {
-                    if (
-                      member &&
-                      typeof member === 'object' &&
-                      (member as Record<string, unknown>).kind === 'reserve' &&
-                      (member as Record<string, unknown>).node &&
-                      typeof (member as Record<string, unknown>).node ===
-                        'object'
-                    ) {
-                      out.push(
-                        (member as Record<string, unknown>).node as Descendant
-                      );
-                    }
-                  }
-                }
-                if (ElementApi.isElement(node)) {
-                  collectReserveNodes(node.children, out);
-                }
-              }
-
-              return out;
-            };
-
-            const reviewDual = collectDualMarkedContent(review.children);
-            const nativeDual = collectDualMarkedContent(nativeReview.children);
-
-            if (
-              reviewDual.text.length > nativeDual.text.length ||
-              !dualSegmentsBacked(reviewDual.segments, nativeDual.segments) ||
-              reviewDual.blocks > nativeDual.blocks
-            ) {
-              return false;
-            }
-            const reserveNodes = collectReserveNodes(review.children);
-            const reserveRecordMap = review.records?.['authored-reserves'];
-
-            if (reserveRecordMap && typeof reserveRecordMap === 'object') {
-              for (const entry of Object.values(reserveRecordMap)) {
-                if (
-                  entry &&
-                  typeof entry === 'object' &&
-                  'node' in entry &&
-                  entry.node &&
-                  typeof entry.node === 'object'
-                ) {
-                  reserveNodes.push(entry.node as Descendant);
-                }
-              }
-            }
-            if (
-              reserveNodes.some((node) => reserveNodeHasUnbackedContent(node))
-            ) {
-              return false;
-            }
-
-            return (
-              treesMatch(
-                fittedProposedDoc.children,
-                proposed.children,
-                false,
-                hasWordRevisions
-              ) &&
-              treesMatch(
-                fittedAcceptedDoc.children,
-                fittedNativeAccepted,
-                hasWordRevisions,
-                hasWordRevisions
-              )
-            );
-          },
+              review,
+              proposed,
+              nativeReview,
+              nativeRawReview,
+              wordRevisionAuthors,
+              hasUnbackedPendingMarks,
+              hasReviewBindings,
+              resolveAuthorName
+            ),
           decodeFootnoteDefinition: (
             ref,
             children,
@@ -5756,1110 +3181,6 @@ const compileDocxImportTarget = <V extends Value>(
   );
 };
 
-const VML_NAMESPACE = 'urn:schemas-microsoft-com:vml';
-const WORD_WATERMARK_SHAPE_PREFIX = 'PowerPlusWaterMarkObject';
-
-const readVmlOpacity = (raw: string | undefined): number | undefined => {
-  if (!raw) return undefined;
-  const trimmed = raw.trim();
-  // VML fixed-point fractions end in `f` and scale by 65536.
-  const value = trimmed.endsWith('f')
-    ? Number.parseFloat(trimmed.slice(0, -1)) / 65_536
-    : Number.parseFloat(trimmed);
-
-  return Number.isFinite(value) ? value : undefined;
-};
-
-const readWordWatermark = (
-  doc: XmlDocument | undefined
-): PageWatermarkConfig | undefined => {
-  if (!doc) return undefined;
-  const shape = xmlElements(doc).find(
-    (element) =>
-      element.uri === VML_NAMESPACE &&
-      element.local === 'shape' &&
-      (xmlGetAttribute(element, 'id') ?? '').startsWith(
-        WORD_WATERMARK_SHAPE_PREFIX
-      )
-  );
-
-  if (!shape) return undefined;
-  const children = xmlChildElements(shape);
-  const textpath = children.find(
-    (child) => child.uri === VML_NAMESPACE && child.local === 'textpath'
-  );
-  const text = xmlGetAttribute(textpath, 'string')?.trim();
-
-  if (!text) return undefined;
-  const fill = children.find(
-    (child) => child.uri === VML_NAMESPACE && child.local === 'fill'
-  );
-  const fillColor = xmlGetAttribute(shape, 'fillcolor')?.trim();
-  const rotationMatch = /(?:^|;)\s*rotation\s*:\s*(-?[\d.]+)/u.exec(
-    xmlGetAttribute(shape, 'style') ?? ''
-  );
-  const rotation = rotationMatch?.[1] ? Number.parseFloat(rotationMatch[1]) : 0;
-  const angleDeg = Number.isFinite(rotation)
-    ? ((((rotation + 180) % 360) + 360) % 360) - 180
-    : 0;
-  const opacity = readVmlOpacity(xmlGetAttribute(fill, 'opacity'));
-
-  return normalizeWatermarkConfig({
-    angleDeg,
-    ...(fillColor && /^#[\da-f]{6}$/iu.test(fillColor)
-      ? { color: fillColor.toLowerCase() }
-      : {}),
-    enabled: true,
-    layout: angleDeg === 0 ? 'banner' : 'diagonal',
-    ...(opacity !== undefined ? { opacity } : {}),
-    text,
-  });
-};
-
-const parseOptionalXml = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  part: string | undefined
-): XmlDocument | undefined => {
-  if (!part) return undefined;
-  const bytes = entries.get(part);
-
-  if (!bytes) return undefined;
-  try {
-    return parseXmlTree(decodeXml(bytes));
-  } catch {
-    return undefined;
-  }
-};
-
-const reviewLoss = (message: string, part: string): DocxDiagnostic =>
-  docxLossyContent({
-    feature: 'authored-review',
-    message,
-    part,
-  });
-
-const readReviewPart = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  customXmlParts: readonly string[]
-): ReviewPart | null | undefined => {
-  const candidates = new Set<string>(customXmlParts);
-
-  for (const name of entries.keys()) {
-    if (isCustomXmlItem(name)) candidates.add(name);
-  }
-
-  let matched: ReviewPart | null | undefined;
-  let matchCount = 0;
-
-  for (const part of candidates) {
-    const bytes = entries.get(part);
-    const doc = parseOptionalXml(entries, part);
-
-    if (!doc || !bytes || doc.root.uri !== REVIEW_PART_NAMESPACE) continue;
-
-    matchCount += 1;
-    if (matchCount > 1) return null;
-    const hasExtraRootAttr = doc.root.attributes.some(
-      (attr) =>
-        attr.uri !== XMLNS_NAMESPACE &&
-        attr.name !== 'xmlns' &&
-        attr.prefix !== 'xmlns'
-    );
-
-    if (
-      doc.root.local !== 'review' ||
-      hasExtraRootAttr ||
-      xmlChildElements(doc.root).length > 0 ||
-      decodeXml(bytes).includes('<!--')
-    ) {
-      return null;
-    }
-    matched = parseReviewPart(xmlTextContent(doc.root));
-  }
-
-  return matched;
-};
-
-type VerifiedReviewBindings = Readonly<{
-  bindingBookmarks: ReadonlyMap<string, string>;
-  bindings: ReadonlyMap<string, ReviewPartBinding>;
-  records: EditorDocumentRecords | undefined;
-}>;
-
-const verifyReviewBindings = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  mainDocumentPart: string,
-  mainDoc: XmlDocument,
-  numberingDoc: XmlDocument | undefined,
-  stylesDoc: XmlDocument | undefined,
-  customXmlParts: readonly string[],
-  diagnostics: DocxDiagnostic[]
-): VerifiedReviewBindings | null => {
-  const part = readReviewPart(entries, customXmlParts);
-
-  if (part === undefined) return null;
-  if (part === null) {
-    diagnostics.push(
-      reviewLoss(
-        'The DOCX review part cannot be read, so its review facts are lost.',
-        mainDocumentPart
-      )
-    );
-
-    return null;
-  }
-
-  const names = new Set(part.bindings.map(({ name }) => name));
-  const xmlBookmarks = reviewBindingBookmarks(mainDoc, names);
-  const fingerprints = reviewBindingFingerprints(
-    xmlBookmarks,
-    reviewPackageKeys(
-      mainDoc,
-      {
-        numbering: numberingDoc,
-        relationships: parseOptionalXml(
-          entries,
-          relationshipPartFor(mainDocumentPart)
-        ),
-        styles: stylesDoc,
-      },
-      (path) => entries.get(path),
-      mainDocumentPart
-    )
-  );
-  const bindingBookmarks = new Map<string, string>();
-  const bindings = new Map<string, ReviewPartBinding>();
-
-  part.bindings.forEach((binding, index) => {
-    const bookmark = xmlBookmarks.get(binding.name);
-
-    if (
-      bookmark?.start &&
-      bookmark?.end &&
-      fingerprints.get(binding.name) === binding.fingerprint
-    ) {
-      const id = String(index);
-
-      bindingBookmarks.set(binding.name, id);
-      bindings.set(id, binding);
-    } else {
-      diagnostics.push(
-        reviewLoss(
-          `The DOCX changed the block that review binding ${binding.name} keeps, so its review facts are lost.`,
-          mainDocumentPart
-        )
-      );
-    }
-  });
-
-  return {
-    bindingBookmarks,
-    bindings,
-    records: part.records,
-  };
-};
-
-const readCommentRecords = (
-  entries: ReadonlyMap<string, Uint8Array>,
-  commentsPart: string | undefined,
-  commentsExtendedPart: string | undefined,
-  commentsIdsPart: string | undefined,
-  commentsExtensiblePart: string | undefined,
-  peoplePart: string | undefined,
-  limits: DocxImportLimits
-): Readonly<{
-  elementsById: ReadonlyMap<string, XmlElement>;
-  metadataById: ReadonlyMap<string, CommentMetadata>;
-}> => {
-  const metadataById = new Map<string, CommentMetadata>();
-  const elementsById = new Map<string, XmlElement>();
-
-  if (!commentsPart) return { elementsById, metadataById };
-  const commentsDoc = parseOptionalXml(entries, commentsPart);
-
-  if (!commentsDoc) return { elementsById, metadataById };
-  const records = xmlElements(commentsDoc).filter((el) =>
-    isWordElement(el, 'comment')
-  );
-
-  if (records.length > limits.maxComments) {
-    throw new DocxPackageError({
-      actual: records.length,
-      code: 'limit-exceeded',
-      limit: 'maxComments',
-      maximum: limits.maxComments,
-      message: 'DOCX exceeds maxComments.',
-      severity: 'error',
-    });
-  }
-
-  const idByParagraph = new Map<string, string>();
-  const paraIdsByCommentId = new Map<string, readonly string[]>();
-
-  for (const record of records) {
-    const id = wordAttr(record, 'id');
-    const paragraphs = xmlElements(record).filter((el) =>
-      isWordElement(el, 'p')
-    );
-    const paraIds: string[] = [];
-
-    for (const paragraph of paragraphs) {
-      const paraId = xmlGetAttribute(paragraph, 'paraId');
-
-      if (paraId) {
-        paraIds.push(paraId);
-        if (id) idByParagraph.set(paraId, id);
-      }
-    }
-
-    if (id) {
-      elementsById.set(id, record);
-      paraIdsByCommentId.set(id, paraIds);
-    }
-  }
-
-  const extendedByParagraph = new Map<
-    string,
-    Readonly<{ done: boolean | null; parent: string | null }>
-  >();
-  const extendedDoc = parseOptionalXml(entries, commentsExtendedPart);
-
-  if (extendedDoc) {
-    for (const item of xmlElements(extendedDoc)) {
-      if (item.local !== 'commentEx') continue;
-      const paraId = xmlGetAttribute(item, 'paraId');
-
-      if (!paraId) continue;
-      const done = xmlGetAttribute(item, 'done');
-
-      extendedByParagraph.set(paraId, {
-        done: done === undefined ? null : done === '1' || done === 'true',
-        parent: xmlGetAttribute(item, 'paraIdParent') ?? null,
-      });
-    }
-  }
-
-  const durableByParagraph = new Map<string, string>();
-  const idsDoc = parseOptionalXml(entries, commentsIdsPart);
-
-  if (idsDoc) {
-    for (const item of xmlElements(idsDoc)) {
-      if (item.local !== 'commentId') continue;
-      const paraId = xmlGetAttribute(item, 'paraId');
-      const durableId = xmlGetAttribute(item, 'durableId');
-
-      if (paraId && durableId) durableByParagraph.set(paraId, durableId);
-    }
-  }
-
-  const dateUtcByDurableId = new Map<string, string>();
-  const reactionsByDurableId = new Map<
-    string,
-    readonly DocxCommentReaction[]
-  >();
-  const extensibleDoc = parseOptionalXml(entries, commentsExtensiblePart);
-
-  if (extensibleDoc) {
-    for (const item of xmlElements(extensibleDoc)) {
-      if (item.local !== 'commentExtensible') continue;
-      const durableId = xmlGetAttribute(item, 'durableId');
-      const dateUtc = xmlGetAttribute(item, 'dateUtc');
-
-      if (!durableId) continue;
-      const normalizedDurableId = durableId.toUpperCase();
-
-      if (dateUtc) {
-        dateUtcByDurableId.set(normalizedDurableId, dateUtc);
-      }
-      const parsedReactions: DocxCommentReaction[] = [];
-
-      for (const descendant of xmlElements(item)) {
-        if (descendant.local !== 'reaction') continue;
-        const emoji = xmlGetAttribute(descendant, 'emoji')?.trim();
-
-        if (!emoji) continue;
-        const authorName = xmlGetAttribute(descendant, 'author')?.trim();
-        const authorInitials = xmlGetAttribute(descendant, 'initials')?.trim();
-        const reactionDateRaw = xmlGetAttribute(descendant, 'dateUtc')?.trim();
-        const parsedReactionDate = reactionDateRaw
-          ? Date.parse(reactionDateRaw)
-          : Number.NaN;
-        const reactionUserId = xmlGetAttribute(descendant, 'userId')?.trim();
-
-        parsedReactions.push(
-          Object.freeze({
-            ...(authorName
-              ? {
-                  author: Object.freeze({
-                    ...(authorInitials ? { initials: authorInitials } : {}),
-                    name: authorName,
-                  }),
-                }
-              : {}),
-            ...(Number.isFinite(parsedReactionDate)
-              ? { createdAt: new Date(parsedReactionDate).toISOString() }
-              : {}),
-            emoji,
-            ...(reactionUserId ? { userId: reactionUserId } : {}),
-          })
-        );
-      }
-      if (parsedReactions.length > 0) {
-        reactionsByDurableId.set(
-          normalizedDurableId,
-          Object.freeze(parsedReactions)
-        );
-      }
-    }
-  }
-
-  const peopleByUserId = new Map<string, string>();
-  const peopleDoc = parseOptionalXml(entries, peoplePart);
-
-  if (peopleDoc) {
-    for (const person of xmlElements(peopleDoc)) {
-      if (person.local !== 'person') continue;
-      const authorName = xmlGetAttribute(person, 'author');
-
-      if (!authorName) continue;
-      for (const child of xmlChildElements(person)) {
-        if (child.local !== 'presenceInfo') continue;
-        const userId = xmlGetAttribute(child, 'userId');
-
-        if (userId) peopleByUserId.set(userId, authorName);
-      }
-    }
-  }
-
-  for (const record of records) {
-    const id = wordAttr(record, 'id');
-
-    if (!id) continue;
-    const paraIds = paraIdsByCommentId.get(id) ?? [];
-    const reversedParaIds = [...paraIds].reverse();
-    const extension = reversedParaIds
-      .map((pid) => extendedByParagraph.get(pid))
-      .find((item) => item !== undefined);
-    const durableId =
-      reversedParaIds
-        .map((pid) => durableByParagraph.get(pid))
-        .find((item) => item !== undefined) ?? null;
-    const rawAuthor = wordAttr(record, 'author');
-    const author = rawAuthor
-      ? (peopleByUserId.get(rawAuthor) ?? rawAuthor)
-      : undefined;
-    const initials = wordAttr(record, 'initials');
-    const extensibleDateUtc = durableId
-      ? dateUtcByDurableId.get(durableId.toUpperCase())
-      : undefined;
-    const parsedUtcDate = extensibleDateUtc
-      ? Date.parse(extensibleDateUtc)
-      : Number.NaN;
-    const date = wordAttr(record, 'date');
-    const parsedFallbackDate = date ? Date.parse(date) : Number.NaN;
-    const createdAt = Number.isFinite(parsedUtcDate)
-      ? new Date(parsedUtcDate).toISOString()
-      : Number.isFinite(parsedFallbackDate)
-        ? new Date(parsedFallbackDate).toISOString()
-        : null;
-
-    const extensibleReactions = durableId
-      ? reactionsByDurableId.get(durableId.toUpperCase())
-      : undefined;
-
-    metadataById.set(id, {
-      author: author
-        ? { ...(initials ? { initials } : {}), name: author }
-        : null,
-      createdAt,
-      durableId,
-      id,
-      parentId: extension?.parent
-        ? (idByParagraph.get(extension.parent) ?? null)
-        : null,
-      ...(extensibleReactions ? { reactions: extensibleReactions } : {}),
-      resolved: extension?.done ?? null,
-    });
-  }
-
-  return { elementsById, metadataById };
-};
-
-const collectTextLeavesWithPaths = (
-  nodes: readonly Descendant[],
-  basePath: Path = []
-): Array<{ path: Path; text: string }> => {
-  const result: Array<{ path: Path; text: string }> = [];
-
-  nodes.forEach((node, index) => {
-    const path = [...basePath, index];
-
-    if (TextApi.isText(node)) {
-      result.push({ path, text: node.text });
-    } else {
-      result.push(...collectTextLeavesWithPaths(node.children, path));
-    }
-  });
-
-  return result;
-};
-
-const startsInSpan = (from: number, length: number, offset: number) =>
-  length > 0 ? offset >= from && offset < from + length : offset === from;
-
-const endsInSpan = (from: number, length: number, offset: number) =>
-  length > 0 ? offset > from && offset <= from + length : offset === from;
-
-const movedStandingOfMarks = (
-  authored: readonly unknown[]
-): ReadonlySet<string> => {
-  const out = new Set<string>();
-  for (const member of authored) {
-    if (
-      member &&
-      typeof member === 'object' &&
-      (member as Record<string, unknown>).kind === 'moved' &&
-      typeof (member as Record<string, unknown>).of === 'string'
-    ) {
-      out.add((member as Record<string, unknown>).of as string);
-    }
-  }
-
-  return out;
-};
-
-const nodesHoldPendingAuthoredMarks = (
-  nodes: readonly Descendant[],
-  ignoreJoinedOnly = false
-): boolean =>
-  nodes.some((node) => {
-    if ('authored' in node && node.authored !== undefined) {
-      if (!ignoreJoinedOnly) return true;
-      if (Array.isArray(node.authored)) {
-        const movedStandingOf = movedStandingOfMarks(node.authored);
-        const hasRealMark = node.authored.some((entry) => {
-          if (!entry || typeof entry !== 'object') return true;
-          const { at, change, kind } = entry as Record<string, unknown>;
-
-          if (kind === 'joined' || kind === 'end' || kind === 'moved') {
-            return false;
-          }
-          if (
-            kind === 'insert' &&
-            typeof change === 'string' &&
-            typeof at === 'number' &&
-            movedStandingOf.has(JSON.stringify([change, at]))
-          ) {
-            return false;
-          }
-
-          return true;
-        });
-
-        if (hasRealMark) return true;
-      } else {
-        return true;
-      }
-    }
-
-    return (
-      ElementApi.isElement(node) &&
-      nodesHoldPendingAuthoredMarks(node.children, ignoreJoinedOnly)
-    );
-  });
-
-const mapBodySpansThroughDecoded = (
-  bodySpans: readonly DocxRawBodySpan[],
-  nodeRangeByBlock: ReadonlyArray<Readonly<{ end: number; start: number }>>
-): readonly DocxRawBodySpan[] => {
-  const mapped: DocxRawBodySpan[] = [];
-  let cursor = 0;
-
-  for (const span of bodySpans) {
-    let blockStart: number;
-    let blockEnd: number;
-
-    if (span.blockStart < span.blockEnd) {
-      let minStart = Number.POSITIVE_INFINITY;
-      let maxEnd = -1;
-
-      for (let idx = span.blockStart; idx < span.blockEnd; idx += 1) {
-        const range = nodeRangeByBlock[idx];
-
-        if (!range) continue;
-        if (range.start < minStart) minStart = range.start;
-        if (range.end > maxEnd) maxEnd = range.end;
-      }
-      if (maxEnd < 0) {
-        blockStart = cursor;
-        blockEnd = cursor;
-      } else {
-        blockStart = minStart;
-        blockEnd = maxEnd;
-        cursor = maxEnd;
-      }
-    } else {
-      blockStart = cursor;
-      blockEnd = cursor;
-    }
-
-    const prev = mapped.at(-1);
-
-    if (
-      prev &&
-      blockStart < blockEnd &&
-      prev.blockStart < prev.blockEnd &&
-      blockStart < prev.blockEnd
-    ) {
-      mapped[mapped.length - 1] = Object.freeze({
-        blockEnd: Math.max(prev.blockEnd, blockEnd),
-        blockStart: Math.min(prev.blockStart, blockStart),
-        xmlEnd: span.xmlEnd,
-        xmlStart: prev.xmlStart,
-      });
-    } else {
-      mapped.push(
-        Object.freeze({
-          blockEnd,
-          blockStart,
-          xmlEnd: span.xmlEnd,
-          xmlStart: span.xmlStart,
-        })
-      );
-    }
-  }
-
-  return Object.freeze(mapped);
-};
-
-const substituteReviewBindings = (
-  decoded: DecodedStoryResult,
-  review: VerifiedReviewBindings,
-  mainDocumentPart: string,
-  diagnostics: DocxDiagnostic[],
-  inputSpans: readonly DocxRawBodySpan[]
-): Readonly<{
-  endpoints: ReadonlyMap<
-    string,
-    Readonly<{ end?: Point; ref?: Point; start?: Point }>
-  >;
-  hasUnbackedPendingMarks: boolean;
-  nodes: readonly Descendant[];
-  spans: readonly DocxRawBodySpan[];
-}> => {
-  const starts = new Map<string, number>();
-  const ends = new Map<string, number>();
-
-  decoded.nodes.forEach((node, index) => {
-    const ids = decoded.bindingIdsByBlock.get(node);
-
-    if (!ids) return;
-    for (const id of ids) {
-      if (!starts.has(id)) starts.set(id, index);
-      ends.set(id, index);
-    }
-  });
-
-  const ranges: Array<{ from: number; nodes: Value; to: number }> = [];
-
-  for (const [id, binding] of review.bindings) {
-    const from = starts.get(id);
-    const to = ends.get(id);
-
-    if (from !== undefined && to !== undefined && from <= to) {
-      ranges.push({ from, nodes: binding.nodes, to });
-    } else {
-      diagnostics.push(
-        reviewLoss(
-          `The DOCX conversion lost the place of review binding ${binding.name}, so its review facts are lost.`,
-          mainDocumentPart
-        )
-      );
-    }
-  }
-
-  const groups: Array<{ from: number; nodes: Descendant[]; to: number }> = [];
-
-  for (const range of ranges.toSorted((a, b) => a.from - b.from)) {
-    const last = groups.at(-1);
-
-    if (last && range.from <= last.to) {
-      last.nodes.push(...range.nodes);
-      last.to = Math.max(last.to, range.to);
-    } else {
-      groups.push({ ...range, nodes: [...range.nodes] });
-    }
-  }
-
-  // `''` encodes an id-less stored list (unset `listId` on unreplaced siblings).
-  const decodedToStoredListId = new Map<string, string | null>();
-  const decodedToStoredListLevels = new Map<
-    string,
-    Readonly<Record<string, unknown>> | null
-  >();
-  const recordListIdPair = (
-    storedNode: Readonly<Record<string, unknown>>,
-    decodedNode: Readonly<Record<string, unknown>>
-  ) => {
-    const decodedId = decodedNode.listId;
-
-    if (typeof decodedId !== 'string' || decodedId.length === 0) return;
-    const rawStoredId = storedNode.listId;
-    const storedId =
-      typeof rawStoredId === 'string' && rawStoredId.length > 0
-        ? rawStoredId
-        : '';
-
-    if (storedId !== decodedId) {
-      const existing = decodedToStoredListId.get(decodedId);
-
-      if (existing === undefined) {
-        decodedToStoredListId.set(decodedId, storedId);
-      } else if (existing !== storedId) {
-        decodedToStoredListId.set(decodedId, null);
-      }
-    }
-
-    const storedLevels = storedNode.listLevels;
-
-    if (
-      storedLevels &&
-      typeof storedLevels === 'object' &&
-      !Array.isArray(storedLevels)
-    ) {
-      const levelsKey = `${decodedId}\0${String(storedNode.listType)}`;
-      const existingLevels = decodedToStoredListLevels.get(levelsKey);
-
-      if (existingLevels === undefined) {
-        decodedToStoredListLevels.set(
-          levelsKey,
-          storedLevels as Readonly<Record<string, unknown>>
-        );
-      } else if (
-        existingLevels !== null &&
-        JSON.stringify(existingLevels) !== JSON.stringify(storedLevels)
-      ) {
-        decodedToStoredListLevels.set(levelsKey, null);
-      }
-    }
-  };
-  const pairNodeTrees = (
-    storedNodes: readonly Descendant[],
-    decodedNodes: readonly Descendant[]
-  ): void => {
-    if (storedNodes.length === decodedNodes.length) {
-      for (let i = 0; i < storedNodes.length; i += 1) {
-        const storedRaw = storedNodes[i];
-        const decodedRaw = decodedNodes[i];
-
-        if (
-          !ElementApi.isElement(storedRaw) ||
-          !ElementApi.isElement(decodedRaw)
-        ) {
-          continue;
-        }
-        const storedNode = storedRaw as Readonly<Record<string, unknown>>;
-        const decodedNode = decodedRaw as Readonly<Record<string, unknown>>;
-
-        if (
-          typeof storedNode.listType === 'string' &&
-          storedNode.listType === decodedNode.listType
-        ) {
-          recordListIdPair(storedNode, decodedNode);
-        }
-        if (storedRaw.children.length > 0 && decodedRaw.children.length > 0) {
-          pairNodeTrees(storedRaw.children, decodedRaw.children);
-        }
-      }
-
-      return;
-    }
-
-    for (const storedRaw of storedNodes) {
-      if (!ElementApi.isElement(storedRaw)) continue;
-      const storedNode = storedRaw as Readonly<Record<string, unknown>>;
-
-      if (typeof storedNode.listType !== 'string') continue;
-      const matchingDecoded = decodedNodes.filter((candidateRaw) => {
-        if (!ElementApi.isElement(candidateRaw)) return false;
-        const candidate = candidateRaw as Readonly<Record<string, unknown>>;
-
-        return (
-          candidate.listType === storedNode.listType &&
-          typeof candidate.listId === 'string' &&
-          candidate.listId.length > 0
-        );
-      });
-      const uniqueDecodedIds = new Set(
-        matchingDecoded.map(
-          (candidate) =>
-            (candidate as Readonly<Record<string, unknown>>).listId as string
-        )
-      );
-
-      if (uniqueDecodedIds.size === 1) {
-        recordListIdPair(storedNode, matchingDecoded[0]);
-      }
-    }
-  };
-
-  for (const group of groups) {
-    pairNodeTrees(group.nodes, decoded.nodes.slice(group.from, group.to + 1));
-  }
-
-  const unreplacedDecodedListIds = new Set<string>();
-  let hasUnreplacedIdlessList = false;
-  const collectDecodedListIds = (node: Descendant): void => {
-    if (!ElementApi.isElement(node)) return;
-    const record = node as Readonly<Record<string, unknown>>;
-
-    if (typeof record.listId === 'string' && record.listId.length > 0) {
-      unreplacedDecodedListIds.add(record.listId);
-    } else if (typeof record.listType === 'string') {
-      hasUnreplacedIdlessList = true;
-    }
-    for (const child of node.children) {
-      collectDecodedListIds(child);
-    }
-  };
-
-  {
-    let scanCursor = 0;
-
-    for (const group of groups) {
-      for (let i = scanCursor; i < group.from; i += 1) {
-        collectDecodedListIds(decoded.nodes[i]);
-      }
-      scanCursor = group.to + 1;
-    }
-    for (let i = scanCursor; i < decoded.nodes.length; i += 1) {
-      collectDecodedListIds(decoded.nodes[i]);
-    }
-  }
-
-  const targetStoredCounts = new Map<string, number>();
-
-  for (const storedId of decodedToStoredListId.values()) {
-    if (storedId !== null) {
-      targetStoredCounts.set(
-        storedId,
-        (targetStoredCounts.get(storedId) ?? 0) + 1
-      );
-    }
-  }
-
-  const listIdRemap = new Map<string, string>();
-
-  for (const [decodedId, storedId] of decodedToStoredListId) {
-    if (storedId === null) continue;
-    if (storedId === '') {
-      if (!hasUnreplacedIdlessList && targetStoredCounts.get('') === 1) {
-        listIdRemap.set(decodedId, '');
-      }
-    } else if (!unreplacedDecodedListIds.has(storedId)) {
-      listIdRemap.set(decodedId, storedId);
-    }
-  }
-
-  const remapUnreplacedNodeListId = (node: Descendant): Descendant => {
-    if (
-      (listIdRemap.size === 0 && decodedToStoredListLevels.size === 0) ||
-      !ElementApi.isElement(node)
-    ) {
-      return node;
-    }
-    const record = node as Readonly<Record<string, unknown>>;
-    const decodedListId =
-      typeof record.listId === 'string' && record.listId.length > 0
-        ? record.listId
-        : undefined;
-    const mappedListId =
-      decodedListId !== undefined ? listIdRemap.get(decodedListId) : undefined;
-    const restoredLevels =
-      decodedListId !== undefined && typeof record.listType === 'string'
-        ? decodedToStoredListLevels.get(`${decodedListId}\0${record.listType}`)
-        : undefined;
-    let childrenChanged = false;
-    const nextChildren = node.children.map((child) => {
-      const mappedChild = remapUnreplacedNodeListId(child);
-
-      if (mappedChild !== child) childrenChanged = true;
-
-      return mappedChild;
-    });
-
-    if (mappedListId === undefined && !restoredLevels && !childrenChanged) {
-      return node;
-    }
-
-    const nextNode: Record<string, unknown> = {
-      ...node,
-      children: nextChildren,
-    };
-
-    if (mappedListId === '') {
-      delete nextNode.listId;
-    } else if (mappedListId !== undefined) {
-      nextNode.listId = mappedListId;
-    }
-
-    if (restoredLevels) {
-      nextNode.listLevels = restoredLevels;
-      const depthKey = String(
-        typeof record.indent === 'number' && record.indent > 0
-          ? record.indent
-          : 1
-      );
-      const levelEntry = restoredLevels[depthKey];
-      const levelStyle =
-        levelEntry &&
-        typeof levelEntry === 'object' &&
-        !Array.isArray(levelEntry)
-          ? (levelEntry as Record<string, unknown>).style
-          : undefined;
-
-      if (typeof levelStyle === 'string' && record.listStyle === levelStyle) {
-        delete nextNode.listStyle;
-      }
-    }
-
-    return nextNode as Descendant;
-  };
-
-  const resultNodes: Descendant[] = [];
-  const blockIndexMap = new Map<number, number>();
-  const groupRecords: Array<{
-    from: number;
-    resultStart: number;
-    sourceLeaves: Array<{ path: Path; start: number; text: string }>;
-    sourceText: string;
-    targetLeaves: Array<{ path: Path; start: number; text: string }>;
-    targetText: string;
-    to: number;
-  }> = [];
-  let cursor = 0;
-  let hasUnbackedPendingMarks = false;
-
-  for (const group of groups) {
-    for (let i = cursor; i < group.from; i += 1) {
-      blockIndexMap.set(i, resultNodes.length);
-      resultNodes.push(remapUnreplacedNodeListId(decoded.nodes[i]));
-    }
-    const resultStart = resultNodes.length;
-    const replacedNodes = decoded.nodes.slice(group.from, group.to + 1);
-    const restoredNodes = group.nodes;
-
-    if (
-      nodesHoldPendingAuthoredMarks(restoredNodes, true) &&
-      !nodesHoldPendingAuthoredMarks(replacedNodes)
-    ) {
-      hasUnbackedPendingMarks = true;
-    }
-    const rawSourceLeaves = collectTextLeavesWithPaths(replacedNodes).map(
-      (entry) => ({
-        ...entry,
-        path: [entry.path[0] + group.from, ...entry.path.slice(1)],
-      })
-    );
-    let sourceOffset = 0;
-    const sourceLeaves = rawSourceLeaves.map((entry) => {
-      const start = sourceOffset;
-
-      sourceOffset += entry.text.length;
-
-      return { ...entry, start };
-    });
-    const rawTargetLeaves = collectTextLeavesWithPaths(restoredNodes).map(
-      (entry) => ({
-        ...entry,
-        path: [entry.path[0] + resultStart, ...entry.path.slice(1)],
-      })
-    );
-    let targetOffset = 0;
-    const targetLeaves = rawTargetLeaves.map((entry) => {
-      const start = targetOffset;
-
-      targetOffset += entry.text.length;
-
-      return { ...entry, start };
-    });
-
-    groupRecords.push({
-      from: group.from,
-      resultStart,
-      sourceLeaves,
-      sourceText: sourceLeaves.map((l) => l.text).join(''),
-      targetLeaves,
-      targetText: targetLeaves.map((l) => l.text).join(''),
-      to: group.to,
-    });
-    resultNodes.push(...restoredNodes);
-    cursor = group.to + 1;
-  }
-  for (let i = cursor; i < decoded.nodes.length; i += 1) {
-    blockIndexMap.set(i, resultNodes.length);
-    resultNodes.push(remapUnreplacedNodeListId(decoded.nodes[i]));
-  }
-
-  const pathEquals = (left: Path, right: Path) =>
-    left.length === right.length &&
-    left.every((value, index) => value === right[index]);
-
-  const remappedEndpoints = new Map<
-    string,
-    Readonly<{ end?: Point; start?: Point }>
-  >();
-
-  for (const [id, endpoint] of decoded.endpoints) {
-    let startTargetLeafIndex: number | undefined;
-    let startAbsoluteOffset: number | undefined;
-
-    const remapPoint = (
-      pt: Point | undefined,
-      isEnd: boolean
-    ): Point | undefined => {
-      if (!pt || pt.path.length === 0) return pt;
-      const oldTop = pt.path[0];
-      const nextTop = blockIndexMap.get(oldTop);
-
-      if (nextTop !== undefined) {
-        return { offset: pt.offset, path: [nextTop, ...pt.path.slice(1)] };
-      }
-
-      const group = groupRecords.find(
-        (candidate) => oldTop >= candidate.from && oldTop <= candidate.to
-      );
-
-      if (!group || group.sourceText !== group.targetText) return undefined;
-      const sourceLeaf = group.sourceLeaves.find((leaf) =>
-        pathEquals(leaf.path, pt.path)
-      );
-
-      if (!sourceLeaf || group.targetLeaves.length === 0) return undefined;
-      const absoluteOffset = sourceLeaf.start + pt.offset;
-      const found =
-        isEnd &&
-        startTargetLeafIndex !== undefined &&
-        startAbsoluteOffset === absoluteOffset
-          ? startTargetLeafIndex
-          : group.targetLeaves.findIndex((leaf) =>
-              (isEnd ? endsInSpan : startsInSpan)(
-                leaf.start,
-                leaf.text.length,
-                absoluteOffset
-              )
-            );
-      const targetIndex =
-        found === -1 ? (isEnd ? 0 : group.targetLeaves.length - 1) : found;
-      const targetLeaf = group.targetLeaves[targetIndex];
-
-      if (!isEnd) {
-        startTargetLeafIndex = targetIndex;
-        startAbsoluteOffset = absoluteOffset;
-      }
-
-      return {
-        offset: Math.max(
-          0,
-          Math.min(targetLeaf.text.length, absoluteOffset - targetLeaf.start)
-        ),
-        path: targetLeaf.path,
-      };
-    };
-
-    const nextStart = remapPoint(endpoint.start, false);
-    const nextEnd = remapPoint(endpoint.end, true);
-    const nextRef = remapPoint(endpoint.ref, false);
-
-    remappedEndpoints.set(id, {
-      ...(nextEnd ? { end: nextEnd } : {}),
-      ...(nextRef ? { ref: nextRef } : {}),
-      ...(nextStart ? { start: nextStart } : {}),
-    });
-  }
-
-  const mappedSpans: DocxRawBodySpan[] = [];
-  let spanCursor = 0;
-
-  for (const span of inputSpans) {
-    let blockStart: number;
-    let blockEnd: number;
-
-    if (span.blockStart < span.blockEnd) {
-      let minStart = Number.POSITIVE_INFINITY;
-      let maxEnd = -1;
-
-      for (let i = span.blockStart; i < span.blockEnd; i += 1) {
-        const direct = blockIndexMap.get(i);
-
-        if (direct !== undefined) {
-          if (direct < minStart) minStart = direct;
-          if (direct + 1 > maxEnd) maxEnd = direct + 1;
-          continue;
-        }
-        const groupRecord = groupRecords.find(
-          (record) => i >= record.from && i <= record.to
-        );
-
-        if (groupRecord) {
-          const groupIdx = groupRecords.indexOf(groupRecord);
-          const groupNodeCount = groups[groupIdx]?.nodes.length ?? 0;
-
-          if (groupRecord.resultStart < minStart) {
-            minStart = groupRecord.resultStart;
-          }
-          if (groupRecord.resultStart + groupNodeCount > maxEnd) {
-            maxEnd = groupRecord.resultStart + groupNodeCount;
-          }
-        }
-      }
-      if (maxEnd < 0) {
-        blockStart = spanCursor;
-        blockEnd = spanCursor;
-      } else {
-        blockStart = minStart;
-        blockEnd = maxEnd;
-        spanCursor = maxEnd;
-      }
-    } else {
-      blockStart = spanCursor;
-      blockEnd = spanCursor;
-    }
-
-    const prev = mappedSpans.at(-1);
-
-    if (
-      prev &&
-      blockStart < blockEnd &&
-      prev.blockStart < prev.blockEnd &&
-      blockStart < prev.blockEnd
-    ) {
-      mappedSpans[mappedSpans.length - 1] = Object.freeze({
-        blockEnd: Math.max(prev.blockEnd, blockEnd),
-        blockStart: Math.min(prev.blockStart, blockStart),
-        xmlEnd: span.xmlEnd,
-        xmlStart: prev.xmlStart,
-      });
-    } else {
-      mappedSpans.push(
-        Object.freeze({
-          blockEnd,
-          blockStart,
-          xmlEnd: span.xmlEnd,
-          xmlStart: span.xmlStart,
-        })
-      );
-    }
-  }
-
-  return {
-    endpoints: remappedEndpoints,
-    hasUnbackedPendingMarks,
-    nodes: resultNodes,
-    spans: Object.freeze(mappedSpans),
-  };
-};
-
 const failed = (
   diagnostic: DocxErrorDiagnostic,
   diagnostics: readonly DocxDiagnostic[] = []
@@ -6941,65 +3262,6 @@ type BoundedDocxImportOutcome<V extends Value> =
   | (DocxImportSuccess<false, V> & Readonly<{ envelope?: DocxSourceEnvelope }>);
 
 const DOCX_MAX_AGGREGATE_INLINE_IMAGE_BYTES = 1_048_576;
-
-const replacePlaceholderImageUrls = <T>(
-  value: T,
-  replacements: ReadonlyMap<string, string>,
-  seen = new Map<object, unknown>()
-): T => {
-  if (value === null || typeof value !== 'object') {
-    return value;
-  }
-  const existing = seen.get(value);
-
-  if (existing !== undefined) {
-    return existing as T;
-  }
-
-  if (Array.isArray(value)) {
-    let changed = false;
-    const mapped = new Array<unknown>(value.length);
-
-    seen.set(value, mapped);
-    for (let i = 0; i < value.length; i += 1) {
-      const nextItem = replacePlaceholderImageUrls(
-        value[i],
-        replacements,
-        seen
-      );
-
-      mapped[i] = nextItem;
-      if (nextItem !== value[i]) changed = true;
-    }
-
-    return (changed ? Object.freeze(mapped) : value) as T;
-  }
-
-  const record = value as Record<string, unknown>;
-  let changed = false;
-  const clone: Record<string, unknown> = {};
-
-  seen.set(value, clone);
-  for (const key of Object.keys(record)) {
-    const prop = record[key];
-
-    if (key === 'url' && typeof prop === 'string') {
-      const nextUrl = replacements.get(prop);
-
-      if (nextUrl !== undefined) {
-        clone[key] = nextUrl;
-        changed = true;
-        continue;
-      }
-    }
-    const nextProp = replacePlaceholderImageUrls(prop, replacements, seen);
-
-    clone[key] = nextProp;
-    if (nextProp !== prop) changed = true;
-  }
-
-  return (changed ? Object.freeze(clone) : value) as T;
-};
 
 const importBoundedDocx = async <V extends Value>(
   target: DocxImportTarget<V>,
@@ -7480,6 +3742,7 @@ const importBoundedDocx = async <V extends Value>(
   }
 
   let resultDocument = proposed;
+  let reviewPartRestored = false;
   let activeBodySpans = mapBodySpansThroughDecoded(
     mainStory.bodySpans,
     decodedProposed.nodeRangeByBlock
@@ -7582,6 +3845,7 @@ const importBoundedDocx = async <V extends Value>(
             );
           } else {
             resultDocument = restoredRepaired.document;
+            reviewPartRestored = true;
             resultCommentRanges = restoredRepaired.commentRanges;
             activeBodySpans = substituted.spans;
             activeBodyNodeCount = substituted.nodes.length;
@@ -8288,7 +4552,10 @@ const importBoundedDocx = async <V extends Value>(
         expectedBodyNodeCount: activeBodyNodeCount,
         footnoteDefCount: footnoteDefNodes.length,
         pkg,
-        resultChildren: resultDocument.children,
+        ...(reviewPartRestored
+          ? { resolveBaselineAuthorName: resolveAuthorName }
+          : {}),
+        resultDocument,
         spans: activeBodySpans,
       })
     : undefined;

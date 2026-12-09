@@ -27,6 +27,7 @@ import {
 import type { DocxComment, DocxDiagnostic } from '../../internal/types';
 import {
   isRelationshipNamespace,
+  isToggleDisabled,
   isWordElement,
   parseXmlTree,
   serializeXmlTree,
@@ -50,37 +51,31 @@ import {
 } from '../../internal/xmlTree';
 import type { CompiledDocxDocument } from './compileAst';
 import {
-  buildFinalReviewPartEntries,
   FOOTER_FILE_NAME,
   type BuildOoxmlIdSeeds,
   type BuiltOoxmlPackage,
 } from './ooxmlBuilder';
+import {
+  activeClaim,
+  activePart,
+  appendRelationshipElement,
+  attachFinalReviewPart,
+  collectTransitiveSourceParts,
+  collectUsedRelationshipIds,
+  commitTransitiveParts,
+  CUSTOM_PROPERTIES_RELATIONSHIP,
+  encodeXml,
+  HYPERLINK_RELATIONSHIP,
+  nextRelationshipId,
+  OFFICE_RELATIONSHIPS_NAMESPACE,
+  omissionDiagnostic,
+  PACKAGE_RELATIONSHIPS_NAMESPACE,
+  relativeTargetFrom,
+  sanitizeCustomPropertiesXml,
+  unionRootNamespaces,
+} from './opcPackageAssembly';
 
-const PACKAGE_RELATIONSHIPS_NAMESPACE =
-  'http://schemas.openxmlformats.org/package/2006/relationships';
-const OFFICE_RELATIONSHIPS_NAMESPACE =
-  'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
-const HYPERLINK_RELATIONSHIP = `${OFFICE_RELATIONSHIPS_NAMESPACE}/hyperlink`;
-const CUSTOM_PROPERTIES_RELATIONSHIP = `${OFFICE_RELATIONSHIPS_NAMESPACE}/custom-properties`;
-const CUSTOM_XML_RELATIONSHIP = `${OFFICE_RELATIONSHIPS_NAMESPACE}/customXml`;
 const REVIEW_BOOKMARK_PREFIX = '_ReviewBlock';
-
-const encodeXml = (source: string) => new TextEncoder().encode(source);
-
-const activePart = (part: string) =>
-  /(?:^|\/)(?:_xmlsignatures|activex|controls|embeddings)(?:\/|$)/i.test(
-    part
-  ) || /(?:vbaproject|oleobject|macros?)(?:\.|\/|$)/i.test(part);
-
-const activeClaim = (value: string) =>
-  /(?:digital-signature|vbaproject|macroenabled|activex|oleobject|\/control(?:s|\/|$))/i.test(
-    value
-  );
-
-const isToggleDisabled = (value: string | undefined): boolean =>
-  value === '0' ||
-  value?.toLowerCase() === 'false' ||
-  value?.toLowerCase() === 'off';
 
 const relTypeLocal = (type: string): string => {
   const slash = type.lastIndexOf('/');
@@ -149,86 +144,6 @@ export const computeDocxIdSeeds = (
     relIdOffset: maxRelNum,
     revisionId: maxAnnotationId,
   });
-};
-
-const omissionDiagnostic = (
-  part: string,
-  reason: Extract<DocxDiagnostic, { code: 'source-part-omitted' }>['reason']
-): DocxDiagnostic => ({
-  code: 'source-part-omitted',
-  message: `Source part ${part} was omitted because ${
-    {
-      'active-content': 'it contains or reaches active content',
-      conflict: 'the generated package owns the same part',
-      'external-relationship': 'it reaches an external relationship',
-      invalidated: 'export regenerated the document without it',
-      'multiple-sections':
-        'header and footer ownership is ambiguous across multiple sections',
-      unreachable: 'it is not reachable from a preserved relationship',
-    }[reason]
-  }.`,
-  part,
-  reason,
-  severity: 'warning',
-});
-
-const nextRelationshipId = (
-  usedIds: Set<string>,
-  prefix = 'rIdSource'
-): string => {
-  let index = 1;
-
-  while (usedIds.has(`${prefix}${index}`)) index += 1;
-  const id = `${prefix}${index}`;
-
-  usedIds.add(id);
-
-  return id;
-};
-
-const relativeTargetFrom = (fromPart: string, targetPart: string): string => {
-  const fromDir = fromPart.includes('/')
-    ? fromPart.slice(0, fromPart.lastIndexOf('/')).split('/')
-    : [];
-  const toParts = targetPart.split('/');
-  let shared = 0;
-
-  while (
-    shared < fromDir.length &&
-    shared < toParts.length - 1 &&
-    fromDir[shared] === toParts[shared]
-  ) {
-    shared += 1;
-  }
-  const ups = new Array<string>(fromDir.length - shared).fill('..');
-
-  return [...ups, ...toParts.slice(shared)].join('/');
-};
-
-const appendRelationshipElement = (
-  root: XmlElement,
-  rel: Readonly<{
-    id: string;
-    target: string;
-    targetMode?: 'External' | 'Internal';
-    type: string;
-  }>
-) => {
-  const attrs = [
-    xmlAttr('Id', rel.id),
-    xmlAttr('Type', rel.type),
-    xmlAttr('Target', rel.target),
-    ...(rel.targetMode ? [xmlAttr('TargetMode', rel.targetMode)] : []),
-  ];
-
-  xmlAppendChild(
-    root,
-    xmlCreateElement(
-      'Relationship',
-      root.uri || PACKAGE_RELATIONSHIPS_NAMESPACE,
-      attrs
-    )
-  );
 };
 
 const stripReviewBookmarksFromElement = (root: XmlElement): void => {
@@ -527,32 +442,6 @@ const collectEndnoteIdsFromElement = (root: XmlElement): Set<string> => {
   return ids;
 };
 
-const unionRootNamespaces = (
-  sourceRoot: XmlElement,
-  generatedRoot: XmlElement
-): boolean => {
-  const sourceXmlns = new Map<string, string>();
-
-  for (const attr of sourceRoot.attributes) {
-    if (attr.uri === XMLNS_NAMESPACE) {
-      sourceXmlns.set(attr.name, attr.value);
-    }
-  }
-  for (const attr of generatedRoot.attributes) {
-    if (attr.uri !== XMLNS_NAMESPACE) continue;
-    const existing = sourceXmlns.get(attr.name);
-
-    if (existing !== undefined) {
-      if (existing !== attr.value) return false;
-      continue;
-    }
-    xmlSetAttribute(sourceRoot, { ...attr });
-    sourceXmlns.set(attr.name, attr.value);
-  }
-
-  return true;
-};
-
 const stripHiddenStyleProps = (el: XmlElement): boolean => {
   let stripped = false;
 
@@ -575,7 +464,7 @@ const mergeStylesXml = (
   sourceBytes: Uint8Array,
   generatedBytes: Uint8Array,
   stripHidden: boolean
-): Uint8Array => {
+): Uint8Array | null => {
   const sourceDoc = parseXmlTree(decodeXml(sourceBytes));
   const generatedDoc = parseXmlTree(decodeXml(generatedBytes));
   const existingIds = new Set<string>();
@@ -588,6 +477,7 @@ const mergeStylesXml = (
     }
   }
   let changed = stripHidden && stripHiddenStyleProps(sourceDoc.root);
+  let appended = false;
 
   for (const child of xmlChildElements(generatedDoc.root)) {
     if (!isWordElement(child, 'style')) continue;
@@ -596,7 +486,11 @@ const mergeStylesXml = (
     if (!styleId || existingIds.has(styleId)) continue;
     existingIds.add(styleId);
     xmlAppendChild(sourceDoc.root, xmlCloneElement(child));
+    appended = true;
     changed = true;
+  }
+  if (appended && !unionRootNamespaces(sourceDoc.root, generatedDoc.root)) {
+    return null;
   }
 
   return changed ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
@@ -605,7 +499,7 @@ const mergeStylesXml = (
 const mergeNumberingXml = (
   sourceBytes: Uint8Array,
   generatedBytes: Uint8Array
-): Uint8Array => {
+): Uint8Array | null => {
   const sourceDoc = parseXmlTree(decodeXml(sourceBytes));
   const generatedDoc = parseXmlTree(decodeXml(generatedBytes));
   const existingAbstract = new Set<string>();
@@ -655,6 +549,9 @@ const mergeNumberingXml = (
       added = true;
     }
   }
+  if (added && !unionRootNamespaces(sourceDoc.root, generatedDoc.root)) {
+    return null;
+  }
 
   return added ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
 };
@@ -662,7 +559,7 @@ const mergeNumberingXml = (
 const mergeFontTableXml = (
   sourceBytes: Uint8Array,
   generatedBytes: Uint8Array
-): Uint8Array => {
+): Uint8Array | null => {
   const sourceDoc = parseXmlTree(decodeXml(sourceBytes));
   const generatedDoc = parseXmlTree(decodeXml(generatedBytes));
   const existingFonts = new Set<string>();
@@ -685,38 +582,11 @@ const mergeFontTableXml = (
     xmlAppendChild(sourceDoc.root, xmlCloneElement(child));
     added = true;
   }
+  if (added && !unionRootNamespaces(sourceDoc.root, generatedDoc.root)) {
+    return null;
+  }
 
   return added ? encodeXml(serializeXmlTree(sourceDoc, true)) : sourceBytes;
-};
-
-const sanitizeCustomPropertiesWithBookmarks = (
-  bytes: Uint8Array,
-  survivingBookmarks: ReadonlySet<string>
-): Uint8Array | null => {
-  const doc = parseXmlTree(decodeXml(bytes));
-  const props = xmlChildElements(doc.root).filter(
-    (element) => element.local === 'property'
-  );
-  let removedAny = false;
-  const kept: XmlElement[] = [];
-
-  for (const prop of props) {
-    const linkTarget = xmlGetAttribute(prop, 'linkTarget');
-
-    if (linkTarget !== undefined && !survivingBookmarks.has(linkTarget)) {
-      xmlRemoveNode(prop);
-      removedAny = true;
-    } else {
-      kept.push(prop);
-    }
-  }
-  if (!removedAny) return bytes;
-  if (kept.length === 0) return null;
-  kept.forEach((prop, index) => {
-    xmlSetAttribute(prop, xmlAttr('pid', String(index + 2)));
-  });
-
-  return encodeXml(serializeXmlTree(doc, true));
 };
 
 const attachSectPrToElements = (
@@ -908,106 +778,45 @@ const copyTransitiveSourcePart = (
     projection: 'accepted' | 'proposed' | 'review';
     sanitizeStoryXml: boolean;
   }>
-):
-  | Readonly<{ ok: true }>
-  | Readonly<{
-      ok: false;
-      part: string;
-      reason: 'active-content' | 'external-relationship' | 'unreachable';
-    }> => {
-  const queue = [startPart];
-  const stagedParts = new Map<string, Uint8Array>();
-  const stagedContentTypes = new Map<string, string>();
-  const visited = new Set<string>();
+) => {
+  const result = collectTransitiveSourceParts(
+    startPart,
+    sourceEntries,
+    sourceContentTypes,
+    copiedParts,
+    {
+      missingContentTypeReason: 'unreachable',
+      transformPart: options.sanitizeStoryXml
+        ? (_part, rawBytes, ct) => {
+            if (!STORY_XML_CONTENT_TYPE_PATTERN.test(ct)) return rawBytes;
+            try {
+              const storyDoc = parseXmlTree(decodeXml(rawBytes));
+              let mutated = stripCommentAnchorsFromStory(storyDoc.root);
 
-  while (queue.length > 0) {
-    const part = queue.shift();
+              if (options.projection !== 'review') {
+                sanitizeNonReviewElement(
+                  storyDoc.root,
+                  options.projection,
+                  options.hiddenStyles
+                );
+                mutated = true;
+              }
 
-    if (!part) break;
-    const key = part.toLowerCase();
-
-    if (visited.has(key) || copiedParts.has(key)) continue;
-    visited.add(key);
-
-    const rawBytes = sourceEntries.get(part);
-
-    if (!rawBytes) return { ok: false, part, reason: 'unreachable' };
-    if (activePart(part)) return { ok: false, part, reason: 'active-content' };
-    const ct = contentTypeFor(sourceContentTypes, part);
-
-    if (!ct) return { ok: false, part, reason: 'unreachable' };
-    if (activeClaim(ct)) return { ok: false, part, reason: 'active-content' };
-
-    let finalBytes = rawBytes;
-
-    if (options.sanitizeStoryXml && STORY_XML_CONTENT_TYPE_PATTERN.test(ct)) {
-      try {
-        const storyDoc = parseXmlTree(decodeXml(rawBytes));
-        let mutated = stripCommentAnchorsFromStory(storyDoc.root);
-
-        if (options.projection !== 'review') {
-          sanitizeNonReviewElement(
-            storyDoc.root,
-            options.projection,
-            options.hiddenStyles
-          );
-          mutated = true;
-        }
-        if (mutated) {
-          finalBytes = encodeXml(serializeXmlTree(storyDoc, true));
-        }
-      } catch {
-        return { ok: false, part, reason: 'unreachable' };
-      }
+              return mutated
+                ? encodeXml(serializeXmlTree(storyDoc, true))
+                : rawBytes;
+            } catch {
+              return null;
+            }
+          }
+        : undefined,
     }
+  );
 
-    stagedParts.set(part, finalBytes);
-    stagedContentTypes.set(part, ct);
+  if (!result.ok) return result;
+  commitTransitiveParts(result, finalEntries, copiedParts, copiedContentTypes);
 
-    const relsPart = relationshipPartFor(part);
-    const relsBytes = sourceEntries.get(relsPart);
-
-    if (relsBytes) {
-      if (activePart(relsPart)) {
-        return { ok: false, part: relsPart, reason: 'active-content' };
-      }
-      const relsCt = contentTypeFor(sourceContentTypes, relsPart);
-
-      if (!relsCt) return { ok: false, part: relsPart, reason: 'unreachable' };
-      stagedParts.set(relsPart, relsBytes);
-      stagedContentTypes.set(relsPart, relsCt);
-    }
-
-    for (const rel of readRelationships(sourceEntries, part)) {
-      if (rel.external) {
-        if (
-          rel.type === HYPERLINK_RELATIONSHIP &&
-          isDocxHyperlinkTarget(rel.target)
-        ) {
-          continue;
-        }
-
-        return { ok: false, part, reason: 'external-relationship' };
-      }
-      if (activeClaim(rel.type)) {
-        return { ok: false, part, reason: 'active-content' };
-      }
-      if (!rel.targetPart) {
-        return { ok: false, part, reason: 'unreachable' };
-      }
-      queue.push(rel.targetPart);
-    }
-  }
-
-  for (const [part, bytes] of stagedParts) {
-    finalEntries.set(part, bytes);
-    copiedParts.add(part.toLowerCase());
-  }
-  for (const [part, ct] of stagedContentTypes) {
-    copiedContentTypes.set(part, ct);
-  }
-
-  return { ok: true };
+  return { ok: true as const };
 };
 
 export type EnvelopePatchContext = Readonly<{
@@ -1743,7 +1552,7 @@ export const tryPatchDocxEnvelope = (
 
       if (!ct || activePart(rel.targetPart) || activeClaim(ct)) continue;
 
-      let mergedBytes = srcBytes;
+      let mergedBytes: Uint8Array | null = srcBytes;
 
       if (kind === 'styles') {
         const genStyles = built.entries.get('word/styles.xml');
@@ -1764,6 +1573,7 @@ export const tryPatchDocxEnvelope = (
 
         if (genFonts) mergedBytes = mergeFontTableXml(srcBytes, genFonts);
       }
+      if (mergedBytes === null) return null;
 
       // Copy transitive sub-parts (e.g., theme/_rels/theme1.xml.rels) if any.
       const subRelsPart = relationshipPartFor(rel.targetPart);
@@ -1999,12 +1809,7 @@ export const tryPatchDocxEnvelope = (
 
   // Carry safe root relationships (e.g. docProps/custom.xml with surviving bookmark check).
   const rootRelsDoc = parseXmlTree(decodeXml(generatedRootRelsBytes));
-  const usedRootRelIds = new Set(
-    xmlElements(rootRelsDoc)
-      .filter((el) => el.local === 'Relationship')
-      .map((el) => xmlGetAttribute(el, 'Id'))
-      .filter((id): id is string => Boolean(id))
-  );
+  const usedRootRelIds = collectUsedRelationshipIds(rootRelsDoc);
   const regeneratedRootParts = new Set<string>([
     '[Content_Types].xml',
     '_rels/.rels',
@@ -2030,7 +1835,7 @@ export const tryPatchDocxEnvelope = (
       const rawCustom = sourcePackage.entries.get(part);
 
       if (!rawCustom) continue;
-      const sanitized = sanitizeCustomPropertiesWithBookmarks(
+      const sanitized = sanitizeCustomPropertiesXml(
         rawCustom,
         survivingBookmarks
       );
@@ -2087,38 +1892,12 @@ export const tryPatchDocxEnvelope = (
     encodeXml(serializeXmlTree(rootRelsDoc, true))
   );
 
-  // Compute and attach customXml/item1.xml fingerprints LAST over the exact final merged package!
-  const finalReview = buildFinalReviewPartEntries(
-    finalEntries,
-    'word/document.xml',
-    compiled.reviewBindings,
-    compiled.reviewRecords
-  );
-
-  if (finalReview) {
-    finalEntries.set('customXml/item1.xml', encodeXml(finalReview.itemXml));
-    finalEntries.set(
-      'customXml/itemProps1.xml',
-      encodeXml(finalReview.itemPropsXml)
-    );
-    finalEntries.set(
-      'customXml/_rels/item1.xml.rels',
-      encodeXml(finalReview.itemRelsXml)
-    );
-    copiedContentTypes.set(
-      'customXml/itemProps1.xml',
-      'application/vnd.openxmlformats-officedocument.customXmlProperties+xml'
-    );
-    appendRelationshipElement(finalDocRelsDoc.root, {
-      id: nextRelationshipId(usedDocRelIds, 'rIdReview'),
-      target: '../customXml/item1.xml',
-      type: CUSTOM_XML_RELATIONSHIP,
-    });
-    finalEntries.set(
-      'word/_rels/document.xml.rels',
-      encodeXml(serializeXmlTree(finalDocRelsDoc, true))
-    );
-  }
+  // Compute and attach customXml/item1.xml fingerprints LAST over the exact final merged package.
+  attachFinalReviewPart(finalEntries, compiled, {
+    copiedContentTypes,
+    docRelsDoc: finalDocRelsDoc,
+    usedDocRelIds,
+  });
 
   // Build pruned [Content_Types].xml covering every part in finalEntries and zero orphaned overrides.
   const finalCtDoc: XmlDocument = {

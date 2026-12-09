@@ -9,7 +9,7 @@ import {
   type XmlElement,
 } from '../../internal/xmlTree';
 
-export { isWordElement, wordAttr, wordChild };
+export { isWordElement, wordAttr };
 
 const OFF_VALUES = new Set(['0', 'false', 'off']);
 const HEX_COLOR = /^[\da-f]{6}$/i;
