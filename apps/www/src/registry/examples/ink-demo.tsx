@@ -168,7 +168,6 @@ function InkDemoEditor({
   const handleSend = React.useCallback(
     (request: Omit<AgentChatInkRequest, 'id'>) => {
       nextIdRef.current += 1;
-      setChatOpen(true);
       setPending((items) => [...items, { id: nextIdRef.current, ...request }]);
     },
     []
@@ -239,7 +238,7 @@ function InkDemoEditor({
             </div>
           </FixedToolbar>
           <div
-            className="relative flex min-h-0 flex-1"
+            className="@container relative flex min-h-0 flex-1"
             onPointerDownCapture={(e) =>
               Boolean((e.target as Element).closest('[data-ink-layer]')) &&
               setInteracted(true)
@@ -274,17 +273,22 @@ function InkDemoEditor({
               onSend={handleSend}
               seedInitial={safeState === INITIAL_INK_DEMO_STATE}
             />
-            {chatOpen && (
+            {(chatOpen || pending.length > 0) && (
               <AgentChat
                 access="suggest"
-                className="w-80 shrink-0 border-s max-md:absolute max-md:inset-y-0 max-md:end-0 max-md:z-20 max-md:shadow-lg"
+                className={
+                  chatOpen
+                    ? 'w-80 shrink-0 border-s @max-[1024px]:absolute @max-[1024px]:inset-y-0 @max-[1024px]:end-0 @max-[1024px]:z-20 @max-[1024px]:shadow-lg'
+                    : 'pointer-events-none invisible absolute inset-y-0 end-0 z-20 w-80 shrink-0 border-s'
+                }
                 onClose={() => {
                   setChatOpen(false);
                   setPending([]);
                 }}
-                onInkRequestHandled={(id) =>
-                  setPending((items) => items.filter((item) => item.id !== id))
-                }
+                onInkRequestHandled={(id) => {
+                  setChatOpen(true);
+                  setPending((items) => items.filter((item) => item.id !== id));
+                }}
                 pendingInkRequest={pending[0] ?? null}
               />
             )}
