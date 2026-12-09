@@ -1,5 +1,128 @@
 # platejs
 
+## 54.0.0-beta.37
+
+### Patch Changes
+
+- [`8c920b6`](https://github.com/udecode/plate/commit/8c920b63f4473c877ffdc8c02fced5baab706097) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `BaseHeadingPlugin.read.canSetLevel` checking `main` instead of the selected named root in multi-root editors
+  - Fix `HorizontalRuleRules.markdown` (`---`) refusing in Suggesting (`propose`) mode
+
+- [`9dcba9d`](https://github.com/udecode/plate/commit/9dcba9dd4252a9a59a280ab65f24ed3382092f03) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `BaseCalloutPlugin` `wrap` and `toggle` on node-selected containers and cross-container text ranges
+
+- [`9385cfd`](https://github.com/udecode/plate/commit/9385cfd21b564481e2c9493a7d5f5d2f94d187e7) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Collapse cross-editor non-void block drop selection inside the single transfer commit (`onDropResult` now observes the landed caret while `outcome.at` stays the landed `NodeSelection`), consolidate `drag-session` document state into one record, and unify Editable `onDragEnter`/`onDragLeave` under `useRuntimeDragEvents`.
+  - Fix `checkTransfer` hover parity for schema-`readOnly` and void targets (preserving authored Suggesting-mode struck-content redirects) and include root scroll and border offsets in `Editable` drop-cursor positioning.
+  - Remove dead/internal and redundant context exports from `platejs/dnd` (`readBlockSnippet`, `countBlocksText`) and `platejs/dnd/react` (`useDndGutterPosition`, `useDndBlockHover`, `writeDndGutterTop`, `DndTableSelectionProvider`, `useDndTableCellSelection`, `attachDragImage`, `readVisibleEditorRect`, `clearExternalDrop`).
+
+- [`18a7676`](https://github.com/udecode/plate/commit/18a767638c7a1423a2ed5370378ff85eb98a3ed8) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix DOCX review round-trips dropping review bindings for custom-labeled or multi-level `listLevels` lists and fractional paragraph indents, spacing, or tab stops
+  - Fix strict DOCX import rejecting header text watermarks (`PowerPlusWaterMarkObject`) as unsupported drawings
+  - Preserve continuous list numbering for id-less reviewed lists across unedited siblings on DOCX import
+  - Report a `property-dropped` (`tab-stops`) diagnostic when importing Word tab stops without `BaseIndentPlugin`
+
+- [`843b37b`](https://github.com/udecode/plate/commit/843b37b7ba2e0f6fd6a274a3b591cfd9903de2ee) by [@zbeyens](https://github.com/zbeyens) – Re-export `plitejs/authored` conflict resolution and `plitejs/diff` `ConflictHunk` projections from `platejs/authored` and `platejs/diff`, and add `#30` `did:key` Ed25519 approval signing/verification (`signSectionApproval`, `verifySectionApproval`, `requireSignatures`) and exact bipartite owner matching to `platejs/approvals`.
+
+- [`79e7e3f`](https://github.com/udecode/plate/commit/79e7e3f95f2287e7ffacf3383169a1e501e6bfe8) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/context` re-exporting `plitejs/context`, expose workspace context packing, multi-document structural patching, and causal-frontier named checkpoints through `platejs/workspace`, and share `hashBlock` in `platejs/ai`.
+
+- [`940462d`](https://github.com/udecode/plate/commit/940462d37f9f22bbeaef19171a33cd12924d901b) by [@zbeyens](https://github.com/zbeyens) – Export `createDocShareClient`, `DocShareClient`, and `DocShareClientOptions` (with `listShareLinks`) from `platejs/doc-share`
+
+- [`4188dc1`](https://github.com/udecode/plate/commit/4188dc15ad51ff792cf6f57f1caa37e34125aff0) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Move `ink-stroke-text` document records, `read.strokeText`/`read.strokeTexts`, `bindStrokeText`/`setStrokeTextMode`/`unbindStrokeText`, `encodeInkStrokePayload`, and stroke-text data types (`InkPlaybackStroke`, `InkStrokePlaybackPayload`, `InkStrokeTextBinding`, `InkStrokeTextBindingInput`, `InkStrokeTextMode`) onto `platejs/ink` (`BaseInkPlugin`) so headless and synced editors accept stroke-text documents without React
+  - Remove 20 non-React `InkStrokeText` runtime exports from `platejs/ink/react` (keep `InkPlugin`, `InkContent`, and React anchor/playback types); call stroke-text playback and binding operations through `editor.plugin(InkPlugin)` or `editor.plugin(BaseInkPlugin)`, and import `encodeInkStrokePayload` and stroke-text data types from `platejs/ink`
+  - Fix multi-view `InkPlugin` anchor host fallback across secondary unmounts and read-only previews, uniform coordinate projection in `renderInkPassageSvg`, and stroke-text widget rendering and click placement on inline-void, link, multi-leaf, and wrapped blocks
+
+- [`6f90bfe`](https://github.com/udecode/plate/commit/6f90bfe1106c1f13a09c9b6114060e650bd759ce) by [@zbeyens](https://github.com/zbeyens) – Mirror `plitejs` outbox retry backoff, dead-letter quarantine (`OUTBOX_DEFAULT_MAX_ATTEMPTS`, `OUTBOX_MAX_ATTEMPTS`, `computeOutboxBackoffMs`, `outboxIntentStatus`, `nackOutbox`, `replayDeadLetter`, `discardDeadLetter`, `nextOutboxDeadline`), named-root structural identity preservation, and two-way federated sync mount primitives (`defineFieldOwnershipLedger`, `createExternalMountTrigger`, `applyExternalMountInbound`, `deliverExternalMountOutbox`) across `platejs`, `platejs/sync/server`, and `platejs/workspace`.
+
+  **Migration:**
+
+  - Rename `OutboxIntent.attempts` to `OutboxIntent.attemptCount`.
+  - Replace `SyncOutboxListOptions.includeAcked` with explicit `statuses?: readonly OutboxIntentStatus[]`.
+  - Custom `SyncStorage` implementations must implement `nackOutbox`, `replayDeadLetter`, `discardDeadLetter`, and `nextOutboxDeadline`.
+
+- [`8a724d7`](https://github.com/udecode/plate/commit/8a724d70f69c3f9025bd7900d3c932134c846b0b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add opt-in `fitToContainer` support to `PaginationContent` in `platejs/pagination/react` to scale paged sheets on narrow viewports (including RTL layouts) without remounting `<EditorContent />`.
+  - Derive DOCX export `<w:sectPr>` boundaries and story roots directly from top-level `sectionBreak` blocks (emitting a lossy `section-properties-change` diagnostic for tracked section-break changes in `review` mode), and preserve per-section `columns` and `size` in `platejs/page-chrome`.
+  - Re-export `DEFAULT_PAGE_SETTINGS`, `definePageSettingsIndex`, `DefinePageSettingsIndexOptions`, `PageSectionBreakEntry`, and `PageSectionOverride` from `platejs/pagination/react`.
+  - Remove unused internal helper exports (`escapePageChromeHtml`, `escapePageChromeTypstMarkup`, `escapePageChromeTypstString`, `isPagelessWidthPreset`, `isValidTypstLabelSlug`, `normalizePagelessWidthPreset`, `isRepeatingHeaderRow`, and `splitTableHeaderRows`) from `platejs/page-chrome`.
+
+- [`ab72505`](https://github.com/udecode/plate/commit/ab72505b5b43fb15cba359ef685bbf94f9e74d6f) by [@zbeyens](https://github.com/zbeyens) – Preserve attached document records across `createEditor` initialization, static view projection, HTML serialization, DOCX import, field filling, agent projection, and document migrations
+
+- [`8e5dcd3`](https://github.com/udecode/plate/commit/8e5dcd322d552cba2d813f5b7f950931baeeecd1) by [@zbeyens](https://github.com/zbeyens) – Re-export `EditorRecordConstraintError`, `createRecordConstraintsAnalyzer`, `computeCriticalPath`, and the multi-key grouping, 2D `pivot`, Kanban `groupedTopK`, AVL `interval`, and Gantt `schedule` query types from `platejs`, `platejs/diagnostics`, `platejs/calc`, and `platejs/workspace/query`
+
+- [`31db6a0`](https://github.com/udecode/plate/commit/31db6a0b9fab55b976145ac2aa99e74a1bf61ad6) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export `platejs/spatial` mirroring `plitejs/spatial` by identity, and re-export `useSyncRemoteRecordSelectionIds` / `useSyncRemoteRecordSelection` from `platejs/sync/react`.
+  - Migrate `platejs/board/react` spatial indexing and move/resize snapping onto `platejs/spatial` and remove the `rbush` dependency.
+
+- [`c1aed33`](https://github.com/udecode/plate/commit/c1aed33cb182a226d4ddecd31e09881bb207f78d) by [@zbeyens](https://github.com/zbeyens) – Add `virtualized` prop (`boolean | EditorVirtualizationOptions`) to `EditorContent` and remove `VirtualizedEditorContent`.
+
+  **Migration:** Replace `<VirtualizedEditorContent estimatedBlockSize={40} overscan={2} />` from `platejs/react/virtualized` with `<EditorContent virtualized={{ estimatedBlockSize: 40, overscan: 2 }} />` from `platejs/react`. 2D grid windowing (`useGridWindow`, `GridWindowMap`, `useSparseHeightMapViewport`) remains on `platejs/react/virtualized`.
+
+- [`3c797e0`](https://github.com/udecode/plate/commit/3c797e0b7d96faf75aa0483e024bba62eaa2d0db) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix board clipboard shortcuts inside Shadow DOM and modal dialogs, skip arming the transient clipboard bridge on read-only or locked operations, and recover board keyboard input immediately when no clipboard event follows
+  - Fix board Escape handling inside modal dialogs, multi-board clipboard fallback, and cross-realm iframe camera and toolbar guards
+
+- [`6bcdfc8`](https://github.com/udecode/plate/commit/6bcdfc8d9ac6880779da77dcaf506772c90a98a3) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `BaseTablePlugin`, `InputRulesPlugin`, and plain-text paste target checks to handle `MultiRangeSelection` and empty single-cell `GridCellSelection` targets cleanly.
+
+- [`e62440f`](https://github.com/udecode/plate/commit/e62440fb393b151160de3f01010b9755469bab2c) by [@zbeyens](https://github.com/zbeyens) – Add reactive per-block `config.extensions` support to `createCodeMirrorAdapter` so per-block options such as line wrap reconfigure in place without remounting CodeMirror
+
+- [`2cca4db`](https://github.com/udecode/plate/commit/2cca4dbe9a762b9425e6761f4684cd92aeb6471b) by [@zbeyens](https://github.com/zbeyens) – Add declarative `render.domSpec`, `Component.domSpec`, and `wrapNodeChildren.domSpec` contracts across BlockFlow, React fallback, and `EditorStatic`, remove runtime component source sniffing, and emit heading, script, and list DOM specs natively.
+
+- [`840588e`](https://github.com/udecode/plate/commit/840588effb8bb828e4f298d1c5e51025c1a8e750) by [@zbeyens](https://github.com/zbeyens) – Re-export flow pagination, page-bottom footnote/float slots, `LayoutIntrospector`, `convergePageLayout`, `usePageOfBlock`, `useRunningMarker`, `useLayoutIntrospector`, and `createPaginationLineBreakDecorations` from `platejs/pagination` and `platejs/pagination/react`, and forward `flow`, `budget`, `renderFootnotes`, and `renderFloat` on `PaginationContent`.
+
+- [`3dcee39`](https://github.com/udecode/plate/commit/3dcee398db20a062baf2cc8788937e57bc799243) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Remove `LIST_PRESETS`, `ListPreset`, `ListPresetId`, `LIST_STYLE_SCHEMES`, `createListLevels`, and `formatListOrdinal` from `platejs`; keep `ListLevel`, `ListLevels`, `ListStyleScheme`, `ListMarker`, `defaultLevelStyles`, `read.marker`, `read.ordinal`, and `set({ levels })`. **Migration:** Pass plain `ListStyleScheme` objects to `defaultLevelStyles`, plain `ListLevels` records to `list.update.set({ levels })`, and read formatted labels from `list.read.marker(...)`. Copy preset definitions into your toolbar UI if needed.
+  - Fix live and detached compound list marker updates when ancestors are deleted, restyled, reconfigured, or separated by intervening items, and refresh DOM markers when `defaultLevelStyles` changes.
+  - Scope `list.update.set({ levels })` to matching `(listId, listType)` runs, clear stale `listLevels` on cross-kind conversions, rebase `%N` compound labels on paste, and preserve explicit list styles across HTML, Markdown, and DOCX codecs.
+  - Fix `BaseIndentPlugin` list-family detection, named-root cleanup, lock checks, and stranded paragraph-indent resets.
+
+- [`3e585b5`](https://github.com/udecode/plate/commit/3e585b5770d0045b8c4deaee0419f9a60869e03a) by [@zbeyens](https://github.com/zbeyens) – Mirror `platejs/outline` 1:1 from `plitejs/outline`, re-export `revealTarget` and `revealEditorTarget`, and register `BaseDetailsPlugin` on `revealTarget` so generic `editor.api.dom.reveal` and `revealSearchMatch` unfold collapsed details blocks automatically.
+
+- [`d3ae200`](https://github.com/udecode/plate/commit/d3ae200219ea6a26cbbb31f52c08404966b917b1) by [@zbeyens](https://github.com/zbeyens) – Mirror `platejs/sync/mesh` for P2P Negentropy V1 RBSR mesh sync over WebRTC, LAN, and BLE, plus multi-region `SyncServer` room federation (`createRoomFederationPeer`, `SyncServer.applyFederated`, `SyncServer.applyFederatedErasure`).
+
+- [`a0e806d`](https://github.com/udecode/plate/commit/a0e806d48f002ded2777a432f3d4c4e5daec7d41) by [@zbeyens](https://github.com/zbeyens) – Render page-bottom footnotes in Paged mode via `footnotePageFlowIndex`, `createPageFootnotesLens`, and `PagedFootnotesBand` without changing the stored footnote schema, and emit CSS `@footnote` and Typst `#footnote[...]` in `compilePageChromePrintHtml` and `compilePageChromeToTypst`.
+
+- [`b2e1556`](https://github.com/udecode/plate/commit/b2e15561794cfef97f7e766d4a5fa71dac0b872d) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add paragraph tab stops: `IndentPlugin` stores sorted, deduplicated `tabStops` (`{ alignment: 'left' | 'center' | 'right', positionPx }`) through `tx.plugin(IndentPlugin).setTabStops(stops)`, and exports `normalizeParagraphTabStops`
+  - Export and import paragraph tab stops as Word `w:tabs`
+  - Add `lineNumbers` and `watermark` options to `exportDocx`, written as Word line numbering and a header watermark
+  - Return imported Word line numbering and watermarks as `pageChrome` on `importDocx` results
+
+- [`69a1b13`](https://github.com/udecode/plate/commit/69a1b13d754f6bd94951fe43ccf4029c54671530) by [@zbeyens](https://github.com/zbeyens) – Mirror `plitejs/template` 1:1 from `platejs/template` and route shared template path validation and condition evaluation through `plitejs/template`.
+
+- [`2449c38`](https://github.com/udecode/plate/commit/2449c380ea63e67e053fe784d84f12c2a3f7af1e) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `platejs/search` mirroring `plitejs/search` (`compileSearchQuery`, `createSearchCursor`, `matchNodes`, `createSearchController`, `createSearchDecorationSource`, `revealSearchMatch`) and delegate `BaseFindPlugin` onto it
+  - Re-export workspace streaming search, atomic multi-document replace, and hybrid vector RRF APIs from `platejs/workspace` and `platejs/workspace/query`
+
+- [`9b58160`](https://github.com/udecode/plate/commit/9b58160b47d392199912de6a650a4ddc4a7d9297) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `useTableControls` column width measurement when a table without a `<colgroup>` starts with a full-width merged banner row
+  - Fix `useTableControls` column resize and reorder indicator alignment inside padded table wrappers in LTR and RTL
+
+- [`f3f9e23`](https://github.com/udecode/plate/commit/f3f9e23bc35f56bbf51568318ce96b50dcfecf0b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Re-export monotonic sensitivity lattices, `propagateTaint`, `createSensitivityLens`, WORM legal hold records, v2 DEK `cryptoShred`, `ErasureCertificate`, and `EDiscoveryManifest` verification across `platejs`, `platejs/sync/local`, `platejs/sync/server`, `platejs/calc`, `platejs/interchange`, `platejs/workspace`, `platejs/workspace/query`, and `platejs/workspace/blobs`
+
+- [`4c5f036`](https://github.com/udecode/plate/commit/4c5f0366dba280e78d283abc44a11781edf5cf83) by [@zbeyens](https://github.com/zbeyens) – Append and focus an empty plain paragraph when clicking below the last block with `TrailingBlockPlugin` installed, reusing an existing trailing empty plain paragraph without mutating in read-only mode or after marquee drags.
+
+- [`2314691`](https://github.com/udecode/plate/commit/23146917f226a8228d8d2bb8e644d1ef434c0615) by [@zbeyens](https://github.com/zbeyens) – Add `platejs/worker` subpath mirroring `plitejs/worker` for worker-hosted editors and headless remote delta transport.
+
+- [`2e27962`](https://github.com/udecode/plate/commit/2e27962a5137da40069853d99d0fb6c38a94eba1) by [@zbeyens](https://github.com/zbeyens) – Re-export `readTransclusionPortal`, `mergeTransclusionHosts`, `stampTransclusionSliceOrigin`, and `normalizeTransclusionPasteSlice` from `platejs/workspace`, and ignore self-origin synced block `docUrl`s in `extractPlateDocProjection`.
+
 ## 54.0.0-beta.36
 
 ### Patch Changes

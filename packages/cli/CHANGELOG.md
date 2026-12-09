@@ -1,5 +1,13 @@
 # @platejs/cli
 
+## 54.0.0-beta.37
+
+### Patch Changes
+
+- [`2da4ae2`](https://github.com/udecode/plate/commit/2da4ae295deec281ac5300c9414f725676a17c4d) by [@zbeyens](https://github.com/zbeyens) – Report manual migration diagnostics in `plate codemod plite-to-plate` for `plitejs/react` `EditorDOMSpec` imports and `<EditorContent domSpec>` props, directing callers to Plate plugin `domSpec` contracts.
+
+- [`c1aed33`](https://github.com/udecode/plate/commit/c1aed33cb182a226d4ddecd31e09881bb207f78d) by [@zbeyens](https://github.com/zbeyens) – Report a migration diagnostic in `plate codemod plite-to-plate` for removed `VirtualizedEditable` and `VirtualizedEditorContent` imports, directing callers to `<EditorContent virtualized />`.
+
 ## 54.0.0-beta.36
 
 ## 54.0.0-beta.35

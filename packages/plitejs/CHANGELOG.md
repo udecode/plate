@@ -1,5 +1,138 @@
 # plite
 
+## 54.0.0-beta.37
+
+### Patch Changes
+
+- [`9385cfd`](https://github.com/udecode/plate/commit/9385cfd21b564481e2c9493a7d5f5d2f94d187e7) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Collapse cross-editor non-void block drop selection inside the single transfer commit (`onDropResult` now observes the landed caret while `outcome.at` stays the landed `NodeSelection`), consolidate `drag-session` document state into one record, and unify Editable `onDragEnter`/`onDragLeave` under `useRuntimeDragEvents`.
+  - Fix `checkTransfer` hover parity for schema-`readOnly` and void targets (preserving authored Suggesting-mode struck-content redirects) and include root scroll and border offsets in `Editable` drop-cursor positioning.
+  - Remove dead/internal and redundant context exports from `platejs/dnd` (`readBlockSnippet`, `countBlocksText`) and `platejs/dnd/react` (`useDndGutterPosition`, `useDndBlockHover`, `writeDndGutterTop`, `DndTableSelectionProvider`, `useDndTableCellSelection`, `attachDragImage`, `readVisibleEditorRect`, `clearExternalDrop`).
+
+- [`843b37b`](https://github.com/udecode/plate/commit/843b37b7ba2e0f6fd6a274a3b591cfd9903de2ee) by [@zbeyens](https://github.com/zbeyens) – Add multi-author conflict resolution (`read.authored.conflicts`, `onConflict`, `dropped`, verified `blocked` options, and standing Editing moves) to `plitejs/authored` and 3-way `ConflictHunk` projections plus `rebaseChangeRequestBranch` (`conflictHunkOf`, `conflictHunksOf`, `mergeRegionText`) to `plitejs/diff`.
+
+- [`1198343`](https://github.com/udecode/plate/commit/1198343363af4085b04ac98cc265ab9ae0be8f3b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add optional `clear` flag to `DecorationRefresh` to clear a decoration source without rereading nodes
+  - Release editor focus before unmount to prevent detached root retention
+
+- [`b1eaf2e`](https://github.com/udecode/plate/commit/b1eaf2e722e1aeb2cb74de9907e4980422b9ae3a) by [@felixfeng33](https://github.com/felixfeng33) – Fix block drag drop-indicator flicker across padded containers, preserve live typography and remove outer margins on drag previews, and prevent default copy-cursor flashes on `dragenter`
+
+- [`6f90bfe`](https://github.com/udecode/plate/commit/6f90bfe1106c1f13a09c9b6114060e650bd759ce) by [@zbeyens](https://github.com/zbeyens) – Add deterministic outbox retry backoff, dead-letter quarantine (`nackOutbox`, `replayDeadLetter`, `discardDeadLetter`, `nextOutboxDeadline`, `computeOutboxBackoffMs`, `outboxIntentStatus`), named-root structural reference identity across commits and V4 transforms, and neutral two-way federated sync mounts (`defineFieldOwnershipLedger`, echo-guard reconciler, `createExternalMountTrigger`, `applyExternalMountInbound`, `deliverExternalMountOutbox`) across `plitejs`, `plitejs/sync/server`, `plitejs/sync/cloudflare`, `plitejs/sync/postgres`, and `plitejs/workspace`.
+
+  **Migration:**
+
+  - Rename `OutboxIntent.attempts` to `OutboxIntent.attemptCount`.
+  - Replace `SyncOutboxListOptions.includeAcked` with explicit `statuses?: readonly OutboxIntentStatus[]` (defaulting to live non-acked, non-dead-letter statuses).
+  - Custom `SyncStorage` implementations must implement `nackOutbox`, `replayDeadLetter`, `discardDeadLetter`, and `nextOutboxDeadline`.
+
+- [`e953273`](https://github.com/udecode/plate/commit/e9532737fa185aac979b8bec8210f5f25e32e4db) by [@zbeyens](https://github.com/zbeyens) – Fix text leaves disappearing after cross-block selection edits and undo when mixed formatted and plain blocks share a decoration batch.
+
+- [`8a724d7`](https://github.com/udecode/plate/commit/8a724d70f69c3f9025bd7900d3c932134c846b0b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `PaginationSurface` and chrome-band font invalidation on WebKit by subscribing to `FontFaceSet` `loading` and `ready` cycles alongside `loadingdone` without double-clearing cached measurements.
+  - Fix virtualized incremental pagination change detection on in-place same-length edits and resolve multi-section table probe heights against each table's own section geometry.
+  - Fix ordinary mounted tables inside virtualized multi-column `PaginationSurface` views to span all columns consistently with non-virtualized pagination.
+  - Re-export `DEFAULT_PAGE_SETTINGS`, `definePageSettingsIndex`, and section-settings types from `plitejs/pagination/react`, and add `@media print` reset rules for `[data-page-fit-sizer]` and `[data-page-fit-content]`.
+
+- [`8e5dcd3`](https://github.com/udecode/plate/commit/8e5dcd322d552cba2d813f5b7f950931baeeecd1) by [@zbeyens](https://github.com/zbeyens) – Add CRDT-safe declarative record constraints (`unique`, `foreignKey` with `cascade`/`restrict`/`set-null`, `check`), O(degree) reverse indexes (`read.records.referencing`, `read.records.violations`), `DiagnosticRecordTarget` and `createRecordConstraintsAnalyzer` in `plitejs/diagnostics`, `computeCriticalPath` in `plitejs/calc`, and multi-key `groupBy` / `ROLLUP` / `CUBE` / `GROUPING SETS`, 2D `pivot`, Kanban `groupedTopK`, AVL `interval`, and Gantt `schedule` IVM stages in `plitejs/workspace/query`
+
+  **Migration:**
+
+  - Pass `groupBy` as a string array (`groupBy: ['data.status']`) to `aggregateRecords` and `watch({ aggregate })`, and read `group.groupKeys`, `group.groupingMask`, `group.missingMask`, and `group.key` instead of `group.groupKey`.
+  - Pass a subscription exposing `{ data: readonly TRow[] | undefined; status?: string }` (satisfied directly by `WorkspaceLiveQuery`) to `connectWorkspaceQueryCalc` instead of `{ rows }`.
+
+- [`96435a4`](https://github.com/udecode/plate/commit/96435a42ad957cfbd5c1a3f3a2b0d42076016e2b) by [@zbeyens](https://github.com/zbeyens) – Fix `SyncServer` reconciling connected peers and clearing stale server presence leases across uncertain storage writes, epoch resets, replica-diverged `hello` or cold grant reloads, and concurrent write conflicts
+
+- [`c1aed33`](https://github.com/udecode/plate/commit/c1aed33cb182a226d4ddecd31e09881bb207f78d) by [@zbeyens](https://github.com/zbeyens) – Add `virtualized` prop (`boolean | EditorVirtualizationOptions`) to `EditorContent` with threshold activation, hysteresis, and in-flow gap spacers, and remove `VirtualizedEditorContent`.
+
+  **Migration:** Replace `<VirtualizedEditorContent estimatedBlockSize={40} overscan={2} />` from `plitejs/react/virtualized` with `<EditorContent virtualized={{ estimatedBlockSize: 40, overscan: 2 }} />` from `plitejs/react`. 2D grid windowing (`useGridWindow`, `GridWindowMap`, `useSparseHeightMapViewport`) remains on `plitejs/react/virtualized`.
+
+- [`d1639b5`](https://github.com/udecode/plate/commit/d1639b58b5ceeb4ed9ff03bb418b08c3f219d245) by [@sin6626](https://github.com/sin6626) – Fit pasted block interiors and mixed inline runs when replacing block-selected blocks so rich HTML pastes no longer fall back to plain text.
+
+- [`0e67318`](https://github.com/udecode/plate/commit/0e67318c4565815b22187197f8ece59631e2e2e4) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Export `DocumentChangeJson` from `plitejs` root alongside `DocumentChange`
+  - Fix v4 delta inversion, record-delta composition, mixed scalar/set text OT, and `RecordCrdt` same-commit ordering and counter/set materialization
+  - Fix `editor.branch()` grid canonicalization, `delete_root` conflict resolution, non-saturated counter merging, and re-entrant observer write rebasing
+  - Fix `DocumentChange.fromJSON(change.toJSON()).invert(base)` step-order parity, `ChangeDraft` checkpoint boundaries, and pure `patch_record` rebase indexing
+
+- [`e276efb`](https://github.com/udecode/plate/commit/e276efb9e23880d8eed0089973b6c18e686d25b2) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Keep React element wrappers mounted when external store updates wrap an editor block while a floating menu closes or a descendant layout effect reconciles text.
+
+- [`34b59e5`](https://github.com/udecode/plate/commit/34b59e50363e9fd65ec47bfcc0b33ae7e2b6cd44) by [@zbeyens](https://github.com/zbeyens) – Clear updated DOM node bindings on unmount so unmounted editors can be garbage-collected.
+
+- [`6bcdfc8`](https://github.com/udecode/plate/commit/6bcdfc8d9ac6880779da77dcaf506772c90a98a3) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Support all four `EditorSelection` arms (`TextSelection`, `NodeSelection`, `MultiRangeSelection`, and `GridCellSelection`) across `state.slice.get`, `tx.slice.delete`, `tx.slice.replace`, `editor.read.slice.fit`, `editor.update.slice.replace`, lens clipboard translation, and `editor.api.dom.clipboard.cut`.
+  - Pre-validate cut deletion before writing to the system clipboard in `editor.api.dom.clipboard.cut` and enforce atomic read-only guards across `GridCellSelection` and `MultiRangeSelection` deletes.
+
+- [`79e7e3f`](https://github.com/udecode/plate/commit/79e7e3f95f2287e7ffacf3383169a1e501e6bfe8) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/context` for incremental `#2`-cached structural AST chunking, token-budgeted document packing, and model-agnostic `StructuralPatchSet` execution, plus `plitejs/workspace` Personalized PageRank context packing, multi-document structural patching, and causal-frontier named checkpoints.
+
+- [`2cca4db`](https://github.com/udecode/plate/commit/2cca4dbe9a762b9425e6761f4684cd92aeb6471b) by [@zbeyens](https://github.com/zbeyens) – Add declarative `domSpec` rendering (`DOMElementSpec`, `DOMLeafSpec`, `DOMLeafTagSpec`, `DOMWrapperSpec`, `DOMSpecAttributeValue`, and `<EditorContent domSpec>`), remove runtime component source sniffing, and keep imperative root commits aligned with DOM integrity checks.
+
+- [`7d6f418`](https://github.com/udecode/plate/commit/7d6f418507eab56881769e26e32b25ba9c78cc02) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix named-root scoping across mark, break, exit-break, and slice-delete commands
+  - Fix `MultiRangeSelection` handling for `deleteSlice`, `insertText`, `insertBreak`, `insertSoftBreak`, `toggleMark`, and `transposeCharacter`
+  - Refuse range deletions inside read-only grid cells and explicit `Path` text inserts targeting read-only blocks
+  - Land `NodeSelection` instead of an inner text caret when deleting a void-default container's last child, and recover a sibling caret when emptying a `min: 0` container
+  - Preserve `split: 'preserve'` text properties when splitting at offset 0
+
+- [`e62440f`](https://github.com/udecode/plate/commit/e62440fb393b151160de3f01010b9755469bab2c) by [@zbeyens](https://github.com/zbeyens) – Fix external text view focus continuity, Shadow DOM containment, yielded-key blur preservation, named-root `deleteOut`, and read-only owner-root invalidation
+
+- [`840588e`](https://github.com/udecode/plate/commit/840588effb8bb828e4f298d1c5e51025c1a8e750) by [@zbeyens](https://github.com/zbeyens) – Add per-page footnote and float insertion budgets, line-level paragraph fragmentation with `widows`/`orphans` and `DistributionSnapshot` sticky-chain rollback, and bounded fixed-point `LayoutIntrospector` (`MAX_LAYOUT_INTROSPECTION_ITERS = 5`) with reactive `usePageOfBlock`, `useRunningMarker`, `useLayoutIntrospector`, and `createPaginationLineBreakDecorations` in `plitejs/pagination` and `plitejs/pagination/react`.
+
+- [`d59f472`](https://github.com/udecode/plate/commit/d59f47240ed5b475a88f76ffdc9a20e7ebb30729) by [@zbeyens](https://github.com/zbeyens) – Remove `data-editor-path` from live rendered DOM nodes and `RenderElementProps['attributes']` / `RenderTextProps['attributes']`; live DOM bindings now identify mounted nodes by `data-editor-node-key` alone.
+
+  **Migration:** Resolve live node paths from `data-editor-node-key` via `editor.read((state) => state.nodes.get(nodeKey)?.[1])` or look up mounted nodes by key via `editor.key(path)`. `<EditorStatic>` continues to emit `data-editor-path`.
+
+- [`3e585b5`](https://github.com/udecode/plate/commit/3e585b5770d0045b8c4deaee0419f9a60869e03a) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/outline` folding and hoisting primitives, folded-interval masking in `HeightMap`, unified `EditorLens` `blocks.hoist`, headless `revealTarget` contributions, `editor.api.dom.reveal`, and automatic unfold in `revealSearchMatch`.
+
+  **Migration:** Replace `defineLens({ blocks: { subtree: 'id' } })` with `defineLens({ blocks: { hoist: 'id' } })` (or `{ id, mode: 'container' | 'section' | 'auto', range, protectAnchor }`).
+
+- [`d3ae200`](https://github.com/udecode/plate/commit/d3ae200219ea6a26cbbb31f52c08404966b917b1) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/sync/mesh` for pure-TS Negentropy V1 RBSR, Willow metadata-before-payload P2P sync over `MeshTransport` (WebRTC, LAN, BLE), and multi-region `SyncServer` room federation (`createRoomFederationPeer`, `SyncServer.applyFederated`, `SyncServer.applyFederatedErasure`). Fix live cutoff-revocation checks in `verifyCapabilityInvocation` and `CapabilityAuthorizer.isGrantRevoked`, and fix record deletion diffing back to recordless snapshots in `documentChangeBetween`.
+
+- [`a0e806d`](https://github.com/udecode/plate/commit/a0e806d48f002ded2777a432f3d4c4e5daec7d41) by [@zbeyens](https://github.com/zbeyens) – Reserve page-bottom footnote height during split-table row breaks and preserve projected page-bottom footnote bands in `@media print`.
+
+- [`955dcf8`](https://github.com/udecode/plate/commit/955dcf8b29eedd98118788669b4faa5589f79986) by [@zbeyens](https://github.com/zbeyens) – Keep an enclosing editor's inactive selection highlight visible when a secondary editor inside `[data-editor-keep-selection-visible]` blurs within that container.
+
+- [`69a1b13`](https://github.com/udecode/plate/commit/69a1b13d754f6bd94951fe43ccf4029c54671530) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/template` reactive template, variable, conditional/repeat projection, copy-on-override clause library transclusion, deterministic `idSeed` instantiation/mail-merge, and `#34` HTML / OOXML `w:sdt` descriptor codecs, plus optional `copyPolicy` and `coverageReason` on `BlockReplaceDecoration`.
+
+- [`fa280e2`](https://github.com/udecode/plate/commit/fa280e20c91b65e33af113180ced8a6ec6fa4ae2) by [@zbeyens](https://github.com/zbeyens) – Fix duplicate stale DOM nodes when a React-rendered node remounts inside a native editor block.
+
+- [`c123798`](https://github.com/udecode/plate/commit/c1237988226b0da22d99e9b9146be3f8aeffa31c) by [@zbeyens](https://github.com/zbeyens) – Fix lens dry-run draft isolation, correction surface sealing, authored-preview persisted selection reads, text-mask `tx.selection.setPoint` and inline path mapping, 4-arm selection carry across `tx.roots.fork`, and Shadow DOM root-interaction traversal.
+
+- [`2fad826`](https://github.com/udecode/plate/commit/2fad826e70c79e9a384dc77bebac8ce229817062) by [@zbeyens](https://github.com/zbeyens) – Skip redundant prefix bisection in `shrinkCounterexample` when `stepIndex` already pins the trace end
+
+- [`3bbcbe2`](https://github.com/udecode/plate/commit/3bbcbe221d1d8a6e7592de06517251019c9c3707) by [@zbeyens](https://github.com/zbeyens) – Prevent an unfocused read-only `EditorContent` from overwriting a new native selection with a deferred selection export from a focused sibling view's edit
+
+- [`31db6a0`](https://github.com/udecode/plate/commit/31db6a0b9fab55b976145ac2aa99e74a1bf61ad6) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `plitejs/spatial` with persistent pure-TS `createSpatialTree` (OMT bulk-load, `O(log N)` updates, viewport/point/segment/marquee/lasso queries), `#2`-driven `defineSpatialIndex`, typed CRDT `defineBindingSet` / `createBindingPlugin` / `readBindingsFrom` / `readBindingsTo`, zoom-aware `snapBoundsMove` / `snapBoundsResize` / `snapPointToOutlines`, and `#2`-cached orthogonal `routeOrthogonalConnector` / `defineConnectorRouteIndex`.
+  - Add `RecordSelection` (`kind: 'record'`) as a built-in `EditorSelection` arm (`SelectionApi.records`, `SelectionApi.isRecord`) with `SelectionBookmark` mapping, history undo/redo restoration, `#4` lens projection and write confinement, and derived `#19` sync presence (`remoteRecordSelection*`, `useSyncRemoteRecordSelection*`).
+
+  **Migration:** Exhaustive switches on `EditorSelection` now include `kind: 'record'`. Handle `SelectionApi.isRecord(selection)` where only text, node, multi-range, or grid selections apply.
+
+- [`2449c38`](https://github.com/udecode/plate/commit/2449c380ea63e67e053fe784d84f12c2a3f7af1e) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `plitejs/search` with streaming block search cursors (`compileSearchQuery`, `createSearchCursor`), pure-TS structural AST pattern matching (`matchNodes`), incremental multi-root `createSearchController`, and virtualized highlight/reveal helpers (`createSearchDecorationSource`, `revealSearchMatch`)
+  - Add lens-confined workspace search and atomic multi-document replace (`createSkeletonSearchCursor`, `searchWorkspace`, `createWorkspaceSearchMultiBuffer`, `replaceInWorkspace`, `SearchRevisionMismatchError`) in `plitejs/workspace`
+  - Add pluggable `VectorIndexAdapter`, `fuseReciprocalRank`, and `WorkspaceQueryStore.hybridSearchDocs` (with `status().vectorReady`, Worker RPC, and multi-tab coordination) in `plitejs/workspace/query`
+
+- [`f3f9e23`](https://github.com/udecode/plate/commit/f3f9e23bc35f56bbf51568318ce96b50dcfecf0b) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add monotonic sensitivity-label lattice (`defineSensitivityLattice`, `DEFAULT_SENSITIVITY_LATTICE`, `joinSensitivity`, `dominatesSensitivity`, `readDocumentSensitivity`), O(V+E) Tarjan SCC taint propagation (`propagateTaint`), sensitivity lenses (`createSensitivityLens` with `blocks.admitWrite`), and transitive sensitivity propagation across `plitejs/calc`, `plitejs/interchange`, `plitejs/workspace` (`CloudSafe`), and `plitejs/workspace/query` (SQL, FTS5, and IVM)
+  - Add `CapabilityToken` and `SyncGrant.scope` clearance attenuation, Ed25519-signed WORM `LegalHold` vetoes across `LocalOplog`, `SyncServer` (Memory, Cloudflare DO SQLite, PostgreSQL), `BlindRelay`, and `BlobStore`, NIST SP 800-88 Rev. 2 v2 shreddable DEK `cryptoShred` with `ErasureCertificate` and `ShreddedEntryHeader` preservation, and offline-verifiable `EDiscoveryManifest` / `ComplianceLedger` exports
+
+- [`36f0919`](https://github.com/udecode/plate/commit/36f0919189b4fc70607b12a924fe7d5a0763edf6) by [@zbeyens](https://github.com/zbeyens) – Add `TextApi.segments` for splitting text against decoration and boundary ranges and align empty-block native DOM line breaks with React rendering.
+
+- [`2314691`](https://github.com/udecode/plate/commit/23146917f226a8228d8d2bb8e644d1ef434c0615) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/worker` for offloading authoritative editor state, reactive indexes, calc graphs, and diagnostics onto Web Workers, SharedWorkers, Node worker threads, or JSON bridges with an optimistic local-echo client.
+
+- [`2e27962`](https://github.com/udecode/plate/commit/2e27962a5137da40069853d99d0fb6c38a94eba1) by [@zbeyens](https://github.com/zbeyens) – Add `readTransclusionPortal`, `mergeTransclusionHosts`, `stampTransclusionSliceOrigin`, and `normalizeTransclusionPasteSlice` to `plitejs/workspace`, and enforce single-original host precedence in `createWorkspaceTransclusion`.
+
 ## 54.0.0-beta.36
 
 ### Patch Changes
