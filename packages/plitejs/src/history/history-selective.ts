@@ -9,7 +9,7 @@ import {
   deduplicateRestoredSteps,
   evaluateStepLiveness,
 } from '../causal/step-closure';
-import { canonicalJsonString } from '../core/canonical-digest';
+import { canonicalDocumentDigest } from '../core/canonical-digest';
 import {
   bindV4DocumentChange,
   createInternalDocumentChange,
@@ -36,7 +36,11 @@ import { applyV4Steps } from '../core/change/v4/apply';
 import { extractV4Between } from '../core/change/v4/extract';
 import { rebaseV4Changes } from '../core/change/v4/rebase';
 import type { V4Step } from '../core/change/v4/types';
-import { getRecordText, getValueRecords } from '../core/record-store';
+import {
+  deriveValue,
+  getRecordText,
+  getValueRecords,
+} from '../core/record-store';
 import { readNamedRootChildren } from '../internal/root-location';
 import type { Batch } from './history';
 import {
@@ -1196,6 +1200,35 @@ export const buildInitialSelectiveForwards = <V extends Value>(
   return forwards;
 };
 
+const restoreOmittedImmutableRecords = <V extends Value>(
+  base: EditorDocumentValue<V>,
+  after: EditorDocumentValue<V>,
+  rawRecords: ImmutableRecordOps,
+  appliedRecords: ImmutableRecordOps
+): EditorDocumentValue<V> => {
+  if (rawRecords.size === 0) return after;
+
+  const baseStore = getValueRecords(base);
+  const restoreOps = new Map<string, Map<string, string | null>>();
+
+  for (const [set, ops] of rawRecords) {
+    const keptSet = appliedRecords.get(set);
+
+    for (const [id] of ops) {
+      if (keptSet?.has(id)) continue;
+      let setOps = restoreOps.get(set);
+
+      if (!setOps) {
+        setOps = new Map();
+        restoreOps.set(set, setOps);
+      }
+      setOps.set(id, getRecordText(baseStore, set, id) ?? null);
+    }
+  }
+
+  return restoreOps.size > 0 ? deriveValue(after, {}, restoreOps) : after;
+};
+
 /**
  * Cancels a reverted entry at `matchedIndex` out of the forward chain using an
  * OT diamond across `matchedIndex - 1 .. 0` and any `extraForwards`, keeping
@@ -1208,17 +1241,32 @@ export const cancelSelectiveForwardDiamond = <V extends Value>(
   matchedIndex: number,
   entry: SelectiveEntryLike<V>,
   expectedSimDoc: EditorDocumentValue<V>,
-  isSetValued: DocumentSetPropertyResolver
+  isSetValued: DocumentSetPropertyResolver,
+  keptEntryChange: DocumentChange = entry.batch.change,
+  appliedRecords: ImmutableRecordOps = getInternalDocumentChangeRecords(
+    keptEntryChange
+  )
 ): boolean => {
   const initialCancelSteps = stepsOfChange(
     entry.base,
-    entry.batch.change,
+    keptEntryChange,
     isSetValued
   );
 
   if (initialCancelSteps === null) return false;
 
-  let cancelAfter: EditorDocumentValue<V> = entry.replay.record().after;
+  const baseAfter =
+    keptEntryChange === entry.batch.change
+      ? entry.replay.record().after
+      : keptEntryChange.empty
+        ? entry.base
+        : keptEntryChange.apply(entry.base);
+  let cancelAfter = restoreOmittedImmutableRecords(
+    entry.base,
+    baseAfter,
+    getInternalDocumentChangeRecords(keptEntryChange),
+    appliedRecords
+  );
   let cancelSteps: readonly V4Step[] = initialCancelSteps;
 
   const updatedForwards = new Map<number, SelectiveForwardStep<V>>();
@@ -1247,6 +1295,9 @@ export const cancelSelectiveForwardDiamond = <V extends Value>(
       } catch {
         return null;
       }
+    }
+    if (appliedRecords.size > 0) {
+      nextAfter = deriveValue(nextAfter, {}, appliedRecords);
     }
 
     const nextFwd: SelectiveForwardStep<V> = {
@@ -1280,7 +1331,8 @@ export const cancelSelectiveForwardDiamond = <V extends Value>(
   }
 
   if (
-    canonicalJsonString(cancelAfter) !== canonicalJsonString(expectedSimDoc)
+    canonicalDocumentDigest(cancelAfter) !==
+    canonicalDocumentDigest(expectedSimDoc)
   ) {
     return false;
   }

@@ -551,7 +551,9 @@ const readRevertRoots = (
               index,
               entry,
               nextSim,
-              schema.isSetValued
+              schema.isSetValued,
+              keptHistoryChange(owner, entry.batch.change),
+              getInternalDocumentChangeRecords(keptChange)
             );
 
           if (!diamondCancelled) {
@@ -3529,7 +3531,9 @@ const createHistoryPlugin = <
               index,
               entry,
               nextSimDoc,
-              schema.isSetValued
+              schema.isSetValued,
+              keptHistoryChange(editor, entry.batch.change),
+              getInternalDocumentChangeRecords(stepChange)
             );
 
           if (!stepChange.empty) {

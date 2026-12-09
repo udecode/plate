@@ -761,6 +761,126 @@ const checkOverlappingDeletesAndScopedHistory = () => {
       !scoped.read.history.hasUndo({ authors: ['alice'] }),
     `blocked=${blocked.status}, skipped=${skipped.status}`
   );
+
+  const RevertRecordsPlugin = definePlugin('formal:revert-records', {
+    schema: {
+      records: {
+        notes: {},
+        retained: { history: 'retain' },
+      },
+    },
+  });
+  let revertVerified = 0;
+
+  fc.assert(
+    fc.property(
+      fc.array(
+        fc.record({
+          dir: fc.constantFrom('bksp', 'fwd', 'ins'),
+          humanEdit: fc.boolean(),
+          newBatch: fc.boolean(),
+          putNote: fc.boolean(),
+        }),
+        { maxLength: 14, minLength: 6 }
+      ),
+      (actions) => {
+        const origTarget = 'Roll out the editor to everyone on Friday.';
+        const keepPrefixLen = 'Roll out the editor to everyone '.length;
+        const ed = createEditor({
+          initialValue: [
+            p('Ship to 100%.', { id: 'p0' }),
+            p(origTarget, { id: 'p1' }),
+            p('Human notes.', { id: 'p2' }),
+          ],
+          plugins: [BaseSchema, RevertRecordsPlugin, history()],
+        });
+
+        ed.update({ author: 'agent', origin: 'user' }, (tx) => {
+          tx.records.put('retained', 'r0', { kind: 'seed' });
+          tx.text.insert(' 5% first.', { at: { offset: 13, path: [0, 0] } });
+        });
+        ed.update({ history: 'skip', tags: ['collaboration'] }, (tx) => {
+          tx.records.put('retained', 'r1', { kind: 'accept' });
+        });
+
+        let expectedHuman = 'Human notes.';
+        let noteSeq = 0;
+
+        for (const [idx, act] of actions.entries()) {
+          const text = textOfDoc(ed.read.children()).split('\n')[1] ?? '';
+
+          if (act.dir === 'bksp' && text.length > keepPrefixLen) {
+            ed.update({ author: 'agent', origin: 'user' }, (tx) => {
+              if (act.newBatch) tx.history.newBatch();
+              if (act.putNote) {
+                noteSeq += 1;
+                tx.records.put('notes', `n-${noteSeq}`, { idx });
+              }
+              tx.text.delete({
+                at: {
+                  anchor: { offset: text.length - 1, path: [1, 0] },
+                  focus: { offset: text.length, path: [1, 0] },
+                },
+              });
+            });
+          } else if (act.dir === 'fwd' && text.length > keepPrefixLen) {
+            ed.update({ author: 'agent', origin: 'user' }, (tx) => {
+              if (act.newBatch) tx.history.newBatch();
+              tx.text.delete({
+                at: {
+                  anchor: { offset: keepPrefixLen, path: [1, 0] },
+                  focus: { offset: keepPrefixLen + 1, path: [1, 0] },
+                },
+              });
+            });
+          } else {
+            ed.update({ author: 'agent', origin: 'user' }, (tx) => {
+              if (act.newBatch) tx.history.newBatch();
+              tx.text.insert('x', {
+                at: { offset: text.length, path: [1, 0] },
+              });
+            });
+          }
+
+          if (act.humanEdit) {
+            const suffix = ` h${idx}`;
+
+            expectedHuman += suffix;
+            ed.update({ author: 'human', origin: 'user' }, (tx) => {
+              tx.history.newBatch();
+              tx.text.insert(suffix, {
+                at: {
+                  offset: (textOfDoc(ed.read.children()).split('\n')[2] ?? '')
+                    .length,
+                  path: [2, 0],
+                },
+              });
+            });
+          }
+        }
+
+        const rev = ed.api.history.revert(
+          { author: 'agent', kind: 'author' },
+          { revertAuthor: 'human', revertOrigin: 'history-revert' }
+        );
+
+        assert.equal(rev.status, 'applied');
+        const lines = textOfDoc(ed.read.children()).split('\n');
+
+        assert.equal(lines[0], 'Ship to 100%.');
+        assert.equal(lines[1], origTarget);
+        assert.equal(lines[2], expectedHuman);
+        assert.equal(ed.read.records.get('retained', 'r0')?.kind, 'seed');
+        assert.equal(ed.read.records.get('retained', 'r1')?.kind, 'accept');
+        for (let k = 1; k <= noteSeq; k += 1) {
+          assert.equal(ed.read.records.get('notes', `n-${k}`), undefined);
+        }
+        revertVerified += 1;
+      }
+    ),
+    { numRuns, seed }
+  );
+  assertReached('per-author-revert-with-records', revertVerified > 0);
 };
 
 const checkNodeKeyAndPrefixParity = () => {
