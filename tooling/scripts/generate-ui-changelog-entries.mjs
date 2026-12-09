@@ -9,31 +9,12 @@ import { pathToFileURL } from 'node:url';
 import { parse, parseExpression } from '@babel/parser';
 
 const DEFAULT_SOURCE = 'apps/www/src/registry/changelog/entries';
-const LEGACY_SOURCE = 'tooling/data/plate-ui-changelog.mdx';
 const DEFAULT_OUT_DIR = 'apps/www/src/registry/changelog';
 const DEFAULT_REGISTRY_ROOT = 'apps/www/src/registry';
-const DEFAULT_RELEASE_INDEX = 'apps/www/src/generated/release-index.json';
-const DEFAULT_CHANGESET_DIR = '.changeset';
-const GITHUB_REPO_URL = 'https://github.com/udecode/plate';
 const REGISTRY_CHANGELOG_PUBLIC_PATH = '/registry/changelog';
 export const AGGREGATE_ARTIFACT_NAMES = new Set([
   'components.json',
   'index.json',
-]);
-
-const MONTHS = new Map([
-  ['January', '01'],
-  ['February', '02'],
-  ['March', '03'],
-  ['April', '04'],
-  ['May', '05'],
-  ['June', '06'],
-  ['July', '07'],
-  ['August', '08'],
-  ['September', '09'],
-  ['October', '10'],
-  ['November', '11'],
-  ['December', '12'],
 ]);
 
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts']);
@@ -41,11 +22,8 @@ const BACKTICK_ID_PATTERN = /`([^`]+)`/g;
 const BOLD_MARKER_PATTERN = /\*\*/g;
 const COMPONENT_PATH_PATTERN = /[^a-z0-9-]/g;
 const CODE_IDENTIFIER_PATTERN = /^[a-z0-9_-]+$/i;
-const DATE_HEADING_PATTERN = /^([A-Za-z]+)\s+(\d{1,2})$/;
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const DETAIL_MARKER_PATTERN = /^-\s+/;
-const EMPTY_GIT_COMMIT_PATTERN = /^0+$/;
-const ENTRY_HEADING_PATTERN = /^###\s+(.+?)\s+#([\d.]+)\s*$/;
 const ENTRY_METADATA_PATTERN = /^<!--\s*entry:\s*(\{.*\})\s*-->\s*$/;
 const FRONTMATTER_PATTERN = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 const FRONTMATTER_NUMBER_PATTERN = /^-?\d+(?:\.\d+)?$/;
@@ -59,9 +37,6 @@ const INLINE_CODE_PATTERN = /`[^`]+`/g;
 const MIGRATION_NOTE_PATTERN =
   /^(set|use|register|map|rename|drop|remove|replace|move|export|import)\b/i;
 const MULTIPLE_DASHES_PATTERN = /-+/g;
-const PROVENANCE_COMMIT_PATTERN =
-  /^<!--\s*changelog:\s*commit=([a-f0-9]{40})\s*-->\s*$/i;
-const PR_URL_PATTERN = /\/pull\/(\d+)(?:\D|$)/;
 const REGEXP_SPECIAL_PATTERN = /[.*+?^${}()|[\]\\]/g;
 const REGISTRY_ID_PATTERN = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 const REGISTRY_CHANGELOG_ENTRY_ID_PATTERN = /^\d{4}-\d{2}-\d{2}-[a-z0-9-]+$/;
@@ -73,7 +48,6 @@ const REGISTRY_CHANGELOG_KIND_VALUES = new Set([
   'rename',
   'wiring',
 ]);
-const SECTION_HEADING_PATTERN = /^##\s+(.+?)\s+#(\d+)\s*$/;
 const SENTENCE_PATTERN = /[^.!?]+[.!?]?/g;
 const SPEC_OR_TEST_FILE_PATTERN = /[./](?:spec|test)\.[cm]?[tj]sx?$/;
 const STOP_WORDS = new Set([
@@ -102,25 +76,8 @@ const STOP_WORDS = new Set([
   'use',
   'with',
 ]);
-const TITLE_PREFIX_PATTERN =
-  /^(?:build|chore|docs|feat|fix|perf|refactor|test)(?:\([^)]+\))?:\s*/i;
-const TITLE_STOP_WORDS = new Set([
-  'a',
-  'an',
-  'and',
-  'as',
-  'for',
-  'in',
-  'of',
-  'or',
-  'the',
-  'to',
-  'with',
-]);
 const TOP_LEVEL_ITEM_MARKER_PATTERN = /^- /;
-const VERSION_PREFIX_PATTERN = /^v/;
 const WHITESPACE_PATTERN = /\s+/g;
-const YEAR_PATTERN = /\b(\d{4})\b/;
 const ITEM_SLUG_SUFFIX_WORDS = new Set([
   'base',
   'button',
@@ -172,10 +129,6 @@ function formatSourceId(row) {
   return `${row.date}-${release}-${formatEventSlug(row)}-${hash}`;
 }
 
-function formatChangeUnitId(changeUnit) {
-  return `${changeUnit.date}-${formatChangeUnitSlug(changeUnit)}`;
-}
-
 function formatEventSlug(row) {
   const itemTokens = getItemSlugTokens(row.items);
   const itemTokenSet = new Set(itemTokens);
@@ -192,19 +145,6 @@ function formatEventSlug(row) {
   return tokens.length > 0 ? tokens.join('-') : 'entry';
 }
 
-function formatChangeUnitSlug(changeUnit) {
-  if (changeUnit.title) {
-    const title = changeUnit.title.replace(TITLE_PREFIX_PATTERN, '');
-    const titleTokens = tokenizeSlug(title)
-      .filter((token) => !TITLE_STOP_WORDS.has(token))
-      .slice(0, 8);
-
-    if (titleTokens.length > 0) return titleTokens.join('-');
-  }
-
-  return formatEventSlug(changeUnit.rows[0]);
-}
-
 function formatEntryFileRowId({ date, items, summary }) {
   const row = {
     items,
@@ -217,23 +157,6 @@ function formatEntryFileRowId({ date, items, summary }) {
     .slice(0, 8);
 
   return `${date}-${formatEventSlug(row)}-${hash}`;
-}
-
-function formatDateOnly(value) {
-  return value?.slice(0, 10) ?? null;
-}
-
-function getPrNumberFromRelease(release) {
-  const url = release?.versionPackagePrUrl ?? release?.url;
-  const match = url?.match(PR_URL_PATTERN);
-
-  return match ? Number.parseInt(match[1], 10) : null;
-}
-
-function getProvenanceWarning(provenance) {
-  if (!provenance) return ['No git provenance found for source row.'];
-
-  return provenance.warnings ?? [];
 }
 
 function getDiagnosticCode(message) {
@@ -256,44 +179,6 @@ function getDiagnosticCode(message) {
   }
 
   return 'warning';
-}
-
-function getChangeUnitForRows(rows, provenanceBySourceId) {
-  const provenance = getPrimaryProvenance(rows, provenanceBySourceId);
-  const pr = provenance?.pr ?? null;
-  const commit = provenance?.commit ?? null;
-  const date = formatDateOnly(pr?.mergedAt) ?? commit?.date ?? rows[0].date;
-
-  return {
-    key: pr?.number
-      ? `pr:${pr.number}`
-      : commit?.oid
-        ? `commit:${commit.oid}`
-        : `source:${rows[0].sourceId}`,
-    commit,
-    date,
-    pr,
-    provenance,
-    rows,
-    title: pr?.title ?? commit?.subject ?? null,
-  };
-}
-
-function getChangeUnitKey(row, provenance) {
-  if (provenance?.pr?.number) return `pr:${provenance.pr.number}`;
-  if (provenance?.commit?.oid) return `commit:${provenance.commit.oid}`;
-
-  return `source:${row.sourceId}`;
-}
-
-function getPrimaryProvenance(rows, provenanceBySourceId) {
-  for (const row of rows) {
-    const provenance = provenanceBySourceId.get(row.sourceId);
-
-    if (provenance?.pr || provenance?.commit) return provenance;
-  }
-
-  return provenanceBySourceId.get(rows[0].sourceId) ?? null;
 }
 
 function getItemSlugTokens(items) {
@@ -350,14 +235,12 @@ function parseArgs(argv) {
     aggregates: false,
     check: false,
     date: null,
-    inferProvenance: true,
     items: null,
     kind: 'behavior',
     limit: null,
     newEntryId: null,
     outDir: DEFAULT_OUT_DIR,
     registryRoot: DEFAULT_REGISTRY_ROOT,
-    releaseIndex: DEFAULT_RELEASE_INDEX,
     source: DEFAULT_SOURCE,
     summary: null,
     write: false,
@@ -416,11 +299,6 @@ function parseArgs(argv) {
       continue;
     }
 
-    if (arg === '--no-provenance') {
-      args.inferProvenance = false;
-      continue;
-    }
-
     if (arg === '--limit') {
       args.limit = assertPositiveInteger(nextValue(), '--limit');
       continue;
@@ -438,11 +316,6 @@ function parseArgs(argv) {
 
     if (arg === '--registry-root') {
       args.registryRoot = nextValue();
-      continue;
-    }
-
-    if (arg === '--release-index') {
-      args.releaseIndex = nextValue();
       continue;
     }
 
@@ -506,46 +379,6 @@ export function validateArgs(args) {
     assertStringValue(args.summary, '--summary');
     assertStringValue(args.items, '--items');
   }
-}
-
-function parseDate(label, section) {
-  const match = label.match(DATE_HEADING_PATTERN);
-
-  if (!match) return null;
-
-  const month = MONTHS.get(match[1]);
-
-  if (!month || !section?.year) return null;
-
-  return `${section.year}-${month}-${match[2].padStart(2, '0')}`;
-}
-
-function parseEntryHeading(line, section) {
-  const match = line.match(ENTRY_HEADING_PATTERN);
-
-  if (!match) return null;
-
-  return {
-    date: parseDate(match[1], section),
-    entry: match[2],
-    label: `${match[1]} #${match[2]}`,
-    major: section?.major ?? null,
-    section: section?.label ?? null,
-  };
-}
-
-function parseSectionHeading(line) {
-  const match = line.match(SECTION_HEADING_PATTERN);
-
-  if (!match) return null;
-
-  const year = match[1].match(YEAR_PATTERN)?.[1] ?? null;
-
-  return {
-    label: `${match[1]} #${match[2]}`,
-    major: match[2],
-    year,
-  };
 }
 
 function parseItemLines(lines, release, row, line, provenanceCommit = null) {
@@ -831,12 +664,10 @@ function printUsage() {
   node tooling/scripts/generate-ui-changelog-entries.mjs --new <id> --summary "<summary>" --items <item-a,item-b> [--kind fix]
 
 Options:
-  --source <path>         MDX changelog entry directory, or legacy MDX changelog file. Defaults to ${DEFAULT_SOURCE}
+  --source <path>         MDX changelog entry directory. Defaults to ${DEFAULT_SOURCE}
   --out-dir <path>        JSON output directory. Defaults to ${DEFAULT_OUT_DIR}
   --registry-root <path>  Registry source root. Defaults to ${DEFAULT_REGISTRY_ROOT}
-  --release-index <path>  Release index JSON. Defaults to ${DEFAULT_RELEASE_INDEX}
-  --limit <n>             Limit source changelog rows.
-  --no-provenance         Skip git blame and GitHub PR lookup.
+  --limit <n>             Limit source changelog entries.
   --new <id>              Create a new registry changelog entry source file.
   --summary <text>        Summary for --new.
   --items <ids>           Comma-separated registry item ids for --new.
@@ -845,31 +676,6 @@ Options:
   --aggregates            Materialize gitignored index.json and components.json from tracked event JSON files.
   --check                 Verify tracked generated event JSON is current and materialize gitignored aggregates.
   --write                 Write files. Omit for a dry run.`);
-}
-
-function readJsonArray(filePath) {
-  if (!fs.existsSync(filePath)) return [];
-
-  const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-
-  if (!Array.isArray(parsed)) {
-    throw new Error(`${filePath} must contain a JSON array`);
-  }
-
-  return parsed;
-}
-
-function hasPendingChangeset(changesetDir = DEFAULT_CHANGESET_DIR) {
-  if (!fs.existsSync(changesetDir)) return false;
-
-  return fs
-    .readdirSync(changesetDir, { withFileTypes: true })
-    .some(
-      (entry) =>
-        entry.isFile() &&
-        entry.name.endsWith('.md') &&
-        entry.name !== 'README.md'
-    );
 }
 
 function readRegistryDefinitions(registryFiles) {
@@ -1003,54 +809,6 @@ function unique(values) {
   return [...new Set(values.filter(Boolean))];
 }
 
-function uniqueCommits(commits) {
-  const commitsByOid = new Map();
-
-  for (const commit of commits) {
-    commitsByOid.set(commit.oid, commit);
-  }
-
-  return [...commitsByOid.values()];
-}
-
-function toChangeMetadata(changeUnit, commits) {
-  const change = {
-    type: changeUnit.pr
-      ? 'pull_request'
-      : commits.length > 0
-        ? 'commit'
-        : 'source',
-    date: changeUnit.date,
-    commits: commits.map(toCommitMetadata),
-  };
-
-  if (changeUnit.pr) {
-    change.pullRequest = {
-      number: changeUnit.pr.number,
-      url: changeUnit.pr.url,
-      state: changeUnit.pr.state,
-      title: changeUnit.pr.title,
-    };
-
-    if (changeUnit.pr.mergedAt) {
-      change.pullRequest.mergedAt = changeUnit.pr.mergedAt;
-    }
-  }
-
-  return change;
-}
-
-function toCommitMetadata(commit) {
-  return {
-    sha: commit.oid,
-    shortSha: commit.shortOid,
-    url: `${GITHUB_REPO_URL}/commit/${commit.oid}`,
-    date: commit.date,
-    committedAt: commit.committedAt,
-    subject: commit.subject,
-  };
-}
-
 function toDiagnostics(messages) {
   return unique(messages).map((message) => ({
     severity: 'warning',
@@ -1093,59 +851,6 @@ function toLegacyReleaseMetadata(release) {
     entry: release.entry,
     section: release.section,
   };
-}
-
-function toReleaseState(
-  release,
-  changeUnit,
-  {
-    hasPendingChangeset: innerHasPendingChangeset,
-    isChangeAfterRelease,
-    isReleaseAncestor,
-    latestRelease,
-    previousRelease,
-  }
-) {
-  if (release) return release;
-
-  if (!hasReleaseProvenance(changeUnit)) {
-    return { status: 'unresolved' };
-  }
-
-  if (
-    latestRelease &&
-    isReleaseAncestor(changeUnit, latestRelease) &&
-    !(previousRelease && isReleaseAncestor(changeUnit, previousRelease))
-  ) {
-    return toReleaseMetadata(latestRelease, 'latest-release-no-changeset');
-  }
-
-  if (changeUnit.pr?.state && changeUnit.pr.state !== 'MERGED') {
-    return {
-      status: 'latest',
-      source: 'open-pull-request',
-    };
-  }
-
-  if (innerHasPendingChangeset) {
-    return {
-      status: 'latest',
-      source: 'pending-changeset',
-    };
-  }
-
-  if (latestRelease && isChangeAfterRelease(changeUnit, latestRelease)) {
-    return {
-      status: 'latest',
-      source: 'post-release-no-changeset',
-    };
-  }
-
-  return { status: 'unresolved' };
-}
-
-function hasReleaseProvenance(changeUnit) {
-  return Boolean(changeUnit.pr || changeUnit.commit?.oid);
 }
 
 export function buildRegistryChangelogIndexes(outputs) {
@@ -1243,92 +948,6 @@ export function materializeRegistryChangelogAggregatesFromDir(
     eventCount: outputs.length,
     writtenPaths: writeRegistryChangelogAggregates(outputs, outDir),
   };
-}
-
-export function buildRegistryChangelogEvents(
-  rows,
-  {
-    hasPendingChangeset: innerHasPendingChangeset2 = false,
-    isChangeAfterRelease = isChangeUnitAfterRelease,
-    isReleaseAncestor = isChangeUnitInRelease,
-    outDir = DEFAULT_OUT_DIR,
-    provenanceBySourceId = new Map(),
-    registryDefinitions = [],
-    registryFiles = [],
-    registryRoot = DEFAULT_REGISTRY_ROOT,
-    releases = [],
-    latestRelease = releases[0] ?? null,
-    previousRelease = releases[1] ?? null,
-    sourcePath = LEGACY_SOURCE,
-  } = {}
-) {
-  const groups = new Map();
-
-  for (const row of rows) {
-    if (!row.date || !row.release || row.items.length === 0) continue;
-
-    const sourceId = row.sourceId ?? formatSourceId(row);
-    const provenance = provenanceBySourceId.get(sourceId);
-    const key = getChangeUnitKey(row, provenance);
-    const groupRows = groups.get(key) ?? [];
-
-    groups.set(key, [...groupRows, row]);
-  }
-
-  return [...groups.values()].map((groupRows) => {
-    const changeUnit = getChangeUnitForRows(groupRows, provenanceBySourceId);
-    const eventId = formatChangeUnitId(changeUnit);
-    const { release, warnings: releaseWarnings } = resolveReleaseForChangeUnit(
-      changeUnit,
-      releases
-    );
-    const entries = groupRows.map((row) => buildRegistryChangelogEntry(row));
-    const commits = uniqueCommits(
-      groupRows
-        .map((row) => provenanceBySourceId.get(row.sourceId)?.commit)
-        .filter(Boolean)
-    );
-    const diagnostics = toDiagnostics([
-      ...releaseWarnings,
-      ...unique(
-        groupRows.flatMap((row) =>
-          getProvenanceWarning(provenanceBySourceId.get(row.sourceId))
-        )
-      ),
-    ]);
-    const event = {
-      schemaVersion: 1,
-      id: eventId,
-      status: 'draft',
-      source: {
-        kind: 'legacy-mdx',
-        path: sourcePath.replaceAll(path.sep, '/'),
-      },
-      change: toChangeMetadata(changeUnit, commits),
-      release: toReleaseState(release, changeUnit, {
-        hasPendingChangeset: innerHasPendingChangeset2,
-        isChangeAfterRelease,
-        isReleaseAncestor,
-        latestRelease,
-        previousRelease,
-      }),
-      kind: getChangeUnitKind(entries),
-      summary: changeUnit.title ?? entries[0].summary,
-      targets: buildRegistryChangelogTargets(groupRows, {
-        registryDefinitions,
-        registryFiles,
-        registryRoot,
-      }),
-      entries,
-      diagnostics,
-    };
-    const targetPath = path.join(
-      outDir,
-      `${sanitizeFileSegment(eventId)}.json`
-    );
-
-    return { entry: event, targetPath };
-  });
 }
 
 export function buildRegistryChangelogEntryFileEvents(
@@ -1573,396 +1192,6 @@ export function listFiles(root) {
   });
 }
 
-export function parseComponentChangelog(content) {
-  const lines = content.replaceAll('\r\n', '\n').split('\n');
-  const rows = [];
-  let section = null;
-  let release = null;
-  let provenanceCommit = null;
-  let row = 0;
-
-  for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index];
-    const nextSection = parseSectionHeading(line);
-
-    if (nextSection) {
-      section = nextSection;
-      release = null;
-      provenanceCommit = null;
-      continue;
-    }
-
-    const nextRelease = parseEntryHeading(line, section);
-
-    if (nextRelease) {
-      release = nextRelease;
-      provenanceCommit = null;
-      continue;
-    }
-
-    const nextProvenanceCommit = line.match(PROVENANCE_COMMIT_PATTERN)?.[1];
-
-    if (nextProvenanceCommit) {
-      provenanceCommit = nextProvenanceCommit.toLowerCase();
-      continue;
-    }
-
-    if (!line.startsWith('- ')) continue;
-
-    const itemLines = [line];
-    const startLine = index + 1;
-    let nextIndex = index + 1;
-
-    while (
-      nextIndex < lines.length &&
-      !HEADING_PATTERN.test(lines[nextIndex]) &&
-      !lines[nextIndex].startsWith('- ')
-    ) {
-      itemLines.push(lines[nextIndex]);
-      nextIndex += 1;
-    }
-
-    row += 1;
-    rows.push(
-      parseItemLines(itemLines, release, row, startLine, provenanceCommit)
-    );
-    index = nextIndex - 1;
-  }
-
-  return rows.map((item) => ({
-    ...item,
-    sourceId: item.date && item.release ? formatSourceId(item) : null,
-  }));
-}
-
-export function getGitProvenanceBySourceId(
-  rows,
-  { sourcePath = DEFAULT_SOURCE, lookupPullRequests = true } = {}
-) {
-  const provenanceBySourceId = new Map();
-  const commitCache = new Map();
-  const prCache = new Map();
-
-  for (const row of rows) {
-    if (!row.sourceId) continue;
-
-    const warnings = [];
-    const blameCommitOid = getBlameCommitForLine(sourcePath, row.line);
-    const sourceHintCommitOid = row.provenanceCommit ?? null;
-    const commitOid = sourceHintCommitOid ?? blameCommitOid;
-
-    if (!commitOid) {
-      provenanceBySourceId.set(row.sourceId, {
-        commit: null,
-        pr: null,
-        source: 'git-blame',
-        warnings: [`No blame commit found for ${sourcePath}:${row.line}.`],
-      });
-      continue;
-    }
-
-    const commit =
-      commitCache.get(commitOid) ?? getCommitMetadata(commitOid, warnings);
-
-    commitCache.set(commitOid, commit);
-
-    const pr =
-      lookupPullRequests && commit
-        ? (prCache.get(commit.oid) ??
-          getPullRequestForCommit(commit.oid, warnings))
-        : null;
-
-    if (commit && lookupPullRequests) {
-      prCache.set(commit.oid, pr);
-    }
-
-    if (lookupPullRequests && commit && !pr) {
-      warnings.push(
-        `No GitHub pull request found for commit ${commit.shortOid}.`
-      );
-    }
-
-    if (pr?.state && pr.state !== 'MERGED') {
-      warnings.push(`Matched PR ${pr.number}, but it is ${pr.state}.`);
-    }
-
-    provenanceBySourceId.set(row.sourceId, {
-      commit,
-      pr,
-      source: sourceHintCommitOid
-        ? pr
-          ? 'source-hint+github-pr-search'
-          : 'source-hint'
-        : pr
-          ? 'git-blame+github-pr-search'
-          : 'git-blame',
-      warnings,
-    });
-  }
-
-  return provenanceBySourceId;
-}
-
-function getBlameCommitForLine(sourcePath, line) {
-  try {
-    const output = execFileSync(
-      'git',
-      ['blame', '--porcelain', '-M', '-L', `${line},${line}`, '--', sourcePath],
-      { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }
-    );
-    const commitOid = output.split('\n')[0]?.split(' ')[0];
-
-    if (!commitOid || EMPTY_GIT_COMMIT_PATTERN.test(commitOid)) return null;
-
-    return commitOid;
-  } catch {
-    return null;
-  }
-}
-
-function getCommitMetadata(commitOid, warnings) {
-  try {
-    const output = execFileSync(
-      'git',
-      ['show', '-s', '--format=%H%n%h%n%cs%n%cI%n%s%n%an%n%ae', commitOid],
-      { encoding: 'utf-8' }
-    );
-    const [oid, shortOid, date, committedAt, subject, authorName, authorEmail] =
-      output.trimEnd().split('\n');
-
-    return {
-      oid,
-      shortOid,
-      date,
-      committedAt,
-      subject,
-      author: {
-        name: authorName,
-        email: authorEmail,
-      },
-    };
-  } catch {
-    warnings.push(`Could not read git commit metadata for ${commitOid}.`);
-
-    return null;
-  }
-}
-
-function getPullRequestForCommit(commitOid, warnings) {
-  try {
-    const output = execFileSync(
-      'gh',
-      [
-        'pr',
-        'list',
-        '--state',
-        'all',
-        '--search',
-        commitOid,
-        '--json',
-        'number,title,state,mergedAt,mergeCommit,url',
-        '--limit',
-        '10',
-      ],
-      { encoding: 'utf-8' }
-    );
-    const pullRequests = JSON.parse(output);
-
-    if (!Array.isArray(pullRequests) || pullRequests.length === 0) return null;
-
-    if (pullRequests.length > 1) {
-      warnings.push(
-        `Multiple GitHub pull requests matched commit ${commitOid}; using ${pullRequests[0].number}.`
-      );
-    }
-
-    const pullRequest = pullRequests[0];
-
-    return {
-      number: pullRequest.number,
-      title: pullRequest.title,
-      state: pullRequest.state,
-      mergedAt: pullRequest.mergedAt,
-      mergeCommit: pullRequest.mergeCommit?.oid ?? null,
-      url: pullRequest.url,
-    };
-  } catch {
-    warnings.push(
-      'GitHub PR lookup failed; install/authenticate `gh` or run without PR inference.'
-    );
-
-    return null;
-  }
-}
-
-export function resolveReleaseForChangeUnit(changeUnit, releases) {
-  const prNumber = changeUnit.pr?.number;
-
-  if (prNumber) {
-    const prReleases = releases.filter((release) =>
-      releaseMentionsPullRequest(release, prNumber)
-    );
-
-    if (prReleases.length === 0) {
-      return {
-        release: null,
-        warnings: [
-          `No generated release-index entry found for PR ${prNumber}.`,
-        ],
-      };
-    }
-
-    if (prReleases.length > 1) {
-      return {
-        release: null,
-        warnings: [
-          `Multiple generated release-index entries found for PR ${prNumber}; refusing to guess release dependency.`,
-        ],
-      };
-    }
-
-    return {
-      release: toReleaseMetadata(prReleases[0], 'release-index-pr-match'),
-      warnings: [],
-    };
-  }
-
-  if (!changeUnit.commit?.oid) {
-    return {
-      release: null,
-      warnings: [
-        `No generated release-index entry found for source-only change on ${changeUnit.date}.`,
-      ],
-    };
-  }
-
-  return resolveReleaseForDate(changeUnit.date, releases);
-}
-
-function isChangeUnitInRelease(changeUnit, release) {
-  if (!release?.tag) return false;
-
-  const candidateCommits = getChangeUnitCommitCandidates(changeUnit);
-
-  for (const commit of candidateCommits) {
-    try {
-      execFileSync(
-        'git',
-        ['merge-base', '--is-ancestor', commit, release.tag],
-        {
-          stdio: 'ignore',
-        }
-      );
-
-      return true;
-    } catch {
-      // Keep looking. Missing local tags or non-ancestor commits are not proof.
-    }
-  }
-
-  return false;
-}
-
-function isChangeUnitAfterRelease(changeUnit, release) {
-  if (!release?.tag) return false;
-
-  const releaseDate = readGitCommitDate(release.tag);
-  if (!releaseDate) return false;
-
-  if (
-    changeUnit.pr?.mergedAt &&
-    Date.parse(changeUnit.pr.mergedAt) > Date.parse(releaseDate)
-  ) {
-    return true;
-  }
-
-  return getChangeUnitCommitCandidates(changeUnit).some((commit) => {
-    const commitDate = readGitCommitDate(commit);
-
-    return Boolean(
-      commitDate && Date.parse(commitDate) > Date.parse(releaseDate)
-    );
-  });
-}
-
-function getChangeUnitCommitCandidates(changeUnit) {
-  return unique([changeUnit.pr?.mergeCommit, changeUnit.commit?.oid]);
-}
-
-function readGitCommitDate(ref) {
-  try {
-    return execFileSync('git', ['log', '-1', '--format=%cI', ref], {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch {
-    return null;
-  }
-}
-
-export function resolveReleaseForRow(row, releases) {
-  return resolveReleaseForDate(row.date, releases);
-}
-
-function releaseMentionsPullRequest(release, prNumber) {
-  const content = release.content ?? '';
-
-  return (
-    content.includes(`[#${prNumber}]`) ||
-    content.includes(`/pull/${prNumber}`) ||
-    content.includes(`pull/${prNumber}`)
-  );
-}
-
-function resolveReleaseForDate(date, releases) {
-  const sameDayReleases = releases.filter((release) => release.date === date);
-
-  if (sameDayReleases.length === 0) {
-    return {
-      release: null,
-      warnings: [`No generated release-index entry found for ${date}.`],
-    };
-  }
-
-  if (sameDayReleases.length > 1) {
-    return {
-      release: null,
-      warnings: [
-        `Multiple generated release-index entries found for ${date}; refusing to guess release dependency.`,
-      ],
-    };
-  }
-
-  return {
-    release: toReleaseMetadata(sameDayReleases[0], 'same-day-release-index'),
-    warnings: [],
-  };
-}
-
-function toReleaseMetadata(release, source) {
-  const versionPackagePr = getPrNumberFromRelease(release);
-  const metadata = {
-    status: 'released',
-    tag: release.tag,
-    source,
-    packageTag: release.packageTag ?? null,
-    requiresPlate: release.tag
-      ? `>=${release.tag.replace(VERSION_PREFIX_PATTERN, '')}`
-      : null,
-    changelogUrl: release.changelogUrl ?? null,
-    url: release.url ?? null,
-  };
-
-  if (versionPackagePr) {
-    metadata.versionPackagePullRequest = {
-      number: versionPackagePr,
-      url: release.versionPackagePrUrl ?? release.url ?? null,
-    };
-  }
-
-  return metadata;
-}
-
 export function pruneStaleRegistryChangelogEvents(
   outputs,
   outDir,
@@ -2133,46 +1362,22 @@ function main() {
 
   const registryFiles = listFiles(args.registryRoot);
   const registryDefinitions = readRegistryDefinitions(registryFiles);
-  const releases = readJsonArray(args.releaseIndex);
-  const pendingChangeset = hasPendingChangeset();
-  const sourceIsDirectory = isDirectory(args.source);
-  const sourceEntries = sourceIsDirectory
-    ? parseRegistryChangelogEntryFiles(args.source)
-    : null;
-  const source = sourceIsDirectory
-    ? null
-    : fs.readFileSync(args.source, 'utf-8');
-  const rows = source ? parseComponentChangelog(source) : [];
-  const selectedRows = args.limit ? rows.slice(0, args.limit) : rows;
-  const selectedEntries =
-    args.limit && sourceEntries
-      ? sourceEntries.slice(0, args.limit)
-      : sourceEntries;
-  const provenanceBySourceId =
-    args.inferProvenance && !sourceIsDirectory
-      ? getGitProvenanceBySourceId(selectedRows, {
-          sourcePath: args.source,
-          lookupPullRequests: true,
-        })
-      : new Map();
-  const outputs = sourceEntries
-    ? buildRegistryChangelogEntryFileEvents(selectedEntries, {
-        outDir: args.outDir,
-        registryDefinitions,
-        registryFiles,
-        registryRoot: args.registryRoot,
-      })
-    : buildRegistryChangelogEvents(selectedRows, {
-        hasPendingChangeset: pendingChangeset,
-        outDir: args.outDir,
-        provenanceBySourceId,
-        registryDefinitions,
-        registryFiles,
-        registryRoot: args.registryRoot,
-        releases,
-        sourcePath: args.source,
-      });
-  const skippedRows = selectedRows.filter((row) => row.items.length === 0);
+  if (!isDirectory(args.source)) {
+    throw new Error(
+      `--source must point to an MDX entry directory (got ${args.source}).`
+    );
+  }
+  const sourceEntries = parseRegistryChangelogEntryFiles(args.source);
+  const selectedEntries = args.limit
+    ? sourceEntries.slice(0, args.limit)
+    : sourceEntries;
+  const outputs = buildRegistryChangelogEntryFileEvents(selectedEntries, {
+    outDir: args.outDir,
+    registryDefinitions,
+    registryFiles,
+    registryRoot: args.registryRoot,
+  });
+  const skippedRows = [];
 
   const readArtifact = (targetPath) =>
     fs.existsSync(targetPath) ? fs.readFileSync(targetPath, 'utf-8') : null;

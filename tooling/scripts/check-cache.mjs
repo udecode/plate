@@ -29,8 +29,9 @@ import {
 
 const VERSION = 'v2';
 const UPSTREAM = 'refs/remotes/origin/next';
-const KEEP_DAYS = 14;
-const KEEP_PER_KEY = 64;
+const KEEP_DAYS = 3;
+const KEEP_PER_KEY = 16;
+const MAX_CACHE_DIRS = 4096;
 const NEAR = 8;
 const FLUSH_SECONDS = 120;
 const HOUR = 3_600_000;
@@ -400,6 +401,7 @@ const sweep = (store) => {
     }
   }
   const now = Date.now();
+  const keptDirs = [];
   for (const key of list(store)) {
     const dir = path.join(store, key);
     const dirTime = mtime(dir);
@@ -413,6 +415,7 @@ const sweep = (store) => {
       .sort((a, b) => b.time - a.time);
     let records = 0;
     let left = 0;
+    let newest = dirTime;
     for (const { file, temp, time } of files) {
       const stale = temp
         ? now - time > WRITE_GRACE
@@ -422,6 +425,7 @@ const sweep = (store) => {
         continue;
       }
       left += 1;
+      if (time > newest) newest = time;
       if (!temp) records += 1;
     }
     if (left === 0 && now - dirTime > WRITE_GRACE) {
@@ -430,6 +434,14 @@ const sweep = (store) => {
       } catch (error) {
         if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') throw error;
       }
+    } else if (left > 0) {
+      keptDirs.push({ dir, newest });
+    }
+  }
+  if (keptDirs.length > MAX_CACHE_DIRS) {
+    keptDirs.sort((a, b) => a.newest - b.newest);
+    for (const { dir } of keptDirs.slice(0, keptDirs.length - MAX_CACHE_DIRS)) {
+      rmSync(dir, { force: true, recursive: true });
     }
   }
 };

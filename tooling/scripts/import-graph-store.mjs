@@ -4,8 +4,9 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const STORE_DAYS = 2;
-const MAX_STORE_BYTES = 512 * 1024 * 1024;
+const STORE_DAYS = 1;
+const MAX_STORE_BYTES = 128 * 1024 * 1024;
+const MAX_SALT_DIRS = 3;
 const MAX_STORED_SPECIFIERS = 20_000;
 const MAX_STORED_RESOLUTIONS = 30_000;
 const PATH_ANSWER_KINDS = new Set(['nativeRealpath', 'realpath']);
@@ -110,6 +111,7 @@ const sweepStore = (directory, currentStore, keepFiles) => {
     return;
   }
 
+  const otherSalts = [];
   for (const name of topNames) {
     const entry = path.join(directory, name);
     if (entry === currentStore) {
@@ -146,12 +148,18 @@ const sweepStore = (directory, currentStore, keepFiles) => {
       fs.rmSync(entry, { force: true, recursive: true });
       continue;
     }
-    evictable.push({
+    otherSalts.push({
       mtimeMs: measured.mtimeMs,
       path: entry,
       size: measured.size,
     });
   }
+
+  otherSalts.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  for (const salt of otherSalts.slice(Math.max(0, MAX_SALT_DIRS - 1))) {
+    fs.rmSync(salt.path, { force: true, recursive: true });
+  }
+  evictable.push(...otherSalts.slice(0, Math.max(0, MAX_SALT_DIRS - 1)));
 
   let totalBytes =
     keptBytes + evictable.reduce((sum, item) => sum + item.size, 0);
