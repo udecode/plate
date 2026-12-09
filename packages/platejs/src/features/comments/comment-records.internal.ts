@@ -1,4 +1,5 @@
 import {
+  canonicalJsonString,
   defineIndex,
   defineRecordSet,
   defineUpdateAnnotation,
@@ -260,23 +261,6 @@ export const materializeThreadFromRecords = (
   });
 };
 
-const canonicalJsonOf = (value: unknown): string => {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'null';
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalJsonOf).join(',')}]`;
-  }
-  const keys = Object.keys(value).sort();
-  const entries: string[] = [];
-  for (const key of keys) {
-    const item = (value as Record<string, unknown>)[key];
-    if (item === undefined) continue;
-    entries.push(`${JSON.stringify(key)}:${canonicalJsonOf(item)}`);
-  }
-  return `{${entries.join(',')}}`;
-};
-
 const hashPair = (input: string): string => {
   let h1 = 0x81_1c_9d_c5;
   let h2 = 0x9e_37_79_b9;
@@ -305,7 +289,9 @@ export const computeContentRevision = (editor: Editor): string => {
       roots[entry.root] = editor.read.root(entry.root);
     }
   }
-  return hashPair(canonicalJsonOf(roots ? { children, roots } : { children }));
+  return hashPair(
+    canonicalJsonString(roots ? { children, roots } : { children })
+  );
 };
 
 export const readRefusalCode = (refusal: unknown): string => {

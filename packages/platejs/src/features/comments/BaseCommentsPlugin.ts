@@ -49,6 +49,7 @@ import {
   readAuthoredProjectedRoot,
   readAuthoredView,
   readDocumentRange,
+  readShownPreview,
   recordEditorHistoryEffect,
   refuseWritePolicy,
   registerEditorTransactionGuard,
@@ -60,6 +61,7 @@ import {
   withStoredAuthoredRead,
 } from '../../facade';
 import {
+  type AuthoredMoveInfo,
   buildCommentRootStream,
   buildCommentSliceStream,
   type CommentAnchor,
@@ -74,7 +76,9 @@ import {
   isFillElementId,
   mayResolveCommentAnchorIn,
   prepareCommentAnchor,
+  readAuthoredMoveInfoInNodes,
   readRangeAttachmentMetadata,
+  relocateCommentAnchorWithPlite,
   resolveCommentAnchor,
   resolveElementTargetRange,
 } from '../../internal/comments/comment-anchor.internal';
@@ -832,6 +836,82 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       : null;
   };
 
+  const resolveAnchorPayload = (
+    rawAnchor: CommentAnchor,
+    options: Readonly<{
+      allowFuzzy?: boolean;
+      allowTier3: boolean;
+      currentRevision?: string;
+      restrictToElementId?: string;
+      stream?: CommentRootStream | null;
+      streamCache?: Map<string, CommentRootStream | null>;
+    }>
+  ): Readonly<{ encoded: CommentAnchor; range: Range }> | null => {
+    const stream =
+      options.stream !== undefined
+        ? options.stream
+        : getRootStream(rawAnchor.root, options.streamCache);
+
+    const encodeResolved = (range: Range): CommentAnchor => {
+      if (stream && options.currentRevision !== undefined) {
+        return (
+          encodeCommentAnchorFromStream(stream, range, {
+            revision: options.currentRevision,
+            root: rawAnchor.root,
+          }) ?? rawAnchor
+        );
+      }
+      return (
+        encodeLiveRange(
+          range,
+          () => options.currentRevision ?? storedRevision()
+        ) ?? rawAnchor
+      );
+    };
+
+    if (options.restrictToElementId) {
+      const twinResolved = withStoredAuthoredRead(editor, () =>
+        relocateCommentAnchorWithPlite(editor, rawAnchor, {
+          maxErrorRatio: options.allowFuzzy ? 0.2 : 0,
+          restrictToElementId: options.restrictToElementId,
+          root: rawAnchor.root,
+        })
+      );
+      if (twinResolved) {
+        return {
+          encoded: encodeResolved(twinResolved.range),
+          range: twinResolved.range,
+        };
+      }
+    }
+
+    const exact = stream
+      ? resolveCommentAnchor(stream, rawAnchor, {
+          allowTier3: options.allowTier3,
+          currentRevision: options.currentRevision,
+          root: rawAnchor.root,
+        })
+      : null;
+    if (exact) {
+      return { encoded: encodeResolved(exact.range), range: exact.range };
+    }
+
+    if (options.allowFuzzy && options.allowTier3) {
+      const fuzzy = withStoredAuthoredRead(editor, () =>
+        relocateCommentAnchorWithPlite(editor, rawAnchor, {
+          maxErrorRatio: 0.2,
+          requireContextMatch: true,
+          root: rawAnchor.root,
+        })
+      );
+      if (fuzzy) {
+        return { encoded: encodeResolved(fuzzy.range), range: fuzzy.range };
+      }
+    }
+
+    return null;
+  };
+
   // Fill IDs only resolve at Tier 1 under a matching revision, so other anchors skip the whole-document content hash.
   const encodeLiveRange = (
     range: Range,
@@ -954,10 +1034,59 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     view: { read: { ranges: { isEmpty: (range: Range) => boolean } } },
     range: Range | null
   ) => (range && !view.read.ranges.isEmpty(range) ? range : null);
-  const rangeIn = (view: Editor, anchor: Anchor<Range>) =>
-    anchor.root === view.read.view.root() || isPageView(view)
-      ? anchor.resolve(view)
-      : null;
+  const projectAuthoredMoveRange = (
+    view: Editor,
+    anchor: Anchor<Range>
+  ): Range | null => {
+    const preview = readShownPreview(view);
+    if (!preview) return null;
+    const storedRange = withStoredAuthoredRead(editor, () =>
+      resolveStoredAnchor(anchor)
+    );
+    if (!storedRange) return null;
+    const hiddenMoveKind = preview === 'proposed' ? 'delete' : 'insert';
+    const storedChildren = withStoredAuthoredRead(editor, () =>
+      storedRootChildren(anchor.root)
+    );
+    if (!storedChildren) return null;
+    const moveInfo = readAuthoredMoveInfoInNodes(
+      storedChildren,
+      storedRange,
+      schemaOf(editor)
+    );
+    if (!moveInfo || moveInfo.kind !== hiddenMoveKind) return null;
+    const storedAnchor = encodeCommentAnchorInChildren(
+      storedChildren,
+      storedRange,
+      schemaOf(editor),
+      { root: anchor.root }
+    );
+    if (!storedAnchor) return null;
+    const singleBlock =
+      storedAnchor.start.elementId === storedAnchor.end.elementId;
+    const targetId =
+      moveInfo.kind === 'insert'
+        ? (moveInfo.asElementId ?? undefined)
+        : isFillElementId(storedAnchor.start.elementId)
+          ? undefined
+          : storedAnchor.start.elementId;
+    const relocated = relocateCommentAnchorWithPlite(view, storedAnchor, {
+      maxErrorRatio: 0.2,
+      restrictToElementId: singleBlock ? targetId : undefined,
+      root: anchor.root,
+    });
+    return relocated?.range ?? null;
+  };
+  const rangeIn = (view: Editor, anchor: Anchor<Range>) => {
+    if (anchor.root !== view.read.view.root() && !isPageView(view)) {
+      return null;
+    }
+    const resolved = anchor.resolve(view);
+    if (resolved && !view.read.ranges.isEmpty(resolved)) {
+      return resolved;
+    }
+    return projectAuthoredMoveRange(view, anchor) ?? resolved;
+  };
   const resolveIn = (view: Editor, anchor: Anchor<Range>) =>
     textIn(view, rangeIn(view, anchor));
   const threadIndex = createCommentThreadIndex({
@@ -1184,7 +1313,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       // Plite carries a `nearest` anchor onto the content of an atomic
       // replacement, even when the anchored text was only part of what was
       // replaced, so those threads re-resolve their quote like on a snapshot.
+      // Likewise, when a `#24` authored move settles (`decide('accept')` or
+      // `decide('reject')`), the removed side collapses its anchor while the
+      // paired twin survives.
       const replacedSliceIds = new Set<string>();
+      const movedAuthoredIds = new Map<string, AuthoredMoveInfo>();
       if (!isSnapshotCommit && commit.changed.hasAny('document')) {
         for (const changedAnchor of commit.changed.anchors()) {
           const id = trackedAnchorIds.get(changedAnchor);
@@ -1200,6 +1333,40 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             isRangeReplacedAsSlice(commit.changes, before, preRange, root)
           ) {
             replacedSliceIds.add(id);
+            continue;
+          }
+          const liveAnchor =
+            anchors.get(id) === changedAnchor
+              ? anchors.get(id)
+              : orphans.get(id) === changedAnchor
+                ? orphans.get(id)
+                : undefined;
+          if (!liveAnchor) continue;
+          const mappedRange = withStoredAuthoredRead(editor, () =>
+            resolveStoredAnchor(liveAnchor)
+          );
+          const collapsed =
+            !mappedRange ||
+            withStoredAuthoredRead(editor, () =>
+              editor.read.ranges.isEmpty(mappedRange)
+            );
+          if (collapsed && before) {
+            const beforeNodes =
+              root === undefined
+                ? before.children
+                : before.roots && Object.hasOwn(before.roots, root)
+                  ? before.roots[root]
+                  : undefined;
+            const moveInfo = beforeNodes
+              ? readAuthoredMoveInfoInNodes(
+                  beforeNodes,
+                  preRange,
+                  schemaOf(editor)
+                )
+              : null;
+            if (moveInfo) {
+              movedAuthoredIds.set(id, moveInfo);
+            }
           }
         }
       }
@@ -1209,6 +1376,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       if (
         isSnapshotCommit ||
         replacedSliceIds.size > 0 ||
+        movedAuthoredIds.size > 0 ||
         unresolvedAnchors.size() > 0
       ) {
         const isHydration =
@@ -1244,7 +1412,8 @@ export const BaseCommentsPlugin = definePlugin('comments', {
 
         if (
           (isSnapshotCommit && (anchors.size > 0 || orphans.size > 0)) ||
-          replacedSliceIds.size > 0
+          replacedSliceIds.size > 0 ||
+          movedAuthoredIds.size > 0
         ) {
           const rootChangedPathsCache = new Map<
             string,
@@ -1305,10 +1474,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             isOrphan: boolean
           ) => {
             for (const [id, live] of [...map.entries()]) {
+              const moveInfo = movedAuthoredIds.get(id);
               if (
                 inFlightMutations.has(id) ||
                 rangesAwaitingMutate.has(id) ||
-                (!isSnapshotCommit && !replacedSliceIds.has(id))
+                (!isSnapshotCommit && !replacedSliceIds.has(id) && !moveInfo)
               ) {
                 continue;
               }
@@ -1353,6 +1523,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                   : true;
               if (
                 !replacedSliceIds.has(id) &&
+                !moveInfo &&
                 mappedAttached &&
                 mappedRange &&
                 !touchedByLivePaths &&
@@ -1472,48 +1643,60 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 }
               }
 
-              const resolveCandidate = (candidate: CommentAnchor) => {
-                const candidateStream = getRootStream(
-                  candidate.root,
-                  streamCache
-                );
-                if (!candidateStream) return null;
-                const match = resolveCommentAnchor(candidateStream, candidate, {
-                  allowTier3: true,
+              const restrictToElementId =
+                moveInfo && primary.start.elementId === primary.end.elementId
+                  ? moveInfo.kind === 'insert'
+                    ? (moveInfo.asElementId ?? undefined)
+                    : isFillElementId(primary.start.elementId)
+                      ? undefined
+                      : primary.start.elementId
+                  : undefined;
+
+              const resolveCandidate = (
+                candidate: CommentAnchor,
+                allowFuzzy: boolean,
+                allowTier3 = true
+              ) =>
+                resolveAnchorPayload(candidate, {
+                  allowFuzzy,
+                  allowTier3,
                   currentRevision,
-                  root: candidate.root,
+                  restrictToElementId: allowTier3
+                    ? undefined
+                    : restrictToElementId,
+                  streamCache,
                 });
-                return match
-                  ? { candidate, match, stream: candidateStream }
-                  : null;
-              };
               const matched =
-                resolveCandidate(primary) ??
-                (saved && saved !== primary ? resolveCandidate(saved) : null);
+                (restrictToElementId
+                  ? (resolveCandidate(primary, true, false) ??
+                    (saved && saved !== primary
+                      ? resolveCandidate(saved, true, false)
+                      : null))
+                  : null) ??
+                resolveCandidate(primary, false) ??
+                (saved && saved !== primary
+                  ? resolveCandidate(saved, false)
+                  : null) ??
+                resolveCandidate(primary, true) ??
+                (saved && saved !== primary
+                  ? resolveCandidate(saved, true)
+                  : null);
 
               if (matched) {
-                const encoded =
-                  encodeCommentAnchorFromStream(
-                    matched.stream,
-                    matched.match.range,
-                    {
-                      revision: currentRevision,
-                      root: matched.candidate.root,
-                    }
-                  ) ?? matched.candidate;
+                const { encoded, range: matchedRange } = matched;
                 if (
                   mappedAttached &&
                   mappedRange &&
-                  RangeApi.equals(mappedRange, matched.match.range)
+                  RangeApi.equals(mappedRange, matchedRange)
                 ) {
                   lastEncodedAnchors.set(id, encoded);
-                  lastLiveRanges.set(id, matched.match.range);
+                  lastLiveRanges.set(id, matchedRange);
                   if (!isOrphan && crdtThreadIds.has(id)) {
                     reverifiedLiveIds.add(id);
                   }
                   continue;
                 }
-                const nextLive = anchorAt(matched.match.range);
+                const nextLive = anchorAt(matchedRange);
                 if (isOrphan) {
                   setOrphan(id, nextLive);
                 } else {
@@ -1968,10 +2151,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               const currentRevision = needsRevision
                 ? readRevision()
                 : undefined;
-              const resolved = resolveCommentAnchor(stream, raw, {
+              const resolved = resolveAnchorPayload(raw, {
                 allowTier3: isHydration && !existingLive,
                 currentRevision,
-                root: raw.root,
+                stream,
               });
               if (!resolved) return;
               const live = anchorAt(resolved.range);
@@ -1989,12 +2172,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               } else {
                 setOrphan(id, live);
               }
-              const encoded =
-                encodeCommentAnchorFromStream(stream, resolved.range, {
-                  revision: readRevision(),
-                  root: raw.root,
-                }) ?? raw;
-              lastEncodedAnchors.set(id, encoded);
+              lastEncodedAnchors.set(
+                id,
+                currentRevision === undefined
+                  ? (encodeCommentAnchorFromStream(stream, resolved.range, {
+                      revision: readRevision(),
+                      root: raw.root,
+                    }) ?? resolved.encoded)
+                  : resolved.encoded
+              );
               changedIds.add(id);
             });
           }
@@ -2302,15 +2488,11 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             threadRecordChangedIds.has(id) &&
             !isEqual(lastReconciledCrdtAnchors.get(id), rawAnchor)
           ) {
-            const rev = readRevision();
-            const stream = getRootStream(rawAnchor.root, streamCache);
-            const resolved = stream
-              ? resolveCommentAnchor(stream, rawAnchor, {
-                  allowTier3: false,
-                  currentRevision: rev,
-                  root: rawAnchor.root,
-                })
-              : null;
+            const resolved = resolveAnchorPayload(rawAnchor, {
+              allowTier3: false,
+              currentRevision: readRevision(),
+              streamCache,
+            });
             lastReconciledCrdtAnchors.set(id, rawAnchor);
             if (resolved) {
               const currentRange = previousAnchor
@@ -2330,44 +2512,24 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                 }
                 anchorTouched = true;
               }
-              lastEncodedAnchors.set(
-                id,
-                (stream &&
-                  encodeCommentAnchorFromStream(stream, resolved.range, {
-                    revision: rev,
-                    root: rawAnchor.root,
-                  })) ??
-                  rawAnchor
-              );
+              lastEncodedAnchors.set(id, resolved.encoded);
             }
           }
         } else if (rawAnchor) {
           lastReconciledCrdtAnchors.set(id, rawAnchor);
           const preservedCollapsedAnchor = previousAnchor ?? previousOrphan;
-          const rev = readRevision();
-          const stream = getRootStream(rawAnchor.root, streamCache);
-          const resolved = stream
-            ? resolveCommentAnchor(stream, rawAnchor, {
-                allowTier3: !preservedCollapsedAnchor,
-                currentRevision: rev,
-                root: rawAnchor.root,
-              })
-            : null;
+          const resolved = resolveAnchorPayload(rawAnchor, {
+            allowTier3: !preservedCollapsedAnchor,
+            currentRevision: readRevision(),
+            streamCache,
+          });
           orphans.delete(id);
           if (resolved) {
             deleteUnresolvedAnchor(id);
             const live = anchorAt(resolved.range);
             anchors.set(id, live);
             trackLiveRange(id, live);
-            lastEncodedAnchors.set(
-              id,
-              (stream &&
-                encodeCommentAnchorFromStream(stream, resolved.range, {
-                  revision: rev,
-                  root: rawAnchor.root,
-                })) ??
-                rawAnchor
-            );
+            lastEncodedAnchors.set(id, resolved.encoded);
             if (previousAnchor && previousAnchor !== live) {
               releaseIfUnheld(id, previousAnchor);
             }
@@ -2488,27 +2650,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         continue;
       }
       nextOrphans.delete(id);
-      const currentRevision = readRevision();
-      const stream = getRootStream(validAnchor.root, streamCache);
-      const resolved = stream
-        ? resolveCommentAnchor(stream, validAnchor, {
-            allowTier3: true,
-            currentRevision,
-            root: validAnchor.root,
-          })
-        : null;
+      const resolved = resolveAnchorPayload(validAnchor, {
+        allowTier3: true,
+        currentRevision: readRevision(),
+        streamCache,
+      });
       if (resolved) {
         const live = anchorAt(resolved.range);
         (thread ? nextAnchors : nextOrphans).set(id, live);
-        nextEncoded.set(
-          id,
-          (stream &&
-            encodeCommentAnchorFromStream(stream, resolved.range, {
-              revision: currentRevision,
-              root: validAnchor.root,
-            })) ??
-            validAnchor
-        );
+        nextEncoded.set(id, resolved.encoded);
       } else {
         nextUnresolved.set(id, validAnchor);
       }
@@ -2557,27 +2707,16 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         threads.set(thread.id, thread);
         if (thread.target.type === 'range' && rawAnchor) {
           lastReconciledCrdtAnchors.set(thread.id, rawAnchor);
-          const stream = getRootStream(rawAnchor.root, streamCache);
-          const resolved = stream
-            ? resolveCommentAnchor(stream, rawAnchor, {
-                allowTier3: true,
-                currentRevision: revision,
-                root: rawAnchor.root,
-              })
-            : null;
+          const resolved = resolveAnchorPayload(rawAnchor, {
+            allowTier3: true,
+            currentRevision: revision,
+            streamCache,
+          });
           if (resolved) {
             const live = anchorAt(resolved.range);
             anchors.set(thread.id, live);
             trackLiveRange(thread.id, live);
-            lastEncodedAnchors.set(
-              thread.id,
-              (stream &&
-                encodeCommentAnchorFromStream(stream, resolved.range, {
-                  revision,
-                  root: rawAnchor.root,
-                })) ??
-                rawAnchor
-            );
+            lastEncodedAnchors.set(thread.id, resolved.encoded);
           } else {
             setUnresolvedAnchor(thread.id, rawAnchor);
           }
@@ -2911,33 +3050,21 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           }
           anchorTouched = true;
         } else if (rawAnchor) {
-          const rev = readCurrentRevision();
-          const stream = getRootStream(rawAnchor.root, streamCache);
           // While a collapsed live anchor (attached, orphan, or pending composer)
           // exists, resolve only Tier 1/2 (never Tier 3 cross-document teleportation)
           // and keep the collapsed live anchor intact for local Undo while parking
           // the wire anchor for cross-peer delete-then-undo recovery.
-          const resolved = stream
-            ? resolveCommentAnchor(stream, rawAnchor, {
-                allowTier3: !preservedCollapsedAnchor,
-                currentRevision: rev,
-                root: rawAnchor.root,
-              })
-            : null;
+          const resolved = resolveAnchorPayload(rawAnchor, {
+            allowTier3: !preservedCollapsedAnchor,
+            currentRevision: readCurrentRevision(),
+            streamCache,
+          });
           orphans.delete(id);
           if (resolved) {
             deleteUnresolvedAnchor(id);
             const live = anchorAt(resolved.range);
             anchors.set(id, live);
-            lastEncodedAnchors.set(
-              id,
-              (stream &&
-                encodeCommentAnchorFromStream(stream, resolved.range, {
-                  revision: rev,
-                  root: rawAnchor.root,
-                })) ??
-                rawAnchor
-            );
+            lastEncodedAnchors.set(id, resolved.encoded);
           } else {
             if (preservedCollapsedAnchor) {
               anchors.set(id, preservedCollapsedAnchor);
@@ -3813,25 +3940,14 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         !existingAttached &&
         echoAnchor
       ) {
-        const rev = storedRevision();
-        const stream = getRootStream(echoAnchor.root);
-        const resolved = stream
-          ? resolveCommentAnchor(stream, echoAnchor, {
-              allowTier3: !existingLive,
-              currentRevision: rev,
-              root: echoAnchor.root,
-            })
-          : null;
+        const resolved = resolveAnchorPayload(echoAnchor, {
+          allowTier3: !existingLive,
+          currentRevision: storedRevision(),
+        });
         if (resolved) {
           deleteUnresolvedAnchor(id);
           nextLocation = anchorAt(resolved.range);
-          nextEncoded =
-            (stream &&
-              encodeCommentAnchorFromStream(stream, resolved.range, {
-                revision: rev,
-                root: echoAnchor.root,
-              })) ??
-            echoAnchor;
+          nextEncoded = resolved.encoded;
         } else {
           setUnresolvedAnchor(id, echoAnchor);
         }

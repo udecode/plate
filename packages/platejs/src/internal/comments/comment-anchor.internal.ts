@@ -1,5 +1,6 @@
 import {
   type Descendant,
+  type Editor,
   type Element,
   ElementApi,
   type NamedRootKey,
@@ -10,8 +11,11 @@ import {
   PointApi,
   type Range,
   RangeApi,
+  relocateTextQuoteAnchor,
+  relocateTextQuoteAnchorInNodes,
   SelectionApi,
   TextApi,
+  type TextQuoteAnchor,
 } from '../../core';
 
 /** Sentinel character representing an inline or block void element in comment quote streams. */
@@ -82,7 +86,14 @@ export type CommentRootStream = Readonly<{
 
 export type ResolvedCommentAnchor = Readonly<{
   range: Range;
-  tier: 1 | 2 | 3;
+  tier: 1 | 2 | 3 | 4;
+}>;
+
+/** Paired `#24` authored move metadata read directly from stored node marks. */
+export type AuthoredMoveInfo = Readonly<{
+  asElementId: string | null;
+  kind: 'delete' | 'insert';
+  moveId: string;
 }>;
 
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
@@ -1179,6 +1190,252 @@ export const resolveCommentAnchor = (
   return null;
 };
 
+const toTextQuoteAnchor = (
+  anchor: CommentAnchor,
+  options: Readonly<{ elementId?: string; omitRoot?: boolean }> = {}
+): TextQuoteAnchor => {
+  const overrideId = options.elementId;
+  const startId = overrideId ?? anchor.start.elementId;
+  const endId =
+    overrideId !== undefined && anchor.start.elementId === anchor.end.elementId
+      ? overrideId
+      : anchor.end.elementId;
+  const hint = !isFillElementId(startId)
+    ? Object.freeze({
+        start: Object.freeze({
+          elementId: startId,
+          offset: anchor.start.offset,
+        }),
+        ...(!isFillElementId(endId)
+          ? {
+              end: Object.freeze({
+                elementId: endId,
+                offset: anchor.end.offset,
+              }),
+            }
+          : {}),
+      })
+    : undefined;
+
+  return Object.freeze({
+    ...(hint ? { hint } : {}),
+    quote: anchor.quote,
+    ...(!options.omitRoot && anchor.root !== undefined
+      ? { root: anchor.root }
+      : {}),
+  });
+};
+
+const rebaseDetachedRange = (
+  range: Range,
+  targetPath: Path,
+  root: NamedRootKey | undefined
+): Range => {
+  const rebasePoint = (point: Point): Point => {
+    const rebasedPath = [...targetPath, ...point.path.slice(1)];
+
+    return root === undefined
+      ? { offset: point.offset, path: rebasedPath }
+      : { offset: point.offset, path: rebasedPath, root };
+  };
+
+  return {
+    anchor: rebasePoint(range.anchor),
+    focus: rebasePoint(range.focus),
+  };
+};
+
+const readAuthoredMoveOnPath = (
+  children: readonly Descendant[],
+  path: Path,
+  schema?: CommentAnchorSchema
+): AuthoredMoveInfo | null => {
+  let moveKind: 'delete' | 'insert' | null = null;
+  let moveId: string | null = null;
+  let asElementId: string | null = null;
+
+  for (let depth = path.length; depth >= 1; depth -= 1) {
+    const node = NodeApi.getIf({ children, type: '' }, path.slice(0, depth));
+    if (!node || typeof node !== 'object') continue;
+    const marks = (node as { authored?: unknown }).authored;
+    if (!Array.isArray(marks)) continue;
+
+    if (
+      asElementId === null &&
+      ElementApi.isElement(node) &&
+      (!schema || !schema.isInline(node))
+    ) {
+      for (const mark of marks) {
+        if (
+          isPlainRecord(mark) &&
+          mark.kind === 'as' &&
+          isPlainRecord(mark.values) &&
+          isNonEmptyString(mark.values.id)
+        ) {
+          asElementId = mark.values.id;
+          break;
+        }
+      }
+    }
+
+    if (moveId === null) {
+      for (const mark of marks) {
+        if (
+          isPlainRecord(mark) &&
+          (mark.kind === 'delete' || mark.kind === 'insert') &&
+          isNonEmptyString(mark.move)
+        ) {
+          moveKind = mark.kind;
+          moveId = mark.move;
+          break;
+        }
+      }
+    }
+  }
+
+  return moveKind && moveId ? { asElementId, kind: moveKind, moveId } : null;
+};
+
+/**
+ * Read `#24` paired move metadata (`delete` = `moveFrom`, `insert` = `moveTo`)
+ * directly from stored authored marks along `range`. Returns `null` for
+ * ordinary edits or deletions without a `move` token.
+ */
+export const readAuthoredMoveInfoInNodes = (
+  children: readonly Descendant[],
+  range: Range,
+  schema?: CommentAnchorSchema
+): AuthoredMoveInfo | null => {
+  const [start, end] = RangeApi.edges(range);
+  const startInfo = readAuthoredMoveOnPath(children, start.path, schema);
+  if (!startInfo) return null;
+
+  if (!PathApi.equals(start.path, end.path)) {
+    const endInfo = readAuthoredMoveOnPath(children, end.path, schema);
+    if (!endInfo || endInfo.kind !== startInfo.kind) return null;
+  }
+
+  return startInfo;
+};
+
+const readEditorRootChildren = (
+  editor: Editor,
+  root: NamedRootKey | undefined
+): readonly Descendant[] | null => {
+  const viewRoot = editor.read.view.root();
+  if (root === viewRoot) return editor.read.children();
+  if (
+    root !== undefined &&
+    editor.read.roots().some((entry) => entry.root === root)
+  ) {
+    return editor.read.root(root);
+  }
+  return null;
+};
+
+/**
+ * Relocate a `CommentAnchor` through Plite `#22` `TextQuoteSelector` fuzzy
+ * relocation (`relocateTextQuoteAnchor` / `relocateTextQuoteAnchorInNodes`).
+ *
+ * When `restrictToElementId` is provided (for `#24` authored move twins),
+ * searches strictly inside that element in O(block size) so duplicate text in
+ * other blocks can never steal the comment.
+ */
+export const relocateCommentAnchorWithPlite = (
+  editor: Editor,
+  anchor: CommentAnchor,
+  options: Readonly<{
+    maxErrorRatio?: number;
+    requireContextMatch?: boolean;
+    restrictToElementId?: string;
+    root?: NamedRootKey;
+  }> = {}
+): ResolvedCommentAnchor | null => {
+  const {
+    maxErrorRatio = 0.2,
+    requireContextMatch = false,
+    restrictToElementId,
+    root = anchor.root,
+  } = options;
+  const schema: CommentAnchorSchema = {
+    isInline: (element) => editor.read.schema.isInline(element),
+    isVoid: (element) => editor.read.schema.isVoid(element),
+  };
+
+  if (restrictToElementId && !isFillElementId(restrictToElementId)) {
+    const children = readEditorRootChildren(editor, root);
+    if (!children) return null;
+
+    const found = findElementByIdInNodes(
+      children,
+      restrictToElementId,
+      [],
+      null,
+      schema
+    );
+    if (!found) return null;
+
+    const blockQuote = toTextQuoteAnchor(anchor, {
+      elementId: restrictToElementId,
+      omitRoot: true,
+    });
+    const relocated = relocateTextQuoteAnchorInNodes(
+      [found.element],
+      blockQuote,
+      { maxErrorRatio, schema }
+    );
+    if (relocated.status === 'orphaned') return null;
+
+    const viewRoot = editor.read.view.root();
+    const outputRoot = root === viewRoot ? viewRoot : root;
+    return {
+      range: rebaseDetachedRange(relocated.range, found.path, outputRoot),
+      tier: relocated.status === 'fuzzy' ? 4 : 2,
+    };
+  }
+
+  if (meaningfulTier3CharCount(anchor.quote.exact) < 2) return null;
+
+  const quoteAnchor = toTextQuoteAnchor(anchor);
+  const relocated = relocateTextQuoteAnchor(editor, quoteAnchor, {
+    maxErrorRatio,
+  });
+  if (relocated.status === 'orphaned') return null;
+
+  if (requireContextMatch) {
+    const children = readEditorRootChildren(editor, root);
+    if (!children) return null;
+
+    const fresh = encodeCommentAnchorInChildren(
+      children,
+      relocated.range,
+      schema,
+      { root }
+    );
+    if (!fresh) return null;
+
+    const prefix = fresh.quote.prefix ?? '';
+    const { hasContext, hasMeaningfulContext, meaningfulScore, score } =
+      scoreQuoteContext(
+        `${prefix}${fresh.quote.exact}${fresh.quote.suffix ?? ''}`,
+        prefix.length,
+        prefix.length + fresh.quote.exact.length,
+        anchor.quote
+      );
+    if (
+      hasContext &&
+      (score === 0 || (hasMeaningfulContext && meaningfulScore === 0))
+    ) {
+      return null;
+    }
+  }
+
+  return {
+    range: relocated.range,
+    tier: relocated.status === 'fuzzy' ? 4 : 3,
+  };
+};
+
 const findElementByIdInNodes = (
   nodes: readonly Descendant[],
   id: string,
@@ -1276,28 +1533,10 @@ export const resolveElementTargetRange = (
 
   if (!host) return { ok: false, reason: 'element-not-found' };
 
-  const blocks: CommentRootStreamBlock[] = [];
-  const blocksById = new Map<string, CommentRootStreamBlock[]>();
-  const streamChunks: string[] = [];
-  const parentPath = host.path.slice(0, -1);
-  const startIndex = host.path.at(-1) ?? 0;
-
-  appendSubtreeBlocks(
-    [host.element],
-    parentPath,
-    schema,
-    blocks,
-    blocksById,
-    streamChunks,
-    { offset: 0 },
-    startIndex
+  const subtreeStream = buildCommentSliceStream(
+    [{ node: host.element, path: host.path }],
+    schema
   );
-
-  const subtreeStream: CommentRootStream = Object.freeze({
-    blocks: Object.freeze(blocks),
-    blocksById,
-    text: streamChunks.join(''),
-  });
 
   if (subtreeStream.text.length === 0 || subtreeStream.blocks.length === 0) {
     return { ok: false, reason: 'empty-range' };
@@ -1407,25 +1646,17 @@ export const readRangeAttachmentMetadata = (
     return { elementId: null, quote: '' };
   }
 
-  const slice = children.slice(firstTop, lastTop + 1);
-  const blocks: CommentRootStreamBlock[] = [];
-  const blocksById = new Map<string, CommentRootStreamBlock[]>();
-  const streamChunks: string[] = [];
+  const entries: Array<Readonly<{ node: Descendant; path: Path }>> = [];
 
-  appendSubtreeBlocks(
-    slice,
-    [],
-    schema,
-    blocks,
-    blocksById,
-    streamChunks,
-    { offset: 0 },
-    firstTop
-  );
+  for (let index = firstTop; index <= lastTop; index += 1) {
+    const node = children[index];
 
-  const sliceText = streamChunks.join('');
-  const startBlock = findBlockForPoint(blocks, start);
-  const endBlock = findBlockForPoint(blocks, end);
+    if (node) entries.push({ node, path: [index] });
+  }
+
+  const sliceStream = buildCommentSliceStream(entries, schema);
+  const startBlock = findBlockForPoint(sliceStream.blocks, start);
+  const endBlock = findBlockForPoint(sliceStream.blocks, end);
 
   if (!startBlock || !endBlock) {
     return { elementId: null, quote: '' };
@@ -1440,6 +1671,6 @@ export const readRangeAttachmentMetadata = (
 
   return {
     elementId: startBlock.elementId,
-    quote: sliceText.slice(startPos.streamOffset, endPos.streamOffset),
+    quote: sliceStream.text.slice(startPos.streamOffset, endPos.streamOffset),
   };
 };
