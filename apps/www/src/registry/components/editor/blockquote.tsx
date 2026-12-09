@@ -12,14 +12,14 @@ export function BlockquoteElement(
   return (
     <EditorElement
       as="blockquote"
-      className="my-1 border-s-2 ps-6 italic"
+      className="my-1 border-s-[3px] border-foreground/80 ps-4"
       {...props}
     />
   );
 }
 
 const BLOCKQUOTE_DOM_SPEC = Object.freeze({
-  className: 'my-1 border-s-2 ps-6 italic',
+  className: 'my-1 border-s-[3px] border-foreground/80 ps-4',
   tag: 'blockquote',
 });
 

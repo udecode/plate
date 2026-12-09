@@ -128,11 +128,16 @@ export const HorizontalRuleRules = {
       apply: ({ decline, editor, tx }, match) => {
         tx.text.delete({ at: match.range });
 
-        if (
-          !tx.blocks.set({
-            type: editor.plugin(BaseHorizontalRulePlugin).schema.type,
-          })
-        ) {
+        const inserted = tx.blocks.insert(
+          tx.schema.create(editor.plugin(BaseHorizontalRulePlugin).schema.type),
+          {
+            after: match.path,
+            replaceEmpty: true,
+            select: true,
+          }
+        );
+
+        if (!inserted) {
           return decline();
         }
 

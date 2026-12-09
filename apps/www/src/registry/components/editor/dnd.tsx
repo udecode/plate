@@ -2509,6 +2509,12 @@ const findBlockKeyForHash = (
 
   if (byId) return byId.key;
 
+  if (hashId.startsWith('heading-')) {
+    const byHeadingId = editor.read.nodes.byId(hashId.slice('heading-'.length));
+
+    if (byHeadingId) return byHeadingId.key;
+  }
+
   const byKey = editor.read.nodes.get(hashId as NodeKey)?.[0];
 
   return ElementApi.isElement(byKey) ? (editor.key(byKey) ?? null) : null;

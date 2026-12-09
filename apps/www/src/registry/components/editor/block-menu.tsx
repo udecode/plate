@@ -229,18 +229,30 @@ function useBlockMenuState() {
         a.remove === b.remove,
     }
   );
+  const headingLevels = useEditorSelector((current) => {
+    const heading = current.plugin(BaseHeadingPlugin);
+
+    return heading.installed ? heading.store.get().levels : null;
+  });
+  const allowedHeadingLevels = headingLevels
+    ? new Set<number>(headingLevels)
+    : null;
   const leafItems = [
     {
       label: 'Text',
       value: 'text' as const,
       onSelect: () => setLeafFormat(editor, 'text'),
     },
-    ...(editor.plugin(BaseHeadingPlugin).installed
-      ? HEADING_LEAF_FORMATS.slice(0, 3).map(([value, label]) => ({
-          label,
-          value,
-          onSelect: () => setLeafFormat(editor, value),
-        }))
+    ...(allowedHeadingLevels
+      ? HEADING_LEAF_FORMATS.filter((_, index) =>
+          allowedHeadingLevels.has(index + 1)
+        )
+          .slice(0, 3)
+          .map(([value, label]) => ({
+            label,
+            value,
+            onSelect: () => setLeafFormat(editor, value),
+          }))
       : []),
     ...(editor.plugin(BaseListPlugin).installed
       ? LIST_LEAF_FORMATS.map(([value, label]) => ({

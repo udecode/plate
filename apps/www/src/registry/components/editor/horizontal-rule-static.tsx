@@ -7,7 +7,7 @@ export function HrElementStatic(
 ) {
   return (
     <EditorElement {...props}>
-      <div className="cursor-text py-3" contentEditable={false}>
+      <div className="py-3">
         <hr className="h-0.5 rounded-sm border-none bg-border bg-clip-content" />
       </div>
       {props.children}

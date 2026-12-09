@@ -10,6 +10,7 @@ import {
   type InsertTextInputRuleReadContext,
   property,
   schema,
+  SelectionApi,
   TextApi,
   PLUGINS,
   txLocate,
@@ -226,7 +227,10 @@ export const BaseHeadingPlugin = definePlugin(PLUGINS.heading, {
 
         const blocks = state.nodes.blocks();
         const props = levelProps(level, type, detailsTitleType());
-        const root = state.view.root();
+        const selection = state.selection();
+        const root =
+          (selection ? SelectionApi.root(selection) : undefined) ??
+          state.view.root();
 
         return (
           blocks.length > 0 &&
