@@ -495,6 +495,7 @@ export const steps = [
     affected: runsScript(
       'apps/www/scripts/check-ui-overlay-invariants.mts',
       'apps/www/src/app/globals.css',
+      'apps/www/src/components/ui/menubar.tsx',
       'apps/www/src/registry/hooks/use-floating-rect.ts',
       'apps/www/src/registry/components/editor/floating-toolbar.tsx',
       'apps/www/src/registry/components/editor/floating-popover.tsx',

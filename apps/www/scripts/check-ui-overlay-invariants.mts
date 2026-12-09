@@ -65,6 +65,8 @@ const RADIX_CLOSE_FOCUS_FILES = new Set([
   'apps/www/src/registry/bases/radix/dropdown-menu.tsx',
 ]);
 
+const RADIX_MENUBAR_FILES = new Set(['apps/www/src/components/ui/menubar.tsx']);
+
 const UI_SDK_PORTALED_MENU_TAGS = new Set([
   'ShadcnContextMenuContent',
   'ShadcnContextMenuSubContent',
@@ -262,6 +264,8 @@ export function checkUiOverlaySource(
   let callsUseMenuTriggerDisabled = false;
   let callsHandleRadixMenuCloseAutoFocus = false;
   let resolvesDialogPortalInTooltip = false;
+  let guardsRadixMenubarRoot = false;
+  let guardsRadixMenubarContent = false;
 
   const visit = (node: ts.Node) => {
     if (
@@ -540,6 +544,32 @@ export function checkUiOverlaySource(
     }
 
     if (
+      RADIX_MENUBAR_FILES.has(normalized) &&
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node))
+    ) {
+      const tagText = node.tagName.getText(sourceFile);
+      const hasAttr = (name: string) =>
+        node.attributes.properties.some(
+          (attr) =>
+            ts.isJsxAttribute(attr) &&
+            ts.isIdentifier(attr.name) &&
+            attr.name.text === name
+        );
+
+      if (tagText === 'MenubarPrimitive.Root' && hasAttr('onValueChange')) {
+        guardsRadixMenubarRoot = true;
+      }
+
+      if (
+        tagText === 'MenubarPrimitive.Content' &&
+        hasAttr('onCloseAutoFocus') &&
+        hasAttr('onInteractOutside')
+      ) {
+        guardsRadixMenubarContent = true;
+      }
+    }
+
+    if (
       (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
       ts.isIdentifier(node.tagName)
     ) {
@@ -661,6 +691,18 @@ export function checkUiOverlaySource(
     });
   }
 
+  if (
+    RADIX_MENUBAR_FILES.has(normalized) &&
+    (!guardsRadixMenubarRoot || !guardsRadixMenubarContent)
+  ) {
+    violations.push({
+      file: normalized,
+      fix: 'Track open state in MenubarPrimitive.Root (onValueChange) and guard onCloseAutoFocus + onInteractOutside on MenubarPrimitive.Content so switching menus or clicking outside never runs stale consumer close-focus handlers.',
+      invariant: 'radix-menubar-close-focus-guard',
+      line: 1,
+    });
+  }
+
   if (TOOLTIP_NO_EXIT_FADE_FILES.has(normalized)) {
     const isRadix = normalized.includes('/bases/radix/');
     const hasInvisible = isRadix
@@ -757,6 +799,12 @@ export function collectGuardedUiOverlayFiles(rootDir: string): string[] {
   }
 
   for (const rel of TOOLTIP_NO_EXIT_FADE_FILES) {
+    if (fs.existsSync(path.join(rootDir, rel))) {
+      files.push(rel);
+    }
+  }
+
+  for (const rel of RADIX_MENUBAR_FILES) {
     if (fs.existsSync(path.join(rootDir, rel))) {
       files.push(rel);
     }
