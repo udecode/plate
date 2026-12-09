@@ -796,9 +796,19 @@ export class EditableDOMRuntime {
             : null;
 
         if (
-          textHost?.hasAttribute('data-editor-text-flow-host') &&
           this.receivedUserInput.current &&
-          this.inputController.state.activeIntent === 'text-insert'
+          this.inputController.state.activeIntent === 'text-insert' &&
+          (textHost?.hasAttribute('data-editor-text-flow-host') ||
+            flowEntry?.host.hasAttribute('data-editor-text-flow-host') ||
+            (this.inputController.state.textInputOwnership === 'native' &&
+              textHost?.getAttribute('data-editor-dom-sync') === 'true' &&
+              textHost.getAttribute('data-editor-dom-sync-reason') !==
+                'decoration' &&
+              path !== null &&
+              this.isPendingNativeSingleCharTextMutation(
+                path,
+                mutation.target.nodeValue
+              )))
         ) {
           return true;
         }
@@ -1134,6 +1144,40 @@ export class EditableDOMRuntime {
       editor: this.editorValue,
       selection,
     });
+
+  private isPendingNativeSingleCharTextMutation(
+    path: readonly number[],
+    nextNodeValue: string | null
+  ): boolean {
+    if (nextNodeValue === null) return false;
+    const selection = readRuntimeSelectionRange(this.editorValue);
+
+    if (
+      !selection ||
+      !RangeApi.isCollapsed(selection) ||
+      selection.anchor.path.length !== path.length
+    ) {
+      return false;
+    }
+
+    for (let i = 0; i < path.length; i += 1) {
+      if (selection.anchor.path[i] !== path[i]) return false;
+    }
+
+    const modelText = readRuntimeText(
+      this.editorValue,
+      selection.anchor.path
+    )?.text;
+
+    if (modelText == null) return false;
+    const { offset } = selection.anchor;
+
+    return (
+      nextNodeValue.length === modelText.length + 1 &&
+      nextNodeValue.startsWith(modelText.slice(0, offset)) &&
+      nextNodeValue.endsWith(modelText.slice(offset))
+    );
+  }
 
   readonly onUserInput = () => {
     this.clearVerticalGoal();

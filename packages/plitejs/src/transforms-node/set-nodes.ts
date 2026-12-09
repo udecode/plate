@@ -296,21 +296,25 @@ export const setNodes = ((
               : PathApi.equals(path, point.path))
           ) && nodeMatch(node, path);
       const endAtEndOfNode = editorIsEnd(editor, end, end.path);
-      splitNodesKeepingType(editor, {
-        at: end,
-        match: splitMatchAt(end, refused[1]),
-        mode: splitMode,
-        voids,
-        always: !endAtEndOfNode,
-      });
+      if (!marks || !endAtEndOfNode) {
+        splitNodesKeepingType(editor, {
+          at: end,
+          match: splitMatchAt(end, refused[1]),
+          mode: splitMode,
+          voids,
+          always: !endAtEndOfNode,
+        });
+      }
       const startAtStartOfNode = editorIsStart(editor, start, start.path);
-      splitNodesKeepingType(editor, {
-        at: start,
-        match: splitMatchAt(start, refused[0]),
-        mode: splitMode,
-        voids,
-        always: !startAtStartOfNode,
-      });
+      if (!marks || !startAtStartOfNode) {
+        splitNodesKeepingType(editor, {
+          at: start,
+          match: splitMatchAt(start, refused[0]),
+          mode: splitMode,
+          voids,
+          always: !startAtStartOfNode,
+        });
+      }
       at = getDefined(rangeAnchor.release());
 
       if (RangeApi.isRange(at)) {

@@ -1890,7 +1890,7 @@ const applyParagraphBreakAfterSelectedBlockVoid = (
 const hasActiveMarks = (marks: Record<string, unknown> | null) =>
   !!marks && Object.keys(marks).length > 0;
 
-export const isUnmarkedTextNode = (node: Node) =>
+const isUnmarkedTextNode = (node: Node) =>
   NodeApi.isText(node) && Object.keys(node).length === 1;
 
 type UserTextLanding = 'pinned' | 'selection';

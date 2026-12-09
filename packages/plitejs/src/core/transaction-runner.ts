@@ -4072,6 +4072,40 @@ const getProtectedInlineSpacerNodes = (
   return nodes;
 };
 
+const SCHEMA_ORDERED_PREFIX_CACHE = new WeakMap<
+  CompiledEditorSchema,
+  boolean
+>();
+
+const hasOrderedPrefixRules = (compiled: CompiledEditorSchema): boolean => {
+  const cached = SCHEMA_ORDERED_PREFIX_CACHE.get(compiled);
+
+  if (cached !== undefined) return cached;
+
+  let hasPrefix = (compiled.primaryRoot.content?.prefix?.length ?? 0) > 0;
+
+  if (!hasPrefix) {
+    for (const root of compiled.roots.values()) {
+      if ((root.content?.prefix?.length ?? 0) > 0) {
+        hasPrefix = true;
+        break;
+      }
+    }
+  }
+  if (!hasPrefix) {
+    for (const element of compiled.elements.byType.values()) {
+      if ((element.content?.prefix?.length ?? 0) > 0) {
+        hasPrefix = true;
+        break;
+      }
+    }
+  }
+
+  SCHEMA_ORDERED_PREFIX_CACHE.set(compiled, hasPrefix);
+
+  return hasPrefix;
+};
+
 export const createEditorDocumentChangeBuilder = (
   editor: Editor,
   value: JsonEditorValue,
@@ -4097,6 +4131,7 @@ export const createEditorDocumentChangeBuilder = (
 
   return new ChangeDraft(value, {
     tracksPlaces: tracksPlaces(compiled),
+    tracksPrefixEvents: hasOrderedPrefixRules(compiled),
     view: options.view ? () => true : () => isEditorDraftView(editor),
     adoptCanonicalBaseline: (candidate) => {
       schema.adoptDocumentBaseline(candidate as EditorDocumentValue);
@@ -6191,6 +6226,7 @@ const runEditorTransactionBody = <R>(
       if (snapshot) reconcileStagedSharedFields(editor, snapshot);
       finalizeWithoutOrphanedRoots(editor);
 
+      const changeAfterFirstFinalize = snapshot?.activeChange.change;
       const hasDocumentChange = !(snapshot?.activeChange.change.empty ?? true);
 
       if (snapshot && draftContext?.changed && hasDocumentChange) {
@@ -6212,7 +6248,13 @@ const runEditorTransactionBody = <R>(
       }
 
       if (snapshot) reconcileStagedSharedFields(editor, snapshot);
-      finalizeWithoutOrphanedRoots(editor);
+      if (
+        !snapshot ||
+        snapshot.activeChange.change !== changeAfterFirstFinalize ||
+        snapshot.contentSliceRoots.size > 0
+      ) {
+        finalizeWithoutOrphanedRoots(editor);
+      }
     } finally {
       if (keepReplacementAnnotation) store.draft.inDocumentReplacement = false;
     }

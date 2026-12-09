@@ -2360,7 +2360,6 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
   );
   const inheritedReadOnly = useInheritedReadOnly();
   const effectiveReadOnly = readOnly || inheritedReadOnly;
-  const topLevelNodeKeys = useRootNodeKeys();
   const inactiveSelectionEditableRef = React.useRef<HTMLDivElement | null>(
     null
   );
@@ -2372,12 +2371,72 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     () => indexContainerBlockDecorations(rootBlockDecorations),
     [rootBlockDecorations]
   );
-  const [foldPlaceholderHeights, setFoldPlaceholderHeights] = React.useState<
-    ReadonlyMap<NodeKey, number>
-  >(() => new Map());
+  const hydrated = useRootHydrated();
+  const canRenderImperativeTextFlow = useImperativeTextFlow();
+  const decorationStore = useDecorationManager();
+  const subscribeStructuralPresence = React.useCallback(
+    (listener: () => void) =>
+      decorationStore
+        ? decorationStore.subscribeStructuralPresence(listener)
+        : subscribeNoStructural(),
+    [decorationStore]
+  );
+  const getStructuralPresenceSnapshot = React.useCallback(
+    () =>
+      decorationStore?.hasNonRootWidgetStructuralDecorations?.({
+        allowTextStructural: true,
+      }) ??
+      decorationStore?.hasStructuralDecorations() ??
+      false,
+    [decorationStore]
+  );
+  const hasStructuralDecorations = React.useSyncExternalStore(
+    decorationStore ? subscribeStructuralPresence : subscribeNoStructural,
+    decorationStore ? getStructuralPresenceSnapshot : getNoStructural,
+    decorationStore ? getStructuralPresenceSnapshot : getNoStructural
+  );
+  // Keep SSR-hydrated block nodes mounted so hydration never detaches live
+  // element refs before switching to client-only imperative block flow.
+  const [mountedFromSSR] = React.useState(() => !hydrated);
+  const nativeScope = React.useMemo(() => ({ editor }), [editor]);
+  const [fallbackScope, setFallbackScope] = React.useState<object | null>(null);
+  const handleNativeBlockFlowFallback = React.useCallback(() => {
+    setFallbackScope(nativeScope);
+  }, [nativeScope]);
+  const baseCanUseNativeBlockFlow =
+    hydrated &&
+    !mountedFromSSR &&
+    canRenderImperativeTextFlow &&
+    fallbackScope !== nativeScope &&
+    canAttemptNativeBlockFlow({
+      domSpec,
+      placeholder,
+      renderElement,
+      renderLeaf,
+      renderPlaceholder,
+      renderText,
+      renderVoid,
+    });
   const activeRootLease =
     getMountedEditableDOMRuntime(editor)?.compositionLease;
   const hasActiveCompositionLease = Boolean(activeRootLease?.held);
+  const eligibleNativeBlockFlowWithoutViewport =
+    baseCanUseNativeBlockFlow &&
+    rootBlockIndex.foldByStartKey.size === 0 &&
+    !hasStructuralDecorations;
+  const [activeNativeMode, setActiveNativeMode] = React.useState<boolean>(
+    eligibleNativeBlockFlowWithoutViewport
+  );
+  const skipRootNodeKeys =
+    !virtualized &&
+    viewportPlanProp === undefined &&
+    (hasActiveCompositionLease
+      ? activeNativeMode && baseCanUseNativeBlockFlow
+      : eligibleNativeBlockFlowWithoutViewport);
+  const topLevelNodeKeys = useRootNodeKeys(!skipRootNodeKeys);
+  const [foldPlaceholderHeights, setFoldPlaceholderHeights] = React.useState<
+    ReadonlyMap<NodeKey, number>
+  >(() => new Map());
   const rootBlockFolds = rootBlockDecorations.folds;
   const rootBlockFoldsRef = React.useRef(rootBlockFolds);
 
@@ -3093,64 +3152,12 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
           );
         })
       : [];
-  const hydrated = useRootHydrated();
-  const canRenderImperativeTextFlow = useImperativeTextFlow();
-  const decorationStore = useDecorationManager();
-  const subscribeStructuralPresence = React.useCallback(
-    (listener: () => void) =>
-      decorationStore
-        ? decorationStore.subscribeStructuralPresence(listener)
-        : subscribeNoStructural(),
-    [decorationStore]
-  );
-  const getStructuralPresenceSnapshot = React.useCallback(
-    () =>
-      decorationStore?.hasNonRootWidgetStructuralDecorations?.({
-        allowTextStructural: true,
-      }) ??
-      decorationStore?.hasStructuralDecorations() ??
-      false,
-    [decorationStore]
-  );
-  const hasStructuralDecorations = React.useSyncExternalStore(
-    decorationStore ? subscribeStructuralPresence : subscribeNoStructural,
-    decorationStore ? getStructuralPresenceSnapshot : getNoStructural,
-    decorationStore ? getStructuralPresenceSnapshot : getNoStructural
-  );
-  // Keep SSR-hydrated block nodes mounted so hydration never detaches live
-  // element refs before switching to client-only imperative block flow.
-  const [mountedFromSSR] = React.useState(() => !hydrated);
-  const nativeScope = React.useMemo(() => ({ editor }), [editor]);
-  const [fallbackScope, setFallbackScope] = React.useState<object | null>(null);
-  const handleNativeBlockFlowFallback = React.useCallback(() => {
-    setFallbackScope(nativeScope);
-  }, [nativeScope]);
   const supportsBlockFlowViewport =
     !viewportPlan ||
     viewportPlan.coordinateSpace === 'flow' ||
     viewportPlan.coordinateSpace === 'paged';
-  const baseCanUseNativeBlockFlow =
-    hydrated &&
-    !mountedFromSSR &&
-    canRenderImperativeTextFlow &&
-    fallbackScope !== nativeScope &&
-    canAttemptNativeBlockFlow({
-      domSpec,
-      placeholder,
-      renderElement,
-      renderLeaf,
-      renderPlaceholder,
-      renderText,
-      renderVoid,
-    });
   const eligibleNativeBlockFlow =
-    baseCanUseNativeBlockFlow &&
-    supportsBlockFlowViewport &&
-    rootBlockIndex.foldByStartKey.size === 0 &&
-    !hasStructuralDecorations;
-  const [activeNativeMode, setActiveNativeMode] = React.useState<boolean>(
-    eligibleNativeBlockFlow
-  );
+    eligibleNativeBlockFlowWithoutViewport && supportsBlockFlowViewport;
   const useNativeBlockFlow = hasActiveCompositionLease
     ? activeNativeMode && baseCanUseNativeBlockFlow && supportsBlockFlowViewport
     : eligibleNativeBlockFlow;

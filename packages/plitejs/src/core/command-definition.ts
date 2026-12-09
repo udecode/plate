@@ -175,6 +175,40 @@ export const commandCrossingPolicy = <
 ): ImplicitTargetCrossingPolicy =>
   IMPLICIT_TARGET_COMMANDS.get(command)?.crossingPolicy ?? 'clamp';
 
+type CommandProbeEligibility<
+  Input = unknown,
+  TEditor extends BaseEditor<any, any> = Editor,
+> = (context: EditorCommandContext<Input, TEditor>) => boolean;
+
+const COMMAND_PROBE_ELIGIBILITY = new WeakMap<
+  object,
+  CommandProbeEligibility<any, any>
+>();
+
+/** @internal */
+export const registerCommandProbeEligibility = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  predicate: CommandProbeEligibility<Input, TEditor>
+) => {
+  COMMAND_PROBE_ELIGIBILITY.set(command, predicate);
+};
+
+/** @internal */
+export const canProbeCommandDefault = <
+  Input,
+  TEditor extends BaseEditor<any, any>,
+>(
+  command: EditorCommand<Input, TEditor>,
+  context: EditorCommandContext<Input, TEditor>
+): boolean => {
+  const predicate = COMMAND_PROBE_ELIGIBILITY.get(command);
+
+  return predicate ? predicate(context) : false;
+};
+
 export const createCommandRegistration = <
   TCommand extends EditorCommandDescriptor,
   THandlerEditor extends BaseEditor<any, any>,

@@ -613,7 +613,7 @@ const applyStage = (
       );
     }
   }
-  if (formats !== undefined) {
+  if (formats !== undefined && next.enabled !== false) {
     const tracked = onSchemaFormatRead
       ? createTrackedFormatContext(
           editor,

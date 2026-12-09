@@ -336,6 +336,37 @@ export const placeSelection = <T>(editor: Editor, write: () => T): T => {
   return result;
 };
 
+const LAZY_TRANSACTION_SPEC_RESOLVERS = new WeakMap<
+  object,
+  () => TransactionSpec | false
+>();
+
+/**
+ * Register a lazy materializer for a probe-only transaction spec sentinel.
+ *
+ * @internal
+ */
+export const registerLazyTransactionSpecResolver = (
+  sentinel: object,
+  resolve: () => TransactionSpec | false
+) => {
+  LAZY_TRANSACTION_SPEC_RESOLVERS.set(sentinel, resolve);
+};
+
+const resolveTransactionSpec = (spec: TransactionSpec): TransactionSpec => {
+  const resolve = LAZY_TRANSACTION_SPEC_RESOLVERS.get(spec);
+
+  if (!resolve) return spec;
+
+  const resolved = resolve();
+
+  if (resolved === false) {
+    throw new Error('Invalid transaction spec.');
+  }
+
+  return resolved;
+};
+
 const TRANSACTION_SPEC_BASE = new WeakMap<
   TransactionSpec,
   Readonly<{
@@ -437,18 +468,20 @@ export const attachTransactionSpecAfterCommit = <
   spec: TransactionSpec,
   handler: EditorCommitHandler<Editor<V, TPlugins>>
 ) => {
-  const editor = TRANSACTION_SPEC_BASE.get(spec)?.editor as
+  const resolvedSpec = resolveTransactionSpec(spec);
+  const editor = TRANSACTION_SPEC_BASE.get(resolvedSpec)?.editor as
     | Editor<V, TPlugins>
     | undefined;
 
   if (!editor) {
     throw new Error('Transaction spec is missing its opaque base.');
   }
-  assertTransactionSpecBase(editor, spec);
-  const previous = TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.get(spec) ?? [];
+  assertTransactionSpecBase(editor, resolvedSpec);
+  const previous =
+    TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.get(resolvedSpec) ?? [];
 
   TRANSACTION_SPEC_AFTER_COMMIT_HANDLERS.set(
-    spec,
+    resolvedSpec,
     Object.freeze([
       ...previous,
       {
@@ -843,14 +876,35 @@ export const finalizeTransactionRepresentation = (
   return step;
 };
 
+const EMPTY_ORPHANED_ROOTS: readonly string[] = Object.freeze([]);
+
+const hasNamedRootKey = (roots: Record<string, unknown>): boolean => {
+  for (const key in roots) {
+    if (Object.hasOwn(roots, key) && key !== MAIN_ROOT_KEY) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
 export const getPendingOrphanedRoots = (editor: Editor): readonly string[] => {
   const snapshot = getTransactionSnapshot(editor);
 
-  if (!snapshot) return [];
+  if (!snapshot) return EMPTY_ORPHANED_ROOTS;
 
-  const schema: InternalEditorSchemaApi = getEditorSchema(editor);
   const { builder, roots } = snapshot;
   const after = builder.value as EditorDocumentValue;
+
+  if (
+    snapshot.contentSliceRoots.size === 0 &&
+    after.roots === undefined &&
+    !hasNamedRootKey(roots)
+  ) {
+    return EMPTY_ORPHANED_ROOTS;
+  }
+
+  const schema: InternalEditorSchemaApi = getEditorSchema(editor);
   const existsAfter = (root: string) =>
     root === MAIN_ROOT_KEY || Object.hasOwn(after.roots ?? {}, root);
 
@@ -1135,7 +1189,8 @@ const finalizeTransactionSpecContext = (
 export const isTransactionSpec = (value: unknown): value is TransactionSpec =>
   typeof value === 'object' &&
   value !== null &&
-  TRANSACTION_SPEC_BASE.has(value as TransactionSpec);
+  (TRANSACTION_SPEC_BASE.has(value as TransactionSpec) ||
+    LAZY_TRANSACTION_SPEC_RESOLVERS.has(value));
 
 /**
  * Materialize one detached spec as the full persisted document.
@@ -1147,14 +1202,15 @@ export const applyTransactionSpecToDocument = (
   spec: TransactionSpec,
   value: EditorDocumentValue
 ): EditorDocumentValue => {
-  const document = spec.changes.apply(value);
+  const resolvedSpec = resolveTransactionSpec(spec);
+  const document = resolvedSpec.changes.apply(value);
 
-  if (!TRANSACTION_SPEC_DOCUMENT_STATES.has(spec)) return document;
+  if (!TRANSACTION_SPEC_DOCUMENT_STATES.has(resolvedSpec)) return document;
 
   return getTransactionSpecHost().createEditorDocumentValue({
     editor,
     fields: getStateFieldIdentityMap(editor),
-    meta: TRANSACTION_SPEC_DOCUMENT_STATES.get(spec),
+    meta: TRANSACTION_SPEC_DOCUMENT_STATES.get(resolvedSpec),
     records: getValueRecords(document),
     roots: rootsOfValue(document),
   });
@@ -1491,7 +1547,11 @@ export const buildTransactionSpec = <
   baseSpec?: TransactionSpec,
   options?: Parameters<typeof createTransactionSpecContext>[1]
 ): TransactionSpec => {
-  if (baseSpec) assertTransactionSpecBase(editor, baseSpec);
+  const resolvedBaseSpec = baseSpec
+    ? resolveTransactionSpec(baseSpec)
+    : undefined;
+
+  if (resolvedBaseSpec) assertTransactionSpecBase(editor, resolvedBaseSpec);
 
   return countingSpecPlacements(editor, () => {
     const context = profileCoreDuration('transaction-spec-context', () =>
@@ -1499,7 +1559,9 @@ export const buildTransactionSpec = <
     );
 
     try {
-      if (baseSpec) applyTransactionSpecContents(editor, baseSpec);
+      if (resolvedBaseSpec) {
+        applyTransactionSpecContents(editor, resolvedBaseSpec);
+      }
       profileCoreDuration('transaction-spec-callback', () => {
         const author: (
           transaction: EditorTransactionSpecBuilder<V, TPlugins>
@@ -1514,7 +1576,7 @@ export const buildTransactionSpec = <
         finalizeTransactionSpecContext(editor, context)
       );
 
-      if (baseSpec) TRANSACTION_SPEC_PARENT.set(spec, baseSpec);
+      if (resolvedBaseSpec) TRANSACTION_SPEC_PARENT.set(spec, resolvedBaseSpec);
 
       return spec;
     } finally {
@@ -1534,8 +1596,12 @@ export const isTransactionSpecContinuation = (
 ) => {
   let current = TRANSACTION_SPEC_PARENT.get(candidate);
 
+  if (!current) return false;
+
+  const resolvedAncestor = resolveTransactionSpec(ancestor);
+
   while (current) {
-    if (current === ancestor) return true;
+    if (current === ancestor || current === resolvedAncestor) return true;
 
     current = TRANSACTION_SPEC_PARENT.get(current);
   }
@@ -1572,16 +1638,20 @@ export const continueTransactionSpec = (
   prefix: TransactionSpec,
   run: () => false | TransactionSpec
 ): false | TransactionSpec => {
-  assertTransactionSpecBase(editor, prefix);
+  const resolvedPrefix = resolveTransactionSpec(prefix);
+
+  assertTransactionSpecBase(editor, resolvedPrefix);
 
   return countingSpecPlacements(editor, () => {
     const context = createTransactionSpecContext(editor);
 
     try {
-      applyTransactionSpecContents(editor, prefix);
-      const result = run();
+      applyTransactionSpecContents(editor, resolvedPrefix);
+      const rawResult = run();
 
-      if (result === false) return false;
+      if (rawResult === false) return false;
+
+      const result = resolveTransactionSpec(rawResult);
 
       assertTransactionSpecBase(editor, result);
       applyTransactionSpecContents(editor, result);
@@ -1678,13 +1748,14 @@ export const applyTransactionSpec = <V extends Value>(
   if (!isInTransaction(editor)) {
     throw new Error('Transaction specs can only be applied during dispatch.');
   }
-  const framed = FRAMED_SPECS.get(spec);
+  const resolvedSpec = resolveTransactionSpec(spec);
+  const framed = FRAMED_SPECS.get(resolvedSpec);
 
   if (framed && !isInCommandFrame(editor)) {
     const applied = runInEditorCommandFrame(
       editor,
       () => () => {
-        applyTransactionSpecContents(editor, spec);
+        applyTransactionSpecContents(editor, resolvedSpec);
         return true;
       },
       framed
@@ -1695,6 +1766,6 @@ export const applyTransactionSpec = <V extends Value>(
     }
     return;
   }
-  assertTransactionSpecBase(editor, spec);
-  applyTransactionSpecContents(editor, spec);
+  assertTransactionSpecBase(editor, resolvedSpec);
+  applyTransactionSpecContents(editor, resolvedSpec);
 };

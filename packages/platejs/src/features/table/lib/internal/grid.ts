@@ -320,6 +320,207 @@ const buildTableGrid = (
   return grid;
 };
 
+const recentBaseGrids: Array<WeakRef<{ grid: TableGrid; table: Element }>> = [];
+
+const createOverlayMap = <K, V>(
+  base: ReadonlyMap<K, V>,
+  removedKey: K,
+  addedKey: K,
+  addedValue: V
+): ReadonlyMap<K, V> => {
+  const sameKey = Object.is(removedKey, addedKey);
+  const view: ReadonlyMap<K, V> = {
+    [Symbol.iterator]: () => view.entries(),
+    *entries(): MapIterator<[K, V]> {
+      for (const [k, v] of base.entries()) {
+        if (Object.is(k, removedKey)) {
+          if (sameKey) {
+            yield [addedKey, addedValue];
+          }
+          continue;
+        }
+        yield [k, v];
+      }
+      if (!sameKey) {
+        yield [addedKey, addedValue];
+      }
+    },
+    forEach: (callback, thisArg) => {
+      for (const [k, v] of view.entries()) {
+        callback.call(thisArg, v, k, view);
+      }
+    },
+    get: (key) => {
+      if (Object.is(key, addedKey)) return addedValue;
+      if (!sameKey && Object.is(key, removedKey)) return undefined;
+
+      return base.get(key);
+    },
+    has: (key) => {
+      if (Object.is(key, addedKey)) return true;
+      if (!sameKey && Object.is(key, removedKey)) return false;
+
+      return base.has(key);
+    },
+    *keys(): MapIterator<K> {
+      for (const [k] of view.entries()) yield k;
+    },
+    get size() {
+      return base.size;
+    },
+    *values(): MapIterator<V> {
+      for (const [, v] of view.entries()) yield v;
+    },
+  };
+
+  return IS_PRODUCTION ? view : Object.freeze(view);
+};
+
+const tryDeriveSingleCellGrid = (
+  table: Element,
+  baseTable: Element,
+  baseGrid: TableGrid
+): TableGrid | null => {
+  if (baseGrid.problems.length > 0) return null;
+  const rows = table.children;
+  const baseRows = baseTable.children;
+
+  if (rows.length !== baseRows.length || rows.length === 0) return null;
+
+  let changedRow = -1;
+
+  for (let r = 0; r < rows.length; r += 1) {
+    if (rows[r] !== baseRows[r]) {
+      if (changedRow !== -1) return null;
+      changedRow = r;
+    }
+  }
+
+  if (changedRow === -1) return baseGrid;
+
+  const rowNode = rows[changedRow];
+  const baseRowNode = baseRows[changedRow];
+
+  if (
+    !ElementApi.isElement(rowNode) ||
+    !ElementApi.isElement(baseRowNode) ||
+    rowNode.children.length !== baseRowNode.children.length
+  ) {
+    return null;
+  }
+
+  let changedCellIndex = -1;
+
+  for (let c = 0; c < rowNode.children.length; c += 1) {
+    if (rowNode.children[c] !== baseRowNode.children[c]) {
+      if (changedCellIndex !== -1) return null;
+      changedCellIndex = c;
+    }
+  }
+
+  if (changedCellIndex === -1) return baseGrid;
+
+  const nextCell = rowNode.children[changedCellIndex];
+  const prevCell = baseRowNode.children[changedCellIndex];
+
+  if (
+    !ElementApi.isElement(nextCell) ||
+    !ElementApi.isElement(prevCell) ||
+    nextCell.colSpan !== prevCell.colSpan ||
+    nextCell.rowSpan !== prevCell.rowSpan ||
+    (nextCell as TableCellElement & { [TABLE_CELL_OPERATION_KEY]?: string })[
+      TABLE_CELL_OPERATION_KEY
+    ] !==
+      (prevCell as TableCellElement & { [TABLE_CELL_OPERATION_KEY]?: string })[
+        TABLE_CELL_OPERATION_KEY
+      ]
+  ) {
+    return null;
+  }
+
+  const prevAnchor = baseGrid.byCell.get(prevCell as TableCellElement);
+  const baseRowAnchors = baseGrid.anchorsByRow[changedRow];
+
+  if (
+    !prevAnchor ||
+    !baseRowAnchors ||
+    baseRowAnchors.length !== rowNode.children.length ||
+    baseRowAnchors[changedCellIndex] !== prevAnchor
+  ) {
+    return null;
+  }
+
+  const nextAnchor: TableGridAnchor = IS_PRODUCTION
+    ? { ...prevAnchor, cell: nextCell as TableCellElement }
+    : Object.freeze({ ...prevAnchor, cell: nextCell as TableCellElement });
+
+  const anchors = baseGrid.anchors.slice();
+  anchors[prevAnchor.order] = nextAnchor;
+
+  const anchorsByRow = baseGrid.anchorsByRow.slice();
+  const nextRowAnchors = baseRowAnchors.slice();
+  nextRowAnchors[changedCellIndex] = nextAnchor;
+  anchorsByRow[changedRow] = IS_PRODUCTION
+    ? nextRowAnchors
+    : Object.freeze(nextRowAnchors);
+
+  const slots = baseGrid.slots.slice();
+  for (let dr = 0; dr < prevAnchor.rowSpan; dr += 1) {
+    const r = prevAnchor.row + dr;
+    const nextSlotRow = baseGrid.slots[r].slice();
+    for (let dc = 0; dc < prevAnchor.colSpan; dc += 1) {
+      nextSlotRow[prevAnchor.col + dc] = nextAnchor;
+    }
+    slots[r] = IS_PRODUCTION ? nextSlotRow : Object.freeze(nextSlotRow);
+  }
+
+  const pathStr = `${prevAnchor.row},${prevAnchor.cellIndex}`;
+  const byCell = createOverlayMap(
+    baseGrid.byCell,
+    prevCell as TableCellElement,
+    nextCell as TableCellElement,
+    nextAnchor
+  );
+  const byPath = createOverlayMap(
+    baseGrid.byPath,
+    pathStr,
+    pathStr,
+    nextAnchor
+  );
+  const byKey = createOverlayMap(
+    baseGrid.byKey,
+    prevAnchor.key,
+    nextAnchor.key,
+    nextAnchor
+  );
+
+  return IS_PRODUCTION
+    ? {
+        anchors,
+        anchorsByRow,
+        byCell,
+        byKey,
+        byPath,
+        hasSpans: baseGrid.hasSpans,
+        height: baseGrid.height,
+        problems: baseGrid.problems,
+        slots,
+        width: baseGrid.width,
+      }
+    : Object.freeze({
+        anchors: Object.freeze(anchors),
+        anchorsByRow: Object.freeze(anchorsByRow),
+        byCell,
+        byKey,
+        byPath,
+        hasSpans: baseGrid.hasSpans,
+        height: baseGrid.height,
+        problems: baseGrid.problems,
+        slots: Object.freeze(slots),
+        width: baseGrid.width,
+      });
+};
+
 const compileCachedTableGrid = (table: Element): TableGrid => {
   const cached = cache.get(table);
 
@@ -329,9 +530,31 @@ const compileCachedTableGrid = (table: Element): TableGrid => {
     return cached;
   }
 
+  for (let i = recentBaseGrids.length - 1; i >= 0; i -= 1) {
+    const entry = recentBaseGrids[i]?.deref();
+
+    if (!entry) {
+      recentBaseGrids.splice(i, 1);
+      continue;
+    }
+
+    const derived = tryDeriveSingleCellGrid(table, entry.table, entry.grid);
+
+    if (derived) {
+      cache.set(table, derived);
+      cacheHitCount += 1;
+
+      return derived;
+    }
+  }
+
   const grid = buildTableGrid(table);
 
   cache.set(table, grid);
+  if (grid.problems.length === 0 && grid.anchors.length >= 16) {
+    recentBaseGrids.push(new WeakRef({ grid, table }));
+    if (recentBaseGrids.length > 4) recentBaseGrids.shift();
+  }
 
   return grid;
 };

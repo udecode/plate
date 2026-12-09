@@ -933,8 +933,12 @@ export class DocumentIndex {
     return this.cursor().childBoundaryAt(position);
   }
 
-  nodeRangesTouching(from: number, to = from): readonly IndexedNodeRange[] {
-    return this.cursor().nodeRangesTouching(from, to);
+  nodeRangesTouching(
+    from: number,
+    to = from,
+    skipSubtrees?: Readonly<WeakSet<object>>
+  ): readonly IndexedNodeRange[] {
+    return this.cursor().nodeRangesTouching(from, to, skipSubtrees);
   }
 
   /**

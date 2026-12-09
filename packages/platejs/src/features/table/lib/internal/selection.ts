@@ -711,13 +711,17 @@ export const readTableSelection = (
   const inRoot = (point: Range['anchor']) =>
     root === undefined ? point : { ...point, root };
 
+  const isSamePath = PathApi.equals(
+    selection.anchor.path,
+    selection.focus.path
+  );
   const readCell = (point: Range['anchor']) =>
     state.nodes.above({
       at: inRoot(point),
       match: isCell,
     });
   const anchorEntry = readCell(selection.anchor);
-  const focusEntry = readCell(selection.focus);
+  const focusEntry = isSamePath ? anchorEntry : readCell(selection.focus);
 
   if (!anchorEntry || !focusEntry) return publish(null);
 
@@ -727,12 +731,14 @@ export const readTableSelection = (
       type: tableType,
     });
   const anchorTableEntry = readTable(selection.anchor);
-  const focusTableEntry = readTable(selection.focus);
+  const focusTableEntry = isSamePath
+    ? anchorTableEntry
+    : readTable(selection.focus);
 
   if (
     !anchorTableEntry ||
     !focusTableEntry ||
-    !PathApi.equals(anchorTableEntry[1], focusTableEntry[1])
+    (!isSamePath && !PathApi.equals(anchorTableEntry[1], focusTableEntry[1]))
   ) {
     return publish(null);
   }
@@ -743,8 +749,9 @@ export const readTableSelection = (
     failInvariant('Expected value to be defined');
   const anchor =
     context.anchorAtPath(anchorEntry[1]) ?? context.anchorOf(anchorEntry[0]);
-  const focus =
-    context.anchorAtPath(focusEntry[1]) ?? context.anchorOf(focusEntry[0]);
+  const focus = isSamePath
+    ? anchor
+    : (context.anchorAtPath(focusEntry[1]) ?? context.anchorOf(focusEntry[0]));
 
   if (!anchor || !focus) return publish(null);
 

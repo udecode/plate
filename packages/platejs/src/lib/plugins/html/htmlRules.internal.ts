@@ -647,15 +647,18 @@ export const getMatchedRules = (
     return matched.length > 0 ? matched : EMPTY_MATCHED_RULES;
   }
 
-  const candidates = new Set<CompiledHtmlRule>();
-  const add = (rules: readonly CompiledHtmlRule[] | undefined) => {
-    if (!rules) return;
+  let candidates: Set<CompiledHtmlRule> | null = null;
+  const addExtra = (
+    current: Set<CompiledHtmlRule> | null,
+    rules: readonly CompiledHtmlRule[] | undefined
+  ): Set<CompiledHtmlRule> | null => {
+    if (!rules || rules.length === 0) return current;
+    const next = current ?? new Set<CompiledHtmlRule>(tagRules);
     for (const rule of rules) {
-      candidates.add(rule);
+      next.add(rule);
     }
+    return next;
   };
-
-  add(tagRules);
 
   let hasClass = false;
   let hasStyle = false;
@@ -665,11 +668,11 @@ export const getMatchedRules = (
 
     if (name === 'class') hasClass = true;
     else if (name === 'style') hasStyle = true;
-    add(index.attributes.get(name));
+    candidates = addExtra(candidates, index.attributes.get(name));
   }
   if (hasClass && index.classes.size > 0) {
     for (const className of element.classList) {
-      add(index.classes.get(className));
+      candidates = addExtra(candidates, index.classes.get(className));
     }
   }
   if (hasStyle && index.styles.size > 0) {
@@ -679,16 +682,39 @@ export const getMatchedRules = (
       const styleName = style.item(i);
 
       if (styleName) {
-        add(index.styles.get(normalizeStyleName(styleName)));
+        candidates = addExtra(
+          candidates,
+          index.styles.get(normalizeStyleName(styleName))
+        );
       }
     }
   }
 
-  if (candidates.size === 0) return EMPTY_MATCHED_RULES;
+  if (!candidates) {
+    if (!tagRules || tagRules.length === 0) return EMPTY_MATCHED_RULES;
+    if (tagRules.length === 1) {
+      return ruleMatches(tagRules[0], element) ? tagRules : EMPTY_MATCHED_RULES;
+    }
 
-  return [...candidates]
-    .sort(compareRules)
-    .filter((rule) => ruleMatches(rule, element));
+    const matched: CompiledHtmlRule[] = [];
+
+    for (const rule of tagRules) {
+      if (ruleMatches(rule, element)) matched.push(rule);
+    }
+
+    return matched.length > 0 ? matched : EMPTY_MATCHED_RULES;
+  }
+
+  const matched: CompiledHtmlRule[] = [];
+
+  for (const rule of candidates) {
+    if (ruleMatches(rule, element)) matched.push(rule);
+  }
+
+  if (matched.length === 0) return EMPTY_MATCHED_RULES;
+  if (matched.length > 1) matched.sort(compareRules);
+
+  return matched;
 };
 
 const matcherConstraintsOverlap = (left: unknown, right: unknown): boolean => {

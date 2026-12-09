@@ -660,18 +660,23 @@ const createDetachedPluginSchemaView = (
   plugin: AnyBasePlugin,
   liveSchema: object
 ): Readonly<Record<PropertyKey, unknown>> | null => {
+  if (plugin.enabled === false) return null;
+
   const isFactorySchema = typeof plugin.schema === 'function';
   let dependsOnEditor = false;
-  const declaration = evaluatePluginSchemaDeclaration(
-    editor,
-    plugin,
-    [],
-    isFactorySchema
-      ? () => {
-          dependsOnEditor = true;
-        }
-      : undefined
-  );
+  let declaration: ReturnType<typeof evaluatePluginSchemaDeclaration>;
+
+  if (isFactorySchema) {
+    try {
+      declaration = evaluatePluginSchemaDeclaration(editor, plugin, [], () => {
+        dependsOnEditor = true;
+      });
+    } catch {
+      return null;
+    }
+  } else {
+    declaration = evaluatePluginSchemaDeclaration(editor, plugin, []);
+  }
 
   if (
     isFactorySchema &&
@@ -826,6 +831,7 @@ export const createTrackedFormatContext = (
       markSchemaFormatRead();
     }
     if (
+      cell.schemaTouched &&
       !cell.schemaFormatRead &&
       cell.liveSchema &&
       cell.liveEditor &&

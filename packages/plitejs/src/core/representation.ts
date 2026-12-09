@@ -975,6 +975,7 @@ type CanonicalFitPreparationDescriptor = Readonly<{
   forceRoots?: ReadonlySet<string>;
   inserts?: ReadonlySet<SectionData>;
   protectedInlineSpacerPaths?: ReadonlyMap<string, readonly Path[]>;
+  root?: string;
   schema: object | null;
   trustedNodes: WeakSet<object>;
 }>;
@@ -1004,6 +1005,7 @@ export const prepareCanonicalFitSlice = (
 
     CANONICAL_FIT_PREPARATIONS.set(preparation, {
       currentSchema,
+      root,
       schema,
       trustedNodes: new WeakSet(slice.content),
     });
@@ -1074,6 +1076,7 @@ export const prepareCanonicalFitSlice = (
 
   CANONICAL_FIT_PREPARATIONS.set(preparation, {
     currentSchema,
+    root,
     schema,
     trustedNodes,
   });
@@ -2259,10 +2262,20 @@ export const constructCanonicalDocumentChange = (
               }
             }
 
-            const touching = document.nodeRangesTouching(fromAfter, toAfter);
+            const rootTrustedFitNodes =
+              trustedFitNodes &&
+              (fitPreparation?.root === undefined ||
+                fitPreparation.root === root)
+                ? trustedFitNodes
+                : undefined;
+            const touching = document.nodeRangesTouching(
+              fromAfter,
+              toAfter,
+              rootTrustedFitNodes
+            );
             const seenPaths = new Set<string>();
 
-            for (const { path } of touching) {
+            for (const { from, path, to } of touching) {
               const pathId = path.join('.');
 
               if (seenPaths.has(pathId)) continue;
@@ -2273,7 +2286,6 @@ export const constructCanonicalDocumentChange = (
               if (index === undefined) continue;
 
               const node = document.node(path);
-              const range = document.nodeRange(path);
 
               if (
                 !textOnlyRepresentationChange ||
@@ -2283,12 +2295,12 @@ export const constructCanonicalDocumentChange = (
                 addChildWindow(windows, path.slice(0, -1), index, index + 1);
               }
 
-              if (trustedFitNodes?.has(node)) continue;
+              if (rootTrustedFitNodes?.has(node)) continue;
 
               if (
                 ElementApi.isElement(node) &&
-                range.from >= fromAfter &&
-                range.to <= toAfter
+                from >= fromAfter &&
+                to <= toAfter
               ) {
                 addChildWindow(windows, path, 0, node.children.length);
               }

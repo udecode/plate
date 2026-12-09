@@ -803,6 +803,15 @@ export const syncSelectionForBeforeInput = ({
     type === 'insertText' && isDecoratedTextHost(domSelectionTextHost);
   const hasProjectedViewSelection = readPliteViewSelection(editor) !== null;
 
+  const targetRanges = getInputEventTargetRanges(event);
+  const targetRange = targetRanges.length === 1 ? targetRanges[0] : null;
+  const targetRangeUsesProjectedTextHost =
+    type === 'insertText' && isDecoratedTextRange(targetRange);
+  const domSelectionBelongsToEditor =
+    !domSelection ||
+    (!domSelectionEndpoints.anchorNode && !domSelectionEndpoints.focusNode) ||
+    isSelectableDOMSelection(editor, domSelection);
+
   if (
     type === 'insertText' &&
     !isCompositionChange &&
@@ -814,6 +823,50 @@ export const syncSelectionForBeforeInput = ({
       domSelectionUsesProjectedTextHost ||
       hasProjectedViewSelection)
   ) {
+    const canKeepNativeDespiteModelGuard =
+      !!inputController &&
+      forceModelOwnedTextInput &&
+      nextNative &&
+      !hasProjectedViewSelection &&
+      !domSelectionUsesProjectedTextHost &&
+      !targetRangeUsesProjectedTextHost &&
+      domSelectionBelongsToEditor &&
+      domSelectionEndpoints.isCollapsed &&
+      isDOMText(domSelectionAnchorNode) &&
+      !!domSelectionTextHost &&
+      !inputController.state.isComposing &&
+      inputController.state.selectionAuthority.reason !== 'composition' &&
+      inputController.state.selectionAuthority.reason !== 'viewport-backed' &&
+      inputController.state.selectionAuthority.reason !== 'browser-handle' &&
+      (() => {
+        const domPoint = ReactEditor.resolvePoint(
+          editor,
+          [domSelectionAnchorNode, domSelectionEndpoints.anchorOffset],
+          { exactMatch: true }
+        );
+
+        return (
+          !!domPoint &&
+          getPointRoot(domPoint) === getPointRoot(selection.anchor) &&
+          PathApi.equals(domPoint.path, selection.anchor.path) &&
+          domPoint.offset === selection.anchor.offset
+        );
+      })();
+
+    if (canKeepNativeDespiteModelGuard && inputController) {
+      if (inputController.state.selectionAuthority.textInputGuard > 0) {
+        inputController.state.selectionAuthority = {
+          ...inputController.state.selectionAuthority,
+          textInputGuard: 0,
+        };
+      }
+
+      return {
+        native: true,
+        selection,
+      };
+    }
+
     return {
       native: false,
       nativeBlocker: forceModelOwnedTextInput
@@ -825,10 +878,6 @@ export const syncSelectionForBeforeInput = ({
     };
   }
 
-  const domSelectionBelongsToEditor =
-    !domSelection ||
-    (!domSelectionEndpoints.anchorNode && !domSelectionEndpoints.focusNode) ||
-    isSelectableDOMSelection(editor, domSelection);
   const pendingNativeTextInputRepairPath =
     pendingNativeTextInputRepairPathKey?.split(',').map(Number) ?? null;
   const pendingNativeTextInputRepairTextHostPath = domSelectionTextHost
@@ -871,10 +920,6 @@ export const syncSelectionForBeforeInput = ({
     };
   }
 
-  const targetRanges = getInputEventTargetRanges(event);
-  const targetRange = targetRanges.length === 1 ? targetRanges[0] : null;
-  const targetRangeUsesProjectedTextHost =
-    type === 'insertText' && isDecoratedTextRange(targetRange);
   const shouldPreferModelSelectionForInput =
     preferModelSelectionForInput ||
     forceModelOwnedTextInput ||

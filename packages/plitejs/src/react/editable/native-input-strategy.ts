@@ -1,5 +1,7 @@
 import { NodeApi, type Range, RangeApi } from '../..';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { hasNonWritableAt } from '../../core/non-writable';
+import { getCurrentMarks, getTypedMarks } from '../../core/public-state';
 import type { DOMText } from '../../dom';
 import {
   IS_NODE_MAP_DIRTY,
@@ -7,9 +9,9 @@ import {
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowRecordText,
 } from '../../dom/internal';
+import { hasNonInclusiveEndMarks } from '../../transforms-text/insert-text';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
 import { getInputEventData } from './dom-input-event';
-import { isUnmarkedTextNode } from './mutation-controller';
 import {
   string as editorString,
   above as editorAbove,
@@ -19,16 +21,28 @@ import {
 
 const NATIVE_CHAR_RE = /^[ -~]$/;
 
-const getCaretTextBlocker = (editor: ReactRuntimeEditor, selection: Range) =>
-  editor.read((state) => {
-    const nextMarks = state.marks();
+const getCaretTextBlocker = (editor: ReactRuntimeEditor, selection: Range) => {
+  const owner = getEditorRuntimeOwner(editor);
 
-    if (nextMarks && Object.keys(nextMarks).length > 0) return 'active-marks';
+  if (getCurrentMarks(owner) !== null || getTypedMarks(owner) !== null) {
+    return 'active-marks';
+  }
 
+  return editor.read((state) => {
     const node = state.nodes.get(selection.anchor.path)?.[0];
 
-    return node && isUnmarkedTextNode(node) ? null : 'marked-caret-text';
+    if (!node || !NodeApi.isText(node)) return 'marked-caret-text';
+    if (
+      selection.anchor.offset === node.text.length &&
+      node.text.length > 0 &&
+      hasNonInclusiveEndMarks(owner, selection.anchor)
+    ) {
+      return 'marked-caret-text';
+    }
+
+    return null;
   });
+};
 
 const canUseNativeTextHost = (textHost: Element | null | undefined) =>
   textHost?.getAttribute('data-editor-dom-sync') === 'true' &&

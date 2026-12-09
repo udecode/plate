@@ -136,6 +136,7 @@ export {
   isBuildingTransactionSpec,
   isTransactionSpec,
   isTransactionSpecContinuation,
+  registerLazyTransactionSpecResolver,
   placeSelection,
   setDraftCaret,
 } from './transaction-spec';

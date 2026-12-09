@@ -534,7 +534,7 @@ export const useTableControls = ({
     return widths.length - 1;
   };
 
-  const getColumnCellPaths = (colIndex: number): Path[] => {
+  const getColumnCellEntries = (colIndex: number) => {
     if (!tableNodeKey || colIndex < 0) return [];
     const tableEntry = editor.read.nodes.get(tableNodeKey, {
       type: TablePlugin,
@@ -547,7 +547,10 @@ export const useTableControls = ({
     if (colIndex >= grid.width) return [];
 
     const seen = new Set<string>();
-    const paths: Path[] = [];
+    const entries: Array<{
+      anchor: (typeof grid.anchors)[number];
+      path: Path;
+    }> = [];
 
     for (let rowIndex = 0; rowIndex < grid.height; rowIndex++) {
       const anchor = grid.slots[rowIndex]?.[colIndex];
@@ -557,27 +560,23 @@ export const useTableControls = ({
 
       if (seen.has(key)) continue;
       seen.add(key);
-      paths.push([...tablePath, ...anchor.path]);
+      entries.push({ anchor, path: [...tablePath, ...anchor.path] });
     }
 
-    return paths;
+    return entries;
   };
 
-  const getColumnCellEntries = (colIndex: number) =>
-    getColumnCellPaths(colIndex).flatMap((path) => {
-      const info = editor.plugin(TablePlugin).read.cell({ at: path });
-
-      return info ? [{ info, path }] : [];
-    });
+  const getColumnCellPaths = (colIndex: number): Path[] =>
+    getColumnCellEntries(colIndex).map(({ path }) => path);
 
   const getColumnInsertTarget = (colIndex: number, before: boolean) => {
     const entries = getColumnCellEntries(colIndex);
 
     return (
-      entries.find(({ info }) =>
+      entries.find(({ anchor }) =>
         before
-          ? info.col === colIndex
-          : info.col + info.colSpan - 1 === colIndex
+          ? anchor.col === colIndex
+          : anchor.col + anchor.colSpan - 1 === colIndex
       )?.path ?? null
     );
   };
@@ -622,7 +621,8 @@ export const useTableControls = ({
   const getColumnDeleteTarget = (colIndex: number) => {
     const entries = getColumnCellEntries(colIndex);
 
-    return entries.length > 0 && entries.every(({ info }) => info.colSpan === 1)
+    return entries.length > 0 &&
+      entries.every(({ anchor }) => anchor.colSpan === 1)
       ? entries[0].path
       : null;
   };
@@ -644,12 +644,14 @@ export const useTableControls = ({
 
     const entries = getColumnCellEntries(index);
     const entry =
-      entries.find(({ info }) => info.col === index && info.colSpan === 1) ??
-      entries.find(({ info }) => info.col === index) ??
+      entries.find(
+        ({ anchor }) => anchor.col === index && anchor.colSpan === 1
+      ) ??
+      entries.find(({ anchor }) => anchor.col === index) ??
       entries[0];
     const key = entry ? editor.key(entry.path) : null;
 
-    return entry && key ? { colOffset: index - entry.info.col, key } : null;
+    return entry && key ? { colOffset: index - entry.anchor.col, key } : null;
   };
 
   const resolveAxisIndex = (

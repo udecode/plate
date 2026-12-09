@@ -2,16 +2,17 @@ import {
   refusesReadOnlyNodeSelection,
   refusesReadOnlyWrite,
 } from '../editor/element-read-only';
-import type {
-  ContentSlice,
-  EditorCommand,
-  EditorCommandPlace,
-  EditorStateView,
-  EditorToggleBlockOptions,
-  EditorToggleMarkOptions,
-  EditorTransactionSpecBuilder,
-  NodeTarget,
-  TextTarget,
+import {
+  type ContentSlice,
+  type EditorCommand,
+  type EditorCommandPlace,
+  type EditorStateView,
+  type EditorToggleBlockOptions,
+  type EditorToggleMarkOptions,
+  type EditorTransactionSpecBuilder,
+  type NodeTarget,
+  type TextTarget,
+  void as editorVoid,
 } from '../interfaces/editor';
 import type { Location } from '../interfaces/location';
 import {
@@ -46,6 +47,7 @@ import { getDefined } from '../internal/get-defined';
 import {
   copyExplicitReplacementMarks,
   getExplicitReplacementMarks,
+  hasNonInclusiveEndMarks,
   setNextKeyMarks,
   typesAtSelection,
 } from '../transforms-text/insert-text';
@@ -54,6 +56,7 @@ import {
   defineCommand,
   registerCommandFanout,
   registerCommandInputNormalizer,
+  registerCommandProbeEligibility,
   registerImplicitTargetCommand,
 } from './command-definition';
 import { refusesTextStartInStruck, removesAtPlace } from './command-frame';
@@ -73,9 +76,11 @@ import {
   replaceSelectedBlocks,
 } from './node-selection';
 import {
+  getCurrentMarks,
   getCurrentSelection,
   getEditorUpdateRoot,
   getSetSite,
+  getTypedMarks,
   peekImplicitTarget,
   withHistoryTextInsertIntent,
 } from './public-state';
@@ -895,4 +900,62 @@ registerImplicitTargetCommand(
 registerImplicitTargetCommand(
   editorCommands.toggleBlock,
   (input) => input.options?.at === undefined
+);
+registerCommandProbeEligibility(
+  editorCommands.insertText,
+  ({ input, state }) => {
+    if (input.options?.at === undefined && getCurrentNodeSelection(state)) {
+      return false;
+    }
+    if (getExplicitReplacementMarks(input.options)) return false;
+    if (LINE_BREAK_PATTERN.test(input.text)) return false;
+
+    const target = readCommandTarget(state, input.options?.at);
+    const range = readLandingRange(state, target);
+
+    if (!range || !RangeApi.isCollapsed(range)) return false;
+
+    const activeEditor = getActiveCommandEditor();
+
+    if (
+      (!input.options?.voids &&
+        editorVoid(activeEditor, { at: range.anchor })) ||
+      refusesReadOnlyWrite(activeEditor, range)
+    ) {
+      return false;
+    }
+
+    const leaf = state.nodes.get(range.anchor.path)?.[0];
+
+    if (!leaf || typeof (leaf as { text?: unknown }).text !== 'string') {
+      return false;
+    }
+
+    const leafText = (leaf as { text: string }).text;
+
+    if (
+      typesAtSelection(activeEditor, {
+        at: range,
+        marks: input.options?.marks,
+      })
+    ) {
+      if (
+        getCurrentMarks(activeEditor) !== null ||
+        getTypedMarks(activeEditor) !== null ||
+        (range.anchor.offset === leafText.length &&
+          leafText.length > 0 &&
+          hasNonInclusiveEndMarks(activeEditor, range.anchor))
+      ) {
+        return false;
+      }
+    } else if (
+      input.options?.at == null &&
+      input.options?.marks === false &&
+      getCurrentMarks(activeEditor) !== null
+    ) {
+      return false;
+    }
+
+    return limitTextInsert(state, input.text, { at: range }) === input.text;
+  }
 );

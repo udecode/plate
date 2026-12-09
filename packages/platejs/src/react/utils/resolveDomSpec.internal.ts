@@ -5,6 +5,7 @@ import {
   type DOMSpecAttributeValue,
   type DOMWrapperSpec,
   type Element,
+  getSnapshotVersion,
   type NodeKey,
   type Path,
   RangeApi,
@@ -533,23 +534,20 @@ export const subscribeHardAffinityBoundaryChanges = (
   });
 };
 
-const isActiveHardAffinityBoundaryForText = (
-  editor: Editor,
-  markKey: string,
-  textNode?: Text
-): boolean => {
+const readActiveHardAffinityBoundaryText = (editor: Editor): Text | null => {
   const selection = editor.read.selection();
 
-  if (!selection || !RangeApi.isCollapsed(selection)) return false;
+  if (!selection || !RangeApi.isCollapsed(selection)) return null;
 
   const { focus } = selection;
   const selectedText = editor.read.nodes.get(focus.path)?.[0];
 
-  if (!selectedText || !TextApi.isText(selectedText)) return false;
-  if (textNode && selectedText !== textNode) return false;
-  if (!textNode && !isMarkActive(selectedText, markKey)) return false;
+  if (!selectedText || !TextApi.isText(selectedText)) return null;
+  if (focus.offset !== 0 && focus.offset !== selectedText.text.length) {
+    return null;
+  }
 
-  return focus.offset === 0 || focus.offset === selectedText.text.length;
+  return selectedText;
 };
 
 const SINGLE_LEAF_FROZEN_CACHE = new WeakMap<
@@ -607,6 +605,21 @@ export const createPlateLeafDomSpecResolver = ({
   const canAttempt = (): boolean =>
     !hasRenderLeafProp && !textInjectionMatcher.hasAll;
   const intrinsicLeafCache = new Map<LeafSpecEntry, DOMLeafSpec>();
+  let cachedHardBoundaryVersion = -1;
+  let cachedHardBoundaryText: Text | null = null;
+  const isActiveHardBoundary = (markKey: string, textNode?: Text): boolean => {
+    const version = getSnapshotVersion(modelEditor);
+
+    if (version !== cachedHardBoundaryVersion) {
+      cachedHardBoundaryVersion = version;
+      cachedHardBoundaryText = readActiveHardAffinityBoundaryText(modelEditor);
+    }
+
+    if (!cachedHardBoundaryText) return false;
+    if (textNode) return cachedHardBoundaryText === textNode;
+
+    return isMarkActive(cachedHardBoundaryText, markKey);
+  };
 
   const getFrozenIntrinsicLeafSpec = (entry: LeafSpecEntry): DOMLeafSpec => {
     let cached = intrinsicLeafCache.get(entry);
@@ -646,11 +659,7 @@ export const createPlateLeafDomSpecResolver = ({
         isPluginEditOnly(entry.editOnly, 'render') ||
         entry.hasRenderAttributes ||
         (entry.selectionAffinity === 'hard' &&
-          isActiveHardAffinityBoundaryForText(
-            modelEditor,
-            entry.key,
-            context?.text
-          ))
+          isActiveHardBoundary(entry.key, context?.text))
       ) {
         return null;
       }
@@ -719,11 +728,7 @@ export const createPlateLeafDomSpecResolver = ({
         isPluginEditOnly(entry.editOnly, 'render') ||
         entry.hasRenderAttributes ||
         (entry.selectionAffinity === 'hard' &&
-          isActiveHardAffinityBoundaryForText(
-            modelEditor,
-            entry.key,
-            context?.text
-          ))
+          isActiveHardBoundary(entry.key, context?.text))
       ) {
         return null;
       }

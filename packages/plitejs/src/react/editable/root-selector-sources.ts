@@ -137,22 +137,27 @@ const selectRootNodeKeys = (editor: ReactRuntimeEditor): readonly NodeKey[] =>
       .filter(Boolean) as NodeKey[];
   });
 
-export const useRootNodeKeys = () => {
+const EMPTY_ROOT_NODE_KEYS: readonly NodeKey[] = Object.freeze([]);
+const NEVER_UPDATE_ROOT_NODE_KEYS = () => false;
+
+export const useRootNodeKeys = (enabled = true) => {
   const editor = useEditorContext();
   const root = toInternalRoot(editor.read((state) => state.view.root()));
   const selector = useCallback(
-    (innerEditor: ReactRuntimeEditor) => selectRootNodeKeys(innerEditor),
-    []
+    (innerEditor: ReactRuntimeEditor) =>
+      enabled ? selectRootNodeKeys(innerEditor) : EMPTY_ROOT_NODE_KEYS,
+    [enabled]
   );
   const shouldUpdate = useCallback(
-    (change?: EditorCommit) => shouldUpdateRootNodeKeys(root, change),
-    [root]
+    (change?: EditorCommit) =>
+      enabled ? shouldUpdateRootNodeKeys(root, change) : false,
+    [enabled, root]
   );
 
   return useInternalEditorSelector(selector, {
     equalityFn: sameRootNodeKeys,
     profileId: 'root-node-keys',
-    shouldUpdate,
+    shouldUpdate: enabled ? shouldUpdate : NEVER_UPDATE_ROOT_NODE_KEYS,
   });
 };
 

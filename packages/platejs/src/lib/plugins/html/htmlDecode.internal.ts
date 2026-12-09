@@ -1,4 +1,3 @@
-import isEqual from 'lodash/isEqual.js';
 import { nanoid } from 'nanoid';
 
 import {
@@ -40,6 +39,7 @@ import {
 import type { HtmlSourceLocation } from './htmlTypes';
 import {
   coalesceAdjacentText,
+  fastJsonEqual,
   htmlBrToNewLine,
   htmlTextNodeToString,
   inferWhiteSpaceRule,
@@ -1825,7 +1825,7 @@ const dropOmittedTextDefault = (
       cache.set(key, cached);
     }
 
-    if (cached.omit && isEqual(node[key], cached.defaultValue)) {
+    if (cached.omit && fastJsonEqual(node[key], cached.defaultValue)) {
       kept ??= { ...node };
       delete kept[key];
     }

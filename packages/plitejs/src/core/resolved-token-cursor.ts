@@ -251,7 +251,11 @@ export class ResolvedTokenCursor {
     visit(this.tree, 0);
   }
 
-  nodeRangesTouching(from: number, to = from): readonly ResolvedTokenEntry[] {
+  nodeRangesTouching(
+    from: number,
+    to = from,
+    skipSubtrees?: Readonly<WeakSet<object>>
+  ): readonly ResolvedTokenEntry[] {
     if (from < 0 || to < from || to > this.tree.totalLength) {
       throw new RangeError(`Invalid document range ${from}..${to}.`);
     }
@@ -287,7 +291,9 @@ export class ResolvedTokenCursor {
         byDepth[path.length - 1] = entriesAtDepth;
         entriesAtDepth.push(entry);
 
-        if (child.children) visit(child.children, childFrom + 1);
+        if (child.children && !skipSubtrees?.has(child.node)) {
+          visit(child.children, childFrom + 1);
+        }
 
         path.pop();
 

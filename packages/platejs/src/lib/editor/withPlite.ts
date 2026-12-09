@@ -431,6 +431,13 @@ type CachedBlueprintPluginKey =
   | Readonly<{ family: object | null; kind: 'dynamic'; name: string }>
   | Readonly<{ kind: 'static'; plugin: AnyBasePlugin }>;
 
+type BlueprintTargetPluginSnapshot =
+  | string
+  | Readonly<{
+      family: object | undefined;
+      name: string;
+    }>;
+
 type CompiledPlateBlueprintEntry = {
   applicationSchema?: ReturnType<typeof compileEditorApplicationSchema>;
   applicationSchemaPlugin?: RuntimePluginReference;
@@ -459,7 +466,7 @@ type CompiledPlateBlueprintEntry = {
       initialState: unknown;
       name: string;
       schema: unknown;
-      targetPlugins: unknown;
+      targetPlugins: readonly BlueprintTargetPluginSnapshot[] | undefined;
     }>
   >;
   schema?: EditorApplicationSchema;
@@ -577,30 +584,117 @@ const COMPILED_PLATE_BLUEPRINTS = new WeakMap<
   CompiledPlateBlueprintEntry[]
 >();
 
-const samePluginArray = (a: unknown, b: unknown): boolean => {
-  if (a === b) return true;
-  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
-    return false;
+const isPureBlueprintData = (value: unknown, depth = 0): boolean => {
+  if (value === null || value === undefined) return true;
+  const kind = typeof value;
+
+  if (
+    kind === 'boolean' ||
+    kind === 'number' ||
+    kind === 'string' ||
+    kind === 'bigint'
+  ) {
+    return true;
+  }
+  if (kind !== 'object' || depth > 6) return false;
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!isPureBlueprintData(item, depth + 1)) return false;
+    }
+
+    return true;
   }
 
-  for (let i = 0; i < a.length; i++) {
-    const left = a[i];
-    const right = b[i];
+  const proto = Object.getPrototypeOf(value);
 
-    if (left === right) continue;
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (Object.getOwnPropertySymbols(value).length > 0) return false;
+
+  for (const key of Object.keys(value)) {
     if (
-      left &&
-      right &&
-      typeof left === 'object' &&
-      typeof right === 'object' &&
-      'name' in left &&
-      'name' in right &&
-      (left as { name?: unknown }).name === (right as { name?: unknown }).name
+      !isPureBlueprintData((value as Record<string, unknown>)[key], depth + 1)
     ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const snapshotTargetPlugins = (
+  targetPlugins: unknown
+): readonly BlueprintTargetPluginSnapshot[] | null | undefined => {
+  if (targetPlugins === undefined) return undefined;
+  if (!Array.isArray(targetPlugins)) return null;
+
+  const snapshots: BlueprintTargetPluginSnapshot[] = [];
+
+  for (const item of targetPlugins) {
+    if (typeof item === 'string') {
+      snapshots.push(item);
+      continue;
+    }
+    if (
+      item &&
+      typeof item === 'object' &&
+      'name' in item &&
+      typeof (item as { name?: unknown }).name === 'string'
+    ) {
+      const family =
+        (isNominalPluginDescriptor(item)
+          ? getPluginSchemaFamily(item)
+          : undefined) ?? undefined;
+
+      snapshots.push(
+        Object.freeze({
+          family,
+          name: (item as { name: string }).name,
+        })
+      );
       continue;
     }
 
+    return null;
+  }
+
+  return snapshots;
+};
+
+const matchesTargetPluginsSnapshot = (
+  snapTargets: readonly BlueprintTargetPluginSnapshot[] | undefined,
+  pluginTargets: unknown
+): boolean => {
+  if (snapTargets === undefined) return pluginTargets === undefined;
+  if (
+    !Array.isArray(pluginTargets) ||
+    snapTargets.length !== pluginTargets.length
+  ) {
     return false;
+  }
+
+  for (let i = 0; i < snapTargets.length; i += 1) {
+    const snap = snapTargets[i];
+    const right = pluginTargets[i];
+
+    if (typeof snap === 'string') {
+      if (snap !== right) return false;
+      continue;
+    }
+    if (
+      !right ||
+      typeof right !== 'object' ||
+      !('name' in right) ||
+      (right as { name?: unknown }).name !== snap.name
+    ) {
+      return false;
+    }
+    const rightFamily =
+      (isNominalPluginDescriptor(right)
+        ? getPluginSchemaFamily(right)
+        : undefined) ?? undefined;
+
+    if (snap.family !== rightFamily) return false;
   }
 
   return true;
@@ -657,7 +751,7 @@ const matchesBlueprintPluginList = (
     if (
       snap.name !== plugin.name ||
       snap.schema !== plugin.schema ||
-      !samePluginArray(snap.targetPlugins, plugin.targetPlugins) ||
+      !matchesTargetPluginsSnapshot(snap.targetPlugins, plugin.targetPlugins) ||
       (typeof plugin.schema === 'function' &&
         !sameBlueprintState(snap.initialState, plugin.initialState))
     ) {
@@ -1098,30 +1192,55 @@ const createPlateConfiguration = (
           ...model,
           revision: Object.freeze({}),
         });
-        const created: CompiledPlateBlueprintEntry = {
-          applicationSchema,
-          applicationSchemaPlugin,
-          hasCompletePluginSchema,
-          identityId,
-          identityVersion,
-          model: cachedModel,
-          pluginSnapshots: pluginList.map((plugin) => ({
-            initialState: plugin.initialState,
+        const pluginSnapshots: Array<
+          CompiledPlateBlueprintEntry['pluginSnapshots'][number]
+        > = [];
+        let canCacheBlueprint = true;
+
+        for (const plugin of pluginList) {
+          const isFactorySchema = typeof plugin.schema === 'function';
+
+          if (isFactorySchema && !isPureBlueprintData(plugin.initialState)) {
+            canCacheBlueprint = false;
+            break;
+          }
+
+          const targetPlugins = snapshotTargetPlugins(plugin.targetPlugins);
+
+          if (targetPlugins === null) {
+            canCacheBlueprint = false;
+            break;
+          }
+
+          pluginSnapshots.push({
+            initialState: isFactorySchema ? plugin.initialState : undefined,
             name: plugin.name,
             schema: plugin.schema,
-            targetPlugins: plugin.targetPlugins,
-          })),
-          schema,
-          schemaFoundation,
-        };
-        const entries = COMPILED_PLATE_BLUEPRINTS.get(sourcePluginsKey);
-
-        if (entries) {
-          if (entries.length < 8) entries.push(created);
-        } else {
-          COMPILED_PLATE_BLUEPRINTS.set(sourcePluginsKey, [created]);
+            targetPlugins,
+          });
         }
-        blueprint = created;
+
+        if (canCacheBlueprint) {
+          const created: CompiledPlateBlueprintEntry = {
+            applicationSchema,
+            applicationSchemaPlugin,
+            hasCompletePluginSchema,
+            identityId,
+            identityVersion,
+            model: cachedModel,
+            pluginSnapshots,
+            schema,
+            schemaFoundation,
+          };
+          const entries = COMPILED_PLATE_BLUEPRINTS.get(sourcePluginsKey);
+
+          if (entries) {
+            if (entries.length < 8) entries.push(created);
+          } else {
+            COMPILED_PLATE_BLUEPRINTS.set(sourcePluginsKey, [created]);
+          }
+          blueprint = created;
+        }
       }
     }
 

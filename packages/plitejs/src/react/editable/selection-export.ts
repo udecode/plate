@@ -14,7 +14,11 @@ import {
   getSelection,
   isDOMText,
 } from '../../dom';
-import { type DOMCoverageSession, hasPointPath } from '../../dom/internal';
+import {
+  type DOMCoverageSession,
+  hasPointPath,
+  resolveDOMTextFlowEntry,
+} from '../../dom/internal';
 import { resolveDOMRangeInRoot } from '../../dom/plugin/dom-editor';
 import {
   canWriteDOMSelection,
@@ -219,14 +223,19 @@ const preserveScrollAround = (startElement: HTMLElement, write: () => void) => {
   write();
 
   for (const { element, scrollLeft, scrollTop } of elements) {
-    element.scrollLeft = scrollLeft;
-    element.scrollTop = scrollTop;
+    if (element.scrollLeft !== scrollLeft) element.scrollLeft = scrollLeft;
+    if (element.scrollTop !== scrollTop) element.scrollTop = scrollTop;
   }
 
   const window = startElement.ownerDocument.defaultView;
   const { scrollingElement } = startElement.ownerDocument;
 
-  if (window && scrollingElement) {
+  if (
+    window &&
+    scrollingElement &&
+    (scrollingElement.scrollLeft !== window.scrollX ||
+      scrollingElement.scrollTop !== window.scrollY)
+  ) {
     window.scrollTo(scrollingElement.scrollLeft, scrollingElement.scrollTop);
   }
 };
@@ -667,14 +676,24 @@ export const syncEditableDOMSelectionToEditor = ({
           });
           resolvedDOMSelection = pliteRange;
           const retainedTextHost = getTextHostForDOMPoint(anchorNode);
+          const isRetainedTextFlowHost =
+            retainedTextHost?.getAttribute('data-editor-text-flow-host') ===
+              'true' ||
+            (anchorNode != null &&
+              resolveDOMTextFlowEntry(anchorNode, 0)?.host.getAttribute(
+                'data-editor-text-flow-host'
+              ) === 'true') ||
+            (retainedTextHost?.getAttribute('data-editor-dom-sync') ===
+              'true' &&
+              retainedTextHost.getAttribute('data-editor-dom-sync-reason') !==
+                'decoration');
           const isPendingRetainedNativeInsert =
             pliteRange &&
             projectedSelection &&
             isDomSelectionCollapsed &&
             RangeApi.isCollapsed(pliteRange) &&
             RangeApi.isCollapsed(projectedSelection) &&
-            retainedTextHost?.getAttribute('data-editor-text-flow-host') ===
-              'true' &&
+            isRetainedTextFlowHost &&
             (runtime.inputController.state.textInputOwnership === 'native' ||
               runtime.inputController.state.pendingRootDOMInput?.inputType ===
                 'insertText') &&

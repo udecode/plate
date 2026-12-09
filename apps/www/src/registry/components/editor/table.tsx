@@ -3697,6 +3697,79 @@ function syncPassiveTableColumnWidths(
   }
 }
 
+const sameOwnPropsExceptChildren = (
+  left: Record<string, unknown>,
+  right: Record<string, unknown>
+): boolean => {
+  let leftCount = 0;
+
+  for (const key in left) {
+    if (key === 'children' || !Object.hasOwn(left, key)) continue;
+    leftCount += 1;
+    if (!Object.hasOwn(right, key)) return false;
+    const lv = left[key];
+    const rv = right[key];
+
+    if (lv !== rv) {
+      if (
+        Array.isArray(lv) &&
+        Array.isArray(rv) &&
+        lv.length === rv.length &&
+        lv.every((v, i) => v === rv[i])
+      ) {
+        continue;
+      }
+
+      return false;
+    }
+  }
+
+  let rightCount = 0;
+
+  for (const key in right) {
+    if (key === 'children' || !Object.hasOwn(right, key)) continue;
+    rightCount += 1;
+    if (rightCount > leftCount) return false;
+  }
+
+  return leftCount === rightCount;
+};
+
+const sameTableStructure = (
+  left: EditorElementProps<typeof TablePlugin>['element'] | undefined,
+  right: EditorElementProps<typeof TablePlugin>['element'] | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (left.children.length !== right.children.length) return false;
+  if (!sameOwnPropsExceptChildren(left, right)) return false;
+
+  for (let r = 0; r < left.children.length; r += 1) {
+    const leftRow = left.children[r];
+    const rightRow = right.children[r];
+
+    if (leftRow === rightRow) continue;
+    if (!ElementApi.isElement(leftRow) || !ElementApi.isElement(rightRow)) {
+      return false;
+    }
+    if (leftRow.children.length !== rightRow.children.length) return false;
+    if (!sameOwnPropsExceptChildren(leftRow, rightRow)) return false;
+
+    for (let c = 0; c < leftRow.children.length; c += 1) {
+      const leftCell = leftRow.children[c];
+      const rightCell = rightRow.children[c];
+
+      if (leftCell === rightCell) continue;
+      if (!ElementApi.isElement(leftCell) || !ElementApi.isElement(rightCell)) {
+        return false;
+      }
+      if (!sameOwnPropsExceptChildren(leftCell, rightCell)) return false;
+    }
+  }
+
+  return true;
+};
+
 function ActivePassiveTableControls({
   initialHoveredRowKey,
   initialPointer,
@@ -3748,7 +3821,7 @@ function ActivePassiveTableControls({
   const element = useEditorSelector(
     (innerEditor) =>
       innerEditor.read.nodes.get(tableNodeKey, { type: TablePlugin })?.[0],
-    { dependsOn: 'document' }
+    { dependsOn: 'document', equalityFn: sameTableStructure }
   );
   const resolvedWidths = usePluginStore(
     TablePlugin,
@@ -4117,23 +4190,29 @@ function usePassiveTableDom(
     (onStoreChange: () => void) => {
       if (!tableNodeKey) return () => {};
       let observer: MutationObserver | null = null;
+      const ensureObserver = () => {
+        if (observer || !root || typeof MutationObserver === 'undefined') {
+          return;
+        }
+        observer = new MutationObserver(syncAndCheck);
+        observer.observe(root, { childList: true, subtree: true });
+      };
       const syncAndCheck = () => {
-        if (observer && resolvePassiveTableDom(editor, tableNodeKey)) {
-          observer.disconnect();
-          observer = null;
+        if (resolvePassiveTableDom(editor, tableNodeKey)) {
+          if (observer) {
+            observer.disconnect();
+            observer = null;
+          }
+        } else {
+          ensureObserver();
         }
         onStoreChange();
       };
       const stopCommit = editor.subscribeCommit(syncAndCheck);
       const root = editor.api.dom.root();
 
-      if (
-        root &&
-        typeof MutationObserver !== 'undefined' &&
-        !resolvePassiveTableDom(editor, tableNodeKey)
-      ) {
-        observer = new MutationObserver(syncAndCheck);
-        observer.observe(root, { childList: true, subtree: true });
+      if (!resolvePassiveTableDom(editor, tableNodeKey)) {
+        ensureObserver();
       }
 
       return () => {
@@ -4274,10 +4353,33 @@ export function TableActiveOverlay() {
         colCount: number;
         columnWidths: TableElementNode['columnWidths'];
         defaultTableWidth: number | null;
+        element: TableElementNode;
+        layout: TableElementNode['layout'];
+        wrapperEl: HTMLDivElement;
       }>
     >();
 
-    const syncTables = () => {
+    const getLogicalFirstRowColumnCount = (
+      element: TableElementNode
+    ): number => {
+      const firstRow = element.children[0];
+
+      if (!firstRow || !ElementApi.isElement(firstRow)) return 0;
+
+      let count = 0;
+
+      for (const cell of firstRow.children) {
+        if (!ElementApi.isElement(cell)) continue;
+        const raw = (cell as { colSpan?: unknown }).colSpan;
+
+        count +=
+          typeof raw === 'number' && Number.isInteger(raw) && raw > 0 ? raw : 1;
+      }
+
+      return count;
+    };
+
+    const syncTables = (force = false) => {
       if (liveTables.length === 0) return;
 
       for (const tableEl of liveTables) {
@@ -4298,19 +4400,33 @@ export function TableActiveOverlay() {
         })?.[0];
 
         if (!element) continue;
-        const firstRow = element.children[0];
-        const colCount =
-          firstRow && ElementApi.isElement(firstRow)
-            ? firstRow.children.length
-            : 0;
         const prevSynced = syncedTableState.get(tableEl);
 
         if (
+          !force &&
+          prevSynced &&
+          prevSynced.element === element &&
+          prevSynced.defaultTableWidth === defaultTableWidth &&
+          prevSynced.wrapperEl === wrapperEl
+        ) {
+          continue;
+        }
+
+        const colCount = getLogicalFirstRowColumnCount(element);
+
+        if (
+          !force &&
           prevSynced &&
           prevSynced.columnWidths === element.columnWidths &&
           prevSynced.colCount === colCount &&
-          prevSynced.defaultTableWidth === defaultTableWidth
+          prevSynced.layout === element.layout &&
+          prevSynced.defaultTableWidth === defaultTableWidth &&
+          prevSynced.wrapperEl === wrapperEl
         ) {
+          syncedTableState.set(tableEl, {
+            ...prevSynced,
+            element,
+          });
           continue;
         }
         const hasStoredWidths = Boolean(
@@ -4327,12 +4443,16 @@ export function TableActiveOverlay() {
         if (
           !hasStoredWidths &&
           defaultTableWidth === null &&
-          !hasExistingColgroup
+          !hasExistingColgroup &&
+          !element.layout
         ) {
           syncedTableState.set(tableEl, {
             colCount,
             columnWidths: element.columnWidths,
             defaultTableWidth,
+            element,
+            layout: element.layout,
+            wrapperEl,
           });
           continue;
         }
@@ -4347,6 +4467,9 @@ export function TableActiveOverlay() {
           colCount,
           columnWidths: element.columnWidths,
           defaultTableWidth,
+          element,
+          layout: element.layout,
+          wrapperEl,
         });
       }
     };
@@ -4362,7 +4485,7 @@ export function TableActiveOverlay() {
         ? new MutationObserver((records) => {
             if (liveTables.length === 0) return;
             if (isPassiveColgroupMutation(records)) return;
-            syncTables();
+            syncTables(true);
           })
         : null;
 

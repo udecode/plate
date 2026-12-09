@@ -415,6 +415,10 @@ const readAt = <T>(editor: Editor, at: Point, read: (owner: Editor) => T) => {
   );
 };
 
+export const hasNonInclusiveEndMarks = (editor: Editor, at: Point) =>
+  readAt(editor, at, (target) => getMarksAtNonInclusiveEnd(target, at)) !==
+  null;
+
 export const typesAtSelection = (
   editor: Editor,
   { at, marks }: TextInsertTextOptions = {}

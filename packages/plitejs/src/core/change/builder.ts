@@ -568,6 +568,7 @@ export class ChangeDraft {
   private readonly recordV4: boolean;
   private readonly trackChanges: boolean;
   readonly tracksPlaces: boolean;
+  private readonly tracksPrefixEvents: boolean;
   private readonly view?: () => boolean;
   private readonly runtimeCandidatesByChange = new WeakMap<
     DocumentChange,
@@ -625,6 +626,7 @@ export class ChangeDraft {
       recordV4?: boolean;
       trackChanges?: boolean;
       tracksPlaces?: boolean;
+      tracksPrefixEvents?: boolean;
       /** Whether the draft is a view a recorder judges; see `carried`. */
       view?: () => boolean;
       validate?: (value: JsonEditorValue, change: DocumentChange) => void;
@@ -660,6 +662,7 @@ export class ChangeDraft {
     if (!this.recordV4) this.v4Recorder.invalidate();
     this.trackChanges = options.trackChanges ?? true;
     this.tracksPlaces = options.tracksPlaces ?? false;
+    this.tracksPrefixEvents = options.tracksPrefixEvents ?? true;
     this.view = options.view;
     this.validate = options.validate;
     this.validateConstructed = options.validateConstructed;
@@ -1232,6 +1235,7 @@ export class ChangeDraft {
       recordV4: this.recordV4,
       trackChanges: this.trackChanges,
       tracksPlaces: this.tracksPlaces,
+      tracksPrefixEvents: this.tracksPrefixEvents,
       view: this.view,
       checkConstructed: this.checkConstructed,
       ...(options.validation === 'defer-to-parent'
@@ -2381,6 +2385,8 @@ export class ChangeDraft {
     document: DocumentIndex,
     path: readonly number[]
   ) {
+    if (!this.tracksPrefixEvents) return;
+
     let node: JsonNode = document.node(path);
     const sinceValidated = this.getSinceValidated();
     const priorChange = sinceValidated
@@ -2667,7 +2673,7 @@ export class ChangeDraft {
       removeCount,
       children
     );
-    if (removeCount > 0 && children.length === 0) {
+    if (this.tracksPrefixEvents && removeCount > 0 && children.length === 0) {
       for (let i = 0; i < removeCount; i += 1) {
         const childPath = [...path, index + i];
         const found = document.find(childPath);

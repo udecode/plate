@@ -14,6 +14,7 @@ import type {
   TransactionSpec,
 } from '../interfaces/editor';
 import {
+  canProbeCommandDefault,
   commandCrossingPolicy,
   getCommandFanout,
   getCommandRegistrationRuntime,
@@ -51,6 +52,7 @@ import {
   isInTransaction,
   isTransactionSpec,
   isTransactionSpecContinuation,
+  registerLazyTransactionSpecResolver,
   resolveCommandImplicitTarget,
   withEditorTargetRuntime,
   withTransactionSpecDraftRead,
@@ -188,9 +190,13 @@ export const registerCommandInRegistry = <TEditor extends BaseEditor<any, any>>(
 
 const assertCommandResult = (
   id: string,
-  result: unknown
+  result: unknown,
+  probeSentinel?: TransactionSpec
 ): EditorCommandResult => {
   if (result === false) return false;
+  if (probeSentinel !== undefined && result === probeSentinel) {
+    return probeSentinel;
+  }
   if (isTransactionSpec(result)) return result;
 
   throw new Error(`Command "${id}" must return false or a transaction spec.`);
@@ -204,7 +210,8 @@ const evaluateCommandChainInRead = <
   command: EditorCommand<Input, TEditor>,
   input: Input,
   state: EditorStateView<any, any>,
-  resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution
+  resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution,
+  probeMode = false
 ): EditorCommandEvaluation => {
   if (state.view.isReadOnly()) {
     throw new EditorReadOnlyError('Cannot update a read-only editor view.');
@@ -217,7 +224,13 @@ const evaluateCommandChainInRead = <
     const fanned = fanout({
       editor,
       evaluate: (nextInput) =>
-        evaluateCommandChain(editor, command, nextInput, resolveImplicit),
+        evaluateCommandChain(
+          editor,
+          command,
+          nextInput,
+          resolveImplicit,
+          probeMode
+        ),
       input: normalizeCommandInput(command, input),
       state,
     });
@@ -258,6 +271,7 @@ const evaluateCommandChainInRead = <
   };
   const tags = () => getActiveEditorUpdateTags(owner);
   let defaultResult: EditorCommandResult | undefined;
+  let probeSentinel: TransactionSpec | undefined;
   let inputOverridden = false;
   let materialHandlers: Set<string> | null = null;
   const markMaterial = (name: string) => {
@@ -292,6 +306,70 @@ const evaluateCommandChainInRead = <
           })
         );
 
+      if (
+        probeMode &&
+        !inputOverridden &&
+        materialHandlers === null &&
+        canProbeCommandDefault(command, {
+          input: preparedInput,
+          state: readState(),
+          tags: tags(),
+        })
+      ) {
+        let materialized: EditorCommandResult | undefined;
+        let didMaterialize = false;
+        const materialize = () => {
+          if (!didMaterialize) {
+            didMaterialize = true;
+            materialized = profiling
+              ? profileCoreDuration(`command-${command.id}-default`, runDefault)
+              : runDefault();
+          }
+
+          return materialized;
+        };
+        const lazySentinel = new Proxy(Object.freeze({}), {
+          get(_target, prop, receiver) {
+            const real = materialize();
+
+            return real && typeof real === 'object'
+              ? Reflect.get(real, prop, receiver)
+              : undefined;
+          },
+          getOwnPropertyDescriptor(_target, prop) {
+            const real = materialize();
+
+            return real && typeof real === 'object'
+              ? Reflect.getOwnPropertyDescriptor(real, prop)
+              : undefined;
+          },
+          has(_target, prop) {
+            const real = materialize();
+
+            return real && typeof real === 'object'
+              ? Reflect.has(real, prop)
+              : false;
+          },
+          ownKeys() {
+            const real = materialize();
+
+            return real && typeof real === 'object'
+              ? Reflect.ownKeys(real)
+              : [];
+          },
+        }) as unknown as TransactionSpec;
+
+        registerLazyTransactionSpecResolver(
+          lazySentinel,
+          () => materialize() ?? false
+        );
+
+        probeSentinel = lazySentinel;
+        defaultResult = lazySentinel;
+
+        return lazySentinel;
+      }
+
       defaultResult = profiling
         ? profileCoreDuration(`command-${command.id}-default`, runDefault)
         : runDefault();
@@ -309,7 +387,11 @@ const evaluateCommandChainInRead = <
       const result = profiling
         ? profileCoreDuration(`command-${command.id}-handler`, runHandler)
         : runHandler();
-      const commandResult = assertCommandResult(command.id, result);
+      const commandResult = assertCommandResult(
+        command.id,
+        result,
+        probeSentinel
+      );
 
       if (commandResult !== false) {
         markMaterial(registration.owner);
@@ -390,7 +472,11 @@ const evaluateCommandChainInRead = <
     const result = profiling
       ? profileCoreDuration(`command-${command.id}-around`, runAround)
       : runAround();
-    const commandResult = assertCommandResult(command.id, result);
+    const commandResult = assertCommandResult(
+      command.id,
+      result,
+      probeSentinel
+    );
 
     if (
       commandResult !== false &&
@@ -470,7 +556,8 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
   editor: TEditor,
   command: EditorCommand<Input, TEditor>,
   input: Input,
-  resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution
+  resolveImplicit?: (nextInput: Input) => ImplicitTargetResolution,
+  probeMode = false
 ): EditorCommandEvaluation => {
   const owner = getEditorRuntimeOwner(editor);
   const readState = () => editor.read((state) => state);
@@ -486,7 +573,8 @@ const evaluateCommandChain = <Input, TEditor extends BaseEditor<any, any>>(
       command,
       input,
       state,
-      resolveImplicit
+      resolveImplicit,
+      probeMode
     );
   } finally {
     exitRead();
@@ -714,7 +802,8 @@ const hasCommandFrame = (editor: BaseEditor<any, any>) =>
 const getCommandFrameBody = <Input, TEditor extends BaseEditor<any, any>>(
   editor: TEditor,
   command: EditorCommand<Input, TEditor>,
-  input: Input
+  input: Input,
+  probeMode = false
 ): EditorFrameBody<EditorCommandEvaluation> | null => {
   if (!hasCommandFrame(editor) || getCommandRuntime(command).selection) {
     return null;
@@ -727,7 +816,7 @@ const getCommandFrameBody = <Input, TEditor extends BaseEditor<any, any>>(
     return () =>
       located === null
         ? NOTHING_EVALUATED
-        : evaluateCommandChain(editor, command, located);
+        : evaluateCommandChain(editor, command, located, undefined, probeMode);
   };
 };
 
@@ -737,13 +826,14 @@ const evaluateUnframedCommandChain = <
 >(
   editor: TEditor,
   command: EditorCommand<Input, TEditor>,
-  input: Input
+  input: Input,
+  probeMode = false
 ): EditorCommandEvaluation => {
   const located = locateCommandInput(command, input, unframedPlace(editor));
 
   return located === null
     ? NOTHING_EVALUATED
-    : evaluateCommandChain(editor, command, located);
+    : evaluateCommandChain(editor, command, located, undefined, probeMode);
 };
 
 /**
@@ -817,11 +907,12 @@ export const probeCommandNativeEquivalent = <
 ): EditorCommandNativeProbe =>
   runWithCommandPlacement(editor, () => {
     const typed = command as unknown as EditorCommand<unknown, Editor>;
-    const body = getCommandFrameBody(editor, typed, input[0]);
+    const body = getCommandFrameBody(editor, typed, input[0], true);
     const framed =
       body && probeInEditorCommandFrame(getEditorRuntimeOwner(editor), body);
     const evaluation =
-      framed?.value ?? evaluateUnframedCommandChain(editor, typed, input[0]);
+      framed?.value ??
+      evaluateUnframedCommandChain(editor, typed, input[0], true);
 
     return evaluation.nativeEquivalent && !framed?.moved
       ? NATIVE_EQUIVALENT_PROBE
