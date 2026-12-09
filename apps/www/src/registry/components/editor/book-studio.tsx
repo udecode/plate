@@ -800,7 +800,7 @@ function BookFolio({ pageIndex }: { pageIndex: number }) {
   return (
     <div
       className={cn(
-        'flex h-full items-end bg-(--book-paper) px-9 pb-4 text-[11px] text-(--book-muted) tabular-nums [font-family:var(--book-serif)]',
+        'pointer-events-none flex h-full items-end bg-(--book-paper) px-9 pb-4 text-[11px] text-(--book-muted) select-none tabular-nums [font-family:var(--book-serif)]',
         pageIndex % 2 === 1 ? 'justify-start' : 'justify-end'
       )}
     >
@@ -1077,8 +1077,9 @@ function cloneBookPage(source: MirrorSource, slice: BookPageSlice) {
     }
 
     const top = child.offsetTop;
+    const bottom = top + child.offsetHeight;
 
-    if (top < minTop || top >= maxTop) continue;
+    if (bottom <= minTop || top >= maxTop) continue;
 
     const clone = child.cloneNode(true) as HTMLElement;
 
@@ -1570,6 +1571,9 @@ function PageMirror({
         )}
         data-book-mirror-host={interactive ? 'true' : undefined}
         ref={ref}
+        style={{
+          clipPath: `inset(${BOOK_PAGE_GEOMETRY.margins.top}px 0 ${BOOK_PAGE_GEOMETRY.margins.bottom}px 0)`,
+        }}
         tabIndex={-1}
       />
       {interactive && (
@@ -1783,7 +1787,7 @@ function trackDrag(
     const freshVelocity = performance.now() - lastTime <= 120 ? velocity : 0;
 
     if (!moved) {
-      onRelease(true);
+      onRelease(forward);
     } else if (forward) {
       onRelease(
         value > BOOK_DRAG_COMMIT_THRESHOLD ||
@@ -1799,7 +1803,7 @@ function trackDrag(
   const onCancel = (event: PointerEvent) => {
     if (event.pointerId !== pointerId) return;
     cleanup();
-    onRelease(false);
+    onRelease(startProgress >= 0.5);
   };
   const cleanup = () => {
     window.removeEventListener('pointermove', move);
@@ -2296,6 +2300,7 @@ function ForeEdgeScrubber({
   dark = false,
   describePage,
   onCommit,
+  onStep,
   pageCount,
 }: {
   activePage: number;
@@ -2304,6 +2309,7 @@ function ForeEdgeScrubber({
   dark?: boolean;
   describePage: (pageIndex: number) => { text: string; title: string };
   onCommit: (pageIndex: number) => void;
+  onStep: (direction: BookFlipDirection) => void;
   pageCount: number;
 }) {
   const [scrub, setScrub] = React.useState<{
@@ -2338,7 +2344,7 @@ function ForeEdgeScrubber({
         aria-valuemin={1}
         aria-valuenow={activePage + 1}
         className={cn(
-          'group relative h-6 cursor-ew-resize touch-none rounded-[3px] bg-(--book-paper) bg-[repeating-linear-gradient(90deg,var(--book-edge)_0_1px,transparent_1px_3px)]',
+          'group relative h-6 cursor-ew-resize touch-none rounded-[3px] bg-(--book-paper) bg-[repeating-linear-gradient(90deg,var(--book-edge)_0_1px,transparent_1px_3px)] focus-visible:ring-2 focus-visible:ring-(--book-accent) focus-visible:outline-none',
           dark
             ? 'shadow-[inset_0_1px_2px_rgb(0_0_0/0.45),0_1px_0_rgb(255_255_255/0.06)]'
             : 'shadow-[inset_0_1px_2px_rgb(0_0_0/0.12),0_1px_0_rgb(255_255_255/0.5)]'
@@ -2348,10 +2354,10 @@ function ForeEdgeScrubber({
         onKeyDown={(event) => {
           if (event.key === 'ArrowRight') {
             event.preventDefault();
-            onCommit(activePage + 1);
+            onStep('next');
           } else if (event.key === 'ArrowLeft') {
             event.preventDefault();
-            onCommit(activePage - 1);
+            onStep('prev');
           } else if (event.key === 'Home') {
             event.preventDefault();
             onCommit(0);
@@ -2360,6 +2366,8 @@ function ForeEdgeScrubber({
             onCommit(pageCount - 1);
           }
         }}
+        onLostPointerCapture={() => setScrub(null)}
+        onMouseDown={(event) => event.preventDefault()}
         onPointerCancel={() => setScrub(null)}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
@@ -2599,6 +2607,7 @@ function BookReader({
   const expectedTopRef = React.useRef(0);
   const isMouseSelectingRef = React.useRef(false);
   const dragCleanupRef = React.useRef<(() => void) | null>(null);
+  const clickStreakRef = React.useRef({ count: 0, time: 0, x: 0, y: 0 });
   const lastCaretPageRef = React.useRef(-1);
   const turnIdRef = React.useRef(0);
   const docEditTimeRef = React.useRef(0);
@@ -2776,21 +2785,39 @@ function BookReader({
       extractNodePlainText(node).slice(0, 160)
     );
 
-    // Track live chapter heading block indices so Enter/Backspace never shifts TOC or headers.
+    // Track live chapter heading block indices by heading title (falling back to order/prior index if split or deleted).
     const headingIndices: number[] = [];
+    const headingByTitle = new Map<string, number>();
 
     for (let i = 0; i < liveCount; i += 1) {
       const node = liveNodes[i] as { type?: string } | undefined;
 
-      if (node?.type === 'heading') headingIndices.push(i);
+      if (node?.type === 'heading') {
+        headingIndices.push(i);
+        const key = (livePreviews[i] ?? '').trim().toLowerCase();
+
+        if (key && !headingByTitle.has(key)) headingByTitle.set(key, i);
+      }
     }
+    const prevChapters = liveChaptersRef.current;
     const liveChapters: readonly BookChapterMeta[] =
       headingIndices.length === asset.chapters.length
         ? asset.chapters.map((chapter, idx) => ({
             ...chapter,
             blockIndex: headingIndices[idx] ?? chapter.blockIndex,
           }))
-        : asset.chapters;
+        : asset.chapters.map((chapter, idx) => {
+            const byTitle = headingByTitle.get(chapter.title.toLowerCase());
+            const fallback = Math.min(
+              Math.max(0, liveCount - 1),
+              prevChapters[idx]?.blockIndex ?? chapter.blockIndex
+            );
+
+            return {
+              ...chapter,
+              blockIndex: byTitle ?? fallback,
+            };
+          });
 
     liveChaptersRef.current = liveChapters;
 
@@ -3064,6 +3091,12 @@ function BookReader({
   }, [activePage, geometry, layout, liveLeft, paged, printing]);
 
   React.useLayoutEffect(() => {
+    if (!coverMode && bookRef.current) {
+      bookRef.current.style.setProperty('--cover-shift', '0px');
+    }
+  }, [coverMode]);
+
+  React.useLayoutEffect(() => {
     scheduleMeasure();
 
     return () => cancelAnimationFrame(measureFrameRef.current);
@@ -3109,18 +3142,35 @@ function BookReader({
     setTurn({ direction, drag, from: activePage, id: turnIdRef.current, to });
   };
 
+  const blurEditorIfFocused = () => {
+    if (
+      editor.api.dom.isFocused() &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      document.activeElement.blur();
+    }
+  };
+
   const jumpTo = (
     pageIndex: number,
-    options?: { clearPendingBlock?: boolean; recordReturn?: boolean }
+    options?: {
+      clearPendingBlock?: boolean;
+      keepFocus?: boolean;
+      recordReturn?: boolean;
+    }
   ) => {
     const target = clampPageIndex(pageIndex, pageCount);
 
+    if (!options?.keepFocus && target !== activePage) {
+      blurEditorIfFocused();
+    }
     if (options?.clearPendingBlock !== false) {
       pendingBlockJumpRef.current = null;
     }
     if (options?.recordReturn !== false && Math.abs(target - activePage) > 4) {
       setReturnTo(activePage);
     }
+    setCoverDrag(null);
     setCoverMode(null);
     setCoverOpening(false);
     if (!paged) {
@@ -3177,15 +3227,6 @@ function BookReader({
     };
     jumpTo(estimated, { clearPendingBlock: false, recordReturn: false });
     scheduleMeasure();
-  };
-
-  const blurEditorIfFocused = () => {
-    if (
-      editor.api.dom.isFocused() &&
-      document.activeElement instanceof HTMLElement
-    ) {
-      document.activeElement.blur();
-    }
   };
 
   const flip = (
@@ -3284,7 +3325,7 @@ function BookReader({
       return;
     }
     lastCaretPageRef.current = caretPage;
-    jumpTo(caretPage);
+    jumpTo(caretPage, { keepFocus: true });
   });
 
   React.useEffect(() => {
@@ -3325,14 +3366,41 @@ function BookReader({
 
     if (!blockEl) return;
 
-    const realPage = findPageIndexForOffsetTop(layout.pages, blockEl.offsetTop);
+    let caretOffsetTop = blockEl.offsetTop;
+    const domSel = window.getSelection();
+
+    if (domSel && domSel.rangeCount > 0 && domSel.isCollapsed) {
+      const range = domSel.getRangeAt(0);
+      const caretRect =
+        range.getClientRects()[0] ?? range.getBoundingClientRect();
+
+      if (caretRect.height > 0) {
+        const editRect = editable.getBoundingClientRect();
+        const invScale = scale > 0 ? 1 / scale : 1;
+
+        caretOffsetTop = (caretRect.top - editRect.top) * invScale;
+      }
+    }
+
+    const realPage = findPageIndexForOffsetTop(layout.pages, caretOffsetTop);
 
     if (realPage !== activePage && !shouldStayOnCurrentPage(realPage)) {
       lastCaretPageRef.current = realPage;
       measureRef.current();
-      jumpTo(realPage);
+      jumpTo(realPage, { keepFocus: true });
     }
   });
+
+  React.useEffect(() => {
+    const unsubscribe = editor.subscribeCommit(({ changed }) => {
+      if (changed.has('document')) {
+        docEditTimeRef.current = performance.now();
+        measuredTopsRef.current.clear();
+      }
+    });
+
+    return () => unsubscribe();
+  }, [editor]);
 
   React.useEffect(() => {
     if (!paged) return undefined;
@@ -3353,8 +3421,6 @@ function BookReader({
 
     const unsubscribe = editor.subscribeCommit(({ changed }) => {
       if (changed.has('document')) {
-        docEditTimeRef.current = performance.now();
-        measuredTopsRef.current.clear();
         scheduleCheck(true);
       } else if (changed.has('selection')) {
         scheduleCheck(false);
@@ -3501,6 +3567,11 @@ function BookReader({
   const runRewrite = (preset: BookRewritePreset) => {
     setRewriteOpen(false);
     blurEditorIfFocused();
+    if (coverMode) {
+      setCoverDrag(null);
+      setCoverOpening(false);
+      setCoverMode(null);
+    }
     const children = valueChildren(editor.read.value());
     let blockIndex = pickRewriteTarget(children, slices[activePage], preset);
 
@@ -3715,8 +3786,23 @@ function BookReader({
       return start && end ? { end, start } : null;
     };
 
-    if (!isShiftExtend && event.detail >= 2) {
-      const kind: 'block' | 'word' = event.detail >= 3 ? 'block' : 'word';
+    const now = performance.now();
+    const prevClick = clickStreakRef.current;
+    const isRepeat =
+      !isShiftExtend &&
+      now - prevClick.time < 500 &&
+      Math.hypot(event.clientX - prevClick.x, event.clientY - prevClick.y) < 12;
+    const clickCount = isRepeat ? Math.min(3, prevClick.count + 1) : 1;
+
+    clickStreakRef.current = {
+      count: clickCount,
+      time: now,
+      x: event.clientX,
+      y: event.clientY,
+    };
+
+    if (!isShiftExtend && clickCount >= 2) {
+      const kind: 'block' | 'word' = clickCount >= 3 ? 'block' : 'word';
       const range = expandGranular(resolved.point, kind);
 
       if (range) {
@@ -3726,7 +3812,12 @@ function BookReader({
       }
     }
 
-    if (originSide === 'partner' || event.shiftKey) {
+    const takeOver =
+      originSide === 'partner' ||
+      event.shiftKey ||
+      event.pointerType !== 'touch';
+
+    if (takeOver) {
       event.preventDefault();
       editor.update((tx) => {
         tx.selection.set({ anchor, focus });
@@ -3738,7 +3829,7 @@ function BookReader({
 
     isMouseSelectingRef.current = true;
     const { pointerId } = event;
-    let tookOver = originSide === 'partner' || event.shiftKey;
+    let tookOver = takeOver;
     let latestPage = resolved.page;
 
     const onMove = (moveEvent: PointerEvent) => {
@@ -3982,9 +4073,14 @@ function BookReader({
               onSubmit={(event) => {
                 event.preventDefault();
                 const input = new FormData(event.currentTarget).get('page');
+                const raw = typeof input === 'string' ? input.trim() : '';
 
+                if (!raw) return;
+                const parsed = Number(raw);
+
+                if (!Number.isFinite(parsed)) return;
                 setJumpOpen(false);
-                jumpTo(Number(input) - 1);
+                jumpTo(parsed - 1);
               }}
             >
               <Input
@@ -3995,6 +4091,7 @@ function BookReader({
                 max={pageCount}
                 min={1}
                 name="page"
+                required
                 type="number"
               />
               <Button size="sm" type="submit">
@@ -4013,20 +4110,24 @@ function BookReader({
         )}
         {returnTo !== null && returnTo !== activePage && (
           <Button
-            className="h-7 rounded-full px-2 text-xs text-muted-foreground"
+            aria-label={`Back to p. ${returnTo + 1}`}
+            className="h-7 shrink-0 rounded-full px-2 text-xs text-muted-foreground"
             size="sm"
             variant="ghost"
             onClick={() => {
               jumpTo(returnTo);
               setReturnTo(null);
             }}
+            onMouseDown={(event) => event.preventDefault()}
           >
-            <CornerUpLeftIcon /> {`Back to p. ${returnTo + 1}`}
+            <CornerUpLeftIcon />
+            <span className="hidden sm:inline">{`Back to p. ${returnTo + 1}`}</span>
+            <span className="sm:hidden">{`p. ${returnTo + 1}`}</span>
           </Button>
         )}
-        <div className="ms-auto flex items-center gap-0.5">
+        <div className="ms-auto flex shrink-0 items-center gap-0.5">
           {pending && (
-            <div className="me-1 flex items-center gap-0.5 rounded-full border bg-background p-0.5">
+            <div className="me-1 hidden items-center gap-0.5 rounded-full border bg-background p-0.5 sm:flex">
               <Button
                 className="h-6 rounded-full px-2 text-xs"
                 size="sm"
@@ -4314,6 +4415,39 @@ function BookReader({
           </Popover>
         </div>
       </div>
+      {pending && (
+        <div
+          className={cn(
+            'flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 sm:hidden print:hidden',
+            dark
+              ? 'dark border-[#2d2a26] bg-[#181614] text-[#e8e2d7]'
+              : 'bg-background'
+          )}
+        >
+          <span className="truncate text-xs text-muted-foreground">
+            Rewrite suggestion
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              className="h-6 rounded-full px-2.5 text-xs"
+              size="sm"
+              onClick={() => decideBookRewrite(editor, 'accept')}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <CheckIcon /> Accept
+            </Button>
+            <Button
+              className="h-6 rounded-full px-2.5 text-xs"
+              size="sm"
+              variant="ghost"
+              onClick={() => decideBookRewrite(editor, 'reject')}
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              <XIcon /> Reject
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div
         className="relative min-h-0 flex-1 overflow-hidden print:static print:overflow-visible"
@@ -4600,6 +4734,7 @@ function BookReader({
         describePage={describePage}
         pageCount={pageCount}
         onCommit={jumpTo}
+        onStep={(direction) => flip(direction)}
       />
 
       <Sheet open={tocOpen} onOpenChange={setTocOpen}>
