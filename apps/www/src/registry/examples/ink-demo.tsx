@@ -2,6 +2,8 @@
 
 import {
   MessageSquareTextIcon,
+  PauseIcon,
+  PlayIcon,
   RotateCcwIcon,
   SettingsIcon,
 } from 'lucide-react';
@@ -54,16 +56,16 @@ import {
   INITIAL_INK_DEMO_STATE,
   parseSavedInkDemo,
   persistInkDemo,
-  readSavedInkDemo,
   resolveSavedInkDemo,
   type SavedInkDemoState,
   scheduleInkDemoSeed,
   subscribeInkDemo,
+  useInkDemoChat,
+  useInkDemoReflow,
   USERS,
+  useSavedInkDemo,
 } from '@/registry/examples/values/ink-value';
 
-const subscribe = () => () => {};
-const readNothing = () => undefined;
 const createInkDemoPlugins = (comments: SavedInkDemoState['comments']) => [
   ...EditorKit.filter((plugin) => plugin !== FixedToolbarPlugin),
   ...DiscussionKit,
@@ -73,10 +75,12 @@ const createInkDemoPlugins = (comments: SavedInkDemoState['comments']) => [
 
 function InkDemoSetup({
   hidden,
+  onSeeded,
   onSend,
   seedInitial,
 }: {
   hidden: boolean;
+  onSeeded: () => void;
   onSend: (request: Omit<AgentChatInkRequest, 'id'>) => void;
   seedInitial: boolean;
 }) {
@@ -87,8 +91,8 @@ function InkDemoSetup({
     editor.plugin(InkPlugin).api.setTool(EDITORIAL_PEN);
   }, [editor]);
   React.useEffect(
-    () => (seedInitial ? scheduleInkDemoSeed(editor) : undefined),
-    [editor, seedInitial]
+    () => (seedInitial ? scheduleInkDemoSeed(editor, onSeeded) : undefined),
+    [editor, onSeeded, seedInitial]
   );
   React.useEffect(
     () => registerInkSendHandler(editor, onSend),
@@ -99,18 +103,14 @@ function InkDemoSetup({
 
   return (
     <span className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border bg-background/90 px-3 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground shadow-xs backdrop-blur-sm max-sm:hidden">
-      Draw notes · Click Send in the dock for AI suggestions · Esc to exit
+      Draw notes · Drag edge to reflow · Send for AI suggestions
     </span>
   );
 }
 
 export default function InkDemo() {
   const [resetKey, setResetKey] = React.useState(0);
-  const saved = React.useSyncExternalStore(
-    subscribe,
-    readSavedInkDemo,
-    readNothing
-  );
+  const saved = useSavedInkDemo();
 
   if (saved === undefined) return null;
 
@@ -149,36 +149,40 @@ function InkDemoEditor({
     plugins: createInkDemoPlugins(safeState.comments),
     userId: 'alice',
   });
-  const nextIdRef = React.useRef(0);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const frameRef = React.useRef<HTMLDivElement>(null);
   const [interacted, setInteracted] = React.useState(false);
-  const [chatOpen, setChatOpen] = React.useState(false);
-  const [pending, setPending] = React.useState<AgentChatInkRequest[]>([]);
-
-  const handleSend = React.useCallback(
-    (request: Omit<AgentChatInkRequest, 'id'>) => {
-      nextIdRef.current += 1;
-      setPending((items) => [...items, { id: nextIdRef.current, ...request }]);
-    },
-    []
-  );
+  const reflow = useInkDemoReflow({
+    frameRef,
+    rootRef,
+    seededInitially: safeState !== INITIAL_INK_DEMO_STATE,
+  });
+  const chat = useInkDemoChat<AgentChatInkRequest>(reflow.pause);
 
   React.useEffect(() => subscribeInkDemo(editor), [editor]);
 
+  const reflowLabel = reflow.playing ? 'Pause auto-reflow' : 'Play auto-reflow';
+  const chatLabel = chat.open ? 'Close agent chat' : 'Open agent chat';
+
   return (
-    <div className="flex h-full flex-col bg-background" data-slot="ink-demo">
+    <div
+      className="flex h-full flex-col bg-background"
+      data-slot="ink-demo"
+      ref={rootRef}
+    >
       <UserDirectoryProvider initialUsers={USERS}>
         <EditorRoot
           editor={editor}
           onValueChange={() => persistInkDemo(editor)}
         >
           <FixedToolbar className="h-11 justify-start gap-1 rounded-none border-b bg-background/95 px-2 sm:px-3">
-            <ToolbarGroup>
+            <ToolbarGroup onPointerDownCapture={reflow.pause}>
               <DrawToolbarButton />
               <InkSwitchToolbarButton />
               <UndoToolbarButton aria-label="Undo" className="max-sm:hidden" />
               <RedoToolbarButton aria-label="Redo" className="max-sm:hidden" />
             </ToolbarGroup>
-            <ToolbarGroup>
+            <ToolbarGroup onPointerDownCapture={reflow.pause}>
               <ModeToolbarButton />
               <span className="contents max-sm:hidden">
                 <CommentToolbarButton />
@@ -194,15 +198,26 @@ function InkDemoEditor({
             </ToolbarGroup>
             <div className="ms-auto flex shrink-0 items-center gap-1.5">
               <ToolbarButton
-                aria-expanded={chatOpen}
-                aria-label={chatOpen ? 'Close agent chat' : 'Open agent chat'}
+                aria-label={reflowLabel}
+                aria-pressed={reflow.playing}
+                className="gap-1.5 px-2 text-xs font-medium max-[539px]:hidden"
+                data-slot="ink-demo-reflow"
+                data-state={reflow.playing ? 'playing' : 'paused'}
+                onClick={reflow.toggle}
+                tooltip={reflowLabel}
+              >
+                {reflow.playing ? <PauseIcon /> : <PlayIcon />}
+                <span className="max-sm:hidden">
+                  {reflow.playing ? 'Pause' : 'Reflow'}
+                </span>
+              </ToolbarButton>
+              <ToolbarButton
+                aria-expanded={chat.open}
+                aria-label={chatLabel}
                 className="gap-1.5 px-2 text-xs font-medium"
                 data-slot="agent-chat-toggle"
-                onClick={() => {
-                  setChatOpen(!chatOpen);
-                  if (chatOpen) setPending([]);
-                }}
-                tooltip={chatOpen ? 'Close agent chat' : 'Open agent chat'}
+                onClick={chat.toggle}
+                tooltip={chatLabel}
               >
                 <MessageSquareTextIcon />
                 <span className="max-sm:hidden">Agent</span>
@@ -218,42 +233,59 @@ function InkDemoEditor({
           </FixedToolbar>
           <div
             className="@container relative flex min-h-0 flex-1"
-            onPointerDownCapture={(e) =>
-              Boolean((e.target as Element).closest('[data-ink-layer]')) &&
-              setInteracted(true)
+            onKeyDownCapture={reflow.pause}
+            onPointerDownCapture={(e) => {
+              if ((e.target as Element).closest('[data-ink-layer]')) {
+                reflow.pause();
+                setInteracted(true);
+              }
+            }}
+            style={
+              { '--ink-col': `${reflow.columnWidth}px` } as React.CSSProperties
             }
           >
-            <EditorFrame className="min-h-0 min-w-0 flex-1">
+            <EditorFrame className="min-h-0 min-w-0 flex-1" ref={frameRef}>
               <EditorContainer className="bg-background">
                 <Editor
                   aria-label="Teatro Rossini dispatch draft"
-                  className="mx-auto w-full max-w-2xl px-6 pt-14 pb-28 text-[17px] leading-[1.8] sm:px-14 [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
+                  className="w-full px-6 pt-14 pb-28 text-[17px] leading-[1.8] min-[540px]:px-[max(4.5rem,calc(50%-var(--ink-col)/2))] [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
                   variant="none"
                 />
               </EditorContainer>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] z-10 border-s border-dashed border-border/75 max-[539px]:hidden"
+              />
+              <div
+                {...reflow.handleProps}
+                className="group/handle absolute inset-y-0 right-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] z-20 flex w-6 translate-x-1/2 cursor-ew-resize touch-none items-center justify-center data-[state=resizing]:select-none max-[539px]:hidden"
+              >
+                <div className="h-full border-s border-dashed border-border/75 transition-colors group-hover/handle:border-foreground/45 group-data-[state=resizing]/handle:border-foreground/55" />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 flex h-7 w-2.5 -translate-y-1/2 items-center justify-center rounded-full border border-border bg-background/95 shadow-xs transition-colors group-hover/handle:border-foreground/40 group-data-[state=resizing]/handle:border-foreground/50"
+                >
+                  <span className="h-3 w-0.5 rounded-full bg-muted-foreground/60" />
+                </span>
+              </div>
             </EditorFrame>
             <InkDemoSetup
               hidden={interacted}
-              onSend={handleSend}
+              onSeeded={reflow.markSeeded}
+              onSend={chat.send}
               seedInitial={safeState === INITIAL_INK_DEMO_STATE}
             />
-            {(chatOpen || pending.length > 0) && (
+            {(chat.open || chat.pending.length > 0) && (
               <AgentChat
                 access="suggest"
                 className={
-                  chatOpen
+                  chat.open
                     ? 'w-80 shrink-0 border-s @max-[1024px]:absolute @max-[1024px]:inset-y-0 @max-[1024px]:end-0 @max-[1024px]:z-20 @max-[1024px]:shadow-lg'
                     : 'pointer-events-none invisible absolute inset-y-0 end-0 z-20 w-80 shrink-0 border-s'
                 }
-                onClose={() => {
-                  setChatOpen(false);
-                  setPending([]);
-                }}
-                onInkRequestHandled={(id) => {
-                  setChatOpen(true);
-                  setPending((items) => items.filter((item) => item.id !== id));
-                }}
-                pendingInkRequest={pending[0] ?? null}
+                onClose={chat.close}
+                onInkRequestHandled={chat.handled}
+                pendingInkRequest={chat.pending[0] ?? null}
               />
             )}
           </div>

@@ -4,6 +4,7 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import type { InkAnchoredSample } from 'platejs/ink/react';
 import { InkPlugin } from 'platejs/ink/react';
 import type { Editor } from 'platejs/react';
+import * as React from 'react';
 
 import { aiUser } from '@/registry/components/editor/use-chat';
 
@@ -23,6 +24,12 @@ const EDITORIAL_HIGHLIGHTER = {
   color: '#f59e0b',
   opacity: 0.35,
   size: 14,
+} as const;
+
+const EDITORIAL_CIRCLE_PEN = {
+  color: '#009e73',
+  opacity: 1,
+  size: 2.5,
 } as const;
 
 export type SavedInkDemoState = {
@@ -160,13 +167,19 @@ export const resolveSavedInkDemo = (
   }
 };
 
-export const scheduleInkDemoSeed = (editor: Editor) => {
+export const scheduleInkDemoSeed = (editor: Editor, onSeeded?: () => void) => {
   let cancelled = false;
   let rafId = 0;
   let attempts = 0;
 
   const trySeed = () => {
-    if (cancelled || seedInkDemoMarkup(editor) || attempts >= 10) return;
+    if (cancelled) return;
+    if (seedInkDemoMarkup(editor)) {
+      onSeeded?.();
+
+      return;
+    }
+    if (attempts >= 10) return;
     attempts += 1;
     rafId = requestAnimationFrame(trySeed);
   };
@@ -178,6 +191,20 @@ export const scheduleInkDemoSeed = (editor: Editor) => {
     cancelAnimationFrame(rafId);
   };
 };
+
+const ovalSamples = (): InkAnchoredSample[] =>
+  Array.from({ length: 48 }, (_, index) => {
+    const t = index / 47;
+    const angle = -Math.PI * 0.78 + t * Math.PI * 2.1;
+    const wobX = Math.sin(angle * 4) * 0.015;
+    const wobY = Math.cos(angle * 3) * 0.05;
+
+    return [
+      0.5 + (0.55 + wobX) * Math.cos(angle),
+      0.5 + (0.64 + wobY) * Math.sin(angle),
+      0.52 + Math.sin(t * Math.PI) * 0.14,
+    ];
+  });
 
 const underlineSamples = (): InkAnchoredSample[] =>
   Array.from({ length: 36 }, (_, index) => {
@@ -309,9 +336,29 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
     });
   }
 
+  const openerCircle = pickSingleLinePhrase(editor, openerId, [
+    'the theater seems to glow from inside',
+    'seems to glow from inside',
+    'the theater seems to glow',
+    'glow from inside',
+    'stays in shadow',
+  ]);
+
+  if (openerCircle) {
+    ink.api.addAnchoredMark({
+      at: now + 30,
+      brush,
+      history: 'skip',
+      samples: ovalSamples(),
+      target: { blockId: openerId, kind: 'text', text: openerCircle.text },
+    });
+  }
+
   const highlight = pickSingleLinePhrase(editor, mentionId, [
     'sounds like the tourist office',
     'the tourist office',
+    'sounds like the',
+    'tourist office',
   ]);
 
   if (highlight) {
@@ -321,6 +368,21 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
       history: 'skip',
       samples: highlightSamples(),
       target: { blockId: mentionId, kind: 'text', text: highlight.text },
+    });
+  }
+
+  const mentionCircle = pickSingleLinePhrase(editor, mentionId, [
+    'arcade detail belongs higher up.',
+    'arcade detail belongs',
+  ]);
+
+  if (mentionCircle) {
+    ink.api.addAnchoredMark({
+      at: now + 90,
+      brush: EDITORIAL_CIRCLE_PEN,
+      history: 'skip',
+      samples: ovalSamples(),
+      target: { blockId: mentionId, kind: 'text', text: mentionCircle.text },
     });
   }
 
@@ -373,4 +435,317 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
   }
 
   return ink.read.marks().length > 0;
+};
+
+const INK_DEMO_COLUMN = {
+  default: 560,
+  max: 680,
+  min: 260,
+} as const;
+
+const clampInkColumn = (width: number, frameWidth: number) => {
+  const maxWidth = Math.min(
+    INK_DEMO_COLUMN.max,
+    Math.max(INK_DEMO_COLUMN.min, Math.floor(frameWidth - 144))
+  );
+
+  return Math.round(Math.min(maxWidth, Math.max(INK_DEMO_COLUMN.min, width)));
+};
+
+const easeInOut = (t: number) =>
+  t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+
+const stepInkColumn = (
+  key: string,
+  width: number,
+  frame: HTMLElement | null
+) => {
+  const step = key === 'ArrowRight' ? 24 : key === 'ArrowLeft' ? -24 : 0;
+
+  return step ? clampInkColumn(width + step, frame?.clientWidth ?? 900) : null;
+};
+
+const startInkColumnDrag = ({
+  event,
+  frame,
+  initialWidth,
+  onEnd,
+  onWidth,
+}: {
+  event: {
+    clientX: number;
+    currentTarget: Element;
+    pointerId: number;
+    preventDefault: () => void;
+    stopPropagation: () => void;
+  };
+  frame: HTMLElement | null;
+  initialWidth: number;
+  onEnd: () => void;
+  onWidth: (width: number) => void;
+}) => {
+  event.preventDefault();
+  event.stopPropagation();
+
+  const frameWidth = frame?.clientWidth ?? 900;
+  const startX = event.clientX;
+  const startW = clampInkColumn(initialWidth, frameWidth);
+  const target = event.currentTarget;
+
+  target.setPointerCapture(event.pointerId);
+
+  const onMove = (moveEvent: Event) => {
+    const pointer = moveEvent as PointerEvent;
+
+    onWidth(
+      clampInkColumn(
+        startW + (pointer.clientX - startX) * 2,
+        frame?.clientWidth ?? frameWidth
+      )
+    );
+  };
+  const finish = () => {
+    onEnd();
+    target.removeEventListener('pointermove', onMove);
+    target.removeEventListener('pointerup', finish);
+    target.removeEventListener('pointercancel', finish);
+  };
+
+  target.addEventListener('pointermove', onMove);
+  target.addEventListener('pointerup', finish);
+  target.addEventListener('pointercancel', finish);
+};
+
+const startInkAutoReflow = ({
+  frameWidth,
+  initialWidth,
+  onWidth,
+}: {
+  frameWidth: number;
+  initialWidth: number;
+  onWidth: (width: number) => void;
+}) => {
+  if (frameWidth < 540) return undefined;
+
+  const restW = clampInkColumn(INK_DEMO_COLUMN.default, frameWidth);
+  const startW = clampInkColumn(initialWidth, frameWidth);
+  const narrowW = INK_DEMO_COLUMN.min;
+  const wideW = clampInkColumn(660, frameWidth);
+
+  if (wideW - narrowW < 60) return undefined;
+
+  const loopSegments: ReadonlyArray<readonly [number, number, number]> = [
+    [restW, narrowW, 2000],
+    [narrowW, narrowW, 2200],
+    [narrowW, wideW, 2200],
+    [wideW, wideW, 1400],
+    [wideW, restW, 1400],
+    [restW, restW, 1600],
+  ];
+  let initial = true;
+  let index = 0;
+  let segStart = performance.now();
+  let lastWidth = startW;
+  let rafId = 0;
+  let stopped = false;
+
+  const activeSegment = (): readonly [number, number, number] =>
+    initial
+      ? index === 0
+        ? [startW, startW, 1200]
+        : [startW, narrowW, 2000]
+      : loopSegments[index];
+
+  const step = (now: number) => {
+    if (stopped) return;
+    if (document.hidden) {
+      segStart = now;
+      rafId = requestAnimationFrame(step);
+
+      return;
+    }
+
+    const [from, to, duration] = activeSegment();
+    const t = Math.min(1, (now - segStart) / duration);
+    const next = Math.round(from + (to - from) * easeInOut(t));
+
+    if (next !== lastWidth) {
+      lastWidth = next;
+      onWidth(next);
+    }
+
+    if (t >= 1) {
+      segStart = now;
+      if (initial) {
+        if (index !== 0) initial = false;
+        index = 1;
+      } else {
+        index = (index + 1) % loopSegments.length;
+      }
+    }
+
+    rafId = requestAnimationFrame(step);
+  };
+
+  rafId = requestAnimationFrame(step);
+
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(rafId);
+  };
+};
+
+const subscribeReducedMotion = (onChange: () => void) => {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+  mq.addEventListener('change', onChange);
+
+  return () => mq.removeEventListener('change', onChange);
+};
+
+const readReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+const readFalse = () => false;
+
+export const useSavedInkDemo = () =>
+  React.useSyncExternalStore(
+    () => () => {},
+    readSavedInkDemo,
+    () => undefined
+  );
+
+export const useInkDemoReflow = ({
+  frameRef,
+  rootRef,
+  seededInitially,
+}: {
+  frameRef: React.RefObject<HTMLDivElement | null>;
+  rootRef: React.RefObject<HTMLDivElement | null>;
+  seededInitially: boolean;
+}) => {
+  const [columnWidth, setColumnWidth] = React.useState<number>(
+    INK_DEMO_COLUMN.default
+  );
+  const columnWidthRef = React.useRef(columnWidth);
+  const [resizing, setResizing] = React.useState(false);
+  const reducedMotion = React.useSyncExternalStore(
+    subscribeReducedMotion,
+    readReducedMotion,
+    readFalse
+  );
+  const [autoReflow, setAutoReflow] = React.useState(true);
+  const playing = autoReflow && !reducedMotion;
+  const [inView, setInView] = React.useState(true);
+  const [seeded, setSeeded] = React.useState(seededInitially);
+
+  React.useEffect(() => {
+    columnWidthRef.current = columnWidth;
+  }, [columnWidth]);
+
+  React.useEffect(() => {
+    const el = rootRef.current;
+
+    if (!el || typeof IntersectionObserver === 'undefined') return undefined;
+
+    const observer = new IntersectionObserver(
+      ([entry]) => entry && setInView(entry.isIntersecting),
+      { threshold: 0.15 }
+    );
+
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, [rootRef]);
+
+  React.useEffect(() => {
+    if (!playing || !inView || !seeded) return undefined;
+
+    return startInkAutoReflow({
+      frameWidth: frameRef.current?.clientWidth ?? 0,
+      initialWidth: columnWidthRef.current,
+      onWidth: setColumnWidth,
+    });
+  }, [frameRef, inView, playing, seeded]);
+
+  const pause = React.useCallback(() => setAutoReflow(false), []);
+  const toggle = React.useCallback(() => setAutoReflow((value) => !value), []);
+  const markSeeded = React.useCallback(() => setSeeded(true), []);
+
+  const handleProps = {
+    'aria-label': 'Resize column width',
+    'aria-orientation': 'vertical' as const,
+    'aria-valuemax': INK_DEMO_COLUMN.max,
+    'aria-valuemin': INK_DEMO_COLUMN.min,
+    'aria-valuenow': columnWidth,
+    'data-ink-passthrough': 'true',
+    'data-slot': 'ink-demo-resize-handle',
+    'data-state': resizing ? 'resizing' : 'idle',
+    onKeyDown: (event: React.KeyboardEvent) => {
+      const next = stepInkColumn(event.key, columnWidth, frameRef.current);
+
+      if (next === null) return;
+      event.preventDefault();
+      pause();
+      setColumnWidth(next);
+    },
+    onPointerDown: (event: React.PointerEvent) => {
+      pause();
+      setResizing(true);
+      startInkColumnDrag({
+        event,
+        frame: frameRef.current,
+        initialWidth: columnWidth,
+        onEnd: () => setResizing(false),
+        onWidth: setColumnWidth,
+      });
+    },
+    role: 'separator' as const,
+    tabIndex: 0,
+  };
+
+  return { columnWidth, handleProps, markSeeded, pause, playing, toggle };
+};
+
+export const useInkDemoChat = <T extends { id: number }>(
+  onInteract: () => void
+) => {
+  const nextIdRef = React.useRef(0);
+  const [open, setOpen] = React.useState(false);
+  const [pending, setPending] = React.useState<T[]>([]);
+
+  const send = React.useCallback(
+    (request: Omit<T, 'id'>) => {
+      onInteract();
+      nextIdRef.current += 1;
+      setPending((items) => [
+        ...items,
+        { id: nextIdRef.current, ...request } as T,
+      ]);
+    },
+    [onInteract]
+  );
+
+  const close = React.useCallback(() => {
+    setOpen(false);
+    setPending([]);
+  }, []);
+
+  const toggle = React.useCallback(() => {
+    onInteract();
+    setOpen((was) => {
+      if (was) setPending([]);
+
+      return !was;
+    });
+  }, [onInteract]);
+
+  const handled = React.useCallback((id: number) => {
+    setOpen(true);
+    setPending((items) => items.filter((item) => item.id !== id));
+  }, []);
+
+  return { close, handled, open, pending, send, toggle };
 };
