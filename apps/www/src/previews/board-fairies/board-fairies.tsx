@@ -36,6 +36,7 @@ import {
   appendSummaryDraftToken,
   BOARD_FAIRIES,
   type BoardFairyArrowPreview,
+  type BoardFairyBrief,
   type BoardFairyId,
   type BoardFairyPose,
   type BoardFairyProfile,
@@ -101,6 +102,7 @@ type BoardFairiesContextValue = Readonly<{
   setDragState: React.Dispatch<
     React.SetStateAction<BoardFairyDragState | null>
   >;
+  statusLane: boolean;
   surfaceClientToBoard: (clientX: number, clientY: number) => BoardPlace | null;
 }>;
 
@@ -122,6 +124,7 @@ const createInitialPose = (profile: BoardFairyProfile): BoardFairyPose => ({
   lookY: 0,
   phase: 'idle',
   status: profile.role,
+  task: profile.role,
   trail: [],
   wingSpeed: 1,
   x: 240,
@@ -142,11 +145,35 @@ const DEFAULT_LAUNCH_POINTS: Readonly<Record<BoardFairyId, BoardPlace>> = {
   sera: { x: 356, y: 318 },
 };
 
+/** One status row under the two lanes, clear of the frames and their titles. */
 const RESTING_PERCHES: Readonly<Record<BoardFairyId, BoardPlace>> = {
-  milo: { x: 112, y: 328 },
-  pip: { x: 118, y: 8 },
-  sera: { x: 356, y: 328 },
+  milo: { x: 245, y: 342 },
+  pip: { x: 96, y: 342 },
+  sera: { x: 394, y: 342 },
 };
+
+/**
+ * The status lane: the same row, with each fairy's seat at the head of its
+ * third and its badge after the seat. The lane ends where the last badge must.
+ */
+const LANE_SEATS: Readonly<Record<BoardFairyId, BoardPlace>> = {
+  milo: { x: 187, y: 348 },
+  pip: { x: 34, y: 348 },
+  sera: { x: 350, y: 348 },
+};
+const LANE_END = 490;
+/** A fairy's sprite, and the gap its badge and its neighbour keep from it. */
+const SPRITE_SIZE = 36;
+const BADGE_GAP = 2;
+const SEAT_GAP = 6;
+
+/**
+ * A fairy is on the board, so it shrinks with it: its badge keeps its size
+ * against the lanes down to this much of its own.
+ */
+const MIN_SPRITE_SCALE = 0.6;
+/** How far down a note a fairy holds it or reads it: below its words. */
+const NOTE_GRIP = 0.74;
 
 const BOARD_SURFACE_CLASS = cn(
   '@container relative rounded-xl border bg-muted/30 bg-[radial-gradient(var(--border)_1px,transparent_1px)] bg-size-[16px_16px]',
@@ -196,14 +223,25 @@ const waitFrame = (ms: number, isCancelled: () => boolean): Promise<boolean> =>
 /** Coordinate fairy flights, board edits, and live summary streaming for a Plate editor. */
 export function BoardFairiesProvider({
   boardId,
+  brief,
   children,
+  statusLane = false,
   summaryBlockId = FAIRY_SUMMARY_BLOCK_ID,
 }: {
   boardId?: string;
+  /** The host's answers for Milo's relations and Sera's summary. */
+  brief?: BoardFairyBrief;
   children: React.ReactNode;
+  /**
+   * Keeps each fairy's badge in one row under the lanes and lets the fairy
+   * fly bare, so a badge never crosses a note. For a board too small to read
+   * a note through a badge.
+   */
+  statusLane?: boolean;
   summaryBlockId?: string;
 }) {
   const editor = useEditor();
+  const perches = statusLane ? LANE_SEATS : RESTING_PERCHES;
   const [poses, setPoses] = React.useState(createInitialPoses);
   const [arrowPreview, setArrowPreview] =
     React.useState<BoardFairyArrowPreview | null>(null);
@@ -336,6 +374,7 @@ export function BoardFairiesProvider({
       isCancelled,
       onStep,
       status,
+      task = status,
       to,
       wingSpeed = 2.6,
     }: Readonly<{
@@ -346,6 +385,8 @@ export function BoardFairiesProvider({
       isCancelled: () => boolean;
       onStep?: (point: BoardPlace, progress: number) => void;
       status: string;
+      /** The status in a word: the status itself when it is one. */
+      task?: string;
       to: BoardPlace;
       wingSpeed?: number;
     }>): Promise<boolean> =>
@@ -383,6 +424,7 @@ export function BoardFairiesProvider({
             lookY,
             phase: 'flying',
             status,
+            task,
             trail: appendTrail
               ? [...current.trail.slice(-6), point]
               : current.trail,
@@ -432,9 +474,11 @@ export function BoardFairiesProvider({
 
         if (!liveNote) continue;
 
+        // Under the note's words, so a fairy's badge never covers them.
+        const grabDrop = liveNote.height * NOTE_GRIP;
         const noteGrabPoint = {
           x: liveNote.place.x + liveNote.width * 0.5,
-          y: liveNote.place.y + 18,
+          y: liveNote.place.y + grabDrop,
         };
         const movedAlready =
           Math.hypot(
@@ -449,6 +493,7 @@ export function BoardFairiesProvider({
             from: cursor,
             isCancelled,
             status: `sorting ${i + 1}/${plan.moves.length}`,
+            task: 'sorting',
             to: noteGrabPoint,
           }))
         ) {
@@ -461,7 +506,7 @@ export function BoardFairiesProvider({
           const originPlace = liveNote.place;
           const targetGrab = {
             x: move.to.x + liveNote.width * 0.5,
-            y: move.to.y + 18,
+            y: move.to.y + grabDrop,
           };
           let lastCommitProgress = 0;
 
@@ -496,6 +541,7 @@ export function BoardFairiesProvider({
               },
               status:
                 move.column === 'ship' ? 'lane: Ship Now' : 'lane: Unblock',
+              task: 'sorting',
               to: targetGrab,
               wingSpeed: 3.2,
             }))
@@ -529,6 +575,7 @@ export function BoardFairiesProvider({
             from: cursor,
             isCancelled,
             status: `framing ${frame.name}`,
+            task: 'framing',
             to: corner,
           }))
         ) {
@@ -547,7 +594,7 @@ export function BoardFairiesProvider({
           from: cursor,
           isCancelled,
           status: 'grouped',
-          to: RESTING_PERCHES.pip,
+          to: perches.pip,
           wingSpeed: 1.6,
         }))
       ) {
@@ -561,13 +608,22 @@ export function BoardFairiesProvider({
         lookY: 0.4,
         phase: 'done',
         status: 'grouped',
+        task: 'grouped',
         trail: [],
         wingSpeed: 1,
-        x: RESTING_PERCHES.pip.x,
-        y: RESTING_PERCHES.pip.y,
+        x: perches.pip.x,
+        y: perches.pip.y,
       }));
     },
-    [boardId, editor, flyFairy, setShapeHighlight, spawnBurst, updatePose]
+    [
+      boardId,
+      editor,
+      flyFairy,
+      perches,
+      setShapeHighlight,
+      spawnBurst,
+      updatePose,
+    ]
   );
 
   const runMilo = React.useCallback(
@@ -587,7 +643,8 @@ export function BoardFairiesProvider({
       const arrowPlans = planFairyArrows(
         initialNotes,
         initialMembers,
-        startPoint
+        startPoint,
+        brief?.relations
       );
 
       for (let i = 0; i < arrowPlans.length; i += 1) {
@@ -622,6 +679,7 @@ export function BoardFairiesProvider({
             from: cursor,
             isCancelled,
             status: `linking ${i + 1}/${arrowPlans.length}`,
+            task: 'wiring',
             to: startEdge,
           }))
         ) {
@@ -651,6 +709,7 @@ export function BoardFairiesProvider({
               });
             },
             status: `arrow: "${plan.label}"`,
+            task: 'wiring',
             to: endEdge,
             wingSpeed: 3.1,
           }))
@@ -700,7 +759,7 @@ export function BoardFairiesProvider({
           from: cursor,
           isCancelled,
           status: drawnCount > 0 ? `${drawnCount} arrows` : 'linked',
-          to: RESTING_PERCHES.milo,
+          to: perches.milo,
           wingSpeed: 1.6,
         }))
       ) {
@@ -714,13 +773,23 @@ export function BoardFairiesProvider({
         lookY: 0,
         phase: 'done',
         status: drawnCount > 0 ? `${drawnCount} arrows` : 'linked',
+        task: drawnCount > 0 ? `${drawnCount} arrows` : 'linked',
         trail: [],
         wingSpeed: 1,
-        x: RESTING_PERCHES.milo.x,
-        y: RESTING_PERCHES.milo.y,
+        x: perches.milo.x,
+        y: perches.milo.y,
       }));
     },
-    [boardId, editor, flyFairy, setShapeHighlight, spawnBurst, updatePose]
+    [
+      boardId,
+      brief,
+      editor,
+      flyFairy,
+      perches,
+      setShapeHighlight,
+      spawnBurst,
+      updatePose,
+    ]
   );
 
   const runSera = React.useCallback(
@@ -733,7 +802,7 @@ export function BoardFairiesProvider({
 
       const { accent } = FAIRY_BY_ID.sera;
       const notes = readBoardNotes(editor, boardKey);
-      const summaryPlan = planFairySummary(notes, startPoint);
+      const summaryPlan = planFairySummary(notes, startPoint, brief?.summarize);
       let cursor = startPoint;
 
       for (let i = 0; i < summaryPlan.noteIds.length; i += 1) {
@@ -745,9 +814,11 @@ export function BoardFairiesProvider({
 
         if (!liveNote) continue;
 
+        // Sera reads from a note's top edge: her badge sits over the gap
+        // above it, clear of the words and of a fairy holding the note.
         const target = {
           x: liveNote.place.x + liveNote.width * 0.5,
-          y: liveNote.place.y + liveNote.height * 0.45,
+          y: liveNote.place.y - 4,
         };
 
         if (
@@ -758,6 +829,7 @@ export function BoardFairiesProvider({
             from: cursor,
             isCancelled,
             status: `reading ${i + 1}/${summaryPlan.noteIds.length}`,
+            task: 'reading',
             to: target,
             wingSpeed: 2.8,
           }))
@@ -775,7 +847,11 @@ export function BoardFairiesProvider({
       }
 
       const freshNotes = readBoardNotes(editor, boardKey);
-      const finalSummary = planFairySummary(freshNotes, startPoint);
+      const finalSummary = planFairySummary(
+        freshNotes,
+        startPoint,
+        brief?.summarize
+      );
 
       if (
         !(await flyFairy({
@@ -785,14 +861,15 @@ export function BoardFairiesProvider({
           from: cursor,
           isCancelled,
           status: 'drafting summary…',
-          to: RESTING_PERCHES.sera,
+          task: 'drafting',
+          to: perches.sera,
           wingSpeed: 2.4,
         }))
       ) {
         return;
       }
 
-      spawnBurst(RESTING_PERCHES.sera, accent);
+      spawnBurst(perches.sera, accent);
       setIsSummaryStreaming(true);
       resetSummaryBlockForDraft(editor, summaryBlockId);
 
@@ -817,9 +894,10 @@ export function BoardFairiesProvider({
           lookY: 1.8,
           phase: 'flying',
           status: 'drafting summary…',
+          task: 'drafting',
           wingSpeed: 2.2,
-          x: RESTING_PERCHES.sera.x - (i % 2 === 0 ? 4 : -4),
-          y: RESTING_PERCHES.sera.y + (i % 2 === 0 ? 2 : -2),
+          x: perches.sera.x - (i % 2 === 0 ? 4 : -4),
+          y: perches.sera.y + (i % 2 === 0 ? 2 : -2),
         }));
 
         if (!(await waitFrame(58, isCancelled))) {
@@ -830,7 +908,7 @@ export function BoardFairiesProvider({
       }
 
       setIsSummaryStreaming(false);
-      spawnBurst(RESTING_PERCHES.sera, accent);
+      spawnBurst(perches.sera, accent);
 
       updatePose('sera', (current) => ({
         ...current,
@@ -839,16 +917,19 @@ export function BoardFairiesProvider({
         lookY: 1.4,
         phase: 'done',
         status: 'drafted',
+        task: 'drafted',
         trail: [],
         wingSpeed: 1,
-        x: RESTING_PERCHES.sera.x,
-        y: RESTING_PERCHES.sera.y,
+        x: perches.sera.x,
+        y: perches.sera.y,
       }));
     },
     [
       boardId,
+      brief,
       editor,
       flyFairy,
+      perches,
       setShapeHighlight,
       spawnBurst,
       summaryBlockId,
@@ -868,6 +949,7 @@ export function BoardFairiesProvider({
         ...current,
         phase: 'flying',
         status: 'launching…',
+        task: 'launching',
         trail: [startPoint],
         wingSpeed: 2.8,
         x: startPoint.x,
@@ -920,6 +1002,7 @@ export function BoardFairiesProvider({
       recallFairies,
       registerSurface,
       setDragState,
+      statusLane,
       surfaceClientToBoard,
     }),
     [
@@ -933,6 +1016,7 @@ export function BoardFairiesProvider({
       poses,
       recallFairies,
       registerSurface,
+      statusLane,
       surfaceClientToBoard,
     ]
   );
@@ -1338,6 +1422,7 @@ function BoardFairiesCanvasOverlay({ boardKey }: { boardKey: NodeKey }) {
     highlights,
     poses,
     registerSurface,
+    statusLane,
   } = useBoardFairiesContext();
 
   const overlayRef = React.useRef<HTMLDivElement | null>(null);
@@ -1412,6 +1497,7 @@ function BoardFairiesCanvasOverlay({ boardKey }: { boardKey: NodeKey }) {
   const activeFairies = BOARD_FAIRIES.filter(
     (profile) => poses[profile.id].phase !== 'idle'
   );
+  const spriteScale = Math.min(1, Math.max(MIN_SPRITE_SCALE, camera.zoom));
 
   return (
     <div
@@ -1470,6 +1556,7 @@ function BoardFairiesCanvasOverlay({ boardKey }: { boardKey: NodeKey }) {
           <div
             key={burst.id}
             className="absolute rounded-full border-2"
+            data-slot="board-fairy-burst"
             style={{
               animation: 'board-fairy-burst 0.48s ease-out forwards',
               borderColor: burst.accent,
@@ -1513,30 +1600,33 @@ function BoardFairiesCanvasOverlay({ boardKey }: { boardKey: NodeKey }) {
                 r={3.5}
               />
               <circle cx={to.x} cy={to.y} fill={arrowPreview.color} r={4} />
-              <g transform={`translate(${midX}, ${midY - 12})`}>
-                <rect
-                  fill="var(--background)"
-                  fillOpacity="0.92"
-                  height="18"
-                  rx="9"
-                  stroke={arrowPreview.color}
-                  strokeWidth="1"
-                  width={Math.max(48, arrowPreview.label.length * 7 + 16)}
-                  x={-Math.max(48, arrowPreview.label.length * 7 + 16) / 2}
-                  y="-9"
-                />
-                <text
-                  dominantBaseline="central"
-                  fill={arrowPreview.color}
-                  fontSize="10"
-                  fontWeight="600"
-                  textAnchor="middle"
-                  x="0"
-                  y="0"
-                >
-                  {arrowPreview.label}
-                </text>
-              </g>
+              {/* On the status lane the arrow's own label says it, once drawn. */}
+              {!statusLane && (
+                <g transform={`translate(${midX}, ${midY - 12})`}>
+                  <rect
+                    fill="var(--background)"
+                    fillOpacity="0.92"
+                    height="18"
+                    rx="9"
+                    stroke={arrowPreview.color}
+                    strokeWidth="1"
+                    width={Math.max(48, arrowPreview.label.length * 7 + 16)}
+                    x={-Math.max(48, arrowPreview.label.length * 7 + 16) / 2}
+                    y="-9"
+                  />
+                  <text
+                    dominantBaseline="central"
+                    fill={arrowPreview.color}
+                    fontSize="10"
+                    fontWeight="600"
+                    textAnchor="middle"
+                    x="0"
+                    y="0"
+                  >
+                    {arrowPreview.label}
+                  </text>
+                </g>
+              )}
             </svg>
           );
         })()}
@@ -1592,29 +1682,119 @@ function BoardFairiesCanvasOverlay({ boardKey }: { boardKey: NodeKey }) {
                     pose.phase === 'done'
                       ? 'board-fairy-hover 2.4s ease-in-out infinite'
                       : undefined,
+                  scale: spriteScale,
                 }}
               >
                 <FairySpriteIcon
                   accent={profile.accent}
                   lookX={pose.lookX}
                   lookY={pose.lookY}
-                  size={36}
+                  size={SPRITE_SIZE}
                   wingSpeed={pose.wingSpeed}
                 />
-                <div
-                  className="ml-0.5 flex items-center gap-1 rounded-full border border-white/75 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white shadow-md"
-                  style={{ backgroundColor: profile.accent }}
-                >
-                  <span>{profile.name}</span>
-                  <span className="font-normal opacity-90">
-                    · {pose.status}
-                  </span>
-                </div>
+                {!statusLane && (
+                  <FairyBadge
+                    accent={profile.accent}
+                    name={profile.name}
+                    status={pose.status}
+                  />
+                )}
               </div>
             </button>
           </React.Fragment>
         );
       })}
+
+      {/* The status lane: each fairy's badge after its seat, in its third */}
+      {statusLane &&
+        activeFairies.map((profile) => {
+          const pose = poses[profile.id];
+          const seat = LANE_SEATS[profile.id];
+          const next = BOARD_FAIRIES[BOARD_FAIRIES.indexOf(profile) + 1];
+          const at = toScreen(seat);
+          // The badge ends short of the next seat, or where the lane does.
+          const end = next
+            ? toScreen(LANE_SEATS[next.id]).x -
+              (SPRITE_SIZE / 2 + SEAT_GAP) * spriteScale
+            : toScreen({ x: LANE_END, y: seat.y }).x;
+          const home = Math.hypot(pose.x - seat.x, pose.y - seat.y) < 14;
+
+          return (
+            <div
+              key={profile.id}
+              className="absolute flex items-center"
+              data-fairy-status={profile.id}
+              data-slot="board-fairy-status"
+              style={{
+                left: at.x,
+                scale: spriteScale,
+                top: at.y,
+                transformOrigin: `${SPRITE_SIZE / 2}px 50%`,
+                translate: `${-SPRITE_SIZE / 2}px -50%`,
+              }}
+            >
+              <span
+                className="flex shrink-0 items-center justify-center"
+                style={{ height: SPRITE_SIZE, width: SPRITE_SIZE }}
+              >
+                {!home && (
+                  <span
+                    className="size-3.5 rounded-full border-[1.5px] opacity-50"
+                    style={{
+                      backgroundColor: `${profile.accent}33`,
+                      borderColor: profile.accent,
+                    }}
+                  />
+                )}
+              </span>
+              <FairyBadge
+                accent={profile.accent}
+                maxWidth={
+                  (end - at.x) / spriteScale - SPRITE_SIZE / 2 - BADGE_GAP
+                }
+                name={profile.name}
+                status={pose.task}
+              />
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
+/** A fairy's name and what it is doing, in its colour. */
+function FairyBadge({
+  accent,
+  maxWidth,
+  name,
+  status,
+}: {
+  accent: string;
+  /** The room it has: a status too long for it is cut with an ellipsis. */
+  maxWidth?: number;
+  name: string;
+  status: string;
+}) {
+  return (
+    <div
+      className={cn(
+        'ml-0.5 flex items-center gap-1 rounded-full border border-white/75 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white shadow-md',
+        maxWidth !== undefined && 'min-w-0'
+      )}
+      style={{ backgroundColor: accent, maxWidth }}
+    >
+      <span className="shrink-0">{name}</span>
+      <span aria-hidden="true" className="shrink-0 font-normal opacity-90">
+        ·
+      </span>
+      <span
+        className={cn(
+          'font-normal opacity-90',
+          maxWidth !== undefined && 'truncate'
+        )}
+      >
+        {status}
+      </span>
     </div>
   );
 }

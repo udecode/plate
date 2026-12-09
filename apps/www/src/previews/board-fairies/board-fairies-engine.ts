@@ -41,6 +41,8 @@ export type BoardFairyPose = Readonly<{
   lookY: number;
   phase: BoardFairyPhase;
   status: string;
+  /** The status in a word, for a badge too narrow for its count or quote. */
+  task: string;
   trail: readonly BoardPlace[];
   wingSpeed: number;
   x: number;
@@ -180,14 +182,28 @@ const LAUNCH_KEYWORDS = [
   'worker',
 ];
 
-const CURATED_ARROWS: ReadonlyArray<
-  Readonly<{
-    end: string;
-    label: string;
-    start: string;
-    strokeColor: BoardFairyArrowPlan['strokeColor'];
-  }>
-> = [
+/** A relation Milo draws between two sticky notes, by shape id. */
+export type BoardFairyRelation = Readonly<{
+  end: string;
+  label: string;
+  start: string;
+  strokeColor: BoardFairyArrowPlan['strokeColor'];
+}>;
+
+/**
+ * What a host answers for the fairies in place of their stock answers, as a
+ * model behind them would.
+ */
+export type BoardFairyBrief = Readonly<{
+  /** The relations Milo draws between notes. */
+  relations?: readonly BoardFairyRelation[];
+  /** Writes Sera's summary from the note texts of each lane. */
+  summarize?: (
+    lanes: Readonly<{ launch: readonly string[]; ship: readonly string[] }>
+  ) => string;
+}>;
+
+const CURATED_ARROWS: readonly BoardFairyRelation[] = [
   {
     end: 'note-auth',
     label: 'speeds up',
@@ -462,7 +478,8 @@ const pickArrowAnchors = (
 export const planFairyArrows = (
   notes: readonly BoardFairyNote[],
   existingMembers: readonly BoardMemberEntry[],
-  focusPoint: BoardPlace | null = null
+  focusPoint: BoardPlace | null = null,
+  relations: readonly BoardFairyRelation[] = CURATED_ARROWS
 ): BoardFairyArrowPlan[] => {
   if (notes.length < 2) return [];
 
@@ -500,7 +517,7 @@ export const planFairyArrows = (
     });
   };
 
-  for (const curated of CURATED_ARROWS) {
+  for (const curated of relations) {
     const start = noteById.get(curated.start);
     const end = noteById.get(curated.end);
 
@@ -511,7 +528,7 @@ export const planFairyArrows = (
 
   // Also wire any custom user-added sticky note to its closest peer.
   const curatedIds = new Set(
-    CURATED_ARROWS.flatMap((item) => [item.start, item.end])
+    relations.flatMap((item) => [item.start, item.end])
   );
   const extraNotes = notes.filter((note) => !curatedIds.has(note.id));
 
@@ -556,7 +573,8 @@ const formatList = (items: readonly string[]): string => {
 /** Synthesize a concise live summary from current board sticky notes for Sera. */
 export const planFairySummary = (
   notes: readonly BoardFairyNote[],
-  focusPoint: BoardPlace | null = null
+  focusPoint: BoardPlace | null = null,
+  summarize?: BoardFairyBrief['summarize']
 ): BoardFairySummaryPlan => {
   const ordered = sortByFocusNote(notes, focusPoint);
   const shipItems: string[] = [];
@@ -580,9 +598,10 @@ export const planFairySummary = (
   }
 
   const text =
-    parts.length > 0
-      ? parts.join(' ')
-      : 'Add sticky notes to the board and drop Sera to synthesize a summary.';
+    parts.length === 0
+      ? 'Add sticky notes to the board and drop Sera to synthesize a summary.'
+      : (summarize?.({ launch: launchItems, ship: shipItems }) ??
+        parts.join(' '));
 
   const tokens = text
     .split(/\s+/)
