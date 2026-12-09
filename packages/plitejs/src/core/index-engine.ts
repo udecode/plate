@@ -34,6 +34,18 @@ import type { Path } from '../interfaces/path';
 import type { RecordSetHandle } from '../interfaces/schema';
 import { TextApi } from '../interfaces/text';
 import { readNamedRootChildren } from '../internal/root-location';
+import {
+  getActiveTelemetrySink,
+  getAttachedMemoryGovernor,
+  getAttachedTelemetrySink,
+  runTelemetrySyncSpan,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../telemetry/internal';
+import {
+  type MemoryPool,
+  type MemoryPressureGovernor,
+  TelemetryOp,
+} from '../telemetry/types';
 import type { ProjectionLane } from '../utils/node-keys';
 import { registerLensIndexHost, getActiveScopeFrame } from './active-scope';
 import { getAuthoredSyncCapability } from './authored-runtime';
@@ -48,7 +60,11 @@ import {
 } from './commit';
 import { isEditorContent } from './content';
 import { getEditorDocumentValue } from './document-revisions';
-import { getEditorRuntimeOwner, getEditorSchema } from './editor-runtime';
+import {
+  getEditorRuntimeOwner,
+  getEditorSchema,
+  setEditorMemoryGovernorAttacher,
+} from './editor-runtime';
 import { compareFractionalKeys } from './fractional-index';
 import {
   type InternalAnyIndexHandle,
@@ -203,6 +219,7 @@ type LiveIndexRuntime = EditorIndexRuntimeHooks & {
   elementIdChannels: Map<string, Set<IndexEntry>>;
   folds: Map<EditorIndex, LiveRecordFoldTable>;
   foldsByRecordSet: Map<string, Set<LiveRecordFoldTable>>;
+  keyedOrder: Set<IndexEntry>;
   nodeTypeChannelsByRoot: Map<RootKey, Map<string, Set<IndexEntry>>>;
   owner: Editor;
   revision: number;
@@ -975,12 +992,65 @@ const isReferencedByActiveFrames = (
 const canEvictLiveEntry = (
   owner: Editor,
   candidate: IndexEntry,
-  protectedEntry: IndexEntry
-): boolean =>
-  candidate !== protectedEntry &&
-  candidate.subscribers.size === 0 &&
-  candidate.reverseDependents.size === 0 &&
-  !isReferencedByActiveFrames(owner, candidate);
+  protectedEntry: IndexEntry | null,
+  allowedReverseDependents?: ReadonlySet<IndexEntry>
+): boolean => {
+  if (candidate === protectedEntry) return false;
+  if (candidate.subscribers.size > 0) return false;
+  if (isReferencedByActiveFrames(owner, candidate)) return false;
+
+  if (candidate.reverseDependents.size > 0) {
+    if (!allowedReverseDependents) return false;
+    for (const dep of candidate.reverseDependents) {
+      if (!allowedReverseDependents.has(dep)) return false;
+    }
+  }
+
+  return true;
+};
+
+const estimateIndexValueBytes = (value: unknown, depth = 0): number => {
+  if (value === null || value === undefined) return 8;
+  const kind = typeof value;
+
+  if (kind === 'string') return 32 + (value as string).length * 2;
+  if (kind === 'number' || kind === 'boolean') return 8;
+  if (depth >= 2) return 64;
+  if (Array.isArray(value)) {
+    let bytes = 64 + value.length * 8;
+    const sample = Math.min(value.length, 8);
+
+    for (let i = 0; i < sample; i += 1) {
+      bytes += estimateIndexValueBytes(value[i], depth + 1);
+    }
+
+    return bytes;
+  }
+  if (value instanceof Map || value instanceof Set) {
+    return 64 + value.size * 48;
+  }
+  if (kind === 'object') {
+    const keys = Object.keys(value);
+    let bytes = 64 + keys.length * 32;
+    const sample = Math.min(keys.length, 8);
+
+    for (let i = 0; i < sample; i += 1) {
+      bytes += estimateIndexValueBytes(
+        (value as Record<string, unknown>)[keys[i]],
+        depth + 1
+      );
+    }
+
+    return bytes;
+  }
+
+  return 32;
+};
+
+const estimateIndexEntryBytes = (entry: IndexEntry): number =>
+  256 +
+  (entry.channels.size + entry.indexDeps.size) * 48 +
+  (entry.hasValue ? estimateIndexValueBytes(entry.value) : 0);
 
 const evictSingleLiveEntry = (candidate: IndexEntry) => {
   if (candidate.def.kind === 'keyed' && candidate.keyTag !== undefined) {
@@ -991,12 +1061,16 @@ const evictSingleLiveEntry = (candidate: IndexEntry) => {
 
     keyedMap?.delete(candidate.keyTag);
   }
+  candidate.scope.runtime.keyedOrder.delete(candidate);
   candidate.scope.entriesSet.delete(candidate);
   detachAllEntryDeps(candidate);
 };
 
 const touchKeyedLru = (scope: LiveEvalScope, entry: IndexEntry) => {
   if (entry.def.kind !== 'keyed' || entry.keyTag === undefined) return;
+  scope.runtime.keyedOrder.delete(entry);
+  scope.runtime.keyedOrder.add(entry);
+
   let lru = scope.keyedLru.get(entry.handle);
 
   if (!lru) {
@@ -1019,13 +1093,13 @@ const touchKeyedLru = (scope: LiveEvalScope, entry: IndexEntry) => {
     // Cycle groups must evict atomically so no surviving participant can lose
     // its cycle partner and diverge from a fresh evaluation.
     if (candidate.cycleGroup) {
-      const group = [...candidate.cycleGroup];
+      const group = candidate.cycleGroup;
       let allEvictable = true;
 
       for (const member of group) {
         if (
           member.def.kind !== 'keyed' ||
-          !canEvictLiveEntry(owner, member, entry)
+          !canEvictLiveEntry(owner, member, entry, group)
         ) {
           allEvictable = false;
           break;
@@ -1734,6 +1808,7 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
       runtime.bucketsByRecordSet.clear();
       runtime.folds.clear();
       runtime.foldsByRecordSet.clear();
+      runtime.keyedOrder.clear();
       ACTIVE_STACKS.delete(owner);
       PAUSED_CHAINS.delete(owner);
       ACTIVE_LIVE_INDICES.delete(owner);
@@ -1747,486 +1822,516 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
     elementIdChannels: new Map(),
     folds: new Map(),
     foldsByRecordSet: new Map(),
+    keyedOrder: new Set(),
     nodeTypeChannelsByRoot: new Map(),
-    onCommit: (commit: EditorCommit) => {
-      runtime.revision += 1;
-      runtime.draftCache = null;
+    onCommit: (commit: EditorCommit) =>
+      runTelemetrySyncSpan(
+        getAttachedTelemetrySink(owner),
+        TelemetryOp.SalsaCommitInvalidate,
+        () => {
+          runtime.revision += 1;
+          runtime.draftCache = null;
 
-      const dirtySubscribers = new Set<IndexSubscriber>();
+          const dirtySubscribers = new Set<IndexSubscriber>();
 
-      if (commit.changed.hasAny('configuration')) {
-        runtime.configRevision += 1;
-        // Configuration/schema change marks all cached scope entries and bucket tables dirty.
-        for (const scope of runtime.scopes.values()) {
-          scope.lastRootChildren = undefined;
-          invalidateSingleScope(scope, dirtySubscribers);
-        }
+          if (commit.changed.hasAny('configuration')) {
+            runtime.configRevision += 1;
+            // Configuration/schema change marks all cached scope entries and bucket tables dirty.
+            for (const scope of runtime.scopes.values()) {
+              scope.lastRootChildren = undefined;
+              invalidateSingleScope(scope, dirtySubscribers);
+            }
 
-        for (const table of runtime.buckets.values()) {
-          table.pendingIds = 'full';
-          markBucketTableDirty(table, dirtySubscribers);
-        }
-        for (const table of runtime.folds.values()) {
-          table.pendingIds = 'full';
-          markRecordFoldTableDirty(table, dirtySubscribers);
-        }
-        for (const sub of dirtySubscribers) {
-          sub.notify();
-        }
-        return;
-      }
-
-      const isReplace = commit.changed.hasAny('replace');
-      const hasRecords = commit.changed.hasAny('records');
-
-      // 1. State fields
-      if (commit.dirtyStateKeys.length > 0) {
-        markChannelDirty(runtime.channels, 'asf', dirtySubscribers);
-        for (const key of commit.dirtyStateKeys) {
-          markChannelDirty(runtime.channels, `sf:${key}`, dirtySubscribers);
-        }
-      }
-
-      // 2. Records & bucket tables (record pending IDs now; isolate any active delta
-      // drain in step 7 after all tree/record/state push-marking finishes).
-      const touchedBucketTables = new Set<LiveBucketTable>();
-      const touchedFoldTables = new Set<LiveRecordFoldTable>();
-
-      if (isReplace) {
-        for (const [channel, set] of runtime.channels) {
-          if (
-            channel === 'ar' ||
-            channel.startsWith('rset:') ||
-            channel.startsWith('rid:') ||
-            channel.startsWith('rf:')
-          ) {
-            markEntriesDirty(set, dirtySubscribers);
-          }
-        }
-        for (const table of runtime.buckets.values()) {
-          table.pendingIds = 'full';
-          markBucketTableDirty(table, dirtySubscribers);
-        }
-        for (const table of runtime.folds.values()) {
-          table.pendingIds = 'full';
-          markRecordFoldTableDirty(table, dirtySubscribers);
-        }
-      } else if (hasRecords) {
-        markChannelDirty(runtime.channels, 'ar', dirtySubscribers);
-
-        for (const delta of commit.changed.records()) {
-          markChannelDirty(
-            runtime.channels,
-            `rset:${delta.recordSet}`,
-            dirtySubscribers
-          );
-          markChannelDirty(
-            runtime.channels,
-            `rid:${delta.recordSet}\u0000${delta.id}`,
-            dirtySubscribers
-          );
-          for (const field of delta.changedFields) {
-            markChannelDirty(
-              runtime.channels,
-              `rf:${delta.recordSet}\u0000${delta.id}\u0000${field}`,
-              dirtySubscribers
-            );
+            for (const table of runtime.buckets.values()) {
+              table.pendingIds = 'full';
+              markBucketTableDirty(table, dirtySubscribers);
+            }
+            for (const table of runtime.folds.values()) {
+              table.pendingIds = 'full';
+              markRecordFoldTableDirty(table, dirtySubscribers);
+            }
+            for (const sub of dirtySubscribers) {
+              sub.notify();
+            }
+            return;
           }
 
-          const foldTables = runtime.foldsByRecordSet.get(delta.recordSet);
+          const isReplace = commit.changed.hasAny('replace');
+          const hasRecords = commit.changed.hasAny('records');
 
-          if (foldTables) {
-            for (const table of foldTables) {
-              if (table.pendingIds !== 'full') {
-                table.pendingIds.add(delta.id);
-              }
-              touchedFoldTables.add(table);
+          // 1. State fields
+          if (commit.dirtyStateKeys.length > 0) {
+            markChannelDirty(runtime.channels, 'asf', dirtySubscribers);
+            for (const key of commit.dirtyStateKeys) {
+              markChannelDirty(runtime.channels, `sf:${key}`, dirtySubscribers);
             }
           }
 
-          const tables = runtime.bucketsByRecordSet.get(delta.recordSet);
+          // 2. Records & bucket tables (record pending IDs now; isolate any active delta
+          // drain in step 7 after all tree/record/state push-marking finishes).
+          const touchedBucketTables = new Set<LiveBucketTable>();
+          const touchedFoldTables = new Set<LiveRecordFoldTable>();
 
-          if (tables) {
-            for (const table of tables) {
-              if (table.pendingIds !== 'full') {
-                table.pendingIds.add(delta.id);
-                if (
-                  table.pendingIds.size > Math.max(256, table.entryKeys.size)
-                ) {
-                  table.pendingIds = 'full';
+          if (isReplace) {
+            for (const [channel, set] of runtime.channels) {
+              if (
+                channel === 'ar' ||
+                channel.startsWith('rset:') ||
+                channel.startsWith('rid:') ||
+                channel.startsWith('rf:')
+              ) {
+                markEntriesDirty(set, dirtySubscribers);
+              }
+            }
+            for (const table of runtime.buckets.values()) {
+              table.pendingIds = 'full';
+              markBucketTableDirty(table, dirtySubscribers);
+            }
+            for (const table of runtime.folds.values()) {
+              table.pendingIds = 'full';
+              markRecordFoldTableDirty(table, dirtySubscribers);
+            }
+          } else if (hasRecords) {
+            markChannelDirty(runtime.channels, 'ar', dirtySubscribers);
+
+            for (const delta of commit.changed.records()) {
+              markChannelDirty(
+                runtime.channels,
+                `rset:${delta.recordSet}`,
+                dirtySubscribers
+              );
+              markChannelDirty(
+                runtime.channels,
+                `rid:${delta.recordSet}\u0000${delta.id}`,
+                dirtySubscribers
+              );
+              for (const field of delta.changedFields) {
+                markChannelDirty(
+                  runtime.channels,
+                  `rf:${delta.recordSet}\u0000${delta.id}\u0000${field}`,
+                  dirtySubscribers
+                );
+              }
+
+              const foldTables = runtime.foldsByRecordSet.get(delta.recordSet);
+
+              if (foldTables) {
+                for (const table of foldTables) {
+                  if (table.pendingIds !== 'full') {
+                    table.pendingIds.add(delta.id);
+                  }
+                  touchedFoldTables.add(table);
                 }
               }
-              touchedBucketTables.add(table);
+
+              const tables = runtime.bucketsByRecordSet.get(delta.recordSet);
+
+              if (tables) {
+                for (const table of tables) {
+                  if (table.pendingIds !== 'full') {
+                    table.pendingIds.add(delta.id);
+                    if (
+                      table.pendingIds.size >
+                      Math.max(256, table.entryKeys.size)
+                    ) {
+                      table.pendingIds = 'full';
+                    }
+                  }
+                  touchedBucketTables.add(table);
+                }
+              }
             }
           }
-        }
-      }
 
-      // 3. Authored content channel
-      const authoredCapability = getAuthoredSyncCapability(owner);
-      const authoredChanged =
-        isReplace ||
-        hasRecords ||
-        Boolean(authoredCapability?.writesAuthored(commit.changes)) ||
-        Boolean(authoredCapability?.changesVerdicts(commit.changes));
+          // 3. Authored content channel
+          const authoredCapability = getAuthoredSyncCapability(owner);
+          const authoredChanged =
+            isReplace ||
+            hasRecords ||
+            Boolean(authoredCapability?.writesAuthored(commit.changes)) ||
+            Boolean(authoredCapability?.changesVerdicts(commit.changes));
 
-      if (authoredChanged) {
-        markChannelDirty(runtime.channels, 'auth', dirtySubscribers);
-      }
-
-      // 4. Roots registry channel
-      if (
-        isReplace ||
-        commit.changes.createRoots.size > 0 ||
-        commit.changes.deleteRoots.size > 0 ||
-        commit.changed.rootPlacements().length > 0
-      ) {
-        markChannelDirty(runtime.channels, 'roots', dirtySubscribers);
-      }
-
-      // 5. Tree / nodeType / nodeKey / elementId / rootStructure channels per affected root
-      const hasAnyDocChange =
-        isReplace ||
-        commit.changed.hasAny('document') ||
-        commit.changes.createRoots.size > 0 ||
-        commit.changes.deleteRoots.size > 0;
-
-      if (hasAnyDocChange) {
-        markChannelDirty(runtime.channels, 'at', dirtySubscribers);
-
-        if (isReplace) {
-          for (const root of new Set<RootKey>([
-            MAIN_ROOT_KEY,
-            ...runtime.nodeTypeChannelsByRoot.keys(),
-            ...runtime.rootStructureChannels.keys(),
-          ])) {
-            invalidateScopeTree(runtime, root, dirtySubscribers);
-          }
-          for (const [channel, set] of runtime.channels) {
-            if (channel.startsWith('t:') || channel.startsWith('nk:')) {
-              markEntriesDirty(set, dirtySubscribers);
-            }
-          }
-          for (const set of runtime.elementIdChannels.values()) {
-            markEntriesDirty(set, dirtySubscribers);
-          }
-        } else {
-          const affectedRoots = new Set<RootKey>();
-
-          for (const [root] of getInternalDocumentChangeEntries(
-            commit.changes
-          )) {
-            affectedRoots.add(root);
-          }
-          for (const root of commit.changes.createRoots) {
-            affectedRoots.add(root);
-          }
-          for (const root of commit.changes.deleteRoots) {
-            affectedRoots.add(root);
-          }
-          if (affectedRoots.size === 0 && commit.changed.has('document')) {
-            affectedRoots.add(MAIN_ROOT_KEY);
+          if (authoredChanged) {
+            markChannelDirty(runtime.channels, 'auth', dirtySubscribers);
           }
 
-          const beforeValue = getEditorCommitValue(commit, 'before');
-          const afterValue = getEditorCommitValue(commit, 'after');
-          const hasIdListeners = runtime.elementIdChannels.size > 0;
+          // 4. Roots registry channel
+          if (
+            isReplace ||
+            commit.changes.createRoots.size > 0 ||
+            commit.changes.deleteRoots.size > 0 ||
+            commit.changed.rootPlacements().length > 0
+          ) {
+            markChannelDirty(runtime.channels, 'roots', dirtySubscribers);
+          }
 
-          for (const root of affectedRoots) {
-            const publicRoot = toPublicRoot(root);
-            const rootCreatedOrDeleted =
-              commit.changes.createRoots.has(root) ||
-              commit.changes.deleteRoots.has(root);
+          // 5. Tree / nodeType / nodeKey / elementId / rootStructure channels per affected root
+          const hasAnyDocChange =
+            isReplace ||
+            commit.changed.hasAny('document') ||
+            commit.changes.createRoots.size > 0 ||
+            commit.changes.deleteRoots.size > 0;
 
-            markChannelDirty(runtime.channels, `t:${root}`, dirtySubscribers);
+          if (hasAnyDocChange) {
+            markChannelDirty(runtime.channels, 'at', dirtySubscribers);
 
-            if (rootCreatedOrDeleted) {
-              invalidateScopeTree(runtime, root, dirtySubscribers);
-              if (hasIdListeners) {
-                for (const set of runtime.elementIdChannels.values()) {
+            if (isReplace) {
+              for (const root of new Set<RootKey>([
+                MAIN_ROOT_KEY,
+                ...runtime.nodeTypeChannelsByRoot.keys(),
+                ...runtime.rootStructureChannels.keys(),
+              ])) {
+                invalidateScopeTree(runtime, root, dirtySubscribers);
+              }
+              for (const [channel, set] of runtime.channels) {
+                if (channel.startsWith('t:') || channel.startsWith('nk:')) {
                   markEntriesDirty(set, dirtySubscribers);
                 }
               }
-              continue;
-            }
+              for (const set of runtime.elementIdChannels.values()) {
+                markEntriesDirty(set, dirtySubscribers);
+              }
+            } else {
+              const affectedRoots = new Set<RootKey>();
 
-            const typeChannels = runtime.nodeTypeChannelsByRoot.get(root);
-            const rsSet = runtime.rootStructureChannels.get(root);
-            const hasTypeListeners = Boolean(
-              typeChannels && typeChannels.size > 0
-            );
-            const hasStructureListeners = Boolean(rsSet && rsSet.size > 0);
-            const classification = getInternalDocumentChangeClassification(
-              commit.changes,
-              root
-            );
-            const isFastPath =
-              classification !== undefined &&
-              !classification.structure &&
-              !commit.changed.has('structure', publicRoot);
-
-            if (isFastPath && classification) {
-              const beforeSnap = getEditorCommitSnapshot(
-                commit,
-                root,
-                'before'
-              );
-              const afterSnap = getEditorCommitSnapshot(commit, root, 'after');
-              const touchedTypes = new Set<string>();
-              const touchedIds = new Set<string>();
-              const touchedKeys = new Set<NodeKey>();
-
-              for (const changedPath of classification.paths) {
-                for (let depth = 1; depth <= changedPath.length; depth += 1) {
-                  const subPath = changedPath.slice(0, depth) as Path;
-                  const bKey = beforeSnap.index.keyAt(subPath);
-                  const aKey = afterSnap.index.keyAt(subPath);
-
-                  if (bKey) touchedKeys.add(bKey);
-                  if (aKey) touchedKeys.add(aKey);
-
-                  if (hasTypeListeners || hasIdListeners) {
-                    const bNode = getDocumentValueNode(
-                      beforeValue,
-                      subPath,
-                      root
-                    );
-                    const aNode = getDocumentValueNode(
-                      afterValue,
-                      subPath,
-                      root
-                    );
-
-                    if (bNode && ElementApi.isElement(bNode)) {
-                      if (hasTypeListeners) touchedTypes.add(bNode.type);
-                      if (hasIdListeners && typeof bNode.id === 'string') {
-                        touchedIds.add(bNode.id);
-                      }
-                    }
-                    if (aNode && ElementApi.isElement(aNode)) {
-                      if (hasTypeListeners) touchedTypes.add(aNode.type);
-                      if (hasIdListeners && typeof aNode.id === 'string') {
-                        touchedIds.add(aNode.id);
-                      }
-                    }
-                  }
-                }
+              for (const [root] of getInternalDocumentChangeEntries(
+                commit.changes
+              )) {
+                affectedRoots.add(root);
+              }
+              for (const root of commit.changes.createRoots) {
+                affectedRoots.add(root);
+              }
+              for (const root of commit.changes.deleteRoots) {
+                affectedRoots.add(root);
+              }
+              if (affectedRoots.size === 0 && commit.changed.has('document')) {
+                affectedRoots.add(MAIN_ROOT_KEY);
               }
 
-              for (const key of touchedKeys) {
+              const beforeValue = getEditorCommitValue(commit, 'before');
+              const afterValue = getEditorCommitValue(commit, 'after');
+              const hasIdListeners = runtime.elementIdChannels.size > 0;
+
+              for (const root of affectedRoots) {
+                const publicRoot = toPublicRoot(root);
+                const rootCreatedOrDeleted =
+                  commit.changes.createRoots.has(root) ||
+                  commit.changes.deleteRoots.has(root);
+
                 markChannelDirty(
                   runtime.channels,
-                  `nk:${root}\u0000${key}`,
+                  `t:${root}`,
                   dirtySubscribers
                 );
-              }
-              if (typeChannels) {
-                for (const type of touchedTypes) {
-                  markChannelDirty(typeChannels, type, dirtySubscribers);
+
+                if (rootCreatedOrDeleted) {
+                  invalidateScopeTree(runtime, root, dirtySubscribers);
+                  if (hasIdListeners) {
+                    for (const set of runtime.elementIdChannels.values()) {
+                      markEntriesDirty(set, dirtySubscribers);
+                    }
+                  }
+                  continue;
                 }
-              }
-              if (hasIdListeners) {
-                for (const id of touchedIds) {
+
+                const typeChannels = runtime.nodeTypeChannelsByRoot.get(root);
+                const rsSet = runtime.rootStructureChannels.get(root);
+                const hasTypeListeners = Boolean(
+                  typeChannels && typeChannels.size > 0
+                );
+                const hasStructureListeners = Boolean(rsSet && rsSet.size > 0);
+                const classification = getInternalDocumentChangeClassification(
+                  commit.changes,
+                  root
+                );
+                const isFastPath =
+                  classification !== undefined &&
+                  !classification.structure &&
+                  !commit.changed.has('structure', publicRoot);
+
+                if (isFastPath && classification) {
+                  const beforeSnap = getEditorCommitSnapshot(
+                    commit,
+                    root,
+                    'before'
+                  );
+                  const afterSnap = getEditorCommitSnapshot(
+                    commit,
+                    root,
+                    'after'
+                  );
+                  const touchedTypes = new Set<string>();
+                  const touchedIds = new Set<string>();
+                  const touchedKeys = new Set<NodeKey>();
+
+                  for (const changedPath of classification.paths) {
+                    for (
+                      let depth = 1;
+                      depth <= changedPath.length;
+                      depth += 1
+                    ) {
+                      const subPath = changedPath.slice(0, depth) as Path;
+                      const bKey = beforeSnap.index.keyAt(subPath);
+                      const aKey = afterSnap.index.keyAt(subPath);
+
+                      if (bKey) touchedKeys.add(bKey);
+                      if (aKey) touchedKeys.add(aKey);
+
+                      if (hasTypeListeners || hasIdListeners) {
+                        const bNode = getDocumentValueNode(
+                          beforeValue,
+                          subPath,
+                          root
+                        );
+                        const aNode = getDocumentValueNode(
+                          afterValue,
+                          subPath,
+                          root
+                        );
+
+                        if (bNode && ElementApi.isElement(bNode)) {
+                          if (hasTypeListeners) touchedTypes.add(bNode.type);
+                          if (hasIdListeners && typeof bNode.id === 'string') {
+                            touchedIds.add(bNode.id);
+                          }
+                        }
+                        if (aNode && ElementApi.isElement(aNode)) {
+                          if (hasTypeListeners) touchedTypes.add(aNode.type);
+                          if (hasIdListeners && typeof aNode.id === 'string') {
+                            touchedIds.add(aNode.id);
+                          }
+                        }
+                      }
+                    }
+                  }
+
+                  for (const key of touchedKeys) {
+                    markChannelDirty(
+                      runtime.channels,
+                      `nk:${root}\u0000${key}`,
+                      dirtySubscribers
+                    );
+                  }
+                  if (typeChannels) {
+                    for (const type of touchedTypes) {
+                      markChannelDirty(typeChannels, type, dirtySubscribers);
+                    }
+                  }
+                  if (hasIdListeners) {
+                    for (const id of touchedIds) {
+                      markChannelDirty(
+                        runtime.elementIdChannels,
+                        id,
+                        dirtySubscribers
+                      );
+                    }
+                  }
+                  continue;
+                }
+
+                // Structural path: inspect changed node keys + presence + touched subtrees
+                // without ever calling commit.changed.nodeKeys('path')!
+                const beforeSnap = getEditorCommitSnapshot(
+                  commit,
+                  root,
+                  'before'
+                );
+                const afterSnap = getEditorCommitSnapshot(
+                  commit,
+                  root,
+                  'after'
+                );
+                const nodeKeys = commit.changed.nodeKeys('node', publicRoot);
+                const presenceKeys = commit.changed.nodeKeys(
+                  'presence',
+                  publicRoot
+                );
+                const touchedTypes = new Set<string>();
+                const touchedIds = new Set<string>();
+                const presenceSet = new Set<NodeKey>(presenceKeys);
+
+                for (const key of presenceKeys) {
                   markChannelDirty(
-                    runtime.elementIdChannels,
-                    id,
+                    runtime.channels,
+                    `nk:${root}\u0000${key}`,
                     dirtySubscribers
                   );
+                  if (hasTypeListeners || hasIdListeners) {
+                    const bPath = beforeSnap.index.pathOf(key);
+                    const aPath = afterSnap.index.pathOf(key);
+
+                    if (bPath) {
+                      collectSubtreeTypesAndIds(
+                        getDocumentValueNode(beforeValue, bPath, root),
+                        touchedTypes,
+                        touchedIds,
+                        hasIdListeners
+                      );
+                    }
+                    if (aPath) {
+                      collectSubtreeTypesAndIds(
+                        getDocumentValueNode(afterValue, aPath, root),
+                        touchedTypes,
+                        touchedIds,
+                        hasIdListeners
+                      );
+                    }
+                  }
+                }
+
+                for (const key of nodeKeys) {
+                  markChannelDirty(
+                    runtime.channels,
+                    `nk:${root}\u0000${key}`,
+                    dirtySubscribers
+                  );
+                  if (
+                    !presenceSet.has(key) &&
+                    (hasTypeListeners || hasIdListeners)
+                  ) {
+                    const bPath = beforeSnap.index.pathOf(key);
+                    const aPath = afterSnap.index.pathOf(key);
+                    const bNode = bPath
+                      ? getDocumentValueNode(beforeValue, bPath, root)
+                      : null;
+                    const aNode = aPath
+                      ? getDocumentValueNode(afterValue, aPath, root)
+                      : null;
+
+                    // If the node moved (path changed) or its type changed, inspect its
+                    // subtree too so moved containers invalidate nested element types.
+                    const pathShifted =
+                      !bPath ||
+                      !aPath ||
+                      bPath.length !== aPath.length ||
+                      bPath.some((segment, idx) => segment !== aPath[idx]);
+
+                    if (pathShifted) {
+                      collectSubtreeTypesAndIds(
+                        bNode,
+                        touchedTypes,
+                        touchedIds,
+                        hasIdListeners
+                      );
+                      collectSubtreeTypesAndIds(
+                        aNode,
+                        touchedTypes,
+                        touchedIds,
+                        hasIdListeners
+                      );
+                    } else {
+                      if (bNode && ElementApi.isElement(bNode)) {
+                        if (hasTypeListeners) touchedTypes.add(bNode.type);
+                        if (hasIdListeners && typeof bNode.id === 'string') {
+                          touchedIds.add(bNode.id);
+                        }
+                      }
+                      if (aNode && ElementApi.isElement(aNode)) {
+                        if (hasTypeListeners) touchedTypes.add(aNode.type);
+                        if (hasIdListeners && typeof aNode.id === 'string') {
+                          touchedIds.add(aNode.id);
+                        }
+                      }
+                    }
+                  }
+                }
+
+                if (typeChannels) {
+                  for (const type of touchedTypes) {
+                    markChannelDirty(typeChannels, type, dirtySubscribers);
+                  }
+                }
+                if (hasIdListeners) {
+                  for (const id of touchedIds) {
+                    markChannelDirty(
+                      runtime.elementIdChannels,
+                      id,
+                      dirtySubscribers
+                    );
+                  }
+                }
+
+                // Structure/path listeners: O(1) topLevelRanges check so edits strictly
+                // after tracked elements do not invalidate their paths.
+                if (hasStructureListeners && rsSet) {
+                  const ranges = commit.changed.topLevelRanges(publicRoot);
+                  const minChangedTop = ranges.length > 0 ? ranges[0][0] : 0;
+                  const toDirty: IndexEntry[] = [];
+
+                  for (const entry of rsSet) {
+                    const maxTracked = entry.maxTrackedTopLevel.get(root);
+
+                    if (
+                      maxTracked === undefined ||
+                      minChangedTop <= maxTracked
+                    ) {
+                      toDirty.push(entry);
+                    }
+                  }
+                  if (toDirty.length > 0) {
+                    markEntriesDirty(toDirty, dirtySubscribers);
+                  }
                 }
               }
+            }
+          }
+
+          // 6. Preview lanes (`accepted` / `proposed`) run on projected trees and can
+          // change on any document or authored/record commit; invalidate conservatively.
+          if (hasAnyDocChange || authoredChanged) {
+            invalidatePreviewScopes(runtime, dirtySubscribers);
+          }
+
+          // 7. Active bucket delta drain: runs after all pure push-marking finishes,
+          // isolated per table so a throwing keys() callback can never abort commit
+          // invalidation for unrelated indexes, while small record deltas stay O(delta).
+          for (const table of touchedBucketTables) {
+            if (!hasWatchedBucketNodes(table)) continue;
+            if (
+              table.initialized &&
+              table.pendingIds !== 'full' &&
+              table.pendingIds.size <= 64
+            ) {
+              try {
+                drainLiveBucketTable(runtime, table, dirtySubscribers);
+              } catch {
+                table.errorToken += 1;
+                markBucketTableDirty(table, dirtySubscribers);
+              }
+            } else {
+              markBucketTableDirty(table, dirtySubscribers);
+            }
+          }
+
+          for (const table of touchedFoldTables) {
+            if (
+              table.subscribers.size === 0 &&
+              table.reverseDependents.size === 0
+            ) {
               continue;
             }
-
-            // Structural path: inspect changed node keys + presence + touched subtrees
-            // without ever calling commit.changed.nodeKeys('path')!
-            const beforeSnap = getEditorCommitSnapshot(commit, root, 'before');
-            const afterSnap = getEditorCommitSnapshot(commit, root, 'after');
-            const nodeKeys = commit.changed.nodeKeys('node', publicRoot);
-            const presenceKeys = commit.changed.nodeKeys(
-              'presence',
-              publicRoot
-            );
-            const touchedTypes = new Set<string>();
-            const touchedIds = new Set<string>();
-            const presenceSet = new Set<NodeKey>(presenceKeys);
-
-            for (const key of presenceKeys) {
-              markChannelDirty(
-                runtime.channels,
-                `nk:${root}\u0000${key}`,
-                dirtySubscribers
-              );
-              if (hasTypeListeners || hasIdListeners) {
-                const bPath = beforeSnap.index.pathOf(key);
-                const aPath = afterSnap.index.pathOf(key);
-
-                if (bPath) {
-                  collectSubtreeTypesAndIds(
-                    getDocumentValueNode(beforeValue, bPath, root),
-                    touchedTypes,
-                    touchedIds,
-                    hasIdListeners
-                  );
-                }
-                if (aPath) {
-                  collectSubtreeTypesAndIds(
-                    getDocumentValueNode(afterValue, aPath, root),
-                    touchedTypes,
-                    touchedIds,
-                    hasIdListeners
-                  );
-                }
+            if (
+              table.initialized &&
+              table.pendingIds !== 'full' &&
+              table.pendingIds.size <= 64
+            ) {
+              try {
+                drainLiveRecordFoldTable(runtime, table, dirtySubscribers);
+              } catch {
+                table.errorToken += 1;
+                markRecordFoldTableDirty(table, dirtySubscribers);
               }
-            }
-
-            for (const key of nodeKeys) {
-              markChannelDirty(
-                runtime.channels,
-                `nk:${root}\u0000${key}`,
-                dirtySubscribers
-              );
-              if (
-                !presenceSet.has(key) &&
-                (hasTypeListeners || hasIdListeners)
-              ) {
-                const bPath = beforeSnap.index.pathOf(key);
-                const aPath = afterSnap.index.pathOf(key);
-                const bNode = bPath
-                  ? getDocumentValueNode(beforeValue, bPath, root)
-                  : null;
-                const aNode = aPath
-                  ? getDocumentValueNode(afterValue, aPath, root)
-                  : null;
-
-                // If the node moved (path changed) or its type changed, inspect its
-                // subtree too so moved containers invalidate nested element types.
-                const pathShifted =
-                  !bPath ||
-                  !aPath ||
-                  bPath.length !== aPath.length ||
-                  bPath.some((segment, idx) => segment !== aPath[idx]);
-
-                if (pathShifted) {
-                  collectSubtreeTypesAndIds(
-                    bNode,
-                    touchedTypes,
-                    touchedIds,
-                    hasIdListeners
-                  );
-                  collectSubtreeTypesAndIds(
-                    aNode,
-                    touchedTypes,
-                    touchedIds,
-                    hasIdListeners
-                  );
-                } else {
-                  if (bNode && ElementApi.isElement(bNode)) {
-                    if (hasTypeListeners) touchedTypes.add(bNode.type);
-                    if (hasIdListeners && typeof bNode.id === 'string') {
-                      touchedIds.add(bNode.id);
-                    }
-                  }
-                  if (aNode && ElementApi.isElement(aNode)) {
-                    if (hasTypeListeners) touchedTypes.add(aNode.type);
-                    if (hasIdListeners && typeof aNode.id === 'string') {
-                      touchedIds.add(aNode.id);
-                    }
-                  }
-                }
-              }
-            }
-
-            if (typeChannels) {
-              for (const type of touchedTypes) {
-                markChannelDirty(typeChannels, type, dirtySubscribers);
-              }
-            }
-            if (hasIdListeners) {
-              for (const id of touchedIds) {
-                markChannelDirty(
-                  runtime.elementIdChannels,
-                  id,
-                  dirtySubscribers
-                );
-              }
-            }
-
-            // Structure/path listeners: O(1) topLevelRanges check so edits strictly
-            // after tracked elements do not invalidate their paths.
-            if (hasStructureListeners && rsSet) {
-              const ranges = commit.changed.topLevelRanges(publicRoot);
-              const minChangedTop = ranges.length > 0 ? ranges[0][0] : 0;
-              const toDirty: IndexEntry[] = [];
-
-              for (const entry of rsSet) {
-                const maxTracked = entry.maxTrackedTopLevel.get(root);
-
-                if (maxTracked === undefined || minChangedTop <= maxTracked) {
-                  toDirty.push(entry);
-                }
-              }
-              if (toDirty.length > 0) {
-                markEntriesDirty(toDirty, dirtySubscribers);
-              }
+            } else {
+              markRecordFoldTableDirty(table, dirtySubscribers);
             }
           }
-        }
-      }
 
-      // 6. Preview lanes (`accepted` / `proposed`) run on projected trees and can
-      // change on any document or authored/record commit; invalidate conservatively.
-      if (hasAnyDocChange || authoredChanged) {
-        invalidatePreviewScopes(runtime, dirtySubscribers);
-      }
-
-      // 7. Active bucket delta drain: runs after all pure push-marking finishes,
-      // isolated per table so a throwing keys() callback can never abort commit
-      // invalidation for unrelated indexes, while small record deltas stay O(delta).
-      for (const table of touchedBucketTables) {
-        if (!hasWatchedBucketNodes(table)) continue;
-        if (
-          table.initialized &&
-          table.pendingIds !== 'full' &&
-          table.pendingIds.size <= 64
-        ) {
-          try {
-            drainLiveBucketTable(runtime, table, dirtySubscribers);
-          } catch {
-            table.errorToken += 1;
-            markBucketTableDirty(table, dirtySubscribers);
+          for (const sub of dirtySubscribers) {
+            sub.notify();
           }
-        } else {
-          markBucketTableDirty(table, dirtySubscribers);
         }
-      }
-
-      for (const table of touchedFoldTables) {
-        if (
-          table.subscribers.size === 0 &&
-          table.reverseDependents.size === 0
-        ) {
-          continue;
-        }
-        if (
-          table.initialized &&
-          table.pendingIds !== 'full' &&
-          table.pendingIds.size <= 64
-        ) {
-          try {
-            drainLiveRecordFoldTable(runtime, table, dirtySubscribers);
-          } catch {
-            table.errorToken += 1;
-            markRecordFoldTableDirty(table, dirtySubscribers);
-          }
-        } else {
-          markRecordFoldTableDirty(table, dirtySubscribers);
-        }
-      }
-
-      for (const sub of dirtySubscribers) {
-        sub.notify();
-      }
-    },
+      ),
     owner,
     revision: 1,
     rootStructureChannels: new Map(),
@@ -2873,8 +2978,23 @@ const commitEntryValue = (
     !entry.hasError &&
     entry.def.equals(entry.value, nextValue);
 
+  const activeSink = getActiveTelemetrySink();
+
+  if (activeSink !== null) {
+    activeSink.countWorkByIndex(
+      TELEMETRY_WORK_COUNTER_INDEX.salsaRecomputes,
+      1
+    );
+  }
+
   if (unchanged) {
     // Salsa early cutoff: backdate changedAt and keep the exact previous reference!
+    if (activeSink !== null) {
+      activeSink.countWorkByIndex(
+        TELEMETRY_WORK_COUNTER_INDEX.salsaEarlyCutoffs,
+        1
+      );
+    }
     entry.verifiedAt = runtime.revision;
     entry.state = 'clean';
     touchKeyedLru(entry.scope, entry);
@@ -2889,6 +3009,9 @@ const commitEntryValue = (
   entry.changedAt = runtime.revision;
   entry.state = 'clean';
   touchKeyedLru(entry.scope, entry);
+  if (entry.def.kind === 'keyed') {
+    getAttachedMemoryGovernor(runtime.owner)?.markDirty();
+  }
 
   return nextValue;
 };
@@ -4294,8 +4417,30 @@ export const readEditorIndex = (
   handle: unknown,
   key?: string | number
 ): unknown => {
-  const def = getIndexDefinition(handle);
   const owner = getEditorRuntimeOwner(editor);
+
+  return runTelemetrySyncSpan(
+    getAttachedTelemetrySink(owner),
+    TelemetryOp.SalsaRead,
+    () => {
+      const sink = getActiveTelemetrySink();
+
+      if (sink !== null) {
+        sink.countWorkByIndex(TELEMETRY_WORK_COUNTER_INDEX.salsaReads, 1);
+      }
+
+      return readEditorIndexInner(editor, owner, handle, key);
+    }
+  );
+};
+
+const readEditorIndexInner = (
+  editor: Editor,
+  owner: Editor,
+  handle: unknown,
+  key?: string | number
+): unknown => {
+  const def = getIndexDefinition(handle);
   const lane = getReadProjectionLane(owner);
   const activeRoot = getActiveRootKey(owner);
 
@@ -4719,6 +4864,124 @@ export const readCommittedBucketIndex = <TKey extends string | number>(
 
   return table.sortedCache.get(indexKeyTag(key)) ?? EMPTY_IDS;
 };
+
+let nextSalsaPoolSeq = 0;
+
+const attachEditorIndexMemoryGovernor = (
+  owner: Editor,
+  governor: MemoryPressureGovernor
+): (() => void) => {
+  nextSalsaPoolSeq += 1;
+  const poolId = `salsa:${owner.id}:${nextSalsaPoolSeq}`;
+
+  const getRuntimeIfCreated = (): LiveIndexRuntime | undefined =>
+    (
+      getOwnerStore(owner) as EditorOwnerStore & {
+        indexRuntime?: LiveIndexRuntime;
+      }
+    ).indexRuntime;
+
+  const isGroupEvictable = (candidate: IndexEntry): boolean => {
+    if (candidate.cycleGroup) {
+      for (const member of candidate.cycleGroup) {
+        if (
+          member.def.kind !== 'keyed' ||
+          !canEvictLiveEntry(owner, member, null, candidate.cycleGroup)
+        ) {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    return canEvictLiveEntry(owner, candidate, null);
+  };
+
+  const measurePool = (): Readonly<{ pinned: number; used: number }> => {
+    const runtime = getRuntimeIfCreated();
+
+    if (!runtime) return { pinned: 0, used: 0 };
+
+    let used = 0;
+    let pinned = 0;
+    const seen = new Set<IndexEntry>();
+
+    for (const entry of runtime.keyedOrder) {
+      if (seen.has(entry)) continue;
+      if (entry.cycleGroup) {
+        let groupBytes = 0;
+
+        for (const member of entry.cycleGroup) {
+          seen.add(member);
+          groupBytes += estimateIndexEntryBytes(member);
+        }
+        used += groupBytes;
+        if (!isGroupEvictable(entry)) {
+          pinned += groupBytes;
+        }
+      } else {
+        seen.add(entry);
+        const bytes = estimateIndexEntryBytes(entry);
+
+        used += bytes;
+        if (!isGroupEvictable(entry)) {
+          pinned += bytes;
+        }
+      }
+    }
+
+    return { pinned, used };
+  };
+
+  const pool: MemoryPool = Object.freeze({
+    evictBytes: (targetBytes: number) => {
+      if (targetBytes <= 0) return 0;
+      const runtime = getRuntimeIfCreated();
+
+      if (!runtime) return 0;
+      // Refuse eviction mid-evaluation or mid-verification so partial cycle groups are never torn.
+      if (
+        (ACTIVE_STACKS.get(owner)?.length ?? 0) > 0 ||
+        (VERIFYING_ENTRIES.get(owner)?.size ?? 0) > 0
+      ) {
+        return 0;
+      }
+
+      let freed = 0;
+
+      for (const candidate of [...runtime.keyedOrder]) {
+        if (freed >= targetBytes) break;
+        if (!runtime.keyedOrder.has(candidate)) continue;
+
+        if (candidate.cycleGroup) {
+          if (!isGroupEvictable(candidate)) continue;
+          const group = [...candidate.cycleGroup];
+
+          for (const member of group) {
+            freed += estimateIndexEntryBytes(member);
+            evictSingleLiveEntry(member);
+          }
+          continue;
+        }
+
+        if (!isGroupEvictable(candidate)) continue;
+        freed += estimateIndexEntryBytes(candidate);
+        evictSingleLiveEntry(candidate);
+      }
+
+      return freed;
+    },
+    id: poolId,
+    pinnedBytes: () => measurePool().pinned,
+    tier: 1,
+    usedBytes: () => measurePool().used,
+  });
+
+  return governor.registerPool(pool);
+};
+
+setEditorMemoryGovernorAttacher(attachEditorIndexMemoryGovernor);
 
 registerLensIndexHost({
   createSchemaView: (owner) => createTrackedSchemaView(owner, () => {}),

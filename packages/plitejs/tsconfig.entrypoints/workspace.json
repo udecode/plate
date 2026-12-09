@@ -46,6 +46,9 @@
     },
     {
       "path": "./sync.json"
+    },
+    {
+      "path": "./telemetry.json"
     }
   ]
 }

@@ -225,6 +225,7 @@
       "platejs/table/react": [
         "../../packages/platejs/src/react/features/table/index.ts"
       ],
+      "platejs/telemetry": ["../../packages/platejs/src/telemetry/index.ts"],
       "platejs/template": ["../../packages/platejs/src/template/index.ts"],
       "platejs/testing": ["../../packages/platejs/src/testing/index.ts"],
       "platejs/testing/sim": [
@@ -313,6 +314,7 @@
       "plitejs/sync/server": [
         "../../packages/plitejs/src/sync/server/index.ts"
       ],
+      "plitejs/telemetry": ["../../packages/plitejs/src/telemetry/index.ts"],
       "plitejs/template": ["../../packages/plitejs/src/template/index.ts"],
       "plitejs/testing": ["../../packages/plitejs/src/testing/index.ts"],
       "plitejs/testing/sim": [

@@ -164,6 +164,7 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/diagnostics/index.ts',
   'packages/platejs/src/search/index.ts',
   'packages/platejs/src/spatial/index.ts',
+  'packages/platejs/src/telemetry/index.ts',
   'packages/platejs/src/template/index.ts',
   'packages/platejs/src/template/template-01.ts',
   'packages/platejs/src/diff/index.ts',

@@ -108,6 +108,7 @@ export const plateAdditionalEntries = [
   'src/sync/postgres/index.ts',
   'src/sync/react/index.tsx',
   'src/tabbable/react/index.ts',
+  'src/telemetry/index.ts',
   'src/template/index.ts',
   'src/testing/index.ts',
   'src/testing/sim/index.ts',
@@ -224,6 +225,15 @@ export default createPlatePackageConfig({
     {
       entry: 'dist/sync/postgres/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/telemetry/index.js',
+      forbiddenPackages: [
+        '@opentelemetry/api',
+        'diff-match-patch-ts',
+        'react',
+        'react-dom',
+      ],
     },
     {
       entry: 'dist/testing/sim/index.js',

@@ -4,6 +4,19 @@ import {
 } from '../../core/canonical-digest';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { AnyEditor, EditorDocumentValue } from '../../interfaces/editor';
+import {
+  createTelemetrySink,
+  TELEMETRY_WORK_COUNTER_NAMES,
+  type TelemetrySink,
+  type TelemetryWorkCounterName,
+  type TelemetryWorkSnapshot,
+  withTelemetry,
+} from '../../telemetry';
+import {
+  canonicalObserveEncode,
+  findFirstObserveDiff,
+  findObserveCanaryLeak,
+} from './observe.internal';
 
 /** One invariant violation reported by a `SimOracle`. */
 export type SimViolation = Readonly<{
@@ -25,6 +38,10 @@ export type SimOracleContext = Readonly<{
 
 /** Pluggable invariant checker run during and/or at the end of a simulation. */
 export type SimOracle<TWorld> = Readonly<{
+  /** Optional lifecycle hook invoked immediately before each `scenario.apply` (after `generateStep`). */
+  beforeStep?: (world: TWorld, stepIndex: number) => Promise<void> | void;
+  /** Optional lifecycle hook invoked immediately after `scenario.createWorld` (before step 0). */
+  begin?: (world: TWorld) => Promise<void> | void;
   check: (
     world: TWorld,
     ctx: SimOracleContext
@@ -223,6 +240,486 @@ export const noSilentLossOracle = <TWorld>(
         oracle: name,
         signature: 'silent-loss',
       });
+    },
+    name,
+  });
+};
+
+// --- #48 First-Class Existence-Oracle & Work-Count Budget Oracles ---
+
+/** Result returned by standalone `checkExistenceNonInterference`. */
+export type ExistenceOracleProbeResult = Readonly<{
+  canaryIndex?: number;
+  diffPath?: string;
+  observerId: string;
+  ok: boolean;
+  reason?: string;
+  variantName?: string;
+}>;
+
+/** Input for standalone `checkExistenceNonInterference`. */
+export type CheckExistenceNonInterferenceOptions = Readonly<{
+  absent: unknown;
+  canaries?: readonly string[];
+  observerId?: string;
+  present: unknown;
+  variants?: Readonly<Record<string, unknown>>;
+}>;
+
+/**
+ * Standalone paired-world (and N-world) existence non-interference check for `plate-verify`
+ * and direct tests. Uses a total non-throwing canonical encoder that distinguishes
+ * `{ key: undefined }` from `{}`, `-0` from `0`, `NaN`, `Error`, `Uint8Array`, `Map`, `Set`,
+ * and cycles, and scans decoded strings, keys, UTF-8 bytes, and adjacent text leaves for canaries
+ * without echoing secret canary values into diagnostics.
+ */
+export const checkExistenceNonInterference = (
+  options: CheckExistenceNonInterferenceOptions
+): ExistenceOracleProbeResult => {
+  const observerId = options.observerId ?? 'observer';
+  const canaries = options.canaries ?? [];
+  const absentNode = canonicalObserveEncode(options.absent);
+  const presentNode = canonicalObserveEncode(options.present);
+
+  if (canaries.length > 0) {
+    const presentCanary = findObserveCanaryLeak(presentNode, canaries);
+
+    if (presentCanary !== null) {
+      return Object.freeze({
+        canaryIndex: presentCanary.canaryIndex,
+        diffPath: presentCanary.path,
+        observerId,
+        ok: false,
+        reason: `Observer "${observerId}" leaked secret canary #${presentCanary.canaryIndex} (len=${presentCanary.canaryLength}) at ${presentCanary.path} in present world.`,
+      });
+    }
+
+    const absentCanary = findObserveCanaryLeak(absentNode, canaries);
+
+    if (absentCanary !== null) {
+      return Object.freeze({
+        canaryIndex: absentCanary.canaryIndex,
+        diffPath: absentCanary.path,
+        observerId,
+        ok: false,
+        reason: `Observer "${observerId}" leaked secret canary #${absentCanary.canaryIndex} (len=${absentCanary.canaryLength}) at ${absentCanary.path} in absent world.`,
+      });
+    }
+  }
+
+  const primaryDiff = findFirstObserveDiff(absentNode, presentNode);
+
+  if (primaryDiff !== null) {
+    return Object.freeze({
+      diffPath: primaryDiff,
+      observerId,
+      ok: false,
+      reason: `Observer "${observerId}" distinguished secret existence (absent vs present) at ${primaryDiff}.`,
+    });
+  }
+
+  if (options.variants) {
+    const variantNames = Object.keys(options.variants).sort();
+
+    for (const variantName of variantNames) {
+      const variantNode = canonicalObserveEncode(options.variants[variantName]);
+
+      if (canaries.length > 0) {
+        const variantCanary = findObserveCanaryLeak(variantNode, canaries);
+
+        if (variantCanary !== null) {
+          return Object.freeze({
+            canaryIndex: variantCanary.canaryIndex,
+            diffPath: variantCanary.path,
+            observerId,
+            ok: false,
+            reason: `Observer "${observerId}" leaked secret canary #${variantCanary.canaryIndex} (len=${variantCanary.canaryLength}) at ${variantCanary.path} in variant "${variantName}".`,
+            variantName,
+          });
+        }
+      }
+
+      const variantDiff = findFirstObserveDiff(absentNode, variantNode);
+
+      if (variantDiff !== null) {
+        return Object.freeze({
+          diffPath: variantDiff,
+          observerId,
+          ok: false,
+          reason: `Observer "${observerId}" distinguished variant "${variantName}" from absent world at ${variantDiff}.`,
+          variantName,
+        });
+      }
+    }
+  }
+
+  return Object.freeze({
+    observerId,
+    ok: true,
+  });
+};
+
+export type ExistenceNonInterferenceObservation = Readonly<{
+  absent: unknown;
+  observerId: string;
+  present: unknown;
+  variants?: Readonly<Record<string, unknown>>;
+}>;
+
+export type ExistenceNonInterferenceOracleOptions<TWorld> = Readonly<{
+  canaries?: (world: TWorld, observerId: string) => readonly string[];
+  /** Check after every step as well as final quiescence (default `true` to catch transient leaks). */
+  everyStep?: boolean;
+  name?: string;
+  /**
+   * Extract paired observable worlds for each restricted observer.
+   * Must return at least one observer entry (an empty list fails non-vacuously).
+   */
+  observe: (world: TWorld) => readonly ExistenceNonInterferenceObservation[];
+}>;
+
+/**
+ * Built-in `#35` `SimOracle` asserting strong two-world (and N-world) existence non-interference.
+ * Never throws; emits stable, canary-free, path-free signatures so `runSimulation` `ddmin`-shrinks
+ * any leaking step sequence cleanly.
+ *
+ * Note on RNG isolation: when `createWorld` constructs a paired hidden entity, fork a dedicated
+ * RNG (`rng.fork('hidden')`) so hidden-only ID draws never shift shared observer IDs.
+ */
+export const existenceNonInterferenceOracle = <TWorld>(
+  options: ExistenceNonInterferenceOracleOptions<TWorld>
+): SimOracle<TWorld> => {
+  const name = options.name ?? 'existence-non-interference';
+  const everyStep = options.everyStep ?? true;
+
+  return Object.freeze({
+    check: (world, ctx) => {
+      if (ctx.phase === 'step' && !everyStep) return undefined;
+
+      let observations: readonly ExistenceNonInterferenceObservation[];
+
+      try {
+        observations = options.observe(world);
+      } catch (error) {
+        return Object.freeze({
+          detail: `existenceNonInterferenceOracle observe() threw: ${error instanceof Error ? error.message : String(error)}`,
+          oracle: name,
+          signature: 'existence-callback-error',
+          ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+        });
+      }
+
+      if (!Array.isArray(observations) || observations.length === 0) {
+        return Object.freeze({
+          detail:
+            'existenceNonInterferenceOracle observe() returned zero observers (vacuous check refused).',
+          oracle: name,
+          signature: 'existence-empty-observe',
+          ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+        });
+      }
+
+      const violations: SimViolation[] = [];
+
+      for (const entry of observations) {
+        let canaries: readonly string[] = [];
+
+        if (options.canaries) {
+          try {
+            canaries = options.canaries(world, entry.observerId);
+          } catch (error) {
+            violations.push(
+              Object.freeze({
+                detail: `existenceNonInterferenceOracle canaries() threw for "${entry.observerId}": ${error instanceof Error ? error.message : String(error)}`,
+                oracle: name,
+                signature: `existence-callback-error:${entry.observerId}`,
+                ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+              })
+            );
+            continue;
+          }
+        }
+
+        const result = checkExistenceNonInterference({
+          absent: entry.absent,
+          canaries,
+          observerId: entry.observerId,
+          present: entry.present,
+          variants: entry.variants,
+        });
+
+        if (!result.ok) {
+          const kind =
+            result.canaryIndex !== undefined
+              ? 'existence-canary'
+              : result.variantName !== undefined
+                ? `existence-variant:${result.variantName}`
+                : 'existence-leak';
+
+          violations.push(
+            Object.freeze({
+              detail:
+                result.reason ??
+                `Observer "${entry.observerId}" violated existence non-interference.`,
+              oracle: name,
+              signature: `${kind}:${entry.observerId}`,
+              ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+            })
+          );
+        }
+      }
+
+      return violations.length > 0 ? violations : undefined;
+    },
+    name,
+  });
+};
+
+/** Per-counter upper bounds checked against deterministic `TelemetryWorkSnapshot` deltas. */
+export type WorkBudgetSpec = Partial<
+  Readonly<Record<TelemetryWorkCounterName, number>>
+>;
+
+export type WorkBudgetViolation = Readonly<{
+  actual: number;
+  counter: TelemetryWorkCounterName;
+  limit: number;
+}>;
+
+export type WorkBudgetCheckResult = Readonly<{
+  ok: boolean;
+  violations: readonly WorkBudgetViolation[];
+}>;
+
+/** Non-throwing work-count budget check suitable for CI suites and `SimOracle`s. */
+export const checkWorkBudget = (
+  work: TelemetryWorkSnapshot,
+  budget: WorkBudgetSpec
+): WorkBudgetCheckResult => {
+  const violations: WorkBudgetViolation[] = [];
+
+  for (const counter of TELEMETRY_WORK_COUNTER_NAMES) {
+    const limit = budget[counter];
+
+    if (limit === undefined) continue;
+    const actual = work[counter] ?? 0;
+
+    if (!Number.isFinite(limit) || limit < 0 || actual > limit) {
+      violations.push(
+        Object.freeze({
+          actual,
+          counter,
+          limit,
+        })
+      );
+    }
+  }
+
+  return Object.freeze({
+    ok: violations.length === 0,
+    violations: Object.freeze(violations),
+  });
+};
+
+const subtractWorkSnapshots = (
+  before: TelemetryWorkSnapshot,
+  after: TelemetryWorkSnapshot
+): Readonly<{
+  delta: TelemetryWorkSnapshot;
+  resetCounter: TelemetryWorkCounterName | null;
+}> => {
+  const out: Record<string, number> = {};
+  let resetCounter: TelemetryWorkCounterName | null = null;
+
+  for (const counter of TELEMETRY_WORK_COUNTER_NAMES) {
+    const b = before[counter] ?? 0;
+    const a = after[counter] ?? 0;
+
+    if (a < b && resetCounter === null) {
+      resetCounter = counter;
+    }
+    out[counter] = Math.max(0, a - b);
+  }
+
+  return {
+    delta: Object.freeze(out),
+    resetCounter,
+  };
+};
+
+export type MeasureTelemetryWorkResult<T> = Readonly<{
+  result: T;
+  sink: TelemetrySink;
+  work: TelemetryWorkSnapshot;
+}>;
+
+/**
+ * Synchronously measure exact deterministic `TelemetryWorkSnapshot` delta across `fn`.
+ * Rejects thenables via `withTelemetry` so async work is never misattributed.
+ */
+export const measureTelemetryWork = <T>(
+  fn: (sink: TelemetrySink) => T,
+  options?: Readonly<{ sink?: TelemetrySink }>
+): MeasureTelemetryWorkResult<T> => {
+  const sink = options?.sink ?? createTelemetrySink();
+  const before = sink.readWork();
+  const result = withTelemetry(sink, () => fn(sink));
+  const after = sink.readWork();
+  const { delta } = subtractWorkSnapshots(before, after);
+
+  return Object.freeze({
+    result,
+    sink,
+    work: delta,
+  });
+};
+
+export type WorkBudgetOracleOptions<TWorld> = Readonly<{
+  name?: string;
+  /** Per-step deterministic work budget (measured strictly across `scenario.apply`). */
+  perStep?:
+    | WorkBudgetSpec
+    | ((world: TWorld, ctx: SimOracleContext) => WorkBudgetSpec | undefined);
+  /** Returns the `TelemetrySink` bound to `world` (isolated per simulated world). */
+  sink: (world: TWorld) => TelemetrySink;
+  /** Total deterministic work budget across the simulation (from post-`createWorld` through final quiescence). */
+  total?:
+    | WorkBudgetSpec
+    | ((world: TWorld, ctx: SimOracleContext) => WorkBudgetSpec | undefined);
+}>;
+
+/**
+ * Built-in `#35` `SimOracle` asserting deterministic work-count budgets per step
+ * and/or across the full simulation. Uses `SimOracle.begin` and `SimOracle.beforeStep`
+ * runner hooks so step 0 is always measured cleanly and neither `createWorld`,
+ * `generateStep`, nor other oracles contaminate step deltas.
+ */
+export const workBudgetOracle = <TWorld>(
+  options: WorkBudgetOracleOptions<TWorld>
+): SimOracle<TWorld> => {
+  const name = options.name ?? 'work-budget';
+  const baselines = new Map<
+    unknown,
+    {
+      sink: TelemetrySink;
+      stepBaseline: TelemetryWorkSnapshot;
+      totalBaseline: TelemetryWorkSnapshot;
+    }
+  >();
+
+  return Object.freeze({
+    beforeStep: (world) => {
+      const sink = options.sink(world);
+      const current = sink.readWork();
+      const existing = baselines.get(world);
+
+      if (existing) {
+        existing.stepBaseline = current;
+      } else {
+        baselines.set(world, {
+          sink,
+          stepBaseline: current,
+          totalBaseline: current,
+        });
+      }
+    },
+    begin: (world) => {
+      const sink = options.sink(world);
+      const initial = sink.readWork();
+
+      // Prevent unbounded growth if a caller never hits 'final' on aborted worlds.
+      if (baselines.size > 128) {
+        baselines.clear();
+      }
+      baselines.set(world, {
+        sink,
+        stepBaseline: initial,
+        totalBaseline: initial,
+      });
+    },
+    check: (world, ctx) => {
+      let sink: TelemetrySink;
+
+      try {
+        sink = options.sink(world);
+      } catch (error) {
+        return Object.freeze({
+          detail: `workBudgetOracle sink() threw: ${error instanceof Error ? error.message : String(error)}`,
+          oracle: name,
+          signature: 'work-budget:sink-error',
+          ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+        });
+      }
+
+      const tracked = baselines.get(world);
+      const after = sink.readWork();
+
+      if (tracked && tracked.sink !== sink) {
+        return Object.freeze({
+          detail:
+            'workBudgetOracle detected TelemetrySink swap mid-simulation.',
+          oracle: name,
+          signature: 'work-budget:sink-swap',
+          ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+        });
+      }
+
+      const baseline =
+        ctx.phase === 'step'
+          ? (tracked?.stepBaseline ?? after)
+          : (tracked?.totalBaseline ?? after);
+
+      if (ctx.phase === 'final') {
+        baselines.delete(world);
+      }
+
+      const { delta, resetCounter } = subtractWorkSnapshots(baseline, after);
+
+      if (resetCounter !== null) {
+        return Object.freeze({
+          detail: `workBudgetOracle detected counter "${resetCounter}" decreased mid-simulation (unexpected sink.reset()).`,
+          oracle: name,
+          signature: 'work-budget:reset',
+          ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+        });
+      }
+
+      const specSource = ctx.phase === 'step' ? options.perStep : options.total;
+
+      if (!specSource) return undefined;
+
+      let budget: WorkBudgetSpec | undefined;
+
+      try {
+        budget =
+          typeof specSource === 'function'
+            ? specSource(world, ctx)
+            : specSource;
+      } catch (error) {
+        return Object.freeze({
+          detail: `workBudgetOracle budget callback threw: ${error instanceof Error ? error.message : String(error)}`,
+          oracle: name,
+          signature: 'work-budget:callback-error',
+          ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+        });
+      }
+
+      if (!budget) return undefined;
+
+      const checked = checkWorkBudget(delta, budget);
+
+      if (checked.ok) return undefined;
+
+      return Object.freeze(
+        checked.violations.map((v) =>
+          Object.freeze({
+            detail: `Work counter "${v.counter}" exceeded ${ctx.phase} budget: ${v.actual} > ${v.limit}.`,
+            oracle: name,
+            signature: `work-budget:${ctx.phase}:${v.counter}`,
+            ...(ctx.phase === 'step' ? { stepIndex: ctx.stepIndex } : {}),
+          })
+        )
+      );
     },
     name,
   });

@@ -1,3 +1,7 @@
+import {
+  getActiveTelemetrySink,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../telemetry/internal';
 import { calcNodeKey, calcSheetKey, normalizeNodeRef } from './keys';
 import {
   CYCLE_PROBE_ABORT,
@@ -387,6 +391,14 @@ export const runGraphFlush = <TValue>(
   let workCount = 0;
   const chargeWork = (units = 1): void => {
     workCount += units;
+    const sink = getActiveTelemetrySink();
+
+    if (sink !== null) {
+      sink.countWorkByIndex(
+        TELEMETRY_WORK_COUNTER_INDEX.calcEvaluations,
+        units
+      );
+    }
     if (workCount > host.maxWork) {
       throw new CalcBudgetExceededError(host.maxWork);
     }
@@ -445,6 +457,13 @@ export const runGraphFlush = <TValue>(
         scc.length > 1 ||
         (scc.length === 1 && (depsMap.get(firstKey)?.has(firstKey) ?? false));
 
+      if (isCycle) {
+        const sink = getActiveTelemetrySink();
+
+        if (sink !== null) {
+          sink.countWorkByIndex(TELEMETRY_WORK_COUNTER_INDEX.calcCycles, 1);
+        }
+      }
       if (!isCycle) {
         const key = firstKey;
 

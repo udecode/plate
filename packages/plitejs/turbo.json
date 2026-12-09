@@ -40,6 +40,7 @@
         "lint:partition:search",
         "lint:partition:spatial",
         "lint:partition:sync",
+        "lint:partition:telemetry",
         "lint:partition:template",
         "lint:partition:testing",
         "lint:partition:testing-sim",
@@ -119,6 +120,7 @@
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
         "!src/sync/react/**",
+        "!src/telemetry/**",
         "!src/testing/core/**",
         "!src/testing/**",
         "!src/testing/sim/**",
@@ -201,6 +203,9 @@
         "!test/sync/react/**",
         "!test/sync/react.*",
         "!test/sync/react-*",
+        "!test/telemetry/**",
+        "!test/telemetry.*",
+        "!test/telemetry-*",
         "!test/testing/core/**",
         "!test/testing/core.*",
         "!test/testing/core-*",
@@ -422,6 +427,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:telemetry": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/telemetry/**",
+        "test/telemetry/**",
+        "test/telemetry.*",
+        "test/telemetry-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:template": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -566,7 +583,7 @@
     },
     "source-hash:partition:calc": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:telemetry", "source-hash:tsconfig"],
       "inputs": [
         "src/calc/**",
         "!src/**/*.spec.*",
@@ -592,7 +609,7 @@
     },
     "source-hash:partition:core": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:telemetry", "source-hash:tsconfig"],
       "inputs": [
         "src/compiler/**",
         "src/internal/index.*",
@@ -618,6 +635,7 @@
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
         "!src/sync/react/**",
+        "!src/telemetry/**",
         "!src/testing/core/**",
         "!src/testing/**",
         "!src/testing/sim/**",
@@ -812,6 +830,19 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:telemetry": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/telemetry/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:template": {
       "cache": true,
       "dependsOn": [
@@ -975,6 +1006,7 @@
         "test:partition:search",
         "test:partition:spatial",
         "test:partition:sync",
+        "test:partition:telemetry",
         "test:partition:template",
         "test:partition:testing",
         "test:partition:testing-sim",
@@ -1125,6 +1157,7 @@
         "!src/sync/cloudflare/**",
         "!src/sync/postgres/**",
         "!src/sync/react/**",
+        "!src/telemetry/**",
         "!src/testing/core/**",
         "!src/testing/**",
         "!src/testing/sim/**",
@@ -1207,6 +1240,9 @@
         "!test/sync/react/**",
         "!test/sync/react.*",
         "!test/sync/react-*",
+        "!test/telemetry/**",
+        "!test/telemetry.*",
+        "!test/telemetry-*",
         "!test/testing/core/**",
         "!test/testing/core.*",
         "!test/testing/core-*",
@@ -1666,6 +1702,32 @@
         "test/support/sync-host.ts",
         "test/support/sync-room.ts",
         "vitest.config.workers.mjs"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLITE_*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:telemetry": {
+      "cache": true,
+      "dependsOn": [
+        "platejs#source-hash:partition:proxies",
+        "platejs#source-hash:partition:testing-sim",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/telemetry/**",
+        "test/telemetry/**",
+        "test/telemetry.*",
+        "test/telemetry-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",

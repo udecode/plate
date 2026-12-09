@@ -49,6 +49,7 @@ import {
   createInitialViewportIndexes,
   type EditableViewportPlan,
 } from '../react/viewport-plan';
+import { subscribeAttachedMemoryGovernor } from '../telemetry/internal';
 import { resolveColumnGeometry } from './columns.internal';
 import {
   computeFlowPageBreaks,
@@ -3334,6 +3335,30 @@ export function PaginationSurface({
   const frameCacheRef = useRef(frameCache);
 
   frameCacheRef.current = frameCache;
+  useLayoutEffect(() => {
+    if (!editor) return undefined;
+    let unregisterPool: (() => void) | null = null;
+    const poolId = `pagination-frame-cache:${editor.id}:${reactId}`;
+
+    const unsubscribe = subscribeAttachedMemoryGovernor(editor, (governor) => {
+      unregisterPool?.();
+      unregisterPool = null;
+      if (!governor) return;
+      unregisterPool = governor.registerPool({
+        evictBytes: (targetBytes) => frameCache.evictBytes(targetBytes),
+        id: poolId,
+        pinnedBytes: () => 0,
+        tier: 0,
+        usedBytes: () => frameCache.usedBytes,
+      });
+    });
+
+    return () => {
+      unsubscribe();
+      unregisterPool?.();
+      unregisterPool = null;
+    };
+  }, [editor, frameCache, reactId]);
   const heightMapRef = useRef<HeightMap | null>(null);
   const blockHashByKeyRef = useRef<Map<string, string>>(new Map());
   const measuredKeysRef = useRef<Set<string>>(new Set());

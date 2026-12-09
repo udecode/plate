@@ -65,6 +65,16 @@ import {
   sliceIndexedDocumentBlocks,
 } from '../sync/wire/skeleton';
 import {
+  attachMemoryGovernor,
+  attachTelemetry,
+  getAttachedMemoryGovernor,
+  getAttachedTelemetrySink,
+  registerMemoryGovernorHost,
+  registerTelemetryHost,
+  type InternalTelemetrySink,
+} from '../telemetry/internal';
+import type { MemoryPressureGovernor } from '../telemetry/types';
+import {
   attachWorkspaceCohortCoordinator,
   type CohortRebaseContext,
   type CrossTabCohortAuthoritativeOp,
@@ -5805,6 +5815,11 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
           activeSkeletonViews.set(docId, set);
         }
         set.add(view);
+        const wsGovernor = getAttachedMemoryGovernor(frozenWorkspace);
+
+        if (wsGovernor) {
+          attachMemoryGovernor(view, wsGovernor);
+        }
 
         return view;
       } finally {
@@ -6401,6 +6416,209 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
       return () => {
         handleLifecycleListeners.delete(listener);
+      };
+    },
+  });
+
+  const estimateDocJsonBytes = (value: unknown): number => {
+    try {
+      return Math.max(256, JSON.stringify(value).length * 2);
+    } catch {
+      return 1024;
+    }
+  };
+
+  const EDITOR_RUNTIME_OVERHEAD_BYTES = 16_384;
+  const childTelemetryDisposers = new WeakMap<object, () => void>();
+  const childGovernorDisposers = new WeakMap<object, () => void>();
+
+  const syncChildAttachmentsForEditor = (
+    editorObj: Editor,
+    sink: InternalTelemetrySink | null,
+    governor: MemoryPressureGovernor | null
+  ): void => {
+    childTelemetryDisposers.get(editorObj)?.();
+    childTelemetryDisposers.delete(editorObj);
+    if (sink) {
+      childTelemetryDisposers.set(editorObj, attachTelemetry(editorObj, sink));
+    }
+
+    childGovernorDisposers.get(editorObj)?.();
+    childGovernorDisposers.delete(editorObj);
+    if (governor) {
+      childGovernorDisposers.set(
+        editorObj,
+        attachMemoryGovernor(editorObj, governor)
+      );
+    }
+  };
+
+  handleLifecycleListeners.add((event) => {
+    const editorObj = event.editor;
+
+    if (event.kind === 'hydrated') {
+      syncChildAttachmentsForEditor(
+        editorObj,
+        getAttachedTelemetrySink(frozenWorkspace),
+        getAttachedMemoryGovernor(frozenWorkspace)
+      );
+    } else if (event.kind === 'beforeEvict') {
+      childTelemetryDisposers.get(editorObj)?.();
+      childTelemetryDisposers.delete(editorObj);
+      childGovernorDisposers.get(editorObj)?.();
+      childGovernorDisposers.delete(editorObj);
+    }
+  });
+
+  registerTelemetryHost(frozenWorkspace, {
+    onSinkChange: (sink) => {
+      for (const entry of handles.values()) {
+        if (entry.status === 'ready' && entry.editor !== null) {
+          const editorObj = entry.editor as unknown as Editor;
+
+          childTelemetryDisposers.get(editorObj)?.();
+          childTelemetryDisposers.delete(editorObj);
+          if (sink) {
+            childTelemetryDisposers.set(
+              editorObj,
+              attachTelemetry(editorObj, sink)
+            );
+          }
+        }
+      }
+    },
+  });
+
+  let workspacePoolSeq = 0;
+
+  registerMemoryGovernorHost(frozenWorkspace, {
+    attach: (governor) => {
+      workspacePoolSeq += 1;
+      const poolId = `workspace:${workspacePoolSeq}`;
+      const skeletonDisposers = new Set<() => void>();
+
+      for (const entry of handles.values()) {
+        if (entry.status === 'ready' && entry.editor !== null) {
+          const editorObj = entry.editor as unknown as Editor;
+
+          childGovernorDisposers.get(editorObj)?.();
+          childGovernorDisposers.set(
+            editorObj,
+            attachMemoryGovernor(editorObj, governor)
+          );
+        }
+      }
+      for (const set of activeSkeletonViews.values()) {
+        for (const view of set) {
+          skeletonDisposers.add(attachMemoryGovernor(view, governor));
+        }
+      }
+
+      const measureWorkspaceBytes = (): Readonly<{
+        pinned: number;
+        used: number;
+      }> => {
+        let used = 0;
+        let pinned = 0;
+
+        for (const entry of handles.values()) {
+          if (entry.status === 'ready' && entry.editor !== null) {
+            const docJsonBytes = estimateDocJsonBytes(
+              (entry.editor as unknown as Editor).read.persisted()
+            );
+            const totalDocBytes = EDITOR_RUNTIME_OVERHEAD_BYTES + docJsonBytes;
+            const evictable =
+              entry.retainCount === 0 &&
+              !entry.dirty &&
+              !committing &&
+              !hasPendingSubmitFor(entry.id);
+            const retainsJsonOnEvict =
+              !transportConn &&
+              (!persistence || entry.dirty || cohortListeners.size > 0);
+
+            used += totalDocBytes;
+            if (!evictable) {
+              pinned += totalDocBytes;
+            } else if (retainsJsonOnEvict) {
+              pinned += docJsonBytes;
+            }
+          } else if (entry.evictedDocument) {
+            const retainedBytes = estimateDocJsonBytes(entry.evictedDocument);
+
+            used += retainedBytes;
+            pinned += retainedBytes;
+          }
+        }
+
+        return { pinned, used };
+      };
+
+      const unregisterPool = governor.registerPool({
+        evictBytes: (targetBytes) => {
+          if (targetBytes <= 0 || committing || destroyed) return 0;
+          let freed = 0;
+
+          for (const candidateId of [...lruOrder]) {
+            if (freed >= targetBytes) break;
+            const candidate = handles.get(candidateId);
+
+            if (
+              !candidate ||
+              candidate.status !== 'ready' ||
+              !candidate.editor
+            ) {
+              continue;
+            }
+            if (
+              candidate.retainCount > 0 ||
+              candidate.dirty ||
+              hasPendingSubmitFor(candidate.id)
+            ) {
+              continue;
+            }
+            const docJsonBytes = estimateDocJsonBytes(
+              (candidate.editor as unknown as Editor).read.persisted()
+            );
+            const retainsJsonOnEvict =
+              !transportConn &&
+              (!persistence || candidate.dirty || cohortListeners.size > 0);
+
+            if (evictHandleInternal(candidate, false)) {
+              freed += retainsJsonOnEvict
+                ? EDITOR_RUNTIME_OVERHEAD_BYTES
+                : EDITOR_RUNTIME_OVERHEAD_BYTES + docJsonBytes;
+            }
+          }
+
+          return freed;
+        },
+        id: poolId,
+        pinnedBytes: () => measureWorkspaceBytes().pinned,
+        tier: 2,
+        usedBytes: () => measureWorkspaceBytes().used,
+      });
+
+      const detachAll = () => {
+        unregisterPool();
+        for (const entry of handles.values()) {
+          if (entry.editor !== null) {
+            const editorObj = entry.editor as unknown as Editor;
+
+            childGovernorDisposers.get(editorObj)?.();
+            childGovernorDisposers.delete(editorObj);
+          }
+        }
+        for (const stop of skeletonDisposers) {
+          stop();
+        }
+        skeletonDisposers.clear();
+      };
+
+      destroyListeners.add(detachAll);
+
+      return () => {
+        destroyListeners.delete(detachAll);
+        detachAll();
       };
     },
   });

@@ -105,6 +105,11 @@ import type { EditorLens } from '../../interfaces/lens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
 import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import {
+  getAttachedTelemetrySink,
+  registerTelemetryHost,
+} from '../../telemetry/internal';
+import { TelemetryOp } from '../../telemetry/types';
+import {
   type CapabilityRevocation,
   type CapabilityToken,
   verifyCapability,
@@ -6095,208 +6100,232 @@ export const createLocalOplog = (
       });
     },
     compact: async (compactOptions = {}) => {
-      assertAlive();
-      await drainPendingSignatures();
-      await loadComplianceState();
-      const holdCheck = evaluateDocHolds();
+      const sink = getAttachedTelemetrySink(oplog);
+      const startMs = sink ? sink.now() : 0;
+      let statusByte: 0 | 1 = 0;
 
-      if (holdCheck.held) {
-        throw new LocalSyncError(
-          'legal-hold-active',
-          `Cannot compact doc "${docId}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
-        );
-      }
-      if (!storage) {
-        throw new LocalSyncError(
-          'storage-error',
-          'Cannot compact LocalOplog without a StorageAdapter.'
-        );
-      }
+      try {
+        assertAlive();
+        await drainPendingSignatures();
+        await loadComplianceState();
+        const holdCheck = evaluateDocHolds();
 
-      const shallow = compactOptions.shallow === true;
-
-      let verifiedGraph: VerifiedKeyEpochGraph | null = null;
-
-      if (options.e2ee) {
-        const ready = await ensureE2eeReady();
-
-        if (!ready) {
-          throw new LocalSyncError(
-            'invalid-epoch-chain',
-            'Active E2EE key epoch is unavailable for compaction.'
-          );
-        }
-        ({ verifiedGraph } = ready);
-      }
-
-      // 1. Scan ALL epoch prefixes for this doc so superseded old-epoch chunks are also reclaimed,
-      //    while recording full entries, pending, and shallowBaseVv for exact coverage proofs.
-      const existingChunks = await storage.loadRange([namespace, docId]);
-      const touchedEpochIds = new Set<string>();
-
-      for (const chunk of existingChunks) {
-        const epochSeg = chunk.key[2];
-
-        if (isValidKeyEpochId(epochSeg)) {
-          touchedEpochIds.add(epochSeg);
-        }
-      }
-      if (touchedEpochIds.size > 0) {
-        const epochHoldCheck = evaluateDocHolds(undefined, [
-          ...touchedEpochIds,
-        ]);
-
-        if (epochHoldCheck.held) {
+        if (holdCheck.held) {
           throw new LocalSyncError(
             'legal-hold-active',
-            `Cannot compact doc "${docId}" while active WORM legal hold(s) [${epochHoldCheck.blockingHoldIds.join(', ')}] are in effect.`
+            `Cannot compact doc "${docId}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
           );
         }
-      }
-      const loadedEntriesByKey: Array<
-        Readonly<{
-          entries: readonly OplogEntry[];
-          key: StorageKey;
-          kind: string;
-          pending: readonly OplogEntry[];
-          shallowBaseVv: VersionVector | undefined;
-        }>
-      > = [];
-
-      for (const chunk of existingChunks) {
-        const epochSeg = chunk.key[2];
-
-        if (
-          epochSeg !== PLAINTEXT_EPOCH_SEGMENT &&
-          !isValidKeyEpochId(epochSeg)
-        ) {
-          continue;
-        }
-        const kind = chunk.key[3];
-
-        if (kind !== 'inc' && kind !== 'snap' && kind !== 'shallow') continue;
-        const decoded = await decodeStorageChunk(chunk, verifiedGraph);
-
-        if (!decoded.ok) continue;
-        loadedEntriesByKey.push({
-          entries: decoded.payload.entries,
-          key: chunk.key,
-          kind,
-          pending: decoded.payload.pending ?? Object.freeze([]),
-          shallowBaseVv: decoded.payload.shallowBaseVv,
-        });
-      }
-
-      // 2. Capture exact coverage BEFORE any await so concurrent imports during write
-      //    can never inflate coverage and delete an uncovered chunk.
-      const targetFrontiers = compactOptions.frontiers
-        ? normalizeFrontiers(compactOptions.frontiers)
-        : currentFrontiers;
-      const coveredVvBeforeWrite = versionVectorMerge(
-        shallowBaseVvState,
-        currentVv
-      );
-      const coveredPendingKeysBeforeWrite = new Set(pendingEntries.keys());
-      const snapshotBytes = shallow
-        ? await exportPayload({
-            frontiers: targetFrontiers,
-            mode: 'shallow-snapshot',
-          })
-        : await exportPayload({ mode: 'snapshot' });
-      const snapshotKey = await writeChunkToStorage(
-        shallow ? 'shallow' : 'snap',
-        snapshotBytes
-      );
-
-      flushedBaseDocument = true;
-
-      if (shallow) {
-        const targetVv = computeFrontiersToVv(targetFrontiers);
-
-        if (targetVv) {
-          const ancMap = collectAncestors(
-            targetFrontiers.map(formatOpId),
-            readyEntries
+        if (!storage) {
+          throw new LocalSyncError(
+            'storage-error',
+            'Cannot compact LocalOplog without a StorageAdapter.'
           );
-          const materializedAtRoot = materializeSubset(ancMap);
-          let nextFloor = shallowLamportFloorState;
-
-          for (const ancEntry of ancMap.values()) {
-            if (ancEntry.lamport > nextFloor) {
-              nextFloor = ancEntry.lamport;
-            }
-          }
-
-          const nextShallowRootHashes = resolveDepHashes(targetFrontiers);
-
-          baseDocument = cloneJson(materializedAtRoot.document);
-          for (const ancKey of ancMap.keys()) {
-            readyEntries.delete(ancKey);
-          }
-          shallowRootState = targetFrontiers;
-          shallowRootHashesState = nextShallowRootHashes ?? null;
-          shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
-          shallowLamportFloorState = nextFloor;
-          shallowRecordCrdtState =
-            mutableRecordSets.size > 0
-              ? cloneJson(materializedAtRoot.recordCrdt)
-              : null;
-          if (nextFloor > maxLamport) maxLamport = nextFloor;
-          rebuildMaterializedState();
         }
-      }
 
-      // 3. Proof-of-coverage deletion: remove ONLY chunks whose entries, pending ops, AND
-      //    shallowBaseVv are all non-vacuously proven covered by the newly written snapshot.
-      const snapshotKeyStr = snapshotKey.join('\u0000');
-      const removedKeys: StorageKey[] = [];
+        const shallow = compactOptions.shallow === true;
 
-      for (const loaded of loadedEntriesByKey) {
-        if (loaded.key.join('\u0000') === snapshotKeyStr) continue;
-        const hasAnyContent =
-          loaded.entries.length > 0 ||
-          loaded.pending.length > 0 ||
-          (loaded.shallowBaseVv !== undefined &&
-            Object.keys(loaded.shallowBaseVv).length > 0);
+        let verifiedGraph: VerifiedKeyEpochGraph | null = null;
 
-        if (!hasAnyContent) continue;
+        if (options.e2ee) {
+          const ready = await ensureE2eeReady();
 
-        const entriesCovered = loaded.entries.every((e) =>
-          versionVectorContains(coveredVvBeforeWrite, e.id)
-        );
-        const pendingCovered = loaded.pending.every(
-          (p) =>
-            versionVectorContains(coveredVvBeforeWrite, p.id) ||
-            coveredPendingKeysBeforeWrite.has(formatOpId(p.id))
-        );
-        const loadedShallowVv = loaded.shallowBaseVv;
-        const shallowCovered =
-          loadedShallowVv === undefined ||
-          Object.keys(loadedShallowVv).every((rawPeer) => {
-            const peer = parsePeerId(rawPeer);
-
-            if (!peer) return true;
-
-            return (
-              versionVectorGet(coveredVvBeforeWrite, peer) >=
-              versionVectorGet(loadedShallowVv, peer)
+          if (!ready) {
+            throw new LocalSyncError(
+              'invalid-epoch-chain',
+              'Active E2EE key epoch is unavailable for compaction.'
             );
-          });
+          }
+          ({ verifiedGraph } = ready);
+        }
 
-        if (entriesCovered && pendingCovered && shallowCovered) {
-          await storage.remove(loaded.key);
-          removedKeys.push(loaded.key);
+        // 1. Scan ALL epoch prefixes for this doc so superseded old-epoch chunks are also reclaimed,
+        //    while recording full entries, pending, and shallowBaseVv for exact coverage proofs.
+        const existingChunks = await storage.loadRange([namespace, docId]);
+        const touchedEpochIds = new Set<string>();
+
+        for (const chunk of existingChunks) {
+          const epochSeg = chunk.key[2];
+
+          if (isValidKeyEpochId(epochSeg)) {
+            touchedEpochIds.add(epochSeg);
+          }
+        }
+        if (touchedEpochIds.size > 0) {
+          const epochHoldCheck = evaluateDocHolds(undefined, [
+            ...touchedEpochIds,
+          ]);
+
+          if (epochHoldCheck.held) {
+            throw new LocalSyncError(
+              'legal-hold-active',
+              `Cannot compact doc "${docId}" while active WORM legal hold(s) [${epochHoldCheck.blockingHoldIds.join(', ')}] are in effect.`
+            );
+          }
+        }
+        const loadedEntriesByKey: Array<
+          Readonly<{
+            entries: readonly OplogEntry[];
+            key: StorageKey;
+            kind: string;
+            pending: readonly OplogEntry[];
+            shallowBaseVv: VersionVector | undefined;
+          }>
+        > = [];
+
+        for (const chunk of existingChunks) {
+          const epochSeg = chunk.key[2];
+
+          if (
+            epochSeg !== PLAINTEXT_EPOCH_SEGMENT &&
+            !isValidKeyEpochId(epochSeg)
+          ) {
+            continue;
+          }
+          const kind = chunk.key[3];
+
+          if (kind !== 'inc' && kind !== 'snap' && kind !== 'shallow') continue;
+          const decoded = await decodeStorageChunk(chunk, verifiedGraph);
+
+          if (!decoded.ok) continue;
+          loadedEntriesByKey.push({
+            entries: decoded.payload.entries,
+            key: chunk.key,
+            kind,
+            pending: decoded.payload.pending ?? Object.freeze([]),
+            shallowBaseVv: decoded.payload.shallowBaseVv,
+          });
+        }
+
+        // 2. Capture exact coverage BEFORE any await so concurrent imports during write
+        //    can never inflate coverage and delete an uncovered chunk.
+        const targetFrontiers = compactOptions.frontiers
+          ? normalizeFrontiers(compactOptions.frontiers)
+          : currentFrontiers;
+        const coveredVvBeforeWrite = versionVectorMerge(
+          shallowBaseVvState,
+          currentVv
+        );
+        const coveredPendingKeysBeforeWrite = new Set(pendingEntries.keys());
+        const snapshotBytes = shallow
+          ? await exportPayload({
+              frontiers: targetFrontiers,
+              mode: 'shallow-snapshot',
+            })
+          : await exportPayload({ mode: 'snapshot' });
+        const snapshotKey = await writeChunkToStorage(
+          shallow ? 'shallow' : 'snap',
+          snapshotBytes
+        );
+
+        flushedBaseDocument = true;
+
+        if (shallow) {
+          const targetVv = computeFrontiersToVv(targetFrontiers);
+
+          if (targetVv) {
+            const ancMap = collectAncestors(
+              targetFrontiers.map(formatOpId),
+              readyEntries
+            );
+            const materializedAtRoot = materializeSubset(ancMap);
+            let nextFloor = shallowLamportFloorState;
+
+            for (const ancEntry of ancMap.values()) {
+              if (ancEntry.lamport > nextFloor) {
+                nextFloor = ancEntry.lamport;
+              }
+            }
+
+            const nextShallowRootHashes = resolveDepHashes(targetFrontiers);
+
+            baseDocument = cloneJson(materializedAtRoot.document);
+            for (const ancKey of ancMap.keys()) {
+              readyEntries.delete(ancKey);
+            }
+            shallowRootState = targetFrontiers;
+            shallowRootHashesState = nextShallowRootHashes ?? null;
+            shallowBaseVvState = versionVectorMerge(
+              shallowBaseVvState,
+              targetVv
+            );
+            shallowLamportFloorState = nextFloor;
+            shallowRecordCrdtState =
+              mutableRecordSets.size > 0
+                ? cloneJson(materializedAtRoot.recordCrdt)
+                : null;
+            if (nextFloor > maxLamport) maxLamport = nextFloor;
+            rebuildMaterializedState();
+          }
+        }
+
+        // 3. Proof-of-coverage deletion: remove ONLY chunks whose entries, pending ops, AND
+        //    shallowBaseVv are all non-vacuously proven covered by the newly written snapshot.
+        const snapshotKeyStr = snapshotKey.join('\u0000');
+        const removedKeys: StorageKey[] = [];
+
+        for (const loaded of loadedEntriesByKey) {
+          if (loaded.key.join('\u0000') === snapshotKeyStr) continue;
+          const hasAnyContent =
+            loaded.entries.length > 0 ||
+            loaded.pending.length > 0 ||
+            (loaded.shallowBaseVv !== undefined &&
+              Object.keys(loaded.shallowBaseVv).length > 0);
+
+          if (!hasAnyContent) continue;
+
+          const entriesCovered = loaded.entries.every((e) =>
+            versionVectorContains(coveredVvBeforeWrite, e.id)
+          );
+          const pendingCovered = loaded.pending.every(
+            (p) =>
+              versionVectorContains(coveredVvBeforeWrite, p.id) ||
+              coveredPendingKeysBeforeWrite.has(formatOpId(p.id))
+          );
+          const loadedShallowVv = loaded.shallowBaseVv;
+          const shallowCovered =
+            loadedShallowVv === undefined ||
+            Object.keys(loadedShallowVv).every((rawPeer) => {
+              const peer = parsePeerId(rawPeer);
+
+              if (!peer) return true;
+
+              return (
+                versionVectorGet(coveredVvBeforeWrite, peer) >=
+                versionVectorGet(loadedShallowVv, peer)
+              );
+            });
+
+          if (entriesCovered && pendingCovered && shallowCovered) {
+            await storage.remove(loaded.key);
+            removedKeys.push(loaded.key);
+          }
+        }
+
+        opsSinceCompact = 0;
+
+        return Object.freeze({
+          frontiers: targetFrontiers,
+          removedKeys: Object.freeze(removedKeys),
+          shallow,
+          snapshotKey,
+        });
+      } catch (error) {
+        statusByte = 1;
+        throw error;
+      } finally {
+        if (sink) {
+          sink.recordSpanFast(
+            TelemetryOp.SyncOplogCompact,
+            startMs,
+            sink.now(),
+            statusByte,
+            1,
+            0,
+            0
+          );
         }
       }
-
-      opsSinceCompact = 0;
-
-      return Object.freeze({
-        frontiers: targetFrontiers,
-        removedKeys: Object.freeze(removedKeys),
-        shallow,
-        snapshotKey,
-      });
     },
     conflicts: () => activeConflicts,
     cryptoShred: async (shredOptions) => {
@@ -6737,7 +6766,30 @@ export const createLocalOplog = (
     },
     docId,
     document: () => cloneJson(currentDocument),
-    export: exportPayload,
+    export: async (exportOptions) => {
+      const sink = getAttachedTelemetrySink(oplog);
+      const startMs = sink ? sink.now() : 0;
+      let statusByte: 0 | 1 = 0;
+
+      try {
+        return await exportPayload(exportOptions);
+      } catch (error) {
+        statusByte = 1;
+        throw error;
+      } finally {
+        if (sink) {
+          sink.recordSpanFast(
+            TelemetryOp.SyncOplogExport,
+            startMs,
+            sink.now(),
+            statusByte,
+            1,
+            0,
+            0
+          );
+        }
+      }
+    },
     exportAuditChain: async (exportOptions) => {
       assertAlive();
       await drainPendingSignatures();
@@ -6815,89 +6867,110 @@ export const createLocalOplog = (
       });
     },
     flush: async () => {
-      assertAlive();
-      await drainPendingSignatures();
-      if (!storage) return null;
+      const sink = getAttachedTelemetrySink(oplog);
+      const startMs = sink ? sink.now() : 0;
+      let statusByte: 0 | 1 = 0;
 
-      const unflushed = topologicalOrder(readyEntries).filter(
-        (entry) => !flushedEntryKeys.has(formatOpId(entry.id))
-      );
-      const hasUnflushedPending = [...pendingEntries.keys()].some(
-        (key) => !flushedPendingKeys.has(key)
-      );
+      try {
+        assertAlive();
+        await drainPendingSignatures();
+        if (!storage) return null;
 
-      if (
-        unflushed.length === 0 &&
-        !hasUnflushedPending &&
-        !foreignProvenanceDirty
-      ) {
-        return null;
-      }
+        const unflushed = topologicalOrder(readyEntries).filter(
+          (entry) => !flushedEntryKeys.has(formatOpId(entry.id))
+        );
+        const hasUnflushedPending = [...pendingEntries.keys()].some(
+          (key) => !flushedPendingKeys.has(key)
+        );
 
-      const schema = getSchemaFingerprint();
-      const includeBase = !flushedBaseDocument && shallowRootState === null;
-      const flushedPendingList =
-        pendingEntries.size > 0
-          ? [...pendingEntries.values()].sort(compareCanonicalEntries)
-          : [];
-      const capabilities = collectReferencedCapabilities([
-        ...unflushed,
-        ...flushedPendingList,
-      ]);
-      const payload = await encodeOplogPayload({
-        ...(includeBase ? { baseDocument: cloneJson(baseDocument) } : {}),
-        ...(shallowRootState === null
-          ? { baseHash: computeBaseDocumentHash(baseDocument) }
-          : {}),
-        ...(capabilities.length > 0 ? { capabilities } : {}),
-        docId,
-        entries: unflushed,
-        ...serializeForeignProvenance(),
-        mode: 'update',
-        ...(flushedPendingList.length > 0
-          ? { pending: flushedPendingList }
-          : {}),
-        schema,
-      });
-      const key = await writeChunkToStorage('inc', payload);
-
-      if (includeBase) flushedBaseDocument = true;
-      foreignProvenanceDirty = false;
-      for (const entry of unflushed) {
-        flushedEntryKeys.add(formatOpId(entry.id));
-      }
-      for (const entry of flushedPendingList) {
-        const pendingKey = formatOpId(entry.id);
-
-        if (pendingEntries.has(pendingKey)) {
-          flushedPendingKeys.add(pendingKey);
-        } else if (readyEntries.has(pendingKey)) {
-          flushedEntryKeys.add(pendingKey);
+        if (
+          unflushed.length === 0 &&
+          !hasUnflushedPending &&
+          !foreignProvenanceDirty
+        ) {
+          return null;
         }
-      }
 
-      // Never run shallow compaction automatically from compactAfterOps (multi-tab safety)
-      if (
-        compactAfterOps !== undefined &&
-        compactAfterOps > 0 &&
-        opsSinceCompact >= compactAfterOps
-      ) {
-        await loadComplianceState();
-        if (!evaluateDocHolds().held) {
-          try {
-            await oplog.compact({ shallow: false });
-          } catch (error) {
-            if (
-              !(error instanceof LocalSyncError) ||
-              error.code !== 'legal-hold-active'
-            ) {
-              throw error;
+        const schema = getSchemaFingerprint();
+        const includeBase = !flushedBaseDocument && shallowRootState === null;
+        const flushedPendingList =
+          pendingEntries.size > 0
+            ? [...pendingEntries.values()].sort(compareCanonicalEntries)
+            : [];
+        const capabilities = collectReferencedCapabilities([
+          ...unflushed,
+          ...flushedPendingList,
+        ]);
+        const payload = await encodeOplogPayload({
+          ...(includeBase ? { baseDocument: cloneJson(baseDocument) } : {}),
+          ...(shallowRootState === null
+            ? { baseHash: computeBaseDocumentHash(baseDocument) }
+            : {}),
+          ...(capabilities.length > 0 ? { capabilities } : {}),
+          docId,
+          entries: unflushed,
+          ...serializeForeignProvenance(),
+          mode: 'update',
+          ...(flushedPendingList.length > 0
+            ? { pending: flushedPendingList }
+            : {}),
+          schema,
+        });
+        const key = await writeChunkToStorage('inc', payload);
+
+        if (includeBase) flushedBaseDocument = true;
+        foreignProvenanceDirty = false;
+        for (const entry of unflushed) {
+          flushedEntryKeys.add(formatOpId(entry.id));
+        }
+        for (const entry of flushedPendingList) {
+          const pendingKey = formatOpId(entry.id);
+
+          if (pendingEntries.has(pendingKey)) {
+            flushedPendingKeys.add(pendingKey);
+          } else if (readyEntries.has(pendingKey)) {
+            flushedEntryKeys.add(pendingKey);
+          }
+        }
+
+        // Never run shallow compaction automatically from compactAfterOps (multi-tab safety)
+        if (
+          compactAfterOps !== undefined &&
+          compactAfterOps > 0 &&
+          opsSinceCompact >= compactAfterOps
+        ) {
+          await loadComplianceState();
+          if (!evaluateDocHolds().held) {
+            try {
+              await oplog.compact({ shallow: false });
+            } catch (error) {
+              if (
+                !(error instanceof LocalSyncError) ||
+                error.code !== 'legal-hold-active'
+              ) {
+                throw error;
+              }
             }
           }
         }
-      }
 
-      return key;
+        return key;
+      } catch (error) {
+        statusByte = 1;
+        throw error;
+      } finally {
+        if (sink) {
+          sink.recordSpanFast(
+            TelemetryOp.SyncOplogFlush,
+            startMs,
+            sink.now(),
+            statusByte,
+            1,
+            0,
+            0
+          );
+        }
+      }
     },
     frontiers: () => currentFrontiers,
     frontiersToVersionVector: (frontiers) => computeFrontiersToVv(frontiers),
@@ -7702,6 +7775,7 @@ export const createLocalOplog = (
   });
 
   registerSetValuedResolver(oplog, isSetValued);
+  registerTelemetryHost(oplog);
 
   return oplog;
 };

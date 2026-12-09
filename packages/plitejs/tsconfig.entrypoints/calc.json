@@ -19,5 +19,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/calc/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./telemetry.json"
+    }
+  ]
 }

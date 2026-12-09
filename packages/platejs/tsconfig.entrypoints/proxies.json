@@ -30,6 +30,7 @@
     "../src/outline/**/*",
     "../src/search/**/*",
     "../src/spatial/**/*",
+    "../src/telemetry/**/*",
     "../src/timeline/**/*",
     "../src/worker/**/*"
   ],
@@ -63,6 +64,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/spatial.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/telemetry.json"
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/testing.json"

@@ -1,3 +1,10 @@
+import {
+  getActiveTelemetrySink,
+  popTelemetrySuppression,
+  pushTelemetrySuppression,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../telemetry/internal';
+
 /**
  * The work core does, so a test can check that a key's work follows the edit
  * and not the size of the document it edits.
@@ -376,8 +383,73 @@ export const coreWork: CoreWork = {
 
 const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 
+const CORE_WORK_TO_TELEMETRY_INDEX: Partial<Record<keyof CoreWork, number>> = {
+  allocatedNodes: TELEMETRY_WORK_COUNTER_INDEX.allocatedNodes,
+  canonicalNodes: TELEMETRY_WORK_COUNTER_INDEX.canonicalNodes,
+  copiedSlots: TELEMETRY_WORK_COUNTER_INDEX.copiedSlots,
+  documentValues: TELEMETRY_WORK_COUNTER_INDEX.documentValues,
+  fallbacks: TELEMETRY_WORK_COUNTER_INDEX.fallbacks,
+  lensCommitProjections: TELEMETRY_WORK_COUNTER_INDEX.lensCommitProjections,
+  pluginDispatches: TELEMETRY_WORK_COUNTER_INDEX.pluginDispatches,
+  readChildScans: TELEMETRY_WORK_COUNTER_INDEX.readChildScans,
+  reconciles: TELEMETRY_WORK_COUNTER_INDEX.reconciles,
+  recordLoads: TELEMETRY_WORK_COUNTER_INDEX.recordLoads,
+  recordWrites: TELEMETRY_WORK_COUNTER_INDEX.recordWrites,
+  rootSnapshots: TELEMETRY_WORK_COUNTER_INDEX.rootSnapshots,
+  selectorVisits: TELEMETRY_WORK_COUNTER_INDEX.selectorVisits,
+  subscriberVisits: TELEMETRY_WORK_COUNTER_INDEX.subscriberVisits,
+  walkedSlots: TELEMETRY_WORK_COUNTER_INDEX.walkedSlots,
+  wholeListPasses: TELEMETRY_WORK_COUNTER_INDEX.wholeListPasses,
+};
+
+const ALLOCATED_NODES_IDX = TELEMETRY_WORK_COUNTER_INDEX.allocatedNodes;
+const COPIED_SLOTS_IDX = TELEMETRY_WORK_COUNTER_INDEX.copiedSlots;
+const WALKED_SLOTS_IDX = TELEMETRY_WORK_COUNTER_INDEX.walkedSlots;
+
+/** @internal */
+export const countAllocatedNodes = (amount = 1) => {
+  const sink = getActiveTelemetrySink();
+
+  if (sink !== null) {
+    sink.countWorkByIndex(ALLOCATED_NODES_IDX, amount);
+  }
+  if (IS_PRODUCTION) return;
+  coreWork.allocatedNodes += amount;
+};
+
+/** @internal */
+export const countCopiedSlots = (amount: number) => {
+  const sink = getActiveTelemetrySink();
+
+  if (sink !== null) {
+    sink.countWorkByIndex(COPIED_SLOTS_IDX, amount);
+  }
+  if (IS_PRODUCTION) return;
+  coreWork.copiedSlots += amount;
+};
+
+/** @internal */
+export const countWalkedSlots = (amount = 1) => {
+  const sink = getActiveTelemetrySink();
+
+  if (sink !== null) {
+    sink.countWorkByIndex(WALKED_SLOTS_IDX, amount);
+  }
+  if (IS_PRODUCTION) return;
+  coreWork.walkedSlots += amount;
+};
+
 /** @internal */
 export const countCoreWork = (kind: keyof CoreWork, amount = 1) => {
+  const sink = getActiveTelemetrySink();
+
+  if (sink !== null) {
+    const idx = CORE_WORK_TO_TELEMETRY_INDEX[kind];
+
+    if (idx !== undefined) {
+      sink.countWorkByIndex(idx, amount);
+    }
+  }
   if (IS_PRODUCTION) return;
   coreWork[kind] += amount;
 };
@@ -396,9 +468,11 @@ export const resetCoreWork = () => {
 export const withoutCountingWork = <T>(run: () => T): T => {
   const work = readCoreWork();
 
+  pushTelemetrySuppression();
   try {
     return run();
   } finally {
+    popTelemetrySuppression();
     Object.assign(coreWork, work);
   }
 };

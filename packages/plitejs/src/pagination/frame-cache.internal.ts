@@ -1,4 +1,9 @@
 import type { Descendant, Element, Text } from '..';
+import {
+  createS3FifoCache,
+  getActiveTelemetrySink,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../telemetry/internal';
 import type { TableRowCellSpan } from './page-slicer.internal';
 
 /**
@@ -33,14 +38,17 @@ export type PaginationFrameCacheEntry = Readonly<{
 
 export type PaginationFrameCache = Readonly<{
   clear: () => void;
+  evictBytes: (targetBytes: number) => number;
   get: (key: PaginationFrameCacheKey) => PaginationFrameCacheEntry | undefined;
   readonly hits: number;
   readonly misses: number;
   set: (key: PaginationFrameCacheKey, entry: PaginationFrameCacheEntry) => void;
   readonly size: number;
+  readonly usedBytes: number;
 }>;
 
 const DEFAULT_MAX_ENTRIES = 16_384;
+const DEFAULT_MAX_BYTES = 8 * 1024 * 1024;
 const IGNORED_NODE_PROPS = new Set(['id']);
 
 // Dual 32-bit FNV-1a streaming hash (64-bit hex digest) for low-collision structural block keys.
@@ -186,61 +194,78 @@ export const collapseVerticalMargins = (
 const formatCacheKey = (key: PaginationFrameCacheKey): string =>
   `${key.blockHash}|${key.styleHash}|${Math.round(key.contentWidthPx * 100)}`;
 
+const estimateFrameEntryBytes = (
+  entry: PaginationFrameCacheEntry,
+  key: string
+): number => {
+  let bytes = 128 + key.length * 2;
+
+  if (entry.tableRowMetrics) {
+    bytes += 64 + entry.tableRowMetrics.rowHeights.length * 16;
+    for (const row of entry.tableRowMetrics.rowSpans) {
+      bytes += 32 + row.length * 32;
+    }
+  }
+
+  return bytes;
+};
+
 export const createPaginationFrameCache = (
-  options?: Readonly<{ maxEntries?: number }>
+  options?: Readonly<{ maxBytes?: number; maxEntries?: number }>
 ): PaginationFrameCache => {
   const maxEntries = options?.maxEntries ?? DEFAULT_MAX_ENTRIES;
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BYTES;
 
   if (!Number.isInteger(maxEntries) || maxEntries < 1) {
     throw new RangeError('maxEntries must be a positive integer.');
   }
+  if (!Number.isFinite(maxBytes) || maxBytes < 1) {
+    throw new RangeError('maxBytes must be a positive finite number.');
+  }
 
-  const entries = new Map<string, PaginationFrameCacheEntry>();
-  let hits = 0;
-  let misses = 0;
+  const cache = createS3FifoCache<PaginationFrameCacheEntry>({
+    maxBytes,
+    maxEntries,
+    sizeOf: estimateFrameEntryBytes,
+  });
 
   return {
     clear: () => {
-      entries.clear();
+      cache.clear();
     },
+    evictBytes: (targetBytes: number) => cache.evictBytes(targetBytes),
     get: (key) => {
       const composite = formatCacheKey(key);
-      const found = entries.get(composite);
+      const found = cache.get(composite);
+      const sink = getActiveTelemetrySink();
 
-      if (found === undefined) {
-        misses += 1;
-        return undefined;
+      if (sink !== null) {
+        sink.countWorkByIndex(
+          found === undefined
+            ? TELEMETRY_WORK_COUNTER_INDEX.paginationCacheMisses
+            : TELEMETRY_WORK_COUNTER_INDEX.paginationCacheHits,
+          1
+        );
       }
-
-      hits += 1;
-      entries.delete(composite);
-      entries.set(composite, found);
 
       return found;
     },
     get hits() {
-      return hits;
+      return cache.hits;
     },
     get misses() {
-      return misses;
+      return cache.misses;
     },
     set: (key, entry) => {
       const composite = formatCacheKey(key);
 
-      if (entries.has(composite)) {
-        entries.delete(composite);
-      } else if (entries.size >= maxEntries) {
-        const oldestKey = entries.keys().next().value;
-
-        if (oldestKey !== undefined) {
-          entries.delete(oldestKey);
-        }
-      }
-
-      entries.set(composite, Object.freeze({ ...entry }));
+      cache.set(composite, Object.freeze({ ...entry }));
     },
     get size() {
-      return entries.size;
+      return cache.size;
+    },
+    get usedBytes() {
+      return cache.totalBytes;
     },
   };
 };

@@ -12,6 +12,10 @@ import type {
 import { ElementApi, NodeApi, PathApi, RangeApi, TextApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import {
+  getActiveTelemetrySink,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../telemetry/internal';
+import {
   addRootKey,
   freezeMatch,
   getMinimalTextEditWindow,
@@ -212,6 +216,20 @@ export const createControllerMatcher = (rt: ControllerRuntime) => {
         compiled,
         { at, caseSensitive: opts.caseSensitive }
       );
+      const sink = getActiveTelemetrySink();
+
+      if (sink !== null) {
+        sink.countWorkByIndex(
+          TELEMETRY_WORK_COUNTER_INDEX.searchBlocksScanned,
+          at ? 1 : Math.max(1, children.length)
+        );
+        if (ranges.length > 0) {
+          sink.countWorkByIndex(
+            TELEMETRY_WORK_COUNTER_INDEX.searchMatchesFound,
+            ranges.length
+          );
+        }
+      }
 
       if (ranges.length === 0) return { keys: [], ranges };
 

@@ -118,6 +118,12 @@ import type {
   NamedEditorSchemaIdentity,
 } from '../../interfaces/schema';
 import type { SchemaLens, SchemaLensGraph } from '../../interfaces/schema-lens';
+import {
+  getAttachedTelemetrySink,
+  registerTelemetryHost,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../../telemetry/internal';
+import { TelemetryOp } from '../../telemetry/types';
 import { capabilityScopeToLens, composeLenses } from '../wire/capability-lens';
 import {
   createWireChunkBudget,
@@ -3261,10 +3267,44 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     verifyLens?: EditorLens | null,
     turnMeta?: SettleTurnMeta
   ): Promise<SettleOutcome> => {
-    const settleStorage = (settlement: Parameters<SyncStorage['settle']>[1]) =>
-      withUncertainStorageWrite(slots.get(room.name) ?? null, () =>
-        storage.settle(room.name, settlement)
-      );
+    const settleStorage = async (
+      settlement: Parameters<SyncStorage['settle']>[1]
+    ) => {
+      const sink = getAttachedTelemetrySink(server);
+      const startMs = sink ? sink.now() : 0;
+      let statusByte: 0 | 1 = 0;
+
+      try {
+        const settled = await withUncertainStorageWrite(
+          slots.get(room.name) ?? null,
+          () => storage.settle(room.name, settlement)
+        );
+
+        if (sink) {
+          sink.countWorkByIndex(
+            TELEMETRY_WORK_COUNTER_INDEX.syncEntriesSettled,
+            1
+          );
+        }
+
+        return settled;
+      } catch (error) {
+        statusByte = 1;
+        throw error;
+      } finally {
+        if (sink) {
+          sink.recordSpanFast(
+            TelemetryOp.SyncSettle,
+            startMs,
+            sink.now(),
+            statusByte,
+            1,
+            0,
+            0
+          );
+        }
+      }
+    };
 
     const commitOriginValue =
       turnMeta?.origin ?? (source === 'peer' ? 'peer' : 'server');
@@ -10669,41 +10709,114 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     name: string,
     options: SyncOutboxClaimOptions
   ): Promise<readonly ClaimedOutboxIntent[]> => {
-    const claimed = await storage.claimOutbox(name, {
-      ...options,
-      now: options.now ?? nowMs(),
-    });
+    const sink = getAttachedTelemetrySink(server);
+    const startMs = sink ? sink.now() : 0;
+    let statusByte: 0 | 1 = 0;
+    let claimedCount = 0;
 
-    if (claimed.length > 0) {
-      await hostHooks?.onOutboxDeadline?.(name, claimed[0].claimExpiresAt);
+    try {
+      const claimed = await storage.claimOutbox(name, {
+        ...options,
+        now: options.now ?? nowMs(),
+      });
+
+      claimedCount = claimed.length;
+      if (sink && claimedCount > 0) {
+        sink.countWorkByIndex(
+          TELEMETRY_WORK_COUNTER_INDEX.outboxIntentsClaimed,
+          claimedCount
+        );
+      }
+
+      if (claimed.length > 0) {
+        await hostHooks?.onOutboxDeadline?.(name, claimed[0].claimExpiresAt);
+      }
+
+      return claimed;
+    } catch (error) {
+      statusByte = 1;
+      throw error;
+    } finally {
+      if (sink) {
+        sink.recordSpanFast(
+          TelemetryOp.OutboxClaim,
+          startMs,
+          sink.now(),
+          statusByte,
+          claimedCount,
+          0,
+          0
+        );
+      }
     }
-
-    return claimed;
   };
 
-  const ackOutbox = (
+  const ackOutbox = async (
     name: string,
     options: SyncOutboxAckOptions
-  ): Promise<SyncOutboxAckResult> =>
-    storage.ackOutbox(name, {
-      ...options,
-      now: options.now ?? nowMs(),
-    });
+  ): Promise<SyncOutboxAckResult> => {
+    const sink = getAttachedTelemetrySink(server);
+    const startMs = sink ? sink.now() : 0;
+    let statusByte: 0 | 1 = 0;
+
+    try {
+      return await storage.ackOutbox(name, {
+        ...options,
+        now: options.now ?? nowMs(),
+      });
+    } catch (error) {
+      statusByte = 1;
+      throw error;
+    } finally {
+      if (sink) {
+        sink.recordSpanFast(
+          TelemetryOp.OutboxAck,
+          startMs,
+          sink.now(),
+          statusByte,
+          1,
+          0,
+          0
+        );
+      }
+    }
+  };
 
   const nackOutbox = async (
     name: string,
     options: SyncOutboxNackOptions
   ): Promise<SyncOutboxNackResult> => {
-    const result = await storage.nackOutbox(name, {
-      ...options,
-      now: options.now ?? nowMs(),
-    });
+    const sink = getAttachedTelemetrySink(server);
+    const startMs = sink ? sink.now() : 0;
+    let statusByte: 0 | 1 = 0;
 
-    if (result.nextAttemptAt !== null) {
-      await hostHooks?.onOutboxDeadline?.(name, result.nextAttemptAt);
+    try {
+      const result = await storage.nackOutbox(name, {
+        ...options,
+        now: options.now ?? nowMs(),
+      });
+
+      if (result.nextAttemptAt !== null) {
+        await hostHooks?.onOutboxDeadline?.(name, result.nextAttemptAt);
+      }
+
+      return result;
+    } catch (error) {
+      statusByte = 1;
+      throw error;
+    } finally {
+      if (sink) {
+        sink.recordSpanFast(
+          TelemetryOp.OutboxNack,
+          startMs,
+          sink.now(),
+          statusByte,
+          1,
+          0,
+          0
+        );
+      }
     }
-
-    return result;
   };
 
   const replayDeadLetter = async (
@@ -11303,6 +11416,8 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     update,
     updateGrant,
   };
+
+  registerTelemetryHost(server);
 
   return server;
 };

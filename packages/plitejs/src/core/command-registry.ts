@@ -36,7 +36,7 @@ import {
   type CompiledCommandRegistry,
   getPluginRegistry,
 } from './plugin-registry';
-import { profileCoreDuration } from './profiling';
+import { isCoreProfilingActive, profileCoreDuration } from './profiling';
 import {
   applyTransactionSpec,
   continueTransactionSpec,
@@ -273,13 +273,16 @@ const evaluateCommandChainInRead = <
     const preparedInput = prepared
       ? nextInput
       : normalizeCommandInput(command, nextInput);
-    const registration = profileCoreDuration(
-      `command-${command.id}-read-handler`,
-      () => entries[index]
-    );
+    const profiling = isCoreProfilingActive();
+    const registration = profiling
+      ? profileCoreDuration(
+          `command-${command.id}-read-handler`,
+          () => entries[index]
+        )
+      : entries[index];
 
     if (!registration) {
-      defaultResult = profileCoreDuration(`command-${command.id}-default`, () =>
+      const runDefault = () =>
         assertCommandResult(
           command.id,
           runtime.build({
@@ -287,20 +290,25 @@ const evaluateCommandChainInRead = <
             state: readState(),
             tags: tags(),
           })
-        )
-      );
+        );
+
+      defaultResult = profiling
+        ? profileCoreDuration(`command-${command.id}-default`, runDefault)
+        : runDefault();
 
       return defaultResult;
     }
 
     if (registration.kind === 'handle') {
-      const result = profileCoreDuration(`command-${command.id}-handler`, () =>
+      const runHandler = () =>
         registration.run({
           input: preparedInput as Readonly<Input>,
           state: readState(),
           tags: tags(),
-        })
-      );
+        });
+      const result = profiling
+        ? profileCoreDuration(`command-${command.id}-handler`, runHandler)
+        : runHandler();
       const commandResult = assertCommandResult(command.id, result);
 
       if (commandResult !== false) {
@@ -372,14 +380,16 @@ const evaluateCommandChainInRead = <
         },
       }
     ) as EditorCommandContinuation<Input>;
-    const result = profileCoreDuration(`command-${command.id}-around`, () =>
+    const runAround = () =>
       registration.run({
         input: preparedInput as Readonly<Input>,
         next: next as EditorCommandContinuation<unknown>,
         state: readState(),
         tags: tags(),
-      })
-    );
+      });
+    const result = profiling
+      ? profileCoreDuration(`command-${command.id}-around`, runAround)
+      : runAround();
     const commandResult = assertCommandResult(command.id, result);
 
     if (
@@ -426,9 +436,11 @@ const evaluateCommandChainInRead = <
   commandStacks.set(owner, stack);
   activeCommandEditors.push(editor);
   try {
-    const result = profileCoreDuration(`command-${command.id}-dispatch`, () =>
-      dispatch(0, input)
-    );
+    const result = isCoreProfilingActive()
+      ? profileCoreDuration(`command-${command.id}-dispatch`, () =>
+          dispatch(0, input)
+        )
+      : dispatch(0, input);
 
     const nativeEquivalent =
       result !== false &&

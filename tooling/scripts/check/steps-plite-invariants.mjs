@@ -775,4 +775,26 @@ export const steps = [
     ),
     key: [],
   },
+  {
+    name: 'telemetry-governor-sim-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:telemetry-governor-sim-invariants',
+    light: 'pnpm check:telemetry-governor-sim-invariants --light',
+    invariant:
+      'Zero-alloc TypedArray ring-buffer TelemetrySink (write-on-completion, monotonic spanIds across reset, cross-editor host masking, withoutCountingWork suppression, measured-sequence counters, lazy OTel export), byte-weighted S3-FIFO scan resistance and tiered MemoryPressureGovernor pin safety across #2/#6/#11/#17/#27/#33 caches, and #35 plitejs/testing/sim total non-throwing existenceNonInterferenceOracle and runner-bracketed workBudgetOracle ddmin shrinking.',
+    fix: 'Fix packages/plitejs/src/telemetry/, packages/plitejs/src/testing/sim/{oracles,observe.internal,runner}.ts, or subsystem hooks and rerun pnpm check:telemetry-governor-sim-invariants',
+    affected: runsScript(
+      'packages/plitejs/scripts/telemetry-governor-sim-invariants.ts',
+      'packages/plitejs/src/telemetry/',
+      'packages/plitejs/src/core/work.ts',
+      'packages/plitejs/src/core/measured-sequence.ts',
+      'packages/plitejs/src/core/profiling.ts',
+      'packages/plitejs/src/testing/sim/oracles.ts',
+      'packages/plitejs/src/testing/sim/observe.internal.ts',
+      'packages/plitejs/src/testing/sim/runner.ts',
+      'packages/platejs/src/telemetry/'
+    ),
+    key: [],
+  },
 ];

@@ -96,6 +96,7 @@
     "check:federated-mounts-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/federated-mounts-invariants.ts",
     "check:causal-e2ee-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/causal-e2ee-invariants.ts",
     "check:mesh-sync-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/mesh-sync-invariants.ts",
+    "check:telemetry-governor-sim-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/telemetry-governor-sim-invariants.ts",
     "check:provenance-capabilities-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/provenance-capabilities-invariants.ts",
     "check:taint-legal-hold-crypto-shred-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/taint-legal-hold-crypto-shred-invariants.ts",
     "check:local-sync-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/local-sync-invariants.ts",

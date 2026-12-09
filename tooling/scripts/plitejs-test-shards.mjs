@@ -23,6 +23,7 @@ export const PLITEJS_TEST_SHARDS = Object.freeze([
       'outline',
       'search',
       'spatial',
+      'telemetry',
       'template',
       'pagination',
       'react-virtualized',

@@ -1,4 +1,10 @@
 import {
+  getActiveTelemetrySink,
+  runTelemetrySyncSpan,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../telemetry/internal';
+import { TelemetryOp } from '../telemetry/types';
+import {
   balancePageColumns,
   type ColumnBalanceBlock,
   resolveColumnGeometry,
@@ -748,6 +754,34 @@ type InternalSliceState = PageSliceState & {
 };
 
 export const computePageBreaks = (
+  items: readonly SlicerBlockInput[],
+  metrics: ResolvedPageMetrics,
+  settings?: PageSettings,
+  convergence?: MultiColumnConvergenceConfig
+): PageSliceState => {
+  const sink = getActiveTelemetrySink();
+
+  if (sink === null) {
+    return computePageBreaksInner(items, metrics, settings, convergence);
+  }
+
+  return runTelemetrySyncSpan(
+    sink,
+    TelemetryOp.PaginationFull,
+    () => {
+      sink.countWorkByIndex(
+        TELEMETRY_WORK_COUNTER_INDEX.paginationBlocksSliced,
+        items.length
+      );
+
+      return computePageBreaksInner(items, metrics, settings, convergence);
+    },
+    0,
+    items.length
+  );
+};
+
+const computePageBreaksInner = (
   items: readonly SlicerBlockInput[],
   metrics: ResolvedPageMetrics,
   settings?: PageSettings,
@@ -1535,6 +1569,50 @@ export type IncrementalPageBreakOptions = Readonly<{
 }>;
 
 export const computeIncrementalPageBreaks = (
+  prev: PageSliceState | null,
+  items: readonly SlicerBlockInput[],
+  dirtyIndices: readonly number[],
+  metrics: ResolvedPageMetrics,
+  settings?: PageSettings,
+  options?: IncrementalPageBreakOptions
+): PageSliceState => {
+  const sink = getActiveTelemetrySink();
+
+  if (sink === null) {
+    return computeIncrementalPageBreaksInner(
+      prev,
+      items,
+      dirtyIndices,
+      metrics,
+      settings,
+      options
+    );
+  }
+
+  return runTelemetrySyncSpan(
+    sink,
+    TelemetryOp.PaginationIncremental,
+    () => {
+      sink.countWorkByIndex(
+        TELEMETRY_WORK_COUNTER_INDEX.paginationBlocksSliced,
+        Math.max(dirtyIndices.length, 1)
+      );
+
+      return computeIncrementalPageBreaksInner(
+        prev,
+        items,
+        dirtyIndices,
+        metrics,
+        settings,
+        options
+      );
+    },
+    0,
+    dirtyIndices.length
+  );
+};
+
+const computeIncrementalPageBreaksInner = (
   prev: PageSliceState | null,
   items: readonly SlicerBlockInput[],
   dirtyIndices: readonly number[],
@@ -2821,6 +2899,39 @@ const cloneFrozenSettings = (settings: PageSettings): PageSettings =>
   });
 
 export const buildPageLayoutSnapshot = (
+  pageCount: number,
+  settings: PageSettings,
+  pageGap = DEFAULT_PAGE_GAP,
+  computedPages?: readonly PageLayoutPage[],
+  settled = true,
+  convergence?: Readonly<{ converged: boolean; iterations: number }>
+): PageLayoutSnapshot => {
+  const sink = getActiveTelemetrySink();
+
+  if (sink === null) {
+    return buildPageLayoutSnapshotInner(
+      pageCount,
+      settings,
+      pageGap,
+      computedPages,
+      settled,
+      convergence
+    );
+  }
+
+  return runTelemetrySyncSpan(sink, TelemetryOp.PaginationSnapshot, () =>
+    buildPageLayoutSnapshotInner(
+      pageCount,
+      settings,
+      pageGap,
+      computedPages,
+      settled,
+      convergence
+    )
+  );
+};
+
+const buildPageLayoutSnapshotInner = (
   pageCount: number,
   settings: PageSettings,
   pageGap = DEFAULT_PAGE_GAP,

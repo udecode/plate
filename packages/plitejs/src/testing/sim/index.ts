@@ -19,13 +19,27 @@ export {
   type SocketFaultProfile,
 } from './network';
 export {
+  checkExistenceNonInterference,
+  type CheckExistenceNonInterferenceOptions,
+  checkWorkBudget,
   convergenceOracle,
+  type ExistenceNonInterferenceObservation,
+  existenceNonInterferenceOracle,
+  type ExistenceNonInterferenceOracleOptions,
+  type ExistenceOracleProbeResult,
+  measureTelemetryWork,
+  type MeasureTelemetryWorkResult,
   noSilentLossOracle,
   projectionNonInterferenceOracle,
   type SimDocumentPeer,
   type SimOracle,
   type SimOracleContext,
   type SimViolation,
+  type WorkBudgetCheckResult,
+  workBudgetOracle,
+  type WorkBudgetOracleOptions,
+  type WorkBudgetSpec,
+  type WorkBudgetViolation,
 } from './oracles';
 export {
   replaySimulation,

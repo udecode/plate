@@ -15,6 +15,13 @@ import type {
 import { NodeApi, PathApi, PointApi, RangeApi, TextApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import {
+  getAttachedTelemetrySink,
+  registerMemoryGovernorHost,
+  registerTelemetryHost,
+  runTelemetrySyncSpan,
+} from '../telemetry/internal';
+import { TelemetryOp } from '../telemetry/types';
+import {
   addRootKey,
   buildSegments,
   EMPTY_INDEXED_MATCHES,
@@ -55,6 +62,8 @@ import type {
 
 export { getSearchControllerBridge };
 
+let nextSearchPoolSeq = 0;
+
 /**
  * Create an incremental multi-root search controller over an `Editor`.
  * Tracks active matches across edits, keeps opaque match IDs stable across unrelated
@@ -68,6 +77,7 @@ export const createSearchController = (
   const matcher = createControllerMatcher(rt);
   const indexer = createControllerIndexer(rt, matcher);
   const replacer = createControllerReplacer(rt, matcher, indexer);
+  let unregisterGovernorPool: (() => void) | null = null;
 
   const observeDecorations = (
     view: Editor,
@@ -423,28 +433,34 @@ export const createSearchController = (
     rt.snapshotListeners.clear();
     rt.heldByRoot.clear();
     rt.heldAllRoots = false;
+    unregisterGovernorPool?.();
+    unregisterGovernorPool = null;
   };
 
-  const searchApi = (query: string, opts?: SearchOptions) => {
-    rt.txDraft = null;
-    rt.releasePendingReplaceAfter();
-    rt.releasePendingSkipAdvance();
-    const normalized = normalizeSearchOptions(opts);
+  const resolveSearchSink = () =>
+    getAttachedTelemetrySink(controller) ?? getAttachedTelemetrySink(rt.editor);
 
-    if (
-      !rt.search ||
-      query !== rt.search.query ||
-      !sameSearchOptions(normalized, rt.search.options) ||
-      rt.search.failed ||
-      rt.search.fromDraft ||
-      rt.search.schema !== rt.editor.read.schema.identity() ||
-      getActiveEditorTransaction(rt.editor) !== null
-    ) {
-      indexer.publish(query, normalized, false);
-    } else {
-      rt.notifySnapshotIfChanged();
-    }
-  };
+  const searchApi = (query: string, opts?: SearchOptions) =>
+    runTelemetrySyncSpan(resolveSearchSink(), TelemetryOp.SearchQuery, () => {
+      rt.txDraft = null;
+      rt.releasePendingReplaceAfter();
+      rt.releasePendingSkipAdvance();
+      const normalized = normalizeSearchOptions(opts);
+
+      if (
+        !rt.search ||
+        query !== rt.search.query ||
+        !sameSearchOptions(normalized, rt.search.options) ||
+        rt.search.failed ||
+        rt.search.fromDraft ||
+        rt.search.schema !== rt.editor.read.schema.identity() ||
+        getActiveEditorTransaction(rt.editor) !== null
+      ) {
+        indexer.publish(query, normalized, false);
+      } else {
+        rt.notifySnapshotIfChanged();
+      }
+    });
 
   const controller: SearchController = Object.freeze({
     clear: () => {
@@ -502,43 +518,68 @@ export const createSearchController = (
     replace: (
       replacement: string,
       opts?: SearchControllerReplaceOptions
-    ): boolean => {
-      const targetView = resolveWriteView(opts);
+    ): boolean =>
+      runTelemetrySyncSpan(
+        resolveSearchSink(),
+        TelemetryOp.SearchReplace,
+        () => {
+          const targetView = resolveWriteView(opts);
 
-      if (!targetView) return false;
-      const activeTx = getActiveEditorTransaction(targetView);
+          if (!targetView) return false;
+          const activeTx = getActiveEditorTransaction(targetView);
 
-      if (activeTx) {
-        return replacer.replaceInTx(targetView, activeTx, replacement, opts);
-      }
-      let result = false;
+          if (activeTx) {
+            return replacer.replaceInTx(
+              targetView,
+              activeTx,
+              replacement,
+              opts
+            );
+          }
+          let result = false;
 
-      targetView.update((tx) => {
-        result = replacer.replaceInTx(targetView, tx, replacement, opts);
-      });
+          targetView.update((tx) => {
+            result = replacer.replaceInTx(targetView, tx, replacement, opts);
+          });
 
-      return result;
-    },
+          return result;
+        }
+      ),
     replaceAll: (
       replacement: string,
       opts?: SearchControllerReplaceOptions
-    ): number => {
-      const targetView = resolveWriteView(opts);
+    ): number =>
+      runTelemetrySyncSpan(
+        resolveSearchSink(),
+        TelemetryOp.SearchReplace,
+        () => {
+          const targetView = resolveWriteView(opts);
 
-      if (!targetView) return 0;
-      const activeTx = getActiveEditorTransaction(targetView);
+          if (!targetView) return 0;
+          const activeTx = getActiveEditorTransaction(targetView);
 
-      if (activeTx) {
-        return replacer.replaceAllInTx(targetView, activeTx, replacement, opts);
-      }
-      let replaced = 0;
+          if (activeTx) {
+            return replacer.replaceAllInTx(
+              targetView,
+              activeTx,
+              replacement,
+              opts
+            );
+          }
+          let replaced = 0;
 
-      targetView.update((tx) => {
-        replaced = replacer.replaceAllInTx(targetView, tx, replacement, opts);
-      });
+          targetView.update((tx) => {
+            replaced = replacer.replaceAllInTx(
+              targetView,
+              tx,
+              replacement,
+              opts
+            );
+          });
 
-      return replaced;
-    },
+          return replaced;
+        }
+      ),
     replaceAllInTx: replacer.replaceAllInTx,
     replaceInTx: replacer.replaceInTx,
     search: searchApi,
@@ -589,6 +630,54 @@ export const createSearchController = (
       },
     })
   );
+
+  registerTelemetryHost(controller);
+  registerMemoryGovernorHost(controller, {
+    attach: (governor) => {
+      nextSearchPoolSeq += 1;
+      const poolId = `search:${nextSearchPoolSeq}`;
+      const estimatePinnedBytes = (): number => {
+        if (!rt.search) return 0;
+        let bytes = 0;
+
+        for (const rootCache of rt.search.byRoot.values()) {
+          bytes += 128 + rootCache.matches.length * 160;
+        }
+
+        return bytes;
+      };
+      const estimateDisposableBytes = (): number =>
+        rt.search?.mergedMatches ? rt.search.mergedMatches.length * 96 : 0;
+
+      const unregister = governor.registerPool({
+        evictBytes: (targetBytes) => {
+          if (targetBytes <= 0) return 0;
+          const disposable = estimateDisposableBytes();
+
+          if (rt.search) {
+            rt.search.mergedMatches = null;
+          }
+          rt.projectedViewCache = new WeakMap();
+          rt.projectedViewCacheCompiled = null;
+
+          return disposable;
+        },
+        id: poolId,
+        pinnedBytes: estimatePinnedBytes,
+        tier: 0,
+        usedBytes: () => estimatePinnedBytes() + estimateDisposableBytes(),
+      });
+
+      unregisterGovernorPool = unregister;
+
+      return () => {
+        unregister();
+        if (unregisterGovernorPool === unregister) {
+          unregisterGovernorPool = null;
+        }
+      };
+    },
+  });
 
   return controller;
 };

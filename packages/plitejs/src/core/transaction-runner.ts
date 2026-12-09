@@ -60,6 +60,11 @@ import {
   stripLocationRoots,
 } from '../internal/root-location';
 import {
+  getAttachedTelemetrySink,
+  runTelemetrySyncSpan,
+} from '../telemetry/internal';
+import { TelemetryOp } from '../telemetry/types';
+import {
   createSpecNodeKeyOverlay,
   deferNodeKeys,
   deferProjectionNodeKeys,
@@ -6059,19 +6064,25 @@ export const runEditorTransaction = <R>(
 ): R | undefined => {
   const store = getOwnerStore(editor);
 
-  if (store.omittedRequiredRecordFields) {
-    const allowedSpecs = new Set(
-      getCompiledEditorSchema(editor)?.recordSets.values()
-    );
+  const owner = getEditorRuntimeOwner(editor);
+  const hostSink = getAttachedTelemetrySink(owner);
+  const runBody = () => {
+    if (store.omittedRequiredRecordFields) {
+      const allowedSpecs = new Set(
+        getCompiledEditorSchema(editor)?.recordSets.values()
+      );
 
-    return withOmittedRequiredRecordFields(
-      store.omittedRequiredRecordFields,
-      () => runEditorTransactionBody(editor, store, fn, options),
-      allowedSpecs
-    );
-  }
+      return withOmittedRequiredRecordFields(
+        store.omittedRequiredRecordFields,
+        () => runEditorTransactionBody(editor, store, fn, options),
+        allowedSpecs
+      );
+    }
 
-  return runEditorTransactionBody(editor, store, fn, options);
+    return runEditorTransactionBody(editor, store, fn, options);
+  };
+
+  return runTelemetrySyncSpan(hostSink, TelemetryOp.CommitTransaction, runBody);
 };
 
 const runEditorTransactionBody = <R>(

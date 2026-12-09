@@ -40,6 +40,11 @@ import type {
   Selection,
   Value,
 } from '../interfaces/editor';
+import {
+  registerMemoryGovernorHost,
+  registerTelemetryHost,
+} from '../telemetry/internal';
+import type { MemoryPressureGovernor } from '../telemetry/types';
 import type { DocumentChange } from './change/document-change';
 import type { NodeList } from './change/document-index';
 import type { InternalEditorSchemaApi } from './editor-schema';
@@ -253,6 +258,17 @@ const EDITOR_RUNTIME = new WeakMap<Editor, InternalEditorRuntime>();
 const EDITOR_RUNTIME_OWNER = new WeakMap<Editor, Editor>();
 const EDITOR_RUNTIME_ROOT = new WeakMap<Editor, RootKey>();
 
+let editorMemoryGovernorAttacher:
+  | ((owner: Editor, governor: MemoryPressureGovernor) => () => void)
+  | null = null;
+
+/** @internal */
+export const setEditorMemoryGovernorAttacher = (
+  attacher: (owner: Editor, governor: MemoryPressureGovernor) => () => void
+): void => {
+  editorMemoryGovernorAttacher = attacher;
+};
+
 export const getEditorRuntimeSlot = (
   editor: unknown
 ): EditorRuntimeSlot | undefined => {
@@ -275,6 +291,14 @@ export const setEditorRuntime = <V extends Value>(
   EDITOR_RUNTIME.set(editor, runtimeValue);
   EDITOR_RUNTIME_OWNER.set(editor, owner);
   EDITOR_RUNTIME_ROOT.set(editor, root);
+  registerTelemetryHost(editor, { resolveOwner: () => owner });
+  registerMemoryGovernorHost(editor, {
+    attach: (governor) =>
+      editorMemoryGovernorAttacher
+        ? editorMemoryGovernorAttacher(owner, governor)
+        : () => {},
+    resolveOwner: () => owner,
+  });
 
   if (owner !== editor || root !== 'main') return;
 

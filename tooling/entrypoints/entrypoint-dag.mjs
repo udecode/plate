@@ -432,6 +432,7 @@ export const entrypointDags = {
       outline: headless(directory('outline', [], ['plitejs/outline'])),
       search: headless(directory('search', [], ['plitejs/search'])),
       spatial: headless(directory('spatial', [], ['plitejs/spatial'])),
+      telemetry: headless(directory('telemetry', [], ['plitejs/telemetry'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       worker: headless(directory('worker', [], ['plitejs/worker'])),
       html: client(
@@ -634,6 +635,7 @@ export const entrypointDags = {
         'outline',
         'search',
         'spatial',
+        'telemetry',
         'timeline',
         'worker',
       ],
@@ -726,7 +728,7 @@ export const entrypointDags = {
   plitejs: {
     entrypoints: {
       authored: headless(directory('authored', ['root', 'diff'])),
-      calc: headless(directory('calc', [])),
+      calc: headless(directory('calc', ['telemetry'])),
       compiler: headless(directory('compiler', ['root'])),
       context: headless(directory('context', ['root'])),
       diagnostics: headless(directory('diagnostics', ['root'])),
@@ -739,11 +741,16 @@ export const entrypointDags = {
       history: headless(directory('history', ['root'])),
       hyperscript: headless(directory('hyperscript', ['root'])),
       internal: headless(file('internal/index', ['root'])),
-      pagination: headless(directory('pagination', ['root'])),
+      pagination: headless(directory('pagination', ['root', 'telemetry'])),
       'pagination/react': client(
-        file('pagination/react', ['root', 'pagination', 'react'], [], {
-          peerDependencies: ['react', 'react-dom'],
-        })
+        file(
+          'pagination/react',
+          ['root', 'pagination', 'react', 'telemetry'],
+          [],
+          {
+            peerDependencies: ['react', 'react-dom'],
+          }
+        )
       ),
       react: client(
         directory('react', ['root', 'dom', 'timeline'], [], {
@@ -765,10 +772,14 @@ export const entrypointDags = {
           peerDependencies: ['react', 'react-dom'],
         })
       ),
-      root: headless(root()),
-      'sync-wire': headless(privateDirectory('sync/wire', ['root'])),
+      root: headless(root(['telemetry'])),
+      'sync-wire': headless(
+        privateDirectory('sync/wire', ['root', 'telemetry'])
+      ),
       sync: headless(directory('sync', ['root', 'sync-wire'])),
-      'sync/local': headless(directory('sync/local', ['root', 'sync-wire'])),
+      'sync/local': headless(
+        directory('sync/local', ['root', 'sync-wire', 'telemetry'])
+      ),
       'sync/mesh': headless(
         directory('sync/mesh', [
           'root',
@@ -777,7 +788,9 @@ export const entrypointDags = {
           'sync/server',
         ])
       ),
-      'sync/server': headless(directory('sync/server', ['root', 'sync-wire'])),
+      'sync/server': headless(
+        directory('sync/server', ['root', 'sync-wire', 'telemetry'])
+      ),
       'sync/cloudflare': headless(
         directory('sync/cloudflare', [
           'root',
@@ -794,6 +807,7 @@ export const entrypointDags = {
           peerDependencies: ['react'],
         })
       ),
+      telemetry: headless(directory('telemetry', [])),
       'testing-core': headless(privateDirectory('testing/core', ['root'])),
       testing: headless(
         directory('testing', [
@@ -806,6 +820,7 @@ export const entrypointDags = {
       'testing/sim': headless(
         directory('testing/sim', [
           'root',
+          'telemetry',
           'testing-core',
           'sync-wire',
           'sync',
@@ -817,7 +832,7 @@ export const entrypointDags = {
       ),
       interchange: headless(directory('interchange', ['root'])),
       outline: headless(directory('outline', ['root'])),
-      search: headless(directory('search', ['root'])),
+      search: headless(directory('search', ['root', 'telemetry'])),
       spatial: headless(directory('spatial', ['root'])),
       template: headless(
         directory('template', ['root', 'calc', 'interchange'])
@@ -827,6 +842,7 @@ export const entrypointDags = {
       workspace: headless(
         directory('workspace', [
           'root',
+          'telemetry',
           'sync-wire',
           'diagnostics',
           'search',
@@ -836,6 +852,7 @@ export const entrypointDags = {
       'workspace/blobs': headless(
         directory('workspace/blobs', [
           'root',
+          'telemetry',
           'sync-wire',
           'sync/local',
           'workspace',
@@ -887,6 +904,7 @@ export const entrypointDags = {
         'sync/postgres',
         'sync/react',
       ],
+      telemetry: ['telemetry'],
       testing: ['hyperscript', 'testing-core', 'testing'],
       'testing-sim': ['testing/sim'],
       timeline: ['timeline'],

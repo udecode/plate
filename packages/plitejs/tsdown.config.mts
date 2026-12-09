@@ -30,6 +30,7 @@ export default defineDirectPackageConfig(
       'sync/cloudflare/index': 'src/sync/cloudflare/index.ts',
       'sync/postgres/index': 'src/sync/postgres/index.ts',
       'sync/react/index': 'src/sync/react/index.ts',
+      'telemetry/index': 'src/telemetry/index.ts',
       'testing/index': 'src/testing/index.ts',
       'testing/sim/index': 'src/testing/sim/index.ts',
       'timeline/index': 'src/timeline/index.ts',
@@ -122,6 +123,15 @@ export default defineDirectPackageConfig(
       {
         entry: 'dist/template/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/telemetry/index.js',
+        forbiddenPackages: [
+          '@opentelemetry/api',
+          'diff-match-patch-ts',
+          'react',
+          'react-dom',
+        ],
       },
       {
         entry: 'dist/testing/sim/index.js',

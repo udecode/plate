@@ -8,6 +8,10 @@ import type {
 } from '../index';
 import { ElementApi, RangeApi, TextApi } from '../index';
 import { isTextRun } from '../internal/text-run';
+import {
+  getActiveTelemetrySink,
+  TELEMETRY_WORK_COUNTER_INDEX,
+} from '../telemetry/internal';
 import type {
   CompiledSearchQuery,
   SearchMatch,
@@ -348,6 +352,15 @@ export const execQueryInRun = (
     return [];
   }
 
+  const activeSink = getActiveTelemetrySink();
+
+  if (activeSink !== null) {
+    activeSink.countWorkByIndex(
+      TELEMETRY_WORK_COUNTER_INDEX.searchBlocksScanned,
+      1
+    );
+  }
+
   const hits: RunTextMatch[] = [];
 
   if (internal.literalNeedle !== null) {
@@ -359,6 +372,13 @@ export const execQueryInRun = (
 
       hits.push({ end, start: index, text: needle });
       index = text.indexOf(needle, end);
+    }
+
+    if (activeSink !== null && hits.length > 0) {
+      activeSink.countWorkByIndex(
+        TELEMETRY_WORK_COUNTER_INDEX.searchMatchesFound,
+        hits.length
+      );
     }
 
     return hits;
@@ -405,6 +425,13 @@ export const execQueryInRun = (
 
       runner.lastIndex = start + (cp !== undefined && cp > 0xff_ff ? 2 : 1);
     }
+  }
+
+  if (activeSink !== null && hits.length > 0) {
+    activeSink.countWorkByIndex(
+      TELEMETRY_WORK_COUNTER_INDEX.searchMatchesFound,
+      hits.length
+    );
   }
 
   return hits;

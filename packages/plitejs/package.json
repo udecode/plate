@@ -167,6 +167,11 @@
       "import": "./dist/sync/react/index.js",
       "default": "./dist/sync/react/index.js"
     },
+    "./telemetry": {
+      "types": "./dist/telemetry/index.d.ts",
+      "import": "./dist/telemetry/index.js",
+      "default": "./dist/telemetry/index.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js",
@@ -239,6 +244,7 @@
     "lint:partition:search": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs search",
     "lint:partition:spatial": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs spatial",
     "lint:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs sync",
+    "lint:partition:telemetry": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs telemetry",
     "lint:partition:template": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs template",
     "lint:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing",
     "lint:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs testing-sim",
@@ -264,6 +270,7 @@
     "test:partition:search": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs search",
     "test:partition:spatial": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs spatial",
     "test:partition:sync": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs sync",
+    "test:partition:telemetry": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs telemetry",
     "test:partition:template": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs template",
     "test:partition:testing": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing",
     "test:partition:testing-sim": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs testing-sim",

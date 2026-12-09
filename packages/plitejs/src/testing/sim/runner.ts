@@ -162,9 +162,16 @@ const runTraceInternal = async <TWorld, TStep, TInitial>(
       seed: trace.seed,
     });
 
+    for (const oracle of scenario.oracles) {
+      await oracle.begin?.(world);
+    }
+
     const violations: SimViolation[] = [];
 
     for (let stepIndex = 0; stepIndex < trace.steps.length; stepIndex += 1) {
+      for (const oracle of scenario.oracles) {
+        await oracle.beforeStep?.(world, stepIndex);
+      }
       await scenario.apply(world, trace.steps[stepIndex], {
         reach,
         stepIndex,
@@ -282,11 +289,18 @@ export const runSimulation = async <TWorld, TStep, TInitial = undefined>(
         seed,
       });
 
+      for (const oracle of scenario.oracles) {
+        await oracle.begin?.(world);
+      }
+
       for (let stepIndex = 0; stepIndex < scenario.steps; stepIndex += 1) {
         const step = await scenario.generateStep(world, genRng, stepIndex);
 
         if (step === null) break;
         recordedSteps.push(step);
+        for (const oracle of scenario.oracles) {
+          await oracle.beforeStep?.(world, stepIndex);
+        }
         await scenario.apply(world, step, { reach: recordReach, stepIndex });
 
         const stepViolations = await evaluateOracles(

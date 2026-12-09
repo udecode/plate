@@ -61,6 +61,7 @@
     "../src/outline/**/*",
     "../src/search/**/*",
     "../src/spatial/**/*",
+    "../src/telemetry/**/*",
     "../src/timeline/**/*",
     "../src/worker/**/*",
     "../src/html/**/*",

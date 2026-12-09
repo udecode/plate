@@ -12,6 +12,10 @@ import {
   hashDocumentBlock,
   type HydratedDocumentBlock,
 } from '../sync/wire/skeleton';
+import {
+  getAttachedMemoryGovernor,
+  registerMemoryGovernorHost,
+} from '../telemetry/internal';
 import type {
   DocId,
   DocumentBlockSource,
@@ -22,6 +26,15 @@ import type {
 
 const DEFAULT_MAX_CACHED_BLOCKS = 512;
 const DEFAULT_LAYOUT_KEY = 'default';
+let nextSkeletonPoolSeq = 0;
+
+const estimateHydratedBlockBytes = (block: HydratedDocumentBlock): number => {
+  try {
+    return JSON.stringify(block.node).length * 2 + 128;
+  } catch {
+    return 512;
+  }
+};
 
 export type CreateDocumentSkeletonViewOptions = Readonly<{
   defaultBlockHeight?: number;
@@ -83,8 +96,13 @@ export const createDocumentSkeletonView = (
   });
   const indexById = new Map<string, number>();
 
-  // Bounded LRU map: insertion order tracks recency.
+  // Bounded recency-ordered map: insertion order tracks recency.
   const blockCache = new Map<string, HydratedDocumentBlock>();
+  const blockBytes = new Map<string, number>();
+  let totalCachedBytes = 0;
+  let activeViewportIds = new Set<string>();
+  const inFlightKnownHashCounts = new Map<string, number>();
+  let unregisterGovernorPool: (() => void) | null = null;
   const measuredHeightById = new Map<
     string,
     Readonly<{ hash: string; height: number }>
@@ -95,6 +113,50 @@ export const createDocumentSkeletonView = (
   let snapshotCache: DocumentSkeletonViewSnapshot | null = null;
   let activeRefresh: Promise<DocumentSkeleton | null> | null = null;
   let revisionEpoch = 0;
+
+  const isBlockPinned = (id: string): boolean =>
+    activeViewportIds.has(id) || (inFlightKnownHashCounts.get(id) ?? 0) > 0;
+
+  const cacheDelete = (id: string): number => {
+    if (!blockCache.delete(id)) return 0;
+    const bytes = blockBytes.get(id) ?? 0;
+
+    blockBytes.delete(id);
+    totalCachedBytes = Math.max(0, totalCachedBytes - bytes);
+
+    return bytes;
+  };
+
+  const cacheClear = (): void => {
+    blockCache.clear();
+    blockBytes.clear();
+    totalCachedBytes = 0;
+  };
+
+  const computePinnedBytes = (): number => {
+    let pinned = 0;
+
+    for (const [id, bytes] of blockBytes) {
+      if (isBlockPinned(id)) {
+        pinned += bytes;
+      }
+    }
+
+    return pinned;
+  };
+
+  const evictUnpinnedBytes = (targetBytes: number): number => {
+    if (targetBytes <= 0) return 0;
+    let freed = 0;
+
+    for (const id of [...blockCache.keys()]) {
+      if (freed >= targetBytes) break;
+      if (isBlockPinned(id)) continue;
+      freed += cacheDelete(id);
+    }
+
+    return freed;
+  };
 
   const isClosedOrRevoked = (): boolean => closed || status === 'revoked';
 
@@ -136,6 +198,7 @@ export const createDocumentSkeletonView = (
 
     if (revisionChanged) {
       revisionEpoch += 1;
+      activeViewportIds = new Set();
       ({ blockCount, schema, viewRevision } = page);
       skeletonBlocks.length = blockCount;
       skeletonBlocks.fill(undefined);
@@ -155,7 +218,7 @@ export const createDocumentSkeletonView = (
         const cached = blockCache.get(block.id);
 
         if (cached && cached.hash !== block.hash) {
-          blockCache.delete(block.id);
+          cacheDelete(block.id);
         }
         const measured = measuredHeightById.get(block.id);
 
@@ -186,7 +249,7 @@ export const createDocumentSkeletonView = (
         const meta = idx === undefined ? undefined : skeletonBlocks[idx];
 
         if (!meta || meta.hash !== cached.hash) {
-          blockCache.delete(id);
+          cacheDelete(id);
         }
       }
     }
@@ -195,14 +258,30 @@ export const createDocumentSkeletonView = (
   };
 
   const cachePut = (block: HydratedDocumentBlock): void => {
-    blockCache.delete(block.id);
-    blockCache.set(block.id, block);
-    while (blockCache.size > maxCachedBlocks) {
-      const oldest = blockCache.keys().next().value;
+    cacheDelete(block.id);
+    const bytes = estimateHydratedBlockBytes(block);
 
-      if (oldest === undefined) break;
-      blockCache.delete(oldest);
+    blockCache.set(block.id, block);
+    blockBytes.set(block.id, bytes);
+    totalCachedBytes += bytes;
+
+    let scanned = 0;
+    const limit = blockCache.size;
+
+    while (blockCache.size > maxCachedBlocks && scanned < limit) {
+      scanned += 1;
+      let evicted = false;
+
+      for (const candidateId of blockCache.keys()) {
+        if (isBlockPinned(candidateId)) continue;
+        cacheDelete(candidateId);
+        evicted = true;
+        break;
+      }
+      if (!evicted) break;
     }
+
+    getAttachedMemoryGovernor(view)?.markDirty();
   };
 
   const notify = (): void => {
@@ -533,7 +612,11 @@ export const createDocumentSkeletonView = (
     });
   };
 
-  return Object.freeze({
+  const view: DocumentSkeletonView &
+    Readonly<{
+      markInvalidated: () => void;
+      markRevoked: () => void;
+    }> = Object.freeze({
     blocks: (
       query: DocumentBlockQuery,
       callOptions?: Readonly<{ signal?: AbortSignal }>
@@ -542,8 +625,12 @@ export const createDocumentSkeletonView = (
       if (closed) return;
       closed = true;
       status = 'closed';
-      blockCache.clear();
+      activeViewportIds = new Set();
+      inFlightKnownHashCounts.clear();
+      cacheClear();
       measuredHeightById.clear();
+      unregisterGovernorPool?.();
+      unregisterGovernorPool = null;
       notify();
       listeners.clear();
       options.onClose?.();
@@ -565,6 +652,13 @@ export const createDocumentSkeletonView = (
         endY,
         viewportOptions?.overscanBlocks ?? 4
       );
+      const nextPinned = new Set<string>();
+
+      for (const meta of vp.skeletonBlocks) {
+        nextPinned.add(meta.id);
+      }
+      // Establish new viewport pins before admitting new blocks so fresh viewport blocks never evict prematurely.
+      activeViewportIds = nextPinned;
 
       if (blockCount === 0 || vp.endIndex < vp.startIndex) {
         return Object.freeze({
@@ -579,16 +673,35 @@ export const createDocumentSkeletonView = (
         end: vp.endIndex + 1,
         start: vp.startIndex,
       };
+      const pinnedIds = [...nextPinned];
 
-      return hydrateFromSources(
-        {
-          ...(viewportOptions?.maxBytes === undefined
-            ? {}
-            : { maxBytes: viewportOptions.maxBytes }),
-          range,
-        },
-        viewportOptions?.signal
-      );
+      for (const id of pinnedIds) {
+        inFlightKnownHashCounts.set(
+          id,
+          (inFlightKnownHashCounts.get(id) ?? 0) + 1
+        );
+      }
+      try {
+        return await hydrateFromSources(
+          {
+            ...(viewportOptions?.maxBytes === undefined
+              ? {}
+              : { maxBytes: viewportOptions.maxBytes }),
+            range,
+          },
+          viewportOptions?.signal
+        );
+      } finally {
+        for (const id of pinnedIds) {
+          const nextCount = (inFlightKnownHashCounts.get(id) ?? 1) - 1;
+
+          if (nextCount <= 0) {
+            inFlightKnownHashCounts.delete(id);
+          } else {
+            inFlightKnownHashCounts.set(id, nextCount);
+          }
+        }
+      }
     },
     loadMore: async (
       limit = pageLimit,
@@ -609,7 +722,8 @@ export const createDocumentSkeletonView = (
       if (isClosedOrRevoked() || revisionEpoch !== startEpoch) return null;
       if (!page) {
         status = 'revoked';
-        blockCache.clear();
+        activeViewportIds = new Set();
+        cacheClear();
         measuredHeightById.clear();
         notify();
 
@@ -624,16 +738,19 @@ export const createDocumentSkeletonView = (
       if (closed || status === 'revoked') return;
       revisionEpoch += 1;
       status = 'stale';
+      activeViewportIds = new Set();
       // Evict cached blocks immediately so narrowed-lens invalidations never keep
       // removed blocks readable through getCachedBlock() before refresh().
-      blockCache.clear();
+      cacheClear();
       notify();
     },
     markRevoked: () => {
       if (closed) return;
       revisionEpoch += 1;
       status = 'revoked';
-      blockCache.clear();
+      activeViewportIds = new Set();
+      inFlightKnownHashCounts.clear();
+      cacheClear();
       measuredHeightById.clear();
       skeletonBlocks.length = 0;
       indexById.clear();
@@ -699,4 +816,29 @@ export const createDocumentSkeletonView = (
     },
     visibleRange,
   });
+
+  registerMemoryGovernorHost(view, {
+    attach: (governor) => {
+      nextSkeletonPoolSeq += 1;
+      const poolId = `skeleton-view:${docId}:${nextSkeletonPoolSeq}`;
+      const unregister = governor.registerPool({
+        evictBytes: (targetBytes) => evictUnpinnedBytes(targetBytes),
+        id: poolId,
+        pinnedBytes: () => computePinnedBytes(),
+        tier: 1,
+        usedBytes: () => totalCachedBytes,
+      });
+
+      unregisterGovernorPool = unregister;
+
+      return () => {
+        unregister();
+        if (unregisterGovernorPool === unregister) {
+          unregisterGovernorPool = null;
+        }
+      };
+    },
+  });
+
+  return view;
 };

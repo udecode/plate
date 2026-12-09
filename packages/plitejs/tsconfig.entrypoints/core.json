@@ -33,6 +33,7 @@
     "../src/sync/cloudflare/**/*",
     "../src/sync/postgres/**/*",
     "../src/sync/react/**/*",
+    "../src/telemetry/**/*",
     "../src/testing/core/**/*",
     "../src/testing/**/*",
     "../src/testing/sim/**/*",
@@ -55,5 +56,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/compiler/**/*", "../src/internal/index.*", "../src/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./telemetry.json"
+    }
+  ]
 }

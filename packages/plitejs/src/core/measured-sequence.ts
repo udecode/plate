@@ -1,5 +1,9 @@
 import { getDefined } from '../internal/get-defined';
-import { coreWork as work } from './work';
+import {
+  countAllocatedNodes,
+  countCopiedSlots,
+  countWalkedSlots,
+} from './work';
 
 /** An item whose `length` the sequence sums, such as a node's token length. */
 export type Measured = { readonly length: number };
@@ -75,8 +79,8 @@ const leaf = <T extends Measured>(
     slots.push(item);
     ends.push(total);
   }
-  work.allocatedNodes += 1;
-  work.copiedSlots += 2 * width;
+  countAllocatedNodes(1);
+  countCopiedSlots(2 * width);
 
   return { ends, items: slots, size: items.length };
 };
@@ -99,8 +103,8 @@ const branch = <T>(children: ReadonlyArray<SequenceNode<T>>): Branch<T> => {
     counts.push(count);
     ends.push(total);
   }
-  work.allocatedNodes += 1;
-  work.copiedSlots += 3 * WIDTH;
+  countAllocatedNodes(1);
+  countCopiedSlots(3 * WIDTH);
 
   return { children: slots, counts, ends, size: children.length };
 };
@@ -113,13 +117,13 @@ const used = <V>(values: ReadonlyArray<V | undefined>, size: number): V[] => {
   }
   // Count WIDTH, the padded size of the node built from these values, so a
   // key's count follows its path and not how full that path's nodes are.
-  work.copiedSlots += WIDTH;
+  countCopiedSlots(WIDTH);
 
   return result;
 };
 
 const copied = <V>(slots: readonly V[]): V[] => {
-  work.copiedSlots += slots.length;
+  countCopiedSlots(slots.length);
 
   return slots.slice();
 };
@@ -147,7 +151,7 @@ const runs = <V>(values: readonly V[]): V[][] => {
     result.push(values.slice(from, to));
     from = to;
   }
-  work.copiedSlots += count * WIDTH;
+  countCopiedSlots(count * WIDTH);
 
   return result;
 };
@@ -210,7 +214,7 @@ const spliceNode = <T extends Measured>(
     const items = used(node.items, node.size);
 
     items.splice(index, deleteCount, ...inserted);
-    work.copiedSlots += inserted.length;
+    countCopiedSlots(inserted.length);
 
     return items.length === 0 ? [] : leavesOf(items);
   }
@@ -517,7 +521,7 @@ export class MeasuredSequence<T extends Measured> {
       throw new RangeError(`Invalid sequence index ${index}.`);
     }
     const replace = (node: SequenceNode<T>, local: number): SequenceNode<T> => {
-      work.allocatedNodes += 1;
+      countAllocatedNodes(1);
       if (!isBranch(node)) {
         const items = copied(node.items);
 
@@ -642,7 +646,7 @@ export class MeasuredSequence<T extends Measured> {
         for (let local = skip; local < node.size; local += 1) {
           const item = getDefined(node.items[local]);
 
-          work.walkedSlots += 1;
+          countWalkedSlots(1);
           if (visit(item, index, start) === false) return false;
           index += 1;
           start += item.length;
@@ -683,7 +687,7 @@ export class MeasuredSequence<T extends Measured> {
     };
 
     collect(this.root);
-    work.copiedSlots += result.length;
+    countCopiedSlots(result.length);
 
     return result;
   }
@@ -698,7 +702,7 @@ export class MeasuredSequence<T extends Measured> {
         return index + 1 < to;
       });
     }
-    work.copiedSlots += items.length;
+    countCopiedSlots(items.length);
 
     return items;
   }

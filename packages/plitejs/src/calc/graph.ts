@@ -1,3 +1,9 @@
+import {
+  getAttachedTelemetrySink,
+  registerTelemetryHost,
+  runTelemetrySyncSpan,
+} from '../telemetry/internal';
+import { TelemetryOp } from '../telemetry/types';
 import { type CalcFlushHost, runGraphFlush } from './flush';
 import {
   calcFieldSetKey,
@@ -787,24 +793,29 @@ export const createCalcGraph = <TValue, TLabel = unknown>(
     return true;
   };
 
-  const invalidate = (rawRef: CalcNodeRef): void => {
-    const ref = normalizeNodeRef(rawRef);
-    const key = calcNodeKey(ref);
+  const invalidate = (rawRef: CalcNodeRef): void =>
+    runTelemetrySyncSpan(
+      getAttachedTelemetrySink(graph),
+      TelemetryOp.CalcInvalidate,
+      () => {
+        const ref = normalizeNodeRef(rawRef);
+        const key = calcNodeKey(ref);
 
-    currentRevision += 1;
-    if (formulas.has(key)) {
-      markNodeDirty(key, 'dirty');
-    } else {
-      inputChangedRevision.set(key, currentRevision);
-    }
-    if (ref.kind === 'cell') {
-      notifyCellChange(ref, key, true);
-    } else if (ref.kind === 'field') {
-      notifyFieldSetChange(ref, key, true);
-    }
-    propagateDownstream([key]);
-    pendingDirty = true;
-  };
+        currentRevision += 1;
+        if (formulas.has(key)) {
+          markNodeDirty(key, 'dirty');
+        } else {
+          inputChangedRevision.set(key, currentRevision);
+        }
+        if (ref.kind === 'cell') {
+          notifyCellChange(ref, key, true);
+        } else if (ref.kind === 'field') {
+          notifyFieldSetChange(ref, key, true);
+        }
+        propagateDownstream([key]);
+        pendingDirty = true;
+      }
+    );
 
   const clearDoc = (docId: string): void => {
     const keys = docOwnedKeys.get(docId);
@@ -850,13 +861,18 @@ export const createCalcGraph = <TValue, TLabel = unknown>(
     }
   };
 
-  const flush = (): CalcFlushResult => {
-    const hadWork =
-      pendingDirty || dirtyQueue.size > 0 || sensitivity.isDirty();
-    const base = runGraphFlush(flushHost);
+  const flush = (): CalcFlushResult =>
+    runTelemetrySyncSpan(
+      getAttachedTelemetrySink(graph),
+      TelemetryOp.CalcFlush,
+      () => {
+        const hadWork =
+          pendingDirty || dirtyQueue.size > 0 || sensitivity.isDirty();
+        const base = runGraphFlush(flushHost);
 
-    return sensitivity.finishFlush(base, hadWork, listeners);
-  };
+        return sensitivity.finishFlush(base, hadWork, listeners);
+      }
+    );
 
   const get = (rawRef: CalcNodeRef): TValue | undefined => {
     if (
@@ -944,7 +960,7 @@ export const createCalcGraph = <TValue, TLabel = unknown>(
     };
   };
 
-  return Object.freeze({
+  const graph: CalcGraph<TValue, TLabel> = Object.freeze({
     batch,
     clear,
     clearDoc,
@@ -963,4 +979,8 @@ export const createCalcGraph = <TValue, TLabel = unknown>(
     setInputSensitivity,
     subscribe,
   });
+
+  registerTelemetryHost(graph);
+
+  return graph;
 };
