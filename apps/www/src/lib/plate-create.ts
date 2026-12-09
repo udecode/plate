@@ -22,25 +22,45 @@ import {
 
 export const PLATE_CREATE_EDITORS = [
   {
-    name: 'editor-ai',
-    title: 'AI editor',
-    description: 'Full editor with AI, comments, and collaboration.',
+    name: 'editor-markdown',
+    title: 'Markdown editor',
+    description:
+      'Lossless CommonMark and GFM editor with a Rich/Source toggle.',
+  },
+  {
+    name: 'editor-prompt',
+    title: 'Prompt editor',
+    description:
+      'AI chat and agent composer with @ context, / commands, and queue.',
+  },
+  {
+    name: 'editor-comment',
+    title: 'Comment editor',
+    description:
+      'Compact comment box with @mentions, :emoji:, links, and attachments.',
   },
   {
     name: 'editor-basic',
     title: 'Basic editor',
-    description: 'A focused rich-text editor with the core toolbars.',
+    description: 'Classic fixed-toolbar rich-text field inside a shadcn card.',
   },
   {
-    name: 'editor-select',
-    title: 'Select editor',
-    description: 'A compact editor for forms and structured input.',
+    name: 'editor-paged',
+    title: 'Paged editor',
+    description:
+      'Paginated document editor with ruler, headers, footers, and export.',
+  },
+  {
+    name: 'editor-ai',
+    title: 'AI editor',
+    description:
+      'Full block editor with AI, Copilot, comments, and suggestions.',
   },
 ] as const;
 
 export type PlateCreateEditor = (typeof PLATE_CREATE_EDITORS)[number]['name'];
 
-export const PLATE_DEFAULT_CREATE_EDITOR: PlateCreateEditor = 'editor-ai';
+export const PLATE_DEFAULT_CREATE_EDITOR: PlateCreateEditor = 'editor-markdown';
 
 export const PLATE_CREATE_VIEWS = ['sink', 'editor'] as const;
 

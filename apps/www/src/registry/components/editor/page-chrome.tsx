@@ -94,7 +94,6 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -878,27 +877,34 @@ function PageNumbersDialogBody({ onClose }: { onClose: () => void }) {
       <div className="space-y-4 py-1">
         <div className="space-y-1.5">
           <Label className="text-xs font-medium">Position</Label>
-          <ToggleGroup
+          <div
             aria-label="Page number position"
-            className="w-full"
-            disabled={readOnly}
-            size="sm"
-            type="single"
-            value={position}
-            variant="outline"
-            onValueChange={(value) => {
-              if (value === 'header' || value === 'footer') {
-                setPosition(value);
-              }
-            }}
+            className="grid w-full grid-cols-2 gap-1 rounded-md border bg-muted/40 p-0.5"
+            role="group"
           >
-            <ToggleGroupItem className="flex-1" value="header">
+            <Button
+              aria-pressed={position === 'header'}
+              className="h-7"
+              disabled={readOnly}
+              size="sm"
+              type="button"
+              variant={position === 'header' ? 'secondary' : 'ghost'}
+              onClick={() => setPosition('header')}
+            >
               Header
-            </ToggleGroupItem>
-            <ToggleGroupItem className="flex-1" value="footer">
+            </Button>
+            <Button
+              aria-pressed={position === 'footer'}
+              className="h-7"
+              disabled={readOnly}
+              size="sm"
+              type="button"
+              variant={position === 'footer' ? 'secondary' : 'ghost'}
+              onClick={() => setPosition('footer')}
+            >
               Footer
-            </ToggleGroupItem>
-          </ToggleGroup>
+            </Button>
+          </div>
         </div>
         <Row label="Show on first page">
           <Switch
@@ -1198,25 +1204,38 @@ export function PageSetupPopover({ className }: { className?: string }) {
         className="w-80 max-w-[calc(100vw-1rem)] space-y-3"
         data-slot="page-chrome-setup"
       >
-        <ToggleGroup
-          className="w-full"
-          size="sm"
-          type="single"
-          value={paged ? 'paged' : 'pageless'}
-          variant="outline"
-          onValueChange={(value) => {
-            if (!value) return;
-            setActive(null);
-            editor.plugin(PaginationPlugin).api.setEnabled(value === 'paged');
-          }}
+        <div
+          aria-label="Page mode"
+          className="grid w-full grid-cols-2 gap-1 rounded-md border bg-muted/40 p-0.5"
+          role="group"
         >
-          <ToggleGroupItem className="flex-1" value="paged">
+          <Button
+            aria-pressed={paged}
+            className="h-7"
+            size="sm"
+            type="button"
+            variant={paged ? 'secondary' : 'ghost'}
+            onClick={() => {
+              setActive(null);
+              editor.plugin(PaginationPlugin).api.setEnabled(true);
+            }}
+          >
             <FileTextIcon /> Paged
-          </ToggleGroupItem>
-          <ToggleGroupItem className="flex-1" value="pageless">
+          </Button>
+          <Button
+            aria-pressed={!paged}
+            className="h-7"
+            size="sm"
+            type="button"
+            variant={!paged ? 'secondary' : 'ghost'}
+            onClick={() => {
+              setActive(null);
+              editor.plugin(PaginationPlugin).api.setEnabled(false);
+            }}
+          >
             <ScrollTextIcon /> Pageless
-          </ToggleGroupItem>
-        </ToggleGroup>
+          </Button>
+        </div>
         {paged ? (
           <>
             <Row label="Paper">

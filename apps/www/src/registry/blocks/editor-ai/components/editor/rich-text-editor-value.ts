@@ -73,7 +73,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           authored: [
             {
               at: 1_789_665_010_655,
-              author: 'alice',
+              author: 'user',
               change: 'f4806c71-18e2-4960-849a-ed5082faa286',
               kind: 'insert',
             },
@@ -83,7 +83,7 @@ export const richTextEditorValue: EditorDocumentValue = {
               authored: [
                 {
                   at: 1_789_665_010_655,
-                  author: 'alice',
+                  author: 'user',
                   change: 'f4806c71-18e2-4960-849a-ed5082faa286',
                   kind: 'insert',
                 },
@@ -96,7 +96,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           authored: [
             {
               at: 1_789_665_010_655,
-              author: 'alice',
+              author: 'user',
               change: 'f4806c71-18e2-4960-849a-ed5082faa286',
               kind: 'insert',
             },
@@ -110,7 +110,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           authored: [
             {
               at: 1_789_665_010_637,
-              author: 'bob',
+              author: 'ai',
               change: '8018c3eb-6289-48aa-8c7e-0fe0102adabe',
               kind: 'delete',
             },
@@ -137,7 +137,7 @@ export const richTextEditorValue: EditorDocumentValue = {
           authored: [
             {
               at: 1_789_665_010_644,
-              author: 'charlie',
+              author: 'user',
               change: 'f7c3addd-a09c-4fb8-bbfa-ecdac71de758',
               kind: 'insert',
             },
@@ -457,8 +457,8 @@ export const richTextEditorValue: EditorDocumentValue = {
           text: ' users like ',
         },
         {
-          label: 'Alice',
-          ref: 'alice',
+          label: 'Engineering',
+          ref: 'engineering',
           type: 'mention',
           id: 'fill.30',
           children: [
@@ -1059,20 +1059,20 @@ export const richTextEditorComments: SavedComments = {
       id: 'discussion1',
       createdAt: '2026-09-14T18:18:51.315Z',
       excerpt: 'comments',
-      userId: 'charlie',
+      userId: 'user',
       target: {
         type: 'range',
       },
       messages: [
         {
           id: 'discussion1-comment',
-          userId: 'charlie',
+          userId: 'user',
           createdAt: '2026-09-14T18:18:51.315Z',
           body: [
             {
               children: [
                 {
-                  text: 'Comments are a great way to provide feedback and discuss changes.',
+                  text: 'Comments anchor directly to document text ranges and stay synced across edits.',
                 },
               ],
               type: 'paragraph',
@@ -1081,13 +1081,13 @@ export const richTextEditorComments: SavedComments = {
         },
         {
           id: 'discussion1-reply',
-          userId: 'bob',
+          userId: 'ai',
           createdAt: '2026-09-14T18:20:51.315Z',
           body: [
             {
               children: [
                 {
-                  text: 'Agreed! The link to the docs makes it easy to learn more.',
+                  text: 'Connect UserDirectoryProvider to your auth layer to map real user profiles and avatars.',
                 },
               ],
               type: 'paragraph',
@@ -1101,7 +1101,7 @@ export const richTextEditorComments: SavedComments = {
       id: 'discussion2',
       createdAt: '2026-09-14T18:23:51.315Z',
       excerpt: 'overlapping',
-      userId: 'bob',
+      userId: 'ai',
       target: {
         id: 'f7c3addd-a09c-4fb8-bbfa-ecdac71de758',
         type: 'change',
@@ -1109,13 +1109,13 @@ export const richTextEditorComments: SavedComments = {
       messages: [
         {
           id: 'discussion2-comment',
-          userId: 'bob',
+          userId: 'ai',
           createdAt: '2026-09-14T18:23:51.315Z',
           body: [
             {
               children: [
                 {
-                  text: 'Nice demonstration of overlapping annotations with both comments and suggestions!',
+                  text: 'Tracked suggestions and inline comments can overlap on the same text span.',
                 },
               ],
               type: 'paragraph',
@@ -1124,13 +1124,13 @@ export const richTextEditorComments: SavedComments = {
         },
         {
           id: 'discussion2-reply',
-          userId: 'charlie',
+          userId: 'user',
           createdAt: '2026-09-14T18:25:51.315Z',
           body: [
             {
               children: [
                 {
-                  text: 'This helps users understand how powerful the editor can be.',
+                  text: 'Accept or reject changes inline without losing discussion history.',
                 },
               ],
               type: 'paragraph',

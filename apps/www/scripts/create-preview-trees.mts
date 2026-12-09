@@ -308,7 +308,7 @@ async function listFiles(dir: string): Promise<string[]> {
   return nested.flat();
 }
 
-const SINK_EXTRA_ITEMS = ['board', 'ink', 'lint'] as const;
+const SINK_EXTRA_ITEMS = ['board', 'ink', 'lint', 'select-editor'] as const;
 
 function createSinkPageSource(base: PlateRegistryBase) {
   return `'use client';
@@ -500,7 +500,7 @@ const SINK_KIT: CreateSinkKit = {
       ...MediaKit,
     ]),
   loadSelectEditor: () =>
-    import('./editor-select/components/editor/select-editor').then(
+    import('./sink/components/editor/select-editor').then(
       ({ SelectEditor }) => SelectEditor
     ),
   MarkToolbarButton,

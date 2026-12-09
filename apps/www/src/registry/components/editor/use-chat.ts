@@ -69,7 +69,6 @@ export {
 export const aiUser: UserProfile = {
   id: 'ai',
   name: 'AI',
-  avatarUrl: 'https://api.dicebear.com/9.x/bottts/svg?seed=ai',
 };
 
 type BlockRef = { markdown: string; ref: string };

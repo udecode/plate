@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-six-free-editor-starters",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-six-free-editor-starters.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Ship 6 free MIT editor starters in /create and registry: editor-markdown (new default), editor-prompt, editor-comment, upgraded editor-basic, editor-paged, and clutter-free editor-ai with Copilot.",
+  "targets": [
+    {
+      "name": "editor-markdown",
+      "files": [
+        "apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx",
+        "apps/www/src/registry/blocks/editor-markdown/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-comment",
+      "files": [
+        "apps/www/src/registry/blocks/editor-comment/components/editor/comment-editor.tsx",
+        "apps/www/src/registry/blocks/editor-comment/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-basic",
+      "files": [
+        "apps/www/src/registry/blocks/editor-basic/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-basic/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-paged",
+      "files": [
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-paged/components/editor/paged-editor.tsx",
+        "apps/www/src/registry/blocks/editor-paged/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-ai",
+      "files": [
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-ai/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "use-chat",
+      "files": ["apps/www/src/registry/components/editor/use-chat.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-api",
+      "files": ["apps/www/src/registry/app/api/ai/command/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot-api",
+      "files": ["apps/www/src/registry/app/api/ai/copilot/route.ts"],
+      "definitionFiles": ["apps/www/src/registry/registry-components.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-editor-markdown-ship-6-free-mit-5f943df0",
+      "kind": "new",
+      "summary": "Ship 6 free MIT editor starters in /create and registry: editor-markdown (new default), editor-prompt, editor-comment, upgraded editor-basic, editor-paged, and clutter-free editor-ai with Copilot.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "editor-markdown",
+        "editor-prompt",
+        "editor-comment",
+        "editor-basic",
+        "editor-paged",
+        "editor-ai",
+        "page-chrome",
+        "use-chat",
+        "ai-api",
+        "copilot-api"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-six-free-editor-starters",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

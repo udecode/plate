@@ -3,6 +3,7 @@
 import { CommentsPlugin } from 'platejs/comments/react';
 import { EditorRoot, useCreateEditor } from 'platejs/react';
 
+import { CopilotKit } from '@/registry/components/editor/copilot';
 import { DiscussionKit } from '@/registry/components/editor/discussion';
 import {
   Editor,
@@ -13,36 +14,36 @@ import { EditorKit } from '@/registry/components/editor/plugins';
 import { SettingsDialog } from '@/registry/components/editor/settings-dialog';
 import { TooltipProvider } from '@/registry/components/editor/tooltip';
 import { aiUser } from '@/registry/components/editor/use-chat';
-import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+import {
+  UserDirectoryProvider,
+  type UserProfile,
+} from '@/registry/components/editor/user-directory';
 
 import {
   richTextEditorComments,
   richTextEditorValue,
 } from './rich-text-editor-value';
 
-const RICH_TEXT_EDITOR_USERS = {
+const DEFAULT_USERS: Readonly<Record<string, UserProfile>> = {
   [aiUser.id]: aiUser,
-  alice: {
-    id: 'alice',
-    name: 'Alice',
-    avatarUrl: 'https://api.dicebear.com/9.x/glass/svg?seed=alice6',
-  },
-  bob: {
-    id: 'bob',
-    name: 'Bob',
-    avatarUrl: 'https://api.dicebear.com/9.x/glass/svg?seed=bob4',
-  },
-  charlie: {
-    id: 'charlie',
-    name: 'Charlie',
-    avatarUrl: 'https://api.dicebear.com/9.x/glass/svg?seed=charlie2',
+  user: {
+    id: 'user',
+    name: 'You',
   },
 };
 
-export function RichTextEditor() {
+export function RichTextEditor({
+  initialUsers = DEFAULT_USERS,
+  userId = 'user',
+}: {
+  initialUsers?: Readonly<Record<string, UserProfile>>;
+  userId?: string;
+} = {}) {
   const editor = useCreateEditor({
+    initialValue: richTextEditorValue,
     plugins: [
       ...EditorKit,
+      ...CopilotKit,
       ...DiscussionKit,
       CommentsPlugin.configure({
         initialState: {
@@ -50,13 +51,12 @@ export function RichTextEditor() {
         },
       }),
     ],
-    userId: 'alice',
-    initialValue: richTextEditorValue,
+    userId,
   });
 
   return (
     <TooltipProvider>
-      <UserDirectoryProvider initialUsers={RICH_TEXT_EDITOR_USERS}>
+      <UserDirectoryProvider initialUsers={initialUsers}>
         <EditorRoot editor={editor} authored={{ intent: 'edit' }}>
           <EditorFrame>
             <EditorContainer>

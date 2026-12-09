@@ -4,7 +4,7 @@ import { registryFeatures } from './registry-features';
 
 const registryApi: Registry['items'] = [
   {
-    dependencies: ['@ai-sdk/gateway@4', 'ai@7'],
+    dependencies: ['@ai-sdk/gateway@4', 'ai@7', 'zod@4'],
     files: [
       {
         path: 'app/api/ai/command/route.ts',
@@ -17,7 +17,7 @@ const registryApi: Registry['items'] = [
     type: 'registry:file',
   },
   {
-    dependencies: ['@ai-sdk/gateway@4', 'ai@7'],
+    dependencies: ['@ai-sdk/gateway@4', 'ai@7', 'zod@4'],
     files: [
       {
         path: 'app/api/ai/copilot/route.ts',

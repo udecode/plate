@@ -3,6 +3,79 @@ import type { Registry } from 'shadcn/schema';
 export const registryBlocks: Registry['items'] = [
   {
     categories: ['Editors'],
+    description: 'A lossless CommonMark + GFM Markdown editor',
+    files: [
+      {
+        path: 'blocks/editor-markdown/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-markdown/components/editor/markdown-editor.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-markdown',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
+    description: 'An AI chat and agent prompt composer',
+    files: [
+      {
+        path: 'blocks/editor-prompt/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-prompt/components/editor/prompt-composer.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-prompt',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
+    description: 'A compact comment box with mentions, emoji, and attachments',
+    files: [
+      {
+        path: 'blocks/editor-comment/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-comment/components/editor/comment-editor.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-comment',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
+    description:
+      'A paginated document editor with ruler, headers, footers, and export',
+    files: [
+      {
+        path: 'blocks/editor-paged/page.tsx',
+        target: 'app/editor/page.tsx',
+        type: 'registry:page',
+      },
+      {
+        path: 'blocks/editor-paged/components/editor/paged-editor.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'blocks/editor-paged/components/editor/paged-editor-value.ts',
+        type: 'registry:component',
+      },
+    ],
+    name: 'editor-paged',
+    type: 'registry:block',
+  },
+  {
+    categories: ['Editors'],
     description: 'An AI editor',
     files: [
       {
