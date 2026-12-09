@@ -569,7 +569,8 @@ export const createControllerRunner = (ctx: DiagnosticsControllerContext) => {
       return;
     }
 
-    const hasDocChange = commit.changed.hasAny('document');
+    const hasDocChange =
+      commit.changed.hasAny('document') || commit.changed.hasAny('records');
     const touchedRoot =
       ctx.targetRoot !== undefined
         ? commit.changed.has('document', ctx.targetRoot) ||

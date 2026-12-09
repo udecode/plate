@@ -371,17 +371,28 @@ export function WorkspaceQueryPalette({
           data-slot="workspace-query-aggregates"
         >
           {aggregate.groups.map((group) => {
-            const key = labelOf(group.groupKey);
+            const label =
+              group.groupKeys.length === 0
+                ? 'Total'
+                : group.groupKeys
+                    .map((value, idx) =>
+                      (group.groupingMask & (1 << idx)) !== 0
+                        ? 'All'
+                        : (group.missingMask & (1 << idx)) !== 0
+                          ? '–'
+                          : labelOf(value)
+                    )
+                    .join(' / ');
             return (
-              <div className="min-w-0 px-2.5 py-1.5" key={key}>
+              <div className="min-w-0 px-2.5 py-1.5" key={group.key}>
                 <dt className="flex items-center gap-1.5 text-muted-foreground">
                   <span
                     className={cn(
                       'size-1.5 shrink-0 rounded-full',
-                      STATUS_TONES[key] ?? 'bg-muted-foreground'
+                      STATUS_TONES[label] ?? 'bg-muted-foreground'
                     )}
                   />
-                  <span className="truncate">{key}</span>
+                  <span className="truncate">{label}</span>
                 </dt>
                 <dd className="flex items-baseline gap-1.5 font-medium tabular-nums">
                   <span>{group.count}</span>

@@ -16,6 +16,7 @@ import {
 import {
   type Descendant,
   type Editor,
+  type EditorCommit,
   type Element,
   ElementApi,
   type NodeKey,
@@ -291,7 +292,10 @@ const attachWorkspaceDocAnalyzers = (
     });
   };
 
-  const runDocAnalyzers = (dirtyBlockKeys: readonly NodeKey[]) => {
+  const runDocAnalyzers = (
+    dirtyBlockKeys: readonly NodeKey[],
+    changed?: EditorCommit['changed']
+  ) => {
     if (!isLeaseValid()) return;
     const docAnalyzers = analyzers.filter(
       (a): a is Extract<DiagnosticAnalyzer, { scope: 'document' }> =>
@@ -313,6 +317,7 @@ const attachWorkspaceDocAnalyzers = (
       if (!producer?.isActive()) continue;
 
       const result = analyzer.check({
+        ...(changed !== undefined ? { changed } : {}),
         dirtyBlockKeys,
         docId,
         editor,
@@ -385,11 +390,14 @@ const attachWorkspaceDocAnalyzers = (
       return;
     }
 
-    if (!commit.changed.hasAny('document')) return;
+    const hasDocChange = commit.changed.hasAny('document');
+    const hasRecordChange = commit.changed.hasAny('records');
+
+    if (!hasDocChange && !hasRecordChange) return;
 
     const dirtyKeys: NodeKey[] = [];
-    const topRanges = commit.changed.topLevelRanges();
-    const children = editor.read.children();
+    const topRanges = hasDocChange ? commit.changed.topLevelRanges() : [];
+    const children = hasDocChange ? editor.read.children() : [];
 
     const visit = (node: Descendant, path: Path) => {
       if (!ElementApi.isElement(node)) return;
@@ -421,7 +429,7 @@ const attachWorkspaceDocAnalyzers = (
           visit(children[i], [i]);
         }
       }
-      runDocAnalyzers(dirtyKeys);
+      runDocAnalyzers(dirtyKeys, commit.changed);
     });
   });
 

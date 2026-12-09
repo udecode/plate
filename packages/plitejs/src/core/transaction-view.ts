@@ -2328,6 +2328,9 @@ export const getUpdateView = <
         ids: (set) => runActive(() => readApi.ids(set)),
         ordered: (set: string | RecordSetHandle) =>
           runActive(() => readApi.ordered(set as string)),
+        referencing: (targetSet, targetId, options) =>
+          runActive(() => readApi.referencing(targetSet, targetId, options)),
+        violations: (filter) => runActive(() => readApi.violations(filter)),
         patch: (
           set: string | RecordSetHandle,
           id: string,

@@ -5,6 +5,7 @@ import type { ShapeFilter } from '../types';
 import { WorkspaceQueryError } from './errors';
 import { tryCanonicalizeFilterJson } from './extract';
 import { parseFtsQuery } from './fts-text';
+import { resolveGroupingMasks } from './ivm/aggregate';
 import {
   encodeJson1Path,
   isTrustedNormalizedGeneratedColumn,
@@ -1894,6 +1895,14 @@ export const decodeQueryCursor = (
   return values as readonly SqliteValue[];
 };
 
+const RESERVED_AGGREGATE_ALIASES = new Set([
+  'count',
+  'groupkeys',
+  'groupingmask',
+  'key',
+  'missingmask',
+]);
+
 export const validateAggregateSpec = (spec: RecordAggregateSpec): void => {
   if (!Array.isArray(spec.aggregates) || spec.aggregates.length === 0) {
     throw new WorkspaceQueryError(
@@ -1915,7 +1924,7 @@ export const validateAggregateSpec = (spec: RecordAggregateSpec): void => {
     }
     const lower = metric.as.toLowerCase();
 
-    if (seenAliases.has(lower) || lower === 'count' || lower === 'groupkey') {
+    if (seenAliases.has(lower) || RESERVED_AGGREGATE_ALIASES.has(lower)) {
       throw new WorkspaceQueryError(
         'invalid-query',
         `Duplicate or reserved aggregate alias "${metric.as}".`
@@ -1947,7 +1956,20 @@ export const validateAggregateSpec = (spec: RecordAggregateSpec): void => {
     }
   }
 
+  let groupBy: readonly string[] = [];
+
   if (spec.groupBy !== undefined) {
-    validateRecordFieldPath(spec.groupBy);
+    if (!Array.isArray(spec.groupBy)) {
+      throw new WorkspaceQueryError(
+        'invalid-query',
+        'aggregateRecords groupBy must be an array of field paths.'
+      );
+    }
+    for (const field of spec.groupBy) {
+      validateRecordFieldPath(field);
+    }
+    ({ groupBy } = spec);
   }
+
+  resolveGroupingMasks(groupBy, spec.grouping);
 };

@@ -204,7 +204,11 @@ const matchesDecorationOptions = <TWidget>(
 
   if (options.root !== undefined) {
     const diagRoot =
-      diag.target.kind === 'quote' ? diag.target.anchor.root : diag.target.root;
+      diag.target.kind === 'record'
+        ? undefined
+        : diag.target.kind === 'quote'
+          ? diag.target.anchor.root
+          : diag.target.root;
 
     if (diagRoot !== options.root) return false;
   }

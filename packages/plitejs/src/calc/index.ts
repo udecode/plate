@@ -4,6 +4,7 @@ export {
   connectWorkspaceQueryCalc,
 } from './bridges';
 export { createCalcGraph } from './graph';
+export { computeCriticalPath } from './schedule';
 export { analyzeCalcDependencies } from './tarjan';
 export { calcNodeKey } from './keys';
 export {
@@ -43,4 +44,10 @@ export {
   type ConnectEditorCalcOptions,
   type ConnectWorkspaceCalcOptions,
   type ConnectWorkspaceQueryCalcOptions,
+  type CriticalPathOptions,
+  type CriticalPathResult,
+  type ScheduleDependency,
+  type ScheduleDependencyType,
+  type ScheduledTask,
+  type ScheduleTaskInput,
 } from './types';

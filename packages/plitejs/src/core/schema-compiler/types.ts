@@ -17,6 +17,7 @@ import type {
   SchemaPropertyExpandPolicy,
   SchemaPropertyLandingPolicy,
   SchemaRecordFieldAcl,
+  SchemaRecordForeignKeyOnDelete,
   SchemaRecordScope,
   SchemaRecordSet,
   SchemaTarget,
@@ -167,7 +168,47 @@ export type StructuralCompiledSchemaRecordField = Readonly<{
   descriptor: StructuralPropertyValueDescriptor;
 }>;
 
+export type CompiledSchemaRecordForeignKey = Readonly<{
+  field: string;
+  fieldKind?: 'set' | 'string';
+  name: string;
+  onDelete: SchemaRecordForeignKeyOnDelete;
+  references: string;
+}>;
+
+export type CompiledSchemaRecordUniqueConstraint = Readonly<{
+  fields: readonly string[];
+  name: string;
+  nullsDistinct: boolean;
+}>;
+
+export type CompiledSchemaRecordCheckConstraint = Readonly<{
+  check: (record: Readonly<Record<string, unknown>>, id: string) => boolean;
+  fields?: readonly string[];
+  message?: string;
+  name: string;
+}>;
+
+type StructuralCompiledSchemaRecordCheckConstraint = Readonly<{
+  fields?: readonly string[];
+  message?: string;
+  name: string;
+}>;
+
+export type CompiledSchemaRecordConstraints = Readonly<{
+  checks: readonly CompiledSchemaRecordCheckConstraint[];
+  foreignKeys: readonly CompiledSchemaRecordForeignKey[];
+  unique: readonly CompiledSchemaRecordUniqueConstraint[];
+}>;
+
+export type StructuralCompiledSchemaRecordConstraints = Readonly<{
+  checks: readonly StructuralCompiledSchemaRecordCheckConstraint[];
+  foreignKeys: readonly CompiledSchemaRecordForeignKey[];
+  unique: readonly CompiledSchemaRecordUniqueConstraint[];
+}>;
+
 export type CompiledSchemaRecordSet = Readonly<{
+  constraints?: CompiledSchemaRecordConstraints;
   fields?: ReadonlyMap<string, CompiledSchemaRecordField>;
   history: 'retain' | 'undo';
   mixins?: ReadonlyMap<string, ReadonlyMap<string, CompiledSchemaRecordField>>;
@@ -183,6 +224,7 @@ export type CompiledSchemaRecordSet = Readonly<{
 }>;
 
 export type StructuralCompiledSchemaRecordSet = Readonly<{
+  constraints?: StructuralCompiledSchemaRecordConstraints;
   fields?: ReadonlyMap<string, StructuralCompiledSchemaRecordField>;
   history: 'retain' | 'undo';
   mixins?: ReadonlyMap<

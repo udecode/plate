@@ -25,6 +25,7 @@ import {
   registerOwnerReadOnlyContributor,
   subscribe,
 } from '../../core/public-state';
+import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
 import {
   getRecordIds,
   getRecordSetVersion,
@@ -641,12 +642,14 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           if (combined.empty) return;
           applyingRemote = true;
           try {
-            owner.update(
-              snapshot ? REMOTE_SNAPSHOT_UPDATE : REMOTE_UPDATE,
-              () => {
-                applyDocumentChange(owner, combined);
-              }
-            );
+            withRecordConstraintReplayExempt(() => {
+              owner.update(
+                snapshot ? REMOTE_SNAPSHOT_UPDATE : REMOTE_UPDATE,
+                () => {
+                  applyDocumentChange(owner, combined);
+                }
+              );
+            });
           } finally {
             applyingRemote = false;
           }
@@ -664,13 +667,15 @@ export const localSync = (options: LocalSyncPluginOptions) => {
         if (baseDelta.empty && !mutableDelta) return;
         applyingRemote = true;
         try {
-          owner.update(
-            snapshot ? REMOTE_SNAPSHOT_UPDATE : REMOTE_UPDATE,
-            () => {
-              if (!baseDelta.empty) applyDocumentChange(owner, baseDelta);
-              if (mutableDelta) applyDocumentChange(owner, mutableDelta);
-            }
-          );
+          withRecordConstraintReplayExempt(() => {
+            owner.update(
+              snapshot ? REMOTE_SNAPSHOT_UPDATE : REMOTE_UPDATE,
+              () => {
+                if (!baseDelta.empty) applyDocumentChange(owner, baseDelta);
+                if (mutableDelta) applyDocumentChange(owner, mutableDelta);
+              }
+            );
+          });
         } finally {
           applyingRemote = false;
         }

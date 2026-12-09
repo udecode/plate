@@ -1,3 +1,4 @@
+import type { CriticalPathResult } from '../../calc/types';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
@@ -383,11 +384,21 @@ export type RecordAggregateMetricSpec = Readonly<{
   fn: RecordAggregateFn;
 }>;
 
+/** Grouping algebra mode for multi-key `aggregateRecords` and live `aggregate` queries. */
+export type GroupingSpec =
+  | 'cube'
+  | 'flat'
+  | 'rollup'
+  | ReadonlyArray<readonly string[]>;
+
 /** Grouping and aggregation specification for `WorkspaceQueryStore.aggregateRecords`. */
 export type RecordAggregateSpec = Readonly<{
   aggregates: readonly RecordAggregateMetricSpec[];
   docId?: DocId;
-  groupBy?: string;
+  /** Up to 8 unique grouping field paths. */
+  groupBy?: readonly string[];
+  /** Grouping set algebra (`'flat'` default, `'rollup'`, `'cube'` max 6 dims, or explicit grouping sets max 64). */
+  grouping?: GroupingSpec;
   limit?: number;
   orderBy?: ReadonlyArray<
     Readonly<{ direction?: 'asc' | 'desc'; field: string }>
@@ -400,9 +411,15 @@ export type RecordAggregateSpec = Readonly<{
 /** Single grouped metric row returned by `WorkspaceQueryStore.aggregateRecords` and live aggregates. */
 export type RecordAggregateGroup = Readonly<{
   count: number;
-  /** Reconstructed JS value of `groupBy` (`undefined` when missing or ungrouped). */
-  groupKey: EditorJsonValue | undefined;
+  /** JSON-safe ordered tuple aligned with `groupBy` (`null` for rolled-up dims and absent dims; see `groupingMask`/`missingMask`). */
+  groupKeys: ReadonlyArray<EditorJsonValue | null>;
+  /** Bitmask: bit `i === 1` means dimension `i` is rolled up (subtotal). `0` for leaf groups. */
+  groupingMask: number;
+  /** Stable injective key encoding `(groupingMask, typedValues)`. */
+  key: string;
   metrics: Readonly<Record<string, EditorJsonValue | null>>;
+  /** Bitmask: bit `i === 1` means concrete dimension `i` was `undefined` (absent) rather than JSON `null`. */
+  missingMask: number;
 }>;
 
 /** Result returned by `WorkspaceQueryStore.aggregateRecords`. */
@@ -437,7 +454,133 @@ export type LiveQueryJoinSpec = Readonly<{
 /** Declarative incremental grouping and rollup stage inside `LiveQuerySpec`. */
 export type LiveQueryAggregateSpec = Readonly<{
   aggregates: readonly RecordAggregateMetricSpec[];
-  groupBy?: string;
+  /** Up to 8 unique grouping field paths. */
+  groupBy?: readonly string[];
+  /** Grouping set algebra (`'flat'` default, `'rollup'`, `'cube'` max 6 dims, or explicit grouping sets max 64). */
+  grouping?: GroupingSpec;
+}>;
+
+/** Declarative 2D hierarchical pivot cross-tab stage inside `LiveQuerySpec`. */
+export type LiveQueryPivotSpec = Readonly<{
+  aggregates: readonly RecordAggregateMetricSpec[];
+  /** Maximum visible column axis nodes returned (default `50`, max `500`). */
+  columnLimit?: number;
+  /** Offset into visible column axis nodes (default `0`). */
+  columnOffset?: number;
+  /** Per-parent sibling ordering for column axis nodes (`'key'`, `'count'`, or metric `as`). */
+  columnOrderBy?: readonly QuerySortSpec[];
+  /** Column dimension field paths (`0..4`, no duplicates). */
+  columns: readonly string[];
+  /** Include column parent subtotals and column grand total (default `true`). */
+  columnSubtotals?: boolean;
+  /** Maximum active `(rowNode, colNode)` cells maintained before failing closed (default `100_000`). */
+  maxCells?: number;
+  /** Maximum visible row axis nodes returned (default `200`, max `5_000`). */
+  rowLimit?: number;
+  /** Offset into visible row axis nodes (default `0`). */
+  rowOffset?: number;
+  /** Per-parent sibling ordering for row axis nodes (`'key'`, `'count'`, or metric `as`). */
+  rowOrderBy?: readonly QuerySortSpec[];
+  /** Row dimension field paths (`0..4`, no duplicates). */
+  rows: readonly string[];
+  /** Include row parent subtotals and row grand total (default `true`). */
+  rowSubtotals?: boolean;
+}>;
+
+/** Single hierarchical axis node (row or column) returned by a `pivot` live query. */
+export type PivotAxisNode = Readonly<{
+  depth: number;
+  isGrandTotal: boolean;
+  isSubtotal: boolean;
+  /** Stable key always prefixed `'p:'` (never `__proto__`). */
+  key: string;
+  /** Bitmask: bit `i === 1` means dimension `i` in `path` was absent (`undefined`) rather than JSON `null`. */
+  missingMask: number;
+  parentKey: string | null;
+  /** Ordered JSON-safe dimension values from depth 1 down to this node (`[]` for grand total). */
+  path: ReadonlyArray<EditorJsonValue | null>;
+}>;
+
+/** Single sparse cell in `PivotQueryResult.cells[rowKey][colKey]`. */
+export type PivotCell = Readonly<{
+  count: number;
+  metrics: Readonly<Record<string, EditorJsonValue | null>>;
+}>;
+
+/** Materialized 2D cross-tab result returned by a `pivot` live query. */
+export type PivotQueryResult = Readonly<{
+  cells: Readonly<Record<string, Readonly<Record<string, PivotCell>>>>;
+  columns: readonly PivotAxisNode[];
+  rows: readonly PivotAxisNode[];
+  totalColumns: number;
+  totalRows: number;
+}>;
+
+/** Declarative Kanban per-group top-K stage inside `LiveQuerySpec`. */
+export type LiveQueryGroupedTopKSpec = Readonly<{
+  /** Field path defining the lane/group key. */
+  groupBy: string;
+  /** Ordering for lanes (`'groupKey'` or `'count'`; default `'groupKey'` ASC). */
+  groupOrderBy?: readonly QuerySortSpec[];
+  /** Maximum number of lanes emitted (default `100`, max `1_000`). */
+  maxGroups?: number;
+  /** Per-lane row ordering. */
+  orderBy?: readonly QuerySortSpec[];
+  /** Maximum rows per lane (`0..1_000`). */
+  perGroupLimit: number;
+  /** Per-lane row offset (default `0`). */
+  perGroupOffset?: number;
+}>;
+
+/** Single lane returned by a `groupedTopK` live query. */
+export type GroupedTopKGroup<TRow> = Readonly<{
+  groupKey: EditorJsonValue | null;
+  items: readonly TRow[];
+  /** Stable injective lane key (prefixed `'k:'`, never `__proto__`). */
+  key: string;
+  /** `true` when `groupBy` was absent (`undefined`) rather than JSON `null`. */
+  missing: boolean;
+  totalCount: number;
+}>;
+
+/** Overlap semantics for `LiveQueryIntervalSpec`. */
+export type IntervalQueryMode = 'half-open' | 'inclusive';
+
+/** Declarative Calendar/Timeline interval overlap filter stage inside `LiveQuerySpec`. */
+export type LiveQueryIntervalSpec = Readonly<{
+  /** Optional end-point field path; when omitted, rows are treated as point intervals `[start, start]`. */
+  endField?: string;
+  /** Overlap semantics (default `'half-open'`). */
+  mode?: IntervalQueryMode;
+  /** Query viewport window (`start` and `end` must both be finite numbers or both strings, with `end >= start`). */
+  range: Readonly<{
+    end: number | string;
+    start: number | string;
+  }>;
+  /** Start-point field path. */
+  startField: string;
+}>;
+
+/** Declarative Gantt Critical Path Method (CPM) stage inside `LiveQuerySpec`. */
+export type LiveQueryScheduleSpec = Readonly<{
+  /** Field path storing predecessor list (`string[]` or `ScheduleDependency[]`). */
+  dependenciesField?: string;
+  /** Field path storing non-negative finite task duration (required unless both `startField` and `endField` are provided). */
+  durationField?: string;
+  /** Optional end field path used with `startField` when `durationField` is omitted (`duration = end - start`). */
+  endField?: string;
+  /** Float threshold for `isCritical` (`totalFloat <= epsilon`, finite `>= 0`, default `1e-9`). */
+  epsilon?: number;
+  /** Optional field path for task ID (defaults to `recordId` for single-doc records, `docId:recordId` for multi-doc records, or `id` for docs). */
+  idField?: string;
+  /** Optional field path storing upper bound on late finish (`maxFinish`). */
+  maxFinishField?: string;
+  /** Optional field path storing lower bound on early start (`minStart`). */
+  minStartField?: string;
+  /** Optional global project deadline passed to `computeCriticalPath`. */
+  projectDeadline?: number;
+  /** Optional start field path used with `endField` when `durationField` is omitted. */
+  startField?: string;
 }>;
 
 /** Joined output row with an injective stable `key` for React lists. */
@@ -461,14 +604,18 @@ export type ProjectedQueryRow = Readonly<{
 export type LiveQuerySpec = Readonly<{
   aggregate?: LiveQueryAggregateSpec;
   from: LiveQuerySourceSpec;
+  groupedTopK?: LiveQueryGroupedTopKSpec;
+  interval?: LiveQueryIntervalSpec;
   joins?: readonly LiveQueryJoinSpec[];
   /** Window size (default `200`, max `10_000`; `0` allowed for count-only views). */
   limit?: number;
   /** Window offset (default `0`). */
   offset?: number;
   orderBy?: readonly QuerySortSpec[];
+  pivot?: LiveQueryPivotSpec;
   /** Post-sort field projection (`outputKey -> fieldPath`), allowing sorting on unprojected fields. */
   project?: Readonly<Record<string, string>>;
+  schedule?: LiveQueryScheduleSpec;
   /** Optional post-join filter (`base.*` / `<alias>.*` when `joins` is present; source paths otherwise). */
   where?: RecordFilter;
 }>;
@@ -505,10 +652,15 @@ export type InferLiveQueryRow<TSpec extends LiveQuerySpec> =
               ? DocSummary
               : QueryRecordRow;
 
-/** Inferred materialized data array for a `LiveQuerySpec`. */
-export type InferLiveQueryData<TSpec extends LiveQuerySpec> = ReadonlyArray<
-  InferLiveQueryRow<TSpec>
->;
+/** Inferred materialized data payload for a `LiveQuerySpec`. */
+export type InferLiveQueryData<TSpec extends LiveQuerySpec> =
+  TSpec extends Readonly<{ pivot: LiveQueryPivotSpec }>
+    ? PivotQueryResult
+    : TSpec extends Readonly<{ schedule: LiveQueryScheduleSpec }>
+      ? CriticalPathResult
+      : TSpec extends Readonly<{ groupedTopK: LiveQueryGroupedTopKSpec }>
+        ? ReadonlyArray<GroupedTopKGroup<InferLiveQueryRow<TSpec>>>
+        : ReadonlyArray<InferLiveQueryRow<TSpec>>;
 
 /** Lifecycle status of a `WorkspaceLiveQuery` or `useWorkspaceQuery` result. */
 export type WorkspaceLiveQueryStatus =

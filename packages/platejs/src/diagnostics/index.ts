@@ -6,6 +6,7 @@ export {
   createDiagnosticsController,
   createDiagnosticsPlugin,
   createDiagnosticStore,
+  createRecordConstraintsAnalyzer,
   DiagnosticsPlugin,
   resolveDiagnosticTarget,
   SEVERITY_RANK,

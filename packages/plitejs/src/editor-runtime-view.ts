@@ -1656,6 +1656,22 @@ const withViewReadState = <V extends Value>(
             readLensSnap().recordsApi.ordered(
               set
             )) as EditorStateRecordsApi['ordered']),
+          referencing: valuePolicy(
+            (
+              targetSet: Parameters<EditorStateRecordsApi['referencing']>[0],
+              targetId: string,
+              options?: Parameters<EditorStateRecordsApi['referencing']>[2]
+            ) =>
+              readLensSnap().recordsApi.referencing(
+                targetSet,
+                targetId,
+                options
+              )
+          ),
+          violations: valuePolicy(
+            (filter?: Parameters<EditorStateRecordsApi['violations']>[0]) =>
+              readLensSnap().recordsApi.violations(filter)
+          ),
         }
       : viewDocument
         ? (() => {
@@ -1674,6 +1690,8 @@ const withViewReadState = <V extends Value>(
               has: valuePolicy(frozenRecords.has),
               ids: valuePolicy(frozenRecords.ids),
               ordered: valuePolicy(frozenRecords.ordered),
+              referencing: valuePolicy(frozenRecords.referencing),
+              violations: valuePolicy(frozenRecords.violations),
             };
           })()
         : {
@@ -1683,6 +1701,8 @@ const withViewReadState = <V extends Value>(
             has: 'passthrough',
             ids: 'passthrough',
             ordered: 'passthrough',
+            referencing: 'passthrough',
+            violations: 'passthrough',
           },
     revision: valuePolicy(() =>
       readStoredDocumentRevision(
@@ -2131,6 +2151,8 @@ const withViewTransaction = <V extends Value>(
       ordered: 'passthrough',
       patch: 'passthrough',
       put: 'passthrough',
+      referencing: 'passthrough',
+      violations: 'passthrough',
     },
     revision: 'passthrough',
     root: 'root-read',

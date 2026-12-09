@@ -812,7 +812,7 @@ export const entrypointDags = {
         ])
       ),
       'workspace/query': headless(
-        directory('workspace/query', ['root', 'sync-wire', 'workspace'])
+        directory('workspace/query', ['root', 'sync-wire', 'workspace', 'calc'])
       ),
       'workspace/server': headless(
         directory('workspace/server', ['root', 'workspace', 'sync-wire'])

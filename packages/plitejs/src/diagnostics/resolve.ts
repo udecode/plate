@@ -383,6 +383,42 @@ export const resolveDiagnosticTarget = (
       return relocateQuote(view, target.anchor, options);
     }
 
+    case 'record': {
+      const recordsApi = (
+        view as unknown as {
+          records?: {
+            has?: (set: string, id: string) => boolean;
+          };
+        }
+      ).records;
+
+      if (typeof recordsApi?.has === 'function') {
+        let exists = false;
+
+        try {
+          exists = recordsApi.has(target.recordSet, target.recordId);
+        } catch {
+          exists = false;
+        }
+        if (exists) {
+          return Object.freeze({
+            ...(target.field !== undefined ? { field: target.field } : {}),
+            kind: 'record' as const,
+            recordId: target.recordId,
+            recordSet: target.recordSet,
+            status: 'exact' as const,
+            verifiedLive: true,
+          });
+        }
+      }
+
+      return Object.freeze({
+        kind: 'orphaned',
+        status: 'orphaned',
+        verifiedLive: false,
+      });
+    }
+
     default: {
       return Object.freeze({
         kind: 'orphaned',

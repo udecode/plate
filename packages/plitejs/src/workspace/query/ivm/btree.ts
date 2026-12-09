@@ -35,6 +35,7 @@ const recomputeSize = <T>(node: BTreeNode<T>): void => {
 
 export interface IvmWorkCounter {
   comparisons: number;
+  intervalProbes: number;
   joinProbes: number;
 }
 

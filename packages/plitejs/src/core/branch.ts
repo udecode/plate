@@ -96,6 +96,7 @@ import {
   hasOpenDraft,
   subscribeCommit,
 } from './public-state';
+import { withRecordConstraintReplayExempt } from './record-constraints';
 import { withOmittedRequiredRecordFields } from './record-schema';
 import {
   getRecordIds,
@@ -1427,11 +1428,13 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
         try {
           const runDryCan = () =>
-            getEditorRuntime(rawTarget).can(
-              (tx) => {
-                tx.changes.apply(changeToApply);
-              },
-              { tags: ['history-isolate'] }
+            withRecordConstraintReplayExempt(() =>
+              getEditorRuntime(rawTarget).can(
+                (tx) => {
+                  tx.changes.apply(changeToApply);
+                },
+                { tags: ['history-isolate'] }
+              )
             );
 
           admitted = carriesAuthoredProposal
@@ -1536,21 +1539,23 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
       try {
         const runLiveApply = () => {
-          getEditorRuntime(rawTarget).update(
-            (tx) => {
-              tx.changes.apply(changeToApply);
-            },
-            {
-              ...(internalPolicy?.author !== undefined
-                ? { author: internalPolicy.author }
-                : {}),
-              ...(internalPolicy?.origin !== undefined
-                ? { origin: internalPolicy.origin }
-                : {}),
-              speculative: trial,
-              tags: mergeTags,
-            }
-          );
+          withRecordConstraintReplayExempt(() => {
+            getEditorRuntime(rawTarget).update(
+              (tx) => {
+                tx.changes.apply(changeToApply);
+              },
+              {
+                ...(internalPolicy?.author !== undefined
+                  ? { author: internalPolicy.author }
+                  : {}),
+                ...(internalPolicy?.origin !== undefined
+                  ? { origin: internalPolicy.origin }
+                  : {}),
+                speculative: trial,
+                tags: mergeTags,
+              }
+            );
+          });
         };
 
         if (carriesAuthoredProposal) {
@@ -2208,12 +2213,14 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
               );
               for (const rebasedCh of rebasedWrites) {
                 if (rebasedCh.empty) continue;
-                getEditorRuntime(branchEditor).update(
-                  (tx) => {
-                    tx.changes.apply(rebasedCh);
-                  },
-                  { tags: ['history-isolate'] }
-                );
+                withRecordConstraintReplayExempt(() => {
+                  getEditorRuntime(branchEditor).update(
+                    (tx) => {
+                      tx.changes.apply(rebasedCh);
+                    },
+                    { tags: ['history-isolate'] }
+                  );
+                });
               }
             });
           }

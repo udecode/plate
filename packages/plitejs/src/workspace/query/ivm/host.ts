@@ -10,15 +10,22 @@ import type {
   WorkspaceLiveQuerySnapshot,
   WorkspaceQueryIngestDoc,
 } from '../types';
+import type { IvmWorkCounter } from './btree';
+import {
+  createSharedIntervalIndexRegistry,
+  getSharedIntervalIndexKey,
+} from './host-intervals';
 import {
   type CompiledLiveQueryPipeline,
   compileLiveQueryPipeline,
+} from './plan';
+import {
   encodeSourceKey,
   type LiveSourceKey,
   type NormalizedLiveQueryPlan,
   normalizeLiveQuerySpec,
   type NormalizedSourceRef,
-} from './plan';
+} from './plan-normalize';
 import { encodeRecordPrimaryKey, jsonDeepEqual } from './values';
 import {
   coalesceZSetDelta,
@@ -54,6 +61,7 @@ interface SharedViewEntry {
   closed: boolean;
   handleCount: number;
   hydratedGen: number | null;
+  intervalIndexKey: string | null;
   listeners: Set<() => void>;
   pipeline: CompiledLiveQueryPipeline;
   plan: NormalizedLiveQueryPlan;
@@ -92,8 +100,9 @@ const appendChanges = (
   }
 };
 
-export interface LiveViewHostOptions {
+interface LiveViewHostOptions {
   assertOpen: () => void;
+  counter?: IvmWorkCounter;
   getCacheState: () => 'ready' | 'rebuilding' | 'uninitialized';
   getIndexGeneration: () => number;
   hasPendingWrites: () => boolean;
@@ -124,8 +133,8 @@ export interface LiveViewHost {
 
 /**
  * Store-resident IVM host managing refcounted shared source tables,
- * canonical-spec view deduplication, atomic single-guard hydration,
- * post-commit net-effect deltas, and fail-closed rebuild/error fencing.
+ * shared warm-linger AVL interval indexes, canonical-spec view deduplication,
+ * atomic single-guard hydration, post-commit net-effect deltas, and fail-closed rebuild fencing.
  */
 export const createLiveViewHost = (
   options: LiveViewHostOptions
@@ -160,6 +169,20 @@ export const createLiveViewHost = (
         waiter.reject(toError(value));
       }
     }
+  };
+
+  const failView = (entry: SharedViewEntry, error: unknown): void => {
+    const nextSnap: WorkspaceLiveQuerySnapshot<unknown> = Object.freeze({
+      data: undefined,
+      error,
+      indexGeneration: options.getIndexGeneration(),
+      status: 'error',
+      totalCount: 0,
+    });
+
+    entry.snapshot = nextSnap;
+    settleReadyWaiters(entry, 'reject', error);
+    notifyView(entry);
   };
 
   const acquireSource = (ref: NormalizedSourceRef): SourceTableEntry => {
@@ -199,12 +222,37 @@ export const createLiveViewHost = (
     }
   };
 
-  const seedViewFromTables = (
+  const intervalRegistry = createSharedIntervalIndexRegistry({
+    acquireSource,
+    getSourceSnapshotDelta: (sourceKey) =>
+      sourceTables.get(sourceKey)?.table.snapshotDelta(),
+    isHostClosed: () => hostClosed,
+    releaseSource,
+  });
+
+  const buildInitialDeltasForView = (
     entry: SharedViewEntry,
     snapshotGen: number
-  ): void => {
-    entry.pipeline.reset();
+  ): Map<LiveSourceKey, ZSetDelta<SourceRow>> => {
     const initialDeltas = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
+
+    if (entry.intervalIndexKey !== null && entry.plan.interval !== undefined) {
+      const { mode, range } = entry.plan.interval;
+      const overlap = intervalRegistry.queryInitialOverlapDelta(
+        entry.intervalIndexKey,
+        snapshotGen,
+        range.start,
+        range.end,
+        mode,
+        options.counter
+      );
+
+      if (overlap !== null) {
+        initialDeltas.set(overlap.sourceKey, overlap.delta);
+
+        return initialDeltas;
+      }
+    }
 
     for (const srcKey of entry.sourceKeys) {
       const tableEntry = sourceTables.get(srcKey);
@@ -213,20 +261,34 @@ export const createLiveViewHost = (
         initialDeltas.set(srcKey, tableEntry.table.snapshotDelta());
       }
     }
-    const result = entry.pipeline.step(initialDeltas);
 
-    entry.hydratedGen = snapshotGen;
-    const nextSnap: WorkspaceLiveQuerySnapshot<unknown> = Object.freeze({
-      data: result.items,
-      error: null,
-      indexGeneration: snapshotGen,
-      status: 'ready',
-      totalCount: result.totalCount,
-    });
+    return initialDeltas;
+  };
 
-    entry.snapshot = nextSnap;
-    settleReadyWaiters(entry, 'resolve', nextSnap);
-    notifyView(entry);
+  const seedViewFromTables = (
+    entry: SharedViewEntry,
+    snapshotGen: number
+  ): void => {
+    try {
+      entry.pipeline.reset();
+      const initialDeltas = buildInitialDeltasForView(entry, snapshotGen);
+      const result = entry.pipeline.step(initialDeltas);
+
+      entry.hydratedGen = snapshotGen;
+      const nextSnap: WorkspaceLiveQuerySnapshot<unknown> = Object.freeze({
+        data: result.data,
+        error: null,
+        indexGeneration: snapshotGen,
+        status: 'ready',
+        totalCount: result.totalCount,
+      });
+
+      entry.snapshot = nextSnap;
+      settleReadyWaiters(entry, 'resolve', nextSnap);
+      notifyView(entry);
+    } catch (error) {
+      failView(entry, error);
+    }
   };
 
   const hydrateViewAsync = (entry: SharedViewEntry): void => {
@@ -234,7 +296,6 @@ export const createLiveViewHost = (
       .withReadGuard(undefined, async (snapshotGen) => {
         if (hostClosed || entry.closed) return;
 
-        // Hydrate any unhydrated required source tables inside this single read guard.
         const toLoad: SourceTableEntry[] = [];
 
         for (const srcKey of entry.sourceKeys) {
@@ -301,17 +362,7 @@ export const createLiveViewHost = (
       })
       .catch((error: unknown) => {
         if (hostClosed || entry.closed) return;
-        const nextSnap: WorkspaceLiveQuerySnapshot<unknown> = Object.freeze({
-          data: undefined,
-          error,
-          indexGeneration: options.getIndexGeneration(),
-          status: 'error',
-          totalCount: 0,
-        });
-
-        entry.snapshot = nextSnap;
-        settleReadyWaiters(entry, 'reject', error);
-        notifyView(entry);
+        failView(entry, error);
       });
   };
 
@@ -412,7 +463,9 @@ export const createLiveViewHost = (
   };
 
   const hydrateRebuildSources = async (nextGen: number): Promise<void> => {
-    if (hostClosed || sourceTables.size === 0) return;
+    if (hostClosed) return;
+    intervalRegistry.evictWarmLinger();
+    if (sourceTables.size === 0) return;
 
     const entries = [...sourceTables.values()];
     const loaded = await Promise.all(
@@ -453,6 +506,7 @@ export const createLiveViewHost = (
         }
         item.tableEntry.hydratedGen = nextGen;
       }
+      intervalRegistry.resetAll();
     }
   };
 
@@ -476,54 +530,61 @@ export const createLiveViewHost = (
       const prevSnap = entry.snapshot;
       const prevStatus = prevSnap.status;
 
-      entry.pipeline.reset();
-      const initialDeltas = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
+      try {
+        entry.pipeline.reset();
+        const initialDeltas = buildInitialDeltasForView(entry, nextGen);
+        const stepResult = entry.pipeline.step(initialDeltas);
 
-      for (const srcKey of entry.sourceKeys) {
-        const tableEntry = sourceTables.get(srcKey);
+        entry.hydratedGen = nextGen;
+        const unchanged =
+          prevStatus === 'ready' &&
+          prevSnap.totalCount === stepResult.totalCount &&
+          jsonDeepEqual(prevSnap.data, stepResult.data);
 
-        if (tableEntry !== undefined) {
-          initialDeltas.set(srcKey, tableEntry.table.snapshotDelta());
-        }
+        if (unchanged) continue;
+
+        const nextSnap: WorkspaceLiveQuerySnapshot<unknown> = Object.freeze({
+          data: stepResult.data,
+          error: null,
+          indexGeneration: nextGen,
+          status: 'ready',
+          totalCount: stepResult.totalCount,
+        });
+
+        entry.snapshot = nextSnap;
+        settleReadyWaiters(entry, 'resolve', nextSnap);
+        notifyView(entry);
+      } catch (error) {
+        failView(entry, error);
       }
-      const stepResult = entry.pipeline.step(initialDeltas);
-
-      entry.hydratedGen = nextGen;
-      const unchanged =
-        prevStatus === 'ready' &&
-        prevSnap.totalCount === stepResult.totalCount &&
-        jsonDeepEqual(prevSnap.data, stepResult.items);
-
-      if (unchanged) continue;
-
-      const nextSnap: WorkspaceLiveQuerySnapshot<unknown> = Object.freeze({
-        data: stepResult.items,
-        error: null,
-        indexGeneration: nextGen,
-        status: 'ready',
-        totalCount: stepResult.totalCount,
-      });
-
-      entry.snapshot = nextSnap;
-      settleReadyWaiters(entry, 'resolve', nextSnap);
-      notifyView(entry);
     }
   };
 
   return {
     applySilentCommit: (plan, nextGen) => {
-      if (hostClosed || sourceTables.size === 0) return;
+      if (hostClosed) return;
+      if (plan.clearAll) {
+        intervalRegistry.evictWarmLinger();
+      }
+      if (sourceTables.size === 0) return;
 
-      for (const tableEntry of sourceTables.values()) {
+      const deltasBySource = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
+
+      for (const [srcKey, tableEntry] of sourceTables) {
         if (
           tableEntry.hydratedGen === null ||
           nextGen <= tableEntry.hydratedGen
         ) {
           continue;
         }
-        applyBatchToSourceTable(tableEntry, plan);
+        const delta = applyBatchToSourceTable(tableEntry, plan);
+
         tableEntry.hydratedGen = nextGen;
+        if (delta.length > 0) {
+          deltasBySource.set(srcKey, delta);
+        }
       }
+      intervalRegistry.syncWithDeltas(deltasBySource, nextGen);
     },
 
     hasActiveViews: () => viewsByKey.size > 0,
@@ -551,6 +612,7 @@ export const createLiveViewHost = (
         entry.listeners.clear();
       }
       viewsByKey.clear();
+      intervalRegistry.clearAll();
       for (const tableEntry of sourceTables.values()) {
         tableEntry.table.clear();
       }
@@ -558,7 +620,11 @@ export const createLiveViewHost = (
     },
 
     onCommit: (plan, nextGen) => {
-      if (hostClosed || sourceTables.size === 0) return;
+      if (hostClosed) return;
+      if (plan.clearAll) {
+        intervalRegistry.evictWarmLinger();
+      }
+      if (sourceTables.size === 0) return;
 
       const deltasBySource = new Map<LiveSourceKey, ZSetDelta<SourceRow>>();
 
@@ -576,6 +642,8 @@ export const createLiveViewHost = (
           deltasBySource.set(srcKey, delta);
         }
       }
+
+      intervalRegistry.syncWithDeltas(deltasBySource, nextGen);
 
       if (deltasBySource.size === 0) return;
 
@@ -599,25 +667,32 @@ export const createLiveViewHost = (
         }
         if (!relevant) continue;
 
-        const stepResult = entry.pipeline.step(deltasBySource);
+        try {
+          const stepResult = entry.pipeline.step(deltasBySource);
 
-        entry.hydratedGen = nextGen;
-        if (!stepResult.changed) continue;
+          entry.hydratedGen = nextGen;
+          if (!stepResult.changed) continue;
 
-        entry.snapshot = Object.freeze({
-          data: stepResult.items,
-          error: null,
-          indexGeneration: nextGen,
-          status: 'ready',
-          totalCount: stepResult.totalCount,
-        });
-        notifyView(entry);
+          entry.snapshot = Object.freeze({
+            data: stepResult.data,
+            error: null,
+            indexGeneration: nextGen,
+            status: 'ready',
+            totalCount: stepResult.totalCount,
+          });
+          notifyView(entry);
+        } catch (error) {
+          failView(entry, error);
+        }
       }
     },
 
     onNeedsRebuild: (error) => {
-      if (hostClosed || viewsByKey.size === 0) return;
+      if (hostClosed) return;
+      intervalRegistry.evictWarmLinger();
+      if (viewsByKey.size === 0) return;
 
+      intervalRegistry.resetAll();
       for (const tableEntry of sourceTables.values()) {
         tableEntry.table.clear();
         tableEntry.hydratedGen = null;
@@ -636,15 +711,7 @@ export const createLiveViewHost = (
         if (entry.closed) continue;
         entry.hydratedGen = null;
         entry.pipeline.reset();
-        entry.snapshot = Object.freeze({
-          data: undefined,
-          error: err,
-          indexGeneration: options.getIndexGeneration(),
-          status: 'error',
-          totalCount: 0,
-        });
-        settleReadyWaiters(entry, 'reject', err);
-        notifyView(entry);
+        failView(entry, err);
       }
     },
 
@@ -682,13 +749,25 @@ export const createLiveViewHost = (
           }
         }
 
-        const pipeline = compileLiveQueryPipeline(plan);
+        const intervalIndexKey = getSharedIntervalIndexKey(plan);
+
+        if (intervalIndexKey !== null && plan.interval !== undefined) {
+          intervalRegistry.acquire(
+            intervalIndexKey,
+            plan.requiredSources[0],
+            plan.interval.startField,
+            plan.interval.endField
+          );
+        }
+
+        const pipeline = compileLiveQueryPipeline(plan, options.counter);
 
         entry = {
           canonicalKey: plan.canonicalKey,
           closed: false,
           handleCount: 1,
           hydratedGen: null,
+          intervalIndexKey,
           listeners: new Set(),
           pipeline,
           plan,
@@ -754,6 +833,9 @@ export const createLiveViewHost = (
             viewsByKey.delete(shared.canonicalKey);
             settleReadyWaiters(shared, 'reject', closeErr);
             shared.listeners.clear();
+            if (shared.intervalIndexKey !== null) {
+              intervalRegistry.release(shared.intervalIndexKey);
+            }
             for (const srcKey of shared.sourceKeys) {
               releaseSource(srcKey);
             }

@@ -312,6 +312,8 @@ export function useWorkspaceQuery<const TSpec extends UseWorkspaceQuerySpec>(
 
   const stateRef = useRef<HookQueryState | null>(null);
   const latestSpecRef = useRef<UseWorkspaceQuerySpec | null>(spec ?? null);
+  const activeCleanupRef = useRef<(() => void) | null>(null);
+  const activeStoreRef = useRef<WorkspaceQueryStore | null>(null);
 
   const ensureState = () => {
     stateRef.current ??= {
@@ -329,15 +331,42 @@ export function useWorkspaceQuery<const TSpec extends UseWorkspaceQuerySpec>(
     latestSpecRef.current = spec ?? null;
   });
 
-  useEffect(
-    () =>
-      bindWorkspaceQuerySubscription(
+  // Open-before-close when switching specs on the same store so shared source
+  // tables and warm AVL interval indexes stay hydrated across viewport changes.
+  useEffect(() => {
+    const prevCleanup = activeCleanupRef.current;
+    const sameStore = store != null && activeStoreRef.current === store;
+
+    if (sameStore) {
+      const nextCleanup = bindWorkspaceQuerySubscription(
         store,
         specKey,
         latestSpecRef.current,
         ensureState()
-      ),
-    [store, specKey]
+      );
+
+      prevCleanup?.();
+      activeCleanupRef.current = nextCleanup;
+      activeStoreRef.current = store;
+    } else {
+      prevCleanup?.();
+      activeCleanupRef.current = bindWorkspaceQuerySubscription(
+        store,
+        specKey,
+        latestSpecRef.current,
+        ensureState()
+      );
+      activeStoreRef.current = store ?? null;
+    }
+  }, [store, specKey]);
+
+  useEffect(
+    () => () => {
+      activeCleanupRef.current?.();
+      activeCleanupRef.current = null;
+      activeStoreRef.current = null;
+    },
+    []
   );
 
   const subscribe = useCallback((onStoreChange: () => void) => {

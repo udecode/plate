@@ -37,9 +37,32 @@ export const defineRecordSet = <
     throw new TypeError(`Record set "${name}" spec must be an object.`);
   }
 
+  let normalizedSpec: TSpec = spec;
+  const rawConstraints = spec.constraints;
+
+  if (
+    isRecord(rawConstraints) &&
+    Array.isArray(rawConstraints.foreignKeys) &&
+    rawConstraints.foreignKeys.some(
+      (fk) => isRecord(fk) && isRecordSetHandle(fk.references)
+    )
+  ) {
+    normalizedSpec = {
+      ...spec,
+      constraints: {
+        ...rawConstraints,
+        foreignKeys: rawConstraints.foreignKeys.map((fk) =>
+          isRecord(fk) && isRecordSetHandle(fk.references)
+            ? { ...fk, references: fk.references.name }
+            : fk
+        ),
+      },
+    };
+  }
+
   return Object.freeze({
     name,
-    spec,
+    spec: normalizedSpec,
     '~recordSet.handle': true as const,
   });
 };
@@ -519,6 +542,42 @@ export const canonicalCompiledRecordSet = (
   });
 
   return {
+    ...(spec.constraints
+      ? {
+          constraints: {
+            ...(spec.constraints.checks.length > 0
+              ? {
+                  checks: spec.constraints.checks.map((chk) => ({
+                    ...(chk.fields ? { fields: [...chk.fields] } : {}),
+                    ...(chk.message !== undefined
+                      ? { message: chk.message }
+                      : {}),
+                    name: chk.name,
+                  })),
+                }
+              : {}),
+            ...(spec.constraints.foreignKeys.length > 0
+              ? {
+                  foreignKeys: spec.constraints.foreignKeys.map((fk) => ({
+                    field: fk.field,
+                    name: fk.name,
+                    onDelete: fk.onDelete,
+                    references: fk.references,
+                  })),
+                }
+              : {}),
+            ...(spec.constraints.unique.length > 0
+              ? {
+                  unique: spec.constraints.unique.map((uniq) => ({
+                    fields: [...uniq.fields],
+                    name: uniq.name,
+                    nullsDistinct: uniq.nullsDistinct,
+                  })),
+                }
+              : {}),
+          },
+        }
+      : {}),
     ...(spec.fields
       ? {
           fields: Object.fromEntries(

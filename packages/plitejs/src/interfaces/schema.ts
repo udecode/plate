@@ -793,8 +793,108 @@ export interface RecordSetHandle<
   readonly spec: TSpec;
 }
 
+/** Referential action taken when a foreign-key target record is dropped locally. */
+export type SchemaRecordForeignKeyOnDelete =
+  | 'cascade'
+  | 'restrict'
+  | 'set-null';
+
+/** Declarative foreign-key constraint on a record set field (`string` or `set<string>`). */
+export type SchemaRecordForeignKey = Readonly<{
+  field: string;
+  name: string;
+  onDelete?: SchemaRecordForeignKeyOnDelete;
+  references: string | RecordSetHandle;
+}>;
+
+/** Declarative unique constraint over one or more fields within a record set. */
+export type SchemaRecordUniqueConstraint = Readonly<{
+  fields: readonly [string, ...string[]];
+  name: string;
+  nullsDistinct?: boolean;
+}>;
+
+/** Declarative row-level check invariant evaluated on records within a record set. */
+export type SchemaRecordCheckConstraint<
+  TRecord = Readonly<Record<string, unknown>>,
+> = Readonly<{
+  check(record: TRecord, id: string): boolean;
+  fields?: readonly string[];
+  message?: string;
+  name: string;
+}>;
+
+/** Declarative relational constraints declared on a `SchemaRecordSet`. */
+export type SchemaRecordConstraints<
+  TRecord = Readonly<Record<string, unknown>>,
+> = Readonly<{
+  checks?: ReadonlyArray<SchemaRecordCheckConstraint<TRecord>>;
+  foreignKeys?: readonly SchemaRecordForeignKey[];
+  unique?: readonly SchemaRecordUniqueConstraint[];
+}>;
+
+/** One incoming foreign-key reference returned by `records.referencing()`. */
+export type RecordReferenceMatch = Readonly<{
+  constraint: string;
+  field: string;
+  onDelete: SchemaRecordForeignKeyOnDelete;
+  sourceRecordId: string;
+  sourceSet: string;
+}>;
+
+/** Optional filter narrowing incoming foreign-key lookups in `records.referencing()`. */
+export type RecordReferenceFilter = Readonly<{
+  constraint?: string;
+  field?: string;
+  sourceSet?: string | RecordSetHandle;
+}>;
+
+/** One deterministic relational constraint violation reported by `records.violations()` or `EditorRecordConstraintError`. */
+export type RecordConstraintViolation =
+  | Readonly<{
+      constraint: string;
+      field: string;
+      kind: 'foreign-key';
+      message: string;
+      missingTargetId: string;
+      recordId: string;
+      recordSet: string;
+      targetRecordSet: string;
+    }>
+  | Readonly<{
+      constraint: string;
+      fields: readonly string[];
+      kind: 'unique';
+      message: string;
+      recordIds: readonly string[];
+      recordSet: string;
+      tupleKey: string;
+    }>
+  | Readonly<{
+      constraint: string;
+      fields?: readonly string[];
+      kind: 'check';
+      message: string;
+      recordId: string;
+      recordSet: string;
+    }>;
+
+/** Optional filter narrowing `records.violations()` queries. */
+export type RecordConstraintViolationFilter = Readonly<{
+  constraint?: string;
+  kind?: RecordConstraintViolation['kind'];
+  recordId?: string;
+  recordSet?: string | RecordSetHandle;
+}>;
+
 /** One set of keyed records the document keeps beside its children. */
 export type SchemaRecordSet = Readonly<{
+  /**
+   * Declarative relational constraints (`foreignKeys`, `unique`, `checks`).
+   * Enforced on local authoring commits while preserving Strong Eventual
+   * Consistency across remote merges, undo/redo, and branch replays.
+   */
+  constraints?: SchemaRecordConstraints;
   /**
    * Typed field schemas using `schema.property.*` descriptors (or `{ property, acl }`).
    * When declared, records validate on `put`, `patch`, document load, and sync admission.

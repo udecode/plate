@@ -144,7 +144,7 @@ import {
   type NodeList,
   rootNodesOf,
 } from './change/document-index';
-import { isRecord, jsonEqual } from './change/json';
+import { cloneJson, isRecord, jsonEqual } from './change/json';
 import { copyRoot, lazyRootOf, visitRootNames } from './change/lazy-root';
 import {
   type ChangeFacts,
@@ -322,9 +322,15 @@ import {
 } from './plugin-registry';
 import { profileCoreDuration } from './profiling';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
+import {
+  EditorRecordConstraintError,
+  enforceRecordConstraintsAtCommit,
+  isRecordConstraintReplayExemptScope,
+} from './record-constraints';
 import { assertProposeOnlyRecordChanges } from './record-policy';
 import { withOmittedRequiredRecordFields } from './record-schema';
 import {
+  applyRecordOps,
   collectValueRecords,
   deriveValue,
   EMPTY_RECORD_STORE,
@@ -333,6 +339,7 @@ import {
   hasValueRecords,
   NO_RECORD_OPS,
   readRecord,
+  recordDrop,
   recordOpsBetween,
   recordSetIds,
   type RecordStore,
@@ -5192,6 +5199,118 @@ export const applyTransactionSpecDocumentChangeStep = (
   }
 };
 
+const isRecordConstraintCommitExempt = (
+  snapshot: TransactionSnapshot,
+  ignoreGuardRefusals: boolean
+): boolean =>
+  ignoreGuardRefusals ||
+  isRecordConstraintReplayExemptScope() ||
+  snapshot.reason === 'replace' ||
+  snapshot.annotations.get(syncInternalConverge.key)?.value === true ||
+  snapshot.annotations.get(branchInternalSync.key)?.value === true ||
+  snapshot.annotations.has(historyReplayClaim.key) ||
+  snapshot.annotations.get(documentReplacement.key)?.value === true;
+
+const runRecordConstraintCommitEnforcement = (
+  editor: Editor,
+  snapshot: TransactionSnapshot,
+  ignoreGuardRefusals: boolean
+): void => {
+  if (isRecordConstraintCommitExempt(snapshot, ignoreGuardRefusals)) return;
+
+  const compiled = getCompiledEditorSchema(editor);
+
+  if (!compiled) return;
+
+  const store = getOwnerStore(editor);
+  const activeLensDraft = store.draft.activeLensDraft as
+    | ActiveLensDraftScope
+    | undefined;
+
+  enforceRecordConstraintsAtCommit(
+    compiled,
+    snapshot.records,
+    snapshot.sessionRecordsBefore,
+    {
+      applyDocumentDrop: (setName, recordId, mutable) => {
+        if (mutable) {
+          applyRecordChange(
+            editor,
+            createRegisterDocumentChange([
+              {
+                action: 'drop',
+                id: recordId,
+                op: 'patch_record',
+                recordSet: setName,
+                writeId: compiled.elementIdMint.next(),
+              },
+            ])
+          );
+
+          return;
+        }
+        applyRecordChange(
+          editor,
+          createInternalDocumentChange(new Map(), {
+            records: recordDrop(setName, recordId),
+          })
+        );
+      },
+      applyDocumentPatch: (setName, recordId, delta) => {
+        applyRecordChange(
+          editor,
+          createRegisterDocumentChange([
+            {
+              action: 'patch',
+              delta: cloneJson(delta),
+              id: recordId,
+              op: 'patch_record',
+              recordSet: setName,
+              writeId: compiled.elementIdMint.next(),
+            },
+          ])
+        );
+      },
+      applySessionDrop: (setName, recordId) => {
+        const nextSession = applyRecordOps(
+          snapshot.sessionRecords,
+          recordDrop(setName, recordId)
+        );
+
+        if (nextSession !== snapshot.sessionRecords) {
+          snapshot.sessionRecords = nextSession;
+          snapshot.sessionRecordsChanged = true;
+          bumpMutationVersion(editor);
+          markTransactionChanged(editor);
+        }
+      },
+      applySessionPatch: (setName, recordId, nextRecordText) => {
+        const nextSession = applyRecordOps(
+          snapshot.sessionRecords,
+          new Map([[setName, new Map([[recordId, nextRecordText]])]])
+        );
+
+        if (nextSession !== snapshot.sessionRecords) {
+          snapshot.sessionRecords = nextSession;
+          snapshot.sessionRecordsChanged = true;
+          bumpMutationVersion(editor);
+          markTransactionChanged(editor);
+        }
+      },
+      getDraftDocumentRecords: () => getValueRecords(snapshot.builder.value),
+      getDraftSessionRecords: () => snapshot.sessionRecords,
+      ...(activeLensDraft
+        ? {
+            lensGuard:
+              activeLensDraft.session.createRecordConstraintCommitGuard(
+                activeLensDraft
+              ),
+          }
+        : {}),
+    }
+  );
+};
+
 export const applyRecordChange = (editor: Editor, change: DocumentChange) => {
   const snapshot = getTransactionSnapshot(editor);
 
@@ -6014,6 +6133,11 @@ const runEditorTransactionBody = <R>(
 
       if (keepBeforeCommit) store.draft.inDocumentReplacement = true;
       try {
+        runRecordConstraintCommitEnforcement(
+          editor,
+          snapshot,
+          options.ignoreGuardRefusals === true
+        );
         const confined = activeProposeOnly(editor);
 
         if (confined) {
@@ -6987,6 +7111,13 @@ const runEditorTransactionBody = <R>(
       } else if (options.outcome) {
         options.outcome.refused = true;
         options.outcome.refusal = refusal;
+      } else if (
+        transactionError.value instanceof EditorRecordConstraintError
+      ) {
+        options.onRefusal?.(refusal);
+        publishEditorRefusal(editor, refusal);
+        if (drainError) throw drainError.value;
+        throw transactionError.value;
       } else {
         options.onRefusal?.(refusal);
         publishEditorRefusal(editor, refusal);
@@ -7319,6 +7450,11 @@ export const runEditorCan = <
                           store.draft.inDocumentReplacement = true;
                         }
                         try {
+                          runRecordConstraintCommitEnforcement(
+                            owner,
+                            snapshot,
+                            false
+                          );
                           const confined = activeProposeOnly(owner);
 
                           if (confined) {

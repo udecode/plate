@@ -3,6 +3,7 @@ import type {
   SchemaProperty,
   SchemaRecordField,
   SchemaRecordFieldAcl,
+  SchemaRecordForeignKeyOnDelete,
   SchemaRecordSet,
 } from '../../interfaces/schema';
 import { freezeMap } from '../freeze-collections';
@@ -19,8 +20,12 @@ import {
   type CompiledEditorSchema,
   type CompiledPropertyReferences,
   type CompiledSchemaProperty,
+  type CompiledSchemaRecordCheckConstraint,
+  type CompiledSchemaRecordConstraints,
   type CompiledSchemaRecordField,
+  type CompiledSchemaRecordForeignKey,
   type CompiledSchemaRecordSet,
+  type CompiledSchemaRecordUniqueConstraint,
   compileFailure,
   type EditorSchemaContributionRecord,
   overriddenPropertyIds,
@@ -28,6 +33,7 @@ import {
   type Source,
   type StructuralCompiledEditorSchema,
   type StructuralCompiledSchemaProperty,
+  type StructuralCompiledSchemaRecordConstraints,
   type StructuralCompiledSchemaRecordField,
   type StructuralCompiledSchemaRecordSet,
   type StructuralPropertyValueDescriptor,
@@ -324,6 +330,443 @@ const compileRecordFieldMap = (
   }
 
   return freezeMap(compiled);
+};
+
+const compileRecordConstraints = (
+  rawConstraints: unknown,
+  setName: string,
+  mutable: boolean,
+  unknownFields: 'preserve' | 'reject',
+  fields: ReadonlyMap<string, CompiledSchemaRecordField> | undefined,
+  mixins:
+    | ReadonlyMap<string, ReadonlyMap<string, CompiledSchemaRecordField>>
+    | undefined,
+  source: Source<unknown>
+): CompiledSchemaRecordConstraints | undefined => {
+  if (rawConstraints === undefined) return undefined;
+
+  const basePath = `records.${setName}.constraints`;
+
+  if (
+    typeof rawConstraints !== 'object' ||
+    rawConstraints === null ||
+    Array.isArray(rawConstraints)
+  ) {
+    compileFailure(
+      'invalid-record-set-constraints',
+      `Schema record set "${setName}" constraints must be an object.`,
+      [source],
+      basePath
+    );
+  }
+
+  const raw = rawConstraints as Readonly<{
+    checks?: unknown;
+    foreignKeys?: unknown;
+    unique?: unknown;
+  }>;
+  const hasFieldSchema = fields !== undefined || mixins !== undefined;
+
+  const findDeclaredFieldDescriptors = (
+    fieldKey: string
+  ): readonly PropertyValueDescriptor[] => {
+    const out: PropertyValueDescriptor[] = [];
+    const baseField = fields?.get(fieldKey);
+
+    if (baseField) out.push(baseField.descriptor);
+    if (mixins) {
+      for (const mixinFields of mixins.values()) {
+        const mixinField = mixinFields.get(fieldKey);
+
+        if (mixinField) out.push(mixinField.descriptor);
+      }
+    }
+
+    return out;
+  };
+
+  const assertSafeConstraintName = (
+    value: unknown,
+    label: string,
+    path: string,
+    seen: Set<string>
+  ): string => {
+    const itemSource = { ...source, path, value };
+
+    assertName(value, label, itemSource);
+    if (UNSAFE_OWNER_FIELDS.has(value)) {
+      compileFailure(
+        'invalid-record-set-constraints',
+        `${label} "${value}" at ${path} uses a reserved name.`,
+        [itemSource],
+        path
+      );
+    }
+    if (seen.has(value)) {
+      compileFailure(
+        'invalid-record-set-constraints',
+        `Duplicate ${label} "${value}" on record set "${setName}".`,
+        [itemSource],
+        path
+      );
+    }
+    seen.add(value);
+
+    return value;
+  };
+
+  const assertSafeFieldKey = (value: unknown, path: string): string => {
+    const fieldSource = { ...source, path, value };
+
+    assertName(value, 'Schema record constraint field', fieldSource);
+    if (UNSAFE_OWNER_FIELDS.has(value)) {
+      compileFailure(
+        'invalid-record-set-constraints',
+        `Schema record constraint field "${value}" at ${path} uses a reserved name.`,
+        [fieldSource],
+        path
+      );
+    }
+
+    return value;
+  };
+
+  const foreignKeys: CompiledSchemaRecordForeignKey[] = [];
+
+  if (raw.foreignKeys !== undefined) {
+    if (!Array.isArray(raw.foreignKeys)) {
+      return compileFailure(
+        'invalid-record-set-constraints',
+        `Schema record set "${setName}" constraints.foreignKeys must be an array.`,
+        [source],
+        `${basePath}.foreignKeys`
+      );
+    }
+
+    const rawForeignKeys: readonly unknown[] = raw.foreignKeys;
+    const seenFkNames = new Set<string>();
+
+    for (let i = 0; i < rawForeignKeys.length; i += 1) {
+      const entry = rawForeignKeys[i];
+      const fkPath = `${basePath}.foreignKeys.${i}`;
+
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Foreign key declaration at ${fkPath} must be an object.`,
+          [source],
+          fkPath
+        );
+      }
+
+      const rawFk = entry as Readonly<Record<string, unknown>>;
+      const fkName = assertSafeConstraintName(
+        rawFk.name,
+        'foreign key name',
+        `${fkPath}.name`,
+        seenFkNames
+      );
+      const field = assertSafeFieldKey(rawFk.field, `${fkPath}.field`);
+      const refValue = rawFk.references;
+      const references = isRecordSetHandle(refValue)
+        ? refValue.name
+        : typeof refValue === 'string' && refValue.length > 0
+          ? refValue
+          : '';
+
+      if (references.length === 0) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Foreign key "${fkName}" references must be a non-empty record set name or handle.`,
+          [source],
+          `${fkPath}.references`
+        );
+      }
+
+      const rawOnDelete = rawFk.onDelete ?? 'restrict';
+
+      if (
+        rawOnDelete !== 'cascade' &&
+        rawOnDelete !== 'restrict' &&
+        rawOnDelete !== 'set-null'
+      ) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Foreign key "${fkName}" onDelete must be "cascade", "restrict", or "set-null".`,
+          [source],
+          `${fkPath}.onDelete`
+        );
+      }
+      const onDelete: SchemaRecordForeignKeyOnDelete = rawOnDelete;
+
+      const descriptors = findDeclaredFieldDescriptors(field);
+
+      if (
+        hasFieldSchema &&
+        descriptors.length === 0 &&
+        unknownFields !== 'preserve'
+      ) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Foreign key "${fkName}" field "${field}" is not declared on record set "${setName}".`,
+          [source],
+          `${fkPath}.field`
+        );
+      }
+
+      let fieldKind: 'set' | 'string' | undefined;
+
+      for (const desc of descriptors) {
+        const isStringScalar = desc.kind === 'string';
+        const isStringSet =
+          desc.kind === 'set' &&
+          (desc as PropertyValueDescriptor & { item?: PropertyValueDescriptor })
+            .item?.kind === 'string';
+
+        if (!isStringScalar && !isStringSet) {
+          return compileFailure(
+            'invalid-record-set-constraints',
+            `Foreign key "${fkName}" field "${field}" on record set "${setName}" must have kind "string" or "set" of "string".`,
+            [source],
+            `${fkPath}.field`
+          );
+        }
+        fieldKind = isStringSet ? 'set' : 'string';
+      }
+
+      if (onDelete === 'set-null') {
+        if (!mutable) {
+          return compileFailure(
+            'invalid-record-set-constraints',
+            `Foreign key "${fkName}" onDelete "set-null" requires mutable: true on record set "${setName}".`,
+            [source],
+            `${fkPath}.onDelete`
+          );
+        }
+        if (fieldKind !== 'set' && descriptors.some((desc) => desc.required)) {
+          return compileFailure(
+            'invalid-record-set-constraints',
+            `Foreign key "${fkName}" onDelete "set-null" cannot target required field "${field}" on record set "${setName}".`,
+            [source],
+            `${fkPath}.onDelete`
+          );
+        }
+      }
+
+      foreignKeys.push(
+        Object.freeze({
+          field,
+          ...(fieldKind ? { fieldKind } : {}),
+          name: fkName,
+          onDelete,
+          references,
+        })
+      );
+    }
+  }
+
+  const unique: CompiledSchemaRecordUniqueConstraint[] = [];
+
+  if (raw.unique !== undefined) {
+    if (!Array.isArray(raw.unique)) {
+      return compileFailure(
+        'invalid-record-set-constraints',
+        `Schema record set "${setName}" constraints.unique must be an array.`,
+        [source],
+        `${basePath}.unique`
+      );
+    }
+
+    const rawUniqueList: readonly unknown[] = raw.unique;
+    const seenUniqueNames = new Set<string>();
+
+    for (let i = 0; i < rawUniqueList.length; i += 1) {
+      const entry = rawUniqueList[i];
+      const uniqPath = `${basePath}.unique.${i}`;
+
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Unique constraint declaration at ${uniqPath} must be an object.`,
+          [source],
+          uniqPath
+        );
+      }
+
+      const rawUniq = entry as Readonly<Record<string, unknown>>;
+      const uniqName = assertSafeConstraintName(
+        rawUniq.name,
+        'unique constraint name',
+        `${uniqPath}.name`,
+        seenUniqueNames
+      );
+
+      if (!Array.isArray(rawUniq.fields) || rawUniq.fields.length === 0) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Unique constraint "${uniqName}" must declare a non-empty fields array.`,
+          [source],
+          `${uniqPath}.fields`
+        );
+      }
+
+      const rawUniqFields: readonly unknown[] = rawUniq.fields;
+      const seenFields = new Set<string>();
+      const uniqFields: string[] = [];
+
+      for (let j = 0; j < rawUniqFields.length; j += 1) {
+        const field = assertSafeFieldKey(
+          rawUniqFields[j],
+          `${uniqPath}.fields.${j}`
+        );
+
+        if (seenFields.has(field)) {
+          return compileFailure(
+            'invalid-record-set-constraints',
+            `Unique constraint "${uniqName}" contains duplicate field "${field}".`,
+            [source],
+            `${uniqPath}.fields.${j}`
+          );
+        }
+        if (
+          hasFieldSchema &&
+          unknownFields !== 'preserve' &&
+          findDeclaredFieldDescriptors(field).length === 0
+        ) {
+          return compileFailure(
+            'invalid-record-set-constraints',
+            `Unique constraint "${uniqName}" field "${field}" is not declared on record set "${setName}".`,
+            [source],
+            `${uniqPath}.fields.${j}`
+          );
+        }
+        seenFields.add(field);
+        uniqFields.push(field);
+      }
+
+      if (
+        rawUniq.nullsDistinct !== undefined &&
+        typeof rawUniq.nullsDistinct !== 'boolean'
+      ) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Unique constraint "${uniqName}" nullsDistinct must be a boolean when set.`,
+          [source],
+          `${uniqPath}.nullsDistinct`
+        );
+      }
+
+      unique.push(
+        Object.freeze({
+          fields: Object.freeze(uniqFields),
+          name: uniqName,
+          nullsDistinct: rawUniq.nullsDistinct !== false,
+        })
+      );
+    }
+  }
+
+  const checks: CompiledSchemaRecordCheckConstraint[] = [];
+
+  if (raw.checks !== undefined) {
+    if (!Array.isArray(raw.checks)) {
+      return compileFailure(
+        'invalid-record-set-constraints',
+        `Schema record set "${setName}" constraints.checks must be an array.`,
+        [source],
+        `${basePath}.checks`
+      );
+    }
+
+    const rawChecksList: readonly unknown[] = raw.checks;
+    const seenCheckNames = new Set<string>();
+
+    for (let i = 0; i < rawChecksList.length; i += 1) {
+      const entry = rawChecksList[i];
+      const chkPath = `${basePath}.checks.${i}`;
+
+      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Check constraint declaration at ${chkPath} must be an object.`,
+          [source],
+          chkPath
+        );
+      }
+
+      const rawChk = entry as Readonly<Record<string, unknown>>;
+      const chkName = assertSafeConstraintName(
+        rawChk.name,
+        'check constraint name',
+        `${chkPath}.name`,
+        seenCheckNames
+      );
+
+      if (typeof rawChk.check !== 'function') {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Check constraint "${chkName}" must provide a check function.`,
+          [source],
+          `${chkPath}.check`
+        );
+      }
+      if (rawChk.message !== undefined && typeof rawChk.message !== 'string') {
+        return compileFailure(
+          'invalid-record-set-constraints',
+          `Check constraint "${chkName}" message must be a string when set.`,
+          [source],
+          `${chkPath}.message`
+        );
+      }
+      const chkMessage =
+        typeof rawChk.message === 'string' ? rawChk.message : undefined;
+
+      let chkFields: readonly string[] | undefined;
+
+      if (rawChk.fields !== undefined) {
+        if (!Array.isArray(rawChk.fields)) {
+          return compileFailure(
+            'invalid-record-set-constraints',
+            `Check constraint "${chkName}" fields must be an array of field names.`,
+            [source],
+            `${chkPath}.fields`
+          );
+        }
+        const rawChkFields: readonly unknown[] = rawChk.fields;
+        const validated: string[] = [];
+
+        for (let j = 0; j < rawChkFields.length; j += 1) {
+          validated.push(
+            assertSafeFieldKey(rawChkFields[j], `${chkPath}.fields.${j}`)
+          );
+        }
+        chkFields = Object.freeze([...new Set(validated)].sort());
+      }
+
+      checks.push(
+        Object.freeze({
+          check: rawChk.check as CompiledSchemaRecordCheckConstraint['check'],
+          ...(chkFields ? { fields: chkFields } : {}),
+          ...(chkMessage !== undefined ? { message: chkMessage } : {}),
+          name: chkName,
+        })
+      );
+    }
+  }
+
+  if (foreignKeys.length === 0 && unique.length === 0 && checks.length === 0) {
+    return undefined;
+  }
+
+  foreignKeys.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  unique.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  checks.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  return Object.freeze({
+    checks: Object.freeze(checks),
+    foreignKeys: Object.freeze(foreignKeys),
+    unique: Object.freeze(unique),
+  });
 };
 
 export const compileSchemaRecordSets = (
@@ -654,6 +1097,16 @@ export const compileSchemaRecordSets = (
         mixins = freezeMap(mixinMap);
       }
 
+      const constraints = compileRecordConstraints(
+        set.constraints,
+        name,
+        mutable,
+        set.unknownFields ?? 'reject',
+        fields,
+        mixins,
+        source
+      );
+
       const known = recordSets.get(name);
 
       if (known) {
@@ -666,6 +1119,7 @@ export const compileSchemaRecordSets = (
       }
 
       recordSets.set(name, {
+        ...(constraints ? { constraints } : {}),
         ...(fields ? { fields } : {}),
         history: set.history ?? 'undo',
         ...(mixins ? { mixins } : {}),
@@ -690,17 +1144,62 @@ export const compileSchemaRecordSets = (
       });
     }
   }
-  for (const [name, { namedBy, pluginName }] of recordSets) {
-    if (!namedBy) continue;
-    const naming = recordSets.get(namedBy.set);
+  for (const [name, sourceSet] of recordSets) {
+    const { constraints, namedBy, pluginName } = sourceSet;
 
-    if (!naming || naming.namedBy || naming.scope === 'session') {
-      compileFailure(
-        'invalid-record-set-names',
-        `Schema record set "${name}" is named by "${namedBy.set}", which must be another declared document record set that no set names.`,
-        [pluginName],
-        `records.${name}.namedBy.set`
-      );
+    if (namedBy) {
+      const naming = recordSets.get(namedBy.set);
+
+      if (!naming || naming.namedBy || naming.scope === 'session') {
+        compileFailure(
+          'invalid-record-set-names',
+          `Schema record set "${name}" is named by "${namedBy.set}", which must be another declared document record set that no set names.`,
+          [pluginName],
+          `records.${name}.namedBy.set`
+        );
+      }
+    }
+
+    if (constraints) {
+      for (const fk of constraints.foreignKeys) {
+        const target = recordSets.get(fk.references);
+
+        if (!target) {
+          return compileFailure(
+            'invalid-record-set-constraints',
+            `Foreign key "${fk.name}" on record set "${name}" references undeclared record set "${fk.references}".`,
+            [pluginName],
+            `records.${name}.constraints.foreignKeys.${fk.name}`
+          );
+        }
+        if (sourceSet.scope === 'document' && target.scope === 'session') {
+          compileFailure(
+            'invalid-record-set-constraints',
+            `Document record set "${name}" foreign key "${fk.name}" cannot reference session record set "${fk.references}".`,
+            [pluginName],
+            `records.${name}.constraints.foreignKeys.${fk.name}`
+          );
+        }
+        if (target.namedBy !== undefined) {
+          compileFailure(
+            'invalid-record-set-constraints',
+            `Foreign key "${fk.name}" on record set "${name}" cannot reference record set "${fk.references}" because it declares namedBy.`,
+            [pluginName],
+            `records.${name}.constraints.foreignKeys.${fk.name}`
+          );
+        }
+        if (
+          (fk.onDelete === 'cascade' || fk.onDelete === 'set-null') &&
+          sourceSet.history !== target.history
+        ) {
+          compileFailure(
+            'invalid-record-set-constraints',
+            `Foreign key "${fk.name}" with onDelete "${fk.onDelete}" requires "${name}" and "${fk.references}" to share the same history policy.`,
+            [pluginName],
+            `records.${name}.constraints.foreignKeys.${fk.name}`
+          );
+        }
+      }
     }
   }
 
@@ -768,6 +1267,91 @@ const haveEquivalentFieldMaps = (
   return true;
 };
 
+const toStructuralRecordConstraints = (
+  constraints: CompiledSchemaRecordConstraints
+): StructuralCompiledSchemaRecordConstraints =>
+  Object.freeze({
+    checks: Object.freeze(
+      constraints.checks.map((chk) =>
+        Object.freeze({
+          ...(chk.fields ? { fields: chk.fields } : {}),
+          ...(chk.message !== undefined ? { message: chk.message } : {}),
+          name: chk.name,
+        })
+      )
+    ),
+    foreignKeys: constraints.foreignKeys,
+    unique: constraints.unique,
+  });
+
+const haveEquivalentRecordConstraints = (
+  existing:
+    | CompiledSchemaRecordConstraints
+    | StructuralCompiledSchemaRecordConstraints
+    | undefined,
+  current: CompiledSchemaRecordConstraints | undefined
+): boolean => {
+  if (existing === undefined && current === undefined) return true;
+  if (!existing || !current) return false;
+  if (
+    existing.foreignKeys.length !== current.foreignKeys.length ||
+    existing.unique.length !== current.unique.length ||
+    existing.checks.length !== current.checks.length
+  ) {
+    return false;
+  }
+
+  for (let i = 0; i < current.foreignKeys.length; i += 1) {
+    const a = existing.foreignKeys[i];
+    const b = current.foreignKeys[i];
+
+    if (
+      !a ||
+      a.name !== b.name ||
+      a.field !== b.field ||
+      a.fieldKind !== b.fieldKind ||
+      a.onDelete !== b.onDelete ||
+      a.references !== b.references
+    ) {
+      return false;
+    }
+  }
+
+  for (let i = 0; i < current.unique.length; i += 1) {
+    const a = existing.unique[i];
+    const b = current.unique[i];
+
+    if (
+      !a ||
+      a.name !== b.name ||
+      a.nullsDistinct !== b.nullsDistinct ||
+      a.fields.length !== b.fields.length ||
+      a.fields.some((f, idx) => f !== b.fields[idx])
+    ) {
+      return false;
+    }
+  }
+
+  for (let i = 0; i < current.checks.length; i += 1) {
+    const a = existing.checks[i];
+    const b = current.checks[i];
+
+    if (
+      !a ||
+      !('check' in a) ||
+      a.check !== b.check ||
+      a.name !== b.name ||
+      a.message !== b.message ||
+      (a.fields?.length ?? 0) !== (b.fields?.length ?? 0) ||
+      (a.fields ?? []).some((f, idx) => f !== b.fields?.[idx])
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 const toStructuralRecordSets = (
   recordSets: ReadonlyMap<string, CompiledSchemaRecordSet>
 ): ReadonlyMap<string, StructuralCompiledSchemaRecordSet> =>
@@ -776,6 +1360,9 @@ const toStructuralRecordSets = (
       [...recordSets].map(([name, set]) => [
         name,
         Object.freeze({
+          ...(set.constraints
+            ? { constraints: toStructuralRecordConstraints(set.constraints) }
+            : {}),
           ...(set.fields
             ? { fields: toStructuralRecordFieldMap(set.fields) }
             : {}),
@@ -833,6 +1420,10 @@ const haveEquivalentRecordSetBindings = (
         Boolean(currentSet.suggestWritable) ||
       JSON.stringify(existingSet.scopeTags ?? null) !==
         JSON.stringify(currentSet.scopeTags ?? null) ||
+      !haveEquivalentRecordConstraints(
+        existingSet.constraints,
+        currentSet.constraints
+      ) ||
       !haveEquivalentFieldMaps(existingSet.fields, currentSet.fields)
     ) {
       return false;

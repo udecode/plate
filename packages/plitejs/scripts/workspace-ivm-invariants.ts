@@ -24,12 +24,14 @@ import {
   type SqliteStatement,
   type SqliteValue,
 } from '../src/workspace/query/index';
+import { encodeAggregateGroupKey } from '../src/workspace/query/ivm/aggregate';
 import type { IvmWorkCounter } from '../src/workspace/query/ivm/btree';
+import { createLiveViewHost } from '../src/workspace/query/ivm/host';
+import { compileLiveQueryPipeline } from '../src/workspace/query/ivm/plan';
 import {
-  compileLiveQueryPipeline,
   encodeSourceKey,
   normalizeLiveQuerySpec,
-} from '../src/workspace/query/ivm/plan';
+} from '../src/workspace/query/ivm/plan-normalize';
 import {
   encodeRecordPrimaryKey,
   jsonDeepEqual,
@@ -322,7 +324,9 @@ const batchAggregateByStatus = (
 
     out.push({
       count: g.count,
-      groupKey: g.groupKey,
+      groupKeys: [g.groupKey === undefined ? null : g.groupKey],
+      groupingMask: 0,
+      key: encodeAggregateGroupKey(0, [g.groupKey]),
       metrics: {
         avgPoints: avg,
         distinctOwners: g.distinctOwners.size,
@@ -331,8 +335,12 @@ const batchAggregateByStatus = (
         noteCount: g.presentNotes,
         sumPoints: sum,
       },
+      missingMask: g.groupKey === undefined ? 1 : 0,
     });
   }
+
+  const readVal = (g: RecordAggregateGroup): EditorJsonValue | undefined =>
+    (g.missingMask & 1) !== 0 ? undefined : (g.groupKeys[0] ?? null);
 
   const rank = (v: EditorJsonValue | undefined): number => {
     if (v === undefined) return 0;
@@ -346,13 +354,15 @@ const batchAggregateByStatus = (
   };
 
   out.sort((a, b) => {
-    const ra = rank(a.groupKey);
-    const rb = rank(b.groupKey);
+    const va = readVal(a);
+    const vb = readVal(b);
+    const ra = rank(va);
+    const rb = rank(vb);
 
     if (ra !== rb) return ra - rb;
-    if (ra === 4) return (a.groupKey as number) - (b.groupKey as number);
+    if (ra === 4) return (va as number) - (vb as number);
     if (ra === 5) {
-      return codePointCmp(a.groupKey as string, b.groupKey as string);
+      return codePointCmp(va as string, vb as string);
     }
 
     return 0;
@@ -420,7 +430,7 @@ async function verifyDifferentialIvmEquivalence(): Promise<void> {
         { as: 'minPoints', field: 'data.points', fn: 'min' },
         { as: 'maxPoints', field: 'data.points', fn: 'max' },
       ],
-      groupBy: 'data.status',
+      groupBy: ['data.status'],
     },
     from: { kind: 'records', recordSet: 'tasks' },
   };
@@ -730,7 +740,7 @@ async function verifyDifferentialIvmEquivalence(): Promise<void> {
           { as: 'minPoints', field: 'data.points', fn: 'min' },
           { as: 'maxPoints', field: 'data.points', fn: 'max' },
         ],
-        groupBy: 'data.status',
+        groupBy: ['data.status'],
         recordSet: 'tasks',
       });
 
@@ -1345,7 +1355,11 @@ async function verifyRevocationExecFailureAndWorker(): Promise<void> {
 function verifyScaleAndDeterministicWorkCounts(): void {
   const rowCount = isLight ? 10_000 : 100_000;
   const projectCount = 100;
-  const counter: IvmWorkCounter = { comparisons: 0, joinProbes: 0 };
+  const counter: IvmWorkCounter = {
+    comparisons: 0,
+    intervalProbes: 0,
+    joinProbes: 0,
+  };
 
   const spec: LiveQuerySpec = {
     from: { kind: 'records', recordSet: 'tasks' },
@@ -1415,9 +1429,11 @@ function verifyScaleAndDeterministicWorkCounts(): void {
   );
   const initMs = performance.now() - initStarted;
 
+  const initItems = initRes.data as readonly unknown[];
+
   assert(
-    initRes.totalCount === rowCount && initRes.items.length === 50,
-    `scale init failed: total=${initRes.totalCount} items=${initRes.items.length}`
+    initRes.totalCount === rowCount && initItems.length === 50,
+    `scale init failed: total=${initRes.totalCount} items=${initItems.length}`
   );
 
   // Measure single-row edit OUTSIDE top-50 (row #10 -> score 11): O(log N) comparisons + ZERO view change!
@@ -1437,7 +1453,7 @@ function verifyScaleAndDeterministicWorkCounts(): void {
   const outsideMs = performance.now() - outsideStarted;
 
   assert(
-    !outsideRes.changed && outsideRes.items === initRes.items,
+    !outsideRes.changed && outsideRes.data === initRes.data,
     'edit outside top-50 must preserve items reference and set changed=false'
   );
   assert(
@@ -1461,12 +1477,13 @@ function verifyScaleAndDeterministicWorkCounts(): void {
   );
   const insideRes = pipeline.step(new Map([[taskKey, insideDelta]]));
   const insideMs = performance.now() - insideStarted;
+  const insideItems = insideRes.data as readonly unknown[];
 
   assert(
     insideRes.changed &&
-      (insideRes.items[0] as JoinedQueryRow | undefined)?.base &&
-      ((insideRes.items[0] as JoinedQueryRow).base as QueryRecordRow)
-        .recordId === 'task-20',
+      (insideItems[0] as JoinedQueryRow | undefined)?.base &&
+      ((insideItems[0] as JoinedQueryRow).base as QueryRecordRow).recordId ===
+        'task-20',
     'promoted row must immediately appear at rank 0'
   );
   assert(
@@ -1489,12 +1506,96 @@ function verifyScaleAndDeterministicWorkCounts(): void {
   );
 }
 
+async function verifyWarmIntervalViewportSwitch(): Promise<void> {
+  const eventCount = isLight ? 10_000 : 50_000;
+  const docId = mustDocId('cal-doc');
+  const events: QueryRecordRow[] = [];
+
+  for (let i = 0; i < eventCount; i += 1) {
+    events.push({
+      data: { end: i * 10 + 5, start: i * 10 },
+      docId,
+      recordId: `ev-${i}`,
+      recordSet: 'events',
+    });
+  }
+
+  const counter: IvmWorkCounter = {
+    comparisons: 0,
+    intervalProbes: 0,
+    joinProbes: 0,
+  };
+  let loadCalls = 0;
+  const host = createLiveViewHost({
+    assertOpen: () => {},
+    counter,
+    getCacheState: () => 'ready',
+    getIndexGeneration: () => 1,
+    hasPendingWrites: () => false,
+    loadDocsSnapshot: () => Promise.resolve([]),
+    loadRecordSetSnapshot: () => {
+      loadCalls += 1;
+
+      return Promise.resolve(events);
+    },
+    withReadGuard: async (_sig, fn) => fn(1),
+  });
+
+  // First viewport hydrates the shared IntervalIndex once.
+  const v1 = host.watch({
+    from: { kind: 'records', recordSet: 'events' },
+    interval: {
+      endField: 'data.end',
+      mode: 'half-open',
+      range: { end: 200, start: 0 },
+      startField: 'data.start',
+    },
+  });
+  const s1 = await v1.ready();
+
+  assert(
+    s1.totalCount === 20 && loadCalls === 1,
+    `expected 20 initial overlapping events and 1 load, got total=${s1.totalCount} loads=${loadCalls}`
+  );
+
+  // Close v1 BEFORE opening v2: warm-linger cache retains the hydrated IntervalIndex and seeds v2 in O(log N + K)!
+  v1.close();
+  counter.intervalProbes = 0;
+  const v2 = host.watch({
+    from: { kind: 'records', recordSet: 'events' },
+    interval: {
+      endField: 'data.end',
+      mode: 'half-open',
+      range: { end: 50_200, start: 50_000 },
+      startField: 'data.start',
+    },
+  });
+  const s2 = await v2.ready();
+
+  assert(
+    s2.totalCount === 20 && loadCalls === 1,
+    `warm-linger viewport switch expected 20 matches & 0 reloads, got total=${s2.totalCount} loads=${loadCalls}`
+  );
+  assert(
+    counter.intervalProbes > 0 && counter.intervalProbes <= 250,
+    `expected O(log N + K) intervalProbes <= 250 over ${eventCount} events, got ${counter.intervalProbes}`
+  );
+  assertReached('warm-interval-viewport-switch', true);
+
+  v2.close();
+  host.onClose();
+  console.log(
+    `[ok] warm-linger AVL interval viewport switch (${eventCount.toLocaleString()} events -> 20 hits in ${counter.intervalProbes} probes, 0 reloads)`
+  );
+}
+
 async function main(): Promise<void> {
   await verifyDifferentialIvmEquivalence();
   await verifyExactArithmeticAndDuplicateBatchNetDiff();
   await verifyNativeFtsAndHierarchy();
   await verifyRevocationExecFailureAndWorker();
   verifyScaleAndDeterministicWorkCounts();
+  await verifyWarmIntervalViewportSwitch();
   console.log('workspace-ivm-invariants: ALL PASS');
 }
 

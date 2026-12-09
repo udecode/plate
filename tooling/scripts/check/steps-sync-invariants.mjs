@@ -402,6 +402,25 @@ export const steps = [
     key: [],
   },
   {
+    name: 'relational-pivot-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:relational-pivot-invariants',
+    light: 'pnpm check:relational-pivot-invariants --light',
+    invariant:
+      'CRDT-safe relational constraints (unique, foreignKey with cascade/restrict/set-null, check) enforce atomically on local commits with O(degree) reverse indexes, converge bit-identically under concurrent LocalOplog merges with #31 record diagnostics and non-bricking delta admission, preserve partial-lens non-interference, and multi-key ROLLUP/CUBE/2D pivot, Kanban groupedTopK, dynamic AVL interval-overlap, and iterative Tarjan CPM schedule IVM match independent batch oracles with sub-linear work counts and SQLite overflow parity.',
+    fix: 'Fix packages/plitejs/src/core/record-constraints.ts, packages/plitejs/src/diagnostics/record-constraints.ts, packages/plitejs/src/calc/schedule.ts, or packages/plitejs/src/workspace/query/ivm/* and rerun pnpm check:relational-pivot-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/relational-pivot-invariants.ts',
+      'packages/plitejs/src/core/record-constraints.ts',
+      'packages/plitejs/src/core/record-schema.ts',
+      'packages/plitejs/src/diagnostics/record-constraints.ts',
+      'packages/plitejs/src/calc/schedule.ts',
+      'packages/plitejs/src/workspace/query/'
+    ),
+    key: [],
+  },
+  {
     name: 'search-invariants',
     cores: 2,
     private: true,

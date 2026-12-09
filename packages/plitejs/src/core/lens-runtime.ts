@@ -110,6 +110,12 @@ import {
 import { getCompiledEditorSchema, getPluginRegistry } from './plugin-registry';
 import { MAIN_ROOT_KEY, toInternalRoot } from './public-root';
 import {
+  type RecordConstraintLensCommitGuard,
+  type RecordConstraintLensVisibility,
+  getRecordConstraintViolations,
+  getRecordReferences,
+} from './record-constraints';
+import {
   AUTHORED_INTERNAL_RECORD_SETS,
   diffRecordJsonFieldKeys,
 } from './record-policy';
@@ -333,7 +339,14 @@ const createRecordReadApiForStores = (
   docStore: RecordStore,
   sessionStore: RecordStore,
   schema: CompiledEditorSchema | null | undefined,
-  policies: ReadonlyMap<string, ResolvedRecordSetPolicy>
+  policies: ReadonlyMap<string, ResolvedRecordSetPolicy>,
+  canonicalDocStore: RecordStore = docStore,
+  canonicalSessionStore: RecordStore = sessionStore,
+  isFieldVisible?: (
+    setName: string,
+    fieldKey: string,
+    policy: ResolvedRecordSetPolicy
+  ) => boolean
 ): EditorStateRecordsApi => {
   const resolveReadable = (set: string | RecordSetHandle) => {
     const setName = resolveRecordSetName(set);
@@ -355,6 +368,36 @@ const createRecordReadApiForStores = (
 
     return { policy, setName, spec, store };
   };
+
+  const lensVisibility: RecordConstraintLensVisibility = Object.freeze({
+    hidesAnyField: (setName: string) =>
+      policies.get(setName)?.hidesAnyField === true,
+    isFieldVisible: (setName: string, fieldKey: string) => {
+      const policy = policies.get(setName);
+
+      if (!policy || policy.mode === 'deny') return false;
+      if (isFieldVisible) return isFieldVisible(setName, fieldKey, policy);
+      if (policy.fields !== undefined && !policy.fields.has(fieldKey)) {
+        return false;
+      }
+
+      return true;
+    },
+    isRecordVisible: (setName: string, recordId: string) => {
+      const policy = policies.get(setName);
+
+      if (!policy || policy.mode === 'deny') return false;
+      const spec = schema?.recordSets.get(setName);
+      const store = spec?.scope === 'session' ? sessionStore : docStore;
+
+      return hasRecord(store, setName, recordId);
+    },
+    isSetVisible: (setName: string) => {
+      const policy = policies.get(setName);
+
+      return Boolean(policy && policy.mode !== 'deny');
+    },
+  });
 
   const readEntries = (set: string | RecordSetHandle) => {
     const { setName, store } = resolveReadable(set);
@@ -434,6 +477,24 @@ const createRecordReadApiForStores = (
 
       return Object.freeze(entries);
     },
+    referencing: (targetSet, targetId, options) =>
+      getRecordReferences(
+        schema,
+        canonicalDocStore,
+        canonicalSessionStore,
+        targetSet,
+        targetId,
+        options,
+        lensVisibility
+      ),
+    violations: (filter) =>
+      getRecordConstraintViolations(
+        schema,
+        canonicalDocStore,
+        canonicalSessionStore,
+        filter,
+        lensVisibility
+      ),
   }) as EditorStateRecordsApi;
 };
 
@@ -2153,7 +2214,11 @@ export class LensSession {
         curDocRecords,
         curSessionRecords,
         schema,
-        finalPolicies
+        finalPolicies,
+        getValueRecords(baseDoc),
+        baseSessionRecords,
+        (setName, fieldKey, policy) =>
+          this.isFieldVisibleInPolicy(setName, fieldKey, policy, schema)
       );
 
       const snapshot: LensProjectionSnapshot = Object.freeze({
@@ -4088,6 +4153,135 @@ export class LensSession {
         drop: (setArg: string | RecordSetHandle, idArg: string) => void;
       }
     ).drop(set, id);
+  }
+
+  /**
+   * Build a write-authority and redaction guard for commit-time relational
+   * constraint closure and admission on an active lens transaction draft.
+   */
+  createRecordConstraintCommitGuard(
+    draftScope: ActiveLensDraftScope
+  ): RecordConstraintLensCommitGuard {
+    const schema = getCompiledEditorSchema(this.owner);
+    const { beforeSnapshot } = draftScope;
+    const beforeProjectedDoc = getValueRecords(beforeSnapshot.document);
+    const beforeProjectedSession = beforeSnapshot.sessionRecords;
+
+    const getPolicy = (setName: string): ResolvedRecordSetPolicy =>
+      beforeSnapshot.recordPolicies.get(setName) ??
+      this.resolveRecordSetPolicy(setName, schema);
+
+    const isRecordVisible = (setName: string, recordId: string): boolean => {
+      const policy = getPolicy(setName);
+
+      if (policy.mode === 'deny') return false;
+      if (draftScope.authorizedRecordCreates.get(setName)?.has(recordId)) {
+        return true;
+      }
+      const spec = schema?.recordSets.get(setName);
+      const projectedStore =
+        spec?.scope === 'session' ? beforeProjectedSession : beforeProjectedDoc;
+
+      return hasRecord(projectedStore, setName, recordId);
+    };
+
+    const readVisibleBeforeRecord = (
+      setName: string,
+      recordId: string
+    ): Readonly<Record<string, EditorJsonValue>> | undefined => {
+      const spec = schema?.recordSets.get(setName);
+      const projectedStore =
+        spec?.scope === 'session' ? beforeProjectedSession : beforeProjectedDoc;
+
+      return readRecord(
+        getRecordSetVersion(projectedStore, setName),
+        recordId
+      ) as Readonly<Record<string, EditorJsonValue>> | undefined;
+    };
+
+    return Object.freeze({
+      authorizeCascadeDrop: (setName: string, recordId: string) => {
+        let drops = draftScope.authorizedRecordDrops.get(setName);
+
+        if (!drops) {
+          drops = new Set();
+          draftScope.authorizedRecordDrops.set(setName, drops);
+        }
+        drops.add(recordId);
+      },
+      canDeleteRecord: (setName: string, recordId: string) => {
+        const policy = getPolicy(setName);
+
+        if (policy.mode !== 'write' || !policy.allowDelete) return false;
+        if (!isRecordVisible(setName, recordId)) return false;
+
+        const beforeVisible = readVisibleBeforeRecord(setName, recordId);
+
+        if (beforeVisible !== undefined) {
+          try {
+            this.runStageRecordAdmit(
+              setName,
+              recordId,
+              'drop',
+              beforeVisible,
+              undefined,
+              Object.keys(beforeVisible).sort(),
+              policy,
+              beforeSnapshot
+            );
+          } catch {
+            return false;
+          }
+        }
+
+        return true;
+      },
+      canPatchField: (setName: string, recordId: string, fieldKey: string) => {
+        const policy = getPolicy(setName);
+
+        if (policy.mode !== 'write') return false;
+        if (!isRecordVisible(setName, recordId)) return false;
+        if (!this.isFieldWritableInPolicy(setName, fieldKey, policy, schema)) {
+          return false;
+        }
+
+        const beforeVisible = readVisibleBeforeRecord(setName, recordId);
+
+        if (beforeVisible !== undefined) {
+          const simulatedAfter: Record<string, EditorJsonValue> = {
+            ...beforeVisible,
+          };
+
+          delete simulatedAfter[fieldKey];
+          try {
+            this.runStageRecordAdmit(
+              setName,
+              recordId,
+              'patch',
+              beforeVisible,
+              simulatedAfter,
+              [fieldKey],
+              policy,
+              beforeSnapshot
+            );
+          } catch {
+            return false;
+          }
+        }
+
+        return true;
+      },
+      hidesAnyField: (setName: string) => getPolicy(setName).hidesAnyField,
+      isFieldVisible: (setName: string, fieldKey: string) =>
+        this.isFieldVisibleInPolicy(
+          setName,
+          fieldKey,
+          getPolicy(setName),
+          schema
+        ),
+      isRecordVisible,
+      isSetVisible: (setName: string) => getPolicy(setName).mode !== 'deny',
+    });
   }
 
   // Commit-Admission Non-Interference Verifier (Zero-Bypass Gate)

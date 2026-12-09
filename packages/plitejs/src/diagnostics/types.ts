@@ -73,13 +73,22 @@ export type DiagnosticDocumentTarget = Readonly<{
   root?: RootKey;
 }>;
 
+/** Keyed record diagnostic target pointing to a record set, record id, and optional field. */
+export type DiagnosticRecordTarget = Readonly<{
+  field?: string;
+  kind: 'record';
+  recordId: string;
+  recordSet: string;
+}>;
+
 /** Discriminated union of all location targets a diagnostic can point to. */
 export type DiagnosticTarget =
   | DiagnosticBlockTextTarget
   | DiagnosticDocumentTarget
   | DiagnosticNodeTarget
   | DiagnosticQuoteTarget
-  | DiagnosticRangeTarget;
+  | DiagnosticRangeTarget
+  | DiagnosticRecordTarget;
 
 /** Intent classification for a diagnostic action (`quickfix`, `refactor`, or `source`). */
 export type DiagnosticActionKind = 'quickfix' | 'refactor' | 'source';
@@ -106,6 +115,14 @@ export type ResolvedDiagnosticTarget =
   | Readonly<{
       kind: 'document';
       root?: RootKey;
+      status: 'exact';
+      verifiedLive: boolean;
+    }>
+  | Readonly<{
+      field?: string;
+      kind: 'record';
+      recordId: string;
+      recordSet: string;
       status: 'exact';
       verifiedLive: boolean;
     }>
@@ -194,6 +211,8 @@ export type DiagnosticQuery = Readonly<{
   docId?: string | readonly string[];
   minSeverity?: DiagnosticSeverity;
   owner?: string | readonly string[];
+  recordId?: string;
+  recordSet?: string;
   root?: RootKey;
   severity?: DiagnosticSeverity | readonly DiagnosticSeverity[];
 }>;

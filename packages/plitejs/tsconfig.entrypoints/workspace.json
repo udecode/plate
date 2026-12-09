@@ -27,6 +27,9 @@
   ],
   "references": [
     {
+      "path": "./calc.json"
+    },
+    {
       "path": "./core.json"
     },
     {

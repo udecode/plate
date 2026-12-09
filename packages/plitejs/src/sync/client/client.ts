@@ -48,6 +48,7 @@ import {
   subscribe,
   subscribeOwnerComposition,
 } from '../../core/public-state';
+import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
 import {
   applyRecordOps,
   collectValueRecords,
@@ -421,12 +422,14 @@ const showsIn = (editor: AnyEditor, runOwn?: <T>(fn: () => T) => T) => {
     const beforeVersion = editor.read.runtime.snapshot().version;
     const owner = getEditorRuntimeOwner(editor);
     const run = () => {
-      owner.update(policy, () => {
-        if (diffed) {
-          applyDocumentChange(owner, change);
-        } else {
-          applyUnnamedDocumentChange(owner, change);
-        }
+      withRecordConstraintReplayExempt(() => {
+        owner.update(policy, () => {
+          if (diffed) {
+            applyDocumentChange(owner, change);
+          } else {
+            applyUnnamedDocumentChange(owner, change);
+          }
+        });
       });
     };
 

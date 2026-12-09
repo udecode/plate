@@ -656,7 +656,7 @@ async function verifyQueryPlansAndScale(): Promise<void> {
       { as: 'totalPoints', field: 'data.points', fn: 'sum' },
       { as: 'maxPriority', field: 'data.priority', fn: 'max' },
     ],
-    groupBy: 'data.status',
+    groupBy: ['data.status'],
     recordSet: 'tasks',
   });
   const aggMs = performance.now() - tAggStart;

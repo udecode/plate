@@ -416,7 +416,16 @@ export const connectWorkspaceQueryCalc = <TRow, TValue>(
   const ownedByRow = new Map<string, Map<CalcNodeKey, CalcNodeRef>>();
 
   const applySnapshot = (): void => {
-    const { rows } = subscription.snapshot();
+    const snap = subscription.snapshot();
+
+    if (
+      (snap.status !== undefined && snap.status !== 'ready') ||
+      snap.data === undefined
+    ) {
+      return;
+    }
+
+    const rows = snap.data;
     const seenRowKeys = new Set<string>();
 
     graph.batch(() => {

@@ -100,6 +100,7 @@
     "check:blob-store-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/blob-store-invariants.ts",
     "check:workspace-query-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-query-invariants.ts",
     "check:workspace-ivm-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-ivm-invariants.ts",
+    "check:relational-pivot-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/relational-pivot-invariants.ts",
     "check:calc-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/calc-invariants.ts",
     "check:diagnostics-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diagnostics-invariants.ts",
     "check:search-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/search-invariants.ts",

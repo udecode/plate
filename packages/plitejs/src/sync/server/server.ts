@@ -53,6 +53,7 @@ import {
 } from '../../core/mutation-budget';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
+import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
 import { EditorReadOnlyError } from '../../core/refusal';
 import {
   createElementIdMint,
@@ -1491,8 +1492,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       });
 
       if (!change.empty) {
-        probe.update(REMOTE, () => {
-          applyDocumentChange(getEditorRuntimeOwner(probe), change);
+        withRecordConstraintReplayExempt(() => {
+          probe.update(REMOTE, () => {
+            applyDocumentChange(getEditorRuntimeOwner(probe), change);
+          });
         });
       }
 
@@ -1912,8 +1915,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     });
 
     if (!change.empty) {
-      editor.update(REMOTE, () => {
-        applyDocumentChange(getEditorRuntimeOwner(editor), change);
+      withRecordConstraintReplayExempt(() => {
+        editor.update(REMOTE, () => {
+          applyDocumentChange(getEditorRuntimeOwner(editor), change);
+        });
       });
     }
     room.serving = sameDocument(valueOf(editor), value);
@@ -1934,8 +1939,10 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     }
 
     try {
-      room.editor.update(REMOTE, () => {
-        applyDocumentChange(getEditorRuntimeOwner(room.editor), inverse);
+      withRecordConstraintReplayExempt(() => {
+        room.editor.update(REMOTE, () => {
+          applyDocumentChange(getEditorRuntimeOwner(room.editor), inverse);
+        });
       });
     } catch {
       renewEditor(room);
@@ -2877,9 +2884,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let result: ReturnType<typeof room.editor.update.result>;
 
     try {
-      result = room.editor.update.result(policy, () => {
-        applyDocumentChange(getEditorRuntimeOwner(room.editor), change);
-      });
+      result = withRecordConstraintReplayExempt(() =>
+        room.editor.update.result(policy, () => {
+          applyDocumentChange(getEditorRuntimeOwner(room.editor), change);
+        })
+      );
     } catch {
       renewEditor(room);
 
@@ -4484,11 +4493,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         room.pendingRollback = null;
       } else if (enteredHook) {
         try {
-          room.editor.update(REMOTE, () => {
-            applyDocumentChange(
-              getEditorRuntimeOwner(room.editor),
-              admittedCommit
-            );
+          withRecordConstraintReplayExempt(() => {
+            room.editor.update(REMOTE, () => {
+              applyDocumentChange(
+                getEditorRuntimeOwner(room.editor),
+                admittedCommit
+              );
+            });
           });
         } catch {
           renewEditor(room);

@@ -2,6 +2,7 @@ import type {
   AnyEditor as Editor,
   EditorDocumentValue,
   EditorSelectionTarget,
+  EditorStateRecordsApi,
   EditorUpdateTransaction,
   NodeKey,
   NodeTarget,
@@ -1064,6 +1065,13 @@ export const wrapLensTransaction = <V extends Value>(
     has: (set: string, id: string) => liveSnap().recordsApi.has(set, id),
     ids: (set: string) => liveSnap().recordsApi.ids(set),
     ordered: (set: string) => liveSnap().recordsApi.ordered(set),
+    referencing: (
+      targetSet: Parameters<EditorStateRecordsApi['referencing']>[0],
+      targetId: string,
+      options?: Parameters<EditorStateRecordsApi['referencing']>[2]
+    ) => liveSnap().recordsApi.referencing(targetSet, targetId, options),
+    violations: (filter?: Parameters<EditorStateRecordsApi['violations']>[0]) =>
+      liveSnap().recordsApi.violations(filter),
     patch: (set: string, id: string, delta: V4PropDelta) => {
       session.liftRecordPatch(set, id, delta, baseTx, liveSnap());
     },

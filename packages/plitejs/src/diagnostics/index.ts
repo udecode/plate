@@ -6,6 +6,10 @@ export {
   type DiagnosticsController,
   DiagnosticsPlugin,
 } from './plugin';
+export {
+  createRecordConstraintsAnalyzer,
+  type RecordConstraintsAnalyzerOptions,
+} from './record-constraints';
 export { captureDiagnosticQuote, resolveDiagnosticTarget } from './resolve';
 export { createDiagnosticStore } from './store';
 export {
@@ -35,6 +39,7 @@ export {
   type DiagnosticQuery,
   type DiagnosticQuoteTarget,
   type DiagnosticRangeTarget,
+  type DiagnosticRecordTarget,
   type DiagnosticSeverity,
   type DiagnosticSeverityCounts,
   type DiagnosticStore,

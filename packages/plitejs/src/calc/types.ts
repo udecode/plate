@@ -301,9 +301,12 @@ export type ConnectWorkspaceCalcOptions<TValue> = Readonly<{
   recordSets?: readonly string[];
 }>;
 
-/** Structural live query handle accepted by `connectWorkspaceQueryCalc` (satisfied by `WorkspaceQuerySubscription`). */
+/** Structural live query handle accepted by `connectWorkspaceQueryCalc` (satisfied by `WorkspaceLiveQuery`). */
 export type CalcQuerySubscriptionSource<TRow> = Readonly<{
-  snapshot: () => Readonly<{ rows: readonly TRow[] }>;
+  snapshot: () => Readonly<{
+    data: readonly TRow[] | undefined;
+    status?: string;
+  }>;
   subscribe: (listener: () => void) => () => void;
 }>;
 
@@ -315,4 +318,61 @@ export type ConnectWorkspaceQueryCalcOptions<TRow, TValue> = Readonly<{
     row: TRow,
     rowKey: string
   ) => ReadonlyArray<readonly [CalcNodeRef, TValue]>;
+}>;
+
+/** Dependency edge relationship between predecessor (`id`) and successor task. */
+export type ScheduleDependencyType = 'FF' | 'FS' | 'SF' | 'SS';
+
+/** Single predecessor constraint on a `ScheduleTaskInput`. */
+export type ScheduleDependency = Readonly<{
+  /** Predecessor task ID. */
+  id: string;
+  /** Signed lag/lead offset (finite number, default `0`). */
+  lag?: number;
+  /** Dependency type (default `'FS'`). */
+  type?: ScheduleDependencyType;
+}>;
+
+/** Input task passed to `computeCriticalPath`. */
+export type ScheduleTaskInput = Readonly<{
+  /** Predecessor task constraints (string shorthand defaults to `{ id, type: 'FS', lag: 0 }`). */
+  dependencies?: ReadonlyArray<ScheduleDependency | string>;
+  /** Non-negative finite duration (`>= 0`). */
+  duration: number;
+  /** Unique task identifier. */
+  id: string;
+  /** Optional upper bound on late finish (`LF <= maxFinish`, finite number). */
+  maxFinish?: number;
+  /** Optional lower bound on early start (`ES >= minStart`, finite number, default `0`). */
+  minStart?: number;
+}>;
+
+/** Scheduled task output from `computeCriticalPath` (100% JSON-safe). */
+export type ScheduledTask = Readonly<{
+  cycleBlocked: boolean;
+  duration: number;
+  earlyFinish: number | null;
+  earlyStart: number | null;
+  freeFloat: number | null;
+  id: string;
+  inCycle: boolean;
+  isCritical: boolean;
+  lateFinish: number | null;
+  lateStart: number | null;
+  totalFloat: number | null;
+}>;
+
+/** Options for `computeCriticalPath`. */
+export type CriticalPathOptions = Readonly<{
+  /** Float threshold for `isCritical` (`totalFloat <= epsilon`, finite `>= 0`, default `1e-9`). */
+  epsilon?: number;
+  /** Optional target project finish deadline (finite number; defaults to computed `projectFinish`). */
+  projectDeadline?: number;
+}>;
+
+/** Compact JSON-safe Critical Path Method (CPM) schedule result. */
+export type CriticalPathResult = Readonly<{
+  cycles: ReadonlyArray<readonly string[]>;
+  projectFinish: number;
+  tasks: readonly ScheduledTask[];
 }>;

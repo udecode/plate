@@ -190,6 +190,10 @@ import {
   MAIN_ROOT_KEY,
   usesImplicitSelectionLocation,
 } from './public-root';
+import {
+  getRecordConstraintViolations,
+  getRecordReferences,
+} from './record-constraints';
 import { resolveRecordSetName } from './record-schema';
 import {
   collectLiveStore,
@@ -4223,6 +4227,22 @@ export const createEditorRecordsReadApi = (
 
       return Object.freeze(entries);
     },
+    referencing: (targetSet, targetId, options) =>
+      getRecordReferences(
+        getSchema(),
+        getStore('document'),
+        getStore('session'),
+        targetSet,
+        targetId,
+        options
+      ),
+    violations: (filter) =>
+      getRecordConstraintViolations(
+        getSchema(),
+        getStore('document'),
+        getStore('session'),
+        filter
+      ),
   };
 
   return Object.freeze(api);

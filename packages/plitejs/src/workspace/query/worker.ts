@@ -19,7 +19,7 @@ import {
   extractPublicDocumentRecords,
   serializeSummaryJson,
 } from './extract';
-import { normalizeLiveQuerySpec } from './ivm/plan';
+import { normalizeLiveQuerySpec } from './ivm/plan-normalize';
 import type {
   BodyTextExtractor,
   DocHierarchyResult,

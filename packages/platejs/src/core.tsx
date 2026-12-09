@@ -9,6 +9,7 @@ export {
   DocumentChange,
   EditorIndexCycleError,
   EditorLensError,
+  EditorRecordConstraintError,
   EditorSchemaValidationError,
   ElementApi,
   LocationApi,

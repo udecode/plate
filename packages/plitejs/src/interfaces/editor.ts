@@ -66,8 +66,12 @@ import type {
   EditorSchemaProperty,
   EditorSchemaPropertyQuery,
   EditorSchemaSource,
+  RecordConstraintViolation,
+  RecordConstraintViolationFilter,
   RecordPatchDeltaOfSpec,
   RecordPutInputOfSpec,
+  RecordReferenceFilter,
+  RecordReferenceMatch,
   RecordSetHandle,
   RecordValueOfSpec,
   SchemaElementConstructionPropertiesFor,
@@ -1220,6 +1224,22 @@ export type EditorStateRecordsApi = {
       set: string
     ): ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]>;
   };
+  /**
+   * Every record referencing `(targetSet, targetId)` through a declared foreign
+   * key, looked up in O(degree) via the persistent reverse-reference index.
+   */
+  referencing: (
+    targetSet: string | RecordSetHandle,
+    targetId: string,
+    options?: RecordReferenceFilter
+  ) => readonly RecordReferenceMatch[];
+  /**
+   * Deterministic relational constraint violations currently present in the
+   * editor state (for example after concurrent remote merges or replays).
+   */
+  violations: (
+    filter?: RecordConstraintViolationFilter
+  ) => readonly RecordConstraintViolation[];
 };
 
 /** Write keyed records into a record set a plugin declares. */

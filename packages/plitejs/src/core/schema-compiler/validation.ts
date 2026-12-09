@@ -599,9 +599,10 @@ export const collectSchemaKeyDiagnostics = (
           ? (value as { spec: unknown }).spec
           : value;
 
-      check(
+      const checkedSet = check(
         rawSet,
         [
+          'constraints',
           'fields',
           'history',
           'mixins',
@@ -618,6 +619,74 @@ export const collectSchemaKeyDiagnostics = (
         pluginName,
         `records.${name}`
       );
+      if (checkedSet?.constraints !== undefined) {
+        const constraintsPath = `records.${name}.constraints`;
+        const constraintsObj = check(
+          checkedSet.constraints,
+          ['checks', 'foreignKeys', 'unique'],
+          pluginName,
+          constraintsPath
+        );
+
+        if (constraintsObj?.foreignKeys !== undefined) {
+          array(
+            constraintsObj.foreignKeys,
+            pluginName,
+            `${constraintsPath}.foreignKeys`
+          )?.forEach((fk, index) => {
+            check(
+              fk,
+              ['field', 'name', 'onDelete', 'references'],
+              pluginName,
+              `${constraintsPath}.foreignKeys.${index}`
+            );
+          });
+        }
+        if (constraintsObj?.unique !== undefined) {
+          array(
+            constraintsObj.unique,
+            pluginName,
+            `${constraintsPath}.unique`
+          )?.forEach((uniq, index) => {
+            const uniqObj = check(
+              uniq,
+              ['fields', 'name', 'nullsDistinct'],
+              pluginName,
+              `${constraintsPath}.unique.${index}`
+            );
+
+            if (uniqObj?.fields !== undefined) {
+              array(
+                uniqObj.fields,
+                pluginName,
+                `${constraintsPath}.unique.${index}.fields`
+              );
+            }
+          });
+        }
+        if (constraintsObj?.checks !== undefined) {
+          array(
+            constraintsObj.checks,
+            pluginName,
+            `${constraintsPath}.checks`
+          )?.forEach((chk, index) => {
+            const chkObj = check(
+              chk,
+              ['check', 'fields', 'message', 'name'],
+              pluginName,
+              `${constraintsPath}.checks.${index}`
+            );
+
+            if (chkObj?.fields !== undefined) {
+              array(
+                chkObj.fields,
+                pluginName,
+                `${constraintsPath}.checks.${index}.fields`
+              );
+            }
+          });
+        }
+      }
     }
     if (declaration.contentRoots !== undefined) {
       array(declaration.contentRoots, pluginName, 'contentRoots')?.forEach(

@@ -226,6 +226,7 @@ export const executeSingleDiagnosticActionInTx = (
       kind: 'range',
       range: options.placedRange,
       ...(diagnostic.target.kind !== 'quote' &&
+      diagnostic.target.kind !== 'record' &&
       diagnostic.target.root !== undefined
         ? { root: diagnostic.target.root }
         : {}),
@@ -623,13 +624,28 @@ export const executeDiagnosticBatchOnEditor = (
       continue;
     }
 
-    const action = selectDiagnosticAction(diagnostic, req.action);
+    const action =
+      req.action === undefined && diagnostic.target.kind === 'record'
+        ? (diagnostic.actions.find(
+            (candidate) => candidate.isPreferred === true
+          ) ?? null)
+        : selectDiagnosticAction(diagnostic, req.action);
 
     if (!action) {
       outcomes[index] = Object.freeze({
         diagnosticId: diagnostic.id,
-        reason: 'action-not-found',
-        status: 'not-found',
+        reason:
+          req.action === undefined &&
+          diagnostic.target.kind === 'record' &&
+          diagnostic.actions.length > 0
+            ? 'declined'
+            : 'action-not-found',
+        status:
+          req.action === undefined &&
+          diagnostic.target.kind === 'record' &&
+          diagnostic.actions.length > 0
+            ? 'refused'
+            : 'not-found',
       });
       continue;
     }

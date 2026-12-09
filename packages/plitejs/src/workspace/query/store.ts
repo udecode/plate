@@ -1733,6 +1733,15 @@ export const createWorkspaceQueryStore = async (
       return withReadGuard(spec.signal, async () => {
         const rows = await runDriverQuery(compiled.sql, compiled.params);
 
+        if (compiled.needsExactNumericFallback(rows)) {
+          const rawRows = await runDriverQuery(
+            compiled.filteredRowsSql,
+            compiled.filteredRowsParams
+          );
+
+          return compiled.computeExactFromFilteredRows(rawRows);
+        }
+
         return compiled.decodeRows(rows);
       });
     },

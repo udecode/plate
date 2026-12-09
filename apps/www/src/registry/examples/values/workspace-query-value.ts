@@ -599,7 +599,7 @@ export const WORKSPACE_QUERY_GENERATED_COLUMNS: readonly GeneratedColumnSpec[] =
 /** Deliverable count and budget per status across every document. */
 export const WORKSPACE_QUERY_AGGREGATE: RecordAggregateSpec = {
   aggregates: [{ as: 'budget', field: 'data.budget', fn: 'sum' }],
-  groupBy: 'data.status',
+  groupBy: ['data.status'],
   recordSet: 'deliverables',
 };
 
