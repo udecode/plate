@@ -543,14 +543,15 @@ Install the copied MIT workspace UI components from the Plate registry to pair `
 
 ### Branch review inbox (`<WorkspaceBranchInbox>`)
 
-Use `<WorkspaceBranchInbox>` to review multi-document agent branches across a folder tree, enforce write-set fences (`BranchWriteSetPolicy`) and locked-block checks, and triage cross-document review comments. It also previews atomic workspace find-and-replace refactors (skipping locked and `CloudSafe` private documents) and merges or rebases approved files in one atomic commit. Try the live demo at [/blocks/branch-review-inbox-demo](/blocks/branch-review-inbox-demo).
+Use `<WorkspaceBranchInbox>` to inspect and edit multi-document agent branches in one live `MultiBuffer` composite editor with atomic `WorkspaceBranch` commits, cross-document `WorkspaceUndoManager` undo/redo, a folder tree, write-set fences (`BranchWriteSetPolicy`), locked-block lenses, single-file `<DocumentDiff>` inspection, and cross-document review comments. It also stages atomic workspace find-and-replace refactors (skipping locked clauses and `CloudSafe` private documents) and merges or rebases approved files in one atomic commit. Try the live demo at [/blocks/branch-review-inbox-demo](/blocks/branch-review-inbox-demo).
 
 ```bash
 npx shadcn@latest add @plate/workspace-branch-inbox
 ```
 
 ```tsx title="branch-review-panel.tsx"
-import type { Workspace, WorkspaceBranch } from "platejs/workspace";
+import type { EditorDocumentValue } from "platejs";
+import type { DocId, Workspace, WorkspaceBranch } from "platejs/workspace";
 import * as React from "react";
 import {
   executeSelectiveBranchMerge,
@@ -577,6 +578,12 @@ export function BranchReviewPanel({
       branchId="agent/pricing-refresh"
       branchTitle="Agent: pricing refresh"
       currentUserId="reviewer"
+      onEditDocs={(updates: Readonly<Record<string, EditorDocumentValue>>) => {
+        for (const [docId, next] of Object.entries(updates)) {
+          branch.doc(docId as DocId).update.value.replace(next);
+        }
+        refresh();
+      }}
       onMerge={async (files) => {
         const result = await executeSelectiveBranchMerge({
           files,
@@ -601,7 +608,7 @@ export function BranchReviewPanel({
 }
 ```
 
-- **Included helpers:** `@plate/workspace-branch-inbox` copies `@/components/editor/workspace-branch-inbox` (`WorkspaceBranchInbox`, `readBranchInboxSnapshots`, `executeSelectiveBranchMerge`, `rebaseApprovedBranchFiles`, `digestBranchDocument`) and `@/components/editor/workspace-branch-inbox-static` (`WorkspaceBranchInboxStatic`), importing the edge-safe engine from `platejs/workspace/branch-inbox` (`buildBranchFolderTree`, `evaluateBranchWriteSet`, `planWorkspaceRefactor`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`).
+- **Included helpers:** `@plate/workspace-branch-inbox` copies `@/components/editor/workspace-branch-inbox` (`WorkspaceBranchInbox`, `createBranchInboxMultiBuffer`, `readBranchInboxSnapshots`, `executeSelectiveBranchMerge`, `rebaseApprovedBranchFiles`, `digestBranchDocument`) and `@/components/editor/workspace-branch-inbox-static` (`WorkspaceBranchInboxStatic`), importing the edge-safe engine from `platejs/workspace/branch-inbox` (`buildBranchFolderTree`, `evaluateBranchWriteSet`, `planWorkspaceRefactor`, `triageBranchComments`, `formatBranchReviewFeedback`, `inspectLockedBlockIntegrity`).
 - **Zero-JS server rendering:** Install `@plate/workspace-branch-inbox-static` when you only need `<WorkspaceBranchInboxStatic>` to render branch folder trees, write-set policy badges, and open review comments in React Server Components without client JavaScript.
 
 ### Query palette (`<WorkspaceQueryPalette>`)

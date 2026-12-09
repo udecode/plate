@@ -5,23 +5,56 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsUpDown,
   ClipboardCopy,
+  Columns2,
   FileText,
   GitBranch,
+  Layers,
   Lock,
   MessageSquareText,
+  Redo2,
   RefreshCw,
   Search,
   TriangleAlert,
+  Undo2,
   X,
 } from 'lucide-react';
-import type { EditorDocumentValue, PluginReference } from 'platejs';
 import {
+  canonicalDocumentDigest,
+  createEditor as createCoreEditor,
+  type Decoration,
+  type DecorationSource,
+  defineLens,
+  type EditorDocumentValue,
+  HistoryPlugin,
+  type PluginReference,
+  type ReadElement,
+} from 'platejs';
+import {
+  createEditor as createReactEditor,
+  definePlugin,
+  EditorContent,
+  EditorRoot,
+  type Editor as ReactEditor,
+} from 'platejs/react';
+import {
+  createMultiBuffer,
+  createWorkspace,
+  createWorkspaceUndoManager,
   type DocId,
   type DocSummaryInput,
-  parseDocUrl,
+  type ExcerptInput,
+  type ExcerptRange,
+  extractPlateDocProjection,
+  type MultiBuffer,
+  type MultiBufferEditRefusal,
+  type MultiBufferExcerpt,
+  parseDocId,
+  WORKSPACE_MULTIBUFFER_ORIGIN,
   type Workspace,
   type WorkspaceBranch,
+  type WorkspaceUndoManager,
 } from 'platejs/workspace';
 import {
   applyFileDisposition,
@@ -44,6 +77,11 @@ import {
   type WorkspaceRefactorQuery,
   type WorkspaceRefactorSkipReason,
 } from 'platejs/workspace/branch-inbox';
+import {
+  createMultiBufferDecorationSource,
+  resolveMultiBufferAnchorTarget,
+  useMultiBuffer,
+} from 'platejs/workspace/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -89,6 +127,8 @@ export type RebaseApprovedResult =
       status: 'rebase-required';
     }>;
 
+export type BranchInboxViewMode = 'diff' | 'multibuffer';
+
 export interface WorkspaceBranchInboxProps {
   branchId: string;
   /** Trailing toolbar content, such as a start-over button. */
@@ -99,13 +139,17 @@ export interface WorkspaceBranchInboxProps {
   defaultComments?: readonly BranchReviewComment[];
   defaultPanel?: InboxPanel | null;
   defaultRefactorQuery?: Partial<WorkspaceRefactorQuery>;
-  /** Isolated render plugins for `<DocumentDiff>`. */
+  /** Initial main-pane mode (`'multibuffer'` live excerpts by default). */
+  defaultView?: BranchInboxViewMode;
+  /** Plugins installed on the composite MultiBuffer editor and `<DocumentDiff>`. */
   plugins?: readonly PluginReference[];
   policy?: BranchWriteSetPolicy;
   /** Docs the find/replace panel scans. Defaults to every branch head. */
   refactorDocs?: readonly WorkspaceRefactorDocInput[];
   snapshots: readonly BranchInboxDocSnapshot[];
   onCommentsChange?: (comments: readonly BranchReviewComment[]) => void;
+  /** Called with updated branch heads after MultiBuffer edits, workspace undo/redo, or staged refactors. */
+  onEditDocs?: (updates: Readonly<Record<string, EditorDocumentValue>>) => void;
   onMerge?: (
     files: readonly BranchInboxFileEntry[]
   ) => Promise<SelectiveBranchMergeResult> | SelectiveBranchMergeResult;
@@ -115,14 +159,69 @@ export interface WorkspaceBranchInboxProps {
   onStageRefactor?: (plan: WorkspaceRefactorPlan) => void;
 }
 
+export interface CreateBranchInboxMultiBufferOptions {
+  readonly author?: string;
+  readonly onActiveDocChange?: (docId: string) => void;
+  readonly onEditDocs?: (
+    updates: Readonly<Record<string, EditorDocumentValue>>
+  ) => void;
+  readonly onEditRefused?: (refusal: MultiBufferEditRefusal) => void;
+  readonly plugins?: readonly PluginReference[];
+  readonly readOnly?: boolean;
+  readonly renderExcerptHeader?: (
+    excerpt: MultiBufferExcerpt
+  ) => React.ReactNode;
+}
+
+export interface BranchInboxMultiBufferSyncInput {
+  readonly files: readonly BranchInboxFileEntry[];
+  readonly onActiveDocChange?: (docId: string) => void;
+  readonly onEditDocs?: (
+    updates: Readonly<Record<string, EditorDocumentValue>>
+  ) => void;
+  readonly onEditRefused?: (refusal: MultiBufferEditRefusal) => void;
+  readonly readOnly?: boolean;
+  readonly snapshots: readonly BranchInboxDocSnapshot[];
+}
+
+export interface BranchInboxMultiBuffer {
+  readonly decorations: ReadonlyArray<
+    DecorationSource<ReactEditor, React.ReactNode>
+  >;
+  readonly diffDecorations: DecorationSource<ReactEditor, React.ReactNode>;
+  readonly dispose: () => void;
+  readonly excerptDecorations: DecorationSource<ReactEditor, React.ReactNode>;
+  readonly focusDoc: (docId: string, container?: HTMLElement | null) => boolean;
+  readonly getRawDocId: (workspaceDocId: DocId) => string;
+  readonly multiBuffer: MultiBuffer<ReactEditor>;
+  readonly stageRefactor: (plan: WorkspaceRefactorPlan) => readonly string[];
+  readonly sync: (input: BranchInboxMultiBufferSyncInput) => void;
+  readonly undoManager: WorkspaceUndoManager;
+  readonly workspace: Workspace;
+}
+
 type InboxPanel = 'comments' | 'refactor';
 type InboxFilter = 'all' | 'blocked' | 'comments' | 'pending';
+type BlockDiffStatus = 'added' | 'locked' | 'modified';
 type InboxNotice = Readonly<{
   message: string;
   rebase?: boolean;
   tone: 'error' | 'success';
 }>;
 
+interface ExcerptHeaderSnapshot {
+  readonly canApprove: boolean;
+  readonly file: BranchInboxFileEntry;
+  readonly hasRequestChange: boolean;
+  readonly isSelected: boolean;
+  readonly totalBlocks: number;
+}
+
+const BRANCH_INBOX_SYNC_ORIGIN = 'branch-inbox-sync';
+const SESSION_DISPOSAL_TIMERS = new WeakMap<
+  BranchInboxMultiBuffer,
+  ReturnType<typeof setTimeout>
+>();
 const EMPTY_DOC: EditorDocumentValue = {
   children: [{ children: [{ text: '' }], type: 'paragraph' }],
 };
@@ -146,34 +245,17 @@ const SKIP_LABEL: Record<WorkspaceRefactorSkipReason, string> = {
   'read-only': 'Read-only',
 };
 
-const canonicalSerialize = (value: unknown): string => {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value) ?? 'null';
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalSerialize(item)).join(',')}]`;
-  }
-  const entries = Object.keys(value)
-    .sort()
-    .flatMap((key) => {
-      const entry = (value as Record<string, unknown>)[key];
-      return entry === undefined
-        ? []
-        : [`${JSON.stringify(key)}:${canonicalSerialize(entry)}`];
-    });
-  return `{${entries.join(',')}}`;
-};
+const isPrivateDoc = (
+  snap: BranchInboxDocSnapshot,
+  file?: BranchInboxFileEntry
+) =>
+  snap.cloudSafePrivate === true ||
+  file?.cloudSafePrivate === true ||
+  file?.violationCode === 'cloud-safe-private';
 
-/** Stable canonical FNV-1a digest of a document's content, used to pin reviews. */
+/** Stable canonical digest of a document's content, used to pin reviews. */
 export function digestBranchDocument(doc: EditorDocumentValue | null): string {
-  if (!doc) return 'none';
-  const source = canonicalSerialize([doc.children, doc.roots ?? null]);
-  let hash = 0x81_1c_9d_c5;
-  for (let index = 0; index < source.length; index += 1) {
-    hash ^= source.charCodeAt(index);
-    hash = Math.imul(hash, 0x01_00_01_93);
-  }
-  return (hash >>> 0).toString(16).padStart(8, '0');
+  return doc ? canonicalDocumentDigest(doc) : 'none';
 }
 
 const readProperty = (
@@ -252,22 +334,6 @@ export function readBranchInboxSnapshots({
   }
   return snapshots.sort((a, b) => a.path.localeCompare(b.path));
 }
-
-const collectDocLinkTargets = (value: unknown, out: Set<string>, depth = 0) => {
-  if (depth > 64 || typeof value !== 'object' || value === null) return;
-  if (Array.isArray(value)) {
-    for (const item of value) collectDocLinkTargets(item, out, depth + 1);
-    return;
-  }
-  for (const [key, child] of Object.entries(value)) {
-    if ((key === 'url' || key === 'docUrl') && typeof child === 'string') {
-      const parsed = parseDocUrl(child);
-      if (parsed) out.add(parsed.id);
-    } else {
-      collectDocLinkTargets(child, out, depth + 1);
-    }
-  }
-};
 
 const conflictDocIdsFor = (
   approvedIds: ReadonlySet<string>,
@@ -400,12 +466,13 @@ export async function executeSelectiveBranchMerge({
           }
         }
         for (const [docId, head] of heads) {
-          const targets = new Set<string>();
-          collectDocLinkTargets(head, targets);
-          const dangling = [...targets].find((id) => unlandedIds.has(id));
-          if (dangling) {
+          const projection = extractPlateDocProjection(head);
+          const dangling = projection.links?.find(
+            (link) => link.resolved && unlandedIds.has(link.targetId)
+          );
+          if (dangling && dangling.resolved) {
             return {
-              message: `${snapshotById.get(docId)?.path ?? docId} links to ${snapshotById.get(dangling)?.path ?? dangling}, which will not exist after this merge.`,
+              message: `${snapshotById.get(docId)?.path ?? docId} links to ${snapshotById.get(dangling.targetId)?.path ?? dangling.targetId}, which will not exist after this merge.`,
               ok: false,
             };
           }
@@ -487,44 +554,553 @@ export function rebaseApprovedBranchFiles({
   return { rebasedDocIds: result.rebased, status: 'rebased' };
 }
 
-const countBlockChanges = (
+const blockIdOf = (block: unknown): string | null =>
+  typeof block === 'object' &&
+  block !== null &&
+  'id' in block &&
+  typeof (block as { id?: unknown }).id === 'string' &&
+  (block as { id: string }).id.length > 0
+    ? (block as { id: string }).id
+    : null;
+
+const isLockedElement = (
+  block: unknown,
+  extraLockedIds?: ReadonlySet<string>
+): boolean => {
+  if (typeof block !== 'object' || block === null) return false;
+  if ('locked' in block && (block as { locked?: unknown }).locked === true) {
+    return true;
+  }
+  const id = blockIdOf(block);
+  return id !== null && extraLockedIds?.has(id) === true;
+};
+
+const diffBranchBlocks = (
   before: EditorDocumentValue | null,
-  after: EditorDocumentValue | null
+  after: EditorDocumentValue | null,
+  lockedBlockIds?: readonly string[]
 ) => {
+  const beforeChildren = before?.children ?? [];
+  const afterChildren = after?.children ?? [];
   const remaining = new Map<string, number>();
-  for (const block of before?.children ?? []) {
-    const key = JSON.stringify(block);
-    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  const beforeById = new Map<string, string>();
+  const extraLocked = lockedBlockIds ? new Set(lockedBlockIds) : undefined;
+
+  for (const block of beforeChildren) {
+    const serialized = JSON.stringify(block);
+    remaining.set(serialized, (remaining.get(serialized) ?? 0) + 1);
+    const id = blockIdOf(block);
+    if (id) beforeById.set(id, serialized);
   }
+
   let addedCount = 0;
-  for (const block of after?.children ?? []) {
-    const key = JSON.stringify(block);
-    const count = remaining.get(key) ?? 0;
-    if (count > 0) remaining.set(key, count - 1);
-    else addedCount += 1;
+  const changedIndices: number[] = [];
+  const statusByIndex = new Map<number, BlockDiffStatus>();
+  const statusById = new Map<string, BlockDiffStatus>();
+
+  for (let index = 0; index < afterChildren.length; index += 1) {
+    const block = afterChildren[index];
+    const serialized = JSON.stringify(block);
+    const id = blockIdOf(block);
+    const count = remaining.get(serialized) ?? 0;
+
+    if (count > 0) {
+      remaining.set(serialized, count - 1);
+      if (isLockedElement(block, extraLocked)) {
+        statusByIndex.set(index, 'locked');
+        if (id) statusById.set(id, 'locked');
+      }
+      continue;
+    }
+
+    addedCount += 1;
+    changedIndices.push(index);
+    const status: BlockDiffStatus =
+      before === null || (id !== null && !beforeById.has(id))
+        ? 'added'
+        : 'modified';
+    statusByIndex.set(index, status);
+    if (id) statusById.set(id, status);
   }
+
   let removedCount = 0;
   for (const count of remaining.values()) removedCount += count;
+
+  let excerptRange: ExcerptRange = { kind: 'full' };
+  if (
+    before !== null &&
+    afterChildren.length > 0 &&
+    changedIndices.length > 0
+  ) {
+    const firstIdx = changedIndices[0];
+    const lastIdx = changedIndices.at(-1);
+    if (firstIdx !== undefined && lastIdx !== undefined) {
+      const coversAll = firstIdx <= 1 && lastIdx >= afterChildren.length - 2;
+      const startBlockId = blockIdOf(afterChildren[firstIdx]);
+      const endBlockId = blockIdOf(afterChildren[lastIdx]);
+      if (!coversAll && startBlockId && endBlockId) {
+        excerptRange = {
+          contextAfter: 1,
+          contextBefore: 1,
+          endBlockId,
+          kind: 'blocks',
+          startBlockId,
+        };
+      }
+    }
+  }
+
   return {
     addedCount,
+    excerptRange,
     hunkCount: Math.max(addedCount, removedCount),
     removedCount,
+    statusById,
+    statusByIndex,
   };
 };
 
-const toInboxEntry = (snap: BranchInboxDocSnapshot): BranchInboxFileEntry => ({
-  ...countBlockChanges(snap.before, snap.after),
-  baseRevision: snap.baseRevision ?? digestBranchDocument(snap.before),
-  changeKind: snap.changeKind,
-  cloudSafePrivate: snap.cloudSafePrivate,
-  disposition: 'pending',
-  docId: snap.docId,
-  headDigest: snap.headDigest ?? digestBranchDocument(snap.after),
-  locked: snap.locked,
-  path: snap.path,
-  readOnly: snap.readOnly,
-  title: snap.title,
-});
+const createLockedBlockLens = (lockedBlockIds?: readonly string[]) => {
+  const extraLocked = new Set(lockedBlockIds);
+  const locked = (block: ReadElement) => isLockedElement(block, extraLocked);
+
+  return defineLens({
+    blocks: {
+      canRemove: (block) => !locked(block),
+      writable: (block) => !locked(block),
+    },
+    name: 'branch-inbox-locked-blocks',
+  });
+};
+
+const describeMultiBufferRefusal = (refusal: MultiBufferEditRefusal) => {
+  switch (refusal.reason) {
+    case 'cross-excerpt-boundary': {
+      return 'Edits cannot merge across separate documents in the branch.';
+    }
+    case 'lens-denied': {
+      return 'Locked clause cannot be edited in branch review.';
+    }
+    case 'read-only': {
+      return 'Blocked or read-only document cannot be edited.';
+    }
+    default: {
+      return refusal.message;
+    }
+  }
+};
+
+/**
+ * Creates a live `#16` `MultiBuffer` review session backed by an isolated
+ * staging `#6` `Workspace`, `#14` `WorkspaceUndoManager`, `#4` locked-block
+ * lenses, and `#5`/`#23` decorations. Private `cloudSafePrivate` docs never
+ * enter the staging workspace or composite editor.
+ */
+export function createBranchInboxMultiBuffer(
+  options: CreateBranchInboxMultiBufferOptions = {}
+): BranchInboxMultiBuffer {
+  const rawToWsId = new Map<string, DocId>();
+  const wsToRawId = new Map<DocId, string>();
+  const syncedDigests = new Map<DocId, string>();
+  const snapshotByWsId = new Map<DocId, BranchInboxDocSnapshot>();
+  const blockDiffByWsId = new Map<DocId, ReturnType<typeof diffBranchBlocks>>();
+  const diffListeners = new Set<() => void>();
+
+  let nextSyntheticId = 0;
+  let lastExcerptKey = '';
+  let lastActiveDocId: string | null = null;
+  let disposed = false;
+  let currentReadOnly = options.readOnly === true;
+  let { onEditDocs } = options;
+  let { onEditRefused } = options;
+  let { onActiveDocChange } = options;
+
+  const toWsDocId = (rawId: string): DocId => {
+    const existing = rawToWsId.get(rawId);
+    if (existing) return existing;
+    const direct = parseDocId(rawId);
+    const assigned =
+      direct && !wsToRawId.has(direct)
+        ? direct
+        : (parseDocId(`branch-doc-${(nextSyntheticId += 1)}`) as DocId);
+    rawToWsId.set(rawId, assigned);
+    wsToRawId.set(assigned, rawId);
+    return assigned;
+  };
+
+  const plugins = options.plugins ?? [];
+  const workspace = createWorkspace({
+    createEditor: ({ initialValue }) =>
+      createCoreEditor({
+        initialValue,
+        plugins: [...plugins],
+      }),
+  });
+
+  const undoManager = createWorkspaceUndoManager(workspace, {
+    ignoredOrigins: [BRANCH_INBOX_SYNC_ORIGIN],
+    mergeWindowMs: 400,
+  });
+
+  let excerptDecorationsRef: DecorationSource<
+    ReactEditor,
+    React.ReactNode
+  > | null = null;
+  let diffDecorationsRef: DecorationSource<
+    ReactEditor,
+    React.ReactNode
+  > | null = null;
+
+  const BranchInboxExcerptsPlugin = definePlugin('branchInboxExcerpts', {
+    decorate: {
+      observe: ({ editor, refresh }) =>
+        excerptDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {}),
+      read: ({ editor, entry }) =>
+        excerptDecorationsRef?.read({ editor, entry }) ?? [],
+      static: false,
+    },
+  });
+
+  const BranchInboxDiffPlugin = definePlugin('branchInboxBlockDiff', {
+    decorate: {
+      observe: ({ editor, refresh }) =>
+        diffDecorationsRef?.observe?.({ editor, refresh }) ?? (() => {}),
+      read: ({ editor, entry }) =>
+        diffDecorationsRef?.read({ editor, entry }) ?? [],
+      static: false,
+    },
+  });
+
+  const multiBuffer = createMultiBuffer(workspace, {
+    author: options.author,
+    autoOpen: false,
+    createEditor: ({ plugins: bridgePlugins }): ReactEditor => {
+      const flatBridgePlugins: PluginReference[] = [];
+      const pushPlugin = (entry: unknown) => {
+        if (Array.isArray(entry)) {
+          for (const nested of entry) pushPlugin(nested);
+        } else if (entry && typeof entry === 'object') {
+          flatBridgePlugins.push(entry as PluginReference);
+        }
+      };
+      for (const entry of bridgePlugins) pushPlugin(entry);
+
+      return createReactEditor({
+        plugins: [
+          ...plugins,
+          HistoryPlugin.configure({ enabled: false }),
+          ...flatBridgePlugins,
+          BranchInboxExcerptsPlugin,
+          BranchInboxDiffPlugin,
+        ],
+      }) as unknown as ReactEditor;
+    },
+    onEditRefused: (refusal) => onEditRefused?.(refusal),
+    origin: WORKSPACE_MULTIBUFFER_ORIGIN,
+    readOnly: currentReadOnly,
+    undoManager,
+  });
+
+  const notifyDiffListeners = () => {
+    for (const listener of [...diffListeners]) listener();
+  };
+
+  const stopDeltaSub = workspace.subscribeDeltas((delta) => {
+    if (disposed || delta.origin === BRANCH_INBOX_SYNC_ORIGIN) return;
+    const updates: Record<string, EditorDocumentValue> = {};
+    let changed = false;
+
+    for (const entry of delta.entries) {
+      if (entry.kind !== 'upsert' || !entry.bodyChanged) continue;
+      const liveDoc = workspace.doc(entry.docId).editor()?.read.value();
+      if (!liveDoc) continue;
+      const digest = digestBranchDocument(liveDoc);
+      syncedDigests.set(entry.docId, digest);
+      const rawId = wsToRawId.get(entry.docId) ?? entry.docId;
+      const prevSnap = snapshotByWsId.get(entry.docId);
+      if (prevSnap) {
+        snapshotByWsId.set(entry.docId, {
+          ...prevSnap,
+          after: liveDoc,
+          headDigest: digest,
+        });
+        blockDiffByWsId.set(
+          entry.docId,
+          diffBranchBlocks(prevSnap.before, liveDoc, prevSnap.lockedBlockIds)
+        );
+      }
+      updates[rawId] = liveDoc;
+      changed = true;
+    }
+
+    if (changed) {
+      notifyDiffListeners();
+      onEditDocs?.(updates);
+    }
+  });
+
+  const stopEditorSub = multiBuffer.editor.subscribeCommit(() => {
+    if (disposed) return;
+    const selection = multiBuffer.editor.read.selection();
+    if (!selection || !('focus' in selection)) return;
+    const blockIndex = selection.focus.path[0];
+    if (typeof blockIndex !== 'number') return;
+    const loc = multiBuffer.locateBlock(blockIndex);
+    if (!loc) return;
+    const rawId = wsToRawId.get(loc.docId) ?? loc.docId;
+    if (rawId !== lastActiveDocId) {
+      lastActiveDocId = rawId;
+      onActiveDocChange?.(rawId);
+    }
+  });
+
+  const excerptDecorations = createMultiBufferDecorationSource(multiBuffer, {
+    id: 'branch-inbox-excerpts',
+    renderExcerptHeader: options.renderExcerptHeader,
+  });
+  excerptDecorationsRef = excerptDecorations;
+
+  const diffDecorations: DecorationSource<ReactEditor, React.ReactNode> =
+    Object.freeze({
+      id: 'branch-inbox-block-diff',
+      observe: ({ refresh }) => {
+        const trigger = () => refresh({ nodeKeys: 'all' });
+        diffListeners.add(trigger);
+        const stopMb = multiBuffer.subscribe(trigger);
+        return () => {
+          diffListeners.delete(trigger);
+          stopMb();
+        };
+      },
+      read: ({ entry }) => {
+        if (entry[1].length !== 1) return [];
+        const [blockIndex] = entry[1];
+        if (blockIndex === undefined) return [];
+        const loc = multiBuffer.locateBlock(blockIndex);
+        if (!loc) return [];
+        const blockDiff = blockDiffByWsId.get(loc.docId);
+        if (!blockDiff) return [];
+        const status =
+          (loc.sourceBlockId
+            ? blockDiff.statusById.get(loc.sourceBlockId)
+            : undefined) ??
+          blockDiff.statusByIndex.get(loc.sourcePath[0] ?? -1);
+        if (!status) return [];
+
+        const decoration: Decoration<React.ReactNode> = {
+          at: [blockIndex],
+          attributes: { 'data-branch-diff': status },
+          key: `branch-diff:${loc.compositeBlockId || String(blockIndex)}`,
+          kind: 'node',
+        };
+        return [decoration];
+      },
+    });
+  diffDecorationsRef = diffDecorations;
+
+  const decorations = Object.freeze([excerptDecorations, diffDecorations]);
+
+  const sync = (input: BranchInboxMultiBufferSyncInput) => {
+    if (disposed) return;
+    ({ onActiveDocChange, onEditDocs, onEditRefused } = input);
+    currentReadOnly = input.readOnly === true;
+
+    const fileById = new Map(input.files.map((file) => [file.docId, file]));
+    const activeWsIds = new Set<DocId>();
+    const nextExcerpts: ExcerptInput[] = [];
+    const excerptSigParts: string[] = [];
+
+    for (const snap of input.snapshots) {
+      const file = fileById.get(snap.docId);
+      if (!snap.after || isPrivateDoc(snap, file)) continue;
+
+      const wsId = toWsDocId(snap.docId);
+      activeWsIds.add(wsId);
+      snapshotByWsId.set(wsId, snap);
+
+      const incomingDigest =
+        snap.headDigest ?? digestBranchDocument(snap.after);
+      const handle = workspace.doc(wsId);
+      const existingEditor = handle.editor();
+
+      if (!existingEditor) {
+        workspace.create({
+          id: wsId,
+          initialValue: snap.after,
+          summary: {
+            properties: { path: snap.path },
+            title: snap.title,
+          },
+        });
+        syncedDigests.set(wsId, incomingDigest);
+      } else if (syncedDigests.get(wsId) !== incomingDigest) {
+        const nextDoc = snap.after;
+        workspace.transaction(
+          (branch) => {
+            branch.doc(wsId).update.value.replace(nextDoc);
+          },
+          { origin: BRANCH_INBOX_SYNC_ORIGIN }
+        );
+        syncedDigests.set(wsId, incomingDigest);
+      }
+
+      const excerptReadOnly =
+        currentReadOnly ||
+        snap.readOnly === true ||
+        snap.locked === true ||
+        file?.disposition === 'blocked';
+      const lockedSig = (snap.lockedBlockIds ?? []).join(',');
+      const blockDiff = diffBranchBlocks(
+        snap.before,
+        snap.after,
+        snap.lockedBlockIds
+      );
+      blockDiffByWsId.set(wsId, blockDiff);
+
+      nextExcerpts.push({
+        doc: wsId,
+        id: `excerpt:${snap.docId}`,
+        lens: createLockedBlockLens(snap.lockedBlockIds),
+        meta: {
+          docId: snap.docId,
+          path: snap.path,
+          title: snap.title,
+        },
+        range: blockDiff.excerptRange,
+        readOnly: excerptReadOnly,
+      });
+      excerptSigParts.push(
+        `${snap.docId}:${excerptReadOnly ? 'ro' : 'rw'}:${lockedSig}`
+      );
+    }
+
+    for (const wsId of [...syncedDigests.keys()]) {
+      if (activeWsIds.has(wsId)) continue;
+      workspace.delete(wsId);
+      syncedDigests.delete(wsId);
+      snapshotByWsId.delete(wsId);
+      blockDiffByWsId.delete(wsId);
+    }
+
+    const nextKey = excerptSigParts.join('|');
+    if (nextKey !== lastExcerptKey) {
+      lastExcerptKey = nextKey;
+      multiBuffer.setExcerpts(nextExcerpts);
+    }
+    notifyDiffListeners();
+  };
+
+  const stageRefactor = (plan: WorkspaceRefactorPlan): readonly string[] => {
+    if (disposed || !plan.ok) return [];
+    const appliedDocIds: string[] = [];
+    const stagedTargets: Array<
+      Readonly<{ next: EditorDocumentValue; rawId: string; wsId: DocId }>
+    > = [];
+    const extraUpdates: Record<string, EditorDocumentValue> = {};
+
+    for (const planned of plan.docs) {
+      if (planned.matchCount === 0) continue;
+      const next = planned.nextDocument as EditorDocumentValue;
+      const wsId = rawToWsId.get(planned.docId);
+      if (wsId && workspace.doc(wsId).editor()) {
+        stagedTargets.push({ next, rawId: planned.docId, wsId });
+      } else {
+        extraUpdates[planned.docId] = next;
+      }
+      appliedDocIds.push(planned.docId);
+    }
+
+    if (stagedTargets.length > 0) {
+      workspace.transaction(
+        (branch) => {
+          for (const target of stagedTargets) {
+            branch.doc(target.wsId).update.value.replace(target.next);
+          }
+        },
+        {
+          author: options.author,
+          origin: WORKSPACE_MULTIBUFFER_ORIGIN,
+        }
+      );
+    }
+
+    if (Object.keys(extraUpdates).length > 0) {
+      onEditDocs?.(extraUpdates);
+    }
+
+    return appliedDocIds;
+  };
+
+  const focusDoc = (docId: string, container?: HTMLElement | null): boolean => {
+    if (disposed) return false;
+    const excerptId = `excerpt:${docId}`;
+    const target = resolveMultiBufferAnchorTarget(multiBuffer, excerptId);
+    const blockIndex = multiBuffer.toCompositeBlockIndex(excerptId, 0);
+    if (!target || blockIndex === null) return false;
+
+    lastActiveDocId = docId;
+    if (container) {
+      const headerEl = container.querySelector<HTMLElement>(
+        `[data-slot="branch-inbox-excerpt-header"][data-doc-id="${CSS.escape(docId)}"]`
+      );
+      headerEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    multiBuffer.setSelection({
+      anchor: { offset: 0, path: [blockIndex, 0] },
+      focus: { offset: 0, path: [blockIndex, 0] },
+      kind: 'text',
+    });
+    return true;
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    stopDeltaSub();
+    stopEditorSub();
+    diffListeners.clear();
+    multiBuffer.dispose();
+    undoManager.destroy();
+    workspace.destroy();
+  };
+
+  return {
+    decorations,
+    diffDecorations,
+    dispose,
+    excerptDecorations,
+    focusDoc,
+    getRawDocId: (wsId) => wsToRawId.get(wsId) ?? wsId,
+    multiBuffer,
+    stageRefactor,
+    sync,
+    undoManager,
+    workspace,
+  };
+}
+
+const toInboxEntry = (snap: BranchInboxDocSnapshot): BranchInboxFileEntry => {
+  const { addedCount, hunkCount, removedCount } = diffBranchBlocks(
+    snap.before,
+    snap.after,
+    snap.lockedBlockIds
+  );
+  return {
+    addedCount,
+    baseRevision: snap.baseRevision ?? digestBranchDocument(snap.before),
+    changeKind: snap.changeKind,
+    cloudSafePrivate: snap.cloudSafePrivate,
+    disposition: 'pending',
+    docId: snap.docId,
+    headDigest: snap.headDigest ?? digestBranchDocument(snap.after),
+    hunkCount,
+    locked: snap.locked,
+    path: snap.path,
+    readOnly: snap.readOnly,
+    removedCount,
+    title: snap.title,
+  };
+};
 
 const flattenTree = (
   node: BranchFolderNode,
@@ -571,6 +1147,59 @@ const dispositionBadge = (
   return null;
 };
 
+interface ExcerptHeaderStore {
+  readonly get: (docId: string) => ExcerptHeaderSnapshot | undefined;
+  readonly onDecide: (
+    docId: string,
+    disposition: Exclude<BranchFileDisposition, 'blocked'>
+  ) => void;
+  readonly onExpand: (excerptId: string) => void;
+  readonly onInspectDiff: (docId: string) => void;
+  readonly publish: (
+    entries: ReadonlyMap<string, ExcerptHeaderSnapshot>,
+    handlers: Readonly<{
+      onDecide: (
+        docId: string,
+        disposition: Exclude<BranchFileDisposition, 'blocked'>
+      ) => void;
+      onExpand: (excerptId: string) => void;
+      onInspectDiff: (docId: string) => void;
+    }>
+  ) => void;
+  readonly subscribe: (listener: () => void) => () => void;
+}
+
+const createExcerptHeaderStore = (): ExcerptHeaderStore => {
+  let entries: ReadonlyMap<string, ExcerptHeaderSnapshot> = new Map();
+  let handlers = {
+    onDecide: (
+      _docId: string,
+      _disposition: Exclude<BranchFileDisposition, 'blocked'>
+    ) => {},
+    onExpand: (_excerptId: string) => {},
+    onInspectDiff: (_docId: string) => {},
+  };
+  const listeners = new Set<() => void>();
+
+  return {
+    get: (docId) => entries.get(docId),
+    onDecide: (docId, disposition) => handlers.onDecide(docId, disposition),
+    onExpand: (excerptId) => handlers.onExpand(excerptId),
+    onInspectDiff: (docId) => handlers.onInspectDiff(docId),
+    publish: (nextEntries, nextHandlers) => {
+      entries = nextEntries;
+      handlers = nextHandlers;
+      for (const listener of [...listeners]) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+};
+
 function KindMark({ kind }: { kind: BranchDocChangeKind }) {
   return (
     <span
@@ -587,6 +1216,112 @@ function KindMark({ kind }: { kind: BranchDocChangeKind }) {
     >
       {KIND_LETTER[kind]}
     </span>
+  );
+}
+
+function ExcerptHeaderWidget({
+  excerpt,
+  store,
+}: {
+  excerpt: MultiBufferExcerpt;
+  store: ExcerptHeaderStore;
+}) {
+  const docId =
+    typeof excerpt.meta.docId === 'string' ? excerpt.meta.docId : excerpt.docId;
+  const header = React.useSyncExternalStore(
+    store.subscribe,
+    () => store.get(docId),
+    () => store.get(docId)
+  );
+  if (!header) return null;
+
+  const { file, hasRequestChange, isSelected, totalBlocks } = header;
+  const badge = dispositionBadge(file, hasRequestChange);
+  const canExpand =
+    excerpt.range.kind === 'blocks' && excerpt.blockCount < totalBlocks;
+
+  return (
+    <div
+      className={cn(
+        'mb-1.5 flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2.5 py-1.5 text-xs select-none',
+        excerpt.startBlockIndex > 0 ? 'mt-4' : 'mt-0',
+        isSelected && 'border-primary/40 bg-accent/50'
+      )}
+      data-active={isSelected ? 'true' : undefined}
+      data-doc-id={file.docId}
+      data-excerpt-id={excerpt.id}
+      data-slot="branch-inbox-excerpt-header"
+      data-state={file.disposition}
+    >
+      <KindMark kind={file.changeKind} />
+      <MiddleTruncate className="font-mono font-medium text-foreground">
+        {file.path}
+      </MiddleTruncate>
+      <span className="tabular-nums">
+        <span className="text-emerald-700 dark:text-emerald-400">
+          +{file.addedCount}
+        </span>{' '}
+        <span className="text-destructive">-{file.removedCount}</span>
+      </span>
+      {excerpt.readOnly && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-1.5 py-px text-muted-foreground">
+          <Lock className="size-3" />
+          Read-only
+        </span>
+      )}
+      {badge && (
+        <span
+          className={cn(
+            'rounded-full px-1.5 py-px font-medium',
+            badge.className
+          )}
+        >
+          {badge.label}
+        </span>
+      )}
+      <div className="ml-auto flex items-center gap-1">
+        {canExpand && (
+          <Button
+            aria-label={`Show full ${file.path}`}
+            onClick={() => store.onExpand(excerpt.id)}
+            size="xs"
+            variant="ghost"
+          >
+            <ChevronsUpDown />
+            Full doc
+          </Button>
+        )}
+        <Button
+          aria-label={`Inspect diff for ${file.path}`}
+          onClick={() => store.onInspectDiff(file.docId)}
+          size="xs"
+          variant="ghost"
+        >
+          <Columns2 />
+          Diff
+        </Button>
+        {file.disposition !== 'blocked' && (
+          <Button
+            aria-label={
+              file.disposition === 'approved'
+                ? `Unapprove ${file.path}`
+                : `Approve ${file.path}`
+            }
+            onClick={() =>
+              store.onDecide(
+                file.docId,
+                file.disposition === 'approved' ? 'pending' : 'approved'
+              )
+            }
+            size="xs"
+            variant={file.disposition === 'approved' ? 'secondary' : 'outline'}
+          >
+            <Check />
+            {file.disposition === 'approved' ? 'Approved' : 'Approve'}
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1021,6 +1756,106 @@ function CommentsPanel({
   );
 }
 
+function MultiBufferUndoControls({
+  onNotice,
+  undoManager,
+}: {
+  onNotice: (notice: InboxNotice) => void;
+  undoManager: WorkspaceUndoManager;
+}) {
+  const canUndo = React.useSyncExternalStore(
+    undoManager.subscribe,
+    () => undoManager.canUndo(),
+    () => false
+  );
+  const canRedo = React.useSyncExternalStore(
+    undoManager.subscribe,
+    () => undoManager.canRedo(),
+    () => false
+  );
+
+  const run = async (action: 'redo' | 'undo') => {
+    const result =
+      action === 'undo' ? await undoManager.undo() : await undoManager.redo();
+    if (result.status === 'applied') {
+      onNotice({
+        message: `${action === 'undo' ? 'Undid' : 'Redid'} changes across ${result.docIds.length} ${result.docIds.length === 1 ? 'doc' : 'docs'}.`,
+        tone: 'success',
+      });
+    } else if (result.status === 'blocked') {
+      onNotice({
+        message: `Workspace ${action} was blocked by a concurrent change.`,
+        tone: 'error',
+      });
+    }
+  };
+
+  return (
+    <div className="flex items-center gap-0.5" data-slot="branch-inbox-undo">
+      <Button
+        aria-label="Undo workspace edit"
+        disabled={!canUndo}
+        onClick={() => void run('undo')}
+        size="sm"
+        title="Undo cross-doc branch edit"
+        variant="ghost"
+      >
+        <Undo2 />
+      </Button>
+      <Button
+        aria-label="Redo workspace edit"
+        disabled={!canRedo}
+        onClick={() => void run('redo')}
+        size="sm"
+        title="Redo cross-doc branch edit"
+        variant="ghost"
+      >
+        <Redo2 />
+      </Button>
+    </div>
+  );
+}
+
+function BranchMultiBufferSurface({
+  containerRef,
+  readOnly,
+  session,
+}: {
+  containerRef: React.RefObject<HTMLDivElement | null>;
+  readOnly: boolean;
+  session: BranchInboxMultiBuffer;
+}) {
+  const snapshot = useMultiBuffer(session.multiBuffer);
+
+  return (
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3"
+      data-block-count={snapshot.blockCount}
+      data-excerpt-count={snapshot.excerptCount}
+      data-slot="branch-inbox-multibuffer"
+      ref={containerRef}
+    >
+      {snapshot.blockCount === 0 ? (
+        <div className="flex flex-1 items-center justify-center p-8 text-sm text-muted-foreground">
+          No editable excerpts in this filter.
+        </div>
+      ) : (
+        <EditorRoot editor={session.multiBuffer.editor} readOnly={readOnly}>
+          <EditorContent
+            aria-label="Branch live excerpts"
+            className={cn(
+              'min-h-full w-full text-sm leading-relaxed outline-none',
+              '[&_[data-branch-diff=added]]:rounded-r-xs [&_[data-branch-diff=added]]:border-l-2 [&_[data-branch-diff=added]]:border-l-emerald-500/70 [&_[data-branch-diff=added]]:bg-emerald-500/6 [&_[data-branch-diff=added]]:pl-2.5',
+              '[&_[data-branch-diff=modified]]:rounded-r-xs [&_[data-branch-diff=modified]]:border-l-2 [&_[data-branch-diff=modified]]:border-l-amber-500/70 [&_[data-branch-diff=modified]]:bg-amber-500/6 [&_[data-branch-diff=modified]]:pl-2.5',
+              '[&_[data-branch-diff=locked]]:rounded-r-xs [&_[data-branch-diff=locked]]:border-l-2 [&_[data-branch-diff=locked]]:border-l-muted-foreground/40 [&_[data-branch-diff=locked]]:bg-muted/40 [&_[data-branch-diff=locked]]:pl-2.5 [&_[data-branch-diff=locked]]:text-muted-foreground'
+            )}
+          />
+        </EditorRoot>
+      )}
+    </div>
+  );
+}
+
 export function WorkspaceBranchInbox({
   actions,
   branchId,
@@ -1030,11 +1865,13 @@ export function WorkspaceBranchInbox({
   defaultComments = EMPTY_COMMENTS,
   defaultPanel = null,
   defaultRefactorQuery,
+  defaultView = 'multibuffer',
   plugins,
   policy = EMPTY_POLICY,
   refactorDocs,
   snapshots,
   onCommentsChange,
+  onEditDocs,
   onMerge,
   onRebase,
   onStageRefactor,
@@ -1056,27 +1893,46 @@ export function WorkspaceBranchInbox({
     new Set()
   );
   const [panel, setPanel] = React.useState<InboxPanel | null>(defaultPanel);
+  const [viewMode, setViewMode] =
+    React.useState<BranchInboxViewMode>(defaultView);
   const [fenceOpen, setFenceOpen] = React.useState(false);
   const [notice, setNotice] = React.useState<InboxNotice | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [headerStore] = React.useState(createExcerptHeaderStore);
   const railRef = React.useRef<HTMLUListElement>(null);
+  const multiBufferRef = React.useRef<HTMLDivElement>(null);
 
-  const triage = triageBranchComments(comments, { status: 'open' });
-  const commentDocIds = new Set(
-    triage.comments.map((comment) => comment.docId)
+  const triage = React.useMemo(
+    () => triageBranchComments(comments, { status: 'open' }),
+    [comments]
   );
-  const requestChangeDocIds = new Set(
-    triage.comments
-      .filter((comment) => comment.decision === 'request-change')
-      .map((comment) => comment.docId)
+  const { commentDocIds, requestChangeDocIds } = React.useMemo(
+    () => ({
+      commentDocIds: new Set(triage.comments.map((comment) => comment.docId)),
+      requestChangeDocIds: new Set(
+        triage.comments
+          .filter((comment) => comment.decision === 'request-change')
+          .map((comment) => comment.docId)
+      ),
+    }),
+    [triage]
   );
-  const visibleFiles = files.filter((file) => {
-    if (filter === 'pending') return file.disposition === 'pending';
-    if (filter === 'blocked') return file.disposition === 'blocked';
-    if (filter === 'comments') return commentDocIds.has(file.docId);
-    return true;
-  });
+  const visibleFiles = React.useMemo(
+    () =>
+      files.filter((file) => {
+        if (filter === 'pending') return file.disposition === 'pending';
+        if (filter === 'blocked') return file.disposition === 'blocked';
+        if (filter === 'comments') return commentDocIds.has(file.docId);
+        return true;
+      }),
+    [commentDocIds, files, filter]
+  );
+  const visibleSnapshots = React.useMemo(() => {
+    const visibleIds = new Set(visibleFiles.map((file) => file.docId));
+    return snapshots.filter((snap) => visibleIds.has(snap.docId));
+  }, [snapshots, visibleFiles]);
+
   const tree = buildBranchFolderTree(visibleFiles);
   const order = flattenTree(tree, collapsed);
   const selected =
@@ -1111,25 +1967,118 @@ export function WorkspaceBranchInbox({
     [snapshots]
   );
 
+  const canEditMultiBuffer = Boolean(onEditDocs);
+
+  const session = React.useMemo(
+    () =>
+      createBranchInboxMultiBuffer({
+        author: currentUserId,
+        plugins,
+        readOnly: !canEditMultiBuffer,
+        renderExcerptHeader: (excerpt) => (
+          <ExcerptHeaderWidget excerpt={excerpt} store={headerStore} />
+        ),
+      }),
+    [canEditMultiBuffer, currentUserId, headerStore, plugins]
+  );
+
+  React.useEffect(() => {
+    const pendingTimer = SESSION_DISPOSAL_TIMERS.get(session);
+    if (pendingTimer !== undefined) {
+      clearTimeout(pendingTimer);
+      SESSION_DISPOSAL_TIMERS.delete(session);
+    }
+    return () => {
+      SESSION_DISPOSAL_TIMERS.set(
+        session,
+        setTimeout(() => {
+          SESSION_DISPOSAL_TIMERS.delete(session);
+          session.dispose();
+        }, 0)
+      );
+    };
+  }, [session]);
+
+  const decideDoc = React.useCallback(
+    (docId: string, disposition: Exclude<BranchFileDisposition, 'blocked'>) => {
+      setFiles((prev) => {
+        const target = prev.find((file) => file.docId === docId);
+        if (!target) return prev;
+        return applyFileDisposition(prev, target.docId, disposition, {
+          baseRevision: target.baseRevision,
+          headDigest: target.headDigest,
+        });
+      });
+      setNotice(null);
+    },
+    []
+  );
+
+  React.useEffect(() => {
+    session.sync({
+      files,
+      onActiveDocChange: (docId) => setSelectedId(docId),
+      onEditDocs,
+      onEditRefused: (refusal) =>
+        setNotice({
+          message: describeMultiBufferRefusal(refusal),
+          tone: 'error',
+        }),
+      readOnly: !canEditMultiBuffer,
+      snapshots: visibleSnapshots,
+    });
+  }, [canEditMultiBuffer, files, onEditDocs, session, visibleSnapshots]);
+
+  React.useEffect(() => {
+    const snapById = new Map(snapshots.map((snap) => [snap.docId, snap]));
+    const nextEntries = new Map<string, ExcerptHeaderSnapshot>();
+    for (const file of files) {
+      nextEntries.set(file.docId, {
+        canApprove: file.disposition !== 'blocked',
+        file,
+        hasRequestChange: requestChangeDocIds.has(file.docId),
+        isSelected: selected?.docId === file.docId,
+        totalBlocks: snapById.get(file.docId)?.after?.children.length ?? 0,
+      });
+    }
+    headerStore.publish(nextEntries, {
+      onDecide: decideDoc,
+      onExpand: (excerptId) => {
+        session.multiBuffer.updateExcerpt(excerptId, {
+          range: { kind: 'full' },
+        });
+      },
+      onInspectDiff: (docId) => {
+        setSelectedId(docId);
+        setViewMode('diff');
+      },
+    });
+  }, [
+    decideDoc,
+    files,
+    headerStore,
+    requestChangeDocIds,
+    selected?.docId,
+    session,
+    snapshots,
+  ]);
+
   const changeComments = (next: readonly BranchReviewComment[]) => {
     setComments(next);
     onCommentsChange?.(next);
   };
   const select = (docId: string) => {
     setSelectedId(docId);
+    if (viewMode === 'multibuffer') {
+      session.focusDoc(docId, multiBufferRef.current);
+    }
     railRef.current
       ?.querySelector<HTMLButtonElement>(`[data-doc-id="${CSS.escape(docId)}"]`)
       ?.focus();
   };
   const decide = (disposition: Exclude<BranchFileDisposition, 'blocked'>) => {
     if (!selected) return;
-    setFiles(
-      applyFileDisposition(files, selected.docId, disposition, {
-        baseRevision: selected.baseRevision,
-        headDigest: selected.headDigest,
-      })
-    );
-    setNotice(null);
+    decideDoc(selected.docId, disposition);
   };
   const onRailKeyDown = (event: React.KeyboardEvent) => {
     const step =
@@ -1202,10 +2151,27 @@ export function WorkspaceBranchInbox({
         : { message: result.message, tone: 'error' }
     );
   };
+  const handleStageRefactor =
+    onEditDocs || onStageRefactor
+      ? (plan: WorkspaceRefactorPlan) => {
+          if (onEditDocs) {
+            session.stageRefactor(plan);
+          } else {
+            onStageRefactor?.(plan);
+          }
+          setNotice({
+            message: `Staged ${plan.totalMatches} replacements into the branch. Changed docs need review again.`,
+            tone: 'success',
+          });
+        }
+      : undefined;
+
   const togglePanel = (next: InboxPanel) =>
     setPanel(panel === next ? null : next);
   const hidePrivate =
     selected?.disposition === 'blocked' && selected.cloudSafePrivate;
+  const showSingleDiff =
+    viewMode === 'diff' || selected?.changeKind === 'deleted';
 
   return (
     <div
@@ -1238,6 +2204,12 @@ export function WorkspaceBranchInbox({
           </button>
         )}
         <div className="ml-auto flex flex-wrap items-center gap-1">
+          {canEditMultiBuffer && (
+            <MultiBufferUndoControls
+              onNotice={setNotice}
+              undoManager={session.undoManager}
+            />
+          )}
           <Button
             aria-pressed={panel === 'refactor'}
             onClick={() => togglePanel('refactor')}
@@ -1298,16 +2270,7 @@ export function WorkspaceBranchInbox({
         <RefactorPanel
           docs={refactorDocs ?? defaultRefactorDocs}
           initialQuery={defaultRefactorQuery}
-          onStage={
-            onStageRefactor &&
-            ((plan) => {
-              onStageRefactor(plan);
-              setNotice({
-                message: `Staged ${plan.totalMatches} replacements into the branch. Changed docs need review again.`,
-                tone: 'success',
-              });
-            })
-          }
+          onStage={handleStageRefactor}
         />
       )}
       {panel === 'comments' && (
@@ -1412,7 +2375,32 @@ export function WorkspaceBranchInbox({
                     -{selected.removedCount}
                   </span>
                 </span>
-                <div className="ml-auto flex items-center gap-1">
+                <div className="ml-auto flex flex-wrap items-center gap-1">
+                  <div
+                    aria-label="Review view mode"
+                    className="mr-1 inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5"
+                    data-slot="branch-inbox-view-mode"
+                    role="group"
+                  >
+                    <button
+                      aria-pressed={viewMode === 'multibuffer'}
+                      className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
+                      onClick={() => setViewMode('multibuffer')}
+                      type="button"
+                    >
+                      <Layers className="size-3" />
+                      Excerpts
+                    </button>
+                    <button
+                      aria-pressed={viewMode === 'diff'}
+                      className="inline-flex items-center gap-1 rounded-xs px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-2xs"
+                      onClick={() => setViewMode('diff')}
+                      type="button"
+                    >
+                      <Columns2 className="size-3" />
+                      Diff
+                    </button>
+                  </div>
                   <Button
                     disabled={selected.disposition === 'blocked'}
                     onClick={() =>
@@ -1480,7 +2468,7 @@ export function WorkspaceBranchInbox({
                   Content hidden. Private documents never render in branch
                   review.
                 </div>
-              ) : (
+              ) : showSingleDiff ? (
                 <DocumentDiff
                   after={snapshot.after ?? EMPTY_DOC}
                   afterLabel="Branch"
@@ -1489,6 +2477,12 @@ export function WorkspaceBranchInbox({
                   className="min-h-0 flex-1 p-3"
                   key={`${selected.docId}:${selected.headDigest}`}
                   plugins={plugins}
+                />
+              ) : (
+                <BranchMultiBufferSurface
+                  containerRef={multiBufferRef}
+                  readOnly={!canEditMultiBuffer}
+                  session={session}
                 />
               )}
             </>

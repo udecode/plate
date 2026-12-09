@@ -2079,7 +2079,7 @@ export const registryFeatures: Registry['items'] = [
   },
   {
     description:
-      'Multi-doc agent WorkspaceBranch review inbox with collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.',
+      'Multi-doc agent WorkspaceBranch review inbox with live MultiBuffer excerpts, cross-doc workspace undo/redo, collapsible folder tree, write-set fences, DocumentDiff viewer, revision-pinned selective cohort merge, locked-clause-safe atomic workspace find/replace, and cross-doc comment triage.',
     files: [
       {
         path: 'components/editor/workspace-branch-inbox-static.tsx',

@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-workspace-branch-inbox-multibuffer",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-workspace-branch-inbox-multibuffer.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Adopt live MultiBuffer excerpts and cross-doc workspace undo in WorkspaceBranchInbox",
+  "targets": [
+    {
+      "name": "workspace-branch-inbox",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-branch-inbox-static.tsx",
+        "apps/www/src/registry/components/editor/workspace-branch-inbox.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "branch-review-inbox-demo",
+      "files": ["apps/www/src/registry/examples/branch-review-inbox-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-workspace-branch-inbox-adopt-live-multibuffer-excerpts-b726a09c",
+      "kind": "behavior",
+      "summary": "Adopt live MultiBuffer excerpts and cross-doc workspace undo in WorkspaceBranchInbox",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["workspace-branch-inbox", "branch-review-inbox-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-workspace-branch-inbox-multibuffer",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

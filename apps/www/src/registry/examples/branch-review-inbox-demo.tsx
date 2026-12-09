@@ -17,7 +17,6 @@ import {
 import type {
   BranchReviewComment,
   BranchWriteSetPolicy,
-  WorkspaceRefactorPlan,
 } from 'platejs/workspace/branch-inbox';
 import * as React from 'react';
 
@@ -228,11 +227,11 @@ export default function BranchReviewInboxDemo() {
 
   const refresh = () => setSnapshots(readSnapshots(review));
 
-  const stageRefactor = (plan: WorkspaceRefactorPlan) => {
-    for (const planned of plan.docs) {
-      if (planned.matchCount === 0) continue;
-      const next = planned.nextDocument as SnapshotInput;
-      review.branch.doc(planned.docId as DocId).update.value.replace(next);
+  const applyBranchEdits = (
+    updates: Readonly<Record<string, EditorDocumentValue>>
+  ) => {
+    for (const [docId, next] of Object.entries(updates)) {
+      review.branch.doc(docId as DocId).update.value.replace(next);
     }
     refresh();
   };
@@ -266,6 +265,7 @@ export default function BranchReviewInboxDemo() {
         defaultComments={COMMENTS}
         defaultRefactorQuery={{ find: 'Acme Corp', replace: 'Plate Labs' }}
         key={round}
+        onEditDocs={applyBranchEdits}
         onMerge={async (files) => {
           const { branch, workspace } = review;
           const result = await executeSelectiveBranchMerge({
@@ -285,7 +285,6 @@ export default function BranchReviewInboxDemo() {
           refresh();
           return result;
         }}
-        onStageRefactor={stageRefactor}
         plugins={PLUGINS}
         policy={POLICY}
         snapshots={snapshots}

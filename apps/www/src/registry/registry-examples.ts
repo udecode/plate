@@ -422,7 +422,7 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Review multi-doc agent WorkspaceBranch edits across a folder tree with DocumentDiff, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.',
+      'Review and live-edit multi-doc agent WorkspaceBranch changes in one MultiBuffer composite editor with cross-doc workspace undo, DocumentDiff toggle, write-set fences blocking private docs, atomic workspace find/replace skipping locked clauses, cross-doc comment triage, and 1-click atomic cohort merge.',
     files: [
       {
         path: 'examples/branch-review-inbox-demo.tsx',
