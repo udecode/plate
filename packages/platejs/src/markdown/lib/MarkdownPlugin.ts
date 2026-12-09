@@ -42,9 +42,9 @@ import {
   decodeMdastWithRuntime,
   parseMarkdownDocumentWithRuntime,
   parseMarkdownInlineWithRuntime,
-  parseMarkdownPlaceholdersWithRuntime,
   parseMarkdownSliceWithRuntime,
 } from './internal/markdownParse';
+import { parseMarkdownPlaceholdersWithRuntime } from './internal/markdownPlaceholders';
 import {
   createMarkdownOperationRuntime,
   createMarkdownRuntime,

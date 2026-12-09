@@ -357,9 +357,38 @@ export type MarkdownSyncPlugin<
   ...parameters: TParameters
 ) => MarkdownSyncTransformer | void;
 
-export type MarkdownSyncPluggable =
+/** Synchronous unified plugin function or `[plugin, ...options]` tuple accepted in `remarkPlugins`. */
+export type MarkdownSyncPluggableEntry =
   | MarkdownSyncPlugin
   | readonly [MarkdownSyncPlugin, ...unknown[]];
+
+/**
+ * Explicit capability descriptor for a synchronous remark plugin entry.
+ * Declares phase scoping, block-local streaming safety, and serialization
+ * escape patterns without runtime source inspection.
+ */
+export type MarkdownRemarkPluginDescriptor = Readonly<{
+  /**
+   * True when this plugin's parse transformer acts locally per block without
+   * cross-block state or document-global line/offset dependencies and only
+   * transforms text containing Markdown/punctuation trigger characters (such as
+   * `:` for `:shortcode:`), keeping streaming fast paths and bare autolinks active.
+   */
+  local?: boolean;
+  /** Conversion phase(s) that run this plugin. Defaults to `'both'`. */
+  phase?: 'both' | 'parse' | 'serialize';
+  /** Synchronous unified plugin function or `[plugin, ...options]` tuple. */
+  plugin: MarkdownSyncPluggableEntry;
+  /**
+   * Extra `mdast-util-to-markdown` unsafe escape patterns applied during
+   * serialization, preserved across per-call `remarkStringifyOptions`.
+   */
+  unsafe?: NonNullable<RemarkStringifyOptions['unsafe']>;
+}>;
+
+export type MarkdownSyncPluggable =
+  | MarkdownRemarkPluginDescriptor
+  | MarkdownSyncPluggableEntry;
 
 export type MarkdownParsePolicy = Readonly<{
   limits?: Partial<MarkdownParseLimits>;

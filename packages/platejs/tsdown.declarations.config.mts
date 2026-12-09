@@ -16,11 +16,7 @@ export default createPlatePackageConfig({
       'dist/lib/plugins/html/HtmlPlugin.js',
     ],
     [
-      'dist/markdown/lib/deserializer/convertChildrenDeserialize.js',
-      'dist/markdown/lib/deserializer/convertNodesDeserialize.js',
       'dist/markdown/lib/internal/markdownIntrinsics.js',
-      'dist/markdown/lib/internal/markdownLine.js',
-      'dist/markdown/lib/internal/markdownMappings.js',
       'dist/markdown/lib/serializer/convertNodesSerialize.js',
       'dist/markdown/lib/serializer/listToMdastTree.js',
     ],

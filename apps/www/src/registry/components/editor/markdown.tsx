@@ -13,7 +13,18 @@ export const MarkdownKit = [
         remarkGfm,
         remarkCjkFriendly,
         remarkCjkFriendlyGfmStrikethrough,
-        remarkEmoji,
+        {
+          local: true,
+          phase: 'parse',
+          plugin: remarkEmoji,
+          unsafe: [
+            {
+              after: '(?:\\+1|-1|[\\w-]+):',
+              character: ':',
+              inConstruct: 'phrasing',
+            },
+          ],
+        },
       ],
     },
   }),

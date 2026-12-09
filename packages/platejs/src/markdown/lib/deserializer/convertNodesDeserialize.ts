@@ -10,7 +10,7 @@ import {
 import {
   getMarkdownDecoders,
   runMarkdownDecoders,
-} from '../internal/markdownMappings';
+} from '../internal/markdownMappingsDispatch';
 import { getMarkdownTagRepair } from '../internal/markdownTags';
 import type { MdRootContent } from '../mdast';
 import type { DeserializeMdContext, MdMarks } from '../types';
@@ -59,7 +59,14 @@ export const buildSlateNode = (
 
   const decoders = getMarkdownDecoders(options.mappings, mdastNode);
   const decoded = decoders
-    ? runMarkdownDecoders(decoders, mdastNode, marks, options, previousSibling)
+    ? runMarkdownDecoders(
+        decoders,
+        mdastNode,
+        marks,
+        options,
+        previousSibling,
+        convertNodesDeserialize
+      )
     : undefined;
 
   if (decoded !== undefined) return decoded;

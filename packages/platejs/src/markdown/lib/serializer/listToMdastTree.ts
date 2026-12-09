@@ -5,7 +5,7 @@ import { getDocumentListOrdinal } from '../../../features/list/lib/listIndex.int
 import { failInvariant } from '../../../internal/failInvariant';
 import { getMarkdownParagraphType } from '../../../internal/plugin/markdownParagraph';
 import { encodeMarkdownParagraph } from '../internal/markdownIntrinsics';
-import { setMarkdownStructureKeys } from '../internal/markdownMappings';
+import { setMarkdownStructureKeys } from '../internal/markdownMappingsValidate';
 import { walkMdast } from '../internal/walkMdast';
 import type { MdList, MdListItem, MdRootContent } from '../mdast';
 import type { SerializeMdContext } from '../types';

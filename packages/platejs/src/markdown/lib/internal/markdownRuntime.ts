@@ -27,6 +27,8 @@ import type {
   SerializeMdContext,
 } from '../types';
 import {
+  type MaterializedRemarkPlugins,
+  type MaterializedRemarkUnsafe,
   materializeMarkdownSettings,
   materializeRemarkPlugins,
   withRemarkTransformerObserver,
@@ -161,6 +163,45 @@ export const createConversionContext = (
   registry: runtime.registry,
 });
 
+const sameRemarkPluginEntry = (left: unknown, right: unknown): boolean => {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) && Array.isArray(right)) {
+    return (
+      left.length === right.length &&
+      left.every((item, index) => Object.is(item, right[index]))
+    );
+  }
+  if (
+    typeof left === 'object' &&
+    left !== null &&
+    typeof right === 'object' &&
+    right !== null &&
+    !Array.isArray(left) &&
+    !Array.isArray(right)
+  ) {
+    const a = left as Record<string, unknown>;
+    const b = right as Record<string, unknown>;
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+
+    if (
+      keysA.length !== keysB.length ||
+      keysA.some((key) => !Object.hasOwn(b, key))
+    ) {
+      return false;
+    }
+
+    return (
+      Object.is(a.local, b.local) &&
+      Object.is(a.phase, b.phase) &&
+      sameRemarkPluginEntry(a.plugin, b.plugin) &&
+      dequal(a.unsafe, b.unsafe)
+    );
+  }
+
+  return false;
+};
+
 // The editor keeps its compiled mappings while its plugins stay the same, so
 // they key each cache that outlives one call. A copy clones the plugin state,
 // so the remark plugins compare one by one.
@@ -169,21 +210,21 @@ export const samePlugins = (
   remarkPlugins: readonly unknown[]
 ) =>
   cached.remarkPlugins.length === remarkPlugins.length &&
-  cached.remarkPlugins.every(
-    (plugin, index) => plugin === remarkPlugins[index]
+  cached.remarkPlugins.every((plugin, index) =>
+    sameRemarkPluginEntry(plugin, remarkPlugins[index])
   );
 
 const materializedPluginsCache = new WeakMap<
   CompiledMarkdownMappings,
   Readonly<{
-    materialized: DeserializeMdContext['remarkPlugins'];
+    materialized: MaterializedRemarkPlugins;
     remarkPlugins: readonly unknown[];
   }>
 >();
 
 const getCachedRemarkPlugins = (
   runtime: MarkdownRuntime
-): DeserializeMdContext['remarkPlugins'] => {
+): MaterializedRemarkPlugins => {
   const { remarkPlugins } = runtime.options;
   const cached = materializedPluginsCache.get(runtime.formats);
 
@@ -247,7 +288,7 @@ export const getMergedOptionsDeserialize = (
     limits: resolveTextParseLimits('Markdown', options.limits),
     lossPolicy: resolveLossPolicy(options.lossPolicy),
     mappings: runtime.formats,
-    remarkPlugins: getCachedRemarkPlugins(runtime),
+    remarkPlugins: getCachedRemarkPlugins(runtime).parsePlugins,
     report: diagnostics.report,
     sourceLocation: (node) =>
       createMarkdownSourceLocation(
@@ -286,7 +327,7 @@ export const getMergedOptionsSerialize = (
     plainMarks: plain,
     preserveEmptyParagraphs: options.preserveEmptyParagraphs,
     readRoots,
-    remarkPlugins: getCachedRemarkPlugins(runtime),
+    remarkPlugins: getCachedRemarkPlugins(runtime).parsePlugins,
     remarkStringifyOptions:
       options.remarkStringifyOptions ??
       getCachedRemarkStringifyOptions(runtime),
@@ -298,9 +339,6 @@ export const getMergedOptionsSerialize = (
 };
 
 const readMathSafelyPlugin: UnifiedPlugin<[], Root> = () => readMathSafely;
-
-const NEUTRAL_PROBE_MARKDOWN =
-  '# Heading\n\nAlpha.\n\nBeta.\n\n- item\n\n> quote\n\n[label](https://example.com) and `code`\n';
 
 const createNeutralProbeTree = (): Root => ({
   children: [
@@ -347,81 +385,6 @@ const createNeutralProbeTree = (): Root => ({
   ],
   type: 'root',
 });
-
-const isRemarkEmojiAttacher = (attacher: unknown): boolean => {
-  if (typeof attacher !== 'function') return false;
-
-  // Prefilter on unmangleable object-property keys (`remark-emoji`'s option
-  // and hast keys) so stateful or arbitrary user transformers are never
-  // invoked during parser or stringifier setup.
-  const source = Function.prototype.toString.call(attacher);
-
-  return (
-    source.includes('padSpaceAfter') &&
-    source.includes('emoticon') &&
-    source.includes('accessible') &&
-    source.includes('ariaLabel')
-  );
-};
-
-const isKnownLocalEmojiTransformer = (
-  attacher: unknown,
-  parameters: readonly unknown[]
-): boolean => {
-  if (!isRemarkEmojiAttacher(attacher)) return false;
-
-  try {
-    const { remarkParse, unified } = getMarkdownPeers();
-    const processor = unified()
-      .use(remarkParse)
-      .use(attacher as UnifiedPlugin<unknown[], Root, Root>, ...parameters)
-      .freeze();
-
-    if (
-      (processor.data('toMarkdownExtensions') as unknown[] | undefined)?.length
-    ) {
-      return false;
-    }
-
-    const run = (input: string): Root =>
-      processor.runSync(processor.parse(input), input);
-
-    const emojiRoot = run(EMOJI_PROBE);
-    const emojiParagraph = emojiRoot.children[0];
-    const emojiText =
-      emojiParagraph?.type === 'paragraph'
-        ? emojiParagraph.children[0]
-        : undefined;
-
-    if (!(emojiText?.type === 'text' && emojiText.value.startsWith('👍'))) {
-      return false;
-    }
-
-    // Reject emoticon mode (`:)`) because it transforms ASCII punctuation
-    // sequences that streaming fast paths and shortcode escaping do not guard.
-    const emoticonRoot = run(':)');
-    const emoticonParagraph = emoticonRoot.children[0];
-    const emoticonText =
-      emoticonParagraph?.type === 'paragraph'
-        ? emoticonParagraph.children[0]
-        : undefined;
-
-    if (!(emoticonText?.type === 'text' && emoticonText.value === ':)')) {
-      return false;
-    }
-
-    const neutralParsed = processor.parse(NEUTRAL_PROBE_MARKDOWN);
-    const neutralRun = run(NEUTRAL_PROBE_MARKDOWN);
-
-    if (!dequal(neutralRun, neutralParsed)) return false;
-
-    const multiBlockEmoji = run(`${EMOJI_PROBE}\n\nBeta.\n`);
-
-    return dequal(multiBlockEmoji.children[0], emojiParagraph);
-  } catch {
-    return false;
-  }
-};
 
 const collectFromMarkdownTransforms = (extensions: unknown): unknown[] => {
   if (!extensions) return [];
@@ -493,11 +456,12 @@ const isKnownLocalFromMarkdownTransform = (fn: unknown): boolean => {
 };
 
 const buildMarkdownParser = (
-  remarkPlugins: DeserializeMdContext['remarkPlugins'],
+  materialized: MaterializedRemarkPlugins,
   tags: MarkdownTagRegistry,
   wikilinks: boolean
 ) => {
-  const hasUserPlugins = remarkPlugins.length > 0;
+  const { localPlugins, parsePlugins } = materialized;
+  const hasUserPlugins = parsePlugins.length > 0;
   let localOnly = true;
   let checkpointRan = false;
   let verifyRan = false;
@@ -539,14 +503,14 @@ const buildMarkdownParser = (
     .use(wikilinks ? [remarkMarkdownWikilinks] : [])
     .use(remarkResolveMarkdownReferences)
     .use(captureBuiltinPlugin)
-    .use(remarkPlugins)
+    .use(parsePlugins)
     .use(verifyUserPlugins)
     .use(remarkJoinEscapedTexts)
     .use(readMathSafelyPlugin);
 
   const parser = withRemarkTransformerObserver(
-    (attacher, parameters) => {
-      if (localOnly && !isKnownLocalEmojiTransformer(attacher, parameters)) {
+    (attacher) => {
+      if (localOnly && !localPlugins.has(attacher)) {
         localOnly = false;
       }
     },
@@ -726,58 +690,18 @@ const remarkEscapeWwwAutolinks: UnifiedPlugin<
   }
 };
 
-const EMOJI_PROBE = ':+1:';
-
-const isParseOnlyEmojiPlugin = (
-  plugin: DeserializeMdContext['remarkPlugins'][number],
-  rawPlugin: unknown
-) => {
-  const attacher = Array.isArray(rawPlugin) ? rawPlugin[0] : rawPlugin;
-
-  if (!isRemarkEmojiAttacher(attacher)) return false;
-
-  try {
-    const { remarkParse, unified } = getMarkdownPeers();
-    const processor = unified().use(remarkParse).use([plugin]).freeze();
-
-    if (
-      (processor.data('toMarkdownExtensions') as unknown[] | undefined)?.length
-    ) {
-      return false;
-    }
-    const root = processor.runSync(
-      processor.parse(EMOJI_PROBE),
-      EMOJI_PROBE
-    ) as Root;
-    const paragraph = root.children[0];
-    const text =
-      paragraph?.type === 'paragraph' ? paragraph.children[0] : undefined;
-
-    return text?.type === 'text' && text.value.startsWith('👍');
-  } catch {
-    return false;
-  }
-};
-
-const remarkEscapeEmojiShortcodes: UnifiedPlugin<[], Root> = function () {
+const remarkDescriptorUnsafe: UnifiedPlugin<
+  [readonly MaterializedRemarkUnsafe[]],
+  Root
+> = function (unsafe) {
   const data = this.data() as {
     toMarkdownExtensions?: Array<{
-      unsafe?: Array<{
-        after?: string;
-        character?: string;
-        inConstruct?: unknown;
-      }>;
+      unsafe?: MaterializedRemarkUnsafe[];
     }>;
   };
 
   (data.toMarkdownExtensions ??= []).push({
-    unsafe: [
-      {
-        after: '(?:\\+1|-1|[\\w-]+):',
-        character: ':',
-        inConstruct: 'phrasing',
-      },
-    ],
+    unsafe: [...unsafe],
   });
 };
 
@@ -823,7 +747,7 @@ const addMarkdownWriterKinds = (
 
 const buildMarkdownStringifier = (
   serializePlugins: DeserializeMdContext['remarkPlugins'],
-  escapes: boolean,
+  serializeUnsafe: readonly MaterializedRemarkUnsafe[],
   escapeWwwAutolinks: boolean,
   wikilinks: boolean,
   remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'],
@@ -837,7 +761,11 @@ const buildMarkdownStringifier = (
     .use(serializePlugins)
     .use(remarkEscapeDollars)
     .use(remarkEscapeWwwAutolinks, { force: escapeWwwAutolinks })
-    .use(escapes ? [remarkEscapeEmojiShortcodes] : [])
+    .use(
+      serializeUnsafe.length > 0
+        ? [[remarkDescriptorUnsafe, serializeUnsafe]]
+        : []
+    )
     .use(remarkFootnoteDefinitionWriter, { read: readCommonMark });
 
   if (unwritable) {
@@ -865,11 +793,11 @@ export type FrozenMarkdownStringifier = ReturnType<
 export type CachedMarkdownStringifier = Readonly<{
   configuredWriters: ReadonlySet<string>;
   emptyRootHasBom: boolean;
-  escapes: boolean;
   escapeWwwAutolinks: boolean;
   processor: FrozenMarkdownStringifier;
   remarkStringifyOptions: SerializeMdContext['remarkStringifyOptions'];
   serializePlugins: DeserializeMdContext['remarkPlugins'];
+  serializeUnsafe: readonly MaterializedRemarkUnsafe[];
   wikilinks: boolean;
   writable: ReadonlySet<string>;
 }>;
@@ -880,10 +808,10 @@ const stringifierCache = new WeakMap<
   CompiledMarkdownMappings,
   {
     entries: CachedMarkdownStringifier[];
-    escapes: boolean;
     escapeWwwAutolinks: boolean;
     remarkPlugins: readonly unknown[];
     serializePlugins: DeserializeMdContext['remarkPlugins'];
+    serializeUnsafe: readonly MaterializedRemarkUnsafe[];
   }
 >();
 
@@ -895,25 +823,14 @@ export const getMarkdownStringifier = (
   let bucket = stringifierCache.get(runtime.formats);
 
   if (!bucket || !samePlugins(bucket, remarkPlugins)) {
-    let escapes = false;
-    const serializePlugins = getCachedRemarkPlugins(runtime).filter(
-      (plugin, index) => {
-        if (isParseOnlyEmojiPlugin(plugin, remarkPlugins[index])) {
-          escapes = true;
-
-          return false;
-        }
-
-        return true;
-      }
-    );
+    const materialized = getCachedRemarkPlugins(runtime);
 
     bucket = {
       entries: [],
-      escapes,
       escapeWwwAutolinks: supportsBareAutolinks(runtime),
       remarkPlugins,
-      serializePlugins,
+      serializePlugins: materialized.serializePlugins,
+      serializeUnsafe: materialized.serializeUnsafe,
     };
     stringifierCache.set(runtime.formats, bucket);
   }
@@ -929,7 +846,7 @@ export const getMarkdownStringifier = (
   const wikilinks = runtime.formats.decodeByNode.has('wikilink');
   const processor = buildMarkdownStringifier(
     bucket.serializePlugins,
-    bucket.escapes,
+    bucket.serializeUnsafe,
     bucket.escapeWwwAutolinks,
     wikilinks,
     remarkStringifyOptions
@@ -955,11 +872,11 @@ export const getMarkdownStringifier = (
   const entry: CachedMarkdownStringifier = {
     configuredWriters,
     emptyRootHasBom,
-    escapes: bucket.escapes,
     escapeWwwAutolinks: bucket.escapeWwwAutolinks,
     processor,
     remarkStringifyOptions,
     serializePlugins: bucket.serializePlugins,
+    serializeUnsafe: bucket.serializeUnsafe,
     wikilinks,
     writable,
   };
@@ -978,7 +895,7 @@ export const createFallbackMarkdownStringifier = (
 ): FrozenMarkdownStringifier =>
   buildMarkdownStringifier(
     cached.serializePlugins,
-    cached.escapes,
+    cached.serializeUnsafe,
     cached.escapeWwwAutolinks,
     cached.wikilinks,
     cached.remarkStringifyOptions,

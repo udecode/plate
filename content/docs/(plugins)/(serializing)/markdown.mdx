@@ -857,6 +857,38 @@ return `Result | Promise<Result>`. Remark plugins must also keep no state
 between parses, because a `MarkdownStream` parses healed unfinished tails as
 chunks arrive. See [Streaming previews](#streaming-previews).
 
+Pass a `MarkdownRemarkPluginDescriptor` object in `remarkPlugins` when a
+plugin runs in one phase only (`phase: 'parse' | 'serialize' | 'both'`), acts
+locally per block without cross-block state or document-global line/offset
+dependencies and only reacts to punctuation trigger characters (`local: true`,
+keeping streaming fast paths and bare autolinks active), or needs
+`mdast-util-to-markdown` `unsafe` escape rules preserved across per-call
+`remarkStringifyOptions`:
+
+```ts
+import { MarkdownPlugin } from 'platejs/markdown';
+import remarkEmoji from 'remark-emoji';
+
+MarkdownPlugin.configure({
+  initialState: {
+    remarkPlugins: [
+      {
+        local: true,
+        phase: 'parse',
+        plugin: remarkEmoji,
+        unsafe: [
+          {
+            after: '(?:\\+1|-1|[\\w-]+):',
+            character: ':',
+            inConstruct: 'phrasing',
+          },
+        ],
+      },
+    ],
+  },
+});
+```
+
 ### remark-frontmatter
 
 Files need no `remark-frontmatter` for their [front matter](#front-matter).

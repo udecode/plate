@@ -243,3 +243,53 @@ export class ReportedMarkdownFailureError extends Error {
 export class MarkdownPluginConfigurationError extends TypeError {
   override name = 'MarkdownPluginConfigurationError';
 }
+
+/**
+ * Counts UTF-8 bytes without allocating a `Uint8Array`, preserving split
+ * surrogate pairs across streaming chunks via `prevHighSurrogate`.
+ */
+export const utf8ByteLength = (
+  text: string,
+  prevHighSurrogate = false
+): Readonly<{ bytes: number; endsHighSurrogate: boolean }> => {
+  if (!text) return { bytes: 0, endsHighSurrogate: prevHighSurrogate };
+  let bytes = 0;
+  let start = 0;
+
+  if (prevHighSurrogate) {
+    const first = text.charCodeAt(0);
+
+    if (first >= 0xdc_00 && first <= 0xdf_ff) {
+      bytes += 1;
+      start = 1;
+    }
+  }
+
+  let endsHighSurrogate = false;
+
+  for (let i = start; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x8_00) {
+      bytes += 2;
+    } else if (code >= 0xd8_00 && code <= 0xdb_ff) {
+      if (
+        i + 1 < text.length &&
+        text.charCodeAt(i + 1) >= 0xdc_00 &&
+        text.charCodeAt(i + 1) <= 0xdf_ff
+      ) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+        if (i === text.length - 1) endsHighSurrogate = true;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+
+  return { bytes, endsHighSurrogate };
+};

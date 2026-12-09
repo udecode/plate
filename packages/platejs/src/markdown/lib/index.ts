@@ -1,6 +1,6 @@
+export { createMarkdownBridgeCodec } from './internal/markdownBridgeCodec';
 export { getMarkdownFrontmatter } from './internal/markdownFrontmatter';
 export {
-  createMarkdownBridgeCodec,
   parseMarkdownWithSpans,
   serializeMarkdownPreservingSpans,
 } from './internal/markdownSpans';
@@ -34,6 +34,7 @@ export type {
   MarkdownPlaceholderParseOptions,
   MarkdownPlaceholderParseResult,
   MarkdownPlaceholderSegment,
+  MarkdownRemarkPluginDescriptor,
   MarkdownSerializeOptions,
   MarkdownSerializePolicy,
   MarkdownSerializeResult,
@@ -45,6 +46,7 @@ export type {
   MarkdownStreamOptions,
   MarkdownStreamSnapshot,
   MarkdownSyncPluggable,
+  MarkdownSyncPluggableEntry,
   MarkdownSyncPlugin,
   MarkdownSyncTransformer,
   MarkdownWarningDiagnostic,

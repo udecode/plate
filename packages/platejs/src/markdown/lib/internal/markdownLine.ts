@@ -17,7 +17,10 @@ import {
 } from './markdownBreaks';
 import { ReportedMarkdownFailureError } from './markdownDiagnostics';
 import { toMarkdownBlockContent } from './markdownDocument';
-import { getMarkdownDecoders, runMarkdownDecoders } from './markdownMappings';
+import {
+  getMarkdownDecoders,
+  runMarkdownDecoders,
+} from './markdownMappingsDispatch';
 
 type LineWriter = Readonly<{
   report: MarkdownEncodeContext['report'];

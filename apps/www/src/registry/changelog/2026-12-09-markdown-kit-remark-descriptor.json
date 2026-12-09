@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-markdown-kit-remark-descriptor",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-markdown-kit-remark-descriptor.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "wiring",
+  "summary": "Declare remark-emoji as a parse-only local plugin descriptor with shortcode escape rules in MarkdownKit.",
+  "targets": [
+    {
+      "name": "markdown",
+      "files": ["apps/www/src/registry/components/editor/markdown.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-markdown-declare-remark-emoji-parse-461ff3e9",
+      "kind": "wiring",
+      "summary": "Declare remark-emoji as a parse-only local plugin descriptor with shortcode escape rules in MarkdownKit.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["markdown"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-markdown-kit-remark-descriptor",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
