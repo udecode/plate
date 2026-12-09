@@ -25,16 +25,21 @@ import {
   isValidCitationKeys,
   parseBibTeX,
 } from 'platejs/citations';
+import { createPageFootnotesLens } from 'platejs/footnote';
 import { FootnotePlugin } from 'platejs/footnote/react';
+import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
   type EditorElementProps,
+  EditorContent,
   EditorElement,
+  EditorRoot,
   toReactPlugin,
   useEditor,
   useEditorIndex,
   useEditorReadOnly,
   useEditorSelector,
+  useModelEditor,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -539,12 +544,97 @@ function CitationComboboxContent() {
   );
 }
 
+function SidenoteLensFocus({ refId }: { refId: string }) {
+  const lensEditor = useEditor();
+
+  React.useLayoutEffect(() => {
+    lensEditor.update((tx) => {
+      tx.plugin(FootnotePlugin).selectDefinition({ ref: refId });
+    });
+    lensEditor.api.dom.focus();
+  }, [lensEditor, refId]);
+
+  return null;
+}
+
+function SidenoteInlineEditor({
+  onExit,
+  readOnly,
+  refId,
+}: {
+  onExit: () => void;
+  readOnly: boolean;
+  refId: string;
+}) {
+  const modelEditor = useModelEditor();
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const hostRoot = useEditorSelector(
+    (current) => current.read((state) => state.view.root()),
+    { dependsOn: ['state'] }
+  );
+  const lens = React.useMemo(
+    () =>
+      createPageFootnotesLens([refId], {
+        name: `footnote:sidenote:${refId}`,
+        readOnly,
+        ...(hostRoot ? { root: hostRoot } : {}),
+      }),
+    [hostRoot, readOnly, refId]
+  );
+
+  React.useEffect(() => {
+    const el = containerRef.current;
+
+    if (!el) return undefined;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing
+      ) {
+        return;
+      }
+      // native-override: Escape exits margin sidenote editing back to the cited prose
+      event.preventDefault();
+      event.stopPropagation();
+      onExit();
+    };
+
+    el.addEventListener('keydown', handleKeyDown);
+    return () => {
+      el.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [onExit]);
+
+  return (
+    <div
+      className="rounded border border-input bg-background px-2 py-1 text-xs leading-relaxed text-foreground focus-within:ring-2 focus-within:ring-ring [&_.editor-footnoteDefinition]:mt-0 [&_[data-slot=footnote-backlink]]:hidden [&_[data-slot=footnote-definition-label]]:hidden"
+      data-slot="tufte-sidenote-editor"
+      ref={containerRef}
+    >
+      <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
+        <EditorContent
+          aria-label={`Edit sidenote [${refId}]`}
+          className="min-h-8 outline-none"
+          readOnly={readOnly}
+          root={hostRoot && hostRoot !== 'main' ? hostRoot : undefined}
+          onMouseDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+        />
+        <SidenoteLensFocus refId={refId} />
+      </EditorRoot>
+    </div>
+  );
+}
+
 /**
  * Tufte margin sidenote layout over live `BaseFootnotePlugin` definitions.
  *
  * Keeps editable `FootnoteDefinitionElement` blocks intact at the document root
  * (`slice: { endMatter: true }`) and projects a collision-free right-margin rail
- * on `lg+` aligned to each note's first reference anchor (`layoutMarginEls` bump).
+ * on `lg+` aligned to each note's first reference anchor (`layoutMarginEls` bump),
+ * with click-to-edit in place via `createPageFootnotesLens`.
  */
 export function TufteSidenoteLayout({
   children,
@@ -556,39 +646,60 @@ export function TufteSidenoteLayout({
   enabled?: boolean;
 }) {
   const editor = useEditor();
+  const readOnly = useEditorReadOnly();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const cardRefs = React.useRef<Map<string, HTMLDivElement>>(new Map());
   const [positions, setPositions] = React.useState<
     Readonly<Record<string, number>>
   >({});
   const [railMinHeight, setRailMinHeight] = React.useState(0);
-  const [editingFootnotes, setEditingFootnotes] = React.useState(false);
+  const [editingRef, setEditingRef] = React.useState<string | null>(null);
+  const [prevReadOnly, setPrevReadOnly] = React.useState(readOnly);
+  if (prevReadOnly !== readOnly) {
+    setPrevReadOnly(readOnly);
+    if (readOnly && editingRef !== null) {
+      setEditingRef(null);
+    }
+  }
 
   const definitions = useEditorSelector(
     () => {
       const fn = editor.plugin(FootnotePlugin);
-      if (!fn.installed) return [] as Array<{ ref: string; text: string }>;
+      if (!fn.installed) {
+        return [] as Array<{ locked: boolean; ref: string; text: string }>;
+      }
+      const lock = editor.plugin(BaseLockPlugin);
       const defs = fn.read.definitions();
       const seen = new Set<string>();
-      const out: Array<{ ref: string; text: string }> = [];
-      for (const [node] of defs) {
+      const out: Array<{ locked: boolean; ref: string; text: string }> = [];
+      for (const [node, defPath] of defs) {
         const ref = typeof node.ref === 'string' ? node.ref : '';
         if (!ref || seen.has(ref)) continue;
         seen.add(ref);
         const text = extractPlainText(node).trim();
-        out.push({ ref, text });
+        const locked = Boolean(lock.installed && lock.read.isLocked(defPath));
+        out.push({ locked, ref, text });
       }
       return out;
     },
     {
-      dependsOn: ['document', 'authored'],
+      dependsOn: ['document', 'authored', 'state'],
       equalityFn: (a, b) =>
         a.length === b.length &&
         a.every(
-          (item, i) => item.ref === b[i]?.ref && item.text === b[i]?.text
+          (item, i) =>
+            item.ref === b[i]?.ref &&
+            item.text === b[i]?.text &&
+            item.locked === b[i]?.locked
         ),
     }
   );
+  if (
+    editingRef !== null &&
+    !definitions.some((def) => def.ref === editingRef && !def.locked)
+  ) {
+    setEditingRef(null);
+  }
 
   const recomputePositions = React.useCallback(() => {
     const container = containerRef.current;
@@ -645,22 +756,27 @@ export function TufteSidenoteLayout({
     const observer = new ResizeObserver(() => recomputePositions());
     observer.observe(container);
     return () => observer.disconnect();
-  }, [enabled, recomputePositions]);
+  }, [editingRef, enabled, recomputePositions]);
 
   return (
     <div
       className={cn(
         'relative',
         enabled && 'lg:grid lg:grid-cols-[minmax(0,1fr)_240px] lg:gap-8',
-        enabled &&
-          !editingFootnotes &&
-          'lg:[&_div:has(>div>[data-slot="footnote-backlink"])]:hidden lg:[&_div:has(>div>[data-slot="footnote-definition-label"])]:hidden',
         className
       )}
       data-slot="tufte-sidenote-layout"
       ref={containerRef}
     >
-      <div className="min-w-0">{children}</div>
+      <div
+        className={cn(
+          'min-w-0',
+          enabled &&
+            'lg:[&_div:has(>div>[data-slot="footnote-backlink"])]:hidden lg:[&_div:has(>div>[data-slot="footnote-definition-label"])]:hidden'
+        )}
+      >
+        {children}
+      </div>
       {enabled && definitions.length > 0 && (
         <aside
           aria-label="Margin sidenotes"
@@ -670,10 +786,17 @@ export function TufteSidenoteLayout({
         >
           {definitions.map((def) => {
             const top = positions[def.ref] ?? 0;
+            const isEditing = !readOnly && editingRef === def.ref;
             return (
               <div
-                className="absolute inset-x-0 rounded-md border border-border/70 bg-muted/40 p-2.5 text-xs leading-relaxed text-muted-foreground transition-[top] duration-150 hover:border-border hover:text-foreground"
+                className={cn(
+                  'absolute inset-x-0 rounded-md border bg-muted/40 p-2.5 text-xs leading-relaxed text-muted-foreground transition-[top] duration-150',
+                  isEditing
+                    ? 'border-ring text-foreground shadow-xs'
+                    : 'border-border/70 hover:border-border hover:text-foreground'
+                )}
                 data-sidenote-ref={def.ref}
+                data-state={isEditing ? 'editing' : 'idle'}
                 key={def.ref}
                 ref={(el) => {
                   if (el) cardRefs.current.set(def.ref, el);
@@ -689,6 +812,7 @@ export function TufteSidenoteLayout({
                     <button
                       className="rounded px-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                       onClick={() => {
+                        setEditingRef(null);
                         const fn = editor.plugin(FootnotePlugin);
                         if (fn.installed) {
                           fn.api.focusReference({ index: 0, ref: def.ref });
@@ -699,28 +823,53 @@ export function TufteSidenoteLayout({
                     >
                       ↩
                     </button>
-                    <button
-                      className="rounded px-1 text-xs font-medium text-foreground underline decoration-foreground/35 underline-offset-2 hover:bg-accent hover:decoration-foreground"
-                      onClick={() => {
-                        if (editingFootnotes) {
-                          setEditingFootnotes(false);
-                          return;
-                        }
-                        setEditingFootnotes(true);
-                        requestAnimationFrame(() => {
-                          const fn = editor.plugin(FootnotePlugin);
-                          if (fn.installed) {
-                            fn.api.focusDefinition({ ref: def.ref });
+                    {!readOnly && (
+                      <button
+                        className="rounded px-1 text-xs font-medium text-foreground underline decoration-foreground/35 underline-offset-2 hover:bg-accent hover:decoration-foreground disabled:pointer-events-none disabled:opacity-50"
+                        disabled={def.locked}
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingRef(null);
+                            const fn = editor.plugin(FootnotePlugin);
+                            if (fn.installed) {
+                              fn.api.focusReference({ index: 0, ref: def.ref });
+                            }
+                            return;
                           }
-                        });
-                      }}
-                      type="button"
-                    >
-                      {editingFootnotes ? 'Done' : 'Edit'}
-                    </button>
+                          setEditingRef(def.ref);
+                        }}
+                        type="button"
+                      >
+                        {isEditing ? 'Done' : 'Edit'}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <p className="break-words">{def.text || 'Empty note'}</p>
+                {isEditing ? (
+                  <SidenoteInlineEditor
+                    onExit={() => {
+                      setEditingRef(null);
+                      requestAnimationFrame(() => {
+                        const fn = editor.plugin(FootnotePlugin);
+                        if (fn.installed) {
+                          fn.api.focusReference({ index: 0, ref: def.ref });
+                        }
+                      });
+                    }}
+                    readOnly={readOnly}
+                    refId={def.ref}
+                  />
+                ) : readOnly || def.locked ? (
+                  <p className="break-words">{def.text || 'Empty note'}</p>
+                ) : (
+                  <button
+                    className="w-full cursor-text text-left break-words"
+                    onClick={() => setEditingRef(def.ref)}
+                    type="button"
+                  >
+                    {def.text || 'Empty note'}
+                  </button>
+                )}
               </div>
             );
           })}

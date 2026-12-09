@@ -3,7 +3,7 @@
 import * as React from 'react';
 
 import { ElementApi } from '../../../core';
-import { MAIN_ROOT_KEY, type NodeKey } from '../../../facade';
+import { isEditorLensView, MAIN_ROOT_KEY, type NodeKey } from '../../../facade';
 import {
   BaseFootnoteDefinitionPlugin,
   BaseFootnotePlugin,
@@ -116,29 +116,17 @@ function PagedFootnoteLensBridge({
   containerRef,
   entries,
   hostEditor,
-  lensEditorRef,
   readOnly,
 }: Readonly<{
   containerRef: React.RefObject<HTMLDivElement | null>;
   entries: readonly PagedFootnoteEntry[];
   hostEditor: Editor;
-  lensEditorRef: React.RefObject<Editor | null>;
   readOnly: boolean;
 }>) {
   const lensEditor = useEditor();
   const entriesSignature = entries
     .map((entry) => `${entry.definitionKey}:${entry.ref}`)
     .join('\0');
-
-  React.useLayoutEffect(() => {
-    lensEditorRef.current = lensEditor;
-
-    return () => {
-      if (lensEditorRef.current === lensEditor) {
-        lensEditorRef.current = null;
-      }
-    };
-  }, [lensEditor, lensEditorRef]);
 
   React.useLayoutEffect(() => {
     const definitionKeys = entries.map((entry) => entry.definitionKey);
@@ -249,7 +237,6 @@ export function PagedFootnotesBand({
   const modelEditor = useModelEditor();
   const readOnly = useEditorReadOnly();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
-  const lensEditorRef = React.useRef<Editor | null>(null);
 
   const hostRoot =
     hostEditor.read((state) => state.view.root()) ?? MAIN_ROOT_KEY;
@@ -294,46 +281,59 @@ export function PagedFootnotesBand({
     [hostRoot, pageIndex, readOnly, refsKey]
   );
 
-  const returnToHostBody = React.useCallback(() => {
-    const activeLens = lensEditorRef.current;
-    const activeRef = activeLens?.read((state) => {
-      const sel = state.selection();
-      const topIndex = sel?.anchor.path[0];
-      const block =
-        topIndex !== undefined ? state.nodes.get([topIndex])?.[0] : undefined;
-
-      return block &&
-        ElementApi.isElement(block) &&
-        block.type === definitionType &&
-        typeof block.ref === 'string'
-        ? block.ref
-        : undefined;
-    });
-
-    if (activeRef) {
-      hostEditor.plugin(FootnotePlugin).api.focusReference({ ref: activeRef });
-    } else {
-      hostEditor.api.dom.focus();
-    }
-  }, [definitionType, hostEditor]);
-
   React.useEffect(() => {
     const el = containerRef.current;
+
     if (!el) return undefined;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing
+      ) {
+        return;
+      }
+
       // native-override: Escape exits projected footnote band back to the body citation
       event.preventDefault();
       event.stopPropagation();
-      returnToHostBody();
+
+      const activeRef = entries.find((entry) => {
+        const projected = getProjectedFootnoteTarget<Editor>(
+          hostEditor,
+          entry.definitionKey
+        );
+        const sel = projected?.lensEditor.read.selection();
+        const topIndex = sel?.anchor.path[0];
+        const block =
+          topIndex !== undefined
+            ? projected?.lensEditor.read.nodes.get([topIndex])?.[0]
+            : undefined;
+
+        return (
+          block &&
+          ElementApi.isElement(block) &&
+          block.type === definitionType &&
+          block.ref === entry.ref
+        );
+      })?.ref;
+
+      if (
+        !activeRef ||
+        !hostEditor
+          .plugin(FootnotePlugin)
+          .api.focusReference({ ref: activeRef })
+      ) {
+        hostEditor.api.dom.focus();
+      }
     };
 
     el.addEventListener('keydown', handleKeyDown);
     return () => {
       el.removeEventListener('keydown', handleKeyDown);
     };
-  }, [entries.length, returnToHostBody]);
+  }, [definitionType, entries, hostEditor]);
 
   if (entries.length === 0) return null;
 
@@ -377,7 +377,6 @@ export function PagedFootnotesBand({
             containerRef={containerRef}
             entries={entries}
             hostEditor={hostEditor}
-            lensEditorRef={lensEditorRef}
             readOnly={readOnly}
           />
           <EditorContent
@@ -404,7 +403,7 @@ export const FootnoteDefinitionPlugin = toReactPlugin(
   BaseFootnoteDefinitionPlugin
 );
 
-export const FootnotePlugin = toReactPlugin(BaseFootnotePlugin, {
+const FootnotePluginBase = toReactPlugin(BaseFootnotePlugin, {
   dependencies: [FootnoteDefinitionPlugin],
 }).extend({
   api: ({ editor }) => {
@@ -522,4 +521,78 @@ export const FootnotePlugin = toReactPlugin(BaseFootnotePlugin, {
     };
   },
   contributions: [paginationFootnotesRenderer.of(renderDefaultPagedFootnotes)],
+});
+
+export const FootnotePlugin = FootnotePluginBase.extend({
+  shortcuts: {
+    exitDefinition: {
+      handler: ({ editor }): boolean => {
+        if (editor.read.view.isReadOnly()) return false;
+        if (
+          isEditorLensView(editor) ||
+          getPagedFootnoteHostEditor(editor) !== editor
+        ) {
+          return false;
+        }
+
+        const selection = editor.read.selection();
+
+        if (!selection) return false;
+
+        const definitionType = editor.plugin(BaseFootnoteDefinitionPlugin)
+          .schema.type;
+        const definitionEntry = editor.read.nodes.above({
+          at: selection.anchor,
+          match: (node) =>
+            ElementApi.isElement(node) && node.type === definitionType,
+        });
+
+        if (!definitionEntry) return false;
+
+        const [definitionNode] = definitionEntry;
+        const ref =
+          ElementApi.isElement(definitionNode) &&
+          typeof definitionNode.ref === 'string'
+            ? definitionNode.ref
+            : undefined;
+
+        return Boolean(
+          ref && editor.plugin(FootnotePluginBase).api.focusReference({ ref })
+        );
+      },
+      keys: 'escape',
+      priority: -10,
+    },
+    insert: {
+      handler: ({ editor }): boolean => {
+        if (editor.read.view.isReadOnly()) return false;
+
+        if (
+          isEditorLensView(editor) ||
+          getPagedFootnoteHostEditor(editor) !== editor
+        ) {
+          return false;
+        }
+        if (!editor.read.selection()) return false;
+
+        const nextRef = editor.plugin(BaseFootnotePlugin).read.nextRef();
+        editor.update((tx) => {
+          tx.plugin(BaseFootnotePlugin).insert({
+            focusDefinition: false,
+            ref: nextRef,
+          });
+        });
+
+        if (
+          !editor.plugin(BaseFootnotePlugin).read.definition({ ref: nextRef })
+        ) {
+          return false;
+        }
+
+        editor.plugin(FootnotePluginBase).api.focusDefinition({ ref: nextRef });
+        return true;
+      },
+      keys: ['mod+alt+keyf', 'mod+alt+f'],
+    },
+  },
 });

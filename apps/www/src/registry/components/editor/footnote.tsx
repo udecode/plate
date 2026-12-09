@@ -3,6 +3,7 @@
 import { Listbox, ListboxItem } from '@ui-sdk/react/listbox';
 import { cn } from 'cn';
 import { NodeApi, type Element, type Path } from 'platejs';
+import { createPageFootnotesLens } from 'platejs/footnote';
 import {
   FootnotePlugin,
   FootnoteDefinitionPlugin,
@@ -16,10 +17,13 @@ import {
   type EditableSiblingProps,
   type Editor,
   type EditorElementProps,
+  EditorContent,
   EditorElement,
+  EditorRoot,
   useEditor,
   useEditorReadOnly,
   useEditorSelector,
+  useModelEditor,
   usePath,
 } from 'platejs/react';
 import * as React from 'react';
@@ -148,6 +152,61 @@ const getReferenceContextLabel = (
     : normalized;
 };
 
+function InlineFootnoteLensFocus({ refId }: { refId: string }) {
+  const lensEditor = useEditor();
+
+  React.useLayoutEffect(() => {
+    lensEditor.update((tx) => {
+      tx.plugin(FootnotePlugin).selectDefinition({ ref: refId });
+    });
+    lensEditor.api.dom.focus();
+  }, [lensEditor, refId]);
+
+  return null;
+}
+
+function InlineFootnoteEditor({
+  refId,
+  readOnly,
+}: {
+  readOnly: boolean;
+  refId: string;
+}) {
+  const modelEditor = useModelEditor();
+  const hostRoot = useEditorSelector(
+    (current) => current.read((state) => state.view.root()),
+    { dependsOn: ['state'] }
+  );
+  const lens = React.useMemo(
+    () =>
+      createPageFootnotesLens([refId], {
+        name: `footnote:inline:${refId}`,
+        readOnly,
+        ...(hostRoot ? { root: hostRoot } : {}),
+      }),
+    [hostRoot, readOnly, refId]
+  );
+
+  return (
+    <div
+      className="max-h-48 overflow-y-auto rounded-md border border-input bg-background px-2.5 py-1.5 text-sm leading-relaxed focus-within:ring-2 focus-within:ring-ring [&_.editor-footnoteDefinition]:mt-0 [&_[data-slot=footnote-backlink]]:hidden [&_[data-slot=footnote-definition-label]]:hidden"
+      data-slot="footnote-inline-editor"
+    >
+      <EditorRoot editor={modelEditor} lens={lens} readOnly={readOnly}>
+        <EditorContent
+          aria-label={`Edit footnote [^${refId}]`}
+          className="min-h-10 outline-none"
+          readOnly={readOnly}
+          root={hostRoot && hostRoot !== 'main' ? hostRoot : undefined}
+          onMouseDown={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+        />
+        <InlineFootnoteLensFocus refId={refId} />
+      </EditorRoot>
+    </div>
+  );
+}
+
 export function FootnoteReferenceElement(
   props: EditorElementProps<typeof FootnotePlugin>
 ) {
@@ -163,11 +222,15 @@ export function FootnoteReferenceElement(
   const [openedBy, setOpenedBy] = React.useState<
     'hover' | 'keyboard' | 'pointer' | null
   >(null);
+  const [editingInline, setEditingInline] = React.useState(false);
   const [prevReadOnly, setPrevReadOnly] = React.useState(readOnly);
   if (prevReadOnly !== readOnly) {
     setPrevReadOnly(readOnly);
     if (openedBy !== null) {
       setOpenedBy(null);
+    }
+    if (editingInline) {
+      setEditingInline(false);
     }
   }
   const hoverTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -178,15 +241,27 @@ export function FootnoteReferenceElement(
     () => Boolean(ref && footnote.read.definition({ ref })),
     { dependsOn: FOOTNOTE_DEPENDENCIES }
   );
+  if (editingInline && !isResolved) {
+    setEditingInline(false);
+  }
   const previewText = useEditorSelector(
     () =>
-      open && ref
+      open && !editingInline && ref
         ? getDefinitionPreviewText(footnote.read.definition({ ref }))
         : undefined,
     { dependsOn: FOOTNOTE_DEPENDENCIES }
   );
   const locked = useEditorSelector(
     (current) => open && !readOnly && isPathLocked(current, path),
+    { dependsOn: ['document', 'state'] }
+  );
+  const definitionLocked = useEditorSelector(
+    (current) => {
+      if (!open || readOnly || !ref) return false;
+      const defPath = footnote.read.definition({ ref })?.[1];
+
+      return isPathLocked(current, defPath);
+    },
     { dependsOn: ['document', 'state'] }
   );
 
@@ -219,6 +294,7 @@ export function FootnoteReferenceElement(
   const close = () => {
     clearTimeout(hoverTimer.current);
     setOpenedBy(null);
+    setEditingInline(false);
   };
   const jumpToDefinition = () => {
     close();
@@ -323,8 +399,11 @@ export function FootnoteReferenceElement(
             data-state={isResolved ? 'resolved' : 'unresolved'}
             sideOffset={6}
             onEscapeKeyDown={() => {
-              const shouldReturn = openedBy === 'keyboard';
+              const shouldReturn = openedBy === 'keyboard' || editingInline;
               returnFocus.current = shouldReturn;
+              if (editingInline) {
+                setEditingInline(false);
+              }
               if (shouldReturn) {
                 requestAnimationFrame(() =>
                   anchor?.focus({ preventScroll: true })
@@ -354,33 +433,85 @@ export function FootnoteReferenceElement(
                   </span>
                 )}
               </div>
-              <p className="line-clamp-6 text-sm leading-relaxed text-muted-foreground">
-                {isResolved
-                  ? previewText || 'This footnote is empty.'
-                  : 'Nothing defines this reference yet.'}
-              </p>
+              {editingInline && isResolved && !readOnly ? (
+                <InlineFootnoteEditor readOnly={readOnly} refId={ref} />
+              ) : (
+                <p className="line-clamp-6 text-sm leading-relaxed text-muted-foreground">
+                  {isResolved
+                    ? previewText || 'This footnote is empty.'
+                    : 'Nothing defines this reference yet.'}
+                </p>
+              )}
               {readOnly ? null : (
-                <div className="flex items-center justify-between gap-3">
-                  <Button
-                    ref={cardActionRef}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-7 px-2 text-xs"
-                    disabled={!isResolved && locked}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      jumpToDefinition();
-                    }}
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                    }}
-                  >
-                    {isResolved ? 'Go to footnote' : 'Create definition'}
-                  </Button>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    {editingInline ? (
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          close();
+                          footnote.api.focusReference({ ref });
+                        }}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                        }}
+                      >
+                        Done
+                      </Button>
+                    ) : null}
+                    <Button
+                      ref={cardActionRef}
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      disabled={!isResolved && locked}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        jumpToDefinition();
+                      }}
+                      onMouseDown={(event) => {
+                        event.preventDefault();
+                      }}
+                    >
+                      {isResolved ? 'Go to footnote' : 'Create definition'}
+                    </Button>
+                    {isResolved && !editingInline ? (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        disabled={definitionLocked}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          clearTimeout(hoverTimer.current);
+                          setOpenedBy('pointer');
+                          setEditingInline(true);
+                        }}
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    ) : null}
+                  </div>
                   <span className="text-xs text-muted-foreground">
-                    <kbd className="font-sans">⌘/Ctrl</kbd>+click
+                    {editingInline ? (
+                      <kbd className="font-sans">Esc</kbd>
+                    ) : (
+                      <>
+                        <kbd className="font-sans">⌘/Ctrl</kbd>+click
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -568,6 +699,7 @@ export function FootnoteDefinitionElement(
                 }}
               >
                 <Listbox
+                  activation="manual"
                   aria-label={`References to footnote ${ref}`}
                   className="max-h-[300px] overflow-x-hidden overflow-y-auto p-1 outline-none"
                   value={null}

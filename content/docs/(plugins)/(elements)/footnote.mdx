@@ -17,9 +17,10 @@ Footnote turns GFM footnote markup (`[^1]` references and `[^1]: text` definitio
 ## Features
 
 - GFM-compatible footnote references and definitions as dedicated Plate nodes.
-- One-transform insertion with automatic numeric ref allocation.
+- One-transform insertion (`Mod+Alt+F` or `tx.footnote.insert`) with automatic numeric ref allocation; press `Escape` inside a definition to jump back to its reference.
 - Typing `[^` opens an inline picker for existing footnotes or creating numeric and named (`[A-Za-z0-9_-]+`) refs.
-- Click, tap, Enter, or hover opens a preview card with Jump and Create actions; `Mod+click` jumps directly.
+- Click, tap, Enter, or hover opens a preview card with Jump, inline `Edit`, and Create actions; `Mod+click` jumps directly.
+- Editable page-bottom footnote bands in Paged mode (`PagedFootnotesBand` / `createPageFootnotesLens`) and click-to-edit Tufte margin sidenotes (`TufteSidenoteLayout`).
 - Recreate a missing definition from an unresolved reference without duplicating.
 - Keep the first duplicate definition canonical; flag later duplicates with a `Duplicate` badge and on-demand renumbering.
 - Navigation helpers that jump between reference and definition with a landed-target flash.
@@ -100,7 +101,7 @@ FootnotePlugin.configure({ slots: { afterEditable: FootnoteCombobox } });
 
 ### Insert a footnote
 
-Call `tx.footnote.insert` at the current selection. It inserts the reference, creates a matching definition at the end of the document, and moves the caret into the definition body so the reader can start writing:
+Press `Mod+Alt+F` (`Cmd+Option+F` on macOS, `Ctrl+Alt+F` on Windows/Linux) or call `tx.footnote.insert` at the current selection. It inserts the reference, creates a matching definition at the end of the document, and moves the caret into the definition body so you can start writing. Press `Escape` inside any definition (in Pageless or Paged mode) to jump back to its inline reference:
 
 ```tsx
 editor.update((tx) => tx.footnote.insert());
@@ -163,12 +164,14 @@ footnote navigation still scrolls to the target, and selects and focuses it in
 an editable view, without a highlight.
 
 In an editable view, hovering, clicking, tapping, or pressing Enter on a
-`FootnoteKit` reference opens a preview card showing the note's text and a
-"Go to footnote" or "Create definition" button (disabled when the reference sits
-in a locked block). `Mod+click` jumps straight to the definition, creating it
-when missing and unlocked. Unresolved references show a dashed amber badge,
-uncited definitions show a plain label instead of a back link, and later
-duplicate definitions show a `Duplicate` badge alongside a "Renumber" button.
+`FootnoteKit` reference opens a preview card showing the note's text with
+"Go to footnote", inline "Edit" (using `createPageFootnotesLens` to edit rich
+text in place without scrolling to the bottom of the document), or "Create
+definition" actions (disabled when locked). `Mod+click` jumps straight to the
+definition, creating it when missing and unlocked. Unresolved references show a
+dashed amber badge, uncited definitions show a plain label instead of a back
+link, and later duplicate definitions show a `Duplicate` badge alongside a
+"Renumber" button.
 
 In a read-only view, the `FootnoteKit` components jump on a plain click or
 Enter. A reference jumps to its note. A note's back link jumps to its reference,
@@ -258,6 +261,10 @@ runs and a `word/footnotes.xml` part, and Word import decodes `word/footnotes.xm
 back into `footnoteReference` and `footnoteDefinition` nodes. Plain-text
 serialization writes `[<ref>]` for references and `[<ref>]: <text>` for
 definitions.
+
+### Paged page-bottom footnotes and inline lenses
+
+When paired with [Pagination](/docs/pagination), `FootnotePlugin` automatically projects each page's cited footnote definitions into an editable `PagedFootnotesBand` above that page's footer while keeping the stored root-level endmatter schema untouched. Use `createPageFootnotesLens` from `platejs/footnote` to mount a writable bidirectional `EditorLens` for one or more footnote refs in custom surfaces such as floating popovers or Tufte margin sidenotes (`TufteSidenoteLayout`).
 
 ### Customize rendering
 
