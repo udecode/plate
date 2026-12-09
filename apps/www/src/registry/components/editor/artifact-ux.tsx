@@ -2,9 +2,11 @@
 
 import { cn } from 'cn';
 import {
+  ChevronDownIcon,
   GitCompareArrowsIcon,
   LockIcon,
   MapPinIcon,
+  RotateCcwIcon,
   SendIcon,
   StarIcon,
   Undo2Icon,
@@ -43,6 +45,11 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 
 /** Design records keyed by target id, as `artifactDesignState` holds them. */
 export type ArtifactDesignState = Readonly<
@@ -731,6 +738,213 @@ export function ArtifactVersionPills({
         </button>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Compact `v3 ▾` version menu for an artifact header. Selecting a row only
+ * previews it; the live version stays untouched until the host restores one.
+ */
+export function ArtifactVersionPicker({
+  className,
+  compareActive = false,
+  liveId: liveIdProp,
+  onCompare,
+  onExitPreview,
+  onRestore,
+  onSelect,
+  onToggleBookmark,
+  previewId = null,
+  savedLabel,
+  versions,
+}: {
+  className?: string;
+  /** Whether compare mode is on; marks the Compare toggle pressed. */
+  compareActive?: boolean;
+  /** The live version; defaults to the last one. */
+  liveId?: string;
+  onCompare?: () => void;
+  onExitPreview?: () => void;
+  onRestore?: (id: string) => void;
+  onSelect: (id: string) => void;
+  onToggleBookmark?: (id: string) => void;
+  /** The previewed version, or null while the live version shows. */
+  previewId?: string | null;
+  /** Persistence status shown in the footer, such as `Saved v3`. */
+  savedLabel?: string;
+  versions: readonly ArtifactVersionPill[];
+}) {
+  const [open, setOpen] = React.useState(false);
+  const liveId = liveIdProp ?? versions.at(-1)?.id;
+  const shownId = previewId ?? liveId;
+  const shown = versions.find((item) => item.id === shownId) ?? versions.at(-1);
+
+  if (!shown) return null;
+
+  const previewing = shown.id !== liveId;
+
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <Button
+          aria-label={`Versions: ${previewing ? 'previewing' : 'live'} v${shown.version}`}
+          className={cn(
+            'h-7 shrink-0 gap-1 rounded-md border px-2 text-xs font-medium tabular-nums',
+            className
+          )}
+          data-slot="artifact-version-picker"
+          data-state={previewing ? 'preview' : 'live'}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <span
+            className={cn(
+              'size-1.5 rounded-full',
+              previewing ? 'bg-amber-500' : 'bg-emerald-500'
+            )}
+          />
+          v{shown.version}
+          {shown.bookmarked ? (
+            <StarIcon className="size-3 fill-amber-400 text-amber-500" />
+          ) : null}
+          <ChevronDownIcon className="size-3 text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="w-72 gap-0 p-1.5"
+        data-slot="artifact-version-picker-content"
+      >
+        <div className="flex h-7 items-center justify-between gap-2 ps-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Versions
+          </span>
+          {onCompare ? (
+            <Button
+              aria-pressed={compareActive}
+              className="h-6 gap-1 px-2 text-xs aria-pressed:bg-muted aria-pressed:text-foreground"
+              data-slot="artifact-version-compare"
+              onClick={onCompare}
+              size="sm"
+              type="button"
+              variant="ghost"
+            >
+              <GitCompareArrowsIcon className="size-3" />
+              Compare
+            </Button>
+          ) : null}
+        </div>
+        <ol
+          aria-label="Versions"
+          className="flex max-h-72 flex-col gap-0.5 overflow-y-auto py-0.5"
+        >
+          {[...versions].reverse().map((item) => {
+            const live = item.id === liveId;
+            const current = item.id === shown.id;
+
+            return (
+              <li
+                key={item.id}
+                className={cn(
+                  'group/version flex min-w-0 items-center gap-0.5 rounded-md pe-1 transition-colors hover:bg-muted/60',
+                  current && 'bg-muted'
+                )}
+                data-slot="artifact-version-picker-item"
+                data-state={live ? 'live' : current ? 'preview' : 'idle'}
+              >
+                <button
+                  aria-label={`${live ? 'Live' : 'Preview'} v${item.version}: ${item.label}`}
+                  aria-pressed={current}
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                  onClick={() => {
+                    onSelect(item.id);
+                    setOpen(false);
+                  }}
+                  type="button"
+                >
+                  <span className="w-7 shrink-0 text-xs font-medium text-muted-foreground tabular-nums">
+                    v{item.version}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm">
+                    {item.label}
+                  </span>
+                  {live ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400">
+                      <span className="size-1.5 rounded-full bg-emerald-500" />
+                      Live
+                    </span>
+                  ) : null}
+                </button>
+                {onRestore && !live ? (
+                  <Button
+                    aria-label={`Restore v${item.version}`}
+                    className="h-6 gap-1 px-1.5 text-xs"
+                    data-slot="artifact-version-restore"
+                    onClick={() => {
+                      onRestore(item.id);
+                      setOpen(false);
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <RotateCcwIcon className="size-3" />
+                    Restore
+                  </Button>
+                ) : null}
+                {onToggleBookmark ? (
+                  <button
+                    aria-label={`${item.bookmarked ? 'Remove bookmark' : 'Bookmark'} v${item.version}`}
+                    aria-pressed={Boolean(item.bookmarked)}
+                    className={cn(
+                      'grid size-6 shrink-0 place-items-center rounded-md transition-opacity outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50',
+                      item.bookmarked || current
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover/version:opacity-100 pointer-coarse:opacity-100'
+                    )}
+                    data-slot="artifact-version-bookmark"
+                    onClick={() => onToggleBookmark(item.id)}
+                    type="button"
+                  >
+                    <StarIcon
+                      className={cn(
+                        'size-3',
+                        item.bookmarked
+                          ? 'fill-amber-400 text-amber-500'
+                          : 'text-muted-foreground'
+                      )}
+                    />
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+        {previewing && onExitPreview ? (
+          <Button
+            className="mt-1 h-7 w-full text-xs"
+            data-slot="artifact-version-exit-preview"
+            onClick={() => {
+              onExitPreview();
+              setOpen(false);
+            }}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            Exit preview
+          </Button>
+        ) : savedLabel ? (
+          <p
+            className="border-t px-2 pt-1.5 pb-0.5 font-mono text-xs text-muted-foreground"
+            data-slot="artifact-version-saved"
+          >
+            {savedLabel}
+          </p>
+        ) : null}
+      </PopoverContent>
+    </Popover>
   );
 }
 

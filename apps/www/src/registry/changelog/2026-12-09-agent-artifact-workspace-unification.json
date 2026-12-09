@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-agent-artifact-workspace-unification",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-agent-artifact-workspace-unification.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Unify Agent Artifact Workspace chrome into a compact header with ArtifactVersionPicker, composer-footer permission controls, and shared artifact turn helpers",
+  "targets": [
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "artifact-ux",
+      "files": ["apps/www/src/registry/components/editor/artifact-ux.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-agent-artifact-workspace-unify-chrome-into-compact-e9e286a5",
+      "kind": "behavior",
+      "summary": "Unify Agent Artifact Workspace chrome into a compact header with ArtifactVersionPicker, composer-footer permission controls, and shared artifact turn helpers",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-artifact-workspace", "artifact-ux"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-agent-artifact-workspace-unification",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

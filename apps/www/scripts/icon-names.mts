@@ -1473,6 +1473,13 @@ const ICON_NAMES: Record<string, IconNames> = {
     remixicon: 'RiLayoutGridLine',
     tabler: 'IconLayoutGrid',
   },
+  Zap: {
+    hugeicons: 'FlashIcon',
+    lucide: 'ZapIcon',
+    phosphor: 'LightningIcon',
+    remixicon: 'RiFlashlightLine',
+    tabler: 'IconBolt',
+  },
 };
 
 export function getLibraryIconNames(library: IconLibrary) {

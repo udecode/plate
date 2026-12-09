@@ -2,8 +2,10 @@
 
 import { cn } from 'cn';
 import {
+  TriangleAlertIcon,
   ArrowUpIcon,
   CheckIcon,
+  ChevronDownIcon,
   Columns2Icon,
   CopyIcon,
   EyeIcon,
@@ -14,24 +16,24 @@ import {
   ListTodoIcon,
   LockIcon,
   MessageSquareTextIcon,
+  MoreHorizontalIcon,
   PaletteIcon,
   PencilIcon,
   QuoteIcon,
   RotateCcwIcon,
   Share2Icon,
+  ShieldCheckIcon,
   SquareIcon,
+  Trash2Icon,
   XIcon,
+  ZapIcon,
 } from 'lucide-react';
 import {
   createEditorView,
-  type Descendant,
   type EditorDocumentValue,
-  ElementApi,
-  NodeApi,
-  type Path,
   type PluginReference,
-  type Point,
 } from 'platejs';
+import { decideChange, writeProposal } from 'platejs/ai';
 import {
   type AgentArtifactDescriptor,
   type AgentArtifactKind,
@@ -39,18 +41,29 @@ import {
   type ArtifactCheckpoint,
   type ArtifactDesignTokenValues,
   type ArtifactReviewComment,
+  type ArtifactTurnChunk,
+  type ArtifactTurnHandler,
+  type ArtifactTurnResult,
+  type ArtifactTurnStatus,
+  type ArtifactTurnStopReason,
   appendArtifactCheckpoint,
   buildLocalArtifactFork,
   canonicalizeWorkspaceJson,
   computeStreamedWordDiff,
+  countArtifactWords,
+  describeTarget,
   diffArtifactDesignRecords,
   diffWords,
+  formatArtifactTurnStopMessage,
   formatReviewCommentChip,
+  listTargets,
   permissionTierRank,
   permissionTierToAgentAccess,
-  type ReviewCommentChip,
+  resolveArtifactTurnFinalStatus,
   resolvePermissionTier,
   resolveRewindCheckpoint,
+  selectArtifactTarget,
+  targetAtPath,
   toggleCheckpointBookmark,
   type WordDiffSpan,
 } from 'platejs/ai/artifacts';
@@ -75,6 +88,7 @@ import {
   applyArtifactDesignRecordUpdate,
   ArtifactDesignInspector,
   ArtifactDesignPlugin,
+  ArtifactVersionPicker,
   ArtifactVersionPills,
   getArtifactDesignClasses,
   projectArtifactShareSnapshot,
@@ -84,6 +98,7 @@ import {
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { CodeBlockKit } from '@/registry/components/editor/code-block';
 import { DocumentDiff } from '@/registry/components/editor/diff';
+import { EditorContainer } from '@/registry/components/editor/editor';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
@@ -129,21 +144,13 @@ export type AgentWorkspaceStarterPrompt = Readonly<{
 
 type AgentWorkspaceLayout = 'inline' | 'split';
 
-type AgentWorkspaceTurnStatus =
-  | 'applied'
-  | 'approval'
-  | 'approved'
-  | 'rejected'
-  | 'review'
-  | 'rewound'
-  | 'stopped'
-  | 'streaming';
-
 type AgentWorkspaceTurn = Readonly<{
   artifactId: string;
   blockId: string;
   changeId: string;
-  status: AgentWorkspaceTurnStatus;
+  /** Why a `failed` turn failed, as the turn handler reported it. */
+  error?: string;
+  status: ArtifactTurnStatus;
   tier: AgentPermissionTier;
   totalWords: number;
   words: number;
@@ -164,64 +171,99 @@ export type AgentWorkspaceComposer = Readonly<{
   prompt: string;
 }>;
 
-/** What the agent receives for one turn on one block of the active artifact. */
-type AgentTurnRequest = Readonly<{
-  artifact: AgentArtifactDescriptor;
-  /** The target block's text when the turn started. */
-  before: string;
-  blockId: string;
-  /** Chip-safe review comment references from `formatReviewCommentChip`. */
-  chips: readonly ReviewCommentChip[];
-  prompt: string;
-  /** Aborts when the user edits, switches artifacts, rewinds, or stops. */
-  signal: AbortSignal;
-  /** The chips' safe text and the prompt joined for a model prompt. */
-  text: string;
-  tier: AgentPermissionTier;
-  turnIndex: number;
-}>;
-
-/**
- * A streamed agent chunk: `delta` appends words to the rewrite, `snapshot`
- * replaces the rewrite so far, and `reply` appends chat text.
- */
-type AgentTurnChunk = Readonly<{
-  text: string;
-  type: 'delta' | 'reply' | 'snapshot';
-}>;
-
-type AgentTurnResult = Readonly<{ reply?: string; rewrite: string }>;
-
 /**
  * Returns the rewrite of the target block, either at once (streamed word by
- * word by the workspace) or as an async iterable of chunks.
+ * word by the workspace) or as an async iterable of chunks. A thrown error
+ * fails the turn and shows its message with a Retry action.
  */
-export type AgentTurnHandler = (
-  request: AgentTurnRequest
-) => AgentTurnResult | AsyncIterable<AgentTurnChunk> | Promise<AgentTurnResult>;
+export type AgentTurnHandler = ArtifactTurnHandler;
 
-type StopReason =
-  | 'edited'
-  | 'failed'
-  | 'replaced'
-  | 'rewound'
-  | 'stopped'
-  | 'switched';
-
-type TurnHandle = { controller: AbortController; reason: StopReason | null };
-
-type BlockTarget = Readonly<{
-  id: string;
-  line?: number;
-  text: string;
-  type: string;
+/** Workspace actions handed to host slots and render props. */
+export type AgentWorkspaceApi = Readonly<{
+  editor: Editor;
+  selectTab: (tabId: string) => void;
+  /** Starts a turn with `prompt` plus the review comments quoted in chat. */
+  sendPrompt: (prompt: string) => void;
+  stop: () => void;
+  streaming: boolean;
 }>;
 
-type Hunk = {
-  deleteText: string;
-  end: number;
-  insertText: string;
-  start: number;
+/** Host content for a workspace slot, static or built from the workspace API. */
+export type AgentWorkspaceSlot =
+  | React.ReactNode
+  | ((api: AgentWorkspaceApi) => React.ReactNode);
+
+/** A durable save acknowledged by the host, at its server version. */
+export type AgentWorkspaceSaved = Readonly<{ version: number }>;
+
+/** A durable read-only share link the host minted. */
+export type AgentWorkspaceShare = Readonly<{
+  artifactId: string;
+  shareId: string;
+  token: string;
+}>;
+
+/**
+ * Optional host persistence. Every callback is fire-and-forget: the workspace
+ * stays fully local when one is missing or resolves `null`. `expectedVersion`
+ * is the last saved version the workspace saw, for optimistic concurrency, and
+ * `mutationId` is an idempotency key.
+ */
+export type AgentWorkspacePersistence = Readonly<{
+  /** `false` skips every save and load, as in an incognito session. */
+  enabled?: boolean;
+  loadArtifact?: (artifactId: string) => Promise<AgentWorkspaceSaved | null>;
+  onBookmark?: (
+    input: Readonly<{
+      artifactId: string;
+      bookmarked: boolean;
+      checkpointId: string;
+      expectedVersion: number;
+      mutationId: string;
+    }>
+  ) => Promise<AgentWorkspaceSaved | null>;
+  onCheckpoint?: (
+    input: Readonly<{
+      artifact: AgentArtifactDescriptor;
+      document: EditorDocumentValue;
+      expectedVersion: number;
+      label: string;
+      mutationId: string;
+      tier: AgentPermissionTier;
+    }>
+  ) => Promise<AgentWorkspaceSaved | null>;
+  onRewind?: (
+    input: Readonly<{
+      artifactId: string;
+      expectedVersion: number;
+      mutationId: string;
+      targetCheckpointId: string;
+    }>
+  ) => Promise<AgentWorkspaceSaved | null>;
+  onShareCreate?: (
+    input: Readonly<{ artifactId: string }>
+  ) => Promise<AgentWorkspaceShare | null>;
+  onShareFork?: (
+    input: Readonly<{
+      mutationId: string;
+      newArtifactId: string;
+      share: AgentWorkspaceShare;
+      title: string;
+    }>
+  ) => Promise<AgentWorkspaceSaved | null>;
+  /** Resolves the `?share=` token of the current URL into a snapshot. */
+  onShareResolve?: (token: string) => Promise<Readonly<{
+    document: EditorDocumentValue;
+    kind: AgentArtifactKind;
+    shareId: string;
+    title: string;
+  }> | null>;
+  onShareRevoke?: (share: AgentWorkspaceShare) => Promise<boolean>;
+}>;
+
+type TurnHandle = {
+  controller: AbortController;
+  reason: ArtifactTurnStopReason | null;
 };
 
 type CheckpointHistory = Readonly<{
@@ -241,34 +283,17 @@ const TIER_LABEL: Readonly<Record<AgentPermissionTier, string>> = {
   supervised: 'Supervised',
 };
 
-const TIER_SHORT_LABEL: Readonly<Record<AgentPermissionTier, string>> = {
-  auto: 'Auto',
-  'propose-only': 'Propose',
-  supervised: 'Supervise',
-};
-
 const TIER_HINT: Readonly<Record<AgentPermissionTier, string>> = {
   auto: 'Applies directly · rewind anytime',
   'propose-only': 'Tracked diffs · review hunks',
   supervised: 'Tracked diffs · approve in chat',
 };
 
-const FINAL_STATUS: Readonly<
-  Record<AgentPermissionTier, AgentWorkspaceTurnStatus>
-> = {
-  auto: 'applied',
-  'propose-only': 'review',
-  supervised: 'approval',
-};
-
-const STOP_TEXT: Readonly<Record<StopReason, string>> = {
-  edited: 'Stopped because you edited the artifact mid-stream.',
-  failed: 'Stopped because the agent turn failed.',
-  replaced: 'Stopped because a newer turn replaced this one.',
-  rewound: 'Stopped because you rewound the artifact.',
-  stopped: 'Stopped at your request.',
-  switched: 'Stopped because you switched artifacts.',
-};
+function renderTierIcon(tier: AgentPermissionTier, className: string) {
+  if (tier === 'auto') return <ZapIcon className={className} />;
+  if (tier === 'supervised') return <ShieldCheckIcon className={className} />;
+  return <EyeIcon className={className} />;
+}
 
 function renderKindIcon(kind: AgentArtifactKind, className: string) {
   if (kind === 'code') return <FileCodeIcon className={className} />;
@@ -276,11 +301,8 @@ function renderKindIcon(kind: AgentArtifactKind, className: string) {
   return <FileTextIcon className={className} />;
 }
 
-const KIND_LABEL: Readonly<Record<AgentArtifactKind, string>> = {
-  code: 'Code',
-  doc: 'Doc',
-  plan: 'Plan',
-};
+const renderSlot = (slot: AgentWorkspaceSlot, api: AgentWorkspaceApi) =>
+  typeof slot === 'function' ? slot(api) : slot;
 
 const ARTIFACT_PLUGINS = [
   ...BasicNodesKit,
@@ -321,10 +343,17 @@ const sha256Hex = async (text: string) => {
 };
 
 const SEGMENT =
-  'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs';
+  'inline-flex h-6.5 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs';
 
 const SEGMENT_GROUP =
-  'inline-flex min-w-0 shrink-0 items-center gap-0.5 rounded-lg border bg-muted/40 p-1';
+  'inline-flex shrink-0 items-center gap-0.5 rounded-lg border bg-muted/40 p-0.5';
+
+const HEADER_BUTTON = 'h-7.5 gap-1.5 px-2 text-xs';
+
+const MENU_ITEM =
+  'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50';
+
+const MENU_LABEL = 'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground';
 
 // Insertions read green and deletions red regardless of the author color.
 const TRACKED_COLORS = [
@@ -344,8 +373,6 @@ const NO_COMMENTS: readonly ArtifactReviewComment[] = [];
 
 // Event-time stamp for checkpoints and comments, read only in handlers.
 const timestamp = () => Date.now();
-
-const countWords = (text: string) => text.match(/\S+/g)?.length ?? 0;
 
 const truncate = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
@@ -370,171 +397,10 @@ const wait = (ms: number, signal: AbortSignal) =>
 
 const isAsyncIterable = (
   value:
-    | AgentTurnResult
-    | AsyncIterable<AgentTurnChunk>
-    | Promise<AgentTurnResult>
-): value is AsyncIterable<AgentTurnChunk> => Symbol.asyncIterator in value;
-
-const toTarget = (node: unknown, line?: number): BlockTarget | null =>
-  ElementApi.isElement(node) && typeof node.id === 'string'
-    ? { id: node.id, line, text: NodeApi.string(node), type: node.type }
-    : null;
-
-const listTargets = (value: EditorDocumentValue): readonly BlockTarget[] =>
-  value.children.flatMap((node) => toTarget(node) ?? []);
-
-const targetAtPath = (
-  value: EditorDocumentValue,
-  path: Path
-): BlockTarget | null => {
-  const top = value.children[path[0] ?? -1];
-
-  if (!ElementApi.isElement(top)) return null;
-
-  return toTarget(top);
-};
-
-const describeTarget = (target: BlockTarget) =>
-  target.line === undefined
-    ? `“${truncate(target.text.trim(), 40)}”`
-    : `line ${target.line}`;
-
-// Groups adjacent deletions and insertions into hunks in `before` offsets,
-// coalescing lone whitespace-only equal bridges between adjacent changes so
-// rewrites read as clean red/green phrases instead of interleaved word pairs.
-const toHunks = (spans: readonly WordDiffSpan[]): readonly Hunk[] => {
-  const hunks: Hunk[] = [];
-  let offset = 0;
-
-  for (let index = 0; index < spans.length; index += 1) {
-    const span = spans[index];
-    const last = hunks.at(-1);
-    const open = last && last.end === offset ? last : null;
-
-    if (span.kind === 'equal') {
-      const next = spans[index + 1];
-      if (open && next && next.kind !== 'equal' && /^\s+$/.test(span.text)) {
-        open.deleteText += span.text;
-        open.insertText += span.text;
-        open.end += span.text.length;
-      }
-      offset += span.text.length;
-      continue;
-    }
-
-    if (span.kind === 'delete') {
-      if (open) {
-        open.deleteText += span.text;
-        open.end += span.text.length;
-      } else {
-        hunks.push({
-          deleteText: span.text,
-          end: offset + span.text.length,
-          insertText: '',
-          start: offset,
-        });
-      }
-      offset += span.text.length;
-    } else if (open) {
-      open.insertText += span.text;
-    } else {
-      hunks.push({
-        deleteText: '',
-        end: offset,
-        insertText: span.text,
-        start: offset,
-      });
-    }
-  }
-
-  return hunks;
-};
-
-const pointIn = (
-  node: Descendant,
-  path: Path,
-  offset: number
-): Point | null => {
-  let remaining = Math.max(0, offset);
-  let last: Point | null = null;
-
-  for (const [leaf, relativePath] of NodeApi.texts(node)) {
-    const fullPath = [...path, ...relativePath];
-
-    if (remaining <= leaf.text.length) {
-      return { offset: remaining, path: fullPath };
-    }
-
-    remaining -= leaf.text.length;
-    last = { offset: leaf.text.length, path: fullPath };
-  }
-
-  return last;
-};
-
-/**
- * Replaces the turn's pending change with the tracked diff `spans` describe.
- * Each tick withdraws the previous partial proposal, so the block always
- * starts from its `before` text and offsets stay exact.
- */
-const writeProposal = (
-  editor: Editor,
-  options: Readonly<{
-    agentId: string;
-    blockId: string;
-    changeId: string;
-    reason: string;
-    spans: readonly WordDiffSpan[];
-  }>
-) => {
-  const hunks = toHunks(options.spans);
-  const existing = editor.plugin(AuthoredPlugin).read.change(options.changeId);
-
-  if (hunks.length === 0 && !existing) return;
-
-  createEditorView(editor, { authorId: options.agentId }).update((tx) => {
-    tx.history.skip();
-
-    if (existing) tx.plugin(AuthoredPlugin).withdraw([existing]);
-    if (hunks.length === 0) return;
-
-    tx.plugin(AuthoredPlugin).propose({
-      changeId: options.changeId,
-      data: { reason: options.reason },
-    });
-
-    // End to start, so earlier offsets stay valid.
-    for (const hunk of [...hunks].reverse()) {
-      const entry = tx.nodes.byId(options.blockId);
-
-      if (!entry || !ElementApi.isElement(entry.node)) return;
-
-      const anchor = pointIn(entry.node, entry.path, hunk.start);
-      const focus = pointIn(entry.node, entry.path, hunk.end);
-
-      if (!anchor || !focus) continue;
-      if (hunk.deleteText) tx.text.delete({ at: { anchor, focus } });
-      if (hunk.insertText) tx.text.insert(hunk.insertText, { at: anchor });
-    }
-  });
-};
-
-const decideChange = (
-  editor: Editor,
-  changeId: string,
-  action: 'accept' | 'reject'
-) => {
-  const change = editor.plugin(AuthoredPlugin).read.change(changeId);
-
-  if (!change) return false;
-
-  editor.update((tx) => {
-    tx.history.newBatch();
-    tx.plugin(AuthoredPlugin).decide([{ action, changes: [change] }]);
-  });
-
-  return true;
-};
+    | ArtifactTurnResult
+    | AsyncIterable<ArtifactTurnChunk>
+    | Promise<ArtifactTurnResult>
+): value is AsyncIterable<ArtifactTurnChunk> => Symbol.asyncIterator in value;
 
 function ArtifactEditorHost({
   children,
@@ -572,17 +438,34 @@ function ArtifactEditorHost({
  */
 export function AgentArtifactWorkspace({
   agentId = 'agent',
+  artifactStatus,
   artifacts,
+  canSubmit = false,
+  chatExtras,
   className,
+  composerControls,
+  composerTools,
+  composerTop,
   defaultArtifactId,
   defaultLayout = 'split',
+  defaultTabId,
   defaultTier = 'supervised',
   extraPlugins,
+  extraPluginsForArtifact,
   extraTabs,
   initialComposer,
   initialMessages = NO_MESSAGES,
   managedPolicyCap,
+  messagesContainerRef,
+  moreActions,
+  onActiveArtifactChange,
+  onComposerSubmit,
   onSubmitTurn,
+  onTierChange,
+  persistence,
+  renderComposerInput,
+  renderMessageActions,
+  renderMessageBody,
   reviewComments = NO_COMMENTS,
   starterPrompts,
   streamIntervalMs = 55,
@@ -593,21 +476,50 @@ export function AgentArtifactWorkspace({
 }: {
   /** Author id of the agent's tracked suggestions. */
   agentId?: string;
+  /** Compact status beside the version picker, such as a sync indicator. */
+  artifactStatus?: React.ReactNode;
   artifacts: readonly AgentWorkspaceArtifact[];
+  /** With `renderComposerInput`, whether the host draft is sendable. */
+  canSubmit?: boolean;
+  /** Rendered after the messages, such as questionnaires or a trace drawer. */
+  chatExtras?: AgentWorkspaceSlot;
   className?: string;
+  /** Rendered beside the permission tier, such as model and effort pickers. */
+  composerControls?: AgentWorkspaceSlot;
+  /** Composer footer tools; moves Send to its own row with them. */
+  composerTools?: AgentWorkspaceSlot;
+  /** Rendered above the composer input, such as a queue or attachments. */
+  composerTop?: AgentWorkspaceSlot;
   defaultArtifactId?: string;
   defaultLayout?: AgentWorkspaceLayout;
+  /** Initial artifact or extra tab id; wins over `defaultArtifactId`. */
+  defaultTabId?: string;
   defaultTier?: AgentPermissionTier;
   /** Plugins added to the artifact editor, turn diff and version compare. */
   extraPlugins?: readonly PluginReference[];
-  /** Host-owned tabs rendered after the artifact tabs. */
+  /** Plugins added to one artifact's live editor only; memoize it. */
+  extraPluginsForArtifact?: (artifactId: string) => readonly PluginReference[];
+  /** Host-owned tabs listed after the artifacts in the switcher. */
   extraTabs?: readonly AgentWorkspaceExtraTab[];
   /** Prompt and quoted block chips prefilled in the composer. */
   initialComposer?: AgentWorkspaceComposer;
   initialMessages?: readonly AgentWorkspaceMessage[];
   /** Highest tier a workspace policy allows; higher tiers show a lock. */
   managedPolicyCap?: AgentPermissionTier;
+  messagesContainerRef?: React.RefObject<HTMLDivElement | null>;
+  /** Extra items at the end of the artifact More menu. */
+  moreActions?: AgentWorkspaceSlot;
+  onActiveArtifactChange?: (artifactId: string) => void;
+  /** With `renderComposerInput`, sends the host draft through `api.sendPrompt`. */
+  onComposerSubmit?: (api: AgentWorkspaceApi) => void;
   onSubmitTurn: AgentTurnHandler;
+  onTierChange?: (tier: AgentPermissionTier) => void;
+  persistence?: AgentWorkspacePersistence;
+  /** Replaces the built-in textarea with a host-owned input. */
+  renderComposerInput?: (api: AgentWorkspaceApi) => React.ReactNode;
+  renderMessageActions?: (message: AgentWorkspaceMessage) => React.ReactNode;
+  /** Replaces the plain text of user and agent messages. */
+  renderMessageBody?: (message: AgentWorkspaceMessage) => React.ReactNode;
   reviewComments?: readonly ArtifactReviewComment[];
   /** One-click prompts shown above the composer; each sends a turn. */
   starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
@@ -619,8 +531,16 @@ export function AgentArtifactWorkspace({
   users?: Readonly<Record<string, UserProfile>>;
 }) {
   const cap = managedPolicyCap ?? 'auto';
+  const persist = persistence?.enabled === false ? undefined : persistence;
   const [activeId, setActiveId] = React.useState(
-    () => defaultArtifactId ?? artifacts[0]?.id ?? ''
+    () =>
+      artifacts.find((item) => item.id === defaultTabId)?.id ??
+      defaultArtifactId ??
+      artifacts[0]?.id ??
+      ''
+  );
+  const [activeExtraTabId, setActiveExtraTabId] = React.useState<string | null>(
+    () => extraTabs?.find((item) => item.id === defaultTabId)?.id ?? null
   );
   const [layout, setLayout] = React.useState(defaultLayout);
   const [paneMode, setPaneMode] = React.useState<'diff' | 'edit'>('edit');
@@ -687,20 +607,27 @@ export function AgentArtifactWorkspace({
   const [forks, setForks] = React.useState<readonly AgentWorkspaceArtifact[]>(
     []
   );
+  const [savedVersions, setSavedVersions] = React.useState<
+    Readonly<Record<string, number>>
+  >({});
   const [preview, setPreview] = React.useState<VersionPreview | null>(null);
   const [designOpen, setDesignOpen] = React.useState(false);
   const [designSteps, setDesignSteps] = React.useState<readonly DesignStep[]>(
     []
   );
   const [shareOpen, setShareOpen] = React.useState(false);
+  const [activeShare, setActiveShare] =
+    React.useState<AgentWorkspaceShare | null>(null);
+  const [shareBusy, setShareBusy] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
-  const [activeExtraTabId, setActiveExtraTabId] = React.useState<string | null>(
-    null
-  );
+  const [moreOpen, setMoreOpen] = React.useState(false);
   const editorPlugins = React.useMemo(
-    () =>
-      extraPlugins ? [...ARTIFACT_PLUGINS, ...extraPlugins] : ARTIFACT_PLUGINS,
-    [extraPlugins]
+    () => [
+      ...ARTIFACT_PLUGINS,
+      ...(extraPlugins ?? []),
+      ...(extraPluginsForArtifact?.(activeId) ?? []),
+    ],
+    [activeId, extraPlugins, extraPluginsForArtifact]
   );
   const diffPlugins = React.useMemo(
     () => (extraPlugins ? [...DIFF_PLUGINS, ...extraPlugins] : DIFF_PLUGINS),
@@ -708,9 +635,21 @@ export function AgentArtifactWorkspace({
   );
   const turnRef = React.useRef<TurnHandle | null>(null);
   const seqRef = React.useRef(0);
-  const composerRef = React.useRef<HTMLTextAreaElement>(null);
+  const composerRef = React.useRef<HTMLDivElement>(null);
+  const loadArtifact = persist?.loadArtifact;
+  const resolveShare = persistence?.onShareResolve;
 
-  const stopTurn = (reason: StopReason) => {
+  const rememberSaved =
+    (artifactId: string) => (saved: AgentWorkspaceSaved | null) => {
+      if (!saved) return;
+      setSavedVersions((prev) =>
+        prev[artifactId] === saved.version
+          ? prev
+          : { ...prev, [artifactId]: saved.version }
+      );
+    };
+
+  const stopTurn = (reason: ArtifactTurnStopReason) => {
     const { current } = turnRef;
 
     if (!current) return;
@@ -729,6 +668,69 @@ export function AgentArtifactWorkspace({
     },
     []
   );
+
+  React.useEffect(() => {
+    if (!loadArtifact || !activeId) return undefined;
+    let cancelled = false;
+
+    void loadArtifact(activeId).then((saved) => {
+      if (cancelled || !saved) return;
+      setSavedVersions((prev) =>
+        prev[activeId] === saved.version
+          ? prev
+          : { ...prev, [activeId]: saved.version }
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeId, loadArtifact]);
+
+  React.useEffect(() => {
+    if (!resolveShare) return undefined;
+    const token = new URLSearchParams(window.location.search).get('share');
+
+    if (!token) return undefined;
+    let cancelled = false;
+
+    void resolveShare(token).then((resolved) => {
+      if (cancelled) return;
+      if (!resolved) {
+        setNotice(
+          'That share link is invalid, expired, or belongs to another workspace.'
+        );
+        return;
+      }
+
+      const id = `shared-${resolved.shareId.slice(0, 8)}`;
+
+      setForks((prev) =>
+        prev.some((item) => item.id === id)
+          ? prev
+          : [
+              ...prev,
+              {
+                document: resolved.document,
+                id,
+                kind: resolved.kind,
+                title: `${resolved.title} (Shared)`,
+                updatedAt: timestamp(),
+                version: 1,
+              },
+            ]
+      );
+      setDocs((prev) => ({ ...prev, [id]: resolved.document }));
+      setBaselines((prev) => ({ ...prev, [id]: resolved.document }));
+      setActiveId(id);
+      setActiveExtraTabId(null);
+      setNotice(`Loaded shared snapshot “${resolved.title}”.`);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [resolveShare]);
 
   const allArtifacts = forks.length > 0 ? [...artifacts, ...forks] : artifacts;
   const active =
@@ -762,8 +764,10 @@ export function AgentArtifactWorkspace({
   const openComments = comments.filter(
     (item) => item.artifactId === active.id && !item.resolved
   );
+  const savedVersion = savedVersions[active.id];
   const canSend =
-    composer.prompt.trim().length > 0 || composer.comments.length > 0;
+    (renderComposerInput ? canSubmit : composer.prompt.trim().length > 0) ||
+    composer.comments.length > 0;
 
   const nextId = (prefix: string) => {
     seqRef.current += 1;
@@ -778,6 +782,11 @@ export function AgentArtifactWorkspace({
         .filter((item) => item.artifactId === artifactId)
         .map((item) => item.turnIndex)
     ) + 1;
+
+  const focusComposer = () =>
+    composerRef.current
+      ?.querySelector<HTMLElement>('textarea, [contenteditable="true"]')
+      ?.focus();
 
   const patchTurn = (
     messageId: string,
@@ -840,17 +849,36 @@ export function AgentArtifactWorkspace({
       };
     });
 
+    // A rewind saves through `onRewind`, so only turns save a checkpoint.
+    if (!options.targetCheckpointId && persist?.onCheckpoint) {
+      void persist
+        .onCheckpoint({
+          artifact,
+          document,
+          expectedVersion: savedVersions[artifact.id] ?? 0,
+          label: options.label,
+          mutationId: `checkpoint-${id}-${createdAt}`,
+          tier: options.tier,
+        })
+        .then(rememberSaved(artifact.id));
+    }
+
     return id;
   };
 
-  const selectArtifact = (artifactId: string) => {
-    setActiveExtraTabId(null);
-    if (artifactId === active.id) return;
+  const activateArtifact = (artifactId: string) => {
     stopTurn('switched');
     setActiveId(artifactId);
     setPreview(null);
     setDesignSteps([]);
+    setActiveShare(null);
     setNotice(null);
+    onActiveArtifactChange?.(artifactId);
+  };
+
+  const selectArtifact = (artifactId: string) => {
+    setActiveExtraTabId(null);
+    if (artifactId !== active.id) activateArtifact(artifactId);
   };
 
   const selectExtraTab = (tabId: string) => {
@@ -858,6 +886,14 @@ export function AgentArtifactWorkspace({
     setActiveExtraTabId(tabId);
     setPreview(null);
     setNotice(null);
+  };
+
+  const selectTab = (tabId: string) => {
+    if (extraTabs?.some((item) => item.id === tabId)) {
+      selectExtraTab(tabId);
+    } else if (allArtifacts.some((item) => item.id === tabId)) {
+      selectArtifact(tabId);
+    }
   };
 
   const appendPrompt = (text: string) => {
@@ -872,7 +908,7 @@ export function AgentArtifactWorkspace({
         prompt: current ? `${current} ${addition}` : addition,
       };
     });
-    composerRef.current?.focus();
+    focusComposer();
   };
 
   const previewVersion = (checkpointId: string) => {
@@ -913,11 +949,35 @@ export function AgentArtifactWorkspace({
     );
   };
 
-  const toggleBookmark = (checkpointId: string) =>
+  const toggleCompare = () => {
+    if (!activePreview) return;
+    setPreview({
+      ...activePreview,
+      againstId: null,
+      compare: !activePreview.compare,
+    });
+  };
+
+  const toggleBookmark = (checkpointId: string) => {
+    const checkpoint = history.checkpoints.find(
+      (item) => item.id === checkpointId
+    );
+
     setHistory((prev) => ({
       ...prev,
       checkpoints: toggleCheckpointBookmark(prev.checkpoints, checkpointId),
     }));
+    if (!checkpoint || !persist?.onBookmark) return;
+    void persist
+      .onBookmark({
+        artifactId: checkpoint.artifactId,
+        bookmarked: !checkpoint.bookmarked,
+        checkpointId,
+        expectedVersion: savedVersions[checkpoint.artifactId] ?? 0,
+        mutationId: `bookmark-${checkpointId}-${timestamp()}`,
+      })
+      .then(rememberSaved(checkpoint.artifactId));
+  };
 
   const updateDesign = (editor: Editor, patch: ArtifactDesignTokenValues) => {
     if (!applyArtifactDesignRecordUpdate(editor, FRAME_ID, patch)) return;
@@ -936,19 +996,83 @@ export function AgentArtifactWorkspace({
   const shareId = `share-${active.id}-v${liveCheckpoint?.version ?? active.version}`;
 
   const copyShareLink = async () => {
-    const url = `${window.location.origin}${window.location.pathname}#${shareId}`;
+    setShareBusy(true);
+    setNotice(null);
 
     try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {
-      setNotice('Copy failed. Your browser blocked clipboard access.');
+      let url = `${window.location.origin}${window.location.pathname}#${shareId}`;
+
+      if (persist?.onShareCreate) {
+        // A durable share points at a saved version, so save one first.
+        if (!savedVersion && persist.onCheckpoint) {
+          rememberSaved(active.id)(
+            await persist.onCheckpoint({
+              artifact: active,
+              document: liveDoc,
+              expectedVersion: 0,
+              label: liveCheckpoint?.label ?? 'Current snapshot',
+              mutationId: `share-seed-${active.id}-${timestamp()}`,
+              tier,
+            })
+          );
+        }
+
+        const created = await persist.onShareCreate({ artifactId: active.id });
+
+        if (!created) {
+          setNotice('Could not create a share link.');
+          return;
+        }
+        setActiveShare(created);
+        url = `${window.location.origin}${window.location.pathname}?share=${encodeURIComponent(created.token)}`;
+      }
+
+      try {
+        await navigator.clipboard.writeText(url);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
+      } catch {
+        setNotice(
+          persist?.onShareCreate
+            ? `Share link ready: ${url}`
+            : 'Copy failed. Your browser blocked clipboard access.'
+        );
+      }
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const revokeShare = async () => {
+    if (!activeShare || !persist?.onShareRevoke) return;
+    setShareBusy(true);
+
+    try {
+      if (await persist.onShareRevoke(activeShare)) {
+        setActiveShare(null);
+        setNotice('Revoked the share link.');
+      }
+    } finally {
+      setShareBusy(false);
     }
   };
 
   const remix = async () => {
     const document = projectArtifactShareSnapshot(liveDoc);
+    const newArtifactId = nextId(`${active.id}-remix`);
+    const remixTitle = `${active.title} remix`;
+
+    if (activeShare && persist?.onShareFork) {
+      void persist
+        .onShareFork({
+          mutationId: `fork-${newArtifactId}-${timestamp()}`,
+          newArtifactId,
+          share: activeShare,
+          title: remixTitle,
+        })
+        .then(rememberSaved(newArtifactId));
+    }
+
     const snapshotSha256 = await sha256Hex(canonicalizeWorkspaceJson(document));
     const fork = buildLocalArtifactFork({
       document,
@@ -956,10 +1080,10 @@ export function AgentArtifactWorkspace({
       forkedBy: userId,
       kind: active.kind,
       language: active.language,
-      newArtifactId: nextId(`${active.id}-remix`),
-      shareId,
+      newArtifactId,
+      shareId: activeShare?.shareId ?? shareId,
       snapshotSha256,
-      title: `${active.title} remix`,
+      title: remixTitle,
     });
     const { id } = fork.artifact;
 
@@ -971,11 +1095,8 @@ export function AgentArtifactWorkspace({
       snapshots: { ...prev.snapshots, [fork.checkpoint.id]: document },
     }));
     setShareOpen(false);
-    stopTurn('switched');
-    setActiveId(id);
-    setPreview(null);
-    setDesignSteps([]);
-    setNotice(null);
+    setActiveExtraTabId(null);
+    activateArtifact(id);
   };
 
   const requestTier = (next: AgentPermissionTier) => {
@@ -989,6 +1110,7 @@ export function AgentArtifactWorkspace({
     }
     setRequestedTier(resolution.effective);
     setNotice(null);
+    onTierChange?.(resolution.effective);
   };
 
   const attachComment = (comment: ArtifactReviewComment) => {
@@ -1000,7 +1122,7 @@ export function AgentArtifactWorkspace({
       ],
     }));
     setNotice(null);
-    composerRef.current?.focus();
+    focusComposer();
   };
 
   const commentOnCaret = (editor: Editor) => {
@@ -1026,18 +1148,22 @@ export function AgentArtifactWorkspace({
     });
   };
 
-  const submitTurn = async (editor: Editor, promptOverride?: string) => {
+  const submitTurn = async (
+    editor: Editor,
+    promptOverride?: string,
+    commentsOverride?: readonly ArtifactReviewComment[]
+  ) => {
     const prompt = (promptOverride ?? composer.prompt).trim();
-    const attached = composer.comments.filter(
+    const attached = (commentsOverride ?? composer.comments).filter(
       (item) => item.artifactId === active.id
     );
 
     if (!prompt && attached.length === 0) return;
 
-    const targets = listTargets(editor.read.value());
-    const target =
-      targets.find((item) => item.id === attached[0]?.blockId) ??
-      targets.find((item) => item.type !== 'heading' && item.text.trim());
+    const target = selectArtifactTarget(
+      listTargets(editor.read.value()),
+      attached[0]?.blockId
+    );
 
     if (!target) {
       setNotice('Quote a block so the agent knows what to rewrite.');
@@ -1079,6 +1205,7 @@ export function AgentArtifactWorkspace({
     const changeId = nextId(`agent-${artifact.id}`);
     const userMessageId = nextId('message');
     const messageId = nextId('message');
+    const label = describeTarget(target, { style: 'quote' });
 
     setMessages((list) => [
       ...list,
@@ -1086,7 +1213,7 @@ export function AgentArtifactWorkspace({
       {
         id: messageId,
         role: 'agent',
-        text: `Rewriting ${describeTarget(target)} in ${artifact.title}…`,
+        text: `Rewriting ${label} in ${artifact.title}…`,
         turn: {
           artifactId: artifact.id,
           blockId: target.id,
@@ -1098,7 +1225,11 @@ export function AgentArtifactWorkspace({
         },
       },
     ]);
-    setComposer({ comments: [], prompt: '' });
+    // A resent or starter prompt leaves the draft the user is typing alone.
+    setComposer((prev) => ({
+      comments: commentsOverride ? prev.comments : [],
+      prompt: promptOverride === undefined ? '' : prev.prompt,
+    }));
     setComments((list) =>
       list.map((item) =>
         attached.some((sentItem) => sentItem.id === item.id)
@@ -1137,6 +1268,7 @@ export function AgentArtifactWorkspace({
     };
 
     let reply = '';
+    let failure: string | undefined;
 
     try {
       const output = onSubmitTurn({
@@ -1163,7 +1295,7 @@ export function AgentArtifactWorkspace({
           }
           text = chunk.type === 'delta' ? text + chunk.text : chunk.text;
 
-          const words = countWords(text);
+          const words = countArtifactWords(text);
 
           if (!apply(diffWords(before, text), words, words)) break;
         }
@@ -1186,21 +1318,41 @@ export function AgentArtifactWorkspace({
           if (!apply(step.spans, step.visibleWordCount, step.totalWords)) break;
         }
       }
-    } catch {
-      turn.reason ??= 'failed';
+    } catch (error) {
+      // A stop aborts the handler, so only an unrequested throw is a failure.
+      if (!turn.reason) {
+        turn.reason = 'failed';
+        failure = error instanceof Error && error.message ? error.message : '';
+      }
     }
 
     if (turnRef.current === turn) turnRef.current = null;
 
     const stopped = turn.reason;
 
+    if (stopped === 'failed') {
+      // A failed turn leaves no partial proposal and no version behind.
+      writeProposal(editor, {
+        agentId,
+        blockId: target.id,
+        changeId,
+        spans: [],
+      });
+      patchTurn(
+        messageId,
+        { error: failure || undefined, status: 'failed' },
+        failure || reply || formatArtifactTurnStopMessage('failed')
+      );
+      return;
+    }
+
     if (stopped) {
-      patchTurn(messageId, { status: 'stopped' }, STOP_TEXT[stopped]);
-      if (
-        stopped === 'edited' ||
-        stopped === 'failed' ||
-        stopped === 'stopped'
-      ) {
+      patchTurn(
+        messageId,
+        { status: 'stopped' },
+        formatArtifactTurnStopMessage(stopped)
+      );
+      if (stopped === 'edited' || stopped === 'stopped') {
         attachCheckpoint(
           messageId,
           recordCheckpoint(editor, artifact, {
@@ -1213,7 +1365,7 @@ export function AgentArtifactWorkspace({
       return;
     }
 
-    let status = FINAL_STATUS[turnTier];
+    let status: ArtifactTurnStatus = resolveArtifactTurnFinalStatus(turnTier);
 
     if (turnTier === 'auto' && !decideChange(editor, changeId, 'accept')) {
       status = 'review';
@@ -1221,7 +1373,7 @@ export function AgentArtifactWorkspace({
     patchTurn(
       messageId,
       { status },
-      reply || `Rewrote ${describeTarget(target)} in ${artifact.title}.`
+      reply || `Rewrote ${label} in ${artifact.title}.`
     );
     attachCheckpoint(
       messageId,
@@ -1250,6 +1402,18 @@ export function AgentArtifactWorkspace({
     setNotice('That turn was already reviewed in the artifact.');
   };
 
+  const retryTurn = (editor: Editor, message: AgentWorkspaceMessage) => {
+    if (message.turn?.status !== 'failed') return undefined;
+
+    const index = messages.findIndex((item) => item.id === message.id);
+    const sent = index > 0 ? messages[index - 1] : undefined;
+
+    if (sent?.role !== 'user') return undefined;
+    if (!sent.text.trim() && !sent.comments?.length) return undefined;
+
+    return () => void submitTurn(editor, sent.text, sent.comments ?? []);
+  };
+
   const rewind = (editor: Editor, checkpointId: string) => {
     const found = resolveRewindCheckpoint(activeCheckpoints, checkpointId);
     const snapshot = found ? history.snapshots[found.checkpoint.id] : undefined;
@@ -1273,6 +1437,16 @@ export function AgentArtifactWorkspace({
       tier,
       turnIndex,
     });
+    if (persist?.onRewind) {
+      void persist
+        .onRewind({
+          artifactId: active.id,
+          expectedVersion: savedVersion ?? 0,
+          mutationId: `rewind-${checkpointId}-${timestamp()}`,
+          targetCheckpointId: found.checkpoint.id,
+        })
+        .then(rememberSaved(active.id));
+    }
     setMessages((list) => [
       ...list.map((message) =>
         message.turn?.artifactId === active.id &&
@@ -1303,6 +1477,17 @@ export function AgentArtifactWorkspace({
         userId={userId}
       >
         {(editor) => {
+          const api: AgentWorkspaceApi = {
+            editor,
+            selectTab,
+            sendPrompt: (prompt) => void submitTurn(editor, prompt),
+            stop: () => stopTurn('stopped'),
+            streaming,
+          };
+          const send = () => {
+            if (onComposerSubmit) onComposerSubmit(api);
+            else void submitTurn(editor);
+          };
           const content = (
             <div
               className={cn(
@@ -1325,9 +1510,345 @@ export function AgentArtifactWorkspace({
                 (item) => item.id === activePreview.checkpointId
               )
             : undefined;
+          const isDocPane = !activeExtraTab;
+          const switcher = (
+            <ArtifactSwitcher
+              activeExtraTabId={activeExtraTab?.id ?? null}
+              activeId={active.id}
+              artifacts={allArtifacts}
+              extraTabs={extraTabs}
+              forkIds={forks.map((item) => item.id)}
+              onSelectArtifact={selectArtifact}
+              onSelectExtraTab={selectExtraTab}
+            />
+          );
+          const versionPicker =
+            isDocPane && activeCheckpoints.length > 0 ? (
+              <ArtifactVersionPicker
+                compareActive={activePreview?.compare ?? false}
+                liveId={liveCheckpoint?.id}
+                onCompare={activePreview ? toggleCompare : undefined}
+                onExitPreview={() => setPreview(null)}
+                onRestore={(checkpointId) => rewind(editor, checkpointId)}
+                onSelect={previewVersion}
+                onToggleBookmark={toggleBookmark}
+                previewId={activePreview?.checkpointId ?? null}
+                savedLabel={savedVersion ? `Saved v${savedVersion}` : undefined}
+                versions={activeCheckpoints}
+              />
+            ) : null;
+          const moreMenu = (
+            <Popover onOpenChange={setMoreOpen} open={moreOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  aria-label={
+                    openComments.length > 0
+                      ? `More, ${openComments.length} open review comments`
+                      : 'More'
+                  }
+                  className="relative size-7.5"
+                  data-slot="artifact-more-trigger"
+                  size="icon-sm"
+                  type="button"
+                  variant="ghost"
+                >
+                  <MoreHorizontalIcon className="size-4" />
+                  {openComments.length > 0 && isDocPane ? (
+                    <span
+                      className="absolute end-1 top-1 size-1.5 rounded-full bg-amber-500 ring-2 ring-background"
+                      data-slot="artifact-more-badge"
+                    >
+                      <span className="sr-only">{openComments.length}</span>
+                    </span>
+                  ) : null}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="end"
+                className="w-72 gap-0 p-1.5"
+                data-slot="artifact-more-menu"
+              >
+                {isDocPane ? (
+                  <button
+                    className={MENU_ITEM}
+                    data-slot="artifact-comment-caret"
+                    disabled={paneMode !== 'edit' || activePreview !== null}
+                    onClick={() => {
+                      commentOnCaret(editor);
+                      setMoreOpen(false);
+                    }}
+                    type="button"
+                  >
+                    <QuoteIcon className="size-4 shrink-0 text-muted-foreground" />
+                    Comment on cursor block
+                  </button>
+                ) : null}
+                {isDocPane && openComments.length > 0 && !activePreview ? (
+                  <div data-slot="agent-review-comments">
+                    <p className={MENU_LABEL}>
+                      Review comments · {openComments.length}
+                    </p>
+                    {openComments.map((comment) => (
+                      <ReviewCommentButton
+                        key={comment.id}
+                        comment={comment}
+                        onAttach={() => {
+                          attachComment(comment);
+                          setMoreOpen(false);
+                        }}
+                      />
+                    ))}
+                    <div className="my-1 h-px bg-border" />
+                  </div>
+                ) : null}
+                <button
+                  className={MENU_ITEM}
+                  data-slot="artifact-layout-toggle"
+                  onClick={() => {
+                    setLayout(layout === 'split' ? 'inline' : 'split');
+                    setMoreOpen(false);
+                  }}
+                  type="button"
+                >
+                  {layout === 'split' ? (
+                    <MessageSquareTextIcon className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <Columns2Icon className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  {layout === 'split'
+                    ? 'Switch to inline view'
+                    : 'Switch to split view'}
+                </button>
+                {renderSlot(moreActions, api)}
+              </PopoverContent>
+            </Popover>
+          );
+          const header = (
+            <div
+              className="flex h-11 shrink-0 items-center gap-2 border-b px-2 sm:px-3"
+              data-slot="artifact-header"
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                {switcher}
+                {versionPicker}
+                {isDocPane ? artifactStatus : null}
+              </div>
+              <div className="ms-auto flex shrink-0 items-center gap-1">
+                {layout === 'inline' ? (
+                  <Button
+                    className={HEADER_BUTTON}
+                    onClick={() => setLayout('split')}
+                    size="sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <Columns2Icon className="size-3.5" />
+                    <span className="hidden sm:inline">Open beside chat</span>
+                  </Button>
+                ) : null}
+                {layout === 'split' && isDocPane ? (
+                  <>
+                    <div
+                      aria-label="Artifact view"
+                      className={SEGMENT_GROUP}
+                      role="group"
+                    >
+                      <button
+                        aria-label="Edit"
+                        aria-pressed={paneMode === 'edit'}
+                        className={SEGMENT}
+                        data-state={paneMode === 'edit' ? 'on' : 'off'}
+                        onClick={() => setPaneMode('edit')}
+                        type="button"
+                      >
+                        <PencilIcon className="size-3.5" />
+                        <span className="hidden sm:inline">Edit</span>
+                      </button>
+                      <button
+                        aria-label="Diff"
+                        aria-pressed={paneMode === 'diff'}
+                        className={SEGMENT}
+                        data-state={paneMode === 'diff' ? 'on' : 'off'}
+                        onClick={() => setPaneMode('diff')}
+                        type="button"
+                      >
+                        <GitBranchIcon className="size-3.5" />
+                        <span className="hidden sm:inline">Diff</span>
+                      </button>
+                    </div>
+                    <Popover onOpenChange={setDesignOpen} open={designOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          aria-label="Design"
+                          aria-pressed={designOpen}
+                          className={HEADER_BUTTON}
+                          data-slot="artifact-design-toggle"
+                          data-state={designOpen ? 'on' : 'off'}
+                          size="sm"
+                          title="Restyle the artifact without a model turn"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <PaletteIcon className="size-3.5" />
+                          <span className="hidden xl:inline">Design</span>
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent
+                        align="end"
+                        className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
+                      >
+                        <ArtifactDesignInspector
+                          canUndo={
+                            designSteps.length > 0 &&
+                            editor.read.history().undos.at(-1) ===
+                              designSteps.at(-1)
+                          }
+                          diffs={designDiffs}
+                          locked={activePreview !== null}
+                          lockedReason="Previewing"
+                          onChange={(patch) => updateDesign(editor, patch)}
+                          onUndo={() => undoDesign(editor)}
+                          target="Artifact frame"
+                          value={designRecord ?? {}}
+                        />
+                      </PopoverContent>
+                    </Popover>
+                    <Popover onOpenChange={setShareOpen} open={shareOpen}>
+                      <PopoverTrigger asChild>
+                        <Button
+                          aria-label="Share"
+                          className={HEADER_BUTTON}
+                          data-slot="artifact-share-trigger"
+                          size="sm"
+                          type="button"
+                          variant="ghost"
+                        >
+                          <Share2Icon className="size-3.5" />
+                          <span className="hidden xl:inline">Share</span>
+                        </Button>
+                      </PopoverTrigger>
+                      <PopoverContent
+                        align="end"
+                        className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3"
+                        data-slot="artifact-share-popover"
+                      >
+                        <div className="space-y-0.5">
+                          <p className="text-sm font-medium">
+                            Share a read-only snapshot
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {persist?.onShareCreate
+                              ? 'Creates a read-only link. Pending suggestions and review comments stay private.'
+                              : 'Pending suggestions, locks and review comments stay private.'}
+                          </p>
+                        </div>
+                        {shareOpen ? (
+                          <AgentArtifactWorkspaceStatic
+                            artifact={{
+                              ...active,
+                              document: projectArtifactShareSnapshot(liveDoc),
+                              version:
+                                liveCheckpoint?.version ?? active.version,
+                            }}
+                            className={cn(
+                              'max-h-56 overflow-y-auto text-xs',
+                              getArtifactDesignClasses(designRecord),
+                              'm-0 sm:m-0'
+                            )}
+                          />
+                        ) : null}
+                        <div className="flex items-center gap-2">
+                          <Button
+                            className="h-8 flex-1 gap-1.5 text-xs"
+                            data-slot="artifact-share-copy"
+                            disabled={shareBusy}
+                            onClick={() => void copyShareLink()}
+                            size="sm"
+                            type="button"
+                            variant="outline"
+                          >
+                            {copied ? (
+                              <CheckIcon className="size-3.5" />
+                            ) : (
+                              <CopyIcon className="size-3.5" />
+                            )}
+                            {copied
+                              ? 'Copied'
+                              : persist?.onShareCreate
+                                ? 'Create & copy link'
+                                : 'Copy link'}
+                          </Button>
+                          <Button
+                            className="h-8 flex-1 gap-1.5 text-xs"
+                            data-slot="artifact-remix-trigger"
+                            disabled={shareBusy}
+                            onClick={() => void remix()}
+                            size="sm"
+                            type="button"
+                          >
+                            <GitForkIcon className="size-3.5" />
+                            Remix
+                          </Button>
+                        </div>
+                        {activeShare && persist?.onShareRevoke ? (
+                          <div
+                            className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs"
+                            data-slot="artifact-share-active"
+                          >
+                            <span className="truncate font-mono text-xs text-muted-foreground">
+                              {activeShare.shareId}
+                            </span>
+                            <Button
+                              className="h-6 gap-1 px-2 text-xs text-destructive"
+                              disabled={shareBusy}
+                              onClick={() => void revokeShare()}
+                              size="sm"
+                              type="button"
+                              variant="ghost"
+                            >
+                              <Trash2Icon className="size-3" />
+                              Revoke
+                            </Button>
+                          </div>
+                        ) : null}
+                      </PopoverContent>
+                    </Popover>
+                  </>
+                ) : null}
+                {moreMenu}
+              </div>
+            </div>
+          );
+          const tierPicker = (
+            <TierPicker cap={cap} onRequest={requestTier} tier={tier} />
+          );
+          const tools = renderSlot(composerTools, api);
+          const sendButton = streaming ? (
+            <Button
+              className="ms-auto h-7.5 shrink-0 gap-1.5 rounded-full px-3 text-xs"
+              onClick={() => stopTurn('stopped')}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <SquareIcon className="size-3 fill-current" />
+              Stop
+            </Button>
+          ) : (
+            <Button
+              className="ms-auto h-7.5 shrink-0 gap-1 rounded-full px-3 text-xs"
+              disabled={!canSend}
+              size="sm"
+              type="submit"
+            >
+              {submitLabel}
+              <ArrowUpIcon className="size-3.5" />
+            </Button>
+          );
 
           return (
             <div
+              aria-label={title}
               className={cn(
                 'flex h-full min-h-0 w-full min-w-0 flex-col overflow-hidden bg-background text-foreground',
                 className
@@ -1338,124 +1859,25 @@ export function AgentArtifactWorkspace({
               data-state={streaming ? 'streaming' : 'idle'}
               data-tier={tier}
             >
-              <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-2.5 py-2 sm:px-3">
-                {title ? (
-                  <span className="hidden truncate text-sm font-semibold lg:inline">
-                    {title}
-                  </span>
-                ) : null}
-                <div
-                  aria-label="Artifacts"
-                  className={cn(SEGMENT_GROUP, 'max-w-full overflow-x-auto')}
-                  role="tablist"
-                >
-                  {allArtifacts.map((item) => {
-                    const selected = item.id === active.id && !activeExtraTab;
-
-                    return (
-                      <button
-                        key={item.id}
-                        aria-selected={selected}
-                        className={SEGMENT}
-                        data-remix={
-                          forks.some((fork) => fork.id === item.id) || undefined
-                        }
-                        data-state={selected ? 'on' : 'off'}
-                        onClick={() => selectArtifact(item.id)}
-                        role="tab"
-                        title={item.title}
-                        type="button"
-                      >
-                        {renderKindIcon(item.kind, 'size-3.5')}
-                        <span className="sm:hidden">
-                          {KIND_LABEL[item.kind]}
-                        </span>
-                        <span className="hidden max-w-36 truncate sm:inline">
-                          {item.title}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  {extraTabs?.map((item) => {
-                    const selected = item.id === activeExtraTab?.id;
-
-                    return (
-                      <button
-                        key={item.id}
-                        aria-selected={selected}
-                        className={SEGMENT}
-                        data-extra-tab={item.id}
-                        data-state={selected ? 'on' : 'off'}
-                        onClick={() => selectExtraTab(item.id)}
-                        role="tab"
-                        title={item.title}
-                        type="button"
-                      >
-                        {item.icon}
-                        <span className="sm:hidden">
-                          {item.kindLabel ?? item.title}
-                        </span>
-                        <span className="hidden max-w-36 truncate sm:inline">
-                          {item.title}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="ms-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                  <TierSelector cap={cap} onRequest={requestTier} tier={tier} />
-                  <div
-                    aria-label="Layout"
-                    className={SEGMENT_GROUP}
-                    role="group"
-                  >
-                    <button
-                      aria-label="Split view"
-                      aria-pressed={layout === 'split'}
-                      className={SEGMENT}
-                      data-state={layout === 'split' ? 'on' : 'off'}
-                      onClick={() => setLayout('split')}
-                      title="Artifact beside chat"
-                      type="button"
-                    >
-                      <Columns2Icon className="size-3.5" />
-                    </button>
-                    <button
-                      aria-label="Inline view"
-                      aria-pressed={layout === 'inline'}
-                      className={SEGMENT}
-                      data-state={layout === 'inline' ? 'on' : 'off'}
-                      onClick={() => setLayout('inline')}
-                      title="Artifact inside chat"
-                      type="button"
-                    >
-                      <MessageSquareTextIcon className="size-3.5" />
-                    </button>
-                  </div>
-                  <CheckpointMenu
-                    checkpoints={activeCheckpoints}
-                    onRewind={(checkpointId) => rewind(editor, checkpointId)}
-                    title={active.title}
-                  />
-                </div>
-              </header>
-
+              {layout === 'inline' ? header : null}
               <div className="flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row md:overflow-hidden">
                 <section
                   aria-label="Agent chat"
                   className={cn(
-                    'flex min-w-0 flex-col bg-muted/25',
+                    'flex min-w-0 flex-col overflow-hidden bg-muted/25',
                     layout === 'split'
-                      ? 'md:w-[36%] md:shrink-0'
+                      ? 'md:w-[38%] md:max-w-[440px] md:min-w-[340px] md:shrink-0'
                       : 'min-h-0 flex-1'
                   )}
                   data-slot="agent-artifact-chat"
                 >
                   <div
+                    ref={messagesContainerRef}
                     className={cn(
-                      'flex min-h-0 flex-1 flex-col-reverse overflow-y-auto px-3 py-3.5 sm:px-4',
+                      'flex min-h-0 flex-1 flex-col-reverse overflow-y-auto overscroll-contain px-3 py-3.5 sm:px-4',
                       layout === 'split' && 'max-h-72 md:max-h-none'
                     )}
+                    data-slot="agent-workspace-messages"
                   >
                     <div
                       className={cn(
@@ -1466,7 +1888,9 @@ export function AgentArtifactWorkspace({
                       {messages.map((message) => (
                         <WorkspaceMessage
                           key={message.id}
+                          actions={renderMessageActions?.(message)}
                           activeArtifactId={active.id}
+                          body={renderMessageBody?.(message)}
                           checkpoint={
                             message.checkpointId
                               ? history.checkpoints.find(
@@ -1483,43 +1907,23 @@ export function AgentArtifactWorkspace({
                               : undefined
                           }
                           message={message}
-                          onPreview={previewVersion}
-                          onToggleBookmark={toggleBookmark}
-                          previewId={activePreview?.checkpointId ?? null}
                           onDecide={(action) =>
                             decideTurn(editor, message, action)
                           }
                           onOpen={(artifactId) => selectArtifact(artifactId)}
+                          onPreview={previewVersion}
+                          onRetry={retryTurn(editor, message)}
+                          onToggleBookmark={toggleBookmark}
+                          previewId={activePreview?.checkpointId ?? null}
                           titles={titles}
                         />
                       ))}
+                      {renderSlot(chatExtras, api)}
                       {layout === 'inline' ? (
                         <div
                           className="overflow-hidden rounded-xl border bg-background shadow-xs"
                           data-slot="agent-artifact-card"
                         >
-                          <div className="flex h-10 items-center gap-2 border-b bg-muted/30 px-3">
-                            {activeExtraTab
-                              ? activeExtraTab.icon
-                              : renderKindIcon(
-                                  active.kind,
-                                  'size-4 shrink-0 text-muted-foreground'
-                                )}
-                            <span className="min-w-0 truncate text-sm font-medium">
-                              {activeExtraTab?.title ?? active.title}
-                            </span>
-                            <Button
-                              className="ms-auto h-7 gap-1.5 px-2 text-xs"
-                              onClick={() => setLayout('split')}
-                              size="sm"
-                              variant="ghost"
-                            >
-                              <Columns2Icon className="size-3.5" />
-                              <span className="hidden sm:inline">
-                                Open beside chat
-                              </span>
-                            </Button>
-                          </div>
                           {activeExtraTab ? (
                             <div
                               className="max-h-80 overflow-y-auto"
@@ -1542,13 +1946,13 @@ export function AgentArtifactWorkspace({
 
                   <form
                     className={cn(
-                      'flex shrink-0 flex-col gap-1.5 border-t bg-background p-2.5 sm:p-3',
+                      'flex shrink-0 flex-col gap-1.5 border-t bg-background p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] sm:p-3 sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]',
                       layout === 'inline' &&
                         'md:px-[max(0.75rem,calc((100%-48rem)/2))]'
                     )}
                     onSubmit={(event) => {
                       event.preventDefault();
-                      void submitTurn(editor);
+                      send();
                     }}
                   >
                     {notice ? (
@@ -1561,13 +1965,13 @@ export function AgentArtifactWorkspace({
                     ) : null}
                     {starterPrompts && starterPrompts.length > 0 ? (
                       <div
-                        className="flex min-w-0 flex-wrap gap-1.5"
+                        className="flex min-w-0 gap-1.5 overflow-x-auto [scrollbar-width:none]"
                         data-slot="agent-starter-prompts"
                       >
                         {starterPrompts.map((item) => (
                           <Button
                             key={item.label}
-                            className="h-7 rounded-full px-3 text-xs"
+                            className="h-7 shrink-0 rounded-full px-3 text-xs"
                             disabled={streaming}
                             onClick={() => {
                               if (!streaming) {
@@ -1584,7 +1988,12 @@ export function AgentArtifactWorkspace({
                         ))}
                       </div>
                     ) : null}
-                    <div className="flex flex-col gap-1.5 rounded-xl border bg-background p-2.5 shadow-xs transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20">
+                    <div
+                      ref={composerRef}
+                      className="flex min-w-0 flex-col gap-1.5 rounded-xl border bg-background p-2.5 shadow-xs transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"
+                      data-slot="agent-prompt-composer"
+                    >
+                      {renderSlot(composerTop, api)}
                       {composer.comments.length > 0 ? (
                         <div className="flex min-w-0 flex-wrap gap-1.5">
                           {composer.comments.map((comment) => (
@@ -1603,58 +2012,55 @@ export function AgentArtifactWorkspace({
                           ))}
                         </div>
                       ) : null}
-                      <textarea
-                        ref={composerRef}
-                        aria-label="Message the agent"
-                        className="min-h-12 w-full resize-none bg-transparent px-0.5 py-0.5 text-sm leading-6 outline-none placeholder:text-muted-foreground"
-                        onChange={(event) =>
-                          setComposer((prev) => ({
-                            ...prev,
-                            prompt: event.target.value,
-                          }))
-                        }
-                        onKeyDown={(event) => {
-                          if (
-                            event.key === 'Enter' &&
-                            !event.shiftKey &&
-                            !isComposingKeyEvent(event)
-                          ) {
-                            event.preventDefault();
-                            if (!streaming) void submitTurn(editor);
+                      {renderComposerInput ? (
+                        renderComposerInput(api)
+                      ) : (
+                        <textarea
+                          aria-label="Message the agent"
+                          className="min-h-12 w-full resize-none bg-transparent px-0.5 py-0.5 text-sm leading-6 outline-none placeholder:text-muted-foreground"
+                          onChange={(event) =>
+                            setComposer((prev) => ({
+                              ...prev,
+                              prompt: event.target.value,
+                            }))
                           }
-                        }}
-                        placeholder="Ask for a rewrite, or quote a block to steer it"
-                        rows={2}
-                        value={composer.prompt}
-                      />
-                      <div className="flex items-center gap-2">
-                        <span className="min-w-0 truncate ps-1 text-xs text-muted-foreground">
-                          {TIER_HINT[tier]}
-                        </span>
-                        {streaming ? (
-                          <Button
-                            className="ms-auto h-8 shrink-0 gap-1.5 rounded-full px-3"
-                            onClick={() => stopTurn('stopped')}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            <SquareIcon className="size-3 fill-current" />
-                            Stop
-                          </Button>
-                        ) : (
-                          <Button
-                            className="ms-auto h-8 shrink-0 gap-1.5 rounded-full ps-3 pe-2.5"
-                            disabled={!canSend}
-                            onClick={() => void submitTurn(editor)}
-                            size="sm"
-                            type="button"
-                          >
-                            {submitLabel}
-                            <ArrowUpIcon className="size-3.5" />
-                          </Button>
-                        )}
-                      </div>
+                          onKeyDown={(event) => {
+                            if (
+                              event.key === 'Enter' &&
+                              !event.shiftKey &&
+                              !isComposingKeyEvent(event)
+                            ) {
+                              event.preventDefault();
+                              if (!streaming) send();
+                            }
+                          }}
+                          placeholder="Ask for a rewrite, or quote a block to steer it"
+                          rows={2}
+                          value={composer.prompt}
+                        />
+                      )}
+                      {tools ? (
+                        <>
+                          <div className="flex min-w-0 flex-wrap items-center gap-1">
+                            {tierPicker}
+                            {renderSlot(composerControls, api)}
+                          </div>
+                          <div className="flex min-w-0 items-center justify-between gap-1.5 border-t border-border/50 pt-1">
+                            <div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+                              {tools}
+                            </div>
+                            {sendButton}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1">
+                            {tierPicker}
+                            {renderSlot(composerControls, api)}
+                          </div>
+                          {sendButton}
+                        </div>
+                      )}
                     </div>
                   </form>
                 </section>
@@ -1665,7 +2071,10 @@ export function AgentArtifactWorkspace({
                     className="flex min-h-[460px] min-w-0 flex-1 flex-col border-t md:min-h-0 md:border-s md:border-t-0"
                     data-slot="agent-artifact-extra-pane"
                   >
-                    {activeExtraTab.render({ appendPrompt })}
+                    {header}
+                    <div className="flex min-h-0 flex-1 flex-col">
+                      {activeExtraTab.render({ appendPrompt })}
+                    </div>
                   </section>
                 ) : layout === 'split' ? (
                   <section
@@ -1674,204 +2083,7 @@ export function AgentArtifactWorkspace({
                     data-slot="agent-artifact-pane"
                     data-state={paneMode}
                   >
-                    <div className="flex h-11 shrink-0 items-center gap-2 border-b px-3">
-                      {renderKindIcon(
-                        active.kind,
-                        'size-4 shrink-0 text-muted-foreground'
-                      )}
-                      <span className="min-w-0 truncate text-sm font-medium">
-                        {active.title}
-                      </span>
-                      <div className="ms-auto flex shrink-0 items-center gap-1">
-                        <Popover onOpenChange={setDesignOpen} open={designOpen}>
-                          <PopoverTrigger asChild>
-                            <Button
-                              aria-label="Design"
-                              aria-pressed={designOpen}
-                              className="h-8 gap-1.5 px-2 text-xs"
-                              data-slot="artifact-design-toggle"
-                              data-state={designOpen ? 'on' : 'off'}
-                              size="sm"
-                              title="Restyle the artifact without a model turn"
-                              variant="ghost"
-                            >
-                              <PaletteIcon className="size-3.5" />
-                              <span className="hidden lg:inline">Design</span>
-                            </Button>
-                          </PopoverTrigger>
-                          <PopoverContent
-                            align="end"
-                            className="w-auto border-0 bg-transparent p-0 shadow-none"
-                          >
-                            <ArtifactDesignInspector
-                              canUndo={
-                                designSteps.length > 0 &&
-                                editor.read.history().undos.at(-1) ===
-                                  designSteps.at(-1)
-                              }
-                              diffs={designDiffs}
-                              locked={activePreview !== null}
-                              lockedReason="Previewing"
-                              onChange={(patch) => updateDesign(editor, patch)}
-                              onUndo={() => undoDesign(editor)}
-                              target="Artifact frame"
-                              value={designRecord ?? {}}
-                            />
-                          </PopoverContent>
-                        </Popover>
-                        <Popover onOpenChange={setShareOpen} open={shareOpen}>
-                          <PopoverTrigger asChild>
-                            <Button
-                              aria-label="Share"
-                              className="h-8 gap-1.5 px-2 text-xs"
-                              data-slot="artifact-share-trigger"
-                              size="sm"
-                              variant="ghost"
-                            >
-                              <Share2Icon className="size-3.5" />
-                              <span className="hidden lg:inline">Share</span>
-                            </Button>
-                          </PopoverTrigger>
-                          <PopoverContent
-                            align="end"
-                            className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3"
-                            data-slot="artifact-share-popover"
-                          >
-                            <div className="space-y-0.5">
-                              <p className="text-sm font-medium">
-                                Share a read-only snapshot
-                              </p>
-                              <p className="text-xs text-muted-foreground">
-                                Pending suggestions, locks and review comments
-                                stay private.
-                              </p>
-                            </div>
-                            {shareOpen ? (
-                              <AgentArtifactWorkspaceStatic
-                                artifact={{
-                                  ...active,
-                                  document:
-                                    projectArtifactShareSnapshot(liveDoc),
-                                  version:
-                                    liveCheckpoint?.version ?? active.version,
-                                }}
-                                className={cn(
-                                  'max-h-56 overflow-y-auto text-xs',
-                                  getArtifactDesignClasses(designRecord),
-                                  'm-0 sm:m-0'
-                                )}
-                              />
-                            ) : null}
-                            <div className="flex items-center gap-2">
-                              <Button
-                                className="h-8 flex-1 gap-1.5 text-xs"
-                                data-slot="artifact-share-copy"
-                                onClick={() => void copyShareLink()}
-                                size="sm"
-                                variant="outline"
-                              >
-                                {copied ? (
-                                  <CheckIcon className="size-3.5" />
-                                ) : (
-                                  <CopyIcon className="size-3.5" />
-                                )}
-                                {copied ? 'Copied' : 'Copy link'}
-                              </Button>
-                              <Button
-                                className="h-8 flex-1 gap-1.5 text-xs"
-                                data-slot="artifact-remix-trigger"
-                                onClick={() => void remix()}
-                                size="sm"
-                              >
-                                <GitForkIcon className="size-3.5" />
-                                Remix
-                              </Button>
-                            </div>
-                          </PopoverContent>
-                        </Popover>
-                        <div
-                          aria-label="Artifact view"
-                          className={SEGMENT_GROUP}
-                          role="group"
-                        >
-                          <button
-                            aria-pressed={paneMode === 'edit'}
-                            className={SEGMENT}
-                            data-state={paneMode === 'edit' ? 'on' : 'off'}
-                            onClick={() => setPaneMode('edit')}
-                            type="button"
-                          >
-                            <PencilIcon className="size-3.5" />
-                            Edit
-                          </button>
-                          <button
-                            aria-pressed={paneMode === 'diff'}
-                            className={SEGMENT}
-                            data-state={paneMode === 'diff' ? 'on' : 'off'}
-                            onClick={() => setPaneMode('diff')}
-                            type="button"
-                          >
-                            <GitBranchIcon className="size-3.5" />
-                            <span className="hidden sm:inline">Turn diff</span>
-                            <span className="sm:hidden">Diff</span>
-                          </button>
-                        </div>
-                        <Button
-                          aria-label="Comment on the block at the cursor"
-                          className="h-8 gap-1.5 px-2 text-xs"
-                          disabled={paneMode !== 'edit'}
-                          onClick={() => commentOnCaret(editor)}
-                          onMouseDown={(event) => event.preventDefault()}
-                          size="sm"
-                          title="Quote the block at the cursor in chat"
-                          variant="ghost"
-                        >
-                          <MessageSquareTextIcon className="size-3.5" />
-                          <span className="hidden lg:inline">Comment</span>
-                        </Button>
-                      </div>
-                    </div>
-                    <div className="flex h-9 shrink-0 items-center border-b px-2.5">
-                      <ArtifactVersionPills
-                        comparedId={
-                          activePreview?.compare
-                            ? activePreview.againstId
-                            : null
-                        }
-                        compareLabel={
-                          activePreview?.compare ? 'Comparing' : 'Compare'
-                        }
-                        liveId={liveCheckpoint?.id}
-                        onCompare={
-                          activePreview
-                            ? () =>
-                                setPreview({
-                                  ...activePreview,
-                                  againstId: null,
-                                  compare: !activePreview.compare,
-                                })
-                            : undefined
-                        }
-                        onSelect={previewVersion}
-                        onToggleBookmark={toggleBookmark}
-                        previewId={activePreview?.checkpointId ?? null}
-                        versions={activeCheckpoints}
-                      />
-                    </div>
-                    {openComments.length > 0 && !activePreview ? (
-                      <div
-                        className="flex shrink-0 gap-1.5 overflow-x-auto border-b px-3 py-1.5 [scrollbar-width:none]"
-                        data-slot="agent-review-comments"
-                      >
-                        {openComments.map((comment) => (
-                          <ReviewCommentButton
-                            key={comment.id}
-                            comment={comment}
-                            onAttach={() => attachComment(comment)}
-                          />
-                        ))}
-                      </div>
-                    ) : null}
+                    {header}
                     {activePreview && previewSnapshot && previewCheckpoint ? (
                       <VersionPreviewPane
                         againstLabel={
@@ -1891,22 +2103,14 @@ export function AgentArtifactWorkspace({
                         onRestore={() =>
                           rewind(editor, activePreview.checkpointId)
                         }
-                        onToggleCompare={() =>
-                          setPreview({
-                            ...activePreview,
-                            againstId: null,
-                            compare: !activePreview.compare,
-                          })
-                        }
+                        onToggleCompare={toggleCompare}
                         plugins={diffPlugins}
                         snapshot={previewSnapshot}
                       />
                     ) : paneMode === 'edit' ? (
                       <>
                         <SuggestionReviewBar />
-                        <div className="min-h-0 flex-1 overflow-y-auto">
-                          {content}
-                        </div>
+                        <EditorContainer>{content}</EditorContainer>
                       </>
                     ) : (
                       <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -1925,6 +2129,195 @@ export function AgentArtifactWorkspace({
         }}
       </ArtifactEditorHost>
     </UserDirectoryProvider>
+  );
+}
+
+function ArtifactSwitcher({
+  activeExtraTabId,
+  activeId,
+  artifacts,
+  extraTabs,
+  forkIds,
+  onSelectArtifact,
+  onSelectExtraTab,
+}: {
+  activeExtraTabId: string | null;
+  activeId: string;
+  artifacts: readonly AgentWorkspaceArtifact[];
+  extraTabs?: readonly AgentWorkspaceExtraTab[];
+  forkIds: readonly string[];
+  onSelectArtifact: (artifactId: string) => void;
+  onSelectExtraTab: (tabId: string) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const activeTab = extraTabs?.find((item) => item.id === activeExtraTabId);
+  const activeArtifact = artifacts.find((item) => item.id === activeId);
+  const activeTitle = activeTab?.title ?? activeArtifact?.title ?? '';
+  const item = (
+    key: string,
+    icon: React.ReactNode,
+    label: string,
+    selected: boolean,
+    onSelect: () => void,
+    remix?: boolean
+  ) => (
+    <button
+      key={key}
+      aria-current={selected || undefined}
+      className={MENU_ITEM}
+      data-remix={remix || undefined}
+      data-slot="artifact-switcher-item"
+      data-state={selected ? 'on' : 'off'}
+      onClick={() => {
+        onSelect();
+        setOpen(false);
+      }}
+      type="button"
+    >
+      <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {selected ? <CheckIcon className="size-3.5 shrink-0" /> : null}
+    </button>
+  );
+
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <Button
+          aria-label={`Switch artifact: ${activeTitle}`}
+          className="h-7.5 max-w-[200px] min-w-0 shrink gap-1.5 px-2 text-xs font-medium sm:max-w-[240px]"
+          data-slot="artifact-switcher"
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          <span className="grid size-4 shrink-0 place-items-center text-muted-foreground [&_svg]:size-3.5">
+            {activeTab
+              ? activeTab.icon
+              : activeArtifact
+                ? renderKindIcon(activeArtifact.kind, 'size-3.5')
+                : null}
+          </span>
+          <span className="min-w-0 truncate">{activeTitle}</span>
+          <ChevronDownIcon className="size-3 shrink-0 text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        className="max-h-[min(28rem,70dvh)] w-64 gap-0 overflow-y-auto p-1.5"
+        data-slot="artifact-switcher-content"
+      >
+        <p className={MENU_LABEL}>Artifacts</p>
+        {artifacts.map((artifact) =>
+          item(
+            artifact.id,
+            renderKindIcon(artifact.kind, 'size-3.5'),
+            artifact.title,
+            !activeTab && artifact.id === activeId,
+            () => onSelectArtifact(artifact.id),
+            forkIds.includes(artifact.id)
+          )
+        )}
+        {extraTabs?.length ? (
+          <>
+            <p className={cn(MENU_LABEL, 'mt-1 border-t pt-2')}>Modalities</p>
+            {extraTabs.map((tab) =>
+              item(tab.id, tab.icon, tab.title, tab.id === activeTab?.id, () =>
+                onSelectExtraTab(tab.id)
+              )
+            )}
+          </>
+        ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function TierPicker({
+  cap,
+  onRequest,
+  tier,
+}: {
+  cap: AgentPermissionTier;
+  onRequest: (tier: AgentPermissionTier) => void;
+  tier: AgentPermissionTier;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const capped = permissionTierRank(cap) < permissionTierRank('auto');
+
+  return (
+    <Popover onOpenChange={setOpen} open={open}>
+      <PopoverTrigger asChild>
+        <Button
+          aria-label={`Agent permission: ${TIER_LABEL[tier]}`}
+          className="h-7 gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+          data-slot="artifact-tier-trigger"
+          data-tier={tier}
+          size="sm"
+          type="button"
+          variant="ghost"
+        >
+          {renderTierIcon(tier, 'size-3.5')}
+          {TIER_LABEL[tier]}
+          {capped ? <LockIcon aria-hidden className="size-3" /> : null}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-64 gap-0 p-1.5" side="top">
+        <div
+          aria-label="Agent permission"
+          className="flex flex-col gap-0.5"
+          data-slot="agent-permission-tier"
+          role="radiogroup"
+        >
+          {TIERS.map((option) => {
+            const locked = permissionTierRank(option) > permissionTierRank(cap);
+            const checked = option === tier;
+
+            return (
+              <button
+                key={option}
+                aria-checked={checked}
+                aria-disabled={locked || undefined}
+                aria-label={TIER_LABEL[option]}
+                className={cn(MENU_ITEM, 'items-start', checked && 'bg-muted')}
+                data-locked={locked || undefined}
+                onClick={() => {
+                  onRequest(option);
+                  setOpen(false);
+                }}
+                role="radio"
+                type="button"
+              >
+                {renderTierIcon(
+                  option,
+                  cn(
+                    'mt-0.5 size-4 shrink-0',
+                    locked
+                      ? 'text-muted-foreground/60'
+                      : 'text-muted-foreground'
+                  )
+                )}
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className={cn(locked && 'text-muted-foreground')}>
+                    {TIER_LABEL[option]}
+                  </span>
+                  <span className="text-xs text-muted-foreground">
+                    {locked ? 'Locked by workspace policy' : TIER_HINT[option]}
+                  </span>
+                </span>
+                {checked ? (
+                  <CheckIcon className="mt-0.5 size-3.5 shrink-0" />
+                ) : locked ? (
+                  <LockIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -2027,6 +2420,7 @@ function VersionPreviewPane({
             data-slot="artifact-preview-exit"
             onClick={onExit}
             size="sm"
+            type="button"
             variant="ghost"
           >
             Return to live
@@ -2037,6 +2431,7 @@ function VersionPreviewPane({
             data-slot="artifact-preview-compare"
             onClick={onToggleCompare}
             size="sm"
+            type="button"
             variant="ghost"
           >
             Compare
@@ -2046,6 +2441,7 @@ function VersionPreviewPane({
             data-slot="artifact-preview-restore"
             onClick={onRestore}
             size="sm"
+            type="button"
             variant="outline"
           >
             <RotateCcwIcon className="size-3" />
@@ -2112,121 +2508,6 @@ function VersionPreviewPane({
   );
 }
 
-function TierSelector({
-  cap,
-  onRequest,
-  tier,
-}: {
-  cap: AgentPermissionTier;
-  onRequest: (tier: AgentPermissionTier) => void;
-  tier: AgentPermissionTier;
-}) {
-  return (
-    <div
-      aria-label="Agent permission"
-      className={SEGMENT_GROUP}
-      data-slot="agent-permission-tier"
-      role="radiogroup"
-    >
-      {TIERS.map((option) => {
-        const locked = permissionTierRank(option) > permissionTierRank(cap);
-
-        return (
-          <button
-            key={option}
-            aria-checked={option === tier}
-            aria-disabled={locked || undefined}
-            className={cn(SEGMENT, locked && 'text-muted-foreground/60')}
-            data-locked={locked || undefined}
-            data-state={option === tier ? 'on' : 'off'}
-            onClick={() => onRequest(option)}
-            role="radio"
-            title={locked ? 'Locked by workspace policy' : TIER_HINT[option]}
-            type="button"
-          >
-            {locked ? <LockIcon className="size-3" /> : null}
-            <span className="sm:hidden">{TIER_SHORT_LABEL[option]}</span>
-            <span className="hidden sm:inline">{TIER_LABEL[option]}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function CheckpointMenu({
-  checkpoints,
-  onRewind,
-  title,
-}: {
-  checkpoints: readonly ArtifactCheckpoint[];
-  onRewind: (checkpointId: string) => void;
-  title: string;
-}) {
-  const [open, setOpen] = React.useState(false);
-  const latest = checkpoints.at(-1)?.id;
-
-  return (
-    <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Turn checkpoints"
-          className="h-8 gap-1.5 px-2 text-xs"
-          size="sm"
-          variant="outline"
-        >
-          <RotateCcwIcon className="size-3.5" />
-          <span className="hidden sm:inline">Turns</span>
-          <span className="text-muted-foreground tabular-nums">
-            {checkpoints.length}
-          </span>
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="end"
-        className="w-72 p-1.5"
-        data-slot="agent-checkpoint-list"
-      >
-        <p className="truncate px-2 pt-1 pb-1.5 text-xs font-medium text-muted-foreground">
-          Checkpoints · {title}
-        </p>
-        <ol className="flex max-h-72 flex-col overflow-y-auto">
-          {[...checkpoints].reverse().map((checkpoint) => (
-            <li
-              key={checkpoint.id}
-              className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/60"
-              data-state={checkpoint.id === latest ? 'latest' : 'past'}
-            >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">
-                  {checkpoint.label}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {TIER_LABEL[checkpoint.permissionTier]} · v
-                  {checkpoint.version}
-                  {checkpoint.id === latest ? ' · latest' : ''}
-                </span>
-              </span>
-              <Button
-                className="h-7 gap-1 px-2 text-xs"
-                onClick={() => {
-                  onRewind(checkpoint.id);
-                  setOpen(false);
-                }}
-                size="sm"
-                variant="ghost"
-              >
-                <RotateCcwIcon className="size-3" />
-                Rewind
-              </Button>
-            </li>
-          ))}
-        </ol>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 function CommentChip({
   comment,
   onRemove,
@@ -2277,47 +2558,57 @@ function ReviewCommentButton({
 
   return (
     <button
-      className="inline-flex max-w-72 shrink-0 items-center gap-1.5 rounded-full border bg-background px-2.5 py-1 text-xs transition-colors hover:bg-muted"
+      className={cn(MENU_ITEM, 'items-start')}
       data-slot="agent-review-comment"
       onClick={onAttach}
       title={`Quote in chat: ${comment.quote}`}
       type="button"
     >
-      <MessageSquareTextIcon className="size-3 shrink-0 text-amber-600 dark:text-amber-400" />
-      <span className="shrink-0 font-medium">
-        {author?.name ?? comment.authorId}
-      </span>
-      {comment.lineStart === undefined ? null : (
-        <span className="shrink-0 font-mono text-xs text-muted-foreground">
-          L{comment.lineStart}
+      <MessageSquareTextIcon className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5 text-xs">
+          <span className="truncate font-medium">
+            {author?.name ?? comment.authorId}
+          </span>
+          {comment.lineStart === undefined ? null : (
+            <span className="shrink-0 font-mono text-muted-foreground">
+              L{comment.lineStart}
+            </span>
+          )}
         </span>
-      )}
-      <span className="min-w-0 truncate text-muted-foreground">
-        {truncate(comment.body, 32)}
+        <span className="line-clamp-2 text-xs text-muted-foreground">
+          {comment.body}
+        </span>
       </span>
     </button>
   );
 }
 
 function WorkspaceMessage({
+  actions,
   activeArtifactId,
+  body,
   checkpoint,
   liveCheckpointId,
   message,
   onDecide,
   onOpen,
   onPreview,
+  onRetry,
   onToggleBookmark,
   previewId,
   titles,
 }: {
+  actions?: React.ReactNode;
   activeArtifactId: string;
+  body?: React.ReactNode;
   checkpoint?: ArtifactCheckpoint;
   liveCheckpointId?: string;
   message: AgentWorkspaceMessage;
   onDecide: (action: 'accept' | 'reject') => void;
   onOpen: (artifactId: string) => void;
   onPreview: (checkpointId: string) => void;
+  onRetry?: () => void;
   onToggleBookmark: (checkpointId: string) => void;
   previewId: string | null;
   titles: Readonly<Record<string, string>>;
@@ -2347,8 +2638,8 @@ function WorkspaceMessage({
           <CommentChip key={comment.id} comment={comment} />
         ))}
         {message.text ? (
-          <div className="rounded-2xl rounded-ee-sm bg-primary px-3.5 py-2 text-sm leading-6 text-primary-foreground">
-            {message.text}
+          <div className="rounded-2xl rounded-ee-sm bg-secondary px-3.5 py-2 text-sm leading-6 text-secondary-foreground">
+            {body ?? message.text}
           </div>
         ) : null}
       </div>
@@ -2359,7 +2650,7 @@ function WorkspaceMessage({
 
   return (
     <div
-      className="flex gap-2.5"
+      className="group/cite-source flex gap-2.5"
       data-role="agent"
       data-slot="agent-workspace-message"
       data-state={turn?.status}
@@ -2367,26 +2658,36 @@ function WorkspaceMessage({
       <div className="flex size-6 shrink-0 items-center justify-center rounded-md bg-foreground text-background">
         <PlateAiIcon className="size-3.5" />
       </div>
-      <div className="min-w-0 flex-1 pt-0.5 text-sm leading-6">
-        <p>{message.text}</p>
-        {turn ? (
-          <TurnStatus
-            active={turn.artifactId === activeArtifactId}
-            onDecide={onDecide}
-            onOpen={() => onOpen(turn.artifactId)}
-            title={titles[turn.artifactId] ?? 'the artifact'}
-            turn={turn}
-          />
-        ) : null}
-        {checkpoint ? (
-          <ArtifactVersionPills
-            className="mt-1.5"
-            liveId={liveCheckpointId}
-            onSelect={onPreview}
-            onToggleBookmark={onToggleBookmark}
-            previewId={previewId}
-            versions={[checkpoint]}
-          />
+      <div
+        className={cn(
+          'relative min-w-0 flex-1 pt-0.5 text-sm leading-6',
+          actions && 'pe-7'
+        )}
+      >
+        {body ?? <p>{message.text}</p>}
+        {actions}
+        {turn || checkpoint ? (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {turn ? (
+              <TurnStatus
+                active={turn.artifactId === activeArtifactId}
+                onDecide={onDecide}
+                onOpen={() => onOpen(turn.artifactId)}
+                onRetry={onRetry}
+                title={titles[turn.artifactId] ?? 'the artifact'}
+                turn={turn}
+              />
+            ) : null}
+            {checkpoint ? (
+              <ArtifactVersionPills
+                liveId={liveCheckpointId}
+                onSelect={onPreview}
+                onToggleBookmark={onToggleBookmark}
+                previewId={previewId}
+                versions={[checkpoint]}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>
@@ -2397,17 +2698,19 @@ function TurnStatus({
   active,
   onDecide,
   onOpen,
+  onRetry,
   title,
   turn,
 }: {
   active: boolean;
   onDecide: (action: 'accept' | 'reject') => void;
   onOpen: () => void;
+  onRetry?: () => void;
   title: string;
   turn: AgentWorkspaceTurn;
 }) {
   const row =
-    'mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground';
+    'flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground';
 
   if (turn.status === 'streaming') {
     return (
@@ -2421,6 +2724,27 @@ function TurnStatus({
     );
   }
 
+  if (turn.status === 'failed') {
+    return (
+      <div className={row} data-slot="agent-turn-failed" role="status">
+        <TriangleAlertIcon className="size-3.5 shrink-0 text-destructive" />
+        Turn failed
+        {onRetry ? (
+          <Button
+            className="h-7 gap-1 px-2 text-xs"
+            onClick={onRetry}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            <RotateCcwIcon className="size-3.5" />
+            Retry
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+
   if (turn.status === 'approval') {
     return active ? (
       <div className={row}>
@@ -2428,6 +2752,7 @@ function TurnStatus({
           className="h-7 gap-1 px-2.5 text-xs"
           onClick={() => onDecide('accept')}
           size="sm"
+          type="button"
         >
           <CheckIcon className="size-3.5" />
           Approve turn
@@ -2436,6 +2761,7 @@ function TurnStatus({
           className="h-7 gap-1 px-2 text-xs"
           onClick={() => onDecide('reject')}
           size="sm"
+          type="button"
           variant="ghost"
         >
           <XIcon className="size-3.5" />
@@ -2448,6 +2774,7 @@ function TurnStatus({
           className="h-7 px-2.5 text-xs"
           onClick={onOpen}
           size="sm"
+          type="button"
           variant="outline"
         >
           Open {title} to approve
