@@ -224,15 +224,7 @@ const readQuoted = (meta: string, start: number) => {
   return null;
 };
 
-/**
- * The `title="..."` or `title='...'` attribute of a code block's Markdown
- * `meta`, such as `a.ts` in `title="a.ts" {3-5}`, or `null` when it has none.
- * Quoted values of other attributes are skipped, so `label="x title='y'"` has
- * no title.
- */
-export function getCodeBlockTitle(meta?: string | null) {
-  if (!meta) return null;
-
+const findTitleToken = (meta: string) => {
   let index = 0;
 
   while (index < meta.length) {
@@ -252,13 +244,63 @@ export function getCodeBlockTitle(meta?: string | null) {
       meta.startsWith('title=', index) &&
       isQuote(meta[index + 6])
     ) {
-      return readQuoted(meta, index + 6)?.value.trim() || null;
+      const quoted = readQuoted(meta, index + 6);
+
+      if (!quoted) return null;
+
+      return { end: quoted.end, start: index, value: quoted.value };
     }
 
     index += 1;
   }
 
   return null;
+};
+
+/**
+ * The `title="..."` or `title='...'` attribute of a code block's Markdown
+ * `meta`, such as `a.ts` in `title="a.ts" {3-5}`, or `null` when it has none.
+ * Quoted values of other attributes are skipped, so `label="x title='y'"` has
+ * no title.
+ */
+export function getCodeBlockTitle(meta?: string | null) {
+  if (!meta) return null;
+
+  return findTitleToken(meta)?.value.trim() || null;
+}
+
+/**
+ * Set or remove the `title="..."` attribute in a code block's Markdown `meta`
+ * string while preserving any other attributes such as `{3-5}`.
+ */
+export function setCodeBlockTitle(
+  meta: string | null | undefined,
+  title: string | null | undefined
+) {
+  const nextTitle = title?.replace(/[\r\n]+/gu, ' ').trim() ?? '';
+  const formatted = nextTitle
+    ? `title="${nextTitle.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+    : '';
+  let remaining = meta ?? '';
+  const parts: string[] = [];
+  let replaced = false;
+
+  for (let existing = findTitleToken(remaining); existing;) {
+    const before = remaining.slice(0, existing.start).trim();
+
+    if (before) parts.push(before);
+    if (!replaced && formatted) parts.push(formatted);
+    replaced = true;
+    remaining = remaining.slice(existing.end).trimStart();
+    existing = findTitleToken(remaining);
+  }
+
+  const tail = remaining.trim();
+
+  if (tail) parts.push(tail);
+  if (!replaced && formatted) parts.unshift(formatted);
+
+  return parts.join(' ') || undefined;
 }
 
 export const codeSyntaxClassName = [

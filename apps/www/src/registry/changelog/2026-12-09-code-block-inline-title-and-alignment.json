@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-code-block-inline-title-and-alignment",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-code-block-inline-title-and-alignment.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add inline code-block filename editing, align untitled block insets, and normalize CodeMirror picker slugs",
+  "targets": [
+    {
+      "name": "code-block",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-lowlight.ts",
+        "apps/www/src/registry/components/editor/code-block.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-languages",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-languages.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-codemirror",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-codemirror.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "code-block-static",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-lowlight.ts",
+        "apps/www/src/registry/components/editor/code-block-static.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-code-block-inline-filename-editing-align-4ec0b3cc",
+      "kind": "new",
+      "summary": "Add inline code-block filename editing, align untitled block insets, and normalize CodeMirror picker slugs",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "code-block",
+        "code-block-container",
+        "code-block-languages",
+        "code-block-codemirror",
+        "code-block-static"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-code-block-inline-title-and-alignment",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

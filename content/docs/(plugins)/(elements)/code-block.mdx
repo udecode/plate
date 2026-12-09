@@ -16,7 +16,7 @@ docs:
 - Support for multiple programming languages
 - Customizable language selection
 - Per-block line wrap toggle in the toolbar
-- Filename header from a fence's `title="..."` meta
+- Editable filename header from a fence's `title="..."` meta
 - Proper indentation handling
 - Markdown code fence shortcuts through `CodeBlockRules.markdown({ on })`
 - Typed shortcuts stay literal inside code blocks, and Markdown does not convert pasted plain text
@@ -463,7 +463,7 @@ Plain code blocks store one newline-bearing text child; multiple text leaves car
 
 A code block stores a Markdown fence's language as `language` and the rest of its info string, such as `title="a.ts" {3-5}`, as `meta`. Markdown and HTML keep both. A fence writes `meta` only after a language, so Markdown export reports a `meta` without a `language` as `markdown-property-omitted`.
 
-When `meta` holds `title="..."` or `title='...'`, `CodeBlockElement`, `CodeBlockCodeMirrorElement` and `CodeBlockElementStatic` show that title as a filename header above the code, with the block's controls on the right. The fence ```` ```ts title="a.ts" ```` renders an `a.ts` header. A block without a title keeps its floating toolbar.
+When `meta` holds `title="..."` or `title='...'`, `CodeBlockElement`, `CodeBlockCodeMirrorElement` and `CodeBlockElementStatic` show that title as a filename header above the code, with the block's controls on the right. The fence ```` ```ts title="a.ts" ```` renders an `a.ts` header. In editable views, click the filename to rename or clear it, or click the add-filename button on an untitled block to add one while preserving other `meta` attributes such as `{3-5}`. Adding a filename to a block without a `language` sets `language` to `plaintext` so Markdown export keeps `meta`. A block without a title keeps its floating toolbar.
 
 Inside a code block no [input rule](/docs/plugin-input-rules#where-rules-run) runs, so `# `, `**x**`, `->` and URLs stay as typed. Neither Markdown nor an input rule converts pasted plain text.
 
@@ -563,6 +563,10 @@ editor.update.codeBlock.selectAll();
   named root that the editor or view running it does not edit.
 - `tab()` and `untab()` indent or outdent selected physical lines by two spaces.
 - `selectAll()` selects the containing code block.
+
+## Pro and Business
+
+Plate Pro ships [`@plate-pro/gitsync`](/docs/pro/slices/gitsync) for atomic Git and MDX pull-request sync that preserves code fences, languages, and `meta` strings, [`@plate-pro/mcp-apps`](/docs/pro/slices/mcp-apps) for a cross-origin sandbox proxy over HTML, SVG, and SEP-1865 MCP Apps widgets, and [`@plate-pro/docs-press`](/docs/pro/slices/docs-press) for `/llms.txt`, `.md`, and Typst or CSS `@page` PDF publishing of technical docs. Plate Business adds [`@plate-business/security-kernel`](/docs/business/security-kernel) for pre-merge Git/MDX security gates, MCP Apps CSP allowlists and tool-call firewalls, and wire-level redaction, verified in CI by [`plate verify`](/docs/business/verify). See [Pricing](/pricing).
 
 ## Verified behavior
 

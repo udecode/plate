@@ -52,12 +52,36 @@ const syntaxColors = syntaxHighlighting(
   ])
 );
 
-// Fences store catalog values such as `objectivec`, `docker`, or `wasm`, which
-// CodeMirror only knows by value, label, or alias.
+const toCodeMirrorSlug = (name: string, aliases: readonly string[]) => {
+  const lower = name.toLowerCase();
+
+  if (!lower.includes(' ')) return lower;
+
+  const singleWordAlias = aliases.find(
+    (alias) => alias.length > 0 && !/\s/.test(alias)
+  );
+
+  if (singleWordAlias) return singleWordAlias.toLowerCase();
+
+  return lower.replace(/[^a-z0-9+#.-]+/g, '-').replace(/^-|-$/g, '');
+};
+
+const codeMirrorLanguages = [
+  { label: 'Plain Text', value: 'plaintext' },
+  ...languages.map(({ alias, name }) => ({
+    aliases: alias,
+    label: name,
+    value: toCodeMirrorSlug(name, alias),
+  })),
+];
+
+// Fences store catalog values such as `objectivec`, `docker`, or `wasm`, and
+// space-free CodeMirror slugs such as `mariadb-sql`, which CodeMirror only
+// knows by value, label, or alias.
 const languageDescription = (name?: string) => {
   if (!name) return null;
 
-  const option = findCodeBlockLanguage(name);
+  const option = findCodeBlockLanguage(name, codeMirrorLanguages);
 
   for (const candidate of [
     name,
@@ -75,15 +99,6 @@ const languageDescription = (name?: string) => {
   return null;
 };
 
-const codeMirrorLanguages = [
-  { label: 'Plain Text', value: 'plaintext' },
-  ...languages.map(({ alias, name }) => ({
-    aliases: alias,
-    label: name,
-    value: name.toLowerCase(),
-  })),
-];
-
 /**
  * Normalize a typed fence language for CodeMirror, keeping languages that
  * CodeMirror parses separately (`tsx`, `jsx`, `sass`, `webassembly`) while
@@ -95,11 +110,19 @@ export function resolveCodeMirrorLanguage(raw: string) {
 
   if (!normalized) return undefined;
 
-  const matched = findCodeBlockLanguage(normalized, codeMirrorLanguages)?.value;
+  const matched = findCodeBlockLanguage(normalized, codeMirrorLanguages);
 
-  if (matched && (!matched.includes(' ') || normalized.includes(' '))) {
-    return matched;
+  if (
+    matched &&
+    codeMirrorLanguages.includes(matched) &&
+    matched.label.includes(' ') &&
+    !normalized.includes(' ') &&
+    matched.aliases?.some((alias) => alias.toLowerCase() === normalized)
+  ) {
+    return normalized;
   }
+
+  if (matched) return matched.value;
 
   return resolveCodeBlockLanguage(normalized);
 }
@@ -143,7 +166,7 @@ const codeMirrorBaseExtensions = [
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
       fontSize: '0.875rem',
       lineHeight: 'normal',
-      padding: '2rem 1rem 2rem 2rem',
+      padding: '2.25rem 1rem 1rem 1rem',
     },
     '[data-code-block-header] & .cm-content': { padding: '1rem' },
     '.cm-scroller': {
@@ -226,7 +249,7 @@ export function CodeBlockCodeMirrorElement({
         fallback: (children) => (
           <pre
             className={cn(
-              'p-8 pe-4 font-mono text-sm leading-[normal] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
+              'px-4 pt-9 pb-4 font-mono text-sm leading-[normal] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
               lineWrap
                 ? 'whitespace-pre-wrap wrap-break-word'
                 : 'overflow-x-auto'

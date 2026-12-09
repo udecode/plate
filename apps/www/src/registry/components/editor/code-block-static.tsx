@@ -48,7 +48,7 @@ export function CodeBlockElementStatic({
           showLanguageLabel &&
           languageLabel && (
             <div
-              className="absolute end-1 top-1 z-10 flex h-6 items-center px-2 text-xs text-muted-foreground select-none"
+              className="absolute end-2 top-1.5 z-10 flex h-6 items-center px-2 text-xs text-muted-foreground select-none"
               contentEditable={false}
             >
               {languageLabel}
@@ -59,7 +59,9 @@ export function CodeBlockElementStatic({
         <pre
           className={cn(
             'font-mono text-sm leading-[normal] [tab-size:2] print:break-inside-avoid',
-            title ? 'p-4' : 'p-8 pe-4',
+            title || !(showLanguageLabel && languageLabel)
+              ? 'p-4'
+              : 'px-4 pt-9 pb-4',
             lineWrap ? 'whitespace-pre-wrap wrap-break-word' : 'overflow-x-auto'
           )}
         >

@@ -7,6 +7,7 @@ import {
   Check,
   CheckIcon,
   CopyIcon,
+  FileTextIcon,
   TriangleAlertIcon,
   WrapTextIcon,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ import {
   getCodeBlockTitle,
   matchesCodeBlockLanguageQuery,
   resolveCodeBlockLanguage,
+  setCodeBlockTitle,
 } from '@/registry/components/editor/code-block-languages';
 import {
   Command,
@@ -137,6 +139,71 @@ function CodeBlockContainerBody({
     [addedOptions, languageOptions]
   );
   const title = getCodeBlockTitle(element.meta);
+  const [editingTitle, setEditingTitle] = React.useState(false);
+  const [titleDraft, setTitleDraft] = React.useState('');
+  const titleInputRef = React.useRef<HTMLInputElement>(null);
+  const titleTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const addTitleButtonRef = React.useRef<HTMLButtonElement>(null);
+  const skipTitleBlurRef = React.useRef(false);
+  const restoreTitleFocusRef = React.useRef(false);
+
+  if (!canEdit && editingTitle) {
+    setEditingTitle(false);
+  }
+
+  const isEditingTitle = canEdit && editingTitle;
+  const showHeader = Boolean(title) || isEditingTitle;
+
+  React.useEffect(() => {
+    if (isEditingTitle) {
+      titleInputRef.current?.focus();
+      titleInputRef.current?.select();
+      return;
+    }
+
+    if (restoreTitleFocusRef.current) {
+      restoreTitleFocusRef.current = false;
+      (titleTriggerRef.current ?? addTitleButtonRef.current)?.focus();
+    }
+  }, [isEditingTitle]);
+
+  const startEditingTitle = () => {
+    if (!canEdit) return;
+    skipTitleBlurRef.current = false;
+    restoreTitleFocusRef.current = false;
+    setTitleDraft(title ?? '');
+    setEditingTitle(true);
+  };
+
+  const cancelEditingTitle = () => {
+    skipTitleBlurRef.current = true;
+    restoreTitleFocusRef.current = true;
+    setEditingTitle(false);
+  };
+
+  const commitTitle = () => {
+    setEditingTitle(false);
+
+    const path = editor.read.nodes.path(element);
+
+    if (!path || !canEditCodeBlock(editor, element, path)) return;
+
+    const nextTitle = titleDraft.trim();
+
+    if (nextTitle === (title ?? '')) return;
+
+    const nextMeta = setCodeBlockTitle(element.meta, nextTitle);
+    const patch: { language?: string; meta: string | undefined } = {
+      meta: nextMeta,
+    };
+
+    if (nextMeta && !element.language) {
+      patch.language = 'plaintext';
+    }
+
+    editor.plugin(CodeBlockPlugin).update.set(patch, { at: path });
+  };
+
   const controls = (
     <>
       {addon?.toolbar}
@@ -154,6 +221,20 @@ function CodeBlockContainerBody({
             <BracesIcon className="!size-3.5 text-muted-foreground" />
           </Button>
         )}
+
+      {canEdit && !showHeader && (
+        <Button
+          ref={addTitleButtonRef}
+          size="icon"
+          variant="ghost"
+          className="size-6 text-muted-foreground"
+          aria-label="Add filename"
+          onClick={startEditingTitle}
+          title="Add filename"
+        >
+          <FileTextIcon className="!size-3.5" />
+        </Button>
+      )}
 
       {onLineWrapChange && (
         <CodeBlockWrapButton
@@ -185,33 +266,75 @@ function CodeBlockContainerBody({
     >
       <div
         className="group/code-block relative rounded-md bg-muted/50"
-        data-code-block-header={title ? '' : undefined}
+        data-code-block-header={showHeader ? '' : undefined}
       >
-        {title && (
-          <div
-            className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-1.5 select-none"
-            contentEditable={false}
-            data-slot="code-block-header"
-          >
-            <MiddleTruncate className="font-mono text-xs text-muted-foreground">
-              {title}
-            </MiddleTruncate>
-            <div className="flex shrink-0 items-center gap-0.5 print:hidden">
-              {controls}
-            </div>
-          </div>
-        )}
-
-        {addon?.wrapSource ? addon.wrapSource(children) : children}
-
-        {!title && (
-          <div
-            className="absolute end-1 top-1 z-10 flex items-center gap-0.5 select-none print:hidden"
-            contentEditable={false}
-          >
+        <div
+          className={cn(
+            'select-none',
+            showHeader
+              ? 'flex items-center justify-between gap-2 border-b border-border/60 px-4 py-1.5'
+              : 'absolute end-2 top-1.5 z-10 flex items-center gap-0.5 print:hidden'
+          )}
+          contentEditable={false}
+          data-slot={showHeader ? 'code-block-header' : undefined}
+        >
+          {isEditingTitle ? (
+            <input
+              ref={titleInputRef}
+              aria-label="Code block filename"
+              className="h-6 min-w-0 flex-1 rounded-sm bg-background/80 px-1.5 font-mono text-xs text-foreground ring-1 ring-ring/60 outline-none placeholder:text-muted-foreground/70"
+              data-slot="code-block-title-input"
+              placeholder="filename.ts"
+              type="text"
+              value={titleDraft}
+              onBlur={() => {
+                if (skipTitleBlurRef.current) {
+                  skipTitleBlurRef.current = false;
+                  return;
+                }
+                commitTitle();
+              }}
+              onChange={(event) => setTitleDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (isComposingKeyEvent(event)) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  skipTitleBlurRef.current = true;
+                  restoreTitleFocusRef.current = true;
+                  commitTitle();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelEditingTitle();
+                }
+              }}
+            />
+          ) : title ? (
+            canEdit ? (
+              <button
+                ref={titleTriggerRef}
+                aria-label={`Edit filename ${title}`}
+                className="-ms-1 flex min-w-0 cursor-text items-center rounded-sm px-1 text-left font-mono text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                data-slot="code-block-title"
+                title="Edit filename"
+                type="button"
+                onClick={startEditingTitle}
+              >
+                <MiddleTruncate className="block">{title}</MiddleTruncate>
+              </button>
+            ) : (
+              <MiddleTruncate className="font-mono text-xs text-muted-foreground">
+                {title}
+              </MiddleTruncate>
+            )
+          ) : null}
+          <div className="flex shrink-0 items-center gap-0.5 print:hidden">
             {controls}
           </div>
-        )}
+        </div>
+
+        {addon?.wrapSource ? addon.wrapSource(children) : children}
       </div>
     </EditorElement>
   );

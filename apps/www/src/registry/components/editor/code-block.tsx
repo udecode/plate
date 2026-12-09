@@ -29,7 +29,7 @@ export function CodeBlockElement({
     >
       <pre
         className={cn(
-          'p-8 pe-4 font-mono text-sm leading-[normal] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
+          'px-4 pt-9 pb-4 font-mono text-sm leading-[normal] [tab-size:2] group-data-[code-block-header]/code-block:p-4 print:break-inside-avoid',
           lineWrap ? 'whitespace-pre-wrap wrap-break-word' : 'overflow-x-auto'
         )}
         spellCheck={false}
