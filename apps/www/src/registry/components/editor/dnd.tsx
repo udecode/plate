@@ -2096,6 +2096,7 @@ const COLD_DND_WAKE_EVENTS = [
   'pointerover',
   'pointerdown',
   'dragenter',
+  'dragover',
 ] as const;
 
 const getOrCreateColdDndHub = (doc: Document): ColdDndDocumentHub => {
