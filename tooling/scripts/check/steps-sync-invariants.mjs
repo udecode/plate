@@ -69,6 +69,26 @@ export const steps = [
     key: [],
   },
   {
+    name: 'context-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:context-invariants',
+    light: 'pnpm check:context-invariants --light',
+    invariant:
+      '#2-cached cAST structural chunking (completeness, non-overlap, O(1) untouched-block reuse on live & lens views, maxDepth guard, native #22 anchors, Anthropic contentBlockLocation), Personalized PageRank differential oracle + monotonic 2-phase TokenEstimator packing under maxTokens, unified applyStructuralPatch & applyWorkspacePatch (#4 lens dryRun admission, zero existence oracle, #37 tightest & aggregate budgets, masked-edit non-staleness, zero cold handle wakes), and #14 causal-frontier named checkpoints (compact Frontiers, digest verification, strict causal-descendant selective-revert preserving concurrent peer edits, zero double-commit) hold.',
+    fix: 'Fix packages/plitejs/src/context/, packages/plitejs/src/workspace/{context,checkpoints}.ts, or packages/plitejs/src/core/text-quote-anchor.ts; debug with pnpm check:context-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/context-invariants.ts',
+      'packages/plitejs/src/context/',
+      'packages/platejs/src/context/',
+      'packages/plitejs/src/workspace/context.ts',
+      'packages/plitejs/src/workspace/checkpoints.ts',
+      'packages/plitejs/src/workspace/undo-host.ts',
+      'packages/plitejs/src/core/text-quote-anchor.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'spatial-invariants',
     cores: 2,
     private: true,

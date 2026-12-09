@@ -69,6 +69,7 @@ export type {
 export {
   captureTextQuoteAnchor,
   captureTextQuoteAnchorInNodes,
+  captureTextQuoteAnchorsInNodes,
   isRelativeAnchorOffset,
   isTextQuoteAnchor,
   relocateTextQuoteAnchor,

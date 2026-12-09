@@ -331,6 +331,40 @@ export {
 } from './transclusion';
 export { createWorkspaceUndoManager } from './undo-manager';
 export {
+  type CausalCheckpointOplog,
+  type CausalCheckpointOplogEntry,
+  type CheckpointRestoreMode,
+  type CreateCheckpointOptions,
+  createDocumentCheckpoints,
+  type CreateWorkspaceCheckpointOptions,
+  createWorkspaceCheckpoints,
+  type DocumentCheckpointReadResult,
+  type DocumentCheckpointRestoreResult,
+  type DocumentCheckpoints,
+  type DocumentCheckpointSeed,
+  type DocumentCheckpointsOptions,
+  type NamedCheckpoint,
+  type NamedCheckpointDocPointer,
+  type RestoreCheckpointOptions,
+  type WorkspaceCheckpointReadResult,
+  type WorkspaceCheckpointRestoreResult,
+  type WorkspaceCheckpoints,
+  type WorkspaceCheckpointsOptions,
+} from './checkpoints';
+export {
+  applyWorkspacePatch,
+  type PackWorkspaceContextOptions,
+  packWorkspaceContext,
+  type PackedWorkspaceContext,
+  type RankedWorkspaceDoc,
+  type RankWorkspaceGraphOptions,
+  rankWorkspaceGraph,
+  type WorkspaceDocPatch,
+  type WorkspaceStructuralPatchOptions,
+  type WorkspaceStructuralPatchResult,
+  type WorkspaceStructuralPatchSet,
+} from './context';
+export {
   formatDocUrl,
   isDocUrl,
   isValidDocId,

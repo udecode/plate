@@ -36,6 +36,7 @@ export {
   canonicalJsonString,
   captureTextQuoteAnchor,
   captureTextQuoteAnchorInNodes,
+  captureTextQuoteAnchorsInNodes,
   commitOrigin,
   compareFractionalKeys,
   compareRecordStamp,

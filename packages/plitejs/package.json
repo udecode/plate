@@ -62,6 +62,11 @@
       "import": "./dist/compiler/index.js",
       "default": "./dist/compiler/index.js"
     },
+    "./context": {
+      "types": "./dist/context/index.d.ts",
+      "import": "./dist/context/index.js",
+      "default": "./dist/context/index.js"
+    },
     "./diagnostics": {
       "types": "./dist/diagnostics/index.d.ts",
       "import": "./dist/diagnostics/index.js",
@@ -210,6 +215,7 @@
     "lint:fix": "node ../../tooling/scripts/plate-pkg.cjs p:lint:fix",
     "lint:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs authored",
     "lint:partition:calc": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs calc",
+    "lint:partition:context": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs context",
     "lint:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs core",
     "lint:partition:diagnostics": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs diagnostics",
     "lint:partition:diff": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs diff",
@@ -233,6 +239,7 @@
     "test:bun": "BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 bun test --timeout 30000 --preload ../../config/plite-source-test-setup.ts --path-ignore-patterns 'test/react/**' --path-ignore-patterns 'test/sync/cloudflare/**'",
     "test:partition:authored": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs authored",
     "test:partition:calc": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs calc",
+    "test:partition:context": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs context",
     "test:partition:core": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs core",
     "test:partition:diagnostics": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs diagnostics",
     "test:partition:diff": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs diff",

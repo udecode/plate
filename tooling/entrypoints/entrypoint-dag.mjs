@@ -264,6 +264,7 @@ export const entrypointDags = {
           [
             'authored',
             'comments',
+            'context',
             'core',
             'ink',
             'markdown',
@@ -424,6 +425,7 @@ export const entrypointDags = {
       template: headless(directory('template', [], [], { edgeSafe: true })),
       history: headless(directory('history', [], ['plitejs/history'])),
       calc: headless(directory('calc', [], ['plitejs/calc'])),
+      context: headless(directory('context', [], ['plitejs/context'])),
       diagnostics: headless(
         directory('diagnostics', [], ['plitejs/diagnostics'])
       ),
@@ -621,6 +623,7 @@ export const entrypointDags = {
       migrations: ['migrations'],
       proxies: [
         'calc',
+        'context',
         'diagnostics',
         'diff',
         'dom',
@@ -723,6 +726,7 @@ export const entrypointDags = {
       authored: headless(directory('authored', ['root', 'diff'])),
       calc: headless(directory('calc', [])),
       compiler: headless(directory('compiler', ['root'])),
+      context: headless(directory('context', ['root'])),
       diagnostics: headless(directory('diagnostics', ['root'])),
       diff: headless(
         directory('diff', ['root'], [], {
@@ -808,7 +812,13 @@ export const entrypointDags = {
       timeline: headless(directory('timeline', ['root'])),
       worker: headless(directory('worker', ['root', 'sync-wire'])),
       workspace: headless(
-        directory('workspace', ['root', 'sync-wire', 'diagnostics', 'search'])
+        directory('workspace', [
+          'root',
+          'sync-wire',
+          'diagnostics',
+          'search',
+          'context',
+        ])
       ),
       'workspace/blobs': headless(
         directory('workspace/blobs', [
@@ -840,6 +850,7 @@ export const entrypointDags = {
     taskPartitions: {
       authored: ['authored'],
       calc: ['calc'],
+      context: ['context'],
       core: ['compiler', 'internal', 'root'],
       diagnostics: ['diagnostics'],
       diff: ['diff'],

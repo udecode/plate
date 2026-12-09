@@ -30,6 +30,9 @@
       "path": "./calc.json"
     },
     {
+      "path": "./context.json"
+    },
+    {
       "path": "./core.json"
     },
     {

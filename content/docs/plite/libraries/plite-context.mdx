@@ -1,0 +1,127 @@
+---
+title: "Context"
+description: "Pack AST document chunks under token budgets, apply CAS-guarded structural patches, and manage named causal checkpoints."
+---
+
+`plitejs/context` provides model-agnostic structural AST chunking, token-budget context packing, and CAS-guarded structural patching over Plite editors, lens views, and detached documents. `plitejs/workspace` extends the same primitives across multi-document workspaces with Personalized PageRank ranking, atomic multi-document patches, and causal-frontier named checkpoints.
+
+## Install
+
+`plitejs/context` ships with `plitejs` and has no extra dependencies:
+
+```bash
+npm install plitejs
+```
+
+## Structural AST chunking
+
+Use `defineChunkIndex` to cache per-block hashes, heading metadata, and token counts inside a Plite `#2` incremental index, or call `chunkNodes` on a detached node array:
+
+```ts
+import { createEditor } from "plitejs";
+import { chunkNodes, defineChunkIndex, resolveCitationLocation } from "plitejs/context";
+
+const chunkIndex = defineChunkIndex({ maxChunkTokens: 400 });
+const editor = createEditor({ initialValue });
+
+const snapshot = editor.read.index(chunkIndex);
+const cited = resolveCitationLocation(snapshot, {
+  startBlockIndex: 0,
+  endBlockIndex: 1,
+});
+```
+
+- `defineChunkIndex` splits blocks across headings, merges contiguous sibling blocks up to `maxChunkTokens`, and attaches `ancestorBreadcrumb`, `contentHash`, `blockIds`, `contentBlockLocation`, and `#22` `TextQuoteAnchor` handles.
+- Each chunk receives a collision-free `chunkId` derived from its content hash, first block ID, and ordinal. Empty chunks carry `anchor: null` and `citable: false`.
+- `chunkNodes` enforces `maxDepth` (default `64`) iteratively and throws `ContextValidationError` on pathological nesting instead of overflowing the call stack.
+- Pass `renderBlock` and a custom `estimator` (such as `utf8ByteLength`) to chunk and measure custom block formatting while keeping structural boundaries.
+- Pass a `#4` `EditorLens` view to `editor.read.index(chunkIndex)` or `packDocumentContext` so hidden blocks and masked text stay excluded from chunks and hashes.
+- Use `relocateChunk` to relocate a chunk's `#22` anchor against a later document snapshot.
+
+## Token-budget context packing
+
+`packDocumentContext` packs chunks under a strict `maxTokens` ceiling in two phases: full chunks in rank order via monotonic binary search over independent additive costs, followed by greedy heading outlines when `outlineFallback` is enabled:
+
+```ts
+import { defaultTokenEstimator, packDocumentContext } from "plitejs/context";
+
+const packed = packDocumentContext(editor, {
+  estimator: defaultTokenEstimator,
+  maxTokens: 2048,
+  outlineFallback: true,
+});
+```
+
+- `packed.totalTokens <= maxTokens` always holds.
+- Pass `measureRendered` when framing wrappers make the final rendered string non-additive; the packer trims full chunks until the wrapped measurement fits.
+- `packed.chunks` re-indexes `contentBlockLocation` cleanly for the emitted payload so `resolveCitationLocation(packed, location)` maps provider citations back to exact `#22` anchors.
+
+## Structural patches and speculative staging
+
+`applyStructuralPatch` validates CAS preconditions (`expectedRootHash`, per-block `expectedHash`), enforces `#4` lens write admission via `branch.merge({ dryRun: true })`, checks `#37` `MutationBudget` ceilings, and applies atomically in one transaction:
+
+```ts
+import { applyStructuralPatch, hashBlock } from "plitejs/context";
+
+const target = editor.read.value().children[0];
+const patchSet = {
+  ops: [
+    {
+      expectedHash: hashBlock(target),
+      newText: "final",
+      oldText: "draft",
+      op: "replace_text",
+      target: { blockId: target.id, kind: "block" },
+    },
+  ],
+};
+
+const preview = applyStructuralPatch(editor, patchSet, {
+  budget: { maxOps: 20 },
+  dryRun: true,
+});
+
+if (preview.ok) {
+  const receipt = applyStructuralPatch(editor, patchSet, {
+    budget: { maxOps: 20 },
+  });
+}
+```
+
+- Supported operations: `replace_text`, `replace_block`, `insert_before`, `insert_after`, `delete_block`, and `set_props`.
+- Hidden and missing targets both return `target-not-found` with no existence oracle.
+- The effective budget is always the tightest bound between the caller's trusted `options.budget` and any `patchSet.budget`.
+- Use `createStructuralPatchSession` to stage a patch set on `#10` speculative lanes for live preview and review before calling `commit()` or `dispose()`. Staleness is evaluated against projected view hashes so masked edits behind a lens never trigger a staleness oracle.
+
+## Workspace packing, patches, and checkpoints
+
+`plitejs/workspace` composes `plitejs/context` across multi-document workspaces:
+
+```ts
+import {
+  applyWorkspacePatch,
+  createWorkspaceCheckpoints,
+  packWorkspaceContext,
+  rankWorkspaceGraph,
+} from "plitejs/workspace";
+
+const scores = rankWorkspaceGraph(workspace, {
+  damping: 0.85,
+  seeds: { [activeDocId]: 1 },
+});
+
+const context = await packWorkspaceContext(workspace, {
+  maxTokens: 4096,
+  seeds: { [activeDocId]: 1 },
+});
+
+const dryRun = await applyWorkspacePatch(workspace, workspacePatchSet, {
+  budget: { maxOps: 40 },
+  dryRun: true,
+});
+```
+
+- `rankWorkspaceGraph` runs deterministic Personalized PageRank over authorized `'embed'`, `'link'`, and `'relation'` edges with damping and dangling-node redistribution.
+- `packWorkspaceContext` reads lens-projected snapshots, checks the workspace grant generation before returning, and tags each chunk's `contentBlockLocation` with its emitted `documentIndex`.
+- `applyWorkspacePatch` dry-runs on cold handles without hydrating live handles or waking observers, enforces aggregate `#37` budgets across all touched documents, and merges atomically on commit.
+- `createDocumentCheckpoints` and `createWorkspaceCheckpoints` provide named checkpoints in two modes: O(1) immutable snapshot references with `read(id)` for live editors, or compact `#14` `LocalOplog` `Frontiers` records with `rewind` (exact rollback via `tx.changes.apply`), `selective-revert` (causal-descendant revert preserving concurrent edits), and optional `#7` `StorageAdapter` persistence.

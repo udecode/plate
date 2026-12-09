@@ -1730,6 +1730,79 @@ export const captureTextQuoteAnchorInNodes = (
 };
 
 /**
+ * Capture serializable `TextQuoteAnchor`s for multiple ranges against detached
+ * document nodes while building the underlying `#22` `RootTextStream` once.
+ */
+export const captureTextQuoteAnchorsInNodes = (
+  nodes: readonly Descendant[],
+  ranges: ReadonlyArray<Range | null | undefined>,
+  options?: CaptureTextQuoteInNodesOptions & Readonly<{ root?: NamedRootKey }>
+): ReadonlyArray<TextQuoteAnchor | null> => {
+  if (!Array.isArray(nodes) || !Array.isArray(ranges) || ranges.length === 0) {
+    return Object.freeze([]);
+  }
+
+  const explicitRoot = options?.root;
+
+  if (explicitRoot === (MAIN_ROOT_KEY as string)) {
+    return Object.freeze(ranges.map(() => null));
+  }
+
+  const targetNodes =
+    explicitRoot === undefined
+      ? nodes
+      : options?.roots && Object.hasOwn(options.roots, explicitRoot)
+        ? options.roots[explicitRoot]
+        : undefined;
+
+  if (!targetNodes) {
+    return Object.freeze(ranges.map(() => null));
+  }
+
+  const stream = buildRootTextStream(
+    targetNodes,
+    toStreamSchemaApi(options?.schema)
+  );
+
+  const results = new Array<TextQuoteAnchor | null>(ranges.length);
+
+  for (let i = 0; i < ranges.length; i += 1) {
+    const range = ranges[i];
+
+    if (!range || !RangeApi.isRange(range) || RangeApi.isCollapsed(range)) {
+      results[i] = null;
+      continue;
+    }
+
+    const anchorRoot = range.anchor.root;
+    const focusRoot = range.focus.root;
+
+    if (
+      (anchorRoot !== undefined &&
+        focusRoot !== undefined &&
+        anchorRoot !== focusRoot) ||
+      (explicitRoot !== undefined &&
+        ((anchorRoot !== undefined && anchorRoot !== explicitRoot) ||
+          (focusRoot !== undefined && focusRoot !== explicitRoot))) ||
+      (explicitRoot === undefined &&
+        (anchorRoot !== undefined || focusRoot !== undefined))
+    ) {
+      results[i] = null;
+      continue;
+    }
+
+    results[i] = captureTextQuoteAnchorInStream(
+      stream,
+      range,
+      explicitRoot,
+      options
+    );
+  }
+
+  return Object.freeze(results);
+};
+
+/**
  * Capture a serializable, edit- and round-trip-resilient `TextQuoteAnchor` for
  * `range` inside `editor`'s active view root. Returns `null` for collapsed,
  * cross-root, or hidden ranges. Positional `fill.*` IDs are omitted from hints.

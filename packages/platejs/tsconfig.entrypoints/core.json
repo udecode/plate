@@ -56,6 +56,7 @@
     "../src/template/**/*",
     "../src/history/**/*",
     "../src/calc/**/*",
+    "../src/context/**/*",
     "../src/diagnostics/**/*",
     "../src/outline/**/*",
     "../src/search/**/*",

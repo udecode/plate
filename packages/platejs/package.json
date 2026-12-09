@@ -158,6 +158,11 @@
       "import": "./dist/compiler/index.js",
       "default": "./dist/compiler/index.js"
     },
+    "./context": {
+      "types": "./dist/context/index.d.ts",
+      "import": "./dist/context/index.js",
+      "default": "./dist/context/index.js"
+    },
     "./database": {
       "types": "./dist/features/database/index.d.ts",
       "import": "./dist/features/database/index.js",

@@ -437,6 +437,7 @@ export const isAuthoredFormatOnlyPropertyWrite = (
 export {
   captureTextQuoteAnchor,
   captureTextQuoteAnchorInNodes,
+  captureTextQuoteAnchorsInNodes,
   ContentSlice,
   createEditor,
   createEditorView,

@@ -1,6 +1,7 @@
 import cloneDeep from 'lodash/cloneDeep.js';
 
 import { type AuthoredChange, AuthoredPlugin } from '../../authored';
+import { hashBlock } from '../../context';
 import {
   type Anchor,
   BaseParagraphPlugin,
@@ -1219,11 +1220,9 @@ const getBlockRevision = (
   if (typeof node.id === 'string' && node.id.length > 0) {
     const nativeRevision = editor.read.nodes.revision(node.id);
 
-    base =
-      nativeRevision ??
-      `node:${hashString(`${blockId}:${canonicalJson(node)}`)}`;
+    base = nativeRevision ?? `node:${blockId}:${hashBlock(node)}`;
   } else {
-    base = `node:${hashString(`${blockId}:${canonicalJson(node)}`)}`;
+    base = `node:${blockId}:${hashBlock(node)}`;
   }
 
   const projected = safeReadBlockData(editor, node, blocks);

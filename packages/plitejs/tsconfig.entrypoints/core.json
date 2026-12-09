@@ -14,6 +14,7 @@
   "exclude": [
     "../src/authored/**/*",
     "../src/calc/**/*",
+    "../src/context/**/*",
     "../src/diagnostics/**/*",
     "../src/diff/**/*",
     "../src/dom/**/*",

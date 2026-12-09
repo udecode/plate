@@ -44,6 +44,7 @@
         "../platejs/src/react/features/comments/index.ts"
       ],
       "platejs/compiler": ["../platejs/src/compiler/index.tsx"],
+      "platejs/context": ["../platejs/src/context/index.ts"],
       "platejs/database": ["../platejs/src/features/database/index.ts"],
       "platejs/database/automations": [
         "../platejs/src/features/database/automations/index.ts"
@@ -175,6 +176,7 @@
       "plitejs/authored": ["../plitejs/src/authored/index.ts"],
       "plitejs/calc": ["../plitejs/src/calc/index.ts"],
       "plitejs/compiler": ["../plitejs/src/compiler/index.ts"],
+      "plitejs/context": ["../plitejs/src/context/index.ts"],
       "plitejs/diagnostics": ["../plitejs/src/diagnostics/index.ts"],
       "plitejs/diff": ["../plitejs/src/diff/index.ts"],
       "plitejs/dom": ["../plitejs/src/dom/index.ts"],

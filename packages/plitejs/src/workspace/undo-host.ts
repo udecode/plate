@@ -61,6 +61,11 @@ export type WorkspaceUndoTrackPredicate = (
 
 export type WorkspaceUndoHost<TEditor extends EditorRuntimeCarrier = any> =
   Readonly<{
+    createDetachedEditor: (
+      docId: DocId,
+      initialValue: EditorDocumentValue
+    ) => TEditor;
+    getGrantGeneration: () => number;
     getHandleLens: (docId: DocId) => EditorLens | undefined;
     getIncarnation: (docId: DocId) => number;
     hasDoc: (docId: DocId) => boolean;

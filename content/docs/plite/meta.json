@@ -56,6 +56,7 @@
     "[DOM](/docs/plite/libraries/plite-dom)",
     "[History](/docs/plite/libraries/plite-history)",
     "[Authored Changes](/docs/plite/libraries/plite-authored)",
+    "[Context](/docs/plite/libraries/plite-context)",
     "[Diff](/docs/plite/libraries/plite-diff)",
     "[Pagination](/docs/plite/libraries/plite-pagination)",
     "[Sync](/docs/plite/libraries/plite-sync)",

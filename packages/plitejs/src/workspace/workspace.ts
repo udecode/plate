@@ -6323,6 +6323,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   });
 
   registerWorkspaceUndoHost(frozenWorkspace, {
+    createDetachedEditor: (docId, initialValue) =>
+      options.createEditor({
+        docId,
+        initialValue,
+        summary: handles.get(docId)?.summary ?? undefined,
+      }),
+    getGrantGeneration: () => latestGrantGeneration,
     getHandleLens: (docId) => handles.get(docId)?.lens,
     getIncarnation: (docId) => handles.get(docId)?.incarnation ?? 0,
     hasDoc: (docId) => {
