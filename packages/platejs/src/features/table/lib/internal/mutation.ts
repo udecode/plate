@@ -46,19 +46,62 @@ type RuntimeTableCellElement = Omit<TableCellElement, 'type'> & {
 type MutableCell = DeepMutable<RuntimeTableCellElement>;
 type MutableTable = DeepMutable<Element>;
 
-const cloneMutableDescendant = (node: Descendant): MutableDescendant =>
-  ElementApi.isElement(node) ? cloneMutableElement(node) : cloneDeep(node);
+const cloneJsonValue = <T>(value: T): T => {
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
 
-const cloneMutableElement = (element: Element): MutableElement => ({
-  ...cloneDeep(element),
-  children: element.children.map(cloneMutableDescendant),
-});
+    for (let i = 0; i < value.length; i += 1) {
+      out[i] = cloneJsonValue(value[i]);
+    }
+
+    return out as unknown as T;
+  }
+
+  const proto = Object.getPrototypeOf(value);
+
+  if (proto !== Object.prototype && proto !== null) {
+    return cloneDeep(value);
+  }
+
+  const out: Record<PropertyKey, unknown> =
+    proto === null ? Object.create(null) : {};
+  const record = value as Record<PropertyKey, unknown>;
+
+  for (const key in record) {
+    if (!Object.hasOwn(record, key)) continue;
+    const cloned = cloneJsonValue(record[key]);
+
+    if (key === '__proto__') {
+      Object.defineProperty(out, key, {
+        configurable: true,
+        enumerable: true,
+        value: cloned,
+        writable: true,
+      });
+    } else {
+      out[key] = cloned;
+    }
+  }
+
+  for (const sym of Object.getOwnPropertySymbols(record)) {
+    out[sym] = cloneJsonValue(record[sym]);
+  }
+
+  return out as T;
+};
+
+const cloneMutableDescendant = (node: Descendant): MutableDescendant =>
+  ElementApi.isElement(node) ? cloneMutableElement(node) : cloneJsonValue(node);
+
+const cloneMutableElement = (element: Element): MutableElement =>
+  cloneJsonValue(element) as MutableElement;
 
 const cloneMutableCell = (cell: RuntimeTableCellElement): MutableCell =>
-  cloneDeep(cell) as MutableCell;
+  cloneJsonValue(cell) as MutableCell;
 
 const cloneMutableTable = (table: Element): MutableTable =>
-  cloneDeep(table) as MutableTable;
+  cloneJsonValue(table) as MutableTable;
 
 const isMutableElement = (node: MutableDescendant): node is MutableElement =>
   ElementApi.isElement(node);
@@ -271,7 +314,7 @@ const freezePlan = (
   Object.freeze({
     kind: 'plan' as const,
     operations: Object.freeze(operations.map(freezeOperation)),
-    ...(selection ? { selection: deepFreeze(cloneDeep(selection)) } : {}),
+    ...(selection ? { selection: deepFreeze(cloneJsonValue(selection)) } : {}),
   });
 
 const missingAnchor = (target: TableTarget): TableMutationDiagnostic =>
@@ -1038,7 +1081,7 @@ const prepareTableRepair = (
         step.push({
           kind: 'insert-node',
           node: intent.createRow
-            ? cloneDeep(intent.createRow(row))
+            ? cloneJsonValue(intent.createRow(row))
             : {
                 children: [],
                 type: fallbackRowType ?? 'tableRow',
@@ -1174,7 +1217,7 @@ const prepareTableRepair = (
     if (step.length === 0) {
       return deepFreeze({
         kind: 'invalid-table' as const,
-        problems: cloneDeep(repairableProblems),
+        problems: cloneJsonValue(repairableProblems),
         reason: 'repair-stalled' as const,
       });
     }
@@ -1184,7 +1227,7 @@ const prepareTableRepair = (
     if (!next) {
       return deepFreeze({
         kind: 'invalid-table' as const,
-        problems: cloneDeep(repairableProblems),
+        problems: cloneJsonValue(repairableProblems),
         reason: 'repair-stalled' as const,
       });
     }
@@ -1196,7 +1239,9 @@ const prepareTableRepair = (
 
   return deepFreeze({
     kind: 'invalid-table' as const,
-    problems: cloneDeep(context.grid.problems.filter(isRepairableGridProblem)),
+    problems: cloneJsonValue(
+      context.grid.problems.filter(isRepairableGridProblem)
+    ),
     reason: 'repair-stalled' as const,
   });
 };
@@ -1330,7 +1375,7 @@ const applyOperations = (
     if (operation.kind === 'replace-children') {
       node.children = operation.children.map(cloneMutableDescendant);
     } else if (operation.kind === 'set-node') {
-      Object.assign(node, cloneDeep(operation.properties));
+      Object.assign(node, cloneJsonValue(operation.properties));
     } else if (operation.kind === 'unset-node') {
       for (const key of operation.keys) {
         delete node[key];

@@ -316,7 +316,7 @@ export const useTableControls = ({
       };
     },
     {
-      dependsOn: ['selection', 'structure'],
+      dependsOn: ['selection', 'structure', 'properties', 'authored'],
       equalityFn: (a, b) =>
         a.selectedCellKey === b.selectedCellKey &&
         a.hasMultiCellSelection === b.hasMultiCellSelection &&

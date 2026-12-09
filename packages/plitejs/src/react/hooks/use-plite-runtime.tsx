@@ -24,6 +24,7 @@ import {
   type Value,
   type ValueOf,
 } from '../..';
+import { getAuthoredViewCommit } from '../../core/authored-runtime';
 import { subscribePublishedCommits } from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { assertEditorNotDestroyed } from '../../core/editor-lifetime';
@@ -46,6 +47,7 @@ import { toPublicRoot } from '../../core/public-root';
 import {
   getActiveCaretRoot,
   getEditorReadDepth,
+  getLastCommit,
   hasEditorRuntimeRoot,
   hasEditorSurface,
   isInTransaction,
@@ -304,7 +306,16 @@ const withRootEditors = (
   >();
   const departed = new Map<string, WeakRef<ReactEditorType>>();
   let nextDepartedPruneSize = 64;
-  let lastSweepVersion = lookups.runtime.read.lastCommit()?.version;
+  const readLastCommitVersion = () => {
+    const target = lookups.runtime;
+
+    if (isDocumentView(target)) return undefined;
+    if (isEditorLensView(target)) return target.read.lastCommit()?.version;
+    const commit = getLastCommit(target);
+
+    return commit ? getAuthoredViewCommit(target, commit).version : undefined;
+  };
+  let lastSweepVersion = readLastCommitVersion();
   let sweptOnce = false;
 
   const pruneDeparted = () => {
@@ -325,7 +336,7 @@ const withRootEditors = (
   };
 
   const releaseDeparted = () => {
-    const version = lookups.runtime.read.lastCommit()?.version;
+    const version = readLastCommitVersion();
 
     if (departed.size > nextDepartedPruneSize) pruneDeparted();
 

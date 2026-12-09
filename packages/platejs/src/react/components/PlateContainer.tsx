@@ -6,6 +6,7 @@ import {
   getPlateRuntime,
 } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
+import { getPlateRuntimeOwner } from '../../internal/plugin/plateRuntime';
 import {
   NO_PLATE_MODEL_REVISION,
   PlateModelContext,
@@ -92,7 +93,9 @@ export const EditorContainer = ({
 
   const contextRevision = React.use(PlateModelRevisionContext);
   const needsOwnModelRevision =
-    model?.editor !== editor || contextRevision === NO_PLATE_MODEL_REVISION;
+    !model ||
+    getPlateRuntimeOwner(model.editor) !== getPlateRuntimeOwner(editor) ||
+    contextRevision === NO_PLATE_MODEL_REVISION;
 
   const scrollElementRef = useEditorScrollElementRef(editor, {
     fallback: true,

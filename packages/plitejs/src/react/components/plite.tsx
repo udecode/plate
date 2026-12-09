@@ -25,6 +25,7 @@ import {
   type ValueOf,
 } from '../..';
 import {
+  getAuthoredViewCommit,
   readAuthoredView,
   readAuthoredViewKey,
   requestAuthoredView,
@@ -33,13 +34,15 @@ import {
 import { isRootSelectionChanged } from '../../core/commit';
 import { isDocumentView } from '../../core/document-view-read';
 import { startOwnedEditor } from '../../core/editor-owner';
+import { getEditorRuntimeRoot } from '../../core/editor-runtime';
 import { composeLenses } from '../../core/lens';
-import { getEditorViewLens } from '../../core/lens-host';
+import { getEditorViewLens, isEditorLensView } from '../../core/lens-host';
 import { runEditorObserver } from '../../core/lifecycle-error';
 import {
   didCommitChangePersistedValue,
   flushEditorViewState,
   getCommitDocumentValue,
+  getLastCommit,
   getLastDeliveredCommitVersion,
   runWithObserverDrainGuard,
 } from '../../core/public-state';
@@ -81,7 +84,6 @@ import {
   getSnapshot as editorGetSnapshot,
   setEditorReadOnly,
   subscribeSharedEditorViewState,
-  toInternalRoot,
 } from '../editable/runtime-editor-api';
 import { getSchemaInvalidatedNodeKeys } from '../editable/schema-runtime-invalidation';
 import type {
@@ -128,6 +130,9 @@ import {
   usePliteViewSelectionPresence,
 } from '../view-selection-decoration';
 import { EditorAnnouncementLiveRegion } from './editor-announcement-live-region';
+
+const EMPTY_DECORATIONS: ReadonlyArray<DecorationSource<any, React.ReactNode>> =
+  Object.freeze([]);
 
 type PliteChangeCallbacks<E extends ReactEditorType<any, any>> = {
   onCommit?: (context: CommitContext<E>) => void;
@@ -323,7 +328,7 @@ const usePreparedEditorRootViewProps = <
 
   const owner = getEditorRuntimeOwner(editor);
   const defaults = useMemo(() => {
-    const initialRoot = editor.read((state) => state.view.root());
+    const initialRoot = getEditorRuntimeRoot(editor);
 
     return {
       authored: isDocumentView(editor) ? undefined : readAuthoredView(editor),
@@ -538,7 +543,7 @@ const useEditorRuntimeViewRender = <
   }, [getView, lens, lifetime, mountedIn, presentation, root]);
   const reactEditor = editor;
   const viewPresentation = getViewPresentation(reactEditor);
-  const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
+  const viewRoot = getEditorRuntimeRoot(reactEditor);
   const runtimeOwner = getEditorRuntimeOwner(reactEditor);
   const ownSlotInstance =
     contentRootInstance &&
@@ -646,15 +651,17 @@ const useEditorRuntimeViewRender = <
   const hasViewSelection = usePliteViewSelectionPresence(reactEditor);
   const viewSelectionDecoration = useMemo(
     () =>
-      createPliteViewSelectionDecorationSource(
-        reactEditor,
-        ownContentRootOwner
-      ),
-    [ownContentRootOwner, reactEditor]
+      hasViewSelection
+        ? createPliteViewSelectionDecorationSource(
+            reactEditor,
+            ownContentRootOwner
+          )
+        : null,
+    [hasViewSelection, ownContentRootOwner, reactEditor]
   );
   const allDecorations = useMemo(
     () =>
-      hasViewSelection
+      hasViewSelection && viewSelectionDecoration
         ? [
             ...(decorations ?? []),
             viewSelectionDecoration as unknown as DecorationSource<
@@ -662,7 +669,7 @@ const useEditorRuntimeViewRender = <
               React.ReactNode
             >,
           ]
-        : (decorations ?? []),
+        : (decorations ?? EMPTY_DECORATIONS),
     [decorations, hasViewSelection, viewSelectionDecoration]
   );
   const decorationManager = usePliteDecorationManager(
@@ -846,6 +853,14 @@ const FirstChildViewStart = <E extends ReactEditorType<any, any>>(
   return null;
 };
 
+const readFastLastCommit = (target: AnyEditor): EditorCommit | null => {
+  if (isDocumentView(target)) return null;
+  if (isEditorLensView(target)) return target.read.lastCommit();
+  const commit = getLastCommit(target);
+
+  return commit ? getAuthoredViewCommit(target, commit) : null;
+};
+
 const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
   editor,
   onChange,
@@ -861,13 +876,13 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
   const changeCallbacksCell = useCommittedChangeCallbackCell(changeCallbacks);
   const editorBaseline = useMemo(
     () => ({
-      commitVersion: editor.read.lastCommit()?.version ?? 0,
+      commitVersion: readFastLastCommit(editor)?.version ?? 0,
       snapshot: editorGetSnapshot(editor),
     }),
     [editor]
   );
   const [lastSnapshotRef] = useState(() => ({
-    current: editorGetSnapshot(editor),
+    current: editorBaseline.snapshot,
   }));
   const [lastVersionRef] = useState(() => ({
     current: editorBaseline.commitVersion,
@@ -992,7 +1007,7 @@ const usePliteChangeCallbacks = <E extends ReactEditorType<any, any>>({
         onChange(undefined, [], editor.read.view.root());
       }
     );
-    const latestCommit = editor.read.lastCommit();
+    const latestCommit = readFastLastCommit(editor);
 
     if (
       latestCommit &&

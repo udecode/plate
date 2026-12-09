@@ -124,6 +124,72 @@ const freezeMap = <K, V>(map: Map<K, V>): ReadonlyMap<K, V> => {
   return Object.freeze(view);
 };
 
+const createGridPathMap = (
+  anchorsByRow: ReadonlyArray<readonly TableGridAnchor[]>,
+  size: number
+): ReadonlyMap<string, TableGridAnchor> => {
+  const lookup = (pathStr: string): TableGridAnchor | undefined => {
+    if (typeof pathStr !== 'string') return undefined;
+    const comma = pathStr.indexOf(',');
+
+    if (comma <= 0 || comma >= pathStr.length - 1) return undefined;
+    const row = Number(pathStr.slice(0, comma));
+    const cellIndex = Number(pathStr.slice(comma + 1));
+
+    if (
+      !Number.isInteger(row) ||
+      !Number.isInteger(cellIndex) ||
+      row < 0 ||
+      cellIndex < 0 ||
+      `${row},${cellIndex}` !== pathStr
+    ) {
+      return undefined;
+    }
+
+    return anchorsByRow[row]?.[cellIndex];
+  };
+  const view: ReadonlyMap<string, TableGridAnchor> = {
+    [Symbol.iterator]: () => view.entries(),
+    *entries(): MapIterator<[string, TableGridAnchor]> {
+      for (let r = 0; r < anchorsByRow.length; r += 1) {
+        const rowAnchors = anchorsByRow[r];
+
+        for (let c = 0; c < rowAnchors.length; c += 1) {
+          yield [`${r},${c}`, rowAnchors[c]];
+        }
+      }
+    },
+    forEach(callback, thisArg) {
+      for (const [k, v] of view.entries()) {
+        callback.call(thisArg, v, k, view);
+      }
+    },
+    get: lookup,
+    has: (key) => lookup(key) !== undefined,
+    *keys(): MapIterator<string> {
+      for (let r = 0; r < anchorsByRow.length; r += 1) {
+        const rowAnchors = anchorsByRow[r];
+
+        for (let c = 0; c < rowAnchors.length; c += 1) {
+          yield `${r},${c}`;
+        }
+      }
+    },
+    get size() {
+      return size;
+    },
+    *values(): MapIterator<TableGridAnchor> {
+      for (const rowAnchors of anchorsByRow) {
+        for (const anchor of rowAnchors) {
+          yield anchor;
+        }
+      }
+    },
+  };
+
+  return IS_PRODUCTION ? view : Object.freeze(view);
+};
+
 const buildTableGrid = (
   table: Element,
   getKey?: (cell: TableCellElement, path: Path) => string
@@ -143,8 +209,9 @@ const buildTableGrid = (
 
   const anchors: TableGridAnchor[] = [];
   const byCell = new Map<TableCellElement, TableGridAnchor>();
-  const byKey = new Map<string, TableGridAnchor>();
-  const byPath = new Map<string, TableGridAnchor>();
+  let customByKey: Map<string, TableGridAnchor> | null = getKey
+    ? new Map<string, TableGridAnchor>()
+    : null;
   const problems: TableGridProblem[] = [];
   let width = 0;
 
@@ -201,15 +268,13 @@ const buildTableGrid = (
         );
       }
 
-      const pathStr = `${row},${cellIndex}`;
-      const key =
-        getKey?.(cell, cellPath) ??
-        (
-          cell as TableCellElement & {
-            [TABLE_CELL_OPERATION_KEY]?: string;
-          }
-        )[TABLE_CELL_OPERATION_KEY] ??
-        pathStr;
+      const opKey = (
+        cell as TableCellElement & {
+          [TABLE_CELL_OPERATION_KEY]?: string;
+        }
+      )[TABLE_CELL_OPERATION_KEY];
+      const explicitKey = getKey?.(cell, cellPath) ?? opKey;
+      const key = explicitKey ?? `${row},${cellIndex}`;
       const anchor: TableGridAnchor = {
         cell,
         cellIndex,
@@ -225,8 +290,15 @@ const buildTableGrid = (
       anchors.push(anchor);
       rowAnchors.push(anchor);
       byCell.set(cell, anchor);
-      byPath.set(pathStr, anchor);
-      byKey.set(key, anchor);
+      if (explicitKey !== undefined && customByKey === null) {
+        customByKey = new Map<string, TableGridAnchor>();
+        for (let i = 0; i < anchors.length - 1; i += 1) {
+          customByKey.set(anchors[i].key, anchors[i]);
+        }
+      }
+      if (customByKey !== null) {
+        customByKey.set(key, anchor);
+      }
 
       if (rowSpan === 1 && colSpan === 1) {
         rowSlots[col] = anchor;
@@ -289,6 +361,13 @@ const buildTableGrid = (
     }
   }
 
+  const byPath = createGridPathMap(anchorsByRow, anchors.length);
+  const byKey = customByKey
+    ? IS_PRODUCTION
+      ? customByKey
+      : freezeMap(customByKey)
+    : byPath;
+
   const grid: TableGrid = IS_PRODUCTION
     ? {
         anchors,
@@ -308,8 +387,8 @@ const buildTableGrid = (
           anchorsByRow.map((row) => Object.freeze(row))
         ),
         byCell: freezeMap(byCell),
-        byKey: freezeMap(byKey),
-        byPath: freezeMap(byPath),
+        byKey,
+        byPath,
         hasSpans,
         height,
         problems: Object.freeze(problems),

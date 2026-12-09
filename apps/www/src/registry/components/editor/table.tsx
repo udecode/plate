@@ -950,7 +950,13 @@ function TableControls({
   const lockState = useEditorSelector(
     (innerEditor) => readTableLockState(innerEditor, element),
     {
-      dependsOn: ['document', 'selection'],
+      dependsOn: [
+        'structure',
+        'properties',
+        'selection',
+        'authored',
+        'readOnly',
+      ],
       equalityFn: tableLockStateEqual,
     }
   );
@@ -1243,228 +1249,274 @@ function TableControls({
                 editor.api.dom.focus();
               }}
             >
-              <DropdownMenuItem
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-
-                  if (colIndex === null) return;
-                  editor
-                    .plugin(TablePlugin)
-                    .update.select({ at: element, colIndex });
-                }}
-              >
-                <Columns3Icon />
-                Select column
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!columnMenu?.canInsertBefore}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-
-                  if (colIndex === null) return;
-                  const at = controls.getColumnInsertTarget(colIndex, true);
-
-                  if (at) {
-                    editor
-                      .plugin(TablePlugin)
-                      .update.insertColumn({ at, before: true });
-                  }
-                }}
-              >
-                <BetweenVerticalStartIcon />
-                Insert column before
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!columnMenu?.canInsertAfter}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-
-                  if (colIndex === null) return;
-                  const at = controls.getColumnInsertTarget(colIndex, false);
-
-                  if (at) {
-                    editor.plugin(TablePlugin).update.insertColumn({ at });
-                  }
-                }}
-              >
-                <BetweenVerticalEndIcon />
-                Insert column after
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!columnMenu?.canDuplicate}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-
-                  if (colIndex === null) return;
-                  const at = controls.getColumnDeleteTarget(colIndex);
-
-                  if (at) {
-                    editor.plugin(TablePlugin).update.duplicateColumn({ at });
-                  }
-                }}
-              >
-                <CopyIcon />
-                Duplicate column
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                disabled={!columnMenu?.[menuLeft]}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-
-                  if (colIndex === null) return;
-                  editor.plugin(TablePlugin).update.moveColumn({
-                    at: element,
-                    from: colIndex,
-                    to: menuLeft,
-                  });
-                }}
-              >
-                <ArrowLeft />
-                Move column left
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!columnMenu?.[menuRight]}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-
-                  if (colIndex === null) return;
-                  editor.plugin(TablePlugin).update.moveColumn({
-                    at: element,
-                    from: colIndex,
-                    to: menuRight,
-                  });
-                }}
-              >
-                <ArrowRight />
-                Move column right
-              </DropdownMenuItem>
-              {dataTools.sort && (
+              {columnMenu !== null && (
                 <>
-                  <DropdownMenuSeparator />
-                  {(['asc', 'desc'] as const).map((direction) => (
-                    <DropdownMenuItem
-                      key={direction}
-                      disabled={!columnMenu?.canSort}
-                      finalFocus={() => editor.api.dom.focus()}
-                      onSelect={() => {
-                        if (!columnMenu) return;
-                        const colIndex = controls.resolveAxisIndex(
-                          'column',
-                          columnMenu.anchor,
-                          columnMenu.colIndex
-                        );
-
-                        if (colIndex === null) return;
-                        editor.plugin(TablePlugin).update.sortColumn({
-                          at: element,
-                          colIndex,
-                          direction,
-                        });
-                      }}
-                    >
-                      {direction === 'asc' ? (
-                        <ArrowDownAZIcon />
-                      ) : (
-                        <ArrowDownZAIcon />
-                      )}
-                      {direction === 'asc' ? 'Sort A → Z' : 'Sort Z → A'}
-                    </DropdownMenuItem>
-                  ))}
-                </>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuCheckboxItem
-                checked={columnMenu?.isHeader === true}
-                disabled={!columnMenu?.canHeader}
-                onCheckedChange={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-
-                  if (colIndex === null) return;
-                  editor.plugin(TablePlugin).update.toggleHeader({
-                    at: element,
-                    colIndex,
-                    scope: 'column',
-                  });
-                }}
-              >
-                <TableIcon />
-                Header column
-              </DropdownMenuCheckboxItem>
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger disabled={!columnMenu?.canColor}>
-                  <PaintBucketIcon />
-                  Background color
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <ToolbarMenuGroup label="Colors">
-                    <ColorDropdownMenuItems
-                      className="px-2"
-                      colors={DEFAULT_BACKGROUND_COLORS}
-                      updateColor={(color) => {
-                        if (!columnMenu) return;
-                        const colIndex = controls.resolveAxisIndex(
-                          'column',
-                          columnMenu.anchor,
-                          columnMenu.colIndex
-                        );
-                        const at =
-                          colIndex === null
-                            ? null
-                            : columnSelectionFor(colIndex);
-
-                        if (at) {
-                          editor
-                            .plugin(TablePlugin)
-                            .update.setCellBackground({ at, color });
-                        }
-                        controls.setMenuOpen(false);
-                        setColumnMenu(null);
-                      }}
-                    />
-                  </ToolbarMenuGroup>
                   <DropdownMenuItem
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+
+                      if (colIndex === null) return;
+                      editor
+                        .plugin(TablePlugin)
+                        .update.select({ at: element, colIndex });
+                    }}
+                  >
+                    <Columns3Icon />
+                    Select column
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.canInsertBefore}
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+
+                      if (colIndex === null) return;
+                      const at = controls.getColumnInsertTarget(colIndex, true);
+
+                      if (at) {
+                        editor
+                          .plugin(TablePlugin)
+                          .update.insertColumn({ at, before: true });
+                      }
+                    }}
+                  >
+                    <BetweenVerticalStartIcon />
+                    Insert column before
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.canInsertAfter}
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+
+                      if (colIndex === null) return;
+                      const at = controls.getColumnInsertTarget(
+                        colIndex,
+                        false
+                      );
+
+                      if (at) {
+                        editor.plugin(TablePlugin).update.insertColumn({ at });
+                      }
+                    }}
+                  >
+                    <BetweenVerticalEndIcon />
+                    Insert column after
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.canDuplicate}
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+
+                      if (colIndex === null) return;
+                      const at = controls.getColumnDeleteTarget(colIndex);
+
+                      if (at) {
+                        editor
+                          .plugin(TablePlugin)
+                          .update.duplicateColumn({ at });
+                      }
+                    }}
+                  >
+                    <CopyIcon />
+                    Duplicate column
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.[menuLeft]}
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+
+                      if (colIndex === null) return;
+                      editor.plugin(TablePlugin).update.moveColumn({
+                        at: element,
+                        from: colIndex,
+                        to: menuLeft,
+                      });
+                    }}
+                  >
+                    <ArrowLeft />
+                    Move column left
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.[menuRight]}
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+
+                      if (colIndex === null) return;
+                      editor.plugin(TablePlugin).update.moveColumn({
+                        at: element,
+                        from: colIndex,
+                        to: menuRight,
+                      });
+                    }}
+                  >
+                    <ArrowRight />
+                    Move column right
+                  </DropdownMenuItem>
+                  {dataTools.sort && (
+                    <>
+                      <DropdownMenuSeparator />
+                      {(['asc', 'desc'] as const).map((direction) => (
+                        <DropdownMenuItem
+                          key={direction}
+                          disabled={!columnMenu?.canSort}
+                          finalFocus={() => editor.api.dom.focus()}
+                          onSelect={() => {
+                            if (!columnMenu) return;
+                            const colIndex = controls.resolveAxisIndex(
+                              'column',
+                              columnMenu.anchor,
+                              columnMenu.colIndex
+                            );
+
+                            if (colIndex === null) return;
+                            editor.plugin(TablePlugin).update.sortColumn({
+                              at: element,
+                              colIndex,
+                              direction,
+                            });
+                          }}
+                        >
+                          {direction === 'asc' ? (
+                            <ArrowDownAZIcon />
+                          ) : (
+                            <ArrowDownZAIcon />
+                          )}
+                          {direction === 'asc' ? 'Sort A → Z' : 'Sort Z → A'}
+                        </DropdownMenuItem>
+                      ))}
+                    </>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem
+                    checked={columnMenu.isHeader}
+                    disabled={!columnMenu.canHeader}
+                    onCheckedChange={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
+
+                      if (colIndex === null) return;
+                      editor.plugin(TablePlugin).update.toggleHeader({
+                        at: element,
+                        colIndex,
+                        scope: 'column',
+                      });
+                    }}
+                  >
+                    <TableIcon />
+                    Header column
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuSub>
+                    <DropdownMenuSubTrigger disabled={!columnMenu?.canColor}>
+                      <PaintBucketIcon />
+                      Background color
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent>
+                      <ToolbarMenuGroup label="Colors">
+                        <ColorDropdownMenuItems
+                          className="px-2"
+                          colors={DEFAULT_BACKGROUND_COLORS}
+                          updateColor={(color) => {
+                            if (!columnMenu) return;
+                            const colIndex = controls.resolveAxisIndex(
+                              'column',
+                              columnMenu.anchor,
+                              columnMenu.colIndex
+                            );
+                            const at =
+                              colIndex === null
+                                ? null
+                                : columnSelectionFor(colIndex);
+
+                            if (at) {
+                              editor
+                                .plugin(TablePlugin)
+                                .update.setCellBackground({ at, color });
+                            }
+                            controls.setMenuOpen(false);
+                            setColumnMenu(null);
+                          }}
+                        />
+                      </ToolbarMenuGroup>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          if (!columnMenu) return;
+                          const colIndex = controls.resolveAxisIndex(
+                            'column',
+                            columnMenu.anchor,
+                            columnMenu.colIndex
+                          );
+                          const at =
+                            colIndex === null
+                              ? null
+                              : columnSelectionFor(colIndex);
+
+                          if (at) {
+                            editor
+                              .plugin(TablePlugin)
+                              .update.setCellBackground({ at, color: null });
+                          }
+                        }}
+                      >
+                        <EraserIcon />
+                        Clear
+                      </DropdownMenuItem>
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.canDistribute}
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      editor
+                        .plugin(TablePlugin)
+                        .update.distributeColumns({ at: element, width: null });
+                    }}
+                  >
+                    <Columns3Icon />
+                    Distribute columns
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.canClear}
+                    finalFocus={() => editor.api.dom.focus()}
                     onSelect={() => {
                       if (!columnMenu) return;
                       const colIndex = controls.resolveAxisIndex(
@@ -1476,73 +1528,38 @@ function TableControls({
                         colIndex === null ? null : columnSelectionFor(colIndex);
 
                       if (at) {
-                        editor
-                          .plugin(TablePlugin)
-                          .update.setCellBackground({ at, color: null });
+                        editor.plugin(TablePlugin).update.clearCells({ at });
                       }
                     }}
                   >
                     <EraserIcon />
-                    Clear
+                    Clear contents
                   </DropdownMenuItem>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
-              <DropdownMenuItem
-                disabled={!columnMenu?.canDistribute}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  editor
-                    .plugin(TablePlugin)
-                    .update.distributeColumns({ at: element, width: null });
-                }}
-              >
-                <Columns3Icon />
-                Distribute columns
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!columnMenu?.canClear}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
-                  const at =
-                    colIndex === null ? null : columnSelectionFor(colIndex);
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!columnMenu?.canDelete}
+                    finalFocus={() => editor.api.dom.focus()}
+                    onSelect={() => {
+                      if (!columnMenu) return;
+                      const colIndex = controls.resolveAxisIndex(
+                        'column',
+                        columnMenu.anchor,
+                        columnMenu.colIndex
+                      );
 
-                  if (at) {
-                    editor.plugin(TablePlugin).update.clearCells({ at });
-                  }
-                }}
-              >
-                <EraserIcon />
-                Clear contents
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                disabled={!columnMenu?.canDelete}
-                finalFocus={() => editor.api.dom.focus()}
-                onSelect={() => {
-                  if (!columnMenu) return;
-                  const colIndex = controls.resolveAxisIndex(
-                    'column',
-                    columnMenu.anchor,
-                    columnMenu.colIndex
-                  );
+                      if (colIndex === null) return;
+                      const at = controls.getColumnDeleteTarget(colIndex);
 
-                  if (colIndex === null) return;
-                  const at = controls.getColumnDeleteTarget(colIndex);
-
-                  if (at) {
-                    editor.plugin(TablePlugin).update.removeColumn({ at });
-                  }
-                }}
-              >
-                <Trash2Icon />
-                Delete column
-              </DropdownMenuItem>
+                      if (at) {
+                        editor.plugin(TablePlugin).update.removeColumn({ at });
+                      }
+                    }}
+                  >
+                    <Trash2Icon />
+                    Delete column
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -2114,22 +2131,52 @@ function TableFloatingToolbarContent({
   const lockState = useEditorSelector(
     (innerEditor) => readTableLockState(innerEditor, element),
     {
-      dependsOn: ['structure', 'properties', 'selection'],
+      dependsOn: [
+        'structure',
+        'properties',
+        'selection',
+        'authored',
+        'readOnly',
+      ],
       equalityFn: tableLockStateEqual,
     }
   );
   const canMergeSelection = useEditorSelector(
     (innerEditor) => innerEditor.plugin(TablePlugin).read.canMerge(),
-    { dependsOn: ['structure', 'selection'] }
+    {
+      dependsOn: [
+        'structure',
+        'properties',
+        'selection',
+        'authored',
+        'readOnly',
+      ],
+    }
   );
   const canUnmergeSelection = useEditorSelector(
     (innerEditor) => innerEditor.plugin(TablePlugin).read.canSplit(),
-    { dependsOn: ['structure', 'selection'] }
+    {
+      dependsOn: [
+        'structure',
+        'properties',
+        'selection',
+        'authored',
+        'readOnly',
+      ],
+    }
   );
   const canSubdivideSelection = useEditorSelector(
     (innerEditor) =>
       innerEditor.plugin(TablePlugin).read.canSplit({ columns: 2 }),
-    { dependsOn: ['structure', 'selection'] }
+    {
+      dependsOn: [
+        'structure',
+        'properties',
+        'selection',
+        'authored',
+        'readOnly',
+      ],
+    }
   );
   const canMerge =
     !singleCell && canMergeSelection && !lockState.selectionContentLocked;
@@ -3898,7 +3945,7 @@ function ActivePassiveTableControls({
 
       return ElementApi.isElement(rowNode) ? innerEditor.key(rowNode) : null;
     },
-    { dependsOn: ['selection', 'structure'] }
+    { dependsOn: ['selection', 'structure', 'properties', 'authored'] }
   );
 
   React.useEffect(() => {
@@ -4333,23 +4380,13 @@ const hasAnyTableNode = (editor: ReturnType<typeof useEditor>): boolean => {
   const tableType = editor.plugin(TablePlugin).schema?.type;
 
   if (!tableType) return false;
-  const value = editor.read.value();
 
-  if (hasTableInNodes(value.children, tableType)) return true;
-  if (value.roots) {
-    for (const rootNodes of Object.values(value.roots)) {
-      if (Array.isArray(rootNodes) && hasTableInNodes(rootNodes, tableType)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+  return hasTableInNodes(editor.read.children(), tableType);
 };
 
 export function TableActiveOverlay() {
   const hasTables = useEditorSelector(hasAnyTableNode, {
-    dependsOn: 'structure',
+    dependsOn: ['structure', 'authored'],
   });
 
   if (!hasTables) return null;

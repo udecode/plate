@@ -2181,56 +2181,61 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     return state;
   };
 
-  const initialSnapshot = editorGetSnapshot(runtimeEditor);
-  let initialInputs: readonly SnapshotInputEntry[] | undefined;
+  let lastEditorVersion = -1;
+  let lastEditorChildren: ReturnType<typeof rootNodesOf> | null = null;
 
-  sourceStates = initialSources.map((source) =>
-    createState(
-      source,
-      initialSnapshot,
-      source.observe
-        ? undefined
-        : (initialInputs ??= getInputEntries(initialSnapshot))
-    )
-  );
-  let lastEditorVersion = initialSnapshot.version;
-  let lastEditorChildren = rootNodesOf(initialSnapshot, 'children');
-  const initialMergedBuckets = new Map<NodeKey, DecorationSlice[]>();
+  if (initialSources.length > 0) {
+    const initialSnapshot = editorGetSnapshot(runtimeEditor);
+    let initialInputs: readonly SnapshotInputEntry[] | undefined;
 
-  for (const state of sourceStates) {
-    for (const [nodeKey, bucket] of state.snapshot.marks.bucketsByOutputKey) {
-      const merged = initialMergedBuckets.get(nodeKey) ?? [];
-
-      merged.push(...bucket);
-      initialMergedBuckets.set(nodeKey, merged);
-    }
-  }
-  for (const [nodeKey, bucket] of initialMergedBuckets) {
-    mergedByNodeKey.set(nodeKey, Object.freeze(bucket));
-  }
-  const initialNodeDecorationKeys = new Set<NodeKey>();
-
-  for (const state of sourceStates) {
-    if (!state.snapshot.nodeDecorations) continue;
-    for (const nodeKey of state.snapshot.nodeDecorations.store.bucketsByOutputKey.keys()) {
-      initialNodeDecorationKeys.add(nodeKey);
-    }
-  }
-  if (initialNodeDecorationKeys.size > 0) {
-    publishMergedNodeDecorations(initialNodeDecorationKeys);
-  }
-  if (sourceStates.some((state) => state.snapshot.structural !== null)) {
-    ensureStructuralEngine().recompute(
-      sourceStates.map((state) => state.snapshot.structural),
-      initialSnapshot,
-      readerPublicRoot
+    sourceStates = initialSources.map((source) =>
+      createState(
+        source,
+        initialSnapshot,
+        source.observe
+          ? undefined
+          : (initialInputs ??= getInputEntries(initialSnapshot))
+      )
     );
-  }
-  if (
-    initialMergedBuckets.size > 0 ||
-    getArbitratedStructural().hasAnyStructural
-  ) {
-    version += 1;
+    lastEditorVersion = initialSnapshot.version;
+    lastEditorChildren = rootNodesOf(initialSnapshot, 'children');
+    const initialMergedBuckets = new Map<NodeKey, DecorationSlice[]>();
+
+    for (const state of sourceStates) {
+      for (const [nodeKey, bucket] of state.snapshot.marks.bucketsByOutputKey) {
+        const merged = initialMergedBuckets.get(nodeKey) ?? [];
+
+        merged.push(...bucket);
+        initialMergedBuckets.set(nodeKey, merged);
+      }
+    }
+    for (const [nodeKey, bucket] of initialMergedBuckets) {
+      mergedByNodeKey.set(nodeKey, Object.freeze(bucket));
+    }
+    const initialNodeDecorationKeys = new Set<NodeKey>();
+
+    for (const state of sourceStates) {
+      if (!state.snapshot.nodeDecorations) continue;
+      for (const nodeKey of state.snapshot.nodeDecorations.store.bucketsByOutputKey.keys()) {
+        initialNodeDecorationKeys.add(nodeKey);
+      }
+    }
+    if (initialNodeDecorationKeys.size > 0) {
+      publishMergedNodeDecorations(initialNodeDecorationKeys);
+    }
+    if (sourceStates.some((state) => state.snapshot.structural !== null)) {
+      ensureStructuralEngine().recompute(
+        sourceStates.map((state) => state.snapshot.structural),
+        initialSnapshot,
+        readerPublicRoot
+      );
+    }
+    if (
+      initialMergedBuckets.size > 0 ||
+      getArbitratedStructural().hasAnyStructural
+    ) {
+      version += 1;
+    }
   }
 
   const collectSourceBucketKeys = (
@@ -2261,6 +2266,11 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     }
 
     const snapshot = editorGetSnapshot(runtimeEditor);
+
+    if (lastEditorVersion === -1) {
+      lastEditorVersion = snapshot.version;
+      lastEditorChildren = rootNodesOf(snapshot, 'children');
+    }
     let fullInputs: readonly SnapshotInputEntry[] | undefined;
     const previousStates = new Map(
       sourceStates.map((state) => [state.definition.id, state])

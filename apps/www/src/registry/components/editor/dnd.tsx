@@ -2175,7 +2175,7 @@ type InitialDndWakeState = Readonly<{
 }>;
 
 const shouldDndOverlayStartActive = (editor: Editor): boolean => {
-  const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+  const win = globalThis.window;
 
   if (win && decodeBlockHash(win.location.hash)) return true;
   if (editor.read.selection() !== null) return true;

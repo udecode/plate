@@ -1294,8 +1294,24 @@ const getSegmentRelocations = (segment: MappingSegment) => {
 
     return { inside, straddling };
   };
+  const emptyRelocations = () => {
+    relocations = Object.freeze([]);
+    SEGMENT_RELOCATIONS.set(segment, relocations);
+    return relocations;
+  };
   const beforeTouching = touching(segment.before, beforeRanges);
+
+  if (
+    beforeTouching.inside.size === 0 &&
+    beforeTouching.straddling.size === 0
+  ) {
+    return emptyRelocations();
+  }
   const afterTouching = touching(segment.after, afterRanges);
+
+  if (afterTouching.inside.size === 0 && afterTouching.straddling.size === 0) {
+    return emptyRelocations();
+  }
   const lengthsOf = (found: ReturnType<typeof touching>) =>
     new Set(
       [...found.inside.values(), ...found.straddling.values()].map(
@@ -1307,7 +1323,11 @@ const getSegmentRelocations = (segment: MappingSegment) => {
     found: ReturnType<typeof touching>,
     otherLengths: ReadonlySet<number>
   ) => {
-    const candidates: RelocationCandidate[] = [...found.inside.values()];
+    const candidates: RelocationCandidate[] = [];
+
+    for (const entry of found.inside.values()) {
+      if (otherLengths.has(entry.length)) candidates.push(entry);
+    }
 
     for (const straddler of found.straddling.values()) {
       if (!otherLengths.has(straddler.length)) continue;
@@ -1320,15 +1340,30 @@ const getSegmentRelocations = (segment: MappingSegment) => {
 
     return candidates;
   };
+  const beforeCandidates = contained(
+    segment.before,
+    beforeTouching,
+    lengthsOf(afterTouching)
+  );
+
+  if (beforeCandidates.length === 0) {
+    return emptyRelocations();
+  }
+  const afterCandidates = contained(
+    segment.after,
+    afterTouching,
+    lengthsOf(beforeTouching)
+  );
+
+  if (afterCandidates.length === 0) {
+    return emptyRelocations();
+  }
   const fingerprints = new WeakMap<object, StructuralFingerprint>();
   const beforeBuckets = groupRelocationCandidates(
-    contained(segment.before, beforeTouching, lengthsOf(afterTouching)),
+    beforeCandidates,
     fingerprints
   );
-  const afterBuckets = groupRelocationCandidates(
-    contained(segment.after, afterTouching, lengthsOf(beforeTouching)),
-    fingerprints
-  );
+  const afterBuckets = groupRelocationCandidates(afterCandidates, fingerprints);
   const candidates: Array<{ path: Path; targetPath: Path }> = [];
 
   for (const [key, sourceGroups] of beforeBuckets) {
