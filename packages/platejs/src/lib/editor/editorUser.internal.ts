@@ -66,7 +66,7 @@ export const readEditorAuthor = (editor: RuntimeAnyEditor): string => {
   if (userId !== LOCAL_USER_ID) return userId;
   if (
     !warnedEditors.has(owner) &&
-    'sync' in ((owner as { api?: Record<string, unknown> }).api ?? {})
+    (owner as { api?: { sync?: unknown } }).api?.sync !== undefined
   ) {
     warnedEditors.add(owner);
     editor
