@@ -11,21 +11,18 @@ import {
   lineOf,
 } from './inkAnchor.internal';
 import type { InkBox, InkLiveBlock } from './inkMatch.internal';
+import {
+  buildSegmentLayout,
+  detectMarginCalloutSide,
+  type InkLiveSegment,
+  type InkReflowResult,
+  projectMarginCallout,
+  splitSamplesAcrossSegments,
+} from './inkReflowCallout.internal';
+
+export type { InkReflowResult } from './inkReflowCallout.internal';
 
 export type InkShapeFamily = 'box' | 'flow' | 'rigid' | 'span';
-
-type InkLiveSegment = Readonly<{
-  box: InkBox;
-  end: number;
-  line: InkLine;
-  start: number;
-}>;
-
-export type InkReflowResult = Readonly<{
-  dx: number;
-  dy: number;
-  strokes?: ReadonlyArray<readonly InkSample[]>;
-}>;
 
 type Bounds = Readonly<{
   height: number;
@@ -403,7 +400,7 @@ const projectFlow = (
     };
   }
 
-  const totalLiveWidth = segs.reduce((sum, seg) => sum + seg.box.width, 0);
+  const { cumStarts, segmentOf, totalLiveWidth } = buildSegmentLayout(segs);
 
   if (totalLiveWidth <= 0 || runsBox.width <= 0) return undefined;
 
@@ -412,14 +409,6 @@ const projectFlow = (
   const savedBottom = savedLine.top + lh;
   const maxOverhang = 0.5 * lh;
 
-  const cumStarts: number[] = [];
-  let acc = 0;
-
-  for (const seg of segs) {
-    cumStarts.push(acc);
-    acc += seg.box.width;
-  }
-
   const mapY = (sampleY: number, seg: InkLiveSegment) => {
     const relY = sampleY - block.top;
     const liveY = anchorToBottom
@@ -427,15 +416,6 @@ const projectFlow = (
       : seg.line.top + ((relY - savedLine.top) / lh) * seg.line.height;
 
     return liveY + block.top;
-  };
-
-  const segmentOf = (dist: number) => {
-    if (dist <= 0) return 0;
-    for (let i = 0; i < segs.length; i += 1) {
-      if (dist <= cumStarts[i] + segs[i].box.width) return i;
-    }
-
-    return segs.length - 1;
   };
 
   const mapPoint = (
@@ -545,8 +525,25 @@ const projectBox = (
 
   const savedLineCount = savedRunLineSet(copy, block).size;
   const liveLineTops = new Set(segs.map((seg) => Math.round(seg.line.top)));
+  const lh = avgLineHeightOf(copy.lines) || 1;
+  const blockDx = now.box.left - block.left;
+  const blockDy = now.box.top - block.top;
 
-  if (liveLineTops.size > savedLineCount) return undefined;
+  if (liveLineTops.size > savedLineCount) {
+    if (savedLineCount !== 1) return undefined;
+
+    const strokes = splitSamplesAcrossSegments({
+      block,
+      densifySamples,
+      lh,
+      mapAxis,
+      samples: mark.samples,
+      savedBox,
+      segs,
+    });
+
+    return strokes ? { dx: blockDx, dy: blockDy, strokes } : undefined;
+  }
 
   const liveBox = unionBoxes(segs.map((seg) => seg.box));
 
@@ -560,10 +557,6 @@ const projectBox = (
 
     if (overlapX > 1 && overlapY > 1) return undefined;
   }
-
-  const lh = avgLineHeightOf(copy.lines) || 1;
-  const blockDx = now.box.left - block.left;
-  const blockDy = now.box.top - block.top;
 
   if (
     Math.abs(liveBox.width - savedBox.width) <= lh / 8 &&
@@ -744,6 +737,37 @@ export const reflowInlineMark = ({
   if (family === 'flow') return projectFlow(mark, copy, block, now, runs);
   if (family === 'box') {
     return projectBox(mark, copy, block, now, runs, getUnmarkedBoxes());
+  }
+
+  const savedBox = savedRunsBoxOf(copy, block);
+  const avgLh = avgLineHeightOf(copy.lines);
+  const calloutSide =
+    savedBox &&
+    detectMarginCalloutSide({
+      avgLh,
+      block,
+      bounds: boundsOfSamples(mark.samples),
+      copy,
+      mark,
+      savedBox,
+    });
+
+  if (calloutSide && savedBox) {
+    return projectMarginCallout({
+      avgLh,
+      block,
+      copy,
+      densifySamples,
+      mapAxis,
+      mark,
+      measureLiveRunSegments,
+      now,
+      runs,
+      savedBox,
+      savedLineCount: savedRunLineSet(copy, block).size,
+      side: calloutSide,
+      unionBoxes,
+    });
   }
 
   return projectRigidInline(mark, copy, block, now, runs);
