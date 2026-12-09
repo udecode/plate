@@ -408,12 +408,14 @@ function ArtifactEditorHost({
   onValueChange,
   plugins,
   userId,
+  wrapEditor,
 }: {
   children: (editor: Editor) => React.ReactNode;
   initialValue: EditorDocumentValue;
   onValueChange: (value: EditorDocumentValue) => void;
   plugins: readonly PluginReference[];
   userId: string;
+  wrapEditor?: (children: React.ReactNode) => React.ReactNode;
 }) {
   const editor = useCreateEditor({
     initialValue,
@@ -421,12 +423,14 @@ function ArtifactEditorHost({
     userId,
   });
 
+  const content = children(editor);
+
   return (
     <EditorRoot
       editor={editor}
       onValueChange={({ value }) => onValueChange(value)}
     >
-      {children(editor)}
+      {wrapEditor ? wrapEditor(content) : content}
     </EditorRoot>
   );
 }
@@ -473,6 +477,7 @@ export function AgentArtifactWorkspace({
   title,
   userId = 'you',
   users,
+  wrapEditor,
 }: {
   /** Author id of the agent's tracked suggestions. */
   agentId?: string;
@@ -529,6 +534,8 @@ export function AgentArtifactWorkspace({
   title?: string;
   userId?: string;
   users?: Readonly<Record<string, UserProfile>>;
+  /** Wraps workspace content inside the active artifact's `<EditorRoot>`, for editor-scoped providers. */
+  wrapEditor?: (children: React.ReactNode) => React.ReactNode;
 }) {
   const cap = managedPolicyCap ?? 'auto';
   const persist = persistence?.enabled === false ? undefined : persistence;
@@ -1475,6 +1482,7 @@ export function AgentArtifactWorkspace({
         }
         plugins={editorPlugins}
         userId={userId}
+        wrapEditor={wrapEditor}
       >
         {(editor) => {
           const api: AgentWorkspaceApi = {
