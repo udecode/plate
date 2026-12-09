@@ -75,32 +75,74 @@ const areaIndicesOf = (
   return [...indices].sort((left, right) => left - right);
 };
 
-const areaBlockKeys = (
+const areaBlockSpan = (
   editor: Editor,
   places: AreaPlaces,
   range: Range
-): readonly NodeKey[] => {
+): Readonly<{
+  keys: readonly NodeKey[];
+  spanKeys: readonly NodeKey[];
+}> => {
   const [start, end] = RangeApi.edges(range);
 
   if (start.root === places.root && end.root === places.root) {
     const first = start.path[0] ?? 0;
     const last = end.path[0] ?? 0;
 
-    return Array.from({ length: last - first + 1 }).flatMap(
+    if (first === last) {
+      const key = editor.key([first]);
+
+      return { keys: key ? [key] : [], spanKeys: [] };
+    }
+
+    const spanKeys = Array.from({ length: last - first + 1 }).flatMap(
       (_, offset) => editor.key([first + offset]) ?? []
     );
+
+    let firstCovered = first;
+    while (firstCovered < last) {
+      const nextStart = editor.read.points.start([firstCovered + 1]);
+
+      if (
+        !nextStart ||
+        !editor.read.ranges.isEmpty({ anchor: start, focus: nextStart })
+      ) {
+        break;
+      }
+      firstCovered += 1;
+    }
+
+    let lastCovered = last;
+    if (lastCovered > firstCovered) {
+      const lastStart = editor.read.points.start([lastCovered]);
+
+      if (
+        lastStart &&
+        editor.read.ranges.isEmpty({ anchor: lastStart, focus: end })
+      ) {
+        lastCovered -= 1;
+      }
+    }
+
+    const keys = Array.from({ length: lastCovered - firstCovered + 1 }).flatMap(
+      (_, offset) => editor.key([firstCovered + offset]) ?? []
+    );
+
+    return { keys, spanKeys };
   }
 
-  return areaIndicesOf(places, start).flatMap(
+  const keys = areaIndicesOf(places, start).flatMap(
     (index) => editor.key([index]) ?? []
   );
+
+  return { keys, spanKeys: [] };
 };
 
 /** Presentation- and area-scoped index of unresolved comment threads for one mounted editor area. */
 export type CommentThreadIndex = Readonly<{
   /** Top-level block index in this area that contains `point`, or `undefined` when outside or owned by a standalone root. */
   areaBlockIndexOf: (point: Point) => number | undefined;
-  /** Unresolved range-attached thread IDs grouped by top-level block key in this area. */
+  /** Unresolved range-attached thread IDs anchored to each thread's first shown top-level block key in this area. */
   blockThreads: ReadonlyMap<NodeKey, readonly string[]>;
   /** Unresolved change-attached thread IDs grouped by pending authored group ID (or target ID when AuthoredPlugin is absent). */
   groupThreads: ReadonlyMap<string, readonly string[]>;
@@ -184,6 +226,8 @@ const EMPTY_INDEX: CommentThreadIndex = Object.freeze({
   threadBlocks: new Map<string, readonly NodeKey[]>(),
 });
 
+const EMPTY_MULTI_BLOCK_KEYS: ReadonlySet<NodeKey> = new Set<NodeKey>();
+
 /**
  * Index unresolved comment threads for the mounted editor area, scoped to the
  * view's `(presentation, areaRoot, standaloneRoots)`. Nested content roots
@@ -208,15 +252,23 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
 
   const compute = React.useCallback((): Readonly<{
     index: CommentThreadIndex;
+    multiBlockKeys: ReadonlySet<NodeKey>;
     places: AreaPlaces;
   }> => {
-    if (!comments) return { index: EMPTY_INDEX, places: EMPTY_PLACES };
+    if (!comments) {
+      return {
+        index: EMPTY_INDEX,
+        multiBlockKeys: EMPTY_MULTI_BLOCK_KEYS,
+        places: EMPTY_PLACES,
+      };
+    }
 
     const places = buildAreaPlaces(editor, standaloneRoots);
     const visible = new Set(comments.getSnapshot().visibleThreadIds);
     const blockThreads = new Map<NodeKey, string[]>();
     const threadBlocks = new Map<string, readonly NodeKey[]>();
     const groupThreads = new Map<string, string[]>();
+    const multiBlockKeys = new Set<NodeKey>();
 
     const addGroupThread = (key: string, threadId: string) => {
       const list = groupThreads.get(key);
@@ -284,17 +336,21 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
         continue;
       }
 
-      const keys = areaBlockKeys(editor, places, range);
+      const { keys, spanKeys } = areaBlockSpan(editor, places, range);
+
+      for (const spanKey of spanKeys) {
+        multiBlockKeys.add(spanKey);
+      }
 
       if (keys.length === 0) continue;
 
       threadBlocks.set(thread.id, keys);
-      for (const blockKey of keys) {
-        const list = blockThreads.get(blockKey);
 
-        if (list) list.push(thread.id);
-        else blockThreads.set(blockKey, [thread.id]);
-      }
+      const anchorKey = keys[0];
+      const list = blockThreads.get(anchorKey);
+
+      if (list) list.push(thread.id);
+      else blockThreads.set(anchorKey, [thread.id]);
     }
 
     return {
@@ -304,13 +360,22 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
         groupThreads,
         threadBlocks,
       }),
+      multiBlockKeys,
       places,
     };
   }, [comments, editor, presentationView, standaloneRoots]);
 
   const cacheRef = React.useRef<{
-    compute: () => Readonly<{ index: CommentThreadIndex; places: AreaPlaces }>;
-    entry: Readonly<{ index: CommentThreadIndex; places: AreaPlaces }>;
+    compute: () => Readonly<{
+      index: CommentThreadIndex;
+      multiBlockKeys: ReadonlySet<NodeKey>;
+      places: AreaPlaces;
+    }>;
+    entry: Readonly<{
+      index: CommentThreadIndex;
+      multiBlockKeys: ReadonlySet<NodeKey>;
+      places: AreaPlaces;
+    }>;
     version: number;
   } | null>(null);
   const versionRef = React.useRef(0);
@@ -343,6 +408,23 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
           commit.changed.hasAny('replace')
         ) {
           refresh();
+          return;
+        }
+        const watched = cacheRef.current?.entry.multiBlockKeys;
+        if (!watched || watched.size === 0 || !commit.changed.hasAny('text')) {
+          return;
+        }
+
+        for (const [from, to] of commit.changed.topLevelRanges(
+          editor.read.view.root()
+        )) {
+          for (let index = from; index <= to; index += 1) {
+            const key = editor.key([index]);
+            if (key && watched.has(key)) {
+              refresh();
+              return;
+            }
+          }
         }
       });
 
@@ -376,7 +458,15 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
     const next = compute();
     const entry = cached
       ? sameThreadIndex(cached.entry, next)
-        ? cached.entry
+        ? cached.entry.multiBlockKeys.size === next.multiBlockKeys.size &&
+          [...cached.entry.multiBlockKeys].every((key) =>
+            next.multiBlockKeys.has(key)
+          )
+          ? cached.entry
+          : {
+              ...cached.entry,
+              multiBlockKeys: next.multiBlockKeys,
+            }
         : {
             index: Object.freeze({
               areaBlockIndexOf: next.index.areaBlockIndexOf,
@@ -399,6 +489,7 @@ export const useCommentThreadIndex = (): CommentThreadIndex => {
                 ? cached.entry.index.threadBlocks
                 : next.index.threadBlocks,
             }),
+            multiBlockKeys: next.multiBlockKeys,
             places: next.places,
           }
       : next;
