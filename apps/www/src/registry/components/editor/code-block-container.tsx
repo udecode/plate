@@ -321,7 +321,7 @@ function CodeBlockContainerBody({
                 type="button"
                 onClick={startEditingTitle}
               >
-                <MiddleTruncate className="block">{title}</MiddleTruncate>
+                <MiddleTruncate>{title}</MiddleTruncate>
               </button>
             ) : (
               <MiddleTruncate className="font-mono text-xs text-muted-foreground">

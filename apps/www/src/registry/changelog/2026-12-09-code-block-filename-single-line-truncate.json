@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-code-block-filename-single-line-truncate",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-code-block-filename-single-line-truncate.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Keep editable code-block filenames single-line with middle truncation on narrow viewports",
+  "targets": [
+    {
+      "name": "code-block-container",
+      "files": [
+        "apps/www/src/registry/components/editor/code-block-container.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-code-block-container-keep-editable-filenames-single-80189e96",
+      "kind": "fix",
+      "summary": "Keep editable code-block filenames single-line with middle truncation on narrow viewports",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["code-block-container"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-code-block-filename-single-line-truncate",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
