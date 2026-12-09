@@ -53,7 +53,10 @@ function RowAutomationsDemoWorkbench({
 
   return (
     <EditorRoot editor={editor}>
-      <div className="flex flex-col gap-3 p-3" data-slot="row-automations-demo">
+      <div
+        className="flex min-h-0 flex-col gap-3 p-3"
+        data-slot="row-automations-demo"
+      >
         <div className="flex flex-wrap items-center gap-2">
           <div
             aria-label="View as"
@@ -106,7 +109,7 @@ function RowAutomationsDemoWorkbench({
           />
         </div>
 
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-start">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-stretch">
           <TableDataToolsContext.Provider value={TABLE_DATA_TOOLS}>
             <EditorFrame className="min-h-[300px] min-w-0 flex-1 lg:min-h-[480px]">
               <EditorContainer>

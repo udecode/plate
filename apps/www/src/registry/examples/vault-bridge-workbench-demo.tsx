@@ -11,7 +11,10 @@ import {
 
 export default function VaultBridgeWorkbenchDemo(): React.ReactNode {
   return (
-    <div className="mx-auto w-full max-w-6xl p-4" data-vault-bridge-demo="">
+    <div
+      className="mx-auto flex w-full max-w-6xl flex-col p-4"
+      data-vault-bridge-demo=""
+    >
       <VaultBridgeWorkbench
         initialFiles={VAULT_BRIDGE_WORKBENCH_INITIAL_FILES}
         initialPath="architecture-brief.md"

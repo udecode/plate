@@ -14,7 +14,7 @@ import {
 
 export function AgentStarterDemo() {
   return (
-    <div className="h-[min(760px,calc(100dvh-1rem))] min-h-[640px] w-full p-2 sm:p-3">
+    <div className="h-full min-h-[560px] w-full p-2 sm:p-3">
       <AgentStarterWorkspace
         defaultAccess="propose"
         initialPrompt={STARTER_PROMPT}

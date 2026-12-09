@@ -58,7 +58,7 @@ export default function DiscussionDemo() {
   return (
     <UserDirectoryProvider initialUsers={demoUsers}>
       <EditorRoot editor={editor}>
-        <EditorFrame className="h-[650px]">
+        <EditorFrame className="min-h-[650px] in-data-[block-preview]:min-h-0">
           <EditorContainer>
             <Editor className="min-w-0" variant="demo" />
           </EditorContainer>

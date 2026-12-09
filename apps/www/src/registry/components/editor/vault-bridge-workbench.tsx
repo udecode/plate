@@ -844,7 +844,7 @@ export function VaultBridgeWorkbench({
   return (
     <div
       className={cn(
-        'flex h-160 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background',
+        'flex min-h-160 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background',
         className
       )}
       data-slot="vault-bridge-workbench"

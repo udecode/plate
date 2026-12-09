@@ -189,7 +189,7 @@ export function AgentProjectsMemoryDemo() {
     <ProjectWorkspaceShell
       activeProjectId={projectId}
       activeThreadId={threadId}
-      className="h-[680px] max-h-full"
+      className="min-h-[680px] in-data-[block-preview]:min-h-0"
       headerActions={
         <MemoryPanelSheet
           allowGlobalMemory

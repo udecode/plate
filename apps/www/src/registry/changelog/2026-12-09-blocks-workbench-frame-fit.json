@@ -1,0 +1,219 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-blocks-workbench-frame-fit",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-blocks-workbench-frame-fit.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fill /blocks workbench heights and pin Agent Starter chat to the latest prompt",
+  "targets": [
+    {
+      "name": "agent-starter",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-starter-questionnaire.tsx",
+        "apps/www/src/registry/components/editor/agent-starter.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-starter-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-starter-demo.tsx",
+        "apps/www/src/registry/examples/values/agent-starter-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-projects-memory-demo",
+      "files": [
+        "apps/www/src/registry/examples/agent-projects-memory-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board-demo",
+      "files": [
+        "apps/www/src/registry/examples/board-demo.tsx",
+        "apps/www/src/registry/examples/values/board-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "branch-review-inbox-demo",
+      "files": ["apps/www/src/registry/examples/branch-review-inbox-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "chat-doc-artifact-demo",
+      "files": [
+        "apps/www/src/registry/examples/chat-doc-artifact-demo.tsx",
+        "apps/www/src/registry/examples/values/chat-doc-artifact-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "context-chips-demo",
+      "files": [
+        "apps/www/src/registry/examples/context-chips-demo.tsx",
+        "apps/www/src/registry/examples/values/context-chips-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "database-portal-demo",
+      "files": [
+        "apps/www/src/registry/examples/database-portal-demo.tsx",
+        "apps/www/src/registry/examples/values/portal-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "discussion-demo",
+      "files": ["apps/www/src/registry/examples/discussion-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "reference-demo",
+      "files": [
+        "apps/www/src/registry/examples/reference-demo.tsx",
+        "apps/www/src/registry/examples/values/reference-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "row-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/row-automations-static.tsx",
+        "apps/www/src/registry/components/editor/row-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "row-automations-demo",
+      "files": [
+        "apps/www/src/registry/examples/row-automations-demo.tsx",
+        "apps/www/src/registry/examples/sector-preset-picker.tsx",
+        "apps/www/src/registry/examples/values/row-automations-presets.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "smart-chip-demo",
+      "files": ["apps/www/src/registry/examples/smart-chip-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "synced-block-demo",
+      "files": ["apps/www/src/registry/examples/synced-block-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench",
+      "files": [
+        "apps/www/src/registry/components/editor/vault-bridge-workbench.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "vault-bridge-workbench-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/vault-bridge-workbench-value.ts",
+        "apps/www/src/registry/examples/vault-bridge-workbench-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-migrator",
+      "files": [
+        "apps/www/src/registry/components/editor/workspace-migrator-static.tsx",
+        "apps/www/src/registry/components/editor/workspace-migrator.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-migrator-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/workspace-migrator-presets.ts",
+        "apps/www/src/registry/examples/workspace-migrator-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "workspace-query-demo",
+      "files": [
+        "apps/www/src/registry/examples/values/workspace-query-value.ts",
+        "apps/www/src/registry/examples/workspace-query-demo.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-agent-starter-fill-blocks-workbench-heights-55201940",
+      "kind": "fix",
+      "summary": "Fill /blocks workbench heights and pin Agent Starter chat to the latest prompt",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "agent-starter",
+        "agent-starter-demo",
+        "agent-projects-memory-demo",
+        "board-demo",
+        "branch-review-inbox-demo",
+        "chat-doc-artifact-demo",
+        "context-chips-demo",
+        "database-portal-demo",
+        "discussion-demo",
+        "reference-demo",
+        "row-automations",
+        "row-automations-demo",
+        "smart-chip-demo",
+        "synced-block-demo",
+        "vault-bridge-workbench",
+        "vault-bridge-workbench-demo",
+        "workspace-migrator",
+        "workspace-migrator-demo",
+        "workspace-query-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-blocks-workbench-frame-fit",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

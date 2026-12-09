@@ -246,7 +246,7 @@ export default function BranchReviewInboxDemo() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col p-3 sm:p-4">
       <WorkspaceBranchInbox
         actions={
           <Button
@@ -260,7 +260,7 @@ export default function BranchReviewInboxDemo() {
         }
         branchId="agent/q1-pricing-refresh"
         branchTitle="Agent: Q1 pricing refresh"
-        className="min-h-[640px]"
+        className="min-h-[640px] flex-1"
         currentUserId="you"
         defaultComments={COMMENTS}
         defaultRefactorQuery={{ find: 'Acme Corp', replace: 'Plate Labs' }}

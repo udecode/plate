@@ -77,7 +77,7 @@ function DocumentEditor({
       editor={editor}
       onValueChange={() => onChange(editor.read.value())}
     >
-      <EditorFrame className="[&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold">
+      <EditorFrame className="min-h-0 flex-1 [&_h2]:mt-5 [&_h2]:mb-2 [&_h2]:text-base [&_h2]:font-semibold">
         <EditorContainer>
           <Editor
             aria-label={doc.title}
@@ -131,10 +131,10 @@ export default function ReferenceDemo() {
       }}
     >
       <div
-        className="@container mx-auto w-full max-w-5xl p-3 sm:p-4"
+        className="@container mx-auto flex w-full max-w-5xl flex-col p-3 sm:p-4"
         data-slot="reference-demo"
       >
-        <div className="overflow-hidden rounded-xl border bg-background shadow-xs">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-background shadow-xs">
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
             <div
               aria-label="Workspace documents"
@@ -197,8 +197,8 @@ export default function ReferenceDemo() {
             </div>
           </div>
 
-          <div className="grid @2xl:grid-cols-[minmax(0,1fr)_228px] @4xl:grid-cols-[minmax(0,1fr)_256px]">
-            <div className="min-h-[380px] min-w-0">
+          <div className="grid min-h-0 flex-1 @2xl:grid-cols-[minmax(0,1fr)_228px] @4xl:grid-cols-[minmax(0,1fr)_256px]">
+            <div className="flex min-h-[380px] min-w-0 flex-col in-data-[block-preview]:min-h-0">
               <div className="px-4.5 pt-5">
                 <input
                   aria-label="Document title"

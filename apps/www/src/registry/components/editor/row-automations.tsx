@@ -838,7 +838,7 @@ export function RowAutomationsWorkbench({
   return (
     <aside
       aria-label="Row automations"
-      className="flex w-full flex-col overflow-hidden rounded-lg border border-border bg-background text-sm text-foreground lg:w-[340px] lg:shrink-0"
+      className="flex min-h-0 w-full flex-col overflow-hidden rounded-lg border border-border bg-background text-sm text-foreground lg:h-full lg:w-[340px] lg:shrink-0"
       data-slot="row-automations"
     >
       <div className="flex flex-col gap-1.5 border-b border-border bg-muted/40 px-3 py-2">
@@ -894,7 +894,7 @@ export function RowAutomationsWorkbench({
         </p>
       ) : null}
 
-      <div className="max-h-[520px] overflow-y-auto">
+      <div className="max-h-[520px] min-h-0 flex-1 overflow-y-auto in-data-[block-preview]:max-h-none">
         {openRequest && openRow ? (
           <UpdateRequestSheet
             columns={columns}

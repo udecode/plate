@@ -41,7 +41,7 @@ export default function BoardDemo() {
   return (
     <UserDirectoryProvider initialUsers={BOARD_DEMO_USERS}>
       <EditorRoot editor={editor}>
-        <EditorFrame className="h-[650px]">
+        <EditorFrame className="min-h-[650px] in-data-[block-preview]:min-h-0">
           <EditorContainer>
             <Editor />
           </EditorContainer>

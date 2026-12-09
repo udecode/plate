@@ -216,10 +216,10 @@ export default function ContextChipsDemo() {
           </div>
         </div>
 
-        <form className="shrink-0 border-t p-2.5 sm:p-3" onSubmit={send}>
+        <form className="shrink-0 border-t p-2" onSubmit={send}>
           <InputGroup className="bg-background">
             {command ? (
-              <InputGroupAddon align="block-start" className="pb-0">
+              <InputGroupAddon align="block-start" className="pt-2 pb-0">
                 <span
                   className="inline-flex h-6 items-center gap-1.5 rounded-md bg-primary/10 ps-2 pe-1 text-xs font-medium text-primary"
                   data-slot="command-pill"
@@ -240,14 +240,14 @@ export default function ContextChipsDemo() {
             <PromptEditor
               ref={promptRef}
               aria-label="Review prompt"
-              className="px-3 py-2"
+              className="max-h-24 min-h-10 px-3 py-2"
               commands={promptCommands}
               placeholder="Ask about this release, @ to add context, / for commands"
               sources={CONTEXT_SOURCES}
               value={draft}
               onChange={setDraft}
             />
-            <InputGroupAddon align="block-end" className="gap-2">
+            <InputGroupAddon align="block-end" className="gap-2 pt-1 pb-2">
               <InputGroupButton
                 className="text-muted-foreground"
                 onClick={() => setBarOpen(true)}

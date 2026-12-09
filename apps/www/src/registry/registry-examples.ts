@@ -1240,7 +1240,7 @@ export const demoExamples: Registry['items'] = (
       ],
       meta: {
         docs: [{ route: '/docs/lint' }],
-        iframeHeight: 900,
+        iframeHeight: 760,
       },
       name: 'guardrails-demo',
       title: 'Compliance Guardrails',
@@ -1257,7 +1257,7 @@ export const demoExamples: Registry['items'] = (
       ],
       meta: {
         docs: [{ route: '/docs/markdown' }],
-        iframeHeight: 900,
+        iframeHeight: 760,
       },
       name: 'gitsync-demo',
       title: 'Git/MDX Sync & Living RFCs',

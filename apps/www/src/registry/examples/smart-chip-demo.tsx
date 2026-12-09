@@ -251,8 +251,8 @@ export default function SmartChipDemo() {
       }
     >
       <EditorRoot editor={editor}>
-        <div className="mx-auto w-full max-w-4xl p-4">
-          <div className="overflow-hidden rounded-xl border border-border bg-background">
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-col p-4">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
             <div className="flex min-h-11 flex-wrap items-center justify-between gap-2 border-b border-border px-2 py-1.5">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="inline-flex shrink-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
@@ -282,7 +282,7 @@ export default function SmartChipDemo() {
               </div>
             </div>
 
-            <EditorFrame>
+            <EditorFrame className="min-h-0 flex-1">
               <EditorContainer>
                 <Editor
                   className="pt-6 pb-16"

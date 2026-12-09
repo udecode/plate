@@ -1399,7 +1399,7 @@ export function AgentStarterWorkspace({
   return (
     <div
       className={cn(
-        'flex h-full min-h-[640px] w-full overflow-hidden rounded-xl border bg-background text-foreground',
+        'flex h-full min-h-0 w-full overflow-hidden rounded-xl border bg-background text-foreground',
         className
       )}
       data-slot="agent-starter"
@@ -1595,10 +1595,10 @@ export function AgentStarterWorkspace({
             </Badge>
           </header>
 
-          <MessageScrollerProvider>
+          <MessageScrollerProvider autoScroll defaultScrollPosition="end">
             <MessageScroller className="min-h-0 flex-1">
               <MessageScrollerViewport ref={messagesRef}>
-                <MessageScrollerContent className="gap-5 px-4 py-5">
+                <MessageScrollerContent className="gap-4 px-3.5 py-4">
                   {thread.messages.length === 0 ? (
                     <Marker className="m-auto w-auto" variant="default">
                       <MarkerIcon>
@@ -1704,7 +1704,10 @@ export function AgentStarterWorkspace({
             }
           />
 
-          <form className="flex shrink-0 flex-col gap-2 p-3" onSubmit={send}>
+          <form
+            className="flex shrink-0 flex-col gap-1.5 p-2.5"
+            onSubmit={send}
+          >
             <PromptQueueRail
               state={queue}
               onBehaviorChange={(behavior) =>
@@ -1753,7 +1756,7 @@ export function AgentStarterWorkspace({
                 ref={promptRef}
                 aria-label="Message the agent"
                 citeContainerRef={messagesRef}
-                className="max-h-40 overflow-y-auto px-3 py-2"
+                className="max-h-32 min-h-10 overflow-y-auto px-3 py-2"
                 markdownReveal
                 placeholder="Ask the agent · @ sources · # refs · $ skills"
                 refSources={refSources}
@@ -1765,7 +1768,7 @@ export function AgentStarterWorkspace({
               />
               <InputGroupAddon
                 align="block-end"
-                className="flex-col items-stretch gap-2"
+                className="flex-col items-stretch gap-1.5 pt-1 pb-2"
               >
                 {slots.length > 0 ? (
                   <PromptSlotStrip

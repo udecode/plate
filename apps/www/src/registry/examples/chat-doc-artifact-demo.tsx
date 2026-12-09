@@ -12,7 +12,7 @@ import {
 
 export function ChatDocArtifactDemo() {
   return (
-    <div className="h-[min(660px,calc(100dvh-2rem))] min-h-[520px] w-full sm:p-3">
+    <div className="h-[min(660px,calc(100dvh-2rem))] min-h-[520px] w-full in-data-[block-preview]:h-full in-data-[block-preview]:min-h-0 sm:p-3">
       <AgentArtifactWorkspace
         artifacts={CHAT_DOC_ARTIFACTS}
         className="border-y shadow-xs sm:rounded-xl sm:border"

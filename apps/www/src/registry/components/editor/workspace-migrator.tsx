@@ -205,7 +205,7 @@ export function WorkspaceMigratorWorkbench({
   return (
     <div
       className={cn(
-        '@container flex flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xs',
+        '@container flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background text-foreground shadow-xs',
         className
       )}
       data-slot="workspace-migrator-workbench"
@@ -334,7 +334,7 @@ export function WorkspaceMigratorWorkbench({
         </div>
       ) : null}
 
-      <div className="grid min-h-[460px] divide-y divide-border @4xl:grid-cols-[240px_minmax(0,1fr)_300px] @4xl:divide-x @4xl:divide-y-0">
+      <div className="grid min-h-[460px] flex-1 divide-y divide-border @4xl:grid-cols-[240px_minmax(0,1fr)_300px] @4xl:divide-x @4xl:divide-y-0">
         {/* Left: Migrated Vault Tree */}
         <aside className="flex min-w-0 flex-col overflow-hidden bg-muted/15 p-3">
           <div className="mb-2 flex items-center justify-between text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">

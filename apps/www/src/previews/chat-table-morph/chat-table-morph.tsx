@@ -964,7 +964,7 @@ export function ChatTableMorphWorkspace({
 
       <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
         <div
-          className="mx-auto flex max-w-3xl flex-col gap-3 px-3 py-2.5 sm:px-5"
+          className="mx-auto flex max-w-3xl flex-col gap-2 px-3 py-2 sm:px-5"
           ref={streamRef}
         >
           {turns.map((turn) => (
@@ -974,13 +974,13 @@ export function ChatTableMorphWorkspace({
       </div>
 
       <form
-        className="shrink-0 border-t bg-background/95 px-3 py-2 backdrop-blur-xs sm:px-5"
+        className="shrink-0 border-t bg-background/95 px-3 py-1.5 backdrop-blur-xs sm:px-5"
         onSubmit={(event) => {
           event.preventDefault();
           send(prompt);
         }}
       >
-        <div className="mx-auto flex max-w-3xl flex-col gap-2">
+        <div className="mx-auto flex max-w-3xl flex-col gap-1.5">
           {failure && (
             <p className="text-xs text-destructive" role="status">
               {failure}

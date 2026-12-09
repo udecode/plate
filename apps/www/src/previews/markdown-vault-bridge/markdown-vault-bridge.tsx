@@ -435,8 +435,11 @@ export function MarkdownVaultBridgeWorkspace() {
   };
 
   return (
-    <div className="mx-auto w-full max-w-5xl p-4" data-markdown-vault-bridge="">
-      <div className="overflow-hidden rounded-xl border border-border bg-background">
+    <div
+      className="mx-auto flex w-full max-w-5xl flex-col p-4"
+      data-markdown-vault-bridge=""
+    >
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
         <div className="flex min-h-11 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
           <Popover onOpenChange={setVaultOpen} open={vaultOpen}>
             <PopoverTrigger asChild>
@@ -580,8 +583,8 @@ export function MarkdownVaultBridgeWorkspace() {
             </Button>
           </div>
         </div>
-        <div className="grid min-w-0 grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-          <section className="flex min-h-104 min-w-0 flex-col lg:h-136">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+          <section className="flex min-h-104 min-w-0 flex-col lg:h-full lg:min-h-136">
             <header className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               <b className="font-medium text-foreground">Editor</b>
               <span className="truncate">{activeNote?.title}</span>
@@ -623,7 +626,7 @@ export function MarkdownVaultBridgeWorkspace() {
               </EditorRoot>
             </ReferenceWorkspaceProvider>
           </section>
-          <section className="flex min-h-104 min-w-0 flex-col lg:h-136">
+          <section className="flex min-h-104 min-w-0 flex-col lg:h-full lg:min-h-136">
             <header className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
               <b className="font-medium text-foreground">Disk</b>
               <MiddleTruncate className="font-mono">

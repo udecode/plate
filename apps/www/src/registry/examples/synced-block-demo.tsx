@@ -236,7 +236,7 @@ export default function SyncedBlockDemo() {
         onUnsyncAll={state.unsyncAll}
         workspace={workspace}
       >
-        <div className="flex w-full flex-col gap-3 p-3 md:p-4">
+        <div className="flex h-full min-h-0 w-full flex-col gap-3 p-3 md:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
               <span className="font-medium text-foreground">
@@ -256,20 +256,20 @@ export default function SyncedBlockDemo() {
               onNavigateDoc={setFocusedDoc}
             />
           </div>
-          <div className="grid w-full grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="grid min-h-0 w-full flex-1 grid-cols-1 gap-3 md:grid-cols-2">
             {VISIBLE_DOCS.map(({ id, title }) => {
               const editor = workspace.doc(id).editor();
               if (!editor) return null;
               return (
                 <section
-                  className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xs transition-shadow data-active:border-primary/60 data-active:ring-2 data-active:ring-primary/15"
+                  className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xs transition-shadow data-active:border-primary/60 data-active:ring-2 data-active:ring-primary/15"
                   data-active={focusedDoc === id || undefined}
                   data-slot={`synced-doc-pane-${id}`}
                   key={id}
                   onFocusCapture={() => setFocusedDoc(id)}
                 >
                   <EditorRoot editor={editor}>
-                    <Toolbar className="justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
+                    <Toolbar className="shrink-0 justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
                       <div className="flex min-w-0 items-center gap-2">
                         <span className="truncate text-sm font-semibold">
                           {title}
@@ -281,7 +281,7 @@ export default function SyncedBlockDemo() {
                       </div>
                       <SyncedBlockToolbarButton />
                     </Toolbar>
-                    <EditorContainer>
+                    <EditorContainer className="min-h-0 flex-1 overflow-y-auto">
                       <EditorFrame>
                         <Editor className="px-5 pt-4 pb-6" variant="none" />
                       </EditorFrame>

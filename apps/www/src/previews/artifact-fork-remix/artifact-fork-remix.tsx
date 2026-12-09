@@ -661,7 +661,7 @@ export function ArtifactForkRemixWorkspace({
           )}
           data-slot="artifact-fork-chat"
         >
-          <header className="flex items-center gap-2.5 border-b px-4 py-3">
+          <header className="flex items-center gap-2.5 border-b px-3.5 py-2.5">
             <span className="flex size-8 items-center justify-center rounded-full bg-violet-500/15 text-xs font-semibold text-violet-700 dark:text-violet-300">
               MC
             </span>
@@ -673,7 +673,7 @@ export function ArtifactForkRemixWorkspace({
             </div>
           </header>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
             {chat.map((entry) => {
               const pill = entry.revisionId
                 ? findRevision(revisions, entry.revisionId)
@@ -738,7 +738,7 @@ export function ArtifactForkRemixWorkspace({
           </div>
 
           <form
-            className="space-y-2 border-t bg-background/60 p-3"
+            className="space-y-1.5 border-t bg-background/60 p-2.5"
             data-slot="artifact-fork-composer"
             onSubmit={(event) => {
               event.preventDefault();

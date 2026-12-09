@@ -133,9 +133,12 @@ export default function DatabasePortalDemo() {
   const edited = workspace !== PORTAL_WORKSPACE;
 
   return (
-    <div className="@container w-full" data-slot="database-portal-demo">
-      <div className="mx-auto w-full max-w-6xl p-4">
-        <div className="overflow-hidden rounded-lg border border-border bg-background">
+    <div
+      className="@container flex w-full flex-col"
+      data-slot="database-portal-demo"
+    >
+      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col p-4">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-background">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
             <div
               aria-label="Portals"
@@ -185,7 +188,7 @@ export default function DatabasePortalDemo() {
             onWirePayloadOpenChange={setWirePayloadOpen}
           />
 
-          <div className="grid @5xl:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="grid min-h-0 flex-1 @5xl:grid-cols-[minmax(0,1fr)_300px]">
             <div className="min-w-0" role="tabpanel">
               <div className="px-4 pt-4 pb-2">
                 <h3 className="text-sm font-semibold text-foreground">

@@ -141,8 +141,8 @@ export default function WorkspaceQueryDemo() {
     editor?.update((tx) => tx.records.patch(deliverableRecords, id, { set }));
 
   return (
-    <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
-      <div className="overflow-hidden rounded-xl border border-border bg-background">
+    <div className="mx-auto flex w-full max-w-6xl flex-col p-3 sm:p-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-background">
         <header className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-2">
           <Grid2X2Icon className="size-4 shrink-0 text-muted-foreground" />
           <h2 className="text-sm font-semibold tracking-tight">
@@ -170,11 +170,11 @@ export default function WorkspaceQueryDemo() {
           </span>
         </header>
 
-        <div className="grid min-w-0 grid-cols-1 divide-y divide-border lg:grid-cols-[360px_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
+        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 divide-y divide-border lg:grid-cols-[360px_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
           {runtime ? (
             <WorkspaceQueryPalette
               activeDocId={activeId}
-              className="h-112 lg:h-152"
+              className="min-h-112 lg:h-full lg:min-h-152"
               facets={WORKSPACE_QUERY_FACETS}
               formatMetric={(_metric, value) =>
                 typeof value === 'number' ? formatBudget(value) : '–'
@@ -186,12 +186,12 @@ export default function WorkspaceQueryDemo() {
               store={runtime.store}
             />
           ) : (
-            <div className="flex h-112 items-center justify-center text-xs text-muted-foreground lg:h-152">
+            <div className="flex min-h-112 items-center justify-center text-xs text-muted-foreground lg:h-full lg:min-h-152">
               Loading SQLite…
             </div>
           )}
 
-          <section className="flex min-h-112 min-w-0 flex-col lg:h-152">
+          <section className="flex min-h-112 min-w-0 flex-col lg:h-full lg:min-h-152">
             {editor && (
               <EditorRoot editor={editor} key={activeId}>
                 <EditorContainer className="min-h-0 flex-1">

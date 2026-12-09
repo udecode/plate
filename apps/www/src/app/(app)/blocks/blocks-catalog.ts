@@ -142,11 +142,13 @@ const SLICE_BLOCK_COPY: Record<
   'citations-demo': {
     description:
       'Margin sidenotes, cross-references and BibTeX/CSL bibliographies.',
+    previewHeight: 'compact',
     title: 'Citations & sidenotes',
   },
   'context-chips-demo': {
     description:
       'An AI composer with @ context chips, slash commands and a Cmd+K bar.',
+    previewHeight: 'compact',
     title: 'Context chips & command bar',
   },
   'database-portal-demo': {
@@ -212,6 +214,7 @@ const SLICE_BLOCK_COPY: Record<
   'procedure-demo': {
     description:
       'Run a rollback runbook with gated steps, inline fields and an ops agent.',
+    previewHeight: 'compact',
     title: 'Procedures',
   },
   'records-demo': {
@@ -223,12 +226,12 @@ const SLICE_BLOCK_COPY: Record<
   'reference-demo': {
     description:
       'Wikilinks, a rename-safe backlinks panel and hover transclusion.',
+    previewHeight: 'compact',
     title: 'References & backlinks',
   },
   'row-automations-demo': {
     description:
       'Row action buttons with disable rules, status triggers, schedules and scoped update requests.',
-    previewHeight: 'tall',
     title: 'Row automations',
   },
   'smart-chip-demo': {
@@ -239,6 +242,7 @@ const SLICE_BLOCK_COPY: Record<
   'synced-block-demo': {
     description:
       'Share one launch gate, vote and tracker between two documents.',
+    previewHeight: 'tall',
     title: 'Synced blocks',
   },
   'agent-starter-demo': {
@@ -255,6 +259,7 @@ const SLICE_BLOCK_COPY: Record<
   'template-demo': {
     description:
       'Typed variables, conditional clauses, intake forms and mail-merge.',
+    previewHeight: 'compact',
     title: 'Locked templates & intake',
   },
 };
@@ -441,6 +446,7 @@ const VIRAL_BLOCKS = [
     description:
       'Stream a live calculated budget table into AI chat and morph it into a Timeline or Chart.',
     docHref: '/docs/table',
+    previewHeight: 'tall' as const,
     slug: 'chat-table-morph-demo',
     title: 'Chat table morph',
   },
@@ -536,6 +542,7 @@ const MIT_BLOCKS: Block[] = [
     description:
       'Offline causal oplogs with three-way cold merge across devices, WebCrypto E2EE key rotation, device pairing and recovery kits.',
     docHref: '/docs/local-sync',
+    previewHeight: 'compact',
     slug: 'local-sync-demo',
     tier: 'MIT',
     title: 'Local-first sync & E2EE',
