@@ -1,9 +1,9 @@
-import { node as nodeBase } from 'slate';
 import {
   type DescendantOf,
   type EditorNodeOptions,
   type EditorNodesOptions,
   LocationApi,
+  NodeApi,
   type ValueOf,
 } from '../../interfaces';
 import type { Editor } from '../../interfaces/editor/editor-type';
@@ -20,7 +20,15 @@ export const node = <N extends DescendantOf<E>, E extends Editor = Editor>(
     if (LocationApi.isAt(atOrOptions)) {
       const at = getAt(editor, atOrOptions)!;
 
-      return nodeBase(editor as any, at, nodeOptions) as any;
+      const path = editor.api.path(at, nodeOptions);
+
+      if (!path) return;
+
+      // Not Slate's `Editor.node`: its `Node.get` throws on a missing path,
+      // with the whole editor serialized into the error message.
+      const found = NodeApi.getIf(editor, path);
+
+      return found && ([found, path] as any);
     }
 
     const options = atOrOptions;

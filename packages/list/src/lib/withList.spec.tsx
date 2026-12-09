@@ -415,4 +415,32 @@ describe('apply override', () => {
       },
     ]);
   });
+
+  it('does not serialize the editor when the affected node has no next sibling', () => {
+    const editor = createSlateEditor({
+      plugins: [BaseIndentPlugin, BaseListPlugin],
+      value: [{ children: [{ text: 'one' }], type: 'p' }],
+    } as any);
+    const stringify = spyOn(JSON, 'stringify');
+
+    try {
+      editor.tf.insertNodes(
+        [
+          { children: [{ text: 'two' }], type: 'p' },
+          { children: [{ text: 'three' }], type: 'p' },
+        ],
+        { at: [1] }
+      );
+      editor.tf.setNodes({ id: 'last' }, { at: [2] });
+      editor.tf.removeNodes({ at: [2] });
+
+      expect(
+        stringify.mock.calls.filter(([value]) => value === editor)
+      ).toHaveLength(0);
+    } finally {
+      stringify.mockRestore();
+    }
+
+    expect(editor.children).toHaveLength(2);
+  });
 });
