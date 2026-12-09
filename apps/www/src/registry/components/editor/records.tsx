@@ -2260,7 +2260,7 @@ export function RecordsQueryElement(
                             <div
                               key={row.id}
                               className={cn(
-                                'group/card min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs transition-all',
+                                'group/card min-w-0 rounded border border-border bg-background p-2 text-xs shadow-2xs transition-[border-color,opacity]',
                                 canMoveBoardCards &&
                                   'cursor-grab hover:border-foreground/25 active:cursor-grabbing',
                                 draggedCardId === row.id && 'opacity-50'

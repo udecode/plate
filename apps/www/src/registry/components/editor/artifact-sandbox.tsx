@@ -35,6 +35,7 @@ import {
   validateMcpOpenLinkUrl,
   validateSandboxBoundary,
 } from 'platejs/mcp-apps';
+import { CodeBlockPlugin } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -46,7 +47,8 @@ import {
 
 import { ArtifactSandboxSource } from './artifact-sandbox-static';
 import { BasicNodesKit } from './basic-nodes';
-import { CodeBlockKit } from './code-block';
+import { CodeBlockElement, CodeBlockKit } from './code-block';
+import type { CodeBlockElementProps } from './code-block-container';
 import { DocumentDiff } from './diff';
 import { MiddleTruncate } from './middle-truncate';
 
@@ -110,7 +112,16 @@ const DISPLAY_MODES: readonly McpUiDisplayMode[] = [
 const PROXY_SANDBOX = 'allow-scripts allow-same-origin';
 const HOST_INFO = { name: 'artifact-sandbox-pane', version: '1.0.0' };
 const MAX_EVENTS = 24;
-const DIFF_PLUGINS = [...BasicNodesKit, ...CodeBlockKit, AuthoredPlugin];
+function DiffCodeBlockElement(props: CodeBlockElementProps) {
+  return <CodeBlockElement {...props} defaultLineWrap />;
+}
+
+const DIFF_PLUGINS = [
+  ...BasicNodesKit,
+  ...CodeBlockKit,
+  CodeBlockPlugin.configure({ component: DiffCodeBlockElement }),
+  AuthoredPlugin,
+];
 
 const HOST_PALETTE: Record<McpUiTheme, Readonly<Record<string, string>>> = {
   dark: {
@@ -184,11 +195,9 @@ const hostOf = (url: unknown) =>
 const toCodeDocument = (html: string): EditorDocumentValue => ({
   children: [
     {
-      children: html
-        .split('\n')
-        .map((line) => ({ children: [{ text: line }], type: 'code_line' })),
-      lang: 'html',
-      type: 'code_block',
+      children: [{ text: html }],
+      language: 'html',
+      type: 'codeBlock',
     },
   ],
 });
@@ -830,7 +839,7 @@ export function ArtifactSandboxPane({
               afterLabel="Current"
               before={toCodeDocument(previousHtml)}
               beforeLabel="Previous"
-              className="bg-background"
+              className="bg-background p-3"
               defaultView="unified"
               identity="authoritative"
               plugins={DIFF_PLUGINS}
