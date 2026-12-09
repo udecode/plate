@@ -187,6 +187,7 @@
       "platejs/non-printing/react": [
         "../../packages/platejs/src/react/features/non-printing/index.ts"
       ],
+      "platejs/outline": ["../../packages/platejs/src/outline/index.ts"],
       "platejs/page-chrome": [
         "../../packages/platejs/src/page-chrome/index.ts"
       ],
@@ -294,6 +295,7 @@
         "../../packages/plitejs/src/interchange/index.ts"
       ],
       "plitejs/internal": ["../../packages/plitejs/src/internal/index.ts"],
+      "plitejs/outline": ["../../packages/plitejs/src/outline/index.ts"],
       "plitejs/pagination": ["../../packages/plitejs/src/pagination/index.ts"],
       "plitejs/pagination/react": [
         "../../packages/plitejs/src/pagination/react.tsx"

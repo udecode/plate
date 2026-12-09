@@ -466,9 +466,16 @@ export const liftProjectedDocumentChange = (
         curSnap
       );
 
-      if (mapping.basePath.length > 0 && mapping.subtreeId) {
+      if (mapping.basePath.length > 0) {
+        if (!mapping.parentContainerId) {
+          throw new EditorLensError(
+            'confinement-violation',
+            'Cannot lift an ID-anchored insert into a nested hoisted container that has no stored element id.'
+          );
+        }
+
         return {
-          id: mapping.subtreeId,
+          id: mapping.parentContainerId,
           index: getDefined(liftedPath.at(-1)),
         };
       }
@@ -780,6 +787,20 @@ export const liftProjectedDocumentChange = (
               'gap-spanning-write',
               'Cannot join blocks across a hidden block gap.'
             );
+          }
+          if (mapping) {
+            const topSourceCanonical = findTopLevelElementIdIndex(
+              mapping.canonicalChildren,
+              mappedSource
+            );
+
+            if (topSourceCanonical !== -1) {
+              session.assertBlocksRemovable(
+                [topSourceCanonical],
+                locA.root,
+                curSnap
+              );
+            }
           }
         }
         const liftedJoin: V4Step =
@@ -1120,6 +1141,22 @@ export const liftProjectedDocumentChange = (
         const mappedId = remapId(step.id);
 
         assertVisibleTargetId(mappedId, introducedIds);
+        const mutatesId =
+          (step.set !== undefined &&
+            'id' in step.set &&
+            step.set.id !== mappedId) ||
+          (step.unset !== undefined && step.unset.includes('id'));
+
+        if (mutatesId) {
+          for (const mapping of curSnap.rootMappings.values()) {
+            if (mapping.protectedAnchorIds.has(mappedId)) {
+              throw new EditorLensError(
+                'write-denied',
+                `Cannot change id on protected hoisted anchor "${mappedId}".`
+              );
+            }
+          }
+        }
         const liftedProps: V4Step =
           mappedId === step.id ? step : { ...step, id: mappedId };
 

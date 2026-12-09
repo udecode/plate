@@ -11,6 +11,7 @@ import { MAIN_ROOT_KEY } from '../internal/root-location';
 import { getSearchControllerBridge } from './controller';
 import type {
   IndexedSearchMatch,
+  RevealSearchMatchOptions,
   SearchController,
   SearchDecorationOptions,
   SearchMatch,
@@ -182,14 +183,16 @@ export const createSearchDecorationSource = <TEditor extends Editor = Editor>(
 
 /**
  * Reveal an active search match inside a virtualized `#17` `EditableViewportPlan` or
- * `SparseHeightMapViewportController`. Returns `true` when scroll/mount navigation succeeded.
+ * `SparseHeightMapViewportController`. Unfolds any collapsed `DOMCoverage` / outline
+ * boundaries covering `match.range` before requesting mount and scrolling.
+ * Returns `true` when navigation scrolled or unfolded covering content.
  */
 export const revealSearchMatch = (
   match:
     | Pick<IndexedSearchMatch, 'range'>
     | Pick<SearchMatch, 'blockIndex' | 'range' | 'root'>,
   viewport: SearchViewportTarget,
-  options?: Readonly<{ align?: 'auto' | 'center' | 'end' | 'start' }>
+  options?: RevealSearchMatchOptions
 ): boolean => {
   const matchRoot =
     'root' in match && match.root !== undefined
@@ -206,6 +209,23 @@ export const revealSearchMatch = (
 
   if (!Number.isInteger(blockIndex) || blockIndex < 0) return false;
 
+  let unfolded = false;
+  const revealOpt = options?.reveal;
+
+  if (typeof revealOpt === 'function') {
+    if (revealOpt(match.range)) unfolded = true;
+  } else if (
+    revealOpt &&
+    typeof revealOpt.revealRange === 'function' &&
+    revealOpt.revealRange(match.range)
+  ) {
+    unfolded = true;
+  }
+
+  if (viewport.revealRange?.(match.range)) {
+    unfolded = true;
+  }
+
   viewport.requestMount?.(blockIndex);
 
   if (viewport.scrollToPath) {
@@ -220,8 +240,8 @@ export const revealSearchMatch = (
   if (viewport.scrollToIndex) {
     const offset = viewport.scrollToIndex(blockIndex);
 
-    return typeof offset === 'number' && Number.isFinite(offset);
+    if (typeof offset === 'number' && Number.isFinite(offset)) return true;
   }
 
-  return false;
+  return unfolded;
 };

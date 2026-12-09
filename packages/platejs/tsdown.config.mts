@@ -91,6 +91,7 @@ export const plateAdditionalEntries = [
   'src/mcp-apps/index.ts',
   'src/meeting-docs/index.ts',
   'src/migrations/index.ts',
+  'src/outline/index.ts',
   'src/page-chrome/index.ts',
   'src/pagination/index.ts',
   'src/pagination/react/index.ts',
@@ -150,6 +151,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/diagnostics/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/outline/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

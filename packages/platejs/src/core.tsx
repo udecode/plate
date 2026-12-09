@@ -57,6 +57,8 @@ export {
   defineLens,
   definePluginCompartment,
   definePluginPoint,
+  revealEditorTarget,
+  revealTarget,
   defineRecordLens,
   defineRecordSet,
   defineSchemaLensGraph,

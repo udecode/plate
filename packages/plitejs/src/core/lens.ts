@@ -4,6 +4,8 @@ import type { EditorJsonValue } from '../interfaces/json';
 import type {
   EditorLens,
   EditorLensBlocksSpec,
+  EditorLensHoistRange,
+  EditorLensHoistSpec,
   EditorLensRecordsSpec,
   EditorLensRootsSpec,
   EditorLensSpec,
@@ -17,6 +19,7 @@ import type {
   LensRecordFieldAccess,
   LensRecordWriteContext,
 } from '../interfaces/lens';
+import type { Path } from '../interfaces/path';
 import type { RecordSetHandle } from '../interfaces/schema';
 import { isRecord } from './change/json';
 import { isRecordSetHandle, resolveRecordSetName } from './record-schema';
@@ -51,19 +54,31 @@ export type InternalLensSensitivity = Readonly<{
   lattice: SensitivityLattice;
 }>;
 
+/** Normalized internal representation of `defineLens({ blocks: { hoist } })`. */
+type InternalLensHoist = Readonly<{
+  id: string;
+  mode: 'auto' | 'container' | 'section';
+  protectAnchor: boolean;
+  range?: (
+    siblings: readonly ReadElement[],
+    anchorIndex: number,
+    ctx: LensReadContext & Readonly<{ parentPath: Path }>
+  ) => EditorLensHoistRange | null;
+}>;
+
 /** Normalized internal representation of one single `defineLens` stage. */
 export type InternalLensStage = Readonly<{
   blocks?: Readonly<{
     admitWrite?: (context: LensBlockWriteContext) => boolean;
     canInsert?: (block: Element, ctx: LensReadContext) => boolean;
     canRemove?: (block: ReadElement, ctx: LensBlockContext) => boolean;
+    hoist?: InternalLensHoist;
     prepareInsert?: (block: Element, ctx: LensReadContext) => Element;
     readOnly: boolean;
     select?: (
       children: readonly ReadElement[],
       ctx: LensReadContext
     ) => readonly number[];
-    subtree?: string;
     where?: (block: ReadElement, ctx: LensBlockContext) => boolean;
     writable?: (block: ReadElement, ctx: LensBlockContext) => boolean;
   }>;
@@ -118,13 +133,14 @@ const BLOCKS_SPEC_KEYS = new Set([
   'admitWrite',
   'canInsert',
   'canRemove',
+  'hoist',
   'prepareInsert',
   'readOnly',
   'select',
-  'subtree',
   'where',
   'writable',
 ]);
+const HOIST_SPEC_KEYS = new Set(['id', 'mode', 'protectAnchor', 'range']);
 const ROOTS_SPEC_KEYS = new Set(['allow', 'allowCreate', 'allowDelete']);
 const RECORDS_SPEC_KEYS = new Set(['defaultAccess', 'sets']);
 const RECORD_SET_LENS_KEYS = new Set([
@@ -297,6 +313,72 @@ export const defineRecordLens = <THandle extends RecordSetHandle | string>(
   return handle;
 };
 
+const normalizeHoistSpec = (
+  hoist: string | EditorLensHoistSpec | undefined
+): InternalLensHoist | undefined => {
+  if (hoist === undefined) return undefined;
+  if (typeof hoist === 'string') {
+    if (hoist.length === 0) {
+      throw new TypeError(
+        'defineLens.blocks.hoist must be a non-empty element id string or hoist spec.'
+      );
+    }
+
+    return Object.freeze({
+      id: hoist,
+      mode: 'container' as const,
+      protectAnchor: false,
+    });
+  }
+  if (!isRecord(hoist)) {
+    throw new TypeError(
+      'defineLens.blocks.hoist must be a non-empty element id string or hoist spec.'
+    );
+  }
+
+  assertClosedKeys(hoist, HOIST_SPEC_KEYS, 'defineLens.blocks.hoist');
+  const rawId = hoist.id;
+
+  if (typeof rawId !== 'string' || rawId.length === 0) {
+    throw new TypeError(
+      'defineLens.blocks.hoist.id must be a non-empty element id string.'
+    );
+  }
+
+  const rawMode = hoist.mode ?? 'auto';
+
+  if (rawMode !== 'auto' && rawMode !== 'container' && rawMode !== 'section') {
+    throw new TypeError(
+      `defineLens.blocks.hoist.mode must be "auto", "container", or "section" (got ${String(rawMode)}).`
+    );
+  }
+
+  const rawProtect = 'protectAnchor' in hoist ? hoist.protectAnchor : undefined;
+
+  validateBooleanOption(rawProtect, 'defineLens.blocks.hoist.protectAnchor');
+  const rawRange = 'range' in hoist ? hoist.range : undefined;
+
+  validateFunctionOption(rawRange, 'defineLens.blocks.hoist.range');
+
+  if (rawMode === 'container' && rawRange !== undefined) {
+    throw new TypeError(
+      'defineLens.blocks.hoist with mode "container" cannot specify "range".'
+    );
+  }
+  if (rawMode === 'section' && rawRange === undefined) {
+    throw new TypeError(
+      'defineLens.blocks.hoist with mode "section" requires a "range" resolver.'
+    );
+  }
+
+  return Object.freeze({
+    id: rawId,
+    mode: rawMode,
+    protectAnchor: rawProtect ?? rawMode !== 'container',
+    ...(rawRange ? { range: rawRange } : {}),
+  });
+};
+
 const normalizeBlocksSpec = (
   blocks: EditorLensBlocksSpec | undefined
 ): InternalLensStage['blocks'] => {
@@ -323,23 +405,17 @@ const normalizeBlocksSpec = (
       'defineLens.blocks cannot specify both "select" and "where".'
     );
   }
-  if (
-    blocks.subtree !== undefined &&
-    (typeof blocks.subtree !== 'string' || blocks.subtree.length === 0)
-  ) {
-    throw new TypeError(
-      'defineLens.blocks.subtree must be a non-empty element id string.'
-    );
-  }
+
+  const hoist = normalizeHoistSpec(blocks.hoist);
 
   return Object.freeze({
     ...(blocks.admitWrite ? { admitWrite: blocks.admitWrite } : {}),
     ...(blocks.canInsert ? { canInsert: blocks.canInsert } : {}),
     ...(blocks.canRemove ? { canRemove: blocks.canRemove } : {}),
+    ...(hoist ? { hoist } : {}),
     ...(blocks.prepareInsert ? { prepareInsert: blocks.prepareInsert } : {}),
     readOnly: blocks.readOnly === true,
     ...(blocks.select ? { select: blocks.select } : {}),
-    ...(blocks.subtree !== undefined ? { subtree: blocks.subtree } : {}),
     ...(blocks.where ? { where: blocks.where } : {}),
     ...(blocks.writable ? { writable: blocks.writable } : {}),
   });

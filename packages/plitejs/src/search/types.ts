@@ -292,15 +292,29 @@ export type SearchViewportObserver = Readonly<{
   subscribe: (listener: () => void) => () => void;
 }>;
 
+/** Structural reveal hook satisfied by `DOMCoverageSession`, `FoldController`, or a custom callback. */
+export type SearchRevealTarget =
+  | ((range: Range) => boolean)
+  | Readonly<{ revealRange: (range: Range) => boolean }>;
+
 /** Structural viewport target satisfied by `EditableViewportPlan` and `SparseHeightMapViewportController`. */
 export type SearchViewportTarget = Readonly<{
   requestMount?: (index: number) => void;
+  /** Unfold collapsed `DOMCoverage` or outline boundaries covering `range` before mounting/scrolling. */
+  revealRange?: (range: Range) => boolean;
   root?: RootKey;
   scrollToIndex?: (index: number) => number;
   scrollToPath?: (
     path: Path,
     align?: 'auto' | 'center' | 'end' | 'start'
   ) => boolean;
+}>;
+
+/** Options for `revealSearchMatch`. */
+export type RevealSearchMatchOptions = Readonly<{
+  align?: 'auto' | 'center' | 'end' | 'start';
+  /** Optional structural reveal target (`DOMCoverageSession`, `FoldController`, or callback). */
+  reveal?: SearchRevealTarget;
 }>;
 
 /** Options for `createSearchDecorationSource`. */

@@ -89,6 +89,16 @@ export type DOMCoveragePointResult =
       type: 'boundary-point';
     };
 
+/** Options for generic `DOMCoverageSession.revealRange` auto-unfold. */
+export interface DOMCoverageRevealOptions {
+  reason?: DOMCoverageMaterializeReason;
+  reasons?: readonly DOMCoverageReason[];
+}
+
+const DEFAULT_REVEAL_REASONS: readonly DOMCoverageReason[] = Object.freeze([
+  'app-collapse',
+]);
+
 /** Why covered content should be mounted or revealed. */
 export type DOMCoverageMaterializeReason =
   | 'selection'
@@ -625,6 +635,15 @@ export const createDOMCoverageSession = (
     removeBoundaryFromIndex(registry, boundaryId);
   };
 
+  const pointMatchesRoot = (point: Point): boolean =>
+    point.root === undefined ||
+    point.root ===
+      (typeof editor.read === 'function'
+        ? (editor.read.view.root() ?? 'main')
+        : 'main');
+  const rangeMatchesRoot = (range: ModelRange): boolean =>
+    pointMatchesRoot(range.anchor) && pointMatchesRoot(range.focus);
+
   const coverage = {
     /** Release this view's boundary registrations and materialization handlers. */
     destroy() {
@@ -649,6 +668,7 @@ export const createDOMCoverageSession = (
      */
     hidesPoint(point: Point) {
       countCoreWork('coverageQueries');
+      if (!pointMatchesRoot(point)) return false;
       const hides = (boundaryIds: ReadonlySet<string> | undefined) => {
         for (const boundaryId of boundaryIds ?? []) {
           countCoreWork('collapsedBoundaryVisits');
@@ -685,7 +705,7 @@ export const createDOMCoverageSession = (
     /** Return boundaries whose covered ranges intersect a Plite range. */
     getBoundariesForRange(range: ModelRange): readonly DOMCoverageBoundary[] {
       countCoreWork('coverageQueries');
-      if (registry.boundaries.size === 0) return [];
+      if (registry.boundaries.size === 0 || !rangeMatchesRoot(range)) return [];
       const orderedRange = getOrderedPathRange({
         anchor: range.anchor.path,
         focus: range.focus.path,
@@ -726,7 +746,9 @@ export const createDOMCoverageSession = (
     /** Return the nearest boundary that owns a Plite point. */
     getBoundaryForPoint(point: Point): DOMCoverageBoundary | null {
       countCoreWork('coverageQueries');
-      if (registry.boundaries.size === 0) return null;
+      if (registry.boundaries.size === 0 || !pointMatchesRoot(point)) {
+        return null;
+      }
       syncRegistryToEditor(editor, registry);
       const candidates = getIndexedBoundaries(registry, [
         getRootKey(point.path),
@@ -850,6 +872,43 @@ export const createDOMCoverageSession = (
       return () => {
         registry.materializeHandlers.delete(handlerId);
       };
+    },
+
+    /**
+     * Materialize hidden coverage boundaries intersecting `range` matching
+     * `options.reasons` (default `['app-collapse']`). Returns `true` if handled.
+     */
+    revealRange(
+      range: ModelRange,
+      options: DOMCoverageRevealOptions = {}
+    ): boolean {
+      if (
+        !rangeMatchesRoot(range) ||
+        (typeof editor.read === 'function' && editor.read.view.isComposing())
+      ) {
+        return false;
+      }
+
+      const reason = options.reason ?? 'programmatic';
+      const allowedReasons = options.reasons ?? DEFAULT_REVEAL_REASONS;
+      let revealed = false;
+
+      for (const boundary of coverage.getBoundariesForRange(range)) {
+        if (
+          boundary.state !== 'intentionally-hidden' ||
+          !allowedReasons.includes(boundary.reason)
+        ) {
+          continue;
+        }
+        if (
+          coverage.materializeBoundary(boundary.boundaryId, reason, { range })
+            .status === 'handled'
+        ) {
+          revealed = true;
+        }
+      }
+
+      return revealed;
     },
 
     /** Resolve native boundary DOM back to the Plite point it represents. */

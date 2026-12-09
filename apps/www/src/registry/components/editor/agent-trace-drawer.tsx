@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import type { Editor } from 'platejs';
 import type { EditorAgentTraceEvent } from 'platejs/ai';
-import { BaseDetailsPlugin } from 'platejs/details';
 import { useOptionalEditor } from 'platejs/react';
 import { useSyncApi } from 'platejs/sync/react';
 import React from 'react';
@@ -301,13 +300,24 @@ export function AgentTraceDrawer({
 
       if (!target) return;
 
-      const details = editor.plugin(BaseDetailsPlugin);
+      const scrollTarget =
+        editor.read.points.start(target.key) ??
+        (target.root && target.root !== 'main' ? null : target.path);
+      const scroll = () => {
+        if (!scrollTarget) return;
+        editor.api.dom?.scrollIntoView(scrollTarget, {
+          scrollMode: 'if-needed',
+        });
+      };
 
-      if (details.installed) {
-        details.api.reveal(target.path);
+      if (
+        editor.api.dom?.reveal(target.key) &&
+        typeof requestAnimationFrame === 'function'
+      ) {
+        requestAnimationFrame(scroll);
+      } else {
+        scroll();
       }
-
-      editor.api.dom?.scrollIntoView(target.path, { scrollMode: 'if-needed' });
     },
     [editor]
   );

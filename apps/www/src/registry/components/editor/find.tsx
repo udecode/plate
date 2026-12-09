@@ -10,7 +10,6 @@ import {
   SelectionApi,
 } from 'platejs';
 import { AuthoredPlugin } from 'platejs/authored';
-import { BaseDetailsPlugin } from 'platejs/details';
 import {
   isComposingKeyEvent,
   isHotkey,
@@ -39,7 +38,6 @@ import {
   InputGroupButton,
   InputGroupInput,
 } from '@/components/ui/input-group';
-import { BaseInlineTabGroupPlugin } from '@/registry/components/editor/inline-tabs-plugin';
 import { ToolbarButton } from '@/registry/components/editor/toolbar';
 import {
   Tooltip,
@@ -209,19 +207,8 @@ type FindBarState = {
   replace: boolean;
 };
 
-const revealMatchInDetails = (
-  view: Editor | null | undefined,
-  range: Range
-) => {
-  if (!view) return false;
-
-  const details = view.plugin(BaseDetailsPlugin);
-  const tabs = view.plugin(BaseInlineTabGroupPlugin);
-  const revealedTab = tabs.installed && tabs.api.reveal(range);
-  const revealedDetails = details.installed && details.api.reveal(range);
-
-  return revealedTab || revealedDetails;
-};
+const revealMatchInDetails = (view: Editor | null | undefined, range: Range) =>
+  Boolean(view?.api.dom?.reveal(range));
 
 const scrollMatchIntoView = ({
   areas,

@@ -5,6 +5,7 @@ import {
   createUniformHeightMap,
   type HeightMap,
   type HeightMapEntryInput,
+  type HeightMapFoldedInterval,
   type HeightMapViewportRange,
 } from '../../core/height-map';
 import { parseCSSPixels } from '../scroll-root';
@@ -674,7 +675,7 @@ export const applyMeasuredUpdatesToHeightMap = ({
       if (
         !targetBlock ||
         targetBlock.key !== pendingScrollTo.key ||
-        targetBlock.measured
+        (targetBlock.measured && !targetBlock.folded)
       ) {
         clearPendingScrollTo = true;
       }
@@ -710,7 +711,7 @@ export const applyMeasuredUpdatesToHeightMap = ({
     }
 
     return {
-      clearPendingScrollTo: targetBlock.measured,
+      clearPendingScrollTo: targetBlock.measured && !targetBlock.folded,
       nextMap,
       nextScrollOffset: null,
     };
@@ -733,6 +734,7 @@ export const createFlowHeightMapAnchorHost = (
     const block = getHeightMap().blockAtIndex(topLevelIndex);
 
     if (!block) return null;
+    if (block.folded && block.height === 0) return null;
     const width =
       rootElement.clientWidth > 0
         ? rootElement.clientWidth
@@ -790,13 +792,66 @@ export const computeVisibleViewportSelection = ({
     return { visibleIndexes: [], visibleTopLevelRange: null };
   }
 
+  const folded = heightMap.foldedIntervals;
+
   if (!hasActiveScroll) {
-    const initialEnd = Math.min(8, count) - 1;
+    if (folded.length === 0) {
+      const initialEnd = Math.min(8, count) - 1;
+
+      return {
+        visibleIndexes: createInitialViewportIndexes({
+          count,
+          retainedIndexes,
+        }),
+        visibleTopLevelRange:
+          initialEnd >= 0 ? { endIndex: initialEnd, startIndex: 0 } : null,
+      };
+    }
+
+    const set = new Set<number>();
+    const visCount = heightMap.visibleCount;
+    const limit = Math.min(8, visCount);
+    let lastVisRaw = -1;
+
+    for (let v = 0; v < limit; v += 1) {
+      const rawIdx = heightMap.visibleIndexToRawIndex(v);
+
+      if (rawIdx >= 0) {
+        set.add(rawIdx);
+        lastVisRaw = rawIdx;
+      }
+    }
+    for (const iv of folded) {
+      if (lastVisRaw === -1 || iv.startIndex <= lastVisRaw) {
+        set.add(iv.startIndex);
+      } else {
+        break;
+      }
+    }
+    for (const idx of retainedIndexes) {
+      if (typeof idx !== 'number' || idx < 0 || idx >= count) continue;
+      if (!heightMap.isIndexFolded(idx)) {
+        set.add(idx);
+      } else {
+        for (const iv of folded) {
+          if (idx >= iv.startIndex && idx <= iv.endIndex) {
+            set.add(iv.startIndex);
+            break;
+          }
+        }
+      }
+    }
+    const visibleIndexes = Array.from(set).sort((a, b) => a - b);
 
     return {
-      visibleIndexes: createInitialViewportIndexes({ count, retainedIndexes }),
+      visibleIndexes,
       visibleTopLevelRange:
-        initialEnd >= 0 ? { endIndex: initialEnd, startIndex: 0 } : null,
+        visibleIndexes.length > 0
+          ? {
+              endIndex: visibleIndexes.at(-1) ?? 0,
+              startIndex: visibleIndexes[0],
+            }
+          : null,
     };
   }
 
@@ -805,12 +860,76 @@ export const computeVisibleViewportSelection = ({
   const range = heightMap.visibleRange(startY, endY, effectiveOverscan, 'flow');
   const set = new Set<number>();
 
-  for (let i = range.startIndex; i <= range.endIndex; i += 1) {
-    set.add(i);
-  }
-  for (const idx of retainedIndexes) {
-    if (typeof idx === 'number' && idx >= 0 && idx < count) {
-      set.add(idx);
+  if (folded.length === 0) {
+    for (let i = range.startIndex; i <= range.endIndex; i += 1) {
+      set.add(i);
+    }
+    for (const idx of retainedIndexes) {
+      if (typeof idx === 'number' && idx >= 0 && idx < count) {
+        set.add(idx);
+      }
+    }
+  } else {
+    // O(visible) iteration jumping over folded intervals while preserving each fold carrier `iv.startIndex`.
+    let fi = 0;
+    let lo = 0;
+    let hi = folded.length;
+
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+
+      if (folded[mid].endIndex < range.startIndex) lo = mid + 1;
+      else hi = mid;
+    }
+    fi = lo;
+
+    let cursor = range.startIndex;
+
+    while (cursor <= range.endIndex) {
+      while (fi < folded.length && folded[fi].endIndex < cursor) fi += 1;
+      const iv = fi < folded.length ? folded[fi] : undefined;
+
+      if (iv && cursor >= iv.startIndex && cursor <= iv.endIndex) {
+        set.add(iv.startIndex);
+        cursor = iv.endIndex + 1;
+        fi += 1;
+        continue;
+      }
+
+      const stop =
+        iv && iv.startIndex <= range.endIndex
+          ? iv.startIndex - 1
+          : range.endIndex;
+
+      for (let i = cursor; i <= stop; i += 1) {
+        set.add(i);
+      }
+      cursor = stop + 1;
+    }
+
+    for (const idx of retainedIndexes) {
+      if (typeof idx !== 'number' || idx < 0 || idx >= count) continue;
+      if (!heightMap.isIndexFolded(idx)) {
+        set.add(idx);
+        continue;
+      }
+      // Clamp retained index inside a fold to its carrier `iv.startIndex`.
+      let rLo = 0;
+      let rHi = folded.length;
+
+      while (rLo < rHi) {
+        const mid = (rLo + rHi) >>> 1;
+
+        if (folded[mid].endIndex < idx) rLo = mid + 1;
+        else rHi = mid;
+      }
+      if (
+        rLo < folded.length &&
+        idx >= folded[rLo].startIndex &&
+        idx <= folded[rLo].endIndex
+      ) {
+        set.add(folded[rLo].startIndex);
+      }
     }
   }
 
@@ -848,4 +967,20 @@ export const pruneDisconnectedRowElements = ({
       }
     }
   }
+};
+
+export const computeExcludedFoldRanges = (
+  intervals: readonly HeightMapFoldedInterval[]
+): Array<{ endIndex: number; startIndex: number }> | undefined => {
+  if (intervals.length === 0) return undefined;
+  const out: Array<{ endIndex: number; startIndex: number }> = [];
+
+  for (const iv of intervals) {
+    // Carrier `iv.startIndex` mounts `<BlockFoldHost>`; continuations `[start+1..end]` must not emit virtualization spacers.
+    if (iv.endIndex > iv.startIndex) {
+      out.push({ endIndex: iv.endIndex, startIndex: iv.startIndex + 1 });
+    }
+  }
+
+  return out.length > 0 ? out : undefined;
 };

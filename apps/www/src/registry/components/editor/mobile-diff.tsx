@@ -19,7 +19,6 @@ import {
   useActiveAuthored,
   useAuthoredGroups,
 } from 'platejs/authored/react';
-import { BaseDetailsPlugin } from 'platejs/details';
 import { isHotkey } from 'platejs/dom';
 import {
   type Editor,
@@ -96,12 +95,8 @@ const prefersReducedMotion = () =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-const revealInDetails = (view: Editor | null | undefined, range: Range) => {
-  if (!view) return false;
-  const details = view.plugin(BaseDetailsPlugin);
-
-  return details.installed && details.api.reveal(range);
-};
+const revealInDetails = (view: Editor | null | undefined, range: Range) =>
+  Boolean(view?.api.dom?.reveal(range));
 
 const scrollGroupRangeIntoView = ({
   areas,

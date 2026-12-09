@@ -23,7 +23,6 @@ import {
   useAuthoredGroups,
 } from 'platejs/authored/react';
 import { CommentsPlugin } from 'platejs/comments/react';
-import { BaseDetailsPlugin } from 'platejs/details';
 import { isHotkey } from 'platejs/dom';
 import { isLockRefusal } from 'platejs/lock';
 import {
@@ -46,7 +45,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { BaseInlineTabGroupPlugin } from '@/registry/components/editor/inline-tabs-plugin';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   isAIAuthorId,
@@ -238,15 +236,8 @@ const firstGroupRange = (editor: Editor, groupId: string): Range | null => {
   return authored.read.change(groupId)?.ranges[0] ?? null;
 };
 
-const revealInDetails = (view: Editor | null | undefined, range: Range) => {
-  if (!view) return false;
-  const details = view.plugin(BaseDetailsPlugin);
-  const tabs = view.plugin(BaseInlineTabGroupPlugin);
-  const revealedTab = tabs.installed && tabs.api.reveal(range);
-  const revealedDetails = details.installed && details.api.reveal(range);
-
-  return revealedTab || revealedDetails;
-};
+const revealInDetails = (view: Editor | null | undefined, range: Range) =>
+  Boolean(view?.api.dom?.reveal(range));
 
 const scrollGroupRangeIntoView = ({
   areas,

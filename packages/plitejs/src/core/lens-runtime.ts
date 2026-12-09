@@ -176,21 +176,37 @@ export type ResolvedRecordSetPolicy = Readonly<{
   stageSensitivities: readonly InternalLensSensitivity[];
 }>;
 
-/** Resolved block & subtree coordinate map for one visible root. */
+/** Resolved block & hoist coordinate map for one visible root. */
 export type LensRootMapping = Readonly<{
   basePath: Path;
   canonicalChildren: readonly Descendant[];
   canonicalToView: ReadonlyMap<number, number>;
   /** Strictly increasing indices into `canonicalChildren` that are hidden. */
   hiddenIndices: readonly number[];
+  /** Canonical index of the hoisted section anchor within `canonicalChildren` (section mode). */
+  hoistAnchorCanonicalIndex: number | undefined;
+  /** Stored element `id` of the hoisted target block (for error messages & anchor protection). */
+  hoistAnchorId: string | undefined;
+  hoistMode: 'container' | 'section' | undefined;
+  /** Contiguous canonical sibling range writable by a section hoist. */
+  hoistWritableSpan:
+    | Readonly<{ endCanonical: number; startCanonical: number }>
+    | undefined;
   missingSubtree: boolean;
+  /** Stored element `id` of the container at `basePath` when `basePath.length > 0`, if any. */
+  parentContainerId: string | undefined;
   projectedChildren: readonly Descendant[];
-  subtreeId: string | undefined;
+  protectAnchor: boolean;
+  /** Accumulated canonical anchor indices protected across all composed section-hoist stages at `basePath`. */
+  protectedAnchorCanonicalIndices: ReadonlySet<number>;
+  /** Accumulated anchor element IDs protected across all composed section-hoist stages. */
+  protectedAnchorIds: ReadonlySet<string>;
   /** Strictly increasing indices into `canonicalChildren` that are visible. */
   viewToCanonical: readonly number[];
 }>;
 
 type StageRootBlockFrame = Readonly<{
+  basePath: Path;
   canonicalToStageIndex: ReadonlyMap<number, number>;
   children: readonly Descendant[];
 }>;
@@ -1816,8 +1832,17 @@ export class LensSession {
         {
           basePath: Path;
           canonicalChildren: readonly Descendant[];
+          hoistAnchorCanonicalIndex: number | undefined;
+          hoistAnchorId: string | undefined;
+          hoistMode: 'container' | 'section' | undefined;
+          hoistWritableSpan:
+            | Readonly<{ endCanonical: number; startCanonical: number }>
+            | undefined;
           missingSubtree: boolean;
-          subtreeId: string | undefined;
+          parentContainerId: string | undefined;
+          protectAnchor: boolean;
+          protectedAnchorCanonicalIndices: ReadonlySet<number>;
+          protectedAnchorIds: ReadonlySet<string>;
           viewToCanonical: number[];
         }
       >();
@@ -1828,8 +1853,15 @@ export class LensSession {
         composedRoots.set(root, {
           basePath: [],
           canonicalChildren: children,
+          hoistAnchorCanonicalIndex: undefined,
+          hoistAnchorId: undefined,
+          hoistMode: undefined,
+          hoistWritableSpan: undefined,
           missingSubtree: false,
-          subtreeId: undefined,
+          parentContainerId: undefined,
+          protectAnchor: false,
+          protectedAnchorCanonicalIndices: new Set<number>(),
+          protectedAnchorIds: new Set<string>(),
           viewToCanonical: children.map((_, idx) => idx),
         });
       }
@@ -1958,39 +1990,186 @@ export class LensSession {
             prevComposed.canonicalChildren;
           let stageViewToCanonical: number[] = prevComposed.viewToCanonical;
           let stageMissingSubtree = prevComposed.missingSubtree;
-          let stageSubtreeId = prevComposed.subtreeId;
+          let stageParentContainerId = prevComposed.parentContainerId;
+          let stageHoistAnchorId = prevComposed.hoistAnchorId;
+          let stageHoistAnchorCanonicalIndex =
+            prevComposed.hoistAnchorCanonicalIndex;
+          let stageHoistMode = prevComposed.hoistMode;
+          let stageHoistWritableSpan = prevComposed.hoistWritableSpan;
+          let stageProtectAnchor = prevComposed.protectAnchor;
+          let stageProtectedAnchorIndices = new Set(
+            prevComposed.protectedAnchorCanonicalIndices
+          );
+          const stageProtectedAnchorIds = new Set(
+            prevComposed.protectedAnchorIds
+          );
 
-          if (!stageMissingSubtree && stage.blocks?.subtree !== undefined) {
-            const targetId = stage.blocks.subtree;
-            const found = findElementPathById(curChildren, targetId);
+          if (!stageMissingSubtree && stage.blocks?.hoist !== undefined) {
+            const { hoist } = stage.blocks;
+            const found = findElementPathById(curChildren, hoist.id);
 
-            stageSubtreeId = targetId;
-            if (!found || !isContainerBlockElement(found.element, this.owner)) {
+            stageHoistAnchorId = hoist.id;
+            if (!found) {
               stageMissingSubtree = true;
               workingChildren = [];
               stageCanonicalChildren = [];
               stageViewToCanonical = [];
+              stageHoistAnchorCanonicalIndex = undefined;
+              stageHoistWritableSpan = undefined;
+              stageProtectAnchor = false;
             } else {
-              // Map found.path from upstream stage coordinates into canonical coordinates.
               const topViewIdx = getDefined(found.path[0]);
               const topCanonicalIdx = getDefined(
                 prevComposed.viewToCanonical[topViewIdx]
               );
-              const canonicalSubtreePath: Path = [
+              const canonicalAnchorPath: Path = [
                 ...prevComposed.basePath,
                 topCanonicalIdx,
                 ...found.path.slice(1),
               ];
 
-              stageBasePath = canonicalSubtreePath;
-              stageCanonicalChildren = found.element.children;
-              workingChildren = found.element.children;
-              stageViewToCanonical = found.element.children.map((_, i) => i);
+              let resolvedSection = false;
+              let resolvedContainer = false;
+
+              if (
+                hoist.mode === 'section' ||
+                (hoist.mode === 'auto' && hoist.range !== undefined)
+              ) {
+                const isTopLevelInStage = found.path.length === 1;
+                const parentElement = isTopLevelInStage
+                  ? null
+                  : readElementAtPath(curChildren, found.path.slice(0, -1));
+                const siblings = (
+                  isTopLevelInStage
+                    ? curChildren
+                    : (parentElement?.children ?? [])
+                ) as readonly ReadElement[];
+                const anchorSiblingIdx = getDefined(found.path.at(-1));
+                const hoistCtx = Object.freeze({
+                  ...stageCtx,
+                  parentPath: Object.freeze(found.path.slice(0, -1)),
+                });
+                const rangeResult = hoist.range
+                  ? hoist.range(siblings, anchorSiblingIdx, hoistCtx)
+                  : null;
+
+                if (rangeResult !== null) {
+                  const { endIndex, startIndex } = rangeResult;
+
+                  if (
+                    !Number.isInteger(startIndex) ||
+                    !Number.isInteger(endIndex) ||
+                    startIndex < 0 ||
+                    endIndex >= siblings.length ||
+                    startIndex > anchorSiblingIdx ||
+                    endIndex < anchorSiblingIdx
+                  ) {
+                    throw new RangeError(
+                      `Lens blocks.hoist.range returned invalid range [${String(startIndex)}..${String(endIndex)}] for anchor index ${anchorSiblingIdx} in ${siblings.length} siblings.`
+                    );
+                  }
+
+                  if (isTopLevelInStage) {
+                    const nextIndices: number[] = [];
+
+                    for (let idx = startIndex; idx <= endIndex; idx += 1) {
+                      nextIndices.push(
+                        getDefined(prevComposed.viewToCanonical[idx])
+                      );
+                    }
+                    stageViewToCanonical = nextIndices;
+                    workingChildren = siblings.slice(startIndex, endIndex + 1);
+                    stageHoistAnchorCanonicalIndex = getDefined(
+                      prevComposed.viewToCanonical[anchorSiblingIdx]
+                    );
+                    const nextStart = getDefined(nextIndices[0]);
+                    const nextEnd = getDefined(nextIndices.at(-1));
+                    const prevSpan = prevComposed.hoistWritableSpan;
+
+                    stageHoistWritableSpan = Object.freeze({
+                      endCanonical: prevSpan
+                        ? Math.min(prevSpan.endCanonical, nextEnd)
+                        : nextEnd,
+                      startCanonical: prevSpan
+                        ? Math.max(prevSpan.startCanonical, nextStart)
+                        : nextStart,
+                    });
+                    if (hoist.protectAnchor) {
+                      stageProtectedAnchorIndices.add(
+                        stageHoistAnchorCanonicalIndex
+                      );
+                      stageProtectedAnchorIds.add(hoist.id);
+                    }
+                  } else {
+                    const parentId =
+                      parentElement &&
+                      typeof (parentElement as Readonly<{ id?: unknown }>)
+                        .id === 'string' &&
+                      (parentElement as Readonly<{ id: string }>).id.length > 0
+                        ? (parentElement as Readonly<{ id: string }>).id
+                        : undefined;
+                    const nextIndices: number[] = [];
+
+                    for (let idx = startIndex; idx <= endIndex; idx += 1) {
+                      nextIndices.push(idx);
+                    }
+                    stageBasePath = canonicalAnchorPath.slice(0, -1);
+                    stageParentContainerId = parentId;
+                    stageCanonicalChildren = parentElement?.children ?? [];
+                    stageViewToCanonical = nextIndices;
+                    workingChildren = siblings.slice(startIndex, endIndex + 1);
+                    stageHoistAnchorCanonicalIndex = anchorSiblingIdx;
+                    stageHoistWritableSpan = Object.freeze({
+                      endCanonical: endIndex,
+                      startCanonical: startIndex,
+                    });
+                    stageProtectedAnchorIndices = hoist.protectAnchor
+                      ? new Set([anchorSiblingIdx])
+                      : new Set();
+                    if (hoist.protectAnchor) {
+                      stageProtectedAnchorIds.add(hoist.id);
+                    }
+                  }
+
+                  stageHoistMode = 'section';
+                  stageProtectAnchor =
+                    hoist.protectAnchor || stageProtectedAnchorIndices.size > 0;
+                  resolvedSection = true;
+                }
+              }
+
+              if (
+                !resolvedSection &&
+                (hoist.mode === 'container' || hoist.mode === 'auto') &&
+                isContainerBlockElement(found.element, this.owner)
+              ) {
+                stageBasePath = canonicalAnchorPath;
+                stageParentContainerId = hoist.id;
+                stageCanonicalChildren = found.element.children;
+                workingChildren = found.element.children;
+                stageViewToCanonical = found.element.children.map((_, i) => i);
+                stageHoistMode = 'container';
+                stageHoistAnchorCanonicalIndex = undefined;
+                stageHoistWritableSpan = undefined;
+                stageProtectAnchor = false;
+                stageProtectedAnchorIndices = new Set();
+                resolvedContainer = true;
+              }
+
+              if (!resolvedSection && !resolvedContainer) {
+                stageMissingSubtree = true;
+                workingChildren = [];
+                stageCanonicalChildren = [];
+                stageViewToCanonical = [];
+                stageHoistAnchorCanonicalIndex = undefined;
+                stageHoistWritableSpan = undefined;
+                stageProtectAnchor = false;
+              }
             }
           }
 
-          // Snapshot this stage's own upstream sibling list & index mapping so
-          // `blocks.writable` and `blocks.canRemove` never observe outer-hidden siblings.
+          // Snapshot this stage's own upstream sibling list, basePath & index mapping so
+          // `blocks.writable` and `blocks.canRemove` resolve each stage's enclosing block cleanly.
           const canonicalToStageIndex = new Map<number, number>();
 
           for (let idx = 0; idx < stageViewToCanonical.length; idx += 1) {
@@ -2002,6 +2181,7 @@ export class LensSession {
           stageBlockFrames.set(
             root,
             Object.freeze({
+              basePath: Object.freeze([...stageBasePath]),
               canonicalToStageIndex,
               children: Object.freeze([...workingChildren]),
             })
@@ -2109,8 +2289,15 @@ export class LensSession {
           composedRoots.set(root, {
             basePath: stageBasePath,
             canonicalChildren: stageCanonicalChildren,
+            hoistAnchorCanonicalIndex: stageHoistAnchorCanonicalIndex,
+            hoistAnchorId: stageHoistAnchorId,
+            hoistMode: stageHoistMode,
+            hoistWritableSpan: stageHoistWritableSpan,
             missingSubtree: stageMissingSubtree,
-            subtreeId: stageSubtreeId,
+            parentContainerId: stageParentContainerId,
+            protectAnchor: stageProtectAnchor,
+            protectedAnchorCanonicalIndices: stageProtectedAnchorIndices,
+            protectedAnchorIds: stageProtectedAnchorIds,
             viewToCanonical: stageViewToCanonical,
           });
           nextRootsMap[root] = freshChildren;
@@ -2303,9 +2490,17 @@ export class LensSession {
             canonicalChildren: composed.canonicalChildren,
             canonicalToView,
             hiddenIndices: Object.freeze(hiddenIndices),
+            hoistAnchorCanonicalIndex: composed.hoistAnchorCanonicalIndex,
+            hoistAnchorId: composed.hoistAnchorId,
+            hoistMode: composed.hoistMode,
+            hoistWritableSpan: composed.hoistWritableSpan,
             missingSubtree: composed.missingSubtree,
+            parentContainerId: composed.parentContainerId,
             projectedChildren,
-            subtreeId: composed.subtreeId,
+            protectAnchor: composed.protectAnchor,
+            protectedAnchorCanonicalIndices:
+              composed.protectedAnchorCanonicalIndices,
+            protectedAnchorIds: composed.protectedAnchorIds,
             viewToCanonical: Object.freeze([...composed.viewToCanonical]),
           })
         );
@@ -2841,8 +3036,8 @@ export class LensSession {
     if (!mapping || mapping.missingSubtree) {
       throw new EditorLensError(
         'subtree-missing',
-        mapping?.subtreeId
-          ? `Focused subtree container "${mapping.subtreeId}" is missing.`
+        mapping?.hoistAnchorId
+          ? `Focused hoist target "${mapping.hoistAnchorId}" is missing.`
           : `Root "${root}" is unavailable in this lens.`
       );
     }
@@ -2869,11 +3064,27 @@ export class LensSession {
           `Insertion index ${v0} is out of bounds for view length ${len}.`
         );
       }
+      if (
+        mapping.hoistMode === 'section' &&
+        v0 === 0 &&
+        len > 0 &&
+        mapping.protectedAnchorCanonicalIndices.has(
+          getDefined(mapping.viewToCanonical[0])
+        )
+      ) {
+        throw new EditorLensError(
+          'create-denied',
+          'Cannot insert before a protected hoisted section anchor.'
+        );
+      }
+
       if (v0 === len) {
         const canonicalSlot =
           len > 0
             ? getDefined(mapping.viewToCanonical[len - 1]) + 1
-            : mapping.canonicalChildren.length;
+            : mapping.hoistWritableSpan
+              ? mapping.hoistWritableSpan.endCanonical + 1
+              : mapping.canonicalChildren.length;
 
         return [...mapping.basePath, canonicalSlot];
       }
@@ -3640,22 +3851,89 @@ export class LensSession {
         const blockFrame = stageFrame.rootBlockFrames.get(root);
         const stageChildren = (blockFrame?.children ??
           mapping.projectedChildren) as readonly ReadElement[];
+        const fullCanonicalPath = [...mapping.basePath, cIdx];
+        const stageCanonicalIdx =
+          blockFrame && blockFrame.basePath.length < fullCanonicalPath.length
+            ? getDefined(fullCanonicalPath[blockFrame.basePath.length])
+            : cIdx;
         const stageChildIndex =
-          blockFrame?.canonicalToStageIndex.get(cIdx) ??
+          blockFrame?.canonicalToStageIndex.get(stageCanonicalIdx) ??
           mapping.canonicalToView.get(cIdx) ??
           0;
+        const stageBlock = stageChildren[stageChildIndex] ?? block;
         const blockCtx: LensBlockContext = Object.freeze({
           ...stageCtx,
           childIndex: stageChildIndex,
           siblings: stageChildren,
         });
 
-        if (!stage.blocks.writable(block as ReadElement, blockCtx)) {
+        if (!stage.blocks.writable(stageBlock, blockCtx)) {
           throw new EditorLensError(
             'write-denied',
             'Lens blocks.writable denied editing this block.'
           );
         }
+      }
+    }
+  }
+
+  assertEnclosingContainersWritable(
+    root: string,
+    snap: LensProjectionSnapshot
+  ): void {
+    const mapping = snap.rootMappings.get(root);
+
+    if (!mapping || mapping.basePath.length === 0) return;
+
+    const schemaView =
+      getRegisteredLensIndexHost()?.createSchemaView(this.owner) ??
+      createFallbackSchemaView(this.owner);
+
+    for (let s = 0; s < this.internal.stages.length; s += 1) {
+      const stage = getDefined(this.internal.stages[s]);
+
+      if (!stage.blocks?.writable) continue;
+      const stageFrame = getDefined(snap.stageSnapshots[s]);
+      const blockFrame = stageFrame.rootBlockFrames.get(root);
+
+      if (
+        !blockFrame ||
+        blockFrame.basePath.length >= mapping.basePath.length
+      ) {
+        continue;
+      }
+      const enclosingCanonicalIdx = getDefined(
+        mapping.basePath[blockFrame.basePath.length]
+      );
+      const stageChildIndex = blockFrame.canonicalToStageIndex.get(
+        enclosingCanonicalIdx
+      );
+
+      if (stageChildIndex === undefined) continue;
+      const stageChildren = blockFrame.children as readonly ReadElement[];
+      const stageBlock = stageChildren[stageChildIndex];
+
+      if (!stageBlock || !ElementApi.isElement(stageBlock)) continue;
+      const stageCtx = this.buildStageReadContext(
+        root,
+        stageFrame.document,
+        stageFrame.sessionRecords,
+        stageFrame.recordsApi,
+        schemaView,
+        s,
+        snap.baseLane
+      );
+      const blockCtx: LensBlockContext = Object.freeze({
+        ...stageCtx,
+        childIndex: stageChildIndex,
+        siblings: stageChildren,
+      });
+
+      if (!stage.blocks.writable(stageBlock, blockCtx)) {
+        throw new EditorLensError(
+          'write-denied',
+          'Lens blocks.writable denied editing inside a non-writable hoisted container.'
+        );
       }
     }
   }
@@ -3673,6 +3951,12 @@ export class LensSession {
       createFallbackSchemaView(this.owner);
 
     for (const cIdx of canonicalIndices) {
+      if (mapping.protectedAnchorCanonicalIndices.has(cIdx)) {
+        throw new EditorLensError(
+          'delete-denied',
+          'Cannot remove a protected hoisted anchor block.'
+        );
+      }
       const block = mapping.canonicalChildren[cIdx];
 
       if (!block || !ElementApi.isElement(block)) continue;
@@ -3693,17 +3977,23 @@ export class LensSession {
         const blockFrame = stageFrame.rootBlockFrames.get(root);
         const stageChildren = (blockFrame?.children ??
           mapping.projectedChildren) as readonly ReadElement[];
+        const fullCanonicalPath = [...mapping.basePath, cIdx];
+        const stageCanonicalIdx =
+          blockFrame && blockFrame.basePath.length < fullCanonicalPath.length
+            ? getDefined(fullCanonicalPath[blockFrame.basePath.length])
+            : cIdx;
         const stageChildIndex =
-          blockFrame?.canonicalToStageIndex.get(cIdx) ??
+          blockFrame?.canonicalToStageIndex.get(stageCanonicalIdx) ??
           mapping.canonicalToView.get(cIdx) ??
           0;
+        const stageBlock = stageChildren[stageChildIndex] ?? block;
         const blockCtx: LensBlockContext = Object.freeze({
           ...stageCtx,
           childIndex: stageChildIndex,
           siblings: stageChildren,
         });
 
-        if (!stage.blocks.canRemove(block as ReadElement, blockCtx)) {
+        if (!stage.blocks.canRemove(stageBlock, blockCtx)) {
           throw new EditorLensError(
             'delete-denied',
             'Lens blocks.canRemove denied removing this block.'
@@ -4579,8 +4869,79 @@ export class LensSession {
             );
           }
 
-          if (mapping.basePath.length > 0 && mapping.subtreeId) {
-            // Subtree containment: EVERYTHING outside the focused container's children
+          const verifyHoistSectionBounds = (
+            beforeSibs: readonly Descendant[],
+            afterSibs: readonly Descendant[]
+          ) => {
+            if (!mapping.hoistWritableSpan) return;
+            const { endCanonical, startCanonical } = mapping.hoistWritableSpan;
+            const trailingCount = beforeSibs.length - (endCanonical + 1);
+
+            if (afterSibs.length < startCanonical + trailingCount) {
+              throw new EditorLensError(
+                'non-interference',
+                'Lens forbids mutating or deleting siblings outside the hoisted section.'
+              );
+            }
+            for (let i = 0; i < startCanonical; i += 1) {
+              if (!jsonEqual(beforeSibs[i], afterSibs[i])) {
+                throw new EditorLensError(
+                  'non-interference',
+                  'Lens forbids inserting or mutating siblings before the hoisted section.'
+                );
+              }
+            }
+            const afterTrailingStart = afterSibs.length - trailingCount;
+
+            for (let t = 0; t < trailingCount; t += 1) {
+              if (
+                !jsonEqual(
+                  beforeSibs[endCanonical + 1 + t],
+                  afterSibs[afterTrailingStart + t]
+                )
+              ) {
+                throw new EditorLensError(
+                  'non-interference',
+                  'Lens forbids inserting or mutating siblings after the hoisted section.'
+                );
+              }
+            }
+            if (mapping.protectedAnchorIds.size > 0) {
+              const beforeSlice = beforeSibs.slice(
+                startCanonical,
+                endCanonical + 1
+              );
+              const writableSlice = afterSibs.slice(
+                startCanonical,
+                afterTrailingStart
+              );
+
+              for (const protectedId of mapping.protectedAnchorIds) {
+                const existedInSpan = beforeSlice.some(
+                  (node) =>
+                    ElementApi.isElement(node) &&
+                    (node as Readonly<{ id?: unknown }>).id === protectedId
+                );
+
+                if (!existedInSpan) continue;
+                const anchorAlive = writableSlice.some(
+                  (node) =>
+                    ElementApi.isElement(node) &&
+                    (node as Readonly<{ id?: unknown }>).id === protectedId
+                );
+
+                if (!anchorAlive) {
+                  throw new EditorLensError(
+                    'delete-denied',
+                    `Cannot remove or re-identify protected hoisted anchor "${protectedId}".`
+                  );
+                }
+              }
+            }
+          };
+
+          if (mapping.basePath.length > 0) {
+            // Subtree/nested-hoist containment: EVERYTHING outside the focused container's children
             // must be byte-for-byte identical between beforeChildren and afterChildren!
             const beforeContainer = readElementAtPath(
               beforeChildren ?? [],
@@ -4594,12 +4955,13 @@ export class LensSession {
             if (
               !beforeContainer ||
               !afterContainer ||
-              (afterContainer as Readonly<{ id?: unknown }>).id !==
-                mapping.subtreeId
+              (mapping.parentContainerId !== undefined &&
+                (afterContainer as Readonly<{ id?: unknown }>).id !==
+                  mapping.parentContainerId)
             ) {
               throw new EditorLensError(
                 'non-interference',
-                'Cannot remove or replace the focused subtree container.'
+                'Cannot remove or replace the focused hoist container.'
               );
             }
 
@@ -4641,9 +5003,14 @@ export class LensSession {
             if (!jsonEqual(maskedBefore, maskedAfter)) {
               throw new EditorLensError(
                 'non-interference',
-                'Lens forbids mutating blocks outside the focused subtree container.'
+                'Lens forbids mutating blocks outside the focused hoist container.'
               );
             }
+
+            verifyHoistSectionBounds(
+              beforeContainer.children,
+              afterContainer.children
+            );
 
             // Also verify hidden subsequence inside the subtree container itself.
             if (mapping.hiddenIndices.length > 0) {
@@ -4654,6 +5021,11 @@ export class LensSession {
               );
             }
             if (hasPerBlockWriteGuards) {
+              if (
+                !jsonEqual(beforeContainer.children, afterContainer.children)
+              ) {
+                this.assertEnclosingContainersWritable(root, beforeSnap);
+              }
               this.verifyPerBlockWriteGuards(
                 beforeContainer.children,
                 afterContainer.children,
@@ -4663,6 +5035,7 @@ export class LensSession {
               );
             }
           } else {
+            verifyHoistSectionBounds(beforeChildren ?? [], afterChildren ?? []);
             if (mapping.hiddenIndices.length > 0) {
               // Root-level filter: hidden blocks' ordered subsequence must survive byte-for-byte identical.
               this.verifyHiddenSubsequencePreserved(

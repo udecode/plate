@@ -426,6 +426,7 @@ export const entrypointDags = {
       diagnostics: headless(
         directory('diagnostics', [], ['plitejs/diagnostics'])
       ),
+      outline: headless(directory('outline', [], ['plitejs/outline'])),
       search: headless(directory('search', [], ['plitejs/search'])),
       spatial: headless(directory('spatial', [], ['plitejs/spatial'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
@@ -625,6 +626,7 @@ export const entrypointDags = {
         'history',
         'hyperscript',
         'interchange',
+        'outline',
         'search',
         'spatial',
         'timeline',
@@ -799,6 +801,7 @@ export const entrypointDags = {
         ])
       ),
       interchange: headless(directory('interchange', ['root'])),
+      outline: headless(directory('outline', ['root'])),
       search: headless(directory('search', ['root'])),
       spatial: headless(directory('spatial', ['root'])),
       timeline: headless(directory('timeline', ['root'])),
@@ -842,6 +845,7 @@ export const entrypointDags = {
       dom: ['dom'],
       history: ['history'],
       interchange: ['interchange'],
+      outline: ['outline'],
       pagination: ['pagination', 'pagination/react'],
       react: ['react'],
       'react-virtualized': ['react/virtualized', 'react-virtualized-core'],

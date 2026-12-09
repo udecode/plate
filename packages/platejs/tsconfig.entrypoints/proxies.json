@@ -26,6 +26,7 @@
     "../src/history/**/*",
     "../src/hyperscript/**/*",
     "../src/interchange/**/*",
+    "../src/outline/**/*",
     "../src/search/**/*",
     "../src/spatial/**/*",
     "../src/timeline/**/*",
@@ -49,6 +50,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/interchange.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/outline.json"
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/search.json"

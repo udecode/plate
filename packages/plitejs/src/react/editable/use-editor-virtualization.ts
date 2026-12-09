@@ -1,7 +1,10 @@
 import React from 'react';
 
 import type { NodeKey, Path, RootKey } from '../..';
-import type { HeightMapViewportRange } from '../../core/height-map';
+import type {
+  HeightMapFoldedInterval,
+  HeightMapViewportRange,
+} from '../../core/height-map';
 import type { useEditorContext } from '../hooks/use-editor-context';
 import { useEditorHostScrollElement } from '../hooks/use-editor-dom-scope';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
@@ -148,6 +151,7 @@ const DEFAULT_INACTIVE_OPTIONS = Object.freeze({
 export const useEditorVirtualization = ({
   editor,
   editableRoot,
+  foldedIntervals,
   hasActiveCompositionLease,
   rootElement,
   topLevelNodeKeys,
@@ -155,6 +159,7 @@ export const useEditorVirtualization = ({
 }: Readonly<{
   editableRoot: RootKey;
   editor: ReturnType<typeof useEditorContext>;
+  foldedIntervals?: readonly HeightMapFoldedInterval[];
   hasActiveCompositionLease: boolean;
   rootElement: HTMLDivElement | null;
   topLevelNodeKeys: readonly NodeKey[];
@@ -376,6 +381,7 @@ export const useEditorVirtualization = ({
       composingTopLevelIndex >= 0 ? composingTopLevelIndex : null,
     editor,
     enabled: effectiveActive && pagedPlan === null,
+    foldedIntervals,
     options: flowOptions,
     promotedTopLevelIndexes,
     retainedPaths: descendantCaretOwnerPaths,
@@ -430,18 +436,41 @@ export const useEditorVirtualization = ({
     }
 
     const visibleRange = activePlan.visibleTopLevelRange;
+    const foldedContinuations =
+      foldedIntervals?.reduce(
+        (sum, iv) => sum + Math.max(0, iv.endIndex - iv.startIndex),
+        0
+      ) ?? 0;
+    const effectiveTotalCount = Math.max(0, count - foldedContinuations);
+    const mapRawToSemantic = (rawIdx: number): number => {
+      if (!foldedIntervals || foldedIntervals.length === 0) return rawIdx;
+      let skipped = 0;
+
+      for (const iv of foldedIntervals) {
+        if (iv.endIndex < rawIdx) {
+          skipped += iv.endIndex - iv.startIndex;
+        } else if (rawIdx > iv.startIndex) {
+          skipped += rawIdx - iv.startIndex;
+          break;
+        } else {
+          break;
+        }
+      }
+
+      return Math.max(0, rawIdx - skipped);
+    };
 
     jumpControllerRef.current.recordRange(
       visibleRange
         ? {
-            endIndex: visibleRange.endIndex,
-            startIndex: visibleRange.startIndex,
-            totalCount: count,
+            endIndex: mapRawToSemantic(visibleRange.endIndex),
+            startIndex: mapRawToSemantic(visibleRange.startIndex),
+            totalCount: effectiveTotalCount,
           }
         : null,
       {
         editor,
-        enabled: count > 0,
+        enabled: effectiveTotalCount > 0,
         formatter: announceViewportJump,
         scrollElements: [scrollElement],
         sourceElement: rootElement,
@@ -453,6 +482,7 @@ export const useEditorVirtualization = ({
     count,
     editor,
     effectiveActive,
+    foldedIntervals,
     rootElement,
     scrollElement,
   ]);

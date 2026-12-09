@@ -32,6 +32,7 @@
         "lint:partition:dom",
         "lint:partition:history",
         "lint:partition:interchange",
+        "lint:partition:outline",
         "lint:partition:pagination",
         "lint:partition:react",
         "lint:partition:react-virtualized",
@@ -106,6 +107,7 @@
         "!src/testing/**",
         "!src/testing/sim/**",
         "!src/interchange/**",
+        "!src/outline/**",
         "!src/search/**",
         "!src/spatial/**",
         "!src/timeline/**",
@@ -188,6 +190,9 @@
         "!test/interchange/**",
         "!test/interchange.*",
         "!test/interchange-*",
+        "!test/outline/**",
+        "!test/outline.*",
+        "!test/outline-*",
         "!test/search/**",
         "!test/search.*",
         "!test/search-*",
@@ -265,6 +270,18 @@
         "test/interchange/**",
         "test/interchange.*",
         "test/interchange-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:outline": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/outline/**",
+        "test/outline/**",
+        "test/outline.*",
+        "test/outline-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -548,6 +565,7 @@
         "!src/testing/**",
         "!src/testing/sim/**",
         "!src/interchange/**",
+        "!src/outline/**",
         "!src/search/**",
         "!src/spatial/**",
         "!src/timeline/**",
@@ -622,6 +640,19 @@
       "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
       "inputs": [
         "src/interchange/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:outline": {
+      "cache": true,
+      "dependsOn": ["source-hash:partition:core", "source-hash:tsconfig"],
+      "inputs": [
+        "src/outline/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -859,6 +890,7 @@
         "test:partition:dom",
         "test:partition:history",
         "test:partition:interchange",
+        "test:partition:outline",
         "test:partition:pagination",
         "test:partition:react",
         "test:partition:react-virtualized",
@@ -959,6 +991,7 @@
       "dependsOn": [
         "source-hash:partition:diagnostics",
         "source-hash:partition:history",
+        "source-hash:partition:outline",
         "source-hash:partition:sync",
         "source-hash:partition:testing",
         "source-hash:test-harness"
@@ -990,6 +1023,7 @@
         "!src/testing/**",
         "!src/testing/sim/**",
         "!src/interchange/**",
+        "!src/outline/**",
         "!src/search/**",
         "!src/spatial/**",
         "!src/timeline/**",
@@ -1072,6 +1106,9 @@
         "!test/interchange/**",
         "!test/interchange.*",
         "!test/interchange-*",
+        "!test/outline/**",
+        "!test/outline.*",
+        "!test/outline-*",
         "!test/search/**",
         "!test/search.*",
         "!test/search-*",
@@ -1274,6 +1311,31 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "test:partition:outline": {
+      "cache": true,
+      "dependsOn": [
+        "platejs#source-hash:partition:proxies",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/outline/**",
+        "test/outline/**",
+        "test/outline.*",
+        "test/outline-*",
+        "$TURBO_ROOT$/packages/platejs/tsconfig.json",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLITE_*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "test:partition:pagination": {
       "cache": true,
       "dependsOn": [
@@ -1308,6 +1370,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:history",
+        "source-hash:partition:outline",
         "source-hash:partition:pagination",
         "source-hash:partition:react-virtualized",
         "source-hash:partition:testing",
@@ -1383,6 +1446,8 @@
     "test:partition:search": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:dom",
+        "source-hash:partition:outline",
         "source-hash:partition:search",
         "source-hash:partition:testing",
         "source-hash:test-harness"

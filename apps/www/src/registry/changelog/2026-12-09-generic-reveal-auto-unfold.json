@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-generic-reveal-auto-unfold",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-generic-reveal-auto-unfold.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Route Find, TOC, review bars, tabs, and trace drawers through generic editor.api.dom.reveal auto-unfold",
+  "targets": [
+    {
+      "name": "find",
+      "files": ["apps/www/src/registry/components/editor/find.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "toc",
+      "files": ["apps/www/src/registry/components/editor/toc.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "suggestion-review-bar",
+      "files": [
+        "apps/www/src/registry/components/editor/suggestion-review-bar.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "document-tabs",
+      "files": [
+        "apps/www/src/registry/components/editor/document-tabs-plugin.ts",
+        "apps/www/src/registry/components/editor/document-tabs-static.tsx",
+        "apps/www/src/registry/components/editor/document-tabs.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mobile-diff",
+      "files": [
+        "apps/www/src/registry/components/editor/mobile-diff-engine.ts",
+        "apps/www/src/registry/components/editor/mobile-diff.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-trace-drawer",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-trace-drawer.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "inline-tabs",
+      "files": ["apps/www/src/registry/components/editor/inline-tabs.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-find-route-toc-review-bars-53f041bc",
+      "kind": "behavior",
+      "summary": "Route Find, TOC, review bars, tabs, and trace drawers through generic editor.api.dom.reveal auto-unfold",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "find",
+        "toc",
+        "suggestion-review-bar",
+        "document-tabs",
+        "mobile-diff",
+        "agent-trace-drawer",
+        "inline-tabs"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-generic-reveal-auto-unfold",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

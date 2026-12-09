@@ -82,6 +82,11 @@
       "import": "./dist/interchange/index.js",
       "default": "./dist/interchange/index.js"
     },
+    "./outline": {
+      "types": "./dist/outline/index.d.ts",
+      "import": "./dist/outline/index.js",
+      "default": "./dist/outline/index.js"
+    },
     "./search": {
       "types": "./dist/search/index.d.ts",
       "import": "./dist/search/index.js",
@@ -211,6 +216,7 @@
     "lint:partition:dom": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs dom",
     "lint:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs history",
     "lint:partition:interchange": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs interchange",
+    "lint:partition:outline": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs outline",
     "lint:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs pagination",
     "lint:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react",
     "lint:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs lint plitejs react-virtualized",
@@ -233,6 +239,7 @@
     "test:partition:dom": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs dom",
     "test:partition:history": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs history",
     "test:partition:interchange": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs interchange",
+    "test:partition:outline": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs outline",
     "test:partition:pagination": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs pagination",
     "test:partition:react": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs react",
     "test:partition:react-virtualized": "node ../../tooling/scripts/run-entrypoint-task.mjs test plitejs react-virtualized",

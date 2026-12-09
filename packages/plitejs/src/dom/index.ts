@@ -9,6 +9,7 @@ export type {
   DOMCoverageMaterializeReason,
   DOMCoveragePathRange,
   DOMCoverageReason,
+  DOMCoverageRevealOptions,
   DOMCoverageRuntimeRange,
   DOMCoverageSelectionPolicy,
 } from './plugin/dom-coverage';
@@ -24,6 +25,8 @@ export type { ViewportRect } from './plugin/dom-geometry';
 export type {
   DOMApi,
   DOMDragApi,
+  DOMRevealHandler,
+  DOMRevealTarget,
   DOMVisualPoint,
   DOMVisualPointOptions,
   DOMClipboardApi,

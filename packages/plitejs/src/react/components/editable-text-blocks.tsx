@@ -18,6 +18,7 @@ import {
   type Text as TextNode,
 } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import type { HeightMapFoldedInterval } from '../../core/height-map';
 import {
   flushEditorViewState,
   getLastDeliveredCommitVersion,
@@ -2365,9 +2366,229 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
   );
   const [virtualizedRootElement, setVirtualizedRootElement] =
     React.useState<HTMLDivElement | null>(null);
-  const hasActiveCompositionLease = Boolean(
-    getMountedEditableDOMRuntime(editor)?.compositionLease?.held
+  const rootBlockDecorations =
+    usePliteContainerBlockDecorations(ROOT_CONTAINER_KEY);
+  const rootBlockIndex = React.useMemo(
+    () => indexContainerBlockDecorations(rootBlockDecorations),
+    [rootBlockDecorations]
   );
+  const [foldPlaceholderHeights, setFoldPlaceholderHeights] = React.useState<
+    ReadonlyMap<NodeKey, number>
+  >(() => new Map());
+  const activeRootLease =
+    getMountedEditableDOMRuntime(editor)?.compositionLease;
+  const hasActiveCompositionLease = Boolean(activeRootLease?.held);
+  const rootBlockFolds = rootBlockDecorations.folds;
+  const rootBlockFoldsRef = React.useRef(rootBlockFolds);
+
+  useIsomorphicLayoutEffect(() => {
+    rootBlockFoldsRef.current = rootBlockFolds;
+  }, [rootBlockFolds]);
+
+  const measureFoldHostElement = React.useCallback((element: HTMLElement) => {
+    const fromNodeKey = element.dataset.editorFoldHostKey as
+      | NodeKey
+      | undefined;
+
+    if (!fromNodeKey) return;
+    const measuredHeight = Math.max(0, element.getBoundingClientRect().height);
+
+    if (!Number.isFinite(measuredHeight)) return;
+    setFoldPlaceholderHeights((prev) => {
+      const activeKeys = new Set(
+        rootBlockFoldsRef.current.map((f) => f.fromNodeKey)
+      );
+      const existing = prev.get(fromNodeKey);
+      let hasStale = false;
+
+      for (const k of prev.keys()) {
+        if (!activeKeys.has(k)) {
+          hasStale = true;
+          break;
+        }
+      }
+      if (
+        !hasStale &&
+        existing !== undefined &&
+        Math.abs(existing - measuredHeight) < 0.5
+      ) {
+        return prev;
+      }
+      const next = new Map<NodeKey, number>();
+
+      for (const [k, h] of prev) {
+        if (activeKeys.has(k)) next.set(k, h);
+      }
+      next.set(fromNodeKey, measuredHeight);
+
+      return next;
+    });
+  }, []);
+
+  const foldHostResizeObserverRef = React.useRef<ResizeObserver | null>(null);
+  const observedFoldHostsRef = React.useRef<Set<HTMLElement>>(new Set());
+
+  React.useEffect(() => {
+    const observed = observedFoldHostsRef.current;
+
+    return () => {
+      foldHostResizeObserverRef.current?.disconnect();
+      foldHostResizeObserverRef.current = null;
+      observed.clear();
+    };
+  }, []);
+
+  const measureFoldHost = React.useCallback(
+    (element: HTMLElement | null) => {
+      if (!element) return;
+      measureFoldHostElement(element);
+      if (
+        typeof ResizeObserver === 'function' &&
+        !observedFoldHostsRef.current.has(element)
+      ) {
+        if (!foldHostResizeObserverRef.current) {
+          foldHostResizeObserverRef.current = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+              if (entry.target instanceof HTMLElement) {
+                measureFoldHostElement(entry.target);
+              }
+            }
+          });
+        }
+        observedFoldHostsRef.current.add(element);
+        foldHostResizeObserverRef.current.observe(element);
+      }
+    },
+    [measureFoldHostElement]
+  );
+
+  React.useEffect(() => {
+    const registerReveal = editor.api?.dom?.registerRevealHandler;
+
+    if (typeof registerReveal !== 'function') return undefined;
+
+    return registerReveal((range, options) => {
+      if (
+        options?.reasons !== undefined &&
+        !options.reasons.includes('app-collapse')
+      ) {
+        return false;
+      }
+      const folds = rootBlockFoldsRef.current;
+
+      if (folds.length === 0) return false;
+      const viewRoot = editor.read.view.root() ?? 'main';
+      const anchorRoot = range.anchor.root ?? 'main';
+      const focusRoot = range.focus.root ?? 'main';
+
+      if (anchorRoot !== viewRoot || focusRoot !== viewRoot) return false;
+
+      const aIdx = range.anchor.path[0];
+      const fIdx = range.focus.path[0];
+
+      if (aIdx === undefined || fIdx === undefined) return false;
+      const minIdx = Math.min(aIdx, fIdx);
+      const maxIdx = Math.max(aIdx, fIdx);
+      const coverage = getMountedEditableDOMRuntime(editor)?.domCoverage;
+      let revealedAny = false;
+
+      for (const fold of folds) {
+        if (fold.toIndex < minIdx) continue;
+        if (fold.fromIndex > maxIdx) break;
+        if (!fold.onMaterialize) continue;
+        // Skip folds already mounted in DOMCoverage so revealRange materializes them once.
+        if (coverage?.getBoundary(fold.boundaryId)) continue;
+        fold.onMaterialize({
+          range,
+          reason: options?.reason ?? 'programmatic',
+        });
+        revealedAny = true;
+      }
+
+      return revealedAny;
+    });
+  }, [editor]);
+
+  const effectiveFoldedIntervals =
+    React.useMemo((): readonly HeightMapFoldedInterval[] => {
+      const folds = rootBlockFolds;
+
+      if (folds.length === 0) return [];
+      const rootLease = getMountedEditableDOMRuntime(editor)?.compositionLease;
+      const out: HeightMapFoldedInterval[] = [];
+
+      for (const fold of folds) {
+        const placeholderHeight = fold.render
+          ? (foldPlaceholderHeights.get(fold.fromNodeKey) ?? 24)
+          : 0;
+
+        if (!hasActiveCompositionLease || !rootLease?.held) {
+          out.push(
+            Object.freeze({
+              endIndex: fold.toIndex,
+              placeholderHeight,
+              startIndex: fold.fromIndex,
+            })
+          );
+          continue;
+        }
+
+        const foldHasComposing = fold.coveredNodeKeys.some((coveredKey) =>
+          rootLease.keepsDrawn(coveredKey)
+        );
+
+        if (!foldHasComposing) {
+          out.push(
+            Object.freeze({
+              endIndex: fold.toIndex,
+              placeholderHeight,
+              startIndex: fold.fromIndex,
+            })
+          );
+          continue;
+        }
+
+        // Hole-punch actively composing keys plus the unmasked carrier block `i === 0`.
+        let segStart = -1;
+
+        for (let i = 0; i < fold.coveredNodeKeys.length; i += 1) {
+          const idx = fold.fromIndex + i;
+          const drawn =
+            i === 0 || Boolean(rootLease.keepsDrawn(fold.coveredNodeKeys[i]));
+
+          if (drawn) {
+            if (segStart !== -1) {
+              out.push(
+                Object.freeze({
+                  endIndex: idx - 1,
+                  placeholderHeight: 0,
+                  startIndex: segStart,
+                })
+              );
+              segStart = -1;
+            }
+          } else if (segStart === -1) {
+            segStart = idx;
+          }
+        }
+        if (segStart !== -1) {
+          out.push(
+            Object.freeze({
+              endIndex: fold.toIndex,
+              placeholderHeight: 0,
+              startIndex: segStart,
+            })
+          );
+        }
+      }
+
+      return out;
+    }, [
+      editor,
+      foldPlaceholderHeights,
+      hasActiveCompositionLease,
+      rootBlockFolds,
+    ]);
   const {
     isConfigured: virtualizationConfigured,
     onComposingTopLevelKeyChange: virtualizationOnComposingTopLevelKeyChange,
@@ -2375,6 +2596,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
   } = useEditorVirtualization({
     editableRoot,
     editor,
+    foldedIntervals: effectiveFoldedIntervals,
     hasActiveCompositionLease,
     rootElement: virtualizedRootElement,
     topLevelNodeKeys,
@@ -2765,12 +2987,6 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
     },
     [inactiveSelectionStore, onFocusCapture]
   );
-  const rootBlockDecorations =
-    usePliteContainerBlockDecorations(ROOT_CONTAINER_KEY);
-  const rootBlockIndex = React.useMemo(
-    () => indexContainerBlockDecorations(rootBlockDecorations),
-    [rootBlockDecorations]
-  );
   const domSpecLeaf = domSpec?.leaf;
   const effectiveRenderLeaf = React.useMemo(
     () =>
@@ -2820,7 +3036,13 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
         rootLease?.keepsDrawn(coveredKey)
       )
     ) {
-      return [<BlockFoldHost fold={fold} key={`bf:${fold.identity}`} />];
+      return [
+        <BlockFoldHost
+          fold={fold}
+          key={`bf:${fold.identity}`}
+          measureFoldHost={fold.render ? measureFoldHost : undefined}
+        />,
+      ];
     }
     const widgets = rootBlockIndex.widgetsByTargetKey.get(nodeKey);
 
@@ -2940,7 +3162,36 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
 
   const effectiveRole = resolveEffectiveRole(callerProps.role);
   const virtualizedFlowItemRole = resolveVirtualizedFlowItemRole(effectiveRole);
-  const totalTopLevelCount = topLevelNodeKeys.length;
+  const foldedContinuationTotal = React.useMemo(() => {
+    let sum = 0;
+
+    for (const iv of effectiveFoldedIntervals) {
+      sum += Math.max(0, iv.endIndex - iv.startIndex);
+    }
+
+    return sum;
+  }, [effectiveFoldedIntervals]);
+  const totalTopLevelCount = Math.max(
+    0,
+    topLevelNodeKeys.length - foldedContinuationTotal
+  );
+  const semanticPosInSetForRawIndex = (rawIndex: number): number => {
+    if (effectiveFoldedIntervals.length === 0) return rawIndex + 1;
+    let skipped = 0;
+
+    for (const iv of effectiveFoldedIntervals) {
+      if (iv.endIndex < rawIndex) {
+        skipped += iv.endIndex - iv.startIndex;
+      } else if (rawIndex > iv.startIndex) {
+        skipped += rawIndex - iv.startIndex;
+        break;
+      } else {
+        break;
+      }
+    }
+
+    return rawIndex - skipped + 1;
+  };
   const renderReactBlock = React.useCallback(
     (nodeKey: NodeKey) => (
       <EditableDescendantNodeInEnv
@@ -3017,16 +3268,31 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
             );
             missingIndex += 1;
           } else if (item) {
-            if (!rootBlockIndex.foldedContinuationKeys.has(item.nodeKey)) {
+            if (
+              !rootBlockIndex.foldedContinuationKeys.has(item.nodeKey) ||
+              Boolean(activeRootLease?.keepsDrawn(item.nodeKey))
+            ) {
+              const carrierFold = rootBlockIndex.foldByStartKey.get(
+                item.nodeKey
+              );
+              const isFoldCarrier = Boolean(
+                carrierFold &&
+                !carrierFold.coveredNodeKeys.some((coveredKey) =>
+                  activeRootLease?.keepsDrawn(coveredKey)
+                )
+              );
+
               if (virtualizedFlowItemRole !== null) {
                 flowChildren.push(
                   <div
-                    aria-posinset={item.index + 1}
+                    aria-posinset={semanticPosInSetForRawIndex(item.index)}
                     aria-setsize={totalTopLevelCount}
                     data-editor-virtualized-item-key={item.nodeKey}
                     data-index={item.index}
                     key={item.nodeKey}
-                    ref={viewportPlan.measureElement}
+                    ref={
+                      isFoldCarrier ? undefined : viewportPlan.measureElement
+                    }
                     role={virtualizedFlowItemRole}
                   >
                     {renderRootNodeUnitItems(item.nodeKey)}
@@ -3037,7 +3303,7 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
                   ...renderRootNodeUnitItems(
                     item.nodeKey,
                     item.index,
-                    viewportPlan.measureElement
+                    isFoldCarrier ? undefined : viewportPlan.measureElement
                   )
                 );
               }
@@ -3060,17 +3326,26 @@ const EditableInner = <TElement extends ElementNode = ElementNode>({
       </>
     )
   ) : virtualizedFlowItemRole !== null ? (
-    topLevelNodeKeys.map((nodeKey, index) => (
-      <div
-        aria-posinset={index + 1}
-        aria-setsize={totalTopLevelCount}
-        data-editor-virtualized-item-key={nodeKey}
-        key={nodeKey}
-        role={virtualizedFlowItemRole}
-      >
-        {renderRootNodeUnitItems(nodeKey)}
-      </div>
-    ))
+    topLevelNodeKeys.flatMap((nodeKey, index) => {
+      if (
+        rootBlockIndex.foldedContinuationKeys.has(nodeKey) &&
+        !activeRootLease?.keepsDrawn(nodeKey)
+      ) {
+        return [];
+      }
+
+      return [
+        <div
+          aria-posinset={semanticPosInSetForRawIndex(index)}
+          aria-setsize={totalTopLevelCount}
+          data-editor-virtualized-item-key={nodeKey}
+          key={nodeKey}
+          role={virtualizedFlowItemRole}
+        >
+          {renderRootNodeUnitItems(nodeKey)}
+        </div>,
+      ];
+    })
   ) : rootBlockIndex.hasAny ? (
     topLevelNodeKeys.flatMap((nodeKey) => renderRootNodeUnitItems(nodeKey))
   ) : (

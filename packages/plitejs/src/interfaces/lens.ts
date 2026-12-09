@@ -8,6 +8,7 @@ import type {
   IndexSchemaView,
 } from './index-engine';
 import type { EditorJsonValue } from './json';
+import type { Path } from './path';
 import type {
   RecordPutInputOfSpec,
   RecordSetHandle,
@@ -69,6 +70,57 @@ export type LensBlockWriteContext = Readonly<{
   root: RootKey;
 }>;
 
+/** Inclusive sibling-index range `[startIndex..endIndex]` returned by a section hoist resolver. */
+export type EditorLensHoistRange = Readonly<{
+  /** Inclusive end index in the anchor's parent sibling array (`>= anchorIndex`). */
+  endIndex: number;
+  /** Inclusive start index in the anchor's parent sibling array (`<= anchorIndex`). */
+  startIndex: number;
+}>;
+
+/**
+ * Non-destructive hoist-root configuration focusing either a container's children
+ * (`mode: 'container'`) or a flat sibling section around an anchor (`mode: 'section'`).
+ */
+export type EditorLensHoistSpec =
+  | Readonly<{
+      /** Stored element `id` of the container block to hoist. */
+      id: string;
+      mode: 'container';
+    }>
+  | Readonly<{
+      /** Stored element `id` of the hoisted section anchor (at root or inside any container). */
+      id: string;
+      mode: 'section';
+      /** Protect the hoisted anchor block from removal inside this lens view (default `true`). */
+      protectAnchor?: boolean;
+      /**
+       * Compute the inclusive sibling range `[startIndex..endIndex]` around `anchorIndex`
+       * in `siblings`. Return `null` to mark the hoist invalid.
+       */
+      range: (
+        siblings: readonly ReadElement[],
+        anchorIndex: number,
+        ctx: LensReadContext & Readonly<{ parentPath: Path }>
+      ) => EditorLensHoistRange | null;
+    }>
+  | Readonly<{
+      /** Stored element `id` of the hoisted target block (at root or inside any container). */
+      id: string;
+      /**
+       * Try `range` first when provided (using `'section'` mode when it returns a range),
+       * otherwise fall back to `'container'` mode if the target is a container block.
+       */
+      mode?: 'auto';
+      /** Protect the hoisted anchor block from removal in `'section'` mode (default `true`). */
+      protectAnchor?: boolean;
+      /** Optional section range resolver tried before container fallback. */
+      range?: (
+        siblings: readonly ReadElement[],
+        anchorIndex: number,
+        ctx: LensReadContext & Readonly<{ parentPath: Path }>
+      ) => EditorLensHoistRange | null;
+    }>;
 type EditorLensBlocksCommonSpec = Readonly<{
   /** Final canonical write admission predicate for block inserts, updates, and removals. */
   admitWrite?: (context: LensBlockWriteContext) => boolean;
@@ -76,15 +128,16 @@ type EditorLensBlocksCommonSpec = Readonly<{
   canInsert?: (block: Element, ctx: LensReadContext) => boolean;
   /** Allow removing an existing visible block (default `true` unless `readOnly`). */
   canRemove?: (block: ReadElement, ctx: LensBlockContext) => boolean;
+  /**
+   * Non-destructively hoist either a container element's children (string `id` shorthand
+   * or `{ id, mode: 'container' }`) or a flat sibling section (`{ id, mode: 'section' | 'auto', range }`)
+   * as the view's top-level blocks.
+   */
+  hoist?: string | EditorLensHoistSpec;
   /** Stamp or normalize a newly inserted, split, or pasted block before canonical commit. */
   prepareInsert?: (block: Element, ctx: LensReadContext) => Element;
   /** Lock all block/text writes in this lens while permitting configured record writes. */
   readOnly?: boolean;
-  /**
-   * Focus one container element's children by its stored `id` as the view's top-level
-   * blocks (same-document portal / subtree transclusion).
-   */
-  subtree?: string;
   /** Per-block writability predicate for existing visible blocks (default `true` unless `readOnly`). */
   writable?: (block: ReadElement, ctx: LensBlockContext) => boolean;
 }>;

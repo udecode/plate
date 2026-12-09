@@ -94,10 +94,17 @@ export const BlockWidgetHost = ({
 
 export const BlockFoldHost = ({
   fold,
+  measureFoldHost,
 }: {
   fold: ResolvedBlockFold<ReactNode>;
+  measureFoldHost?: (element: HTMLElement | null) => void;
 }) => {
   const coverage = useEditableDOMRuntime()?.domCoverage;
+  const onMaterializeRef = React.useRef(fold.onMaterialize);
+
+  useIsomorphicLayoutEffect(() => {
+    onMaterializeRef.current = fold.onMaterialize;
+  }, [fold.onMaterialize]);
 
   useClaimEditableDOMCommit();
 
@@ -133,6 +140,30 @@ export const BlockFoldHost = ({
     });
   }, [coverage, fold]);
 
+  const hasMaterialize = Boolean(fold.onMaterialize);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!coverage || !hasMaterialize) return undefined;
+
+    return coverage.registerMaterializeHandler(
+      (targetBoundary, materializeReason, options) => {
+        if (targetBoundary.boundaryId !== fold.boundaryId) {
+          return false;
+        }
+
+        const handler = onMaterializeRef.current;
+
+        if (!handler) return false;
+        handler({
+          ...(options.range !== undefined ? { range: options.range } : {}),
+          reason: materializeReason,
+        });
+
+        return true;
+      }
+    );
+  }, [coverage, fold.boundaryId, hasMaterialize]);
+
   const Tag = fold.as;
 
   return (
@@ -144,7 +175,9 @@ export const BlockFoldHost = ({
       data-editor-decoration-replace="true"
       data-editor-dom-coverage-boundary={fold.boundaryId}
       data-editor-dom-coverage-edge="anchor"
+      data-editor-fold-host-key={fold.fromNodeKey}
       data-editor-root-chrome-ignore="true"
+      ref={measureFoldHost}
     >
       {fold.render ? (
         <DecorationWidgetRenderer render={fold.render} value={fold.value} />

@@ -23,6 +23,7 @@ import {
   PLUGINS,
   PointApi,
   RangeApi,
+  revealTarget,
   type RootKey,
   property,
   schema,
@@ -643,524 +644,580 @@ export const BaseDetailsPlugin = definePlugin(PLUGINS.details, {
       },
     }),
 })
-  .extend(({ editor, plugin, schema: { type }, viewStoreOf }) => ({
-    contributions: [
-      blockRelease.of((tx, [node, path]) => {
-        const container = getDetailsOfTitle(tx, { path, type });
+  .extend(({ editor, plugin, schema: { type }, viewStoreOf }) => {
+    const revealDetails = (
+      viewEditor: Editor,
+      viewStore: Readonly<{
+        get: (key: 'openKeys') => Set<NodeKey>;
+        set: (updater: (draft: BaseDetailsViewState) => void) => void;
+      }>,
+      target: Location | NodeKey
+    ): boolean => {
+      const tx = getActiveEditorTransaction(viewEditor);
+      const viewState = tx ?? viewEditor.read;
+      const viewRoot = viewEditor.read.view.root();
+      const viewRootName = viewRoot ?? MAIN_ROOT_KEY;
+      const roots = new Map(
+        (tx ?? editor.read).roots().map((entry) => [entry.root, entry.owners])
+      );
+      const presentation = getViewPresentation(viewEditor);
+      const closedKeys = new Set<NodeKey>();
+      const visitedRoots = new Set<string>();
 
-        if (!container) return null;
+      const getRootChildrenAndKeyOf = (
+        root: RootKey | undefined
+      ): Readonly<{
+        children: readonly Descendant[] | undefined;
+        keyOf: (node: Descendant) => NodeKey | undefined;
+      }> => {
+        const targetRootName = root ?? MAIN_ROOT_KEY;
 
-        const details = tx.key(container[1]);
-        const key = tx.key(path);
+        if (targetRootName === viewRootName) {
+          return {
+            children:
+              viewRootName === MAIN_ROOT_KEY
+                ? viewState.children()
+                : viewState.root(viewRootName),
+            keyOf: (node) => (tx ? tx.key(node) : viewEditor.key(node)),
+          };
+        }
 
-        if (!details || !key) return null;
-
-        const block = { ...node, ...getReleasedTitleProps(editor, node.level) };
+        const ownerState = tx ?? editor.read;
 
         return {
-          apply: (writer) => releaseDetails(editor, writer, details, key),
-          block,
-          container,
-          fit: container[0].children.map((child) =>
-            child === node ? block : child
-          ),
-          key,
+          children:
+            targetRootName === MAIN_ROOT_KEY
+              ? ownerState.children()
+              : ownerState.root(targetRootName),
+          keyOf: (node) => (tx ? tx.key(node) : editor.key(node)),
         };
-      }),
-      insertionAnchor.of((tx, [, path]) => {
-        const container = getDetailsOfTitle(tx, { path, type });
-        const key = container && tx.key(container[1]);
+      };
 
-        return key &&
-          !isKeyOpenInView(
+      const visitPath = (path: Path, root: RootKey | undefined) => {
+        const { children, keyOf } = getRootChildrenAndKeyOf(root);
+
+        if (!children || path.length === 0) return;
+
+        let current: Descendant | undefined = children[path[0]];
+
+        for (let depth = 0; depth < path.length - 1; depth++) {
+          if (!current || !ElementApi.isElement(current)) break;
+
+          const nextIndex = path[depth + 1];
+
+          if (ElementApi.isElementType(current, type) && nextIndex !== 0) {
+            const detailsKey = keyOf(current);
+
+            if (
+              detailsKey !== undefined &&
+              !isKeyOpenInView(editor, presentation, viewStore, detailsKey)
+            ) {
+              closedKeys.add(detailsKey);
+            }
+          }
+
+          current = current.children[nextIndex];
+        }
+
+        if (
+          root !== undefined &&
+          root !== MAIN_ROOT_KEY &&
+          !visitedRoots.has(root)
+        ) {
+          visitedRoots.add(root);
+
+          for (const owner of roots.get(root) ?? []) {
+            visitPath(owner.path, owner.root);
+          }
+        }
+      };
+
+      if (typeof target === 'string') {
+        const start = viewState.points.start(target);
+
+        if (start) {
+          visitPath(start.path, start.root ?? viewRoot);
+        } else {
+          const path = viewState.nodes.path(target);
+
+          if (path) visitPath(path, viewRoot);
+        }
+      } else if (RangeApi.isRange(target)) {
+        const rangeRoot = SelectionApi.root(target) ?? viewRoot;
+
+        visitPath(target.anchor.path, rangeRoot);
+        visitPath(target.focus.path, rangeRoot);
+      } else if (PointApi.isPoint(target)) {
+        visitPath(target.path, target.root ?? viewRoot);
+      } else if (PathApi.isPath(target)) {
+        visitPath(target, viewRoot);
+      }
+
+      if (closedKeys.size === 0) return false;
+
+      scheduleOpenKeys(editor, presentation, viewStore, closedKeys);
+
+      return true;
+    };
+
+    return {
+      contributions: [
+        blockRelease.of((tx, [node, path]) => {
+          const container = getDetailsOfTitle(tx, { path, type });
+
+          if (!container) return null;
+
+          const details = tx.key(container[1]);
+          const key = tx.key(path);
+
+          if (!details || !key) return null;
+
+          const block = {
+            ...node,
+            ...getReleasedTitleProps(editor, node.level),
+          };
+
+          return {
+            apply: (writer) => releaseDetails(editor, writer, details, key),
+            block,
+            container,
+            fit: container[0].children.map((child) =>
+              child === node ? block : child
+            ),
+            key,
+          };
+        }),
+        insertionAnchor.of((tx, [, path]) => {
+          const container = getDetailsOfTitle(tx, { path, type });
+          const key = container && tx.key(container[1]);
+
+          return key &&
+            !isKeyOpenInView(
+              editor,
+              presentationOfState(editor, tx),
+              viewStoreOf(tx),
+              key
+            )
+            ? container
+            : null;
+        }),
+        revealTarget.of((viewEditor, target) => {
+          const view = viewEditor as typeof editor;
+          const tx = getActiveEditorTransaction(view);
+          const viewStore = tx
+            ? viewStoreOf(tx)
+            : view.plugin(plugin).viewStore;
+
+          return revealDetails(view, viewStore, target);
+        }),
+      ],
+      api: ({ editor: viewEditor, viewStore }) => ({
+        isOpen: (key: NodeKey) =>
+          isKeyOpenInView(
+            editor,
+            getViewPresentation(viewEditor),
+            viewStore,
+            key
+          ),
+        /** Opens every closed ancestor Details whose body holds `target` in this view, following named-root owners. */
+        reveal: (target: Location | NodeKey) =>
+          revealDetails(viewEditor, viewStore, target),
+        setOpen: (key: NodeKey, open: boolean) => {
+          if (isEditorDryRun(viewEditor)) return;
+
+          const activeTx = getActiveEditorTransaction(viewEditor);
+          const movesCaret =
+            !open &&
+            !viewEditor.read.view.isReadOnly() &&
+            (!getCaretOwner(viewEditor) || holdsCaret(viewEditor));
+          const state = activeTx ?? viewEditor.read;
+          const detailsEntry = movesCaret ? state.nodes.get(key) : undefined;
+
+          if (detailsEntry && ElementApi.isElementType(detailsEntry[0], type)) {
+            const [details, detailsPath] = detailsEntry;
+            const summaryEnd = state.points.end(details.children[0]);
+            const selection = state.selection();
+            const selectedPaths = SelectionApi.isNode(selection)
+              ? selection.paths
+              : RangeApi.isRange(selection)
+                ? [selection.anchor.path, selection.focus.path]
+                : [];
+            const isInBody =
+              SelectionApi.root(selection) === summaryEnd?.root &&
+              selectedPaths.some(
+                (path) =>
+                  PathApi.isDescendant(path, detailsPath) &&
+                  path[detailsPath.length] !== 0
+              );
+            if (isInBody && summaryEnd) {
+              if (activeTx) {
+                setSelectionAsView(viewEditor, summaryEnd, { canonical: true });
+              } else {
+                setShownSelectionAsView(viewEditor, summaryEnd);
+              }
+            }
+          }
+
+          scheduleOpenState(
+            viewEditor,
+            getViewPresentation(viewEditor),
+            viewStore,
+            [key],
+            open
+          );
+        },
+      }),
+      update: ({ tx }) => {
+        const insertDetails = (
+          data: Record<string, never> = {},
+          { select, ...options }: BlockInsertOptions = {}
+        ) => {
+          const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
+          const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema
+            .type;
+
+          const element = {
+            ...data,
+            children: [
+              { children: [{ text: '' }], type: summaryType },
+              { children: [{ text: '' }], type: paragraphType },
+            ],
+            type,
+          };
+
+          const inserted = tx.blocks.insert(element, options);
+
+          if (!inserted) return false;
+
+          const [key] = inserted;
+
+          scheduleOpenKeys(
             editor,
             presentationOfState(editor, tx),
             viewStoreOf(tx),
-            key
-          )
-          ? container
-          : null;
-      }),
-    ],
-    api: ({ editor: viewEditor, viewStore }) => ({
-      isOpen: (key: NodeKey) =>
-        isKeyOpenInView(
-          editor,
-          getViewPresentation(viewEditor),
-          viewStore,
-          key
-        ),
-      /** Opens every closed ancestor Details whose body holds `target` in this view, following named-root owners. */
-      reveal: (target: Location | NodeKey) => {
-        const tx = getActiveEditorTransaction(viewEditor);
-        const state = tx ?? editor.read;
-        const roots = new Map(
-          state.roots().map((entry) => [entry.root, entry.owners])
-        );
-        const presentation = getViewPresentation(viewEditor);
-        const closedKeys = new Set<NodeKey>();
-        const visitedRoots = new Set<string>();
-        const keyOf = (node: Descendant): NodeKey | undefined =>
-          tx ? tx.key(node) : editor.key(node);
+            [key]
+          );
 
-        const getRootChildren = (
-          root: RootKey | undefined
-        ): readonly Descendant[] | undefined =>
-          !root || root === MAIN_ROOT_KEY ? state.children() : state.root(root);
+          if (select) {
+            const point = tx.points.start(key);
 
-        const visitPath = (path: Path, root: RootKey | undefined) => {
-          const children = getRootChildren(root);
+            if (point) tx.selection.set(point);
+          }
 
-          if (!children || path.length === 0) return;
+          return true;
+        };
+        const applyDetailsInsertion = (
+          mode: 'insert' | 'upsert',
+          data: Record<string, never> = {},
+          options: BlockInsertOptions | BlockUpsertOptions = {}
+        ) =>
+          applyBlockInsertion({
+            editor,
+            insert: (insertOptions) => insertDetails(data, insertOptions),
+            matches: (block) => block.type === type,
+            mode,
+            options,
+            tx,
+          });
 
-          let current: Descendant | undefined = children[path[0]];
+        const unwrapDetails = ({
+          at,
+        }: { at?: Location | NodeSelection } = {}): boolean => {
+          const targets = resolveOuterContainers(tx, type, at);
 
-          for (let depth = 0; depth < path.length - 1; depth++) {
-            if (!current || !ElementApi.isElement(current)) break;
+          if (targets.length === 0) return false;
 
-            const nextIndex = path[depth + 1];
+          const root = tx.view.root();
+          const byParent = new Map<
+            string,
+            { fits: Map<number, readonly Descendant[]>; path: Path }
+          >();
 
-            if (ElementApi.isElementType(current, type) && nextIndex !== 0) {
-              const detailsKey = keyOf(current);
+          for (const [key, path] of targets) {
+            const entry = tx.nodes.get(path, { type: plugin });
 
-              if (
-                detailsKey !== undefined &&
-                !isKeyOpenInView(editor, presentation, viewStore, detailsKey)
-              ) {
-                closedKeys.add(detailsKey);
-              }
+            if (!entry) return false;
+
+            const [details] = entry;
+            const title = details.children[0];
+
+            if (!ElementApi.isElement(title)) return false;
+
+            const titlePath = [...path, 0];
+            const releasedTitle = {
+              ...title,
+              ...getReleasedTitleProps(editor, title.level),
+            };
+
+            const rootKey = root ?? MAIN_ROOT_KEY;
+
+            if (
+              hasNonWritableAt(editor, key) ||
+              hasNonWritableAt(editor, titlePath, { root }) ||
+              vetoesWrite(editor, {
+                kind: 'unwrap',
+                node: details,
+                path,
+                root: rootKey,
+              }) ||
+              (releasedTitle.type !== title.type &&
+                vetoesWrite(editor, {
+                  kind: 'retype',
+                  node: title,
+                  path: titlePath,
+                  root: rootKey,
+                  type: releasedTitle.type,
+                }))
+            ) {
+              return false;
             }
 
-            current = current.children[nextIndex];
+            const parentPath = PathApi.parent(path);
+            const id = parentPath.join(',');
+            const group = byParent.get(id) ?? {
+              fits: new Map<number, readonly Descendant[]>(),
+              path: parentPath,
+            };
+
+            group.fits.set(path.at(-1) ?? 0, [
+              releasedTitle,
+              ...details.children.slice(1),
+            ]);
+            byParent.set(id, group);
+          }
+
+          const allParentsFit = [...byParent.values()].every(
+            ({ fits: planned, path: parentPath }) => {
+              const firstIndex = Math.min(...planned.keys());
+              const lastIndex = Math.max(...planned.keys());
+              const fit: Descendant[] = [];
+              const removing: number[] = [];
+
+              for (let index = firstIndex; index <= lastIndex; index++) {
+                const sibling = tx.nodes.get([...parentPath, index], {
+                  match: ElementApi.isElement,
+                })?.[0];
+
+                removing.push(index);
+                fit.push(...(planned.get(index) ?? (sibling ? [sibling] : [])));
+              }
+
+              return canPlaceBlocksAtPath(
+                tx.schema,
+                [...parentPath, firstIndex],
+                fit,
+                { removing, root }
+              );
+            }
+          );
+
+          if (!allParentsFit) return false;
+
+          let changed = false;
+
+          for (const [key, path] of targets.toReversed()) {
+            if (releaseDetails(editor, tx, key, tx.key([...path, 0]) ?? null)) {
+              changed = true;
+            }
+          }
+
+          return changed;
+        };
+
+        const wrapDetails = ({
+          at,
+        }: { at?: Location | NodeSelection } = {}): boolean => {
+          const blocks = resolveContainerWrapBlocks(tx, at);
+          const first = blocks[0];
+
+          if (!first) return false;
+
+          const parentPath = PathApi.parent(first[1]);
+
+          for (let i = 0; i < blocks.length; i++) {
+            const [, path] = blocks[i];
+
+            if (!PathApi.equals(PathApi.parent(path), parentPath)) {
+              return false;
+            }
+            if (
+              i > 0 &&
+              !PathApi.equals(PathApi.next(blocks[i - 1][1]), path)
+            ) {
+              return false;
+            }
+          }
+
+          const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
+          const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema
+            .type;
+
+          if (first[0].type === summaryType) return false;
+
+          const firstIsTextBlock =
+            editor.read.schema.isElementTypeInGroup(
+              first[0].type,
+              'textBlock'
+            ) &&
+            !editor.read.schema.isObject(first[0]) &&
+            !editor.read.schema.isVoid(first[0]);
+          const heading = editor.plugin(BaseHeadingPlugin);
+          const level =
+            firstIsTextBlock && heading.installed
+              ? heading.read.level(first[0])
+              : undefined;
+          const candidateSummary = firstIsTextBlock
+            ? { ...first[0], type: summaryType, ...(level ? { level } : {}) }
+            : { children: [{ text: '' }], type: summaryType };
+          const candidateBody = firstIsTextBlock
+            ? blocks.length === 1
+              ? [{ children: [{ text: '' }], type: paragraphType }]
+              : blocks.slice(1).map(([node]) => node)
+            : blocks.map(([node]) => node);
+
+          if (
+            !candidateBody.every((node) =>
+              editor.read.schema.isBlockContent(node)
+            )
+          ) {
+            return false;
+          }
+
+          const candidateDetails = {
+            children: [candidateSummary, ...candidateBody],
+            type,
+          };
+          const root = tx.view.root();
+
+          if (
+            !canPlaceBlocksAtPath(tx.schema, first[1], [candidateDetails], {
+              removing: blocks.map(([, path]) => path.at(-1) ?? 0),
+              root,
+            })
+          ) {
+            return false;
           }
 
           if (
-            root !== undefined &&
-            root !== MAIN_ROOT_KEY &&
-            !visitedRoots.has(root)
+            parentPath.length > 0 &&
+            hasNonWritableAt(editor, parentPath, { root })
           ) {
-            visitedRoots.add(root);
-
-            for (const owner of roots.get(root) ?? []) {
-              visitPath(owner.path, owner.root);
-            }
+            return false;
           }
-        };
-
-        if (typeof target === 'string') {
-          const start = state.points.start(target);
-
-          if (start) {
-            visitPath(start.path, start.root);
-          } else {
-            const path = state.nodes.path(target);
-
-            if (path) visitPath(path, viewEditor.read.view.root());
-          }
-        } else if (RangeApi.isRange(target)) {
-          const rangeRoot = SelectionApi.root(target);
-
-          visitPath(target.anchor.path, rangeRoot);
-          visitPath(target.focus.path, rangeRoot);
-        } else if (PointApi.isPoint(target)) {
-          visitPath(target.path, target.root);
-        } else if (PathApi.isPath(target)) {
-          visitPath(target, viewEditor.read.view.root());
-        }
-
-        if (closedKeys.size === 0) return false;
-
-        scheduleOpenKeys(editor, presentation, viewStore, closedKeys);
-
-        return true;
-      },
-      setOpen: (key: NodeKey, open: boolean) => {
-        if (isEditorDryRun(viewEditor)) return;
-
-        const activeTx = getActiveEditorTransaction(viewEditor);
-        const movesCaret =
-          !open &&
-          !viewEditor.read.view.isReadOnly() &&
-          (!getCaretOwner(viewEditor) || holdsCaret(viewEditor));
-        const state = activeTx ?? viewEditor.read;
-        const detailsEntry = movesCaret ? state.nodes.get(key) : undefined;
-
-        if (detailsEntry && ElementApi.isElementType(detailsEntry[0], type)) {
-          const [details, detailsPath] = detailsEntry;
-          const summaryEnd = state.points.end(details.children[0]);
-          const selection = state.selection();
-          const selectedPaths = SelectionApi.isNode(selection)
-            ? selection.paths
-            : RangeApi.isRange(selection)
-              ? [selection.anchor.path, selection.focus.path]
-              : [];
-          const isInBody =
-            SelectionApi.root(selection) === summaryEnd?.root &&
-            selectedPaths.some(
-              (path) =>
-                PathApi.isDescendant(path, detailsPath) &&
-                path[detailsPath.length] !== 0
-            );
-          if (isInBody && summaryEnd) {
-            if (activeTx) {
-              setSelectionAsView(viewEditor, summaryEnd, { canonical: true });
-            } else {
-              setShownSelectionAsView(viewEditor, summaryEnd);
-            }
-          }
-        }
-
-        scheduleOpenState(
-          viewEditor,
-          getViewPresentation(viewEditor),
-          viewStore,
-          [key],
-          open
-        );
-      },
-    }),
-    update: ({ tx }) => {
-      const insertDetails = (
-        data: Record<string, never> = {},
-        { select, ...options }: BlockInsertOptions = {}
-      ) => {
-        const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
-        const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema.type;
-
-        const element = {
-          ...data,
-          children: [
-            { children: [{ text: '' }], type: summaryType },
-            { children: [{ text: '' }], type: paragraphType },
-          ],
-          type,
-        };
-
-        const inserted = tx.blocks.insert(element, options);
-
-        if (!inserted) return false;
-
-        const [key] = inserted;
-
-        scheduleOpenKeys(
-          editor,
-          presentationOfState(editor, tx),
-          viewStoreOf(tx),
-          [key]
-        );
-
-        if (select) {
-          const point = tx.points.start(key);
-
-          if (point) tx.selection.set(point);
-        }
-
-        return true;
-      };
-      const applyDetailsInsertion = (
-        mode: 'insert' | 'upsert',
-        data: Record<string, never> = {},
-        options: BlockInsertOptions | BlockUpsertOptions = {}
-      ) =>
-        applyBlockInsertion({
-          editor,
-          insert: (insertOptions) => insertDetails(data, insertOptions),
-          matches: (block) => block.type === type,
-          mode,
-          options,
-          tx,
-        });
-
-      const unwrapDetails = ({
-        at,
-      }: { at?: Location | NodeSelection } = {}): boolean => {
-        const targets = resolveOuterContainers(tx, type, at);
-
-        if (targets.length === 0) return false;
-
-        const root = tx.view.root();
-        const byParent = new Map<
-          string,
-          { fits: Map<number, readonly Descendant[]>; path: Path }
-        >();
-
-        for (const [key, path] of targets) {
-          const entry = tx.nodes.get(path, { type: plugin });
-
-          if (!entry) return false;
-
-          const [details] = entry;
-          const title = details.children[0];
-
-          if (!ElementApi.isElement(title)) return false;
-
-          const titlePath = [...path, 0];
-          const releasedTitle = {
-            ...title,
-            ...getReleasedTitleProps(editor, title.level),
-          };
 
           const rootKey = root ?? MAIN_ROOT_KEY;
 
+          for (const [node, path] of blocks) {
+            if (
+              hasNonWritableAt(editor, path, { root }) ||
+              vetoesWrite(editor, { kind: 'wrap', node, path, root: rootKey })
+            ) {
+              return false;
+            }
+          }
+
           if (
-            hasNonWritableAt(editor, key) ||
-            hasNonWritableAt(editor, titlePath, { root }) ||
+            firstIsTextBlock &&
             vetoesWrite(editor, {
-              kind: 'unwrap',
-              node: details,
-              path,
+              kind: 'retype',
+              node: first[0],
+              path: first[1],
               root: rootKey,
-            }) ||
-            (releasedTitle.type !== title.type &&
-              vetoesWrite(editor, {
-                kind: 'retype',
-                node: title,
-                path: titlePath,
-                root: rootKey,
-                type: releasedTitle.type,
-              }))
+              type: summaryType,
+            })
           ) {
             return false;
           }
 
-          const parentPath = PathApi.parent(path);
-          const id = parentPath.join(',');
-          const group = byParent.get(id) ?? {
-            fits: new Map<number, readonly Descendant[]>(),
-            path: parentPath,
-          };
+          let paths = blocks.map(([, path]) => path);
 
-          group.fits.set(path.at(-1) ?? 0, [
-            releasedTitle,
-            ...details.children.slice(1),
-          ]);
-          byParent.set(id, group);
-        }
-
-        const allParentsFit = [...byParent.values()].every(
-          ({ fits: planned, path: parentPath }) => {
-            const firstIndex = Math.min(...planned.keys());
-            const lastIndex = Math.max(...planned.keys());
-            const fit: Descendant[] = [];
-            const removing: number[] = [];
-
-            for (let index = firstIndex; index <= lastIndex; index++) {
-              const sibling = tx.nodes.get([...parentPath, index], {
-                match: ElementApi.isElement,
-              })?.[0];
-
-              removing.push(index);
-              fit.push(...(planned.get(index) ?? (sibling ? [sibling] : [])));
-            }
-
-            return canPlaceBlocksAtPath(
-              tx.schema,
-              [...parentPath, firstIndex],
-              fit,
-              { removing, root }
+          if (firstIsTextBlock) {
+            tx.nodes.set(
+              { type: summaryType, ...(level ? { level } : {}) },
+              { at: first[1] }
             );
-          }
-        );
 
-        if (!allParentsFit) return false;
-
-        let changed = false;
-
-        for (const [key, path] of targets.toReversed()) {
-          if (releaseDetails(editor, tx, key, tx.key([...path, 0]) ?? null)) {
-            changed = true;
-          }
-        }
-
-        return changed;
-      };
-
-      const wrapDetails = ({
-        at,
-      }: { at?: Location | NodeSelection } = {}): boolean => {
-        const blocks = resolveContainerWrapBlocks(tx, at);
-        const first = blocks[0];
-
-        if (!first) return false;
-
-        const parentPath = PathApi.parent(first[1]);
-
-        for (let i = 0; i < blocks.length; i++) {
-          const [, path] = blocks[i];
-
-          if (!PathApi.equals(PathApi.parent(path), parentPath)) {
-            return false;
-          }
-          if (i > 0 && !PathApi.equals(PathApi.next(blocks[i - 1][1]), path)) {
-            return false;
-          }
-        }
-
-        const paragraphType = editor.plugin(BaseParagraphPlugin).schema.type;
-        const summaryType = editor.plugin(BaseDetailsSummaryPlugin).schema.type;
-
-        if (first[0].type === summaryType) return false;
-
-        const firstIsTextBlock =
-          editor.read.schema.isElementTypeInGroup(first[0].type, 'textBlock') &&
-          !editor.read.schema.isObject(first[0]) &&
-          !editor.read.schema.isVoid(first[0]);
-        const heading = editor.plugin(BaseHeadingPlugin);
-        const level =
-          firstIsTextBlock && heading.installed
-            ? heading.read.level(first[0])
-            : undefined;
-        const candidateSummary = firstIsTextBlock
-          ? { ...first[0], type: summaryType, ...(level ? { level } : {}) }
-          : { children: [{ text: '' }], type: summaryType };
-        const candidateBody = firstIsTextBlock
-          ? blocks.length === 1
-            ? [{ children: [{ text: '' }], type: paragraphType }]
-            : blocks.slice(1).map(([node]) => node)
-          : blocks.map(([node]) => node);
-
-        if (
-          !candidateBody.every((node) =>
-            editor.read.schema.isBlockContent(node)
-          )
-        ) {
-          return false;
-        }
-
-        const candidateDetails = {
-          children: [candidateSummary, ...candidateBody],
-          type,
-        };
-        const root = tx.view.root();
-
-        if (
-          !canPlaceBlocksAtPath(tx.schema, first[1], [candidateDetails], {
-            removing: blocks.map(([, path]) => path.at(-1) ?? 0),
-            root,
-          })
-        ) {
-          return false;
-        }
-
-        if (
-          parentPath.length > 0 &&
-          hasNonWritableAt(editor, parentPath, { root })
-        ) {
-          return false;
-        }
-
-        const rootKey = root ?? MAIN_ROOT_KEY;
-
-        for (const [node, path] of blocks) {
-          if (
-            hasNonWritableAt(editor, path, { root }) ||
-            vetoesWrite(editor, { kind: 'wrap', node, path, root: rootKey })
-          ) {
-            return false;
-          }
-        }
-
-        if (
-          firstIsTextBlock &&
-          vetoesWrite(editor, {
-            kind: 'retype',
-            node: first[0],
-            path: first[1],
-            root: rootKey,
-            type: summaryType,
-          })
-        ) {
-          return false;
-        }
-
-        let paths = blocks.map(([, path]) => path);
-
-        if (firstIsTextBlock) {
-          tx.nodes.set(
-            { type: summaryType, ...(level ? { level } : {}) },
-            { at: first[1] }
-          );
-
-          if (blocks.length === 1) {
+            if (blocks.length === 1) {
+              tx.nodes.insert(
+                { children: [{ text: '' }], type: paragraphType },
+                { at: PathApi.next(first[1]) }
+              );
+              paths = [first[1], PathApi.next(first[1])];
+            }
+          } else {
             tx.nodes.insert(
-              { children: [{ text: '' }], type: paragraphType },
-              { at: PathApi.next(first[1]) }
+              { children: [{ text: '' }], type: summaryType },
+              { at: first[1] }
             );
-            paths = [first[1], PathApi.next(first[1])];
+            paths = [first[1], ...paths.map((path) => PathApi.next(path))];
           }
-        } else {
-          tx.nodes.insert(
-            { children: [{ text: '' }], type: summaryType },
-            { at: first[1] }
+
+          if (
+            !tx.nodes.wrap(
+              { children: [], type },
+              {
+                at: parentPath,
+                match: (_node, path) =>
+                  paths.some((member) => PathApi.equals(member, path)),
+              }
+            )
+          ) {
+            return false;
+          }
+
+          const detailsEntry = tx.nodes.get(first[1], { type: plugin });
+
+          if (!detailsEntry) return false;
+
+          const key = tx.key(detailsEntry[0]);
+
+          scheduleOpenKeys(
+            editor,
+            presentationOfState(editor, tx),
+            viewStoreOf(tx),
+            [key]
           );
-          paths = [first[1], ...paths.map((path) => PathApi.next(path))];
-        }
 
-        if (
-          !tx.nodes.wrap(
-            { children: [], type },
-            {
-              at: parentPath,
-              match: (_node, path) =>
-                paths.some((member) => PathApi.equals(member, path)),
-            }
-          )
-        ) {
-          return false;
-        }
+          return true;
+        };
 
-        const detailsEntry = tx.nodes.get(first[1], { type: plugin });
+        const toggleDetails = ({
+          at,
+        }: { at?: Location | NodeSelection } = {}): boolean => {
+          const entries = resolveContainerToggleBlocks(tx, at);
 
-        if (!detailsEntry) return false;
+          if (entries.length === 0) return false;
 
-        const key = tx.key(detailsEntry[0]);
+          const allInDetails = entries.every(
+            ([node, path]) =>
+              node.type === type || !!tx.nodes.above({ at: path, type: plugin })
+          );
 
-        scheduleOpenKeys(
-          editor,
-          presentationOfState(editor, tx),
-          viewStoreOf(tx),
-          [key]
-        );
+          return allInDetails ? unwrapDetails({ at }) : wrapDetails({ at });
+        };
 
-        return true;
-      };
-
-      const toggleDetails = ({
-        at,
-      }: { at?: Location | NodeSelection } = {}): boolean => {
-        const entries = resolveContainerToggleBlocks(tx, at);
-
-        if (entries.length === 0) return false;
-
-        const allInDetails = entries.every(
-          ([node, path]) =>
-            node.type === type || !!tx.nodes.above({ at: path, type: plugin })
-        );
-
-        return allInDetails ? unwrapDetails({ at }) : wrapDetails({ at });
-      };
-
-      return {
-        insert: txLocate(
-          locateAt(1, 'at', 'after', 'before'),
-          (
-            data: Record<string, never> = {},
-            options: BlockInsertOptions = {}
-          ) => applyDetailsInsertion('insert', data, options)
-        ),
-        toggle: txLocate(locateAt(0), toggleDetails),
-        unwrap: txLocate(locateAt(0), unwrapDetails),
-        wrap: txLocate(locateAt(0), wrapDetails),
-        upsert: txLocate(
-          locateAt(1, 'after', 'before'),
-          (
-            data: Record<string, never> = {},
-            options: BlockUpsertOptions = {}
-          ) => applyDetailsInsertion('upsert', data, options)
-        ),
-      };
-    },
-  }))
+        return {
+          insert: txLocate(
+            locateAt(1, 'at', 'after', 'before'),
+            (
+              data: Record<string, never> = {},
+              options: BlockInsertOptions = {}
+            ) => applyDetailsInsertion('insert', data, options)
+          ),
+          toggle: txLocate(locateAt(0), toggleDetails),
+          unwrap: txLocate(locateAt(0), unwrapDetails),
+          wrap: txLocate(locateAt(0), wrapDetails),
+          upsert: txLocate(
+            locateAt(1, 'after', 'before'),
+            (
+              data: Record<string, never> = {},
+              options: BlockUpsertOptions = {}
+            ) => applyDetailsInsertion('upsert', data, options)
+          ),
+        };
+      },
+    };
+  })
   .extend(({ editor, plugin, viewStoreOf }) => ({
     readMiddleware: ({ around }) => [
       around(editorReads.transfer.landing, ({ input, next, state }) => {

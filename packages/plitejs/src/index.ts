@@ -222,6 +222,11 @@ export type {
   MutationBudgetUsage,
   MutationBudgetViolation,
 } from './core/mutation-budget';
+export {
+  type RevealTargetHandler,
+  revealEditorTarget,
+  revealTarget,
+} from './core/reveal-target';
 export { screenReaderAnnouncementEffect } from './core/screen-reader-announcement';
 export {
   defineEffect,
@@ -245,6 +250,8 @@ export type {
   EditorLens,
   EditorLensBlocksSpec,
   EditorLensErrorCode,
+  EditorLensHoistRange,
+  EditorLensHoistSpec,
   EditorLensRecordsSpec,
   EditorLensRootsSpec,
   EditorLensSpec,

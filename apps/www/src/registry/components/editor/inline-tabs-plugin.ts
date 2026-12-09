@@ -13,7 +13,10 @@ import {
   PointApi,
   property,
   RangeApi,
+  revealTarget,
+  type RootKey,
   schema,
+  SelectionApi,
   txLocate,
 } from 'platejs';
 import {
@@ -225,48 +228,90 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
       return true;
     };
 
-    const pathsOf = (target: Location | NodeKey): Path[] => {
-      if (PathApi.isPath(target)) return [target];
-      if (PointApi.isPoint(target)) return [target.path];
+    const resolveTargets = (
+      target: Location | NodeKey
+    ): Array<Readonly<{ path: Path; root: RootKey | undefined }>> => {
+      const viewRoot = editor.read.view.root();
+
+      if (PathApi.isPath(target)) return [{ path: target, root: viewRoot }];
+      if (PointApi.isPoint(target)) {
+        return [{ path: target.path, root: target.root ?? viewRoot }];
+      }
       if (RangeApi.isRange(target)) {
-        return [target.anchor.path, target.focus.path];
+        const rangeRoot = SelectionApi.root(target) ?? viewRoot;
+
+        return [
+          { path: target.anchor.path, root: rangeRoot },
+          { path: target.focus.path, root: rangeRoot },
+        ];
       }
 
+      const start = editor.read.points.start(target);
+
+      if (start) return [{ path: start.path, root: start.root ?? viewRoot }];
       const path = editor.read.nodes.path(target);
 
-      return path ? [path] : [];
+      return path ? [{ path, root: viewRoot }] : [];
     };
 
     return {
       getActiveTab,
       /**
-       * Shows every inactive tab that holds `target`, so Find and the review
-       * bar can scroll to a match inside a hidden tab. Returns whether any tab
-       * changed.
+       * Shows every inactive tab that holds `target` (following named-root owners),
+       * so Find and the review bar can scroll to a match inside a hidden tab.
+       * Returns whether any tab changed.
        */
       reveal: (target: Location | NodeKey): boolean => {
         const updates = new Map<NodeKey, NodeKey>();
+        const rootsByName = new Map(
+          editor.read.roots().map((entry) => [entry.root, entry.owners])
+        );
+        const visitedRoots = new Set<string>();
 
-        for (const path of pathsOf(target)) {
-          for (let depth = 1; depth < path.length; depth += 1) {
-            const entry = editor.read.nodes.get(path.slice(0, depth));
+        const visitPath = (path: Path, root: RootKey | undefined) => {
+          const children =
+            !root || root === 'main'
+              ? editor.read.children()
+              : editor.read.root(root);
 
-            if (!entry || !isGroup(entry[0])) continue;
+          if (!children || path.length === 0) return;
 
-            const groupKey = editor.key(entry[0]);
-            const tab = entry[0].children[path[depth]];
-            const tabKey = tab ? editor.key(tab) : undefined;
+          let current: Descendant | undefined = children[path[0]];
 
-            if (
-              groupKey !== undefined &&
-              groupKey !== null &&
-              tabKey !== undefined &&
-              tabKey !== null &&
-              getActiveTab(groupKey) !== tabKey
-            ) {
-              updates.set(groupKey, tabKey);
+          for (let depth = 0; depth < path.length - 1; depth += 1) {
+            if (!current || !ElementApi.isElement(current)) break;
+
+            const nextIndex = path[depth + 1];
+
+            if (isGroup(current)) {
+              const groupKey = editor.key(current);
+              const tab = current.children[nextIndex];
+              const tabKey = tab ? editor.key(tab) : undefined;
+
+              if (
+                groupKey !== undefined &&
+                groupKey !== null &&
+                tabKey !== undefined &&
+                tabKey !== null &&
+                getActiveTab(groupKey) !== tabKey
+              ) {
+                updates.set(groupKey, tabKey);
+              }
+            }
+
+            current = current.children[nextIndex];
+          }
+
+          if (root && root !== 'main' && !visitedRoots.has(root)) {
+            visitedRoots.add(root);
+            for (const owner of rootsByName.get(root) ?? []) {
+              visitPath(owner.path, owner.root);
             }
           }
+        };
+
+        for (const item of resolveTargets(target)) {
+          visitPath(item.path, item.root);
         }
 
         if (updates.size === 0) return false;
@@ -503,7 +548,13 @@ export const BaseInlineTabGroupPlugin = definePlugin('inlineTabGroup', {
         tag: type,
       },
     }),
-});
+}).extend(({ editor, plugin }) => ({
+  contributions: [
+    revealTarget.of((viewEditor, target) =>
+      (viewEditor as typeof editor).plugin(plugin).api.reveal(target)
+    ),
+  ],
+}));
 
 export const BaseInlineTabsKit = [
   BaseInlineTabItemPlugin,

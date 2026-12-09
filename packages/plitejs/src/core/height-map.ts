@@ -9,6 +9,13 @@ import type { NodeKey } from '../interfaces/editor';
 
 export type HeightMapCoordinateMode = 'flow' | 'paged';
 
+/** Disjoint inclusive block-index range masked from `HeightMap` layout height. */
+export type HeightMapFoldedInterval = Readonly<{
+  endIndex: number;
+  placeholderHeight?: number;
+  startIndex: number;
+}>;
+
 type HeightMapEntry = Readonly<{
   blockHash: string;
   collapsedMarginTop: number;
@@ -37,6 +44,7 @@ type HeightMapBlock = Readonly<{
   collapsedMarginTop: number;
   estimatedHeight: number | null;
   flowFlags: number;
+  folded: boolean;
   height: number;
   index: number;
   key: NodeKey;
@@ -87,11 +95,13 @@ export type HeightMap = Readonly<{
   ) => HeightMapBlock | null;
   readonly count: number;
   readonly defaultBlockHeight: number;
+  readonly foldedIntervals: readonly HeightMapFoldedInterval[];
   forEachRange: (
     startIndex: number,
     endIndex: number,
     visitor: (block: HeightMapBlock) => void
   ) => void;
+  isIndexFolded: (index: number) => boolean;
   meanMeasuredHeight: () => number;
   readonly measuredCount: number;
   rangeSpan: (
@@ -99,7 +109,11 @@ export type HeightMap = Readonly<{
     endIndex: number,
     mode?: HeightMapCoordinateMode
   ) => number;
+  rawIndexToVisibleIndex: (rawIndex: number) => number;
   setDefaultBlockHeight: (height: number) => HeightMap;
+  setFoldedIntervals: (
+    intervals: readonly HeightMapFoldedInterval[]
+  ) => HeightMap;
   setMeasured: (
     index: number,
     expectedKey: NodeKey,
@@ -116,6 +130,8 @@ export type HeightMap = Readonly<{
     expectedKey: NodeKey,
     patch: HeightMapMetaPatch
   ) => HeightMap;
+  readonly visibleCount: number;
+  visibleIndexToRawIndex: (visibleIndex: number) => number;
   visibleRange: (
     startY: number,
     endY: number,
@@ -136,6 +152,7 @@ type HeightMapSummary = Readonly<{
   measuredCount: number;
   measuredHeightSum: number;
   minSignedGap: number;
+  negativeMarginSum: number;
   pageBreakPushSum: number;
 }>;
 
@@ -147,8 +164,12 @@ const EMPTY_SUMMARY: HeightMapSummary = Object.freeze({
   measuredCount: 0,
   measuredHeightSum: 0,
   minSignedGap: 0,
+  negativeMarginSum: 0,
   pageBreakPushSum: 0,
 });
+
+const EMPTY_FOLDED_INTERVALS: readonly HeightMapFoldedInterval[] =
+  Object.freeze([]);
 
 type LeafNode = Readonly<{
   entries: readonly HeightMapEntry[];
@@ -225,6 +246,8 @@ const summarizeEntry = (entry: HeightMapEntry): HeightMapSummary => {
     measuredCount: entry.measured ? 1 : 0,
     measuredHeightSum: entry.measured ? entry.height : 0,
     minSignedGap: entry.collapsedMarginTop,
+    negativeMarginSum:
+      entry.collapsedMarginTop < 0 ? entry.collapsedMarginTop : 0,
     pageBreakPushSum: entry.pageBreakPush,
   });
 };
@@ -245,6 +268,7 @@ const combineSummary = (
     measuredCount: left.measuredCount + right.measuredCount,
     measuredHeightSum: left.measuredHeightSum + right.measuredHeightSum,
     minSignedGap: Math.min(left.minSignedGap, right.minSignedGap),
+    negativeMarginSum: left.negativeMarginSum + right.negativeMarginSum,
     pageBreakPushSum: left.pageBreakPushSum + right.pageBreakPushSum,
   });
 };
@@ -570,6 +594,7 @@ const buildBlockRecord = (
     collapsedMarginTop: entry.collapsedMarginTop,
     estimatedHeight: entry.estimatedHeight,
     flowFlags: entry.flowFlags,
+    folded: false,
     height,
     index,
     key: entry.key,
@@ -737,6 +762,115 @@ const forEachNodeRange = (
   }
 };
 
+const prefixSummaryOfCount = (
+  root: HeightMapNode | null,
+  count: number
+): HeightMapSummary => {
+  if (!root || count <= 0) return EMPTY_SUMMARY;
+  if (count >= root.summary.count) return root.summary;
+
+  let current: HeightMapNode = root;
+  let remaining = count;
+  let prefix = EMPTY_SUMMARY;
+
+  while (current.kind === 'internal') {
+    for (const child of current.children) {
+      if (remaining < child.summary.count) {
+        current = child;
+        break;
+      }
+      prefix = combineSummary(prefix, child.summary);
+      remaining -= child.summary.count;
+      if (remaining === 0) return prefix;
+    }
+  }
+
+  for (let i = 0; i < remaining; i += 1) {
+    prefix = combineSummary(prefix, summarizeEntry(current.entries[i]));
+  }
+
+  return prefix;
+};
+
+const findBlockAtYSigned = (
+  root: HeightMapNode,
+  targetY: number,
+  defaultBlockHeight: number,
+  mode: HeightMapCoordinateMode,
+  minIndex = 0,
+  maxIndex = Number.POSITIVE_INFINITY
+): HeightMapBlock | null => {
+  let match: HeightMapBlock | null = null;
+
+  const visit = (
+    node: HeightMapNode,
+    nodeStartIndex: number,
+    prefix: HeightMapSummary
+  ): void => {
+    if (
+      nodeStartIndex > maxIndex ||
+      nodeStartIndex + node.summary.count - 1 < minIndex
+    ) {
+      return;
+    }
+
+    const startY = summarySpan(prefix, defaultBlockHeight, mode);
+    const span = summarySpan(node.summary, defaultBlockHeight, mode);
+    const neg = node.summary.negativeMarginSum;
+    const minPossible = startY + neg;
+    const maxPossible = startY + (span - neg);
+
+    if (targetY < minPossible || targetY > maxPossible) return;
+
+    if (node.kind === 'leaf') {
+      let currentPrefix = prefix;
+
+      for (let i = 0; i < node.entries.length; i += 1) {
+        const entry = node.entries[i];
+        const idx = nodeStartIndex + i;
+
+        if (idx >= minIndex && idx <= maxIndex) {
+          const block = buildBlockRecord(
+            entry,
+            idx,
+            currentPrefix,
+            defaultBlockHeight
+          );
+          const top = mode === 'paged' ? block.top : block.naturalTop;
+          const bottom = mode === 'paged' ? block.bottom : block.naturalBottom;
+
+          if (targetY >= top && targetY < bottom) {
+            match = block;
+          }
+        }
+        currentPrefix = combineSummary(currentPrefix, summarizeEntry(entry));
+      }
+
+      return;
+    }
+
+    let childPrefix = prefix;
+    let childStart = nodeStartIndex;
+
+    for (const child of node.children) {
+      visit(child, childStart, childPrefix);
+      childPrefix = combineSummary(childPrefix, child.summary);
+      childStart += child.summary.count;
+    }
+  };
+
+  visit(root, 0, EMPTY_SUMMARY);
+
+  return match;
+};
+
+type BTreeHeightMapState = Readonly<{
+  defaultBlockHeight: number;
+  root: HeightMapNode | null;
+}>;
+
+const BTREE_HEIGHT_MAP_STATE = new WeakMap<HeightMap, BTreeHeightMapState>();
+
 const createHeightMapInstance = (
   root: HeightMapNode | null,
   defaultBlockHeight: number
@@ -764,44 +898,15 @@ const createHeightMapInstance = (
       return readBlockAtIndex(root, root.summary.count - 1, defaultBlockHeight);
     }
 
-    const candidate = findBlockAtYMonotone(root, y, defaultBlockHeight, mode);
-
     if (summary.minSignedGap >= 0) {
-      return candidate;
+      return findBlockAtYMonotone(root, y, defaultBlockHeight, mode);
     }
 
-    // Overlap-aware fallback when negative CSS margins make cumulative ends non-monotone.
-    const candidateTop =
-      mode === 'paged' ? candidate.top : candidate.naturalTop;
-    const candidateBottom =
-      mode === 'paged' ? candidate.bottom : candidate.naturalBottom;
+    const exact = findBlockAtYSigned(root, y, defaultBlockHeight, mode);
 
-    if (y >= candidateTop && y <= candidateBottom) {
-      return candidate;
-    }
+    if (exact) return exact;
 
-    const searchStart = Math.max(0, candidate.index - 8);
-    const searchEnd = Math.min(root.summary.count - 1, candidate.index + 8);
-    let best = candidate;
-
-    forEachNodeRange(
-      root,
-      0,
-      searchStart,
-      searchEnd,
-      EMPTY_SUMMARY,
-      defaultBlockHeight,
-      (block) => {
-        const top = mode === 'paged' ? block.top : block.naturalTop;
-        const bottom = mode === 'paged' ? block.bottom : block.naturalBottom;
-
-        if (y >= top && y < bottom) {
-          best = block;
-        }
-      }
-    );
-
-    return best;
+    return findBlockAtYMonotone(root, y, defaultBlockHeight, mode);
   };
 
   const rangeSpan = (
@@ -910,6 +1015,7 @@ const createHeightMapInstance = (
     blockAtY,
     count: summary.count,
     defaultBlockHeight,
+    foldedIntervals: EMPTY_FOLDED_INTERVALS,
     forEachRange: (startIndex, endIndex, visitor) => {
       if (!root || endIndex < startIndex || startIndex >= root.summary.count) {
         return;
@@ -925,12 +1031,17 @@ const createHeightMapInstance = (
         visitor
       );
     },
+    isIndexFolded: () => false,
     meanMeasuredHeight: () =>
       summary.measuredCount > 0
         ? summary.measuredHeightSum / summary.measuredCount
         : defaultBlockHeight,
     measuredCount: summary.measuredCount,
     rangeSpan,
+    rawIndexToVisibleIndex: (rawIndex) =>
+      Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < summary.count
+        ? rawIndex
+        : -1,
     setDefaultBlockHeight: (nextHeight) => {
       assertPositiveFinite(nextHeight, 'defaultBlockHeight');
 
@@ -938,6 +1049,8 @@ const createHeightMapInstance = (
         ? heightMap
         : createHeightMapInstance(root, nextHeight);
     },
+    setFoldedIntervals: (intervals) =>
+      applyFoldedIntervals(heightMap, intervals),
     setMeasured: (index, expectedKey, measurement) => {
       if (
         !root ||
@@ -1071,7 +1184,19 @@ const createHeightMapInstance = (
         ? heightMap
         : createHeightMapInstance(nextRoot, defaultBlockHeight);
     },
+    visibleCount: summary.count,
+    visibleIndexToRawIndex: (visibleIndex) =>
+      Number.isInteger(visibleIndex) &&
+      visibleIndex >= 0 &&
+      visibleIndex < summary.count
+        ? visibleIndex
+        : -1,
     visibleRange,
+  });
+
+  BTREE_HEIGHT_MAP_STATE.set(heightMap, {
+    defaultBlockHeight,
+    root,
   });
 
   return heightMap;
@@ -1088,8 +1213,15 @@ type SparseHeightMapState = Readonly<{
     nextEntries: HeightMapEntry[]
   ) => HeightMap;
   keys: readonly NodeKey[];
+  materialize: () => HeightMap;
+  minSignedGap: number;
   overrideEntries: readonly HeightMapEntry[];
   overrideIndices: readonly number[];
+  prefixDefaultOverrideCount: Uint32Array;
+  prefixExplicitFlow: Float64Array;
+  prefixFlowDelta: Float64Array;
+  prefixPagedDelta: Float64Array;
+  prefixPagedPush: Float64Array;
 }>;
 
 const SPARSE_HEIGHT_MAP_STATE = new WeakMap<HeightMap, SparseHeightMapState>();
@@ -1152,18 +1284,30 @@ const createSparseUniformHeightMap = (
   const kCount = overrideIndices.length;
   const prefixFlowDelta = new Float64Array(kCount + 1);
   const prefixPagedDelta = new Float64Array(kCount + 1);
+  const prefixExplicitFlow = new Float64Array(kCount + 1);
+  const prefixDefaultOverrideCount = new Uint32Array(kCount + 1);
+  const prefixPagedPush = new Float64Array(kCount + 1);
   let measuredCount = 0;
   let measuredHeightSum = 0;
   let minSignedGap = 0;
 
   for (let j = 0; j < kCount; j += 1) {
     const entry = overrideEntries[j];
+    const hasExplicit = entry.measured || entry.estimatedHeight !== null;
+    const explicitHeight = entry.measured
+      ? entry.height
+      : (entry.estimatedHeight ?? 0);
     const h = effectiveEntryHeight(entry, defaultBlockHeight);
     const flowDelta = h + entry.collapsedMarginTop - defaultBlockHeight;
 
     prefixFlowDelta[j + 1] = prefixFlowDelta[j] + flowDelta;
     prefixPagedDelta[j + 1] =
       prefixPagedDelta[j] + flowDelta + entry.pageBreakPush;
+    prefixExplicitFlow[j + 1] =
+      prefixExplicitFlow[j] + explicitHeight + entry.collapsedMarginTop;
+    prefixDefaultOverrideCount[j + 1] =
+      prefixDefaultOverrideCount[j] + (hasExplicit ? 0 : 1);
+    prefixPagedPush[j + 1] = prefixPagedPush[j] + entry.pageBreakPush;
     if (entry.measured) {
       measuredCount += 1;
       measuredHeightSum += entry.height;
@@ -1253,6 +1397,7 @@ const createSparseUniformHeightMap = (
         collapsedMarginTop: entry.collapsedMarginTop,
         estimatedHeight: entry.estimatedHeight,
         flowFlags: entry.flowFlags,
+        folded: false,
         height,
         index,
         key: entry.key,
@@ -1270,6 +1415,7 @@ const createSparseUniformHeightMap = (
       collapsedMarginTop: 0,
       estimatedHeight: null,
       flowFlags: 0,
+      folded: false,
       height: defaultBlockHeight,
       index,
       key: keys[index],
@@ -1487,6 +1633,7 @@ const createSparseUniformHeightMap = (
     blockAtY,
     count,
     defaultBlockHeight,
+    foldedIntervals: EMPTY_FOLDED_INTERVALS,
     forEachRange: (startIndex, endIndex, visitor) => {
       if (count === 0 || endIndex < startIndex || startIndex >= count) return;
       const from = Math.max(0, startIndex);
@@ -1498,12 +1645,17 @@ const createSparseUniformHeightMap = (
         if (block) visitor(block);
       }
     },
+    isIndexFolded: () => false,
     meanMeasuredHeight: () =>
       measuredCount > 0
         ? measuredHeightSum / measuredCount
         : defaultBlockHeight,
     measuredCount,
     rangeSpan,
+    rawIndexToVisibleIndex: (rawIndex) =>
+      Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < count
+        ? rawIndex
+        : -1,
     setDefaultBlockHeight: (nextHeight) => {
       assertPositiveFinite(nextHeight, 'defaultBlockHeight');
 
@@ -1516,6 +1668,8 @@ const createSparseUniformHeightMap = (
             overrideEntries
           );
     },
+    setFoldedIntervals: (intervals) =>
+      applyFoldedIntervals(heightMap, intervals),
     setMeasured: (index, expectedKey, measurement) => {
       const nextHeight = normalizeNonNegative(measurement.height, 0);
 
@@ -1665,6 +1819,13 @@ const createSparseUniformHeightMap = (
           pageBreakPush: nextPageBreakPush,
         });
       }),
+    visibleCount: count,
+    visibleIndexToRawIndex: (visibleIndex) =>
+      Number.isInteger(visibleIndex) &&
+      visibleIndex >= 0 &&
+      visibleIndex < count
+        ? visibleIndex
+        : -1,
     visibleRange,
   });
 
@@ -1672,11 +1833,965 @@ const createSparseUniformHeightMap = (
     defaultBlockHeight,
     fromOverrides,
     keys,
+    materialize,
+    minSignedGap,
     overrideEntries,
     overrideIndices,
+    prefixDefaultOverrideCount,
+    prefixExplicitFlow,
+    prefixFlowDelta,
+    prefixPagedDelta,
+    prefixPagedPush,
   });
 
   return heightMap;
+};
+
+type FoldMask = Readonly<{
+  defaultBlockHeight: number;
+  ends: Uint32Array;
+  intervals: readonly HeightMapFoldedInterval[];
+  placeholders: Float64Array;
+  prefixDeltaFlow: Float64Array;
+  prefixDeltaPaged: Float64Array;
+  prefixHiddenCount: Uint32Array;
+  rawDefaultCount: Uint32Array;
+  rawExplicitFlow: Float64Array;
+  rawPagedPush: Float64Array;
+  starts: Uint32Array;
+}>;
+
+type FoldedHeightMapState = Readonly<{
+  mask: FoldMask;
+  rawMap: HeightMap;
+}>;
+
+const FOLDED_HEIGHT_MAP_STATE = new WeakMap<HeightMap, FoldedHeightMapState>();
+
+const rawPrefixSigned = (
+  rawMap: HeightMap,
+  count: number,
+  mode: HeightMapCoordinateMode
+): number => {
+  if (count <= 0) return 0;
+
+  const sparse = SPARSE_HEIGHT_MAP_STATE.get(rawMap);
+
+  if (sparse) {
+    const clamped = Math.min(sparse.keys.length, count);
+    const j =
+      sparse.overrideIndices.length === 0
+        ? 0
+        : lowerBoundNumber(sparse.overrideIndices, clamped);
+    const deltas =
+      mode === 'paged' ? sparse.prefixPagedDelta : sparse.prefixFlowDelta;
+
+    return clamped * sparse.defaultBlockHeight + deltas[j];
+  }
+
+  const btree = BTREE_HEIGHT_MAP_STATE.get(rawMap);
+
+  if (btree) {
+    const pref = prefixSummaryOfCount(btree.root, count);
+
+    return summarySpan(pref, btree.defaultBlockHeight, mode);
+  }
+
+  const prev = rawMap.blockAtIndex(count - 1);
+
+  return prev ? (mode === 'paged' ? prev.bottom : prev.naturalBottom) : 0;
+};
+
+const rawRangeComponents = (
+  rawMap: HeightMap,
+  startIndex: number,
+  endIndex: number
+): Readonly<{
+  defaultEstimatedCount: number;
+  explicitFlowSum: number;
+  pagedPushSum: number;
+}> => {
+  const sparse = SPARSE_HEIGHT_MAP_STATE.get(rawMap);
+
+  if (sparse) {
+    const kCount = sparse.overrideIndices.length;
+    const jStart =
+      kCount === 0 ? 0 : lowerBoundNumber(sparse.overrideIndices, startIndex);
+    const jEnd =
+      kCount === 0 ? 0 : lowerBoundNumber(sparse.overrideIndices, endIndex + 1);
+    const rangeCount = endIndex - startIndex + 1;
+    const overrideCount = jEnd - jStart;
+    const defaultOverrides =
+      sparse.prefixDefaultOverrideCount[jEnd] -
+      sparse.prefixDefaultOverrideCount[jStart];
+
+    return {
+      defaultEstimatedCount: rangeCount - overrideCount + defaultOverrides,
+      explicitFlowSum:
+        sparse.prefixExplicitFlow[jEnd] - sparse.prefixExplicitFlow[jStart],
+      pagedPushSum:
+        sparse.prefixPagedPush[jEnd] - sparse.prefixPagedPush[jStart],
+    };
+  }
+
+  const btree = BTREE_HEIGHT_MAP_STATE.get(rawMap);
+
+  if (btree) {
+    const startPref = prefixSummaryOfCount(btree.root, startIndex);
+    const endPref = prefixSummaryOfCount(btree.root, endIndex + 1);
+
+    return {
+      defaultEstimatedCount:
+        endPref.defaultEstimatedCount - startPref.defaultEstimatedCount,
+      explicitFlowSum:
+        endPref.explicitHeightSum +
+        endPref.collapsedMarginSum -
+        (startPref.explicitHeightSum + startPref.collapsedMarginSum),
+      pagedPushSum: endPref.pageBreakPushSum - startPref.pageBreakPushSum,
+    };
+  }
+
+  const flowSpan =
+    rawPrefixSigned(rawMap, endIndex + 1, 'flow') -
+    rawPrefixSigned(rawMap, startIndex, 'flow');
+  const pagedSpan =
+    rawPrefixSigned(rawMap, endIndex + 1, 'paged') -
+    rawPrefixSigned(rawMap, startIndex, 'paged');
+
+  return {
+    defaultEstimatedCount: 0,
+    explicitFlowSum: flowSpan,
+    pagedPushSum: pagedSpan - flowSpan,
+  };
+};
+
+const hasNegativeSignedGaps = (rawMap: HeightMap): boolean => {
+  const sparse = SPARSE_HEIGHT_MAP_STATE.get(rawMap);
+
+  if (sparse) return sparse.minSignedGap < 0;
+
+  const btree = BTREE_HEIGHT_MAP_STATE.get(rawMap);
+
+  if (btree) return (btree.root?.summary.minSignedGap ?? 0) < 0;
+
+  return false;
+};
+
+const normalizeFoldedIntervals = (
+  intervals: readonly HeightMapFoldedInterval[],
+  count: number
+): readonly HeightMapFoldedInterval[] => {
+  if (count <= 0 || intervals.length === 0) return EMPTY_FOLDED_INTERVALS;
+
+  const valid: Array<{
+    endIndex: number;
+    placeholderHeight: number;
+    startIndex: number;
+  }> = [];
+
+  for (const item of intervals) {
+    if (!Number.isFinite(item.startIndex) || !Number.isFinite(item.endIndex)) {
+      continue;
+    }
+    const start = Math.max(0, Math.trunc(item.startIndex));
+    const end = Math.min(count - 1, Math.trunc(item.endIndex));
+
+    if (start > end) continue;
+    valid.push({
+      endIndex: end,
+      placeholderHeight: normalizeNonNegative(item.placeholderHeight, 0),
+      startIndex: start,
+    });
+  }
+
+  if (valid.length === 0) return EMPTY_FOLDED_INTERVALS;
+
+  valid.sort((a, b) =>
+    a.startIndex !== b.startIndex
+      ? a.startIndex - b.startIndex
+      : b.endIndex - a.endIndex
+  );
+
+  const merged: HeightMapFoldedInterval[] = [];
+
+  for (const cur of valid) {
+    const prev = merged.at(-1);
+
+    if (prev && cur.startIndex <= prev.endIndex) {
+      if (cur.endIndex > prev.endIndex) {
+        merged[merged.length - 1] = Object.freeze({
+          endIndex: cur.endIndex,
+          placeholderHeight: prev.placeholderHeight ?? 0,
+          startIndex: prev.startIndex,
+        });
+      }
+      continue;
+    }
+    merged.push(
+      Object.freeze({
+        endIndex: cur.endIndex,
+        placeholderHeight: cur.placeholderHeight,
+        startIndex: cur.startIndex,
+      })
+    );
+  }
+
+  return Object.freeze(merged);
+};
+
+const areFoldedIntervalsEqual = (
+  left: readonly HeightMapFoldedInterval[],
+  right: readonly HeightMapFoldedInterval[]
+): boolean => {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (
+      left[i].startIndex !== right[i].startIndex ||
+      left[i].endIndex !== right[i].endIndex ||
+      (left[i].placeholderHeight ?? 0) !== (right[i].placeholderHeight ?? 0)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const buildFoldMask = (
+  rawMap: HeightMap,
+  intervals: readonly HeightMapFoldedInterval[]
+): FoldMask => {
+  const f = intervals.length;
+  const starts = new Uint32Array(f);
+  const ends = new Uint32Array(f);
+  const placeholders = new Float64Array(f);
+  const rawExplicitFlow = new Float64Array(f);
+  const rawDefaultCount = new Uint32Array(f);
+  const rawPagedPush = new Float64Array(f);
+  const prefixHiddenCount = new Uint32Array(f + 1);
+  const prefixDeltaFlow = new Float64Array(f + 1);
+  const prefixDeltaPaged = new Float64Array(f + 1);
+  const defH = rawMap.defaultBlockHeight;
+
+  for (let i = 0; i < f; i += 1) {
+    const iv = intervals[i];
+    const pH = iv.placeholderHeight ?? 0;
+    const comp = rawRangeComponents(rawMap, iv.startIndex, iv.endIndex);
+
+    starts[i] = iv.startIndex;
+    ends[i] = iv.endIndex;
+    placeholders[i] = pH;
+    rawExplicitFlow[i] = comp.explicitFlowSum;
+    rawDefaultCount[i] = comp.defaultEstimatedCount;
+    rawPagedPush[i] = comp.pagedPushSum;
+
+    const rawFlow = comp.explicitFlowSum + comp.defaultEstimatedCount * defH;
+    const rawPaged = rawFlow + comp.pagedPushSum;
+
+    prefixHiddenCount[i + 1] =
+      prefixHiddenCount[i] + (iv.endIndex - iv.startIndex + 1);
+    prefixDeltaFlow[i + 1] = prefixDeltaFlow[i] + (pH - rawFlow);
+    prefixDeltaPaged[i + 1] = prefixDeltaPaged[i] + (pH - rawPaged);
+  }
+
+  return Object.freeze({
+    defaultBlockHeight: defH,
+    ends,
+    intervals,
+    placeholders,
+    prefixDeltaFlow,
+    prefixDeltaPaged,
+    prefixHiddenCount,
+    rawDefaultCount,
+    rawExplicitFlow,
+    rawPagedPush,
+    starts,
+  });
+};
+
+const rebuildMaskForDefaultHeight = (
+  mask: FoldMask,
+  nextDefaultHeight: number
+): FoldMask => {
+  const f = mask.starts.length;
+  const prefixDeltaFlow = new Float64Array(f + 1);
+  const prefixDeltaPaged = new Float64Array(f + 1);
+
+  for (let i = 0; i < f; i += 1) {
+    const rawFlow =
+      mask.rawExplicitFlow[i] + mask.rawDefaultCount[i] * nextDefaultHeight;
+    const rawPaged = rawFlow + mask.rawPagedPush[i];
+    const pH = mask.placeholders[i];
+
+    prefixDeltaFlow[i + 1] = prefixDeltaFlow[i] + (pH - rawFlow);
+    prefixDeltaPaged[i + 1] = prefixDeltaPaged[i] + (pH - rawPaged);
+  }
+
+  return Object.freeze({
+    ...mask,
+    defaultBlockHeight: nextDefaultHeight,
+    prefixDeltaFlow,
+    prefixDeltaPaged,
+  });
+};
+
+const findFoldIntervalSlot = (
+  mask: FoldMask,
+  rawIndex: number
+): Readonly<{ folded: boolean; slot: number }> => {
+  const f = mask.starts.length;
+  let lo = 0;
+  let hi = f;
+
+  // Binary search for first interval with ends[mid] >= rawIndex
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+
+    if (mask.ends[mid] < rawIndex) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+
+  if (lo < f && rawIndex >= mask.starts[lo]) {
+    return { folded: true, slot: lo };
+  }
+
+  return { folded: false, slot: lo };
+};
+
+const rebuildMaskForTouchedSlots = (
+  rawMap: HeightMap,
+  mask: FoldMask,
+  touchedSlots: ReadonlySet<number>
+): FoldMask => {
+  const f = mask.starts.length;
+  const rawExplicitFlow = mask.rawExplicitFlow.slice();
+  const rawDefaultCount = mask.rawDefaultCount.slice();
+  const rawPagedPush = mask.rawPagedPush.slice();
+  const defH = rawMap.defaultBlockHeight;
+
+  for (const slot of touchedSlots) {
+    const comp = rawRangeComponents(rawMap, mask.starts[slot], mask.ends[slot]);
+
+    rawExplicitFlow[slot] = comp.explicitFlowSum;
+    rawDefaultCount[slot] = comp.defaultEstimatedCount;
+    rawPagedPush[slot] = comp.pagedPushSum;
+  }
+
+  const prefixDeltaFlow = new Float64Array(f + 1);
+  const prefixDeltaPaged = new Float64Array(f + 1);
+
+  for (let i = 0; i < f; i += 1) {
+    const rawFlow = rawExplicitFlow[i] + rawDefaultCount[i] * defH;
+    const rawPaged = rawFlow + rawPagedPush[i];
+    const pH = mask.placeholders[i];
+
+    prefixDeltaFlow[i + 1] = prefixDeltaFlow[i] + (pH - rawFlow);
+    prefixDeltaPaged[i + 1] = prefixDeltaPaged[i] + (pH - rawPaged);
+  }
+
+  return Object.freeze({
+    ...mask,
+    defaultBlockHeight: defH,
+    intervals: Object.freeze([...mask.intervals]),
+    prefixDeltaFlow,
+    prefixDeltaPaged,
+    rawDefaultCount,
+    rawExplicitFlow,
+    rawPagedPush,
+  });
+};
+
+const remapFoldedIntervalsOnSplice = (
+  intervals: readonly HeightMapFoldedInterval[],
+  clampedStart: number,
+  clampedDelete: number,
+  insertCount: number,
+  nextCount: number
+): readonly HeightMapFoldedInterval[] => {
+  if (intervals.length === 0 || nextCount <= 0) return EMPTY_FOLDED_INTERVALS;
+
+  const deleteEnd = clampedStart + clampedDelete - 1;
+  const delta = insertCount - clampedDelete;
+  const next: HeightMapFoldedInterval[] = [];
+
+  for (const iv of intervals) {
+    if (iv.endIndex < clampedStart) {
+      next.push(iv);
+      continue;
+    }
+    if (clampedDelete === 0) {
+      if (iv.startIndex >= clampedStart) {
+        next.push(
+          Object.freeze({
+            endIndex: iv.endIndex + delta,
+            placeholderHeight: iv.placeholderHeight ?? 0,
+            startIndex: iv.startIndex + delta,
+          })
+        );
+      } else {
+        // Insertion inside an existing folded interval expands its end boundary.
+        next.push(
+          Object.freeze({
+            endIndex: iv.endIndex + delta,
+            placeholderHeight: iv.placeholderHeight ?? 0,
+            startIndex: iv.startIndex,
+          })
+        );
+      }
+      continue;
+    }
+
+    if (iv.startIndex > deleteEnd) {
+      next.push(
+        Object.freeze({
+          endIndex: iv.endIndex + delta,
+          placeholderHeight: iv.placeholderHeight ?? 0,
+          startIndex: iv.startIndex + delta,
+        })
+      );
+      continue;
+    }
+
+    // Overlapping deletion: if completely deleted, drop; otherwise shrink surviving bounds.
+    if (iv.startIndex >= clampedStart && iv.endIndex <= deleteEnd) {
+      continue;
+    }
+
+    const nextStart =
+      iv.startIndex < clampedStart ? iv.startIndex : clampedStart + insertCount;
+    const nextEnd =
+      iv.endIndex > deleteEnd ? iv.endIndex + delta : clampedStart - 1;
+
+    if (nextStart <= nextEnd && nextStart >= 0 && nextEnd < nextCount) {
+      next.push(
+        Object.freeze({
+          endIndex: nextEnd,
+          placeholderHeight: iv.placeholderHeight ?? 0,
+          startIndex: nextStart,
+        })
+      );
+    }
+  }
+
+  return normalizeFoldedIntervals(next, nextCount);
+};
+
+const applyFoldedIntervals = (
+  map: HeightMap,
+  intervals: readonly HeightMapFoldedInterval[]
+): HeightMap => {
+  const existing = FOLDED_HEIGHT_MAP_STATE.get(map);
+  const rawMap = existing ? existing.rawMap : map;
+  const normalized = normalizeFoldedIntervals(intervals, rawMap.count);
+
+  if (normalized.length === 0) return rawMap;
+  if (
+    existing &&
+    areFoldedIntervalsEqual(existing.mask.intervals, normalized)
+  ) {
+    return map;
+  }
+
+  return createFoldedHeightMap(rawMap, buildFoldMask(rawMap, normalized));
+};
+
+const createFoldedHeightMap = (
+  rawMap: HeightMap,
+  mask: FoldMask
+): HeightMap => {
+  const { count } = rawMap;
+  const f = mask.starts.length;
+  const visibleCount = count - mask.prefixHiddenCount[f];
+
+  const totalHeight = (mode: HeightMapCoordinateMode = 'flow'): number => {
+    if (count === 0) return 0;
+    const rawTotal = rawPrefixSigned(rawMap, count, mode);
+    const delta =
+      mode === 'paged' ? mask.prefixDeltaPaged[f] : mask.prefixDeltaFlow[f];
+
+    return Math.max(0, rawTotal + delta);
+  };
+
+  const isIndexFolded = (index: number): boolean => {
+    if (!Number.isInteger(index) || index < 0 || index >= count) return false;
+
+    return findFoldIntervalSlot(mask, index).folded;
+  };
+
+  const rawIndexToVisibleIndex = (rawIndex: number): number => {
+    if (!Number.isInteger(rawIndex) || rawIndex < 0 || rawIndex >= count) {
+      return -1;
+    }
+
+    const { folded, slot } = findFoldIntervalSlot(mask, rawIndex);
+
+    return folded ? -1 : rawIndex - mask.prefixHiddenCount[slot];
+  };
+
+  const visibleIndexToRawIndex = (visibleIndex: number): number => {
+    if (
+      !Number.isInteger(visibleIndex) ||
+      visibleIndex < 0 ||
+      visibleIndex >= visibleCount
+    ) {
+      return -1;
+    }
+
+    let lo = 0;
+    let hi = f;
+
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const visibleBeforeMid = mask.starts[mid] - mask.prefixHiddenCount[mid];
+
+      if (visibleBeforeMid <= visibleIndex) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+
+    return visibleIndex + mask.prefixHiddenCount[lo];
+  };
+
+  const blockAtIndex = (index: number): HeightMapBlock | null => {
+    const rawBlock = rawMap.blockAtIndex(index);
+
+    if (!rawBlock) return null;
+
+    const { folded, slot } = findFoldIntervalSlot(mask, index);
+
+    if (!folded) {
+      const dFlow = mask.prefixDeltaFlow[slot];
+      const dPaged = mask.prefixDeltaPaged[slot];
+
+      if (dFlow === 0 && dPaged === 0) return rawBlock;
+
+      return Object.freeze({
+        ...rawBlock,
+        bottom: rawBlock.bottom + dPaged,
+        folded: false,
+        naturalBottom: rawBlock.naturalBottom + dFlow,
+        naturalTop: rawBlock.naturalTop + dFlow,
+        top: rawBlock.top + dPaged,
+      });
+    }
+
+    const startIdx = mask.starts[slot];
+    const pH = mask.placeholders[slot];
+    const foldFlowTop =
+      rawPrefixSigned(rawMap, startIdx, 'flow') + mask.prefixDeltaFlow[slot];
+    const foldPagedTop =
+      rawPrefixSigned(rawMap, startIdx, 'paged') + mask.prefixDeltaPaged[slot];
+
+    if (index === startIdx) {
+      return Object.freeze({
+        ...rawBlock,
+        bottom: foldPagedTop + pH,
+        folded: true,
+        height: pH,
+        naturalBottom: foldFlowTop + pH,
+        naturalTop: foldFlowTop,
+        top: foldPagedTop,
+      });
+    }
+
+    return Object.freeze({
+      ...rawBlock,
+      bottom: foldPagedTop + pH,
+      folded: true,
+      height: 0,
+      naturalBottom: foldFlowTop + pH,
+      naturalTop: foldFlowTop + pH,
+      top: foldPagedTop + pH,
+    });
+  };
+
+  const firstEffectiveBlock = (): HeightMapBlock | null => {
+    if (count === 0) return null;
+    const firstVisibleRaw =
+      visibleCount > 0 ? visibleIndexToRawIndex(0) : count;
+    let firstPlaceholderRaw = count;
+
+    for (let i = 0; i < f; i += 1) {
+      if (mask.placeholders[i] > 0) {
+        firstPlaceholderRaw = mask.starts[i];
+        break;
+      }
+    }
+
+    const bestRaw = Math.min(firstVisibleRaw, firstPlaceholderRaw);
+
+    return bestRaw < count ? blockAtIndex(bestRaw) : null;
+  };
+
+  const lastEffectiveBlock = (): HeightMapBlock | null => {
+    if (count === 0) return null;
+    const lastVisibleRaw =
+      visibleCount > 0 ? visibleIndexToRawIndex(visibleCount - 1) : -1;
+    let lastPlaceholderRaw = -1;
+
+    for (let i = f - 1; i >= 0; i -= 1) {
+      if (mask.placeholders[i] > 0) {
+        lastPlaceholderRaw = mask.starts[i];
+        break;
+      }
+    }
+
+    const bestRaw = Math.max(lastVisibleRaw, lastPlaceholderRaw);
+
+    return bestRaw >= 0 ? blockAtIndex(bestRaw) : null;
+  };
+
+  const blockAtY = (
+    y: number,
+    mode: HeightMapCoordinateMode = 'flow'
+  ): HeightMapBlock | null => {
+    if (count === 0) return null;
+
+    const total = totalHeight(mode);
+
+    if (visibleCount === 0 && total === 0) return null;
+    if (!Number.isFinite(y) || y <= 0) return firstEffectiveBlock();
+    if (y >= total) return lastEffectiveBlock();
+
+    const deltas =
+      mode === 'paged' ? mask.prefixDeltaPaged : mask.prefixDeltaFlow;
+
+    if (hasNegativeSignedGaps(rawMap)) {
+      const sparseState = SPARSE_HEIGHT_MAP_STATE.get(rawMap);
+      const btreeState =
+        BTREE_HEIGHT_MAP_STATE.get(rawMap) ??
+        (sparseState
+          ? BTREE_HEIGHT_MAP_STATE.get(sparseState.materialize())
+          : undefined);
+      let best: HeightMapBlock | null = null;
+      let cursor = 0;
+
+      for (let slot = 0; slot <= f; slot += 1) {
+        const segEnd = slot < f ? mask.starts[slot] - 1 : count - 1;
+
+        if (cursor <= segEnd) {
+          const delta = deltas[slot];
+          const rawTarget = y - delta;
+
+          if (btreeState?.root) {
+            const hit = findBlockAtYSigned(
+              btreeState.root,
+              rawTarget,
+              btreeState.defaultBlockHeight,
+              mode,
+              cursor,
+              segEnd
+            );
+
+            if (hit) {
+              best = blockAtIndex(hit.index);
+            }
+          } else {
+            rawMap.forEachRange(cursor, segEnd, (rawBlock) => {
+              const top =
+                (mode === 'paged' ? rawBlock.top : rawBlock.naturalTop) + delta;
+              const bottom =
+                (mode === 'paged' ? rawBlock.bottom : rawBlock.naturalBottom) +
+                delta;
+
+              if (y >= top && y < bottom) {
+                best = blockAtIndex(rawBlock.index);
+              }
+            });
+          }
+        }
+
+        if (slot < f) {
+          const pH = mask.placeholders[slot];
+
+          if (pH > 0) {
+            const foldTop =
+              rawPrefixSigned(rawMap, mask.starts[slot], mode) + deltas[slot];
+
+            if (y >= foldTop && y < foldTop + pH) {
+              best = blockAtIndex(mask.starts[slot]);
+            }
+          }
+          cursor = mask.ends[slot] + 1;
+        }
+      }
+
+      if (best) return best;
+    }
+
+    // O(log F * log N) monotone search across folded intervals.
+    let lo = 0;
+    let hi = f;
+
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const foldTop =
+        rawPrefixSigned(rawMap, mask.starts[mid], mode) + deltas[mid];
+      const foldBottom = foldTop + mask.placeholders[mid];
+
+      if (y < foldTop) {
+        hi = mid;
+      } else if (y < foldBottom) {
+        return blockAtIndex(mask.starts[mid]);
+      } else {
+        lo = mid + 1;
+      }
+    }
+
+    // `y` lies in the visible gap between interval `lo - 1` and interval `lo`.
+    const gapStart = lo === 0 ? 0 : mask.ends[lo - 1] + 1;
+    const gapEnd = lo < f ? mask.starts[lo] - 1 : count - 1;
+
+    if (gapStart <= gapEnd) {
+      const rawY = y - deltas[lo];
+      const rawHit = rawMap.blockAtY(rawY, mode);
+      const rawIdx = rawHit
+        ? Math.min(gapEnd, Math.max(gapStart, rawHit.index))
+        : gapStart;
+
+      return blockAtIndex(rawIdx);
+    }
+
+    // Adjacent folds with zero-height gap: return the nearest effective block.
+    if (lo < f && mask.placeholders[lo] > 0) {
+      return blockAtIndex(mask.starts[lo]);
+    }
+    if (lo > 0 && mask.placeholders[lo - 1] > 0) {
+      return blockAtIndex(mask.starts[lo - 1]);
+    }
+
+    return firstEffectiveBlock();
+  };
+
+  const rangeSpan = (
+    startIndex: number,
+    endIndex: number,
+    mode: HeightMapCoordinateMode = 'flow'
+  ): number => {
+    if (count === 0 || endIndex < startIndex || startIndex >= count) return 0;
+
+    const clampedStart = Math.max(0, startIndex);
+    const clampedEnd = Math.min(count - 1, endIndex);
+    const startPrevBottom =
+      clampedStart === 0
+        ? 0
+        : (() => {
+            const prev = blockAtIndex(clampedStart - 1);
+
+            return prev
+              ? mode === 'paged'
+                ? prev.bottom
+                : prev.naturalBottom
+              : 0;
+          })();
+    const endBlock = blockAtIndex(clampedEnd);
+
+    if (!endBlock) return 0;
+
+    const endBottom =
+      mode === 'paged' ? endBlock.bottom : endBlock.naturalBottom;
+
+    return Math.max(0, endBottom - startPrevBottom);
+  };
+
+  const visibleRange = (
+    startY: number,
+    endY: number,
+    overscanBlocks = 0,
+    mode: HeightMapCoordinateMode = 'flow'
+  ): HeightMapViewportRange => {
+    if (count === 0) {
+      return Object.freeze({
+        bottomSpacerHeight: 0,
+        endIndex: -1,
+        startIndex: 0,
+        topSpacerHeight: 0,
+      });
+    }
+
+    const firstHit = blockAtY(Math.max(0, startY), mode);
+    const lastHit = blockAtY(Math.max(startY, endY), mode);
+
+    if (!firstHit || !lastHit) {
+      return Object.freeze({
+        bottomSpacerHeight: 0,
+        endIndex: -1,
+        startIndex: 0,
+        topSpacerHeight: 0,
+      });
+    }
+
+    const safeOverscan =
+      Number.isInteger(overscanBlocks) && overscanBlocks > 0
+        ? overscanBlocks
+        : 0;
+
+    let startIndex = firstHit.index;
+    let endIndex = lastHit.index;
+
+    if (safeOverscan > 0 && visibleCount > 0) {
+      const firstSlot = findFoldIntervalSlot(mask, firstHit.index);
+      const firstVisRank = firstSlot.folded
+        ? mask.starts[firstSlot.slot] - mask.prefixHiddenCount[firstSlot.slot]
+        : firstHit.index - mask.prefixHiddenCount[firstSlot.slot];
+      const expandedStartVis = Math.max(0, firstVisRank - safeOverscan);
+      const expandedStartRaw = visibleIndexToRawIndex(expandedStartVis);
+
+      if (expandedStartRaw >= 0 && expandedStartRaw < startIndex) {
+        startIndex = expandedStartRaw;
+      }
+
+      const lastSlot = findFoldIntervalSlot(mask, lastHit.index);
+      const lastVisRank = lastSlot.folded
+        ? mask.starts[lastSlot.slot] - mask.prefixHiddenCount[lastSlot.slot] - 1
+        : lastHit.index - mask.prefixHiddenCount[lastSlot.slot];
+      const expandedEndVis = Math.min(
+        visibleCount - 1,
+        Math.max(0, lastVisRank + safeOverscan)
+      );
+      const expandedEndRaw = visibleIndexToRawIndex(expandedEndVis);
+
+      if (expandedEndRaw >= 0 && expandedEndRaw > endIndex) {
+        endIndex = expandedEndRaw;
+      }
+    }
+
+    const topSpacerHeight =
+      startIndex === 0 ? 0 : rangeSpan(0, startIndex - 1, mode);
+    const bottomSpacerHeight =
+      endIndex >= count - 1 ? 0 : rangeSpan(endIndex + 1, count - 1, mode);
+
+    return Object.freeze({
+      bottomSpacerHeight,
+      endIndex,
+      startIndex,
+      topSpacerHeight,
+    });
+  };
+
+  const foldedHeightMap: HeightMap = Object.freeze({
+    applyPageBreakPushes: (updates) => {
+      const nextRaw = rawMap.applyPageBreakPushes(updates);
+
+      if (nextRaw === rawMap) return foldedHeightMap;
+
+      let touched: Set<number> | null = null;
+
+      for (const u of updates) {
+        const slot = findFoldIntervalSlot(mask, u.index);
+
+        if (slot.folded) {
+          touched ??= new Set();
+          touched.add(slot.slot);
+        }
+      }
+
+      return createFoldedHeightMap(
+        nextRaw,
+        touched ? rebuildMaskForTouchedSlots(nextRaw, mask, touched) : mask
+      );
+    },
+    blockAtIndex,
+    blockAtY,
+    count,
+    defaultBlockHeight: rawMap.defaultBlockHeight,
+    foldedIntervals: mask.intervals,
+    forEachRange: (startIndex, endIndex, visitor) => {
+      if (count === 0 || endIndex < startIndex || startIndex >= count) return;
+      const from = Math.max(0, startIndex);
+      const to = Math.min(count - 1, endIndex);
+
+      for (let i = from; i <= to; i += 1) {
+        const block = blockAtIndex(i);
+
+        if (block) visitor(block);
+      }
+    },
+    isIndexFolded,
+    meanMeasuredHeight: () => rawMap.meanMeasuredHeight(),
+    measuredCount: rawMap.measuredCount,
+    rangeSpan,
+    rawIndexToVisibleIndex,
+    setDefaultBlockHeight: (nextHeight) => {
+      const nextRaw = rawMap.setDefaultBlockHeight(nextHeight);
+
+      if (nextRaw === rawMap) return foldedHeightMap;
+
+      return createFoldedHeightMap(
+        nextRaw,
+        rebuildMaskForDefaultHeight(mask, nextHeight)
+      );
+    },
+    setFoldedIntervals: (intervals) =>
+      applyFoldedIntervals(foldedHeightMap, intervals),
+    setMeasured: (index, expectedKey, measurement) => {
+      const nextRaw = rawMap.setMeasured(index, expectedKey, measurement);
+
+      if (nextRaw === rawMap) return foldedHeightMap;
+
+      const slot = findFoldIntervalSlot(mask, index);
+
+      return createFoldedHeightMap(
+        nextRaw,
+        slot.folded
+          ? rebuildMaskForTouchedSlots(nextRaw, mask, new Set([slot.slot]))
+          : mask
+      );
+    },
+    splice: (startIndex, deleteCount, insertEntries = []) => {
+      const clampedStart = Math.max(0, Math.min(count, startIndex));
+      const clampedDelete = Math.max(
+        0,
+        Math.min(count - clampedStart, deleteCount)
+      );
+      const nextRaw = rawMap.splice(startIndex, deleteCount, insertEntries);
+
+      if (nextRaw === rawMap) return foldedHeightMap;
+
+      const remapped = remapFoldedIntervalsOnSplice(
+        mask.intervals,
+        clampedStart,
+        clampedDelete,
+        insertEntries.length,
+        nextRaw.count
+      );
+
+      return remapped.length === 0
+        ? nextRaw
+        : createFoldedHeightMap(nextRaw, buildFoldMask(nextRaw, remapped));
+    },
+    totalHeight,
+    updateMeta: (index, expectedKey, patch) => {
+      const nextRaw = rawMap.updateMeta(index, expectedKey, patch);
+
+      if (nextRaw === rawMap) return foldedHeightMap;
+
+      const slot = findFoldIntervalSlot(mask, index);
+
+      return createFoldedHeightMap(
+        nextRaw,
+        slot.folded
+          ? rebuildMaskForTouchedSlots(nextRaw, mask, new Set([slot.slot]))
+          : mask
+      );
+    },
+    visibleCount,
+    visibleIndexToRawIndex,
+    visibleRange,
+  });
+
+  FOLDED_HEIGHT_MAP_STATE.set(foldedHeightMap, {
+    mask,
+    rawMap,
+  });
+
+  return foldedHeightMap;
 };
 
 export const batchSetHeightMapMeasured = (
@@ -1691,6 +2806,32 @@ export const batchSetHeightMapMeasured = (
   const uLen = updates.length;
 
   if (uLen === 0) return map;
+
+  const foldedState = FOLDED_HEIGHT_MAP_STATE.get(map);
+
+  if (foldedState) {
+    const nextRaw = batchSetHeightMapMeasured(foldedState.rawMap, updates);
+
+    if (nextRaw === foldedState.rawMap) return map;
+
+    let touched: Set<number> | null = null;
+
+    for (const u of updates) {
+      const slot = findFoldIntervalSlot(foldedState.mask, u.index);
+
+      if (slot.folded) {
+        touched ??= new Set();
+        touched.add(slot.slot);
+      }
+    }
+
+    return createFoldedHeightMap(
+      nextRaw,
+      touched
+        ? rebuildMaskForTouchedSlots(nextRaw, foldedState.mask, touched)
+        : foldedState.mask
+    );
+  }
 
   const sparse = SPARSE_HEIGHT_MAP_STATE.get(map);
 

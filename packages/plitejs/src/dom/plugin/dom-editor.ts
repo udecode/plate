@@ -2,6 +2,7 @@ import {
   type Descendant,
   type Element as EditorElement,
   ElementApi,
+  type Location,
   type Node,
   NodeApi,
   type EditorSelection,
@@ -11,6 +12,7 @@ import {
   type Point,
   type Range,
   RangeApi,
+  revealEditorTarget,
   type RootKey,
   type NodeKey,
   type SelectionAssociation,
@@ -119,6 +121,7 @@ import {
   writeDOMRangeData,
   writeDOMSelectionData,
 } from './dom-clipboard-runtime';
+import type { DOMCoverageRevealOptions } from './dom-coverage';
 import {
   type DOMDragStart,
   type DOMDropTarget,
@@ -155,6 +158,7 @@ import {
   clearEditableDOMSelection,
   documentOf,
   findDOMRootRuntime,
+  findEditorDOMRootRuntime,
   findFocusedNodeSelectionTarget,
   focusedElementOnPage,
   hasMountedDOMRoot,
@@ -454,6 +458,13 @@ export interface DOMApi {
    * this editor or before `from`.
    */
   textToCaret: (from: Point) => string | null;
+  /** Register a presentation-scoped reveal handler for this view; returns cleanup. */
+  registerRevealHandler: (handler: DOMRevealHandler) => () => void;
+  /** Unfold collapsed plugins and `DOMCoverage` boundaries hiding `target` in this presentation. */
+  reveal: (
+    target: DOMRevealTarget,
+    options?: DOMCoverageRevealOptions
+  ) => boolean;
   scroll: () => HTMLElement | null;
   /** Scroll a mounted target; return cleanup that cancels pending scrolling. */
   scrollIntoView: (
@@ -790,6 +801,19 @@ export interface DOMEditorInterface {
     editor: DOMEditor<V, TPlugins>
   ) => HTMLElement | null;
 
+  /** Register a presentation-scoped reveal handler on `editor`'s view presentation. */
+  registerRevealHandler: <V extends Value, TPlugins extends readonly unknown[]>(
+    editor: DOMEditor<V, TPlugins>,
+    handler: DOMRevealHandler
+  ) => () => void;
+
+  /** Unfold collapsed plugins and `DOMCoverage` boundaries hiding `target` in `editor`'s presentation. */
+  reveal: <V extends Value, TPlugins extends readonly unknown[]>(
+    editor: DOMEditor<V, TPlugins>,
+    target: DOMRevealTarget,
+    options?: DOMCoverageRevealOptions
+  ) => boolean;
+
   /**
    * Resolve the scroll element used for editor viewport work.
    */
@@ -1085,6 +1109,20 @@ const ELEMENT_TO_EXTERNAL_TEXT_SCROLL = new WeakMap<
 const ELEMENT_TO_ROOT_REVEAL = new WeakMap<
   Element,
   EditableRootRevealRegistration
+>();
+
+/** Presentation-scoped reveal callback invoked by `editor.api.dom.reveal`. */
+export type DOMRevealHandler = (
+  range: Range,
+  options?: DOMCoverageRevealOptions
+) => boolean;
+
+/** Target accepted by `DOMEditor.reveal` / `editor.api.dom.reveal`. */
+export type DOMRevealTarget = Location | NodeKey;
+
+const PRESENTATION_TO_REVEAL_HANDLERS = new WeakMap<
+  object,
+  Set<DOMRevealHandler>
 >();
 
 const VIEW_TO_SCROLL_TOKEN = new WeakMap<object, number>();
@@ -2294,6 +2332,227 @@ const DOMEditorImpl: DOMEditorInterface = {
     DOMEditorImpl.root(editor) ??
     DOMEditorImpl.editable(editor) ??
     null,
+
+  registerRevealHandler: (editor, handler) => {
+    const scope =
+      getOwnViewPresentation(editor) ?? getScrollIntoViewScope(editor, editor);
+    let handlers = PRESENTATION_TO_REVEAL_HANDLERS.get(scope);
+
+    if (!handlers) {
+      handlers = new Set();
+      PRESENTATION_TO_REVEAL_HANDLERS.set(scope, handlers);
+    }
+    handlers.add(handler);
+
+    return () => {
+      handlers.delete(handler);
+      if (handlers.size === 0) {
+        PRESENTATION_TO_REVEAL_HANDLERS.delete(scope);
+      }
+    };
+  },
+
+  reveal: (editor, target, options) => {
+    if (typeof editor.read === 'function' && editor.read.view.isComposing()) {
+      return false;
+    }
+
+    const viewRoot =
+      typeof editor.read === 'function' ? editor.read.view.root() : undefined;
+
+    const stampRangeRoot = (range: Range, targetRoot: string): Range => {
+      if (targetRoot === 'main') {
+        const aHas = range.anchor.root !== undefined;
+        const fHas = range.focus.root !== undefined;
+
+        if (!aHas && !fHas) return range;
+
+        return {
+          anchor: { offset: range.anchor.offset, path: range.anchor.path },
+          focus: { offset: range.focus.offset, path: range.focus.path },
+        };
+      }
+      if (range.anchor.root === targetRoot && range.focus.root === targetRoot) {
+        return range;
+      }
+
+      return {
+        anchor: {
+          offset: range.anchor.offset,
+          path: range.anchor.path,
+          root: targetRoot,
+        },
+        focus: {
+          offset: range.focus.offset,
+          path: range.focus.path,
+          root: targetRoot,
+        },
+      };
+    };
+
+    const resolveTargetRange = (): Readonly<{
+      range: Range;
+      root: string;
+    }> | null => {
+      if (RangeApi.isRange(target)) {
+        const targetRoot = toInternalRoot(
+          target.anchor.root ?? target.focus.root ?? viewRoot
+        );
+
+        return {
+          range: stampRangeRoot(target, targetRoot),
+          root: targetRoot,
+        };
+      }
+      if (PointApi.isPoint(target)) {
+        const targetRoot = toInternalRoot(target.root ?? viewRoot);
+
+        return {
+          range: stampRangeRoot({ anchor: target, focus: target }, targetRoot),
+          root: targetRoot,
+        };
+      }
+      if (PathApi.isPath(target)) {
+        const pt: Point =
+          viewRoot === undefined
+            ? { offset: 0, path: target }
+            : { offset: 0, path: target, root: viewRoot };
+
+        return {
+          range: { anchor: pt, focus: pt },
+          root: toInternalRoot(viewRoot),
+        };
+      }
+      if (typeof target === 'string' && typeof editor.read === 'function') {
+        const start = editor.read.points.start(target);
+
+        if (start) {
+          const targetRoot = toInternalRoot(start.root ?? viewRoot);
+
+          return {
+            range: stampRangeRoot({ anchor: start, focus: start }, targetRoot),
+            root: targetRoot,
+          };
+        }
+        const path = editor.read.nodes.path(target);
+
+        if (path) {
+          const pt: Point =
+            viewRoot === undefined
+              ? { offset: 0, path }
+              : { offset: 0, path, root: viewRoot };
+
+          return {
+            range: { anchor: pt, focus: pt },
+            root: toInternalRoot(viewRoot),
+          };
+        }
+      }
+
+      return null;
+    };
+
+    const resolved = resolveTargetRange();
+    let revealed = false;
+
+    // 1. Headless plugin reveal contributions (`BaseDetailsPlugin`, `BaseInlineTabGroupPlugin`, etc.).
+    if (revealEditorTarget(editor, target)) {
+      revealed = true;
+    }
+
+    // 2. Presentation-scoped reveal handlers (`FoldController`, custom view collapse owners).
+    if (resolved) {
+      const callerScope =
+        getOwnViewPresentation(editor) ??
+        getScrollIntoViewScope(editor, editor);
+      const runPresentationHandlersForScope = (scope: object, range: Range) => {
+        const handlers = PRESENTATION_TO_REVEAL_HANDLERS.get(scope);
+
+        if (!handlers || handlers.size === 0) return;
+        for (const handler of [...handlers]) {
+          if (handler(range, options)) {
+            revealed = true;
+          }
+        }
+      };
+
+      runPresentationHandlersForScope(callerScope, resolved.range);
+
+      // 3. Mounted DOMCoverage boundaries & mounted presentation handlers on the target root and every ancestor owner root.
+      const revealOnMountedRoot = (
+        sourceView: typeof editor,
+        rootName: string,
+        rootRange: Range,
+        skipCallerScopeHandlers: boolean
+      ) => {
+        const mounted = resolveMountedViewForRoot(editor, rootName);
+
+        if (!mounted) return;
+        const translated = translateRangeBetweenViews(
+          sourceView,
+          mounted,
+          rootRange
+        );
+
+        if (!translated) return;
+        const stampedTranslated = stampRangeRoot(translated, rootName);
+        const mountedScope =
+          getOwnViewPresentation(mounted) ??
+          getScrollIntoViewScope(mounted, mounted);
+
+        if (!skipCallerScopeHandlers || mountedScope !== callerScope) {
+          runPresentationHandlersForScope(mountedScope, stampedTranslated);
+        }
+        const runtime = findEditorDOMRootRuntime(mounted);
+
+        if (runtime?.domCoverage.revealRange(stampedTranslated, options)) {
+          revealed = true;
+        }
+        if (
+          mounted !== editor &&
+          revealEditorTarget(mounted, stampedTranslated)
+        ) {
+          revealed = true;
+        }
+      };
+
+      revealOnMountedRoot(editor, resolved.root, resolved.range, true);
+
+      if (resolved.root !== 'main' && hasEditorRuntime(editor)) {
+        const owner = getEditorRuntimeOwner(editor);
+        const entryByRoot = new Map(
+          readRootEntries(owner).map((entry) => [entry.root, entry] as const)
+        );
+        const visited = new Set<string>([resolved.root]);
+        const queue: string[] = [resolved.root];
+
+        for (const currentRoot of queue) {
+          const entry = entryByRoot.get(currentRoot);
+
+          if (!entry) continue;
+          for (const edge of entry.owners) {
+            const parentRoot = toInternalRoot(edge.root);
+            const ownerPoint: Point =
+              parentRoot === 'main'
+                ? { offset: 0, path: edge.path }
+                : { offset: 0, path: edge.path, root: parentRoot };
+            const ownerRange: Range = {
+              anchor: ownerPoint,
+              focus: ownerPoint,
+            };
+
+            revealOnMountedRoot(owner, parentRoot, ownerRange, false);
+            if (!visited.has(parentRoot)) {
+              visited.add(parentRoot);
+              queue.push(parentRoot);
+            }
+          }
+        }
+      }
+    }
+
+    return revealed;
+  },
 
   scrollIntoView: (editor, target, options = { scrollMode: 'if-needed' }) => {
     const usesDefaultReveal = isDefaultScrollRevealOptions(options);
@@ -3970,6 +4229,8 @@ export const DOMEditor: DOMEditorInterface = {
 
     return view && viewRange && DOMEditorImpl.resolveRangeRect(view, viewRange);
   },
+  registerRevealHandler: DOMEditorImpl.registerRevealHandler,
+  reveal: DOMEditorImpl.reveal,
   root: (editor) => DOMEditorImpl.root(reachView(editor)),
   scroll: (editor) => {
     if (isMountedRoot(editor)) {
@@ -4547,6 +4808,9 @@ export const createDOMEditorCapability = <
 
       return view && viewFrom && readTextToCaret(view, viewFrom);
     },
+    registerRevealHandler: (handler) =>
+      DOMEditor.registerRevealHandler(editor, handler),
+    reveal: (target, options) => DOMEditor.reveal(editor, target, options),
     scroll: () => DOMEditor.scroll(editor),
     scrollIntoView: (target, options) =>
       DOMEditor.scrollIntoView(editor, target, options),

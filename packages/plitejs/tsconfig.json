@@ -109,6 +109,7 @@
       "platejs/non-printing/react": [
         "../platejs/src/react/features/non-printing/index.ts"
       ],
+      "platejs/outline": ["../platejs/src/outline/index.ts"],
       "platejs/page-chrome": ["../platejs/src/page-chrome/index.ts"],
       "platejs/pagination": ["../platejs/src/pagination/index.ts"],
       "platejs/pagination/react": ["../platejs/src/pagination/react/index.ts"],
@@ -178,6 +179,7 @@
       "plitejs/hyperscript": ["./src/hyperscript/index.ts"],
       "plitejs/interchange": ["./src/interchange/index.ts"],
       "plitejs/internal": ["./src/internal/index.ts"],
+      "plitejs/outline": ["./src/outline/index.ts"],
       "plitejs/pagination": ["./src/pagination/index.ts"],
       "plitejs/pagination/react": ["./src/pagination/react.tsx"],
       "plitejs/react": ["./src/react/index.ts"],

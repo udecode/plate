@@ -19,7 +19,6 @@ import {
   XIcon,
 } from 'lucide-react';
 import type { EditorDocumentValue, Value } from 'platejs';
-import { BaseDetailsPlugin } from 'platejs/details';
 import { MarkdownPlugin } from 'platejs/markdown';
 import {
   PaginationContent,
@@ -713,8 +712,7 @@ export function DocumentTabsWorkspace({
         }
       };
 
-      const details = activeEditor.plugin(BaseDetailsPlugin);
-      if (details.installed && details.api.reveal(key)) {
+      if (activeEditor.api.dom.reveal(key)) {
         requestAnimationFrame(navigate);
       } else {
         navigate();

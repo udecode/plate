@@ -1,4 +1,5 @@
 import {
+  type BlockReplaceMaterializePayload,
   type Decoration,
   type DecorationAttributes,
   type DecorationBlockTag,
@@ -134,6 +135,7 @@ type CompiledBlockReplace<TWidget = unknown> = Readonly<{
   fromNodeKey: NodeKey;
   identity: string;
   key: string;
+  onMaterialize?: (payload: BlockReplaceMaterializePayload) => void;
   render?: () => TWidget;
   sourceId: string;
   sourceOrder: number;
@@ -171,6 +173,7 @@ export type ResolvedBlockFold<TWidget = unknown> = Readonly<{
   fromNodeKey: NodeKey;
   identity: string;
   key: string;
+  onMaterialize?: (payload: BlockReplaceMaterializePayload) => void;
   parentPath: Path;
   render?: () => TWidget;
   toIndex: number;
@@ -623,6 +626,7 @@ const areBlockFoldsEqual = (
     left.toNodeKey === right.toNodeKey &&
     left.fromIndex === right.fromIndex &&
     left.toIndex === right.toIndex &&
+    left.onMaterialize === right.onMaterialize &&
     areArraysEqual(left.coveredNodeKeys, right.coveredNodeKeys, Object.is) &&
     areOptionalDecorationAttributesEqual(left.attributes, right.attributes) &&
     areRenderPayloadsEqual(left, right));
@@ -965,6 +969,9 @@ const arbitrateStructuralDecorations = <TWidget = unknown>({
       fromNodeKey: candidate.record.fromNodeKey,
       identity: candidate.record.identity,
       key: candidate.record.key,
+      ...(candidate.record.onMaterialize
+        ? { onMaterialize: candidate.record.onMaterialize }
+        : {}),
       parentPath: candidate.parentPath,
       render: candidate.record.render,
       toIndex: candidate.toIndex,
@@ -1676,6 +1683,9 @@ export const compileStructuralDecoration = <TWidget>({
           fromNodeKey: coveredNodeKeys[0],
           identity: makeDecorationIdentity(sourceId, decoration.key),
           key: decoration.key,
+          ...(decoration.onMaterialize
+            ? { onMaterialize: decoration.onMaterialize }
+            : {}),
           render: decoration.render,
           sourceId,
           sourceOrder: 0,

@@ -2,7 +2,6 @@
 
 import { cva } from 'class-variance-authority';
 import { cn } from 'cn';
-import { BaseDetailsPlugin } from 'platejs/details';
 import {
   type EditorElementProps,
   NavigationFeedbackPlugin,
@@ -81,9 +80,7 @@ const navigateToHeading = (
       attributes: { className: flashClassName },
     });
   };
-  const details = editor.plugin(BaseDetailsPlugin);
-
-  if (details.installed && details.api.reveal(key)) {
+  if (editor.api.dom.reveal(key)) {
     requestAnimationFrame(navigate);
   } else {
     navigate();

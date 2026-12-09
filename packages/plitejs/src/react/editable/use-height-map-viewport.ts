@@ -1,13 +1,15 @@
 import React from 'react';
 import { flushSync } from 'react-dom';
 
-import type { Editor, NodeKey, Path } from '../..';
+import type { Editor, NodeKey, Path, Range } from '../..';
 import {
   createHeightMap,
   createUniformHeightMap,
   type HeightMap,
   type HeightMapEntryInput,
+  type HeightMapFoldedInterval,
 } from '../../core/height-map';
+import { DOMEditor } from '../../dom/internal';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { flushMeasure, requestMeasure } from '../request-measure';
 import { canUseWindowAsScrollRoot } from '../scroll-root';
@@ -19,6 +21,7 @@ import {
 import {
   applyMeasuredUpdatesToHeightMap,
   type BlockVerticalMargins,
+  computeExcludedFoldRanges,
   computeFlowSpacerHeight,
   computeScrollToBlockOffset,
   computeVisibleViewportSelection,
@@ -49,6 +52,7 @@ export const useHeightMapViewport = ({
   composingTopLevelIndex = null,
   editor,
   enabled = true,
+  foldedIntervals,
   options,
   promotedTopLevelIndexes,
   retainedPaths,
@@ -60,6 +64,7 @@ export const useHeightMapViewport = ({
   composingTopLevelIndex?: number | null;
   editor: Editor;
   enabled?: boolean;
+  foldedIntervals?: readonly HeightMapFoldedInterval[];
   options: VirtualizedEditableOptions;
   promotedTopLevelIndexes: readonly number[];
   retainedPaths?: readonly Path[];
@@ -156,27 +161,31 @@ export const useHeightMapViewport = ({
     })
   );
 
-  const heightMap = React.useMemo(
-    () =>
-      enabled
-        ? reconcileHeightMapKeys(
-            heightMapState.map,
-            heightMapState.keys,
-            activeKeys,
-            estimatedBlockSize,
-            heightHint ? seedEntry : undefined
-          )
-        : heightMapState.map,
-    [
-      activeKeys,
-      enabled,
-      estimatedBlockSize,
-      heightHint,
-      heightMapState.keys,
+  const heightMap = React.useMemo(() => {
+    if (!enabled) return heightMapState.map;
+    const reconciled = reconcileHeightMapKeys(
       heightMapState.map,
-      seedEntry,
-    ]
-  );
+      heightMapState.keys,
+      activeKeys,
+      estimatedBlockSize,
+      heightHint ? seedEntry : undefined
+    );
+
+    return foldedIntervals && foldedIntervals.length > 0
+      ? reconciled.setFoldedIntervals(foldedIntervals)
+      : reconciled.foldedIntervals.length > 0
+        ? reconciled.setFoldedIntervals([])
+        : reconciled;
+  }, [
+    activeKeys,
+    enabled,
+    estimatedBlockSize,
+    foldedIntervals,
+    heightHint,
+    heightMapState.keys,
+    heightMapState.map,
+    seedEntry,
+  ]);
 
   const [nativeScrollbarDrag, setNativeScrollbarDrag] = React.useState(false);
   const [scrollMargin, setScrollMargin] = React.useState(0);
@@ -384,8 +393,41 @@ export const useHeightMapViewport = ({
     [rootElement, scrollElement, useWindowScroll]
   );
 
+  const prevFoldedIntervalsRef = React.useRef(heightMap.foldedIntervals);
+
   useIsomorphicLayoutEffect(() => {
     if (!hasActiveScroll) return;
+
+    const foldsChanged =
+      prevFoldedIntervalsRef.current !== heightMap.foldedIntervals;
+
+    prevFoldedIntervalsRef.current = heightMap.foldedIntervals;
+
+    if (foldsChanged && pendingScrollToRef.current) {
+      const pending = pendingScrollToRef.current;
+      const resolvedIdx = resolveKeyIndex(pending.key);
+      const targetIdx = resolvedIdx >= 0 ? resolvedIdx : pending.index;
+      const block = heightMap.blockAtIndex(targetIdx);
+
+      if (block && !block.folded) {
+        const nextScroll = computeScrollToBlockOffset({
+          align: pending.align,
+          blockBottom: scrollMarginRef.current + block.naturalBottom,
+          blockHeight: block.height,
+          blockTop: scrollMarginRef.current + block.naturalTop,
+          currentHeight: viewportHeightRef.current,
+          currentTop: scrollOffsetRef.current,
+        });
+
+        if (nextScroll !== null) {
+          applyScrollOffset(nextScroll);
+        }
+        if (block.measured) {
+          pendingScrollToRef.current = null;
+        }
+        return;
+      }
+    }
 
     const pendingTarget = pendingScrollTargetRef.current;
 
@@ -403,7 +445,15 @@ export const useHeightMapViewport = ({
       rootElement,
       useWindowScroll
     );
-  }, [hasActiveScroll, heightMap, rootElement, scrollElement, useWindowScroll]);
+  }, [
+    applyScrollOffset,
+    hasActiveScroll,
+    heightMap,
+    resolveKeyIndex,
+    rootElement,
+    scrollElement,
+    useWindowScroll,
+  ]);
 
   useIsomorphicLayoutEffect(() => {
     if (!hasActiveScroll) return undefined;
@@ -805,14 +855,15 @@ export const useHeightMapViewport = ({
       });
 
       if (targetScroll === null) {
-        pendingScrollToRef.current = block.measured
-          ? null
-          : {
-              align,
-              attemptsRemaining: MAX_SCROLL_TO_PATH_CORRECTIONS,
-              index,
-              key: block.key,
-            };
+        pendingScrollToRef.current =
+          block.measured && !block.folded
+            ? null
+            : {
+                align,
+                attemptsRemaining: MAX_SCROLL_TO_PATH_CORRECTIONS,
+                index,
+                key: block.key,
+              };
         return true;
       }
 
@@ -878,11 +929,22 @@ export const useHeightMapViewport = ({
     );
   }, [enabled, heightMap, visibleIndexes]);
 
+  const revealRange = React.useCallback(
+    (range: Range): boolean => DOMEditor.reveal(editor, range),
+    [editor]
+  );
+
+  const excludedRanges = React.useMemo(
+    () => computeExcludedFoldRanges(heightMap.foldedIntervals),
+    [heightMap.foldedIntervals]
+  );
+
   const basePlan = React.useMemo(() => {
     if (!enabled) return null;
 
     return createEditableViewportPlan({
       coordinateSpace: 'flow',
+      excludedRanges,
       indexes: visibleIndexes,
       metricsAtIndex: (index) => {
         const block = heightMap.blockAtIndex(index);
@@ -892,6 +954,7 @@ export const useHeightMapViewport = ({
           start: block?.naturalTop ?? index * estimatedBlockSize,
         };
       },
+      revealRange,
       spacerHeightForRange: (startIndex, endIndex) =>
         computeFlowSpacerHeight({
           blockMargins: heightMapState.margins,
@@ -908,8 +971,10 @@ export const useHeightMapViewport = ({
     activeKeys,
     enabled,
     estimatedBlockSize,
+    excludedRanges,
     heightMap,
     heightMapState.margins,
+    revealRange,
     visibleIndexes,
     visibleTopLevelRange,
   ]);

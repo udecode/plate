@@ -14,6 +14,7 @@ export default defineDirectPackageConfig(
       'history/index': 'src/history/index.ts',
       'hyperscript/index': 'src/hyperscript/index.ts',
       'interchange/index': 'src/interchange/index.ts',
+      'outline/index': 'src/outline/index.ts',
       'pagination/index': 'src/pagination/index.ts',
       'pagination/react': 'src/pagination/react.tsx',
       'react/index': 'src/react/index.ts',
@@ -93,6 +94,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/interchange/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/outline/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

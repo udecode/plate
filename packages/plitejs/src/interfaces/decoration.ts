@@ -120,6 +120,22 @@ export type InlineReplaceDecoration<TWidget = never> = Readonly<{
   value?: unknown;
 }>;
 
+/** Reason a `BlockReplaceDecoration` fold is asked to materialize/unfold. */
+export type BlockReplaceMaterializeReason =
+  | 'background'
+  | 'copy'
+  | 'drag'
+  | 'focus'
+  | 'paste'
+  | 'programmatic'
+  | 'selection';
+
+/** Payload passed to `BlockReplaceDecoration.onMaterialize` when a collapsed fold is revealed. */
+export type BlockReplaceMaterializePayload = Readonly<{
+  range?: Range;
+  reason: BlockReplaceMaterializeReason;
+}>;
+
 /** Block replace decoration folding one block or a contiguous sibling block range `[from..to]`. */
 export type BlockReplaceDecoration<TWidget = never> = Readonly<{
   /** HTML host tag for valid container nesting (e.g. `'tr'` inside `<tbody>`). Defaults to `'div'`. */
@@ -129,6 +145,8 @@ export type BlockReplaceDecoration<TWidget = never> = Readonly<{
   from: Path;
   key: string;
   kind: 'replace';
+  /** Optional callback invoked when DOMCoverage or search reveal asks to unfold this block range. */
+  onMaterialize?: (payload: BlockReplaceMaterializePayload) => void;
   /** Optional replacement widget; omit to hide the block range cleanly. */
   render?: () => TWidget;
   root?: RootKey;

@@ -1,4 +1,4 @@
-import type { NodeKey, Path } from '..';
+import type { NodeKey, Path, Range } from '..';
 import type { MountedTopLevelRange } from './viewport-commands';
 
 type EditableViewportItem = {
@@ -36,6 +36,7 @@ export type EditableViewportPlan = {
   measureElement?: (element: HTMLElement | null) => void;
   requestMount?: (index: number) => void;
   revealMounted?: (path: Path, align: 'auto') => boolean | void;
+  revealRange?: (range: Range) => boolean;
   shownTopLevelNodeKeys?: ReadonlySet<NodeKey>;
   visibleTopLevelRange?: EditableViewportVisibleRange | null;
 };
@@ -72,17 +73,19 @@ const coalesceIndexes = (
 };
 
 const createMissingRanges = ({
+  excludedRanges,
   mountedRanges,
   spacerHeightForRange,
   topLevelNodeKeys,
 }: {
+  excludedRanges?: readonly MountedTopLevelRange[];
   mountedRanges: readonly MountedTopLevelRange[];
   spacerHeightForRange?: (startIndex: number, endIndex: number) => number;
   topLevelNodeKeys: readonly NodeKey[];
 }): readonly EditableViewportMissingRange[] => {
   const ranges: EditableViewportMissingRange[] = [];
   let nextIndex = 0;
-  const push = (startIndex: number, endIndex: number) => {
+  const pushRaw = (startIndex: number, endIndex: number) => {
     if (startIndex > endIndex) return;
 
     const spacerHeight = spacerHeightForRange?.(startIndex, endIndex);
@@ -96,6 +99,28 @@ const createMissingRanges = ({
       startIndex,
     });
   };
+  const push = (startIndex: number, endIndex: number) => {
+    if (startIndex > endIndex) return;
+    if (!excludedRanges || excludedRanges.length === 0) {
+      pushRaw(startIndex, endIndex);
+      return;
+    }
+
+    let cursor = startIndex;
+
+    for (const ex of excludedRanges) {
+      if (ex.endIndex < cursor) continue;
+      if (ex.startIndex > endIndex) break;
+      if (ex.startIndex > cursor) {
+        pushRaw(cursor, ex.startIndex - 1);
+      }
+      cursor = Math.max(cursor, ex.endIndex + 1);
+      if (cursor > endIndex) return;
+    }
+    if (cursor <= endIndex) {
+      pushRaw(cursor, endIndex);
+    }
+  };
 
   mountedRanges.forEach((range) => {
     push(nextIndex, range.startIndex - 1);
@@ -108,10 +133,12 @@ const createMissingRanges = ({
 
 export const createEditableViewportPlan = ({
   coordinateSpace,
+  excludedRanges,
   indexes,
   measureElement,
   metricsAtIndex,
   requestMount,
+  revealRange,
   scrollToPath,
   sizeAtIndex,
   spacerHeightForRange,
@@ -121,8 +148,10 @@ export const createEditableViewportPlan = ({
   visibleTopLevelRange,
 }: {
   coordinateSpace: EditableViewportPlan['coordinateSpace'];
+  excludedRanges?: readonly MountedTopLevelRange[];
   indexes: Iterable<number>;
   metricsAtIndex?: (index: number) => { size: number; start: number };
+  revealRange?: (range: Range) => boolean;
   scrollToPath?: EditableViewportPlan['scrollToPath'];
   sizeAtIndex?: (index: number) => number;
   spacerHeightForRange?: (startIndex: number, endIndex: number) => number;
@@ -169,6 +198,7 @@ export const createEditableViewportPlan = ({
     items,
     measureElement,
     missingRanges: createMissingRanges({
+      excludedRanges,
       mountedRanges: mountedTopLevelRanges,
       spacerHeightForRange,
       topLevelNodeKeys,
@@ -176,6 +206,7 @@ export const createEditableViewportPlan = ({
     mountedTopLevelNodeKeys: new Set(items.map((item) => item.nodeKey)),
     mountedTopLevelRanges,
     requestMount,
+    ...(revealRange ? { revealRange } : {}),
     scrollToPath: scrollToPath ?? (() => false),
     totalSize,
     ...(visibleTopLevelRange !== undefined ? { visibleTopLevelRange } : {}),

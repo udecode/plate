@@ -447,6 +447,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'outline-folding-hoisting-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:outline-folding-hoisting-invariants',
+    light: 'pnpm check:outline-folding-hoisting-invariants --light',
+    invariant:
+      'Bit-packed Uint32Array FoldingRegions sanitize empty/duplicate/crossing sibling ranges with parent pointers and O(log R) queries at 50k blocks; HeightMap folded-interval masking matches a naive reference oracle across Sparse and B-tree backends in flow and paged modes with signed-gap blockAtY correctness, rangeSpan additivity, visible-unit overscan, and zero mask rebuilds on visible measurements; EditorLens unified blocks.hoist enforces composed outer write guards, section writable spans, protectAnchor, and #13 change lifting with HoistController breadcrumb invalidation; FoldController maps durable IDs and migrates NodeKeys without mutating CRDT state; and headless revealTarget, root-isolated DOMCoverage.revealRange, and #33 revealSearchMatch unfold collapsed content before mount and scroll.',
+    fix: 'Fix packages/plitejs/src/outline/*, packages/plitejs/src/core/height-map.ts, packages/plitejs/src/core/lens*.ts, packages/plitejs/src/dom/plugin/dom-coverage.ts, or packages/plitejs/src/search/decorations.ts and rerun pnpm check:outline-folding-hoisting-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/outline-folding-hoisting-invariants.ts',
+      'packages/plitejs/src/outline/',
+      'packages/plitejs/src/core/height-map.ts',
+      'packages/plitejs/src/core/lens.ts',
+      'packages/plitejs/src/core/lens-runtime.ts',
+      'packages/plitejs/src/core/lens-change-lift.ts',
+      'packages/plitejs/src/core/reveal-target.ts',
+      'packages/plitejs/src/dom/plugin/dom-coverage.ts',
+      'packages/plitejs/src/dom/plugin/dom-editor.ts',
+      'packages/plitejs/src/search/decorations.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'relational-pivot-invariants',
     cores: 2,
     private: true,
