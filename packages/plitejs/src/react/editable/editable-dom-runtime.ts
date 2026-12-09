@@ -118,6 +118,7 @@ import {
 } from './android-composition';
 import { expandAtomicRangeForEdit } from './atomic-range-navigation';
 import { isElementDrawn } from './caret-engine';
+import { registerColdEditableRoot } from './cold-editable-hub.internal';
 import { CompositionLease } from './composition-lease';
 import { getContentRootOwnerFromTarget } from './content-root-owner-target';
 import {
@@ -707,6 +708,14 @@ export class EditableDOMRuntime {
 
   private verticalGoalFocus: Point | null = null;
 
+  private interactive = false;
+
+  private pendingWakeEvent: Event | undefined = undefined;
+
+  private coldWakeCleanup: (() => void) | null = null;
+
+  private readonly interactiveCallbacks = new Set<() => void>();
+
   private verticalGoalOwner: object | null = null;
 
   private verticalGoalX: number | null = null;
@@ -740,11 +749,41 @@ export class EditableDOMRuntime {
     this.rootRuntime = new DOMRootRuntime({
       adapter: this,
       afterRootMount: () => {
-        this.attachNativeInputListeners();
+        const root = this.rootRef.current;
+        const doc = root?.ownerDocument;
+        const activeEl = root && doc ? focusedElementOnPage(root) : null;
+        const isFocusedNow = !!(
+          root &&
+          activeEl &&
+          (activeEl === root || containsShadowAware(root, activeEl))
+        );
+        const hasSelectionNow = this.editorValue.read.selection() !== null;
+
+        if (
+          root &&
+          doc &&
+          !isFocusedNow &&
+          !hasSelectionNow &&
+          !this.interactive
+        ) {
+          this.coldWakeCleanup?.();
+          this.coldWakeCleanup = registerColdEditableRoot(root, (wakeEvent) => {
+            this.coldWakeCleanup = null;
+            this.ensureInteractive(wakeEvent);
+          });
+        } else {
+          this.ensureInteractive();
+        }
         this.renderContractValue?.afterRootMount();
       },
       beforeRootTeardown: () => {
         runAllRuntimeSteps([
+          () => {
+            this.coldWakeCleanup?.();
+            this.coldWakeCleanup = null;
+            this.interactive = false;
+            this.pendingWakeEvent = undefined;
+          },
           () => this.teardownAndroidEngine(),
           () => this.resetSchedulerBackedInputState(),
           () => this.detachNativeInputListeners(),
@@ -1576,6 +1615,9 @@ export class EditableDOMRuntime {
   }
 
   tryImperativeRootCommit(commit: EditorCommit): boolean {
+    if (!this.interactive) {
+      this.ensureInteractive();
+    }
     const handler = this.imperativeRootCommitHandler;
 
     return handler ? handler(commit) : false;
@@ -2677,7 +2719,49 @@ export class EditableDOMRuntime {
     this.scheduleOnDOMSelectionChange?.();
   }
 
-  private attachNativeInputListeners() {
+  ensureInteractive(wakeEvent?: Event) {
+    const wasInteractive = this.interactive;
+
+    this.interactive = true;
+    if (wakeEvent) this.pendingWakeEvent = wakeEvent;
+    this.coldWakeCleanup?.();
+    this.coldWakeCleanup = null;
+
+    if (
+      this.connected &&
+      this.rootRef.current &&
+      !this.nativeInputListenersCleanup
+    ) {
+      const pending = this.pendingWakeEvent;
+
+      this.pendingWakeEvent = undefined;
+      this.attachNativeInputListeners(pending);
+    }
+
+    if (!wasInteractive && this.interactiveCallbacks.size > 0) {
+      const callbacks = [...this.interactiveCallbacks];
+
+      this.interactiveCallbacks.clear();
+      for (const callback of callbacks) {
+        callback();
+      }
+    }
+  }
+
+  onInteractive(callback: () => void): () => void {
+    if (this.interactive) {
+      callback();
+      return () => {};
+    }
+
+    this.interactiveCallbacks.add(callback);
+
+    return () => {
+      this.interactiveCallbacks.delete(callback);
+    };
+  }
+
+  private attachNativeInputListeners(wakeEvent?: Event) {
     const node = this.rootRef.current;
 
     if (!this.connected || !node || this.nativeInputListenersCleanup) return;
@@ -2928,18 +3012,19 @@ export class EditableDOMRuntime {
     );
 
     this.selectionClaimsValue = claims;
+    const onSelectionChangeWake = () => {
+      this.claimNonMouseLongPressSelection();
+      claims.observeSelection();
+      this.scheduleOnDOMSelectionChange?.();
+      for (const listener of this.domSelectionChangeListeners) {
+        listener();
+      }
+    };
     const detachSelectionChangeListener = attachEditableSelectionChangeListener(
       {
         editor: this.editorValue,
         root: node,
-        scheduleOnDOMSelectionChange: () => {
-          this.claimNonMouseLongPressSelection();
-          claims.observeSelection();
-          this.scheduleOnDOMSelectionChange?.();
-          for (const listener of this.domSelectionChangeListeners) {
-            listener();
-          }
-        },
+        scheduleOnDOMSelectionChange: onSelectionChangeWake,
         state: this.inputController.state,
       }
     );
@@ -2949,6 +3034,15 @@ export class EditableDOMRuntime {
       notePointerPress,
       { capture: true, scope: 'window' }
     );
+
+    if (wakeEvent?.type === 'pointerdown') {
+      notePointerPress(wakeEvent as PointerEvent, {
+        inRoot: true,
+        target: getEventTargetInRoot(node, wakeEvent),
+      });
+    } else if (wakeEvent?.type === 'selectionchange') {
+      onSelectionChangeWake();
+    }
 
     node.addEventListener('compositionstart', handleCompositionStart);
     node.addEventListener('beforeinput', handleBeforeInput);

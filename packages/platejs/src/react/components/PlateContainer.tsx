@@ -7,7 +7,11 @@ import {
 } from '../../internal/plugin/compilePlateModel';
 import { isEditOnly } from '../../internal/plugin/isEditOnlyDisabled';
 import {
+  NO_PLATE_MODEL_REVISION,
+  PlateModelContext,
+  PlateModelRevisionContext,
   PlateScopeContext,
+  type PlateTarget,
   useAreaScope,
   usePlateScope,
   useScopeTarget,
@@ -22,6 +26,55 @@ import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import { useEditorScrollElementRef } from '../plite-react';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
+const EditorContainerModelRevision = ({
+  editor,
+}: {
+  editor: PlateTarget['editor'];
+}) => {
+  usePlateModelRevision(editor);
+
+  return null;
+};
+
+const EditorContainerSlots = ({
+  containerRef,
+  editor,
+  slotNames,
+  slotType,
+}: {
+  containerRef: PlateTarget['containerRef'];
+  editor: PlateTarget['editor'];
+  slotNames: readonly string[];
+  slotType: 'afterContainer' | 'beforeContainer';
+}) => {
+  const readOnly = useEditorSelector(
+    editor,
+    (current) => current.read.view.isReadOnly(),
+    { dependsOn: 'readOnly' }
+  );
+
+  let rendered: React.ReactNode = null;
+
+  slotNames.forEach((name) => {
+    const plugin =
+      getCompiledPlatePlugin(editor, name) ??
+      failInvariant('Expected value to be defined');
+    if (isEditOnly(readOnly, plugin, 'slots')) return;
+
+    const Slot =
+      plugin.slots[slotType] ?? failInvariant('Expected value to be defined');
+
+    rendered = (
+      <>
+        {rendered}
+        <Slot containerRef={containerRef} />
+      </>
+    );
+  });
+
+  return rendered;
+};
+
 export const EditorContainer = ({
   children,
   ...props
@@ -30,19 +83,16 @@ export const EditorContainer = ({
   const { containerRef, editor } =
     useScopeTarget(area) ??
     failInvariant('EditorContainer requires an active Plate editor.');
+  const model = React.use(PlateModelContext);
   const editorRef = React.useRef(editor);
 
   React.useInsertionEffect(() => {
     editorRef.current = editor;
   }, [editor]);
 
-  usePlateModelRevision(editor);
-
-  const readOnly = useEditorSelector(
-    editor,
-    (current) => current.read.view.isReadOnly(),
-    { dependsOn: 'readOnly' }
-  );
+  const contextRevision = React.use(PlateModelRevisionContext);
+  const needsOwnModelRevision =
+    model?.editor !== editor || contextRevision === NO_PLATE_MODEL_REVISION;
 
   const scrollElementRef = useEditorScrollElementRef(editor, {
     fallback: true,
@@ -116,8 +166,10 @@ export const EditorContainer = ({
     scrollElementRef(node);
   }, [containerRef, scrollElementRef]);
 
-  let afterContainer: React.ReactNode = null;
-  let beforeContainer: React.ReactNode = null;
+  const {
+    afterContainer: afterContainerNames,
+    beforeContainer: beforeContainerNames,
+  } = getPlateRuntime(editor).pluginCache.slots;
 
   const mainContainer = (
     <div ref={ref} {...props}>
@@ -125,47 +177,36 @@ export const EditorContainer = ({
     </div>
   );
 
-  getPlateRuntime(editor).pluginCache.slots.beforeContainer.forEach((name) => {
-    const plugin =
-      getCompiledPlatePlugin(editor, name) ??
-      failInvariant('Expected value to be defined');
-    if (isEditOnly(readOnly, plugin, 'slots')) return;
-
-    const BeforeContainer =
-      plugin.slots.beforeContainer ??
-      failInvariant('Expected value to be defined');
-
-    beforeContainer = (
-      <>
-        {beforeContainer}
-        <BeforeContainer containerRef={containerRef} />
-      </>
-    );
-  });
-
-  getPlateRuntime(editor).pluginCache.slots.afterContainer.forEach((name) => {
-    const plugin =
-      getCompiledPlatePlugin(editor, name) ??
-      failInvariant('Expected value to be defined');
-    if (isEditOnly(readOnly, plugin, 'slots')) return;
-
-    const AfterContainer =
-      plugin.slots.afterContainer ??
-      failInvariant('Expected value to be defined');
-
-    afterContainer = (
-      <>
-        {afterContainer}
-        <AfterContainer containerRef={containerRef} />
-      </>
-    );
-  });
+  if (
+    !needsOwnModelRevision &&
+    beforeContainerNames.length === 0 &&
+    afterContainerNames.length === 0
+  ) {
+    return mainContainer;
+  }
 
   return (
     <>
-      {beforeContainer}
+      {needsOwnModelRevision ? (
+        <EditorContainerModelRevision editor={editor} />
+      ) : null}
+      {beforeContainerNames.length > 0 ? (
+        <EditorContainerSlots
+          containerRef={containerRef}
+          editor={editor}
+          slotNames={beforeContainerNames}
+          slotType="beforeContainer"
+        />
+      ) : null}
       {mainContainer}
-      {afterContainer}
+      {afterContainerNames.length > 0 ? (
+        <EditorContainerSlots
+          containerRef={containerRef}
+          editor={editor}
+          slotNames={afterContainerNames}
+          slotType="afterContainer"
+        />
+      ) : null}
     </>
   );
 };

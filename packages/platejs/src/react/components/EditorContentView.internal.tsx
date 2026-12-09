@@ -711,11 +711,13 @@ function EditorContentBranch<TExtra extends object>({
 
   return (
     <>
-      <EditorContentStateEffect
-        autoFocusOnEditable={autoFocusOnEditable}
-        editor={editor}
-        readOnly={plateReadOnly}
-      />
+      {autoFocusOnEditable ? (
+        <EditorContentStateEffect
+          autoFocusOnEditable={autoFocusOnEditable}
+          editor={editor}
+          readOnly={plateReadOnly}
+        />
+      ) : null}
 
       {beforeEditable}
       {content}

@@ -157,6 +157,35 @@ const createSelectionTransport = (document: Document) => {
   };
 };
 
+export const registerSelectionChangeWake = (
+  root: HTMLElement,
+  onWake: (event: Event) => void
+): (() => void) => {
+  const document = root.ownerDocument;
+  let transport = DOCUMENT_TO_SELECTION_TRANSPORT.get(document);
+
+  if (!transport) {
+    transport = createSelectionTransport(document);
+    DOCUMENT_TO_SELECTION_TRANSPORT.set(document, transport);
+  }
+
+  return transport.register({
+    notify: () => {
+      if (!root.isConnected) return;
+
+      const domSelection = getSelection(
+        root.getRootNode() as Document | ShadowRoot
+      );
+
+      if (shouldSuppressSelectionProbeEvent(root, domSelection)) return;
+      if (isSelectionOwnedByEditable(root, domSelection)) {
+        onWake({ type: 'selectionchange' } as Event);
+      }
+    },
+    root,
+  });
+};
+
 export const attachEditableSelectionChangeListener = ({
   editor,
   root,

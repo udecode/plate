@@ -3573,9 +3573,9 @@ export const createEditorViewRuntime = <
   };
 
   for (const key of Reflect.ownKeys(sourceEditor)) {
-    if (key === EDITOR_RUNTIME_SLOT) continue;
+    if (key === EDITOR_RUNTIME_SLOT || Object.hasOwn(view, key)) continue;
     const descriptor = Object.getOwnPropertyDescriptor(sourceEditor, key);
-    if (descriptor && !Object.hasOwn(view, key)) {
+    if (descriptor) {
       Object.defineProperty(view, key, descriptor);
     }
   }

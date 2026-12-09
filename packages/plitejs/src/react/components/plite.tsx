@@ -538,16 +538,64 @@ const useEditorRuntimeViewRender = <
   }, [getView, lens, lifetime, mountedIn, presentation, root]);
   const reactEditor = editor;
   const viewPresentation = getViewPresentation(reactEditor);
+  const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
+  const runtimeOwner = getEditorRuntimeOwner(reactEditor);
+  const ownSlotInstance =
+    contentRootInstance &&
+    contentRootInstance.runtimeOwner === runtimeOwner &&
+    contentRootInstance.childRoot === viewRoot &&
+    mountedIn !== undefined
+      ? contentRootInstance
+      : null;
+  const descendantInstanceContext = useMemo(
+    () =>
+      ownSlotInstance ?? {
+        childRoot: viewRoot,
+        hops: [],
+        instanceKey: `${paneKey}:${viewRoot}`,
+        paneKey,
+        runtimeOwner,
+      },
+    [ownSlotInstance, paneKey, runtimeOwner, viewRoot]
+  );
+  const viewInstanceRef = useRef(descendantInstanceContext);
+
   // Insertion effects survive StrictMode replays and Activity hides, so a
   // surface keeps its resting carets until it really unmounts.
+  useInsertionEffect(() => {
+    const releasePresentation = retainPresentation(viewPresentation);
+    const leaveLockScope = joinViewLockScope(lockScope, reactEditor);
+
+    return () => {
+      leaveLockScope();
+      linkViewLockScope(lockScope, undefined);
+      setEditorReadOnly(reactEditor, true);
+      releasePresentation();
+    };
+  }, [lockScope, reactEditor, viewPresentation]);
+  useInsertionEffect(() => {
+    setViewLockScopeLocked(lockScope, readOnly);
+    setEditorReadOnly(reactEditor, readOnly);
+    linkViewLockScope(lockScope, lockLink);
+    viewInstanceRef.current = descendantInstanceContext;
+  }, [descendantInstanceContext, lockLink, lockScope, reactEditor, readOnly]);
   useInsertionEffect(
-    () => retainPresentation(viewPresentation),
-    [viewPresentation]
+    () => registerHistoryStepView(reactEditor, viewRoot),
+    [reactEditor, registerHistoryStepView, viewRoot]
   );
-  useIsomorphicLayoutEffect(
-    () => mountPliteViewSelection(reactEditor),
-    [reactEditor]
-  );
+  useIsomorphicLayoutEffect(() => {
+    const stopSelection = mountPliteViewSelection(reactEditor);
+    const stopRegister = registerViewEditor(
+      reactEditor,
+      viewRoot,
+      viewInstanceRef.current
+    );
+
+    return () => {
+      stopRegister();
+      stopSelection();
+    };
+  }, [reactEditor, registerViewEditor, viewRoot]);
   useIsomorphicLayoutEffect(() => {
     if (authored) requestAuthoredView(reactEditor, authored);
     // Equivalent inline props must preserve a mode changed by view commands.
@@ -575,66 +623,20 @@ const useEditorRuntimeViewRender = <
       requestAuthoredView(reactEditor, next);
     });
   }, [authoredSource, reactEditor]);
-  useInsertionEffect(
-    () => () => setEditorReadOnly(reactEditor, true),
-    [reactEditor]
-  );
-  useInsertionEffect(() => {
-    setViewLockScopeLocked(lockScope, readOnly);
-    setEditorReadOnly(reactEditor, readOnly);
-  }, [lockScope, reactEditor, readOnly]);
-  useInsertionEffect(
-    () => joinViewLockScope(lockScope, reactEditor),
-    [lockScope, reactEditor]
-  );
-  useInsertionEffect(() => {
-    linkViewLockScope(lockScope, lockLink);
-  }, [lockLink, lockScope]);
-  useInsertionEffect(
-    () => () => linkViewLockScope(lockScope, undefined),
-    [lockScope]
-  );
-  const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
-  const runtimeOwner = getEditorRuntimeOwner(reactEditor);
-  const ownSlotInstance =
-    contentRootInstance &&
-    contentRootInstance.runtimeOwner === runtimeOwner &&
-    contentRootInstance.childRoot === viewRoot &&
-    mountedIn !== undefined
-      ? contentRootInstance
-      : null;
-  const descendantInstanceContext = useMemo(
-    () =>
-      ownSlotInstance ?? {
-        childRoot: viewRoot,
-        hops: [],
-        instanceKey: `${paneKey}:${viewRoot}`,
-        paneKey,
-        runtimeOwner,
-      },
-    [ownSlotInstance, paneKey, runtimeOwner, viewRoot]
-  );
-  const viewInstanceRef = useRef(descendantInstanceContext);
-  useInsertionEffect(() => {
-    viewInstanceRef.current = descendantInstanceContext;
-  }, [descendantInstanceContext]);
-  useInsertionEffect(
-    () => registerHistoryStepView(reactEditor, viewRoot),
-    [reactEditor, registerHistoryStepView, viewRoot]
-  );
-  useIsomorphicLayoutEffect(
-    () => registerViewEditor(reactEditor, viewRoot, viewInstanceRef.current),
-    [reactEditor, registerViewEditor, viewRoot]
-  );
-  useIsomorphicLayoutEffect(() => {
-    updateViewInstance(reactEditor, descendantInstanceContext);
-  }, [descendantInstanceContext, reactEditor, updateViewInstance]);
   // An insertion effect may not schedule updates, so the lock's notice goes
   // out here, before the commit that wrote it ends.
   useIsomorphicLayoutEffect(() => {
+    updateViewInstance(reactEditor, descendantInstanceContext);
     flushEditorViewState(reactEditor);
     flushViewLockScope(lockScope);
-  }, [lockLink, lockScope, reactEditor, readOnly]);
+  }, [
+    descendantInstanceContext,
+    lockLink,
+    lockScope,
+    reactEditor,
+    readOnly,
+    updateViewInstance,
+  ]);
   const ownContentRootOwner =
     contentRootOwner &&
     ownSlotInstance &&

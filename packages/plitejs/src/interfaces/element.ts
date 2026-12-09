@@ -138,22 +138,24 @@ export interface ElementInterface {
  */
 const isElement = (
   value: unknown,
-  { deep = false }: ElementIsElementOptions = {}
+  options?: ElementIsElementOptions
 ): value is Element => {
-  if (!isObject(value)) return false;
+  if (typeof value !== 'object' || value === null) return false;
+
+  const record = value as Record<string, unknown>;
+
+  if (typeof record.type !== 'string') return false;
   if (
-    (typeof value.read === 'function' && typeof value.update === 'function') ||
-    ('selection' in value && typeof value.insertText === 'function')
+    (typeof record.read === 'function' &&
+      typeof record.update === 'function') ||
+    (typeof record.insertText === 'function' && 'selection' in record)
   ) {
     return false;
   }
-  if (typeof value.type !== 'string') return false;
 
-  const isChildrenValid = deep
-    ? NodeApi.isNodeList(value.children)
-    : Array.isArray(value.children);
-
-  return isChildrenValid;
+  return options?.deep
+    ? NodeApi.isNodeList(record.children)
+    : Array.isArray(record.children);
 };
 
 export const ElementApi: Readonly<ElementInterface> = Object.freeze({

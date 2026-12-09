@@ -2249,9 +2249,16 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
   };
 
   const reconcileSources = (nextSources: readonly ExactSource[]) => {
+    if (nextSources.length === 0 && sourceStates.length === 0) {
+      return;
+    }
     validateDecorationSources(nextSources);
     reconcileGeneration += 1;
     const currentReconcile = reconcileGeneration;
+
+    if (mounted && nextSources.length > 0) {
+      ensureMountedSubscriptions?.();
+    }
 
     const snapshot = editorGetSnapshot(runtimeEditor);
     let fullInputs: readonly SnapshotInputEntry[] | undefined;
@@ -2807,6 +2814,8 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
     return expanded ? [...expanded] : baseKeys;
   };
 
+  let ensureMountedSubscriptions: (() => void) | null = null;
+
   const manager: PliteDecorationManager<E, TWidget> = {
     destroy() {
       if (destroyed) return;
@@ -2882,273 +2891,291 @@ export const createPliteDecorationManager = <E, TWidget = ReactNode>(
       if (destroyed) return () => {};
       if (!mounted) {
         mounted = true;
-        unsubscribeEditor = getEditorRuntime(runtimeEditor).subscribe(
-          (change, snapshot) => {
-            lastEditorVersion = snapshot.version;
-            lastEditorChildren = rootNodesOf(snapshot, 'children');
-            if (pendingRefresh) pendingRefresh.snapshot = snapshot;
-            if (!change.changed.hasAny('document')) {
-              if (activePendingFlush) activePendingFlush.snapshot = snapshot;
-              return;
-            }
-            if (sourceStates.length === 0) return;
-
-            let activeStates: Array<DecorationSourceState<E, TWidget>> | null =
-              null;
-
-            for (const state of sourceStates) {
-              if (
-                stateHasActiveDecorations(state.snapshot) ||
-                (!state.dormant && !isIdleDecorationSource(state.definition))
-              ) {
-                (activeStates ??= []).push(state);
+        ensureMountedSubscriptions = () => {
+          if (!mounted || destroyed || unsubscribeEditor) return;
+          unsubscribeEditor = getEditorRuntime(runtimeEditor).subscribe(
+            (change, snapshot) => {
+              lastEditorVersion = snapshot.version;
+              lastEditorChildren = rootNodesOf(snapshot, 'children');
+              if (pendingRefresh) pendingRefresh.snapshot = snapshot;
+              if (!change.changed.hasAny('document')) {
+                if (activePendingFlush) activePendingFlush.snapshot = snapshot;
+                return;
               }
-            }
-            if (!activeStates) return;
+              if (sourceStates.length === 0) return;
 
-            let contentInputKeys = getCommitDecorationContentKeys(
-              change,
-              readerPublicRoot
-            );
+              let activeStates: Array<
+                DecorationSourceState<E, TWidget>
+              > | null = null;
 
-            if (
-              contentInputKeys &&
-              (change.changed.hasAny('structure') ||
-                change.changed.hasAny('properties'))
-            ) {
-              const beforeSnapshot = getEditorCommitSnapshot(
-                change,
-                readerRoot,
-                'before'
-              );
-              const expanded = new Set(contentInputKeys);
-              const visit = (node: Descendant, path: Path) => {
-                const key = snapshot.index.keyAt(path);
-
-                if (key) expanded.add(key);
-                if (!NodeApi.isElement(node)) return;
-
-                const beforePath = key
-                  ? beforeSnapshot.index.pathOf(key)
-                  : null;
-                const beforeNode = beforePath
-                  ? getDescendantAtPath(beforeSnapshot, beforePath)
-                  : null;
-
+              for (const state of sourceStates) {
                 if (
-                  beforeNode &&
-                  NodeApi.isElement(beforeNode) &&
-                  sameOwnElementProps(beforeNode, node)
+                  stateHasActiveDecorations(state.snapshot) ||
+                  (!state.dormant && !isIdleDecorationSource(state.definition))
                 ) {
-                  const beforeChildrenSet = new Set<Descendant>(
-                    beforeNode.children
-                  );
+                  (activeStates ??= []).push(state);
+                }
+              }
+              if (!activeStates) return;
+
+              let contentInputKeys = getCommitDecorationContentKeys(
+                change,
+                readerPublicRoot
+              );
+
+              if (
+                contentInputKeys &&
+                (change.changed.hasAny('structure') ||
+                  change.changed.hasAny('properties'))
+              ) {
+                const beforeSnapshot = getEditorCommitSnapshot(
+                  change,
+                  readerRoot,
+                  'before'
+                );
+                const expanded = new Set(contentInputKeys);
+                const visit = (node: Descendant, path: Path) => {
+                  const key = snapshot.index.keyAt(path);
+
+                  if (key) expanded.add(key);
+                  if (!NodeApi.isElement(node)) return;
+
+                  const beforePath = key
+                    ? beforeSnapshot.index.pathOf(key)
+                    : null;
+                  const beforeNode = beforePath
+                    ? getDescendantAtPath(beforeSnapshot, beforePath)
+                    : null;
+
+                  if (
+                    beforeNode &&
+                    NodeApi.isElement(beforeNode) &&
+                    sameOwnElementProps(beforeNode, node)
+                  ) {
+                    const beforeChildrenSet = new Set<Descendant>(
+                      beforeNode.children
+                    );
+
+                    for (
+                      let index = 0;
+                      index < node.children.length;
+                      index += 1
+                    ) {
+                      const child = node.children[index];
+
+                      if (!beforeChildrenSet.has(child)) {
+                        visit(child, [...path, index]);
+                      }
+                    }
+
+                    return;
+                  }
 
                   for (
                     let index = 0;
                     index < node.children.length;
                     index += 1
                   ) {
-                    const child = node.children[index];
-
-                    if (!beforeChildrenSet.has(child)) {
-                      visit(child, [...path, index]);
-                    }
+                    visit(node.children[index], [...path, index]);
                   }
+                };
 
-                  return;
+                for (const key of change.changed.nodeKeys(
+                  'node',
+                  readerPublicRoot
+                )) {
+                  const path = snapshot.index.pathOf(key);
+                  const node = path && getDescendantAtPath(snapshot, path);
+
+                  if (node && path) visit(node, path);
                 }
-
-                for (let index = 0; index < node.children.length; index += 1) {
-                  visit(node.children[index], [...path, index]);
-                }
-              };
-
-              for (const key of change.changed.nodeKeys(
-                'node',
-                readerPublicRoot
-              )) {
-                const path = snapshot.index.pathOf(key);
-                const node = path && getDescendantAtPath(snapshot, path);
-
-                if (node && path) visit(node, path);
-              }
-              contentInputKeys = [...expanded];
-            }
-
-            let cachedPathKeys: readonly NodeKey[] | undefined;
-            const getPathKeys = () =>
-              (cachedPathKeys ??= change.changed.nodeKeys(
-                'path',
-                readerPublicRoot
-              ));
-            let cachedFullInputKeys: readonly NodeKey[] | undefined;
-            const getFullInputKeys = () => {
-              if (cachedFullInputKeys !== undefined) return cachedFullInputKeys;
-              const pathKeys = getPathKeys();
-
-              if (pathKeys.length === 0) {
-                cachedFullInputKeys = contentInputKeys;
-              } else {
-                const merged = new Set(contentInputKeys);
-
-                for (const key of pathKeys) merged.add(key);
-                cachedFullInputKeys = [...merged];
+                contentInputKeys = [...expanded];
               }
 
-              return cachedFullInputKeys;
-            };
-
-            for (const state of activeStates) {
-              let baseInputKeys = contentInputKeys;
-
-              if (!state.definition.observe) {
-                baseInputKeys = getFullInputKeys();
-              } else if (stateHasActiveDecorations(state.snapshot)) {
+              let cachedPathKeys: readonly NodeKey[] | undefined;
+              const getPathKeys = () =>
+                (cachedPathKeys ??= change.changed.nodeKeys(
+                  'path',
+                  readerPublicRoot
+                ));
+              let cachedFullInputKeys: readonly NodeKey[] | undefined;
+              const getFullInputKeys = () => {
+                if (cachedFullInputKeys !== undefined) {
+                  return cachedFullInputKeys;
+                }
                 const pathKeys = getPathKeys();
 
-                if (pathKeys.length > 0) {
-                  let merged: Set<NodeKey> | null = null;
+                if (pathKeys.length === 0) {
+                  cachedFullInputKeys = contentInputKeys;
+                } else {
+                  const merged = new Set(contentInputKeys);
 
-                  for (const key of pathKeys) {
-                    if (stateTracksInputKey(state.snapshot, key)) {
-                      merged ??= new Set(contentInputKeys);
-                      merged.add(key);
-                    }
-                  }
-                  if (merged) baseInputKeys = [...merged];
+                  for (const key of pathKeys) merged.add(key);
+                  cachedFullInputKeys = [...merged];
                 }
+
+                return cachedFullInputKeys;
+              };
+
+              for (const state of activeStates) {
+                let baseInputKeys = contentInputKeys;
+
+                if (!state.definition.observe) {
+                  baseInputKeys = getFullInputKeys();
+                } else if (stateHasActiveDecorations(state.snapshot)) {
+                  const pathKeys = getPathKeys();
+
+                  if (pathKeys.length > 0) {
+                    let merged: Set<NodeKey> | null = null;
+
+                    for (const key of pathKeys) {
+                      if (stateTracksInputKey(state.snapshot, key)) {
+                        merged ??= new Set(contentInputKeys);
+                        merged.add(key);
+                      }
+                    }
+                    if (merged) baseInputKeys = [...merged];
+                  }
+                }
+
+                const stateKeys =
+                  baseInputKeys !== undefined
+                    ? expandReverseDependentInputs(
+                        state,
+                        change,
+                        snapshot,
+                        baseInputKeys
+                      )
+                    : undefined;
+
+                if (state.refreshedAtVersion === snapshot.version) {
+                  const refreshedKeys = state.refreshedKeysAtVersion;
+
+                  if (refreshedKeys === 'all') continue;
+                  if (stateKeys !== undefined && refreshedKeys) {
+                    const remaining = stateKeys.filter(
+                      (key) => !refreshedKeys.has(key)
+                    );
+
+                    if (remaining.length === 0) continue;
+                    queueSourceRefresh(snapshot, [state], remaining);
+                    continue;
+                  }
+                }
+                queueSourceRefresh(snapshot, [state], stateKeys);
               }
+              const arbitrated = getArbitratedStructural();
 
-              const stateKeys =
-                baseInputKeys !== undefined
-                  ? expandReverseDependentInputs(
-                      state,
-                      change,
-                      snapshot,
-                      baseInputKeys
-                    )
-                  : undefined;
-
-              if (state.refreshedAtVersion === snapshot.version) {
-                const refreshedKeys = state.refreshedKeysAtVersion;
-
-                if (refreshedKeys === 'all') continue;
-                if (stateKeys !== undefined && refreshedKeys) {
-                  const remaining = stateKeys.filter(
-                    (key) => !refreshedKeys.has(key)
+              if (
+                pendingRefresh &&
+                arbitrated.hasAnyStructural &&
+                change.changed.hasAny('structure')
+              ) {
+                pendingRefresh.structuralDirty = true;
+              }
+              if (
+                (change.tags.includes('native-text-input') ||
+                  change.tags.includes('dom-text-input')) &&
+                change.changed.hasAny('text') &&
+                !change.changed.hasAny('structure') &&
+                !change.changed.hasAny('properties') &&
+                !change.changed.hasAny('replace')
+              ) {
+                const textKeys = change.changed.nodeKeys(
+                  'text',
+                  readerPublicRoot
+                );
+                const touchesEditedStructural =
+                  (arbitrated.hasAnyStructural &&
+                    textKeys.some(
+                      (key) =>
+                        arbitrated.structuralTextKeys.has(key) ||
+                        arbitrated.foldedNodeKeys.has(key)
+                    )) ||
+                  sourceStates.some(
+                    (state) =>
+                      state.snapshot.structural !== null &&
+                      touchesStructuralTextKeys(
+                        state.snapshot.structural,
+                        textKeys
+                      )
                   );
 
-                  if (remaining.length === 0) continue;
-                  queueSourceRefresh(snapshot, [state], remaining);
-                  continue;
+                if (!touchesEditedStructural) {
+                  const changesByNodeKey =
+                    textKeys.length > 0
+                      ? getNativeTextChanges(change, readerRoot, textKeys)
+                      : null;
+
+                  if (changesByNodeKey) {
+                    mapNativeTextChanges(snapshot, changesByNodeKey);
+                  }
+                  schedulePendingRefresh();
+                  return;
                 }
               }
-              queueSourceRefresh(snapshot, [state], stateKeys);
+              flushPendingRefresh();
             }
-            const arbitrated = getArbitratedStructural();
+          );
+          unsubscribeView = subscribeEditorViewState(
+            runtimeEditor,
+            (change) => {
+              viewStateEpoch += 1;
+              if (change !== 'authored') return;
+              const snapshot = editorGetSnapshot(runtimeEditor);
 
-            if (
-              pendingRefresh &&
-              arbitrated.hasAnyStructural &&
-              change.changed.hasAny('structure')
-            ) {
-              pendingRefresh.structuralDirty = true;
+              lastEditorChildren = rootNodesOf(snapshot, 'children');
+              queueSourceRefresh(snapshot, sourceStates, undefined);
+              flushPendingRefresh();
             }
-            if (
-              (change.tags.includes('native-text-input') ||
-                change.tags.includes('dom-text-input')) &&
-              change.changed.hasAny('text') &&
-              !change.changed.hasAny('structure') &&
-              !change.changed.hasAny('properties') &&
-              !change.changed.hasAny('replace')
-            ) {
-              const textKeys = change.changed.nodeKeys(
-                'text',
-                readerPublicRoot
-              );
-              const touchesEditedStructural =
-                (arbitrated.hasAnyStructural &&
-                  textKeys.some(
-                    (key) =>
-                      arbitrated.structuralTextKeys.has(key) ||
-                      arbitrated.foldedNodeKeys.has(key)
-                  )) ||
-                sourceStates.some(
-                  (state) =>
-                    state.snapshot.structural !== null &&
-                    touchesStructuralTextKeys(
-                      state.snapshot.structural,
-                      textKeys
-                    )
-                );
-
-              if (!touchesEditedStructural) {
-                const changesByNodeKey =
-                  textKeys.length > 0
-                    ? getNativeTextChanges(change, readerRoot, textKeys)
-                    : null;
-
-                if (changesByNodeKey) {
-                  mapNativeTextChanges(snapshot, changesByNodeKey);
-                }
-                schedulePendingRefresh();
-                return;
-              }
-            }
-            flushPendingRefresh();
-          }
-        );
-        unsubscribeView = subscribeEditorViewState(runtimeEditor, (change) => {
-          viewStateEpoch += 1;
-          if (change !== 'authored') return;
+          );
+        };
+        if (sourceStates.length > 0) {
+          ensureMountedSubscriptions();
           const snapshot = editorGetSnapshot(runtimeEditor);
+          const affected = new Set<NodeKey>();
+          const affectedNodeDecorations = new Set<NodeKey>();
+          const editorChangedBeforeObservation =
+            refreshOnMount ||
+            snapshot.version !== lastEditorVersion ||
+            rootNodesOf(snapshot, 'children') !== lastEditorChildren;
 
+          refreshOnMount = false;
+          lastEditorVersion = snapshot.version;
           lastEditorChildren = rootNodesOf(snapshot, 'children');
-          queueSourceRefresh(snapshot, sourceStates, undefined);
-          flushPendingRefresh();
-        });
-        const snapshot = editorGetSnapshot(runtimeEditor);
-        const affected = new Set<NodeKey>();
-        const affectedNodeDecorations = new Set<NodeKey>();
-        const editorChangedBeforeObservation =
-          refreshOnMount ||
-          snapshot.version !== lastEditorVersion ||
-          rootNodesOf(snapshot, 'children') !== lastEditorChildren;
+          let fullInputs: readonly SnapshotInputEntry[] | undefined;
+          let structuralDirty = false;
 
-        refreshOnMount = false;
-        lastEditorVersion = snapshot.version;
-        lastEditorChildren = rootNodesOf(snapshot, 'children');
-        let fullInputs: readonly SnapshotInputEntry[] | undefined;
-        let structuralDirty = false;
+          sourceStates.forEach((state) => {
+            const refreshedSynchronously = startObservation(state);
 
-        sourceStates.forEach((state) => {
-          const refreshedSynchronously = startObservation(state);
+            if (!state.cleanup && !editorChangedBeforeObservation) {
+              return;
+            }
+            if (refreshedSynchronously && !editorChangedBeforeObservation) {
+              return;
+            }
 
-          if (!state.cleanup && !editorChangedBeforeObservation) {
-            return;
-          }
-          if (refreshedSynchronously && !editorChangedBeforeObservation) return;
+            const refreshed = refreshAll(
+              state,
+              snapshot,
+              (fullInputs ??= getInputEntries(snapshot))
+            );
 
-          const refreshed = refreshAll(
-            state,
-            snapshot,
-            (fullInputs ??= getInputEntries(snapshot))
+            if (refreshed.ok) prunePendingSourceKeys(state, 'all');
+            if (refreshed.structuralDirty) structuralDirty = true;
+            refreshed.affected.forEach((nodeKey) => affected.add(nodeKey));
+            refreshed.affectedNodeDecorations.forEach((nodeKey) =>
+              affectedNodeDecorations.add(nodeKey)
+            );
+          });
+          publishEffects(
+            affected,
+            affectedNodeDecorations,
+            structuralDirty,
+            snapshot
           );
-
-          if (refreshed.ok) prunePendingSourceKeys(state, 'all');
-          if (refreshed.structuralDirty) structuralDirty = true;
-          refreshed.affected.forEach((nodeKey) => affected.add(nodeKey));
-          refreshed.affectedNodeDecorations.forEach((nodeKey) =>
-            affectedNodeDecorations.add(nodeKey)
-          );
-        });
-        publishEffects(
-          affected,
-          affectedNodeDecorations,
-          structuralDirty,
-          snapshot
-        );
+        }
       }
 
       let active = true;

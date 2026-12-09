@@ -15,7 +15,9 @@ import {
 import {
   getCompiledPlateModelBinding,
   getCompiledPlatePlugin,
+  getCompiledPlatePluginByType,
   getPlateRuntime,
+  getResolvedPluginTargetBinding,
 } from '../../internal/plugin/compilePlateModel';
 import {
   type AnyWrapNodeChildrenDOMSpecResolver,
@@ -105,6 +107,31 @@ export type ElementSpecEntry =
     }>
   | null;
 
+const EMPTY_INJECT_ENTRIES: readonly CompiledInjectElementEntry[] =
+  Object.freeze([]);
+const PRE_MATCHED_INJECT_OPTIONS = Object.freeze({ preMatched: true });
+
+const matchesCompiledInjectForElement = (
+  editor: Editor,
+  plugin: AnyResolvedPlugin,
+  element: Element
+): boolean => {
+  const { isBlock: _isBlock, isLeaf } = plugin.inject ?? {};
+
+  if (isLeaf) return false;
+  if (_isBlock && !editor.read.schema.isBlock(element)) return false;
+  if (element.type && plugin.targetPlugins.length > 0) {
+    const elementPlugin = getCompiledPlatePluginByType(editor, element.type);
+    const targetBinding = getResolvedPluginTargetBinding(editor, plugin);
+
+    if (!elementPlugin || !targetBinding.names.includes(elementPlugin.name)) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 export const createPlateElementDomSpecResolver = ({
   hasAfterNodeChildren,
   hasBelowNodeWrappers,
@@ -149,6 +176,39 @@ export const createPlateElementDomSpecResolver = ({
           };
         })
     : [];
+  const injectEntriesByType = new Map<
+    string,
+    readonly CompiledInjectElementEntry[]
+  >();
+  const getInjectEntriesForElement = (
+    element: Element
+  ): readonly CompiledInjectElementEntry[] => {
+    if (compiledInjectElementPlugins.length === 0) return EMPTY_INJECT_ENTRIES;
+
+    const { type } = element;
+    let cached = injectEntriesByType.get(type);
+
+    if (cached !== undefined) return cached;
+
+    const matched: CompiledInjectElementEntry[] = [];
+
+    for (const injectEntry of compiledInjectElementPlugins) {
+      if (
+        matchesCompiledInjectForElement(
+          modelEditor,
+          injectEntry.plugin,
+          element
+        )
+      ) {
+        matched.push(injectEntry);
+      }
+    }
+
+    cached = matched.length > 0 ? matched : EMPTY_INJECT_ENTRIES;
+    injectEntriesByType.set(type, cached);
+
+    return cached;
+  };
   const belowSlotEntries = hasBelowNodeWrappers
     ? getResolvedRenderSlots(modelEditor).wrapNodeChildren
     : [];
@@ -216,12 +276,14 @@ export const createPlateElementDomSpecResolver = ({
 
     let extraAttributes: Record<string, unknown> | undefined;
 
-    if (compiledInjectElementPlugins.length > 0) {
+    const injectEntries = getInjectEntriesForElement(element);
+
+    if (injectEntries.length > 0) {
       const baseHostAttributes = context.isInline
         ? BASE_INLINE_ELEMENT_ATTRS
         : BASE_BLOCK_ELEMENT_ATTRS;
 
-      for (const injectEntry of compiledInjectElementPlugins) {
+      for (const injectEntry of injectEntries) {
         if (
           !injectEntry.alwaysRun &&
           injectEntry.nodeKey !== undefined &&
@@ -239,7 +301,8 @@ export const createPlateElementDomSpecResolver = ({
             attributes: currentAttributes,
             element,
             path: context.path,
-          }
+          },
+          PRE_MATCHED_INJECT_OPTIONS
         );
 
         if (!injectedProps || !hasOwnDefinedEntry(injectedProps)) {

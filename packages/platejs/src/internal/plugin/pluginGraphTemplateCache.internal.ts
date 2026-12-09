@@ -45,11 +45,6 @@ const getNormalizedGraphTrieKey = (
   const renderBase = getRenderOnlyStaticBaseDescriptor(descriptor);
 
   if (renderBase) return { isRenderOnly: true, key: renderBase };
-  const meta = getPluginDescriptorMetadata(descriptor);
-
-  if (meta.configurationLayers.some((layer) => layer.kind === 'context')) {
-    return null;
-  }
 
   return { isRenderOnly: false, key: descriptor };
 };
@@ -238,6 +233,7 @@ export const buildGraphTemplate = (
 
     if (inputEntry && !isStaticPluginDescriptor(inputEntry.descriptor)) {
       if (
+        (userEntry && baseEntry) ||
         isOverridden ||
         plugin.enabled === false ||
         plugin.conflicts.length > 0 ||

@@ -4283,16 +4283,30 @@ function isPassiveColgroupMutation(
   return true;
 }
 
+const hasAnyTableNode = (editor: ReturnType<typeof useEditor>): boolean =>
+  editor.read.nodes.some({ at: [], type: TablePlugin });
+
 export function TableActiveOverlay() {
+  const hasTables = useEditorSelector(hasAnyTableNode, {
+    dependsOn: 'document',
+  });
+
+  if (!hasTables) return null;
+
+  return <ActiveTableOverlay />;
+}
+
+function ActiveTableOverlay() {
   const editor = useEditor();
   const defaultTableWidth = usePluginStore(
     TablePlugin,
     (state) => state.defaultTableWidth
   );
-  const selectedTableKey = useEditorSelector(
-    (innerEditor) =>
-      innerEditor.plugin(TablePlugin).read.selection()?.tableKey ?? null
-  );
+  const selectedTableKey = useEditorSelector((innerEditor) => {
+    if (innerEditor.read.selection() === null) return null;
+
+    return innerEditor.plugin(TablePlugin).read.selection()?.tableKey ?? null;
+  });
   const [hovered, setHovered] = React.useState<{
     initialHoveredRowKey: NodeKey | null;
     initialPointer: InitialTablePointer | null;

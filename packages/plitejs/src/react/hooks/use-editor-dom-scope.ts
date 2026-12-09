@@ -7,6 +7,8 @@ import {
 } from '../../core/editor-runtime';
 import type { DOMApi } from '../../dom';
 import {
+  DOMEditor,
+  type DOMEditor as DOMEditorType,
   EDITOR_TO_DOM_ROOT,
   getEditorDOMHostScrollElement,
   hasMountedDOMRoot,
@@ -23,6 +25,10 @@ type DOMScopeEditor = {
     dom: Pick<DOMApi, 'editable' | 'root' | 'scroll'>;
   };
 };
+
+const isRuntimeDOMEditor = (
+  editor: DOMScopeEditor
+): editor is DOMScopeEditor & DOMEditorType => hasEditorRuntime(editor);
 
 const getServerSnapshot = () => null;
 
@@ -46,7 +52,13 @@ export const useEditorEditableElement = <const TRoot extends RootKey = RootKey>(
 ) =>
   useEditorDOMScopeElement(
     editor,
-    useCallback(() => editor.api.dom.editable(root), [editor, root])
+    useCallback(
+      () =>
+        isRuntimeDOMEditor(editor)
+          ? DOMEditor.editable(editor, root)
+          : editor.api.dom.editable(root),
+      [editor, root]
+    )
   );
 
 const isUnmountedNonFollowingView = (editor: DOMScopeEditor) =>
@@ -63,7 +75,11 @@ export const useEditorRootElement = (editor: DOMScopeEditor) =>
     editor,
     useCallback(
       () =>
-        isUnmountedNonFollowingView(editor) ? null : editor.api.dom.root(),
+        isUnmountedNonFollowingView(editor)
+          ? null
+          : isRuntimeDOMEditor(editor)
+            ? DOMEditor.root(editor)
+            : editor.api.dom.root(),
       [editor]
     )
   );
@@ -72,7 +88,13 @@ export const useEditorRootElement = (editor: DOMScopeEditor) =>
 export const useEditorScrollElement = (editor: DOMScopeEditor) =>
   useEditorDOMScopeElement(
     editor,
-    useCallback(() => editor.api.dom.scroll(), [editor])
+    useCallback(
+      () =>
+        isRuntimeDOMEditor(editor)
+          ? DOMEditor.scroll(editor)
+          : editor.api.dom.scroll(),
+      [editor]
+    )
   );
 
 export const useEditorHostScrollElement = (editor: DOMScopeEditor) =>

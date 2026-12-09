@@ -473,12 +473,6 @@ export const createEditorViewPluginApis = <TEditor extends Editor>(
         'Editor plugin lookup requires a descriptor created by definePlugin.'
       );
     }
-    const candidateApi = getCandidatePluginApi(editor, plugin);
-
-    if (candidateApi) {
-      return createPortal(plugin, true);
-    }
-    refresh();
 
     return createPortal(plugin, true);
   }) as unknown as TEditor['plugin'];

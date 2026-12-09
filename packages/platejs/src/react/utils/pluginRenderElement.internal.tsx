@@ -82,6 +82,21 @@ const RESOLVED_RENDER_SLOTS_CACHE = new WeakMap<
   WeakMap<object, ResolvedRenderSlots>
 >();
 
+const createLazySlotContext = (
+  editor: Editor,
+  name: string
+): (() => Record<string, unknown>) => {
+  let materialized: Record<string, unknown> | undefined;
+
+  return () => {
+    materialized ??= materializePluginContext(
+      createPluginContext(editor, name)
+    );
+
+    return materialized;
+  };
+};
+
 export const getResolvedRenderSlots = (editor: Editor): ResolvedRenderSlots => {
   const runtime = getPlateRuntime(editor);
   let byRuntime = RESOLVED_RENDER_SLOTS_CACHE.get(editor);
@@ -93,14 +108,18 @@ export const getResolvedRenderSlots = (editor: Editor): ResolvedRenderSlots => {
   const wrapNodeChildren: ResolvedWrapNodeChildrenSlot[] = [];
 
   for (const name of slots.wrapNodeChildren) {
-    const wrapperContext = createPluginContext(editor, name);
-    const { plugin } = wrapperContext;
+    const plugin =
+      (runtime.plugins[name] as unknown as AnyResolvedPlugin | undefined) ??
+      createPluginContext(editor, name).plugin;
     const renderBelow =
       plugin.slots.wrapNodeChildren ??
       failInvariant('Expected value to be defined');
+    const getContext = createLazySlotContext(editor, name);
 
     wrapNodeChildren.push({
-      context: materializePluginContext(wrapperContext),
+      get context() {
+        return getContext();
+      },
       plugin,
       renderBelow,
     });
@@ -109,13 +128,17 @@ export const getResolvedRenderSlots = (editor: Editor): ResolvedRenderSlots => {
   const wrapNode: ResolvedWrapNodeSlot[] = [];
 
   for (const name of slots.wrapNode) {
-    const wrapperContext = createPluginContext(editor, name);
-    const { plugin } = wrapperContext;
+    const plugin =
+      (runtime.plugins[name] as unknown as AnyResolvedPlugin | undefined) ??
+      createPluginContext(editor, name).plugin;
     const renderAbove =
       plugin.slots.wrapNode ?? failInvariant('Expected value to be defined');
+    const getContext = createLazySlotContext(editor, name);
 
     wrapNode.push({
-      context: materializePluginContext(wrapperContext),
+      get context() {
+        return getContext();
+      },
       plugin,
       renderAbove,
     });
@@ -124,15 +147,19 @@ export const getResolvedRenderSlots = (editor: Editor): ResolvedRenderSlots => {
   const afterNodeChildren: ResolvedAfterNodeChildrenSlot[] = [];
 
   for (const name of slots.afterNodeChildren) {
-    const pluginContext = createPluginContext(editor, name);
-    const { plugin } = pluginContext;
+    const plugin =
+      (runtime.plugins[name] as unknown as AnyResolvedPlugin | undefined) ??
+      createPluginContext(editor, name).plugin;
     const Component =
       plugin.slots.afterNodeChildren ??
       failInvariant('Expected value to be defined');
+    const getContext = createLazySlotContext(editor, name);
 
     afterNodeChildren.push({
       Component,
-      context: materializePluginContext(pluginContext),
+      get context() {
+        return getContext();
+      },
       name,
       plugin,
     });

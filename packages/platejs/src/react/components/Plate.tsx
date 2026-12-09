@@ -399,15 +399,25 @@ export function EditorRoot<E extends EditorReference = Editor>(
 export function EditorRoot(props: EditorRootProps<any>) {
   const containerRef = React.useRef<HTMLDivElement>(null);
 
-  usePlateInstancesWarn(props.suppressInstanceWarning);
-
   if (!props.editor) return null;
 
   return (
-    <PlateInner
-      key={getPlateEditorInstanceKey(props.editor)}
-      containerRef={containerRef}
-      {...props}
-    />
+    <>
+      {!props.suppressInstanceWarning &&
+      (globalThis.__PLATE_INSTANCES__ ?? 0) > 1 ? (
+        <PlateInstancesWarn />
+      ) : null}
+      <PlateInner
+        key={getPlateEditorInstanceKey(props.editor)}
+        containerRef={containerRef}
+        {...props}
+      />
+    </>
   );
+}
+
+function PlateInstancesWarn() {
+  usePlateInstancesWarn(false);
+
+  return null;
 }

@@ -41,7 +41,7 @@ export type InternalPluginStore<
   readonly selectors: InferSelectors<C>;
 };
 
-export const createPluginStore = <C extends AnyBasePluginDefinition>(
+const createPluginStore = <C extends AnyBasePluginDefinition>(
   editor: object,
   plugin: AnyBasePlugin | PluginReference<C['name']> | C['name'],
   base: PluginStoreBase<C>,
@@ -278,7 +278,9 @@ type LazyPluginStoreRecord = Readonly<{
 }>;
 
 type PluginStoreEntry = {
+  branchClonedLazy?: boolean;
   lazy: Map<string, LazyPluginStoreRecord>;
+  lazyPluginsByName?: Readonly<Record<string, AnyBasePlugin>>;
   plugins: Map<string, unknown>;
   views: WeakMap<ViewPresentation, Map<string, InternalPluginStore>>;
 };
@@ -366,10 +368,37 @@ export function getPluginStore(
 
   const record = entry.lazy.get(name);
 
-  if (!record) return undefined;
+  if (record) {
+    entry.lazy.delete(name);
+    const store = record.factory();
 
-  entry.lazy.delete(name);
-  const store = record.factory();
+    entry.plugins.set(name, store);
+
+    return store;
+  }
+
+  const lazyPlugin = entry.lazyPluginsByName?.[name];
+
+  if (!lazyPlugin) return undefined;
+
+  const owner = getPlateRuntimeOwner(editor);
+  const initialState = (
+    entry.branchClonedLazy
+      ? snapshotPluginState(
+          cloneBranchPluginValue(lazyPlugin.initialState, new WeakMap()),
+          false
+        )
+      : snapshotPluginState(lazyPlugin.initialState)
+  ) as Record<string, unknown>;
+  const base = createZustandStore(initialState, {
+    name: lazyPlugin.name,
+  });
+  const store = createPluginStore(
+    owner,
+    lazyPlugin,
+    base,
+    lazyPlugin.selectors
+  );
 
   entry.plugins.set(name, store);
 
@@ -400,30 +429,27 @@ export const peekPluginState = (
 
   if (lazy) return lazy.initialState;
 
+  const lazyPlugin = entry.lazyPluginsByName?.[name];
+
+  if (lazyPlugin) {
+    return entry.branchClonedLazy
+      ? snapshotPluginState(
+          cloneBranchPluginValue(lazyPlugin.initialState, new WeakMap()),
+          false
+        )
+      : lazyPlugin.initialState;
+  }
+
   return fallback;
 };
 
-const UNSET_INITIAL_STATE = Symbol('unsetInitialState');
-
-export const setLazyPluginStore = (
+export const setLazyPluginStoreMap = (
   editor: object,
-  plugin: AnyBasePlugin | PluginReference | string,
-  factory: () => InternalPluginStore,
-  initialState: unknown = UNSET_INITIAL_STATE
+  pluginsByName: Readonly<Record<string, AnyBasePlugin>>
 ) => {
-  const name = typeof plugin === 'string' ? plugin : plugin.name;
   const entry = getPluginStoreEntry(getPlateRuntimeOwner(editor));
-  const resolvedInitialState =
-    initialState !== UNSET_INITIAL_STATE
-      ? initialState
-      : typeof plugin === 'object' &&
-          plugin !== null &&
-          'initialState' in plugin
-        ? (plugin as { initialState?: unknown }).initialState
-        : undefined;
 
-  entry.plugins.delete(name);
-  entry.lazy.set(name, { factory, initialState: resolvedInitialState });
+  entry.lazyPluginsByName = pluginsByName;
 };
 
 const cloneBranchPluginValue = (
@@ -617,5 +643,32 @@ export const copyPluginStores = (source: object, target: object): void => {
     ) as Record<string, unknown>;
 
     targetStore.base.set('state', snapshotPluginState(cloned, false));
+  }
+
+  if (sourceEntry.lazyPluginsByName) {
+    sourceEntry.branchClonedLazy = true;
+    targetEntry.branchClonedLazy = true;
+    if (targetEntry.plugins.size > 0) {
+      for (const [name, rawTarget] of targetEntry.plugins) {
+        if (
+          sourceEntry.plugins.has(name) ||
+          sourceEntry.lazy.has(name) ||
+          !Object.hasOwn(sourceEntry.lazyPluginsByName, name)
+        ) {
+          continue;
+        }
+        const sourceStore = getPluginStore(source, name);
+
+        if (!sourceStore) continue;
+
+        const targetStore = rawTarget as InternalPluginStore;
+        const cloned = cloneBranchPluginValue(
+          sourceStore.base.store.getState(),
+          new WeakMap()
+        ) as Record<string, unknown>;
+
+        targetStore.base.set('state', snapshotPluginState(cloned, false));
+      }
+    }
   }
 };

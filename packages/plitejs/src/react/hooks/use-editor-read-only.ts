@@ -4,13 +4,25 @@ import {
   useContext,
   useMemo,
   type ReactNode,
+  useCallback,
+  useSyncExternalStore,
 } from 'react';
 
 import type { EditorStateView } from '../..';
+import {
+  getEditorRuntimeOwner,
+  getEditorRuntimeRoot,
+} from '../../core/editor-runtime';
+import { toPublicRoot } from '../../core/public-root';
+import {
+  getActiveCaretRoot,
+  subscribeActiveCaretRoot,
+} from '../../core/public-state';
 import type { ViewLockScope } from '../../editor-runtime-view';
 import { PliteEditingAreaContext } from '../context';
+import { useOptionalEditorContext } from './use-editor-context';
 import { useOptionalEditorViewState } from './use-editor-view-state';
-import { useOptionalEditor } from './use-plite-runtime';
+import { useOptionalPliteRuntimeContext } from './use-plite-runtime';
 
 export type ReadOnlyScope = Readonly<{
   explicitOverride: boolean | undefined;
@@ -76,13 +88,44 @@ export const EditorReadOnlyProvider = ({
 /**
  * Get the current `readOnly` state of the active editor.
  */
+const NOOP_READ_ONLY_SUBSCRIBE = () => () => {};
+const RETURN_NULL_ACTIVE_ROOT = (): string | null => null;
+
 export const useEditorReadOnly = (): boolean => {
   const { explicitOverride, readOnly: inheritedReadOnly } =
     useContext(ReadOnlyScopeContext);
   const insideEditingArea = useContext(PliteEditingAreaContext);
-  const target = useOptionalEditor();
+  const contextEditor = useOptionalEditorContext();
+  const runtimeContext = useOptionalPliteRuntimeContext();
+  const needsLiveCaretRoot =
+    explicitOverride === undefined &&
+    !insideEditingArea &&
+    contextEditor !== null &&
+    runtimeContext !== null;
+  const owner = needsLiveCaretRoot
+    ? getEditorRuntimeOwner(runtimeContext.runtime)
+    : null;
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      owner ? subscribeActiveCaretRoot(owner, listener) : () => {},
+    [owner]
+  );
+  const readActiveRoot = useCallback(
+    () => (owner ? getActiveCaretRoot(owner) : null),
+    [owner]
+  );
+  const activeRoot = useSyncExternalStore(
+    owner ? subscribe : NOOP_READ_ONLY_SUBSCRIBE,
+    owner ? readActiveRoot : RETURN_NULL_ACTIVE_ROOT,
+    owner ? readActiveRoot : RETURN_NULL_ACTIVE_ROOT
+  );
+  const target = !needsLiveCaretRoot
+    ? null
+    : activeRoot !== null && activeRoot !== getEditorRuntimeRoot(contextEditor)
+      ? runtimeContext.rootEditor(toPublicRoot(activeRoot))
+      : contextEditor;
   const viewReadOnly = useOptionalEditorViewState(
-    explicitOverride === undefined && !insideEditingArea ? target : null,
+    target,
     'readOnly',
     readViewReadOnly,
     false,

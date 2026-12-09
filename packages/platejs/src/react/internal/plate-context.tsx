@@ -206,11 +206,15 @@ const createCaretScope = (
         failInvariant('Expected a mounted editor root'),
       containerRef
     );
-  const first = getSnapshot();
+  let cachedFirst: PlateTarget | null = null;
+  const getServerSnapshot = () => (cachedFirst ??= getSnapshot());
   return {
-    getServerSnapshot: () => first,
+    getServerSnapshot,
     getSnapshot,
-    server: readServerFacts(first),
+    server:
+      typeof document === 'undefined'
+        ? readServerFacts(getServerSnapshot())
+        : null,
     subscribe: (listener) =>
       subscribeCaretTarget(getInternalEditorRuntimeOwner(view), listener),
   };

@@ -2085,17 +2085,133 @@ function useInkDrawActive(editor: Editor): boolean {
   );
 }
 
-function DndOverlayProvider({
-  children,
+type ColdDndDocumentHub = {
+  count: number;
+  detach: () => void;
+  roots: WeakMap<HTMLElement, (event: PointerEvent | DragEvent) => void>;
+};
+
+const COLD_DND_HUBS_BY_DOCUMENT = new WeakMap<Document, ColdDndDocumentHub>();
+const COLD_DND_WAKE_EVENTS = [
+  'pointerover',
+  'pointerdown',
+  'dragenter',
+] as const;
+
+const getOrCreateColdDndHub = (doc: Document): ColdDndDocumentHub => {
+  const existing = COLD_DND_HUBS_BY_DOCUMENT.get(doc);
+
+  if (existing) return existing;
+
+  const handleEvent = (event: Event) => {
+    if (hub.count === 0) return;
+    let current = event.target as Node | null;
+
+    while (current) {
+      if (current.nodeType === 1) {
+        const el = current as HTMLElement;
+        const wake = hub.roots.get(el);
+
+        if (wake) {
+          hub.roots.delete(el);
+          wake(event as PointerEvent | DragEvent);
+          return;
+        }
+      }
+      current = current.parentNode;
+    }
+  };
+
+  for (const type of COLD_DND_WAKE_EVENTS) {
+    doc.addEventListener(type, handleEvent, true);
+  }
+
+  const hub: ColdDndDocumentHub = {
+    count: 0,
+    detach: () => {
+      for (const type of COLD_DND_WAKE_EVENTS) {
+        doc.removeEventListener(type, handleEvent, true);
+      }
+      COLD_DND_HUBS_BY_DOCUMENT.delete(doc);
+    },
+    roots: new WeakMap(),
+  };
+
+  COLD_DND_HUBS_BY_DOCUMENT.set(doc, hub);
+
+  return hub;
+};
+
+const registerColdDndEditable = (
+  editable: HTMLElement,
+  wake: (event: PointerEvent | DragEvent) => void
+): (() => void) => {
+  const doc = editable.ownerDocument;
+
+  if (!doc) return () => {};
+
+  const hub = getOrCreateColdDndHub(doc);
+  let active = true;
+
+  const cleanup = () => {
+    if (!active) return;
+    active = false;
+    hub.roots.delete(editable);
+    hub.count -= 1;
+    if (hub.count <= 0) {
+      hub.detach();
+    }
+  };
+
+  hub.count += 1;
+  hub.roots.set(editable, (event) => {
+    cleanup();
+    wake(event);
+  });
+
+  return cleanup;
+};
+
+type InitialDndWakeEvent = Readonly<{
+  editable: HTMLElement;
+  pointerType: string;
+  target: EventTarget | null;
+  type: string;
+}>;
+
+const shouldDndOverlayStartActive = (editor: Editor): boolean => {
+  const win = editor.api.dom.resolveWindow() ?? globalThis.window;
+
+  if (win && decodeBlockHash(win.location.hash)) return true;
+  if (editor.read.selection() !== null) return true;
+  if (collectOwnLockedKeys(editor).length > 0) return true;
+  const ink = editor.plugin(BaseInkPlugin);
+
+  if (ink.installed) {
+    const state = ink.viewStore.get();
+
+    if (state.tool !== null && !state.hidden) return true;
+  }
+
+  return false;
+};
+
+function ActiveDndOverlayController({
   editableRef,
+  initialWakeEventRef,
+  stateSetterRef,
 }: {
-  children: React.ReactNode;
   editableRef: React.RefObject<HTMLDivElement | null>;
+  initialWakeEventRef: React.RefObject<InitialDndWakeEvent | null>;
+  stateSetterRef: React.RefObject<
+    React.Dispatch<React.SetStateAction<DndOverlayStateValue | null>>
+  >;
 }) {
   const editor = useEditor();
   const inkDrawActive = useInkDrawActive(editor);
   const hasTableCellSelection = useEditorSelector(
     (innerEditor) => {
+      if (innerEditor.read.selection() === null) return false;
       const dnd = innerEditor.plugin(BaseDndPlugin);
 
       return dnd.installed && dnd.read.hasTableCellSelection();
@@ -2369,6 +2485,29 @@ function DndOverlayProvider({
     editable.addEventListener('pointerleave', handlePointerLeaveCapture, true);
     editable.addEventListener('pointerdown', handlePointerDown);
 
+    const initialWake = initialWakeEventRef.current;
+
+    if (initialWake) {
+      initialWakeEventRef.current = null;
+      if (
+        initialWake.type === 'pointerover' &&
+        initialWake.editable === editable
+      ) {
+        onEditablePointerOver(editable, {
+          pointerType: initialWake.pointerType,
+          target: initialWake.target,
+        } as PointerEvent);
+      } else if (
+        initialWake.type === 'pointerdown' &&
+        initialWake.editable === editable
+      ) {
+        onEditablePointerDown({
+          pointerType: initialWake.pointerType,
+          target: initialWake.target,
+        } as PointerEvent);
+      }
+    }
+
     return () => {
       editable.removeEventListener('pointerover', handlePointerOver);
       editable.removeEventListener('pointerout', handlePointerOut);
@@ -2380,7 +2519,7 @@ function DndOverlayProvider({
       editable.removeEventListener('pointerdown', handlePointerDown);
       onEditableCleanup();
     };
-  }, [editableRef]);
+  }, [editableRef, initialWakeEventRef]);
 
   React.useEffect(() => {
     if (!hoveredKey) return undefined;
@@ -2536,8 +2675,138 @@ function DndOverlayProvider({
     ]
   );
 
+  React.useLayoutEffect(() => {
+    stateSetterRef.current(stateValue);
+  }, [stateSetterRef, stateValue]);
+
+  React.useEffect(() => () => stateSetterRef.current(null), [stateSetterRef]);
+
+  return null;
+}
+
+function subscribeColdDndWake({
+  editableRef,
+  editor,
+  initialWakeEventRef,
+  wake,
+}: {
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  editor: ReturnType<typeof useEditor>;
+  initialWakeEventRef: React.RefObject<InitialDndWakeEvent | null>;
+  wake: () => void;
+}) {
+  const editable = editableRef.current;
+  const stopColdPointer = editable
+    ? registerColdDndEditable(editable, (event) => {
+        initialWakeEventRef.current = {
+          editable,
+          pointerType:
+            'pointerType' in event && typeof event.pointerType === 'string'
+              ? event.pointerType
+              : 'mouse',
+          target: event.target,
+          type: event.type,
+        };
+        wake();
+      })
+    : undefined;
+  const stopCommit = editor.subscribeCommit(({ changed }) => {
+    if (
+      (changed.has('selection') && editor.read.selection() !== null) ||
+      (changed.has('document') && collectOwnLockedKeys(editor).length > 0)
+    ) {
+      wake();
+    }
+  });
+  const ink = editor.plugin(BaseInkPlugin);
+  const stopInk = ink.installed
+    ? ink.viewStore.subscribe(() => {
+        const state = ink.viewStore.get();
+
+        if (state.tool !== null && !state.hidden) {
+          wake();
+        }
+      })
+    : undefined;
+
+  const win =
+    editable?.ownerDocument.defaultView ??
+    editor.api.dom.resolveWindow() ??
+    globalThis.window;
+  const stopHash = win
+    ? subscribeSharedHashChange(win, () => {
+        if (decodeBlockHash(win.location.hash)) wake();
+      })
+    : undefined;
+
+  return () => {
+    stopHash?.();
+    stopColdPointer?.();
+    stopCommit();
+    stopInk?.();
+  };
+}
+
+function ColdDndWakeEffect({
+  editableRef,
+  editor,
+  initialWakeEventRef,
+  wakeRef,
+}: {
+  editableRef: React.RefObject<HTMLDivElement | null>;
+  editor: ReturnType<typeof useEditor>;
+  initialWakeEventRef: React.RefObject<InitialDndWakeEvent | null>;
+  wakeRef: React.RefObject<() => void>;
+}) {
+  React.useEffect(
+    () =>
+      subscribeColdDndWake({
+        editableRef,
+        editor,
+        initialWakeEventRef,
+        wake: () => {
+          wakeRef.current();
+        },
+      }),
+    [editableRef, editor, initialWakeEventRef, wakeRef]
+  );
+
+  return null;
+}
+
+function DndOverlayProvider({
+  children,
+  editableRef,
+}: {
+  children: React.ReactNode;
+  editableRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  const editor = useEditor();
+  const [active, setActive] = React.useState(() =>
+    shouldDndOverlayStartActive(editor)
+  );
+  const [overlayState, setOverlayState] =
+    React.useState<DndOverlayStateValue | null>(null);
+  const initialWakeEventRef = React.useRef<InitialDndWakeEvent | null>(null);
+  const stateSetterRef = React.useRef(setOverlayState);
+  const wakeRef = React.useRef(() => setActive(true));
+
   return (
-    <DndOverlayStateContext value={stateValue}>
+    <DndOverlayStateContext value={overlayState}>
+      {active ? (
+        <ActiveDndOverlayController
+          editableRef={editableRef}
+          initialWakeEventRef={initialWakeEventRef}
+          stateSetterRef={stateSetterRef}
+        />
+      ) : (
+        <ColdDndWakeEffect
+          editableRef={editableRef}
+          editor={editor}
+          initialWakeEventRef={initialWakeEventRef}
+          wakeRef={wakeRef}
+        />
+      )}
       {children}
     </DndOverlayStateContext>
   );
@@ -2665,19 +2934,30 @@ function DndBlockHashNavigator({ editor }: { editor: Editor }) {
 }
 
 function DndAfterEditable(): React.ReactElement | null {
-  const editor = useEditor();
   const overlayState = React.useContext(DndOverlayStateContext);
+
+  if (!overlayState) return null;
+
+  return <DndAfterEditableActive overlayState={overlayState} />;
+}
+
+function DndAfterEditableActive({
+  overlayState,
+}: {
+  overlayState: DndOverlayStateValue;
+}): React.ReactElement | null {
+  const editor = useEditor();
 
   React.useEffect(() => {
     const doc =
-      overlayState?.editableRef.current?.ownerDocument ??
+      overlayState.editableRef.current?.ownerDocument ??
       editor.api.dom.resolveWindow()?.document ??
       globalThis.document;
 
     if (!doc) return undefined;
 
     return retainSharedDndStyles(doc);
-  }, [editor, overlayState?.editableRef]);
+  }, [editor, overlayState.editableRef]);
 
   const visibleKeys: NodeKey[] = [];
   const lockedSet =

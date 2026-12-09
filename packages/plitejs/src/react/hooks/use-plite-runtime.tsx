@@ -28,7 +28,7 @@ import { subscribePublishedCommits } from '../../core/commit-publication';
 import { isDocumentView } from '../../core/document-view-read';
 import { assertEditorNotDestroyed } from '../../core/editor-lifetime';
 import {
-  EDITOR_RUNTIME_SLOT,
+  getEditorRuntimeRoot,
   type ViewPolicyTarget,
 } from '../../core/editor-runtime';
 import {
@@ -501,24 +501,13 @@ export const createReactRuntimeViewEditor = <
 ): ReactRuntimeViewEditor<V, TPlugins> => {
   const runtime = getEditorRuntime(view as any);
   const runtimeOwner = getEditorRuntimeOwner(view);
-  const {
-    api: _api,
-    plugin: _plugin,
-    ...descriptors
-  } = Object.getOwnPropertyDescriptors(view);
+  const editor = Object.create(view) as EditorView<V, TPlugins>;
 
-  Reflect.deleteProperty(descriptors, EDITOR_RUNTIME_SLOT);
-  const editor = Object.create(Object.getPrototypeOf(view)) as EditorView<
-    V,
-    TPlugins
-  >;
-
-  Object.defineProperties(editor, descriptors);
   setEditorRuntime(
     editor as any,
     runtime,
     runtimeOwner,
-    view.read.view.root() ?? MAIN_ROOT_KEY
+    view.root ?? MAIN_ROOT_KEY
   );
   const lensSession = getViewLensSession(view);
   const viewLens = getEditorViewLens(view);
@@ -528,22 +517,34 @@ export const createReactRuntimeViewEditor = <
   }
   inheritPluginRegistry(editor as any, (shared ?? view) as any);
 
-  const { clipboard, ...domApi } = createDOMEditorCapability(
-    toReactRuntimeEditor(editor)
-  );
-  const reactApi = createReactApi(domApi, toReactRuntimeEditor(editor));
-  const scopedDomApi = Object.freeze({ ...domApi, clipboard });
+  let cachedCapabilities: Readonly<{
+    reactApi: ReturnType<typeof createReactApi>;
+    scopedDomApi: Readonly<Record<string, unknown>>;
+  }> | null = null;
+  const getCapabilities = () => {
+    if (!cachedCapabilities) {
+      const { clipboard, ...domApi } = createDOMEditorCapability(
+        toReactRuntimeEditor(editor)
+      );
+      const reactApi = createReactApi(domApi, toReactRuntimeEditor(editor));
+      const scopedDomApi = Object.freeze({ ...domApi, clipboard });
+
+      cachedCapabilities = { reactApi, scopedDomApi };
+    }
+
+    return cachedCapabilities;
+  };
   let bound: ReturnType<typeof createEditorViewPluginApis> | null = null;
   const getBound = () =>
     (bound ??= createEditorViewPluginApis(editor, shared ?? view));
   const baseApi = (shared?.api ?? view.api) as Record<PropertyKey, unknown>;
   const viewApi = new Proxy(baseApi, {
-    get(target, property, receiver) {
+    get(_target, property, receiver) {
       if (property === 'dom') {
-        return scopedDomApi;
+        return getCapabilities().scopedDomApi;
       }
       if (property === 'react') {
-        return reactApi;
+        return getCapabilities().reactApi;
       }
 
       return Reflect.get(
@@ -554,7 +555,7 @@ export const createReactRuntimeViewEditor = <
     },
   }) as ReactRuntimeEditor<V, TPlugins>['api'];
 
-  const portals = new WeakMap<object, object>();
+  let portals: WeakMap<object, object> | null = null;
   const pluginPortal = ((plugin: PluginLike) => {
     const sharedPortal = shared
       ? (
@@ -572,7 +573,7 @@ export const createReactRuntimeViewEditor = <
         update: unknown;
       }
     )(plugin);
-    const known = portals.get(portal);
+    const known = portals?.get(portal);
 
     if (known) return known;
 
@@ -596,6 +597,7 @@ export const createReactRuntimeViewEditor = <
       },
     });
 
+    portals ??= new WeakMap<object, object>();
     portals.set(portal, viewPortal);
 
     return viewPortal;
@@ -1083,7 +1085,9 @@ export function useOptionalEditor(): EditorContextValue | null {
     !insideEditable && runtimeContext
       ? getEditorRuntimeOwner(runtimeContext.runtime)
       : null;
-  const fallbackRoot = contextEditor?.read.view.root();
+  const fallbackRoot = contextEditor
+    ? toPublicRoot(getEditorRuntimeRoot(contextEditor))
+    : undefined;
   const subscribe = useCallback(
     (listener: () => void) =>
       owner ? subscribeActiveCaretRoot(owner, listener) : () => {},

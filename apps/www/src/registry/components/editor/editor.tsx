@@ -11,7 +11,7 @@ import {
   EditorContainer as EditorContainerPrimitive,
   EditorContent,
   EditorPreview,
-  useEditor,
+  useModelEditor,
   useEditorScrollElement,
 } from 'platejs/react';
 import * as React from 'react';
@@ -122,7 +122,7 @@ export function Editor({
 }: (EditorContentProps & VariantProps<typeof editorVariants>) & {
   ref?: React.Ref<HTMLDivElement>;
 }) {
-  const scrollElement = useEditorScrollElement(useEditor());
+  const scrollElement = useEditorScrollElement(useModelEditor());
 
   return (
     <>

@@ -764,6 +764,10 @@ const createDefaultBasePluginRegistry = () => {
       screenReaderAnnouncementEffect
     );
     defaultBasePluginRegistry = finalizePluginRegistry(baseRegistry);
+    registerBasePluginRegistryShapeKey(
+      defaultBasePluginRegistry,
+      defaultBasePluginRegistry
+    );
   }
 
   const mint = createElementIdMint();

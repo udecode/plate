@@ -121,27 +121,41 @@ const extendPluginContext = (
 
   if (defaults) {
     for (const key in defaults) {
-      if (Object.hasOwn(defaults, key) && !(key in base)) {
-        Object.defineProperty(result, key, {
-          configurable: true,
-          enumerable: true,
-          value: defaults[key],
-          writable: true,
-        });
+      if (Object.hasOwn(defaults, key) && !Object.hasOwn(base, key)) {
+        result[key] = defaults[key];
       }
     }
   }
 
   for (const key in overrides) {
     if (Object.hasOwn(overrides, key)) {
-      Object.defineProperty(result, key, {
-        configurable: true,
-        enumerable: true,
-        value: overrides[key],
-        writable: true,
-      });
+      if (!Object.hasOwn(base, key)) {
+        result[key] = overrides[key];
+      } else {
+        Object.defineProperty(result, key, {
+          configurable: true,
+          enumerable: true,
+          value: overrides[key],
+          writable: true,
+        });
+      }
     }
   }
+
+  return result;
+};
+
+const createQueryPluginContext = (
+  base: Record<string, unknown>,
+  nodeKey: string | undefined,
+  nodeProps: GetInjectNodePropsOptions,
+  styleKey: string | undefined
+): Record<string, unknown> => {
+  const result = Object.create(base) as Record<string, unknown>;
+
+  result.nodeKey = nodeKey;
+  result.nodeProps = nodeProps;
+  result.styleKey = styleKey;
 
   return result;
 };
@@ -164,10 +178,12 @@ const getPlainInjectPluginContext = (
     return cached.context;
   }
 
-  const context = createPluginContext(editor, pluginName) as unknown as Record<
-    string,
-    unknown
-  >;
+  const context = {
+    ...(createPluginContext(editor, pluginName) as unknown as Record<
+      string,
+      unknown
+    >),
+  };
 
   byPlugin.set(pluginName, { context, runtime });
 
@@ -177,7 +193,8 @@ const getPlainInjectPluginContext = (
 export const pluginInjectNodeProps = (
   editor: Editor,
   plugin: Pick<AnyBasePlugin, 'inject' | 'name' | 'targetPlugins'>,
-  nodeProps: GetInjectNodePropsOptions
+  nodeProps: GetInjectNodePropsOptions,
+  options?: Readonly<{ preMatched?: boolean }>
 ): GetInjectNodePropsReturnType | undefined => {
   const injectNodeProps = plugin.inject.nodeProps;
   const { element, text } = nodeProps;
@@ -194,7 +211,9 @@ export const pluginInjectNodeProps = (
     return undefined;
   }
 
-  if (!matchesPluginInject(editor, plugin, node)) return undefined;
+  if (!options?.preMatched && !matchesPluginInject(editor, plugin, node)) {
+    return undefined;
+  }
 
   const nodeValue = getNodeProp(node, nodeKey);
   const hasQuery = typeof query === 'function';
@@ -213,11 +232,12 @@ export const pluginInjectNodeProps = (
 
   if (hasQuery) {
     const queryResult = Reflect.apply(query, undefined, [
-      extendPluginContext(getPluginContext(), undefined, {
+      createQueryPluginContext(
+        getPluginContext(),
         nodeKey,
         nodeProps,
-        styleKey,
-      }),
+        styleKey
+      ),
     ]);
 
     if (!queryResult) return undefined;

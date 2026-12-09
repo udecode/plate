@@ -555,12 +555,17 @@ export const pipeRenderElement = (
       }
     }
 
+    let cachedPluginContext: Record<string, unknown> | undefined;
     const entry: ElementSpecEntry = {
       fastKind: 'plugin',
       plugin,
-      pluginContext: materializePluginContext(
-        createPluginContext(modelEditor, plugin.name)
-      ),
+      get pluginContext() {
+        cachedPluginContext ??= materializePluginContext(
+          createPluginContext(modelEditor, plugin.name)
+        );
+
+        return cachedPluginContext;
+      },
     };
 
     entryByType.set(type, entry);

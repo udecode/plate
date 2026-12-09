@@ -192,23 +192,16 @@ const NodeSelectionHighlightPortal = React.memo(
   NodeSelectionHighlightPortalComponent
 );
 
-/**
- * Renders a highlight inside each selected selectable block.
- *
- * Set `data-node-selection-highlight="self"` on a block that renders its own
- * highlight.
- */
-export function NodeSelectionHighlight({
+function NodeSelectionHighlightActive({
   className,
+  selectedNodes,
   style,
   ...props
-}: NodeSelectionHighlightProps) {
+}: NodeSelectionHighlightProps & {
+  selectedNodes: ReturnType<typeof getHighlightedElements>;
+}) {
   const editor = useEditor();
   const editable = useEditorEditableElement(editor);
-  const selectedNodes = useEditorSelector(getHighlightedElements, {
-    equalityFn: sameNodes,
-    dependsOn: SELECTION_HIGHLIGHT_DEPENDENCIES,
-  });
   const [targetRevision, setTargetRevision] = React.useState(0);
   const targets = React.useMemo(
     () =>
@@ -248,6 +241,25 @@ export function NodeSelectionHighlight({
         />
       ))}
     </>
+  );
+}
+
+/**
+ * Renders a highlight inside each selected selectable block.
+ *
+ * Set `data-node-selection-highlight="self"` on a block that renders its own
+ * highlight.
+ */
+export function NodeSelectionHighlight(props: NodeSelectionHighlightProps) {
+  const selectedNodes = useEditorSelector(getHighlightedElements, {
+    equalityFn: sameNodes,
+    dependsOn: SELECTION_HIGHLIGHT_DEPENDENCIES,
+  });
+
+  if (selectedNodes.length === 0) return null;
+
+  return (
+    <NodeSelectionHighlightActive {...props} selectedNodes={selectedNodes} />
   );
 }
 

@@ -1,6 +1,9 @@
 import type { AnyEditor } from '../interfaces/editor';
+import { getEditorRuntimeOwner, hasEditorRuntime } from './editor-runtime';
+import { isEditorLensView } from './lens-host';
 import {
   type EditorViewStateFacts,
+  getLastCommit,
   readEditorViewStateFacts,
   type SharedViewStateSubscription,
   subscribeSharedEditorViewState,
@@ -19,6 +22,17 @@ import {
   selectorDependenciesWantShownPreview,
 } from './selector-dependencies';
 import { countCoreWork } from './work';
+
+const readEditorCommitVersion = (
+  editor: AnyEditor | undefined
+): number | undefined => {
+  if (!editor) return undefined;
+  if (hasEditorRuntime(editor) && !isEditorLensView(editor)) {
+    return getLastCommit(getEditorRuntimeOwner(editor))?.version;
+  }
+
+  return editor.read.lastCommit()?.version;
+};
 
 type EqualityFn<T> = (a: T, b: T) => boolean;
 
@@ -142,7 +156,7 @@ export const createEditorSelectorStore = <T>(
     editor: AnyEditor | undefined,
     activeDeps: NormalizedSelectorDependencies
   ) => {
-    const version = editor?.read.lastCommit()?.version;
+    const version = readEditorCommitVersion(editor);
     const facts = editor
       ? readEditorViewStateFacts(editor, activeDeps)
       : undefined;
@@ -207,7 +221,7 @@ export const createEditorSelectorStore = <T>(
 
       if (editor) {
         const facts = readEditorViewStateFacts(editor, committedDeps);
-        const version = editor.read.lastCommit()?.version;
+        const version = readEditorCommitVersion(editor);
         const fromTentative =
           tentative &&
           tentative.revision === renderedRevision &&
@@ -280,7 +294,7 @@ export const createEditorSelectorStore = <T>(
         throw new Error(missingEditorMessage);
       }
 
-      const version = editor.read.lastCommit()?.version;
+      const version = readEditorCommitVersion(editor);
       const readDeps = committed ? committed.deps : activeDeps;
       const facts = readEditorViewStateFacts(editor, readDeps);
 

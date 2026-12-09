@@ -13,7 +13,9 @@ import {
   pinRegisteredIndexTarget,
   verifyRegisteredIndexChangeToken,
 } from './index-host';
+import { isEditorLensView } from './lens-host';
 import { notifyObservers } from './lifecycle-error';
+import { getLastCommit } from './public-state';
 import {
   type NormalizedSelectorDependencies,
   sameSelectorDependencies,
@@ -331,7 +333,10 @@ const getOrCreateDispatcher = (
     decorationBuckets: new Map(),
     dirtyIndexEntries: new Set(),
     indexEntries: new Set(),
-    lastDispatchedVersion: editor.read.lastCommit()?.version,
+    lastDispatchedVersion:
+      hasEditorRuntime(editor) && !isEditorLensView(editor)
+        ? getLastCommit(getEditorRuntimeOwner(editor))?.version
+        : editor.read.lastCommit()?.version,
     nodeBuckets: new Map(),
     pathBuckets: new Map(),
     presenceBuckets: new Map(),

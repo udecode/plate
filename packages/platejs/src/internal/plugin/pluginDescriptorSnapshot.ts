@@ -517,9 +517,14 @@ type PublishedSinglePluginTrieNode = {
   entries?: CachedSinglePublishedPlugin[];
 };
 
+type PublishedSinglePluginRefList = Readonly<{
+  key: string;
+  names: readonly string[];
+}>;
+
 type PublishedSinglePluginCacheBucket = {
   byRefNames: Map<string, PublishedSinglePluginTrieNode>;
-  refNameLists: Array<readonly string[]>;
+  refNameLists: PublishedSinglePluginRefList[];
 };
 
 const UNINSTALLED_PLUGIN_REF_KEY = Object.freeze({});
@@ -615,9 +620,9 @@ export const publishPlatePluginDescriptors = (
       if (!bucket || bucket.refNameLists.length === 0) continue;
       const propertyKey = model.byName[plugin.name]?.propertyKey;
 
-      for (const refNames of bucket.refNameLists) {
+      for (const { key: refNamesKey, names: refNames } of bucket.refNameLists) {
         if (refNames.length === 0) continue;
-        let node = bucket.byRefNames.get(refNames.join('\0'));
+        let node = bucket.byRefNames.get(refNamesKey);
 
         if (!node) continue;
         let allMatched = true;
@@ -805,7 +810,7 @@ export const publishPlatePluginDescriptors = (
       if (!refTrieNode && bucket.refNameLists.length < 8) {
         refTrieNode = {};
         bucket.byRefNames.set(refNamesKey, refTrieNode);
-        bucket.refNameLists.push(refNames);
+        bucket.refNameLists.push({ key: refNamesKey, names: refNames });
       }
       if (refTrieNode) {
         let currentNode: PublishedSinglePluginTrieNode = refTrieNode;
