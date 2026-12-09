@@ -534,7 +534,10 @@ const capturePassage = (
       });
 
       if (!placement) continue;
-      if (placement.drifted && !priorMarkIds.has(mark.id)) {
+      if (
+        (placement.drifted || placement.resynthesized) &&
+        !priorMarkIds.has(mark.id)
+      ) {
         driftedActiveCount += 1;
       }
 

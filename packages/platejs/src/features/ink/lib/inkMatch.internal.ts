@@ -55,6 +55,7 @@ export type InkPlacement = Readonly<{
   drifted?: true;
   dx: number;
   dy: number;
+  resynthesized?: true;
   strokes?: ReadonlyArray<readonly InkSample[]>;
   type: 'ink';
 }> | null;
@@ -714,6 +715,7 @@ export const placeMark = ({
       mark,
       now,
       runs,
+      words: inkWords(now.text),
     });
 
     if (!reflowed) return pinToPrimaryRun();
@@ -721,6 +723,7 @@ export const placeMark = ({
     return {
       dx: reflowed.dx,
       dy: reflowed.dy,
+      ...(reflowed.resynthesized && { resynthesized: true as const }),
       ...(reflowed.strokes && { strokes: reflowed.strokes }),
       type: 'ink',
     };
