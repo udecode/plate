@@ -9,8 +9,10 @@ import {
   ListTodoIcon,
   MessageSquareIcon,
   PlayIcon,
+  RefreshCwIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
+  XIcon,
 } from 'lucide-react';
 import { type Descendant, type Editor, createEditorView } from 'platejs';
 import {
@@ -21,6 +23,7 @@ import {
   type OrgAutomationManagedPolicy,
   type ParsedAutomationCron,
   type ScheduledAgentTaskSpec,
+  type ToolArgumentDiffEntry,
   type ToolGovernanceDecision,
   type ToolGovernanceEvaluation,
   AUTOMATION_CRON_PRESETS,
@@ -36,12 +39,21 @@ import {
   validateSkillSpec,
 } from 'platejs/ai/automations';
 import { AuthoredPlugin } from 'platejs/authored';
-import { useEditor } from 'platejs/react';
+import { useOptionalEditor } from 'platejs/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
 import { Switch } from '@/components/ui/switch';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import {
   DropdownMenu,
@@ -298,6 +310,46 @@ export function applyToolApprovalChoice(
       ? { ...item, status: choice === 'deny' ? 'denied' : 'approved' }
       : item
   );
+}
+
+/**
+ * Builds a pending inbox request from a server row that stores the argument
+ * diff of a paused call, such as a Pro Worker approval.
+ */
+export function toolApprovalFromDiff(
+  row: Readonly<{
+    approvalId: string;
+    argsDiff: readonly ToolArgumentDiffEntry[];
+    connectorId?: string;
+    toolName: string;
+  }>,
+  {
+    connectors,
+    orgPolicy,
+  }: Pick<AgentAutomationGovernance, 'connectors' | 'orgPolicy'>
+): ToolApprovalRequest {
+  const connector = connectors.find(
+    (item) => item.connectorId === row.connectorId
+  );
+  const args = (side: 'after' | 'before') =>
+    Object.fromEntries(row.argsDiff.map((entry) => [entry.path, entry[side]]));
+
+  return {
+    approvalId: row.approvalId,
+    args: args('after'),
+    baselineArgs: args('before'),
+    connector,
+    evaluation: evaluateToolGovernance({
+      connector,
+      orgPolicy,
+      taskMode: 'auto',
+      toolName: row.toolName,
+      unattended: true,
+    }),
+    requestedAtMs: 0,
+    status: 'pending',
+    toolName: row.toolName,
+  };
 }
 
 /**
@@ -938,7 +990,10 @@ export function SkillPluginStudio({
               <Control
                 aria-describedby={error ? `${formId}-error` : undefined}
                 aria-invalid={error ? true : undefined}
-                className={cn('text-sm', field.multiline && 'min-h-16')}
+                className={cn(
+                  'text-base sm:text-sm',
+                  field.multiline && 'min-h-16'
+                )}
                 id={id}
                 onChange={(event) => edit({ [field.key]: event.target.value })}
                 value={draft[field.key]}
@@ -1087,21 +1142,17 @@ function OptionMenu({
 const nextRunFromNow = (cron: ParsedAutomationCron) =>
   computeNextAutomationRunMs(cron, Date.now()) ?? undefined;
 
-/**
- * Lists and creates recurring scheduled agent tasks. `Run now` fires a task
- * against the editor in context and collects paused tool calls in the inbox.
- */
-export function ScheduledTasksPanel({
-  approvals,
-  className,
-  governance,
-  onApprovalDecide,
-  onRunComplete,
-  onTasksChange,
-  produce,
-  skills,
-  tasks,
-}: Readonly<{
+const STARTER_TASKS = [
+  {
+    cron: '0 8 * * *',
+    name: 'Daily briefing',
+    summary: 'Every day at 08:00 UTC',
+  },
+  { cron: '0 9 * * 1', name: 'Weekly digest', summary: 'Mondays at 09:00 UTC' },
+  { cron: '0 */4 * * *', name: 'Monitor topic', summary: 'Every 4 hours' },
+] as const;
+
+export type ScheduledTasksPanelProps = Readonly<{
   approvals: readonly ToolApprovalRequest[];
   className?: string;
   governance: AgentAutomationGovernance;
@@ -1109,13 +1160,45 @@ export function ScheduledTasksPanel({
     request: ToolApprovalRequest,
     choice: ToolApprovalChoice
   ) => void;
+  /** Persists a new task, for example on your server, instead of appending it through `onTasksChange`. */
+  onCreateTask?: (task: ScheduledAgentTaskSpec) => void;
   onRunComplete?: (result: AgentAutomationRunResult) => void;
-  onTasksChange: (tasks: readonly ScheduledAgentTaskSpec[]) => void;
-  produce: AgentTaskRunProducer;
+  onTasksChange?: (tasks: readonly ScheduledAgentTaskSpec[]) => void;
+  /** Runs a task elsewhere, such as a server trigger. The returned text shows under the task. */
+  onTriggerTask?: (
+    task: ScheduledAgentTaskSpec
+  ) => Promise<string | void> | string | void;
+  /** Persists a task edit instead of rewriting the list through `onTasksChange`. */
+  onUpdateTask?: (
+    taskId: string,
+    patch: Partial<ScheduledAgentTaskSpec>
+  ) => void;
+  /** Drafts a local run. Required to run tasks in the browser without `onTriggerTask`. */
+  produce?: AgentTaskRunProducer;
   skills: readonly AgentSkillSpec[];
   tasks: readonly ScheduledAgentTaskSpec[];
-}>) {
-  const editor = useEditor();
+}>;
+
+/**
+ * Lists and creates recurring scheduled agent tasks. `Run now` fires a task
+ * against the editor in context, or through `onTriggerTask`, and collects
+ * paused tool calls in the inbox.
+ */
+export function ScheduledTasksPanel({
+  approvals,
+  className,
+  governance,
+  onApprovalDecide,
+  onCreateTask,
+  onRunComplete,
+  onTasksChange,
+  onTriggerTask,
+  onUpdateTask,
+  produce,
+  skills,
+  tasks,
+}: ScheduledTasksPanelProps) {
+  const editor = useOptionalEditor();
   const formId = React.useId();
   const [name, setName] = React.useState('Daily summary');
   const [preset, setPreset] = React.useState(
@@ -1141,58 +1224,82 @@ export function ScheduledTasksPanel({
   const skill = skills.find((item) => item.id === selectedSkillId);
   const pending = approvals.filter((item) => item.status === 'pending');
 
-  const updateTask = (id: string, patch: Partial<ScheduledAgentTaskSpec>) =>
-    onTasksChange(
+  const updateTask = (id: string, patch: Partial<ScheduledAgentTaskSpec>) => {
+    if (onUpdateTask) {
+      onUpdateTask(id, patch);
+      return;
+    }
+    onTasksChange?.(
       tasks.map((task) =>
         task.id === id
           ? { ...task, ...patch, revision: task.revision + 1 }
           : task
       )
     );
+  };
+
+  const showRun = (taskId: string, detail: string) =>
+    setLastRun((current) => ({ ...current, [taskId]: detail }));
+
+  const applyStarter = (starter: (typeof STARTER_TASKS)[number]) => {
+    const match = AUTOMATION_CRON_PRESETS.find(
+      (item) => item.cron === starter.cron
+    );
+    setName(starter.name);
+    setPreset(match?.id ?? CUSTOM_CRON);
+    if (!match) setCustomCron(starter.cron);
+  };
 
   const runNow = async (task: ScheduledAgentTaskSpec) => {
+    if (onTriggerTask) {
+      const detail = await onTriggerTask(task);
+      if (detail) showRun(task.id, detail);
+      return;
+    }
+    if (!editor || !produce) {
+      showRun(task.id, 'Open a document to run this task here.');
+      return;
+    }
     const result = await runScheduledAgentTask(editor, {
       governance,
       produce,
       skill: skills.find((item) => item.id === task.skillId) ?? null,
       task,
     });
-    setLastRun((current) => ({ ...current, [task.id]: result.detail }));
+    showRun(task.id, result.detail);
     onRunComplete?.(result);
   };
 
-  const create = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const create = () => {
     if (!parsed.ok || !skill || !name.trim()) return;
     const connectorIds = skill.requiredConnectors;
-    onTasksChange([
-      ...tasks,
-      {
-        connectorIds,
-        createdBy: 'user:you',
-        cron: parsed.cron.expression,
-        enabled: true,
-        executionMode: mode,
-        id: `task_${crypto.randomUUID().slice(0, 8)}`,
-        instructions: skill.instructions,
-        name: name.trim(),
-        nextRunAtMs: nextRunFromNow(parsed.cron),
-        pinnedConnectorDigests: Object.fromEntries(
-          connectors
-            .filter((connector) => connectorIds.includes(connector.connectorId))
-            .map((connector) => [
-              connector.connectorId,
-              connector.manifestDigestSha256,
-            ])
-        ),
-        pinnedSkillDigestSha256: skill.instructionDigestSha256,
-        revision: 1,
-        skillId: skill.id,
-        spaceId: tasks[0]?.spaceId ?? 'workspace-default',
-        targetDocId: tasks[0]?.targetDocId ?? 'document',
-        tenantId: tasks[0]?.tenantId ?? 'tenant',
-      },
-    ]);
+    const task: ScheduledAgentTaskSpec = {
+      connectorIds,
+      createdBy: 'user:you',
+      cron: parsed.cron.expression,
+      enabled: true,
+      executionMode: mode,
+      id: `task_${crypto.randomUUID().slice(0, 8)}`,
+      instructions: skill.instructions,
+      name: name.trim(),
+      nextRunAtMs: nextRunFromNow(parsed.cron),
+      pinnedConnectorDigests: Object.fromEntries(
+        connectors
+          .filter((connector) => connectorIds.includes(connector.connectorId))
+          .map((connector) => [
+            connector.connectorId,
+            connector.manifestDigestSha256,
+          ])
+      ),
+      pinnedSkillDigestSha256: skill.instructionDigestSha256,
+      revision: 1,
+      skillId: skill.id,
+      spaceId: tasks[0]?.spaceId ?? 'workspace-default',
+      targetDocId: tasks[0]?.targetDocId ?? 'document',
+      tenantId: tasks[0]?.tenantId ?? 'tenant',
+    };
+    if (onCreateTask) onCreateTask(task);
+    else onTasksChange?.([...tasks, task]);
   };
 
   return (
@@ -1210,6 +1317,36 @@ export function ScheduledTasksPanel({
             Scheduled tasks
           </h3>
         </div>
+        {tasks.length === 0 && (
+          <div
+            className="flex flex-col gap-2 rounded-lg border border-dashed p-3"
+            data-slot="scheduled-task-starters"
+          >
+            <p className="text-xs text-muted-foreground">
+              No scheduled tasks yet. Start from a template, then adjust it
+              below.
+            </p>
+            <div className="grid gap-1.5 sm:grid-cols-3">
+              {STARTER_TASKS.map((starter) => (
+                <button
+                  key={starter.name}
+                  className="flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-background px-2.5 py-2 text-start outline-none hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring"
+                  data-slot="scheduled-task-starter"
+                  onClick={() => applyStarter(starter)}
+                  type="button"
+                >
+                  <span className="text-sm font-medium">{starter.name}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {starter.summary}
+                  </span>
+                  <code className="text-xs text-muted-foreground">
+                    {starter.cron}
+                  </code>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <ul className="flex flex-col gap-2">
           {tasks.map((task) => {
             const taskSkill = skills.find((item) => item.id === task.skillId);
@@ -1278,10 +1415,10 @@ export function ScheduledTasksPanel({
         </ul>
       </section>
 
-      <form
+      <div
         aria-labelledby={`${formId}-new`}
         className="flex flex-col gap-2 rounded-lg border border-dashed p-3"
-        onSubmit={create}
+        role="group"
       >
         <h3 className="text-sm font-semibold" id={`${formId}-new`}>
           New scheduled task
@@ -1293,6 +1430,12 @@ export function ScheduledTasksPanel({
           <Input
             id={`${formId}-name`}
             onChange={(event) => setName(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                create();
+              }
+            }}
             value={name}
           />
         </div>
@@ -1340,6 +1483,12 @@ export function ScheduledTasksPanel({
               aria-invalid={parsed.ok ? undefined : true}
               className="font-mono"
               onChange={(event) => setCustomCron(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  create();
+                }
+              }}
               value={customCron}
             />
           </div>
@@ -1369,13 +1518,14 @@ export function ScheduledTasksPanel({
           <Button
             className="ml-auto"
             disabled={!parsed.ok || !skill || !name.trim()}
+            onClick={create}
             size="sm"
-            type="submit"
+            type="button"
           >
             Create task
           </Button>
         </div>
-      </form>
+      </div>
 
       <section
         aria-labelledby={`${formId}-inbox`}
@@ -1409,5 +1559,337 @@ export function ScheduledTasksPanel({
         )}
       </section>
     </div>
+  );
+}
+
+export type AutomationsPanelProps = Omit<
+  ScheduledTasksPanelProps,
+  'className' | 'governance' | 'onApprovalDecide'
+> &
+  Readonly<{
+    className?: string;
+    connectors: readonly AgentConnectorManifest[];
+    /** Extra controls rendered at the end of the panel header, such as a close button. */
+    headerActions?: React.ReactNode;
+    loading?: boolean;
+    /** Approves a draft skill so it shows up as a `$` skill. */
+    onApproveSkill?: (skill: AgentSkillSpec) => void;
+    onDecideApproval?: (
+      request: ToolApprovalRequest,
+      choice: ToolApprovalChoice
+    ) => void;
+    /** Stores per-tool rules yourself. Without it the panel keeps them locally. */
+    onGovernanceChange?: (
+      toolOverrides: Readonly<Record<string, ToolGovernanceDecision>>
+    ) => void;
+    onRefresh?: () => void;
+    /** Persists an edited skill. Without it edits stay in the panel. */
+    onSaveSkill?: (skill: AgentSkillSpec) => void;
+    orgPolicy: OrgAutomationManagedPolicy;
+    statusNote?: string | null;
+    toolOverrides?: Readonly<Record<string, ToolGovernanceDecision>>;
+  }>;
+
+/** Tasks, approval inbox, skills, and connectors in one two-tab panel. */
+export function AutomationsPanel({
+  className,
+  connectors,
+  headerActions,
+  loading,
+  onApproveSkill,
+  onDecideApproval,
+  onGovernanceChange,
+  onRefresh,
+  onSaveSkill,
+  orgPolicy,
+  statusNote,
+  toolOverrides: toolOverridesProp = NO_TOOL_OVERRIDES,
+  ...taskProps
+}: AutomationsPanelProps) {
+  const [toolOverrides, updateToolOverrides] = useAutomationValue(
+    toolOverridesProp,
+    onGovernanceChange
+  );
+  const pending = taskProps.approvals.filter(
+    (item) => item.status === 'pending'
+  );
+
+  return (
+    <section
+      aria-label="Automations"
+      className={cn('flex h-full min-h-0 flex-col', className)}
+      data-slot="automations-panel"
+    >
+      <header className="flex items-center gap-2 border-b px-3 py-2">
+        <CalendarIcon aria-hidden className="size-4 text-muted-foreground" />
+        <h3 className="flex-1 text-sm font-semibold">Automations</h3>
+        {loading && (
+          <span className="text-xs text-muted-foreground" role="status">
+            Syncing…
+          </span>
+        )}
+        {onRefresh && (
+          <Button
+            aria-label="Refresh automations"
+            disabled={loading}
+            onClick={onRefresh}
+            size="icon-xs"
+            variant="ghost"
+          >
+            <RefreshCwIcon className={cn(loading && 'animate-spin')} />
+          </Button>
+        )}
+        {headerActions}
+      </header>
+      {statusNote && (
+        <p
+          className="mx-3 mt-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
+          data-slot="automations-status"
+          role="status"
+        >
+          {statusNote}
+        </p>
+      )}
+      <Tabs className="flex min-h-0 flex-1 flex-col gap-0" defaultValue="tasks">
+        <TabsList className="mx-3 mt-2 grid h-8 w-auto shrink-0 grid-cols-2">
+          <TabsTrigger className="min-w-0 px-1.5 text-xs" value="tasks">
+            <span className="truncate">Tasks & Inbox</span>
+            {pending.length > 0 && (
+              <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
+                {pending.length}
+              </span>
+            )}
+          </TabsTrigger>
+          <TabsTrigger className="min-w-0 px-1.5 text-xs" value="skills">
+            <span className="truncate">Skills & Connectors</span>
+            <span className="text-muted-foreground tabular-nums">
+              {taskProps.skills.length}
+            </span>
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3"
+          value="tasks"
+        >
+          <ScheduledTasksPanel
+            {...taskProps}
+            governance={{ connectors, orgPolicy, toolOverrides }}
+            onApprovalDecide={onDecideApproval}
+          />
+        </TabsContent>
+        <TabsContent
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3"
+          value="skills"
+        >
+          <AutomationSkillsTab
+            connectors={connectors}
+            onApproveSkill={onApproveSkill}
+            onSaveSkill={onSaveSkill}
+            onToolOverrideChange={(toolName, rule) =>
+              updateToolOverrides((current) => ({
+                ...current,
+                [toolName]: rule,
+              }))
+            }
+            orgPolicy={orgPolicy}
+            skills={taskProps.skills}
+            tasks={taskProps.tasks}
+            toolOverrides={toolOverrides}
+          />
+        </TabsContent>
+      </Tabs>
+    </section>
+  );
+}
+
+function AutomationSkillsTab({
+  connectors,
+  onApproveSkill,
+  onSaveSkill,
+  onToolOverrideChange,
+  orgPolicy,
+  skills,
+  tasks,
+  toolOverrides,
+}: Readonly<{
+  connectors: readonly AgentConnectorManifest[];
+  onApproveSkill?: (skill: AgentSkillSpec) => void;
+  onSaveSkill?: (skill: AgentSkillSpec) => void;
+  onToolOverrideChange: (
+    toolName: string,
+    decision: ToolGovernanceDecision
+  ) => void;
+  orgPolicy: OrgAutomationManagedPolicy;
+  skills: readonly AgentSkillSpec[];
+  tasks: readonly ScheduledAgentTaskSpec[];
+  toolOverrides: Readonly<Record<string, ToolGovernanceDecision>>;
+}>) {
+  const [selectedId, setSelectedId] = React.useState(skills[0]?.id ?? '');
+  const [draft, setDraft] = React.useState<AgentSkillSpec | null>(null);
+  const selected = skills.find((item) => item.id === selectedId) ?? skills[0];
+
+  if (!selected) {
+    return (
+      <p className="py-6 text-center text-xs text-muted-foreground">
+        No skills yet.
+      </p>
+    );
+  }
+
+  const skill = draft?.id === selected.id ? draft : selected;
+  const task = tasks.find((item) => item.skillId === skill.id);
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div
+        aria-label="Skills"
+        className="flex flex-wrap gap-1.5"
+        data-slot="automation-skill-picker"
+        role="group"
+      >
+        {skills.map((item) => (
+          <button
+            key={item.id}
+            aria-pressed={item.id === selected.id}
+            className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-foreground"
+            onClick={() => {
+              setSelectedId(item.id);
+              setDraft(null);
+            }}
+            type="button"
+          >
+            <span
+              aria-hidden
+              className={cn(
+                'size-1.5 shrink-0 rounded-full',
+                item.status === 'approved'
+                  ? 'bg-emerald-500'
+                  : 'bg-muted-foreground/40'
+              )}
+            />
+            <span className="truncate">{item.label}</span>
+          </button>
+        ))}
+      </div>
+      {(onSaveSkill || onApproveSkill) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-xs text-muted-foreground">
+            {skill.status === 'approved' ? 'Approved' : 'Draft'} · rev{' '}
+            <span className="tabular-nums">{skill.revision}</span>
+          </span>
+          {onApproveSkill && skill.status !== 'approved' && !draft && (
+            <Button
+              className="ms-auto"
+              onClick={() => onApproveSkill(skill)}
+              size="xs"
+              variant="outline"
+            >
+              Approve
+            </Button>
+          )}
+          {onSaveSkill && draft && (
+            <Button
+              className="ms-auto"
+              onClick={() => {
+                onSaveSkill(draft);
+                setDraft(null);
+              }}
+              size="xs"
+            >
+              Save skill
+            </Button>
+          )}
+        </div>
+      )}
+      <SkillPluginStudio
+        key={selected.id}
+        connectors={connectors}
+        executionMode={task?.executionMode ?? 'manual'}
+        onSkillChange={setDraft}
+        onToolOverrideChange={onToolOverrideChange}
+        orgPolicy={orgPolicy}
+        pinnedDigestSha256={task?.pinnedSkillDigestSha256}
+        skill={skill}
+        toolOverrides={toolOverrides}
+      />
+    </div>
+  );
+}
+
+/** The automations panel as a right slide-over, with a header trigger that counts pending approvals. */
+export function AutomationsSheet({
+  headerActions,
+  onOpenChange,
+  open: openProp,
+  ...props
+}: AutomationsPanelProps &
+  Readonly<{
+    onOpenChange?: (open: boolean) => void;
+    /** Controls the sheet. Omit to let the trigger own it. */
+    open?: boolean;
+  }>) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const open = openProp ?? uncontrolledOpen;
+  const pendingCount = props.approvals.filter(
+    (item) => item.status === 'pending'
+  ).length;
+
+  return (
+    <Sheet
+      onOpenChange={(next) => {
+        setUncontrolledOpen(next);
+        onOpenChange?.(next);
+      }}
+      open={open}
+    >
+      <SheetTrigger asChild>
+        <Button
+          aria-label={
+            pendingCount > 0
+              ? `Automations, ${pendingCount} pending approvals`
+              : 'Automations'
+          }
+          className="shrink-0 px-2.5"
+          data-slot="automations-sheet-trigger"
+          data-testid="agent-automations-trigger"
+          size="sm"
+          variant="ghost"
+        >
+          <CalendarIcon />
+          <span>Automations</span>
+          {pendingCount > 0 && (
+            <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
+              {pendingCount}
+            </span>
+          )}
+        </Button>
+      </SheetTrigger>
+      <SheetContent
+        className="w-[min(28rem,100vw)] gap-0 overscroll-contain p-0 sm:max-w-md"
+        showCloseButton={false}
+      >
+        <SheetTitle className="sr-only">Automations</SheetTitle>
+        <SheetDescription className="sr-only">
+          Scheduled tasks, approvals, skills, and connectors
+        </SheetDescription>
+        <AutomationsPanel
+          {...props}
+          headerActions={
+            <>
+              {headerActions}
+              <SheetClose asChild>
+                <Button
+                  aria-label="Close automations"
+                  size="icon-xs"
+                  variant="ghost"
+                >
+                  <XIcon />
+                </Button>
+              </SheetClose>
+            </>
+          }
+        />
+      </SheetContent>
+    </Sheet>
   );
 }

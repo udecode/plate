@@ -6,6 +6,8 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ExternalLinkIcon,
+  FileTextIcon,
+  GlobeIcon,
   LockIcon,
   PlayIcon,
   PlusIcon,
@@ -14,6 +16,7 @@ import {
   SlidersHorizontalIcon,
   Trash2Icon,
   TriangleAlertIcon,
+  XIcon,
 } from 'lucide-react';
 import { type Descendant, type Editor, createEditorView } from 'platejs';
 import {
@@ -47,6 +50,15 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+  SheetTrigger,
+} from '@/components/ui/sheet';
+import { Textarea } from '@/components/ui/textarea';
 import { AgentTraceDrawer } from '@/registry/components/editor/agent-trace-drawer';
 import {
   CitationPlugin,
@@ -60,6 +72,7 @@ import {
   FloatingPopoverAnchor,
   FloatingPopoverContent,
 } from '@/registry/components/editor/floating-popover';
+import { MiddleTruncate } from '@/registry/components/editor/middle-truncate';
 
 import {
   RESEARCH_EFFORT_LABELS,
@@ -348,6 +361,43 @@ export const DeepResearchCitationKit = [
   }),
 ];
 
+/**
+ * Inserts `source` as an inline `[n]` citation at the selection. Without a
+ * selection, such as after a click in a side sheet, it lands at the end of the
+ * last text block. Returns `false` when `CitationPlugin` is missing or the
+ * document has no text block.
+ */
+export function insertDeepResearchCitation(
+  editor: Editor,
+  source: ResearchSourceRecord
+): boolean {
+  if (!editor.plugin(CitationPlugin).installed) return false;
+  let at = editor.read.selection();
+  const blocks = editor.read.value().children;
+  for (let index = blocks.length - 1; !at && index >= 0; index -= 1) {
+    const block = blocks[index];
+    const point =
+      block && 'children' in block && block.children.some((c) => 'text' in c)
+        ? editor.read.points.end([index])
+        : null;
+    if (point) at = { anchor: point, focus: point };
+  }
+  if (!at) return false;
+  const selection = at;
+  try {
+    editor.update((tx) => {
+      tx.selection.set(selection);
+      tx.plugin(CitationPlugin).insertCitation(
+        { form: 'parenthetical', keys: [source.citationKey] },
+        { trailingSpace: true }
+      );
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const EFFORT_LEVELS: readonly ResearchEffortLevel[] = [
   'quick',
   'standard',
@@ -420,6 +470,7 @@ export function ResearchBudgetDial({
 export function ResearchPlanCard({
   budget,
   clampedFields,
+  editablePrompt = false,
   onApprove,
   onEffortChange,
   onPlanChange,
@@ -429,6 +480,8 @@ export function ResearchPlanCard({
 }: Readonly<{
   budget: ResearchBudget;
   clampedFields: readonly string[];
+  /** Shows the research question as an editable field. */
+  editablePrompt?: boolean;
   onApprove: () => void;
   onEffortChange: (effort: ResearchEffortLevel) => void;
   onPlanChange: (plan: ResearchPlan) => void;
@@ -436,6 +489,7 @@ export function ResearchPlanCard({
   plan: ResearchPlan;
   running?: boolean;
 }>) {
+  const promptId = React.useId();
   const [newStepTitle, setNewStepTitle] = React.useState('');
   const [newStepQuery, setNewStepQuery] = React.useState('');
   const planDigest = React.useMemo(
@@ -443,8 +497,7 @@ export function ResearchPlanCard({
     [plan]
   );
 
-  const handleAddStep = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleAddStep = () => {
     const title = newStepTitle.trim();
     if (!title) return;
     const step: ResearchPlanStep = {
@@ -466,9 +519,33 @@ export function ResearchPlanCard({
       data-slot="research-plan-card"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h3 className="text-sm font-semibold">Research Plan</h3>
-          <p className="text-xs text-muted-foreground">{plan.prompt}</p>
+          {editablePrompt ? (
+            <div className="flex flex-col gap-1">
+              <label
+                className="text-xs font-medium text-muted-foreground"
+                htmlFor={promptId}
+              >
+                Research question
+              </label>
+              <Textarea
+                className="max-h-32 min-h-16 text-base sm:text-sm"
+                data-slot="research-plan-prompt"
+                id={promptId}
+                onChange={(e) =>
+                  onPlanChange({
+                    ...plan,
+                    prompt: e.target.value,
+                    revision: plan.revision + 1,
+                  })
+                }
+                value={plan.prompt}
+              />
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">{plan.prompt}</p>
+          )}
         </div>
         <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
           pin:{shortResearchDigest(planDigest)}
@@ -513,7 +590,7 @@ export function ResearchPlanCard({
             <div className="min-w-0 flex-1 space-y-1">
               <Input
                 aria-label={`Step ${idx + 1} title`}
-                className="h-7 text-xs"
+                className="h-7 text-base sm:text-xs"
                 onChange={(e) =>
                   onPlanChange(
                     updateResearchPlanStep(plan, step.id, {
@@ -580,26 +657,43 @@ export function ResearchPlanCard({
         ))}
       </ul>
 
-      <form className="flex flex-wrap gap-1.5" onSubmit={handleAddStep}>
+      <div className="flex flex-wrap gap-1.5" role="group">
         <Input
           aria-label="New research step title"
-          className="h-8 min-w-36 flex-1 text-xs"
+          className="h-8 min-w-36 flex-1 text-base sm:text-xs"
           onChange={(e) => setNewStepTitle(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleAddStep();
+            }
+          }}
           placeholder="Add research step..."
           value={newStepTitle}
         />
         <Input
           aria-label="Optional search query"
-          className="h-8 min-w-36 flex-1 text-xs"
+          className="h-8 min-w-36 flex-1 text-base sm:text-xs"
           onChange={(e) => setNewStepQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              handleAddStep();
+            }
+          }}
           placeholder="Search query (optional)"
           value={newStepQuery}
         />
-        <Button size="sm" type="submit" variant="outline">
+        <Button
+          onClick={handleAddStep}
+          size="sm"
+          type="button"
+          variant="outline"
+        >
           <PlusIcon className="size-3.5" />
           Add
         </Button>
-      </form>
+      </div>
 
       <div className="flex items-center justify-end gap-2 pt-1">
         <Button
@@ -621,6 +715,7 @@ export function ResearchPlanCard({
 export function ResearchProgressRail({
   budget,
   costMicrosUsd,
+  onInsertSource,
   onRecheckCitations,
   runId,
   sources,
@@ -630,6 +725,8 @@ export function ResearchProgressRail({
 }: Readonly<{
   budget: ResearchBudget;
   costMicrosUsd: number;
+  /** Shows an `Insert [n]` button on each source. `index` is zero-based. */
+  onInsertSource?: (source: ResearchSourceRecord, index: number) => void;
   onRecheckCitations?: () => void;
   runId: string;
   sources: readonly ResearchSourceRecord[];
@@ -651,10 +748,10 @@ export function ResearchProgressRail({
     <div className="space-y-3" data-slot="research-progress-rail">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-foreground">
+          <span className="font-medium text-foreground tabular-nums">
             {steps.length}/{budget.maxSteps} steps
           </span>
-          <span className="text-muted-foreground">
+          <span className="text-muted-foreground tabular-nums">
             {formatResearchCostUsd(costMicrosUsd)} /{' '}
             {formatResearchCostUsd(budget.maxCostMicrosUsd)}
           </span>
@@ -689,38 +786,61 @@ export function ResearchProgressRail({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-xs">
           <h4 className="font-medium text-muted-foreground">
-            Verified Sources ({sources.length})
+            Verified Sources{' '}
+            <span className="tabular-nums">({sources.length})</span>
           </h4>
           {verification && (
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 tabular-nums dark:text-emerald-300">
               <CheckIcon className="size-3" />
               {verification.verifiedCount} grounded
             </span>
           )}
         </div>
-        <ul className="space-y-1.5">
-          {sources.map((source) => (
+        <ul className="space-y-2">
+          {sources.map((source, index) => (
             <li
-              className="rounded-lg border border-border/60 bg-card px-3 py-2 text-xs"
+              className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-border/60 bg-card px-3 py-2.5 text-xs"
+              data-slot="research-source"
               key={source.citationKey}
             >
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="font-medium text-foreground">
+              <div className="flex min-w-0 items-start gap-2">
+                <span className="mt-0.5 shrink-0 font-mono font-medium text-muted-foreground tabular-nums">
+                  [{index + 1}]
+                </span>
+                <span className="min-w-0 flex-1 leading-snug font-medium text-foreground">
                   {source.title}
                 </span>
+                {onInsertSource && (
+                  <Button
+                    aria-label={`Insert citation [${index + 1}] for ${source.title}`}
+                    className="shrink-0 tabular-nums"
+                    data-action="insert-research-source"
+                    onClick={() => onInsertSource(source, index)}
+                    size="xs"
+                    type="button"
+                    variant="outline"
+                  >
+                    <PlusIcon />
+                    Insert [{index + 1}]
+                  </Button>
+                )}
+              </div>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-6">
                 <SourceKindBadge
                   label={
                     source.sourceKind === 'web' ? source.domain : 'Workspace'
                   }
                   sourceKind={source.sourceKind}
                 />
+                <MiddleTruncate className="min-w-0 flex-1 font-mono text-xs text-muted-foreground">
+                  {source.sourceKind === 'web'
+                    ? source.finalUrl
+                    : `${source.docId}@${source.revision}`}
+                </MiddleTruncate>
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  sha256:{shortResearchDigest(source.contentSha256)}
+                </span>
               </div>
-              <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
-                {source.sourceKind === 'web'
-                  ? source.finalUrl
-                  : `${source.docId} (${source.revision})`}{' '}
-                · sha256:{shortResearchDigest(source.contentSha256)}
-              </p>
             </li>
           ))}
         </ul>
@@ -927,5 +1047,170 @@ export function DeepResearchWorkspace({
         {children}
       </DeepResearchSourcesProvider>
     </CitationWorkspaceProvider>
+  );
+}
+
+const EMPTY_TAINT: ResearchTaintState = {
+  confidentialWorkspaceRead: false,
+  taintedDocIds: [],
+  taintedTokens: [],
+};
+
+export type DeepResearchSheetProps = Readonly<{
+  busy?: boolean;
+  costMicrosUsd?: number;
+  onApproveAndRun: () => void;
+  /** Shows an `Insert report` action in the footer. */
+  onInsertReport?: () => void;
+  onInsertSource?: (source: ResearchSourceRecord, index: number) => void;
+  onOpenChange?: (open: boolean) => void;
+  onPlanChange: (plan: ResearchPlan) => void;
+  onRecheckCitations?: () => void;
+  /** Controls the sheet. Omit to let the trigger own it. */
+  open?: boolean;
+  orgPolicy: OrgDeepResearchManagedPolicy;
+  plan: ResearchPlan;
+  runId?: string;
+  sources: readonly ResearchSourceRecord[];
+  statusNote?: string | null;
+  steps: readonly ResearchStepRecord[];
+  taintState?: ResearchTaintState;
+  verification?: ResearchCitationVerificationResult | null;
+}>;
+
+/** Research plan, budget, live progress, and verified sources as a right slide-over. */
+export function DeepResearchSheet({
+  busy = false,
+  costMicrosUsd,
+  onApproveAndRun,
+  onInsertReport,
+  onInsertSource,
+  onOpenChange,
+  onPlanChange,
+  onRecheckCitations,
+  open: openProp,
+  orgPolicy,
+  plan,
+  runId = 'preview',
+  sources,
+  statusNote,
+  steps,
+  taintState = EMPTY_TAINT,
+  verification,
+}: DeepResearchSheetProps) {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(false);
+  const open = openProp ?? uncontrolledOpen;
+  const clamped = clampResearchBudget(
+    { effort: plan.effort, persistent: plan.persistent },
+    orgPolicy
+  );
+  const spent =
+    costMicrosUsd ?? steps.reduce((sum, step) => sum + step.costMicrosUsd, 0);
+
+  return (
+    <Sheet
+      onOpenChange={(next) => {
+        setUncontrolledOpen(next);
+        onOpenChange?.(next);
+      }}
+      open={open}
+    >
+      <SheetTrigger asChild>
+        <Button
+          className="shrink-0 px-2.5"
+          data-slot="deep-research-sheet-trigger"
+          data-testid="agent-deep-research-trigger"
+          size="sm"
+          variant="ghost"
+        >
+          <GlobeIcon />
+          <span>Research</span>
+        </Button>
+      </SheetTrigger>
+      <SheetContent
+        className="w-[min(28rem,100vw)] gap-0 p-0 sm:max-w-md"
+        showCloseButton={false}
+      >
+        <header className="flex items-center gap-2 border-b px-3 py-2">
+          <GlobeIcon aria-hidden className="size-4 text-muted-foreground" />
+          <SheetTitle className="flex-1 text-sm font-semibold">
+            Deep Research
+          </SheetTitle>
+          {busy && (
+            <span className="text-xs text-muted-foreground" role="status">
+              Running…
+            </span>
+          )}
+          <SheetClose asChild>
+            <Button aria-label="Close research" size="icon-xs" variant="ghost">
+              <XIcon />
+            </Button>
+          </SheetClose>
+        </header>
+        <SheetDescription className="sr-only">
+          Plan, run, and cite verified research sources
+        </SheetDescription>
+        <div
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-3"
+          data-slot="deep-research-sheet-body"
+        >
+          {statusNote && (
+            <p
+              className="rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
+              data-slot="deep-research-status"
+              role="status"
+            >
+              {statusNote}
+            </p>
+          )}
+          <ResearchPlanCard
+            budget={clamped.budget}
+            clampedFields={clamped.clampedFields}
+            editablePrompt
+            onApprove={onApproveAndRun}
+            onEffortChange={(effort) =>
+              onPlanChange({
+                ...plan,
+                effort,
+                persistent:
+                  effort === 'persistent' && orgPolicy.allowPersistent,
+                revision: plan.revision + 1,
+              })
+            }
+            onPlanChange={onPlanChange}
+            orgPolicy={orgPolicy}
+            plan={plan}
+            running={busy}
+          />
+          <ResearchProgressRail
+            budget={clamped.budget}
+            costMicrosUsd={spent}
+            onInsertSource={onInsertSource}
+            onRecheckCitations={onRecheckCitations}
+            runId={runId}
+            sources={sources}
+            steps={steps}
+            taintState={taintState}
+            verification={verification}
+          />
+        </div>
+        {onInsertReport && (
+          <footer className="flex items-center gap-2 border-t px-3 py-2">
+            <span className="flex-1 text-xs text-muted-foreground tabular-nums">
+              {sources.length} sources · {formatResearchCostUsd(spent)}
+            </span>
+            <Button
+              data-action="insert-research-report"
+              disabled={busy || sources.length === 0}
+              onClick={onInsertReport}
+              size="sm"
+            >
+              <FileTextIcon />
+              Insert report
+            </Button>
+          </footer>
+        )}
+      </SheetContent>
+    </Sheet>
   );
 }

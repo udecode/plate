@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-agent-projects-automations-research-sheets",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-agent-projects-automations-research-sheets.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add project, automations, and research sheets to agent components",
+  "targets": [
+    {
+      "name": "agent-memory",
+      "files": ["apps/www/src/registry/components/editor/agent-memory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-automations",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-automations.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "deep-research",
+      "files": ["apps/www/src/registry/components/editor/deep-research.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-agent-memory-projects-e04c60ba",
+      "kind": "new",
+      "summary": "Add a project bar to `MemoryPanel`, with scope picker, create, rename, delete, instructions and shared files (`projects`, `onSelectProject`, `onProjectAction`). `MemoryPanelSheet` accepts controlled `open`/`onOpenChange`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-memory"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-agent-projects-automations-research-sheets",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-09-agent-automations-sheet-5c1f02aa",
+      "kind": "new",
+      "summary": "Add `AutomationsPanel` and `AutomationsSheet` with Tasks & Inbox and Skills & Connectors tabs. `ScheduledTasksPanel` offers starter presets and accepts `onCreateTask`, `onUpdateTask`, `onTriggerTask`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["agent-automations"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-agent-projects-automations-research-sheets",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-09-deep-research-sheet-9a7d3e51",
+      "kind": "new",
+      "summary": "Add `DeepResearchSheet`, an editable plan prompt, numbered sources with `Insert [n]`, and `insertDeepResearchCitation` to insert a source as an inline citation.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["deep-research"],
+      "source": {
+        "line": 22,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-agent-projects-automations-research-sheets",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

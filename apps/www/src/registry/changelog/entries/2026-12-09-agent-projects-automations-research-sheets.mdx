@@ -1,0 +1,22 @@
+---
+id: 2026-12-09-agent-projects-automations-research-sheets
+date: 2026-12-09
+status: draft
+kind: new
+summary: 'Add project, automations, and research sheets to agent components'
+change: { 'type': 'source', 'date': '2026-12-09', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-09-agent-memory-projects-e04c60ba","kind":"new","migrationNotes":[]} -->
+
+- **`agent-memory`**: Add a project bar to `MemoryPanel`, with scope picker, create, rename, delete, instructions and shared files (`projects`, `onSelectProject`, `onProjectAction`). `MemoryPanelSheet` accepts controlled `open`/`onOpenChange`.
+
+<!-- entry: {"id":"2026-12-09-agent-automations-sheet-5c1f02aa","kind":"new","migrationNotes":[]} -->
+
+- **`agent-automations`**: Add `AutomationsPanel` and `AutomationsSheet` with Tasks & Inbox and Skills & Connectors tabs. `ScheduledTasksPanel` offers starter presets and accepts `onCreateTask`, `onUpdateTask`, `onTriggerTask`.
+
+<!-- entry: {"id":"2026-12-09-deep-research-sheet-9a7d3e51","kind":"new","migrationNotes":[]} -->
+
+- **`deep-research`**: Add `DeepResearchSheet`, an editable plan prompt, numbered sources with `Insert [n]`, and `insertDeepResearchCitation` to insert a source as an inline citation.
