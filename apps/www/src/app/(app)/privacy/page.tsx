@@ -81,13 +81,15 @@ const SECTIONS = [
           <strong>Public website and hosted interactive demos:</strong>{' '}
           <code>platejs.org</code> is hosted on Vercel with cookieless
           Cloudflare Web Analytics and requires no account to browse docs or
-          pricing. Interactive demos (<code>space.platejs.org</code>,{' '}
+          pricing. Interactive editor demos on <code>platejs.org</code> and
+          hosted demos (<code>space.platejs.org</code>,{' '}
           <code>paper.platejs.org</code>, <code>agent.platejs.org</code>) run on
-          Cloudflare Workers, D1, Durable Objects, and R2, and route optional AI
-          demo prompts through Vercel AI Gateway and Google Gemini with Upstash
-          rate limiting. Demo workspaces are ephemeral evaluation environments;
-          do not enter confidential, sensitive, or regulated personal data into
-          public demos.
+          Vercel and Cloudflare Workers, D1, Durable Objects, and R2, and route
+          optional AI demo prompts through Vercel AI Gateway and Google Gemini
+          with Upstash rate limiting. Demo workspaces are ephemeral evaluation
+          environments (auto-purged after 30 days on Space and Paper); do not
+          enter confidential, sensitive, or regulated personal data into public
+          demos.
         </p>
       </>
     ),
