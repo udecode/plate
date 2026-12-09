@@ -7,19 +7,19 @@ import {
   type EditorEffectHistoryReplayResult,
   property,
 } from '../../../core';
-import {
-  type AddOption,
-  buildDatabaseExportTable,
-  type Cell,
-  type DatabaseAutofillAdapter,
-  type DatabaseLayout,
-  type DatabaseRowTemplate,
-  type DatabaseRowValues,
-  type DatabaseSnapshot,
-  type DatabaseView,
-  type DatabaseViewPatch,
-  type SchemaChange,
-} from './databaseModel';
+import { buildDatabaseExportTable } from './databaseCalc';
+import type { DatabaseAutofillAdapter } from './databaseCalc';
+import type {
+  AddOption,
+  Cell,
+  DatabaseLayout,
+  DatabaseRowTemplate,
+  DatabaseRowValues,
+  DatabaseSnapshot,
+  DatabaseView,
+  SchemaChange,
+} from './databaseTypes';
+import type { DatabaseViewPatch } from './databaseViewConfig';
 
 /** Optional new rows, schema options, and write source metadata attached to a database cell write. */
 export type DatabaseAdditions = {

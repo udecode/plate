@@ -1182,6 +1182,24 @@ export function auditEdgeSafeExports({ edgeSafeSubpaths, files, packageJson }) {
           specifier.startsWith('node:') ||
           builtins.has(specifier) ||
           builtins.has(dependencyName);
+        if (!isBuiltin) {
+          const resolvedExternal = resolvePublicEntrypoint(
+            specifier,
+            entrypointDags
+          );
+          const targetEntrypoint = resolvedExternal
+            ? entrypointDags[resolvedExternal.packageName]?.entrypoints[
+                resolvedExternal.entrypointName
+              ]
+            : undefined;
+          if (
+            resolvedExternal &&
+            resolvedExternal.packageName !== packageJson.name &&
+            targetEntrypoint?.edgeSafe === true
+          ) {
+            continue;
+          }
+        }
         const kind = isBuiltin ? 'Node builtin' : 'external dependency';
 
         errors.push(

@@ -1,4 +1,8 @@
 import {
+  hasDangerousCsvFormulaLead,
+  quoteCsvField,
+} from '../../../../internal/edge-csv';
+import {
   addScaled,
   cleanDisplayDecimalString,
   type DecimalValue,
@@ -674,49 +678,11 @@ export function evaluateLedgerTable(
 // --- OWASP Spreadsheet CSV Sanitizer ---
 
 function hasDangerousCsvLead(text: string): boolean {
-  let idx = 0;
-  while (idx < text.length) {
-    const code = text.charCodeAt(idx);
-    if (
-      code <= 0x20 ||
-      code === 0x00_a0 ||
-      (code >= 0x20_00 && code <= 0x20_0f) ||
-      code === 0x30_00 ||
-      code === 0xfe_ff
-    ) {
-      if (code === 0x09 || code === 0x0a || code === 0x0d) {
-        return true;
-      }
-      idx += 1;
-      continue;
-    }
-    const ch = text[idx];
-    return (
-      ch === '=' ||
-      ch === '+' ||
-      ch === '-' ||
-      ch === '@' ||
-      ch === '\uFF1D' ||
-      ch === '\uFF0B' ||
-      ch === '\uFF0D' ||
-      ch === '\uFF20'
-    );
-  }
-  return false;
+  return hasDangerousCsvFormulaLead(text, { skipUnicodeSpaces: true });
 }
 
 function csvQuote(field: string): string {
-  if (
-    field.includes(',') ||
-    field.includes(';') ||
-    field.includes('\t') ||
-    field.includes('"') ||
-    field.includes('\n') ||
-    field.includes('\r')
-  ) {
-    return `"${field.replaceAll('"', '""')}"`;
-  }
-  return field;
+  return quoteCsvField(field, true);
 }
 
 /**

@@ -1,3 +1,4 @@
+import { parseVixieCronField } from '../../internal/edge-cron';
 import {
   CONTROL_OVERRIDE_PATTERNS,
   DEFAULT_MAX_PAGE_CONTEXT_CHARS,
@@ -455,77 +456,14 @@ function parseCronField(
   | { ok: true; values: readonly number[]; wildcard: boolean }
   | { ok: false; reason: string }
 > {
-  const trimmed = raw.trim();
-  if (!trimmed) return { ok: false, reason: 'Empty cron field.' };
-  const wildcard = trimmed === '*';
-  const values = new Set<number>();
-
-  for (const part of trimmed.split(',')) {
-    const segment = part.trim();
-    if (!segment) {
-      return { ok: false, reason: `Malformed list segment in '${raw}'.` };
-    }
-    const slashParts = segment.split('/');
-    if (slashParts.length > 2) {
-      return { ok: false, reason: `Invalid step syntax '${segment}'.` };
-    }
-    const [rangePart, stepPart] = slashParts;
-    let step = 1;
-    if (stepPart !== undefined) {
-      if (!/^\d+$/.test(stepPart)) {
-        return { ok: false, reason: `Invalid step '${stepPart}'.` };
-      }
-      step = Number.parseInt(stepPart, 10);
-      if (step <= 0 || step > max - min + 1) {
-        return { ok: false, reason: `Step '${step}' out of range.` };
-      }
-    }
-
-    let start = min;
-    let end = max;
-    if (rangePart === '*') {
-      start = min;
-      end = max;
-    } else if (rangePart.includes('-')) {
-      const bounds = rangePart.split('-');
-      if (
-        bounds.length !== 2 ||
-        !/^\d+$/.test(bounds[0]) ||
-        !/^\d+$/.test(bounds[1])
-      ) {
-        return { ok: false, reason: `Invalid range '${rangePart}'.` };
-      }
-      start = Number.parseInt(bounds[0], 10);
-      end = Number.parseInt(bounds[1], 10);
-      if (start > end) {
-        return {
-          ok: false,
-          reason: `Descending range '${rangePart}' is invalid.`,
-        };
-      }
-    } else {
-      if (!/^\d+$/.test(rangePart)) {
-        return { ok: false, reason: `Invalid number '${rangePart}'.` };
-      }
-      start = Number.parseInt(rangePart, 10);
-      end = stepPart !== undefined ? max : start;
-    }
-
-    const effectiveMax = normalizeSevenToZero ? 7 : max;
-    if (start < min || end > effectiveMax) {
-      return { ok: false, reason: `Value out of range in '${segment}'.` };
-    }
-
-    for (let v = start; v <= end; v += step) {
-      values.add(normalizeSevenToZero && v === 7 ? 0 : v);
-    }
-  }
-
-  const sorted = Array.from(values).sort((a, b) => a - b);
-  if (sorted.length === 0) {
-    return { ok: false, reason: `Field '${raw}' produced no values.` };
-  }
-  return { ok: true, values: sorted, wildcard };
+  const parsed = parseVixieCronField(raw, min, max, {
+    allowSingleStep: true,
+    capStep: true,
+    normalizeSevenToZero,
+    trimParts: true,
+  });
+  if (!parsed.ok) return parsed;
+  return { ok: true, values: parsed.values, wildcard: parsed.wildcard };
 }
 
 function hasConsecutiveHours(hours: readonly number[]): boolean {

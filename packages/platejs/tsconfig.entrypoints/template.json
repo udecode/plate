@@ -22,6 +22,9 @@
   "references": [
     {
       "path": "../../plitejs/tsconfig.entrypoints/template.json"
+    },
+    {
+      "path": "./edge-csv.json"
     }
   ]
 }

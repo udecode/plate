@@ -421,7 +421,7 @@ export function evaluateBasesQuery(
         const cmp = compareScalars(av, bv) ?? 0;
         if (cmp !== 0) return rule.direction === 'desc' ? -cmp : cmp;
       }
-      return a.id.localeCompare(b.id);
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
   }
 
@@ -460,8 +460,16 @@ export function evaluateBasesQuery(
     }
     const keys = [...groupMap.keys()].sort((a, b) =>
       view.groupBy?.direction === 'desc'
-        ? b.localeCompare(a)
-        : a.localeCompare(b)
+        ? b < a
+          ? -1
+          : b > a
+            ? 1
+            : 0
+        : a < b
+          ? -1
+          : a > b
+            ? 1
+            : 0
     );
     for (const key of keys) {
       groups.push({ key, label: key, rows: groupMap.get(key) ?? [] });

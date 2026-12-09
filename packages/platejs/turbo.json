@@ -71,7 +71,9 @@
         "lint:partition:docx-internal",
         "lint:partition:docx-paste",
         "lint:partition:e2ee-vault",
+        "lint:partition:edge-cron",
         "lint:partition:edge-crypto",
+        "lint:partition:edge-csv",
         "lint:partition:edge-zip",
         "lint:partition:emailpress",
         "lint:partition:explainer",
@@ -574,7 +576,9 @@
         "!src/doc-audio/**",
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
+        "!src/internal/edge-cron/**",
         "!src/internal/edge-crypto/**",
+        "!src/internal/edge-csv/**",
         "!src/internal/edge-zip/**",
         "!src/emailpress/**",
         "!src/explainer/**",
@@ -782,9 +786,15 @@
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
+        "!test/internal/edge-cron/**",
+        "!test/internal/edge-cron.*",
+        "!test/internal/edge-cron-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-csv/**",
+        "!test/internal/edge-csv.*",
+        "!test/internal/edge-csv-*",
         "!test/internal/edge-zip/**",
         "!test/internal/edge-zip.*",
         "!test/internal/edge-zip-*",
@@ -1359,6 +1369,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:edge-cron": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/internal/edge-cron/**",
+        "test/internal/edge-cron/**",
+        "test/internal/edge-cron.*",
+        "test/internal/edge-cron-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:edge-crypto": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -1367,6 +1389,18 @@
         "test/internal/edge-crypto/**",
         "test/internal/edge-crypto.*",
         "test/internal/edge-crypto-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "lint:partition:edge-csv": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/internal/edge-csv/**",
+        "test/internal/edge-csv/**",
+        "test/internal/edge-csv.*",
+        "test/internal/edge-csv-*"
       ],
       "outputLogs": "errors-only",
       "outputs": []
@@ -2147,9 +2181,15 @@
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
+        "!test/internal/edge-cron/**",
+        "!test/internal/edge-cron.*",
+        "!test/internal/edge-cron-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-csv/**",
+        "!test/internal/edge-csv.*",
+        "!test/internal/edge-csv-*",
         "!test/internal/edge-zip/**",
         "!test/internal/edge-zip.*",
         "!test/internal/edge-zip-*",
@@ -3138,6 +3178,7 @@
     "source-hash:partition:ai-automations": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:edge-cron",
         "source-hash:partition:edge-crypto",
         "source-hash:tsconfig"
       ],
@@ -3268,7 +3309,7 @@
     },
     "source-hash:partition:ai-workspace": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": ["source-hash:partition:edge-cron", "source-hash:tsconfig"],
       "inputs": [
         "src/ai/workspace/**",
         "!src/**/*.spec.*",
@@ -3526,7 +3567,9 @@
         "!src/doc-audio/**",
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
+        "!src/internal/edge-cron/**",
         "!src/internal/edge-crypto/**",
+        "!src/internal/edge-csv/**",
         "!src/internal/edge-zip/**",
         "!src/emailpress/**",
         "!src/explainer/**",
@@ -3666,6 +3709,7 @@
     "source-hash:partition:database-automations": {
       "cache": true,
       "dependsOn": [
+        "source-hash:partition:edge-cron",
         "source-hash:partition:edge-crypto",
         "source-hash:tsconfig"
       ],
@@ -3700,7 +3744,9 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-crypto",
+        "source-hash:partition:edge-csv",
         "source-hash:partition:edge-zip",
+        "source-hash:partition:proxies",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -3947,11 +3993,37 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:edge-cron": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-cron/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:edge-crypto": {
       "cache": true,
       "dependsOn": ["source-hash:tsconfig"],
       "inputs": [
         "src/internal/edge-crypto/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "source-hash:partition:edge-csv": {
+      "cache": true,
+      "dependsOn": ["source-hash:tsconfig"],
+      "inputs": [
+        "src/internal/edge-csv/**",
         "!src/**/*.spec.*",
         "!src/**/*.test.*",
         "!src/**/*-contract.*",
@@ -5023,6 +5095,7 @@
       "cache": true,
       "dependsOn": [
         "plitejs#source-hash:partition:template",
+        "source-hash:partition:edge-csv",
         "source-hash:tsconfig"
       ],
       "inputs": [
@@ -5222,6 +5295,7 @@
       "cache": true,
       "dependsOn": [
         "source-hash:partition:edge-crypto",
+        "source-hash:partition:edge-csv",
         "source-hash:partition:edge-zip",
         "source-hash:tsconfig"
       ],
@@ -6216,7 +6290,9 @@
         "!src/doc-audio/**",
         "!src/doc-share/**",
         "!src/e2ee-vault/**",
+        "!src/internal/edge-cron/**",
         "!src/internal/edge-crypto/**",
+        "!src/internal/edge-csv/**",
         "!src/internal/edge-zip/**",
         "!src/emailpress/**",
         "!src/explainer/**",
@@ -6424,9 +6500,15 @@
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
+        "!test/internal/edge-cron/**",
+        "!test/internal/edge-cron.*",
+        "!test/internal/edge-cron-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-csv/**",
+        "!test/internal/edge-csv.*",
+        "!test/internal/edge-csv-*",
         "!test/internal/edge-zip/**",
         "!test/internal/edge-zip.*",
         "!test/internal/edge-zip-*",
@@ -6870,7 +6952,6 @@
     "test:partition:database-records": {
       "cache": true,
       "dependsOn": [
-        "plitejs#source-hash:partition:testing",
         "source-hash:partition:database-records",
         "source-hash:test-harness"
       ],
@@ -8485,9 +8566,15 @@
         "!test/e2ee-vault/**",
         "!test/e2ee-vault.*",
         "!test/e2ee-vault-*",
+        "!test/internal/edge-cron/**",
+        "!test/internal/edge-cron.*",
+        "!test/internal/edge-cron-*",
         "!test/internal/edge-crypto/**",
         "!test/internal/edge-crypto.*",
         "!test/internal/edge-crypto-*",
+        "!test/internal/edge-csv/**",
+        "!test/internal/edge-csv.*",
+        "!test/internal/edge-csv-*",
         "!test/internal/edge-zip/**",
         "!test/internal/edge-zip.*",
         "!test/internal/edge-zip-*",

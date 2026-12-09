@@ -5,6 +5,8 @@
     "declarationMap": false,
     "emitDeclarationOnly": true,
     "incremental": true,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
     "noEmit": false,
     "outDir": "../.turbo/entrypoint-types/telemetry",
     "rootDir": "../src",

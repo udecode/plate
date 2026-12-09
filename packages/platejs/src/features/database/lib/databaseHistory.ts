@@ -7,7 +7,7 @@ import {
   type DatabaseWriteStep,
   databaseWriteEffect,
 } from './BaseDatabasePlugin';
-import type { DatabaseRowValues } from './databaseModel';
+import type { DatabaseRowValues } from './databaseTypes';
 
 /** Default timeout in milliseconds before an unanswered history replay step is skipped. */
 export const REPLAY_TIMEOUT_MS = 10_000;

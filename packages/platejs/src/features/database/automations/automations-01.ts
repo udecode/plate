@@ -1,3 +1,5 @@
+import { parseVixieCronField } from '../../../internal/edge-cron';
+
 /** Discriminated union of 5 row scalar value shapes in the row automations, cron, and update-request engine. */
 export type RowScalarValue =
   | boolean
@@ -719,78 +721,20 @@ export function isRowButtonDisabled(
   return { disabled: false };
 }
 
-function parseStrictUnsignedInt(token: string): number | null {
-  if (!/^\d+$/.test(token)) return null;
-  const parsed = Number(token);
-  if (!Number.isSafeInteger(parsed)) return null;
-  return parsed;
-}
-
 export function parseCronField(
   raw: string,
   min: number,
   max: number,
   isDow = false
 ): ReadonlySet<number> | null {
-  if (!raw || raw.length > 256) return null;
-  const parts = raw.split(',');
-  if (parts.length === 0 || parts.length > MAX_CRON_LIST_ITEMS) return null;
-
-  const result = new Set<number>();
-
-  for (const part of parts) {
-    if (!part) return null;
-    const slashParts = part.split('/');
-    if (slashParts.length > 2) return null;
-
-    const rangePart = slashParts[0] ?? '';
-    let step = 1;
-    if (slashParts.length === 2) {
-      const parsedStep = parseStrictUnsignedInt(slashParts[1] ?? '');
-      const maxStep = isDow ? 7 : max - min + 1;
-      if (parsedStep === null || parsedStep <= 0 || parsedStep > maxStep) {
-        return null;
-      }
-      step = parsedStep;
-    }
-
-    let start: number;
-    let end: number;
-
-    if (rangePart === '*') {
-      start = min;
-      end = isDow ? 6 : max;
-    } else if (rangePart.includes('-')) {
-      const bounds = rangePart.split('-');
-      if (bounds.length !== 2) return null;
-      const parsedStart = parseStrictUnsignedInt(bounds[0] ?? '');
-      const parsedEnd = parseStrictUnsignedInt(bounds[1] ?? '');
-      if (
-        parsedStart === null ||
-        parsedEnd === null ||
-        parsedStart < min ||
-        parsedEnd > max ||
-        parsedStart > parsedEnd
-      ) {
-        return null;
-      }
-      start = parsedStart;
-      end = parsedEnd;
-    } else {
-      const single = parseStrictUnsignedInt(rangePart);
-      if (single === null || single < min || single > max) return null;
-      if (slashParts.length === 2) {
-        // Vixie cron rejects ambiguous single-value step expressions without an explicit range unless explicitly bounded.
-        return null;
-      }
-      start = single;
-      end = single;
-    }
-
-    for (let value = start; value <= end; value += step) {
-      result.add(isDow && value === 7 ? 0 : value);
-    }
-  }
-
-  return result.size > 0 ? result : null;
+  const parsed = parseVixieCronField(raw, min, max, {
+    allowSingleStep: false,
+    maxLength: 256,
+    maxListItems: MAX_CRON_LIST_ITEMS,
+    maxStep: isDow ? 7 : max - min + 1,
+    normalizeSevenToZero: isDow,
+    trimField: false,
+    wildcardMax: isDow ? 6 : max,
+  });
+  return parsed.ok ? parsed.valueSet : null;
 }

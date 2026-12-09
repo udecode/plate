@@ -1,13 +1,15 @@
 import {
-  type AddOption,
   applyDatabaseAutofillResult,
   type DatabaseAutofillAdapter,
   type DatabaseAutofillInput,
-  type DatabaseRowValues,
-  type DatabaseSnapshot,
   formatDatabaseAutofillPrompt,
-  type ValueProperty,
-} from './databaseModel';
+} from './databaseCalc';
+import type {
+  AddOption,
+  DatabaseRowValues,
+  DatabaseSnapshot,
+  ValueProperty,
+} from './databaseTypes';
 
 const DEFAULT_DEBOUNCE_MS = 1200;
 const DEFAULT_MAX_BURST_RERUNS = 2;

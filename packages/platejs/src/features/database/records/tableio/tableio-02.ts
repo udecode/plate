@@ -1,6 +1,8 @@
 import {
   buildStoredZip,
   computeCrc32 as crc32,
+  findEocdOffset,
+  inflateDeflateRawBounded as inflateEdgeDeflateRawBounded,
 } from '../../../../internal/edge-zip';
 import {
   assertSafeZipEntryName,
@@ -24,109 +26,23 @@ async function inflateDeflateRawBounded(
   | Readonly<{ code: TableIoErrorCode; message: string; ok: false }>
   | Readonly<{ data: Uint8Array; ok: true }>
 > {
-  if (typeof DecompressionStream !== 'function') {
-    return {
-      code: 'tableio-invalid-zip',
-      message: 'Web DecompressionStream is unavailable in this runtime.',
-      ok: false,
-    };
-  }
-
-  const SLICE_SIZE = 4096;
-  let offset = 0;
-  const sourceStream = new ReadableStream<Uint8Array>({
-    pull(controller) {
-      if (offset >= compressed.byteLength) {
-        controller.close();
-        return;
-      }
-      const end = Math.min(offset + SLICE_SIZE, compressed.byteLength);
-      const chunk = new Uint8Array(end - offset);
-      chunk.set(compressed.subarray(offset, end));
-      offset = end;
-      controller.enqueue(chunk);
-    },
+  const result = await inflateEdgeDeflateRawBounded(compressed, {
+    aggregateCompressedBasis: totalCompressedSoFar,
+    maxCompressionRatio: limits.maxCompressionRatio,
+    maxEntryBytes: limits.maxEntryBytes,
+    maxExpandedBytes: limits.maxExpandedBytes,
+    minRatioCheckBytes: limits.minRatioCheckBytes,
+    totalExpandedBefore,
   });
-
-  const ds = new DecompressionStream('deflate-raw');
-  const piped = sourceStream.pipeThrough(
-    ds as unknown as ReadableWritablePair<Uint8Array, Uint8Array>
-  );
-  const reader = piped.getReader();
-
-  const chunks: Uint8Array[] = [];
-  let entryBytes = 0;
-  const compressedDenom = Math.max(1, compressed.byteLength);
-  const totalCompressedDenom = Math.max(1, totalCompressedSoFar);
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-
-      entryBytes += value.byteLength;
-      const totalExpanded = totalExpandedBefore + entryBytes;
-
-      if (entryBytes > limits.maxEntryBytes) {
-        await reader.cancel().catch(() => {});
-        return {
-          code: 'tableio-zip-bomb',
-          message: `ZIP entry expanded beyond maxEntryBytes (${String(limits.maxEntryBytes)}).`,
-          ok: false,
-        };
-      }
-      if (totalExpanded > limits.maxExpandedBytes) {
-        await reader.cancel().catch(() => {});
-        return {
-          code: 'tableio-zip-bomb',
-          message: `ZIP archive expanded beyond maxExpandedBytes (${String(limits.maxExpandedBytes)}).`,
-          ok: false,
-        };
-      }
-      if (
-        entryBytes >= limits.minRatioCheckBytes &&
-        entryBytes > compressedDenom * limits.maxCompressionRatio
-      ) {
-        await reader.cancel().catch(() => {});
-        return {
-          code: 'tableio-zip-bomb',
-          message: `ZIP entry compression ratio exceeded ${String(limits.maxCompressionRatio)}:1.`,
-          ok: false,
-        };
-      }
-      if (
-        totalExpanded >= limits.minRatioCheckBytes &&
-        totalExpanded > totalCompressedDenom * limits.maxCompressionRatio
-      ) {
-        await reader.cancel().catch(() => {});
-        return {
-          code: 'tableio-zip-bomb',
-          message: `Aggregate ZIP compression ratio exceeded ${String(limits.maxCompressionRatio)}:1.`,
-          ok: false,
-        };
-      }
-
-      chunks.push(value);
-    }
-  } catch {
-    await reader.cancel().catch(() => {});
-    return {
-      code: 'tableio-invalid-zip',
-      message: 'Failed to decompress DEFLATE ZIP entry.',
-      ok: false,
-    };
-  } finally {
-    reader.releaseLock();
-  }
-
-  const out = new Uint8Array(entryBytes);
-  let pos = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, pos);
-    pos += chunk.byteLength;
-  }
-  return { data: out, ok: true };
+  if (result.ok) return result;
+  return {
+    code:
+      result.kind === 'unavailable' || result.kind === 'invalid'
+        ? 'tableio-invalid-zip'
+        : 'tableio-zip-bomb',
+    message: result.message,
+    ok: false,
+  };
 }
 
 /** Runs read safe zip archive from `bytes`, `limitsInput` within the edge-safe engine. */
@@ -152,18 +68,7 @@ export async function readSafeZipArchive(
 
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-  // Locate EOCD scanning backwards while ensuring exact trailing extent.
-  const minEocdOffset = Math.max(0, bytes.byteLength - 65_557);
-  let eocdOffset = -1;
-  for (let pos = bytes.byteLength - 22; pos >= minEocdOffset; pos--) {
-    if (view.getUint32(pos, true) === 0x06_05_4b_50) {
-      const commentLen = view.getUint16(pos + 20, true);
-      if (pos + 22 + commentLen === bytes.byteLength) {
-        eocdOffset = pos;
-        break;
-      }
-    }
-  }
+  const eocdOffset = findEocdOffset(bytes);
   if (eocdOffset < 0) {
     return {
       code: 'tableio-invalid-zip',

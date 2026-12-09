@@ -2,7 +2,7 @@ import type {
   DatabaseRow,
   DatabaseRowValues,
   DatabaseSnapshot,
-} from './databaseModel';
+} from './databaseTypes';
 
 /** Column metadata required to map between visible grid indices and database properties. */
 export type GridColumn = { id: string; toggles: boolean };

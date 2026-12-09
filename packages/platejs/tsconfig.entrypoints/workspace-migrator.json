@@ -26,6 +26,9 @@
       "path": "./edge-crypto.json"
     },
     {
+      "path": "./edge-csv.json"
+    },
+    {
       "path": "./edge-zip.json"
     }
   ]

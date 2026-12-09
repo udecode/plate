@@ -1,3 +1,4 @@
+import { hasDangerousCsvFormulaLead } from '../../internal/edge-csv';
 import {
   BOM,
   DEFAULT_MIGRATION_DLP_DETECTORS,
@@ -57,19 +58,10 @@ export function isDangerousCsvFormulaCell(raw: string): boolean {
 
 /** Evaluates sanitize csv export cell in the workspace migrator and CloudSafe import engine. */
 export function sanitizeCsvExportCell(raw: string): string {
-  const trimmed = stripLeadingZeroWidthAndControls(raw);
-  if (trimmed.length === 0) return raw;
-  const first = FULLWIDTH_FORMULA_LEAD_MAP[trimmed[0]] ?? trimmed[0];
-  if (
-    first === '=' ||
-    first === '+' ||
-    first === '-' ||
-    first === '@' ||
-    /^[\t\r\n]/.test(raw)
-  ) {
-    return `'${raw}`;
-  }
-  return raw;
+  if (stripLeadingZeroWidthAndControls(raw).length === 0) return raw;
+  return hasDangerousCsvFormulaLead(raw, { skipBidiAndZeroWidth: true })
+    ? `'${raw}`
+    : raw;
 }
 
 // Deterministic DLP Scanner (Zero Raw Secret Echo)

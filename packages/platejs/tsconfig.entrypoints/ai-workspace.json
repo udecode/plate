@@ -21,5 +21,9 @@
   ],
   "extends": "../tsconfig.json",
   "include": ["../src/ai/workspace/**/*"],
-  "references": []
+  "references": [
+    {
+      "path": "./edge-cron.json"
+    }
+  ]
 }

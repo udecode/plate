@@ -1,14 +1,17 @@
 import type { DatabaseAdditions } from './BaseDatabasePlugin';
+import {
+  appendRows,
+  applyRowValues,
+  parseCell,
+  parseStoredCells,
+  writeTooBig,
+} from './databaseCells';
 import type {
   DatabaseHistoryError,
   DatabaseReplayRequest,
 } from './databaseHistory';
+import { applySchemaChange } from './databaseSchema';
 import {
-  addDatabaseSnapshotView,
-  appendRows,
-  applyRowValues,
-  applySchemaChange,
-  archiveDatabaseSnapshotRows,
   type Cell,
   createDatabaseKey,
   type DatabaseLayout,
@@ -20,22 +23,23 @@ import {
   type DatabaseSnapshot,
   type DatabaseSummary,
   type DatabaseView,
-  type DatabaseViewPatch,
-  emptyViewConfig,
   isStorableText,
   MAX_NAME_LENGTH,
   MAX_TITLE_LENGTH,
   MAX_VIEWS,
-  parseCell,
-  parseStoredCells,
+  type SchemaChange,
+  type ValueProperty,
+} from './databaseTypes';
+import {
+  addDatabaseSnapshotView,
+  archiveDatabaseSnapshotRows,
+  type DatabaseViewPatch,
+  emptyViewConfig,
   removeDatabaseSnapshotView,
   reorderDatabaseSnapshotRows,
   reorderDatabaseSnapshotViews,
-  type SchemaChange,
   updateDatabaseSnapshotView,
-  type ValueProperty,
-  writeTooBig,
-} from './databaseModel';
+} from './databaseViewConfig';
 
 /** Structured error thrown by `MemoryDatabaseStore` for conflicts, missing records, or invalid writes. */
 export class MemoryDatabaseStoreError extends Error {

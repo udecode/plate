@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import {
   applyViewQuery,
@@ -117,12 +117,15 @@ export function useDatabaseView({
     }
   };
 
-  const effectiveView: DatabaseView | null =
-    data.status === 'ready' && activeView
-      ? !edit && localOverrides[activeView.id]
-        ? { ...activeView, config: localOverrides[activeView.id] }
-        : activeView
-      : null;
+  const effectiveView: DatabaseView | null = useMemo(
+    () =>
+      data.status === 'ready' && activeView
+        ? !edit && localOverrides[activeView.id]
+          ? { ...activeView, config: localOverrides[activeView.id] }
+          : activeView
+        : null,
+    [activeView, data.status, edit, localOverrides]
+  );
 
   const patchViewConfig = (patch: ViewConfigPatch) => {
     if (data.status !== 'ready' || !effectiveView) return;
@@ -170,18 +173,22 @@ export function useDatabaseView({
     }
   };
 
-  const viewRows =
-    data.status === 'ready' && effectiveView
-      ? applyViewQuery(
-          data.database.rows,
-          data.database.properties,
-          effectiveView,
-          {
-            pinnedRowIds,
-            searchQuery,
-          }
-        )
-      : [];
+  const readyDatabase = data.status === 'ready' ? data.database : null;
+  const viewRows = useMemo(
+    () =>
+      readyDatabase && effectiveView
+        ? applyViewQuery(
+            readyDatabase.rows,
+            readyDatabase.properties,
+            effectiveView,
+            {
+              pinnedRowIds,
+              searchQuery,
+            }
+          )
+        : [],
+    [effectiveView, pinnedRowIds, readyDatabase, searchQuery]
+  );
 
   const hasActiveQuery = Boolean(
     effectiveView &&

@@ -667,52 +667,76 @@ export function findCycleAndDepthInfo(
     adj.set(k, edges);
   }
 
-  // Tarjan SCC on dependency graph (edge u -> v means u depends on v).
+  // Iterative Tarjan SCC on dependency graph (edge u -> v means u depends on v).
   let indexCounter = 0;
   const indices = new Map<string, number>();
   const lowlink = new Map<string, number>();
   const onStack = new Set<string>();
-  const stack: string[] = [];
+  const tarjanStack: string[] = [];
   const cycleSet = new Set<string>();
 
-  const strongConnect = (v: string): void => {
-    indices.set(v, indexCounter);
-    lowlink.set(v, indexCounter);
+  for (const root of nodeKeys) {
+    if (indices.has(root)) continue;
+    const callStack: Array<{ edgeIndex: number; node: string }> = [
+      { edgeIndex: 0, node: root },
+    ];
+    indices.set(root, indexCounter);
+    lowlink.set(root, indexCounter);
     indexCounter += 1;
-    stack.push(v);
-    onStack.add(v);
+    tarjanStack.push(root);
+    onStack.add(root);
 
-    for (const w of adj.get(v) ?? []) {
-      if (!indices.has(w)) {
-        strongConnect(w);
-        lowlink.set(v, Math.min(lowlink.get(v) ?? 0, lowlink.get(w) ?? 0));
-      } else if (onStack.has(w)) {
-        lowlink.set(v, Math.min(lowlink.get(v) ?? 0, indices.get(w) ?? 0));
-      }
-    }
+    while (callStack.length > 0) {
+      const frame = callStack.at(-1);
+      if (!frame) break;
+      const v = frame.node;
+      const neighbors = adj.get(v) ?? [];
 
-    if (lowlink.get(v) === indices.get(v)) {
-      const scc: string[] = [];
-      while (stack.length > 0) {
-        const w = stack.pop();
-        if (w === undefined) break;
-        onStack.delete(w);
-        scc.push(w);
-        if (w === v) break;
+      if (frame.edgeIndex < neighbors.length) {
+        const w = neighbors[frame.edgeIndex];
+        frame.edgeIndex += 1;
+        if (!indices.has(w)) {
+          indices.set(w, indexCounter);
+          lowlink.set(w, indexCounter);
+          indexCounter += 1;
+          tarjanStack.push(w);
+          onStack.add(w);
+          callStack.push({ edgeIndex: 0, node: w });
+        } else if (onStack.has(w)) {
+          lowlink.set(v, Math.min(lowlink.get(v) ?? 0, indices.get(w) ?? 0));
+        }
+        continue;
       }
-      if (scc.length > 1) {
-        for (const member of scc) cycleSet.add(member);
-      } else if (scc.length === 1) {
-        const only = scc[0];
-        if ((adj.get(only) ?? []).includes(only)) {
-          cycleSet.add(only);
+
+      callStack.pop();
+      const parentFrame = callStack.at(-1);
+      if (parentFrame) {
+        const parent = parentFrame.node;
+        lowlink.set(
+          parent,
+          Math.min(lowlink.get(parent) ?? 0, lowlink.get(v) ?? 0)
+        );
+      }
+
+      if (lowlink.get(v) === indices.get(v)) {
+        const scc: string[] = [];
+        while (tarjanStack.length > 0) {
+          const w = tarjanStack.pop();
+          if (w === undefined) break;
+          onStack.delete(w);
+          scc.push(w);
+          if (w === v) break;
+        }
+        if (scc.length > 1) {
+          for (const member of scc) cycleSet.add(member);
+        } else if (scc.length === 1) {
+          const only = scc[0];
+          if ((adj.get(only) ?? []).includes(only)) {
+            cycleSet.add(only);
+          }
         }
       }
     }
-  };
-
-  for (const k of nodeKeys) {
-    if (!indices.has(k)) strongConnect(k);
   }
 
   // Kahn topological sort over reverse edges (dep -> dependent) to isolate

@@ -284,7 +284,9 @@ export const entrypointDags = {
         directory('ai/artifacts', [], [], { edgeSafe: true })
       ),
       'ai/automations': headless(
-        directory('ai/automations', ['edge-crypto'], [], { edgeSafe: true })
+        directory('ai/automations', ['edge-cron', 'edge-crypto'], [], {
+          edgeSafe: true,
+        })
       ),
       'ai/blocks': headless(directory('ai/blocks', [], [], { edgeSafe: true })),
       'ai/canvas': headless(directory('ai/canvas', [], [], { edgeSafe: true })),
@@ -317,7 +319,7 @@ export const entrypointDags = {
         directory('ai/starter', [], [], { edgeSafe: true })
       ),
       'ai/workspace': headless(
-        directory('ai/workspace', [], [], { edgeSafe: true })
+        directory('ai/workspace', ['edge-cron'], [], { edgeSafe: true })
       ),
       authored: headless(directory('authored', ['core'], ['plitejs/authored'])),
       'authored/react': client(
@@ -388,14 +390,19 @@ export const entrypointDags = {
         ])
       ),
       'database/automations': headless(
-        directory('features/database/automations', ['edge-crypto'], [], {
-          edgeSafe: true,
-        })
+        directory(
+          'features/database/automations',
+          ['edge-cron', 'edge-crypto'],
+          [],
+          {
+            edgeSafe: true,
+          }
+        )
       ),
       'database/records': headless(
         directory(
           'features/database/records',
-          ['edge-crypto', 'edge-zip'],
+          ['calc', 'edge-crypto', 'edge-csv', 'edge-zip'],
           [],
           {
             edgeSafe: true,
@@ -411,8 +418,14 @@ export const entrypointDags = {
       'e2ee-vault': headless(
         directory('e2ee-vault', [], [], { edgeSafe: true })
       ),
+      'edge-cron': headless(
+        privateDirectory('internal/edge-cron', [], [], { edgeSafe: true })
+      ),
       'edge-crypto': headless(
         privateDirectory('internal/edge-crypto', [], [], { edgeSafe: true })
+      ),
+      'edge-csv': headless(
+        privateDirectory('internal/edge-csv', [], [], { edgeSafe: true })
       ),
       'edge-zip': headless(
         privateDirectory('internal/edge-zip', [], [], { edgeSafe: true })
@@ -434,9 +447,13 @@ export const entrypointDags = {
       'smart-chip': headless(
         directory('smart-chip', [], [], { edgeSafe: true })
       ),
-      template: headless(directory('template', [], ['plitejs/template'])),
+      template: headless(
+        directory('template', ['edge-csv'], ['plitejs/template'])
+      ),
       history: headless(directory('history', [], ['plitejs/history'])),
-      calc: headless(directory('calc', [], ['plitejs/calc'])),
+      calc: headless(
+        directory('calc', [], ['plitejs/calc'], { edgeSafe: true })
+      ),
       context: headless(directory('context', [], ['plitejs/context'])),
       diagnostics: headless(
         directory('diagnostics', [], ['plitejs/diagnostics'])
@@ -604,9 +621,14 @@ export const entrypointDags = {
         directory('workspace/gitsync', ['edge-crypto'], [], { edgeSafe: true })
       ),
       'workspace/migrator': headless(
-        directory('workspace/migrator', ['edge-crypto', 'edge-zip'], [], {
-          edgeSafe: true,
-        })
+        directory(
+          'workspace/migrator',
+          ['edge-crypto', 'edge-csv', 'edge-zip'],
+          [],
+          {
+            edgeSafe: true,
+          }
+        )
       ),
       'workspace/query': headless(
         directory('workspace/query', [], ['plitejs/workspace/query'])
@@ -701,7 +723,9 @@ export const entrypointDags = {
         'docx-html',
         'docx-internal',
         'e2ee-vault',
+        'edge-cron',
         'edge-crypto',
+        'edge-csv',
         'edge-zip',
         'emailpress',
         'explainer',
@@ -745,7 +769,7 @@ export const entrypointDags = {
   plitejs: {
     entrypoints: {
       authored: headless(directory('authored', ['root', 'diff'])),
-      calc: headless(directory('calc', ['telemetry'])),
+      calc: headless(directory('calc', ['telemetry'], [], { edgeSafe: true })),
       compiler: headless(directory('compiler', ['root'])),
       context: headless(directory('context', ['root'])),
       diagnostics: headless(directory('diagnostics', ['root'])),
@@ -824,7 +848,7 @@ export const entrypointDags = {
           peerDependencies: ['react'],
         })
       ),
-      telemetry: headless(directory('telemetry', [])),
+      telemetry: headless(directory('telemetry', [], [], { edgeSafe: true })),
       'testing-core': headless(privateDirectory('testing/core', ['root'])),
       testing: headless(
         directory('testing', [
@@ -1057,10 +1081,17 @@ export const assertEntrypointDags = (dags = entrypointDags) => {
             `${packageName}/${entrypointName} is edgeSafe and must declare runtime "headless".`
           );
         }
-        if (entrypoint.externalDependencies.length > 0) {
-          throw new Error(
-            `${packageName}/${entrypointName} is edgeSafe and cannot declare externalDependencies.`
-          );
+        for (const dependency of entrypoint.externalDependencies) {
+          const target = resolvePublicEntrypoint(dependency, dags);
+          const targetEntrypoint = target
+            ? dags[target.packageName]?.entrypoints[target.entrypointName]
+            : undefined;
+
+          if (!target || targetEntrypoint?.edgeSafe !== true) {
+            throw new Error(
+              `${packageName}/${entrypointName} is edgeSafe and cannot declare non-edgeSafe externalDependency ${dependency}.`
+            );
+          }
         }
         if ((entrypoint.peerDependencies ?? []).length > 0) {
           throw new Error(

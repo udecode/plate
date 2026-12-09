@@ -1,4 +1,8 @@
 import {
+  findEocdOffset,
+  inflateDeflateRawBounded,
+} from '../../internal/edge-zip';
+import {
   BOM,
   type CloudSafeStrictEvaluation,
   type MigrationArchiveEntry,
@@ -524,8 +528,6 @@ export function allocateUniqueVaultPath(
 
 // Hardened Web-Standard PKZIP Reader & Deterministic STORE Writer
 
-const ZIP_EOCD_SIG = 0x06_05_4b_50;
-
 export const ZIP_CDH_SIG = 0x02_01_4b_50;
 
 export const ZIP_LFH_SIG = 0x04_03_4b_50;
@@ -588,86 +590,23 @@ export async function inflateRawBounded(
   minRatioCheckBytes: number,
   outerCompressedBasis: number
 ): Promise<Uint8Array> {
-  if (typeof DecompressionStream === 'undefined') {
-    throw new WorkspaceMigrationError(
-      'migration-zip-invalid',
-      'DecompressionStream is unavailable in this runtime.'
-    );
-  }
-  const stream = new DecompressionStream('deflate-raw');
-  const writer = stream.writable.getWriter();
-  const reader = stream.readable.getReader();
-
-  const writePromise = (async () => {
-    try {
-      await writer.write(
-        compressed.buffer.slice(
-          compressed.byteOffset,
-          compressed.byteOffset + compressed.byteLength
-        ) as ArrayBuffer
-      );
-      await writer.close();
-    } catch {
-      // Reader abort surfaces below.
-    }
-  })();
-
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  const effectiveMax = Math.min(maxEntryBytes, remainingExpandedBytes);
-  const compBasis = Math.max(1, compressed.byteLength, outerCompressedBasis);
-
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      const chunk = next.value;
-      total += chunk.byteLength;
-      if (total > effectiveMax) {
-        await reader.cancel();
-        throw new WorkspaceMigrationError(
-          'migration-zip-bomb',
-          'ZIP entry exceeded expanded byte limit during streaming inflation.'
-        );
-      }
-      if (
-        total >= minRatioCheckBytes &&
-        total / compBasis > maxCompressionRatio
-      ) {
-        await reader.cancel();
-        throw new WorkspaceMigrationError(
-          'migration-zip-bomb',
-          'ZIP entry exceeded compression ratio limit during streaming inflation.'
-        );
-      }
-      chunks.push(chunk);
-    }
-  } finally {
-    await writePromise;
-  }
-
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.byteLength;
-  }
-  return out;
+  const result = await inflateDeflateRawBounded(compressed, {
+    entryCompressedBasis: outerCompressedBasis,
+    maxCompressionRatio,
+    maxEntryBytes,
+    maxExpandedBytes: remainingExpandedBytes,
+    minRatioCheckBytes,
+  });
+  if (result.ok) return result.data;
+  throw new WorkspaceMigrationError(
+    result.kind === 'unavailable' || result.kind === 'invalid'
+      ? 'migration-zip-invalid'
+      : 'migration-zip-bomb',
+    result.message
+  );
 }
 
-export function findEocdOffset(bytes: Uint8Array): number {
-  const minPos = Math.max(0, bytes.length - 65_557);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  for (let pos = bytes.length - 22; pos >= minPos; pos -= 1) {
-    if (view.getUint32(pos, true) === ZIP_EOCD_SIG) {
-      const commentLen = view.getUint16(pos + 20, true);
-      if (pos + 22 + commentLen === bytes.length) {
-        return pos;
-      }
-    }
-  }
-  return -1;
-}
+export { findEocdOffset };
 
 export type ZipReadBudget = {
   entries: MigrationArchiveEntry[];

@@ -6,7 +6,9 @@ export const PLATEJS_TEST_SHARDS = Object.freeze([
     partitions: [
       'compiler',
       'core',
+      'edge-cron',
       'edge-crypto',
+      'edge-csv',
       'edge-zip',
       'migrations',
       'proxies',

@@ -327,8 +327,18 @@ function computeAggregateMetric(
       100
     );
   }
-  if (agg === 'min') return Math.min(...nums);
-  return Math.max(...nums);
+  if (agg === 'min') {
+    let min = nums[0];
+    for (let i = 1; i < nums.length; i += 1) {
+      if (nums[i] < min) min = nums[i];
+    }
+    return min;
+  }
+  let max = nums[0];
+  for (let i = 1; i < nums.length; i += 1) {
+    if (nums[i] > max) max = nums[i];
+  }
+  return max;
 }
 
 /** Projects dashboard view from `sources`, `config` into a view-ready structure for the edge-safe engine. */

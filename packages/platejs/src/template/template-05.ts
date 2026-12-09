@@ -1,4 +1,8 @@
 import {
+  hasDangerousCsvFormulaLead,
+  quoteCsvField,
+} from '../internal/edge-csv';
+import {
   BLOCKED_KEYS,
   cloneJsonValue,
   createSafeScope,
@@ -17,21 +21,7 @@ import {
 import { fitsTemplateFieldValue, formatScalarForText } from './template-02';
 import { compileTemplate } from './template-04';
 
-const DANGEROUS_CSV_LEAD_RE = /^[=+\-@\t\r\n＝＋－＠|]/;
 const NUMERIC_LITERAL_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
-
-function stripLeadingCsvWhitespace(value: string): string {
-  let index = 0;
-  while (index < value.length) {
-    const code = value.charCodeAt(index);
-    if (code <= 0x20 || code === 0x00_a0 || code === 0xfe_ff) {
-      index += 1;
-    } else {
-      break;
-    }
-  }
-  return index === 0 ? value : value.slice(index);
-}
 
 /**
  * Neutralize OWASP CWE-1236 spreadsheet formula prefixes while keeping pure
@@ -45,26 +35,13 @@ export function sanitizeTemplateCsvCell(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false';
 
   const raw = typeof value === 'string' ? value : formatScalarForText(value);
-  const trimmedLeading = stripLeadingCsvWhitespace(raw);
-  let safe = raw;
-
-  if (
+  const safe =
     !NUMERIC_LITERAL_RE.test(raw.trim()) &&
-    (DANGEROUS_CSV_LEAD_RE.test(raw) ||
-      DANGEROUS_CSV_LEAD_RE.test(trimmedLeading))
-  ) {
-    safe = `'${raw}`;
-  }
+    hasDangerousCsvFormulaLead(raw, { includePipe: true })
+      ? `'${raw}`
+      : raw;
 
-  if (
-    safe.includes(',') ||
-    safe.includes('"') ||
-    safe.includes('\n') ||
-    safe.includes('\r')
-  ) {
-    return `"${safe.replaceAll('"', '""')}"`;
-  }
-  return safe;
+  return quoteCsvField(safe);
 }
 
 /** Export OWASP CWE-1236 sanitized RFC 4180 CSV summary for a batch merge. */

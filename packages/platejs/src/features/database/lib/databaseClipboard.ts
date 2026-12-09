@@ -4,6 +4,7 @@ import {
   type DefaultTreeAdapterTypes,
 } from 'parse5';
 
+import { isDate, readCell } from './databaseCells';
 import type { GridBounds } from './databaseGrid';
 import {
   type AddOption,
@@ -11,17 +12,15 @@ import {
   type DatabaseProperties,
   type DatabaseRow,
   type DatabaseRowValues,
-  isDate,
   isReadOnlyPropertyType,
   MAX_NAME_LENGTH,
   MAX_OPTIONS,
   MAX_TEXT_LENGTH,
   MAX_TITLE_LENGTH,
   OPTION_COLORS,
-  readCell,
   type SelectOption,
   type ValueProperty,
-} from './databaseModel';
+} from './databaseTypes';
 
 /** Custom clipboard MIME type for copying and pasting typed database cell matrices. */
 export const DATABASE_CELLS_MIME = 'application/x-database-cells';
@@ -478,9 +477,11 @@ export function pastePlan(
 
   const single = clip.length === 1 && clip[0].length === 1;
   const height = single ? target.bottom - target.top + 1 : clip.length;
-  const width = single
-    ? target.right - target.left + 1
-    : Math.max(...clip.map((row) => row.length));
+  let maxClipRowLength = 0;
+  for (const row of clip) {
+    if (row.length > maxClipRowLength) maxClipRowLength = row.length;
+  }
+  const width = single ? target.right - target.left + 1 : maxClipRowLength;
   const plan: PastePlan = { added: [], options, rows: [] };
 
   for (let rowOffset = 0; rowOffset < height; rowOffset += 1) {

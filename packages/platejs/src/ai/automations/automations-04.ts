@@ -1,3 +1,4 @@
+import { parseVixieCronField } from '../../internal/edge-cron';
 import {
   type AgentConnectorManifest,
   type AgentSkillSpec,
@@ -668,46 +669,15 @@ export function parseCronField(
 ):
   | Readonly<{ ok: true; restricted: boolean; values: readonly number[] }>
   | Readonly<{ ok: false }> {
-  const trimmed = field.trim();
-  if (!trimmed) return { ok: false };
-  const restricted = trimmed !== '*' && !trimmed.startsWith('*/');
-  const set = new Set<number>();
-  const parts = trimmed.split(',');
-  for (const part of parts) {
-    if (!part) return { ok: false };
-    const slashParts = part.split('/');
-    if (slashParts.length > 2) return { ok: false };
-    const [rangePart] = slashParts;
-    const step = slashParts.length === 2 ? Number(slashParts[1]) : 1;
-    if (!Number.isInteger(step) || step < 1) return { ok: false };
-
-    let start = min;
-    let end = max;
-    if (rangePart !== '*') {
-      const dashParts = rangePart.split('-');
-      if (dashParts.length === 1) {
-        if (!/^\d+$/.test(dashParts[0])) return { ok: false };
-        start = Number(dashParts[0]);
-        end = slashParts.length === 2 ? max : start;
-      } else if (dashParts.length === 2) {
-        if (!/^\d+$/.test(dashParts[0]) || !/^\d+$/.test(dashParts[1])) {
-          return { ok: false };
-        }
-        start = Number(dashParts[0]);
-        end = Number(dashParts[1]);
-      } else {
-        return { ok: false };
-      }
-      if (start < min || end > max || start > end) return { ok: false };
-    }
-    for (let v = start; v <= end; v += step) {
-      set.add(normalizeSevenToZero && v === 7 ? 0 : v);
-    }
-  }
-  if (set.size === 0) return { ok: false };
+  const parsed = parseVixieCronField(field, min, max, {
+    allowSingleStep: true,
+    capStep: false,
+    normalizeSevenToZero,
+  });
+  if (!parsed.ok) return { ok: false };
   return {
     ok: true,
-    restricted,
-    values: [...set].sort((a, b) => a - b),
+    restricted: parsed.restricted,
+    values: parsed.values,
   };
 }

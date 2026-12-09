@@ -1,3 +1,4 @@
+import { computeCriticalPath } from '../../../../calc';
 import {
   type BasesEvaluatedRow,
   type BasesTimelineConfig,
@@ -277,43 +278,40 @@ function buildTimelineGraphAnalysis(
   violations: readonly TimelineDependencyViolation[];
 }> {
   const byId = new Map(items.map((item) => [item.id, item]));
-  const outgoing = new Map<
-    string,
-    Array<
-      Readonly<{ lagDays: number; toId: string; type: TimelineDependencyType }>
-    >
-  >();
-  const incoming = new Map<
-    string,
-    Array<
-      Readonly<{
-        fromId: string;
-        lagDays: number;
-        type: TimelineDependencyType;
-      }>
-    >
-  >();
+  const outgoing = new Map<string, string[]>();
+  const incoming = new Map<string, string[]>();
   for (const item of items) {
     outgoing.set(item.id, []);
     incoming.set(item.id, []);
   }
 
   let edgeCount = 0;
+  let baseDay = Number.POSITIVE_INFINITY;
   const violations: TimelineDependencyViolation[] = [];
+  const taskDeps = new Map<
+    string,
+    Array<{ id: string; lag: number; type: TimelineDependencyType }>
+  >();
+
   for (const item of items) {
+    if (item.startDay < baseDay) baseDay = item.startDay;
+    const deps: Array<{
+      id: string;
+      lag: number;
+      type: TimelineDependencyType;
+    }> = [];
     for (const dep of item.dependencies) {
       if (edgeCount >= MAX_TIMELINE_EDGES) break;
       const pred = byId.get(dep.targetId);
       if (!pred) continue;
       edgeCount += 1;
-      outgoing.get(pred.id)?.push({
-        lagDays: dep.lagDays,
-        toId: item.id,
-        type: dep.type,
-      });
-      incoming.get(item.id)?.push({
-        fromId: pred.id,
-        lagDays: dep.lagDays,
+      outgoing.get(pred.id)?.push(item.id);
+      incoming.get(item.id)?.push(pred.id);
+      // Inclusive calendar-day SF requires succEnd >= predStart + lagDays,
+      // which equals exclusive succFinish >= predStart + (lagDays + 1).
+      deps.push({
+        id: pred.id,
+        lag: dep.type === 'SF' ? dep.lagDays + 1 : dep.lagDays,
         type: dep.type,
       });
       const requiredStartDay = computeRequiredStartDay(
@@ -333,170 +331,55 @@ function buildTimelineGraphAnalysis(
         });
       }
     }
+    taskDeps.set(item.id, deps);
   }
 
-  // Tarjan's SCC guarantees every node in any cycle (including chords) is marked cyclic.
-  let nextIndex = 0;
-  const indices = new Map<string, number>();
-  const lowlink = new Map<string, number>();
-  const onStack = new Set<string>();
-  const tarjanStack: string[] = [];
-  const cycles: string[][] = [];
+  if (!Number.isFinite(baseDay)) baseDay = 0;
+
+  const cpm = computeCriticalPath(
+    items.map((item) => ({
+      dependencies: taskDeps.get(item.id) ?? [],
+      duration: item.durationDays,
+      id: item.id,
+      minStart: item.startDay - baseDay,
+    }))
+  );
+
+  const criticalIds = new Set<string>();
   const cyclicIds = new Set<string>();
-
-  const strongConnect = (u: string): void => {
-    indices.set(u, nextIndex);
-    lowlink.set(u, nextIndex);
-    nextIndex += 1;
-    tarjanStack.push(u);
-    onStack.add(u);
-
-    for (const edge of outgoing.get(u) ?? []) {
-      const v = edge.toId;
-      if (!indices.has(v)) {
-        strongConnect(v);
-        lowlink.set(u, Math.min(lowlink.get(u) ?? 0, lowlink.get(v) ?? 0));
-      } else if (onStack.has(v)) {
-        lowlink.set(u, Math.min(lowlink.get(u) ?? 0, indices.get(v) ?? 0));
-      }
+  for (const task of cpm.tasks) {
+    if (task.cycleBlocked) {
+      cyclicIds.add(task.id);
+    } else if (task.isCritical) {
+      criticalIds.add(task.id);
     }
-
-    if (lowlink.get(u) === indices.get(u)) {
-      const component: string[] = [];
-      while (tarjanStack.length > 0) {
-        const w = tarjanStack.pop();
-        if (w === undefined) break;
-        onStack.delete(w);
-        component.push(w);
-        if (w === u) break;
-      }
-      const hasSelfLoop =
-        component.length === 1 &&
-        (outgoing.get(u) ?? []).some((e) => e.toId === u);
-      if (component.length > 1 || hasSelfLoop) {
-        const ordered = [...component].reverse();
-        cycles.push([...ordered, ordered[0]]);
-        for (const node of component) cyclicIds.add(node);
-      }
-    }
-  };
-
-  for (const item of items) {
-    if (!indices.has(item.id)) strongConnect(item.id);
   }
 
-  // Kahn's topological sort over acyclic nodes only.
+  const cycles = cpm.cycles.map((cycle) =>
+    cycle.length > 0 ? [...cycle, cycle[0]] : []
+  );
+
+  // Kahn topological order over unblocked acyclic tasks for forward cascade relaxation.
   const inDegree = new Map<string, number>();
+  const queue: string[] = [];
   for (const item of items) {
     if (cyclicIds.has(item.id)) continue;
     let deg = 0;
-    for (const edge of incoming.get(item.id) ?? []) {
-      if (!cyclicIds.has(edge.fromId)) deg += 1;
+    for (const predId of incoming.get(item.id) ?? []) {
+      if (!cyclicIds.has(predId)) deg += 1;
     }
     inDegree.set(item.id, deg);
-  }
-
-  const queue: string[] = [];
-  for (const item of items) {
-    if (!cyclicIds.has(item.id) && (inDegree.get(item.id) ?? 0) === 0) {
-      queue.push(item.id);
-    }
+    if (deg === 0) queue.push(item.id);
   }
 
   const topoOrder: string[] = [];
-  let qIdx = 0;
-  while (qIdx < queue.length) {
-    const u = queue[qIdx];
-    qIdx += 1;
+  for (const u of queue) {
     topoOrder.push(u);
-    for (const edge of outgoing.get(u) ?? []) {
-      if (cyclicIds.has(edge.toId)) continue;
-      const nextDeg = (inDegree.get(edge.toId) ?? 1) - 1;
-      inDegree.set(edge.toId, nextDeg);
-      if (nextDeg === 0) queue.push(edge.toId);
-    }
-  }
-
-  // Any remaining nodes unable to enter topoOrder are part of or blocked by cycles.
-  for (const item of items) {
-    if (!cyclicIds.has(item.id) && (inDegree.get(item.id) ?? 0) > 0) {
-      cyclicIds.add(item.id);
-    }
-  }
-
-  // Exact 4-type CPM forward and backward pass over acyclic nodes.
-  const es = new Map<string, number>();
-  const ef = new Map<string, number>();
-  let projectEnd = Number.NEGATIVE_INFINITY;
-
-  for (const id of topoOrder) {
-    const item = byId.get(id);
-    if (!item) continue;
-    let earliestStart = item.startDay;
-    for (const edge of incoming.get(id) ?? []) {
-      if (cyclicIds.has(edge.fromId)) continue;
-      const pEs = es.get(edge.fromId);
-      const pEf = ef.get(edge.fromId);
-      if (pEs === undefined || pEf === undefined) continue;
-      const reqStart = computeRequiredStartDay(
-        pEs,
-        pEf,
-        item.durationDays,
-        edge.type,
-        edge.lagDays
-      );
-      if (reqStart > earliestStart) earliestStart = reqStart;
-    }
-    const earliestFinish = earliestStart + item.durationDays - 1;
-    es.set(id, earliestStart);
-    ef.set(id, earliestFinish);
-    if (earliestFinish > projectEnd) projectEnd = earliestFinish;
-  }
-
-  const ls = new Map<string, number>();
-  const lf = new Map<string, number>();
-  const criticalIds = new Set<string>();
-
-  if (topoOrder.length > 0 && Number.isFinite(projectEnd)) {
-    for (let i = topoOrder.length - 1; i >= 0; i -= 1) {
-      const id = topoOrder[i];
-      const item = byId.get(id);
-      if (!item) continue;
-      const dur = item.durationDays;
-      let latestFinish = projectEnd;
-      for (const edge of outgoing.get(id) ?? []) {
-        if (cyclicIds.has(edge.toId)) continue;
-        const sLs = ls.get(edge.toId);
-        const sLf = lf.get(edge.toId);
-        if (sLs === undefined || sLf === undefined) continue;
-        let boundLf: number;
-        switch (edge.type) {
-          case 'FS': {
-            boundLf = sLs - 1 - edge.lagDays;
-            break;
-          }
-          case 'SS': {
-            boundLf = sLs - edge.lagDays + (dur - 1);
-            break;
-          }
-          case 'FF': {
-            boundLf = sLf - edge.lagDays;
-            break;
-          }
-          case 'SF': {
-            boundLf = sLf - edge.lagDays + (dur - 1);
-            break;
-          }
-        }
-        if (boundLf < latestFinish) latestFinish = boundLf;
-      }
-      const latestStart = latestFinish - (dur - 1);
-      lf.set(id, latestFinish);
-      ls.set(id, latestStart);
-      const earliestStart = es.get(id) ?? item.startDay;
-      if (latestStart - earliestStart <= 0) {
-        criticalIds.add(id);
-      }
+    for (const v of outgoing.get(u) ?? []) {
+      if (cyclicIds.has(v)) continue;
+      const nextDeg = (inDegree.get(v) ?? 1) - 1;
+      inDegree.set(v, nextDeg);
+      if (nextDeg === 0) queue.push(v);
     }
   }
 
@@ -514,10 +397,13 @@ function buildTimelineGraphAnalysis(
  * calendar days (`durationDays = endDay - startDay + 1`), explicit milestones,
  * DFS cycle detection, 4-type CPM critical path, and outlier span protection.
  */
-export function projectTimelineView(
+function projectTimelineViewWithAnalysis(
   rows: readonly BasesEvaluatedRow[],
   config?: BasesTimelineConfig
-): TimelineProjection {
+): Readonly<{
+  analysis: ReturnType<typeof buildTimelineGraphAnalysis>;
+  projection: TimelineProjection;
+}> {
   const diagnostics: string[] = [];
   const zoom: TimelineZoomScale = config?.zoom ?? 'week';
   const startField =
@@ -634,17 +520,31 @@ export function projectTimelineView(
   const todayDay = config?.today ? parseIsoDate(config.today) : null;
 
   return {
-    criticalRowIds: [...analysis.criticalIds],
-    cycles: analysis.cycles,
-    diagnostics,
-    items,
-    maxDay,
-    minDay,
-    todayDay,
-    unscheduled,
-    violations: analysis.violations,
-    zoom,
+    analysis,
+    projection: {
+      criticalRowIds: [...analysis.criticalIds],
+      cycles: analysis.cycles,
+      diagnostics,
+      items,
+      maxDay,
+      minDay,
+      todayDay,
+      unscheduled,
+      violations: analysis.violations,
+      zoom,
+    },
   };
+}
+
+/**
+ * Project evaluated Bases rows into a scheduled timeline view with date bounds,
+ * dependency edges, violations, and unscheduled items.
+ */
+export function projectTimelineView(
+  rows: readonly BasesEvaluatedRow[],
+  config?: BasesTimelineConfig
+): TimelineProjection {
+  return projectTimelineViewWithAnalysis(rows, config).projection;
 }
 
 /**
@@ -659,8 +559,10 @@ export function cascadeTimelineShift(
   deltaDays: number,
   config?: BasesTimelineConfig
 ): TimelineCascadeResult {
-  const projection = projectTimelineView(rows, config);
-  const analysis = buildTimelineGraphAnalysis(projection.items);
+  const { analysis, projection } = projectTimelineViewWithAnalysis(
+    rows,
+    config
+  );
   const byId = new Map(projection.items.map((item) => [item.id, item]));
   const target = byId.get(movedRowId);
   if (

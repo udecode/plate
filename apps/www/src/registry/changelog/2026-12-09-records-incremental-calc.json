@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-records-incremental-calc",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-records-incremental-calc.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Use incremental decimal recalculation for live workbook cell edits",
+  "targets": [
+    {
+      "name": "records",
+      "files": [
+        "apps/www/src/registry/components/editor/records-dataviz.tsx",
+        "apps/www/src/registry/components/editor/records-plugin.ts",
+        "apps/www/src/registry/components/editor/records-static.tsx",
+        "apps/www/src/registry/components/editor/records.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-records-incremental-decimal-recalculation-live-5bd3b9c9",
+      "kind": "behavior",
+      "summary": "Use incremental decimal recalculation for live workbook cell edits",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["records"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-records-incremental-calc",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

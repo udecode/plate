@@ -116,3 +116,165 @@ export function buildStoredZip(entries: readonly StoredZipEntry[]): Uint8Array {
 
   return out;
 }
+
+/** Locate the End of Central Directory (EOCD) signature scanning backwards with exact trailing length. */
+export function findEocdOffset(bytes: Uint8Array): number {
+  if (bytes.byteLength < 22) return -1;
+  const minPos = Math.max(0, bytes.byteLength - 65_557);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  for (let pos = bytes.byteLength - 22; pos >= minPos; pos -= 1) {
+    if (view.getUint32(pos, true) === ZIP_EOCD_SIG) {
+      const commentLen = view.getUint16(pos + 20, true);
+      if (pos + 22 + commentLen === bytes.byteLength) {
+        return pos;
+      }
+    }
+  }
+  return -1;
+}
+
+export type BoundedDeflateOptions = Readonly<{
+  aggregateCompressedBasis?: number;
+  entryCompressedBasis?: number;
+  maxCompressionRatio: number;
+  maxEntryBytes: number;
+  maxExpandedBytes: number;
+  minRatioCheckBytes: number;
+  totalExpandedBefore?: number;
+}>;
+
+export type BoundedDeflateResult =
+  | Readonly<{ data: Uint8Array; ok: true }>
+  | Readonly<{
+      kind:
+        | 'aggregate-ratio'
+        | 'entry-bytes'
+        | 'entry-ratio'
+        | 'expanded-bytes'
+        | 'invalid'
+        | 'unavailable';
+      message: string;
+      ok: false;
+    }>;
+
+/**
+ * Pure ES2023+DOM streaming raw-DEFLATE inflater enforcing per-entry byte,
+ * cumulative expanded byte, and compression-ratio zip-bomb guards per chunk.
+ */
+export async function inflateDeflateRawBounded(
+  compressed: Uint8Array,
+  options: BoundedDeflateOptions
+): Promise<BoundedDeflateResult> {
+  if (typeof DecompressionStream !== 'function') {
+    return {
+      kind: 'unavailable',
+      message: 'Web DecompressionStream is unavailable in this runtime.',
+      ok: false,
+    };
+  }
+
+  const SLICE_SIZE = 4096;
+  let offset = 0;
+  const sourceStream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (offset >= compressed.byteLength) {
+        controller.close();
+        return;
+      }
+      const end = Math.min(offset + SLICE_SIZE, compressed.byteLength);
+      const chunk = new Uint8Array(end - offset);
+      chunk.set(compressed.subarray(offset, end));
+      offset = end;
+      controller.enqueue(chunk);
+    },
+  });
+
+  const ds = new DecompressionStream('deflate-raw');
+  const piped = sourceStream.pipeThrough(
+    ds as unknown as ReadableWritablePair<Uint8Array, Uint8Array>
+  );
+  const reader = piped.getReader();
+
+  const chunks: Uint8Array[] = [];
+  let entryBytes = 0;
+  const totalExpandedBefore = options.totalExpandedBefore ?? 0;
+  const entryDenom = Math.max(
+    1,
+    compressed.byteLength,
+    options.entryCompressedBasis ?? 0
+  );
+  const aggregateDenom =
+    options.aggregateCompressedBasis !== undefined
+      ? Math.max(1, options.aggregateCompressedBasis)
+      : undefined;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      entryBytes += value.byteLength;
+      const totalExpanded = totalExpandedBefore + entryBytes;
+
+      if (entryBytes > options.maxEntryBytes) {
+        await reader.cancel().catch(() => {});
+        return {
+          kind: 'entry-bytes',
+          message: `ZIP entry expanded beyond maxEntryBytes (${String(options.maxEntryBytes)}).`,
+          ok: false,
+        };
+      }
+      if (totalExpanded > options.maxExpandedBytes) {
+        await reader.cancel().catch(() => {});
+        return {
+          kind: 'expanded-bytes',
+          message: `ZIP archive expanded beyond maxExpandedBytes (${String(options.maxExpandedBytes)}).`,
+          ok: false,
+        };
+      }
+      if (
+        entryBytes >= options.minRatioCheckBytes &&
+        entryBytes > entryDenom * options.maxCompressionRatio
+      ) {
+        await reader.cancel().catch(() => {});
+        return {
+          kind: 'entry-ratio',
+          message: `ZIP entry compression ratio exceeded ${String(options.maxCompressionRatio)}:1.`,
+          ok: false,
+        };
+      }
+      if (
+        aggregateDenom !== undefined &&
+        totalExpanded >= options.minRatioCheckBytes &&
+        totalExpanded > aggregateDenom * options.maxCompressionRatio
+      ) {
+        await reader.cancel().catch(() => {});
+        return {
+          kind: 'aggregate-ratio',
+          message: `Aggregate ZIP compression ratio exceeded ${String(options.maxCompressionRatio)}:1.`,
+          ok: false,
+        };
+      }
+
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return {
+      kind: 'invalid',
+      message: 'Failed to decompress DEFLATE ZIP entry.',
+      ok: false,
+    };
+  } finally {
+    reader.releaseLock();
+  }
+
+  const out = new Uint8Array(entryBytes);
+  let pos = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, pos);
+    pos += chunk.byteLength;
+  }
+  return { data: out, ok: true };
+}

@@ -23,6 +23,9 @@
   "include": ["../src/ai/automations/**/*"],
   "references": [
     {
+      "path": "./edge-cron.json"
+    },
+    {
       "path": "./edge-crypto.json"
     }
   ]
