@@ -676,8 +676,9 @@ export const steps = [
       'packages/plitejs/src/testing/sim/',
       'packages/plitejs/src/sync/wire/transport.ts',
       'packages/plitejs/src/sync/plugin.ts',
-      'packages/plitejs/src/sync/server/server.ts',
-      'packages/plitejs/src/sync/wire/multi-tab-coordinator.ts'
+      'packages/plitejs/src/sync/server/',
+      'packages/plitejs/src/sync/wire/multi-tab-coordinator.ts',
+      'packages/plitejs/src/sync/wire/multi-tab-leader-engine.ts'
     ),
     key: [],
   },
@@ -693,7 +694,10 @@ export const steps = [
     affected: runsScript(
       'packages/plitejs/scripts/causal-e2ee-invariants.ts',
       'packages/plitejs/src/sync/local/ratchet-tree.ts',
-      'packages/plitejs/src/sync/local/crypto.ts'
+      'packages/plitejs/src/sync/local/ratchet-tree-dag.ts',
+      'packages/plitejs/src/sync/local/crypto.ts',
+      'packages/plitejs/src/sync/local/crypto-epochs.ts',
+      'packages/plitejs/src/sync/local/crypto-envelopes.ts'
     ),
     key: [],
   },
@@ -775,6 +779,7 @@ export const steps = [
       'packages/plitejs/src/core/view-presentation.ts',
       'packages/plitejs/src/core/view-state.ts',
       'packages/plitejs/src/sync/client/writer.ts',
+      'packages/plitejs/src/sync/client/writer-helpers.ts',
       'packages/plitejs/src/sync/client/client.ts',
       'packages/plitejs/src/sync/local/plugin.ts'
     ),

@@ -36,6 +36,7 @@ import {
   type SyncWireRecordSelection,
   type SyncWireSelection,
 } from '../wire/presence';
+import { createPeerDomainStore } from './peer-domain-store';
 
 const MAX_ENTRY_RING = 64;
 
@@ -561,87 +562,78 @@ const pointerOfRaw = (
  * document, while keeping spatial pointer subscriptions isolated and O(1) per
  * peer move.
  */
+
 export const createPresenceTracker = () => {
   const rawPeers = new Map<string, TrackedRawPeer>();
   const projected = new Map<string, SyncRemoteCursor>();
-  const projectedPointers = new Map<string, SyncRemotePointer>();
-  const projectedViewports = new Map<string, SyncRemoteViewport>();
-  const projectedReservations = new Map<string, SyncRemoteReservation>();
-  const projectedRecordSelections = new Map<
-    string,
-    SyncRemoteRecordSelection
-  >();
   const ring: RingEntry[] = [];
   let confirmedVersion: number | null = null;
   let cachedIds: readonly string[] = EMPTY_IDS;
   let cachedCursors: readonly SyncRemoteCursor[] = EMPTY_CURSORS;
-  let cachedPointerIds: readonly string[] | null = EMPTY_IDS;
-  let cachedPointers: readonly SyncRemotePointer[] | null = EMPTY_POINTERS;
-  const surfacePeers = new Map<string, Set<string>>();
-  const surfacePointerIdsCache = new Map<string, readonly string[]>();
-  const surfacePointersCache = new Map<string, readonly SyncRemotePointer[]>();
 
-  let cachedViewportIds: readonly string[] | null = EMPTY_IDS;
-  let cachedViewports: readonly SyncRemoteViewport[] | null = EMPTY_VIEWPORTS;
-  const viewportSurfacePeers = new Map<string, Set<string>>();
-  const viewportSurfaceIdsCache = new Map<string, readonly string[]>();
-  const viewportSurfaceValuesCache = new Map<
-    string,
-    readonly SyncRemoteViewport[]
-  >();
+  const pointers = createPeerDomainStore<
+    SyncPresencePeerState,
+    SyncRemotePointer
+  >({
+    emptyValues: EMPTY_POINTERS,
+    equal: sameRemotePointer,
+    extract: pointerOfRaw,
+    surfaceOf: (entry) => entry.pointer.surface,
+  });
 
-  const spotlightPeers = new Set<string>();
-  const spotlightSurfacePeers = new Map<string, Set<string>>();
-  let cachedSpotlightIds: readonly string[] | null = EMPTY_IDS;
-  const spotlightSurfaceIdsCache = new Map<string, readonly string[]>();
+  const viewports = createPeerDomainStore<
+    SyncPresencePeerState,
+    SyncRemoteViewport
+  >({
+    emptyValues: EMPTY_VIEWPORTS,
+    equal: sameRemoteViewport,
+    extract: viewportOfRaw,
+    surfaceOf: (entry) => entry.viewport.surface,
+  });
+
+  const spotlights = createPeerDomainStore<
+    SyncPresencePeerState,
+    SyncRemoteViewport
+  >({
+    emptyValues: EMPTY_VIEWPORTS,
+    equal: (left, right) =>
+      (left === undefined) === (right === undefined) &&
+      left?.viewport.surface === right?.viewport.surface,
+    extract: (raw) => {
+      const vp = viewportOfRaw(raw);
+
+      return vp?.viewport.spotlight === true ? vp : undefined;
+    },
+    surfaceOf: (entry) => entry.viewport.surface,
+  });
+
+  const reservations = createPeerDomainStore<
+    SyncPresencePeerState,
+    SyncRemoteReservation
+  >({
+    emptyValues: EMPTY_RESERVATIONS,
+    equal: sameRemoteReservation,
+    extract: reservationOfRaw,
+  });
+
+  const recordSelections = createPeerDomainStore<
+    SyncPresencePeerState,
+    SyncRemoteRecordSelection
+  >({
+    emptyValues: EMPTY_RECORD_SELECTIONS,
+    equal: sameRemoteRecordSelection,
+    extract: recordSelectionOfRaw,
+  });
 
   const followTargetByPeer = new Map<string, string>();
   const followersByTarget = new Map<string, Set<string>>();
   const followerIdsCache = new Map<string, readonly string[]>();
 
-  let cachedReservationIds: readonly string[] | null = EMPTY_IDS;
-  let cachedReservations: readonly SyncRemoteReservation[] | null =
-    EMPTY_RESERVATIONS;
-  let cachedRecordSelectionIds: readonly string[] | null = EMPTY_IDS;
-  let cachedRecordSelections: readonly SyncRemoteRecordSelection[] | null =
-    EMPTY_RECORD_SELECTIONS;
-
   const anyListeners = new Set<() => void>();
   const idListeners = new Set<() => void>();
   const peerListeners = new Map<string, Set<() => void>>();
   const selectionListeners = new Map<string, Set<() => void>>();
-
-  const anyPointerListeners = new Set<() => void>();
-  const surfaceAnyPointerListeners = new Map<string, Set<() => void>>();
-  const pointerIdListeners = new Set<() => void>();
-  const surfacePointerIdListeners = new Map<string, Set<() => void>>();
-  const peerPointerListeners = new Map<string, Set<() => void>>();
-  const peerSurfacePointerListeners = new Map<
-    string,
-    Map<string, Set<() => void>>
-  >();
-
-  const anyViewportListeners = new Set<() => void>();
-  const surfaceAnyViewportListeners = new Map<string, Set<() => void>>();
-  const viewportIdListeners = new Set<() => void>();
-  const surfaceViewportIdListeners = new Map<string, Set<() => void>>();
-  const peerViewportListeners = new Map<string, Set<() => void>>();
-  const peerSurfaceViewportListeners = new Map<
-    string,
-    Map<string, Set<() => void>>
-  >();
-
-  const spotlightIdListeners = new Set<() => void>();
-  const surfaceSpotlightIdListeners = new Map<string, Set<() => void>>();
   const followerIdListeners = new Map<string, Set<() => void>>();
-
-  const anyReservationListeners = new Set<() => void>();
-  const reservationIdListeners = new Set<() => void>();
-  const peerReservationListeners = new Map<string, Set<() => void>>();
-
-  const anyRecordSelectionListeners = new Set<() => void>();
-  const recordSelectionIdListeners = new Set<() => void>();
-  const peerRecordSelectionListeners = new Map<string, Set<() => void>>();
 
   const fireSet = (set: ReadonlySet<() => void> | undefined) => {
     if (!set || set.size === 0) return;
@@ -675,448 +667,6 @@ export const createPresenceTracker = () => {
     if (idsChanged || changedPeers.size > 0) fireSet(anyListeners);
   };
 
-  const addSurfacePeer = (surface: string, peerId: string) => {
-    let set = surfacePeers.get(surface);
-
-    if (!set) {
-      set = new Set();
-      surfacePeers.set(surface, set);
-    }
-    set.add(peerId);
-  };
-
-  const removeSurfacePeer = (surface: string, peerId: string) => {
-    const set = surfacePeers.get(surface);
-
-    if (!set) return;
-    set.delete(peerId);
-    if (set.size === 0) {
-      surfacePeers.delete(surface);
-      surfacePointerIdsCache.delete(surface);
-      surfacePointersCache.delete(surface);
-    }
-  };
-
-  const getAllPointerIds = (): readonly string[] => {
-    if (cachedPointerIds !== null) return cachedPointerIds;
-    if (projectedPointers.size === 0) {
-      cachedPointerIds = EMPTY_IDS;
-
-      return cachedPointerIds;
-    }
-
-    const nextIds = [...projectedPointers.keys()].sort((a, b) =>
-      a.localeCompare(b)
-    );
-
-    cachedPointerIds = Object.freeze(nextIds);
-
-    return cachedPointerIds;
-  };
-
-  const getSurfacePointerIds = (surface: string): readonly string[] => {
-    const cached = surfacePointerIdsCache.get(surface);
-
-    if (cached !== undefined) return cached;
-
-    const peers = surfacePeers.get(surface);
-
-    if (!peers || peers.size === 0) return EMPTY_IDS;
-
-    const ids = Object.freeze([...peers].sort((a, b) => a.localeCompare(b)));
-
-    surfacePointerIdsCache.set(surface, ids);
-
-    return ids;
-  };
-
-  const getAllPointers = (): readonly SyncRemotePointer[] => {
-    if (cachedPointers !== null) return cachedPointers;
-
-    const ids = getAllPointerIds();
-
-    if (ids.length === 0) {
-      cachedPointers = EMPTY_POINTERS;
-
-      return cachedPointers;
-    }
-
-    const items: SyncRemotePointer[] = [];
-
-    for (const peer of ids) {
-      const entry = projectedPointers.get(peer);
-
-      if (entry) items.push(entry);
-    }
-    cachedPointers = items.length === 0 ? EMPTY_POINTERS : Object.freeze(items);
-
-    return cachedPointers;
-  };
-
-  const getSurfacePointers = (
-    surface: string
-  ): readonly SyncRemotePointer[] => {
-    const cached = surfacePointersCache.get(surface);
-
-    if (cached !== undefined) return cached;
-
-    const ids = getSurfacePointerIds(surface);
-
-    if (ids.length === 0) return EMPTY_POINTERS;
-
-    const items: SyncRemotePointer[] = [];
-
-    for (const peer of ids) {
-      const entry = projectedPointers.get(peer);
-
-      if (entry && entry.pointer.surface === surface) {
-        items.push(entry);
-      }
-    }
-    if (items.length === 0) return EMPTY_POINTERS;
-
-    const frozen = Object.freeze(items);
-
-    surfacePointersCache.set(surface, frozen);
-
-    return frozen;
-  };
-
-  const notifyPointers = (
-    changedPeers: ReadonlyMap<
-      string,
-      Readonly<{
-        nextSurface: string | undefined;
-        prevSurface: string | undefined;
-      }>
-    >,
-    allIdsChanged: boolean,
-    changedIdSurfaces: ReadonlySet<string>,
-    changedValueSurfaces: ReadonlySet<string>
-  ) => {
-    if (allIdsChanged) {
-      cachedPointerIds = projectedPointers.size === 0 ? EMPTY_IDS : null;
-    }
-    if (allIdsChanged || changedPeers.size > 0) {
-      cachedPointers = projectedPointers.size === 0 ? EMPTY_POINTERS : null;
-    }
-    for (const surface of changedIdSurfaces) {
-      surfacePointerIdsCache.delete(surface);
-      surfacePointersCache.delete(surface);
-    }
-    for (const surface of changedValueSurfaces) {
-      surfacePointersCache.delete(surface);
-    }
-
-    if (allIdsChanged) fireSet(pointerIdListeners);
-    for (const surface of changedIdSurfaces) {
-      fireSet(surfacePointerIdListeners.get(surface));
-    }
-    for (const [peer, { nextSurface, prevSurface }] of changedPeers) {
-      fireSet(peerPointerListeners.get(peer));
-      const bySurface = peerSurfacePointerListeners.get(peer);
-
-      if (bySurface) {
-        if (prevSurface !== undefined) fireSet(bySurface.get(prevSurface));
-        if (nextSurface !== undefined && nextSurface !== prevSurface) {
-          fireSet(bySurface.get(nextSurface));
-        }
-      }
-    }
-    if (allIdsChanged || changedPeers.size > 0) {
-      fireSet(anyPointerListeners);
-    }
-    for (const surface of changedValueSurfaces) {
-      fireSet(surfaceAnyPointerListeners.get(surface));
-    }
-  };
-
-  const syncAllPointers = () => {
-    const changedPeers = new Map<
-      string,
-      Readonly<{
-        nextSurface: string | undefined;
-        prevSurface: string | undefined;
-      }>
-    >();
-    let allIdsChanged = false;
-    const changedIdSurfaces = new Set<string>();
-    const changedValueSurfaces = new Set<string>();
-
-    for (const [peerId, prev] of [...projectedPointers]) {
-      const raw = rawPeers.get(peerId);
-
-      if (!raw || raw.pointer === undefined) {
-        projectedPointers.delete(peerId);
-        allIdsChanged = true;
-        const prevSurface = prev.pointer.surface;
-
-        if (prevSurface !== undefined) removeSurfacePeer(prevSurface, peerId);
-        changedPeers.set(peerId, { nextSurface: undefined, prevSurface });
-        if (prevSurface !== undefined) {
-          changedIdSurfaces.add(prevSurface);
-          changedValueSurfaces.add(prevSurface);
-        }
-      }
-    }
-
-    for (const [peerId, raw] of rawPeers) {
-      const next = pointerOfRaw(raw);
-
-      if (!next) continue;
-      const prev = projectedPointers.get(peerId);
-
-      if (!prev) {
-        projectedPointers.set(peerId, next);
-        allIdsChanged = true;
-        const nextSurface = next.pointer.surface;
-
-        if (nextSurface !== undefined) addSurfacePeer(nextSurface, peerId);
-        changedPeers.set(peerId, { nextSurface, prevSurface: undefined });
-        if (nextSurface !== undefined) {
-          changedIdSurfaces.add(nextSurface);
-          changedValueSurfaces.add(nextSurface);
-        }
-        continue;
-      }
-      if (!sameRemotePointer(prev, next)) {
-        const prevSurface = prev.pointer.surface;
-        const nextSurface = next.pointer.surface;
-
-        projectedPointers.set(peerId, next);
-        changedPeers.set(peerId, { nextSurface, prevSurface });
-        if (prevSurface !== nextSurface) {
-          if (prevSurface !== undefined) {
-            removeSurfacePeer(prevSurface, peerId);
-            changedIdSurfaces.add(prevSurface);
-          }
-          if (nextSurface !== undefined) {
-            addSurfacePeer(nextSurface, peerId);
-            changedIdSurfaces.add(nextSurface);
-          }
-        }
-        if (prevSurface !== undefined) changedValueSurfaces.add(prevSurface);
-        if (nextSurface !== undefined) changedValueSurfaces.add(nextSurface);
-      }
-    }
-
-    if (allIdsChanged || changedPeers.size > 0) {
-      notifyPointers(
-        changedPeers,
-        allIdsChanged,
-        changedIdSurfaces,
-        changedValueSurfaces
-      );
-    }
-  };
-
-  const syncSinglePeerPointer = (
-    peerId: string,
-    raw: SyncPresencePeerState | undefined
-  ) => {
-    const prev = projectedPointers.get(peerId);
-    const next = raw ? pointerOfRaw(raw) : undefined;
-
-    if (sameRemotePointer(prev, next)) return;
-
-    const prevSurface = prev?.pointer.surface;
-    const nextSurface = next?.pointer.surface;
-    const allIdsChanged = (prev === undefined) !== (next === undefined);
-    const changedIdSurfaces = new Set<string>();
-    const changedValueSurfaces = new Set<string>();
-
-    if (next === undefined) {
-      projectedPointers.delete(peerId);
-      if (prevSurface !== undefined) removeSurfacePeer(prevSurface, peerId);
-    } else {
-      projectedPointers.set(peerId, next);
-      if (prevSurface !== nextSurface) {
-        if (prevSurface !== undefined) removeSurfacePeer(prevSurface, peerId);
-        if (nextSurface !== undefined) addSurfacePeer(nextSurface, peerId);
-      }
-    }
-
-    if (allIdsChanged || prevSurface !== nextSurface) {
-      if (prevSurface !== undefined) changedIdSurfaces.add(prevSurface);
-      if (nextSurface !== undefined) changedIdSurfaces.add(nextSurface);
-    }
-    if (prevSurface !== undefined) changedValueSurfaces.add(prevSurface);
-    if (nextSurface !== undefined) changedValueSurfaces.add(nextSurface);
-
-    const changedPeers = new Map<
-      string,
-      Readonly<{
-        nextSurface: string | undefined;
-        prevSurface: string | undefined;
-      }>
-    >([[peerId, { nextSurface, prevSurface }]]);
-
-    notifyPointers(
-      changedPeers,
-      allIdsChanged,
-      changedIdSurfaces,
-      changedValueSurfaces
-    );
-  };
-
-  const addViewportSurfacePeer = (surface: string, peerId: string) => {
-    let set = viewportSurfacePeers.get(surface);
-
-    if (!set) {
-      set = new Set();
-      viewportSurfacePeers.set(surface, set);
-    }
-    set.add(peerId);
-  };
-
-  const removeViewportSurfacePeer = (surface: string, peerId: string) => {
-    const set = viewportSurfacePeers.get(surface);
-
-    if (!set) return;
-    set.delete(peerId);
-    if (set.size === 0) {
-      viewportSurfacePeers.delete(surface);
-      viewportSurfaceIdsCache.delete(surface);
-      viewportSurfaceValuesCache.delete(surface);
-    }
-  };
-
-  const addSpotlightSurfacePeer = (surface: string, peerId: string) => {
-    let set = spotlightSurfacePeers.get(surface);
-
-    if (!set) {
-      set = new Set();
-      spotlightSurfacePeers.set(surface, set);
-    }
-    set.add(peerId);
-  };
-
-  const removeSpotlightSurfacePeer = (surface: string, peerId: string) => {
-    const set = spotlightSurfacePeers.get(surface);
-
-    if (!set) return;
-    set.delete(peerId);
-    if (set.size === 0) {
-      spotlightSurfacePeers.delete(surface);
-      spotlightSurfaceIdsCache.delete(surface);
-    }
-  };
-
-  const getAllViewportIds = (): readonly string[] => {
-    if (cachedViewportIds !== null) return cachedViewportIds;
-    if (projectedViewports.size === 0) {
-      cachedViewportIds = EMPTY_IDS;
-
-      return cachedViewportIds;
-    }
-
-    cachedViewportIds = Object.freeze(
-      [...projectedViewports.keys()].sort((a, b) => a.localeCompare(b))
-    );
-
-    return cachedViewportIds;
-  };
-
-  const getSurfaceViewportIds = (surface: string): readonly string[] => {
-    const cached = viewportSurfaceIdsCache.get(surface);
-
-    if (cached !== undefined) return cached;
-
-    const peers = viewportSurfacePeers.get(surface);
-
-    if (!peers || peers.size === 0) return EMPTY_IDS;
-
-    const ids = Object.freeze([...peers].sort((a, b) => a.localeCompare(b)));
-
-    viewportSurfaceIdsCache.set(surface, ids);
-
-    return ids;
-  };
-
-  const getAllViewports = (): readonly SyncRemoteViewport[] => {
-    if (cachedViewports !== null) return cachedViewports;
-
-    const ids = getAllViewportIds();
-
-    if (ids.length === 0) {
-      cachedViewports = EMPTY_VIEWPORTS;
-
-      return cachedViewports;
-    }
-
-    const items: SyncRemoteViewport[] = [];
-
-    for (const peer of ids) {
-      const entry = projectedViewports.get(peer);
-
-      if (entry) items.push(entry);
-    }
-    cachedViewports =
-      items.length === 0 ? EMPTY_VIEWPORTS : Object.freeze(items);
-
-    return cachedViewports;
-  };
-
-  const getSurfaceViewports = (
-    surface: string
-  ): readonly SyncRemoteViewport[] => {
-    const cached = viewportSurfaceValuesCache.get(surface);
-
-    if (cached !== undefined) return cached;
-
-    const ids = getSurfaceViewportIds(surface);
-
-    if (ids.length === 0) return EMPTY_VIEWPORTS;
-
-    const items: SyncRemoteViewport[] = [];
-
-    for (const peer of ids) {
-      const entry = projectedViewports.get(peer);
-
-      if (entry && entry.viewport.surface === surface) {
-        items.push(entry);
-      }
-    }
-    if (items.length === 0) return EMPTY_VIEWPORTS;
-
-    const frozen = Object.freeze(items);
-
-    viewportSurfaceValuesCache.set(surface, frozen);
-
-    return frozen;
-  };
-
-  const getAllSpotlightIds = (): readonly string[] => {
-    if (cachedSpotlightIds !== null) return cachedSpotlightIds;
-    if (spotlightPeers.size === 0) {
-      cachedSpotlightIds = EMPTY_IDS;
-
-      return cachedSpotlightIds;
-    }
-
-    cachedSpotlightIds = Object.freeze(
-      [...spotlightPeers].sort((a, b) => a.localeCompare(b))
-    );
-
-    return cachedSpotlightIds;
-  };
-
-  const getSurfaceSpotlightIds = (surface: string): readonly string[] => {
-    const cached = spotlightSurfaceIdsCache.get(surface);
-
-    if (cached !== undefined) return cached;
-
-    const peers = spotlightSurfacePeers.get(surface);
-
-    if (!peers || peers.size === 0) return EMPTY_IDS;
-
-    const ids = Object.freeze([...peers].sort((a, b) => a.localeCompare(b)));
-
-    spotlightSurfaceIdsCache.set(surface, ids);
-
-    return ids;
-  };
-
   const getFollowerIds = (targetPeer: string): readonly string[] => {
     const cached = followerIdsCache.get(targetPeer);
 
@@ -1131,349 +681,6 @@ export const createPresenceTracker = () => {
     followerIdsCache.set(targetPeer, ids);
 
     return ids;
-  };
-
-  const getAllRecordSelectionIds = (): readonly string[] => {
-    if (cachedRecordSelectionIds !== null) return cachedRecordSelectionIds;
-    if (projectedRecordSelections.size === 0) {
-      cachedRecordSelectionIds = EMPTY_IDS;
-
-      return cachedRecordSelectionIds;
-    }
-
-    cachedRecordSelectionIds = Object.freeze(
-      [...projectedRecordSelections.keys()].sort((a, b) => a.localeCompare(b))
-    );
-
-    return cachedRecordSelectionIds;
-  };
-
-  const getAllRecordSelections = (): readonly SyncRemoteRecordSelection[] => {
-    if (cachedRecordSelections !== null) return cachedRecordSelections;
-
-    const ids = getAllRecordSelectionIds();
-
-    if (ids.length === 0) {
-      cachedRecordSelections = EMPTY_RECORD_SELECTIONS;
-
-      return cachedRecordSelections;
-    }
-
-    const items: SyncRemoteRecordSelection[] = [];
-
-    for (const peer of ids) {
-      const entry = projectedRecordSelections.get(peer);
-
-      if (entry) items.push(entry);
-    }
-    cachedRecordSelections =
-      items.length === 0 ? EMPTY_RECORD_SELECTIONS : Object.freeze(items);
-
-    return cachedRecordSelections;
-  };
-
-  const getAllReservationIds = (): readonly string[] => {
-    if (cachedReservationIds !== null) return cachedReservationIds;
-    if (projectedReservations.size === 0) {
-      cachedReservationIds = EMPTY_IDS;
-
-      return cachedReservationIds;
-    }
-
-    cachedReservationIds = Object.freeze(
-      [...projectedReservations.keys()].sort((a, b) => a.localeCompare(b))
-    );
-
-    return cachedReservationIds;
-  };
-
-  const getAllReservations = (): readonly SyncRemoteReservation[] => {
-    if (cachedReservations !== null) return cachedReservations;
-
-    const ids = getAllReservationIds();
-
-    if (ids.length === 0) {
-      cachedReservations = EMPTY_RESERVATIONS;
-
-      return cachedReservations;
-    }
-
-    const items: SyncRemoteReservation[] = [];
-
-    for (const peer of ids) {
-      const entry = projectedReservations.get(peer);
-
-      if (entry) items.push(entry);
-    }
-    cachedReservations =
-      items.length === 0 ? EMPTY_RESERVATIONS : Object.freeze(items);
-
-    return cachedReservations;
-  };
-
-  const notifyViewports = (
-    changedPeers: ReadonlyMap<
-      string,
-      Readonly<{
-        nextSurface: string | undefined;
-        prevSurface: string | undefined;
-      }>
-    >,
-    allIdsChanged: boolean,
-    changedIdSurfaces: ReadonlySet<string>,
-    changedValueSurfaces: ReadonlySet<string>,
-    allSpotlightsChanged: boolean,
-    changedSpotlightSurfaces: ReadonlySet<string>
-  ) => {
-    if (allIdsChanged) {
-      cachedViewportIds = projectedViewports.size === 0 ? EMPTY_IDS : null;
-    }
-    if (allIdsChanged || changedPeers.size > 0) {
-      cachedViewports = projectedViewports.size === 0 ? EMPTY_VIEWPORTS : null;
-    }
-    for (const surface of changedIdSurfaces) {
-      viewportSurfaceIdsCache.delete(surface);
-      viewportSurfaceValuesCache.delete(surface);
-    }
-    for (const surface of changedValueSurfaces) {
-      viewportSurfaceValuesCache.delete(surface);
-    }
-    if (allSpotlightsChanged) {
-      cachedSpotlightIds = spotlightPeers.size === 0 ? EMPTY_IDS : null;
-    }
-    for (const surface of changedSpotlightSurfaces) {
-      spotlightSurfaceIdsCache.delete(surface);
-    }
-
-    if (allIdsChanged) fireSet(viewportIdListeners);
-    for (const surface of changedIdSurfaces) {
-      fireSet(surfaceViewportIdListeners.get(surface));
-    }
-    for (const [peerId, { nextSurface, prevSurface }] of changedPeers) {
-      fireSet(peerViewportListeners.get(peerId));
-      const bySurface = peerSurfaceViewportListeners.get(peerId);
-
-      if (bySurface) {
-        if (prevSurface !== undefined) fireSet(bySurface.get(prevSurface));
-        if (nextSurface !== undefined && nextSurface !== prevSurface) {
-          fireSet(bySurface.get(nextSurface));
-        }
-      }
-    }
-    if (allIdsChanged || changedPeers.size > 0) fireSet(anyViewportListeners);
-    for (const surface of changedValueSurfaces) {
-      fireSet(surfaceAnyViewportListeners.get(surface));
-    }
-    if (allSpotlightsChanged) fireSet(spotlightIdListeners);
-    for (const surface of changedSpotlightSurfaces) {
-      fireSet(surfaceSpotlightIdListeners.get(surface));
-    }
-  };
-
-  const syncSinglePeerViewport = (
-    peerId: string,
-    raw: SyncPresencePeerState | undefined
-  ) => {
-    const prev = projectedViewports.get(peerId);
-    const next = raw ? viewportOfRaw(raw) : undefined;
-
-    if (sameRemoteViewport(prev, next)) return;
-
-    const prevSurface = prev?.viewport.surface;
-    const nextSurface = next?.viewport.surface;
-    const prevSpot = prev?.viewport.spotlight === true;
-    const nextSpot = next?.viewport.spotlight === true;
-    const allIdsChanged = (prev === undefined) !== (next === undefined);
-    const changedIdSurfaces = new Set<string>();
-    const changedValueSurfaces = new Set<string>();
-    let allSpotlightsChanged = false;
-    const changedSpotlightSurfaces = new Set<string>();
-
-    if (next === undefined) {
-      projectedViewports.delete(peerId);
-      if (prevSurface !== undefined) {
-        removeViewportSurfacePeer(prevSurface, peerId);
-      }
-    } else {
-      projectedViewports.set(peerId, next);
-      if (prevSurface !== nextSurface) {
-        if (prevSurface !== undefined) {
-          removeViewportSurfacePeer(prevSurface, peerId);
-        }
-        if (nextSurface !== undefined) {
-          addViewportSurfacePeer(nextSurface, peerId);
-        }
-      }
-    }
-
-    if (prevSpot !== nextSpot || prevSurface !== nextSurface) {
-      if (prevSpot && !nextSpot) {
-        spotlightPeers.delete(peerId);
-        allSpotlightsChanged = true;
-        if (prevSurface !== undefined) {
-          removeSpotlightSurfacePeer(prevSurface, peerId);
-          changedSpotlightSurfaces.add(prevSurface);
-        }
-      } else if (!prevSpot && nextSpot) {
-        spotlightPeers.add(peerId);
-        allSpotlightsChanged = true;
-        if (nextSurface !== undefined) {
-          addSpotlightSurfacePeer(nextSurface, peerId);
-          changedSpotlightSurfaces.add(nextSurface);
-        }
-      } else if (prevSpot && nextSpot && prevSurface !== nextSurface) {
-        if (prevSurface !== undefined) {
-          removeSpotlightSurfacePeer(prevSurface, peerId);
-          changedSpotlightSurfaces.add(prevSurface);
-        }
-        if (nextSurface !== undefined) {
-          addSpotlightSurfacePeer(nextSurface, peerId);
-          changedSpotlightSurfaces.add(nextSurface);
-        }
-      }
-    }
-
-    if (allIdsChanged || prevSurface !== nextSurface) {
-      if (prevSurface !== undefined) changedIdSurfaces.add(prevSurface);
-      if (nextSurface !== undefined) changedIdSurfaces.add(nextSurface);
-    }
-    if (prevSurface !== undefined) changedValueSurfaces.add(prevSurface);
-    if (nextSurface !== undefined) changedValueSurfaces.add(nextSurface);
-
-    const changedPeers = new Map<
-      string,
-      Readonly<{
-        nextSurface: string | undefined;
-        prevSurface: string | undefined;
-      }>
-    >([[peerId, { nextSurface, prevSurface }]]);
-
-    notifyViewports(
-      changedPeers,
-      allIdsChanged,
-      changedIdSurfaces,
-      changedValueSurfaces,
-      allSpotlightsChanged,
-      changedSpotlightSurfaces
-    );
-  };
-
-  const syncAllViewports = () => {
-    const changedPeers = new Map<
-      string,
-      Readonly<{
-        nextSurface: string | undefined;
-        prevSurface: string | undefined;
-      }>
-    >();
-    const changedIdSurfaces = new Set<string>();
-    const changedValueSurfaces = new Set<string>();
-    const changedSpotlightSurfaces = new Set<string>();
-    let allIdsChanged = false;
-    let allSpotlightsChanged = false;
-
-    for (const [peerId, prev] of [...projectedViewports]) {
-      const raw = rawPeers.get(peerId);
-      const next = raw ? viewportOfRaw(raw) : undefined;
-
-      if (next === undefined) {
-        const prevSurface = prev.viewport.surface;
-
-        projectedViewports.delete(peerId);
-        allIdsChanged = true;
-        if (prevSurface !== undefined) {
-          removeViewportSurfacePeer(prevSurface, peerId);
-          changedIdSurfaces.add(prevSurface);
-          changedValueSurfaces.add(prevSurface);
-        }
-        if (prev.viewport.spotlight === true) {
-          spotlightPeers.delete(peerId);
-          allSpotlightsChanged = true;
-          if (prevSurface !== undefined) {
-            removeSpotlightSurfacePeer(prevSurface, peerId);
-            changedSpotlightSurfaces.add(prevSurface);
-          }
-        }
-        changedPeers.set(peerId, { nextSurface: undefined, prevSurface });
-      }
-    }
-
-    for (const [peerId, raw] of rawPeers) {
-      const prev = projectedViewports.get(peerId);
-      const next = viewportOfRaw(raw);
-
-      if (sameRemoteViewport(prev, next)) continue;
-
-      const prevSurface = prev?.viewport.surface;
-      const nextSurface = next?.viewport.surface;
-      const prevSpot = prev?.viewport.spotlight === true;
-      const nextSpot = next?.viewport.spotlight === true;
-
-      if ((prev === undefined) !== (next === undefined)) allIdsChanged = true;
-      if (next !== undefined) {
-        projectedViewports.set(peerId, next);
-        if (prevSurface !== nextSurface) {
-          if (prevSurface !== undefined) {
-            removeViewportSurfacePeer(prevSurface, peerId);
-          }
-          if (nextSurface !== undefined) {
-            addViewportSurfacePeer(nextSurface, peerId);
-          }
-        }
-      }
-      if (prevSpot !== nextSpot || prevSurface !== nextSurface) {
-        if (prevSpot && !nextSpot) {
-          spotlightPeers.delete(peerId);
-          allSpotlightsChanged = true;
-          if (prevSurface !== undefined) {
-            removeSpotlightSurfacePeer(prevSurface, peerId);
-            changedSpotlightSurfaces.add(prevSurface);
-          }
-        } else if (!prevSpot && nextSpot) {
-          spotlightPeers.add(peerId);
-          allSpotlightsChanged = true;
-          if (nextSurface !== undefined) {
-            addSpotlightSurfacePeer(nextSurface, peerId);
-            changedSpotlightSurfaces.add(nextSurface);
-          }
-        } else if (prevSpot && nextSpot && prevSurface !== nextSurface) {
-          if (prevSurface !== undefined) {
-            removeSpotlightSurfacePeer(prevSurface, peerId);
-            changedSpotlightSurfaces.add(prevSurface);
-          }
-          if (nextSurface !== undefined) {
-            addSpotlightSurfacePeer(nextSurface, peerId);
-            changedSpotlightSurfaces.add(nextSurface);
-          }
-        }
-      }
-      if (
-        (prev === undefined) !== (next === undefined) ||
-        prevSurface !== nextSurface
-      ) {
-        if (prevSurface !== undefined) changedIdSurfaces.add(prevSurface);
-        if (nextSurface !== undefined) changedIdSurfaces.add(nextSurface);
-      }
-      if (prevSurface !== undefined) changedValueSurfaces.add(prevSurface);
-      if (nextSurface !== undefined) changedValueSurfaces.add(nextSurface);
-      changedPeers.set(peerId, { nextSurface, prevSurface });
-    }
-
-    if (
-      allIdsChanged ||
-      changedPeers.size > 0 ||
-      allSpotlightsChanged ||
-      changedSpotlightSurfaces.size > 0
-    ) {
-      notifyViewports(
-        changedPeers,
-        allIdsChanged,
-        changedIdSurfaces,
-        changedValueSurfaces,
-        allSpotlightsChanged,
-        changedSpotlightSurfaces
-      );
-    }
   };
 
   const syncSinglePeerFollow = (
@@ -1572,144 +779,40 @@ export const createPresenceTracker = () => {
     }
   };
 
-  const notifyReservations = (
-    changedPeers: ReadonlySet<string>,
-    idsChanged: boolean
-  ) => {
-    if (idsChanged) {
-      cachedReservationIds =
-        projectedReservations.size === 0 ? EMPTY_IDS : null;
-    }
-    if (idsChanged || changedPeers.size > 0) {
-      cachedReservations =
-        projectedReservations.size === 0 ? EMPTY_RESERVATIONS : null;
-    }
-    if (idsChanged) fireSet(reservationIdListeners);
-    for (const peerId of changedPeers) {
-      fireSet(peerReservationListeners.get(peerId));
-    }
-    if (idsChanged || changedPeers.size > 0) fireSet(anyReservationListeners);
-  };
-
-  const syncSinglePeerReservation = (
+  const syncSinglePeerDomains = (
     peerId: string,
     raw: SyncPresencePeerState | undefined
   ) => {
-    const prev = projectedReservations.get(peerId);
-    const next = raw ? reservationOfRaw(raw) : undefined;
+    const notifyPointers = pointers.prepareSyncPeer(peerId, raw);
+    const notifyViewports = viewports.prepareSyncPeer(peerId, raw);
+    const notifySpotlights = spotlights.prepareSyncPeer(peerId, raw);
+    const notifyReservations = reservations.prepareSyncPeer(peerId, raw);
+    const notifyRecordSelections = recordSelections.prepareSyncPeer(
+      peerId,
+      raw
+    );
 
-    if (sameRemoteReservation(prev, next)) return;
-
-    const idsChanged = (prev === undefined) !== (next === undefined);
-
-    if (next === undefined) {
-      projectedReservations.delete(peerId);
-    } else {
-      projectedReservations.set(peerId, next);
-    }
-    notifyReservations(new Set([peerId]), idsChanged);
+    notifyPointers?.();
+    notifyViewports?.();
+    notifySpotlights?.();
+    syncSinglePeerFollow(peerId, raw);
+    notifyReservations?.();
+    notifyRecordSelections?.();
   };
 
-  const syncAllReservations = () => {
-    const changedPeers = new Set<string>();
-    let idsChanged = false;
+  const syncAllDomains = () => {
+    const notifyPointers = pointers.prepareSyncAll(rawPeers);
+    const notifyViewports = viewports.prepareSyncAll(rawPeers);
+    const notifySpotlights = spotlights.prepareSyncAll(rawPeers);
+    const notifyReservations = reservations.prepareSyncAll(rawPeers);
+    const notifyRecordSelections = recordSelections.prepareSyncAll(rawPeers);
 
-    for (const peerId of [...projectedReservations.keys()]) {
-      const raw = rawPeers.get(peerId);
-
-      if (!raw || raw.reservation === undefined) {
-        projectedReservations.delete(peerId);
-        changedPeers.add(peerId);
-        idsChanged = true;
-      }
-    }
-
-    for (const [peerId, raw] of rawPeers) {
-      const prev = projectedReservations.get(peerId);
-      const next = reservationOfRaw(raw);
-
-      if (sameRemoteReservation(prev, next)) continue;
-      if ((prev === undefined) !== (next === undefined)) idsChanged = true;
-      if (next !== undefined) {
-        projectedReservations.set(peerId, next);
-      }
-      changedPeers.add(peerId);
-    }
-
-    if (idsChanged || changedPeers.size > 0) {
-      notifyReservations(changedPeers, idsChanged);
-    }
-  };
-
-  const notifyRecordSelections = (
-    changedPeers: ReadonlySet<string>,
-    idsChanged: boolean
-  ) => {
-    if (idsChanged) {
-      cachedRecordSelectionIds =
-        projectedRecordSelections.size === 0 ? EMPTY_IDS : null;
-    }
-    if (idsChanged || changedPeers.size > 0) {
-      cachedRecordSelections =
-        projectedRecordSelections.size === 0 ? EMPTY_RECORD_SELECTIONS : null;
-    }
-    if (idsChanged) fireSet(recordSelectionIdListeners);
-    for (const peerId of changedPeers) {
-      fireSet(peerRecordSelectionListeners.get(peerId));
-    }
-    if (idsChanged || changedPeers.size > 0) {
-      fireSet(anyRecordSelectionListeners);
-    }
-  };
-
-  const syncSinglePeerRecordSelection = (
-    peerId: string,
-    raw: SyncPresencePeerState | undefined
-  ) => {
-    const prev = projectedRecordSelections.get(peerId);
-    const next = raw ? recordSelectionOfRaw(raw) : undefined;
-
-    if (sameRemoteRecordSelection(prev, next)) return;
-
-    const idsChanged = (prev === undefined) !== (next === undefined);
-
-    if (next === undefined) {
-      projectedRecordSelections.delete(peerId);
-    } else {
-      projectedRecordSelections.set(peerId, next);
-    }
-    notifyRecordSelections(new Set([peerId]), idsChanged);
-  };
-
-  const syncAllRecordSelections = () => {
-    const changedPeers = new Set<string>();
-    let idsChanged = false;
-
-    for (const peerId of [...projectedRecordSelections.keys()]) {
-      const raw = rawPeers.get(peerId);
-
-      if (!raw || raw.recordSelection === undefined) {
-        projectedRecordSelections.delete(peerId);
-        changedPeers.add(peerId);
-        idsChanged = true;
-      }
-    }
-
-    for (const [peerId, raw] of rawPeers) {
-      const prev = projectedRecordSelections.get(peerId);
-      const next = recordSelectionOfRaw(raw);
-
-      if (sameRemoteRecordSelection(prev, next)) continue;
-      if ((prev === undefined) !== (next === undefined)) idsChanged = true;
-      if (next !== undefined) {
-        projectedRecordSelections.set(peerId, next);
-      }
-      changedPeers.add(peerId);
-    }
-
-    if (idsChanged || changedPeers.size > 0) {
-      notifyRecordSelections(changedPeers, idsChanged);
-    }
+    notifyPointers?.();
+    notifyViewports?.();
+    notifySpotlights?.();
+    syncAllFollows();
+    notifyReservations?.();
+    notifyRecordSelections?.();
   };
 
   const projectPeer = (
@@ -1920,12 +1023,12 @@ export const createPresenceTracker = () => {
       if (
         rawPeers.size === 0 &&
         projected.size === 0 &&
-        projectedPointers.size === 0 &&
-        projectedViewports.size === 0 &&
-        spotlightPeers.size === 0 &&
+        pointers.size === 0 &&
+        viewports.size === 0 &&
+        spotlights.size === 0 &&
         followTargetByPeer.size === 0 &&
-        projectedReservations.size === 0 &&
-        projectedRecordSelections.size === 0
+        reservations.size === 0 &&
+        recordSelections.size === 0
       ) {
         return;
       }
@@ -1935,98 +1038,39 @@ export const createPresenceTracker = () => {
       for (const [peerId, cursor] of projected) {
         if (cursor.selection !== null) prevSelectionIds.add(peerId);
       }
-
-      const prevPointers = new Map(projectedPointers);
-      const prevViewports = new Map(projectedViewports);
-      const prevSpotlights = new Set(spotlightPeers);
-      const prevSpotlightSurfaces = new Set(spotlightSurfacePeers.keys());
       const prevFollowTargets = new Set(followersByTarget.keys());
-      const prevReservationIds = new Set(projectedReservations.keys());
-      const prevRecordSelectionIds = new Set(projectedRecordSelections.keys());
 
       rawPeers.clear();
       projected.clear();
-      projectedPointers.clear();
-      surfacePeers.clear();
-      surfacePointerIdsCache.clear();
-      surfacePointersCache.clear();
-      projectedViewports.clear();
-      viewportSurfacePeers.clear();
-      viewportSurfaceIdsCache.clear();
-      viewportSurfaceValuesCache.clear();
-      spotlightPeers.clear();
-      spotlightSurfacePeers.clear();
-      spotlightSurfaceIdsCache.clear();
+      const notifyPointersClear = pointers.prepareClear();
+      const notifyViewportsClear = viewports.prepareClear();
+      const notifySpotlightsClear = spotlights.prepareClear();
       followTargetByPeer.clear();
       followersByTarget.clear();
       followerIdsCache.clear();
-      projectedReservations.clear();
-      projectedRecordSelections.clear();
+      const notifyReservationsClear = reservations.prepareClear();
+      const notifyRecordSelectionsClear = recordSelections.prepareClear();
 
       if (prevIds.size > 0) {
         notifyCursors(prevIds, prevSelectionIds, true);
       }
-      if (prevPointers.size > 0) {
-        const changedPeers = new Map<
-          string,
-          Readonly<{
-            nextSurface: string | undefined;
-            prevSurface: string | undefined;
-          }>
-        >();
-        const changedSurfaces = new Set<string>();
-
-        for (const [peerId, entry] of prevPointers) {
-          const prevSurface = entry.pointer.surface;
-
-          changedPeers.set(peerId, { nextSurface: undefined, prevSurface });
-          if (prevSurface !== undefined) changedSurfaces.add(prevSurface);
-        }
-        notifyPointers(changedPeers, true, changedSurfaces, changedSurfaces);
-      }
-      if (prevViewports.size > 0 || prevSpotlights.size > 0) {
-        const changedPeers = new Map<
-          string,
-          Readonly<{
-            nextSurface: string | undefined;
-            prevSurface: string | undefined;
-          }>
-        >();
-        const changedSurfaces = new Set<string>();
-
-        for (const [peerId, entry] of prevViewports) {
-          const prevSurface = entry.viewport.surface;
-
-          changedPeers.set(peerId, { nextSurface: undefined, prevSurface });
-          if (prevSurface !== undefined) changedSurfaces.add(prevSurface);
-        }
-        notifyViewports(
-          changedPeers,
-          prevViewports.size > 0,
-          changedSurfaces,
-          changedSurfaces,
-          prevSpotlights.size > 0,
-          prevSpotlightSurfaces
-        );
-      }
+      notifyPointersClear?.();
+      notifyViewportsClear?.();
+      notifySpotlightsClear?.();
       for (const target of prevFollowTargets) {
         fireSet(followerIdListeners.get(target));
       }
-      if (prevReservationIds.size > 0) {
-        notifyReservations(prevReservationIds, true);
-      }
-      if (prevRecordSelectionIds.size > 0) {
-        notifyRecordSelections(prevRecordSelectionIds, true);
-      }
+      notifyReservationsClear?.();
+      notifyRecordSelectionsClear?.();
     },
     clearPointers: () => {
       if (
-        projectedPointers.size === 0 &&
-        projectedViewports.size === 0 &&
-        spotlightPeers.size === 0 &&
+        pointers.size === 0 &&
+        viewports.size === 0 &&
+        spotlights.size === 0 &&
         followTargetByPeer.size === 0 &&
-        projectedReservations.size === 0 &&
-        projectedRecordSelections.size === 0
+        reservations.size === 0 &&
+        recordSelections.size === 0
       ) {
         return;
       }
@@ -2050,12 +1094,9 @@ export const createPresenceTracker = () => {
           rawPeers.set(peerId, rest);
         }
       }
-      syncAllPointers();
-      syncAllViewports();
-      syncAllFollows();
-      syncAllReservations();
-      syncAllRecordSelections();
+      syncAllDomains();
     },
+
     needsCursorProjection: (frame: SyncPresenceServerFrame): boolean => {
       if (frame.type === 'presence_leave') return false;
       if (frame.type !== 'presence') return true;
@@ -2140,11 +1181,7 @@ export const createPresenceTracker = () => {
             }
           }
 
-          syncSinglePeerPointer(frame.peer, merged);
-          syncSinglePeerViewport(frame.peer, merged);
-          syncSinglePeerFollow(frame.peer, merged);
-          syncSinglePeerReservation(frame.peer, merged);
-          syncSinglePeerRecordSelection(frame.peer, merged);
+          syncSinglePeerDomains(frame.peer, merged);
 
           return;
         }
@@ -2162,11 +1199,7 @@ export const createPresenceTracker = () => {
               true
             );
           }
-          syncSinglePeerPointer(frame.peer, undefined);
-          syncSinglePeerViewport(frame.peer, undefined);
-          syncSinglePeerFollow(frame.peer, undefined);
-          syncSinglePeerReservation(frame.peer, undefined);
-          syncSinglePeerRecordSelection(frame.peer, undefined);
+          syncSinglePeerDomains(frame.peer, undefined);
 
           return;
         }
@@ -2183,11 +1216,7 @@ export const createPresenceTracker = () => {
           if (currentDoc !== undefined) {
             reproject(currentDoc, unsentChanges, unsentBase);
           }
-          syncAllPointers();
-          syncAllViewports();
-          syncAllFollows();
-          syncAllReservations();
-          syncAllRecordSelections();
+          syncAllDomains();
         }
       }
     },
@@ -2223,65 +1252,40 @@ export const createPresenceTracker = () => {
       ring.length = 0;
       reproject(currentDoc, unsentChanges, unsentBase);
     },
+
     remoteCursor: (peer: string): SyncRemoteCursor | null =>
       projected.get(peer) ?? null,
     remoteCursorIds: (): readonly string[] => cachedIds,
     remoteCursors: (): readonly SyncRemoteCursor[] => cachedCursors,
     remoteFollowerIds: (targetPeer: string): readonly string[] =>
       getFollowerIds(targetPeer),
-    remotePointer: (
-      peer: string,
-      surface?: string
-    ): SyncRemotePointer | null => {
-      const entry = projectedPointers.get(peer);
-
-      if (!entry) return null;
-      if (surface !== undefined && entry.pointer.surface !== surface) {
-        return null;
-      }
-
-      return entry;
-    },
+    remotePointer: (peer: string, surface?: string): SyncRemotePointer | null =>
+      pointers.get(peer, surface),
     remotePointerIds: (surface?: string): readonly string[] =>
-      surface === undefined
-        ? getAllPointerIds()
-        : getSurfacePointerIds(surface),
+      pointers.getIds(surface),
     remotePointers: (surface?: string): readonly SyncRemotePointer[] =>
-      surface === undefined ? getAllPointers() : getSurfacePointers(surface),
+      pointers.getAll(surface),
     remoteRecordSelection: (peer: string): SyncRemoteRecordSelection | null =>
-      projectedRecordSelections.get(peer) ?? null,
+      recordSelections.get(peer),
     remoteRecordSelectionIds: (): readonly string[] =>
-      getAllRecordSelectionIds(),
+      recordSelections.getIds(),
     remoteRecordSelections: (): readonly SyncRemoteRecordSelection[] =>
-      getAllRecordSelections(),
+      recordSelections.getAll(),
     remoteReservation: (peer: string): SyncRemoteReservation | null =>
-      projectedReservations.get(peer) ?? null,
-    remoteReservationIds: (): readonly string[] => getAllReservationIds(),
+      reservations.get(peer),
+    remoteReservationIds: (): readonly string[] => reservations.getIds(),
     remoteReservations: (): readonly SyncRemoteReservation[] =>
-      getAllReservations(),
+      reservations.getAll(),
     remoteSpotlightIds: (surface?: string): readonly string[] =>
-      surface === undefined
-        ? getAllSpotlightIds()
-        : getSurfaceSpotlightIds(surface),
+      spotlights.getIds(surface),
     remoteViewport: (
       peer: string,
       surface?: string
-    ): SyncRemoteViewport | null => {
-      const entry = projectedViewports.get(peer);
-
-      if (!entry) return null;
-      if (surface !== undefined && entry.viewport.surface !== surface) {
-        return null;
-      }
-
-      return entry;
-    },
+    ): SyncRemoteViewport | null => viewports.get(peer, surface),
     remoteViewportIds: (surface?: string): readonly string[] =>
-      surface === undefined
-        ? getAllViewportIds()
-        : getSurfaceViewportIds(surface),
+      viewports.getIds(surface),
     remoteViewports: (surface?: string): readonly SyncRemoteViewport[] =>
-      surface === undefined ? getAllViewports() : getSurfaceViewports(surface),
+      viewports.getAll(surface),
     reproject,
     subscribeCursor: (peer: string, listener: () => void) => {
       let set = peerListeners.get(peer);
@@ -2318,93 +1322,12 @@ export const createPresenceTracker = () => {
         idListeners.delete(listener);
       };
     },
-    subscribePointer: (
-      peer: string,
-      listener: () => void,
-      surface?: string
-    ) => {
-      if (surface === undefined) {
-        let set = peerPointerListeners.get(peer);
-
-        if (!set) {
-          set = new Set();
-          peerPointerListeners.set(peer, set);
-        }
-        set.add(listener);
-
-        return () => {
-          set.delete(listener);
-          if (set.size === 0) peerPointerListeners.delete(peer);
-        };
-      }
-
-      let bySurface = peerSurfacePointerListeners.get(peer);
-
-      if (!bySurface) {
-        bySurface = new Map();
-        peerSurfacePointerListeners.set(peer, bySurface);
-      }
-
-      let set = bySurface.get(surface);
-
-      if (!set) {
-        set = new Set();
-        bySurface.set(surface, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) {
-          bySurface.delete(surface);
-          if (bySurface.size === 0) peerSurfacePointerListeners.delete(peer);
-        }
-      };
-    },
-    subscribePointerIds: (listener: () => void, surface?: string) => {
-      if (surface === undefined) {
-        pointerIdListeners.add(listener);
-
-        return () => {
-          pointerIdListeners.delete(listener);
-        };
-      }
-
-      let set = surfacePointerIdListeners.get(surface);
-
-      if (!set) {
-        set = new Set();
-        surfacePointerIdListeners.set(surface, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) surfacePointerIdListeners.delete(surface);
-      };
-    },
-    subscribePointers: (listener: () => void, surface?: string) => {
-      if (surface === undefined) {
-        anyPointerListeners.add(listener);
-
-        return () => {
-          anyPointerListeners.delete(listener);
-        };
-      }
-
-      let set = surfaceAnyPointerListeners.get(surface);
-
-      if (!set) {
-        set = new Set();
-        surfaceAnyPointerListeners.set(surface, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) surfaceAnyPointerListeners.delete(surface);
-      };
-    },
+    subscribePointer: (peer: string, listener: () => void, surface?: string) =>
+      pointers.subscribePeer(peer, listener, surface),
+    subscribePointerIds: (listener: () => void, surface?: string) =>
+      pointers.subscribeIds(listener, surface),
+    subscribePointers: (listener: () => void, surface?: string) =>
+      pointers.subscribe(listener, surface),
     subscribeRemoteCursors: (listener: () => void) => {
       anyListeners.add(listener);
 
@@ -2412,62 +1335,18 @@ export const createPresenceTracker = () => {
         anyListeners.delete(listener);
       };
     },
-    subscribeRecordSelection: (peer: string, listener: () => void) => {
-      let set = peerRecordSelectionListeners.get(peer);
-
-      if (!set) {
-        set = new Set();
-        peerRecordSelectionListeners.set(peer, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) peerRecordSelectionListeners.delete(peer);
-      };
-    },
-    subscribeRecordSelectionIds: (listener: () => void) => {
-      recordSelectionIdListeners.add(listener);
-
-      return () => {
-        recordSelectionIdListeners.delete(listener);
-      };
-    },
-    subscribeRecordSelections: (listener: () => void) => {
-      anyRecordSelectionListeners.add(listener);
-
-      return () => {
-        anyRecordSelectionListeners.delete(listener);
-      };
-    },
-    subscribeReservation: (peer: string, listener: () => void) => {
-      let set = peerReservationListeners.get(peer);
-
-      if (!set) {
-        set = new Set();
-        peerReservationListeners.set(peer, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) peerReservationListeners.delete(peer);
-      };
-    },
-    subscribeReservationIds: (listener: () => void) => {
-      reservationIdListeners.add(listener);
-
-      return () => {
-        reservationIdListeners.delete(listener);
-      };
-    },
-    subscribeReservations: (listener: () => void) => {
-      anyReservationListeners.add(listener);
-
-      return () => {
-        anyReservationListeners.delete(listener);
-      };
-    },
+    subscribeRecordSelection: (peer: string, listener: () => void) =>
+      recordSelections.subscribePeer(peer, listener),
+    subscribeRecordSelectionIds: (listener: () => void) =>
+      recordSelections.subscribeIds(listener),
+    subscribeRecordSelections: (listener: () => void) =>
+      recordSelections.subscribe(listener),
+    subscribeReservation: (peer: string, listener: () => void) =>
+      reservations.subscribePeer(peer, listener),
+    subscribeReservationIds: (listener: () => void) =>
+      reservations.subscribeIds(listener),
+    subscribeReservations: (listener: () => void) =>
+      reservations.subscribe(listener),
     subscribeSelection: (peer: string, listener: () => void) => {
       let set = selectionListeners.get(peer);
 
@@ -2482,114 +1361,13 @@ export const createPresenceTracker = () => {
         if (set.size === 0) selectionListeners.delete(peer);
       };
     },
-    subscribeSpotlightIds: (listener: () => void, surface?: string) => {
-      if (surface === undefined) {
-        spotlightIdListeners.add(listener);
-
-        return () => {
-          spotlightIdListeners.delete(listener);
-        };
-      }
-
-      let set = surfaceSpotlightIdListeners.get(surface);
-
-      if (!set) {
-        set = new Set();
-        surfaceSpotlightIdListeners.set(surface, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) surfaceSpotlightIdListeners.delete(surface);
-      };
-    },
-    subscribeViewport: (
-      peer: string,
-      listener: () => void,
-      surface?: string
-    ) => {
-      if (surface === undefined) {
-        let set = peerViewportListeners.get(peer);
-
-        if (!set) {
-          set = new Set();
-          peerViewportListeners.set(peer, set);
-        }
-        set.add(listener);
-
-        return () => {
-          set.delete(listener);
-          if (set.size === 0) peerViewportListeners.delete(peer);
-        };
-      }
-
-      let bySurface = peerSurfaceViewportListeners.get(peer);
-
-      if (!bySurface) {
-        bySurface = new Map();
-        peerSurfaceViewportListeners.set(peer, bySurface);
-      }
-
-      let set = bySurface.get(surface);
-
-      if (!set) {
-        set = new Set();
-        bySurface.set(surface, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) {
-          bySurface.delete(surface);
-          if (bySurface.size === 0) peerSurfaceViewportListeners.delete(peer);
-        }
-      };
-    },
-    subscribeViewportIds: (listener: () => void, surface?: string) => {
-      if (surface === undefined) {
-        viewportIdListeners.add(listener);
-
-        return () => {
-          viewportIdListeners.delete(listener);
-        };
-      }
-
-      let set = surfaceViewportIdListeners.get(surface);
-
-      if (!set) {
-        set = new Set();
-        surfaceViewportIdListeners.set(surface, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) surfaceViewportIdListeners.delete(surface);
-      };
-    },
-    subscribeViewports: (listener: () => void, surface?: string) => {
-      if (surface === undefined) {
-        anyViewportListeners.add(listener);
-
-        return () => {
-          anyViewportListeners.delete(listener);
-        };
-      }
-
-      let set = surfaceAnyViewportListeners.get(surface);
-
-      if (!set) {
-        set = new Set();
-        surfaceAnyViewportListeners.set(surface, set);
-      }
-      set.add(listener);
-
-      return () => {
-        set.delete(listener);
-        if (set.size === 0) surfaceAnyViewportListeners.delete(surface);
-      };
-    },
+    subscribeSpotlightIds: (listener: () => void, surface?: string) =>
+      spotlights.subscribeIds(listener, surface),
+    subscribeViewport: (peer: string, listener: () => void, surface?: string) =>
+      viewports.subscribePeer(peer, listener, surface),
+    subscribeViewportIds: (listener: () => void, surface?: string) =>
+      viewports.subscribeIds(listener, surface),
+    subscribeViewports: (listener: () => void, surface?: string) =>
+      viewports.subscribe(listener, surface),
   };
 };

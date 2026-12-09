@@ -39,6 +39,11 @@ const MAX_PROJECT_RETRIES = 8;
 
 /** Options for `createRoomFederationPeer`. */
 export type CreateRoomFederationPeerOptions = Readonly<{
+  /**
+   * Explicitly permits inbound legal-hold and erasure records without configured trust roots.
+   * Fail-closed by default: inbound holds require `holdTrustRoots` and inbound erasures require `erasureTrustRoots`.
+   */
+  allowUntrustedCompliance?: boolean;
   /** Optional `#30` `CapabilityAuthorizer` used to retrieve verified client capability chains by CID. */
   authorizer?: CapabilityAuthorizer;
   /** Optional `#30` trust roots for verifying client & regional capabilities/revocations. */
@@ -333,6 +338,9 @@ export const createRoomFederationPeer = async (
         options.room,
         cert,
         {
+          ...(options.allowUntrustedCompliance !== undefined
+            ? { allowUntrustedErasure: options.allowUntrustedCompliance }
+            : {}),
           ...(options.erasureTrustRoots !== undefined
             ? { erasureTrustRoots: options.erasureTrustRoots }
             : {}),
@@ -579,6 +587,9 @@ export const createRoomFederationPeer = async (
   };
 
   const source = createOplogMeshSource(oplog, {
+    ...(options.allowUntrustedCompliance !== undefined
+      ? { allowUntrustedCompliance: options.allowUntrustedCompliance }
+      : {}),
     ...(options.capabilityTrustRoots !== undefined
       ? { capabilityTrustRoots: options.capabilityTrustRoots }
       : {}),

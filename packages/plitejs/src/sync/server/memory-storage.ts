@@ -6,16 +6,13 @@ import {
   type ChangeOwner,
   type Checkpoint,
   type ClaimedOutboxIntent,
-  collectLeaseReservationConflicts,
   type ComplianceLedgerEntry,
   complianceEntryTimestamp,
   composeLeasePresence,
-  computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
-  evaluateActiveLegalHolds,
   hasConflictingReservationForBlocks,
   materializeHoldStates,
   OUTBOX_DEAD_LETTER_MAX_BYTES,
@@ -66,6 +63,18 @@ import {
   prepareOutboxIntents,
   utf8ByteLength,
 } from './storage-helpers';
+import {
+  buildCommittedActorLease,
+  computeSettleQuarantineNow,
+  decideActorLeasePut,
+  decideOutboxNackItem,
+  decideProjectionCursorCommit,
+  decideResetComplianceAppend,
+  evaluateComplianceHoldsForRoom,
+  exceedsOutboxCapacity,
+  hasCrossedSchemaBoundary,
+  isOutboxRowQuarantinable,
+} from './storage-policy';
 
 type StoredDeletedId = Readonly<{ bytes: number; record: DeletedIdRecord }>;
 
@@ -402,28 +411,14 @@ export const createMemoryStorageWithClock = (
     return entries;
   };
 
-  const evaluateRoomHolds = (name: string, now?: number) => {
-    const entries = complianceByRoom.get(name);
-
-    if (!entries || entries.length === 0) {
-      return { blockingHoldIds: Object.freeze([] as string[]), held: false };
-    }
-    const prevHigh = complianceHighWaterByRoom.get(name) ?? 0;
-    const effectiveNow = Math.max(prevHigh, now ?? clock.now());
-    const epochId = rooms.get(name)?.epoch;
-
-    complianceHighWaterByRoom.set(name, effectiveNow);
-
-    return evaluateActiveLegalHolds(
-      materializeHoldStates(entries).values(),
-      {
-        docId: name,
-        ...(epochId !== undefined ? { epochId } : {}),
-        room: name,
-      },
-      { highWaterAt: effectiveNow, now: effectiveNow }
+  const evaluateRoomHolds = (name: string, now?: number) =>
+    evaluateComplianceHoldsForRoom(
+      complianceByRoom.get(name) ?? [],
+      name,
+      rooms.get(name)?.epoch,
+      now ?? clock.now(),
+      complianceHighWaterByRoom.get(name) ?? 0
     );
-  };
 
   const countersOf = (name: string): RoomCounters => {
     let counters = countersByRoom.get(name);
@@ -755,77 +750,22 @@ export const createMemoryStorageWithClock = (
         const room = rooms.get(name);
         const roomCursors = cursorsByRoom.get(name);
         const existing = roomCursors?.get(validConsumer) ?? null;
+        const decision = decideProjectionCursorCommit(
+          room ? stored(room) : null,
+          existing ? cloneCursor(existing) : null,
+          update
+        );
 
-        if (!room || room.epoch !== update.epoch) {
-          return {
-            actual: existing ? cloneCursor(existing) : null,
-            ok: false,
-            reason: 'epoch',
-          };
-        }
-        if (
-          !Number.isSafeInteger(update.version) ||
-          update.version < 0 ||
-          update.version > headOf(room)
-        ) {
-          return {
-            actual: existing ? cloneCursor(existing) : null,
-            ok: false,
-            reason: 'ahead',
-          };
-        }
-        if (
-          update.expectedEpoch !== undefined &&
-          (existing?.epoch ?? null) !== update.expectedEpoch
-        ) {
-          return {
-            actual: existing ? cloneCursor(existing) : null,
-            ok: false,
-            reason: 'stale',
-          };
-        }
-        if (
-          update.expectedVersion !== undefined &&
-          (existing?.version ?? null) !== update.expectedVersion
-        ) {
-          return {
-            actual: existing ? cloneCursor(existing) : null,
-            ok: false,
-            reason: 'stale',
-          };
-        }
-        if (
-          update.expectedSchema !== undefined &&
-          room.schema !== update.expectedSchema
-        ) {
-          return {
-            actual: existing ? cloneCursor(existing) : null,
-            ok: false,
-            reason: 'stale',
-          };
-        }
-        const nextSchema = update.schema ?? update.expectedSchema;
-
-        if (
-          existing &&
-          existing.epoch === update.epoch &&
-          (existing.schema === undefined ||
-            existing.schema === (nextSchema ?? room.schema)) &&
-          update.version < existing.version
-        ) {
-          return {
-            actual: cloneCursor(existing),
-            ok: false,
-            reason: 'regressed',
-          };
-        }
+        if (!decision.ok) return decision.result;
 
         const next: SyncProjectionCursor = {
           consumer: validConsumer,
           epoch: update.epoch,
           ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
           room: name,
-          ...(nextSchema === undefined ? {} : { schema: nextSchema }),
+          ...(decision.nextSchema === undefined
+            ? {}
+            : { schema: decision.nextSchema }),
           updatedAt: clock.now(),
           version: update.version,
         };
@@ -1051,77 +991,44 @@ export const createMemoryStorageWithClock = (
         let deadLetteredAny = false;
 
         for (const item of items) {
-          const row = bySeq.get(item.seq);
+          const row = bySeq.get(item.seq) ?? null;
+          const decision = decideOutboxNackItem(
+            row,
+            item,
+            consumer,
+            claimToken,
+            now,
+            backoff
+          );
 
-          if (
-            !row ||
-            row.ackedAt !== null ||
-            row.deadLetteredAt !== null ||
-            row.consumer !== consumer ||
-            row.claimToken !== claimToken ||
-            row.claimExpiresAt === null ||
-            row.claimExpiresAt <= now
-          ) {
-            entries.push({ outcome: 'rejected', seq: item.seq });
+          if (decision.outcome === 'rejected' || !row) {
+            entries.push(decision.entry);
             continue;
           }
 
           row.claimToken = null;
           row.claimExpiresAt = null;
-          applyRowError(row, item.error);
+          row.attempts = decision.attempts;
+          row.lastError = decision.lastError;
+          row.bytes = decision.nextBytes;
 
-          if (item.kind === 'dead-letter') {
+          if (decision.outcome === 'dead-lettered') {
             row.deadLetteredAt = now;
-            row.deadLetterGeneration += 1;
+            row.deadLetterGeneration = decision.deadLetterGeneration;
             row.nextAttemptAt = null;
             deadLetteredAny = true;
-            entries.push({
-              attemptCount: row.attempts,
-              deadLetterGeneration: row.deadLetterGeneration,
-              maxAttempts: row.maxAttempts,
-              outcome: 'dead-lettered',
-              seq: row.seq,
-            });
+            entries.push(decision.entry);
             continue;
           }
 
-          const effectiveAttempts = item.countAttempt
-            ? row.attempts
-            : Math.max(0, row.attempts - 1);
-
-          row.attempts = effectiveAttempts;
-
-          if (item.countAttempt && effectiveAttempts >= row.maxAttempts) {
-            row.deadLetteredAt = now;
-            row.deadLetterGeneration += 1;
-            row.nextAttemptAt = null;
-            deadLetteredAny = true;
-            entries.push({
-              attemptCount: effectiveAttempts,
-              deadLetterGeneration: row.deadLetterGeneration,
-              maxAttempts: row.maxAttempts,
-              outcome: 'dead-lettered',
-              seq: row.seq,
-            });
-            continue;
+          row.nextAttemptAt = decision.nextAttemptAt;
+          if (
+            minNextAttemptAt === null ||
+            decision.nextAttemptAt < minNextAttemptAt
+          ) {
+            minNextAttemptAt = decision.nextAttemptAt;
           }
-
-          const delayMs =
-            item.retryAfterMs ??
-            computeOutboxBackoffMs(Math.max(1, effectiveAttempts), backoff);
-          const nextAttemptAt = now + delayMs;
-
-          row.nextAttemptAt = nextAttemptAt;
-          if (minNextAttemptAt === null || nextAttemptAt < minNextAttemptAt) {
-            minNextAttemptAt = nextAttemptAt;
-          }
-          entries.push({
-            attemptCount: effectiveAttempts,
-            maxAttempts: row.maxAttempts,
-            nextAttemptAt,
-            outcome: 'retried',
-            seq: row.seq,
-          });
+          entries.push(decision.entry);
         }
 
         if (deadLetteredAny) {
@@ -1337,82 +1244,10 @@ export const createMemoryStorageWithClock = (
           }
         }
 
-        const existing =
-          activeLeases.find((lease) => lease.peer === input.peer) ?? null;
+        const currentRoom = rooms.get(name) ?? null;
+        const plan = decideActorLeasePut(activeLeases, currentRoom, input);
 
-        if (
-          input.expectedEpoch !== undefined ||
-          input.expectedRevision !== undefined
-        ) {
-          const room = rooms.get(name);
-
-          if (input.expectedRevision !== undefined) {
-            if (
-              !room ||
-              room.epoch !== input.expectedEpoch ||
-              room.revision !== input.expectedRevision
-            ) {
-              return {
-                actualGeneration: existing?.generation ?? null,
-                ok: false,
-                reason: 'epoch',
-              };
-            }
-          } else if (room && room.epoch !== input.expectedEpoch) {
-            return {
-              actualGeneration: existing?.generation ?? null,
-              ok: false,
-              reason: 'epoch',
-            };
-          }
-        }
-
-        if (input.expectedGeneration !== undefined) {
-          if (input.expectedGeneration === 0) {
-            if (existing !== null) {
-              return {
-                actualGeneration: existing.generation,
-                ok: false,
-                reason: 'generation',
-              };
-            }
-          } else if (
-            existing === null ||
-            existing.generation !== input.expectedGeneration
-          ) {
-            return {
-              actualGeneration: existing?.generation ?? null,
-              ok: false,
-              reason: 'generation',
-            };
-          }
-        }
-
-        if (input.reservation !== undefined) {
-          const conflicts = collectLeaseReservationConflicts(activeLeases, {
-            epoch: input.epoch,
-            now: input.now,
-            peer: input.peer,
-            reservation: input.reservation,
-          });
-
-          if (conflicts.length > 0) {
-            return {
-              actualGeneration: existing?.generation ?? null,
-              conflicts,
-              ok: false,
-              reason: 'conflict',
-            };
-          }
-        }
-
-        if (!existing && activeLeases.length >= input.maxLeases) {
-          return {
-            actualGeneration: null,
-            ok: false,
-            reason: 'limit',
-          };
-        }
+        if (!plan.ok) return plan.result;
 
         let targetMap = roomLeases;
 
@@ -1427,33 +1262,11 @@ export const createMemoryStorageWithClock = (
         }
 
         const counters = countersOf(name);
-        const isRenewal =
-          existing !== null && input.expectedGeneration !== undefined;
-        const generation = isRenewal
-          ? existing.generation
-          : (counters.leaseGeneration += 1);
-        const storedReservation =
-          input.reservation === undefined
-            ? undefined
-            : cloneValue(input.reservation);
-        const lease: SyncActorLease = {
-          acquiredAt: isRenewal ? existing.acquiredAt : input.now,
-          actor: input.actor,
-          epoch: input.epoch,
-          expiresAt: input.expiresAt,
-          generation,
-          leaseId: input.leaseId,
-          peer: input.peer,
-          presence: composeLeasePresence(
-            cloneValue(input.presence),
-            storedReservation
-          ),
-          renewedAt: input.now,
-          ...(storedReservation === undefined
-            ? {}
-            : { reservation: storedReservation }),
-          ttlMs: Math.max(0, input.expiresAt - input.now),
-        };
+        const generation =
+          plan.isRenewal && plan.existing
+            ? plan.existing.generation
+            : (counters.leaseGeneration += 1);
+        const lease = buildCommittedActorLease(input, plan, generation);
 
         targetMap.set(input.peer, lease);
 
@@ -1482,16 +1295,11 @@ export const createMemoryStorageWithClock = (
         const header = stored(room);
         const cursor = cursorsByRoom.get(name)?.get(validConsumer) ?? null;
 
-        const crossedSchemaBoundary =
-          cursor !== null &&
-          (cursor.schema === undefined
-            ? room.schemaBoundaries.some(
-                (boundary) => boundary.version >= cursor.version
-              )
-            : cursor.schema !== header.schema ||
-              room.schemaBoundaries.some(
-                (boundary) => boundary.version > cursor.version
-              ));
+        const crossedSchemaBoundary = hasCrossedSchemaBoundary(
+          cursor,
+          header.schema,
+          room.schemaBoundaries
+        );
 
         if (
           !cursor ||
@@ -1680,6 +1488,18 @@ export const createMemoryStorageWithClock = (
           });
         }
         const existing = rooms.get(name);
+        const existingCompliance = complianceByRoom.get(name) ?? [];
+        const complianceAppendPlan = create.complianceEntry
+          ? decideResetComplianceAppend(
+              existingCompliance,
+              create.complianceEntry,
+              complianceHighWaterByRoom.get(name) ?? 0
+            )
+          : null;
+
+        if (create.complianceEntry && !complianceAppendPlan && existing) {
+          return { alreadyApplied: true, ok: true, room: stored(existing) };
+        }
 
         if (expected && (!existing || !matchesExpected(existing, expected))) {
           return {
@@ -1694,6 +1514,12 @@ export const createMemoryStorageWithClock = (
         // Clear active actor leases on epoch reset while preserving lease_generation,
         // outbox rows, outbox_seq, outbox dedup keys, projection cursors, and compliance ledger.
         leasesByRoom.delete(name);
+        if (create.complianceEntry && complianceAppendPlan) {
+          const entries = complianceOf(name);
+
+          entries.push(create.complianceEntry);
+          complianceHighWaterByRoom.set(name, complianceAppendPlan.recordedAt);
+        }
 
         return { ok: true, room: stored(room) };
       }),
@@ -1825,39 +1651,42 @@ export const createMemoryStorageWithClock = (
             )
         );
 
+        let settleOutboxNow = 0;
+
         if (toInsert.length > 0) {
-          let settleNow = clock.now();
-
-          if (entry && entry.at > settleNow) settleNow = entry.at;
-          for (const item of toInsert) {
-            if (item.intent.at > settleNow) settleNow = item.intent.at;
-          }
-          quarantineExpiredOutbox(name, settleNow);
-
+          settleOutboxNow = computeSettleQuarantineNow(entry?.at, toInsert);
           const existingRows = outboxByRoom.get(name) ?? [];
           let unackedRows = 0;
           let unackedBytes = 0;
 
           for (const row of existingRows) {
-            if (row.ackedAt === null && row.deadLetteredAt === null) {
+            if (
+              row.ackedAt === null &&
+              row.deadLetteredAt === null &&
+              !isOutboxRowQuarantinable(row, settleOutboxNow)
+            ) {
               unackedRows += 1;
               unackedBytes += row.bytes;
             }
           }
 
-          let addedBytes = 0;
-
-          for (const item of toInsert) addedBytes += item.bytes;
-
           if (
-            unackedRows + toInsert.length > maxOutboxRows ||
-            unackedBytes + addedBytes > maxOutboxBytes
+            exceedsOutboxCapacity(
+              unackedRows,
+              unackedBytes,
+              toInsert,
+              maxOutboxRows,
+              maxOutboxBytes
+            )
           ) {
             return { ok: false, reason: 'outbox-limit' };
           }
         }
 
         // Commit phase: all validations succeeded.
+        if (toInsert.length > 0 && settleOutboxNow > 0) {
+          quarantineExpiredOutbox(name, settleOutboxNow);
+        }
         if (entry) {
           const { bytes, ...saved } = entry;
 

@@ -1,6 +1,7 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
+import type { ErasureCertificate } from '../wire/crypto-shred';
 import type { DidKey } from '../wire/did-key';
 import {
   type ComplianceLedgerEntry,
@@ -484,7 +485,7 @@ export type SyncSettleResult =
 
 /** Outcome of an atomic `SyncStorage.updateSchema` or `SyncStorage.reset` transaction. */
 export type SyncRoomUpdateResult =
-  | Readonly<{ ok: true; room: StoredRoom }>
+  | Readonly<{ alreadyApplied?: true; ok: true; room: StoredRoom }>
   | Readonly<{
       blockingHoldIds: readonly string[];
       ok: false;
@@ -527,6 +528,8 @@ export type SyncSchemaUpdate = Readonly<{
 /** Initial room payload written when creating a room that storage has not seen before. */
 export type SyncStorageInit = Readonly<{
   checkpoint: Checkpoint;
+  /** Optional `ErasureCertificate` committed atomically with `reset` (idempotent by `certificateId`). */
+  complianceEntry?: ErasureCertificate;
   owners: () => readonly ChangeOwner[];
   rules: number;
   schema: string;

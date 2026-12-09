@@ -1,78 +1,27 @@
-import {
-  type AppliedOpTraceEntry,
-  type BlameBlockEntry,
-  type BlameTextSpan,
-  computeDocumentBlame,
-  deduplicateRestoredSteps,
-  evaluateStepLiveness,
-  remapV4StepsIds,
-} from '../../causal/step-closure';
-import { hasAuthoredRuntime } from '../../core/authored-runtime';
 import { computeThreeWayBranchMerge } from '../../core/branch-merge';
 import {
   canonicalDocumentDigest,
   canonicalJsonString,
 } from '../../core/canonical-digest';
 import {
-  createV4DocumentChange,
   DocumentChange,
   type DocumentChangeJson,
   documentChangeBetween,
   getV4RecordSteps,
-  getV4Steps,
 } from '../../core/change/document-change';
-import { cloneJson, isRecord, jsonEqual } from '../../core/change/json';
+import { cloneJson, isRecord } from '../../core/change/json';
 import type { JsonEditorValue } from '../../core/change/tokens';
-import { extractV4Between } from '../../core/change/v4/extract';
 import { gridSchemaSpecOf } from '../../core/change/v4/grid';
-import {
-  collectAllValueElementIds,
-  remintIntroducedV4Steps,
-} from '../../core/change/v4/ids';
-import {
-  applyRecordPropDelta,
-  composeRecordPropDeltas,
-  isEmptyRecordPropDelta,
-  stripOverriddenRecordPropDelta,
-} from '../../core/change/v4/record-delta';
-import {
-  applyV4RecordSteps,
-  filterDeltaByExpected,
-  readRecordFieldBaseWriteId,
-  readRecordFieldWriteId,
-  readRecordWriteId,
-} from '../../core/change/v4/record-steps';
-import {
-  type V4RecordPropDelta,
-  type V4Step,
-  V4_RECORD_META_SET,
-  V4_REGISTER_SET,
-} from '../../core/change/v4/types';
-import {
-  type EditorRuntimeCarrier,
-  getEditorRuntimeOwner,
-} from '../../core/editor-runtime';
-import { isEditorLens } from '../../core/lens';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
   applyRecordCrdtOp,
   compareRecordStamp,
-  createRecordCrdtState,
-  createRecordStamp,
-  materializeRecordCrdtState,
   observeRecordSetRemovals,
-  type RecordCrdtOp,
   type RecordCrdtState,
   type RecordStamp,
 } from '../../core/record-crdt';
-import {
-  getRecordSetVersion,
-  getValueRecords,
-  readRecord,
-  recordStoreFromJson,
-  recordStoreToJson,
-  showValueRecords,
-} from '../../core/record-store';
+import { getValueRecords, showValueRecords } from '../../core/record-store';
 import {
   registerSetValuedResolver,
   schemaSetValuedResolver,
@@ -81,29 +30,16 @@ import {
   isSchemaLensGraph,
   isSchemaLensWrapperId,
   SchemaLensError,
-  translateDocumentChangeWithSchemaLens,
   translateDocumentWithSchemaLens,
   translateRecordCrdtStateWithSchemaLens,
 } from '../../core/schema-lens';
 import { computeEditorWireSchemaFingerprint } from '../../core/schema-wire-fingerprint';
-import {
-  DEFAULT_SENSITIVITY_LATTICE,
-  type SensitivityLattice,
-} from '../../core/sensitivity';
+import { DEFAULT_SENSITIVITY_LATTICE } from '../../core/sensitivity';
 import { readDocumentSensitivity } from '../../core/sensitivity-document';
 import { createEditor } from '../../create-editor';
-import type {
-  EditorBranchConflict,
-  EditorBranchConflictChoice,
-} from '../../interfaces/branch';
-import type {
-  EditorDocumentValue,
-  HistoryMissingParentPolicy,
-} from '../../interfaces/editor';
-import type { EditorJsonValue } from '../../interfaces/json';
+import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
-import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import {
   getAttachedTelemetrySink,
   registerTelemetryHost,
@@ -115,34 +51,21 @@ import {
   verifyCapability,
 } from '../wire/capability';
 import {
-  capabilityScopeToLens,
-  composeLenses,
-  verifyLensCanonicalTransition,
-} from '../wire/capability-lens';
-import {
   computeDestroyedKeyDigest,
-  type ErasureBasis,
   type ErasureCertificate,
   issueErasureCertificate,
   type ShreddedEntryHeader,
   verifyErasureCertificate,
 } from '../wire/crypto-shred';
-import { type DidKey, didKeyOf, type SigningInput } from '../wire/did-key';
+import { type DidKey, didKeyOf } from '../wire/did-key';
 import {
   buildComplianceLedger,
-  type ComplianceLedger,
   type ComplianceLedgerEntry,
   complianceEntryTimestamp,
   createEDiscoveryManifest,
-  type EDiscoveryManifest,
   materializeHoldStates,
   type SpoliationConflict,
 } from '../wire/ediscovery';
-import type {
-  LegalHoldExtensionRecord,
-  LegalHoldRecord,
-  LegalHoldReleaseRecord,
-} from '../wire/legal-hold';
 import {
   evaluateActiveLegalHolds,
   validateHoldTransition,
@@ -154,34 +77,18 @@ import {
   type OplogBaseAttestation,
   signBaseAttestation,
   signOplogEntryHash,
-  verifyBaseAttestation,
 } from '../wire/provenance';
 import { sha256HexSync } from '../wire/sha256';
-import type {
-  StorageAdapter,
-  StorageChunk,
-  StorageKey,
-} from '../wire/storage-adapter';
+import type { StorageChunk, StorageKey } from '../wire/storage-adapter';
+import { buildOplogAuditChain, verifyOplogEntriesProvenance } from './audit';
 import {
-  buildOplogAuditChain,
-  type ExportOplogAuditChainOptions,
-  type OplogAuditChain,
-  type OplogProvenanceVerification,
-  verifyOplogEntriesProvenance,
-  type VerifyOplogProvenanceOptions,
-} from './audit';
-import {
-  compareOpId,
   formatOpId,
   type Frontiers,
-  frontiersEqual,
   generatePeerId,
   normalizeFrontiers,
   normalizeVersionVector,
   type OpId,
-  type OpSpan,
   parsePeerId,
-  type PeerId,
   type VersionVector,
   versionVectorContains,
   versionVectorGet,
@@ -191,16 +98,13 @@ import {
   createShreddableDekSlot,
   decodeJsonBytes,
   decryptEnvelope,
-  type DeviceIdentity,
   encodeJsonBytes,
   encryptEnvelope,
   type EncryptedEnvelope,
   envelopeIdOf,
   isShreddableDekSlot,
-  isValidDekId,
   isValidKeyEpochId,
   isValidRetentionBucket,
-  isWithinRevokedCutoff,
   type KeyEpochId,
   type KeyEpochRecord,
   type ResolveEnvelopeDek,
@@ -225,1051 +129,58 @@ import {
   type OplogEntryOnBehalfOf,
   type OplogWirePayload,
 } from './oplog-format';
-import type { BlindRelayTransport } from './relay';
-
-const DEFAULT_NAMESPACE = 'oplog';
-const PLAINTEXT_EPOCH_SEGMENT = 'plain';
-
-/** Loro-inspired 4-mode export selector. */
-export type OplogExportMode =
-  | Readonly<{ flushedOnly?: boolean; from?: VersionVector; mode: 'update' }>
-  | Readonly<{ mode: 'updates-in-range'; spans: readonly OpSpan[] }>
-  | Readonly<{ mode: 'snapshot' }>
-  | Readonly<{ frontiers?: Frontiers; mode: 'shallow-snapshot' }>;
-
-/** Conflict policy when importing concurrent edits or running explicit cold 3-way merge. */
-export type ColdMergeStrategy = 'auto' | 'keep-conflicts';
-
-/** Signature verification policy enforced on `LocalOplog.importBatch`. */
-export type OplogSignaturePolicy =
-  | 'accept-all'
-  | 'require-valid'
-  | 'verify-if-present';
-
-/** Options for `LocalOplog.importBatch`. */
-export type OplogImportOptions = Readonly<{
-  /** Optional extra capabilities supplementing those attached to the payload or oplog. */
-  capabilities?: Iterable<CapabilityToken>;
-  /**
-   * Mark imported entries as already durable in the shared `StorageAdapter` so
-   * subsequent `flush()` calls do not rewrite identical or re-encrypted chunks.
-   */
-  markFlushed?: boolean;
-  /**
-   * When `true`, cryptographically valid entries that violate a capability revocation
-   * or `revokedCutoff` are retained as masked causal DAG headers rather than failing
-   * the whole batch, preventing honest downstream commits from stalling in `pending`.
-   */
-  maskRevoked?: boolean;
-  resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
-  /** Optional revocations merged with the oplog's configured revocations. */
-  revocations?: Iterable<CapabilityRevocation>;
-  /** Optional per-batch override of the oplog's `signaturePolicy`. */
-  signaturePolicy?: OplogSignaturePolicy;
-  strategy?: ColdMergeStrategy;
-}>;
-
-/** Discriminated result of `LocalOplog.importBatch` and `LocalOplog.mergeCold`. */
-export type OplogImportResult =
-  | Readonly<{
-      appliedCount: number;
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      pendingCount: number;
-      status: 'imported';
-      versionVector: VersionVector;
-    }>
-  | Readonly<{
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      pendingCount: number;
-      status: 'noop';
-      versionVector: VersionVector;
-    }>
-  | Readonly<{
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      missingDeps: Frontiers;
-      pendingCount: number;
-      status: 'pending';
-      versionVector: VersionVector;
-    }>
-  | Readonly<{
-      conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      mergeBase: EditorDocumentValue;
-      pendingCount: number;
-      remoteDocument: EditorDocumentValue;
-      status: 'conflict';
-      versionVector: VersionVector;
-    }>
-  | Readonly<{
-      missingFrontiers: Frontiers;
-      shallowRoot: Frontiers;
-      status: 'shallow-root-mismatch';
-    }>
-  | Readonly<{
-      actualSchema: string;
-      expectedSchema: string;
-      status: 'schema-mismatch';
-    }>
-  | Readonly<{
-      message: string;
-      status: 'invalid';
-    }>;
-
-/** Discriminated result of `LocalOplog.load`. */
-export type OplogLoadResult =
-  | Readonly<{
-      appliedCount: number;
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      pendingCount: number;
-      status: 'empty' | 'loaded';
-      unreadable: readonly UnreadableEnvelope[];
-      versionVector: VersionVector;
-    }>
-  | Readonly<{
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      missingDeps: Frontiers;
-      pendingCount: number;
-      status: 'pending';
-      unreadable: readonly UnreadableEnvelope[];
-      versionVector: VersionVector;
-    }>
-  | Readonly<{
-      conflicts: readonly [EditorBranchConflict, ...EditorBranchConflict[]];
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      mergeBase: EditorDocumentValue;
-      pendingCount: number;
-      remoteDocument: EditorDocumentValue;
-      status: 'conflict';
-      unreadable: readonly UnreadableEnvelope[];
-      versionVector: VersionVector;
-    }>
-  | Readonly<{
-      missingFrontiers: Frontiers;
-      shallowRoot: Frontiers;
-      status: 'shallow-root-mismatch';
-      unreadable: readonly UnreadableEnvelope[];
-    }>
-  | Readonly<{
-      actualSchema: string;
-      expectedSchema: string;
-      status: 'schema-mismatch';
-      unreadable: readonly UnreadableEnvelope[];
-    }>;
-
-/** Options for `LocalOplog.compact`. */
-export type OplogCompactOptions = Readonly<{
-  frontiers?: Frontiers;
-  shallow?: boolean;
-}>;
-
-/** Receipt returned by `LocalOplog.compact`. */
-export type OplogCompactResult = Readonly<{
-  frontiers: Frontiers;
-  removedKeys: readonly StorageKey[];
-  shallow: boolean;
-  snapshotKey: StorageKey;
-}>;
-
-/** E2EE configuration for `LocalOplog` and `localSync`. */
-export type LocalE2eeConfig = Readonly<{
-  identity: DeviceIdentity;
-  initialEpochs: readonly [KeyEpochRecord, ...KeyEpochRecord[]];
-  /** Optional per-envelope byte budget for chunking large encrypted snapshots on relay publication (defaults to 256 KiB). */
-  maxEnvelopeBytes?: number;
-  relay?: BlindRelayTransport;
-  /** Optional retention bucket tag for v2 shreddable DEK envelopes (enables `useShreddableDek`). */
-  retentionBucket?: string;
-  spaceId: string;
-  trustedGenesisEpochId: KeyEpochId;
-  /** When `true`, seals new envelopes as `version: 2` under write-once shreddable DEKs. */
-  useShreddableDek?: boolean;
-}>;
-
-/** Options for `LocalOplog.cryptoShred`. */
-export type LocalOplogCryptoShredOptions = Readonly<{
-  /** Must be `true` to purge a plaintext oplog (`method: 'storage-purge'`). */
-  allowPlaintextPurge?: boolean;
-  /** Legal or policy basis (defaults to `'gdpr-art-17'`). */
-  basis?: ErasureBasis;
-  /** Optional retention bucket filter for E2EE DEK shredding. */
-  bucketIds?: readonly string[];
-  /** Optional epoch filter for E2EE DEK shredding. */
-  epochIds?: readonly KeyEpochId[];
-  /** Explicit wall-clock timestamp (ms) for hold evaluation and certificate issuance. */
-  now?: number;
-  /** Optional reason string attested in the `ErasureCertificate`. */
-  reason?: string;
-  /** `'document'` shreds the whole doc (default); `'before-frontier'` seals a shallow root then shreds pre-root DEKs. */
-  scope?: 'before-frontier' | 'document';
-  /** Target frontier for `scope: 'before-frontier'` (defaults to current frontiers). */
-  shallowFrontier?: Frontiers;
-  /** Ed25519 signer attesting the signed `ErasureCertificate`. */
-  signer: SigningInput;
-}>;
-
-/** Options for `LocalOplog.exportEDiscoveryManifest`. */
-export type LocalOplogEDiscoveryOptions = Readonly<{
-  /** Optional external case reference. */
-  caseRef?: string;
-  /** Include the signed `OplogAuditChain` (defaults to `true`). */
-  includeAuditChain?: boolean;
-  /** Include the current document canonical digest (defaults to `true`). */
-  includeDocument?: boolean;
-  /** Litigation or compliance matter ID (defaults to `docId`). */
-  matterId?: string;
-  /** Explicit wall-clock timestamp (ms) for manifest issuance. */
-  now?: number;
-  /** Ed25519 signer attesting the `EDiscoveryManifest`. */
-  signer: SigningInput;
-}>;
-
-/** Options for `createLocalOplog`. */
-export type CreateLocalOplogOptions = Readonly<{
-  /** Allow local wall-clock expiry of `'compliance'` holds (defaults to `false`; client devices never expire compliance holds on local clock alone). */
-  allowLocalComplianceExpiry?: boolean;
-  /** Default `CapabilityToken` attached to commits signed by `signer`. */
-  capability?: CapabilityToken;
-  /** Trusted root `did:key`s for offline capability chain verification. */
-  capabilityTrustRoots?: readonly DidKey[];
-  compactAfterOps?: number;
-  createEditor?: (initialValue?: EditorDocumentValue) => EditorRuntimeCarrier;
-  /** Default C2PA-shaped provenance assertion attached to local commits when `commitOptions.provenance` is omitted. */
-  defaultProvenance?: CommitProvenance;
-  docId: string;
-  e2ee?: LocalE2eeConfig;
-  editor?: EditorRuntimeCarrier;
-  /** Trusted root `did:key`s for `ErasureCertificate` verification. */
-  erasureTrustRoots?: readonly DidKey[];
-  /** Trusted root `did:key`s for WORM `LegalHold` placement/extension/release. */
-  holdTrustRoots?: readonly DidKey[];
-  initialValue?: EditorDocumentValue;
-  maxChunkBytes?: number;
-  namespace?: string;
-  peerId?: PeerId;
-  /** Optional named-lens resolver for offline `CapabilityScope.lens` enforcement. */
-  resolveLens?: (lensName: string) => EditorLens | null;
-  /** Optional resource identifier used for capability matching (defaults to `docId`). */
-  resource?: string;
-  /** Optional convergent G-Set capability revocations checked on import and provenance verification. */
-  revocations?: readonly CapabilityRevocation[];
-  schemaLenses?: SchemaLensGraph;
-  /** Sensitivity lattice used for capability clearance attenuation and lens compilation. */
-  sensitivityLattice?: SensitivityLattice;
-  /** Signature verification policy on `importBatch` (defaults to `'verify-if-present'`). */
-  signaturePolicy?: OplogSignaturePolicy;
-  /** Optional default Ed25519 signer (`SigningIdentity` or `DeviceIdentity`) signing local commits. */
-  signer?: SigningInput;
-  storage?: StorageAdapter;
-  /** Optional direct trusted signer allowlist for `importBatch` / `verifyProvenance`. */
-  trustedSigners?: readonly DidKey[];
-}>;
-
-/** Options for `LocalOplog.commit` and `LocalOplog.commitSigned`. */
-export type OplogCommitOptions = Readonly<{
-  author?: string;
-  /** Optional `CapabilityToken` authorizing this commit (overrides oplog default). */
-  capability?: CapabilityToken;
-  /** Optional explicit causal parent frontiers (defaults to current oplog frontiers). */
-  deps?: Frontiers;
-  /** Optional region-attested client attribution for federated `SyncServer` entries. */
-  onBehalfOf?: OplogEntryOnBehalfOf;
-  /** Optional client `CapabilityToken` cached alongside `onBehalfOf.capabilityCid`. */
-  onBehalfOfCapability?: CapabilityToken;
-  origin?: string;
-  /** Optional C2PA-shaped provenance assertion authenticated inside `contentHash`. */
-  provenance?: CommitProvenance;
-  reverts?: readonly OpId[];
-  /** Optional per-commit Ed25519 signer (overrides oplog default). */
-  signer?: SigningInput;
-  timestamp?: number;
-  txId?: string;
-}>;
-
-/** Result of `LocalOplog.applyRevocations`. */
-export type OplogApplyRevocationsResult = Readonly<{
-  addedCount: number;
-  document: EditorDocumentValue;
-  frontiers: Frontiers;
-  maskedOpIds: readonly OpId[];
-}>;
-
-/** Options for `LocalOplog.applyErasureCertificate`. */
-export type OplogApplyErasureOptions = Readonly<{
-  allowPlaintextPurge?: boolean;
-  erasureTrustRoots?: Iterable<DidKey>;
-  now?: number;
-}>;
-
-/** Result of `LocalOplog.applyErasureCertificate`. */
-export type OplogApplyErasureResult =
-  | Readonly<{ status: 'already-applied' }>
-  | Readonly<{ status: 'applied' }>
-  | Readonly<{ reason: string; status: 'invalid' }>
-  | Readonly<{
-      blockingHoldIds: readonly string[];
-      conflict: SpoliationConflict;
-      status: 'spoliation-conflict';
-    }>;
-
-/** Filter for `LocalOplog.entries`. */
-export type OplogEntryFilter = Readonly<{
-  author?: string;
-  origin?: string;
-  txId?: string;
-}>;
-
-/** Discriminated result of `LocalOplog.checkout`. */
-export type OplogCheckoutResult =
-  | Readonly<{
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      status: 'ok';
-      versionVector: VersionVector;
-    }>
-  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
-  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
-
-/** Discriminated result of `LocalOplog.diff`. */
-export type OplogDiffResult =
-  | Readonly<{
-      added: readonly OplogEntry[];
-      change: DocumentChange;
-      commonFrontiers: Frontiers;
-      fromDocument: EditorDocumentValue;
-      removed: readonly OplogEntry[];
-      status: 'ok';
-      toDocument: EditorDocumentValue;
-    }>
-  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
-  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
-
-/** Attributed UTF-16 text span inside a block returned by `LocalOplog.blame`. */
-export type BlameSpan = BlameTextSpan<OpId>;
-
-/** Attributed block entry returned by `LocalOplog.blame`. */
-export type BlockBlame = BlameBlockEntry<OpId>;
-
-/** Discriminated result of `LocalOplog.blame`. */
-export type OplogBlameResult =
-  | Readonly<{
-      blocks: readonly BlockBlame[];
-      frontiers: Frontiers;
-      status: 'ok';
-    }>
-  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
-  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
-
-/** Discriminated selector for causal selective `LocalOplog.revert`. */
-export type OplogRevertTarget =
-  | Readonly<{ author: string; kind: 'author' }>
-  | Readonly<{ kind: 'opIds'; opIds: readonly OpId[] }>
-  | Readonly<{ kind: 'origin'; origin: string }>
-  | Readonly<{ kind: 'spans'; spans: readonly OpSpan[] }>
-  | Readonly<{ kind: 'txId'; txId: string }>;
-
-/** Options for `LocalOplog.revert`. */
-export type OplogRevertOptions = Readonly<{
-  dryRun?: boolean;
-  onMissingParent?: HistoryMissingParentPolicy;
-  revertAuthor?: string;
-  revertOrigin?: string;
-  timestamp?: number;
-  txId?: string;
-}>;
-
-/** Discriminated result of `LocalOplog.revert`. */
-export type OplogRevertResult =
-  | Readonly<{
-      change: DocumentChange;
-      document: EditorDocumentValue;
-      entry: OplogEntry;
-      frontiers: Frontiers;
-      revertedOps: readonly OpId[];
-      skippedOps: readonly OpId[];
-      status: 'applied';
-    }>
-  | Readonly<{
-      change: DocumentChange;
-      document: EditorDocumentValue;
-      frontiers: Frontiers;
-      revertedOps: readonly OpId[];
-      skippedOps: readonly OpId[];
-      status: 'preview';
-    }>
-  | Readonly<{
-      missingParents: readonly string[];
-      reason: string;
-      status: 'blocked';
-    }>
-  | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>
-  | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
-  | Readonly<{ status: 'empty' }>;
-
-/** Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, checkout/diff/blame/revert, cold merge, and E2EE. */
-export type LocalOplog = Readonly<{
-  applyErasureCertificate: (
-    certificate: ErasureCertificate,
-    options?: OplogApplyErasureOptions
-  ) => Promise<OplogApplyErasureResult>;
-  applyHoldRecord: (
-    record: LegalHoldExtensionRecord | LegalHoldRecord | LegalHoldReleaseRecord,
-    options?: Readonly<{ now?: number }>
-  ) => Promise<ComplianceLedger>;
-  applyRevocations: (
-    revocations: Iterable<CapabilityRevocation>,
-    options?: Readonly<{ capabilities?: Iterable<CapabilityToken> }>
-  ) => Promise<OplogApplyRevocationsResult>;
-  blame: (frontiers?: Frontiers) => OplogBlameResult;
-  checkout: (frontiers: Frontiers) => OplogCheckoutResult;
-  commit: (
-    change: DocumentChange | DocumentChangeJson,
-    options?: OplogCommitOptions
-  ) => OplogEntry;
-  commitSigned: (
-    change: DocumentChange | DocumentChangeJson,
-    options?: OplogCommitOptions
-  ) => Promise<OplogEntry>;
-  compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;
-  conflicts: () => readonly EditorBranchConflict[];
-  cryptoShred: (
-    options: LocalOplogCryptoShredOptions
-  ) => Promise<ErasureCertificate>;
-  destroy: () => void;
-  diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;
-  readonly docId: string;
-  document: () => EditorDocumentValue;
-  entries: (filter?: OplogEntryFilter) => readonly OplogEntry[];
-  export: (mode: OplogExportMode) => Promise<Uint8Array>;
-  exportAuditChain: (
-    options?: ExportOplogAuditChainOptions
-  ) => Promise<OplogAuditChain>;
-  exportCapabilities: () => readonly CapabilityToken[];
-  exportEDiscoveryManifest: (
-    options: LocalOplogEDiscoveryOptions
-  ) => Promise<EDiscoveryManifest>;
-  exportEntry: (opId: OpId) => Promise<Uint8Array | null>;
-  exportRevocations: () => readonly CapabilityRevocation[];
-  flush: () => Promise<StorageKey | null>;
-  frontiers: () => Frontiers;
-  frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;
-  importBatch: (
-    payloads: readonly Uint8Array[],
-    options?: OplogImportOptions
-  ) => Promise<OplogImportResult>;
-  importDekSlot: (slot: ShreddableDekSlot) => Promise<boolean>;
-  importEnvelope: (envelope: EncryptedEnvelope) => Promise<boolean>;
-  listComplianceLedger: (
-    options?: Readonly<{ signer?: SigningInput }>
-  ) => Promise<ComplianceLedger>;
-  listDekSlots: () => Promise<readonly ShreddableDekSlot[]>;
-  listEnvelopes: () => Promise<readonly EncryptedEnvelope[]>;
-  listKeyEpochs: () => readonly KeyEpochRecord[];
-  load: () => Promise<OplogLoadResult>;
-  maskedOpIds: () => readonly OpId[];
-  mergeCold: (
-    options: Readonly<{
-      base: EditorDocumentValue;
-      baseSchema?: EditorSchemaIdentity | string;
-      remote: EditorDocumentValue;
-      remoteSchema?: EditorSchemaIdentity | string;
-      resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
-      strategy?: ColdMergeStrategy;
-    }>
-  ) => OplogImportResult;
-  readonly peerId: PeerId;
-  pendingCount: () => number;
-  recordCrdtState: () => RecordCrdtState;
-  resolveConflicts: (
-    resolutions: Readonly<Record<string, EditorBranchConflictChoice>>
-  ) => OplogEntry | null;
-  revert: (
-    target: OplogRevertTarget,
-    options?: OplogRevertOptions
-  ) => OplogRevertResult;
-  rotateEpoch: (
-    record: KeyEpochRecord,
-    options?: Readonly<{ persist?: boolean }>
-  ) => Promise<void>;
-  schemaFingerprint: () => Promise<string>;
-  shallowRoot: () => Frontiers | null;
-  verifyProvenance: (
-    options?: VerifyOplogProvenanceOptions
-  ) => Promise<OplogProvenanceVerification>;
-  versionVector: () => VersionVector;
-}>;
-
-const compareCanonicalEntries = (a: OplogEntry, b: OplogEntry): number => {
-  if (a.lamport !== b.lamport) return a.lamport - b.lamport;
-
-  return compareOpId(a.id, b.id);
-};
-
-const frontiersKey = (frontiers: Frontiers): string =>
-  frontiers.map(formatOpId).join('|');
-
-const buildV4Change = (
-  steps: readonly V4Step[],
-  jsonRecords?: Readonly<
-    Record<string, Readonly<Record<string, string | null>>>
-  >
-): DocumentChange => {
-  const hasRecords =
-    jsonRecords !== undefined && Object.keys(jsonRecords).length > 0;
-
-  if (steps.length === 0 && !hasRecords) return DocumentChange.empty;
-  if (!hasRecords) return createV4DocumentChange(steps);
-
-  return DocumentChange.fromJSON({
-    ...(steps.length > 0 ? { steps: [...steps] } : {}),
-    records: jsonRecords,
-    version: 4,
-  });
-};
-
-const diffPlainRecords = (
-  beforeDoc: JsonEditorValue,
-  afterDoc: JsonEditorValue,
-  mutableSets: ReadonlySet<string>
-): Record<string, Record<string, string | null>> | undefined => {
-  const beforeRecs = recordStoreToJson(getValueRecords(beforeDoc));
-  const afterRecs = recordStoreToJson(getValueRecords(afterDoc));
-  const allSets = new Set([
-    ...Object.keys(beforeRecs),
-    ...Object.keys(afterRecs),
-  ]);
-  const out: Record<string, Record<string, string | null>> = {};
-
-  for (const setName of allSets) {
-    if (
-      setName === V4_RECORD_META_SET ||
-      setName === V4_REGISTER_SET ||
-      mutableSets.has(setName)
-    ) {
-      continue;
-    }
-    const bSet = beforeRecs[setName] ?? {};
-    const aSet = afterRecs[setName] ?? {};
-    const keys = new Set([...Object.keys(bSet), ...Object.keys(aSet)]);
-    const diff: Record<string, string | null> = {};
-
-    for (const id of keys) {
-      const bVal = bSet[id];
-      const aVal = aSet[id];
-
-      if (jsonEqual(bVal, aVal)) continue;
-      diff[id] = aVal === undefined ? null : canonicalJsonString(aVal);
-    }
-    if (Object.keys(diff).length > 0) {
-      out[setName] = diff;
-    }
-  }
-
-  return Object.keys(out).length > 0 ? out : undefined;
-};
-
-const extractRecordOpsFromChange = (
-  change: DocumentChange,
-  entry: OplogEntry,
-  mutableSets: ReadonlySet<string>,
-  setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>,
-  currentDoc?: JsonEditorValue
-): readonly RecordCrdtOp[] => {
-  const stamp = createRecordStamp(
-    entry.lamport,
-    entry.id.peer,
-    entry.id.counter
-  );
-  const steps = getV4RecordSteps(change);
-  let checkedRecords = currentDoc ? getValueRecords(currentDoc) : undefined;
-  // Fold consecutive same-commit steps per `(recordSet, id)` before assigning
-  // the single commit stamp so same-stamp LWW/counter/set tie-breaking never
-  // discards intra-commit step order. Split safe-integer-overflowing counter
-  // increments into distinct `stepIndex` ops so BigInt counter sums stay exact.
-  const foldedByKey = new Map<string, RecordCrdtOp[]>();
-
-  for (let stepIndex = 0; stepIndex < steps.length; stepIndex += 1) {
-    const step = steps[stepIndex];
-
-    if (
-      !step ||
-      step.recordSet === V4_RECORD_META_SET ||
-      step.recordSet === V4_REGISTER_SET ||
-      !mutableSets.has(step.recordSet)
-    ) {
-      continue;
-    }
-    const opKey = JSON.stringify([step.recordSet, step.id]);
-
-    if (step.action === 'put') {
-      if (
-        checkedRecords !== undefined &&
-        step.expectedWriteId !== undefined &&
-        readRecordWriteId(checkedRecords, step.recordSet, step.id) !==
-          step.expectedWriteId
-      ) {
-        continue;
-      }
-      const setFields = setFieldsByRecordSet.get(step.recordSet);
-
-      foldedByKey.set(opKey, [
-        {
-          action: 'put',
-          id: step.id,
-          record: cloneJson(step.record) as Readonly<
-            Record<string, EditorJsonValue>
-          >,
-          recordSet: step.recordSet,
-          ...(setFields && setFields.length > 0 ? { setFields } : {}),
-          stamp,
-        },
-      ]);
-      if (checkedRecords !== undefined) {
-        checkedRecords = applyV4RecordSteps(checkedRecords, [step]);
-      }
-    } else if (step.action === 'patch') {
-      let effectiveDelta = step.delta;
-
-      if (checkedRecords !== undefined && step.expectedWriteIds !== undefined) {
-        const targetRecord = readRecord(
-          getRecordSetVersion(checkedRecords, step.recordSet),
-          step.id
-        );
-        const { delta: filtered } = filterDeltaByExpected(
-          checkedRecords,
-          step.recordSet,
-          step.id,
-          step.delta,
-          step.expectedWriteIds,
-          targetRecord
-        );
-
-        if (isEmptyRecordPropDelta(filtered)) {
-          continue;
-        }
-        effectiveDelta = filtered;
-      }
-
-      const list = foldedByKey.get(opKey);
-      const firstOp = list?.[0];
-      const observedSetRemovals =
-        entry.observedSetRemovals?.[step.recordSet]?.[step.id];
-
-      if (firstOp?.action === 'drop') {
-        // Patch after drop in the same commit is a no-op against a dropped record.
-      } else if (firstOp?.action === 'put') {
-        const nextRecord = applyRecordPropDelta(firstOp.record, effectiveDelta);
-
-        foldedByKey.set(opKey, [
-          {
-            ...firstOp,
-            record: cloneJson(nextRecord) as Readonly<
-              Record<string, EditorJsonValue>
-            >,
-          },
-        ]);
-      } else if (list && list.length > 0) {
-        const nonIncDelta: V4RecordPropDelta = {
-          ...(effectiveDelta.add ? { add: effectiveDelta.add } : {}),
-          ...(effectiveDelta.remove ? { remove: effectiveDelta.remove } : {}),
-          ...(effectiveDelta.set ? { set: effectiveDelta.set } : {}),
-          ...(effectiveDelta.unset ? { unset: effectiveDelta.unset } : {}),
-        };
-        const nextList: Array<Extract<RecordCrdtOp, { action: 'patch' }>> = [];
-
-        if (!isEmptyRecordPropDelta(nonIncDelta)) {
-          const patchItems = list.filter(
-            (item): item is Extract<RecordCrdtOp, { action: 'patch' }> =>
-              item.action === 'patch'
-          );
-
-          if (patchItems.length > 0) {
-            const head = patchItems[0];
-            const composed = composeRecordPropDeltas(head.delta, nonIncDelta);
-
-            if (!isEmptyRecordPropDelta(composed)) {
-              nextList.push({
-                ...head,
-                delta: composed,
-                ...(observedSetRemovals
-                  ? { observedSetRemovals }
-                  : head.observedSetRemovals
-                    ? { observedSetRemovals: head.observedSetRemovals }
-                    : {}),
-                stepIndex,
-              });
-            }
-            for (let idx = 1; idx < patchItems.length; idx += 1) {
-              const tail = patchItems[idx];
-              const stripped = stripOverriddenRecordPropDelta(
-                tail.delta,
-                nonIncDelta
-              );
-
-              if (!isEmptyRecordPropDelta(stripped)) {
-                nextList.push({ ...tail, delta: stripped });
-              }
-            }
-          } else {
-            nextList.push({
-              action: 'patch',
-              delta: nonIncDelta,
-              id: step.id,
-              ...(observedSetRemovals ? { observedSetRemovals } : {}),
-              recordSet: step.recordSet,
-              stamp,
-              stepIndex,
-            });
-          }
-        } else {
-          for (const item of list) {
-            if (item.action === 'patch') nextList.push(item);
-          }
-        }
-
-        if (effectiveDelta.increment) {
-          const standaloneInc: Record<string, number> = {};
-
-          for (const [key, amount] of Object.entries(
-            effectiveDelta.increment
-          )) {
-            if (amount === 0) continue;
-
-            const primary = nextList[0];
-
-            if (
-              primary &&
-              (Object.hasOwn(primary.delta.set ?? {}, key) ||
-                primary.delta.unset?.includes(key) ||
-                Object.hasOwn(primary.delta.add ?? {}, key))
-            ) {
-              const composed = composeRecordPropDeltas(primary.delta, {
-                increment: { [key]: amount },
-              });
-
-              if (isEmptyRecordPropDelta(composed)) {
-                nextList.shift();
-              } else {
-                nextList[0] = { ...primary, delta: composed };
-              }
-              continue;
-            }
-
-            if (primary && Object.hasOwn(primary.delta.remove ?? {}, key)) {
-              const nextRemove = { ...primary.delta.remove };
-
-              delete nextRemove[key];
-              const { remove: _oldRemove, ...restDelta } = primary.delta;
-              const cleanedDelta: V4RecordPropDelta = {
-                ...restDelta,
-                ...(Object.keys(nextRemove).length > 0
-                  ? { remove: nextRemove }
-                  : {}),
-              };
-
-              if (isEmptyRecordPropDelta(cleanedDelta)) {
-                nextList.shift();
-              } else {
-                nextList[0] = { ...primary, delta: cleanedDelta };
-              }
-            }
-
-            // Never fold a standalone counter increment into an earlier pure
-            // increment op: distinct `stepIndex` slots preserve both net-zero
-            // absent-field materialization (`+1` then `-1` -> `0`) and exact
-            // BigInt summation across `MAX_SAFE_INTEGER` boundaries.
-            standaloneInc[key] = amount;
-          }
-
-          if (Object.keys(standaloneInc).length > 0) {
-            nextList.push({
-              action: 'patch',
-              delta: { increment: standaloneInc },
-              id: step.id,
-              recordSet: step.recordSet,
-              stamp,
-              stepIndex,
-            });
-          }
-        }
-
-        if (nextList.length === 0) {
-          foldedByKey.delete(opKey);
-        } else {
-          foldedByKey.set(opKey, nextList);
-        }
-      } else {
-        foldedByKey.set(opKey, [
-          {
-            action: 'patch',
-            delta: effectiveDelta,
-            id: step.id,
-            ...(observedSetRemovals ? { observedSetRemovals } : {}),
-            recordSet: step.recordSet,
-            stamp,
-            stepIndex,
-          },
-        ]);
-      }
-
-      if (checkedRecords !== undefined) {
-        checkedRecords = applyV4RecordSteps(checkedRecords, [
-          { ...step, delta: effectiveDelta },
-        ]);
-      }
-    } else if (step.action === 'drop') {
-      if (
-        checkedRecords !== undefined &&
-        step.expectedWriteId !== undefined &&
-        readRecordWriteId(checkedRecords, step.recordSet, step.id) !==
-          step.expectedWriteId
-      ) {
-        continue;
-      }
-      foldedByKey.set(opKey, [
-        {
-          action: 'drop',
-          id: step.id,
-          recordSet: step.recordSet,
-          stamp,
-        },
-      ]);
-      if (checkedRecords !== undefined) {
-        checkedRecords = applyV4RecordSteps(checkedRecords, [step]);
-      }
-    }
-  }
-
-  const ops: RecordCrdtOp[] = [];
-
-  for (const list of foldedByKey.values()) {
-    let slotIdx = 0;
-
-    for (const op of list) {
-      if (op.action === 'patch') {
-        ops.push({ ...op, stepIndex: slotIdx });
-        slotIdx += 1;
-      } else {
-        ops.push(op);
-      }
-    }
-  }
-
-  return ops;
-};
-
-const seedRecordCrdtFromDocument = (
-  doc: EditorDocumentValue,
-  mutableSets: ReadonlySet<string>,
-  setFieldsByRecordSet: ReadonlyMap<string, readonly string[]>
-): RecordCrdtState => {
-  let state = createRecordCrdtState();
-  const baseStamp = createRecordStamp(0, '0-base', 0);
-  const rawRecords = (doc as JsonEditorValue).records;
-
-  if (!rawRecords) return state;
-
-  for (const [recordSet, entries] of Object.entries(rawRecords)) {
-    if (!mutableSets.has(recordSet) || !isRecord(entries)) continue;
-    const setFields = setFieldsByRecordSet.get(recordSet);
-
-    for (const [id, rec] of Object.entries(entries)) {
-      if (!isRecord(rec)) continue;
-      state = applyRecordCrdtOp(state, {
-        action: 'put',
-        id,
-        record: cloneJson(rec) as Readonly<Record<string, EditorJsonValue>>,
-        recordSet,
-        ...(setFields && setFields.length > 0 ? { setFields } : {}),
-        stamp: baseStamp,
-      });
-    }
-  }
-
-  return state;
-};
-
-const applyMaterializedRecords = (
-  doc: JsonEditorValue,
-  crdtState: RecordCrdtState,
-  mutableSets: ReadonlySet<string>
-): JsonEditorValue => {
-  if (mutableSets.size === 0) return doc;
-
-  const materialized = materializeRecordCrdtState(crdtState);
-  const existingJson = recordStoreToJson(getValueRecords(doc));
-  const nextRecords: Record<string, Record<string, unknown>> = {};
-
-  for (const [setName, entries] of Object.entries(existingJson)) {
-    if (!mutableSets.has(setName)) {
-      nextRecords[setName] = cloneJson(entries);
-    }
-  }
-
-  for (const [setName, entries] of Object.entries(materialized)) {
-    if (Object.keys(entries).length > 0) {
-      nextRecords[setName] = cloneJson(entries);
-    }
-  }
-
-  const nextStore = recordStoreFromJson(nextRecords);
-  const { records: _prevRecords, ...rest } = doc;
-
-  return showValueRecords({ ...rest }, nextStore);
-};
-
-const applyChangeWithDeterministicSalvage = (
-  change: DocumentChange,
-  doc: JsonEditorValue
-): Readonly<{ applied: DocumentChange; document: JsonEditorValue }> => {
-  try {
-    return { applied: change, document: change.apply(doc) };
-  } catch {
-    const steps = getV4Steps(change);
-
-    if (!steps || steps.length === 0) {
-      return { applied: DocumentChange.empty, document: doc };
-    }
-
-    let cur = doc;
-    const keptSteps = [];
-
-    for (const step of steps) {
-      const single = createV4DocumentChange([step]);
-
-      try {
-        cur = single.apply(cur);
-        keptSteps.push(step);
-      } catch {
-        // When an insert_node targets a root index shifted down because an earlier
-        // masked/deleted sibling is absent, clamp to the root's current end deterministically.
-        if (
-          step.op === 'insert_node' &&
-          'root' in step.to &&
-          typeof step.to.index === 'number'
-        ) {
-          const rootChildren =
-            step.to.root === 'main'
-              ? cur.children
-              : cur.roots && Object.hasOwn(cur.roots, step.to.root)
-                ? cur.roots[step.to.root]
-                : undefined;
-
-          if (
-            Array.isArray(rootChildren) &&
-            step.to.index > rootChildren.length
-          ) {
-            const clampedStep: V4Step = {
-              ...step,
-              to: { index: rootChildren.length, root: step.to.root },
-            };
-
-            try {
-              cur = createV4DocumentChange([clampedStep]).apply(cur);
-              keptSteps.push(clampedStep);
-              continue;
-            } catch {
-              // Fall through to skip deterministically.
-            }
-          }
-        }
-        // Step targets a node deleted by an earlier canonical entry; skip deterministically.
-      }
-    }
-
-    return {
-      applied:
-        keptSteps.length > 0
-          ? createV4DocumentChange(keptSteps)
-          : DocumentChange.empty,
-      document: cur,
-    };
-  }
-};
-
-const remintCollidingIdsForEntry = (
-  change: DocumentChange,
-  currentDoc: JsonEditorValue,
-  entryIdKey: string
-): Readonly<{ change: DocumentChange; idMap: ReadonlyMap<string, string> }> => {
-  const steps = getV4Steps(change);
-
-  if (!steps || steps.length === 0) {
-    return { change, idMap: new Map() };
-  }
-
-  const occupied = collectAllValueElementIds(currentDoc);
-  let seq = 0;
-  const reminted = remintIntroducedV4Steps(steps, occupied, () => {
-    seq += 1;
-
-    return `lo.${entryIdKey}.${seq.toString(36)}`;
-  });
-
-  if (reminted.idMap.size === 0) {
-    return { change, idMap: reminted.idMap };
-  }
-
-  return {
-    change: buildV4Change(reminted.steps, change.toJSON().records),
-    idMap: reminted.idMap,
-  };
-};
-
-/**
- * Verifies whether a decoded payload from a revoked/downgraded writer satisfies
- * a signed `revokedCutoff` version vector. Rejects snapshots and checks both
- * `entries` and `pending` arrays so post-cutoff ops cannot be smuggled.
- */
-export const isPayloadAllowedByRevokedCutoff = (
-  payload: OplogWirePayload,
-  revokedCutoff: VersionVector
-): boolean => {
-  if (payload.mode === 'snapshot' || payload.mode === 'shallow-snapshot') {
-    return false;
-  }
-
-  for (const entry of payload.entries) {
-    if (
-      !isWithinRevokedCutoff(revokedCutoff, entry.id.peer, entry.id.counter)
-    ) {
-      return false;
-    }
-  }
-  for (const entry of payload.pending ?? []) {
-    if (
-      !isWithinRevokedCutoff(revokedCutoff, entry.id.peer, entry.id.counter)
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-};
-
-const isEncryptedEnvelopeShape = (raw: unknown): raw is EncryptedEnvelope =>
-  isRecord(raw) &&
-  (raw.version === 1 ||
-    (raw.version === 2 &&
-      isValidDekId(raw.dekId) &&
-      isValidRetentionBucket(raw.retentionBucket))) &&
-  typeof raw.algorithm === 'string' &&
-  raw.algorithm.length > 0 &&
-  typeof raw.ciphertext === 'string' &&
-  typeof raw.docId === 'string' &&
-  isValidKeyEpochId(raw.epochId) &&
-  typeof raw.iv === 'string' &&
-  (raw.kind === 'inc' || raw.kind === 'snap' || raw.kind === 'shallow') &&
-  typeof raw.salt === 'string' &&
-  typeof raw.sig === 'string' &&
-  typeof raw.spaceId === 'string' &&
-  typeof raw.writerDeviceId === 'string';
+import {
+  applyChangeWithDeterministicSalvage,
+  applyMaterializedRecords,
+  compareCanonicalEntries,
+  extractRecordOpsFromChange,
+  isEncryptedEnvelopeShape,
+  isPayloadAllowedByRevokedCutoff,
+  seedRecordCrdtFromDocument,
+} from './oplog-helpers';
+import { createOplogHistoryController } from './oplog-history';
+import { createOplogIngestController } from './oplog-ingest';
+import { createOplogMaterializer } from './oplog-materialize';
+import {
+  type CreateLocalOplogOptions,
+  DEFAULT_NAMESPACE,
+  type LocalOplog,
+  type OplogCommitOptions,
+  type OplogExportMode,
+  type OplogIngestState,
+  type OplogSignaturePolicy,
+  PLAINTEXT_EPOCH_SEGMENT,
+} from './oplog-types';
+
+export { isPayloadAllowedByRevokedCutoff } from './oplog-helpers';
+export {
+  type BlameSpan,
+  type BlockBlame,
+  type ColdMergeStrategy,
+  type CreateLocalOplogOptions,
+  type LocalE2eeConfig,
+  type LocalOplog,
+  type LocalOplogCryptoShredOptions,
+  type LocalOplogEDiscoveryOptions,
+  type OplogApplyErasureOptions,
+  type OplogApplyErasureResult,
+  type OplogApplyRevocationsResult,
+  type OplogBlameResult,
+  type OplogCheckoutResult,
+  type OplogCommitOptions,
+  type OplogCompactOptions,
+  type OplogCompactResult,
+  type OplogDiffResult,
+  type OplogEntryFilter,
+  type OplogExportMode,
+  type OplogImportOptions,
+  type OplogImportResult,
+  type OplogLoadResult,
+  type OplogRevertOptions,
+  type OplogRevertResult,
+  type OplogRevertTarget,
+  type OplogSignaturePolicy,
+} from './oplog-types';
 
 /**
  * Creates a pure-TypeScript causal `LocalOplog` backed by canonical v4
@@ -1322,6 +233,9 @@ export const createLocalOplog = (
     options.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
   const configuredHoldTrustRoots = options.holdTrustRoots
     ? [...options.holdTrustRoots]
+    : undefined;
+  const configuredErasureTrustRoots = options.erasureTrustRoots
+    ? [...options.erasureTrustRoots]
     : undefined;
   const allowLocalComplianceExpiry =
     options.allowLocalComplianceExpiry ?? false;
@@ -1457,13 +371,13 @@ export const createLocalOplog = (
     return translateRecordCrdtStateWithSchemaLens(state, lens);
   };
 
-  let baseDocument: EditorDocumentValue;
+  let initialBaseDocument: EditorDocumentValue;
 
   try {
-    baseDocument = cloneJson(
+    initialBaseDocument = cloneJson(
       options.initialValue ?? authorityOwner.read.value()
     );
-    validateDocument(baseDocument);
+    validateDocument(initialBaseDocument);
   } catch (error) {
     if (ownsAuthorityEditor) {
       try {
@@ -1474,28 +388,40 @@ export const createLocalOplog = (
     }
     throw error;
   }
-  let currentDocument: EditorDocumentValue = cloneJson(baseDocument);
-  let currentRecordCrdt: RecordCrdtState = seedRecordCrdtFromDocument(
-    baseDocument,
-    mutableRecordSets,
-    setFieldsByRecordSet
-  );
-  let shallowRootState: Frontiers | null = null;
-  let shallowRootHashesState: readonly string[] | null = null;
-  let shallowBaseVvState: VersionVector = Object.freeze({});
-  let shallowLamportFloorState = 0;
-  let shallowRecordCrdtState: RecordCrdtState | null = null;
-  let lastBaseAttestation: OplogBaseAttestation | undefined;
-
-  const readyEntries = new Map<string, OplogEntry>();
-  const pendingEntries = new Map<string, OplogEntry>();
-  const revokedMaskedOpKeys = new Set<string>();
-  const flushedEntryKeys = new Set<string>();
-  const flushedPendingKeys = new Set<string>();
-  const knownCapabilities = new Map<string, CapabilityToken>();
+  const state: OplogIngestState = {
+    activeConflicts: Object.freeze([]),
+    baseDocument: initialBaseDocument,
+    currentDocument: cloneJson(initialBaseDocument),
+    currentFrontiers: Object.freeze([]),
+    currentRecordCrdt: seedRecordCrdtFromDocument(
+      initialBaseDocument,
+      mutableRecordSets,
+      setFieldsByRecordSet
+    ),
+    currentVv: Object.freeze({}),
+    flushedEntryKeys: new Set<string>(),
+    flushedPendingKeys: new Set<string>(),
+    foreignProvenanceDirty: false,
+    hasAuthoritativeBase: false,
+    knownCapabilities: new Map<string, CapabilityToken>(),
+    knownForeignBaseHashes: new Map<string, Set<string>>(),
+    knownForeignWrapperIdsBySchema: new Map<string, Map<string, string>>(),
+    lastBaseAttestation: undefined,
+    localCounter: 0,
+    maxLamport: 0,
+    pendingConflictContext: null,
+    pendingEntries: new Map<string, OplogEntry>(),
+    readyEntries: new Map<string, OplogEntry>(),
+    revokedMaskedOpKeys: new Set<string>(),
+    shallowBaseVvState: Object.freeze({}),
+    shallowLamportFloorState: 0,
+    shallowRecordCrdtState: null,
+    shallowRootHashesState: null,
+    shallowRootState: null,
+  };
 
   if (defaultCapability) {
-    knownCapabilities.set(defaultCapability.cid, defaultCapability);
+    state.knownCapabilities.set(defaultCapability.cid, defaultCapability);
   }
 
   const rootIssuerOfToken = (token: CapabilityToken): DidKey => {
@@ -1575,7 +501,7 @@ export const createLocalOplog = (
     const seen = new Set<string>();
     const addCid = (cid: string | undefined) => {
       if (!cid || seen.has(cid)) return;
-      const cap = knownCapabilities.get(cid);
+      const cap = state.knownCapabilities.get(cid);
 
       if (cap) {
         seen.add(cid);
@@ -1596,18 +522,18 @@ export const createLocalOplog = (
     if (deps.length === 0) return Object.freeze([]);
     const shallowHashMap = new Map<string, string>();
 
-    if (shallowRootState && shallowRootHashesState) {
-      for (let i = 0; i < shallowRootState.length; i += 1) {
-        const h = shallowRootHashesState[i];
+    if (state.shallowRootState && state.shallowRootHashesState) {
+      for (let i = 0; i < state.shallowRootState.length; i += 1) {
+        const h = state.shallowRootHashesState[i];
 
-        if (h) shallowHashMap.set(formatOpId(shallowRootState[i]), h);
+        if (h) shallowHashMap.set(formatOpId(state.shallowRootState[i]), h);
       }
     }
     const hashes: string[] = [];
 
     for (const dep of deps) {
       const key = formatOpId(dep);
-      const present = readyEntries.get(key);
+      const present = state.readyEntries.get(key);
 
       if (present) {
         hashes.push(present.contentHash);
@@ -1631,7 +557,7 @@ export const createLocalOplog = (
       shallowRootHashes?: readonly string[];
     }>
   ): Promise<OplogBaseAttestation | undefined> => {
-    if (!defaultSigner) return lastBaseAttestation;
+    if (!defaultSigner) return state.lastBaseAttestation;
     const signerDid = didKeyOf(defaultSigner);
 
     return signBaseAttestation(defaultSigner, docId, {
@@ -1658,9 +584,6 @@ export const createLocalOplog = (
       signer: signerDid,
     });
   };
-  const knownForeignBaseHashes = new Map<string, Set<string>>();
-  const knownForeignWrapperIdsBySchema = new Map<string, Map<string, string>>();
-  let foreignProvenanceDirty = false;
   const serializeForeignProvenance = (): Readonly<{
     foreignBaseHashes?: Readonly<Record<string, readonly string[]>>;
     foreignWrapperIds?: Readonly<
@@ -1669,14 +592,14 @@ export const createLocalOplog = (
   }> => {
     const hashesOut: Record<string, readonly string[]> = {};
 
-    for (const [schemaKey, set] of knownForeignBaseHashes) {
+    for (const [schemaKey, set] of state.knownForeignBaseHashes) {
       if (set.size > 0) {
         hashesOut[schemaKey] = [...set].sort();
       }
     }
     const wrappersOut: Record<string, Readonly<Record<string, string>>> = {};
 
-    for (const [schemaKey, map] of knownForeignWrapperIdsBySchema) {
+    for (const [schemaKey, map] of state.knownForeignWrapperIdsBySchema) {
       if (map.size > 0) {
         wrappersOut[schemaKey] = Object.fromEntries(
           [...map.entries()].sort(([a], [b]) => a.localeCompare(b))
@@ -1719,11 +642,11 @@ export const createLocalOplog = (
     docVal: EditorDocumentValue,
     schemaKey: string
   ): void => {
-    let map = knownForeignWrapperIdsBySchema.get(schemaKey);
+    let map = state.knownForeignWrapperIdsBySchema.get(schemaKey);
 
     if (!map) {
       map = new Map<string, string>();
-      knownForeignWrapperIdsBySchema.set(schemaKey, map);
+      state.knownForeignWrapperIdsBySchema.set(schemaKey, map);
     }
     recordForeignWrapperPairs(docVal.children, map);
     if (docVal.roots) {
@@ -1795,20 +718,8 @@ export const createLocalOplog = (
       recordStore
     );
   };
-  let currentFrontiers: Frontiers = Object.freeze([]);
-  let currentVv: VersionVector = Object.freeze({});
-  let maxLamport = 0;
-  let localCounter = 0;
   let opsSinceCompact = 0;
-  let activeConflicts: readonly EditorBranchConflict[] = Object.freeze([]);
   let flushedBaseDocument = false;
-  let hasAuthoritativeBase = false;
-  let pendingConflictContext: Readonly<{
-    base: EditorDocumentValue;
-    conflictMaterializedDoc: EditorDocumentValue;
-    localHead: EditorDocumentValue;
-    remoteHead: EditorDocumentValue;
-  }> | null = null;
   let destroyed = false;
 
   let e2eeEpochs: readonly KeyEpochRecord[] = options.e2ee
@@ -1926,7 +837,7 @@ export const createLocalOplog = (
     const holdStates = [
       ...materializeHoldStates(complianceLedgerEntries).values(),
     ];
-    const sensitivity = readDocumentSensitivity(currentDocument, {
+    const sensitivity = readDocumentSensitivity(state.currentDocument, {
       lattice: sensitivityLattice,
     }).maxLabel;
     const evalOptions = {
@@ -2166,931 +1077,36 @@ export const createLocalOplog = (
     };
   };
 
-  const isDepSatisfied = (dep: OpId): boolean => {
-    const key = formatOpId(dep);
-
-    if (readyEntries.has(key)) return true;
-    if (
-      shallowRootState !== null &&
-      shallowRootState.some((rootId) => compareOpId(rootId, dep) === 0)
-    ) {
-      return true;
-    }
-
-    return false;
-  };
-
-  const isEntryIncompatibleWithShallowRoot = (
-    entry: OplogEntry,
-    pool: ReadonlyMap<string, OplogEntry>,
-    activeShallowRoot: Frontiers | null,
-    activeShallowVv: VersionVector
-  ): boolean => {
-    if (activeShallowRoot === null || activeShallowRoot.length === 0) {
-      return false;
-    }
-    if (entry.deps.length === 0) {
-      return true;
-    }
-
-    const rootKeys = new Set(activeShallowRoot.map(formatOpId));
-    let touchesRootDirectly = false;
-
-    for (const dep of entry.deps) {
-      const depKey = formatOpId(dep);
-
-      if (pool.has(depKey)) continue;
-      if (rootKeys.has(depKey)) {
-        touchesRootDirectly = true;
-        continue;
-      }
-      if (versionVectorContains(activeShallowVv, dep)) {
-        return true;
-      }
-    }
-
-    if (touchesRootDirectly && activeShallowRoot.length > 1) {
-      const depKeys = new Set(entry.deps.map(formatOpId));
-      const coversAllRootTips = [...rootKeys].every((rk) => depKeys.has(rk));
-
-      if (!coversAllRootTips) {
-        return true;
-      }
-    }
-
-    return false;
-  };
-
-  const topologicalOrder = (
-    subset: ReadonlyMap<string, OplogEntry>
-  ): OplogEntry[] => {
-    const inDegree = new Map<string, number>();
-    const children = new Map<string, string[]>();
-
-    for (const [key, entry] of subset) {
-      let deg = 0;
-
-      for (const dep of entry.deps) {
-        const depKey = formatOpId(dep);
-
-        if (subset.has(depKey)) {
-          deg += 1;
-          const list = children.get(depKey);
-
-          if (list) list.push(key);
-          else children.set(depKey, [key]);
-        }
-      }
-      inDegree.set(key, deg);
-    }
-
-    const available: OplogEntry[] = [];
-
-    for (const [key, deg] of inDegree) {
-      if (deg === 0) {
-        const entry = subset.get(key);
-
-        if (entry) available.push(entry);
-      }
-    }
-
-    const ordered: OplogEntry[] = [];
-
-    while (available.length > 0) {
-      available.sort(compareCanonicalEntries);
-      const next = available.shift();
-
-      if (!next) break;
-      const nextKey = formatOpId(next.id);
-
-      ordered.push(next);
-
-      for (const childKey of children.get(nextKey) ?? []) {
-        const nextDeg = (inDegree.get(childKey) ?? 1) - 1;
-
-        inDegree.set(childKey, nextDeg);
-        if (nextDeg === 0) {
-          const childEntry = subset.get(childKey);
-
-          if (childEntry) available.push(childEntry);
-        }
-      }
-    }
-
-    return ordered;
-  };
-
-  const collectAncestors = (
-    entryKeys: readonly string[],
-    pool: ReadonlyMap<string, OplogEntry>
-  ): Map<string, OplogEntry> => {
-    const result = new Map<string, OplogEntry>();
-    const stack = [...entryKeys];
-
-    while (stack.length > 0) {
-      const key = stack.pop();
-
-      if (key === undefined) break;
-
-      if (result.has(key)) continue;
-      const entry = pool.get(key);
-
-      if (!entry) continue;
-      result.set(key, entry);
-      for (const dep of entry.deps) {
-        const depKey = formatOpId(dep);
-
-        if (!result.has(depKey) && pool.has(depKey)) {
-          stack.push(depKey);
-        }
-      }
-    }
-
-    return result;
-  };
-
-  type AppliedEntryRecord = Readonly<{
-    afterDoc: JsonEditorValue;
-    appliedChange: DocumentChange;
-    beforeDoc: JsonEditorValue;
-    entry: OplogEntry;
-  }>;
-
-  const materializeSubset = (
-    subset: ReadonlyMap<string, OplogEntry>,
-    sharedStateCache?: Map<string, JsonEditorValue>,
-    collectTrace = false
-  ): Readonly<{
-    appliedLog: readonly AppliedEntryRecord[];
-    currentlyReverted: ReadonlySet<string>;
-    document: EditorDocumentValue;
-    recordCrdt: RecordCrdtState;
-  }> => {
-    const ordered = topologicalOrder(subset);
-    let doc: JsonEditorValue = cloneJson(baseDocument);
-    let crdt = shallowRecordCrdtState
-      ? cloneJson(shallowRecordCrdtState)
-      : seedRecordCrdtFromDocument(
-          baseDocument,
-          mutableRecordSets,
-          setFieldsByRecordSet
-        );
-    const stateCache = sharedStateCache ?? new Map<string, JsonEditorValue>();
-    type IdCreator = Readonly<{ opId: OpId | null; remintedId: string }>;
-    const creatorsByOriginalId = new Map<string, IdCreator[]>();
-    const collidedOriginalIds = new Set<string>();
-    const vvByEntry = new Map<string, Map<string, number>>();
-    const seedBaseCreators = (nodes: readonly unknown[]): void => {
-      for (const item of nodes) {
-        if (!item || typeof item !== 'object') continue;
-        const rec = item as { children?: readonly unknown[]; id?: unknown };
-
-        if (
-          typeof rec.id === 'string' &&
-          rec.id.length > 0 &&
-          !creatorsByOriginalId.has(rec.id)
-        ) {
-          creatorsByOriginalId.set(rec.id, [
-            { opId: null, remintedId: rec.id },
-          ]);
-        }
-        if (Array.isArray(rec.children)) {
-          seedBaseCreators(rec.children);
-        }
-      }
-    };
-
-    seedBaseCreators(doc.children);
-    if (doc.roots) {
-      for (const rootName of Object.keys(doc.roots)) {
-        if (!Object.hasOwn(doc.roots, rootName)) continue;
-        const children = doc.roots[rootName];
-
-        if (Array.isArray(children)) seedBaseCreators(children);
-      }
-    }
-
-    const registerIntroducedCreators = (
-      change: DocumentChange,
-      opId: OpId,
-      remintMap?: ReadonlyMap<string, string>
-    ): void => {
-      if (remintMap && remintMap.size > 0) {
-        for (const [oldId, newId] of remintMap) {
-          let list = creatorsByOriginalId.get(oldId);
-
-          if (!list) {
-            list = [];
-            creatorsByOriginalId.set(oldId, list);
-          }
-          list.push({ opId, remintedId: newId });
-          collidedOriginalIds.add(oldId);
-        }
-      }
-
-      const steps = getV4Steps(change);
-
-      if (!steps) return;
-      const registerTree = (node: unknown): void => {
-        if (!node || typeof node !== 'object') return;
-        const rec = node as { children?: readonly unknown[]; id?: unknown };
-
-        if (
-          typeof rec.id === 'string' &&
-          rec.id.length > 0 &&
-          !creatorsByOriginalId.has(rec.id)
-        ) {
-          creatorsByOriginalId.set(rec.id, [{ opId, remintedId: rec.id }]);
-        }
-        if (Array.isArray(rec.children)) {
-          for (const child of rec.children) registerTree(child);
-        }
-      };
-
-      for (const step of steps) {
-        if (step.op === 'insert_node' || step.op === 'wrap_inline') {
-          registerTree(step.node);
-        } else if (
-          step.op === 'split_node' &&
-          !creatorsByOriginalId.has(step.newId)
-        ) {
-          creatorsByOriginalId.set(step.newId, [
-            { opId, remintedId: step.newId },
-          ]);
-        }
-      }
-    };
-
-    const hasAnyRevert = ordered.some(
-      (e) => e.reverts !== undefined && e.reverts.length > 0
-    );
-    const trackAppliedRecords = collectTrace || hasAnyRevert;
-    const revertHistory: Array<
-      Readonly<{ key: string; targets: readonly string[] }>
-    > = [];
-    const skippedDuplicateReverts = new Set<string>();
-    const computeCurrentlyReverted = (): Set<string> => {
-      const reverted = new Set<string>();
-
-      for (let i = revertHistory.length - 1; i >= 0; i -= 1) {
-        const item = revertHistory[i];
-
-        if (reverted.has(item.key)) continue;
-        for (const t of item.targets) reverted.add(t);
-      }
-
-      return reverted;
-    };
-    const appliedByKey = new Map<string, AppliedEntryRecord>();
-    const appliedOrder = new Map<string, number>();
-    let nextAppliedSeq = 0;
-    const appliedLog: AppliedEntryRecord[] = [];
-    const depRefCount = new Map<string, number>();
-
-    if (schemaLenses !== undefined) {
-      for (const e of ordered) {
-        for (const dep of e.deps) {
-          const dk = formatOpId(dep);
-
-          depRefCount.set(dk, (depRefCount.get(dk) ?? 0) + 1);
-        }
-      }
-    }
-
-    if (!stateCache.has('')) {
-      stateCache.set('', cloneJson(doc));
-    }
-
-    const getStateAtDeps = (deps: Frontiers): JsonEditorValue => {
-      if (
-        deps.length === 0 ||
-        (shallowRootState !== null && frontiersEqual(deps, shallowRootState))
-      ) {
-        return cloneJson(baseDocument);
-      }
-      const cacheKey = frontiersKey(deps);
-      const cached = stateCache.get(cacheKey);
-
-      if (cached) return cloneJson(cached);
-
-      const ancMap = collectAncestors(deps.map(formatOpId), subset);
-      const subResult = materializeSubset(ancMap, stateCache, false);
-      const subDoc = subResult.document as JsonEditorValue;
-
-      stateCache.set(cacheKey, cloneJson(subDoc));
-
-      return subDoc;
-    };
-
-    // Track only the maximal frontier tips of already-applied entries (O(|frontiers|) memory).
-    const appliedFrontiers = new Set<string>();
-    const replayWrapperIdsBySchema = new Map<string, Map<string, string>>();
-
-    for (const [schemaKey, map] of knownForeignWrapperIdsBySchema) {
-      replayWrapperIdsBySchema.set(schemaKey, new Map(map));
-    }
-
-    for (const entry of ordered) {
-      const entryKey = formatOpId(entry.id);
-      const entryDepKeys = new Set<string>();
-      const depVv = new Map<string, number>();
-
-      for (const dep of entry.deps) {
-        const depKey = formatOpId(dep);
-
-        if (subset.has(depKey)) {
-          entryDepKeys.add(depKey);
-          const parentVv = vvByEntry.get(depKey);
-
-          if (parentVv) {
-            for (const [peer, count] of parentVv) {
-              const prev = depVv.get(peer) ?? 0;
-
-              if (count > prev) depVv.set(peer, count);
-            }
-          }
-        }
-      }
-      const entryVv = new Map(depVv);
-
-      entryVv.set(
-        entry.id.peer,
-        Math.max(entryVv.get(entry.id.peer) ?? 0, entry.id.counter)
-      );
-      vvByEntry.set(entryKey, entryVv);
-
-      if (revokedMaskedOpKeys.has(entryKey)) {
-        for (const depKey of entryDepKeys) {
-          appliedFrontiers.delete(depKey);
-        }
-        appliedFrontiers.add(entryKey);
-        appliedOrder.set(entryKey, nextAppliedSeq);
-        nextAppliedSeq += 1;
-        if (trackAppliedRecords) {
-          const emptyRec: AppliedEntryRecord = {
-            afterDoc: cloneJson(doc),
-            appliedChange: DocumentChange.empty,
-            beforeDoc: cloneJson(doc),
-            entry,
-          };
-
-          appliedByKey.set(entryKey, emptyRec);
-          if (collectTrace) appliedLog.push(emptyRec);
-        }
-        continue;
-      }
-
-      let rawChange = DocumentChange.fromJSON(entry.change);
-
-      // For every collided original ID, find the earliest canonical creator
-      // observed in this entry's strict causal past (`depVv`): that creator
-      // held the plain ID in this entry's dependency document. If that creator
-      // was reminted in the global replay, translate `oldId -> remintedId`.
-      if (collidedOriginalIds.size > 0) {
-        const remapIds = new Map<string, string>();
-
-        for (const oldId of collidedOriginalIds) {
-          const creators = creatorsByOriginalId.get(oldId);
-
-          if (!creators || creators.length < 2) continue;
-          let winnerInDepDoc: IdCreator | null = null;
-
-          for (const creator of creators) {
-            if (
-              creator.opId === null ||
-              (depVv.get(creator.opId.peer) ?? 0) >= creator.opId.counter
-            ) {
-              winnerInDepDoc = creator;
-              break;
-            }
-          }
-          if (winnerInDepDoc && winnerInDepDoc.remintedId !== oldId) {
-            remapIds.set(oldId, winnerInDepDoc.remintedId);
-          }
-        }
-        if (remapIds.size > 0) {
-          const rawSteps = getV4Steps(rawChange);
-
-          if (rawSteps && rawSteps.length > 0) {
-            const remapped = remapV4StepsIds(rawSteps, remapIds);
-
-            if (remapped !== rawSteps) {
-              rawChange = buildV4Change(remapped, rawChange.toJSON().records);
-            }
-          }
-        }
-      }
-
-      const localSchema = getSchemaFingerprint();
-
-      if (entry.schema !== undefined && entry.schema !== localSchema) {
-        const forwardLens =
-          schemaLenses?.resolve(entry.schema, localSchema) ?? null;
-        const reverseLens =
-          schemaLenses?.resolve(localSchema, entry.schema) ?? null;
-
-        if (!forwardLens || !reverseLens) {
-          throw new SchemaLensError(
-            'no-path',
-            `No schema lens path between "${entry.schema}" and "${localSchema}".`
-          );
-        }
-
-        // Reuse the running doc on linear causal chains (O(N) instead of O(N^2)).
-        const matchesRunningHead =
-          entryDepKeys.size === appliedFrontiers.size &&
-          [...entryDepKeys].every((k) => appliedFrontiers.has(k));
-        const depDocLocal = matchesRunningHead
-          ? cloneJson(doc)
-          : getStateAtDeps(entry.deps);
-        let wrapperMap = replayWrapperIdsBySchema.get(entry.schema);
-
-        if (!wrapperMap) {
-          wrapperMap = new Map<string, string>();
-          replayWrapperIdsBySchema.set(entry.schema, wrapperMap);
-        }
-        const depDocForeign = rewriteForeignWrapperIdsInDoc(
-          translateDocumentWithSchemaLens(depDocLocal, reverseLens),
-          wrapperMap
-        );
-        const rawForeignSteps = getV4Steps(rawChange);
-
-        if (rawForeignSteps) {
-          const emptyCustomWrappers = new Set<string>();
-
-          for (const st of rawForeignSteps) {
-            if (st.op === 'insert_node') {
-              recordForeignWrapperPairs([st.node], wrapperMap);
-              if (
-                typeof st.node.id === 'string' &&
-                st.node.id.length > 0 &&
-                !isSchemaLensWrapperId(st.node.id) &&
-                st.node.children.length === 0
-              ) {
-                emptyCustomWrappers.add(st.node.id);
-              }
-            } else if (
-              st.op === 'move_node' &&
-              'id' in st.to &&
-              emptyCustomWrappers.has(st.to.id)
-            ) {
-              wrapperMap.set(st.id, st.to.id);
-            }
-          }
-        }
-
-        rawChange = translateDocumentChangeWithSchemaLens({
-          base: depDocForeign,
-          change: rawChange,
-          lens: forwardLens,
-          targetBase: depDocLocal,
-        });
-      }
-
-      // Causal revert check: resolve transitive revert-chain status, skip
-      // already-reverted targets (or targets of skipped duplicate reverts), and
-      // recompute only the remaining targets in descending applied order.
-      const entryReverts =
-        entry.reverts !== undefined && entry.reverts.length > 0
-          ? entry.reverts
-          : null;
-      const targetRevertKeys = entryReverts
-        ? entryReverts.map(formatOpId)
-        : null;
-      const currentlyRevertedNow =
-        targetRevertKeys !== null ? computeCurrentlyReverted() : null;
-      const remainingRevertKeys =
-        targetRevertKeys !== null && currentlyRevertedNow !== null
-          ? targetRevertKeys.filter(
-              (k) =>
-                !currentlyRevertedNow.has(k) && !skippedDuplicateReverts.has(k)
-            )
-          : null;
-
-      if (remainingRevertKeys !== null && remainingRevertKeys.length === 0) {
-        skippedDuplicateReverts.add(entryKey);
-        for (const depKey of entryDepKeys) {
-          appliedFrontiers.delete(depKey);
-        }
-        appliedFrontiers.add(entryKey);
-        appliedOrder.set(entryKey, nextAppliedSeq);
-        nextAppliedSeq += 1;
-        if (trackAppliedRecords) {
-          const emptyRec: AppliedEntryRecord = {
-            afterDoc: cloneJson(doc),
-            appliedChange: DocumentChange.empty,
-            beforeDoc: cloneJson(doc),
-            entry,
-          };
-
-          appliedByKey.set(entryKey, emptyRec);
-          if (collectTrace) appliedLog.push(emptyRec);
-        }
-        continue;
-      }
-
-      let partialRevertComputedOnLiveDoc = false;
-
-      if (
-        remainingRevertKeys !== null &&
-        targetRevertKeys !== null &&
-        remainingRevertKeys.length < targetRevertKeys.length
-      ) {
-        let workingDoc: JsonEditorValue = doc;
-        const partialRecordSteps = [];
-        const remainingRecords = [...remainingRevertKeys]
-          .map((k) => appliedByKey.get(k))
-          .filter((r): r is AppliedEntryRecord => r !== undefined)
-          .sort(
-            (a, b) =>
-              (appliedOrder.get(formatOpId(b.entry.id)) ?? 0) -
-              (appliedOrder.get(formatOpId(a.entry.id)) ?? 0)
-          );
-
-        for (const rec of remainingRecords) {
-          if (rec.appliedChange.empty) continue;
-          const rawInv = rec.appliedChange.invert(rec.beforeDoc);
-          const filteredInv = filterConditionalRecordInverseSteps(
-            rawInv,
-            rec.afterDoc,
-            workingDoc
-          );
-
-          if (filteredInv.empty) continue;
-          const filteredInvRecordSteps = getV4RecordSteps(filteredInv);
-          const filteredInvDocSteps = (getV4Steps(filteredInv) ?? []).filter(
-            (s) => s.op !== 'patch_record'
-          );
-          const filteredInvPlainRecords = filteredInv.toJSON().records;
-          const docOnlyInv = buildV4Change(
-            filteredInvDocSteps,
-            filteredInvPlainRecords
-          );
-          const bridgeSteps = extractV4Between(rec.afterDoc, workingDoc, {
-            isSetValued,
-          }).filter((s) => s.op !== 'patch_record');
-          const bridgeChange =
-            bridgeSteps.length > 0
-              ? createV4DocumentChange(bridgeSteps)
-              : DocumentChange.empty;
-          let candidateDocPart = docOnlyInv;
-
-          if (!docOnlyInv.empty && !bridgeChange.empty) {
-            const rebased = rebaseOver(
-              [bridgeChange],
-              docOnlyInv,
-              rec.afterDoc,
-              {
-                ...SYNC_REBASE,
-                ...(gridSpec ? { gridSpec } : {}),
-                isSetValued,
-              }
-            );
-
-            if (rebased.kind !== 'rebased') continue;
-            candidateDocPart = rebased.change;
-          }
-          const candidate = buildV4Change(
-            [
-              ...(getV4Steps(candidateDocPart) ?? []).filter(
-                (s) => s.op !== 'patch_record'
-              ),
-              ...filteredInvRecordSteps,
-            ],
-            candidateDocPart.toJSON().records
-          );
-          const candSteps = getV4Steps(candidate) ?? [];
-          const candRecords = candidate.toJSON().records;
-          const deduped = deduplicateRestoredSteps(workingDoc, candSteps);
-
-          if (!deduped.ok) continue;
-          const liveness = evaluateStepLiveness(
-            workingDoc,
-            deduped.steps,
-            'skip'
-          );
-
-          if (
-            !liveness.ok ||
-            (liveness.appliedSteps.length === 0 && !candRecords)
-          ) {
-            continue;
-          }
-          const stepChange = buildV4Change(liveness.appliedSteps, candRecords);
-
-          if (stepChange.empty) continue;
-          const nextApplied = applyChangeWithDeterministicSalvage(
-            stepChange,
-            workingDoc
-          );
-
-          workingDoc = nextApplied.document;
-          for (const rs of getV4RecordSteps(stepChange)) {
-            partialRecordSteps.push(rs);
-          }
-        }
-
-        const partialDocSteps = extractV4Between(doc, workingDoc, {
-          isSetValued,
-        }).filter((s) => s.op !== 'patch_record');
-        const partialPlainRecords = diffPlainRecords(
-          doc,
-          workingDoc,
-          mutableRecordSets
-        );
-        const combinedSteps = [...partialDocSteps, ...partialRecordSteps];
-
-        rawChange = buildV4Change(combinedSteps, partialPlainRecords);
-        partialRevertComputedOnLiveDoc = true;
-      }
-
-      for (const recOp of extractRecordOpsFromChange(
-        rawChange,
-        entry,
-        mutableRecordSets,
-        setFieldsByRecordSet,
-        doc
-      )) {
-        crdt = applyRecordCrdtOp(crdt, recOp);
-      }
-
-      let isLinear = true;
-
-      for (const frontierKey of appliedFrontiers) {
-        if (!entryDepKeys.has(frontierKey)) {
-          isLinear = false;
-          break;
-        }
-      }
-      let nextChange = rawChange;
-      let remintMap: ReadonlyMap<string, string> | undefined;
-
-      if (!isLinear && !partialRevertComputedOnLiveDoc) {
-        const depDoc = getStateAtDeps(entry.deps);
-        const reminted = remintCollidingIdsForEntry(rawChange, doc, entryKey);
-
-        if (reminted.idMap.size > 0) {
-          remintMap = reminted.idMap;
-        }
-
-        const deltaSteps = extractV4Between(depDoc, doc, { isSetValued });
-        const bridgeChange =
-          deltaSteps.length > 0
-            ? createV4DocumentChange(deltaSteps)
-            : DocumentChange.empty;
-
-        nextChange = reminted.change;
-
-        if (!bridgeChange.empty && !nextChange.empty) {
-          const rebased = rebaseOver([bridgeChange], reminted.change, depDoc, {
-            ...SYNC_REBASE,
-            ...(gridSpec ? { gridSpec } : {}),
-            isSetValued,
-          });
-
-          if (rebased.kind === 'rebased') {
-            nextChange = rebased.change;
-          }
-        }
-      }
-
-      const beforeEntryDoc = trackAppliedRecords ? cloneJson(doc) : doc;
-      const applied = applyChangeWithDeterministicSalvage(nextChange, doc);
-
-      doc = applied.document;
-      registerIntroducedCreators(applied.applied, entry.id, remintMap);
-
-      if (remainingRevertKeys !== null && remainingRevertKeys.length > 0) {
-        revertHistory.push({ key: entryKey, targets: remainingRevertKeys });
-      }
-
-      for (const depKey of entryDepKeys) {
-        appliedFrontiers.delete(depKey);
-      }
-      appliedFrontiers.add(entryKey);
-      appliedOrder.set(entryKey, nextAppliedSeq);
-      nextAppliedSeq += 1;
-      const docWithRecords = applyMaterializedRecords(
-        doc,
-        crdt,
-        mutableRecordSets
-      );
-
-      doc = docWithRecords;
-      if (
-        activeMaterializeCapLenses !== null &&
-        entry.capabilityCid !== undefined
-      ) {
-        const capLens = activeMaterializeCapLenses.get(entry.capabilityCid);
-
-        if (capLens) {
-          try {
-            verifyLensCanonicalTransition(
-              authorityOwner,
-              capLens,
-              beforeEntryDoc,
-              doc,
-              applied.applied
-            );
-          } catch (error) {
-            throw new LocalSyncError(
-              'unauthorized',
-              `Entry ${entryKey} violates capability scope: ${error instanceof Error ? error.message : String(error)}`
-            );
-          }
-        }
-      }
-      if (
-        schemaLenses !== undefined &&
-        appliedFrontiers.size === 1 &&
-        (depRefCount.get(entryKey) ?? 0) > 1
-      ) {
-        stateCache.set(entryKey, cloneJson(doc));
-      }
-      if (trackAppliedRecords) {
-        const appliedRec: AppliedEntryRecord = {
-          afterDoc: cloneJson(doc),
-          appliedChange: applied.applied,
-          beforeDoc: beforeEntryDoc,
-          entry,
-        };
-
-        appliedByKey.set(entryKey, appliedRec);
-        if (collectTrace) {
-          appliedLog.push(appliedRec);
-        }
-      }
-    }
-
-    const finalDoc = cloneJson(doc) as EditorDocumentValue;
-
-    validateDocument(finalDoc);
-
-    return {
-      appliedLog,
-      currentlyReverted: computeCurrentlyReverted(),
-      document: finalDoc,
-      recordCrdt: crdt,
-    };
-  };
-
-  const recomputeCoordinates = (): void => {
-    // 1. Compute Frontiers: ready entries that are not cited as a dep by any other ready entry.
-    const referenced = new Set<string>();
-
-    for (const entry of readyEntries.values()) {
-      for (const dep of entry.deps) {
-        referenced.add(formatOpId(dep));
-      }
-    }
-
-    const tips: OpId[] = [];
-
-    for (const [key, entry] of readyEntries) {
-      if (!referenced.has(key)) {
-        tips.push(entry.id);
-      }
-    }
-
-    if (tips.length === 0 && shallowRootState !== null) {
-      currentFrontiers = shallowRootState;
-    } else {
-      currentFrontiers = normalizeFrontiers(tips);
-    }
-
-    // 2. Compute contiguous VersionVector (base shallowBaseVv + contiguous ready entries per peer).
-    const countersByPeer = new Map<PeerId, Set<number>>();
-
-    for (const entry of readyEntries.values()) {
-      let set = countersByPeer.get(entry.id.peer);
-
-      if (!set) {
-        set = new Set();
-        countersByPeer.set(entry.id.peer, set);
-      }
-      set.add(entry.id.counter);
-    }
-
-    const vv: Record<string, number> = {};
-
-    for (const key of Object.keys(shallowBaseVvState)) {
-      const peer = parsePeerId(key);
-
-      if (peer) {
-        vv[peer] = versionVectorGet(shallowBaseVvState, peer);
-      }
-    }
-
-    for (const [peer, set] of countersByPeer) {
-      let cursor = Object.hasOwn(vv, peer) ? vv[peer] : 0;
-
-      while (set.has(cursor + 1)) {
-        cursor += 1;
-      }
-      if (cursor >= 1) {
-        vv[peer] = cursor;
-      }
-    }
-
-    currentVv = normalizeVersionVector(vv);
-    const knownLocalCounter = Math.max(
-      versionVectorGet(shallowBaseVvState, peerId),
-      versionVectorGet(currentVv, peerId)
-    );
-
-    if (knownLocalCounter > localCounter) {
-      localCounter = knownLocalCounter;
-    }
-  };
-
-  const drainPending = (): number => {
-    let promoted = 0;
-    let progress = true;
-
-    while (progress) {
-      progress = false;
-      for (const [key, entry] of [...pendingEntries.entries()]) {
-        if (entry.deps.every(isDepSatisfied)) {
-          pendingEntries.delete(key);
-          if (flushedPendingKeys.delete(key)) {
-            flushedEntryKeys.add(key);
-          }
-          readyEntries.set(key, entry);
-          if (entry.lamport > maxLamport) maxLamport = entry.lamport;
-          if (entry.id.peer === peerId && entry.id.counter > localCounter) {
-            localCounter = entry.id.counter;
-          }
-          promoted += 1;
-          progress = true;
-        }
-      }
-    }
-
-    return promoted;
-  };
-
-  const rebuildMaterializedState = (): void => {
-    recomputeCoordinates();
-    const materialized = materializeSubset(readyEntries);
-
-    currentDocument = materialized.document;
-    currentRecordCrdt = materialized.recordCrdt;
-  };
-
-  const computeFrontiersToVv = (frontiers: Frontiers): VersionVector | null => {
-    const normalized = normalizeFrontiers(frontiers);
-
-    if (normalized.length === 0) {
-      return shallowRootState === null ? Object.freeze({}) : null;
-    }
-    if (
-      shallowRootState !== null &&
-      frontiersEqual(normalized, shallowRootState)
-    ) {
-      return shallowBaseVvState;
-    }
-
-    for (const tip of normalized) {
-      const key = formatOpId(tip);
-
-      if (
-        !readyEntries.has(key) &&
-        (shallowRootState === null ||
-          !shallowRootState.some((rootId) => compareOpId(rootId, tip) === 0))
-      ) {
-        return null;
-      }
-    }
-
-    const anc = collectAncestors(normalized.map(formatOpId), readyEntries);
-    const countersByPeer = new Map<PeerId, Set<number>>();
-
-    for (const entry of anc.values()) {
-      let set = countersByPeer.get(entry.id.peer);
-
-      if (!set) {
-        set = new Set();
-        countersByPeer.set(entry.id.peer, set);
-      }
-      set.add(entry.id.counter);
-    }
-
-    const vv: Record<string, number> = {};
-
-    for (const key of Object.keys(shallowBaseVvState)) {
-      const peer = parsePeerId(key);
-
-      if (peer) vv[peer] = versionVectorGet(shallowBaseVvState, peer);
-    }
-    for (const [peer, set] of countersByPeer) {
-      let cursor = Object.hasOwn(vv, peer) ? vv[peer] : 0;
-
-      while (set.has(cursor + 1)) cursor += 1;
-      if (cursor >= 1) vv[peer] = cursor;
-    }
-
-    return normalizeVersionVector(vv);
-  };
+  const {
+    collectAncestors,
+    computeFrontiersToVv,
+    drainPending,
+    isDepSatisfied,
+    isEntryIncompatibleWithShallowRoot,
+    materializeSubset,
+    rebuildMaterializedState,
+    topologicalOrder,
+  } = createOplogMaterializer({
+    authorityOwner,
+    filterConditionalRecordInverseSteps: (
+      invChange,
+      entryAfterDoc,
+      workingDoc
+    ) =>
+      filterConditionalRecordInverseSteps(invChange, entryAfterDoc, workingDoc),
+    getActiveMaterializeCapLenses: () => activeMaterializeCapLenses,
+    getSchemaFingerprint,
+    gridSpec,
+    isSetValued,
+    mutableRecordSets,
+    peerId,
+    recordForeignWrapperPairs,
+    rewriteForeignWrapperIdsInDoc,
+    schemaLenses,
+    setFieldsByRecordSet,
+    state,
+    validateDocument,
+  });
 
   const commitInternal = (
     changeInput: DocumentChange | DocumentChangeJson,
@@ -3151,13 +1167,13 @@ export const createLocalOplog = (
       );
     }
 
-    const nextCounter = localCounter + 1;
-    const nextLamport = maxLamport + 1;
+    const nextCounter = state.localCounter + 1;
+    const nextLamport = state.maxLamport + 1;
     const id: OpId = Object.freeze({ counter: nextCounter, peer: peerId });
     const deps =
       commitOptions?.deps !== undefined
         ? normalizeFrontiers(commitOptions.deps)
-        : currentFrontiers;
+        : state.currentFrontiers;
     const normalizedOnBehalfOf: OplogEntryOnBehalfOf | undefined =
       commitOptions?.onBehalfOf !== undefined
         ? Object.freeze({
@@ -3199,7 +1215,7 @@ export const createLocalOplog = (
         continue;
       }
       const captured = observeRecordSetRemovals(
-        currentRecordCrdt,
+        state.currentRecordCrdt,
         step.recordSet,
         step.id,
         step.delta.remove
@@ -3323,7 +1339,7 @@ export const createLocalOplog = (
       contentHash: computeOplogEntryHash(unsigned),
     });
 
-    let nextCrdt = currentRecordCrdt;
+    let nextCrdt = state.currentRecordCrdt;
 
     for (const recOp of extractRecordOpsFromChange(
       change,
@@ -3335,7 +1351,7 @@ export const createLocalOplog = (
     }
     const applied = applyChangeWithDeterministicSalvage(
       change,
-      cloneJson(currentDocument)
+      cloneJson(state.currentDocument)
     );
     const nextDoc = cloneJson(
       applyMaterializedRecords(applied.document, nextCrdt, mutableRecordSets)
@@ -3345,15 +1361,15 @@ export const createLocalOplog = (
 
     const entryKey = formatOpId(id);
 
-    localCounter = nextCounter;
-    maxLamport = nextLamport;
-    hasAuthoritativeBase = true;
-    readyEntries.set(entryKey, entry);
+    state.localCounter = nextCounter;
+    state.maxLamport = nextLamport;
+    state.hasAuthoritativeBase = true;
+    state.readyEntries.set(entryKey, entry);
     if (effectiveCapability) {
-      knownCapabilities.set(effectiveCapability.cid, effectiveCapability);
+      state.knownCapabilities.set(effectiveCapability.cid, effectiveCapability);
     }
     if (commitOptions?.onBehalfOfCapability) {
-      knownCapabilities.set(
+      state.knownCapabilities.set(
         commitOptions.onBehalfOfCapability.cid,
         commitOptions.onBehalfOfCapability
       );
@@ -3362,12 +1378,14 @@ export const createLocalOplog = (
     if (commitOptions?.deps !== undefined) {
       rebuildMaterializedState();
     } else {
-      activeConflicts = Object.freeze([]);
-      pendingConflictContext = null;
-      currentDocument = nextDoc;
-      currentRecordCrdt = nextCrdt;
-      currentFrontiers = Object.freeze([id]);
-      currentVv = versionVectorMerge(currentVv, { [peerId]: nextCounter });
+      state.activeConflicts = Object.freeze([]);
+      state.pendingConflictContext = null;
+      state.currentDocument = nextDoc;
+      state.currentRecordCrdt = nextCrdt;
+      state.currentFrontiers = Object.freeze([id]);
+      state.currentVv = versionVectorMerge(state.currentVv, {
+        [peerId]: nextCounter,
+      });
     }
 
     if (effectiveSigner !== undefined && signerDid !== undefined) {
@@ -3379,7 +1397,7 @@ export const createLocalOplog = (
       pendingSignKeys.add(entryKey);
       signingQueue = signingQueue
         .then(async () => {
-          const current = readyEntries.get(entryKey);
+          const current = state.readyEntries.get(entryKey);
 
           if (!current || current.contentHash !== entry.contentHash) {
             pendingSignKeys.delete(entryKey);
@@ -3393,10 +1411,10 @@ export const createLocalOplog = (
             schema: boundSchema,
             signerDid: boundSignerDid,
           });
-          const latest = readyEntries.get(entryKey);
+          const latest = state.readyEntries.get(entryKey);
 
           if (latest && latest.contentHash === entry.contentHash) {
-            readyEntries.set(
+            state.readyEntries.set(
               entryKey,
               Object.freeze({ ...latest, signature: sig })
             );
@@ -3430,16 +1448,16 @@ export const createLocalOplog = (
       );
     }
 
-    const savedCounter = localCounter;
-    const savedLamport = maxLamport;
-    const savedHasAuth = hasAuthoritativeBase;
-    const savedDoc = currentDocument;
-    const savedCrdt = currentRecordCrdt;
-    const savedFrontiers = currentFrontiers;
-    const savedVv = currentVv;
+    const savedCounter = state.localCounter;
+    const savedLamport = state.maxLamport;
+    const savedHasAuth = state.hasAuthoritativeBase;
+    const savedDoc = state.currentDocument;
+    const savedCrdt = state.currentRecordCrdt;
+    const savedFrontiers = state.currentFrontiers;
+    const savedVv = state.currentVv;
     const savedOpsSinceCompact = opsSinceCompact;
-    const savedConflicts = activeConflicts;
-    const savedConflictCtx = pendingConflictContext;
+    const savedConflicts = state.activeConflicts;
+    const savedConflictCtx = state.pendingConflictContext;
 
     const staged = commitInternal(changeInput, {
       ...commitOptions,
@@ -3450,21 +1468,21 @@ export const createLocalOplog = (
     try {
       await drainPendingSignatures();
     } catch (error) {
-      readyEntries.delete(stagedKey);
-      localCounter = savedCounter;
-      maxLamport = savedLamport;
-      hasAuthoritativeBase = savedHasAuth;
-      currentDocument = savedDoc;
-      currentRecordCrdt = savedCrdt;
-      currentFrontiers = savedFrontiers;
-      currentVv = savedVv;
+      state.readyEntries.delete(stagedKey);
+      state.localCounter = savedCounter;
+      state.maxLamport = savedLamport;
+      state.hasAuthoritativeBase = savedHasAuth;
+      state.currentDocument = savedDoc;
+      state.currentRecordCrdt = savedCrdt;
+      state.currentFrontiers = savedFrontiers;
+      state.currentVv = savedVv;
       opsSinceCompact = savedOpsSinceCompact;
-      activeConflicts = savedConflicts;
-      pendingConflictContext = savedConflictCtx;
+      state.activeConflicts = savedConflicts;
+      state.pendingConflictContext = savedConflictCtx;
       throw error;
     }
 
-    return readyEntries.get(stagedKey) ?? staged;
+    return state.readyEntries.get(stagedKey) ?? staged;
   };
 
   const exportPayload = async (mode: OplogExportMode): Promise<Uint8Array> => {
@@ -3473,20 +1491,22 @@ export const createLocalOplog = (
     const schema = getSchemaFingerprint();
 
     if (mode.mode === 'snapshot') {
-      const ordered = topologicalOrder(readyEntries);
+      const ordered = topologicalOrder(state.readyEntries);
       const pendingList =
-        pendingEntries.size > 0
-          ? [...pendingEntries.values()].sort(compareCanonicalEntries)
+        state.pendingEntries.size > 0
+          ? [...state.pendingEntries.values()].sort(compareCanonicalEntries)
           : [];
       const baseAttestation = await buildBaseAttestationIfSigned({
-        baseDoc: baseDocument,
+        baseDoc: state.baseDocument,
         schema,
-        ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
-        ...(shallowRootState && shallowRecordCrdtState
-          ? { shallowRecordCrdt: shallowRecordCrdtState }
+        ...(state.shallowRootState
+          ? { shallowBaseVv: state.shallowBaseVvState }
           : {}),
-        ...(shallowRootHashesState
-          ? { shallowRootHashes: shallowRootHashesState }
+        ...(state.shallowRootState && state.shallowRecordCrdtState
+          ? { shallowRecordCrdt: state.shallowRecordCrdtState }
+          : {}),
+        ...(state.shallowRootHashesState
+          ? { shallowRootHashes: state.shallowRootHashesState }
           : {}),
       });
       const capabilities = collectReferencedCapabilities(
@@ -3496,31 +1516,35 @@ export const createLocalOplog = (
 
       return encodeOplogPayload({
         ...(baseAttestation ? { baseAttestation } : {}),
-        baseDocument: cloneJson(baseDocument),
+        baseDocument: cloneJson(state.baseDocument),
         ...(capabilities.length > 0 ? { capabilities } : {}),
         docId,
         entries: ordered,
         ...serializeForeignProvenance(),
-        mode: shallowRootState ? 'shallow-snapshot' : 'snapshot',
+        mode: state.shallowRootState ? 'shallow-snapshot' : 'snapshot',
         ...(pendingList.length > 0 ? { pending: pendingList } : {}),
         schema,
-        ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
-        ...(shallowRootState
-          ? { shallowLamportFloor: shallowLamportFloorState }
+        ...(state.shallowRootState
+          ? { shallowBaseVv: state.shallowBaseVvState }
           : {}),
-        ...(shallowRootState && shallowRecordCrdtState
-          ? { shallowRecordCrdt: cloneJson(shallowRecordCrdtState) }
+        ...(state.shallowRootState
+          ? { shallowLamportFloor: state.shallowLamportFloorState }
           : {}),
-        ...(shallowRootState ? { shallowRoot: shallowRootState } : {}),
-        ...(shallowRootState && shallowRootHashesState
-          ? { shallowRootHashes: shallowRootHashesState }
+        ...(state.shallowRootState && state.shallowRecordCrdtState
+          ? { shallowRecordCrdt: cloneJson(state.shallowRecordCrdtState) }
+          : {}),
+        ...(state.shallowRootState
+          ? { shallowRoot: state.shallowRootState }
+          : {}),
+        ...(state.shallowRootState && state.shallowRootHashesState
+          ? { shallowRootHashes: state.shallowRootHashesState }
           : {}),
       });
     }
 
     if (mode.mode === 'shallow-snapshot') {
       const targetFrontiers = normalizeFrontiers(
-        mode.frontiers ?? currentFrontiers
+        mode.frontiers ?? state.currentFrontiers
       );
       const targetVv = computeFrontiersToVv(targetFrontiers);
 
@@ -3533,10 +1557,10 @@ export const createLocalOplog = (
 
       const ancMap = collectAncestors(
         targetFrontiers.map(formatOpId),
-        readyEntries
+        state.readyEntries
       );
       const materializedAtRoot = materializeSubset(ancMap);
-      const postRootEntries = topologicalOrder(readyEntries).filter(
+      const postRootEntries = topologicalOrder(state.readyEntries).filter(
         (entry) => !ancMap.has(formatOpId(entry.id))
       );
       const retainedPool = new Map<string, OplogEntry>();
@@ -3544,7 +1568,7 @@ export const createLocalOplog = (
       for (const entry of postRootEntries) {
         retainedPool.set(formatOpId(entry.id), entry);
       }
-      for (const entry of pendingEntries.values()) {
+      for (const entry of state.pendingEntries.values()) {
         if (!versionVectorContains(targetVv, entry.id)) {
           retainedPool.set(formatOpId(entry.id), entry);
         }
@@ -3565,7 +1589,7 @@ export const createLocalOplog = (
         }
       }
 
-      let rootLamportFloor = shallowLamportFloorState;
+      let rootLamportFloor = state.shallowLamportFloorState;
 
       for (const ancEntry of ancMap.values()) {
         if (ancEntry.lamport > rootLamportFloor) {
@@ -3575,8 +1599,8 @@ export const createLocalOplog = (
 
       const computedShallowRootHashes = resolveDepHashes(targetFrontiers);
       const pendingList =
-        pendingEntries.size > 0
-          ? [...pendingEntries.values()].sort(compareCanonicalEntries)
+        state.pendingEntries.size > 0
+          ? [...state.pendingEntries.values()].sort(compareCanonicalEntries)
           : [];
       const baseAttestation = await buildBaseAttestationIfSigned({
         baseDoc: materializedAtRoot.document,
@@ -3618,12 +1642,12 @@ export const createLocalOplog = (
     if (mode.mode === 'update') {
       const fromVv = mode.from ? normalizeVersionVector(mode.from) : null;
 
-      if (shallowRootState !== null && fromVv !== null) {
-        for (const key of Object.keys(shallowBaseVvState)) {
+      if (state.shallowRootState !== null && fromVv !== null) {
+        for (const key of Object.keys(state.shallowBaseVvState)) {
           const peer = parsePeerId(key);
 
           if (!peer) continue;
-          const needed = versionVectorGet(shallowBaseVvState, peer);
+          const needed = versionVectorGet(state.shallowBaseVvState, peer);
           const remoteHas = versionVectorGet(fromVv, peer);
 
           if (remoteHas < needed) {
@@ -3635,13 +1659,13 @@ export const createLocalOplog = (
         }
       }
 
-      const ordered = topologicalOrder(readyEntries).filter((entry) => {
+      const ordered = topologicalOrder(state.readyEntries).filter((entry) => {
         if (fromVv !== null && versionVectorContains(fromVv, entry.id)) {
           return false;
         }
         if (
           mode.flushedOnly === true &&
-          !flushedEntryKeys.has(formatOpId(entry.id))
+          !state.flushedEntryKeys.has(formatOpId(entry.id))
         ) {
           return false;
         }
@@ -3651,8 +1675,8 @@ export const createLocalOplog = (
       const capabilities = collectReferencedCapabilities(ordered);
 
       return encodeOplogPayload({
-        ...(shallowRootState === null
-          ? { baseHash: computeBaseDocumentHash(baseDocument) }
+        ...(state.shallowRootState === null
+          ? { baseHash: computeBaseDocumentHash(state.baseDocument) }
           : {}),
         ...(capabilities.length > 0 ? { capabilities } : {}),
         docId,
@@ -3682,14 +1706,14 @@ export const createLocalOplog = (
         const key = formatOpId(id);
 
         if (seen.has(key)) continue;
-        const entry = readyEntries.get(key);
+        const entry = state.readyEntries.get(key);
 
         if (entry) {
           seen.add(key);
           selected.push(entry);
         } else if (
-          shallowRootState !== null &&
-          versionVectorContains(shallowBaseVvState, id)
+          state.shallowRootState !== null &&
+          versionVectorContains(state.shallowBaseVvState, id)
         ) {
           throw new LocalSyncError(
             'shallow-root-mismatch',
@@ -3703,8 +1727,8 @@ export const createLocalOplog = (
     const capabilities = collectReferencedCapabilities(selected);
 
     return encodeOplogPayload({
-      ...(shallowRootState === null
-        ? { baseHash: computeBaseDocumentHash(baseDocument) }
+      ...(state.shallowRootState === null
+        ? { baseHash: computeBaseDocumentHash(state.baseDocument) }
         : {}),
       ...(capabilities.length > 0 ? { capabilities } : {}),
       docId,
@@ -3714,1168 +1738,40 @@ export const createLocalOplog = (
     });
   };
 
-  const ingestDecodedPayloads = async (
-    decodedPayloads: readonly OplogWirePayload[],
-    importOptions: OplogImportOptions = {}
-  ): Promise<OplogImportResult> => {
-    await drainPendingSignatures();
-    const policy = importOptions.signaturePolicy ?? defaultSignaturePolicy;
-    const candidateCapabilities = new Map<string, CapabilityToken>(
-      knownCapabilities
-    );
-
-    for (const payload of decodedPayloads) {
-      if (payload.capabilities) {
-        for (const cap of payload.capabilities) {
-          candidateCapabilities.set(cap.cid, cap);
-        }
-      }
-    }
-    if (importOptions.capabilities) {
-      for (const cap of importOptions.capabilities) {
-        candidateCapabilities.set(cap.cid, cap);
-      }
-    }
-
-    const mergedRevocations = [
-      ...configuredRevocations,
-      ...(importOptions.revocations ? [...importOptions.revocations] : []),
-    ];
-    const materializationCapLenses = new Map<string, EditorLens>();
-
-    if (policy !== 'accept-all') {
-      const incomingEntries: OplogEntry[] = [];
-      let incomingShallowRoot = shallowRootState;
-      let incomingShallowRootHashes = shallowRootHashesState;
-
-      for (const payload of decodedPayloads) {
-        if (payload.docId !== docId) {
-          return Object.freeze({
-            message: `Oplog docId mismatch: expected "${docId}", received "${payload.docId}".`,
-            status: 'invalid',
-          });
-        }
-        if (payload.shallowRoot && payload.shallowRootHashes) {
-          incomingShallowRoot = payload.shallowRoot;
-          incomingShallowRootHashes = payload.shallowRootHashes;
-        }
-        if (
-          policy === 'require-valid' &&
-          (payload.mode === 'snapshot' ||
-            payload.mode === 'shallow-snapshot') &&
-          payload.baseDocument !== undefined
-        ) {
-          const att = payload.baseAttestation;
-
-          if (!att) {
-            return Object.freeze({
-              message:
-                'Snapshot base adoption under require-valid requires a signed baseAttestation.',
-              status: 'invalid',
-            });
-          }
-          if (
-            att.baseHash !== computeBaseDocumentHash(payload.baseDocument) ||
-            att.schema !== payload.schema
-          ) {
-            return Object.freeze({
-              message:
-                'Snapshot baseAttestation does not match payload baseDocument or schema.',
-              status: 'invalid',
-            });
-          }
-          if (
-            payload.shallowBaseVv &&
-            att.shallowBaseVvHash !==
-              sha256HexSync(canonicalJsonString(payload.shallowBaseVv))
-          ) {
-            return Object.freeze({
-              message:
-                'Shallow snapshot baseAttestation shallowBaseVvHash mismatch.',
-              status: 'invalid',
-            });
-          }
-          if (
-            payload.shallowRecordCrdt &&
-            att.shallowRecordCrdtHash !==
-              sha256HexSync(canonicalJsonString(payload.shallowRecordCrdt))
-          ) {
-            return Object.freeze({
-              message:
-                'Shallow snapshot baseAttestation shallowRecordCrdtHash mismatch.',
-              status: 'invalid',
-            });
-          }
-          const attOk = await verifyBaseAttestation(docId, att);
-
-          if (!attOk) {
-            return Object.freeze({
-              message: 'Invalid Ed25519 signature on snapshot baseAttestation.',
-              status: 'invalid',
-            });
-          }
-          const trustedSignerOk =
-            configuredTrustedSigners?.includes(att.signer) ?? false;
-
-          if (
-            !trustedSignerOk &&
-            (configuredTrustedSigners !== undefined ||
-              configuredCapabilityTrustRoots !== undefined)
-          ) {
-            const attCap = att.capabilityCid
-              ? candidateCapabilities.get(att.capabilityCid)
-              : undefined;
-
-            if (!attCap || !configuredCapabilityTrustRoots) {
-              return Object.freeze({
-                message: `Snapshot baseAttestation signer ${att.signer} is not authorized.`,
-                status: 'invalid',
-              });
-            }
-            const attCapRes = await verifyCapability(attCap, {
-              checkExpiration: false,
-              resource: capabilityResource,
-              revocations: mergedRevocations,
-              sensitivityLattice,
-              trustRoots: configuredCapabilityTrustRoots,
-            });
-
-            if (
-              !attCapRes.ok ||
-              attCapRes.verified.audience !== att.signer ||
-              attCapRes.verified.scope.access !== 'edit'
-            ) {
-              return Object.freeze({
-                message:
-                  'Snapshot baseAttestation capability verification failed.',
-                status: 'invalid',
-              });
-            }
-            if (
-              attCapRes.verified.scope.clearance !== undefined &&
-              payload.baseDocument !== undefined
-            ) {
-              const baseSens = readDocumentSensitivity(payload.baseDocument, {
-                lattice: sensitivityLattice,
-              }).maxLabel;
-
-              if (
-                !sensitivityLattice.dominates(
-                  attCapRes.verified.scope.clearance,
-                  baseSens
-                )
-              ) {
-                return Object.freeze({
-                  message:
-                    'Snapshot baseAttestation signer clearance does not dominate baseDocument sensitivity.',
-                  status: 'invalid',
-                });
-              }
-            }
-          }
-        }
-        for (const entry of payload.entries) {
-          incomingEntries.push(
-            entry.schema !== undefined
-              ? entry
-              : Object.freeze({ ...entry, schema: payload.schema })
-          );
-        }
-        if (payload.pending) {
-          for (const entry of payload.pending) {
-            incomingEntries.push(
-              entry.schema !== undefined
-                ? entry
-                : Object.freeze({ ...entry, schema: payload.schema })
-            );
-          }
-        }
-      }
-
-      if (incomingEntries.length > 0) {
-        const verificationPool: OplogEntry[] = [
-          ...readyEntries.values(),
-          ...incomingEntries,
-        ];
-        const provRes = await verifyOplogEntriesProvenance({
-          capabilities: candidateCapabilities,
-          docId,
-          entries: verificationPool,
-          options: {
-            capabilityTrustRoots: configuredCapabilityTrustRoots,
-            checkExpiration: false,
-            rejectRevoked: true,
-            requireSigned: policy === 'require-valid',
-            resource: capabilityResource,
-            revocations: mergedRevocations,
-            trustedSigners: configuredTrustedSigners,
-          },
-          schema: getSchemaFingerprint(),
-          shallowRoot: incomingShallowRoot,
-          shallowRootHashes: incomingShallowRootHashes,
-        });
-
-        const incomingKeySet = new Set(
-          incomingEntries.map((entry) => formatOpId(entry.id))
-        );
-        const incomingMaskedKeys = new Set<string>();
-
-        for (const entryStatus of provRes.entries) {
-          const entryKey = formatOpId(entryStatus.entryId);
-
-          if (!incomingKeySet.has(entryKey)) continue;
-          if (entryStatus.status === 'invalid') {
-            if (
-              importOptions.maskRevoked === true &&
-              entryStatus.capabilityStatus === 'revoked'
-            ) {
-              incomingMaskedKeys.add(entryKey);
-              continue;
-            }
-
-            return Object.freeze({
-              message:
-                entryStatus.reason ??
-                `Invalid provenance or signature on ${entryKey}.`,
-              status: 'invalid',
-            });
-          }
-          if (policy === 'require-valid' && entryStatus.status === 'unsigned') {
-            return Object.freeze({
-              message: `Unsigned entry ${entryKey} rejected by signaturePolicy "require-valid".`,
-              status: 'invalid',
-            });
-          }
-        }
-
-        if (mergedRevocations.length > 0) {
-          for (const entry of incomingEntries) {
-            const entryKey = formatOpId(entry.id);
-
-            if (incomingMaskedKeys.has(entryKey)) continue;
-            if (
-              await isEntryRevokedUnder(
-                entry,
-                mergedRevocations,
-                candidateCapabilities
-              )
-            ) {
-              if (importOptions.maskRevoked === true) {
-                incomingMaskedKeys.add(entryKey);
-              } else {
-                return Object.freeze({
-                  message: `Entry ${entryKey} violates a verified capability revocation cutoff.`,
-                  status: 'invalid',
-                });
-              }
-            }
-          }
-        }
-
-        if (incomingMaskedKeys.size > 0) {
-          for (const k of incomingMaskedKeys) {
-            revokedMaskedOpKeys.add(k);
-          }
-        }
-
-        // Compile structural capability lenses for causal confinement during materialization.
-        for (const entry of incomingEntries) {
-          if (
-            entry.capabilityCid === undefined ||
-            materializationCapLenses.has(entry.capabilityCid)
-          ) {
-            continue;
-          }
-          const capToken = candidateCapabilities.get(entry.capabilityCid);
-
-          if (!capToken) continue;
-          if (
-            capToken.scope.access === 'suggest' &&
-            !hasAuthoredRuntime(authorityOwner)
-          ) {
-            return Object.freeze({
-              message: `Capability ${capToken.cid} grants "suggest" only, which requires an authored runtime for offline verification.`,
-              status: 'invalid',
-            });
-          }
-
-          let namedLens: EditorLens | null = null;
-
-          if (capToken.scope.lens !== undefined) {
-            const resolved = resolveOfflineLens?.(capToken.scope.lens) ?? null;
-
-            if (
-              !resolved ||
-              !isEditorLens(resolved) ||
-              resolved.name !== capToken.scope.lens
-            ) {
-              return Object.freeze({
-                message: `Capability ${capToken.cid} requires named lens "${capToken.scope.lens}", which is not configured.`,
-                status: 'invalid',
-              });
-            }
-            namedLens = resolved;
-          }
-
-          const scopeLens = capabilityScopeToLens(
-            capToken.scope,
-            capToken.scope.access,
-            { sensitivityLattice }
-          );
-          const combined =
-            namedLens && scopeLens
-              ? composeLenses(namedLens, scopeLens)
-              : (scopeLens ?? namedLens);
-
-          if (combined) {
-            materializationCapLenses.set(entry.capabilityCid, combined);
-          }
-        }
-      }
-    }
-
-    activeMaterializeCapLenses =
-      materializationCapLenses.size > 0 ? materializationCapLenses : null;
-    try {
-      return ingestDecodedPayloadsSync(
-        decodedPayloads,
-        importOptions,
-        candidateCapabilities
-      );
-    } finally {
-      activeMaterializeCapLenses = null;
-    }
-  };
-
-  const ingestDecodedPayloadsSync = (
-    decodedPayloads: readonly OplogWirePayload[],
-    importOptions: OplogImportOptions = {},
-    candidateCapabilities?: ReadonlyMap<string, CapabilityToken>
-  ): OplogImportResult => {
-    const expectedSchema = getSchemaFingerprint();
-    const strategy = importOptions.strategy ?? 'auto';
-    let lastForeignSchema: string | null = null;
-
-    for (const payload of decodedPayloads) {
-      if (payload.docId !== docId) {
-        return Object.freeze({
-          message: `Oplog docId mismatch: expected "${docId}", received "${payload.docId}".`,
-          status: 'invalid',
-        });
-      }
-      if (payload.schema !== expectedSchema) {
-        if (!schemaLenses?.resolve(payload.schema, expectedSchema)) {
-          return Object.freeze({
-            actualSchema: payload.schema,
-            expectedSchema,
-            status: 'schema-mismatch',
-          });
-        }
-        lastForeignSchema = payload.schema;
-      }
-      for (const entry of [...payload.entries, ...(payload.pending ?? [])]) {
-        const entrySchema = entry.schema ?? payload.schema;
-
-        if (entrySchema !== expectedSchema) {
-          if (!schemaLenses?.resolve(entrySchema, expectedSchema)) {
-            return Object.freeze({
-              actualSchema: entrySchema,
-              expectedSchema,
-              status: 'schema-mismatch',
-            });
-          }
-          lastForeignSchema = entrySchema;
-        }
-      }
-    }
-
-    const savedBaseDoc = cloneJson(baseDocument);
-    const savedCurrentDoc = cloneJson(currentDocument);
-    const savedRecordCrdt = currentRecordCrdt;
-    const savedShallowRoot = shallowRootState;
-    const savedShallowRootHashes = shallowRootHashesState;
-    const savedShallowBaseVv = shallowBaseVvState;
-    const savedShallowLamportFloor = shallowLamportFloorState;
-    const savedShallowRecordCrdt = shallowRecordCrdtState;
-    const savedBaseAttestation = lastBaseAttestation;
-    const savedReadyEntries = new Map(readyEntries);
-    const savedPendingEntries = new Map(pendingEntries);
-    const savedRevokedMaskedOpKeys = new Set(revokedMaskedOpKeys);
-    const savedKnownCapabilities = new Map(knownCapabilities);
-    const savedFlushedPendingKeys = new Set(flushedPendingKeys);
-    const savedKnownForeignBaseHashes = new Map(
-      [...knownForeignBaseHashes.entries()].map(([k, set]) => [k, new Set(set)])
-    );
-    const savedKnownForeignWrapperIds = new Map(
-      [...knownForeignWrapperIdsBySchema.entries()].map(([k, map]) => [
-        k,
-        new Map(map),
-      ])
-    );
-    const savedForeignProvenanceDirty = foreignProvenanceDirty;
-    const savedFrontiers = currentFrontiers;
-    const savedVv = currentVv;
-    const savedMaxLamport = maxLamport;
-    const savedLocalCounter = localCounter;
-    const savedConflicts = activeConflicts;
-    const savedConflictContext = pendingConflictContext;
-    const savedAuthoritativeBase = hasAuthoritativeBase;
-
-    const rollbackIngest = (): void => {
-      baseDocument = savedBaseDoc;
-      currentDocument = savedCurrentDoc;
-      currentRecordCrdt = savedRecordCrdt;
-      shallowRootState = savedShallowRoot;
-      shallowRootHashesState = savedShallowRootHashes;
-      shallowBaseVvState = savedShallowBaseVv;
-      shallowLamportFloorState = savedShallowLamportFloor;
-      shallowRecordCrdtState = savedShallowRecordCrdt;
-      lastBaseAttestation = savedBaseAttestation;
-      readyEntries.clear();
-      for (const [k, v] of savedReadyEntries) readyEntries.set(k, v);
-      pendingEntries.clear();
-      for (const [k, v] of savedPendingEntries) pendingEntries.set(k, v);
-      revokedMaskedOpKeys.clear();
-      for (const k of savedRevokedMaskedOpKeys) revokedMaskedOpKeys.add(k);
-      knownCapabilities.clear();
-      for (const [k, v] of savedKnownCapabilities) knownCapabilities.set(k, v);
-      flushedPendingKeys.clear();
-      for (const k of savedFlushedPendingKeys) flushedPendingKeys.add(k);
-      knownForeignBaseHashes.clear();
-      for (const [k, set] of savedKnownForeignBaseHashes) {
-        knownForeignBaseHashes.set(k, set);
-      }
-      knownForeignWrapperIdsBySchema.clear();
-      for (const [k, map] of savedKnownForeignWrapperIds) {
-        knownForeignWrapperIdsBySchema.set(k, map);
-      }
-      foreignProvenanceDirty = savedForeignProvenanceDirty;
-      currentFrontiers = savedFrontiers;
-      currentVv = savedVv;
-      maxLamport = savedMaxLamport;
-      localCounter = savedLocalCounter;
-      activeConflicts = savedConflicts;
-      pendingConflictContext = savedConflictContext;
-      hasAuthoritativeBase = savedAuthoritativeBase;
-    };
-
-    const beforeDoc = cloneJson(currentDocument);
-    const beforeFrontiers = currentFrontiers;
-    const beforeEntriesCount = readyEntries.size;
-    let appliedCount = 0;
-    let snapshotAdopted = false;
-
-    // 0. Restore any persisted foreign provenance metadata and capabilities before validation and replay.
-    if (candidateCapabilities) {
-      for (const [cid, cap] of candidateCapabilities) {
-        knownCapabilities.set(cid, cap);
-      }
-    }
-    for (const payload of decodedPayloads) {
-      if (payload.foreignBaseHashes) {
-        for (const [schemaKey, hashes] of Object.entries(
-          payload.foreignBaseHashes
-        )) {
-          let set = knownForeignBaseHashes.get(schemaKey);
-
-          if (!set) {
-            set = new Set<string>();
-            knownForeignBaseHashes.set(schemaKey, set);
-          }
-          for (const h of hashes) set.add(h);
-        }
-      }
-      if (payload.foreignWrapperIds) {
-        for (const [schemaKey, mapping] of Object.entries(
-          payload.foreignWrapperIds
-        )) {
-          let map = knownForeignWrapperIdsBySchema.get(schemaKey);
-
-          if (!map) {
-            map = new Map<string, string>();
-            knownForeignWrapperIdsBySchema.set(schemaKey, map);
-          }
-          for (const [childId, wrapperId] of Object.entries(mapping)) {
-            map.set(childId, wrapperId);
-          }
-        }
-      }
-    }
-
-    // 1. Adopt snapshots (or initial baseDocument) safely, comparing against merged effective VV.
-    for (const payload of decodedPayloads) {
-      if (payload.baseDocument === undefined) continue;
-
-      let incomingBaseDoc: EditorDocumentValue;
-      let incomingRecordCrdt: RecordCrdtState | null;
-
-      try {
-        incomingBaseDoc = translateForeignDoc(
-          payload.baseDocument,
-          payload.schema,
-          expectedSchema
-        );
-        incomingRecordCrdt = payload.shallowRecordCrdt
-          ? translateForeignRecordCrdt(
-              payload.shallowRecordCrdt,
-              payload.schema,
-              expectedSchema
-            )
-          : null;
-      } catch (error) {
-        rollbackIngest();
-        if (error instanceof SchemaLensError) {
-          return Object.freeze({
-            actualSchema: payload.schema,
-            expectedSchema,
-            status: 'schema-mismatch',
-          });
-        }
-
-        return Object.freeze({
-          message:
-            error instanceof Error
-              ? error.message
-              : 'Failed to translate incoming payload base document.',
-          status: 'invalid',
-        });
-      }
-
-      const recordAdoptedForeignBase = (): void => {
-        if (payload.schema === expectedSchema || !payload.baseDocument) return;
-        let hashSet = knownForeignBaseHashes.get(payload.schema);
-
-        if (!hashSet) {
-          hashSet = new Set<string>();
-          knownForeignBaseHashes.set(payload.schema, hashSet);
-        }
-        const rawHash = computeBaseDocumentHash(payload.baseDocument);
-
-        if (!hashSet.has(rawHash)) {
-          hashSet.add(rawHash);
-          foreignProvenanceDirty = true;
-        }
-        const prevWrapperSize =
-          knownForeignWrapperIdsBySchema.get(payload.schema)?.size ?? 0;
-
-        recordForeignWrapperPairsFromDoc(payload.baseDocument, payload.schema);
-        if (
-          (knownForeignWrapperIdsBySchema.get(payload.schema)?.size ?? 0) >
-          prevWrapperSize
-        ) {
-          foreignProvenanceDirty = true;
-        }
-      };
-
-      if (
-        (payload.mode === 'snapshot' || payload.mode === 'shallow-snapshot') &&
-        readyEntries.size === 0 &&
-        shallowRootState === null &&
-        !hasAuthoritativeBase &&
-        !snapshotAdopted
-      ) {
-        baseDocument = incomingBaseDoc;
-        recordAdoptedForeignBase();
-        if (payload.mode === 'shallow-snapshot') {
-          shallowRootState = payload.shallowRoot ?? Object.freeze([]);
-          shallowRootHashesState = payload.shallowRootHashes ?? null;
-          shallowBaseVvState = payload.shallowBaseVv ?? Object.freeze({});
-          shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
-          shallowRecordCrdtState = incomingRecordCrdt;
-          if (shallowLamportFloorState > maxLamport) {
-            maxLamport = shallowLamportFloorState;
-          }
-        }
-        if (payload.baseAttestation !== undefined) {
-          lastBaseAttestation = payload.baseAttestation;
-        }
-        snapshotAdopted = true;
-        hasAuthoritativeBase = true;
-      } else if (
-        payload.mode === 'shallow-snapshot' &&
-        payload.shallowRoot &&
-        payload.shallowBaseVv
-      ) {
-        const incomingShallowVv = payload.shallowBaseVv;
-        const effectiveVv = versionVectorMerge(shallowBaseVvState, currentVv);
-        const dominates = Object.keys(effectiveVv).every((key) => {
-          const p = parsePeerId(key);
-
-          if (!p) return true;
-
-          return (
-            versionVectorGet(incomingShallowVv, p) >=
-            versionVectorGet(effectiveVv, p)
-          );
-        });
-        const strictlyNewer = Object.keys(incomingShallowVv).some((key) => {
-          const p = parsePeerId(key);
-
-          if (!p) return false;
-
-          return (
-            versionVectorGet(incomingShallowVv, p) >
-            versionVectorGet(effectiveVv, p)
-          );
-        });
-
-        if (dominates && strictlyNewer && readyEntries.size === 0) {
-          baseDocument = incomingBaseDoc;
-          recordAdoptedForeignBase();
-          shallowRootState = payload.shallowRoot;
-          shallowRootHashesState = payload.shallowRootHashes ?? null;
-          shallowBaseVvState = payload.shallowBaseVv;
-          shallowLamportFloorState = payload.shallowLamportFloor ?? 0;
-          shallowRecordCrdtState = incomingRecordCrdt;
-          if (payload.baseAttestation !== undefined) {
-            lastBaseAttestation = payload.baseAttestation;
-          }
-          if (shallowLamportFloorState > maxLamport) {
-            maxLamport = shallowLamportFloorState;
-          }
-          snapshotAdopted = true;
-          hasAuthoritativeBase = true;
-        }
-      } else if (
-        payload.mode === 'update' &&
-        readyEntries.size === 0 &&
-        shallowRootState === null &&
-        !hasAuthoritativeBase &&
-        !snapshotAdopted
-      ) {
-        baseDocument = incomingBaseDoc;
-        recordAdoptedForeignBase();
-        snapshotAdopted = true;
-        hasAuthoritativeBase = true;
-      } else if (
-        (payload.mode === 'snapshot' || payload.mode === 'update') &&
-        shallowRootState === null &&
-        computeBaseDocumentHash(incomingBaseDoc) !==
-          computeBaseDocumentHash(baseDocument) &&
-        !(
-          payload.schema !== expectedSchema &&
-          knownForeignBaseHashes
-            .get(payload.schema)
-            ?.has(computeBaseDocumentHash(payload.baseDocument))
-        )
-      ) {
-        rollbackIngest();
-
-        return Object.freeze({
-          message:
-            'Incoming payload base document does not match local base document.',
-          status: 'invalid',
-        });
-      } else if (
-        (payload.mode === 'snapshot' || payload.mode === 'update') &&
-        shallowRootState === null
-      ) {
-        recordAdoptedForeignBase();
-      }
-    }
-
-    // 1b. Verify baseHash on update payloads against local baseDocument when full history is active.
-    const activeBaseHash = computeBaseDocumentHash(baseDocument);
-    const foreignBaseHashCache = new Map<string, string>();
-
-    for (const payload of decodedPayloads) {
-      if (
-        (payload.mode === 'update' || payload.mode === 'updates-in-range') &&
-        payload.baseHash !== undefined &&
-        shallowRootState === null
-      ) {
-        let expectedBaseHash = activeBaseHash;
-
-        if (payload.schema !== expectedSchema) {
-          const cached = foreignBaseHashCache.get(payload.schema);
-
-          if (cached !== undefined) {
-            expectedBaseHash = cached;
-          } else {
-            try {
-              const projectedBase = translateForeignDoc(
-                baseDocument,
-                expectedSchema,
-                payload.schema
-              );
-
-              expectedBaseHash = computeBaseDocumentHash(projectedBase);
-              foreignBaseHashCache.set(payload.schema, expectedBaseHash);
-            } catch (error) {
-              rollbackIngest();
-              if (error instanceof SchemaLensError) {
-                return Object.freeze({
-                  actualSchema: payload.schema,
-                  expectedSchema,
-                  status: 'schema-mismatch',
-                });
-              }
-
-              return Object.freeze({
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : 'Failed to project local base document for schema hash check.',
-                status: 'invalid',
-              });
-            }
-          }
-        }
-        if (
-          payload.baseHash !== expectedBaseHash &&
-          !(
-            payload.schema !== expectedSchema &&
-            knownForeignBaseHashes.get(payload.schema)?.has(payload.baseHash)
-          )
-        ) {
-          rollbackIngest();
-
-          return Object.freeze({
-            message:
-              'Incoming update base document hash does not match local base document.',
-            status: 'invalid',
-          });
-        }
-      }
-    }
-
-    // 2. Stage all entries, preserving authored change bytes and contentHash while recording
-    // foreign provenance schema for causal materialization-time translation.
-    const normalizeStagedEntry = (
-      entry: OplogEntry,
-      payloadSchema: string
-    ): OplogEntry => {
-      const effectiveSchema = entry.schema ?? payloadSchema;
-
-      if (
-        effectiveSchema === expectedSchema ||
-        entry.schema === effectiveSchema
-      ) {
-        return entry;
-      }
-
-      return Object.freeze({
-        ...entry,
-        schema: effectiveSchema,
-      });
-    };
-    const newlyStaged: OplogEntry[] = [];
-    const readyIncomingKeys = new Set<string>();
-    const stagedFromPendingKeys = new Set<string>();
-    const batchSeenHashes = new Map<string, string>();
-    const missingPreRoot: OpId[] = [];
-    const prospectivePool = new Map(readyEntries);
-
-    for (const payload of decodedPayloads) {
-      for (const rawEntry of payload.entries) {
-        readyIncomingKeys.add(formatOpId(rawEntry.id));
-      }
-      for (const rawEntry of [...payload.entries, ...(payload.pending ?? [])]) {
-        if (
-          shallowRootState !== null &&
-          versionVectorContains(shallowBaseVvState, rawEntry.id)
-        ) {
-          continue;
-        }
-        const entry = normalizeStagedEntry(rawEntry, payload.schema);
-
-        prospectivePool.set(formatOpId(entry.id), entry);
-      }
-    }
-
-    for (const payload of decodedPayloads) {
-      const allIncoming: Array<
-        Readonly<{ entry: OplogEntry; fromPending: boolean }>
-      > = [
-        ...payload.entries.map((entry) => ({ entry, fromPending: false })),
-        ...(payload.pending ?? []).map((entry) => ({
-          entry,
-          fromPending: true,
-        })),
-      ];
-
-      for (const { entry: rawEntry, fromPending } of allIncoming) {
-        const entry = normalizeStagedEntry(rawEntry, payload.schema);
-        const key = formatOpId(entry.id);
-        const batchHash = batchSeenHashes.get(key);
-
-        if (batchHash !== undefined) {
-          if (batchHash !== entry.contentHash) {
-            rollbackIngest();
-
-            return Object.freeze({
-              message: `OpId collision detected inside importBatch for ${key}: conflicting content hashes.`,
-              status: 'invalid',
-            });
-          }
-          continue;
-        }
-        batchSeenHashes.set(key, entry.contentHash);
-
-        const existingReady = readyEntries.get(key);
-
-        if (existingReady) {
-          if (
-            existingReady.contentHash !== entry.contentHash ||
-            (existingReady.signature !== undefined &&
-              entry.signature !== undefined &&
-              existingReady.signature !== entry.signature)
-          ) {
-            rollbackIngest();
-
-            return Object.freeze({
-              message: `OpId collision detected for ${key}: conflicting content hashes or signatures.`,
-              status: 'invalid',
-            });
-          }
-          continue;
-        }
-        const existingPending = pendingEntries.get(key);
-
-        if (existingPending) {
-          if (
-            existingPending.contentHash !== entry.contentHash ||
-            (existingPending.signature !== undefined &&
-              entry.signature !== undefined &&
-              existingPending.signature !== entry.signature)
-          ) {
-            rollbackIngest();
-
-            return Object.freeze({
-              message: `OpId collision detected for pending ${key}: conflicting content hashes or signatures.`,
-              status: 'invalid',
-            });
-          }
-          continue;
-        }
-        if (
-          shallowRootState !== null &&
-          versionVectorContains(shallowBaseVvState, entry.id)
-        ) {
-          continue;
-        }
-
-        if (
-          isEntryIncompatibleWithShallowRoot(
-            entry,
-            prospectivePool,
-            shallowRootState,
-            shallowBaseVvState
-          )
-        ) {
-          for (const dep of entry.deps) missingPreRoot.push(dep);
-          if (entry.deps.length === 0 && shallowRootState) {
-            for (const tip of shallowRootState) missingPreRoot.push(tip);
-          }
-        }
-        if (fromPending && !readyIncomingKeys.has(key)) {
-          stagedFromPendingKeys.add(key);
-        }
-        newlyStaged.push(entry);
-      }
-    }
-
-    if (missingPreRoot.length > 0 && shallowRootState !== null) {
-      const mismatchRoot = shallowRootState;
-
-      rollbackIngest();
-
-      return Object.freeze({
-        missingFrontiers: normalizeFrontiers(missingPreRoot),
-        shallowRoot: mismatchRoot,
-        status: 'shallow-root-mismatch',
-      });
-    }
-
-    try {
-      // Detect concurrent keep-conflicts BEFORE mutating readyEntries if requested
-      let resolvedTargetDoc: EditorDocumentValue | null = null;
-
-      if (
-        strategy === 'keep-conflicts' &&
-        beforeEntriesCount > 0 &&
-        newlyStaged.length > 0
-      ) {
-        const candidatePool = new Map(readyEntries);
-
-        for (const e of newlyStaged) {
-          candidatePool.set(formatOpId(e.id), e);
-        }
-        const remoteOnlyPool = new Map<string, OplogEntry>();
-
-        for (const [k, e] of candidatePool) {
-          if (!readyEntries.has(k)) remoteOnlyPool.set(k, e);
-        }
-
-        const localAnc = collectAncestors(
-          beforeFrontiers.map(formatOpId),
-          readyEntries
-        );
-        const remoteDeps = new Set<string>();
-
-        for (const e of remoteOnlyPool.values()) {
-          for (const d of e.deps) {
-            const dk = formatOpId(d);
-
-            if (localAnc.has(dk)) remoteDeps.add(dk);
-          }
-        }
-        const lcaSubset = collectAncestors([...remoteDeps], readyEntries);
-        const lcaDoc = materializeSubset(lcaSubset).document;
-
-        if (lcaSubset.size < readyEntries.size && remoteOnlyPool.size > 0) {
-          const remoteFull = new Map(lcaSubset);
-          let stagedMore = true;
-
-          while (stagedMore) {
-            stagedMore = false;
-            for (const [k, e] of remoteOnlyPool) {
-              if (remoteFull.has(k)) continue;
-              if (
-                e.deps.every(
-                  (d) => remoteFull.has(formatOpId(d)) || isDepSatisfied(d)
-                )
-              ) {
-                remoteFull.set(k, e);
-                stagedMore = true;
-              }
-            }
-          }
-          const remoteDoc = materializeSubset(remoteFull).document;
-          const localBranchChange = documentChangeBetween(lcaDoc, beforeDoc, {
-            isSetValued,
-          });
-          const remoteBranchChange = documentChangeBetween(lcaDoc, remoteDoc, {
-            isSetValued,
-          });
-          const branchMerge = computeThreeWayBranchMerge({
-            base: lcaDoc,
-            branchChanges: [remoteBranchChange],
-            branchHead: remoteDoc,
-            gridSpec,
-            isSetValued,
-            parentChanges: [localBranchChange],
-            parentHead: beforeDoc,
-            resolutions: importOptions.resolutions,
-            schema: compiledSchema,
-            strategy: 'abort',
-            validateDocument,
-          });
-
-          if (branchMerge.kind === 'conflict') {
-            for (const e of newlyStaged) {
-              pendingEntries.set(formatOpId(e.id), e);
-            }
-            drainPending();
-            if (importOptions.markFlushed === true) {
-              for (const entry of newlyStaged) {
-                const key = formatOpId(entry.id);
-
-                if (readyEntries.has(key)) {
-                  flushedEntryKeys.add(key);
-                } else if (pendingEntries.has(key)) {
-                  flushedPendingKeys.add(key);
-                }
-              }
-            }
-            rebuildMaterializedState();
-            activeConflicts = branchMerge.conflicts;
-            pendingConflictContext = {
-              base: cloneJson(lcaDoc),
-              conflictMaterializedDoc: cloneJson(currentDocument),
-              localHead: cloneJson(beforeDoc),
-              remoteHead: cloneJson(remoteDoc),
-            };
-
-            return Object.freeze({
-              conflicts: branchMerge.conflicts,
-              document: cloneJson(currentDocument),
-              frontiers: currentFrontiers,
-              mergeBase: cloneJson(lcaDoc),
-              pendingCount: pendingEntries.size,
-              remoteDocument: cloneJson(remoteDoc),
-              status: 'conflict',
-              versionVector: currentVv,
-            });
-          }
-          if (importOptions.resolutions) {
-            resolvedTargetDoc =
-              branchMerge.kind === 'merged' ? branchMerge.document : beforeDoc;
-          }
-        }
-      }
-
-      const deferredPendingKeys = new Set<string>([
-        ...pendingEntries.keys(),
-        ...stagedFromPendingKeys,
-      ]);
-
-      for (const entry of newlyStaged) {
-        pendingEntries.set(formatOpId(entry.id), entry);
-      }
-
-      if (deferredPendingKeys.size === 0 || schemaLenses === undefined) {
-        appliedCount = drainPending();
-        if (appliedCount > 0 || snapshotAdopted) {
-          rebuildMaterializedState();
-        }
-      } else {
-        // Drain newly incoming committed entries first so a previously parked or
-        // flushed untranslatable foreign pending entry cannot poison valid predecessors.
-        let progress = true;
-
-        while (progress) {
-          progress = false;
-          for (const [key, entry] of [...pendingEntries.entries()]) {
-            if (deferredPendingKeys.has(key)) continue;
-            if (entry.deps.every(isDepSatisfied)) {
-              pendingEntries.delete(key);
-              flushedPendingKeys.delete(key);
-              readyEntries.set(key, entry);
-              if (entry.lamport > maxLamport) maxLamport = entry.lamport;
-              if (entry.id.peer === peerId && entry.id.counter > localCounter) {
-                localCounter = entry.id.counter;
-              }
-              appliedCount += 1;
-              progress = true;
-            }
-          }
-        }
-        if (appliedCount > 0 || snapshotAdopted) {
-          rebuildMaterializedState();
-        }
-
-        // Now drain satisfiable deferred pending entries one by one; evict ONLY
-        // foreign-schema entries whose translation/validation fails without
-        // rolling back valid predecessors (native pending entries still throw).
-        let pendingProgress = true;
-
-        while (pendingProgress) {
-          pendingProgress = false;
-          const readyCandidates = [...pendingEntries.entries()]
-            .filter(([, entry]) => entry.deps.every(isDepSatisfied))
-            .sort(([, a], [, b]) => compareCanonicalEntries(a, b));
-
-          for (const [key, entry] of readyCandidates) {
-            if (!pendingEntries.has(key)) continue;
-            pendingEntries.delete(key);
-            flushedPendingKeys.delete(key);
-            readyEntries.set(key, entry);
-            const prevLamport = maxLamport;
-            const prevCounter = localCounter;
-
-            if (entry.lamport > maxLamport) maxLamport = entry.lamport;
-            if (entry.id.peer === peerId && entry.id.counter > localCounter) {
-              localCounter = entry.id.counter;
-            }
-            try {
-              rebuildMaterializedState();
-              appliedCount += 1;
-              pendingProgress = true;
-            } catch (pendingError) {
-              readyEntries.delete(key);
-              maxLamport = prevLamport;
-              localCounter = prevCounter;
-              const isForeignDeferred =
-                deferredPendingKeys.has(key) &&
-                entry.schema !== undefined &&
-                entry.schema !== expectedSchema;
-
-              if (!isForeignDeferred) {
-                throw pendingError;
-              }
-              rebuildMaterializedState();
-            }
-          }
-        }
-      }
-
-      if (importOptions.markFlushed === true) {
-        for (const entry of newlyStaged) {
-          const key = formatOpId(entry.id);
-
-          if (readyEntries.has(key)) {
-            flushedEntryKeys.add(key);
-          } else if (pendingEntries.has(key)) {
-            flushedPendingKeys.add(key);
-          }
-        }
-      }
-
-      if (appliedCount > 0 || snapshotAdopted) {
-        if (resolvedTargetDoc !== null) {
-          const net = documentChangeBetween(
-            currentDocument,
-            resolvedTargetDoc,
-            {
-              isSetValued,
-            }
-          );
-
-          if (!net.empty) {
-            commitInternal(net);
-          }
-        }
-        if (appliedCount > 0 && importOptions.resolutions) {
-          activeConflicts = Object.freeze([]);
-          pendingConflictContext = null;
-        }
-
-        return Object.freeze({
-          appliedCount,
-          document: cloneJson(currentDocument),
-          frontiers: currentFrontiers,
-          pendingCount: pendingEntries.size,
-          status: 'imported',
-          versionVector: currentVv,
-        });
-      }
-
-      if (pendingEntries.size > 0 && newlyStaged.length > 0) {
-        const missing: OpId[] = [];
-
-        for (const entry of pendingEntries.values()) {
-          for (const dep of entry.deps) {
-            if (!isDepSatisfied(dep)) missing.push(dep);
-          }
-        }
-
-        return Object.freeze({
-          document: cloneJson(currentDocument),
-          frontiers: currentFrontiers,
-          missingDeps: normalizeFrontiers(missing),
-          pendingCount: pendingEntries.size,
-          status: 'pending',
-          versionVector: currentVv,
-        });
-      }
-
-      return Object.freeze({
-        document: cloneJson(currentDocument),
-        frontiers: currentFrontiers,
-        pendingCount: pendingEntries.size,
-        status: 'noop',
-        versionVector: currentVv,
-      });
-    } catch (error) {
-      rollbackIngest();
-      if (error instanceof SchemaLensError) {
-        return Object.freeze({
-          actualSchema: lastForeignSchema ?? expectedSchema,
-          expectedSchema,
-          status: 'schema-mismatch',
-        });
-      }
-
-      return Object.freeze({
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Failed to apply incoming oplog payload.',
-        status: 'invalid',
-      });
-    }
-  };
+  const { ingestDecodedPayloads } = createOplogIngestController({
+    authorityOwner,
+    capabilityResource,
+    collectAncestors,
+    commitInternal,
+    compiledSchema,
+    configuredCapabilityTrustRoots,
+    configuredRevocations,
+    configuredTrustedSigners,
+    defaultSignaturePolicy,
+    docId,
+    drainPending,
+    drainPendingSignatures,
+    getSchemaFingerprint,
+    gridSpec,
+    isDepSatisfied,
+    isEntryIncompatibleWithShallowRoot,
+    isEntryRevokedUnder,
+    isSetValued,
+    materializeSubset,
+    peerId,
+    rebuildMaterializedState,
+    recordForeignWrapperPairsFromDoc,
+    resolveOfflineLens,
+    schemaLenses,
+    sensitivityLattice,
+    setActiveMaterializeCapLenses: (lenses) => {
+      activeMaterializeCapLenses = lenses;
+    },
+    state,
+    translateForeignDoc,
+    translateForeignRecordCrdt,
+    validateDocument,
+  });
 
   const storagePrefix = (epochSegment: string): StorageKey => [
     namespace,
@@ -5100,315 +1996,26 @@ export const createLocalOplog = (
     return Object.freeze([...snapChunks, ...incChunks]);
   };
 
-  type ValidatedFrontiers =
-    | Readonly<{
-        ancMap: Map<string, OplogEntry>;
-        frontiers: Frontiers;
-        status: 'ok';
-        vv: VersionVector;
-      }>
-    | Readonly<{ missing: Frontiers; status: 'missing-frontiers' }>
-    | Readonly<{ shallowRoot: Frontiers; status: 'before-shallow-root' }>;
-
-  const validateCausalFrontiers = (
-    rawFrontiers: Frontiers
-  ): ValidatedFrontiers => {
-    const normalized = normalizeFrontiers(rawFrontiers);
-
-    if (normalized.length === 0) {
-      if (shallowRootState !== null) {
-        return { shallowRoot: shallowRootState, status: 'before-shallow-root' };
-      }
-
-      return {
-        ancMap: new Map(),
-        frontiers: normalized,
-        status: 'ok',
-        vv: Object.freeze({}),
-      };
-    }
-
-    if (
-      shallowRootState !== null &&
-      frontiersEqual(normalized, shallowRootState)
-    ) {
-      return {
-        ancMap: new Map(),
-        frontiers: normalized,
-        status: 'ok',
-        vv: shallowBaseVvState,
-      };
-    }
-
-    const missing: OpId[] = [];
-    let sawPruned = false;
-
-    for (const tip of normalized) {
-      const key = formatOpId(tip);
-
-      if (readyEntries.has(key)) continue;
-      if (
-        shallowRootState !== null &&
-        (shallowRootState.some((r) => compareOpId(r, tip) === 0) ||
-          versionVectorContains(shallowBaseVvState, tip))
-      ) {
-        sawPruned = true;
-        continue;
-      }
-      missing.push(tip);
-    }
-
-    if (missing.length > 0) {
-      return {
-        missing: normalizeFrontiers(missing),
-        status: 'missing-frontiers',
-      };
-    }
-
-    const ancMap = collectAncestors(normalized.map(formatOpId), readyEntries);
-
-    // Every shallowRoot tip must either be explicitly in `normalized` or causally
-    // reached via `ancMap`'s dependency edges; otherwise the frontier predates shallowRoot.
-    if (shallowRootState !== null) {
-      const reachedShallowTips = new Set<string>();
-
-      for (const tip of normalized) {
-        if (shallowRootState.some((r) => compareOpId(r, tip) === 0)) {
-          reachedShallowTips.add(formatOpId(tip));
-        }
-      }
-      for (const ancEntry of ancMap.values()) {
-        for (const dep of ancEntry.deps) {
-          if (shallowRootState.some((r) => compareOpId(r, dep) === 0)) {
-            reachedShallowTips.add(formatOpId(dep));
-          }
-        }
-      }
-      const coversShallowRoot = shallowRootState.every((rootTip) =>
-        reachedShallowTips.has(formatOpId(rootTip))
-      );
-
-      if (!coversShallowRoot || (sawPruned && ancMap.size === 0)) {
-        return { shallowRoot: shallowRootState, status: 'before-shallow-root' };
-      }
-    }
-
-    const vv = computeFrontiersToVv(normalized) ?? shallowBaseVvState;
-
-    return { ancMap, frontiers: normalized, status: 'ok', vv };
-  };
-
-  const maximalTipsOf = (pool: ReadonlyMap<string, OplogEntry>): Frontiers => {
-    if (pool.size === 0) {
-      return shallowRootState ?? Object.freeze([]);
-    }
-    const referenced = new Set<string>();
-
-    for (const entry of pool.values()) {
-      for (const dep of entry.deps) {
-        referenced.add(formatOpId(dep));
-      }
-    }
-    const tips: OpId[] = [];
-
-    for (const [key, entry] of pool) {
-      if (!referenced.has(key)) tips.push(entry.id);
-    }
-
-    return normalizeFrontiers(tips);
-  };
-
-  const filterConditionalRecordInverseSteps = (
-    invChange: DocumentChange,
-    entryAfterDoc: JsonEditorValue,
-    workingDoc: JsonEditorValue
-  ): DocumentChange => {
-    const rawJson = invChange.toJSON();
-    const recordSteps = getV4RecordSteps(invChange);
-    const hasPlainRecords =
-      rawJson.records !== undefined && Object.keys(rawJson.records).length > 0;
-    const docSteps = getV4Steps(invChange) ?? [];
-    const nonRecordSteps = docSteps.filter((s) => s.op !== 'patch_record');
-
-    if (recordSteps.length === 0 && !hasPlainRecords) return invChange;
-
-    const afterRecords = recordStoreToJson(getValueRecords(entryAfterDoc));
-    const workingStore = getValueRecords(workingDoc);
-    const currentRecords = recordStoreToJson(workingStore);
-    const filteredRecordSteps = [];
-
-    for (const recStep of recordSteps) {
-      if (!mutableRecordSets.has(recStep.recordSet)) {
-        filteredRecordSteps.push(recStep);
-        continue;
-      }
-      const afterRec = afterRecords[recStep.recordSet]?.[recStep.id];
-      const liveRec = currentRecords[recStep.recordSet]?.[recStep.id];
-
-      if (recStep.action === 'patch') {
-        const nextSet: Record<string, unknown> = {};
-        const nextUnset: string[] = [];
-        const reboundExpectedWriteIds: Record<string, string | null> = {};
-
-        if (recStep.delta.set) {
-          for (const [field, val] of Object.entries(recStep.delta.set)) {
-            // Only revert field if live record still holds what the reverted entry wrote.
-            const liveField = isRecord(liveRec) ? liveRec[field] : undefined;
-            const afterField = isRecord(afterRec) ? afterRec[field] : undefined;
-
-            if (jsonEqual(liveField, afterField)) {
-              nextSet[field] = val;
-              reboundExpectedWriteIds[field] = readRecordFieldWriteId(
-                workingStore,
-                recStep.recordSet,
-                recStep.id,
-                field
-              );
-            }
-          }
-        }
-        if (recStep.delta.unset) {
-          for (const field of recStep.delta.unset) {
-            const liveField = isRecord(liveRec) ? liveRec[field] : undefined;
-            const afterField = isRecord(afterRec) ? afterRec[field] : undefined;
-
-            if (jsonEqual(liveField, afterField)) {
-              nextUnset.push(field);
-              reboundExpectedWriteIds[field] = readRecordFieldWriteId(
-                workingStore,
-                recStep.recordSet,
-                recStep.id,
-                field
-              );
-            }
-          }
-        }
-        if (recStep.delta.add) {
-          for (const field of Object.keys(recStep.delta.add)) {
-            reboundExpectedWriteIds[field] = readRecordFieldWriteId(
-              workingStore,
-              recStep.recordSet,
-              recStep.id,
-              field
-            );
-          }
-        }
-        if (recStep.delta.remove) {
-          for (const field of Object.keys(recStep.delta.remove)) {
-            reboundExpectedWriteIds[field] = readRecordFieldWriteId(
-              workingStore,
-              recStep.recordSet,
-              recStep.id,
-              field
-            );
-          }
-        }
-        if (recStep.delta.increment) {
-          for (const field of Object.keys(recStep.delta.increment)) {
-            reboundExpectedWriteIds[field] = readRecordFieldBaseWriteId(
-              workingStore,
-              recStep.recordSet,
-              recStep.id,
-              field
-            );
-          }
-        }
-        if (
-          Object.keys(nextSet).length > 0 ||
-          nextUnset.length > 0 ||
-          recStep.delta.add ||
-          recStep.delta.remove ||
-          recStep.delta.increment
-        ) {
-          filteredRecordSteps.push({
-            ...recStep,
-            delta: {
-              ...(Object.keys(nextSet).length > 0 ? { set: nextSet } : {}),
-              ...(nextUnset.length > 0 ? { unset: nextUnset } : {}),
-              ...(recStep.delta.add ? { add: recStep.delta.add } : {}),
-              ...(recStep.delta.increment
-                ? { increment: recStep.delta.increment }
-                : {}),
-              ...(recStep.delta.remove ? { remove: recStep.delta.remove } : {}),
-            },
-            ...(recStep.expectedWriteIds !== undefined
-              ? { expectedWriteIds: reboundExpectedWriteIds }
-              : {}),
-          });
-        }
-      } else if (recStep.action === 'drop') {
-        if (jsonEqual(liveRec, afterRec)) {
-          filteredRecordSteps.push({
-            ...recStep,
-            ...(recStep.expectedWriteId !== undefined
-              ? {
-                  expectedWriteId: readRecordWriteId(
-                    workingStore,
-                    recStep.recordSet,
-                    recStep.id
-                  ),
-                }
-              : {}),
-          });
-        }
-      } else if (
-        recStep.action === 'put' &&
-        (afterRec === undefined
-          ? liveRec === undefined
-          : jsonEqual(liveRec, afterRec))
-      ) {
-        filteredRecordSteps.push({
-          ...recStep,
-          ...(recStep.expectedWriteId !== undefined
-            ? {
-                expectedWriteId: readRecordWriteId(
-                  workingStore,
-                  recStep.recordSet,
-                  recStep.id
-                ),
-              }
-            : {}),
-        });
-      }
-    }
-
-    let filteredRecords: typeof rawJson.records;
-
-    if (rawJson.records) {
-      const nextRecords: Record<string, Record<string, string | null>> = {};
-
-      for (const [setName, entries] of Object.entries(rawJson.records)) {
-        if (!mutableRecordSets.has(setName)) {
-          nextRecords[setName] = entries;
-          continue;
-        }
-        const keptEntries: Record<string, string | null> = {};
-
-        for (const [recId, rawVal] of Object.entries(entries)) {
-          const afterRec = afterRecords[setName]?.[recId];
-          const liveRec = currentRecords[setName]?.[recId];
-
-          if (
-            afterRec === undefined
-              ? liveRec === undefined
-              : jsonEqual(liveRec, afterRec)
-          ) {
-            keptEntries[recId] = rawVal;
-          }
-        }
-        if (Object.keys(keptEntries).length > 0) {
-          nextRecords[setName] = keptEntries;
-        }
-      }
-      if (Object.keys(nextRecords).length > 0) {
-        filteredRecords = nextRecords;
-      }
-    }
-
-    const nextSteps = [...nonRecordSteps, ...filteredRecordSteps];
-
-    return buildV4Change(nextSteps, filteredRecords);
-  };
+  const {
+    blame: historyBlame,
+    checkout: historyCheckout,
+    diff: historyDiff,
+    entries: historyEntries,
+    filterConditionalRecordInverseSteps,
+    revert: historyRevert,
+  } = createOplogHistoryController({
+    assertAlive,
+    collectAncestors,
+    commitInternal,
+    computeFrontiersToVv,
+    gridSpec,
+    isSetValued,
+    materializeSubset,
+    mutableRecordSets,
+    state,
+    topologicalOrder,
+    validateDocument,
+  });
 
   const oplog: LocalOplog = Object.freeze({
     applyErasureCertificate: async (certificate, applyOptions) => {
@@ -5416,15 +2023,33 @@ export const createLocalOplog = (
       await drainPendingSignatures();
       await loadComplianceState();
 
+      const effectiveErasureTrustRoots =
+        applyOptions?.erasureTrustRoots !== undefined
+          ? [...applyOptions.erasureTrustRoots]
+          : configuredErasureTrustRoots;
       const verified = await verifyErasureCertificate(certificate, {
-        ...(applyOptions?.erasureTrustRoots !== undefined
-          ? { trustRoots: applyOptions.erasureTrustRoots }
+        ...(effectiveErasureTrustRoots !== undefined
+          ? { trustRoots: effectiveErasureTrustRoots }
           : {}),
       });
 
       if (!verified.ok) {
         return Object.freeze({
           reason: verified.reason,
+          status: 'invalid' as const,
+        });
+      }
+
+      if (
+        (certificate.target.docId === undefined &&
+          certificate.target.room === undefined) ||
+        (certificate.target.docId !== undefined &&
+          certificate.target.docId !== docId) ||
+        (certificate.target.room !== undefined &&
+          certificate.target.room !== docId)
+      ) {
+        return Object.freeze({
+          reason: `ErasureCertificate "${certificate.certificateId}" does not target document "${docId}".`,
           status: 'invalid' as const,
         });
       }
@@ -5506,21 +2131,21 @@ export const createLocalOplog = (
         }
         const emptyDoc = cloneJson(createEditor().read.value());
 
-        baseDocument = emptyDoc;
-        currentDocument = cloneJson(emptyDoc);
-        readyEntries.clear();
-        pendingEntries.clear();
-        revokedMaskedOpKeys.clear();
-        flushedEntryKeys.clear();
-        flushedPendingKeys.clear();
-        shallowRootState = null;
-        shallowRootHashesState = null;
-        shallowBaseVvState = Object.freeze({});
-        shallowLamportFloorState = 0;
-        shallowRecordCrdtState = null;
+        state.baseDocument = emptyDoc;
+        state.currentDocument = cloneJson(emptyDoc);
+        state.readyEntries.clear();
+        state.pendingEntries.clear();
+        state.revokedMaskedOpKeys.clear();
+        state.flushedEntryKeys.clear();
+        state.flushedPendingKeys.clear();
+        state.shallowRootState = null;
+        state.shallowRootHashesState = null;
+        state.shallowBaseVvState = Object.freeze({});
+        state.shallowLamportFloorState = 0;
+        state.shallowRecordCrdtState = null;
         flushedBaseDocument = false;
-        activeConflicts = Object.freeze([]);
-        pendingConflictContext = null;
+        state.activeConflicts = Object.freeze([]);
+        state.pendingConflictContext = null;
         rebuildMaterializedState();
       }
 
@@ -5536,13 +2161,15 @@ export const createLocalOplog = (
         applyOptions?.now ?? Date.now()
       );
       const holds = materializeHoldStates(complianceLedgerEntries);
+      const effectiveHoldTrustRoots =
+        applyOptions?.trustRoots ?? configuredHoldTrustRoots;
       const checked = await validateHoldTransition(
         holds.get(record.holdId),
         record,
         {
           sensitivityLattice,
-          ...(configuredHoldTrustRoots
-            ? { trustRoots: configuredHoldTrustRoots }
+          ...(effectiveHoldTrustRoots
+            ? { trustRoots: effectiveHoldTrustRoots }
             : {}),
         }
       );
@@ -5567,7 +2194,7 @@ export const createLocalOplog = (
 
       if (applyOptions?.capabilities) {
         for (const cap of applyOptions.capabilities) {
-          knownCapabilities.set(cap.cid, cap);
+          state.knownCapabilities.set(cap.cid, cap);
         }
       }
 
@@ -5590,16 +2217,16 @@ export const createLocalOplog = (
       let maskChanged = false;
 
       if (configuredRevocations.length > 0) {
-        for (const [entryKey, entry] of readyEntries) {
-          if (revokedMaskedOpKeys.has(entryKey)) continue;
+        for (const [entryKey, entry] of state.readyEntries) {
+          if (state.revokedMaskedOpKeys.has(entryKey)) continue;
           if (
             await isEntryRevokedUnder(
               entry,
               configuredRevocations,
-              knownCapabilities
+              state.knownCapabilities
             )
           ) {
-            revokedMaskedOpKeys.add(entryKey);
+            state.revokedMaskedOpKeys.add(entryKey);
             maskChanged = true;
           }
         }
@@ -5609,496 +2236,24 @@ export const createLocalOplog = (
         rebuildMaterializedState();
       }
 
-      const maskedList = [...revokedMaskedOpKeys]
-        .map((k) => readyEntries.get(k)?.id)
+      const maskedList = [...state.revokedMaskedOpKeys]
+        .map((k) => state.readyEntries.get(k)?.id)
         .filter((id): id is OpId => id !== undefined);
 
       return Object.freeze({
         addedCount,
-        document: cloneJson(currentDocument),
-        frontiers: currentFrontiers,
+        document: cloneJson(state.currentDocument),
+        frontiers: state.currentFrontiers,
         maskedOpIds: Object.freeze(maskedList),
       });
     },
-    blame: (frontiers?: Frontiers): OplogBlameResult => {
-      assertAlive();
-      const targetFrontiers = frontiers ?? currentFrontiers;
-      const validated = validateCausalFrontiers(targetFrontiers);
-
-      if (validated.status !== 'ok') {
-        return Object.freeze(validated);
-      }
-
-      const materialized = materializeSubset(validated.ancMap, undefined, true);
-      const trace: Array<AppliedOpTraceEntry<OpId>> =
-        materialized.appliedLog.map(
-          ({ appliedChange, beforeDoc, afterDoc, entry }) => {
-            let steps = getV4Steps(appliedChange);
-
-            if ((!steps || steps.length === 0) && !appliedChange.empty) {
-              try {
-                steps = extractV4Between(beforeDoc, afterDoc, { isSetValued });
-              } catch {
-                steps = [];
-              }
-            }
-
-            return {
-              attribution: Object.freeze({
-                ...(entry.author !== undefined ? { author: entry.author } : {}),
-                opId: entry.id,
-                ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
-                ...(entry.timestamp !== undefined
-                  ? { timestamp: entry.timestamp }
-                  : {}),
-              }),
-              steps: steps ?? [],
-            };
-          }
-        );
-
-      const blocks = computeDocumentBlame(
-        baseDocument as JsonEditorValue,
-        materialized.document as JsonEditorValue,
-        trace
-      );
-
-      return Object.freeze({
-        blocks,
-        frontiers: validated.frontiers,
-        status: 'ok',
-      });
-    },
-    checkout: (frontiers: Frontiers): OplogCheckoutResult => {
-      assertAlive();
-      const validated = validateCausalFrontiers(frontiers);
-
-      if (validated.status !== 'ok') {
-        return Object.freeze(validated);
-      }
-
-      const materialized = materializeSubset(validated.ancMap);
-
-      return Object.freeze({
-        document: materialized.document,
-        frontiers: validated.frontiers,
-        status: 'ok',
-        versionVector: validated.vv,
-      });
-    },
+    blame: historyBlame,
+    checkout: historyCheckout,
     commit: (change, commitOptions) => commitInternal(change, commitOptions),
     commitSigned: commitSignedInternal,
-    diff: (from: Frontiers, to: Frontiers): OplogDiffResult => {
-      assertAlive();
-      const fromValidated = validateCausalFrontiers(from);
-
-      if (fromValidated.status !== 'ok') {
-        return Object.freeze(fromValidated);
-      }
-      const toValidated = validateCausalFrontiers(to);
-
-      if (toValidated.status !== 'ok') {
-        return Object.freeze(toValidated);
-      }
-
-      const commonPool = new Map<string, OplogEntry>();
-      const addedPool = new Map<string, OplogEntry>();
-      const removedPool = new Map<string, OplogEntry>();
-
-      for (const [key, entry] of toValidated.ancMap) {
-        if (fromValidated.ancMap.has(key)) {
-          commonPool.set(key, entry);
-        } else {
-          addedPool.set(key, entry);
-        }
-      }
-      for (const [key, entry] of fromValidated.ancMap) {
-        if (!toValidated.ancMap.has(key)) {
-          removedPool.set(key, entry);
-        }
-      }
-
-      const sharedCache = new Map<string, JsonEditorValue>();
-      const fromMat = materializeSubset(fromValidated.ancMap, sharedCache);
-      const toMat = materializeSubset(toValidated.ancMap, sharedCache);
-      const change = documentChangeBetween(fromMat.document, toMat.document, {
-        isSetValued,
-      });
-
-      return Object.freeze({
-        added: Object.freeze(topologicalOrder(addedPool)),
-        change,
-        commonFrontiers: maximalTipsOf(commonPool),
-        fromDocument: fromMat.document,
-        removed: Object.freeze(topologicalOrder(removedPool)),
-        status: 'ok',
-        toDocument: toMat.document,
-      });
-    },
-    entries: (filter?: OplogEntryFilter): readonly OplogEntry[] => {
-      assertAlive();
-      const ordered = topologicalOrder(readyEntries);
-
-      if (!filter) return Object.freeze(ordered);
-
-      return Object.freeze(
-        ordered.filter((entry) => {
-          if (filter.author !== undefined && entry.author !== filter.author) {
-            return false;
-          }
-          if (filter.origin !== undefined && entry.origin !== filter.origin) {
-            return false;
-          }
-          if (filter.txId !== undefined && entry.txId !== filter.txId) {
-            return false;
-          }
-
-          return true;
-        })
-      );
-    },
-    revert: (
-      target: OplogRevertTarget,
-      revertOptions: OplogRevertOptions = {}
-    ): OplogRevertResult => {
-      assertAlive();
-      const missingParentPolicy = revertOptions.onMissingParent ?? 'block';
-      const targetKeys = new Set<string>();
-      const missing: OpId[] = [];
-      let sawPruned = false;
-
-      if (target.kind === 'opIds') {
-        for (const id of target.opIds) {
-          const key = formatOpId(id);
-
-          if (readyEntries.has(key)) {
-            targetKeys.add(key);
-          } else if (
-            shallowRootState !== null &&
-            versionVectorContains(shallowBaseVvState, id)
-          ) {
-            sawPruned = true;
-          } else {
-            missing.push(id);
-          }
-        }
-      } else if (target.kind === 'spans') {
-        for (const span of target.spans) {
-          for (let offset = 0; offset < span.len; offset += 1) {
-            const id: OpId = {
-              counter: span.counter + offset,
-              peer: span.peer,
-            };
-            const key = formatOpId(id);
-
-            if (readyEntries.has(key)) {
-              targetKeys.add(key);
-            } else if (
-              shallowRootState !== null &&
-              versionVectorContains(shallowBaseVvState, id)
-            ) {
-              sawPruned = true;
-            } else {
-              missing.push(id);
-            }
-          }
-        }
-      } else {
-        for (const [key, entry] of readyEntries) {
-          if (
-            (target.kind === 'author' && entry.author === target.author) ||
-            (target.kind === 'origin' && entry.origin === target.origin) ||
-            (target.kind === 'txId' && entry.txId === target.txId)
-          ) {
-            targetKeys.add(key);
-          }
-        }
-      }
-
-      if (missing.length > 0) {
-        return Object.freeze({
-          missing: normalizeFrontiers(missing),
-          status: 'missing-frontiers',
-        });
-      }
-      if (sawPruned && shallowRootState !== null) {
-        return Object.freeze({
-          shallowRoot: shallowRootState,
-          status: 'before-shallow-root',
-        });
-      }
-      if (targetKeys.size === 0) {
-        return Object.freeze({ status: 'empty' });
-      }
-
-      const materialized = materializeSubset(readyEntries, undefined, true);
-      const targetRecords = materialized.appliedLog
-        .filter((rec) => {
-          const key = formatOpId(rec.entry.id);
-
-          return (
-            targetKeys.has(key) && !materialized.currentlyReverted.has(key)
-          );
-        })
-        .reverse();
-
-      if (targetRecords.length === 0) {
-        return Object.freeze({ status: 'empty' });
-      }
-
-      let workingDoc: JsonEditorValue = currentDocument;
-      const appliedRecordSteps = [];
-      const revertedOps: OpId[] = [];
-      const skippedOps: OpId[] = [];
-
-      for (const rec of targetRecords) {
-        if (rec.appliedChange.empty) {
-          skippedOps.push(rec.entry.id);
-          continue;
-        }
-
-        const rawInverse = rec.appliedChange.invert(rec.beforeDoc);
-        const filteredInverse = filterConditionalRecordInverseSteps(
-          rawInverse,
-          rec.afterDoc,
-          workingDoc
-        );
-
-        if (filteredInverse.empty) {
-          skippedOps.push(rec.entry.id);
-          continue;
-        }
-
-        const filteredRecordSteps = getV4RecordSteps(filteredInverse);
-        const filteredDocSteps = (getV4Steps(filteredInverse) ?? []).filter(
-          (s) => s.op !== 'patch_record'
-        );
-        const filteredPlainRecords = filteredInverse.toJSON().records;
-        const docOnlyInverse = buildV4Change(
-          filteredDocSteps,
-          filteredPlainRecords
-        );
-        const bridgeSteps = extractV4Between(rec.afterDoc, workingDoc, {
-          isSetValued,
-        }).filter((s) => s.op !== 'patch_record');
-        const bridgeChange =
-          bridgeSteps.length > 0
-            ? createV4DocumentChange(bridgeSteps)
-            : DocumentChange.empty;
-
-        let candidateDocPart = docOnlyInverse;
-
-        if (!docOnlyInverse.empty && !bridgeChange.empty) {
-          const rebased = rebaseOver(
-            [bridgeChange],
-            docOnlyInverse,
-            rec.afterDoc,
-            {
-              ...SYNC_REBASE,
-              ...(gridSpec ? { gridSpec } : {}),
-              isSetValued,
-            }
-          );
-
-          if (rebased.kind !== 'rebased') {
-            const rawSteps = getV4Steps(docOnlyInverse) ?? [];
-            const rawLiveness = evaluateStepLiveness(
-              workingDoc,
-              rawSteps,
-              missingParentPolicy
-            );
-
-            if (!rawLiveness.ok) {
-              return Object.freeze({
-                missingParents: rawLiveness.missingParents,
-                reason: rawLiveness.reason,
-                status: 'blocked',
-              });
-            }
-            if (
-              missingParentPolicy === 'skip' &&
-              rawLiveness.missingParents.length > 0
-            ) {
-              const rawRecords = docOnlyInverse.toJSON().records;
-
-              if (
-                rawLiveness.appliedSteps.length === 0 &&
-                !rawRecords &&
-                filteredRecordSteps.length === 0
-              ) {
-                skippedOps.push(rec.entry.id);
-                continue;
-              }
-              if (rawLiveness.appliedSteps.length > 0 || rawRecords) {
-                const survivingChange = buildV4Change(
-                  rawLiveness.appliedSteps,
-                  rawRecords
-                );
-                const reRebased = rebaseOver(
-                  [bridgeChange],
-                  survivingChange,
-                  rec.afterDoc,
-                  {
-                    ...SYNC_REBASE,
-                    ...(gridSpec ? { gridSpec } : {}),
-                    isSetValued,
-                  }
-                );
-
-                if (reRebased.kind !== 'rebased') {
-                  return Object.freeze({
-                    missingParents: rawLiveness.missingParents,
-                    reason: 'rebase-conflict',
-                    status: 'blocked',
-                  });
-                }
-                candidateDocPart = reRebased.change;
-              } else {
-                candidateDocPart = DocumentChange.empty;
-              }
-            } else {
-              return Object.freeze({
-                missingParents: [],
-                reason: 'rebase-conflict',
-                status: 'blocked',
-              });
-            }
-          } else {
-            candidateDocPart = rebased.change;
-          }
-        }
-
-        const candidateChange = buildV4Change(
-          [
-            ...(getV4Steps(candidateDocPart) ?? []).filter(
-              (s) => s.op !== 'patch_record'
-            ),
-            ...filteredRecordSteps,
-          ],
-          candidateDocPart.toJSON().records
-        );
-
-        const candidateSteps = getV4Steps(candidateChange) ?? [];
-        const deduped = deduplicateRestoredSteps(workingDoc, candidateSteps);
-
-        if (!deduped.ok) {
-          return Object.freeze({
-            missingParents: deduped.conflictingIds,
-            reason: deduped.reason,
-            status: 'blocked',
-          });
-        }
-
-        const liveness = evaluateStepLiveness(
-          workingDoc,
-          deduped.steps,
-          missingParentPolicy
-        );
-
-        if (!liveness.ok) {
-          return Object.freeze({
-            missingParents: liveness.missingParents,
-            reason: liveness.reason,
-            status: 'blocked',
-          });
-        }
-
-        const candidateRecords = candidateChange.toJSON().records;
-
-        if (liveness.appliedSteps.length === 0 && !candidateRecords) {
-          skippedOps.push(rec.entry.id);
-          continue;
-        }
-
-        const stepChange = buildV4Change(
-          liveness.appliedSteps,
-          candidateRecords
-        );
-
-        if (stepChange.empty) {
-          skippedOps.push(rec.entry.id);
-          continue;
-        }
-
-        try {
-          const nextWorking = stepChange.apply(workingDoc);
-
-          validateDocument(nextWorking as EditorDocumentValue);
-          workingDoc = nextWorking;
-          for (const rs of getV4RecordSteps(stepChange)) {
-            appliedRecordSteps.push(rs);
-          }
-          revertedOps.push(rec.entry.id);
-        } catch {
-          return Object.freeze({
-            missingParents: liveness.missingParents,
-            reason:
-              missingParentPolicy === 'skip'
-                ? 'invalid-after-skip'
-                : 'deleted-parent',
-            status: 'blocked',
-          });
-        }
-      }
-
-      const docOnlySteps = extractV4Between(currentDocument, workingDoc, {
-        isSetValued,
-      }).filter((s) => s.op !== 'patch_record');
-      const netPlainRecords = diffPlainRecords(
-        currentDocument,
-        workingDoc,
-        mutableRecordSets
-      );
-      const netSteps = [...docOnlySteps, ...appliedRecordSteps];
-      const netChange =
-        netSteps.length > 0 || netPlainRecords !== undefined
-          ? buildV4Change(netSteps, netPlainRecords)
-          : documentChangeBetween(currentDocument, workingDoc, {
-              isSetValued,
-            });
-
-      if (netChange.empty) {
-        return Object.freeze({ status: 'empty' });
-      }
-
-      const normalizedReverted = normalizeFrontiers(revertedOps);
-      const normalizedSkipped = normalizeFrontiers(skippedOps);
-
-      if (revertOptions.dryRun === true) {
-        return Object.freeze({
-          change: netChange,
-          document: cloneJson(workingDoc) as EditorDocumentValue,
-          frontiers: currentFrontiers,
-          revertedOps: normalizedReverted,
-          skippedOps: normalizedSkipped,
-          status: 'preview',
-        });
-      }
-
-      const entry = commitInternal(netChange, {
-        ...(revertOptions.revertAuthor !== undefined
-          ? { author: revertOptions.revertAuthor }
-          : {}),
-        origin: revertOptions.revertOrigin ?? 'undo',
-        reverts: normalizedReverted,
-        ...(revertOptions.timestamp !== undefined
-          ? { timestamp: revertOptions.timestamp }
-          : {}),
-        ...(revertOptions.txId !== undefined
-          ? { txId: revertOptions.txId }
-          : {}),
-      });
-
-      return Object.freeze({
-        change: netChange,
-        document: cloneJson(currentDocument),
-        entry,
-        frontiers: currentFrontiers,
-        revertedOps: normalizedReverted,
-        skippedOps: normalizedSkipped,
-        status: 'applied',
-      });
-    },
+    diff: historyDiff,
+    entries: historyEntries,
+    revert: historyRevert,
     compact: async (compactOptions = {}) => {
       const sink = getAttachedTelemetrySink(oplog);
       const startMs = sink ? sink.now() : 0;
@@ -6201,12 +2356,14 @@ export const createLocalOplog = (
         //    can never inflate coverage and delete an uncovered chunk.
         const targetFrontiers = compactOptions.frontiers
           ? normalizeFrontiers(compactOptions.frontiers)
-          : currentFrontiers;
+          : state.currentFrontiers;
         const coveredVvBeforeWrite = versionVectorMerge(
-          shallowBaseVvState,
-          currentVv
+          state.shallowBaseVvState,
+          state.currentVv
         );
-        const coveredPendingKeysBeforeWrite = new Set(pendingEntries.keys());
+        const coveredPendingKeysBeforeWrite = new Set(
+          state.pendingEntries.keys()
+        );
         const snapshotBytes = shallow
           ? await exportPayload({
               frontiers: targetFrontiers,
@@ -6226,10 +2383,10 @@ export const createLocalOplog = (
           if (targetVv) {
             const ancMap = collectAncestors(
               targetFrontiers.map(formatOpId),
-              readyEntries
+              state.readyEntries
             );
             const materializedAtRoot = materializeSubset(ancMap);
-            let nextFloor = shallowLamportFloorState;
+            let nextFloor = state.shallowLamportFloorState;
 
             for (const ancEntry of ancMap.values()) {
               if (ancEntry.lamport > nextFloor) {
@@ -6239,22 +2396,22 @@ export const createLocalOplog = (
 
             const nextShallowRootHashes = resolveDepHashes(targetFrontiers);
 
-            baseDocument = cloneJson(materializedAtRoot.document);
+            state.baseDocument = cloneJson(materializedAtRoot.document);
             for (const ancKey of ancMap.keys()) {
-              readyEntries.delete(ancKey);
+              state.readyEntries.delete(ancKey);
             }
-            shallowRootState = targetFrontiers;
-            shallowRootHashesState = nextShallowRootHashes ?? null;
-            shallowBaseVvState = versionVectorMerge(
-              shallowBaseVvState,
+            state.shallowRootState = targetFrontiers;
+            state.shallowRootHashesState = nextShallowRootHashes ?? null;
+            state.shallowBaseVvState = versionVectorMerge(
+              state.shallowBaseVvState,
               targetVv
             );
-            shallowLamportFloorState = nextFloor;
-            shallowRecordCrdtState =
+            state.shallowLamportFloorState = nextFloor;
+            state.shallowRecordCrdtState =
               mutableRecordSets.size > 0
                 ? cloneJson(materializedAtRoot.recordCrdt)
                 : null;
-            if (nextFloor > maxLamport) maxLamport = nextFloor;
+            if (nextFloor > state.maxLamport) state.maxLamport = nextFloor;
             rebuildMaterializedState();
           }
         }
@@ -6327,7 +2484,7 @@ export const createLocalOplog = (
         }
       }
     },
-    conflicts: () => activeConflicts,
+    conflicts: () => state.activeConflicts,
     cryptoShred: async (shredOptions) => {
       assertAlive();
       await drainPendingSignatures();
@@ -6374,20 +2531,20 @@ export const createLocalOplog = (
       const purgeWarmState = (): void => {
         const emptyDoc = cloneJson(createEditor().read.value());
 
-        baseDocument = emptyDoc;
-        currentDocument = cloneJson(emptyDoc);
-        readyEntries.clear();
-        pendingEntries.clear();
-        flushedEntryKeys.clear();
-        flushedPendingKeys.clear();
-        shallowRootState = null;
-        shallowRootHashesState = null;
-        shallowBaseVvState = Object.freeze({});
-        shallowLamportFloorState = 0;
-        shallowRecordCrdtState = null;
+        state.baseDocument = emptyDoc;
+        state.currentDocument = cloneJson(emptyDoc);
+        state.readyEntries.clear();
+        state.pendingEntries.clear();
+        state.flushedEntryKeys.clear();
+        state.flushedPendingKeys.clear();
+        state.shallowRootState = null;
+        state.shallowRootHashesState = null;
+        state.shallowBaseVvState = Object.freeze({});
+        state.shallowLamportFloorState = 0;
+        state.shallowRecordCrdtState = null;
         flushedBaseDocument = false;
-        activeConflicts = Object.freeze([]);
-        pendingConflictContext = null;
+        state.activeConflicts = Object.freeze([]);
+        state.pendingConflictContext = null;
         rebuildMaterializedState();
       };
 
@@ -6398,7 +2555,7 @@ export const createLocalOplog = (
             `Doc "${docId}" is stored in plaintext without shreddable DEKs; pass allowPlaintextPurge: true for storage-purge.`
           );
         }
-        const allEntries = topologicalOrder(readyEntries);
+        const allEntries = topologicalOrder(state.readyEntries);
         const shreddedHeaders = buildShreddedHeaders(allEntries);
         const erasedEnvelopeIds: string[] = [];
         const keysToRemove: StorageKey[] = [];
@@ -6555,12 +2712,14 @@ export const createLocalOplog = (
       }
 
       let survivorDekId: string | null = null;
-      let erasedEntries: readonly OplogEntry[] = topologicalOrder(readyEntries);
+      let erasedEntries: readonly OplogEntry[] = topologicalOrder(
+        state.readyEntries
+      );
 
       if (scope === 'before-frontier') {
         const targetFrontiers = shredOptions.shallowFrontier
           ? normalizeFrontiers(shredOptions.shallowFrontier)
-          : currentFrontiers;
+          : state.currentFrontiers;
         const targetVv = computeFrontiersToVv(targetFrontiers);
 
         if (!targetVv) {
@@ -6571,7 +2730,7 @@ export const createLocalOplog = (
         }
         const ancMap = collectAncestors(
           targetFrontiers.map(formatOpId),
-          readyEntries
+          state.readyEntries
         );
 
         erasedEntries = topologicalOrder(ancMap);
@@ -6674,12 +2833,12 @@ export const createLocalOplog = (
         scope === 'before-frontier'
           ? shredOptions.shallowFrontier
             ? normalizeFrontiers(shredOptions.shallowFrontier)
-            : currentFrontiers
+            : state.currentFrontiers
           : null;
       const certFrontiers =
         beforeFrontierTarget && computeFrontiersToVv(beforeFrontierTarget)
           ? beforeFrontierTarget
-          : shallowRootState;
+          : state.shallowRootState;
 
       const cert = await issueErasureCertificate({
         basis: shredOptions.basis ?? 'gdpr-art-17',
@@ -6728,27 +2887,30 @@ export const createLocalOplog = (
         if (targetVv) {
           const ancMap = collectAncestors(
             beforeFrontierTarget.map(formatOpId),
-            readyEntries
+            state.readyEntries
           );
           const materializedAtRoot = materializeSubset(ancMap);
-          let nextFloor = shallowLamportFloorState;
+          let nextFloor = state.shallowLamportFloorState;
 
           for (const ancEntry of ancMap.values()) {
             if (ancEntry.lamport > nextFloor) nextFloor = ancEntry.lamport;
           }
           const nextShallowRootHashes = resolveDepHashes(beforeFrontierTarget);
 
-          baseDocument = cloneJson(materializedAtRoot.document);
-          for (const ancKey of ancMap.keys()) readyEntries.delete(ancKey);
-          shallowRootState = beforeFrontierTarget;
-          shallowRootHashesState = nextShallowRootHashes ?? null;
-          shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
-          shallowLamportFloorState = nextFloor;
-          shallowRecordCrdtState =
+          state.baseDocument = cloneJson(materializedAtRoot.document);
+          for (const ancKey of ancMap.keys()) state.readyEntries.delete(ancKey);
+          state.shallowRootState = beforeFrontierTarget;
+          state.shallowRootHashesState = nextShallowRootHashes ?? null;
+          state.shallowBaseVvState = versionVectorMerge(
+            state.shallowBaseVvState,
+            targetVv
+          );
+          state.shallowLamportFloorState = nextFloor;
+          state.shallowRecordCrdtState =
             mutableRecordSets.size > 0
               ? cloneJson(materializedAtRoot.recordCrdt)
               : null;
-          if (nextFloor > maxLamport) maxLamport = nextFloor;
+          if (nextFloor > state.maxLamport) state.maxLamport = nextFloor;
           rebuildMaterializedState();
         }
       }
@@ -6765,7 +2927,8 @@ export const createLocalOplog = (
       }
     },
     docId,
-    document: () => cloneJson(currentDocument),
+    document: () => cloneJson(state.currentDocument),
+    e2eeEnabled: options.e2ee !== undefined,
     export: async (exportOptions) => {
       const sink = getAttachedTelemetrySink(oplog);
       const startMs = sink ? sink.now() : 0;
@@ -6793,17 +2956,19 @@ export const createLocalOplog = (
     exportAuditChain: async (exportOptions) => {
       assertAlive();
       await drainPendingSignatures();
-      const ordered = topologicalOrder(readyEntries);
+      const ordered = topologicalOrder(state.readyEntries);
       const schema = getSchemaFingerprint();
       const baseAttestation = await buildBaseAttestationIfSigned({
-        baseDoc: baseDocument,
+        baseDoc: state.baseDocument,
         schema,
-        ...(shallowRootState ? { shallowBaseVv: shallowBaseVvState } : {}),
-        ...(shallowRootState && shallowRecordCrdtState
-          ? { shallowRecordCrdt: shallowRecordCrdtState }
+        ...(state.shallowRootState
+          ? { shallowBaseVv: state.shallowBaseVvState }
           : {}),
-        ...(shallowRootHashesState
-          ? { shallowRootHashes: shallowRootHashesState }
+        ...(state.shallowRootState && state.shallowRecordCrdtState
+          ? { shallowRecordCrdt: state.shallowRecordCrdtState }
+          : {}),
+        ...(state.shallowRootHashesState
+          ? { shallowRootHashes: state.shallowRootHashesState }
           : {}),
       });
       const capabilities = collectReferencedCapabilities(
@@ -6813,14 +2978,14 @@ export const createLocalOplog = (
 
       return buildOplogAuditChain({
         baseAttestation,
-        baseHash: computeBaseDocumentHash(baseDocument),
+        baseHash: computeBaseDocumentHash(state.baseDocument),
         capabilities,
         docId,
-        documentDigest: canonicalDocumentDigest(currentDocument),
+        documentDigest: canonicalDocumentDigest(state.currentDocument),
         entries: ordered,
         schema,
-        shallowRoot: shallowRootState,
-        shallowRootHashes: shallowRootHashesState,
+        shallowRoot: state.shallowRootState,
+        shallowRootHashes: state.shallowRootHashesState,
         signer: exportOptions?.signer ?? defaultSigner,
       });
     },
@@ -6849,12 +3014,13 @@ export const createLocalOplog = (
             ...(auditChain ? { auditHeadHash: auditChain.chain.headHash } : {}),
             ...(includeDoc
               ? {
-                  canonicalDocumentDigest:
-                    canonicalDocumentDigest(currentDocument),
+                  canonicalDocumentDigest: canonicalDocumentDigest(
+                    state.currentDocument
+                  ),
                 }
               : {}),
             docId,
-            maxSensitivity: readDocumentSensitivity(currentDocument, {
+            maxSensitivity: readDocumentSensitivity(state.currentDocument, {
               lattice: sensitivityLattice,
             }).maxLabel,
           },
@@ -6876,35 +3042,38 @@ export const createLocalOplog = (
         await drainPendingSignatures();
         if (!storage) return null;
 
-        const unflushed = topologicalOrder(readyEntries).filter(
-          (entry) => !flushedEntryKeys.has(formatOpId(entry.id))
+        const unflushed = topologicalOrder(state.readyEntries).filter(
+          (entry) => !state.flushedEntryKeys.has(formatOpId(entry.id))
         );
-        const hasUnflushedPending = [...pendingEntries.keys()].some(
-          (key) => !flushedPendingKeys.has(key)
+        const hasUnflushedPending = [...state.pendingEntries.keys()].some(
+          (key) => !state.flushedPendingKeys.has(key)
         );
 
         if (
           unflushed.length === 0 &&
           !hasUnflushedPending &&
-          !foreignProvenanceDirty
+          !state.foreignProvenanceDirty
         ) {
           return null;
         }
 
         const schema = getSchemaFingerprint();
-        const includeBase = !flushedBaseDocument && shallowRootState === null;
+        const includeBase =
+          !flushedBaseDocument && state.shallowRootState === null;
         const flushedPendingList =
-          pendingEntries.size > 0
-            ? [...pendingEntries.values()].sort(compareCanonicalEntries)
+          state.pendingEntries.size > 0
+            ? [...state.pendingEntries.values()].sort(compareCanonicalEntries)
             : [];
         const capabilities = collectReferencedCapabilities([
           ...unflushed,
           ...flushedPendingList,
         ]);
         const payload = await encodeOplogPayload({
-          ...(includeBase ? { baseDocument: cloneJson(baseDocument) } : {}),
-          ...(shallowRootState === null
-            ? { baseHash: computeBaseDocumentHash(baseDocument) }
+          ...(includeBase
+            ? { baseDocument: cloneJson(state.baseDocument) }
+            : {}),
+          ...(state.shallowRootState === null
+            ? { baseHash: computeBaseDocumentHash(state.baseDocument) }
             : {}),
           ...(capabilities.length > 0 ? { capabilities } : {}),
           docId,
@@ -6919,17 +3088,17 @@ export const createLocalOplog = (
         const key = await writeChunkToStorage('inc', payload);
 
         if (includeBase) flushedBaseDocument = true;
-        foreignProvenanceDirty = false;
+        state.foreignProvenanceDirty = false;
         for (const entry of unflushed) {
-          flushedEntryKeys.add(formatOpId(entry.id));
+          state.flushedEntryKeys.add(formatOpId(entry.id));
         }
         for (const entry of flushedPendingList) {
           const pendingKey = formatOpId(entry.id);
 
-          if (pendingEntries.has(pendingKey)) {
-            flushedPendingKeys.add(pendingKey);
-          } else if (readyEntries.has(pendingKey)) {
-            flushedEntryKeys.add(pendingKey);
+          if (state.pendingEntries.has(pendingKey)) {
+            state.flushedPendingKeys.add(pendingKey);
+          } else if (state.readyEntries.has(pendingKey)) {
+            state.flushedEntryKeys.add(pendingKey);
           }
         }
 
@@ -6972,7 +3141,7 @@ export const createLocalOplog = (
         }
       }
     },
-    frontiers: () => currentFrontiers,
+    frontiers: () => state.currentFrontiers,
     frontiersToVersionVector: (frontiers) => computeFrontiersToVv(frontiers),
     importBatch: async (payloads, importOptions) => {
       assertAlive();
@@ -7005,12 +3174,12 @@ export const createLocalOplog = (
       if (!storage) {
         return Object.freeze({
           appliedCount: 0,
-          document: cloneJson(currentDocument),
-          frontiers: currentFrontiers,
-          pendingCount: pendingEntries.size,
+          document: cloneJson(state.currentDocument),
+          frontiers: state.currentFrontiers,
+          pendingCount: state.pendingEntries.size,
           status: 'empty',
           unreadable: Object.freeze([]),
-          versionVector: currentVv,
+          versionVector: state.currentVv,
         });
       }
 
@@ -7079,12 +3248,12 @@ export const createLocalOplog = (
       if (chunks.length === 0) {
         return Object.freeze({
           appliedCount: 0,
-          document: cloneJson(currentDocument),
-          frontiers: currentFrontiers,
-          pendingCount: pendingEntries.size,
+          document: cloneJson(state.currentDocument),
+          frontiers: state.currentFrontiers,
+          pendingCount: state.pendingEntries.size,
           status: 'empty',
           unreadable: Object.freeze([]),
-          versionVector: currentVv,
+          versionVector: state.currentVv,
         });
       }
 
@@ -7109,12 +3278,12 @@ export const createLocalOplog = (
       if (decodedPayloads.length === 0) {
         return Object.freeze({
           appliedCount: 0,
-          document: cloneJson(currentDocument),
-          frontiers: currentFrontiers,
-          pendingCount: pendingEntries.size,
+          document: cloneJson(state.currentDocument),
+          frontiers: state.currentFrontiers,
+          pendingCount: state.pendingEntries.size,
           status: 'empty',
           unreadable: Object.freeze(unreadable),
-          versionVector: currentVv,
+          versionVector: state.currentVv,
         });
       }
 
@@ -7126,13 +3295,13 @@ export const createLocalOplog = (
             flushedBaseDocument = true;
           }
           for (const entry of payload.entries) {
-            flushedEntryKeys.add(formatOpId(entry.id));
+            state.flushedEntryKeys.add(formatOpId(entry.id));
           }
           for (const entry of payload.pending ?? []) {
             const key = formatOpId(entry.id);
 
-            if (pendingEntries.has(key)) {
-              flushedPendingKeys.add(key);
+            if (state.pendingEntries.has(key)) {
+              state.flushedPendingKeys.add(key);
             }
           }
         }
@@ -7268,7 +3437,7 @@ export const createLocalOplog = (
       validateDocument(normalizedBase);
       validateDocument(normalizedRemote);
 
-      const localHead = cloneJson(currentDocument);
+      const localHead = cloneJson(state.currentDocument);
       const localChange = documentChangeBetween(normalizedBase, localHead, {
         isSetValued,
       });
@@ -7294,32 +3463,32 @@ export const createLocalOplog = (
         });
 
         if (merged.kind === 'conflict') {
-          activeConflicts = merged.conflicts;
-          pendingConflictContext = {
+          state.activeConflicts = merged.conflicts;
+          state.pendingConflictContext = {
             base: cloneJson(normalizedBase),
-            conflictMaterializedDoc: cloneJson(currentDocument),
+            conflictMaterializedDoc: cloneJson(state.currentDocument),
             localHead: cloneJson(localHead),
             remoteHead: cloneJson(normalizedRemote),
           };
 
           return Object.freeze({
             conflicts: merged.conflicts,
-            document: cloneJson(currentDocument),
-            frontiers: currentFrontiers,
+            document: cloneJson(state.currentDocument),
+            frontiers: state.currentFrontiers,
             mergeBase: cloneJson(normalizedBase),
-            pendingCount: pendingEntries.size,
+            pendingCount: state.pendingEntries.size,
             remoteDocument: cloneJson(normalizedRemote),
             status: 'conflict',
-            versionVector: currentVv,
+            versionVector: state.currentVv,
           });
         }
         if (merged.kind === 'unchanged') {
           return Object.freeze({
-            document: cloneJson(currentDocument),
-            frontiers: currentFrontiers,
-            pendingCount: pendingEntries.size,
+            document: cloneJson(state.currentDocument),
+            frontiers: state.currentFrontiers,
+            pendingCount: state.pendingEntries.size,
             status: 'noop',
-            versionVector: currentVv,
+            versionVector: state.currentVv,
           });
         }
 
@@ -7329,22 +3498,22 @@ export const createLocalOplog = (
 
         if (netChange.empty) {
           return Object.freeze({
-            document: cloneJson(currentDocument),
-            frontiers: currentFrontiers,
-            pendingCount: pendingEntries.size,
+            document: cloneJson(state.currentDocument),
+            frontiers: state.currentFrontiers,
+            pendingCount: state.pendingEntries.size,
             status: 'noop',
-            versionVector: currentVv,
+            versionVector: state.currentVv,
           });
         }
         commitInternal(netChange);
 
         return Object.freeze({
           appliedCount: 1,
-          document: cloneJson(currentDocument),
-          frontiers: currentFrontiers,
-          pendingCount: pendingEntries.size,
+          document: cloneJson(state.currentDocument),
+          frontiers: state.currentFrontiers,
+          pendingCount: state.pendingEntries.size,
           status: 'imported',
-          versionVector: currentVv,
+          versionVector: state.currentVv,
         });
       }
 
@@ -7360,11 +3529,11 @@ export const createLocalOplog = (
 
         return Object.freeze({
           appliedCount: 1,
-          document: cloneJson(currentDocument),
-          frontiers: currentFrontiers,
-          pendingCount: pendingEntries.size,
+          document: cloneJson(state.currentDocument),
+          frontiers: state.currentFrontiers,
+          pendingCount: state.pendingEntries.size,
           status: 'imported',
-          versionVector: currentVv,
+          versionVector: state.currentVv,
         });
       }
 
@@ -7392,32 +3561,34 @@ export const createLocalOplog = (
 
           return Object.freeze({
             appliedCount: 1,
-            document: cloneJson(currentDocument),
-            frontiers: currentFrontiers,
-            pendingCount: pendingEntries.size,
+            document: cloneJson(state.currentDocument),
+            frontiers: state.currentFrontiers,
+            pendingCount: state.pendingEntries.size,
             status: 'imported',
-            versionVector: currentVv,
+            versionVector: state.currentVv,
           });
         }
       }
 
       return Object.freeze({
-        document: cloneJson(currentDocument),
-        frontiers: currentFrontiers,
-        pendingCount: pendingEntries.size,
+        document: cloneJson(state.currentDocument),
+        frontiers: state.currentFrontiers,
+        pendingCount: state.pendingEntries.size,
         status: 'noop',
-        versionVector: currentVv,
+        versionVector: state.currentVv,
       });
     },
     peerId,
-    pendingCount: () => pendingEntries.size,
-    recordCrdtState: () => currentRecordCrdt,
+    pendingCount: () => state.pendingEntries.size,
+    recordCrdtState: () => state.currentRecordCrdt,
     resolveConflicts: (resolutions) => {
       assertAlive();
-      if (!pendingConflictContext || activeConflicts.length === 0) return null;
+      if (!state.pendingConflictContext || state.activeConflicts.length === 0) {
+        return null;
+      }
 
       const { base, conflictMaterializedDoc, localHead, remoteHead } =
-        pendingConflictContext;
+        state.pendingConflictContext;
       const localChange = documentChangeBetween(base, localHead, {
         isSetValued,
       });
@@ -7439,7 +3610,7 @@ export const createLocalOplog = (
       });
 
       if (resolved.kind === 'conflict') {
-        activeConflicts = resolved.conflicts;
+        state.activeConflicts = resolved.conflicts;
 
         return null;
       }
@@ -7453,7 +3624,7 @@ export const createLocalOplog = (
       );
       const laterDelta = documentChangeBetween(
         conflictMaterializedDoc,
-        currentDocument,
+        state.currentDocument,
         { isSetValued }
       );
       let net = resolutionDelta;
@@ -7473,13 +3644,13 @@ export const createLocalOplog = (
         net =
           rebased.kind === 'rebased'
             ? rebased.change
-            : documentChangeBetween(currentDocument, targetDoc, {
+            : documentChangeBetween(state.currentDocument, targetDoc, {
                 isSetValued,
               });
       }
 
-      activeConflicts = Object.freeze([]);
-      pendingConflictContext = null;
+      state.activeConflicts = Object.freeze([]);
+      state.pendingConflictContext = null;
 
       if (net.empty) return null;
 
@@ -7556,11 +3727,13 @@ export const createLocalOplog = (
         }
       }
     },
-    exportCapabilities: () => Object.freeze([...knownCapabilities.values()]),
+    exportCapabilities: () =>
+      Object.freeze([...state.knownCapabilities.values()]),
     exportEntry: async (opId: OpId) => {
       assertAlive();
+      if (options.e2ee !== undefined) return null;
       await drainPendingSignatures();
-      const entry = readyEntries.get(formatOpId(opId));
+      const entry = state.readyEntries.get(formatOpId(opId));
 
       if (!entry) return null;
       const caps = collectReferencedCapabilities([entry]);
@@ -7733,23 +3906,23 @@ export const createLocalOplog = (
     listKeyEpochs: () => Object.freeze([...e2eeEpochs]),
     maskedOpIds: () =>
       Object.freeze(
-        [...revokedMaskedOpKeys]
-          .map((k) => readyEntries.get(k)?.id)
+        [...state.revokedMaskedOpKeys]
+          .map((k) => state.readyEntries.get(k)?.id)
           .filter((id): id is OpId => id !== undefined)
       ),
     schemaFingerprint: () => Promise.resolve().then(getSchemaFingerprint),
-    shallowRoot: () => shallowRootState,
+    shallowRoot: () => state.shallowRootState,
     verifyProvenance: async (verifyOptions) => {
       assertAlive();
       await drainPendingSignatures();
-      const ordered = topologicalOrder(readyEntries);
+      const ordered = topologicalOrder(state.readyEntries);
       const mergedRevocations = [
         ...configuredRevocations,
         ...(verifyOptions?.revocations ? [...verifyOptions.revocations] : []),
       ];
 
       return verifyOplogEntriesProvenance({
-        capabilities: knownCapabilities,
+        capabilities: state.knownCapabilities,
         docId,
         entries: ordered,
         options: {
@@ -7767,11 +3940,11 @@ export const createLocalOplog = (
             verifyOptions?.trustedSigners ?? configuredTrustedSigners,
         },
         schema: getSchemaFingerprint(),
-        shallowRoot: shallowRootState,
-        shallowRootHashes: shallowRootHashesState,
+        shallowRoot: state.shallowRootState,
+        shallowRootHashes: state.shallowRootHashesState,
       });
     },
-    versionVector: () => currentVv,
+    versionVector: () => state.currentVv,
   });
 
   registerSetValuedResolver(oplog, isSetValued);

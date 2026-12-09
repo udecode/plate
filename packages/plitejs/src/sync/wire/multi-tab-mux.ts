@@ -428,17 +428,16 @@ const mintMuxChannelId = (): string => {
   ).crypto;
   let hex = '';
 
-  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
-    const bytes = new Uint8Array(6);
+  if (!cryptoObj || typeof cryptoObj.getRandomValues !== 'function') {
+    throw new Error(
+      'crypto.getRandomValues is required for multi-tab mux channel IDs.'
+    );
+  }
+  const bytes = new Uint8Array(6);
 
-    cryptoObj.getRandomValues(bytes);
-    for (const b of bytes) {
-      hex += b.toString(16).padStart(2, '0');
-    }
-  } else {
-    hex = Math.floor(Math.random() * 0xff_ff_ff_ff_ff_ff)
-      .toString(16)
-      .padStart(12, '0');
+  cryptoObj.getRandomValues(bytes);
+  for (const b of bytes) {
+    hex += b.toString(16).padStart(2, '0');
   }
 
   return `c-${hex}-${nextChannelCounter}`;

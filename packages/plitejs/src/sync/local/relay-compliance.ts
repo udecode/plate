@@ -469,6 +469,7 @@ export const createRelayComplianceMethods = (
         for (const { chunk } of matchingChunks) {
           await storage.remove(chunk.key);
         }
+
         const nextSeq = entries.length + 1;
 
         await storage.save(
@@ -503,18 +504,27 @@ export const createRelayComplianceMethods = (
       docId: string
     ): Promise<readonly ShreddableDekSlot[]> =>
       serializeDoc(spaceId, docId, async () => {
-        const chunks = await storage.loadRange([
-          RELAY_NAMESPACE,
-          spaceId,
-          docId,
-          'deks',
+        const [entries, chunks] = await Promise.all([
+          loadRelayComplianceEntries(storage, spaceId, docId),
+          storage.loadRange([RELAY_NAMESPACE, spaceId, docId, 'deks']),
         ]);
         const slots: ShreddableDekSlot[] = [];
 
         for (const chunk of chunks) {
           const parsed = decodeJsonBytes(chunk.data);
 
-          if (isShreddableDekSlot(parsed)) slots.push(parsed);
+          if (!isShreddableDekSlot(parsed)) continue;
+          if (
+            isRelayTargetShreddedInLedger(
+              entries,
+              parsed.epochId,
+              parsed.retentionBucket,
+              parsed.dekId
+            )
+          ) {
+            continue;
+          }
+          slots.push(parsed);
         }
 
         return Object.freeze(slots);

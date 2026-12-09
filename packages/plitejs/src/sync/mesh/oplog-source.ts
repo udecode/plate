@@ -70,6 +70,11 @@ export type MeshBlobStoreLike = Readonly<{
 
 /** Options for `createOplogMeshSource`. */
 export type CreateOplogMeshSourceOptions = Readonly<{
+  /**
+   * Explicitly permits inbound legal-hold and erasure records without configured trust roots.
+   * Fail-closed by default: inbound holds require `holdTrustRoots` and inbound erasures require `erasureTrustRoots`.
+   */
+  allowUntrustedCompliance?: boolean;
   /** Optional `#11` `BlobStore` (structural contract) for resumable content-addressed blob sync. */
   blobs?: MeshBlobStoreLike;
   /** Optional `#30` trust roots for verifying inbound capabilities & revocations. */
@@ -106,6 +111,26 @@ const rootIssuerOf = (token: CapabilityToken): DidKey => {
   return cur.issuer;
 };
 
+const MAX_PAYLOAD_CACHE_ENTRIES = 1024;
+const MAX_PAYLOAD_CACHE_BYTES = 16 * 1024 * 1024;
+
+type AuthEvalSnapshot = Readonly<{
+  allCaps: ReadonlyMap<string, CapabilityToken>;
+  compliance: readonly ComplianceLedgerEntry[];
+  revocationCache: Map<
+    string,
+    Readonly<{
+      cutoffs: ReadonlyArray<
+        Readonly<{
+          cutoff: ReturnType<LocalOplog['versionVector']>;
+        }>
+      >;
+      revoked: boolean;
+    }>
+  >;
+  revocations: readonly CapabilityRevocation[];
+}>;
+
 /**
  * Adapts a `#7` `LocalOplog` (plaintext or `#25` E2EE) plus optional `#11` `BlobStore`
  * into a `MeshSource` for `syncMeshPeer` using only public `LocalOplog` APIs.
@@ -116,6 +141,7 @@ export const createOplogMeshSource = (
 ): MeshSource => {
   const lattice = options?.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
   const payloadCache = new Map<string, Uint8Array>();
+  let payloadCacheBytes = 0;
   const rejectedErasureIds = new Set<string>();
   const extraCapabilities = new Map<string, CapabilityToken>();
 
@@ -123,6 +149,43 @@ export const createOplogMeshSource = (
     entry: Pick<LengthyAuthorisedEntry, 'entryId' | 'kind' | 'payloadDigest'>
   ): string =>
     `${entry.kind}\u0000${entry.entryId}\u0000${entry.payloadDigest}`;
+
+  const setCachedPayload = (key: string, bytes: Uint8Array): void => {
+    const existing = payloadCache.get(key);
+
+    if (existing) {
+      payloadCacheBytes -= existing.byteLength;
+      payloadCache.delete(key);
+    }
+    if (bytes.byteLength > MAX_PAYLOAD_CACHE_BYTES) return;
+    while (
+      payloadCache.size >= MAX_PAYLOAD_CACHE_ENTRIES ||
+      payloadCacheBytes + bytes.byteLength > MAX_PAYLOAD_CACHE_BYTES
+    ) {
+      const oldestKey = payloadCache.keys().next().value;
+
+      if (oldestKey === undefined) break;
+      const oldest = payloadCache.get(oldestKey);
+
+      payloadCache.delete(oldestKey);
+      if (oldest) payloadCacheBytes -= oldest.byteLength;
+    }
+    payloadCache.set(key, bytes);
+    payloadCacheBytes += bytes.byteLength;
+  };
+
+  const purgeCachedDataPayloads = (): void => {
+    for (const [key, bytes] of payloadCache) {
+      if (
+        key.startsWith('oplog-entry\u0000') ||
+        key.startsWith('envelope\u0000') ||
+        key.startsWith('dek-slot\u0000')
+      ) {
+        payloadCache.delete(key);
+        payloadCacheBytes -= bytes.byteLength;
+      }
+    }
+  };
 
   const getComplianceEntries = async (): Promise<
     readonly ComplianceLedgerEntry[]
@@ -132,10 +195,28 @@ export const createOplogMeshSource = (
     return ledger.links.map((link) => link.payload);
   };
 
-  const isTargetErased = async (
-    entry: LengthyAuthorisedEntry
-  ): Promise<boolean> => {
+  const buildAuthSnapshot = async (): Promise<AuthEvalSnapshot> => {
     const compliance = await getComplianceEntries();
+    const revocations = oplog.exportRevocations();
+    const allCaps = new Map<string, CapabilityToken>(extraCapabilities);
+
+    for (const cap of oplog.exportCapabilities()) {
+      allCaps.set(cap.cid, cap);
+    }
+
+    return {
+      allCaps,
+      compliance,
+      revocationCache: new Map(),
+      revocations,
+    };
+  };
+
+  const isTargetErased = async (
+    entry: LengthyAuthorisedEntry,
+    complianceOverride?: readonly ComplianceLedgerEntry[]
+  ): Promise<boolean> => {
+    const compliance = complianceOverride ?? (await getComplianceEntries());
 
     for (const rec of compliance) {
       if (rec.kind !== 'erasure-certificate') continue;
@@ -188,47 +269,68 @@ export const createOplogMeshSource = (
   };
 
   const isEntryRevoked = async (
-    entry: LengthyAuthorisedEntry
+    entry: LengthyAuthorisedEntry,
+    snapshot?: AuthEvalSnapshot
   ): Promise<boolean> => {
     if (!entry.capabilityCid) return false;
-    const revocations = oplog.exportRevocations();
+    const revocations = snapshot?.revocations ?? oplog.exportRevocations();
 
     if (revocations.length === 0) return false;
-    const allCaps = new Map<string, CapabilityToken>(extraCapabilities);
 
-    for (const cap of oplog.exportCapabilities()) {
-      allCaps.set(cap.cid, cap);
-    }
-    const token = allCaps.get(entry.capabilityCid);
+    let cached = snapshot?.revocationCache.get(entry.capabilityCid);
 
-    if (!token) {
-      // Fallback: check direct CID revocation without cutoff when token is not yet cached.
-      return revocations.some(
-        (rev) =>
-          rev.cid === entry.capabilityCid && rev.revokedCutoff === undefined
-      );
-    }
-    const trustRoots = options?.capabilityTrustRoots ?? [rootIssuerOf(token)];
-    const verified = await verifyCapability(token, {
-      checkExpiration: false,
-      resource: token.scope.resource,
-      revocations,
-      sensitivityLattice: lattice,
-      trustRoots,
-    });
+    if (!cached) {
+      const allCaps =
+        snapshot?.allCaps ??
+        (() => {
+          const map = new Map<string, CapabilityToken>(extraCapabilities);
 
-    if (!verified.ok && verified.code === 'revoked') {
-      return true;
+          for (const cap of oplog.exportCapabilities()) {
+            map.set(cap.cid, cap);
+          }
+
+          return map;
+        })();
+      const token = allCaps.get(entry.capabilityCid);
+
+      if (!token) {
+        const revoked = revocations.some(
+          (rev) =>
+            rev.cid === entry.capabilityCid && rev.revokedCutoff === undefined
+        );
+
+        cached = { cutoffs: [], revoked };
+      } else {
+        const trustRoots = options?.capabilityTrustRoots ?? [
+          rootIssuerOf(token),
+        ];
+        const verified = await verifyCapability(token, {
+          checkExpiration: false,
+          resource: token.scope.resource,
+          revocations,
+          sensitivityLattice: lattice,
+          trustRoots,
+        });
+
+        cached =
+          !verified.ok && verified.code === 'revoked'
+            ? { cutoffs: [], revoked: true }
+            : verified.ok
+              ? {
+                  cutoffs: verified.verified.revocationCutoffs,
+                  revoked: false,
+                }
+              : { cutoffs: [], revoked: false };
+      }
+      snapshot?.revocationCache.set(entry.capabilityCid, cached);
     }
-    if (
-      verified.ok &&
-      verified.verified.revocationCutoffs.length > 0 &&
-      entry.kind === 'oplog-entry'
-    ) {
+
+    if (cached.revoked) return true;
+    if (cached.cutoffs.length > 0 && entry.kind === 'oplog-entry') {
       const parsedId = parseOpId(entry.entryId);
 
       if (parsedId) {
-        for (const rc of verified.verified.revocationCutoffs) {
+        for (const rc of cached.cutoffs) {
           if (!versionVectorContains(rc.cutoff, parsedId)) {
             return true;
           }
@@ -239,10 +341,11 @@ export const createOplogMeshSource = (
     return false;
   };
 
-  const authorizeEntry = async (
+  const authorizeEntryWithSnapshot = async (
     entry: LengthyAuthorisedEntry,
     direction: 'inbound' | 'outbound',
-    remotePeer: MeshRemotePeerContext
+    remotePeer: MeshRemotePeerContext,
+    snapshot?: AuthEvalSnapshot
   ): Promise<MeshEntryGateDecision> => {
     // Control records always reconcile in Phase 1 (subject to crypto verification in commitEntry).
     if (
@@ -257,6 +360,11 @@ export const createOplogMeshSource = (
       }
 
       return { allow: true };
+    }
+
+    // Never permit plaintext oplog-entry transfer on an E2EE-configured oplog.
+    if (entry.kind === 'oplog-entry' && oplog.e2eeEnabled) {
+      return { allow: false, reason: 'unauthorized' };
     }
 
     // Whole-document sensitivity clearance check for plaintext outbound/inbound data.
@@ -275,7 +383,7 @@ export const createOplogMeshSource = (
     }
 
     // #41 Erasure tombstone check BEFORE any payload bytes cross the wire.
-    if (await isTargetErased(entry)) {
+    if (await isTargetErased(entry, snapshot?.compliance)) {
       return { allow: false, reason: 'erased' };
     }
 
@@ -287,13 +395,20 @@ export const createOplogMeshSource = (
         entry.kind === 'oplog-entry' &&
         options?.revocationMode === 'mask-causal'
       ) &&
-      (await isEntryRevoked(entry))
+      (await isEntryRevoked(entry, snapshot))
     ) {
       return { allow: false, reason: 'revoked' };
     }
 
     return { allow: true };
   };
+
+  const authorizeEntry = (
+    entry: LengthyAuthorisedEntry,
+    direction: 'inbound' | 'outbound',
+    remotePeer: MeshRemotePeerContext
+  ): Promise<MeshEntryGateDecision> =>
+    authorizeEntryWithSnapshot(entry, direction, remotePeer);
 
   const listEntries = async (
     phase: 'control' | 'data',
@@ -321,7 +436,7 @@ export const createOplogMeshSource = (
           timestamp: Math.max(0, Math.floor(complianceEntryTimestamp(rec))),
         });
 
-        payloadCache.set(cacheKey(entry), bytes);
+        setCachedPayload(cacheKey(entry), bytes);
         out.push(entry);
       }
 
@@ -340,7 +455,7 @@ export const createOplogMeshSource = (
           timestamp: Math.max(0, Math.floor(cap.issuedAt)),
         });
 
-        payloadCache.set(cacheKey(entry), bytes);
+        setCachedPayload(cacheKey(entry), bytes);
         out.push(entry);
       }
 
@@ -359,7 +474,7 @@ export const createOplogMeshSource = (
           timestamp: Math.max(0, Math.floor(rev.revokedAt)),
         });
 
-        payloadCache.set(cacheKey(entry), bytes);
+        setCachedPayload(cacheKey(entry), bytes);
         out.push(entry);
       }
 
@@ -377,7 +492,7 @@ export const createOplogMeshSource = (
           timestamp: Math.max(0, Math.floor(epoch.depth)),
         });
 
-        payloadCache.set(cacheKey(entry), bytes);
+        setCachedPayload(cacheKey(entry), bytes);
         out.push(entry);
       }
 
@@ -397,52 +512,63 @@ export const createOplogMeshSource = (
           timestamp: 0,
         });
 
-        payloadCache.set(cacheKey(entry), bytes);
+        setCachedPayload(cacheKey(entry), bytes);
         out.push(entry);
       }
 
       return out;
     }
 
-    // Phase 2 (Data): pre-filter whole-document clearance before building RBSR inventory!
-    let docClearsPeer = true;
+    // Phase 2 (Data): hoist compliance & revocation snapshot once per inventory pass.
+    const snapshot = await buildAuthSnapshot();
 
-    if (remotePeer.clearance !== undefined) {
-      const docMax = readDocumentSensitivity(oplog.document(), {
-        lattice,
-      }).maxLabel;
+    if (!oplog.e2eeEnabled) {
+      let docClearsPeer = true;
 
-      docClearsPeer = lattice.dominates(remotePeer.clearance, docMax);
-    }
+      if (remotePeer.clearance !== undefined) {
+        const docMax = readDocumentSensitivity(oplog.document(), {
+          lattice,
+        }).maxLabel;
 
-    if (docClearsPeer) {
-      for (const entryObj of oplog.entries()) {
-        const payload = await oplog.exportEntry(entryObj.id);
+        docClearsPeer = lattice.dominates(remotePeer.clearance, docMax);
+      }
 
-        if (!payload) continue;
-        const digest = sha256HexSync(payload);
-        const capCid =
-          entryObj.onBehalfOf?.capabilityCid ?? entryObj.capabilityCid;
-        const meta: LengthyAuthorisedEntry = Object.freeze({
-          available: payload.byteLength,
-          ...(capCid !== undefined ? { capabilityCid: capCid } : {}),
-          docId: oplog.docId,
-          entryId: formatOpId(entryObj.id),
-          kind: 'oplog-entry',
-          payloadDigest: digest,
-          payloadLength: payload.byteLength,
-          ...(entryObj.signer !== undefined ? { signer: entryObj.signer } : {}),
-          timestamp: Math.max(
-            0,
-            Math.floor(entryObj.timestamp ?? entryObj.lamport)
-          ),
-        });
+      if (docClearsPeer) {
+        for (const entryObj of oplog.entries()) {
+          const payload = await oplog.exportEntry(entryObj.id);
 
-        const gate = await authorizeEntry(meta, 'outbound', remotePeer);
+          if (!payload) continue;
+          const digest = sha256HexSync(payload);
+          const capCid =
+            entryObj.onBehalfOf?.capabilityCid ?? entryObj.capabilityCid;
+          const meta: LengthyAuthorisedEntry = Object.freeze({
+            available: payload.byteLength,
+            ...(capCid !== undefined ? { capabilityCid: capCid } : {}),
+            docId: oplog.docId,
+            entryId: formatOpId(entryObj.id),
+            kind: 'oplog-entry',
+            payloadDigest: digest,
+            payloadLength: payload.byteLength,
+            ...(entryObj.signer !== undefined
+              ? { signer: entryObj.signer }
+              : {}),
+            timestamp: Math.max(
+              0,
+              Math.floor(entryObj.timestamp ?? entryObj.lamport)
+            ),
+          });
 
-        if (gate.allow) {
-          payloadCache.set(cacheKey(meta), payload);
-          out.push(meta);
+          const gate = await authorizeEntryWithSnapshot(
+            meta,
+            'outbound',
+            remotePeer,
+            snapshot
+          );
+
+          if (gate.allow) {
+            setCachedPayload(cacheKey(meta), payload);
+            out.push(meta);
+          }
         }
       }
     }
@@ -465,10 +591,15 @@ export const createOplogMeshSource = (
         timestamp: 0,
       });
 
-      const gate = await authorizeEntry(meta, 'outbound', remotePeer);
+      const gate = await authorizeEntryWithSnapshot(
+        meta,
+        'outbound',
+        remotePeer,
+        snapshot
+      );
 
       if (gate.allow) {
-        payloadCache.set(cacheKey(meta), bytes);
+        setCachedPayload(cacheKey(meta), bytes);
         out.push(meta);
       }
     }
@@ -504,7 +635,12 @@ export const createOplogMeshSource = (
           timestamp: 0,
         });
 
-        const gate = await authorizeEntry(meta, 'outbound', remotePeer);
+        const gate = await authorizeEntryWithSnapshot(
+          meta,
+          'outbound',
+          remotePeer,
+          snapshot
+        );
 
         if (gate.allow) {
           out.push(meta);
@@ -520,6 +656,9 @@ export const createOplogMeshSource = (
     offset: number,
     length: number
   ): Promise<Uint8Array | null> => {
+    if (entry.kind === 'oplog-entry' && oplog.e2eeEnabled) {
+      return null;
+    }
     if (entry.kind === 'blob' && options?.blobs) {
       return options.blobs.read(entry.entryId, {
         end: offset + length,
@@ -534,22 +673,87 @@ export const createOplogMeshSource = (
         Math.min(offset + length, cached.byteLength)
       );
     }
+    let bytes: Uint8Array | null = null;
+
     if (entry.kind === 'oplog-entry') {
       const parsedId = parseOpId(entry.entryId);
 
       if (!parsedId) return null;
-      const bytes = await oplog.exportEntry(parsedId);
+      bytes = await oplog.exportEntry(parsedId);
+    } else if (entry.kind === 'legal-hold' || entry.kind === 'erasure') {
+      const compliance = await getComplianceEntries();
 
-      if (!bytes) return null;
-      payloadCache.set(cacheKey(entry), bytes);
+      for (const rec of compliance) {
+        if (entry.kind === 'erasure') {
+          if (
+            rec.kind === 'erasure-certificate' &&
+            rec.certificateId === entry.entryId
+          ) {
+            bytes = encodeCanonicalJsonBytes(rec);
+            break;
+          }
+        } else if (
+          rec.kind !== 'erasure-certificate' &&
+          `${rec.holdId}:${holdSequenceOf(rec)}:${rec.kind}` === entry.entryId
+        ) {
+          bytes = encodeCanonicalJsonBytes(rec);
+          break;
+        }
+      }
+    } else if (entry.kind === 'capability') {
+      const cap =
+        oplog.exportCapabilities().find((c) => c.cid === entry.entryId) ??
+        extraCapabilities.get(entry.entryId);
 
-      return bytes.subarray(
-        offset,
-        Math.min(offset + length, bytes.byteLength)
+      if (cap) {
+        bytes = encodeCanonicalJsonBytes(cap);
+      }
+    } else if (entry.kind === 'revocation') {
+      for (const rev of oplog.exportRevocations()) {
+        const candidate = encodeCanonicalJsonBytes(rev);
+        const digest = sha256HexSync(candidate);
+
+        if (
+          `${rev.cid}:${rev.revokedAt}:${digest.slice(0, 16)}` === entry.entryId
+        ) {
+          bytes = candidate;
+          break;
+        }
+      }
+    } else if (entry.kind === 'key-epoch') {
+      const epoch = oplog
+        .listKeyEpochs()
+        .find((e) => e.epochId === entry.entryId);
+
+      if (epoch) {
+        bytes = encodeCanonicalJsonBytes(epoch);
+      }
+    } else if (entry.kind === 'dek-slot') {
+      const slots = await oplog.listDekSlots();
+      const slot = slots.find(
+        (s) => `${s.epochId}:${s.retentionBucket}:${s.dekId}` === entry.entryId
       );
+
+      if (slot) {
+        bytes = encodeCanonicalJsonBytes(slot);
+      }
+    } else if (entry.kind === 'envelope') {
+      const envelopes = await oplog.listEnvelopes();
+
+      for (const env of envelopes) {
+        if ((await envelopeIdOf(env)) === entry.entryId) {
+          bytes = encodeCanonicalJsonBytes(env);
+          break;
+        }
+      }
     }
 
-    return null;
+    if (!bytes) return null;
+    if (sha256HexSync(bytes) !== entry.payloadDigest) {
+      return null;
+    }
+
+    return bytes.subarray(offset, Math.min(offset + length, bytes.byteLength));
   };
 
   const commitEntry = async (
@@ -557,6 +761,16 @@ export const createOplogMeshSource = (
     payload: Uint8Array
   ): Promise<MeshCommitOutcome> => {
     if (entry.kind === 'legal-hold') {
+      if (
+        (!options?.holdTrustRoots || options.holdTrustRoots.length === 0) &&
+        options?.allowUntrustedCompliance !== true
+      ) {
+        return {
+          reason:
+            'Inbound legal-hold requires non-empty holdTrustRoots or explicit allowUntrustedCompliance: true.',
+          status: 'rejected',
+        };
+      }
       const record = decodeJsonBytes<HoldLedgerRecord>(payload);
       const existing = await getComplianceEntries();
       const holds = materializeHoldStates(existing);
@@ -571,7 +785,11 @@ export const createOplogMeshSource = (
         return { status: 'already-present' };
       }
       try {
-        await oplog.applyHoldRecord(record);
+        await oplog.applyHoldRecord(record, {
+          ...(options?.holdTrustRoots && options.holdTrustRoots.length > 0
+            ? { trustRoots: options.holdTrustRoots }
+            : {}),
+        });
 
         return { status: 'committed' };
       } catch (error) {
@@ -631,16 +849,33 @@ export const createOplogMeshSource = (
     }
 
     if (entry.kind === 'erasure') {
+      if (
+        (!options?.erasureTrustRoots ||
+          options.erasureTrustRoots.length === 0) &&
+        options?.allowUntrustedCompliance !== true
+      ) {
+        return {
+          reason:
+            'Inbound erasure certificate requires non-empty erasureTrustRoots or explicit allowUntrustedCompliance: true.',
+          status: 'rejected',
+        };
+      }
       const cert = decodeJsonBytes<ErasureCertificate>(payload);
       const res = await oplog.applyErasureCertificate(cert, {
         allowPlaintextPurge: true,
-        ...(options?.erasureTrustRoots !== undefined
+        ...(options?.erasureTrustRoots && options.erasureTrustRoots.length > 0
           ? { erasureTrustRoots: options.erasureTrustRoots }
           : {}),
       });
 
-      if (res.status === 'applied') return { status: 'committed' };
+      if (res.status === 'applied') {
+        purgeCachedDataPayloads();
+
+        return { status: 'committed' };
+      }
       if (res.status === 'already-applied') {
+        purgeCachedDataPayloads();
+
         return { status: 'already-present' };
       }
       if (res.status === 'spoliation-conflict') {
@@ -656,6 +891,12 @@ export const createOplogMeshSource = (
     }
 
     if (entry.kind === 'oplog-entry') {
+      if (oplog.e2eeEnabled) {
+        return {
+          reason: 'Plaintext oplog-entry rejected on E2EE-configured oplog.',
+          status: 'rejected',
+        };
+      }
       const res = await oplog.importBatch([payload], {
         capabilities: extraCapabilities.values(),
         maskRevoked: true,

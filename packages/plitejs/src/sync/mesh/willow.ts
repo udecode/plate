@@ -64,6 +64,16 @@ export const syncMeshPeer = async (
   transport: MeshTransport,
   options: MeshSyncOptions
 ): Promise<MeshSyncStats> => {
+  const requireRemoteAuth =
+    options.trustRoots !== undefined && options.trustRoots.length > 0;
+
+  if (!requireRemoteAuth && options.allowUnauthenticated !== true) {
+    throw new MeshSyncError(
+      'auth-failed',
+      'syncMeshPeer requires non-empty trustRoots or explicit allowUnauthenticated: true.'
+    );
+  }
+
   const maxControlBytes = options.maxControlBytes ?? DEFAULT_MAX_CONTROL_BYTES;
   const maxEntryBytes = options.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES;
   const maxPayloadBytes = options.maxPayloadBytes ?? DEFAULT_MAX_PAYLOAD_BYTES;
@@ -92,8 +102,7 @@ export const syncMeshPeer = async (
       docId: source.docId,
       frameSizeLimit: transport.frameSizeLimit,
       peerId: source.peerId,
-      requireAuth:
-        options.trustRoots !== undefined && options.trustRoots.length > 0,
+      requireAuth: requireRemoteAuth,
       version: MESH_PROTOCOL_VERSION,
     };
 
@@ -169,9 +178,6 @@ export const syncMeshPeer = async (
       authenticated: false,
       peerId: remoteHello.peerId,
     });
-
-    const requireRemoteAuth =
-      options.trustRoots !== undefined && options.trustRoots.length > 0;
 
     if (requireRemoteAuth || remoteAuth.capabilityInvocation !== undefined) {
       if (!remoteAuth.capabilityInvocation) {

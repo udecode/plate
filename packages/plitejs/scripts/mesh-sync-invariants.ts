@@ -532,9 +532,11 @@ const verifyBleWebRtcResumableAndPoisoning = async (
 
   const [statsA, statsB] = await Promise.all([
     syncMeshPeer(createOplogMeshSource(oplogA, { blobs: blobsA }), spyA, {
+      allowUnauthenticated: true,
       role: 'initiator',
     }),
     syncMeshPeer(createOplogMeshSource(oplogB, { blobs: blobsB }), spyB, {
+      allowUnauthenticated: true,
       role: 'responder',
     }),
   ]);
@@ -604,9 +606,10 @@ const verifyBleWebRtcResumableAndPoisoning = async (
     syncMeshPeer(
       createOplogMeshSource(oplogC, { blobs: blobsC }),
       cutTransportC,
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
     syncMeshPeer(createOplogMeshSource(oplogD, { blobs: blobsD }), cutRawD, {
+      allowUnauthenticated: true,
       role: 'initiator',
       staging: stagingD,
     }),
@@ -634,12 +637,12 @@ const verifyBleWebRtcResumableAndPoisoning = async (
     syncMeshPeer(
       createOplogMeshSource(oplogC, { blobs: blobsC }),
       dataChannelMeshTransport(poisonDcC, { frameSizeLimit: 8192 }),
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
     syncMeshPeer(
       createOplogMeshSource(oplogD, { blobs: blobsD }),
       dataChannelMeshTransport(poisonDcD, { frameSizeLimit: 8192 }),
-      { role: 'initiator', staging: stagingD }
+      { allowUnauthenticated: true, role: 'initiator', staging: stagingD }
     ),
   ]);
 
@@ -685,9 +688,10 @@ const verifyBleWebRtcResumableAndPoisoning = async (
           return cut2C.send(frame);
         },
       },
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
     syncMeshPeer(createOplogMeshSource(oplogD, { blobs: blobsD }), cut2D, {
+      allowUnauthenticated: true,
       role: 'initiator',
       staging: stagingD,
     }),
@@ -698,12 +702,12 @@ const verifyBleWebRtcResumableAndPoisoning = async (
     syncMeshPeer(
       createOplogMeshSource(oplogC, { blobs: blobsC }),
       dataChannelMeshTransport(dcC, { frameSizeLimit: 8192 }),
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
     syncMeshPeer(
       createOplogMeshSource(oplogD, { blobs: blobsD }),
       dataChannelMeshTransport(dcD, { frameSizeLimit: 8192 }),
-      { role: 'initiator', staging: stagingD }
+      { allowUnauthenticated: true, role: 'initiator', staging: stagingD }
     ),
   ]);
 
@@ -876,9 +880,11 @@ const verifySecurityComplianceAndE2ee = async (
 
   await Promise.all([
     syncMeshPeer(createOplogMeshSource(oplogHeld), wInitA, {
+      allowUnauthenticated: true,
       role: 'initiator',
     }),
     syncMeshPeer(createOplogMeshSource(oplogShredded), wInitB, {
+      allowUnauthenticated: true,
       role: 'responder',
     }),
   ]);
@@ -913,7 +919,7 @@ const verifySecurityComplianceAndE2ee = async (
         holdTrustRoots: [holdDid],
       }),
       wHealA,
-      { role: 'initiator' }
+      { allowUnauthenticated: true, role: 'initiator' }
     ),
     syncMeshPeer(
       createOplogMeshSource(oplogShredded, {
@@ -921,7 +927,7 @@ const verifySecurityComplianceAndE2ee = async (
         holdTrustRoots: [holdDid],
       }),
       wHealB,
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
   ]);
 
@@ -985,11 +991,14 @@ const verifySecurityComplianceAndE2ee = async (
   const [eT1, eT2] = loopbackMeshTransportPair();
 
   await Promise.all([
-    syncMeshPeer(spySrcClean, eT1, { role: 'initiator' }),
+    syncMeshPeer(spySrcClean, eT1, {
+      allowUnauthenticated: true,
+      role: 'initiator',
+    }),
     syncMeshPeer(
       createOplogMeshSource(oplogErased, { erasureTrustRoots: [erasureDid] }),
       eT2,
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
   ]);
   assert.equal(
@@ -1053,10 +1062,55 @@ const verifySecurityComplianceAndE2ee = async (
     frameSizeLimit: MESH_FRAME_LIMITS.webrtc,
   });
 
+  const baseSrcA = createOplogMeshSource(e2eeA);
+  let e2eePlaintextEntriesAdvertised = 0;
+  let e2eePlaintextEntryReads = 0;
+  const spySrcA = {
+    ...baseSrcA,
+    listEntries: async (
+      phase: Parameters<typeof baseSrcA.listEntries>[0],
+      remotePeer: Parameters<typeof baseSrcA.listEntries>[1]
+    ) => {
+      const entries = await baseSrcA.listEntries(phase, remotePeer);
+
+      for (const entry of entries) {
+        if (entry.kind === 'oplog-entry') e2eePlaintextEntriesAdvertised += 1;
+      }
+
+      return entries;
+    },
+    readPayloadSlice: (
+      entry: Parameters<typeof baseSrcA.readPayloadSlice>[0],
+      off: number,
+      len: number
+    ) => {
+      if (entry.kind === 'oplog-entry') e2eePlaintextEntryReads += 1;
+
+      return baseSrcA.readPayloadSlice(entry, off, len);
+    },
+  };
+
   await Promise.all([
-    syncMeshPeer(createOplogMeshSource(e2eeA), ep1, { role: 'initiator' }),
-    syncMeshPeer(createOplogMeshSource(e2eeB), ep2, { role: 'responder' }),
+    syncMeshPeer(spySrcA, ep1, {
+      allowUnauthenticated: true,
+      role: 'initiator',
+    }),
+    syncMeshPeer(createOplogMeshSource(e2eeB), ep2, {
+      allowUnauthenticated: true,
+      role: 'responder',
+    }),
   ]);
+  assert.equal(
+    e2eePlaintextEntriesAdvertised,
+    0,
+    'E2EE mesh source must never advertise plaintext oplog-entry items.'
+  );
+  assert.equal(
+    e2eePlaintextEntryReads,
+    0,
+    'E2EE mesh source must never stream plaintext oplog-entry bytes.'
+  );
+  reached.add('e2ee-p2p-no-plaintext-leak');
 
   // Reload e2eeB from its storage to verify synced DEK slot + EncryptedEnvelope decrypt cleanly!
   const e2eeBReloaded = createLocalOplog({
@@ -1116,18 +1170,21 @@ const verifySecurityComplianceAndE2ee = async (
       off: number,
       len: number
     ) => {
-      if (entry.kind === 'encrypted-envelope') erasedEnvelopeReads += 1;
+      if (entry.kind === 'envelope') erasedEnvelopeReads += 1;
 
       return baseE2eeSrc.readPayloadSlice(entry, off, len);
     },
   };
   const [ec1, ec2] = loopbackMeshTransportPair();
   await Promise.all([
-    syncMeshPeer(spyE2eeSrc, ec1, { role: 'initiator' }),
+    syncMeshPeer(spyE2eeSrc, ec1, {
+      allowUnauthenticated: true,
+      role: 'initiator',
+    }),
     syncMeshPeer(
       createOplogMeshSource(e2eeC, { erasureTrustRoots: [erasureDid] }),
       ec2,
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
   ]);
   assert.equal(
@@ -1180,7 +1237,7 @@ const verifySecurityComplianceAndE2ee = async (
         revocationMode: 'skip-payload',
       }),
       sk1,
-      { role: 'initiator' }
+      { allowUnauthenticated: true, role: 'initiator' }
     ),
     syncMeshPeer(
       createOplogMeshSource(oplogSkipB, {
@@ -1188,7 +1245,7 @@ const verifySecurityComplianceAndE2ee = async (
         revocationMode: 'skip-payload',
       }),
       sk2,
-      { role: 'responder' }
+      { allowUnauthenticated: true, role: 'responder' }
     ),
   ]);
   assert.equal(
@@ -1204,10 +1261,12 @@ const verifySecurityComplianceAndE2ee = async (
   const [capOk1, capOk2] = loopbackMeshTransportPair();
   await Promise.all([
     syncMeshPeer(createOplogMeshSource(oplogSkipB), capOk1, {
+      allowUnauthenticated: true,
       maxEntries: 2,
       role: 'initiator',
     }),
     syncMeshPeer(createOplogMeshSource(oplogSkipB), capOk2, {
+      allowUnauthenticated: true,
       maxEntries: 2,
       role: 'responder',
     }),
@@ -1215,10 +1274,12 @@ const verifySecurityComplianceAndE2ee = async (
   const [capBad1, capBad2] = loopbackMeshTransportPair();
   const capRes = await Promise.allSettled([
     syncMeshPeer(createOplogMeshSource(oplogSkipA), capBad1, {
+      allowUnauthenticated: true,
       maxEntries: 1,
       role: 'initiator',
     }),
     syncMeshPeer(createOplogMeshSource(oplogSkipB), capBad2, {
+      allowUnauthenticated: true,
       maxEntries: 1,
       role: 'responder',
     }),
@@ -1350,11 +1411,18 @@ const verifyMultiRegionSyncServerFederation = async (
     didKeyOf(regionCSigner),
   ];
 
+  const holdSigner = await generateSigningIdentity();
+  const erasureSigner = await generateSigningIdentity();
+  const holdTrustRoots = [didKeyOf(holdSigner)];
+  const erasureTrustRoots = [didKeyOf(erasureSigner)];
+
   const peerA = await createRoomFederationPeer({
     authorizer: authA,
     capabilityTrustRoots: [rootDid],
     createEditor: makeRoomEditor,
+    erasureTrustRoots,
     federationStorage: memoryStorageAdapter(),
+    holdTrustRoots,
     initialValue: makeDoc('genesis'),
     onRevocations: (revs) => {
       revocationsA.splice(0, revocationsA.length, ...revs);
@@ -1369,7 +1437,9 @@ const verifyMultiRegionSyncServerFederation = async (
     authorizer: authB,
     capabilityTrustRoots: [rootDid],
     createEditor: makeRoomEditor,
+    erasureTrustRoots,
     federationStorage: memoryStorageAdapter(),
+    holdTrustRoots,
     initialValue: makeDoc('genesis'),
     onRevocations: (revs) => {
       revocationsB.splice(0, revocationsB.length, ...revs);
@@ -1384,7 +1454,9 @@ const verifyMultiRegionSyncServerFederation = async (
     authorizer: authC,
     capabilityTrustRoots: [rootDid],
     createEditor: makeRoomEditor,
+    erasureTrustRoots,
     federationStorage: memoryStorageAdapter(),
+    holdTrustRoots,
     initialValue: makeDoc('genesis'),
     onRevocations: (revs) => {
       revocationsC.splice(0, revocationsC.length, ...revs);
@@ -1404,8 +1476,8 @@ const verifyMultiRegionSyncServerFederation = async (
     const [t1, t2] = loopbackMeshTransportPair({ frameSizeLimit: limit });
 
     return Promise.all([
-      left.syncWith(t1, { role: 'initiator' }),
-      right.syncWith(t2, { role: 'responder' }),
+      left.syncWith(t1, { allowUnauthenticated: true, role: 'initiator' }),
+      right.syncWith(t2, { allowUnauthenticated: true, role: 'responder' }),
     ]);
   };
 
@@ -1638,8 +1710,6 @@ const verifyMultiRegionSyncServerFederation = async (
   reached.add('federation-triangular-outbox-idempotent');
 
   // Step 4: Record rollback to genesis (document-change.ts:3020 regression check) via revocation / erasure!
-  const holdSigner = await generateSigningIdentity();
-  const erasureSigner = await generateSigningIdentity();
   const holdRec = await issueLegalHold({
     holdId: 'fed-hold-1',
     issuer: holdSigner,
@@ -1710,6 +1780,7 @@ const main = async (): Promise<void> => {
     'worm-hold-non-spoliation',
     'willow-metadata-before-payload-erasure-gate',
     'e2ee-p2p-direct-sync',
+    'e2ee-p2p-no-plaintext-leak',
     'epoch-wide-erasure-skips-payload',
     'skip-payload-cutoff-revocation',
     'max-entries-cap',

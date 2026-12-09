@@ -6,16 +6,13 @@ import {
   type Checkpoint,
   type CheckpointMeta,
   type ClaimedOutboxIntent,
-  collectLeaseReservationConflicts,
   type ComplianceLedgerEntry,
   complianceEntryTimestamp,
   composeLeasePresence,
-  computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
-  evaluateActiveLegalHolds,
   hasConflictingReservationForBlocks,
   materializeHoldStates,
   OUTBOX_DEAD_LETTER_MAX_BYTES,
@@ -32,7 +29,6 @@ import {
   type StoredRoom,
   type StoredSnapshot,
   type StoredTurnReceipt,
-  stripPresenceReservation,
   type SyncActorLease,
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
@@ -71,6 +67,17 @@ import {
   prepareOutboxIntents,
   utf8ByteLength,
 } from '../server/storage-helpers';
+import {
+  buildCommittedActorLease,
+  computeSettleQuarantineNow,
+  decideActorLeasePut,
+  decideOutboxNackItem,
+  decideProjectionCursorCommit,
+  decideResetComplianceAppend,
+  evaluateComplianceHoldsForRoom,
+  exceedsOutboxCapacity,
+  hasCrossedSchemaBoundary,
+} from '../server/storage-policy';
 
 /** Single row returned by a PostgreSQL driver query. */
 export type PostgresRow = Readonly<Record<string, unknown>>;
@@ -1205,46 +1212,13 @@ export const postgresStorage = ({
           existingRes.rows.length === 0
             ? null
             : cursorOf(name, existingRes.rows[0]);
+        const decision = decideProjectionCursorCommit(
+          current,
+          existing,
+          update
+        );
 
-        if (!current || current.epoch !== update.epoch) {
-          return { actual: existing, ok: false, reason: 'epoch' };
-        }
-        if (
-          !Number.isSafeInteger(update.version) ||
-          update.version < 0 ||
-          update.version > current.head
-        ) {
-          return { actual: existing, ok: false, reason: 'ahead' };
-        }
-        if (
-          update.expectedEpoch !== undefined &&
-          (existing?.epoch ?? null) !== update.expectedEpoch
-        ) {
-          return { actual: existing, ok: false, reason: 'stale' };
-        }
-        if (
-          update.expectedVersion !== undefined &&
-          (existing?.version ?? null) !== update.expectedVersion
-        ) {
-          return { actual: existing, ok: false, reason: 'stale' };
-        }
-        if (
-          update.expectedSchema !== undefined &&
-          current.schema !== update.expectedSchema
-        ) {
-          return { actual: existing, ok: false, reason: 'stale' };
-        }
-        const nextSchema = update.schema ?? update.expectedSchema;
-
-        if (
-          existing &&
-          existing.epoch === update.epoch &&
-          (existing.schema === undefined ||
-            existing.schema === (nextSchema ?? current.schema)) &&
-          update.version < existing.version
-        ) {
-          return { actual: existing, ok: false, reason: 'regressed' };
-        }
+        if (!decision.ok) return decision.result;
 
         const updatedAt = Date.now();
 
@@ -1264,7 +1238,7 @@ export const postgresStorage = ({
             update.epoch,
             update.version,
             clonedMeta === undefined ? null : JSON.stringify(clonedMeta),
-            nextSchema ?? null,
+            decision.nextSchema ?? null,
             updatedAt,
           ]
         );
@@ -1275,7 +1249,9 @@ export const postgresStorage = ({
             epoch: update.epoch,
             ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
             room: name,
-            ...(nextSchema === undefined ? {} : { schema: nextSchema }),
+            ...(decision.nextSchema === undefined
+              ? {}
+              : { schema: decision.nextSchema }),
             updatedAt,
             version: update.version,
           },
@@ -1586,70 +1562,50 @@ export const postgresStorage = ({
             [name, item.seq]
           );
           const row = res.rows[0];
-          const claimExpiresAt = row
-            ? toNullableInt(row.claim_expires_at, 'claim_expires_at')
-            : null;
-
-          if (
-            !row ||
-            row.acked_at !== null ||
-            row.dead_lettered_at !== null ||
-            toNullableStr(row.consumer, 'consumer') !== consumer ||
-            toNullableStr(row.claim_token, 'claim_token') !== claimToken ||
-            claimExpiresAt === null ||
-            claimExpiresAt <= now
-          ) {
-            entries.push({ outcome: 'rejected', seq: item.seq });
-            continue;
-          }
-
-          const prevError = toNullableStr(row.last_error, 'last_error');
-          const prevErrBytes = prevError ? utf8ByteLength(prevError) : 0;
-          const nextErrBytes = item.error ? utf8ByteLength(item.error) : 0;
-          const nextBytes = Math.max(
-            0,
-            toInt(row.bytes, 'bytes') + (nextErrBytes - prevErrBytes)
+          const decision = decideOutboxNackItem(
+            row
+              ? {
+                  ackedAt: toNullableInt(row.acked_at, 'acked_at'),
+                  attempts: toInt(row.attempts, 'attempts'),
+                  bytes: toInt(row.bytes, 'bytes'),
+                  claimExpiresAt: toNullableInt(
+                    row.claim_expires_at,
+                    'claim_expires_at'
+                  ),
+                  claimToken: toNullableStr(row.claim_token, 'claim_token'),
+                  consumer: toNullableStr(row.consumer, 'consumer'),
+                  deadLetterGeneration:
+                    row.dead_letter_generation === null ||
+                    row.dead_letter_generation === undefined
+                      ? 0
+                      : toInt(
+                          row.dead_letter_generation,
+                          'dead_letter_generation'
+                        ),
+                  deadLetteredAt: toNullableInt(
+                    row.dead_lettered_at,
+                    'dead_lettered_at'
+                  ),
+                  lastError: toNullableStr(row.last_error, 'last_error'),
+                  maxAttempts:
+                    row.max_attempts === null || row.max_attempts === undefined
+                      ? OUTBOX_DEFAULT_MAX_ATTEMPTS
+                      : toInt(row.max_attempts, 'max_attempts'),
+                  seq: item.seq,
+                }
+              : null,
+            item,
+            consumer,
+            claimToken,
+            now,
+            backoff
           );
-          const currentAttempts = toInt(row.attempts, 'attempts');
-          const maxAttempts =
-            row.max_attempts === null || row.max_attempts === undefined
-              ? OUTBOX_DEFAULT_MAX_ATTEMPTS
-              : toInt(row.max_attempts, 'max_attempts');
-          const currentGen =
-            row.dead_letter_generation === null ||
-            row.dead_letter_generation === undefined
-              ? 0
-              : toInt(row.dead_letter_generation, 'dead_letter_generation');
 
-          if (item.kind === 'dead-letter') {
-            const nextGen = currentGen + 1;
-
-            await tx.query(
-              `UPDATE ${t('sync_outbox')}
-               SET dead_lettered_at = $3, dead_letter_generation = $4,
-                   claim_token = NULL, claim_expires_at = NULL, next_attempt_at = NULL,
-                   last_error = $5, bytes = $6
-               WHERE room = $1 AND seq = $2`,
-              [name, item.seq, now, nextGen, item.error, nextBytes]
-            );
-            deadLetteredAny = true;
-            entries.push({
-              attemptCount: currentAttempts,
-              deadLetterGeneration: nextGen,
-              maxAttempts,
-              outcome: 'dead-lettered',
-              seq: item.seq,
-            });
+          if (decision.outcome === 'rejected') {
+            entries.push(decision.entry);
             continue;
           }
-
-          const effectiveAttempts = item.countAttempt
-            ? currentAttempts
-            : Math.max(0, currentAttempts - 1);
-
-          if (item.countAttempt && effectiveAttempts >= maxAttempts) {
-            const nextGen = currentGen + 1;
-
+          if (decision.outcome === 'dead-lettered') {
             await tx.query(
               `UPDATE ${t('sync_outbox')}
                SET attempts = $3, dead_lettered_at = $4, dead_letter_generation = $5,
@@ -1659,28 +1615,17 @@ export const postgresStorage = ({
               [
                 name,
                 item.seq,
-                effectiveAttempts,
+                decision.attempts,
                 now,
-                nextGen,
-                item.error,
-                nextBytes,
+                decision.deadLetterGeneration,
+                decision.lastError,
+                decision.nextBytes,
               ]
             );
             deadLetteredAny = true;
-            entries.push({
-              attemptCount: effectiveAttempts,
-              deadLetterGeneration: nextGen,
-              maxAttempts,
-              outcome: 'dead-lettered',
-              seq: item.seq,
-            });
+            entries.push(decision.entry);
             continue;
           }
-
-          const delayMs =
-            item.retryAfterMs ??
-            computeOutboxBackoffMs(Math.max(1, effectiveAttempts), backoff);
-          const nextAttemptAt = now + delayMs;
 
           await tx.query(
             `UPDATE ${t('sync_outbox')}
@@ -1690,22 +1635,19 @@ export const postgresStorage = ({
             [
               name,
               item.seq,
-              effectiveAttempts,
-              nextAttemptAt,
-              item.error,
-              nextBytes,
+              decision.attempts,
+              decision.nextAttemptAt,
+              decision.lastError,
+              decision.nextBytes,
             ]
           );
-          if (minNextAttemptAt === null || nextAttemptAt < minNextAttemptAt) {
-            minNextAttemptAt = nextAttemptAt;
+          if (
+            minNextAttemptAt === null ||
+            decision.nextAttemptAt < minNextAttemptAt
+          ) {
+            minNextAttemptAt = decision.nextAttemptAt;
           }
-          entries.push({
-            attemptCount: effectiveAttempts,
-            maxAttempts,
-            nextAttemptAt,
-            outcome: 'retried',
-            seq: item.seq,
-          });
+          entries.push(decision.entry);
         }
 
         if (deadLetteredAny) {
@@ -1997,78 +1939,14 @@ export const postgresStorage = ({
           [name, input.now]
         );
         const activeLeases = activeRes.rows.map(leaseOf);
-        const existing =
-          activeLeases.find((lease) => lease.peer === input.peer) ?? null;
-
-        if (
+        const currentRoom =
           input.expectedEpoch !== undefined ||
           input.expectedRevision !== undefined
-        ) {
-          const currentRoom = await readRoom(tx, name);
+            ? await readRoom(tx, name)
+            : null;
+        const plan = decideActorLeasePut(activeLeases, currentRoom, input);
 
-          if (input.expectedRevision !== undefined) {
-            if (
-              !currentRoom ||
-              currentRoom.epoch !== input.expectedEpoch ||
-              currentRoom.revision !== input.expectedRevision
-            ) {
-              return {
-                actualGeneration: existing?.generation ?? null,
-                ok: false,
-                reason: 'epoch',
-              };
-            }
-          } else if (currentRoom && currentRoom.epoch !== input.expectedEpoch) {
-            return {
-              actualGeneration: existing?.generation ?? null,
-              ok: false,
-              reason: 'epoch',
-            };
-          }
-        }
-
-        if (input.expectedGeneration !== undefined) {
-          if (input.expectedGeneration === 0) {
-            if (existing !== null) {
-              return {
-                actualGeneration: existing.generation,
-                ok: false,
-                reason: 'generation',
-              };
-            }
-          } else if (
-            existing === null ||
-            existing.generation !== input.expectedGeneration
-          ) {
-            return {
-              actualGeneration: existing?.generation ?? null,
-              ok: false,
-              reason: 'generation',
-            };
-          }
-        }
-
-        if (input.reservation !== undefined) {
-          const conflicts = collectLeaseReservationConflicts(activeLeases, {
-            epoch: input.epoch,
-            now: input.now,
-            peer: input.peer,
-            reservation: input.reservation,
-          });
-
-          if (conflicts.length > 0) {
-            return {
-              actualGeneration: existing?.generation ?? null,
-              conflicts,
-              ok: false,
-              reason: 'conflict',
-            };
-          }
-        }
-
-        if (!existing && activeLeases.length >= input.maxLeases) {
-          return { actualGeneration: null, ok: false, reason: 'limit' };
-        }
+        if (!plan.ok) return plan.result;
 
         await tx.query(
           `DELETE FROM ${t('sync_actor_leases')}
@@ -2076,18 +1954,10 @@ export const postgresStorage = ({
           [name, input.now]
         );
 
-        const isRenewal =
-          existing !== null && input.expectedGeneration !== undefined;
-        const generation = isRenewal
-          ? existing.generation
-          : await nextLeaseGeneration(tx, name);
-        const acquiredAt = isRenewal ? existing.acquiredAt : input.now;
-        const ttlMs = Math.max(0, input.expiresAt - input.now);
-        const storedPresence = stripPresenceReservation(input.presence);
-        const storedReservation =
-          input.reservation === undefined
-            ? undefined
-            : cloneValue(input.reservation);
+        const generation =
+          plan.isRenewal && plan.existing
+            ? plan.existing.generation
+            : await nextLeaseGeneration(tx, name);
 
         await tx.query(
           `INSERT INTO ${t('sync_actor_leases')}
@@ -2112,36 +1982,19 @@ export const postgresStorage = ({
             input.leaseId,
             input.epoch,
             generation,
-            acquiredAt,
+            plan.acquiredAt,
             input.now,
             input.expiresAt,
-            ttlMs,
-            JSON.stringify(storedPresence),
-            storedReservation === undefined
+            plan.ttlMs,
+            JSON.stringify(plan.storedPresence),
+            plan.storedReservation === undefined
               ? null
-              : JSON.stringify(storedReservation),
+              : JSON.stringify(plan.storedReservation),
           ]
         );
 
         return {
-          lease: {
-            acquiredAt,
-            actor: input.actor,
-            epoch: input.epoch,
-            expiresAt: input.expiresAt,
-            generation,
-            leaseId: input.leaseId,
-            peer: input.peer,
-            presence: composeLeasePresence(
-              cloneValue(storedPresence),
-              storedReservation
-            ),
-            renewedAt: input.now,
-            ...(storedReservation === undefined
-              ? {}
-              : { reservation: storedReservation }),
-            ttlMs,
-          },
+          lease: buildCommittedActorLease(input, plan, generation),
           ok: true,
         };
       }),
@@ -2188,17 +2041,11 @@ export const postgresStorage = ({
           cursorRes.rows.length === 0
             ? null
             : cursorOf(name, cursorRes.rows[0]);
-        const crossedSchemaBoundary =
-          cursor !== null &&
-          (cursor.schema === undefined
-            ? (current.schemaBoundaries?.some(
-                (boundary) => boundary.version >= cursor.version
-              ) ?? false)
-            : cursor.schema !== current.schema ||
-              (current.schemaBoundaries?.some(
-                (boundary) => boundary.version > cursor.version
-              ) ??
-                false));
+        const crossedSchemaBoundary = hasCrossedSchemaBoundary(
+          cursor,
+          current.schema,
+          current.schemaBoundaries ?? []
+        );
 
         if (
           !cursor ||
@@ -2454,40 +2301,61 @@ export const postgresStorage = ({
           [name]
         );
 
-        if (complianceRes.rows.length > 0) {
-          const entries = complianceRes.rows.map(
-            (row) =>
-              JSON.parse(toStr(row.payload, 'payload')) as ComplianceLedgerEntry
-          );
-          const highWater = entries.reduce(
-            (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-            0
-          );
-          const effectiveNow = Math.max(highWater, create.checkpoint.at);
-          const holdCheck = evaluateActiveLegalHolds(
-            materializeHoldStates(entries).values(),
-            {
-              docId: name,
-              ...(current ? { epochId: current.epoch } : {}),
-              room: name,
-            },
-            { highWaterAt: effectiveNow, now: effectiveNow }
-          );
+        const complianceEntries = complianceRes.rows.map(
+          (row) =>
+            JSON.parse(toStr(row.payload, 'payload')) as ComplianceLedgerEntry
+        );
 
-          if (holdCheck.held) {
-            return Object.freeze({
-              blockingHoldIds: holdCheck.blockingHoldIds,
-              ok: false,
-              reason: 'legal-hold' as const,
-            });
-          }
+        const holdCheck = evaluateComplianceHoldsForRoom(
+          complianceEntries,
+          name,
+          current?.epoch,
+          create.checkpoint.at
+        );
+
+        if (holdCheck.held) {
+          return Object.freeze({
+            blockingHoldIds: holdCheck.blockingHoldIds,
+            ok: false,
+            reason: 'legal-hold' as const,
+          });
         }
+
+        const complianceAppendPlan = create.complianceEntry
+          ? decideResetComplianceAppend(
+              complianceEntries,
+              create.complianceEntry
+            )
+          : null;
+
+        if (create.complianceEntry && !complianceAppendPlan && current) {
+          return { alreadyApplied: true, ok: true, room: current };
+        }
+
+        const commitResetCompliance = async (): Promise<void> => {
+          if (!complianceAppendPlan || !create.complianceEntry) return;
+          await tx.query(
+            `INSERT INTO ${t('sync_compliance_ledger')} (room, sequence, kind, recorded_at, payload)
+             VALUES ($1, $2, $3, $4, $5)`,
+            [
+              name,
+              complianceAppendPlan.sequence,
+              create.complianceEntry.kind,
+              complianceAppendPlan.recordedAt,
+              JSON.stringify(create.complianceEntry),
+            ]
+          );
+        };
 
         if (expected && !matchesExpected(current, expected)) {
           return { actual: current, ok: false };
         }
         if (current) {
-          return { ok: true, room: await resetExistingRoom(tx, name, create) };
+          const resetRoom = await resetExistingRoom(tx, name, create);
+
+          await commitResetCompliance();
+
+          return { ok: true, room: resetRoom };
         }
 
         const fresh = await insertInitialRoom(tx, name, create);
@@ -2497,6 +2365,7 @@ export const postgresStorage = ({
             `DELETE FROM ${t('sync_actor_leases')} WHERE room = $1`,
             [name]
           );
+          await commitResetCompliance();
 
           return { ok: true, room: fresh };
         }
@@ -2509,8 +2378,11 @@ export const postgresStorage = ({
         if (!winner) {
           throw new Error(`Room ${name} reset failed unexpectedly.`);
         }
+        const resetRoom = await resetExistingRoom(tx, name, create);
 
-        return { ok: true, room: await resetExistingRoom(tx, name, create) };
+        await commitResetCompliance();
+
+        return { ok: true, room: resetRoom };
       }),
 
     scopes: (name, scopeNames) =>
@@ -2662,37 +2534,49 @@ export const postgresStorage = ({
           }
         }
 
+        let settleOutboxNow = 0;
+
         if (toInsert.length > 0) {
-          let settleNow = settlement.entry?.at ?? 0;
-
-          for (const item of toInsert) {
-            if (item.intent.at > settleNow) settleNow = item.intent.at;
-          }
-          if (settleNow > 0) {
-            await quarantineExpiredOutbox(tx, name, settleNow);
-          }
-
-          const totalsRes = await tx.query(
-            `SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total_bytes
-             FROM ${t('sync_outbox')}
-             WHERE room = $1 AND acked_at IS NULL AND dead_lettered_at IS NULL`,
-            [name]
+          settleOutboxNow = computeSettleQuarantineNow(
+            settlement.entry?.at,
+            toInsert
           );
+          const totalsRes =
+            settleOutboxNow > 0
+              ? await tx.query(
+                  `SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total_bytes
+                   FROM ${t('sync_outbox')}
+                   WHERE room = $1 AND acked_at IS NULL AND dead_lettered_at IS NULL
+                     AND NOT (claim_expires_at IS NOT NULL AND claim_expires_at <= $2 AND attempts >= max_attempts)`,
+                  [name, settleOutboxNow]
+                )
+              : await tx.query(
+                  `SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total_bytes
+                   FROM ${t('sync_outbox')}
+                   WHERE room = $1 AND acked_at IS NULL AND dead_lettered_at IS NULL`,
+                  [name]
+                );
           const unackedCount = toInt(totalsRes.rows[0]?.count ?? 0, 'count');
           const unackedBytes = toInt(
             totalsRes.rows[0]?.total_bytes ?? 0,
             'total_bytes'
           );
-          let addedBytes = 0;
-
-          for (const item of toInsert) addedBytes += item.bytes;
 
           if (
-            unackedCount + toInsert.length > maxOutboxRows ||
-            unackedBytes + addedBytes > maxOutboxBytes
+            exceedsOutboxCapacity(
+              unackedCount,
+              unackedBytes,
+              toInsert,
+              maxOutboxRows,
+              maxOutboxBytes
+            )
           ) {
             return { ok: false, reason: 'outbox-limit' };
           }
+        }
+
+        if (toInsert.length > 0 && settleOutboxNow > 0) {
+          await quarantineExpiredOutbox(tx, name, settleOutboxNow);
         }
 
         if (settlement.mark) {
@@ -2764,9 +2648,9 @@ export const postgresStorage = ({
 
         let compactionSkipped: 'legal-hold' | undefined;
 
-        if (settlement.checkpoint) {
-          const checkpointVersion = settlement.entry?.version ?? current.head;
-          const checkpointAt = settlement.entry?.at ?? Date.now();
+        if (settlement.entry && settlement.checkpoint) {
+          const checkpointVersion = settlement.entry.version;
+          const checkpointAt = settlement.entry.at;
 
           await tx.query(
             `INSERT INTO ${t('sync_checkpoints')} (room, version, at, document)
@@ -2787,27 +2671,18 @@ export const postgresStorage = ({
               `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
               [name]
             );
-            let held = false;
-
-            if (complianceRes.rows.length > 0) {
-              const entries = complianceRes.rows.map(
-                (row) =>
-                  JSON.parse(
-                    toStr(row.payload, 'payload')
-                  ) as ComplianceLedgerEntry
-              );
-              const highWater = entries.reduce(
-                (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-                0
-              );
-              const effectiveNow = Math.max(highWater, checkpointAt);
-
-              ({ held } = evaluateActiveLegalHolds(
-                materializeHoldStates(entries).values(),
-                { docId: name, epochId: current.epoch, room: name },
-                { highWaterAt: effectiveNow, now: effectiveNow }
-              ));
-            }
+            const entries = complianceRes.rows.map(
+              (row) =>
+                JSON.parse(
+                  toStr(row.payload, 'payload')
+                ) as ComplianceLedgerEntry
+            );
+            const { held } = evaluateComplianceHoldsForRoom(
+              entries,
+              name,
+              current.epoch,
+              checkpointAt
+            );
             if (held) {
               compactionSkipped = 'legal-hold';
             } else {

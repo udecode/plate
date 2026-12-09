@@ -4,16 +4,13 @@ import {
   type ChangeOwner,
   type Checkpoint,
   type ClaimedOutboxIntent,
-  collectLeaseReservationConflicts,
   type ComplianceLedgerEntry,
   complianceEntryTimestamp,
   composeLeasePresence,
-  computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
-  evaluateActiveLegalHolds,
   hasConflictingReservationForBlocks,
   materializeHoldStates,
   OUTBOX_DEAD_LETTER_MAX_BYTES,
@@ -29,7 +26,6 @@ import {
   type StoredReceipt,
   type StoredRoom,
   type StoredTurnReceipt,
-  stripPresenceReservation,
   type SyncActorLease,
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
@@ -64,6 +60,17 @@ import {
   prepareOutboxIntents,
   utf8ByteLength,
 } from '../server/storage-helpers';
+import {
+  buildCommittedActorLease,
+  computeSettleQuarantineNow,
+  decideActorLeasePut,
+  decideOutboxNackItem,
+  decideProjectionCursorCommit,
+  decideResetComplianceAppend,
+  evaluateComplianceHoldsForRoom,
+  exceedsOutboxCapacity,
+  hasCrossedSchemaBoundary,
+} from '../server/storage-policy';
 import type {
   SyncLeaseReservation,
   SyncPresencePeerState,
@@ -871,46 +878,13 @@ export const sqliteStorage = (
             validConsumer
           );
           const existing = existingRow ? cursorOf(room, existingRow) : null;
+          const decision = decideProjectionCursorCommit(
+            current,
+            existing,
+            update
+          );
 
-          if (!current || current.epoch !== update.epoch) {
-            return { actual: existing, ok: false, reason: 'epoch' };
-          }
-          if (
-            !Number.isSafeInteger(update.version) ||
-            update.version < 0 ||
-            update.version > current.head
-          ) {
-            return { actual: existing, ok: false, reason: 'ahead' };
-          }
-          if (
-            update.expectedEpoch !== undefined &&
-            (existing?.epoch ?? null) !== update.expectedEpoch
-          ) {
-            return { actual: existing, ok: false, reason: 'stale' };
-          }
-          if (
-            update.expectedVersion !== undefined &&
-            (existing?.version ?? null) !== update.expectedVersion
-          ) {
-            return { actual: existing, ok: false, reason: 'stale' };
-          }
-          if (
-            update.expectedSchema !== undefined &&
-            current.schema !== update.expectedSchema
-          ) {
-            return { actual: existing, ok: false, reason: 'stale' };
-          }
-          const nextSchema = update.schema ?? update.expectedSchema;
-
-          if (
-            existing &&
-            existing.epoch === update.epoch &&
-            (existing.schema === undefined ||
-              existing.schema === (nextSchema ?? current.schema)) &&
-            update.version < existing.version
-          ) {
-            return { actual: existing, ok: false, reason: 'regressed' };
-          }
+          if (!decision.ok) return decision.result;
 
           const updatedAt = Date.now();
 
@@ -920,7 +894,7 @@ export const sqliteStorage = (
             update.epoch,
             update.version,
             clonedMeta === undefined ? null : JSON.stringify(clonedMeta),
-            nextSchema ?? null,
+            decision.nextSchema ?? null,
             updatedAt
           );
 
@@ -930,7 +904,9 @@ export const sqliteStorage = (
               epoch: update.epoch,
               ...(clonedMeta === undefined ? {} : { meta: clonedMeta }),
               room,
-              ...(nextSchema === undefined ? {} : { schema: nextSchema }),
+              ...(decision.nextSchema === undefined
+                ? {}
+                : { schema: decision.nextSchema }),
               updatedAt,
               version: update.version,
             },
@@ -1173,106 +1149,70 @@ export const sqliteStorage = (
               'SELECT seq, acked_at, dead_lettered_at, dead_letter_generation, consumer, claim_token, claim_expires_at, attempts, max_attempts, last_error, bytes FROM outbox WHERE seq = ?',
               item.seq
             );
-
-            if (
-              !row ||
-              row.acked_at !== null ||
-              row.dead_lettered_at !== null ||
-              row.consumer !== consumer ||
-              row.claim_token !== claimToken ||
-              typeof row.claim_expires_at !== 'number' ||
-              row.claim_expires_at <= now
-            ) {
-              entries.push({ outcome: 'rejected', seq: item.seq });
-              continue;
-            }
-
-            const prevError = (row.last_error as string | null) ?? null;
-            const prevErrBytes = prevError ? utf8ByteLength(prevError) : 0;
-            const nextErrBytes = item.error ? utf8ByteLength(item.error) : 0;
-            const nextBytes = Math.max(
-              0,
-              (row.bytes as number) + (nextErrBytes - prevErrBytes)
+            const decision = decideOutboxNackItem(
+              row
+                ? {
+                    ackedAt: (row.acked_at as number | null) ?? null,
+                    attempts: row.attempts as number,
+                    bytes: row.bytes as number,
+                    claimExpiresAt:
+                      typeof row.claim_expires_at === 'number'
+                        ? row.claim_expires_at
+                        : null,
+                    claimToken: (row.claim_token as string | null) ?? null,
+                    consumer: (row.consumer as string | null) ?? null,
+                    deadLetterGeneration:
+                      (row.dead_letter_generation as number | null) ?? 0,
+                    deadLetteredAt:
+                      (row.dead_lettered_at as number | null) ?? null,
+                    lastError: (row.last_error as string | null) ?? null,
+                    maxAttempts:
+                      (row.max_attempts as number | null) ??
+                      OUTBOX_DEFAULT_MAX_ATTEMPTS,
+                    seq: item.seq,
+                  }
+                : null,
+              item,
+              consumer,
+              claimToken,
+              now,
+              backoff
             );
-            const currentAttempts = row.attempts as number;
-            const maxAttempts =
-              (row.max_attempts as number | null) ??
-              OUTBOX_DEFAULT_MAX_ATTEMPTS;
-            const currentGen =
-              (row.dead_letter_generation as number | null) ?? 0;
 
-            if (item.kind === 'dead-letter') {
-              const nextGen = currentGen + 1;
-
-              sql.exec(
-                'UPDATE outbox SET dead_lettered_at = ?, dead_letter_generation = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = NULL, last_error = ?, bytes = ? WHERE seq = ?',
-                now,
-                nextGen,
-                item.error,
-                nextBytes,
-                item.seq
-              );
-              deadLetteredAny = true;
-              entries.push({
-                attemptCount: currentAttempts,
-                deadLetterGeneration: nextGen,
-                maxAttempts,
-                outcome: 'dead-lettered',
-                seq: item.seq,
-              });
+            if (decision.outcome === 'rejected') {
+              entries.push(decision.entry);
               continue;
             }
-
-            const effectiveAttempts = item.countAttempt
-              ? currentAttempts
-              : Math.max(0, currentAttempts - 1);
-
-            if (item.countAttempt && effectiveAttempts >= maxAttempts) {
-              const nextGen = currentGen + 1;
-
+            if (decision.outcome === 'dead-lettered') {
               sql.exec(
                 'UPDATE outbox SET attempts = ?, dead_lettered_at = ?, dead_letter_generation = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = NULL, last_error = ?, bytes = ? WHERE seq = ?',
-                effectiveAttempts,
+                decision.attempts,
                 now,
-                nextGen,
-                item.error,
-                nextBytes,
+                decision.deadLetterGeneration,
+                decision.lastError,
+                decision.nextBytes,
                 item.seq
               );
               deadLetteredAny = true;
-              entries.push({
-                attemptCount: effectiveAttempts,
-                deadLetterGeneration: nextGen,
-                maxAttempts,
-                outcome: 'dead-lettered',
-                seq: item.seq,
-              });
+              entries.push(decision.entry);
               continue;
             }
-
-            const delayMs =
-              item.retryAfterMs ??
-              computeOutboxBackoffMs(Math.max(1, effectiveAttempts), backoff);
-            const nextAttemptAt = now + delayMs;
 
             sql.exec(
               'UPDATE outbox SET attempts = ?, claim_token = NULL, claim_expires_at = NULL, next_attempt_at = ?, last_error = ?, bytes = ? WHERE seq = ?',
-              effectiveAttempts,
-              nextAttemptAt,
-              item.error,
-              nextBytes,
+              decision.attempts,
+              decision.nextAttemptAt,
+              decision.lastError,
+              decision.nextBytes,
               item.seq
             );
-            if (minNextAttemptAt === null || nextAttemptAt < minNextAttemptAt) {
-              minNextAttemptAt = nextAttemptAt;
+            if (
+              minNextAttemptAt === null ||
+              decision.nextAttemptAt < minNextAttemptAt
+            ) {
+              minNextAttemptAt = decision.nextAttemptAt;
             }
-            entries.push({
-              attemptCount: effectiveAttempts,
-              maxAttempts,
-              nextAttemptAt,
-              outcome: 'retried',
-              seq: item.seq,
-            });
+            entries.push(decision.entry);
           }
 
           if (deadLetteredAny) {
@@ -1522,96 +1462,21 @@ export const sqliteStorage = (
             input.now
           );
           const activeLeases = activeRows.map(leaseOf);
-          const existing =
-            activeLeases.find((lease) => lease.peer === input.peer) ?? null;
-
-          if (
+          const currentRoom =
             input.expectedEpoch !== undefined ||
             input.expectedRevision !== undefined
-          ) {
-            const currentRoom = stored();
+              ? stored()
+              : null;
+          const plan = decideActorLeasePut(activeLeases, currentRoom, input);
 
-            if (input.expectedRevision !== undefined) {
-              if (
-                !currentRoom ||
-                currentRoom.epoch !== input.expectedEpoch ||
-                currentRoom.revision !== input.expectedRevision
-              ) {
-                return {
-                  actualGeneration: existing?.generation ?? null,
-                  ok: false,
-                  reason: 'epoch',
-                };
-              }
-            } else if (
-              currentRoom &&
-              currentRoom.epoch !== input.expectedEpoch
-            ) {
-              return {
-                actualGeneration: existing?.generation ?? null,
-                ok: false,
-                reason: 'epoch',
-              };
-            }
-          }
-
-          if (input.expectedGeneration !== undefined) {
-            if (input.expectedGeneration === 0) {
-              if (existing !== null) {
-                return {
-                  actualGeneration: existing.generation,
-                  ok: false,
-                  reason: 'generation',
-                };
-              }
-            } else if (
-              existing === null ||
-              existing.generation !== input.expectedGeneration
-            ) {
-              return {
-                actualGeneration: existing?.generation ?? null,
-                ok: false,
-                reason: 'generation',
-              };
-            }
-          }
-
-          if (input.reservation !== undefined) {
-            const conflicts = collectLeaseReservationConflicts(activeLeases, {
-              epoch: input.epoch,
-              now: input.now,
-              peer: input.peer,
-              reservation: input.reservation,
-            });
-
-            if (conflicts.length > 0) {
-              return {
-                actualGeneration: existing?.generation ?? null,
-                conflicts,
-                ok: false,
-                reason: 'conflict',
-              };
-            }
-          }
-
-          if (!existing && activeLeases.length >= input.maxLeases) {
-            return { actualGeneration: null, ok: false, reason: 'limit' };
-          }
+          if (!plan.ok) return plan.result;
 
           sql.exec('DELETE FROM actor_leases WHERE expires_at <= ?', input.now);
 
-          const isRenewal =
-            existing !== null && input.expectedGeneration !== undefined;
-          const generation = isRenewal
-            ? existing.generation
-            : nextLeaseGeneration();
-          const acquiredAt = isRenewal ? existing.acquiredAt : input.now;
-          const ttlMs = Math.max(0, input.expiresAt - input.now);
-          const storedPresence = stripPresenceReservation(input.presence);
-          const storedReservation =
-            input.reservation === undefined
-              ? undefined
-              : cloneValue(input.reservation);
+          const generation =
+            plan.isRenewal && plan.existing
+              ? plan.existing.generation
+              : nextLeaseGeneration();
 
           sql.exec(
             'INSERT OR REPLACE INTO actor_leases (peer, actor, lease_id, epoch, generation, acquired_at, renewed_at, expires_at, ttl_ms, presence, reservation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1620,35 +1485,18 @@ export const sqliteStorage = (
             input.leaseId,
             input.epoch,
             generation,
-            acquiredAt,
+            plan.acquiredAt,
             input.now,
             input.expiresAt,
-            ttlMs,
-            JSON.stringify(storedPresence),
-            storedReservation === undefined
+            plan.ttlMs,
+            JSON.stringify(plan.storedPresence),
+            plan.storedReservation === undefined
               ? null
-              : JSON.stringify(storedReservation)
+              : JSON.stringify(plan.storedReservation)
           );
 
           return {
-            lease: {
-              acquiredAt,
-              actor: input.actor,
-              epoch: input.epoch,
-              expiresAt: input.expiresAt,
-              generation,
-              leaseId: input.leaseId,
-              peer: input.peer,
-              presence: composeLeasePresence(
-                cloneValue(storedPresence),
-                storedReservation
-              ),
-              renewedAt: input.now,
-              ...(storedReservation === undefined
-                ? {}
-                : { reservation: storedReservation }),
-              ttlMs,
-            },
+            lease: buildCommittedActorLease(input, plan, generation),
             ok: true,
           };
         });
@@ -1684,17 +1532,11 @@ export const sqliteStorage = (
             validConsumer
           );
           const cursor = cursorRow ? cursorOf(room, cursorRow) : null;
-          const crossedSchemaBoundary =
-            cursor !== null &&
-            (cursor.schema === undefined
-              ? (current.schemaBoundaries?.some(
-                  (boundary) => boundary.version >= cursor.version
-                ) ?? false)
-              : cursor.schema !== current.schema ||
-                (current.schemaBoundaries?.some(
-                  (boundary) => boundary.version > cursor.version
-                ) ??
-                  false));
+          const crossedSchemaBoundary = hasCrossedSchemaBoundary(
+            cursor,
+            current.schema,
+            current.schemaBoundaries ?? []
+          );
 
           if (
             !cursor ||
@@ -1967,29 +1809,29 @@ export const sqliteStorage = (
             (row) => JSON.parse(row.payload as string) as ComplianceLedgerEntry
           );
 
-          if (complianceEntries.length > 0) {
-            const highWater = complianceEntries.reduce(
-              (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-              0
-            );
-            const effectiveNow = Math.max(highWater, create.checkpoint.at);
-            const holdCheck = evaluateActiveLegalHolds(
-              materializeHoldStates(complianceEntries).values(),
-              {
-                docId: name,
-                ...(current ? { epochId: current.epoch } : {}),
-                room: name,
-              },
-              { highWaterAt: effectiveNow, now: effectiveNow }
-            );
+          const holdCheck = evaluateComplianceHoldsForRoom(
+            complianceEntries,
+            name,
+            current?.epoch,
+            create.checkpoint.at
+          );
 
-            if (holdCheck.held) {
-              return Object.freeze({
-                blockingHoldIds: holdCheck.blockingHoldIds,
-                ok: false,
-                reason: 'legal-hold' as const,
-              });
-            }
+          if (holdCheck.held) {
+            return Object.freeze({
+              blockingHoldIds: holdCheck.blockingHoldIds,
+              ok: false,
+              reason: 'legal-hold' as const,
+            });
+          }
+          const complianceAppendPlan = create.complianceEntry
+            ? decideResetComplianceAppend(
+                complianceEntries,
+                create.complianceEntry
+              )
+            : null;
+
+          if (create.complianceEntry && !complianceAppendPlan && current) {
+            return { alreadyApplied: true, ok: true, room: current };
           }
           if (expected && !matchesExpected(current, expected)) {
             return { actual: current, ok: false };
@@ -2011,6 +1853,15 @@ export const sqliteStorage = (
           // Preserve room_counters (outbox_seq, lease_generation), outbox, outbox_keys,
           // and projection_cursors across epoch resets.
           initRoom(create);
+          if (create.complianceEntry && complianceAppendPlan) {
+            sql.exec(
+              'INSERT INTO compliance_ledger (sequence, kind, recorded_at, payload) VALUES (?, ?, ?, ?)',
+              complianceAppendPlan.sequence,
+              create.complianceEntry.kind,
+              complianceAppendPlan.recordedAt,
+              JSON.stringify(create.complianceEntry)
+            );
+          }
 
           return { ok: true, room: stored() as StoredRoom };
         });
@@ -2153,29 +2004,35 @@ export const sqliteStorage = (
             return !existingKey;
           });
 
+          let settleOutboxNow = 0;
+
           if (toInsert.length > 0) {
-            let settleNow = entry?.at ?? 0;
-
-            for (const item of toInsert) {
-              if (item.intent.at > settleNow) settleNow = item.intent.at;
-            }
-            if (settleNow > 0) {
-              quarantineExpiredOutbox(settleNow);
-            }
-
-            const [{ count, total }] = rows(
-              'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL'
-            );
-            let addedBytes = 0;
-
-            for (const item of toInsert) addedBytes += item.bytes;
+            settleOutboxNow = computeSettleQuarantineNow(entry?.at, toInsert);
+            const [{ count, total }] =
+              settleOutboxNow > 0
+                ? rows(
+                    'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL AND NOT (claim_expires_at IS NOT NULL AND claim_expires_at <= ? AND attempts >= max_attempts)',
+                    settleOutboxNow
+                  )
+                : rows(
+                    'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM outbox WHERE acked_at IS NULL AND dead_lettered_at IS NULL'
+                  );
 
             if (
-              (count as number) + toInsert.length > maxOutboxRows ||
-              (total as number) + addedBytes > maxOutboxBytes
+              exceedsOutboxCapacity(
+                count as number,
+                total as number,
+                toInsert,
+                maxOutboxRows,
+                maxOutboxBytes
+              )
             ) {
               return { ok: false, reason: 'outbox-limit' };
             }
+          }
+
+          if (toInsert.length > 0 && settleOutboxNow > 0) {
+            quarantineExpiredOutbox(settleOutboxNow);
           }
 
           if (entry) {
@@ -2281,19 +2138,12 @@ export const sqliteStorage = (
                 (row) =>
                   JSON.parse(row.payload as string) as ComplianceLedgerEntry
               );
-              const highWater = complianceEntries.reduce(
-                (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-                0
+              const holdCheck = evaluateComplianceHoldsForRoom(
+                complianceEntries,
+                name,
+                current.epoch,
+                entry.at
               );
-              const effectiveNow = Math.max(highWater, entry.at);
-              const holdCheck =
-                complianceEntries.length > 0
-                  ? evaluateActiveLegalHolds(
-                      materializeHoldStates(complianceEntries).values(),
-                      { docId: name, epochId: current.epoch, room: name },
-                      { highWaterAt: effectiveNow, now: effectiveNow }
-                    )
-                  : { held: false };
 
               if (holdCheck.held) {
                 compactionSkipped = 'legal-hold';

@@ -7,6 +7,17 @@ import {
   type SyncRelease,
 } from './locks';
 import {
+  allocateNextLeaderEpoch,
+  deliverTabMessages,
+  dispatchLeaderRpcRequest,
+  type LeaderTermState,
+  type MountedServiceEntry,
+  mountLeaderService,
+  startServiceOnTerm,
+  subscribeTabMessageTopic,
+  tearDownLeaderTerm,
+} from './multi-tab-leader-engine';
+import {
   type CreateMultiTabCoordinatorOptions,
   type CreateMultiTabWorkerHostOptions,
   type MemoryMultiTabHub,
@@ -18,8 +29,6 @@ import {
   type MultiTabCoordinatorErrorCode,
   type MultiTabCoordinatorStatus,
   type MultiTabEpochCounter,
-  type MultiTabLeaderContext,
-  type MultiTabLeaderLifecycle,
   type MultiTabMessage,
   type MultiTabMode,
   type MultiTabPeerEntry,
@@ -702,28 +711,6 @@ export const createMemoryMultiTabHub = (): MemoryMultiTabHub => {
   });
 };
 
-type MountedServiceEntry = {
-  lifecycle: MultiTabLeaderLifecycle;
-  teardown: (() => Promise<void> | void) | null;
-  unmounted: boolean;
-};
-
-type LeaderTermState = {
-  abortController: AbortController;
-  broadcastSeq: number;
-  ctx: MultiTabLeaderContext;
-  disconnectListeners: Set<(tabId: string) => void>;
-  epoch: number;
-  handlers: Map<string, (payload: unknown, ctx: MultiTabRpcContext) => unknown>;
-  pendingStarts: Set<Promise<void>>;
-  readyPromise: Promise<void>;
-  readyResolve: () => void;
-  servicesReady: boolean;
-  steppingDown: boolean;
-  teardowns: Set<() => Promise<void> | void>;
-  termId: string;
-};
-
 const createTabWatcherRegistry = (
   scope: string,
   locks: SyncLocks | null,
@@ -866,67 +853,81 @@ export const createMultiTabWorkerHost = (
   );
 
   const computeEpoch = async (minFloor = 0): Promise<number> => {
-    const minEpoch = Math.max(currentEpoch, minFloor) + 1;
+    const next = await allocateNextLeaderEpoch({
+      bumpFallbackEpochFloor,
+      currentEpoch,
+      epochCounter: options.epochCounter,
+      getEpochFloor: () => Math.max(currentEpoch, minEpochFloor),
+      locks: effectiveLocks,
+      maxSeenEpoch: minEpochFloor,
+      minFloor,
+      nextFallbackEpoch,
+      readAndBumpLocalStorageEpoch,
+      scope,
+      writeLocalStorageEpoch,
+    });
 
-    if (options.epochCounter) {
-      const next = Math.max(
-        await options.epochCounter.next(scope, minEpoch),
-        minEpoch
-      );
-
-      bumpFallbackEpochFloor(effectiveLocks, scope, next);
-
-      return next;
-    }
-
-    const lsNext = readAndBumpLocalStorageEpoch(scope, minEpoch);
-    const next = nextFallbackEpoch(effectiveLocks, scope, lsNext);
-
-    if (next > lsNext) {
-      writeLocalStorageEpoch(scope, next);
-    }
+    minEpochFloor = Math.max(minEpochFloor, next);
 
     return next;
   };
 
-  const startServiceOnTerm = (
-    term: LeaderTermState,
-    entry: MountedServiceEntry
-  ): Promise<void> => {
-    if (
-      entry.unmounted ||
-      term.steppingDown ||
-      term.abortController.signal.aborted
-    ) {
-      return Promise.resolve();
+  const bumpWorkerEpochFloor = (seenEpoch: number): void => {
+    if (seenEpoch > minEpochFloor) {
+      minEpochFloor = seenEpoch;
+      bumpFallbackEpochFloor(effectiveLocks, scope, seenEpoch);
     }
-    const startPromise = (async () => {
-      try {
-        const teardown = await entry.lifecycle(term.ctx);
+    if (
+      activeTerm &&
+      !activeTerm.steppingDown &&
+      seenEpoch >= activeTerm.epoch
+    ) {
+      const bumped = Math.max(seenEpoch, currentEpoch, minEpochFloor) + 1;
 
-        if (typeof teardown === 'function') {
-          if (
-            entry.unmounted ||
-            term.steppingDown ||
-            term.abortController.signal.aborted
-          ) {
-            await Promise.resolve(teardown()).catch(() => {});
-          } else {
-            entry.teardown = teardown;
-            term.teardowns.add(teardown);
-          }
-        }
-      } catch {
-        // Surface handler absence via RPC instead of crashing election.
+      activeTerm.epoch = bumped;
+      currentEpoch = bumped;
+      minEpochFloor = bumped;
+      bumpFallbackEpochFloor(effectiveLocks, scope, bumped);
+      if (options.epochCounter) {
+        const bumpedTerm = activeTerm;
+
+        void Promise.resolve(options.epochCounter.next(scope, bumped))
+          .then((persisted) => {
+            if (
+              !closed &&
+              activeTerm === bumpedTerm &&
+              !activeTerm.steppingDown &&
+              persisted > activeTerm.epoch
+            ) {
+              activeTerm.epoch = persisted;
+              currentEpoch = persisted;
+              minEpochFloor = Math.max(minEpochFloor, persisted);
+              bumpFallbackEpochFloor(effectiveLocks, scope, persisted);
+              if (activeTerm.servicesReady) {
+                broadcastToPorts({
+                  epoch: persisted,
+                  kind: 'worker-ready',
+                  leaderId: hostId,
+                  scope,
+                  v: PROTOCOL_VERSION,
+                });
+              }
+            }
+          })
+          .catch(() => {});
+      } else {
+        writeLocalStorageEpoch(scope, bumped);
       }
-    })();
-
-    term.pendingStarts.add(startPromise);
-    void startPromise.finally(() => {
-      term.pendingStarts.delete(startPromise);
-    });
-
-    return startPromise;
+      if (activeTerm.servicesReady) {
+        broadcastToPorts({
+          epoch: bumped,
+          kind: 'worker-ready',
+          leaderId: hostId,
+          scope,
+          v: PROTOCOL_VERSION,
+        });
+      }
+    }
   };
 
   const beginLeadership = async (
@@ -1061,46 +1062,23 @@ export const createMultiTabWorkerHost = (
 
   const tearDownLeadership = (): Promise<void> => {
     if (inFlightTeardown) return inFlightTeardown;
-    const teardownPromise = (async () => {
-      const term = activeTerm;
+    const teardownPromise = tearDownLeaderTerm({
+      clearActiveTermIf: (term) => {
+        if (activeTerm === term) activeTerm = null;
+      },
+      clock,
+      getActiveTerm: () => activeTerm,
+      mountedServices,
+      releaseLeaderLock: () => {
+        const release = leaderRelease;
 
-      if (term) {
-        term.steppingDown = true;
-        term.readyResolve();
-        const deadline = clock.now() + teardownTimeoutMs;
+        leaderRelease = null;
 
-        if (term.pendingStarts.size > 0) {
-          await waitWithTimeout(
-            Promise.allSettled([...term.pendingStarts]),
-            Math.max(10, deadline - clock.now()),
-            clock
-          );
-        }
-        const teardowns = [...term.teardowns];
-
-        term.teardowns.clear();
-        for (const entry of mountedServices.values()) {
-          entry.teardown = null;
-        }
-        if (teardowns.length > 0) {
-          await waitWithTimeout(
-            Promise.allSettled(
-              teardowns.map((fn) => Promise.resolve().then(() => fn()))
-            ),
-            Math.max(10, deadline - clock.now()),
-            clock
-          );
-        }
-        term.abortController.abort();
-        if (activeTerm === term) {
-          activeTerm = null;
-        }
-      }
-      const release = leaderRelease;
-
-      leaderRelease = null;
-      release?.();
-    })().finally(() => {
+        return release;
+      },
+      teardownTimeoutMs,
+      waitWithTimeout,
+    }).finally(() => {
       if (inFlightTeardown === teardownPromise) {
         inFlightTeardown = null;
       }
@@ -1145,62 +1123,43 @@ export const createMultiTabWorkerHost = (
         if (raw.tabLockReady) {
           tabWatchers.watch(raw.tabId);
         }
-        if (raw.minEpoch !== undefined && raw.minEpoch > minEpochFloor) {
-          minEpochFloor = raw.minEpoch;
-          bumpFallbackEpochFloor(effectiveLocks, scope, raw.minEpoch);
-        }
         if (
+          raw.minEpoch !== undefined &&
           activeTerm &&
           !activeTerm.steppingDown &&
-          raw.minEpoch !== undefined &&
           raw.minEpoch >= activeTerm.epoch
         ) {
-          const bumped =
-            Math.max(raw.minEpoch, currentEpoch, minEpochFloor) + 1;
-
-          activeTerm.epoch = bumped;
-          currentEpoch = bumped;
-          minEpochFloor = bumped;
-          bumpFallbackEpochFloor(effectiveLocks, scope, bumped);
-          if (options.epochCounter) {
-            void Promise.resolve(options.epochCounter.next(scope, bumped));
-          } else {
-            writeLocalStorageEpoch(scope, bumped);
+          bumpWorkerEpochFloor(raw.minEpoch);
+        } else {
+          if (raw.minEpoch !== undefined) {
+            bumpWorkerEpochFloor(raw.minEpoch);
           }
-          if (activeTerm.servicesReady) {
-            broadcastToPorts({
-              epoch: bumped,
+          if (activeTerm && activeTerm.servicesReady) {
+            postToPort(port, {
+              epoch: activeTerm.epoch,
               kind: 'worker-ready',
               leaderId: hostId,
               scope,
               v: PROTOCOL_VERSION,
             });
+          } else if (activeTerm) {
+            void activeTerm.readyPromise.then(() => {
+              if (
+                !closed &&
+                activeTerm &&
+                !activeTerm.steppingDown &&
+                ports.has(port)
+              ) {
+                postToPort(port, {
+                  epoch: activeTerm.epoch,
+                  kind: 'worker-ready',
+                  leaderId: hostId,
+                  scope,
+                  v: PROTOCOL_VERSION,
+                });
+              }
+            });
           }
-        } else if (activeTerm && activeTerm.servicesReady) {
-          postToPort(port, {
-            epoch: activeTerm.epoch,
-            kind: 'worker-ready',
-            leaderId: hostId,
-            scope,
-            v: PROTOCOL_VERSION,
-          });
-        } else if (activeTerm) {
-          void activeTerm.readyPromise.then(() => {
-            if (
-              !closed &&
-              activeTerm &&
-              !activeTerm.steppingDown &&
-              ports.has(port)
-            ) {
-              postToPort(port, {
-                epoch: activeTerm.epoch,
-                kind: 'worker-ready',
-                leaderId: hostId,
-                scope,
-                v: PROTOCOL_VERSION,
-              });
-            }
-          });
         }
         for (const peer of peerEntries.values()) {
           if (peer.tabId === raw.tabId) continue;
@@ -1218,37 +1177,7 @@ export const createMultiTabWorkerHost = (
         return;
       }
       case 'epoch-nack': {
-        if (raw.seenEpoch > minEpochFloor) {
-          minEpochFloor = raw.seenEpoch;
-          bumpFallbackEpochFloor(effectiveLocks, scope, raw.seenEpoch);
-        }
-        if (
-          activeTerm &&
-          !activeTerm.steppingDown &&
-          raw.seenEpoch >= activeTerm.epoch
-        ) {
-          const bumped =
-            Math.max(raw.seenEpoch, currentEpoch, minEpochFloor) + 1;
-
-          activeTerm.epoch = bumped;
-          currentEpoch = bumped;
-          minEpochFloor = bumped;
-          bumpFallbackEpochFloor(effectiveLocks, scope, bumped);
-          if (options.epochCounter) {
-            void Promise.resolve(options.epochCounter.next(scope, bumped));
-          } else {
-            writeLocalStorageEpoch(scope, bumped);
-          }
-          if (activeTerm.servicesReady) {
-            broadcastToPorts({
-              epoch: bumped,
-              kind: 'worker-ready',
-              leaderId: hostId,
-              scope,
-              v: PROTOCOL_VERSION,
-            });
-          }
-        }
+        bumpWorkerEpochFloor(raw.seenEpoch);
 
         return;
       }
@@ -1305,150 +1234,26 @@ export const createMultiTabWorkerHost = (
       }
       case 'tab-message': {
         if (!activeTerm || raw.targetEpoch !== activeTerm.epoch) return;
-        const listeners = tabMessageListeners.get(raw.topic);
-
-        if (!listeners) return;
-        for (const listener of [...listeners]) {
-          try {
-            listener({ payload: raw.payload, senderId: raw.senderId });
-          } catch {
-            // Isolate listener errors.
-          }
-        }
+        deliverTabMessages(
+          tabMessageListeners,
+          raw.topic,
+          raw.senderId,
+          raw.payload
+        );
 
         return;
       }
       case 'rpc-request': {
-        const term = activeTerm;
-
-        if (
-          !term ||
-          term.steppingDown ||
-          term.abortController.signal.aborted ||
-          (raw.targetEpoch !== 0 && raw.targetEpoch !== term.epoch)
-        ) {
-          postToPort(port, {
-            epoch: term?.epoch ?? currentEpoch,
-            errorCode: 'leader-changed',
-            errorMessage: 'Worker host is not active for requested epoch.',
-            kind: 'rpc-response',
-            leaderId: hostId,
-            ok: false,
-            reqId: raw.reqId,
-            scope,
-            targetTabId: raw.senderId,
-            v: PROTOCOL_VERSION,
-          });
-
-          return;
-        }
-
-        if (raw.tabLockReady) {
-          tabWatchers.watch(raw.senderId);
-        }
-
-        void term.readyPromise.then(async () => {
-          if (
-            term.steppingDown ||
-            term.abortController.signal.aborted ||
-            activeTerm !== term
-          ) {
-            postToPort(port, {
-              epoch: term.epoch,
-              errorCode: 'leader-changed',
-              errorMessage: 'Worker host stepped down during RPC.',
-              kind: 'rpc-response',
-              leaderId: hostId,
-              ok: false,
-              reqId: raw.reqId,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-
-            return;
-          }
-
-          const handler = term.handlers.get(raw.method);
-
-          if (!handler) {
-            postToPort(port, {
-              epoch: term.epoch,
-              errorCode: 'method-not-found',
-              errorMessage: `No handler registered for "${raw.method}".`,
-              kind: 'rpc-response',
-              leaderId: hostId,
-              ok: false,
-              reqId: raw.reqId,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-
-            return;
-          }
-
-          try {
-            const result = await handler(raw.payload, {
-              epoch: term.epoch,
-              senderId: raw.senderId,
-              signal: term.abortController.signal,
-              termId: term.termId,
-            });
-
-            if (
-              term.steppingDown ||
-              term.abortController.signal.aborted ||
-              activeTerm !== term
-            ) {
-              postToPort(port, {
-                epoch: term.epoch,
-                errorCode: 'leader-changed',
-                errorMessage: 'Worker host stepped down before RPC completed.',
-                kind: 'rpc-response',
-                leaderId: hostId,
-                ok: false,
-                reqId: raw.reqId,
-                scope,
-                targetTabId: raw.senderId,
-                v: PROTOCOL_VERSION,
-              });
-
-              return;
-            }
-
-            postToPort(port, {
-              epoch: term.epoch,
-              kind: 'rpc-response',
-              leaderId: hostId,
-              ok: true,
-              reqId: raw.reqId,
-              result,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-          } catch (error) {
-            const errorCode =
-              error instanceof MultiTabCoordinatorError
-                ? error.code
-                : 'rpc-error';
-            const errorMessage =
-              error instanceof Error ? error.message : String(error);
-
-            postToPort(port, {
-              epoch: term.epoch,
-              errorCode,
-              errorMessage,
-              kind: 'rpc-response',
-              leaderId: hostId,
-              ok: false,
-              reqId: raw.reqId,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-          }
+        dispatchLeaderRpcRequest({
+          currentEpoch,
+          getActiveTerm: () => activeTerm,
+          leaderId: hostId,
+          onWatchTab: (senderId) => tabWatchers.watch(senderId),
+          raw,
+          reply: (response) => postToPort(port, response),
+          replyWhenNoTerm: true,
+          roleLabel: 'Worker host',
+          scope,
         });
 
         break;
@@ -1536,69 +1341,15 @@ export const createMultiTabWorkerHost = (
     clock,
     hasService: (serviceKey) => mountedServices.has(serviceKey),
     locks: effectiveLocks,
-    mountService: (serviceKey, lifecycle) => {
-      const prev = mountedServices.get(serviceKey);
-
-      if (prev) {
-        prev.unmounted = true;
-        const prevTd = prev.teardown;
-
-        prev.teardown = null;
-        if (prevTd) {
-          activeTerm?.teardowns.delete(prevTd);
-          void Promise.resolve(prevTd()).catch(() => {});
-        }
-      }
-      const entry: MountedServiceEntry = {
-        lifecycle,
-        teardown: null,
-        unmounted: false,
-      };
-
-      mountedServices.set(serviceKey, entry);
-      if (
-        activeTerm &&
-        !activeTerm.steppingDown &&
-        !activeTerm.abortController.signal.aborted
-      ) {
-        const term = activeTerm;
-        const startPromise = startServiceOnTerm(term, entry);
-
-        term.readyPromise = term.readyPromise.then(() => startPromise);
-      }
-
-      return () => {
-        entry.unmounted = true;
-        if (mountedServices.get(serviceKey) === entry) {
-          mountedServices.delete(serviceKey);
-        }
-        const td = entry.teardown;
-
-        entry.teardown = null;
-        if (td) {
-          activeTerm?.teardowns.delete(td);
-          void Promise.resolve(td()).catch(() => {});
-        }
-      };
-    },
-    subscribeTabMessages: (topic, listener) => {
-      let set = tabMessageListeners.get(topic);
-
-      if (!set) {
-        set = new Set();
-        tabMessageListeners.set(topic, set);
-      }
-      const wrapped = listener as (
-        msg: Readonly<{ payload: unknown; senderId: string }>
-      ) => void;
-
-      set.add(wrapped);
-
-      return () => {
-        set.delete(wrapped);
-        if (set.size === 0) tabMessageListeners.delete(topic);
-      };
-    },
+    mountService: (serviceKey, lifecycle) =>
+      mountLeaderService(
+        mountedServices,
+        () => activeTerm,
+        serviceKey,
+        lifecycle
+      ),
+    subscribeTabMessages: (topic, listener) =>
+      subscribeTabMessageTopic(tabMessageListeners, topic, listener),
   });
 
   return host;
@@ -1887,69 +1638,22 @@ export const createMultiTabCoordinator = (
   };
 
   const computeLeaderEpoch = async (): Promise<number> => {
-    const minEpoch = Math.max(maxSeenEpoch, currentEpoch) + 1;
+    const next = await allocateNextLeaderEpoch({
+      bumpFallbackEpochFloor,
+      currentEpoch,
+      epochCounter: options.epochCounter,
+      getEpochFloor: () => Math.max(currentEpoch, maxSeenEpoch),
+      locks,
+      maxSeenEpoch,
+      nextFallbackEpoch,
+      readAndBumpLocalStorageEpoch,
+      scope,
+      writeLocalStorageEpoch,
+    });
 
-    if (options.epochCounter) {
-      const next = Math.max(
-        await options.epochCounter.next(scope, minEpoch),
-        minEpoch
-      );
-
-      maxSeenEpoch = Math.max(maxSeenEpoch, next);
-      bumpFallbackEpochFloor(locks, scope, next);
-
-      return next;
-    }
-
-    const lsNext = readAndBumpLocalStorageEpoch(scope, minEpoch);
-    const next = nextFallbackEpoch(locks, scope, lsNext);
-
-    if (next > lsNext) {
-      writeLocalStorageEpoch(scope, next);
-    }
     maxSeenEpoch = Math.max(maxSeenEpoch, next);
 
     return next;
-  };
-
-  const startServiceOnTerm = (
-    term: LeaderTermState,
-    entry: MountedServiceEntry
-  ): Promise<void> => {
-    if (
-      entry.unmounted ||
-      term.steppingDown ||
-      term.abortController.signal.aborted
-    ) {
-      return Promise.resolve();
-    }
-    const startPromise = (async () => {
-      try {
-        const teardown = await entry.lifecycle(term.ctx);
-
-        if (typeof teardown === 'function') {
-          if (
-            entry.unmounted ||
-            term.steppingDown ||
-            term.abortController.signal.aborted
-          ) {
-            await Promise.resolve(teardown()).catch(() => {});
-          } else {
-            entry.teardown = teardown;
-            term.teardowns.add(teardown);
-          }
-        }
-      } catch {
-        // Surface missing handlers via RPC errors rather than aborting election.
-      }
-    })();
-
-    term.pendingStarts.add(startPromise);
-    void startPromise.finally(() => {
-      term.pendingStarts.delete(startPromise);
-    });
-
-    return startPromise;
   };
 
   const beginLeadership = async (
@@ -2142,12 +1846,14 @@ export const createMultiTabCoordinator = (
 
   const tearDownLeadership = (broadcastStepdown: boolean): Promise<void> => {
     if (inFlightTeardown) return inFlightTeardown;
-    const teardownPromise = (async () => {
-      const term = activeTerm;
-
-      if (term) {
-        term.steppingDown = true;
-        term.readyResolve();
+    const teardownPromise = tearDownLeaderTerm({
+      clearActiveTermIf: (term) => {
+        if (activeTerm === term) activeTerm = null;
+      },
+      clock,
+      getActiveTerm: () => activeTerm,
+      mountedServices,
+      onBeforeWait: (term) => {
         if (broadcastStepdown && mode === 'broadcast-locks') {
           postWire({
             epoch: term.epoch,
@@ -2157,40 +1863,17 @@ export const createMultiTabCoordinator = (
             v: PROTOCOL_VERSION,
           });
         }
-        const deadline = clock.now() + teardownTimeoutMs;
+      },
+      releaseLeaderLock: () => {
+        const release = leaderLockRelease;
 
-        if (term.pendingStarts.size > 0) {
-          await waitWithTimeout(
-            Promise.allSettled([...term.pendingStarts]),
-            Math.max(10, deadline - clock.now()),
-            clock
-          );
-        }
-        const teardowns = [...term.teardowns];
+        leaderLockRelease = null;
 
-        term.teardowns.clear();
-        for (const entry of mountedServices.values()) {
-          entry.teardown = null;
-        }
-        if (teardowns.length > 0) {
-          await waitWithTimeout(
-            Promise.allSettled(
-              teardowns.map((fn) => Promise.resolve().then(() => fn()))
-            ),
-            Math.max(10, deadline - clock.now()),
-            clock
-          );
-        }
-        term.abortController.abort();
-        if (activeTerm === term) {
-          activeTerm = null;
-        }
-      }
-      const release = leaderLockRelease;
-
-      leaderLockRelease = null;
-      release?.();
-    })().finally(() => {
+        return release;
+      },
+      teardownTimeoutMs,
+      waitWithTimeout,
+    }).finally(() => {
       if (inFlightTeardown === teardownPromise) {
         inFlightTeardown = null;
       }
@@ -2463,150 +2146,27 @@ export const createMultiTabCoordinator = (
         ) {
           return;
         }
-        const listeners = tabMessageListeners.get(raw.topic);
-
-        if (!listeners) return;
-        for (const listener of [...listeners]) {
-          try {
-            listener({ payload: raw.payload, senderId: raw.senderId });
-          } catch {
-            // Isolate listener errors.
-          }
-        }
+        deliverTabMessages(
+          tabMessageListeners,
+          raw.topic,
+          raw.senderId,
+          raw.payload
+        );
 
         return;
       }
       case 'rpc-request': {
         if (raw.senderId === tabId) return;
-        const term = activeTerm;
-
-        if (!term) return;
-        if (
-          term.steppingDown ||
-          term.abortController.signal.aborted ||
-          (raw.targetEpoch !== 0 && raw.targetEpoch !== term.epoch)
-        ) {
-          postWire({
-            epoch: term.epoch,
-            errorCode: 'leader-changed',
-            errorMessage: 'Leader epoch no longer active.',
-            kind: 'rpc-response',
-            leaderId: tabId,
-            ok: false,
-            reqId: raw.reqId,
-            scope,
-            targetTabId: raw.senderId,
-            v: PROTOCOL_VERSION,
-          });
-
-          return;
-        }
-        if (raw.tabLockReady) {
-          tabWatchers.watch(raw.senderId);
-        }
-
-        void term.readyPromise.then(async () => {
-          if (
-            term.steppingDown ||
-            term.abortController.signal.aborted ||
-            activeTerm !== term
-          ) {
-            postWire({
-              epoch: term.epoch,
-              errorCode: 'leader-changed',
-              errorMessage: 'Leader stepped down during RPC.',
-              kind: 'rpc-response',
-              leaderId: tabId,
-              ok: false,
-              reqId: raw.reqId,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-
-            return;
-          }
-
-          const handler = term.handlers.get(raw.method);
-
-          if (!handler) {
-            postWire({
-              epoch: term.epoch,
-              errorCode: 'method-not-found',
-              errorMessage: `No handler registered for "${raw.method}".`,
-              kind: 'rpc-response',
-              leaderId: tabId,
-              ok: false,
-              reqId: raw.reqId,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-
-            return;
-          }
-
-          try {
-            const result = await handler(raw.payload, {
-              epoch: term.epoch,
-              senderId: raw.senderId,
-              signal: term.abortController.signal,
-              termId: term.termId,
-            });
-
-            if (
-              term.steppingDown ||
-              term.abortController.signal.aborted ||
-              activeTerm !== term
-            ) {
-              postWire({
-                epoch: term.epoch,
-                errorCode: 'leader-changed',
-                errorMessage: 'Leader stepped down before RPC completed.',
-                kind: 'rpc-response',
-                leaderId: tabId,
-                ok: false,
-                reqId: raw.reqId,
-                scope,
-                targetTabId: raw.senderId,
-                v: PROTOCOL_VERSION,
-              });
-
-              return;
-            }
-
-            postWire({
-              epoch: term.epoch,
-              kind: 'rpc-response',
-              leaderId: tabId,
-              ok: true,
-              reqId: raw.reqId,
-              result,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-          } catch (error) {
-            const errorCode =
-              error instanceof MultiTabCoordinatorError
-                ? error.code
-                : 'rpc-error';
-            const errorMessage =
-              error instanceof Error ? error.message : String(error);
-
-            postWire({
-              epoch: term.epoch,
-              errorCode,
-              errorMessage,
-              kind: 'rpc-response',
-              leaderId: tabId,
-              ok: false,
-              reqId: raw.reqId,
-              scope,
-              targetTabId: raw.senderId,
-              v: PROTOCOL_VERSION,
-            });
-          }
+        dispatchLeaderRpcRequest({
+          currentEpoch,
+          getActiveTerm: () => activeTerm,
+          leaderId: tabId,
+          onWatchTab: (senderId) => tabWatchers.watch(senderId),
+          raw,
+          reply: (response) => postWire(response),
+          replyWhenNoTerm: false,
+          roleLabel: 'Leader',
+          scope,
         });
 
         return;
@@ -3329,16 +2889,7 @@ export const createMultiTabCoordinator = (
   const sendToLeader = <TPayload>(topic: string, payload: TPayload): void => {
     if (closed || suspended) return;
     if (activeTerm && !activeTerm.abortController.signal.aborted) {
-      const listeners = tabMessageListeners.get(topic);
-
-      if (!listeners) return;
-      for (const listener of [...listeners]) {
-        try {
-          listener({ payload, senderId: tabId });
-        } catch {
-          // Isolate listener errors.
-        }
-      }
+      deliverTabMessages(tabMessageListeners, topic, tabId, payload);
 
       return;
     }
@@ -3497,51 +3048,13 @@ export const createMultiTabCoordinator = (
     clock,
     hasService: (serviceKey) => mountedServices.has(serviceKey),
     locks,
-    mountService: (serviceKey, lifecycle) => {
-      const prev = mountedServices.get(serviceKey);
-
-      if (prev) {
-        prev.unmounted = true;
-        const prevTd = prev.teardown;
-
-        prev.teardown = null;
-        if (prevTd) {
-          activeTerm?.teardowns.delete(prevTd);
-          void Promise.resolve(prevTd()).catch(() => {});
-        }
-      }
-      const entry: MountedServiceEntry = {
-        lifecycle,
-        teardown: null,
-        unmounted: false,
-      };
-
-      mountedServices.set(serviceKey, entry);
-      if (
-        activeTerm &&
-        !activeTerm.steppingDown &&
-        !activeTerm.abortController.signal.aborted
-      ) {
-        const term = activeTerm;
-        const startPromise = startServiceOnTerm(term, entry);
-
-        term.readyPromise = term.readyPromise.then(() => startPromise);
-      }
-
-      return () => {
-        entry.unmounted = true;
-        if (mountedServices.get(serviceKey) === entry) {
-          mountedServices.delete(serviceKey);
-        }
-        const td = entry.teardown;
-
-        entry.teardown = null;
-        if (td) {
-          activeTerm?.teardowns.delete(td);
-          void Promise.resolve(td()).catch(() => {});
-        }
-      };
-    },
+    mountService: (serviceKey, lifecycle) =>
+      mountLeaderService(
+        mountedServices,
+        () => activeTerm,
+        serviceKey,
+        lifecycle
+      ),
     onResume: (listener) => {
       resumeListeners.add(listener);
 
@@ -3570,24 +3083,8 @@ export const createMultiTabCoordinator = (
         if (set.size === 0) leaderTopicListeners.delete(topic);
       };
     },
-    subscribeTabMessages: (topic, listener) => {
-      let set = tabMessageListeners.get(topic);
-
-      if (!set) {
-        set = new Set();
-        tabMessageListeners.set(topic, set);
-      }
-      const wrapped = listener as (
-        msg: Readonly<{ payload: unknown; senderId: string }>
-      ) => void;
-
-      set.add(wrapped);
-
-      return () => {
-        set.delete(wrapped);
-        if (set.size === 0) tabMessageListeners.delete(topic);
-      };
-    },
+    subscribeTabMessages: (topic, listener) =>
+      subscribeTabMessageTopic(tabMessageListeners, topic, listener),
   });
 
   return coordinator;

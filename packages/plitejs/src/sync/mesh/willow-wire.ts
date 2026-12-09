@@ -128,6 +128,11 @@ export type MeshSource = Readonly<{
 
 /** Options for `syncMeshPeer`. */
 export type MeshSyncOptions = Readonly<{
+  /**
+   * Explicitly permits unauthenticated peering when `trustRoots` is omitted.
+   * Fail-closed by default: omitting both `trustRoots` and `allowUnauthenticated: true` throws `auth-failed`.
+   */
+  allowUnauthenticated?: boolean;
   /** Optional `#30` `pcapi1.*` proof-of-possession capability invocation presented to remote peer. */
   capabilityInvocation?: string;
   /** Maximum total control bytes accepted in Phase 1 (default `4 MiB`). */
@@ -227,15 +232,15 @@ export const randomChallengeNonce = (): string => {
   const bytes = new Uint8Array(16);
 
   if (
-    typeof crypto !== 'undefined' &&
-    typeof crypto.getRandomValues === 'function'
+    typeof crypto === 'undefined' ||
+    typeof crypto.getRandomValues !== 'function'
   ) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < bytes.length; i += 1) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+    throw new MeshSyncError(
+      'protocol-error',
+      'crypto.getRandomValues is required for mesh challenge nonces.'
+    );
   }
+  crypto.getRandomValues(bytes);
 
   return bytesToHex(bytes);
 };

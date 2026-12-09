@@ -17,6 +17,7 @@ import {
   type BlindRelayPublishResult,
   createBlindRelay,
 } from '../local/relay';
+import { RELAY_NAMESPACE } from '../local/relay-compliance';
 import {
   createWireChunkBudget,
   createWireChunkReceiver,
@@ -451,10 +452,41 @@ export const appendOnlySqliteStorage = (
         );
       }
     },
-    remove: () =>
-      Promise.reject(
-        new Error('Append-only BlindRelay storage refuses key deletion.')
-      ),
+    remove: (key: StorageKey): Promise<void> => {
+      try {
+        validateStorageKey(key, false);
+        // Only shreddable DEK slots may be deleted (#41 NIST SP 800-88 Rev. 2);
+        // epochs, envelopes, and WORM compliance ledger records remain strictly append-only.
+        if (
+          key.length !== 7 ||
+          key[0] !== RELAY_NAMESPACE ||
+          key[3] !== 'deks'
+        ) {
+          return Promise.reject(
+            new Error('Append-only BlindRelay storage refuses key deletion.')
+          );
+        }
+        ensureTable();
+        const encodedKey = encodeStorageKey(key);
+
+        storage.transactionSync(() => {
+          storage.sql.exec(
+            `DELETE FROM "${partsTableName}" WHERE storage_key = ?`,
+            encodedKey
+          );
+          storage.sql.exec(
+            `DELETE FROM "${tableName}" WHERE storage_key = ?`,
+            encodedKey
+          );
+        });
+
+        return Promise.resolve();
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error ? error : new Error(String(error))
+        );
+      }
+    },
     removeRange: () =>
       Promise.reject(
         new Error('Append-only BlindRelay storage refuses range deletion.')
