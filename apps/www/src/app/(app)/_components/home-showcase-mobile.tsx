@@ -1,4 +1,5 @@
 import {
+  ArrowRightIcon,
   BoldIcon,
   CheckIcon,
   HighlighterIcon,
@@ -6,16 +7,21 @@ import {
   ListIcon,
   UnderlineIcon,
 } from 'lucide-react';
+import Link from 'next/link';
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
+import { hrefWithLocale } from '@/lib/withLocale';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+
+import { HOME_STARTERS, type HomeStarterId } from './home-starters-showcase';
 
 const COPY = {
   cn: {
     accept: '接受',
     aiPrompt: '让 AI 精简本节',
     askAi: '问 AI',
+    create: '在 /create 中自定义',
     docBody: {
       after: '，无需自定义 CSS。',
       bold: '无头插件',
@@ -45,6 +51,8 @@ const COPY = {
     owner: '负责人',
     publish: '发布',
     spec: 'Q4 发布规范',
+    startersDescription: '6 个免费 MIT 起步编辑器，点按即可实时编辑。',
+    startersTitle: '免费起步编辑器',
     target: '目标 11 月 27 日',
     tasks: [
       '交付 UI SDK、Base UI 与 Radix 编辑器套件',
@@ -55,6 +63,7 @@ const COPY = {
     accept: 'Accept',
     aiPrompt: 'Tighten this section',
     askAi: 'Ask AI',
+    create: 'Customize in /create',
     docBody: {
       after: ' without custom CSS.',
       bold: 'headless plugins',
@@ -85,6 +94,8 @@ const COPY = {
     owner: 'Owner',
     publish: 'Publish',
     spec: 'Q4 Release Spec',
+    startersDescription: 'Six free MIT editors. Tap one to edit it live.',
+    startersTitle: 'Free starters',
     target: 'Target Nov 27',
     tasks: [
       'Ship UI SDK, Base UI, and Radix editor kits',
@@ -103,19 +114,58 @@ const TOOLBAR_ITEMS = [
   { Icon: ListIcon, id: 'list' },
 ];
 
-export function HomeShowcaseMobile({ locale }: { locale: 'cn' | 'en' }) {
+export function HomeShowcaseMobile({
+  locale,
+  onOpenStarter,
+}: {
+  locale: 'cn' | 'en';
+  onOpenStarter: (id: HomeStarterId) => void;
+}) {
   const copy = COPY[locale];
 
   return (
     <div className="flex flex-col gap-3" data-slot="home-showcase-mobile">
+      <section
+        className="flex flex-col gap-3 rounded-xl border bg-card p-3 text-card-foreground shadow-xs"
+        data-slot="home-showcase-mobile-starters"
+      >
+        <div className="flex flex-col gap-0.5">
+          <h3 className="text-sm font-semibold tracking-tight">
+            {copy.startersTitle}
+          </h3>
+          <p className="text-xs text-pretty text-muted-foreground">
+            {copy.startersDescription}
+          </p>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {HOME_STARTERS.map((starter) => (
+            <button
+              key={starter.id}
+              className="flex h-10 cursor-pointer items-center justify-center rounded-lg border bg-background px-2 text-xs font-medium transition-colors hover:bg-muted active:bg-muted motion-reduce:transition-none"
+              type="button"
+              onClick={() => onOpenStarter(starter.id)}
+            >
+              {starter.label[locale]}
+            </button>
+          ))}
+        </div>
+        <Link
+          className="inline-flex min-h-10 items-center gap-1 self-start text-xs font-medium text-foreground underline-offset-4 hover:underline"
+          href={hrefWithLocale('/create', locale)}
+        >
+          {copy.create}
+          <ArrowRightIcon className="size-3" />
+        </Link>
+      </section>
+
       <article className="overflow-hidden rounded-xl border bg-card text-card-foreground shadow-xs">
         <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <div className="flex shrink-0 -space-x-1.5">
-              <span className="flex size-5 items-center justify-center rounded-full border-2 border-card bg-sky-700 text-xs font-medium text-white">
+              <span className="flex size-6 items-center justify-center rounded-full border-2 border-card bg-sky-700 text-xs font-medium text-white">
                 A
               </span>
-              <span className="flex size-5 items-center justify-center rounded-full border-2 border-card bg-violet-700 text-xs font-medium text-white">
+              <span className="flex size-6 items-center justify-center rounded-full border-2 border-card bg-violet-700 text-xs font-medium text-white">
                 B
               </span>
             </div>

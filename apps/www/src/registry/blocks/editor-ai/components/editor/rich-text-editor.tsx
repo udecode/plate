@@ -34,9 +34,11 @@ const DEFAULT_USERS: Readonly<Record<string, UserProfile>> = {
 
 export function RichTextEditor({
   initialUsers = DEFAULT_USERS,
+  showSettings = true,
   userId = 'user',
 }: {
   initialUsers?: Readonly<Record<string, UserProfile>>;
+  showSettings?: boolean;
   userId?: string;
 } = {}) {
   const editor = useCreateEditor({
@@ -63,7 +65,7 @@ export function RichTextEditor({
               <Editor className="min-w-0" variant="demo" />
             </EditorContainer>
           </EditorFrame>
-          <SettingsDialog />
+          {showSettings ? <SettingsDialog /> : null}
         </EditorRoot>
       </UserDirectoryProvider>
     </TooltipProvider>

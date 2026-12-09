@@ -15,11 +15,11 @@ import { AnnouncementButton } from './announcement-button';
 
 export const HOME_HERO_COPY = {
   cn: {
-    announcement: '全新：ui-sdk、Live Blocks 与 Plate Agent',
+    announcement: '全新：6 个免费 MIT 编辑器起步模板',
     compare: '编辑器对比',
     copyPrompt: 'Copy Prompt',
     description:
-      '文档、Board 白板、Ink 手写、关系型表格与 AI 智能体，尽在一个 MIT 开源 React 编辑器。shadcn UI 支持 ui-sdk、Base UI 与 Radix，复制即拥有，零锁定。',
+      '从 6 个免费 MIT 编辑器起步：Markdown、Prompt、评论、基础、分页与完整 AI。复制即拥有的 shadcn UI，支持 ui-sdk、Base UI 与 Radix，零锁定。',
     getStarted: '开始使用',
     prefix: '/cn',
     proof: [
@@ -32,11 +32,11 @@ export const HOME_HERO_COPY = {
     title: '完全由你掌控的开源 React 编辑器',
   },
   en: {
-    announcement: 'New: ui-sdk, Live Blocks & Plate Agent',
+    announcement: 'New: 6 free MIT editor starters',
     compare: 'Compare editors',
     copyPrompt: 'Copy Prompt',
     description:
-      'Documents, Board, Ink, Relational Tables, and AI Agents in one MIT React editor. Copy-owned shadcn UI on ui-sdk, Base UI, or Radix. Zero lock-in.',
+      'Start from six free MIT editors: Markdown, Prompt, Comment, Basic, Paged, and Full AI. Copy-owned shadcn UI on ui-sdk, Base UI, or Radix. Zero lock-in.',
     getStarted: 'Get Started',
     prefix: '',
     proof: [
@@ -54,11 +54,8 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
   const copy = HOME_HERO_COPY[locale];
 
   return (
-    <PageHeader className="**:[.container]:gap-3 md:**:[.container]:pt-14 md:**:[.container]:pb-8 xl:**:[.container]:gap-4">
-      <AnnouncementButton
-        href={`${copy.prefix}/docs`}
-        label={copy.announcement}
-      />
+    <PageHeader className="**:[.container]:gap-3 md:**:[.container]:gap-2 md:**:[.container]:pt-10 md:**:[.container]:pb-6">
+      <AnnouncementButton href="/create" label={copy.announcement} />
 
       <PageHeaderHeading className="max-w-4xl font-semibold text-balance text-foreground xl:text-5xl">
         {copy.title}
@@ -94,7 +91,7 @@ export function HomeHero({ locale }: { locale: 'cn' | 'en' }) {
         </Button>
       </PageActions>
       <ul
-        className="flex max-w-3xl flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-xs text-muted-foreground sm:gap-x-2"
+        className="flex max-w-3xl flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1 text-xs text-muted-foreground sm:gap-x-2 md:pt-0.5"
         data-slot="home-hero-proof"
       >
         {copy.proof.map((item, index) => (

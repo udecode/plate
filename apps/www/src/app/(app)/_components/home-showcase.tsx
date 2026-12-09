@@ -12,9 +12,14 @@ import { cn } from '@/lib/utils';
 import { hrefWithLocale } from '@/lib/withLocale';
 
 import { HomeShowcaseMobile } from './home-showcase-mobile';
+import {
+  HOME_STARTERS,
+  type HomeStarterId,
+  HomeStartersShowcase,
+} from './home-starters-showcase';
 import { HomeTemplatesPreview } from './home-templates-preview';
 
-type ShowcaseTab = 'overview' | 'playground' | 'templates';
+type ShowcaseTab = HomeStarterId | 'overview' | 'playground' | 'templates';
 
 const LazyHomeSink = dynamic(
   () => import('./home-sink').then((mod) => mod.HomeSink),
@@ -49,20 +54,48 @@ function getDesktopServerSnapshot() {
 
 const COPY = {
   cn: {
-    customizeInCreate: '自定义主题',
     customizeYourEditor: '在 Create 中自定义编辑器',
     overview: '概览',
     playground: '演示',
+    tablist: '首页演示',
     templates: '模板',
   },
   en: {
-    customizeInCreate: 'Customize in Create',
     customizeYourEditor: 'Customize your editor',
     overview: 'Overview',
     playground: 'Playground',
+    tablist: 'Homepage showcase',
     templates: 'Templates',
   },
 } as const;
+
+function ShowcaseTabButton({
+  active,
+  children,
+  onSelect,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      aria-selected={active}
+      className={cn(
+        'flex h-7 shrink-0 cursor-pointer items-center justify-center rounded-full px-3 text-sm font-medium whitespace-nowrap transition-colors motion-reduce:transition-none pointer-coarse:h-10 pointer-coarse:px-4',
+        active
+          ? 'bg-muted text-foreground'
+          : 'text-muted-foreground hover:text-foreground'
+      )}
+      data-active={active ? 'true' : undefined}
+      role="tab"
+      type="button"
+      onClick={onSelect}
+    >
+      {children}
+    </button>
+  );
+}
 
 export function HomeShowcase({
   locale = 'en',
@@ -71,62 +104,70 @@ export function HomeShowcase({
   locale?: 'cn' | 'en';
   playgroundPreviewData: PlaygroundPreviewData | null;
 }) {
-  const [tab, setTab] = React.useState<ShowcaseTab>('overview');
+  const [tab, setTab] = React.useState<ShowcaseTab>('markdown');
   const isDesktop = React.useSyncExternalStore(
     subscribeDesktop,
     getDesktopSnapshot,
     getDesktopServerSnapshot
   );
   const copy = COPY[locale];
+  const starter = HOME_STARTERS.find((item) => item.id === tab);
 
-  const tabs: ReadonlyArray<{ id: ShowcaseTab; label: string }> = [
+  const surfaceTabs: ReadonlyArray<{ id: ShowcaseTab; label: string }> = [
     { id: 'overview', label: copy.overview },
-    { id: 'playground', label: copy.playground },
     { id: 'templates', label: copy.templates },
+    { id: 'playground', label: copy.playground },
   ];
 
   return (
     <div className="flex flex-1 flex-col">
       <div className="container-wrapper border-b border-border/60 bg-background">
-        <div className="container flex max-w-[1600px] items-center justify-between gap-2 px-4 py-2 md:px-6">
+        <div className="container flex max-w-[1600px] px-4 py-2 md:px-6">
           <div
-            aria-label="Homepage showcase"
-            className="flex items-center gap-1"
+            aria-label={copy.tablist}
+            className="-mx-4 no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-4 md:mx-0 md:px-0"
             role="tablist"
           >
-            {tabs.map((item) => {
-              const active = tab === item.id;
-
-              return (
-                <button
-                  key={item.id}
-                  aria-selected={active}
-                  className={cn(
-                    'flex h-7 cursor-pointer items-center justify-center rounded-full px-3.5 text-sm font-medium transition-colors pointer-coarse:h-10 pointer-coarse:px-4',
-                    active
-                      ? 'bg-muted text-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                  data-active={active ? 'true' : undefined}
-                  onClick={() => setTab(item.id)}
-                  role="tab"
-                  type="button"
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+            {HOME_STARTERS.map((item) => (
+              <ShowcaseTabButton
+                key={item.id}
+                active={tab === item.id}
+                onSelect={() => setTab(item.id)}
+              >
+                {item.label[locale]}
+              </ShowcaseTabButton>
+            ))}
+            <span
+              aria-hidden
+              className="mx-1.5 h-4 w-px shrink-0 bg-border/80"
+            />
+            {surfaceTabs.map((item) => (
+              <ShowcaseTabButton
+                key={item.id}
+                active={tab === item.id}
+                onSelect={() => setTab(item.id)}
+              >
+                {item.label}
+              </ShowcaseTabButton>
+            ))}
           </div>
-
-          <Link
-            className="hidden items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground sm:inline-flex"
-            href={hrefWithLocale('/create', locale)}
-          >
-            {copy.customizeInCreate}
-            <ArrowRightIcon className="size-3.5" />
-          </Link>
         </div>
       </div>
+
+      {starter && (
+        <div
+          className="relative container-wrapper flex-1 bg-muted/40 py-4 pb-16 md:pt-4 md:pb-20 dark:bg-background"
+          data-home-preview
+        >
+          <div className="container max-w-[1600px] px-4 md:px-6">
+            <HomeStartersShowcase
+              locale={locale}
+              starterId={starter.id}
+              onShowTemplates={() => setTab('templates')}
+            />
+          </div>
+        </div>
+      )}
 
       {tab === 'overview' && (
         <div
@@ -139,7 +180,10 @@ export function HomeShowcase({
           />
 
           <section className="relative z-10 px-4 pt-4 pb-40 md:hidden">
-            <HomeShowcaseMobile locale={locale} />
+            <HomeShowcaseMobile
+              locale={locale}
+              onOpenStarter={(id) => setTab(id)}
+            />
           </section>
 
           <section className="relative z-10 hidden p-6 pb-24 md:block lg:p-8 lg:pb-28">
@@ -156,7 +200,7 @@ export function HomeShowcase({
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-44 items-end justify-center bg-linear-to-t from-background via-muted/85 to-transparent pb-8 lg:h-52 dark:via-background/85">
             <Button
               asChild
-              className="pointer-events-auto rounded-full shadow-md"
+              className="pointer-events-auto rounded-full shadow-md pointer-coarse:h-10"
               size="sm"
             >
               <Link href={hrefWithLocale('/create', locale)}>

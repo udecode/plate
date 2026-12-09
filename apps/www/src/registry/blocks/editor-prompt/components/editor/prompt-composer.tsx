@@ -18,10 +18,7 @@ import {
   type PromptEditorHandle,
   type PromptSkill,
 } from '@/registry/components/editor/prompt-editor';
-import {
-  formatPromptMention,
-  parsePromptMessage,
-} from '@/registry/components/editor/prompt-message';
+import { parsePromptMessage } from '@/registry/components/editor/prompt-message';
 import {
   PromptComposerActions,
   PromptQueueRail,
@@ -140,11 +137,10 @@ function renderUserText(text: string) {
     if (segment.type === 'mention') {
       return (
         <span
-          // oxlint-disable-next-line react-doctor/no-array-index-as-key -- Parsed segments of an immutable sent message never reorder.
           key={`m-${index}`}
           className="mx-0.5 inline-flex items-center rounded-md border bg-muted/60 px-1.5 py-0.5 align-baseline text-xs font-medium"
         >
-          {formatPromptMention(segment)}
+          @{segment.label || segment.ref}
         </span>
       );
     }

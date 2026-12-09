@@ -18,7 +18,7 @@ const COPY = {
     agentsRead: '智能体可读取',
     compare: '对比 Tiptap、Lexical 等',
     description:
-      '所有核心包、插件、编解码器与复制的 UI 套件永久 MIT 开源。需要旗舰应用、Pro 模块、部署技能与服务端验证时再升级。',
+      '从 6 个免费 MIT 起步编辑器开始。需要 Space、Paper 与 Agent 时升级到 Pro，需要安全内核与 plate verify CI 时升级到 Business。',
     eyebrow: '定价',
     fullPricing: '完整定价与常见问题',
     heading: '从 MIT 起步，扩展无锁定。',
@@ -28,7 +28,7 @@ const COPY = {
     agentsRead: 'Agents can read',
     compare: 'Compare vs. Tiptap, Lexical & more',
     description:
-      'Every core package, plugin, codec, and copied UI kit stays MIT forever. Upgrade for flagship apps, Pro modules, deploy skills, and server proof.',
+      'Start with six free MIT editor starters. Upgrade to Pro for Space, Paper, and Agent, or to Business for the Security Kernel and plate verify CI.',
     eyebrow: 'Pricing',
     fullPricing: 'Full pricing & FAQ',
     heading: 'Start MIT. Scale without lock-in.',
@@ -50,30 +50,45 @@ const TIERS: ReadonlyArray<{
     bullets: {
       cn: [
         <>
+          6 个起步编辑器：<Product>Markdown</Product>、<Product>Prompt</Product>
+          、<Product>评论</Product>、<Product>基础</Product>、
+          <Product>分页</Product>与<Product>完整 AI</Product>
+        </>,
+        <>
+          用 <Code>npx shadcn@latest add @plate/editor-*</Code> 安装，或在{' '}
+          <Code>/create</Code> 中调整
+        </>,
+        <>
           所有 <Code>platejs</Code> 包、插件、编解码器与视图
         </>,
         <>
           复制即拥有的 shadcn UI，支持 <Code>ui-sdk</Code>、Base UI 与 Radix
         </>,
-        '可自托管的实时协作、BYOK AI 与 WebMCP 钩子',
-        <>
-          公开的编码智能体技能与版本匹配的 <Code>/llms.txt</Code>
-        </>,
+        '可自托管的实时协作、BYOK AI 与版本匹配的 /llms.txt',
       ],
       en: [
+        <>
+          Six starters: <Product>Markdown</Product>, <Product>Prompt</Product>,{' '}
+          <Product>Comment</Product>, <Product>Basic</Product>,{' '}
+          <Product>Paged</Product> & <Product>Full AI</Product>
+        </>,
+        <>
+          Install with <Code>npx shadcn@latest add @plate/editor-*</Code> or
+          tune in <Code>/create</Code>
+        </>,
         <>
           Every <Code>platejs</Code> package, plugin, codec, and view
         </>,
         <>
           Copy-owned shadcn UI on <Code>ui-sdk</Code>, Base UI & Radix
         </>,
-        'Self-hostable real-time sync, BYOK AI, and WebMCP hooks',
-        <>
-          Public coding-agent skill & version-matched <Code>/llms.txt</Code>
-        </>,
+        'Self-hostable sync, BYOK AI, and version-matched /llms.txt',
       ],
     },
-    cta: { href: '/docs', label: { cn: '免费开始', en: 'Get started free' } },
+    cta: {
+      href: '/create',
+      label: { cn: '选择免费起步编辑器', en: 'Pick a free starter' },
+    },
     id: 'free',
     note: { cn: '永久 MIT', en: 'MIT forever' },
   },

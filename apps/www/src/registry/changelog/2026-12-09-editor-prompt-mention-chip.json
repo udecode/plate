@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-editor-prompt-mention-chip",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-editor-prompt-mention-chip.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Show the mention label in sent prompt messages instead of raw mention markup",
+  "targets": [
+    {
+      "name": "editor-prompt",
+      "files": [
+        "apps/www/src/registry/blocks/editor-prompt/components/editor/prompt-composer.tsx",
+        "apps/www/src/registry/blocks/editor-prompt/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-ai",
+      "files": [
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor-value.ts",
+        "apps/www/src/registry/blocks/editor-ai/components/editor/rich-text-editor.tsx",
+        "apps/www/src/registry/blocks/editor-ai/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "editor-markdown",
+      "files": [
+        "apps/www/src/registry/blocks/editor-markdown/components/editor/markdown-editor.tsx",
+        "apps/www/src/registry/blocks/editor-markdown/page.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-editor-prompt-mention-label-sent-messages-af028ec5",
+      "kind": "fix",
+      "summary": "Show the mention label in sent prompt messages instead of raw mention markup",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-prompt"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-editor-prompt-mention-chip",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-09-editor-prompt-mention-chip-2",
+      "kind": "behavior",
+      "summary": "Add optional `showSettings` prop to `RichTextEditor` so embedded surfaces can hide the viewport-pinned settings trigger",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-ai"],
+      "source": {
+        "line": 15,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-editor-prompt-mention-chip",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-09-editor-prompt-mention-chip-3",
+      "kind": "behavior",
+      "summary": "Fade the right scroll edge on narrow viewports so toolbar buttons do not hard-clip beside the Rich/Source switch",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["editor-markdown"],
+      "source": {
+        "line": 16,
+        "row": 3,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-editor-prompt-mention-chip",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
