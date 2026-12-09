@@ -10,7 +10,6 @@ import {
   HandIcon,
   PipetteIcon,
   RotateCcw,
-  Trash2Icon,
   X,
 } from 'lucide-react';
 import { type Editor, getEditorRuntimeOwner } from 'platejs';
@@ -724,6 +723,27 @@ type EyeDropperCtor = new () => {
   open: (options?: { signal?: AbortSignal }) => Promise<{ sRGBHex: string }>;
 };
 
+function InkTrashIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      aria-hidden
+      className={cn('overflow-visible', className)}
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth={1.5}
+      viewBox="0 0 16 16"
+    >
+      <path d="M4.9 7.5v3.9a2.3 2.3 0 0 0 2.3 2.3h1.6a2.3 2.3 0 0 0 2.3-2.3V7.5" />
+      <g className="origin-[3.6px_5.6px] transition-transform duration-300 ease-[cubic-bezier(0.2,0.9,0.2,1.15)] [transform-box:view-box] group-hover:group-enabled:translate-x-[0.6px] group-hover:group-enabled:-translate-y-[1.1px] group-hover:group-enabled:-rotate-24 group-active:group-enabled:translate-x-[0.3px] group-active:group-enabled:-translate-y-[0.5px] group-active:group-enabled:-rotate-12 motion-reduce:transition-none">
+        <path d="M3.5 5.6h9" />
+        <path d="M6.8 5.6V4.5a1.2 1.2 0 0 1 1.2-1.2 1.2 1.2 0 0 1 1.2 1.2v1.1" />
+      </g>
+    </svg>
+  );
+}
+
 function InkHexField({
   color,
   onPick,
@@ -942,6 +962,9 @@ export function InkDock() {
   });
 
   const [collapsed, setCollapsed] = React.useState(false);
+  const expandedRowRef = React.useRef<HTMLDivElement | null>(null);
+  const expandedWidthRef = React.useRef<number | null>(null);
+  const morphReadyRef = React.useRef(false);
   const [flyoutOpen, setFlyoutOpen] = React.useState(false);
   const [sentFlash, setSentFlash] = React.useState(false);
   const sentFlashTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
@@ -970,6 +993,57 @@ export function InkDock() {
   const showFlyout = flyoutOpen && flyoutAllowed;
 
   useYieldFloatingToolbar(showTools, { mode: 'all' });
+
+  React.useLayoutEffect(() => {
+    const row = expandedRowRef.current;
+    const bar = row?.parentElement;
+
+    if (!showTools || !row || !bar) {
+      expandedWidthRef.current = null;
+      morphReadyRef.current = false;
+
+      return undefined;
+    }
+
+    const applyWidth = () => {
+      if (!collapsed) {
+        const next = Math.ceil(row.scrollWidth) + 2;
+
+        if (next > 2) expandedWidthRef.current = next;
+      }
+
+      bar.style.width = collapsed
+        ? '44px'
+        : expandedWidthRef.current
+          ? `${expandedWidthRef.current}px`
+          : '';
+    };
+
+    let raf = 0;
+
+    if (morphReadyRef.current) {
+      applyWidth();
+    } else {
+      bar.style.transition = 'none';
+      applyWidth();
+      raf = requestAnimationFrame(() => {
+        morphReadyRef.current = true;
+        bar.style.transition = '';
+      });
+    }
+
+    const ro =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(applyWidth);
+
+    ro?.observe(row);
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      ro?.disconnect();
+    };
+  }, [collapsed, showTools]);
 
   React.useLayoutEffect(() => {
     if (showTools || !pendingExitFocusRef.current) return;
@@ -1379,13 +1453,14 @@ export function InkDock() {
                 )}
                 {pickedDeletable.length > 0 && (
                   <Button
+                    className="group"
                     disabled={!canEdit}
                     onClick={handleDelete}
                     onMouseDown={keepFocus}
                     size="sm"
                     variant="ghost"
                   >
-                    <Trash2Icon className="me-1.5 size-3.5" />
+                    <InkTrashIcon className="me-1.5 size-3.5" />
                     Delete
                   </Button>
                 )}
@@ -1420,17 +1495,24 @@ export function InkDock() {
           <Toolbar
             aria-label="Ink tools"
             className={cn(
-              'pointer-events-auto max-w-full min-w-0 items-center overflow-x-auto overflow-y-hidden rounded-full border border-border/80 bg-gradient-to-b from-background to-muted/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.09)] backdrop-blur-md transition-[padding,border-radius,transform] duration-300 ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none dark:from-card dark:to-background/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_8px_rgba(0,0,0,0.4),0_8px_20px_rgba(0,0,0,0.3)]',
+              'pointer-events-auto relative h-11 max-w-full min-w-0 items-center overflow-x-auto overflow-y-hidden rounded-full border border-border/80 bg-gradient-to-b from-background to-muted/40 p-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.75),0_1px_2px_rgba(0,0,0,0.06),0_6px_16px_rgba(0,0,0,0.09)] backdrop-blur-md transition-[width] duration-[440ms] ease-[cubic-bezier(0.22,0.9,0.16,1)] [scrollbar-width:none] motion-reduce:transition-none [&::-webkit-scrollbar]:hidden dark:from-card dark:to-background/95 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_2px_8px_rgba(0,0,0,0.4),0_8px_20px_rgba(0,0,0,0.3)]',
               '[--ink-barrel-1:#d4d2ce] [--ink-barrel-2:#f4f3f0] [--ink-barrel-3:#ffffff] [--ink-barrel-4:#dedcd8] [--ink-barrel-5:#c5c3be] dark:[--ink-barrel-1:#323238] dark:[--ink-barrel-2:#4a4a52] dark:[--ink-barrel-3:#5a5a64] dark:[--ink-barrel-4:#3b3b42] dark:[--ink-barrel-5:#28282d]',
-              collapsed
-                ? 'size-11 justify-center p-0'
-                : 'h-11 gap-0.5 px-2 sm:gap-1 sm:px-2.5'
+              collapsed && 'justify-center'
             )}
             data-ink-dock=""
             data-state={collapsed ? 'collapsed' : 'expanded'}
             ref={setPill}
           >
-            {collapsed ? (
+            <div
+              aria-hidden={!collapsed || undefined}
+              className={cn(
+                'absolute inset-0 z-10 flex items-center justify-center transition-[opacity,filter] duration-200 ease-out motion-reduce:transition-none',
+                collapsed
+                  ? 'pointer-events-auto opacity-100 blur-0'
+                  : 'pointer-events-none opacity-0 blur-[6px]'
+              )}
+              inert={!collapsed || undefined}
+            >
               <ToolbarButton
                 aria-label="Expand ink tools"
                 className={cn(
@@ -1444,201 +1526,209 @@ export function InkDock() {
               >
                 {activeIcon}
               </ToolbarButton>
-            ) : (
-              <>
-                <div className="flex h-full items-end gap-0.5 overflow-hidden px-0.5">
-                  {tools.map((item) => (
-                    <ToolbarButton
-                      aria-label={item.label}
-                      className={
-                        item.kind === 'lasso'
-                          ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
-                          : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none'
-                      }
-                      key={item.kind}
-                      onClick={(event) =>
-                        setKind(
-                          item.kind,
-                          event.detail === 0,
-                          event.currentTarget
-                        )
-                      }
-                      pressed={activeKind === item.kind}
-                      tooltip={`${item.label} (${item.shortcut})`}
-                    >
-                      {item.icon}
-                    </ToolbarButton>
-                  ))}
-                </div>
+            </div>
 
-                <div
-                  aria-hidden
-                  className={cn(
-                    'h-5 w-px shrink-0 bg-border/80 sm:mx-0.5',
-                    activeKind === 'lasso' && 'hidden sm:block'
-                  )}
-                />
-                <div
-                  className={cn(
-                    'flex items-center justify-between gap-1.5 sm:w-[13.5rem]',
-                    activeKind === 'lasso' && 'hidden sm:flex'
-                  )}
-                >
-                  {activeBrush ? (
-                    <div className="hidden items-center gap-1.5 px-1 sm:flex">
-                      <div
-                        aria-label="Colors"
-                        className="flex items-center gap-1.5"
-                        role="group"
-                      >
-                        <SwatchRow
-                          brush={activeBrush}
-                          colors={colors}
-                          onPick={(color) => setBrush({ color })}
-                        />
-                      </div>
-                      <CustomColorTrigger
+            <div
+              aria-hidden={collapsed || undefined}
+              className={cn(
+                'flex h-full w-max shrink-0 items-center gap-0.5 px-2 transition-[opacity,filter,transform] ease-[cubic-bezier(0.22,0.9,0.16,1)] motion-reduce:transition-none sm:gap-1 sm:px-2.5',
+                collapsed
+                  ? 'pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 scale-[0.92] opacity-0 blur-[6px] duration-200'
+                  : 'relative scale-100 opacity-100 blur-0 delay-75 duration-[340ms]'
+              )}
+              inert={collapsed || undefined}
+              ref={expandedRowRef}
+            >
+              <div className="flex h-full items-end gap-0.5 overflow-hidden px-0.5">
+                {tools.map((item) => (
+                  <ToolbarButton
+                    aria-label={item.label}
+                    className={
+                      item.kind === 'lasso'
+                        ? 'my-auto size-8 rounded-full p-0 aria-pressed:bg-muted/80 [&_svg]:size-4.5!'
+                        : 'h-11 w-8 items-end justify-center overflow-hidden rounded-none bg-transparent p-0 hover:bg-transparent aria-pressed:bg-transparent [&_svg]:h-11! [&_svg]:w-6.5! [&_svg]:translate-y-2.5 [&_svg]:drop-shadow-[0_1px_1px_rgba(0,0,0,0.14)] [&_svg]:transition-[transform,filter] [&_svg]:duration-300 [&_svg]:ease-[cubic-bezier(0.175,0.885,0.32,1.1)] hover:[&_svg]:translate-y-1 aria-pressed:[&_svg]:translate-y-0 aria-pressed:[&_svg]:drop-shadow-[0_4px_6px_rgba(0,0,0,0.22)] motion-reduce:[&_svg]:transition-none'
+                    }
+                    key={item.kind}
+                    onClick={(event) =>
+                      setKind(
+                        item.kind,
+                        event.detail === 0,
+                        event.currentTarget
+                      )
+                    }
+                    pressed={activeKind === item.kind}
+                    tooltip={`${item.label} (${item.shortcut})`}
+                  >
+                    {item.icon}
+                  </ToolbarButton>
+                ))}
+              </div>
+
+              <div
+                aria-hidden
+                className={cn(
+                  'h-5 w-px shrink-0 bg-border/80 sm:mx-0.5',
+                  activeKind === 'lasso' && 'hidden sm:block'
+                )}
+              />
+              <div
+                className={cn(
+                  'flex items-center justify-between gap-1.5 sm:w-[13.5rem]',
+                  activeKind === 'lasso' && 'hidden sm:flex'
+                )}
+              >
+                {activeBrush ? (
+                  <div className="hidden items-center gap-1.5 px-1 sm:flex">
+                    <div
+                      aria-label="Colors"
+                      className="flex items-center gap-1.5"
+                      role="group"
+                    >
+                      <SwatchRow
                         brush={activeBrush}
                         colors={colors}
-                        onOpen={() => openFlyout(true, optionsEl)}
+                        onPick={(color) => setBrush({ color })}
                       />
                     </div>
-                  ) : (
-                    <span className="hidden px-1.5 text-xs text-muted-foreground sm:inline">
-                      {activeKind === 'eraser'
-                        ? 'Drag over ink to erase'
-                        : 'Circle ink to select'}
-                    </span>
-                  )}
-                  {activeKind !== 'lasso' && (
-                    <ToolbarButton
-                      aria-expanded={showFlyout}
-                      aria-label="Brush options"
-                      className="size-8 rounded-full p-0 [&_svg]:size-5!"
-                      onClick={(event) => {
-                        if (showFlyout) closeFlyout('pick');
-                        else {
-                          openFlyout(event.detail === 0, event.currentTarget);
-                        }
-                      }}
-                      pressed={showFlyout}
-                      ref={setOptionsEl}
-                      tooltip="Brush options ([ / ])"
-                    >
-                      <BrushSizeDot
-                        color={activeBrush?.color ?? 'currentColor'}
-                        kind={activeKind}
-                        size={currentSize ?? sizes[1]}
-                      />
-                    </ToolbarButton>
-                  )}
-                </div>
+                    <CustomColorTrigger
+                      brush={activeBrush}
+                      colors={colors}
+                      onOpen={() => openFlyout(true, optionsEl)}
+                    />
+                  </div>
+                ) : (
+                  <span className="hidden px-1.5 text-xs text-muted-foreground sm:inline">
+                    {activeKind === 'eraser'
+                      ? 'Drag over ink to erase'
+                      : 'Circle ink to select'}
+                  </span>
+                )}
+                {activeKind !== 'lasso' && (
+                  <ToolbarButton
+                    aria-expanded={showFlyout}
+                    aria-label="Brush options"
+                    className="size-8 rounded-full p-0 [&_svg]:size-5!"
+                    onClick={(event) => {
+                      if (showFlyout) closeFlyout('pick');
+                      else {
+                        openFlyout(event.detail === 0, event.currentTarget);
+                      }
+                    }}
+                    pressed={showFlyout}
+                    ref={setOptionsEl}
+                    tooltip="Brush options ([ / ])"
+                  >
+                    <BrushSizeDot
+                      color={activeBrush?.color ?? 'currentColor'}
+                      kind={activeKind}
+                      size={currentSize ?? sizes[1]}
+                    />
+                  </ToolbarButton>
+                )}
+              </div>
 
-                <div
-                  aria-hidden
-                  className="h-5 w-px shrink-0 bg-border/80 sm:mx-0.5"
-                />
-                {hasDigitized && (
-                  <ToolbarButton
-                    aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
-                    className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                    data-digitized-mode={digitizedMode}
-                    data-slot="ink-dim-toggle"
-                    onClick={handleCycleDigitizedMode}
-                    pressed={digitizedMode !== 'hide'}
-                    tooltip={DIGITIZED_MODE_TOOLTIPS[digitizedMode]}
-                  >
-                    {digitizedMode === 'hide' ? (
-                      <EyeOffIcon />
-                    ) : (
-                      <EyeIcon
-                        className={cn(digitizedMode === 'dim' && 'opacity-50')}
-                      />
-                    )}
-                    <span className="text-xs font-medium max-sm:sr-only">
-                      {DIGITIZED_MODE_LABELS[digitizedMode]}
-                    </span>
-                  </ToolbarButton>
-                )}
-                {hasApproveHandler && (
-                  <ToolbarButton
-                    aria-label="Approve answers"
-                    className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                    data-slot="ink-approve-button"
-                    disabled={!canEdit}
-                    onClick={handleApprove}
-                    tooltip="Approve answers"
-                  >
-                    <CheckCheckIcon />
-                    <span className="text-xs font-medium max-sm:sr-only">
-                      Approve
-                    </span>
-                  </ToolbarButton>
-                )}
-                {hasSendHandler && (
-                  <ToolbarButton
-                    aria-label={
-                      sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
-                    }
-                    className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                    data-slot="ink-send-button"
-                    data-state={sentFlash ? 'sent' : undefined}
-                    disabled={!canEdit || ownLiveCount === 0}
-                    onClick={handleSendOwn}
-                    tooltip="Send your ink to agent"
-                  >
-                    {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
-                    <span className="text-xs font-medium max-sm:sr-only">
-                      {sentFlash ? 'Sent' : 'Send'}
-                    </span>
-                  </ToolbarButton>
-                )}
+              <div
+                aria-hidden
+                className="h-5 w-px shrink-0 bg-border/80 sm:mx-0.5"
+              />
+              {hasDigitized && (
                 <ToolbarButton
-                  className="size-8 rounded-full p-0"
-                  onClick={() => {
-                    setFlyoutOpen(false);
-                    setCollapsed(true);
-                  }}
-                  tooltip="Collapse ink tools"
-                >
-                  <ChevronDownIcon />
-                </ToolbarButton>
-                <ToolbarButton
+                  aria-label={`Addressed ink: ${DIGITIZED_MODE_LABELS[digitizedMode]}`}
                   className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
-                  onClick={(event) => {
-                    const pointerType = donePointerTypeRef.current;
-
-                    donePointerTypeRef.current = '';
-                    const isTouchOrPen =
-                      pointerType === 'touch' || pointerType === 'pen';
-                    const active = document.activeElement;
-                    const focusFromDock =
-                      !isTouchOrPen &&
-                      (event.detail === 0 ||
-                        active === null ||
-                        active === document.body ||
-                        !!pill?.contains(active) ||
-                        !!editorContainerOf(editableRef.current)?.contains(
-                          active
-                        ));
-
-                    if (focusFromDock) {
-                      pendingExitFocusRef.current = true;
-                    }
-                    editor.plugin(InkPlugin).api.setTool(null);
-                  }}
-                  onPointerDown={(event) => {
-                    donePointerTypeRef.current = event.pointerType;
-                  }}
-                  tooltip="Done"
+                  data-digitized-mode={digitizedMode}
+                  data-slot="ink-dim-toggle"
+                  onClick={handleCycleDigitizedMode}
+                  pressed={digitizedMode !== 'hide'}
+                  tooltip={DIGITIZED_MODE_TOOLTIPS[digitizedMode]}
                 >
-                  <CheckIcon />
+                  {digitizedMode === 'hide' ? (
+                    <EyeOffIcon />
+                  ) : (
+                    <EyeIcon
+                      className={cn(digitizedMode === 'dim' && 'opacity-50')}
+                    />
+                  )}
                   <span className="text-xs font-medium max-sm:sr-only">
-                    Done
+                    {DIGITIZED_MODE_LABELS[digitizedMode]}
                   </span>
                 </ToolbarButton>
-              </>
-            )}
+              )}
+              {hasApproveHandler && (
+                <ToolbarButton
+                  aria-label="Approve answers"
+                  className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                  data-slot="ink-approve-button"
+                  disabled={!canEdit}
+                  onClick={handleApprove}
+                  tooltip="Approve answers"
+                >
+                  <CheckCheckIcon />
+                  <span className="text-xs font-medium max-sm:sr-only">
+                    Approve
+                  </span>
+                </ToolbarButton>
+              )}
+              {hasSendHandler && (
+                <ToolbarButton
+                  aria-label={
+                    sentFlash ? 'Ink sent to agent' : 'Send ink to agent'
+                  }
+                  className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                  data-slot="ink-send-button"
+                  data-state={sentFlash ? 'sent' : undefined}
+                  disabled={!canEdit || ownLiveCount === 0}
+                  onClick={handleSendOwn}
+                  tooltip="Send your ink to agent"
+                >
+                  {sentFlash ? <CheckIcon /> : <PlateAiIcon />}
+                  <span className="text-xs font-medium max-sm:sr-only">
+                    {sentFlash ? 'Sent' : 'Send'}
+                  </span>
+                </ToolbarButton>
+              )}
+              <ToolbarButton
+                className="size-8 rounded-full p-0"
+                onClick={() => {
+                  setFlyoutOpen(false);
+                  setCollapsed(true);
+                }}
+                tooltip="Collapse ink tools"
+              >
+                <ChevronDownIcon />
+              </ToolbarButton>
+              <ToolbarButton
+                className="h-8 gap-1 rounded-full px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
+                onClick={(event) => {
+                  const pointerType = donePointerTypeRef.current;
+
+                  donePointerTypeRef.current = '';
+                  const isTouchOrPen =
+                    pointerType === 'touch' || pointerType === 'pen';
+                  const active = document.activeElement;
+                  const focusFromDock =
+                    !isTouchOrPen &&
+                    (event.detail === 0 ||
+                      active === null ||
+                      active === document.body ||
+                      !!pill?.contains(active) ||
+                      !!editorContainerOf(editableRef.current)?.contains(
+                        active
+                      ));
+
+                  if (focusFromDock) {
+                    pendingExitFocusRef.current = true;
+                  }
+                  editor.plugin(InkPlugin).api.setTool(null);
+                }}
+                onPointerDown={(event) => {
+                  donePointerTypeRef.current = event.pointerType;
+                }}
+                tooltip="Done"
+              >
+                <CheckIcon />
+                <span className="text-xs font-medium max-sm:sr-only">Done</span>
+              </ToolbarButton>
+            </div>
           </Toolbar>
         )}
 
