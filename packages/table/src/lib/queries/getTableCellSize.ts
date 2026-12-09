@@ -1,4 +1,5 @@
 import type {
+  Path,
   SlateEditor,
   TTableCellElement,
   TTableElement,
@@ -21,18 +22,24 @@ export const getTableCellSize = (
     cellIndices,
     colSizes,
     element,
+    path: pathOption,
     rowSize,
   }: {
     element: TTableCellElement;
     cellIndices?: CellIndices;
     colSizes?: number[];
+    /**
+     * Path of `element`; it must be the path of this cell. Skips the lookup of
+     * `element` in the document.
+     */
+    path?: Path;
     rowSize?: number;
   }
 ) => {
   const { api } = getEditorPlugin<TableConfig>(editor, {
     key: KEYS.table,
   });
-  const path = editor.api.findPath(element)!;
+  const path = pathOption ?? editor.api.findPath(element)!;
 
   if (!rowSize) {
     const [rowElement] = editor.api.parent<TTableRowElement>(path) ?? [];

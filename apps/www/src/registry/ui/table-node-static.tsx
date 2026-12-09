@@ -47,11 +47,11 @@ export function TableCellElementStatic({
 }: SlateElementProps<TTableCellElement> & {
   isHeader?: boolean;
 }) {
-  const { editor, element } = props;
+  const { editor, element, path } = props;
   const { api } = editor.getPlugin(BaseTablePlugin);
 
-  const { minHeight, width } = api.table.getCellSize({ element });
-  const borders = api.table.getCellBorders({ element });
+  const { minHeight, width } = api.table.getCellSize({ element, path });
+  const borders = api.table.getCellBorders({ element, path });
 
   return (
     <SlateElement

@@ -1,4 +1,5 @@
 import type {
+  Path,
   SlateEditor,
   TTableCellBorder,
   TTableCellElement,
@@ -27,13 +28,19 @@ export const getTableCellBorders = (
       size: 1,
     },
     element,
+    path,
   }: {
     element: TTableCellElement;
     cellIndices?: CellIndices;
     defaultBorder?: TTableCellBorder;
+    /**
+     * Path of `element`; it must be the path of this cell. Skips the lookup of
+     * `element` in the document.
+     */
+    path?: Path;
   }
 ): BorderStylesDefault => {
-  const cellPath = editor.api.findPath(element)!;
+  const cellPath = path ?? editor.api.findPath(element)!;
   const [rowNode, rowPath] =
     editor.api.parent<TTableRowElement>(cellPath) ?? [];
   if (!rowNode || !rowPath) {

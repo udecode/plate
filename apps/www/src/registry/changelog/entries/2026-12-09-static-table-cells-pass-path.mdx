@@ -1,0 +1,12 @@
+---
+id: 2026-12-09-static-table-cells-pass-path
+date: 2026-12-09
+status: draft
+kind: fix
+summary: "Render large static tables in linear time"
+change: {"type":"source","date":"2026-12-09","commits":[]}
+release: {"status":"unresolved"}
+diagnostics: []
+---
+<!-- entry: {"id":"2026-12-09-table-render-large-tables-linear-b331af56","kind":"fix","migrationNotes":[]} -->
+- **`table-node`**: Pass the cell `path` to `getCellSize` and `getCellBorders` in `TableCellElementStatic`, so a static table no longer searches the document once per cell.

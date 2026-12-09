@@ -12,6 +12,15 @@
       "2025-11-20-biome-ultracite",
       "2025-10-17-fix-react-decouple"
     ],
+    "table-node": [
+      "2026-12-09-static-table-cells-pass-path",
+      "2026-09-06-editor-content-and-service-defaults",
+      "2026-07-09-table-toolbar-single-cell-selection",
+      "2026-03-22-table-improve-selection-bug-fixed-insert-issue",
+      "2026-01-20-add-docx-file-import-word-export-support",
+      "2025-11-20-biome-ultracite",
+      "2025-10-17-fix-react-decouple"
+    ],
     "plugin-rules-demo": ["2026-10-09-fix-empty-demo-elements"],
     "code-block-demo": ["2026-10-09-fix-empty-demo-elements"],
     "block-discussion": [
@@ -57,14 +66,6 @@
     "column-node": [
       "2026-09-06-editor-content-and-service-defaults",
       "2026-06-10-attach-column-drop-target-ref",
-      "2026-01-20-add-docx-file-import-word-export-support",
-      "2025-11-20-biome-ultracite",
-      "2025-10-17-fix-react-decouple"
-    ],
-    "table-node": [
-      "2026-09-06-editor-content-and-service-defaults",
-      "2026-07-09-table-toolbar-single-cell-selection",
-      "2026-03-22-table-improve-selection-bug-fixed-insert-issue",
       "2026-01-20-add-docx-file-import-word-export-support",
       "2025-11-20-biome-ultracite",
       "2025-10-17-fix-react-decouple"

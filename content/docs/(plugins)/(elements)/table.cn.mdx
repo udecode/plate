@@ -274,6 +274,9 @@ const editor = createPlateEditor({
 <APIItem name="element" type="TTableCellElement">
 要获取边框样式的表格单元格元素
 </APIItem>
+<APIItem name="path" type="Path" optional>
+`element` 的路径。必须是该单元格自身的路径，不会进行校验。提供后不再在文档中查找该单元格；在没有 DOM 的情况下（静态渲染）这种查找很慢
+</APIItem>
 <APIItem name="defaultBorder" type="Required<TTableCellElementBorder>" optional>
 当单元格边框未定义时使用的默认边框样式
 <APISubList>
@@ -343,6 +346,9 @@ const editor = createPlateEditor({
 </APIItem>
 <APIItem name="colSizes" type="number[]" optional>
 列宽数组。若未提供，将使用表格的覆盖列宽设置
+</APIItem>
+<APIItem name="path" type="Path" optional>
+`element` 的路径。必须是该单元格自身的路径，不会进行校验。提供后不再在文档中查找该单元格；在没有 DOM 的情况下（静态渲染）这种查找很慢
 </APIItem>
 </APIOptions>
 
