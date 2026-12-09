@@ -5,7 +5,7 @@
 // passes `--allow-ignored`, because a docs-only commit has nothing to lint and
 // must still land.
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -14,9 +14,22 @@ import {
   ensureStandaloneLockfiles,
   standaloneLockfileDirs,
 } from './check-steps.mjs';
-import { isProse } from './check.mjs';
+import { isProse } from './check/affected.mjs';
+import {
+  isSplit,
+  newPrivateFiles,
+  privateGit,
+  privatePaths,
+} from './private-files.mjs';
 
 const CODE_FILE_RE = /\.[cm]?[jt]sx?$/u;
+const PRIVATE_APPS = new Set([
+  'private-apps/space',
+  'private-apps/paper',
+  'private-apps/agent',
+]);
+const PRIVATE_APP_SKIP_SEGMENT_RE =
+  /(?:^|\/)(?:node_modules|\.next|\.open-next|dist|\.wrangler)(?:\/|$)/u;
 const COMMENT_SLOP_RE =
   /^\s*\/\/\s*(?:(?:workaround|hack|temporary)\b|fix\s+for\s+#\d+|={5,}|-{5,})/iu;
 
@@ -62,45 +75,235 @@ export function findCommentSlopInDiff(diffText) {
   return findings;
 }
 
+function checkAddedCommentSlopInRepo(
+  repoRoot,
+  runGit,
+  codePaths,
+  untrackedPaths
+) {
+  if (codePaths.length === 0) return [];
+
+  const mergeBase = runGit(['merge-base', 'HEAD', 'origin/next']);
+  const baseRef =
+    mergeBase.status === 0 && mergeBase.stdout.trim()
+      ? mergeBase.stdout.trim()
+      : 'HEAD';
+
+  const diff = runGit([
+    'diff',
+    '--unified=0',
+    '--no-color',
+    baseRef,
+    '--',
+    ...codePaths,
+  ]);
+  const findings = diff.status === 0 ? findCommentSlopInDiff(diff.stdout) : [];
+
+  for (const relPath of untrackedPaths) {
+    if (!CODE_FILE_RE.test(relPath)) continue;
+    const content = readFileSync(join(repoRoot, relPath), 'utf-8');
+    findings.push(...findCommentSlopInText(relPath, content));
+  }
+
+  return findings;
+}
+
 function checkAddedCommentSlop(repoRoot, filePaths) {
   const codePaths = filePaths
     .map((filePath) => relative(repoRoot, resolve(repoRoot, filePath)))
     .filter((relPath) => CODE_FILE_RE.test(relPath));
   if (codePaths.length === 0) return [];
 
-  const mergeBase = spawnSync('git', ['merge-base', 'HEAD', 'origin/next'], {
-    cwd: repoRoot,
-    encoding: 'utf-8',
-  });
-  const baseRef =
-    mergeBase.status === 0 && mergeBase.stdout.trim()
-      ? mergeBase.stdout.trim()
-      : 'HEAD';
+  const split = isSplit(repoRoot);
+  const hidden = split ? privatePaths(repoRoot, codePaths) : new Set();
+  const publicCodePaths = codePaths.filter((relPath) => !hidden.has(relPath));
+  const privateCodePaths = codePaths.filter((relPath) => hidden.has(relPath));
 
-  const diff = spawnSync(
-    'git',
-    ['diff', '--unified=0', '--no-color', baseRef, '--', ...codePaths],
-    { cwd: repoRoot, encoding: 'utf-8' }
-  );
-  const findings = diff.status === 0 ? findCommentSlopInDiff(diff.stdout) : [];
-
-  const untracked = spawnSync(
-    'git',
-    ['ls-files', '--others', '--exclude-standard', '--', ...codePaths],
-    { cwd: repoRoot, encoding: 'utf-8' }
-  );
-  if (untracked.status === 0) {
-    for (const relPath of untracked.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)) {
-      if (!CODE_FILE_RE.test(relPath)) continue;
-      const content = readFileSync(join(repoRoot, relPath), 'utf-8');
-      findings.push(...findCommentSlopInText(relPath, content));
-    }
+  const findings = [];
+  if (publicCodePaths.length > 0) {
+    const runPublicGit = (args) =>
+      spawnSync('git', args, { cwd: repoRoot, encoding: 'utf-8' });
+    const untracked = runPublicGit([
+      'ls-files',
+      '--others',
+      '--exclude-standard',
+      '--',
+      ...publicCodePaths,
+    ]);
+    const untrackedPaths =
+      untracked.status === 0
+        ? untracked.stdout
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+        : [];
+    findings.push(
+      ...checkAddedCommentSlopInRepo(
+        repoRoot,
+        runPublicGit,
+        publicCodePaths,
+        untrackedPaths
+      )
+    );
+  }
+  if (privateCodePaths.length > 0) {
+    const runPrivateGit = (args) => privateGit(repoRoot, args);
+    const untrackedPaths = newPrivateFiles(repoRoot, privateCodePaths);
+    findings.push(
+      ...checkAddedCommentSlopInRepo(
+        repoRoot,
+        runPrivateGit,
+        privateCodePaths,
+        untrackedPaths
+      )
+    );
   }
 
   return findings;
+}
+
+function runTool(args, { binPath, cwd, quiet = false }) {
+  const result = spawnSync(args[0], args.slice(1), {
+    cwd,
+    encoding: 'utf-8',
+    // ultracite starts oxlint and oxfmt by name, as under `pnpm exec`.
+    env: { ...process.env, PATH: binPath },
+  });
+  const output = `${result.stdout}${result.stderr}`
+    .split('\n')
+    .filter(
+      (line) =>
+        !/MODULE_TYPELESS_PACKAGE_JSON|Reparsing as ES module|To eliminate this warning|--trace-warnings/u.test(
+          line
+        )
+    )
+    .join('\n')
+    .trim();
+  if (!quiet && output) console.info(output);
+  return { output, status: result.status };
+}
+
+function partitionPaths(root, paths) {
+  const rootFiles = [];
+  const privateAppGroups = new Map();
+  const slopTargets = [];
+
+  for (const filePath of paths) {
+    // A symlink's tracked content is its target path, so lint skips it like an
+    // ignored path; a link into an ignored directory dangles in a worktree.
+    if (lstatSync(filePath).isSymbolicLink()) continue;
+
+    const relPath = relative(root, resolve(root, filePath));
+    if (PRIVATE_APPS.has(relPath)) {
+      const group = privateAppGroups.get(relPath) ?? [];
+      group.push('.');
+      privateAppGroups.set(relPath, group);
+      continue;
+    }
+
+    if (relPath.startsWith('private-apps/')) {
+      const segments = relPath.split('/');
+      const appDir = `${segments[0]}/${segments[1]}`;
+      const appRelPath = segments.slice(2).join('/');
+      if (PRIVATE_APP_SKIP_SEGMENT_RE.test(appRelPath)) continue;
+      slopTargets.push(relPath);
+      if (PRIVATE_APPS.has(appDir) && appRelPath) {
+        const group = privateAppGroups.get(appDir) ?? [];
+        group.push(appRelPath);
+        privateAppGroups.set(appDir, group);
+      }
+      continue;
+    }
+
+    rootFiles.push(filePath);
+    slopTargets.push(relPath);
+  }
+
+  return { privateAppGroups, rootFiles, slopTargets };
+}
+
+function runPrivateAppLint(root, rootBin, appDir, appRelFiles) {
+  const appRoot = join(root, appDir);
+  const appBin = join(appRoot, 'node_modules', '.bin');
+  const binPath = existsSync(appBin)
+    ? `${appBin}${delimiter}${rootBin}${delimiter}${process.env.PATH ?? ''}`
+    : `${rootBin}${delimiter}${process.env.PATH ?? ''}`;
+  const runInApp = (args, options = {}) =>
+    runTool(args, { binPath, cwd: appRoot, ...options });
+
+  const lintTargets = appRelFiles.filter((relPath) => {
+    const stat = lstatSync(join(appRoot, relPath), { throwIfNoEntry: false });
+    return stat?.isDirectory() || CODE_FILE_RE.test(relPath);
+  });
+
+  let lintCount = 0;
+  let lintStatus = 0;
+  if (lintTargets.length > 0) {
+    const lint = runInApp([
+      'oxlint',
+      '--fix',
+      '--no-error-on-unmatched-pattern',
+      '--format=default',
+      ...lintTargets,
+    ]);
+    const count = lint.output.match(/on (\d+) files? with/u)?.[1];
+    if (count === undefined) {
+      console.error(
+        `oxlint in ${appDir} did not report how many files it read, so lint did not run.`
+      );
+      process.exit(2);
+    }
+    lintCount = Number(count);
+    lintStatus = lint.status;
+  }
+
+  let fmt = runInApp(
+    ['oxfmt', '--check', '--no-error-on-unmatched-pattern', ...appRelFiles],
+    { quiet: true }
+  );
+  if (fmt.status !== 0) {
+    runInApp(
+      ['oxfmt', '--write', '--no-error-on-unmatched-pattern', ...appRelFiles],
+      { quiet: true }
+    );
+    fmt = runInApp([
+      'oxfmt',
+      '--check',
+      '--no-error-on-unmatched-pattern',
+      ...appRelFiles,
+    ]);
+    if (fmt.status === 0 && lintTargets.length > 0 && lintStatus === 0) {
+      const recheck = runInApp(
+        [
+          'oxlint',
+          '--no-error-on-unmatched-pattern',
+          '--format=default',
+          ...lintTargets,
+        ],
+        { quiet: true }
+      );
+      if (recheck.status !== 0 && recheck.output) {
+        console.info(recheck.output);
+      }
+      lintStatus = recheck.status;
+    }
+  } else if (fmt.output) {
+    console.info(fmt.output);
+  }
+
+  const fmtCountMatch = fmt.output.match(/on (\d+) files? using/u)?.[1];
+  if (fmt.status === 0 && fmtCountMatch === undefined) {
+    console.error(
+      `oxfmt in ${appDir} did not report how many files it read, so format check did not run.`
+    );
+    process.exit(2);
+  }
+  const fmtCount = fmtCountMatch === undefined ? 0 : Number(fmtCountMatch);
+
+  return {
+    clean: lintStatus === 0 && fmt.status === 0,
+    linted: Math.max(lintCount, fmtCount),
+  };
 }
 
 function main() {
@@ -122,13 +325,9 @@ function main() {
     console.error(`No such file: ${missing.join(', ')}`);
     process.exit(2);
   }
-  // A symlink's tracked content is its target path, so lint skips it like an
-  // ignored path; a link into an ignored directory dangles in a worktree.
-  // private-apps/* run their own isolated linters via private-space/private-paper.
-  const files = paths.filter(
-    (path) =>
-      !lstatSync(path).isSymbolicLink() &&
-      !relative(root, resolve(path)).startsWith('private-apps/')
+  const { privateAppGroups, rootFiles, slopTargets } = partitionPaths(
+    root,
+    paths
   );
 
   // Type-aware rules read every file a linted file imports, so a pass covers
@@ -152,7 +351,7 @@ function main() {
     console.info(`Lint ${cover.label}, so it did not run again.`);
     process.exit(0);
   }
-  if (files.length > 0) {
+  if (rootFiles.length > 0) {
     const neededStandalone = standaloneLockfileDirs(root).filter((dir) => {
       const rel = relative(root, dir);
       return own.some((path) => path === rel || path.startsWith(`${rel}/`));
@@ -175,43 +374,26 @@ function main() {
   cache.begin(scope.name);
   const started = Date.now();
 
-  const run = (args) => {
-    const result = spawnSync(args[0], args.slice(1), {
-      encoding: 'utf-8',
-      // ultracite starts oxlint and oxfmt by name, as under `pnpm exec`.
-      env: { ...process.env, PATH: `${BIN}${delimiter}${process.env.PATH}` },
-    });
-    const output = `${result.stdout}${result.stderr}`
-      .split('\n')
-      .filter(
-        (line) =>
-          !/MODULE_TYPELESS_PACKAGE_JSON|Reparsing as ES module|To eliminate this warning|--trace-warnings/u.test(
-            line
-          )
-      )
-      .join('\n')
-      .trim();
-    if (output) console.info(output);
-    return { output, status: result.status };
-  };
+  const rootBinPath = `${BIN}${delimiter}${process.env.PATH ?? ''}`;
+  const run = (args) => runTool(args, { binPath: rootBinPath, cwd: root });
 
   let linted = 0;
   let clean = true;
-  if (files.length > 0) {
-    run(['ultracite', 'fix', ...files]);
-    run(['oxfmt', ...files]);
+  if (rootFiles.length > 0) {
+    run(['ultracite', 'fix', ...rootFiles]);
+    run(['oxfmt', ...rootFiles]);
     const check = run([
       'oxfmt',
       '--check',
       '--no-error-on-unmatched-pattern',
-      ...files,
+      ...rootFiles,
     ]);
     const typed = run([
       'oxlint',
       '--type-aware',
       '--report-unused-disable-directives-severity=error',
       '--format=default',
-      ...files,
+      ...rootFiles,
     ]);
     const count = typed.output.match(/on (\d+) files? with/u)?.[1];
     if (count === undefined) {
@@ -220,19 +402,29 @@ function main() {
       );
       process.exit(2);
     }
-    linted = Number(count);
-    const slopFindings = checkAddedCommentSlop(root, files);
-    if (slopFindings.length > 0) {
-      console.error('Added comment slop found:');
-      for (const finding of slopFindings) {
-        console.error(`  ${finding.file}:${finding.line}: ${finding.text}`);
-      }
+    const rootLinted = Number(count);
+    linted += rootLinted;
+    if (check.status !== 0 || (rootLinted > 0 && typed.status !== 0)) {
+      clean = false;
     }
-    clean =
-      check.status === 0 && typed.status === 0 && slopFindings.length === 0;
   }
 
-  if (linted > 0 && !clean) process.exit(1);
+  for (const [appDir, appRelFiles] of privateAppGroups) {
+    const result = runPrivateAppLint(root, BIN, appDir, appRelFiles);
+    linted += result.linted;
+    if (!result.clean) clean = false;
+  }
+
+  const slopFindings = checkAddedCommentSlop(root, slopTargets);
+  if (slopFindings.length > 0) {
+    console.error('Added comment slop found:');
+    for (const finding of slopFindings) {
+      console.error(`  ${finding.file}:${finding.line}: ${finding.text}`);
+    }
+    clean = false;
+  }
+
+  if (!clean) process.exit(1);
   if (linted === 0 && !allowIgnored) {
     console.error(
       `Lint ignores all ${paths.length} paths, so none of them is lint-clean.`
