@@ -36,6 +36,11 @@ import {
 } from '..';
 import { getViewPresentation, type RootKey } from '../../facade';
 import {
+  resolveContributedFootnotesRenderer,
+  resolveContributedPaginationFlow,
+  setPagedFootnoteHostActive,
+} from '../../internal/plugin/pagedFootnotes.internal';
+import {
   definePlugin,
   useEditableRef,
   useEditor,
@@ -305,6 +310,11 @@ const registerPrimaryEditableRef = (
 
 const PaginationContentNestingContext = createContext(false);
 
+/** Return whether this component is already mounted inside an active `PaginationContent` surface. */
+export function useIsInsidePagination(): boolean {
+  return useContext(PaginationContentNestingContext);
+}
+
 /**
  * `slots.wrapContent` component for `PaginationPlugin`. Wraps matched top-level
  * `<EditorContent />` roots (default `'main'`) in a zero-remount
@@ -357,13 +367,42 @@ export function PaginationContent({
     return registerPrimaryEditableRef(presentation, editableRef);
   }, [editableRef, isPaginatedRoot, presentation]);
 
+  const enabled = enabledOverride ?? viewEnabled ?? defaultEnabled;
+
+  useLayoutEffect(() => {
+    if (!isPaginatedRoot) return undefined;
+
+    setPagedFootnoteHostActive(editor, enabled);
+
+    return () => {
+      setPagedFootnoteHostActive(editor, false);
+    };
+  }, [editor, enabled, isPaginatedRoot]);
+
   if (!isPaginatedRoot) {
     return <>{children}</>;
   }
 
-  const enabled = enabledOverride ?? viewEnabled ?? defaultEnabled;
   const pageGap = viewPageGap ?? defaultPageGap;
   const effectivePage = pageOverride ?? persistedPage ?? defaultPage;
+  const effectiveFlow = flow ?? resolveContributedPaginationFlow(editor);
+  const contributedFootnotesRenderer =
+    renderFootnotes === undefined
+      ? resolveContributedFootnotesRenderer(editor)
+      : undefined;
+  const effectiveRenderFootnotes =
+    renderFootnotes ??
+    (contributedFootnotesRenderer
+      ? (props: PaginationRenderFootnotesProps) =>
+          contributedFootnotesRenderer({
+            footnotes: props.footnotes,
+            pageCount: props.pageCount,
+            pageIndex: props.page.index,
+            rect: props.rect,
+            sectionIndex: props.sectionIndex,
+            sectionPageIndex: props.sectionPageIndex,
+          }) as React.ReactNode
+      : undefined);
 
   const surface = (
     <PaginationSurface
@@ -371,12 +410,12 @@ export function PaginationContent({
       className={className}
       editableRef={editableRef}
       enabled={enabled}
-      flow={flow}
+      flow={effectiveFlow}
       page={effectivePage}
       pageGap={pageGap}
       renderFloat={renderFloat}
       renderFooter={renderFooter}
-      renderFootnotes={renderFootnotes}
+      renderFootnotes={effectiveRenderFootnotes}
       renderHeader={renderHeader}
       renderPage={renderPage}
       style={style}

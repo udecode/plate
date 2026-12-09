@@ -153,6 +153,7 @@ const standardReactPeerDependencies = {
   table: ['react'],
   details: ['react'],
   dnd: ['react'],
+  footnote: ['react'],
 };
 
 const rootReactFeatures = [

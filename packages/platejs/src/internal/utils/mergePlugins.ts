@@ -523,7 +523,10 @@ const mergePluginLayer = (
     const objValue = result[key];
 
     if (Array.isArray(srcValue)) {
-      result[key] = srcValue;
+      result[key] =
+        topLevel && key === 'contributions' && Array.isArray(objValue)
+          ? [...objValue, ...srcValue]
+          : srcValue;
       continue;
     }
     if (topLevel && key === 'schema') {

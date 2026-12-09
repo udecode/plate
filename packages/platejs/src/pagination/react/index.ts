@@ -62,6 +62,7 @@ export {
   PaginationPlugin,
   type PaginationState,
   type PaginationViewState,
+  useIsInsidePagination,
   useLayoutIntrospector,
   usePageLayout,
   usePageOfBlock,

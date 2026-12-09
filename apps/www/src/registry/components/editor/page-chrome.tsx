@@ -47,6 +47,7 @@ import {
   type PaginationRenderPageProps,
   PaginationContent,
   PaginationPlugin,
+  useIsInsidePagination,
   usePageLayout,
 } from 'platejs/pagination/react';
 import {
@@ -1024,10 +1025,11 @@ export function PageChromeContent({
   pageSurfaceProps,
   ...rest
 }: PageChromeContentProps) {
+  const insidePagination = useIsInsidePagination();
   const currentRoot = useEditorSelector((e) => e.read.view.root() ?? 'main');
   const isMatched = matchRoot ? matchRoot(currentRoot) : currentRoot === 'main';
 
-  if (!isMatched) {
+  if (insidePagination || !isMatched) {
     return <>{children}</>;
   }
 

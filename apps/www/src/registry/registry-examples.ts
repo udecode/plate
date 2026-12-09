@@ -705,10 +705,14 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'A cloud services agreement with an editable confidential header, page-numbered footer, auto-numbered figure and table captions, live cross-references, a list of figures and tables, a landscape appendix with legal line numbers, and a watermark.',
+      'A cloud services agreement with an editable confidential header, page-numbered footer, page-bottom footnotes, auto-numbered figure and table captions, live cross-references, a list of figures and tables, a landscape appendix with legal line numbers, and a watermark.',
     files: [
       {
         path: 'examples/page-chrome-demo.tsx',
+        type: 'registry:example',
+      },
+      {
+        path: 'examples/values/page-chrome-value.ts',
         type: 'registry:example',
       },
     ],

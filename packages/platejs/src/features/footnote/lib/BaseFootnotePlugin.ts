@@ -7,11 +7,13 @@ import {
   PointApi,
   RangeApi,
   defineIndex,
+  defineLens,
   definePlugin,
   editorReads,
   property,
   type Descendant,
   type Editor,
+  type EditorLens,
   type Element,
   type ElementOf,
   type NodeEntry,
@@ -37,6 +39,7 @@ import {
   getMarkdownParagraphType,
   groupMarkdownInlineRuns,
 } from '../../../internal/plugin/markdownParagraph';
+import { paginationFlowSource } from '../../../internal/plugin/pagedFootnotes.internal';
 import {
   type StaticReuseKeyReader,
   withStaticReuseKey,
@@ -209,6 +212,193 @@ const footnoteContentIndex = defineIndex('footnote.content', {
     );
   },
 });
+
+/** Model-only footnote citation emitted by `footnotePageFlowIndex` for pagination flow budgets. */
+export type FootnotePageFlowCitation = Readonly<{
+  definitionKey: string;
+  id: string;
+}>;
+
+/** Model-only per-block footnote flow hint emitted by `footnotePageFlowIndex`. */
+export type FootnotePageFlowBlockHint = Readonly<{
+  footnotes: readonly FootnotePageFlowCitation[];
+}>;
+
+/** Snapshot produced by `footnotePageFlowIndex`, structurally compatible with `PageFlowSnapshot`. */
+export type FootnotePageFlowSnapshot = Readonly<{
+  blocks: ReadonlyMap<string, FootnotePageFlowBlockHint>;
+  footnoteDefinitionKeys: ReadonlySet<string>;
+}>;
+
+const EMPTY_FOOTNOTE_PAGE_FLOW: FootnotePageFlowSnapshot = Object.freeze({
+  blocks: new Map<string, FootnotePageFlowBlockHint>(),
+  footnoteDefinitionKeys: new Set<string>(),
+});
+
+const sameFootnotePageFlow = (
+  prev: FootnotePageFlowSnapshot,
+  next: FootnotePageFlowSnapshot
+): boolean => {
+  if (prev === next) return true;
+  if (prev.footnoteDefinitionKeys.size !== next.footnoteDefinitionKeys.size) {
+    return false;
+  }
+  for (const key of prev.footnoteDefinitionKeys) {
+    if (!next.footnoteDefinitionKeys.has(key)) return false;
+  }
+  if (prev.blocks.size !== next.blocks.size) return false;
+  for (const [blockKey, prevHint] of prev.blocks) {
+    const nextHint = next.blocks.get(blockKey);
+
+    if (!nextHint || prevHint.footnotes.length !== nextHint.footnotes.length) {
+      return false;
+    }
+    for (let i = 0; i < prevHint.footnotes.length; i += 1) {
+      if (
+        prevHint.footnotes[i].definitionKey !==
+        nextHint.footnotes[i].definitionKey
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+};
+
+/**
+ * Reactive flow index projecting top-level footnote citations and canonical
+ * root `footnoteDefinition` keys into pagination's `PageFlowSource` contract
+ * without mutating stored document nodes.
+ */
+export const footnotePageFlowIndex = defineIndex<FootnotePageFlowSnapshot>(
+  'footnote.pageFlow',
+  {
+    compute: (ctx): FootnotePageFlowSnapshot => {
+      const referenceType = ctx.schema.elementType(PLUGINS.footnote);
+      const definitionType = ctx.schema.elementType(PLUGINS.footnoteDefinition);
+
+      if (!referenceType || !definitionType) return EMPTY_FOOTNOTE_PAGE_FLOW;
+
+      const registry = ctx.index(footnoteContentIndex);
+
+      if (registry.definitions.length === 0) return EMPTY_FOOTNOTE_PAGE_FLOW;
+
+      const children = ctx.nodes.children();
+      const canonicalDefKeyByRef = new Map<string, string>();
+      const footnoteDefinitionKeys = new Set<string>();
+
+      for (const [ref, entries] of registry.definitionsByRef) {
+        const canonical = entries[0];
+
+        if (!canonical || canonical[1].length !== 1) continue;
+        const defKey = ctx.key(canonical[0]);
+
+        if (!defKey) continue;
+        canonicalDefKeyByRef.set(ref, defKey);
+        footnoteDefinitionKeys.add(defKey);
+      }
+
+      if (footnoteDefinitionKeys.size === 0) return EMPTY_FOOTNOTE_PAGE_FLOW;
+
+      const citationsByBlock = new Map<string, FootnotePageFlowCitation[]>();
+      const seenByBlock = new Map<string, Set<string>>();
+
+      for (const [node, path] of registry.footnotes) {
+        if (node.type !== referenceType || !node.ref) continue;
+        const defKey = canonicalDefKeyByRef.get(node.ref);
+
+        if (!defKey) continue;
+        const topIndex = path[0];
+        const topNode = topIndex !== undefined ? children[topIndex] : undefined;
+
+        if (!topNode) continue;
+        const blockKey = ctx.key(topNode);
+
+        if (!blockKey || blockKey === defKey) continue;
+
+        let seen = seenByBlock.get(blockKey);
+
+        if (!seen) {
+          seen = new Set<string>();
+          seenByBlock.set(blockKey, seen);
+        }
+        if (seen.has(defKey)) continue;
+        seen.add(defKey);
+
+        let list = citationsByBlock.get(blockKey);
+
+        if (!list) {
+          list = [];
+          citationsByBlock.set(blockKey, list);
+        }
+        list.push(Object.freeze({ definitionKey: defKey, id: defKey }));
+      }
+
+      const blocks = new Map<string, FootnotePageFlowBlockHint>();
+
+      for (const [blockKey, list] of citationsByBlock) {
+        blocks.set(blockKey, Object.freeze({ footnotes: Object.freeze(list) }));
+      }
+
+      return Object.freeze({ blocks, footnoteDefinitionKeys });
+    },
+    equals: sameFootnotePageFlow,
+  }
+);
+
+/**
+ * Create a writable bidirectional `EditorLens` selecting the canonical
+ * root `footnoteDefinition` blocks matching `refs` for one paginated page's
+ * page-bottom footnote band without changing the stored document schema.
+ */
+export function createPageFootnotesLens(
+  refs: readonly string[],
+  options?: Readonly<{
+    name?: string;
+    readOnly?: boolean;
+    root?: string;
+  }>
+): EditorLens {
+  const refSet = new Set(refs);
+  const targetRoot = options?.root ?? MAIN_ROOT_KEY;
+
+  return defineLens({
+    blocks: {
+      select: (children, ctx) => {
+        if (refSet.size === 0 || ctx.root !== targetRoot) return [];
+        const definitionType = ctx.schema.elementType(
+          PLUGINS.footnoteDefinition
+        );
+
+        if (!definitionType) return [];
+
+        const seen = new Set<string>();
+        const indices: number[] = [];
+
+        for (let i = 0; i < children.length; i += 1) {
+          const child = children[i];
+
+          if (
+            !ElementApi.isElement(child) ||
+            child.type !== definitionType ||
+            typeof child.ref !== 'string' ||
+            !refSet.has(child.ref) ||
+            seen.has(child.ref)
+          ) {
+            continue;
+          }
+          seen.add(child.ref);
+          indices.push(i);
+        }
+
+        return indices;
+      },
+    },
+    name: options?.name ?? `footnote:page:${[...refSet].join(',')}`,
+    ...(options?.readOnly ? { readOnly: true } : {}),
+  });
+}
 
 const getFootnoteIndex = (
   children: readonly Descendant[],
@@ -915,6 +1105,7 @@ export const BaseFootnotePlugin = withStaticReuseKey(
     },
   }).extend(({ editor, plugin, schema: { type } }) => ({
     contributions: [
+      paginationFlowSource.of(footnotePageFlowIndex),
       endMatterPartition.of(({ endMatter, groups }) => {
         const definitionType = editor.plugin(BaseFootnoteDefinitionPlugin)
           .schema.type;

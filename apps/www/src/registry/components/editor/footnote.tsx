@@ -6,6 +6,10 @@ import { NodeApi, type Element, type Path } from 'platejs';
 import {
   FootnotePlugin,
   FootnoteDefinitionPlugin,
+  PagedFootnotesBand,
+  type PagedFootnotesBandProps,
+  resolveFootnoteTargetDOMNode,
+  useFootnoteHostEditor,
 } from 'platejs/footnote/react';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
@@ -94,8 +98,7 @@ const focusFootnoteControl = (editor: Editor, path?: Path) => {
   const key = path && editor.key(path);
 
   if (key) {
-    editor.api.dom
-      .resolveDOMNode(key)
+    resolveFootnoteTargetDOMNode(editor, key)
       ?.querySelector<HTMLButtonElement>('button')
       ?.focus({ preventScroll: true });
   }
@@ -395,8 +398,10 @@ export function FootnoteDefinitionElement(
   const { element } = props;
   const path = usePath();
   const editor = useEditor();
+  const hostEditor = useFootnoteHostEditor();
   const readOnly = useEditorReadOnly();
-  const footnote = editor.plugin(FootnotePlugin);
+  const isProjected = hostEditor !== editor;
+  const footnote = hostEditor.plugin(FootnotePlugin);
   const ref = element.ref ?? '';
   const [referencePickerOpen, setReferencePickerOpen] = React.useState(false);
   // Pointer opens keep the caret in the editor; keyboard opens and Escape
@@ -405,9 +410,12 @@ export function FootnoteDefinitionElement(
   const backlinkRef = React.useRef<HTMLButtonElement | null>(null);
   const { duplicateReplacementRef, isDuplicateDefinition, referenceCount } =
     useEditorSelector<FootnoteDefinitionState>(
+      hostEditor,
       () => {
         const isDuplicate =
-          !!path && footnote.read.isDuplicateDefinition({ path });
+          !isProjected &&
+          !!path &&
+          footnote.read.isDuplicateDefinition({ path });
 
         return {
           duplicateReplacementRef: isDuplicate
@@ -431,11 +439,13 @@ export function FootnoteDefinitionElement(
     }
   }
   const renumberLocked = useEditorSelector(
+    hostEditor,
     (current) =>
       isDuplicateDefinition && !readOnly && isPathLocked(current, path),
     { dependsOn: ['document', 'state'] }
   );
-  const referenceItems = useEditorSelector<readonly ReferenceItem[]>(
+  const referenceItems: readonly ReferenceItem[] = useEditorSelector(
+    hostEditor,
     (current) =>
       referencePickerOpen && !isDuplicateDefinition && ref
         ? footnote.read.references({ ref }).map((entry, index) => ({
@@ -448,7 +458,7 @@ export function FootnoteDefinitionElement(
   const focusReference = (index = 0) => {
     if (footnote.api.focusReference({ ref, index }) && readOnly) {
       focusFootnoteControl(
-        editor,
+        hostEditor,
         footnote.read.references({ ref })[index]?.[1]
       );
     }
@@ -459,6 +469,7 @@ export function FootnoteDefinitionElement(
       {...props}
       className={cn(
         'mt-1.5 flex items-start gap-1.5 data-[nav-target=true]:rounded-md data-[nav-target=true]:bg-highlight/30',
+        'in-data-[slot=page-footnotes]:mt-0 in-data-[slot=page-footnotes]:text-xs in-data-[slot=page-footnotes]:leading-5 in-data-[slot=page-footnotes]:[&_p]:py-0.5 in-data-[slot=page-footnotes]:[&+.editor-footnoteDefinition]:mt-1',
         isDuplicateDefinition &&
           'rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-2'
       )}
@@ -774,6 +785,20 @@ function FootnoteComboboxContent() {
         ))}
       </InlineComboboxGroup>
     </InlineComboboxContent>
+  );
+}
+
+export function PageFootnotesBand(props: PagedFootnotesBandProps) {
+  return (
+    <PagedFootnotesBand
+      {...props}
+      className={cn('flex w-full flex-col', props.className)}
+      dividerClassName={cn(
+        'mt-[5px] mb-1.5 w-1/3 max-w-40 border-t border-border/80',
+        props.dividerClassName
+      )}
+      editorClassName={cn('outline-none', props.editorClassName)}
+    />
   );
 }
 

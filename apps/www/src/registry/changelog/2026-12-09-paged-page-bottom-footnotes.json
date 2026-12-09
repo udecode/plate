@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-paged-page-bottom-footnotes",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-paged-page-bottom-footnotes.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Render editable page-bottom footnotes in Paged mode",
+  "targets": [
+    {
+      "name": "footnote",
+      "files": ["apps/www/src/registry/components/editor/footnote.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome",
+      "files": ["apps/www/src/registry/components/editor/page-chrome.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "page-chrome-demo",
+      "files": [
+        "apps/www/src/registry/examples/page-chrome-demo.tsx",
+        "apps/www/src/registry/examples/values/page-chrome-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-footnote-render-editable-page-bottom-6ea15de7",
+      "kind": "new",
+      "summary": "Render editable page-bottom footnotes in Paged mode",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["footnote", "page-chrome", "page-chrome-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-paged-page-bottom-footnotes",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

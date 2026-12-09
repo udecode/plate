@@ -809,6 +809,28 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-page-line-break="true"] {
     display: none !important;
   }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] {
+    display: block !important;
+    left: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-breaks="true"] > :not([data-editor-page-footnotes]) {
+    display: none !important;
+  }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-page-footnotes] {
+    left: 0 !important;
+    width: 100% !important;
+    top: var(--editor-fn-print-top) !important;
+    height: var(--editor-fn-print-height) !important;
+  }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-placed-insertion="true"] {
+    display: none !important;
+  }
+  [data-editor-pagination-shell="true"][data-editor-has-footnotes="true"] [data-editor-paged-id] > [data-editor-page-gap]:not([data-editor-page-col]) {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
   [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead {
     display: table-header-group !important;
   }
@@ -3292,6 +3314,7 @@ export function PaginationSurface({
     footerHeight: 0,
     headerHeight: 0,
   });
+  const [isPrinting, setIsPrinting] = useState(false);
   const breaksRef = useRef<HTMLDivElement | null>(null);
   const hasChromeBands = Boolean(renderHeader || renderFooter);
   const layoutSettings = useMemo(
@@ -4029,13 +4052,15 @@ export function PaginationSurface({
       nextTableBreaks,
       seenVirtualGridHosts,
       tableMetaByIndex,
+      useFlowSolver = false,
     }: Readonly<{
       desiredTableMirrors?: Map<HTMLTableElement, DesiredTableMirrors>;
       forceColumnSpanAll: boolean;
-      items: SlicerBlockInput[];
+      items: Array<PageFlowBlock | SlicerBlockInput>;
       nextTableBreaks: Map<string, number>;
       seenVirtualGridHosts: Set<VirtualizedGridHost>;
       tableMetaByIndex: ReadonlyMap<number, MeasuredTableMeta>;
+      useFlowSolver?: boolean;
     }>) => {
       if (tableMetaByIndex.size === 0) return;
       const sortedTableIndices = Array.from(tableMetaByIndex.keys()).sort(
@@ -4074,8 +4099,14 @@ export function PaginationSurface({
           height: probeHeight,
           splittable: false,
         };
-        const probeState: PageSliceState =
-          runningState && lastSolvedEnd <= tableIndex
+        const probeState: PageSliceState = useFlowSolver
+          ? computeFlowPageBreaks(
+              slicePrefix,
+              metrics,
+              layoutSettings,
+              budgetRef.current
+            )
+          : runningState && lastSolvedEnd <= tableIndex
             ? computeIncrementalPageBreaks(
                 runningState,
                 slicePrefix,
@@ -4104,6 +4135,25 @@ export function PaginationSurface({
           ? tablePage.top
           : pageTopOffset(tablePageIndex, tableSectionMetrics);
         const pushedWhole = tableIndex > 0 && tablePageIndex > prevTablePage;
+        const getPageBodyBottom = useFlowSolver
+          ? (p: number): number => {
+              const pg = probeState.pages[p];
+
+              if (pg?.bodyRect) {
+                return pg.top + pg.bodyRect.top + pg.bodyRect.height;
+              }
+              if (pg) {
+                return pg.top + pg.contentRect.top + pg.contentRect.height;
+              }
+
+              return (
+                tablePageTop +
+                (p - tablePageIndex) * tableSectionMetrics.pageStride +
+                tableSectionMetrics.margins.top +
+                tableSectionMetrics.contentHeight
+              );
+            }
+          : undefined;
         const {
           addedHeight,
           breaks,
@@ -4115,6 +4165,7 @@ export function PaginationSurface({
             basePageTop: tablePageTop,
             blockTop: tableStartY,
             firstRowOffset: meta.firstRowOffset,
+            ...(getPageBodyBottom ? { getPageBodyBottom } : {}),
             groupStartRow: meta.groupStartRow,
             pinnedHeaderRowCount: meta.pinnedHeaderRowCount,
             rowHeights: meta.rowHeights,
@@ -5325,22 +5376,6 @@ export function PaginationSurface({
         }
       }
 
-      const nextTableBreaks = new Map<string, number>();
-      const seenVirtualGridHosts = new Set<VirtualizedGridHost>();
-      const desiredTableMirrors = new Map<
-        HTMLTableElement,
-        DesiredTableMirrors
-      >();
-
-      solveMeasuredTableBreaks({
-        desiredTableMirrors,
-        forceColumnSpanAll: false,
-        items,
-        nextTableBreaks,
-        seenVirtualGridHosts,
-        tableMetaByIndex,
-      });
-
       const flowSnap = flowSnapshotRef.current;
       const hostStore = HOST_LAYOUT_STORES.get(editable);
       const wantLineBreaks = Boolean(
@@ -5410,6 +5445,7 @@ export function PaginationSurface({
 
         if (
           wantLineBreaks &&
+          !tableMetaByIndex.has(idx) &&
           !base.splittable &&
           !base.keepLinesTogether &&
           base.height > 36
@@ -5455,6 +5491,23 @@ export function PaginationSurface({
         (flowSnap !== null && flowSnap.blocks.size > 0) ||
         wantLineBreaks ||
         hasFlowBlockExtensions(flowItems);
+
+      const nextTableBreaks = new Map<string, number>();
+      const seenVirtualGridHosts = new Set<VirtualizedGridHost>();
+      const desiredTableMirrors = new Map<
+        HTMLTableElement,
+        DesiredTableMirrors
+      >();
+
+      solveMeasuredTableBreaks({
+        desiredTableMirrors,
+        forceColumnSpanAll: false,
+        items: useFlowSolver ? flowItems : items,
+        nextTableBreaks,
+        seenVirtualGridHosts,
+        tableMetaByIndex,
+        useFlowSolver,
+      });
       const nextState: FlowPageSliceResult | PageSliceState = useFlowSolver
         ? computeFlowPageBreaks(
             flowItems,
@@ -5872,12 +5925,24 @@ export function PaginationSurface({
       schedulePass('full');
     };
     const printMedia = win?.matchMedia?.('print');
+    const onBeforePrint = () => {
+      setIsPrinting(true);
+    };
+    const onAfterPrint = () => {
+      setIsPrinting(false);
+      virtualConvergenceRef.current = 0;
+      schedulePass('full');
+    };
     const onPrintMediaChange = (event: MediaQueryListEvent) => {
+      setIsPrinting(event.matches);
       if (!event.matches) {
         virtualConvergenceRef.current = 0;
         schedulePass('full');
       }
     };
+    if (printMedia?.matches) {
+      setIsPrinting(true);
+    }
 
     updateScrollWindow();
     const scrollTarget: EventTarget | null = scroller ?? win;
@@ -5892,6 +5957,8 @@ export function PaginationSurface({
       passive: true,
     });
     win?.addEventListener('resize', onResize);
+    win?.addEventListener('beforeprint', onBeforePrint);
+    win?.addEventListener('afterprint', onAfterPrint);
     printMedia?.addEventListener?.('change', onPrintMediaChange);
     editable.addEventListener('load', onAsyncContentChange, true);
     editable.addEventListener('toggle', onAsyncContentChange, true);
@@ -6021,6 +6088,8 @@ export function PaginationSurface({
       scrollTarget?.removeEventListener('wheel', cancelPendingScrollTo);
       scrollTarget?.removeEventListener('touchstart', cancelPendingScrollTo);
       win?.removeEventListener('resize', onResize);
+      win?.removeEventListener('beforeprint', onBeforePrint);
+      win?.removeEventListener('afterprint', onAfterPrint);
       printMedia?.removeEventListener?.('change', onPrintMediaChange);
       editable.removeEventListener('load', onAsyncContentChange, true);
       editable.removeEventListener('toggle', onAsyncContentChange, true);
@@ -6405,13 +6474,31 @@ export function PaginationSurface({
   );
   const visiblePages = useMemo(
     () =>
-      visiblePageRange.endIndex < visiblePageRange.startIndex
-        ? []
-        : pages.slice(
-            visiblePageRange.startIndex,
-            visiblePageRange.endIndex + 1
-          ),
-    [pages, visiblePageRange.endIndex, visiblePageRange.startIndex]
+      isPrinting
+        ? pages
+        : visiblePageRange.endIndex < visiblePageRange.startIndex
+          ? []
+          : pages.slice(
+              visiblePageRange.startIndex,
+              visiblePageRange.endIndex + 1
+            ),
+    [isPrinting, pages, visiblePageRange.endIndex, visiblePageRange.startIndex]
+  );
+  const printPageTops = useMemo(() => {
+    const tops: number[] = new Array(pages.length);
+    let cursor = 0;
+
+    for (let i = 0; i < pages.length; i += 1) {
+      tops[i] = cursor;
+      cursor += pages[i]?.contentRect.height ?? 0;
+    }
+
+    return tops;
+  }, [pages]);
+  const hasRenderedFootnotes = Boolean(
+    enabled &&
+    renderFootnotes &&
+    pages.some((p) => p.footnotes && p.footnotes.length > 0)
   );
 
   // Measure mounted header/footer chrome bands and feed max intrinsic heights
@@ -6444,6 +6531,7 @@ export function PaginationSurface({
     <TableRowPageBreakContext value={rowBreakStore}>
       <div
         className={className}
+        data-editor-has-footnotes={hasRenderedFootnotes ? 'true' : undefined}
         data-editor-paged={enabled ? 'true' : undefined}
         data-editor-pagination-shell="true"
         style={
@@ -6602,15 +6690,19 @@ export function PaginationSurface({
                   pageItem.footnotes.length > 0 ? (
                     <div
                       data-editor-page-footnotes={pageItem.index}
-                      style={{
-                        height: pageItem.footnoteRect.height,
-                        left: pageLeft + pageItem.footnoteRect.left,
-                        overflow: 'hidden',
-                        pointerEvents: 'auto',
-                        position: 'absolute',
-                        top: pageItem.top + pageItem.footnoteRect.top,
-                        width: pageItem.footnoteRect.width,
-                      }}
+                      style={
+                        {
+                          '--editor-fn-print-height': `${pageItem.footnoteRect.height}px`,
+                          '--editor-fn-print-top': `${(printPageTops[pageItem.index] ?? 0) + (pageItem.footnoteRect.top - pageItem.contentRect.top)}px`,
+                          height: pageItem.footnoteRect.height,
+                          left: pageLeft + pageItem.footnoteRect.left,
+                          overflow: 'hidden',
+                          pointerEvents: 'auto',
+                          position: 'absolute',
+                          top: pageItem.top + pageItem.footnoteRect.top,
+                          width: pageItem.footnoteRect.width,
+                        } as React.CSSProperties
+                      }
                     >
                       {renderFootnotes({
                         footnotes: pageItem.footnotes,

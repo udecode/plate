@@ -50,7 +50,10 @@
     },
     {
       "name": "page-chrome-demo",
-      "files": ["apps/www/src/registry/examples/page-chrome-demo.tsx"],
+      "files": [
+        "apps/www/src/registry/examples/page-chrome-demo.tsx",
+        "apps/www/src/registry/examples/values/page-chrome-value.ts"
+      ],
       "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
       "diagnostics": []
     },

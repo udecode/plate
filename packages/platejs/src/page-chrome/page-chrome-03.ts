@@ -44,9 +44,62 @@ import {
   splitTableHeaderRows,
 } from './page-chrome-02';
 
+const FOOTNOTE_REF_TYPE = 'footnoteReference';
+const FOOTNOTE_DEF_TYPE = 'footnoteDefinition';
+
+const collectFootnoteDefinitions = (
+  nodes: readonly PageChromeNodeLike[]
+): Readonly<{
+  citedRefs: Set<string>;
+  definitionsByRef: Map<string, PageChromeNodeLike>;
+}> => {
+  const definitionsByRef = new Map<string, PageChromeNodeLike>();
+  const citedRefs = new Set<string>();
+
+  for (const node of nodes) {
+    if (
+      node &&
+      node.type === FOOTNOTE_DEF_TYPE &&
+      typeof node.ref === 'string' &&
+      node.ref.trim().length > 0 &&
+      !definitionsByRef.has(node.ref)
+    ) {
+      definitionsByRef.set(node.ref, node);
+    }
+  }
+
+  const walkRefs = (list: readonly PageChromeNodeLike[] | undefined) => {
+    if (!Array.isArray(list)) return;
+    for (const child of list) {
+      if (!isRecord(child)) continue;
+      if (
+        child.type === FOOTNOTE_REF_TYPE &&
+        typeof child.ref === 'string' &&
+        child.ref.trim().length > 0
+      ) {
+        citedRefs.add(child.ref);
+      }
+      if (Array.isArray(child.children)) {
+        walkRefs(child.children);
+      }
+    }
+  };
+
+  for (const node of nodes) {
+    if (!node || node.type === FOOTNOTE_DEF_TYPE) continue;
+    walkRefs(node.children);
+  }
+
+  return { citedRefs, definitionsByRef };
+};
+
 const renderInlineNodesHtml = (
   children: readonly PageChromeNodeLike[] | undefined,
-  index: PageChromeDocumentIndex
+  index: PageChromeDocumentIndex,
+  footnotes?: Readonly<{
+    definitionsByRef: ReadonlyMap<string, PageChromeNodeLike>;
+    emittedRefs: Set<string>;
+  }>
 ): string => {
   if (!Array.isArray(children)) return '';
   let out = '';
@@ -59,6 +112,26 @@ const renderInlineNodesHtml = (
       if (child.italic === true) textHtml = `<em>${textHtml}</em>`;
       if (child.underline === true) textHtml = `<u>${textHtml}</u>`;
       out += textHtml;
+      continue;
+    }
+    if (
+      footnotes &&
+      child.type === FOOTNOTE_REF_TYPE &&
+      typeof child.ref === 'string' &&
+      child.ref.trim().length > 0
+    ) {
+      const { ref } = child;
+      const safeRef = escapePageChromeHtml(ref);
+      const def = footnotes.definitionsByRef.get(ref);
+      if (def && !footnotes.emittedRefs.has(ref)) {
+        footnotes.emittedRefs.add(ref);
+        const defHtml = renderInlineNodesHtml(def.children, index);
+        out +=
+          `<sup class="page-chrome-footnote-ref"><a href="#fn-${safeRef}">${safeRef}</a></sup>` +
+          `<span class="page-chrome-footnote-body" id="fn-${safeRef}" data-footnote-ref="${safeRef}">${defHtml}</span>`;
+      } else {
+        out += `<sup class="page-chrome-footnote-ref"><a href="#fn-${safeRef}">${safeRef}</a></sup>`;
+      }
       continue;
     }
     if (child.type === PAGE_CHROME_CROSS_REF_TYPE) {
@@ -79,7 +152,8 @@ const renderInlineNodesHtml = (
     if (child.type === 'a' || child.type === 'link') {
       const inner = renderInlineNodesHtml(
         Array.isArray(child.children) ? child.children : undefined,
-        index
+        index,
+        footnotes
       );
       const url = typeof child.url === 'string' ? child.url.trim() : '';
       const safeHref =
@@ -93,7 +167,7 @@ const renderInlineNodesHtml = (
       continue;
     }
     if (Array.isArray(child.children)) {
-      out += renderInlineNodesHtml(child.children, index);
+      out += renderInlineNodesHtml(child.children, index, footnotes);
     }
   }
   return out;
@@ -120,6 +194,13 @@ export function compilePageChromePrintHtml(
   const banner = options.classificationBanner
     ? normalizeClassificationText(options.classificationBanner)
     : '';
+  const { citedRefs, definitionsByRef } = collectFootnoteDefinitions(nodes);
+  const hasCitedFootnotes = [...citedRefs].some((ref) =>
+    definitionsByRef.has(ref)
+  );
+  const footnoteRenderCtx = hasCitedFootnotes
+    ? { definitionsByRef, emittedRefs: new Set<string>() }
+    : undefined;
 
   const pageCssRules: string[] = [];
   for (let s = 0; s < sections.length; s += 1) {
@@ -170,7 +251,11 @@ export function compilePageChromePrintHtml(
           rawFooter
             ? `@bottom-left { content: "${escapePageChromeCssString(rawFooter)}"; font-size: 9pt; color: #475569; } `
             : ''
-        }@bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; color: #475569; } }`
+        }@bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; color: #475569; }${
+          hasCitedFootnotes
+            ? ' @footnote { border-top: 1px solid #cbd5e1; padding-top: 6px; margin-top: 8px; }'
+            : ''
+        } }`
     );
   }
 
@@ -193,6 +278,15 @@ export function compilePageChromePrintHtml(
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
       if (!node || node.type === PAGE_CHROME_SECTION_BREAK_TYPE) continue;
+      if (
+        hasCitedFootnotes &&
+        node.type === FOOTNOTE_DEF_TYPE &&
+        typeof node.ref === 'string' &&
+        citedRefs.has(node.ref) &&
+        definitionsByRef.get(node.ref) === node
+      ) {
+        continue;
+      }
       if (resolveBlockSectionIndex(i, sections) !== s) continue;
 
       const flow = normalizePageFlowProps(node);
@@ -245,7 +339,7 @@ export function compilePageChromePrintHtml(
         const renderRow = (row: PageChromeNodeLike, isHeader: boolean) => {
           const cells = Array.isArray(row.children) ? row.children : [];
           const tag = isHeader ? 'th' : 'td';
-          return `<tr>${cells.map((cell) => `<${tag}>${renderInlineNodesHtml(cell.children, index)}</${tag}>`).join('')}</tr>`;
+          return `<tr>${cells.map((cell) => `<${tag}>${renderInlineNodesHtml(cell.children, index, footnoteRenderCtx)}</${tag}>`).join('')}</tr>`;
         };
         secBlocks.push(
           `<table class="page-chrome-print-table${flowClasses.length ? ` ${flowClasses.join(' ')}` : ''}">${
@@ -265,11 +359,11 @@ export function compilePageChromePrintHtml(
               ? Number(node.type.slice(1))
               : 2;
         secBlocks.push(
-          `<h${level}${bookmarkAttr}${classAttr}>${lineBadge}${renderInlineNodesHtml(node.children, index)}</h${level}>`
+          `<h${level}${bookmarkAttr}${classAttr}>${lineBadge}${renderInlineNodesHtml(node.children, index, footnoteRenderCtx)}</h${level}>`
         );
       } else {
         secBlocks.push(
-          `<p${bookmarkAttr}${classAttr}>${lineBadge}${renderInlineNodesHtml(node.children, index)}</p>`
+          `<p${bookmarkAttr}${classAttr}>${lineBadge}${renderInlineNodesHtml(node.children, index, footnoteRenderCtx)}</p>`
         );
       }
     }
@@ -309,6 +403,14 @@ export function compilePageChromePrintHtml(
     '.page-chrome-watermark-layer { position: fixed; inset: 0; pointer-events: none; z-index: 0; }',
     '.page-chrome-classification-banner { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; text-align: center; padding: 4px 8px; border-bottom: 1px solid #cbd5e1; margin-bottom: 12px; }',
     '.page-chrome-line-num { display: inline-block; width: 2.5em; margin-left: -2.8em; color: #64748b; font-size: 10px; font-variant-numeric: tabular-nums; user-select: none; }',
+    ...(hasCitedFootnotes
+      ? [
+          '.page-chrome-footnote-ref { font-size: 0.75em; vertical-align: super; line-height: 0; }',
+          '.page-chrome-footnote-ref a { color: inherit; text-decoration: none; }',
+          '.page-chrome-footnote-body { float: footnote; font-size: 9pt; line-height: 1.4; color: #334155; }',
+          '@supports not (float: footnote) { .page-chrome-footnote-body { display: none; } .page-chrome-footnotes-fallback { margin-top: 24px; padding-top: 8px; border-top: 1px solid #cbd5e1; font-size: 9pt; line-height: 1.4; color: #334155; } }',
+        ]
+      : []),
     '</style></head><body>',
     watermarkSvg
       ? `<div class="page-chrome-watermark-layer">${watermarkSvg}</div>`
@@ -316,6 +418,18 @@ export function compilePageChromePrintHtml(
     bannerHtml,
     coverHtml,
     sectionsHtml.join('\n'),
+    footnoteRenderCtx && footnoteRenderCtx.emittedRefs.size > 0
+      ? `<aside class="page-chrome-footnotes-fallback" aria-label="Footnotes">${[
+          ...footnoteRenderCtx.emittedRefs,
+        ]
+          .map((ref) => {
+            const def = definitionsByRef.get(ref);
+            if (!def) return '';
+            return `<div data-footnote-ref="${escapePageChromeHtml(ref)}"><sup>${escapePageChromeHtml(ref)}</sup> ${renderInlineNodesHtml(def.children, index)}</div>`;
+          })
+          .filter(Boolean)
+          .join('')}</aside>`
+      : '',
     '</body></html>',
   ]
     .filter(Boolean)
@@ -359,6 +473,10 @@ export function compilePageChromeToTypst(
   const banner = options.classificationBanner
     ? normalizeClassificationText(options.classificationBanner)
     : '';
+  const { citedRefs, definitionsByRef } = collectFootnoteDefinitions(nodes);
+  const hasCitedFootnotes = [...citedRefs].some((ref) =>
+    definitionsByRef.has(ref)
+  );
 
   const chunks: string[] = [
     '// Page Chrome Typst 0.15.1 output',
@@ -378,6 +496,18 @@ export function compilePageChromeToTypst(
         if (child.italic === true) txt = `_${txt}_`;
         out += txt;
         continue;
+      }
+      if (
+        hasCitedFootnotes &&
+        child.type === FOOTNOTE_REF_TYPE &&
+        typeof child.ref === 'string' &&
+        child.ref.trim().length > 0
+      ) {
+        const def = definitionsByRef.get(child.ref);
+        if (def) {
+          out += `#footnote[${renderInlineTypst(def.children)}]`;
+          continue;
+        }
       }
       if (child.type === PAGE_CHROME_CROSS_REF_TYPE) {
         const targetId =
@@ -488,6 +618,15 @@ export function compilePageChromeToTypst(
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
       if (!node || node.type === PAGE_CHROME_SECTION_BREAK_TYPE) continue;
+      if (
+        hasCitedFootnotes &&
+        node.type === FOOTNOTE_DEF_TYPE &&
+        typeof node.ref === 'string' &&
+        citedRefs.has(node.ref) &&
+        definitionsByRef.get(node.ref) === node
+      ) {
+        continue;
+      }
       if (resolveBlockSectionIndex(i, sections) !== s) continue;
 
       const flow = normalizePageFlowProps(node);
