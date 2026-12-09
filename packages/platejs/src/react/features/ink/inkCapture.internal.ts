@@ -288,7 +288,8 @@ const pointInPolygon = ([px, py]: Point, poly: readonly Point[]) => {
 
 const loopPolygonOf = (
   points: readonly Point[],
-  avgLh: number
+  avgLh: number,
+  requireClosedPerimeter = false
 ): readonly Point[] | undefined => {
   if (points.length < 4 || avgLh <= 0) return undefined;
 
@@ -300,11 +301,24 @@ const loopPolygonOf = (
 
   if (!first || !last) return undefined;
 
+  let wholeLen = 0;
+
+  if (requireClosedPerimeter) {
+    for (let i = 1; i < verts.length; i += 1) {
+      wholeLen += Math.hypot(
+        verts[i][0] - verts[i - 1][0],
+        verts[i][1] - verts[i - 1][1]
+      );
+    }
+  }
+
   if (
     diag > 0 &&
     bounds.height >= 0.45 * avgLh &&
     bounds.width >= 0.5 * avgLh &&
-    Math.hypot(last[0] - first[0], last[1] - first[1]) <= 0.55 * diag &&
+    Math.hypot(last[0] - first[0], last[1] - first[1]) <=
+      (requireClosedPerimeter ? 0.45 : 0.55) * diag &&
+    (!requireClosedPerimeter || wholeLen >= 1.95 * diag) &&
     polygonArea(verts) >= 0.2 * bounds.width * bounds.height
   ) {
     return verts;
@@ -1002,21 +1016,62 @@ export const attachInkCapture = ({
         ? marginOf(first.live, points, radius)
         : undefined;
 
+    let captured: Array<Readonly<{ entry: Entered; runs: InkRun[] }>>;
+
+    if (margin) {
+      captured = entered.map((entry) => ({ entry, runs: [] }));
+    } else if (entered.length > 1) {
+      const enclosedEntries = entered.map((entry) => {
+        const poly = loopPolygonOf(points, avgLineHeightOf(entry.live), true);
+
+        return {
+          entry,
+          runs: poly ? enclosedWordRuns(entry.live, poly) : [],
+        };
+      });
+      const withEnclosed = enclosedEntries.filter(
+        ({ runs }) => runs.length > 0
+      );
+
+      if (withEnclosed.length > 0) {
+        captured = withEnclosed;
+      } else {
+        const raw = entered.map((entry) => ({
+          entry,
+          runs: runsOf(editor, entry.block.id, entry.live, points, radius),
+        }));
+        const withWords = raw.filter(({ runs }) =>
+          runs.some((run) => run.end > run.start)
+        );
+
+        captured = withWords.length > 0 ? withWords : raw;
+      }
+    } else {
+      captured = entered.map((entry) => ({
+        entry,
+        runs: runsOf(editor, entry.block.id, entry.live, points, radius),
+      }));
+    }
+
+    const [primary] = captured;
+
+    if (!primary) return undefined;
+
     return {
       at: done.at,
-      blocks: entered.map(({ block, live }) => ({
+      blocks: captured.map(({ entry: { block, live }, runs }) => ({
         block: block.id,
         height: live.box.height,
         left: live.box.left,
         lines: live.lines,
-        runs: margin ? [] : runsOf(editor, block.id, live, points, radius),
+        runs,
         text: live.text,
         top: live.box.top,
         voids: block.voids,
         width: live.box.width,
       })),
       brush,
-      direction: first.direction,
+      direction: primary.entry.direction,
       ...(margin ? { margin } : {}),
       samples: done.samples,
     };
