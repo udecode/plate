@@ -4411,6 +4411,37 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     right: CommentThread | null
   ) => isEqual(left, right);
 
+  const isThreadVisibleInLensView = (
+    view: RuntimeAnyEditor,
+    thread: CommentThread,
+    anchorOverride?: Anchor<Range>
+  ): boolean => {
+    if (!isEditorLensView(view)) return true;
+    if (thread.target.type === 'change') {
+      const bridge = readAuthoredChangeBridge(view);
+      const memberIds =
+        thread.target.members && thread.target.members.length > 0
+          ? thread.target.members.map((member) => member.id)
+          : [thread.target.id];
+
+      return Boolean(
+        bridge &&
+        memberIds.every((memberId) => Boolean(bridge.change(memberId)))
+      );
+    }
+    const anchor = anchorOverride ?? anchors.get(thread.id);
+    const canonicalRange = anchor ? resolveIn(editor, anchor) : null;
+
+    return Boolean(
+      canonicalRange &&
+      isLensRangeVisible(
+        view,
+        canonicalRange,
+        SelectionApi.root(canonicalRange)
+      )
+    );
+  };
+
   const replayCreation = async (
     transition: CommentCreationHistoryTransition,
     {
@@ -4427,6 +4458,31 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       EditorEffectHistoryReplayResult<CommentCreationHistoryTransition>
     >(thread.id, async () => {
       const current = threads.get(thread.id) ?? null;
+      if (isEditorLensView(replayEditor)) {
+        if (current && !isThreadVisibleInLensView(replayEditor, current)) {
+          return {
+            status: 'applied',
+            value: {
+              reason: 'read-only',
+              status: 'blocked',
+            } as const,
+          };
+        }
+        if (
+          transition.value &&
+          (transition.value.target.type === 'change' ||
+            !transition.hadAnchor) &&
+          !isThreadVisibleInLensView(replayEditor, transition.value)
+        ) {
+          return {
+            status: 'applied',
+            value: {
+              reason: 'read-only',
+              status: 'blocked',
+            } as const,
+          };
+        }
+      }
       if (
         !sameThread(current, transition.previous) ||
         thread.messages.length !== 1 ||
@@ -4482,6 +4538,18 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               value: {
                 reason: 'comments-attachment-unavailable',
                 status: 'skipped',
+              } as const,
+            };
+          }
+          if (
+            isEditorLensView(replayEditor) &&
+            !isThreadVisibleInLensView(replayEditor, thread, restoredAnchor)
+          ) {
+            return {
+              status: 'applied',
+              value: {
+                reason: 'read-only',
+                status: 'blocked',
               } as const,
             };
           }
@@ -4617,6 +4685,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       EditorEffectHistoryReplayResult<CommentResolutionHistoryTransition>
     >(transition.threadId, async () => {
       const current = threads.get(transition.threadId) ?? null;
+      if (current && !isThreadVisibleInLensView(replayEditor, current)) {
+        return {
+          status: 'applied',
+          value: {
+            reason: 'read-only',
+            status: 'blocked',
+          } as const,
+        };
+      }
       if (!current || !isEqual(current.resolution, transition.previous)) {
         return {
           status: 'applied',

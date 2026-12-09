@@ -282,17 +282,14 @@ export const isSessionStepAllowedInScope = (
   editor: AnyEditor,
   stepIdentity: object
 ): boolean => {
-  const recorded = RECORDED_STEP_SCOPES.get(stepIdentity);
-
-  if (!recorded) return true;
-
+  const callerScope = resolveScopeKey(editor);
   const runtimeOwner = getEditorRuntimeOwner(editor);
 
-  if (recorded.scope === runtimeOwner) return true;
+  if (callerScope === runtimeOwner) return true;
 
-  const callerScope = resolveScopeKey(editor);
+  const recorded = RECORDED_STEP_SCOPES.get(stepIdentity);
 
-  return callerScope === runtimeOwner || callerScope === recorded.scope;
+  return recorded !== undefined && recorded.scope === callerScope;
 };
 
 export const resolveHistorySessionReplay = <TValue = unknown>(

@@ -3019,7 +3019,13 @@ const createHistoryPlugin = <
           ) {
             return Object.freeze({ reason: 'read-only', status: 'blocked' });
           }
-          if (!isSessionStepAllowedInScope(editor, entry.identity)) {
+          if (
+            entry.batch.effects.some(
+              (effect) =>
+                getEffectTypeRuntime(effect.type).history === 'session'
+            ) &&
+            !isSessionStepAllowedInScope(editor, entry.identity)
+          ) {
             return Object.freeze({ reason: 'read-only', status: 'blocked' });
           }
           try {
@@ -3765,7 +3771,13 @@ const createHistoryPlugin = <
           ) {
             return false;
           }
-          if (!isSessionStepAllowedInScope(editor, entry.identity)) {
+          if (
+            entry.batch.effects.some(
+              (effect) =>
+                getEffectTypeRuntime(effect.type).history === 'session'
+            ) &&
+            !isSessionStepAllowedInScope(editor, entry.identity)
+          ) {
             return false;
           }
           try {
