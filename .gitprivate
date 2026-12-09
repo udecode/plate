@@ -158,6 +158,7 @@ vitest.config.*
 /tooling/scripts/hand-drive.*
 /tooling/scripts/knowledge/
 /tooling/scripts/local-ci.mjs
+/tooling/scripts/local-ci-daemons.*
 /tooling/scripts/maintainer/
 /tooling/scripts/measure-browser-handle.*
 /tooling/scripts/notify.*

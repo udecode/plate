@@ -67,15 +67,131 @@ export const classifyLocalCiChanges = (files) => {
 export const localCiFiles = (gitCommonDir) => {
   const home = join(gitCommonDir, 'plate-local-ci');
   return {
-    home,
-    state: join(home, 'state.json'),
+    deployState: join(home, 'deploy-state.json'),
     events: join(home, 'events.jsonl'),
+    home,
+    opsState: join(home, 'ops-state.json'),
+    state: join(home, 'state.json'),
   };
 };
 
 export const readLocalCiState = (gitCommonDir) => {
   const { state } = localCiFiles(gitCommonDir);
   return existsSync(state) ? JSON.parse(readFileSync(state, 'utf-8')) : {};
+};
+
+const writeJsonAtomic = (filePath, value) => {
+  mkdirSync(dirname(filePath), { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
+  renameSync(tmp, filePath);
+};
+
+const readJsonSafe = (filePath) => {
+  if (!existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(filePath, 'utf-8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+export const DEPLOY_HISTORY_LIMIT = 80;
+
+export const readLocalCiDeployState = (gitCommonDir) => {
+  const { deployState, state } = localCiFiles(gitCommonDir);
+  const dedicated = readJsonSafe(deployState);
+  const legacy = readJsonSafe(state);
+  const legacyDeployed =
+    legacy?.deployed &&
+    typeof legacy.deployed === 'object' &&
+    !Array.isArray(legacy.deployed)
+      ? legacy.deployed
+      : {};
+  const dedicatedDeployed =
+    dedicated?.deployed &&
+    typeof dedicated.deployed === 'object' &&
+    !Array.isArray(dedicated.deployed)
+      ? dedicated.deployed
+      : {};
+  const dedicatedPublic =
+    dedicated?.deployedPublic &&
+    typeof dedicated.deployedPublic === 'object' &&
+    !Array.isArray(dedicated.deployedPublic)
+      ? { ...dedicated.deployedPublic }
+      : {};
+  return {
+    deployed: { ...legacyDeployed, ...dedicatedDeployed },
+    deployedAt:
+      dedicated?.deployedAt &&
+      typeof dedicated.deployedAt === 'object' &&
+      !Array.isArray(dedicated.deployedAt)
+        ? { ...dedicated.deployedAt }
+        : {},
+    deployedPublic: dedicatedPublic,
+    history: Array.isArray(dedicated?.history) ? [...dedicated.history] : [],
+    lastRunAt:
+      typeof dedicated?.lastRunAt === 'string' ? dedicated.lastRunAt : null,
+  };
+};
+
+export const writeLocalCiDeployState = (gitCommonDir, next) => {
+  const { deployState } = localCiFiles(gitCommonDir);
+  writeJsonAtomic(deployState, next);
+};
+
+export const recordDeployAttempt = (prevState, entry) => {
+  const deployed = { ...prevState?.deployed };
+  const deployedAt = { ...prevState?.deployedAt };
+  const deployedPublic = { ...prevState?.deployedPublic };
+  if (entry.ok && entry.name && entry.commitSha) {
+    deployed[entry.name] = entry.commitSha;
+    deployedAt[entry.name] = entry.at;
+    if (entry.publicSha) {
+      deployedPublic[entry.name] = entry.publicSha;
+    }
+  }
+  const history = [...(prevState?.history ?? []), entry].slice(
+    -DEPLOY_HISTORY_LIMIT
+  );
+  return {
+    deployed,
+    deployedAt,
+    deployedPublic,
+    history,
+    lastRunAt: entry.at,
+  };
+};
+
+export const readLocalCiOpsState = (gitCommonDir) => {
+  const { opsState, state } = localCiFiles(gitCommonDir);
+  const dedicated = readJsonSafe(opsState);
+  const legacy = readJsonSafe(state);
+  const legacySync =
+    legacy?.templateSync &&
+    typeof legacy.templateSync === 'object' &&
+    !Array.isArray(legacy.templateSync)
+      ? legacy.templateSync
+      : {};
+  const dedicatedSync =
+    dedicated?.templateSync &&
+    typeof dedicated.templateSync === 'object' &&
+    !Array.isArray(dedicated.templateSync)
+      ? dedicated.templateSync
+      : {};
+  return {
+    lastRunAt:
+      typeof dedicated?.lastRunAt === 'string' ? dedicated.lastRunAt : null,
+    templateSync: { ...legacySync, ...dedicatedSync },
+  };
+};
+
+export const writeLocalCiOpsState = (gitCommonDir, next) => {
+  const { opsState } = localCiFiles(gitCommonDir);
+  writeJsonAtomic(opsState, next);
 };
 
 export const readLocalCiEventsWithLines = (gitCommonDir) => {
