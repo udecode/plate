@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-17-fix-table-covered-rows",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-17-fix-table-covered-rows.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-17",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Fix invalid HTML in table rows covered by merged cells",
+  "targets": [
+    {
+      "name": "table-node",
+      "files": ["apps/www/src/registry/ui/table-node.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-ui.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-17-table-covered-rows-5d1e7a42",
+      "kind": "fix",
+      "summary": "Fix table rows covered by merged cells rendering a `<span>` directly inside `<tr>`, which broke hydration of server-rendered tables in the editor and in static rendering.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["table-node"],
+      "source": {
+        "line": 12,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-17",
+          "entry": "2026-12-17-fix-table-covered-rows",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

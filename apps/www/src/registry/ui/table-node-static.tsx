@@ -3,7 +3,8 @@ import * as React from 'react';
 import type { TTableCellElement, TTableElement } from 'platejs';
 import type { SlateElementProps } from 'platejs/static';
 
-import { BaseTablePlugin } from '@platejs/table';
+import { BaseTablePlugin, getCellTypes } from '@platejs/table';
+import { TextApi } from 'platejs';
 import { SlateElement } from 'platejs/static';
 
 import { cn } from '@/lib/utils';
@@ -34,9 +35,20 @@ export function TableElementStatic({
 }
 
 export function TableRowElementStatic(props: SlateElementProps) {
+  const { editor, element } = props;
+  const cellTypes = getCellTypes(editor);
+  const hasCells = element.children.some((child) =>
+    cellTypes.includes(child.type as string)
+  );
+  const isBlank = element.children.every(
+    (child) => TextApi.isText(child) && !child.text.trim()
+  );
+
   return (
     <SlateElement {...props} as="tr" className="h-full">
-      {props.children}
+      {hasCells && props.children}
+      {/* A row covered by row spans has no cells, only an empty text. */}
+      {!hasCells && !isBlank && <td className="p-0">{props.children}</td>}
     </SlateElement>
   );
 }

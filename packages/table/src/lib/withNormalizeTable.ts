@@ -1,4 +1,5 @@
 import {
+  type Descendant,
   type OverrideEditor,
   type TElement,
   type TTableCellElement,
@@ -10,13 +11,15 @@ import {
 
 import type { TableConfig } from './BaseTablePlugin';
 
-import { getTableColumnCount } from './queries';
+import { getRowSpan, getTableColumnCount } from './queries';
 import { computeCellIndices, getCellTypes } from './utils/index';
 
 /**
  * Normalize table:
  *
  * - Wrap cell children in a paragraph if they are texts.
+ * - Remove a row without cells, or wrap its content in a cell, unless a cell
+ *   above spans into it.
  */
 export const withNormalizeTable: OverrideEditor<TableConfig> = ({
   editor,
@@ -105,6 +108,48 @@ export const withNormalizeTable: OverrideEditor<TableConfig> = ({
             });
 
             return;
+          }
+
+          const cellTypes = getCellTypes(editor);
+          const isCell = (child: Descendant) =>
+            ElementApi.isElement(child) && cellTypes.includes(child.type);
+
+          if (!n.children.some(isCell)) {
+            const rowIndex = path.at(-1)!;
+
+            // A row covered by row spans keeps the grid in shape and is left
+            // alone. Any other row without cells (e.g. a pasted `<tr></tr>`)
+            // is not part of the grid, and its child is invalid HTML inside
+            // `<tr>`.
+            const isSpanned = (parentEntry[0] as TTableElement).children
+              .slice(0, rowIndex)
+              .some((row, index) =>
+                (row.children as Descendant[]).some(
+                  (cell) =>
+                    isCell(cell) &&
+                    index + getRowSpan(cell as TTableCellElement) > rowIndex
+                )
+              );
+
+            if (!isSpanned) {
+              const isEmpty = n.children.every((child) =>
+                TextApi.isText(child)
+                  ? !child.text.trim()
+                  : editor.api.isEmpty(child)
+              );
+
+              if (isEmpty) {
+                editor.tf.removeNodes({ at: path });
+              } else {
+                // Content is never dropped: it moves into a cell.
+                editor.tf.wrapNodes(
+                  { children: [], type: editor.getType(KEYS.td) },
+                  { at: path, children: true }
+                );
+              }
+
+              return;
+            }
           }
         }
         if (getCellTypes(editor).includes(n.type)) {

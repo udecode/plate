@@ -9,6 +9,7 @@ import {
 } from '@platejs/selection/react';
 import { resizeLengthClampStatic } from '@platejs/resizable';
 import {
+  getCellTypes,
   getTableColumnCount,
   setCellBackground,
   setTableColSize,
@@ -1167,6 +1168,10 @@ export function TableRowElement({
     'isSelectionAreaVisible'
   );
   const hasControls = !readOnly && !isSelectionAreaVisible;
+  const cellTypes = getCellTypes(editor);
+  const hasCells = element.children.some((child) =>
+    cellTypes.includes(child.type as string)
+  );
 
   const { isDragging, nodeRef, previewRef, handleRef } = useDraggable({
     element,
@@ -1209,7 +1214,9 @@ export function TableRowElement({
         </td>
       )}
 
-      {children}
+      {/* A row covered by row spans has no cells, only an empty text. Slate
+          needs that text in the DOM, and `<tr>` allows only cells. */}
+      {hasCells ? children : <td className="p-0">{children}</td>}
     </PlateElement>
   );
 }
