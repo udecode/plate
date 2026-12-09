@@ -937,3 +937,19 @@ export const directPackageTestImporters = (files) => {
     a.localeCompare(b)
   );
 };
+
+export const invariantStep = (step) => {
+  const { name } = step;
+  const out = {
+    ...step,
+    ...(!Object.hasOwn(step, 'private') ? { private: true } : {}),
+    run: Object.hasOwn(step, 'run') ? step.run : `pnpm check:${name}`,
+    ...(!Object.hasOwn(step, 'light')
+      ? { light: `pnpm check:${name} --light` }
+      : {}),
+    key: Object.hasOwn(step, 'key') ? step.key : [],
+  };
+  if (out.private === false) delete out.private;
+  if (out.light === false) delete out.light;
+  return out;
+};

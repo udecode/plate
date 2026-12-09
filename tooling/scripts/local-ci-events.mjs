@@ -1,5 +1,6 @@
 // Local CI keeps its state and events in the clone's git common directory, so
 // every worktree of the clone, the beta release job's included, reads one copy.
+import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
@@ -80,61 +81,53 @@ export const readLocalCiState = (gitCommonDir) => {
   return existsSync(state) ? JSON.parse(readFileSync(state, 'utf-8')) : {};
 };
 
-const writeJsonAtomic = (filePath, value) => {
+export const asPlainObject = (value) =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+
+export const writeJsonAtomic = (filePath, value) => {
   mkdirSync(dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
   renameSync(tmp, filePath);
 };
 
-const readJsonSafe = (filePath) => {
-  if (!existsSync(filePath)) return null;
+export const readJsonSafe = (filePath, fallback = null) => {
+  if (!existsSync(filePath)) return fallback;
   try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf-8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? parsed
-      : null;
+    return JSON.parse(readFileSync(filePath, 'utf-8'));
   } catch {
-    return null;
+    return fallback;
   }
 };
 
-export const DEPLOY_HISTORY_LIMIT = 80;
+export const isGitAncestor = (cwd, ancestor, descendant, gitArgs = []) => {
+  if (!ancestor || !descendant) return false;
+  if (ancestor === descendant) return true;
+  return (
+    spawnSync(
+      'git',
+      [...gitArgs, 'merge-base', '--is-ancestor', ancestor, descendant],
+      { cwd }
+    ).status === 0
+  );
+};
+
+const DEPLOY_HISTORY_LIMIT = 80;
 
 export const readLocalCiDeployState = (gitCommonDir) => {
   const { deployState, state } = localCiFiles(gitCommonDir);
-  const dedicated = readJsonSafe(deployState);
-  const legacy = readJsonSafe(state);
-  const legacyDeployed =
-    legacy?.deployed &&
-    typeof legacy.deployed === 'object' &&
-    !Array.isArray(legacy.deployed)
-      ? legacy.deployed
-      : {};
-  const dedicatedDeployed =
-    dedicated?.deployed &&
-    typeof dedicated.deployed === 'object' &&
-    !Array.isArray(dedicated.deployed)
-      ? dedicated.deployed
-      : {};
-  const dedicatedPublic =
-    dedicated?.deployedPublic &&
-    typeof dedicated.deployedPublic === 'object' &&
-    !Array.isArray(dedicated.deployedPublic)
-      ? { ...dedicated.deployedPublic }
-      : {};
+  const dedicated = asPlainObject(readJsonSafe(deployState));
+  const legacy = asPlainObject(readJsonSafe(state));
   return {
-    deployed: { ...legacyDeployed, ...dedicatedDeployed },
-    deployedAt:
-      dedicated?.deployedAt &&
-      typeof dedicated.deployedAt === 'object' &&
-      !Array.isArray(dedicated.deployedAt)
-        ? { ...dedicated.deployedAt }
-        : {},
-    deployedPublic: dedicatedPublic,
-    history: Array.isArray(dedicated?.history) ? [...dedicated.history] : [],
+    deployed: {
+      ...asPlainObject(legacy.deployed),
+      ...asPlainObject(dedicated.deployed),
+    },
+    deployedAt: { ...asPlainObject(dedicated.deployedAt) },
+    deployedPublic: { ...asPlainObject(dedicated.deployedPublic) },
+    history: Array.isArray(dedicated.history) ? [...dedicated.history] : [],
     lastRunAt:
-      typeof dedicated?.lastRunAt === 'string' ? dedicated.lastRunAt : null,
+      typeof dedicated.lastRunAt === 'string' ? dedicated.lastRunAt : null,
   };
 };
 
@@ -168,24 +161,15 @@ export const recordDeployAttempt = (prevState, entry) => {
 
 export const readLocalCiOpsState = (gitCommonDir) => {
   const { opsState, state } = localCiFiles(gitCommonDir);
-  const dedicated = readJsonSafe(opsState);
-  const legacy = readJsonSafe(state);
-  const legacySync =
-    legacy?.templateSync &&
-    typeof legacy.templateSync === 'object' &&
-    !Array.isArray(legacy.templateSync)
-      ? legacy.templateSync
-      : {};
-  const dedicatedSync =
-    dedicated?.templateSync &&
-    typeof dedicated.templateSync === 'object' &&
-    !Array.isArray(dedicated.templateSync)
-      ? dedicated.templateSync
-      : {};
+  const dedicated = asPlainObject(readJsonSafe(opsState));
+  const legacy = asPlainObject(readJsonSafe(state));
   return {
     lastRunAt:
-      typeof dedicated?.lastRunAt === 'string' ? dedicated.lastRunAt : null,
-    templateSync: { ...legacySync, ...dedicatedSync },
+      typeof dedicated.lastRunAt === 'string' ? dedicated.lastRunAt : null,
+    templateSync: {
+      ...asPlainObject(legacy.templateSync),
+      ...asPlainObject(dedicated.templateSync),
+    },
   };
 };
 
@@ -225,7 +209,7 @@ export const appendLocalCiEvent = (gitCommonDir, event) => {
   return line;
 };
 
-const pidAlive = (pid) => {
+export const pidAlive = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -235,7 +219,8 @@ const pidAlive = (pid) => {
   }
 };
 
-const sleepSync = (ms) => {
+export const sleepSync = (ms) => {
+  if (ms <= 0) return;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
 

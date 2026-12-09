@@ -22,32 +22,45 @@ import {
   TYPED,
 } from './affected.mjs';
 
+const isPackageAuxDir = (pkg, file) =>
+  file.startsWith(`packages/${pkg}/scripts/`) ||
+  file.startsWith(`packages/${pkg}/type-tests/`);
+const turboRunCommand = (tasks, filter, fallbackCores) =>
+  `pnpm turbo run ${tasks} --filter=${filter} --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
+const partitionTasks = (pkg, partitions) =>
+  partitions
+    .filter(
+      (partition) => getPackageRuntimeTestFiles(pkg, partition).length > 0
+    )
+    .map((partition) => `test:partition:${partition}`)
+    .join(' ');
+const SHARED_ENTRYPOINT_PREFIXES = [
+  'tooling/entrypoints/',
+  'tooling/scripts/run-entrypoint-package-task.mjs',
+  'tooling/scripts/run-entrypoint-task.mjs',
+];
+
 export const isPackageCodeOrConfig = (pkg) => (file) =>
   file.startsWith(`packages/${pkg}/`) &&
   !file.startsWith(`packages/${pkg}/test/`) &&
   !TEST.test(file) &&
   !PROSE.test(file);
 export const turboPackageTestCommand = (filter, fallbackCores) =>
-  `pnpm turbo run test --filter=${filter} --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
+  turboRunCommand('test', filter, fallbackCores);
 const SHARED_PLITEJS_PREFIXES = [
   'packages/plitejs/package.json',
   'packages/plitejs/turbo.json',
-  'tooling/entrypoints/',
   'tooling/scripts/plitejs-test-shards.mjs',
-  'tooling/scripts/run-entrypoint-package-task.mjs',
-  'tooling/scripts/run-entrypoint-task.mjs',
+  ...SHARED_ENTRYPOINT_PREFIXES,
 ];
-export const plitejsShardCommand = (shard, fallbackCores = shard.cores) => {
-  if (shard.vitestShard) {
-    return `VITEST_SHARD=${shard.vitestShard} node tooling/scripts/run-entrypoint-task.mjs test plitejs ${shard.partitions.join(',')}`;
-  }
-  const tasks = shard.partitions
-    .filter(
-      (partition) => getPackageRuntimeTestFiles('plitejs', partition).length > 0
-    )
-    .map((partition) => `test:partition:${partition}`);
-  return `pnpm turbo run ${tasks.join(' ')} --filter=plitejs --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
-};
+export const plitejsShardCommand = (shard, fallbackCores = shard.cores) =>
+  shard.vitestShard
+    ? `VITEST_SHARD=${shard.vitestShard} node tooling/scripts/run-entrypoint-task.mjs test plitejs ${shard.partitions.join(',')}`
+    : turboRunCommand(
+        partitionTasks('plitejs', shard.partitions),
+        'plitejs',
+        fallbackCores
+      );
 export const plitejsShardAffected = (shard) => {
   const ownedPartitions = new Set(shard.partitions);
   return (files) =>
@@ -64,12 +77,10 @@ export const plitejsShardAffected = (shard) => {
       ) {
         return true;
       }
-      if (!file.startsWith('packages/plitejs/') || PROSE.test(file)) {
-        return false;
-      }
       if (
-        file.startsWith('packages/plitejs/scripts/') ||
-        file.startsWith('packages/plitejs/type-tests/')
+        !file.startsWith('packages/plitejs/') ||
+        PROSE.test(file) ||
+        isPackageAuxDir('plitejs', file)
       ) {
         return false;
       }
@@ -86,10 +97,8 @@ const SHARED_PLATEJS_PREFIXES = [
   'packages/platejs/package.json',
   'packages/platejs/turbo.json',
   'packages/test/package.json',
-  'tooling/entrypoints/',
   'tooling/scripts/platejs-test-shards.mjs',
-  'tooling/scripts/run-entrypoint-package-task.mjs',
-  'tooling/scripts/run-entrypoint-task.mjs',
+  ...SHARED_ENTRYPOINT_PREFIXES,
 ];
 const platejsShardDependencyEntrypoints = (shard) => {
   const { entrypoints, taskPartitions } = entrypointDags.platejs;
@@ -107,14 +116,12 @@ const platejsShardDependencyEntrypoints = (shard) => {
   }
   return reached;
 };
-export const platejsShardCommand = (shard, fallbackCores = shard.cores) => {
-  const tasks = shard.partitions
-    .filter(
-      (partition) => getPackageRuntimeTestFiles('platejs', partition).length > 0
-    )
-    .map((partition) => `test:partition:${partition}`);
-  return `pnpm turbo run ${tasks.join(' ')} --filter=platejs --concurrency=\${CHECK_CORES:-${fallbackCores}} --continue --output-logs=errors-only --log-order=grouped`;
-};
+export const platejsShardCommand = (shard, fallbackCores = shard.cores) =>
+  turboRunCommand(
+    partitionTasks('platejs', shard.partitions),
+    'platejs',
+    fallbackCores
+  );
 export const platejsShardAffected = (shard) => {
   const ownedPartitions = new Set(shard.partitions);
   const dependencyEntrypoints = platejsShardDependencyEntrypoints(shard);
@@ -143,13 +150,7 @@ export const platejsShardAffected = (shard) => {
         }
         return dependencyEntrypoints.has(entrypoint);
       }
-      if (
-        file.startsWith('packages/platejs/scripts/') ||
-        file.startsWith('packages/platejs/type-tests/')
-      ) {
-        return false;
-      }
-      return true;
+      return !isPackageAuxDir('platejs', file);
     });
 };
 const OXLINT_IGNORED_PREFIXES = [
@@ -368,10 +369,7 @@ export const wwwBuildAffected = (files) =>
       isPackageCodeOrConfig('test')(file)
     ) {
       return (
-        !file.startsWith('packages/plitejs/scripts/') &&
-        !file.startsWith('packages/plitejs/type-tests/') &&
-        !file.startsWith('packages/platejs/scripts/') &&
-        !file.startsWith('packages/platejs/type-tests/')
+        !isPackageAuxDir('plitejs', file) && !isPackageAuxDir('platejs', file)
       );
     }
     return false;

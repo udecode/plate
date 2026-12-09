@@ -23,7 +23,6 @@ import {
 } from './check-steps.mjs';
 import {
   GLOBAL_PATHS,
-  isProse,
   LOCKFILE,
   lockfileReach,
   matches,
@@ -55,7 +54,6 @@ export {
   detectShadowMissedFailures,
   extractFailingTestFiles,
   formatShadowTelemetry,
-  isProse,
   manualOnly,
   resolveShadowBase,
   steps,

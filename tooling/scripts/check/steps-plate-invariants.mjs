@@ -1,10 +1,10 @@
-import { runsScript } from './affected.mjs';
+import { invariantStep, runsScript } from './affected.mjs';
 
 export const steps = [
   {
     name: 'docx-import-report',
     cores: 4,
-    run: 'pnpm check:docx-import-report',
+    private: false,
     light: true,
     invariant:
       'Strict DOCX import keeps every visible Word text and painted header/footer without refusing the plain-text control file.',
@@ -13,12 +13,11 @@ export const steps = [
       'packages/platejs/scripts/docx-import-report.ts',
       'packages/platejs/scripts/docx-import-report'
     ),
-    key: [],
   },
   {
     name: 'docx-round-trip',
     cores: 4,
-    run: 'pnpm check:docx-round-trip',
+    private: false,
     light: true,
     invariant:
       'Supported Plate documents export/re-import through DOCX losslessly and idempotently without DOM globals, preserving comments, review projections, and honest loss diagnostics.',
@@ -27,13 +26,11 @@ export const steps = [
       'packages/platejs/scripts/docx-round-trip.ts',
       'packages/platejs/scripts/docx-round-trip'
     ),
-    key: [],
   },
   {
     name: 'markdown-round-trip',
     optIn: '--audit',
     cores: 4,
-    private: true,
     run: 'pnpm check:markdown-round-trip && bun test ./packages/platejs/scripts/markdown-round-trip-previews.spec.ts',
     light: true,
     invariant:
@@ -45,14 +42,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'table-grid',
     cores: 4,
-    private: true,
-    run: 'pnpm check:table-grid',
-    light: 'pnpm check:table-grid --light',
     invariant:
       'Every table grid command keeps exact slot coverage and routes cell content per the Table editing spec.',
     fix: "Fix packages/platejs/src/features/table/; debug with pnpm check:table-grid --case='<id>' and shrink baseline with --lower",
@@ -62,14 +55,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'comments-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:comments-invariants',
-    light: 'pnpm check:comments-invariants --light',
     invariant:
       'Comment views stay confined, anchors survive remote upserts and undo/redo without teleporting, async mutations stay monotonic, and orphans clean up.',
     fix: "Fix packages/platejs/src/features/comments/; debug with pnpm check:comments-invariants --case='<id>'",
@@ -80,14 +69,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'conversion-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:conversion-invariants',
-    light: 'pnpm check:conversion-invariants --light',
     invariant:
       'HTML, Markdown, DOCX, Static HTML, Plain Text, and Table TSV boundaries validate options upfront, order diagnostics cleanly, isolate views, enforce URL/CSS safety, and round-trip losslessly.',
     fix: "Fix owning codec under packages/platejs/src/{lib/plugins/html,html,markdown,docx,internal/plugin}/; debug with pnpm check:conversion-invariants --case='<id>'",
@@ -104,14 +89,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'upload-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:upload-invariants',
-    light: 'pnpm check:upload-invariants --light',
     invariant:
       'Upload MIME routing, locked/deleted draft refusal, retry URL reuse, async teardown hygiene, and suggest-grant sync convergence hold.',
     fix: "Fix packages/platejs/src/{features,react/features}/upload/; debug with pnpm check:upload-invariants --case='<id>'",
@@ -124,14 +105,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'field-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:field-invariants',
-    light: 'pnpm check:field-invariants --light',
     invariant:
       'Field cycle graphs, Kleene condition folding, name conflict detection, untrusted JSON server boundaries, fillRole admission, and HTML/Markdown codecs stay sound.',
     fix: "Fix packages/platejs/src/features/field/; debug with pnpm check:field-invariants --case='<id>' or --seed=<n>",
@@ -140,14 +117,10 @@ export const steps = [
       'packages/platejs/src/features/field/',
       'packages/platejs/src/react/features/field/'
     ),
-    key: [],
   },
   {
     name: 'find-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:find-invariants',
-    light: 'pnpm check:find-invariants --light',
     invariant:
       'Incremental Find matches full scans with stable IDs, respects Unicode/regex rules, confines replace() against locks/voids/read-only views, rolls back cleanly, and converges under sync grants.',
     fix: "Fix packages/platejs/src/features/find/; debug with pnpm check:find-invariants --case='<id>'",
@@ -159,14 +132,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'persistence-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:persistence-invariants',
-    light: 'pnpm check:persistence-invariants --light',
     invariant:
       'Persisted JSON round-trips meta/roots/records/selections losslessly, migrateDocument is idempotent, corrupt or mixed authored inputs fail closed, and migrateV54 upgrades cleanly.',
     fix: "Fix packages/platejs/src/migrations/ or packages/plitejs/src/core/{persisted-document,value-codec,document-fit}.ts; debug with pnpm check:persistence-invariants --case='<id>'",
@@ -181,14 +150,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'agent-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:agent-invariants',
-    light: 'pnpm check:agent-invariants --light',
     invariant:
       'EditorAgent enforces canary-free zero-oracle visibility filtering across hidden blocks/roots/comments and enforces WebMCP suggest/comment ceilings.',
     fix: "Fix packages/platejs/src/ai/; debug with pnpm check:agent-invariants --case='<id>'",
@@ -196,14 +161,10 @@ export const steps = [
       'packages/platejs/scripts/agent-invariants.ts',
       'packages/platejs/src/ai/'
     ),
-    key: [],
   },
   {
     name: 'board-keyboard-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:board-keyboard-invariants',
-    light: 'pnpm check:board-keyboard-invariants --light',
     invariant:
       'Board shortcut decoding, single-Window composedPath routing, Shadow DOM/modal clipboard bridge lifecycle and capability gates, immediate key recovery, and held-nudge/mode state machines hold with zero leaks.',
     fix: "Fix packages/platejs/src/react/features/board/board{Window,Clipboard,Keys,View,Pictures}.internal.ts; debug with pnpm check:board-keyboard-invariants --case='<id>' or --seed=<n>",
@@ -219,14 +180,10 @@ export const steps = [
       'packages/platejs/src/react/features/board/boardVoice.internal.ts',
       'packages/platejs/src/react/features/board/boardView.internal.ts'
     ),
-    key: [],
   },
   {
     name: 'ink-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:ink-invariants',
-    light: 'pnpm check:ink-invariants --light',
     invariant:
       'Ink anchoring stays deterministic and fails closed on edited marks, pure-JS SVG escapes safely, record GC/confinement hold, and sync/undo restore cleanly.',
     fix: 'Fix packages/platejs/src/features/ink/, editorAgent.ts, or record-policy.ts and rerun pnpm check ink-invariants',
@@ -237,14 +194,10 @@ export const steps = [
       'packages/platejs/src/ai/lib/editorAgent.ts',
       'packages/plitejs/src/core/record-policy.ts'
     ),
-    key: [],
   },
   {
     name: 'link-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:link-invariants',
-    light: 'pnpm check:link-invariants --light',
     invariant:
       'Navigation URL floor, autolink/Markdown input rules, atomic per-block link upsert, ref: codecs, and reference drift/extraction hold safely.',
     fix: "Fix urlPolicy.ts or packages/platejs/src/features/{link,reference}/; debug with pnpm check:link-invariants --case='<id>' or --seed=<n>",
@@ -254,14 +207,10 @@ export const steps = [
       'packages/platejs/src/features/link/',
       'packages/platejs/src/features/reference/'
     ),
-    key: [],
   },
   {
     name: 'events-handlers-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:events-handlers-invariants',
-    light: 'pnpm check:events-handlers-invariants --light',
     invariant:
       'KeyDown cancellation algebra, read-only/preview shortcut guards, OverridePlugin void/lock preservation, AffinityPlugin caret progress, and BlockPlaceholderPlugin scoping hold.',
     fix: "Fix event/override/affinity/placeholder modules in packages/platejs/src/; debug with pnpm check:events-handlers-invariants --case='<id>'",
@@ -280,14 +229,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'plugin-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:plugin-invariants',
-    light: 'pnpm check:plugin-invariants --light',
     invariant:
       'Plugin builders reject unknown keys and return frozen descriptors, DAG resolution and live compartment swaps stay sound, and core lifecycle/ID/state-field boundaries fail closed.',
     fix: "Fix plugin/lifecycle modules in packages/{platejs,plitejs}/src/; debug with pnpm check:plugin-invariants --case='<id>'",
@@ -314,14 +259,10 @@ export const steps = [
       'packages/plitejs/scripts/check-harness',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'root-lock-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:root-lock-invariants',
-    light: 'pnpm check:root-lock-invariants --light',
     invariant:
       'Ancestor readOnly and BaseLockPlugin refuse writes locally and on SyncServer, unsafe root keys fail closed, and projected views isolate lock/unique/wrap caches.',
     fix: "Fix lock/root modules in packages/{platejs,plitejs}/src/; debug with pnpm check:root-lock-invariants --case='<id>'",
@@ -338,14 +279,10 @@ export const steps = [
       'packages/plitejs/src/internal/root-location.ts',
       'packages/plitejs/src/sync/server/server.ts'
     ),
-    key: [],
   },
   {
     name: 'styles-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:styles-invariants',
-    light: 'pnpm check:styles-invariants --light',
     invariant:
       'Lexer-backed CSS safety, BaseKbdPlugin input-rule veto, BaseFormattingPlugin write confinement, FormatPainterPlugin lifecycle, and DOCX style round-trips hold.',
     fix: "Fix style/CSS/format-painter modules in packages/platejs/src/; debug with pnpm check:styles-invariants --case='<id>' or --seed=<n>",
@@ -366,14 +303,10 @@ export const steps = [
       'packages/platejs/src/migrations/migratePlateV54Urls.internal.ts',
       'packages/platejs/src/internal/plugin/pluginInjectNodeProps.ts'
     ),
-    key: [],
   },
   {
     name: 'list-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:list-invariants',
-    light: 'pnpm check:list-invariants --light',
     invariant:
       'Live, DOM, and detached list markers agree across ancestor edits, compound invalidation stays O(affected), preset/codec/indent-lock laws hold, and registry/template list UI stays aligned without cut exports.',
     fix: "Fix list/indent modules in packages/platejs/src/ or list UI under apps/www and private-apps; debug with pnpm check:list-invariants --case='<id>' or --seed=<n>",
@@ -399,14 +332,10 @@ export const steps = [
       'private-apps/paper/src/registry/components/editor/block-menu.tsx',
       'private-apps/agent/src/registry/components/editor/block-list.tsx'
     ),
-    key: [],
   },
   {
     name: 'styles-toolbar-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:styles-toolbar-invariants',
-    light: 'pnpm check:styles-toolbar-invariants --light',
     invariant:
       'Copied styles toolbar buttons uphold combobox/listbox ARIA, grid boundary keys, caller onClick/defaultPrevented forwarding, sticky format painter, and single ms-auto grouping.',
     fix: "Fix copied toolbar components under apps/www/src/registry/components/editor/; debug with pnpm check:styles-toolbar-invariants --case='<id>'",
@@ -420,14 +349,10 @@ export const steps = [
       'apps/www/src/registry/components/editor/format-painter-toolbar-button.tsx',
       'apps/www/src/registry/components/editor/more-toolbar-button.tsx'
     ),
-    key: [],
   },
   {
     name: 'ui-focus-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:ui-focus-invariants',
-    light: 'pnpm check:ui-focus-invariants --light',
     invariant:
       'Editor-coupled UI controls (version-history Restore/Restore selected, discussion CommentComposer submit/cancel, UploadElement cancel/embed, Plite linting Apply first fix, and toolbar buttons) never orphan focus onto document.body, detached nodes, or disabled buttons.',
     fix: "Restore focus to the owning editor, active composer, or restored slot control; debug with pnpm check:ui-focus-invariants --case='<id>'",
@@ -444,14 +369,10 @@ export const steps = [
       'apps/www/src/registry/components/editor/upload.tsx',
       'apps/www/src/registry/examples/version-history-demo.tsx'
     ),
-    key: [],
   },
   {
     name: 'callout-ui-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:callout-ui-invariants',
-    light: 'pnpm check:callout-ui-invariants --light',
     invariant:
       'Callout and Details registry UI uphold live/static first-line alignment and template parity across Space and Paper, BaseCalloutPlugin highest-mode and cross-container wrap targets, non-hardcoded DnD callout type checks, DetailsToolbarButton selector/disabled/focus invariants, and non-orphaning callout action focus return.',
     fix: "Fix the reported callout/details UI, container wrap, DnD type check, or Space/Paper parity issue and rerun pnpm check callout-ui-invariants (or debug with pnpm check:callout-ui-invariants --case='<id>')",
@@ -481,11 +402,11 @@ export const steps = [
       'private-apps/paper/src/registry/components/editor/dnd.tsx',
       'private-apps/agent/src/registry/components/editor/dnd.tsx'
     ),
-    key: [],
   },
   {
     name: 'ui-overlay-invariants',
     cores: 1,
+    private: false,
     land: true,
     run: 'pnpm check:ui-overlay-invariants',
     light: true,
@@ -530,14 +451,13 @@ export const steps = [
       'private-apps/paper/src/registry/components/editor/toolbar.tsx',
       'private-apps/paper/src/registry/components/editor/tooltip.tsx'
     ),
-    key: [],
   },
   {
     name: 'mobile-layout-invariants',
     cores: 1,
+    private: false,
     land: true,
     run: 'pnpm check:mobile-layout-invariants',
-    light: 'pnpm check:mobile-layout-invariants --light',
     invariant:
       'Narrow phone viewports (390px/411px) keep Paged sheets fitted without overflow, offline HTML export padding >= 24px, callout install commands clamped, InkDock bounded, demo toolbars wrapping/scrolling, and Paper status-bar page tracking aligned to fitted DOM zoom.',
     fix: "Fix the reported mobile viewport overflow/clipping invariant and rerun pnpm check mobile-layout-invariants (or debug with pnpm check:mobile-layout-invariants --case='<id>')",
@@ -560,14 +480,12 @@ export const steps = [
       'private-apps/paper/src/components/templates/template-editor.tsx',
       'private-apps/paper/src/registry/components/editor/page-chrome.tsx'
     ),
-    key: [],
   },
   {
     name: 'book-studio-invariants',
     cores: 1,
+    private: false,
     land: false,
-    run: 'pnpm check:book-studio-invariants',
-    light: 'pnpm check:book-studio-invariants --light',
     invariant:
       'Live Book Studio consumes LayoutIntrospector as its single page-to-block authority, bounds page cloning and pointer hit-testing to O(blocks-on-page) without MutationObserver or full-book DOM scans, and enforces mutually exclusive turn/cover stage transitions with confined closed-cover shadows.',
     fix: 'Fix the reported Book Studio stage, slice, work-count, or single-authority invariant and rerun pnpm check book-studio-invariants',
@@ -578,6 +496,5 @@ export const steps = [
       'apps/www/src/registry/examples/book-demo.tsx',
       'packages/plitejs/src/pagination/introspector.internal.ts'
     ),
-    key: [],
   },
-];
+].map(invariantStep);

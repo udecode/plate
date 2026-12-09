@@ -1,12 +1,10 @@
-import { runsScript } from './affected.mjs';
+import { invariantStep, runsScript } from './affected.mjs';
 
 export const steps = [
   {
     name: 'autoformat-rules',
     cores: 8,
-    private: true,
     run: 'pnpm check:autoformat-rules --light',
-    light: 'pnpm check:autoformat-rules --light',
     invariant:
       'Declared autoformat/basic-marks shorthands apply whole without corrupting neighbors, revert on one undo/Backspace, and match IME/Android receipt parity.',
     fix: "Fix autoformat/input-rules or kits; debug with pnpm check:autoformat-rules --typed='<keys>' and shrink baseline with --lower",
@@ -17,14 +15,13 @@ export const steps = [
       'apps/www/src/registry/components/editor/basic-marks.tsx',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'autoformat-rules-full',
     cores: 8,
-    private: true,
     optIn: '--audit',
     run: 'pnpm check:autoformat-rules',
+    light: false,
     invariant:
       'Full autoformat/basic-marks matrix applies whole without corrupting neighbors, reverts on one undo/Backspace, and matches IME/Android receipt parity.',
     fix: "Fix autoformat/input-rules or kits; debug with pnpm check:autoformat-rules --typed='<keys>' and shrink baseline with --lower",
@@ -35,14 +32,10 @@ export const steps = [
       'apps/www/src/registry/components/editor/basic-marks.tsx',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'combobox-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:combobox-invariants',
-    light: 'pnpm check:combobox-invariants --light',
     invariant:
       'Typed-text detection, bounded trigger/query matching, inputRuleVeto enforcement, and zero idle ARIA reads hold across formatted leaves, Suggesting, tables, and code blocks.',
     fix: "Fix combobox/typed-text modules; debug with pnpm check:combobox-invariants --case='<id>' or --seed=<n>",
@@ -52,14 +45,10 @@ export const steps = [
       'packages/platejs/src/lib/plugins/input-rules/inputRuleVeto.internal.ts',
       'packages/plitejs/src/react/editable/typed-text.ts'
     ),
-    key: [],
   },
   {
     name: 'menu-ranking-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:menu-ranking-invariants',
-    light: 'pnpm check:menu-ranking-invariants --light',
     invariant:
       'rankOptions and searchEmojis uphold prefix monotonicity, strict band order, stable tie-breaking, NFC/NFD equivalence, and emoji accent/shortcode parity.',
     fix: "Fix rank-options.ts or emoji-data.ts; debug with pnpm check:menu-ranking-invariants --case='<id>' or --seed=<n>",
@@ -68,13 +57,11 @@ export const steps = [
       'apps/www/src/registry/components/editor/rank-options.ts',
       'apps/www/src/registry/lib/emoji-data.ts'
     ),
-    key: [],
   },
   {
     name: 'v4-intent-oracle',
     cores: 2,
-    run: 'pnpm check:v4-intent-oracle',
-    light: 'pnpm check:v4-intent-oracle --light',
+    private: false,
     invariant:
       'V4 change transform satisfies TP-1 convergence with full IDs/marks/roots/registers (or explicit closed escalation), honest server take-back, and exact history undo replay.',
     fix: 'Fix packages/plitejs/src/core/change/v4/, v4-take-back.ts, or history-v4-adapters.ts and rerun pnpm check v4-intent-oracle',
@@ -84,14 +71,10 @@ export const steps = [
       'packages/plitejs/src/sync/server/v4-take-back.ts',
       'packages/plitejs/src/history/history-v4-adapters.ts'
     ),
-    key: [],
   },
   {
     name: 'authored-safety',
     cores: 1,
-    private: true,
-    run: 'pnpm check:authored-safety',
-    light: 'pnpm check:authored-safety --light',
     invariant:
       'Authored wire admission rejects forged grants/registers, propose-only views stay confined, compound withdraw+propose rolls back atomically, and live previews keep root identity.',
     fix: "Fix packages/plitejs/src/authored/ or sync/server/v4-admission.ts; debug with pnpm check:authored-safety --case='<id>'",
@@ -104,14 +87,10 @@ export const steps = [
       'packages/plitejs/src/core/view-presentation.ts',
       'packages/plitejs/src/sync/server/v4-admission.ts'
     ),
-    key: [],
   },
   {
     name: 'change-requests-quorum-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:change-requests-quorum-invariants',
-    light: 'pnpm check:change-requests-quorum-invariants --light',
     invariant:
       'Multi-author either-or conflict algebra, A-B-C doc-order bulk resolve, standing Editing moves (MovedMember), and 3-way ConflictHunk rebase fail closed.',
     fix: 'Fix packages/plitejs/src/authored/conflicts.ts, tree/{marks,record,resolve}.ts, or diff/lib/conflict-hunks.ts; debug with pnpm check:change-requests-quorum-invariants',
@@ -120,14 +99,10 @@ export const steps = [
       'packages/plitejs/src/authored/',
       'packages/plitejs/src/diff/'
     ),
-    key: [],
   },
   {
     name: 'clipboard-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:clipboard-invariants',
-    light: 'pnpm check:clipboard-invariants --light',
     invariant:
       'Plite slice fits, edge plans, plainText copy/paste, DataTransferFormat negotiation, and programmatic/native cut preserve schema validity, unique IDs, diagnostics, and read-only guards.',
     fix: "Fix packages/plitejs clipboard/slice modules; debug with pnpm check:clipboard-invariants --case='<id>'",
@@ -143,14 +118,10 @@ export const steps = [
       'packages/plitejs/src/react/editable/clipboard-input-strategy.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'dnd-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:dnd-invariants',
-    light: 'pnpm check:dnd-invariants --light',
     invariant:
       'Plite transfer admission matches execution across edge/side/point/childRoots/readOnly/void/authored-struck landings, cross-editor block drops commit once with caret collapse (preserving trailing voids and transfer API dispatch), drag-session state preserves consumed tokens and mobile stripped bridges without stale-release clobber, and platejs/dnd exports and templates stay pruned and in sync.',
     fix: "Fix packages/plitejs transfer/drag-session or packages/platejs dnd modules; debug with pnpm check:dnd-invariants --case='<id>'",
@@ -171,13 +142,11 @@ export const steps = [
       'private-apps/paper/src/registry/components/editor/dnd.tsx',
       'private-apps/agent/src/registry/components/editor/dnd.tsx'
     ),
-    key: [],
   },
   {
     name: 'diff-invariants',
     cores: 2,
-    run: 'pnpm check:diff-invariants',
-    light: 'pnpm check:diff-invariants --light',
+    private: false,
     invariant:
       'compare() is deterministic, applies/inverts cleanly, preserves V4 moves, imports closed subsets safely, merges 3-way branches cleanly, and rejects tampered handles.',
     fix: "Fix packages/plitejs/src/diff/, v4/extract.ts, or authored/comparison.ts; debug with pnpm check:diff-invariants --case='<id>'",
@@ -188,14 +157,10 @@ export const steps = [
       'packages/plitejs/src/core/change/v4/extract.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'native-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:native-invariants',
-    light: 'pnpm check:native-invariants --light',
     invariant:
       'Plite DOM text codecs, composition leases, deferred selection writes, hotkeys, Shadow DOM containment/retargeting, event stopPropagation handling, and input offsets hold.',
     fix: "Fix packages/plitejs/src/{dom,react/editable}/; debug with pnpm check:native-invariants --case='<id>'",
@@ -253,14 +218,10 @@ export const steps = [
       'packages/plitejs/src/react/hooks/android-input-manager/android-input-manager.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'model-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:model-invariants',
-    light: 'pnpm check:model-invariants --light',
     invariant:
       'Document-shape admission, Hermes clone/freeze/isolation parity, SelectionApi marks/equals soundness, node-key overlay isolation, reserved element IDs, canonical fit reuse, and runtime view scoping stay sound.',
     fix: "Fix packages/plitejs model/clone/selection modules; debug with pnpm check:model-invariants --case='<id>'",
@@ -283,14 +244,10 @@ export const steps = [
       'packages/plitejs/src/authored/authored.ts',
       'packages/plitejs/src/authored/tree/spares.ts'
     ),
-    key: [],
   },
   {
     name: 'selection-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:selection-invariants',
-    light: 'pnpm check:selection-invariants --light',
     invariant:
       'Named-root points/ranges, NodeSelection min:1 root deletes, PathApi ordering, frozen Anchor resolution, and Shadow DOM selection fallbacks stay sound.',
     fix: "Fix packages/plitejs selection/anchor modules; debug with pnpm check:selection-invariants --case='<id>'",
@@ -328,14 +285,10 @@ export const steps = [
       'packages/plitejs/src/react/editable/selection-triple-click.ts',
       'tooling/scripts/finding-baseline.mjs'
     ),
-    key: [],
   },
   {
     name: 'editing-ranges-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:editing-ranges-invariants',
-    light: 'pnpm check:editing-ranges-invariants --light',
     invariant:
       'Delete reach, read-only/isolating guards, hanging-range voids, whole-block/moved-target landing, one-text code blocks, and adjacent-link carets preserve canonical schema and undo/redo.',
     fix: "Fix packages/plitejs editing/range modules; debug with pnpm check:editing-ranges-invariants --case='<id>'",
@@ -354,14 +307,10 @@ export const steps = [
       'packages/plitejs/src/core/command-registry.ts',
       'packages/plitejs/src/core/representation.ts'
     ),
-    key: [],
   },
   {
     name: 'index-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:index-invariants',
-    light: 'pnpm check:index-invariants --light',
     invariant:
       'Incremental defineIndex caches match a stateless oracle with O(1) unrelated-edit skip, early cutoff, glitch-free diamonds, publication-boundary freshness, trampoline depth safety, and deterministic cycles.',
     fix: "Fix packages/plitejs/src/core/index-engine.ts; debug with pnpm check:index-invariants --case='<id>' or --seed=<n>",
@@ -378,14 +327,10 @@ export const steps = [
       'packages/plitejs/src/core/change/document-change.ts',
       'packages/plitejs/src/core/commit.ts'
     ),
-    key: [],
   },
   {
     name: 'branch-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:branch-invariants',
-    light: 'pnpm check:branch-invariants --light',
     invariant:
       'editor.branch() upholds bidirectional isolation, exact diff() round-trips, ABA-free checkpoints, deterministic 3-way conflict/merge convergence, view confinement, and offline sync ID reminting.',
     fix: "Fix packages/plitejs/src/core/branch*.ts; debug with pnpm check:branch-invariants --case='<id>' or --seed=<n>",
@@ -403,15 +348,12 @@ export const steps = [
       'packages/plitejs/src/editor-runtime-view.ts',
       'packages/plitejs/src/sync/plugin.ts'
     ),
-    key: [],
   },
   {
     name: 'react-invariants',
     cores: 1,
     land: true,
-    private: true,
     run: 'pnpm check:react-invariants',
-    light: 'pnpm check:react-invariants --light',
     invariant:
       'EditorRoot stays within <=5 context providers with deep SSR nesting, focus/blur causes 0 EditorRoot re-renders, InlineVoidShell omits draggable, uncontrolled EditorRoot readOnly preserves initial lock sync and writable independence, focus retries share one cancelable owner, and flat/virtualized EditableBlockFlow preserve selection exports, composition pinning/deferred fallback replay, text-leaf render revisions, simultaneous top/bottom row ordering, coalesced commits, structural portals, and RTL updates.',
     fix: "Fix packages/plitejs/src/{dom/plugin/dom-editor.ts,react/components/plite.tsx,react/components/plite-void-shell.tsx,react/components/editable-block-flow*.{ts,tsx},react/components/editable-virtualized-block-flow.tsx,react/hooks/focus-plite-editable.ts,react/hooks/use-editor-focused.ts,react/hooks/use-editor-read-only.ts}; debug with pnpm check:react-invariants --case='<id>'",
@@ -437,14 +379,10 @@ export const steps = [
       'packages/plitejs/src/react/hooks/use-hydrated.ts',
       'packages/plitejs/src/react/hooks/use-plite-runtime.tsx'
     ),
-    key: [],
   },
   {
     name: 'decoration-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:decoration-invariants',
-    light: 'pnpm check:decoration-invariants --light',
     invariant:
       'Decoration replace arbitration, block-fold suppression, non-coalescing atomic ranges, O(1) incremental source reads, reverse-dependency invalidation, and host-attribute guards hold.',
     fix: "Fix packages/plitejs/src/{interfaces/decoration.ts,react/decoration-*.ts,react/editable/atomic-range-navigation.ts}; debug with pnpm check:decoration-invariants --case='<id>' or --seed=<n>",
@@ -459,14 +397,10 @@ export const steps = [
       'packages/plitejs/src/react/components/editable-text.tsx',
       'packages/plitejs/src/react/components/editable-text-blocks.tsx'
     ),
-    key: [],
   },
   {
     name: 'speculative-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:speculative-invariants',
-    light: 'pnpm check:speculative-invariants --light',
     invariant:
       'SpeculativeLane streaming zero-pollution, concurrent conflict detection, terminal stale semantics, IME paint deferral, view confinement, zero-flicker atomic promotion, and O(1) dirty emitter work counts hold.',
     fix: "Fix packages/plitejs/src/{interfaces/speculative.ts,core/speculative.ts,core/transaction-*.ts}; debug with pnpm check:speculative-invariants --case='<id>' or --seed=<n>",
@@ -480,14 +414,10 @@ export const steps = [
       'packages/plitejs/src/core/transaction-view.ts',
       'packages/plitejs/src/core/plugin-lifecycle.ts'
     ),
-    key: [],
   },
   {
     name: 'lens-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:lens-invariants',
-    light: 'pnpm check:lens-invariants --light',
     invariant:
       'Writable lenses uphold paired non-interference, zero-bypass read/write confinement, hidden CRDT/field preservation, O(1) pure predicates with zero hidden churn, and confined branch convergence.',
     fix: "Fix packages/plitejs/src/core/lens*.ts; debug with pnpm check:lens-invariants --case='<id>' or --seed=<n>",
@@ -521,14 +451,10 @@ export const steps = [
       'packages/plitejs/src/editor-runtime-view.ts',
       'packages/plitejs/src/history/history-plugin.ts'
     ),
-    key: [],
   },
   {
     name: 'transactions-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:transactions-invariants',
-    light: 'pnpm check:transactions-invariants --light',
     invariant:
       'Sub-quadratic multi-step ChangeDraft composition, post-commit node/text/readOnly observer isolation, post-publication observer durability, editor.can dry-run sealing, read-only correction tx.value, nested command-frame inCommandFrame restoration, and named-root view replaceValue 4-arm selection normalization.',
     fix: "Fix packages/plitejs/src/core/{transaction-runner,transaction-view,transaction-spec,command-frame,change-events,view-state,speculative,change/builder}.ts or editor-runtime-view.ts; debug with pnpm check:transactions-invariants --case='<id>'",
@@ -548,14 +474,10 @@ export const steps = [
       'packages/plitejs/src/core/view-state.ts',
       'packages/plitejs/src/editor-runtime-view.ts'
     ),
-    key: [],
   },
   {
     name: 'external-text-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:external-text-invariants',
-    light: 'pnpm check:external-text-invariants --light',
     invariant:
       'Shadow-aware external-text containment and hand-off, zero focus-flicker continuity with strict owned-target blur cleanup, capture-phase Tab focus hold vs programmatic focus, StrictMode selection import, blurEpoch yielded-key hand-off, named-root deleteOut/placeOutside isolation, unified hasNonWritableAt read-only authority with O(1) text/selection commit isolation, rollback monotonicity, and single-adapter IME-guarded CodeMirror UI.',
     fix: "Fix packages/plitejs/src/react/editable/{external-text-runtime,external-text-binding,external-text-protocol,input-router,interaction-owner,runtime-focus-mouse-events,editable-dom-runtime}.ts, packages/plitejs/src/react/components/editable-external-text.tsx, or apps/www/src/registry/components/editor/code-block-codemirror.tsx; debug with pnpm check:external-text-invariants --case='<id>'",
@@ -574,14 +496,10 @@ export const steps = [
       'packages/platejs/src/code-block/codemirror/',
       'apps/www/src/registry/components/editor/code-block-codemirror.tsx'
     ),
-    key: [],
   },
   {
     name: 'foreign-surface-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:foreign-surface-invariants',
-    light: 'pnpm check:foreign-surface-invariants --light',
     invariant:
       'Unforgeable external-text vs public widget ForeignSurfaceBridge boundary, fail-closed registration, DOMIntegrityObserver shouldIgnoreMutation + tombstone unmount + bounded nonEditableOwnerOf + onDOMChange isolation, ref-counted closed ShadowRoot + light-DOM Selection.getComposedRanges() + cross-tree live-Range fail-closed safety, SyncEpoch pipelined token + canonical revision reconciliation, #14 ForeignSurfaceUndo with native-input priority, #26 foreign composition isolation + auto-clear, #33 headless ForeignSearchSource unified navigation + live invalidation, physical-DOM nested-Editor portal exclusion + context reset, and two-phase nodeKey-indexed scroll resolution.',
     fix: "Fix packages/plitejs/src/dom/foreign-surface.ts, packages/plitejs/src/dom/plugin/dom-integrity-observer.ts, packages/plitejs/src/internal/shadow-dom.ts, packages/plitejs/src/search/foreign-sources.ts, packages/plitejs/src/react/foreign-surface.ts, or packages/plitejs/src/react/editable/interaction-owner.ts; debug with pnpm check:foreign-surface-invariants --case='<id>'",
@@ -605,14 +523,10 @@ export const steps = [
       'apps/www/src/registry/components/editor/database.tsx',
       'apps/www/src/registry/components/editor/math.tsx'
     ),
-    key: [],
   },
   {
     name: 'runtime-invariants',
     cores: 1,
-    private: true,
-    run: 'pnpm check:runtime-invariants',
-    light: 'pnpm check:runtime-invariants --light',
     invariant:
       'Single per-document selectionchange transport, root-swap/iframe global drag and visualViewport listener rebinding, unified visualViewport shrink baseline, per-Document projected drag isolation, mounted-DOM cross-view 4-arm lens <-> canonical coordinate parity, lens dry-run draft/correction/observer/authored-preview/text-mask soundness, 4-arm tx.roots.fork selection carry, and Shadow-DOM-aware root interaction and cross-ShadowRoot focus ownership.',
     fix: "Fix packages/plitejs/src/core/{active-scope,lens-host,lens-reservation,lens-runtime,lens-transaction,state-view,transaction-view}.ts, editor-runtime-view.ts, dom/plugin/{dom-editor,dom-root-runtime}.ts, or react/editable/{content-root-navigation,content-root-owner-target,editable-dom-runtime,interaction-owner,root-interaction-controller,root-interaction-resolver,runtime-root-lifecycle,selection-void-target,visual-viewport-scroll}.ts; debug with pnpm check:runtime-invariants --case='<id>'",
@@ -640,14 +554,10 @@ export const steps = [
       'packages/plitejs/src/react/editable/selection-void-target.ts',
       'packages/plitejs/src/react/editable/visual-viewport-scroll.ts'
     ),
-    key: [],
   },
   {
     name: 'causal-undo-replay-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:causal-undo-replay-invariants',
-    light: 'pnpm check:causal-undo-replay-invariants --light',
     invariant:
       'Canonical document digest parity, 3-peer LocalOplog Eg-walker replay with descendant remints and shallow #1 record convergence, overlapping peer delete dedup (t_7bdd9081), scoped HistoryPlugin and parent-liveness refusals, cross-root NodeKey uniqueness (t_35e88697), ordered prefix review-tree parity, and atomic cross-doc WorkspaceUndoManager rollback and incarnation fencing hold across seeded runs.',
     fix: 'Fix packages/plitejs/src/core/canonical-digest.ts, core/causal/, sync/local/, history/, authored/, or workspace/; debug with pnpm check:causal-undo-replay-invariants --seed=<n>',
@@ -662,14 +572,10 @@ export const steps = [
       'packages/plitejs/src/workspace/undo-host.ts',
       'packages/plitejs/src/workspace/workspace.ts'
     ),
-    key: [],
   },
   {
     name: 'sim-harness-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:sim-harness-invariants',
-    light: 'pnpm check:sim-harness-invariants --light',
     invariant:
       'Deterministic simulation (plitejs/testing/sim) holds exact same-seed replay determinism without mutating global time/random hooks, shrinks a 200-step multi-peer counterexample to <=4 steps within deterministic evaluation and step work-count bounds with verified replay, reproduces 4 core sync/lens/multi-tab/E2EE bug classes cleanly, and exercises virtual-clock SyncServer grant expiry and storage lost-reply commit-then-fail recovery.',
     fix: 'Fix packages/plitejs/src/testing/core/, packages/plitejs/src/testing/sim/, or packages/plitejs/src/sync/ clock wiring; debug with pnpm check:sim-harness-invariants --seed=<n>',
@@ -683,14 +589,10 @@ export const steps = [
       'packages/plitejs/src/sync/wire/multi-tab-coordinator.ts',
       'packages/plitejs/src/sync/wire/multi-tab-leader-engine.ts'
     ),
-    key: [],
   },
   {
     name: 'causal-e2ee-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:causal-e2ee-invariants',
-    light: 'pnpm check:causal-e2ee-invariants --light',
     invariant:
       'Power-of-two BeeKEM ratchet-tree geometry, O(log N) path-filling wrap bounds, RFC 9420 Merkle treeHash integrity, seniority causal authority DAG commutativity/associativity/transitive exclusion, revoked genesis-creator confidentiality, and 500-device post-churn concurrent merge O(log N) work-count and payload bounds hold across seeded partition fuzzing.',
     fix: 'Fix packages/plitejs/src/sync/local/ratchet-tree.ts or packages/plitejs/src/sync/local/crypto.ts; debug with pnpm check:causal-e2ee-invariants --seed=<n>',
@@ -702,14 +604,10 @@ export const steps = [
       'packages/plitejs/src/sync/local/crypto-epochs.ts',
       'packages/plitejs/src/sync/local/crypto-envelopes.ts'
     ),
-    key: [],
   },
   {
     name: 'local-sync-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:local-sync-invariants',
-    light: 'pnpm check:local-sync-invariants --light',
     invariant:
       'StorageAdapter parity across memory/IDB/OPFS/SQLite, 3-peer permutation-invariant canonical oplog convergence, proof-of-coverage lock-free compaction, 4-mode Loro export + pending deps + shallow-root-mismatch, and pure-TS WebCrypto E2EE/KeyEpochRecord/BlindRelay confidentiality and authorization hold across seeded runs.',
     fix: 'Fix packages/plitejs/src/sync/local/ or packages/plitejs/src/sync/wire/storage-adapter.ts; debug with pnpm check:local-sync-invariants --seed=<n>',
@@ -718,14 +616,10 @@ export const steps = [
       'packages/plitejs/src/sync/local/',
       'packages/plitejs/src/sync/wire/storage-adapter.ts'
     ),
-    key: [],
   },
   {
     name: 'workspace-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:workspace-invariants',
-    light: 'pnpm check:workspace-invariants --light',
     invariant:
       'Workspace URL grammar, early-cutoff indexes and O(delta) buckets, commit-group atomicity, project-before-filter Shape ACLs, lens wire non-interference, LRU retention safety, and deterministic alias resolution hold.',
     fix: 'Fix packages/plitejs/src/workspace/ or lens-change-lift.ts and rerun pnpm check workspace-invariants',
@@ -736,14 +630,10 @@ export const steps = [
       'packages/plitejs/src/core/transaction-runner.ts',
       'packages/plitejs/src/core/branch.ts'
     ),
-    key: [],
   },
   {
     name: 'multibuffer-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:multibuffer-invariants',
-    light: 'pnpm check:multibuffer-invariants --light',
     invariant:
       'Persistent SumTree B-tree balance and monoid homomorphism, bijective composite IDs across overlaps/named roots/text.mask, pre-publication boundary/removesPrev refusal, cross-excerpt partitioning into atomic WorkspaceBranch commits, DocHandle.lens enforcement, authored propose offset alignment, canonical overlap refusal, multi-cursor typing, undo mergeWindowMs, sibling MultiBuffer sync, and fail-closed teardown hold.',
     fix: 'Fix packages/plitejs/src/layout/sum-tree.ts or packages/plitejs/src/workspace/{multibuffer,workspace,undo-manager}.ts; debug with pnpm check:multibuffer-invariants --seed=<n>',
@@ -765,14 +655,10 @@ export const steps = [
       'packages/plitejs/src/workspace/workspace.ts',
       'packages/plitejs/src/workspace/react/multibuffer.ts'
     ),
-    key: [],
   },
   {
     name: 'composing-gate-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:composing-gate-invariants',
-    light: 'pnpm check:composing-gate-invariants --light',
     invariant:
       'Composition-scope V4 intersection (disjoint pass-through, ancestor/sibling-before-scope/child-root-host/authored-record hold, fail-closed null scope), SyncClient disjoint immediate apply + intersecting quarantine + concurrent local-commit convergence + remote-delete kept recovery + bounded overflow rejoin, and localSync pre-importBatch buffering with zero false causal deps or remote echo.',
     fix: 'Fix packages/plitejs/src/sync/wire/composing-scope.ts, packages/plitejs/src/core/view-{presentation,state}.ts, packages/plitejs/src/sync/client/{writer,client}.ts, or packages/plitejs/src/sync/local/plugin.ts; debug with pnpm check:composing-gate-invariants --seed=<n>',
@@ -786,14 +672,10 @@ export const steps = [
       'packages/plitejs/src/sync/client/client.ts',
       'packages/plitejs/src/sync/local/plugin.ts'
     ),
-    key: [],
   },
   {
     name: 'structured-selection-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:structured-selection-invariants',
-    light: 'pnpm check:structured-selection-invariants --light',
     invariant:
       'MultiRangeSelection canonicalization and reverse-order algebra, 2D GridCellSelection occupancy/span-closure/AST-index/5000-row O(1) cache work count, and pure-JSON SelectionBookmark round-trip/V4/branch/history transforms without fill.* ID leaks.',
     fix: 'Fix packages/plitejs/src/interfaces/selection.ts, packages/plitejs/src/core/{grid-selection,selection-bookmark,selection-protocol}.ts, or packages/plitejs/src/editor/; debug with pnpm check:structured-selection-invariants --seed=<n>',
@@ -809,14 +691,10 @@ export const steps = [
       'packages/platejs/src/features/table/lib/internal/selection.ts',
       'packages/platejs/src/react/features/table/TablePlugin.tsx'
     ),
-    key: [],
   },
   {
     name: 'telemetry-governor-sim-invariants',
     cores: 2,
-    private: true,
-    run: 'pnpm check:telemetry-governor-sim-invariants',
-    light: 'pnpm check:telemetry-governor-sim-invariants --light',
     invariant:
       'Zero-alloc TypedArray ring-buffer TelemetrySink (write-on-completion, monotonic spanIds across reset, cross-editor host masking, withoutCountingWork suppression, measured-sequence counters, lazy OTel export), byte-weighted S3-FIFO scan resistance and tiered MemoryPressureGovernor pin safety across #2/#6/#11/#17/#27/#33 caches, and #35 plitejs/testing/sim total non-throwing existenceNonInterferenceOracle and runner-bracketed workBudgetOracle ddmin shrinking.',
     fix: 'Fix packages/plitejs/src/telemetry/, packages/plitejs/src/testing/sim/{oracles,observe.internal,runner}.ts, or subsystem hooks and rerun pnpm check:telemetry-governor-sim-invariants',
@@ -831,6 +709,5 @@ export const steps = [
       'packages/plitejs/src/testing/sim/runner.ts',
       'packages/platejs/src/telemetry/'
     ),
-    key: [],
   },
-];
+].map(invariantStep);
