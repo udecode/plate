@@ -242,6 +242,14 @@ export const scanPlateBrandText = (file, source) => {
       }
     }
   }
+  if (PLATE_PRO_ICON_BG_WRAPPER_RE.test(source)) {
+    findings.push({
+      file,
+      line: 1,
+      rule: 'no-plate-pro-icon-background',
+      text: 'Render PlateProIcon directly without a background wrapper box.',
+    });
+  }
   return findings;
 };
 
@@ -253,6 +261,9 @@ const CANONICAL_PRO_ICON_SVG_SNIPPETS = [
 
 const LEGACY_TEMPLATE_LOGO_RE =
   /#6EB6F2|potion-logo-gradient|paper-logo-gradient|id="_x30_1"/iu;
+
+const PLATE_PRO_ICON_BG_WRAPPER_RE =
+  /<(?:div|span)\b[^>]*\bbg-[^>]*>\s*<PlateProIcon\b[^>]*\/>\s*<\/(?:div|span)>/u;
 
 const SHARED_TEMPLATE_BRAND_ASSETS = [
   'public/favicon.svg',
@@ -330,6 +341,14 @@ export const scanTemplateLogoText = (file, source) => {
       text: 'Template root route must link /favicon.svg.',
     });
   }
+  if (PLATE_PRO_ICON_BG_WRAPPER_RE.test(source)) {
+    findings.push({
+      file,
+      line: 1,
+      rule: 'no-plate-pro-icon-background',
+      text: 'Render PlateProIcon directly without a background wrapper box.',
+    });
+  }
   return findings;
 };
 
@@ -385,6 +404,31 @@ export const scanTemplateLogos = (root = REPO_ROOT) => {
           line: 1,
           rule: 'no-legacy-template-logo',
           text: 'Legacy rainbow gradient or flask template logo reference detected.',
+        });
+      }
+      if (PLATE_PRO_ICON_BG_WRAPPER_RE.test(source)) {
+        findings.push({
+          file: rel,
+          line: 1,
+          rule: 'no-plate-pro-icon-background',
+          text: 'Render PlateProIcon directly without a background wrapper box.',
+        });
+      }
+    }
+  }
+
+  if (existsSync(path.join(root, 'private-apps/agent/src'))) {
+    const agentSrcFiles = [];
+    walkFiles(root, 'private-apps/agent/src', /\.(?:ts|tsx)$/u, agentSrcFiles);
+    for (const rel of agentSrcFiles) {
+      filesChecked += 1;
+      const source = readFileSync(path.join(root, rel), 'utf-8');
+      if (PLATE_PRO_ICON_BG_WRAPPER_RE.test(source)) {
+        findings.push({
+          file: rel,
+          line: 1,
+          rule: 'no-plate-pro-icon-background',
+          text: 'Render PlateProIcon directly without a background wrapper box.',
         });
       }
     }
