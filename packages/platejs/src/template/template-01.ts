@@ -1,36 +1,25 @@
-/** Comparison operator supported by leaf template condition tests. */
-export type TemplateConditionOp =
-  | 'above'
-  | 'below'
-  | 'blank'
-  | 'equals'
-  | 'filled'
-  | 'includes'
-  | 'not-equals'
-  | 'not-includes';
+import {
+  evaluateTemplateCondition,
+  isSafeTemplatePath,
+  isTemplateClauseRule,
+  type ResolvedTemplateLimits,
+  type TemplateClauseRule,
+  type TemplateCondition,
+  type TemplateDocumentInput,
+  type TemplateLimits,
+  type TemplateMissingPolicy,
+} from 'plitejs/template';
 
-/** Leaf predicate evaluating a single variable path against a comparison operator and optional operand. */
-export type TemplateConditionTest = Readonly<{
-  op: TemplateConditionOp;
-  value?: boolean | number | string;
-  var: string;
-}>;
-
-/** Composable boolean expression tree (`all`, `any`, `not`, or leaf test) guarding template clauses. */
-export type TemplateCondition =
-  | TemplateConditionTest
-  | Readonly<{ all: readonly TemplateCondition[] }>
-  | Readonly<{ any: readonly TemplateCondition[] }>
-  | Readonly<{ not: TemplateCondition }>;
-
-/** Block-level branching (`if`/`elseIf`/`else`) and array iteration (`repeat`/`as`) rule stored on a template element. */
-export type TemplateClauseRule = Readonly<{
-  as?: string;
-  else?: true;
-  elseIf?: TemplateCondition;
-  if?: TemplateCondition;
-  repeat?: string;
-}>;
+export {
+  isSafeTemplatePath,
+  isTemplateClauseRule,
+  type ResolvedTemplateLimits,
+  type TemplateClauseRule,
+  type TemplateCondition,
+  type TemplateDocumentInput,
+  type TemplateLimits,
+  type TemplateMissingPolicy,
+};
 
 /** Map of element `type` strings recognized during template inspection and compilation. */
 export type TemplateNodeTypes = Readonly<{
@@ -56,14 +45,6 @@ export const DEFAULT_TEMPLATE_NODE_TYPES: TemplateNodeTypes = Object.freeze({
   tableRow: 'tableRow',
 });
 
-/** Serializable Plate template or compiled document snapshot containing `children` plus optional `meta`, `records`, and auxiliary `roots`. */
-export type TemplateDocumentInput = Readonly<{
-  children: readonly unknown[];
-  meta?: Readonly<Record<string, unknown>>;
-  records?: Readonly<Record<string, unknown>>;
-  roots?: Readonly<Record<string, readonly unknown[]>>;
-}>;
-
 /** Primitive or multi-select value accepted for prefilling or validating a template form field. */
 export type TemplateFieldValue = boolean | number | string | readonly string[];
 
@@ -71,17 +52,6 @@ export type TemplateFieldValue = boolean | number | string | readonly string[];
 export type TemplateFieldSubmission = Readonly<{
   role: string;
   values: Readonly<Record<string, TemplateFieldValue>>;
-}>;
-
-/** Optional safety caps bounding condition complexity, nesting depth, repeat expansion, output node count, and text size. */
-export type TemplateLimits = Readonly<{
-  maxConditionClauses?: number;
-  maxConditionDepth?: number;
-  maxDepth?: number;
-  maxOutputNodes?: number;
-  maxRepeatItems?: number;
-  maxRows?: number;
-  maxTextLength?: number;
 }>;
 
 /** Machine-readable diagnostic code identifying a structural, data, or budget failure during template inspection or compilation. */
@@ -103,9 +73,6 @@ export type TemplateCompileProblem = Readonly<{
   detail: string;
   path?: ReadonlyArray<number | string>;
 }>;
-
-/** Strategy for unresolved `{{var}}` tokens and missing required prefill or repeat inputs (`'blank'`, `'error'`, or `'keep'`). */
-export type TemplateMissingPolicy = 'blank' | 'error' | 'keep';
 
 /** Shared configuration for static template schema extraction, including node type overrides, limits, and prefill role. */
 export type TemplateCompileOptions = Readonly<{
@@ -226,16 +193,6 @@ export type FlattenedFieldEntry = Readonly<{
   value: TemplateFieldValue;
 }>;
 
-export type ResolvedTemplateLimits = Readonly<{
-  maxConditionClauses: number;
-  maxConditionDepth: number;
-  maxDepth: number;
-  maxOutputNodes: number;
-  maxRepeatItems: number;
-  maxRows: number;
-  maxTextLength: number;
-}>;
-
 export const BLOCKED_KEYS = new Set([
   '__defineGetter__',
   '__defineSetter__',
@@ -247,28 +204,6 @@ export const BLOCKED_KEYS = new Set([
   'toString',
   'valueOf',
 ]);
-
-const CONDITION_OPS = new Set<string>([
-  'above',
-  'below',
-  'blank',
-  'equals',
-  'filled',
-  'includes',
-  'not-equals',
-  'not-includes',
-]);
-
-const VALUE_REQUIRED_OPS = new Set<string>([
-  'above',
-  'below',
-  'equals',
-  'includes',
-  'not-equals',
-  'not-includes',
-]);
-
-const SAFE_SEGMENT_RE = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 export const TOKEN_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
 export const DEFAULT_LIMITS: ResolvedTemplateLimits = Object.freeze({
@@ -288,162 +223,15 @@ export function isPlainObject(
     return false;
   }
   const proto = Object.getPrototypeOf(value);
+
   return proto === Object.prototype || proto === null;
-}
-
-/** Return whether a single identifier segment is safe for template paths and aliases without prototype-pollution keys. */
-export function isSafeTemplateSegment(segment: unknown): segment is string {
-  return (
-    typeof segment === 'string' &&
-    segment.length > 0 &&
-    segment.length <= 64 &&
-    !BLOCKED_KEYS.has(segment) &&
-    SAFE_SEGMENT_RE.test(segment)
-  );
-}
-
-/** Return whether a dot-delimited template variable path is syntactically valid, bounded in length and depth, and free of blocked keys. */
-export function isSafeTemplatePath(path: unknown): path is string {
-  if (typeof path !== 'string' || path.length === 0 || path.length > 160) {
-    return false;
-  }
-  const segments = path.split('.');
-  if (segments.length === 0 || segments.length > 8) return false;
-  return segments.every((segment) => isSafeTemplateSegment(segment));
-}
-
-function validateConditionInner(
-  value: unknown,
-  depth: number,
-  budget: { clauses: number },
-  maxDepth: number,
-  maxClauses: number
-): boolean {
-  if (depth > maxDepth || !isPlainObject(value)) return false;
-  const keys = Object.keys(value);
-  if (keys.length === 0) return false;
-
-  for (const key of keys) {
-    if (BLOCKED_KEYS.has(key)) return false;
-  }
-
-  if (Object.hasOwn(value, 'all')) {
-    if (
-      keys.length !== 1 ||
-      !Array.isArray(value.all) ||
-      value.all.length < 2
-    ) {
-      return false;
-    }
-    return value.all.every((entry) =>
-      validateConditionInner(entry, depth + 1, budget, maxDepth, maxClauses)
-    );
-  }
-
-  if (Object.hasOwn(value, 'any')) {
-    if (
-      keys.length !== 1 ||
-      !Array.isArray(value.any) ||
-      value.any.length < 2
-    ) {
-      return false;
-    }
-    return value.any.every((entry) =>
-      validateConditionInner(entry, depth + 1, budget, maxDepth, maxClauses)
-    );
-  }
-
-  if (Object.hasOwn(value, 'not')) {
-    if (keys.length !== 1) return false;
-    return validateConditionInner(
-      value.not,
-      depth + 1,
-      budget,
-      maxDepth,
-      maxClauses
-    );
-  }
-
-  budget.clauses += 1;
-  if (budget.clauses > maxClauses) return false;
-
-  for (const key of keys) {
-    if (key !== 'var' && key !== 'op' && key !== 'value') return false;
-  }
-  if (!isSafeTemplatePath(value.var)) return false;
-  if (typeof value.op !== 'string' || !CONDITION_OPS.has(value.op)) {
-    return false;
-  }
-  const needsValue = VALUE_REQUIRED_OPS.has(value.op);
-  if (needsValue) {
-    if (!Object.hasOwn(value, 'value')) return false;
-    const v = value.value;
-    if (
-      typeof v !== 'boolean' &&
-      typeof v !== 'string' &&
-      !(typeof v === 'number' && Number.isFinite(v))
-    ) {
-      return false;
-    }
-    if (typeof v === 'string' && v.length > 512) return false;
-  } else if (Object.hasOwn(value, 'value') && value.value !== undefined) {
-    return false;
-  }
-  return true;
-}
-
-/** Validate a structured `TemplateCondition` tree against allowed operators, operand types, and depth/clause budgets. */
-export function isTemplateCondition(
-  value: unknown,
-  limits?: Pick<TemplateLimits, 'maxConditionClauses' | 'maxConditionDepth'>
-): value is TemplateCondition {
-  const maxDepth =
-    limits?.maxConditionDepth ?? DEFAULT_LIMITS.maxConditionDepth;
-  const maxClauses =
-    limits?.maxConditionClauses ?? DEFAULT_LIMITS.maxConditionClauses;
-  return validateConditionInner(value, 0, { clauses: 0 }, maxDepth, maxClauses);
-}
-
-/** Validate a `TemplateClauseRule` payload attached to a Plate block element. */
-export function isTemplateClauseRule(
-  value: unknown,
-  limits?: Pick<TemplateLimits, 'maxConditionClauses' | 'maxConditionDepth'>
-): value is TemplateClauseRule {
-  if (!isPlainObject(value)) return false;
-  const keys = Object.keys(value);
-  if (keys.length === 0) return false;
-
-  const allowedKeys = new Set(['as', 'else', 'elseIf', 'if', 'repeat']);
-  for (const key of keys) {
-    if (BLOCKED_KEYS.has(key) || !allowedKeys.has(key)) return false;
-  }
-
-  const hasIf = Object.hasOwn(value, 'if') && value.if !== undefined;
-  const hasElseIf =
-    Object.hasOwn(value, 'elseIf') && value.elseIf !== undefined;
-  const hasElse = Object.hasOwn(value, 'else') && value.else !== undefined;
-  const hasRepeat =
-    Object.hasOwn(value, 'repeat') && value.repeat !== undefined;
-  const hasAs = Object.hasOwn(value, 'as') && value.as !== undefined;
-
-  const branchCount = (hasIf ? 1 : 0) + (hasElseIf ? 1 : 0) + (hasElse ? 1 : 0);
-  if (branchCount > 1) return false;
-  if (branchCount === 0 && !hasRepeat) return false;
-  if (hasAs && !hasRepeat) return false;
-
-  if (hasIf && !isTemplateCondition(value.if, limits)) return false;
-  if (hasElseIf && !isTemplateCondition(value.elseIf, limits)) return false;
-  if (hasElse && value.else !== true) return false;
-  if (hasRepeat && !isSafeTemplatePath(value.repeat)) return false;
-  if (hasAs && !isSafeTemplateSegment(value.as)) return false;
-
-  return true;
 }
 
 export function resolveTypes(
   partial?: Partial<TemplateNodeTypes>
 ): TemplateNodeTypes {
   if (!partial) return DEFAULT_TEMPLATE_NODE_TYPES;
+
   return {
     details: partial.details ?? DEFAULT_TEMPLATE_NODE_TYPES.details,
     field: partial.field ?? DEFAULT_TEMPLATE_NODE_TYPES.field,
@@ -476,20 +264,18 @@ export function createSafeScope(
   parent: Readonly<Record<string, unknown>> | null = null
 ): Record<string, unknown> {
   const scope: Record<string, unknown> = Object.create(null);
+
   if (parent) {
     for (const key of Object.keys(parent)) {
-      if (!BLOCKED_KEYS.has(key)) {
-        scope[key] = parent[key];
-      }
+      if (!BLOCKED_KEYS.has(key)) scope[key] = parent[key];
     }
   }
   if (isPlainObject(source)) {
     for (const key of Object.keys(source)) {
-      if (!BLOCKED_KEYS.has(key)) {
-        scope[key] = source[key];
-      }
+      if (!BLOCKED_KEYS.has(key)) scope[key] = source[key];
     }
   }
+
   return scope;
 }
 
@@ -500,6 +286,7 @@ export function readScopePath(
   if (!isSafeTemplatePath(path)) return { found: false, value: undefined };
   const segments = path.split('.');
   let current: unknown = scope;
+
   for (const segment of segments) {
     if (BLOCKED_KEYS.has(segment)) return { found: false, value: undefined };
     if (
@@ -512,6 +299,7 @@ export function readScopePath(
     }
     current = (current as Record<string, unknown>)[segment];
   }
+
   return { found: true, value: current };
 }
 
@@ -521,6 +309,7 @@ export function isFilledValue(value: unknown): boolean {
   if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value === 'boolean') return true;
   if (Array.isArray(value)) return value.length > 0;
+
   return true;
 }
 
@@ -528,72 +317,7 @@ export function evaluateCondition(
   condition: TemplateCondition,
   scope: Readonly<Record<string, unknown>>
 ): boolean {
-  if ('all' in condition) {
-    return condition.all.every((entry) => evaluateCondition(entry, scope));
-  }
-  if ('any' in condition) {
-    return condition.any.some((entry) => evaluateCondition(entry, scope));
-  }
-  if ('not' in condition) {
-    return !evaluateCondition(condition.not, scope);
-  }
-
-  const { found, value } = readScopePath(scope, condition.var);
-  const actual = found ? value : undefined;
-
-  switch (condition.op) {
-    case 'filled': {
-      return isFilledValue(actual);
-    }
-    case 'blank': {
-      return !isFilledValue(actual);
-    }
-    case 'equals': {
-      return actual === condition.value;
-    }
-    case 'not-equals': {
-      return actual !== condition.value;
-    }
-    case 'above': {
-      if (typeof actual === 'number' && typeof condition.value === 'number') {
-        return Number.isFinite(actual) && actual > condition.value;
-      }
-      if (typeof actual === 'string' && typeof condition.value === 'string') {
-        return actual > condition.value;
-      }
-      return false;
-    }
-    case 'below': {
-      if (typeof actual === 'number' && typeof condition.value === 'number') {
-        return Number.isFinite(actual) && actual < condition.value;
-      }
-      if (typeof actual === 'string' && typeof condition.value === 'string') {
-        return actual < condition.value;
-      }
-      return false;
-    }
-    case 'includes': {
-      if (Array.isArray(actual)) {
-        return actual.includes(condition.value);
-      }
-      if (typeof actual === 'string' && typeof condition.value === 'string') {
-        return actual.includes(condition.value);
-      }
-      return false;
-    }
-    case 'not-includes': {
-      if (Array.isArray(actual)) {
-        return !actual.includes(condition.value);
-      }
-      if (typeof actual === 'string' && typeof condition.value === 'string') {
-        return !actual.includes(condition.value);
-      }
-      return true;
-    }
-    default: {
-      return false;
-    }
-  }
+  return evaluateTemplateCondition(condition, scope);
 }
 
 export function collectConditionVars(
@@ -602,14 +326,17 @@ export function collectConditionVars(
 ): void {
   if ('all' in condition) {
     for (const entry of condition.all) collectConditionVars(entry, out);
+
     return;
   }
   if ('any' in condition) {
     for (const entry of condition.any) collectConditionVars(entry, out);
+
     return;
   }
   if ('not' in condition) {
     collectConditionVars(condition.not, out);
+
     return;
   }
   out.add(condition.var);
@@ -624,6 +351,7 @@ export function cloneJsonValue(
   if (value === null || typeof value !== 'object') return value;
   if (depth > maxDepth) {
     onLimit?.();
+
     return Array.isArray(value) ? [] : {};
   }
   if (Array.isArray(value)) {
@@ -632,6 +360,7 @@ export function cloneJsonValue(
     );
   }
   const out: Record<string, unknown> = {};
+
   for (const key of Object.keys(value)) {
     if (!BLOCKED_KEYS.has(key)) {
       out[key] = cloneJsonValue(
@@ -642,5 +371,6 @@ export function cloneJsonValue(
       );
     }
   }
+
   return out;
 }

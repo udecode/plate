@@ -22,6 +22,7 @@ export default defineDirectPackageConfig(
       'react/virtualized': 'src/react/virtualized.tsx',
       'search/index': 'src/search/index.ts',
       'spatial/index': 'src/spatial/index.ts',
+      'template/index': 'src/template/index.ts',
       'sync/index': 'src/sync/index.ts',
       'sync/local/index': 'src/sync/local/index.ts',
       'sync/mesh/index': 'src/sync/mesh/index.ts',
@@ -116,6 +117,10 @@ export default defineDirectPackageConfig(
       },
       {
         entry: 'dist/spatial/index.js',
+        forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+      },
+      {
+        entry: 'dist/template/index.js',
         forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
       },
       {

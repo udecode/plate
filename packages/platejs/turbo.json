@@ -4972,7 +4972,10 @@
     },
     "source-hash:partition:template": {
       "cache": true,
-      "dependsOn": ["source-hash:tsconfig"],
+      "dependsOn": [
+        "plitejs#source-hash:partition:template",
+        "source-hash:tsconfig"
+      ],
       "inputs": [
         "src/template/**",
         "!src/**/*.spec.*",

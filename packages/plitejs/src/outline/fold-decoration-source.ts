@@ -28,10 +28,7 @@ import {
  * coordinate frame (working inside hoisted lens views), and wires `onMaterialize` to unfold
  * the collapsed region automatically.
  */
-export const createFoldDecorationSource = <
-  TEditor extends Editor = Editor,
-  TWidget = never,
->(
+export const createFoldDecorationSource = <TEditor = Editor, TWidget = never>(
   controller: FoldController,
   options?: Readonly<{
     as?: DecorationBlockTag;
@@ -207,7 +204,8 @@ export const createFoldDecorationSource = <
 
   return Object.freeze({
     id: sourceId,
-    observe: ({ editor: view, refresh }) => {
+    observe: ({ editor: rawView, refresh }) => {
+      const view = rawView as unknown as Editor;
       let prevSigs = collectActiveSignatures(view);
 
       return controller.subscribe(() => {
@@ -226,7 +224,8 @@ export const createFoldDecorationSource = <
         }
       });
     },
-    read: ({ editor: view, entry }) => {
+    read: ({ editor: rawView, entry }) => {
+      const view = rawView as unknown as Editor;
       // Fast bail for non-top-level nodes so 50k-block docs never scan text leaves.
       if (entry[1].length !== 1) return [];
 

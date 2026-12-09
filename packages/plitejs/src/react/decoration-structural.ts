@@ -131,6 +131,8 @@ type CompiledBlockReplace<TWidget = unknown> = Readonly<{
   as: DecorationBlockTag;
   attributes?: DecorationAttributes;
   containerKey: DecorationContainerKey;
+  copyPolicy: 'exclude' | 'model';
+  coverageReason: 'app-collapse' | 'app-hidden';
   coveredNodeKeys: readonly NodeKey[];
   fromNodeKey: NodeKey;
   identity: string;
@@ -167,6 +169,8 @@ export type ResolvedBlockFold<TWidget = unknown> = Readonly<{
   attributes?: DecorationAttributes;
   boundaryId: string;
   containerKey: DecorationContainerKey;
+  copyPolicy: 'exclude' | 'model';
+  coverageReason: 'app-collapse' | 'app-hidden';
   coveredNodeKeys: readonly NodeKey[];
   coveredPaths: readonly Path[];
   fromIndex: number;
@@ -626,6 +630,8 @@ const areBlockFoldsEqual = (
     left.toNodeKey === right.toNodeKey &&
     left.fromIndex === right.fromIndex &&
     left.toIndex === right.toIndex &&
+    left.copyPolicy === right.copyPolicy &&
+    left.coverageReason === right.coverageReason &&
     left.onMaterialize === right.onMaterialize &&
     areArraysEqual(left.coveredNodeKeys, right.coveredNodeKeys, Object.is) &&
     areOptionalDecorationAttributesEqual(left.attributes, right.attributes) &&
@@ -963,6 +969,8 @@ const arbitrateStructuralDecorations = <TWidget = unknown>({
       attributes: candidate.record.attributes,
       boundaryId: `decoration-fold:${candidate.record.identity}`,
       containerKey: candidate.containerKey,
+      copyPolicy: candidate.record.copyPolicy,
+      coverageReason: candidate.record.coverageReason,
       coveredNodeKeys: Object.freeze(candidate.coveredNodeKeys),
       coveredPaths: Object.freeze(candidate.coveredPaths),
       fromIndex: candidate.fromIndex,
@@ -1679,6 +1687,11 @@ export const compileStructuralDecoration = <TWidget>({
           as: tag,
           attributes,
           containerKey,
+          copyPolicy: decoration.copyPolicy === 'exclude' ? 'exclude' : 'model',
+          coverageReason:
+            decoration.coverageReason === 'app-hidden'
+              ? 'app-hidden'
+              : 'app-collapse',
           coveredNodeKeys: Object.freeze(coveredNodeKeys),
           fromNodeKey: coveredNodeKeys[0],
           identity: makeDecorationIdentity(sourceId, decoration.key),

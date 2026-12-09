@@ -252,6 +252,7 @@
       ],
       "plitejs/sync/react": ["./packages/plitejs/src/sync/react/index.ts"],
       "plitejs/sync/server": ["./packages/plitejs/src/sync/server/index.ts"],
+      "plitejs/template": ["./packages/plitejs/src/template/index.ts"],
       "plitejs/testing": ["./packages/plitejs/src/testing/index.ts"],
       "plitejs/testing/sim": ["./packages/plitejs/src/testing/sim/index.ts"],
       "plitejs/timeline": ["./packages/plitejs/src/timeline/index.ts"],

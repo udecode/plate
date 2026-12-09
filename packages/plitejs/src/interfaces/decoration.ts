@@ -136,12 +136,22 @@ export type BlockReplaceMaterializePayload = Readonly<{
   reason: BlockReplaceMaterializeReason;
 }>;
 
+/** Copy behavior for a folded or hidden block replace range. */
+export type BlockReplaceCopyPolicy = 'exclude' | 'model';
+
+/** DOMCoverage reason reported for a folded or hidden block replace range. */
+export type BlockReplaceCoverageReason = 'app-collapse' | 'app-hidden';
+
 /** Block replace decoration folding one block or a contiguous sibling block range `[from..to]`. */
 export type BlockReplaceDecoration<TWidget = never> = Readonly<{
   /** HTML host tag for valid container nesting (e.g. `'tr'` inside `<tbody>`). Defaults to `'div'`. */
   as?: DecorationBlockTag;
   attributes?: DecorationAttributes;
   block: true;
+  /** Clipboard policy across this hidden range (`'model'` default for folds; `'exclude'` for excluded conditional branches). */
+  copyPolicy?: BlockReplaceCopyPolicy;
+  /** DOMCoverage reason (`'app-collapse'` default for user folds; `'app-hidden'` for non-user-unfoldable hidden branches). */
+  coverageReason?: BlockReplaceCoverageReason;
   from: Path;
   key: string;
   kind: 'replace';

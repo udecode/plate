@@ -164,6 +164,8 @@ const platePliteBridgePatterns = [
   'packages/platejs/src/diagnostics/index.ts',
   'packages/platejs/src/search/index.ts',
   'packages/platejs/src/spatial/index.ts',
+  'packages/platejs/src/template/index.ts',
+  'packages/platejs/src/template/template-01.ts',
   'packages/platejs/src/diff/index.ts',
   'packages/platejs/src/dom/index.ts',
   'packages/platejs/src/dom/plite-dom.internal.ts',

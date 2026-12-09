@@ -196,6 +196,7 @@
       "plitejs/sync/postgres": ["./src/sync/postgres/index.ts"],
       "plitejs/sync/react": ["./src/sync/react/index.ts"],
       "plitejs/sync/server": ["./src/sync/server/index.ts"],
+      "plitejs/template": ["./src/template/index.ts"],
       "plitejs/testing": ["./src/testing/index.ts"],
       "plitejs/testing/sim": ["./src/testing/sim/index.ts"],
       "plitejs/timeline": ["./src/timeline/index.ts"],

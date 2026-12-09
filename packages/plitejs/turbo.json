@@ -40,6 +40,7 @@
         "lint:partition:search",
         "lint:partition:spatial",
         "lint:partition:sync",
+        "lint:partition:template",
         "lint:partition:testing",
         "lint:partition:testing-sim",
         "lint:partition:timeline",
@@ -125,6 +126,7 @@
         "!src/outline/**",
         "!src/search/**",
         "!src/spatial/**",
+        "!src/template/**",
         "!src/timeline/**",
         "!src/worker/**",
         "!src/workspace/**",
@@ -220,6 +222,9 @@
         "!test/spatial/**",
         "!test/spatial.*",
         "!test/spatial-*",
+        "!test/template/**",
+        "!test/template.*",
+        "!test/template-*",
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
@@ -417,6 +422,18 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "lint:partition:template": {
+      "cache": true,
+      "dependsOn": ["source-hash:lint-harness"],
+      "inputs": [
+        "src/template/**",
+        "test/template/**",
+        "test/template.*",
+        "test/template-*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "lint:partition:testing": {
       "cache": true,
       "dependsOn": ["source-hash:lint-harness"],
@@ -608,6 +625,7 @@
         "!src/outline/**",
         "!src/search/**",
         "!src/spatial/**",
+        "!src/template/**",
         "!src/timeline/**",
         "!src/worker/**",
         "!src/workspace/**",
@@ -794,6 +812,23 @@
       "outputLogs": "errors-only",
       "outputs": []
     },
+    "source-hash:partition:template": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:calc",
+        "source-hash:partition:interchange",
+        "source-hash:tsconfig"
+      ],
+      "inputs": [
+        "src/template/**",
+        "!src/**/*.spec.*",
+        "!src/**/*.test.*",
+        "!src/**/*-contract.*",
+        "!src/**/__tests__/**"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
     "source-hash:partition:testing": {
       "cache": true,
       "dependsOn": ["source-hash:partition:authored", "source-hash:tsconfig"],
@@ -940,6 +975,7 @@
         "test:partition:search",
         "test:partition:spatial",
         "test:partition:sync",
+        "test:partition:template",
         "test:partition:testing",
         "test:partition:testing-sim",
         "test:partition:timeline",
@@ -1096,6 +1132,7 @@
         "!src/outline/**",
         "!src/search/**",
         "!src/spatial/**",
+        "!src/template/**",
         "!src/timeline/**",
         "!src/worker/**",
         "!src/workspace/**",
@@ -1191,6 +1228,9 @@
         "!test/spatial/**",
         "!test/spatial.*",
         "!test/spatial-*",
+        "!test/template/**",
+        "!test/template.*",
+        "!test/template-*",
         "!test/timeline/**",
         "!test/timeline.*",
         "!test/timeline-*",
@@ -1449,6 +1489,7 @@
         "source-hash:partition:outline",
         "source-hash:partition:pagination",
         "source-hash:partition:react-virtualized",
+        "source-hash:partition:template",
         "source-hash:partition:testing",
         "source-hash:partition:worker",
         "source-hash:partition:workspace",
@@ -1625,6 +1666,31 @@
         "test/support/sync-host.ts",
         "test/support/sync-room.ts",
         "vitest.config.workers.mjs"
+      ],
+      "env": [
+        "BENCH_MEASURE",
+        "CI",
+        "FAST_CHECK_SEED",
+        "FILL_LAW_*",
+        "NODE_ENV",
+        "PLITE_*"
+      ],
+      "outputLogs": "errors-only",
+      "outputs": []
+    },
+    "test:partition:template": {
+      "cache": true,
+      "dependsOn": [
+        "source-hash:partition:template",
+        "source-hash:partition:testing",
+        "source-hash:test-harness"
+      ],
+      "inputs": [
+        "src/template/**",
+        "test/template/**",
+        "test/template.*",
+        "test/template-*",
+        "$TURBO_ROOT$/packages/plitejs/test/tsconfig.json"
       ],
       "env": [
         "BENCH_MEASURE",

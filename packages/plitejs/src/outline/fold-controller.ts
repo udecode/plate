@@ -10,6 +10,7 @@ import {
   type ReadElement,
   type RootKey,
   SelectionApi,
+  type Value,
 } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import type { FoldInterval, FoldingRegions } from './folding-regions';
@@ -183,10 +184,14 @@ export const FOLD_CONTROLLER_INTERNALS = new WeakMap<
  * if an `id`-less block gains an `id`), preserves nested fold memory when
  * outer regions expand, and prunes deleted anchors on commit.
  */
-export const createFoldController = (
-  editor: Editor,
+export const createFoldController = <
+  V extends Value = Value,
+  TPlugins extends readonly unknown[] = readonly [],
+>(
+  editorInput: Editor<V, TPlugins>,
   options: FoldControllerOptions
 ): FoldController => {
+  const editor = editorInput as unknown as Editor;
   const root: RootKey = options.root ?? MAIN_ROOT_KEY;
   const providers = Object.freeze([...options.providers]);
   const autoUnfoldOnSelection = options.autoUnfoldOnSelection === true;

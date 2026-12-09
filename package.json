@@ -107,6 +107,7 @@
     "check:workspace-query-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-query-invariants.ts",
     "check:workspace-ivm-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/workspace-ivm-invariants.ts",
     "check:outline-folding-hoisting-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/outline-folding-hoisting-invariants.ts",
+    "check:template-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/template-invariants.ts",
     "check:relational-pivot-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/relational-pivot-invariants.ts",
     "check:calc-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/calc-invariants.ts",
     "check:diagnostics-invariants": "bun --preload ./config/plite-source-aliases.ts packages/plitejs/scripts/diagnostics-invariants.ts",

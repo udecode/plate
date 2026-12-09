@@ -422,7 +422,7 @@ export const entrypointDags = {
       'smart-chip': headless(
         directory('smart-chip', [], [], { edgeSafe: true })
       ),
-      template: headless(directory('template', [], [], { edgeSafe: true })),
+      template: headless(directory('template', [], ['plitejs/template'])),
       history: headless(directory('history', [], ['plitejs/history'])),
       calc: headless(directory('calc', [], ['plitejs/calc'])),
       context: headless(directory('context', [], ['plitejs/context'])),
@@ -819,6 +819,9 @@ export const entrypointDags = {
       outline: headless(directory('outline', ['root'])),
       search: headless(directory('search', ['root'])),
       spatial: headless(directory('spatial', ['root'])),
+      template: headless(
+        directory('template', ['root', 'calc', 'interchange'])
+      ),
       timeline: headless(directory('timeline', ['root'])),
       worker: headless(directory('worker', ['root', 'sync-wire'])),
       workspace: headless(
@@ -873,6 +876,7 @@ export const entrypointDags = {
       'react-virtualized': ['react/virtualized', 'react-virtualized-core'],
       search: ['search'],
       spatial: ['spatial'],
+      template: ['template'],
       sync: [
         'sync-wire',
         'sync',

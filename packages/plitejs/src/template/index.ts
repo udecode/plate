@@ -1,0 +1,85 @@
+export { createClauseLibraryController } from './clause-library';
+export { createTemplateController } from './controller';
+export { freezeTemplate, runTemplateMailMerge } from './freeze';
+export { instantiateTemplate } from './instantiate';
+export {
+  createTemplateInterchangeConverters,
+  parseOoxmlSdtDescriptor,
+  serializeOoxmlSdtDescriptor,
+} from './interchange';
+export {
+  createTemplateDecorationSource,
+  createTemplateLens,
+} from './projection';
+export {
+  TEMPLATE_CLAUSE_BINDING_RECORD_SET,
+  TEMPLATE_RECORD_SETS,
+  TEMPLATE_REPEAT_INSTANCE_RECORD_SET,
+  TEMPLATE_VARIABLE_RECORD_SET,
+  type TemplateRepeatInstanceRecord,
+} from './records';
+export {
+  deriveTemplateNodeId,
+  evaluateTemplateCondition,
+  formatTemplateValue,
+  isSafeTemplatePath,
+  isSafeTemplateSegment,
+  isTemplateClauseRule,
+  isTemplateCondition,
+} from './scope';
+export {
+  DEFAULT_TEMPLATE_SLOT_ADAPTER,
+  evaluateConditionalSiblings,
+} from './slots';
+export {
+  type ClauseBindingBase,
+  type ClauseBindingRecord,
+  type ClauseDiffAdapter,
+  type ClauseLibraryController,
+  type ClauseLibraryControllerOptions,
+  type ClauseLibraryEntry,
+  type ClauseLibrarySource,
+  type ClauseRebaseResult,
+  DEFAULT_TEMPLATE_LIMITS,
+  type FreezeTemplateInput,
+  type FreezeTemplateNodeHook,
+  type FreezeTemplateResult,
+  type FreezeTemplateStats,
+  type InstantiateTemplateInput,
+  type InstantiateTemplateResult,
+  type OoxmlSdtDescriptor,
+  type ResolvedTemplateLimits,
+  type TemplateClauseRule,
+  type TemplateClauseSlot,
+  type TemplateCondition,
+  type TemplateConditionalProjection,
+  type TemplateConditionalSlot,
+  type TemplateConditionOp,
+  type TemplateConditionTest,
+  type TemplateController,
+  type TemplateControllerOptions,
+  type TemplateDecorationSourceOptions,
+  type TemplateDocumentInput,
+  type TemplateFormulaReader,
+  type TemplateLensOptions,
+  type TemplateLimits,
+  type TemplateMailMergeBatchResult,
+  type TemplateMailMergeOptions,
+  type TemplateMailMergePacket,
+  type TemplateMailMergeRow,
+  type TemplateMissingPolicy,
+  type TemplateProblem,
+  type TemplateProblemCode,
+  type TemplateProjectionMode,
+  type TemplateRemergeOptions,
+  type TemplateRemergeResult,
+  type TemplateRepeatItemProjection,
+  type TemplateRepeatProjection,
+  type TemplateRepeatSlot,
+  type TemplateSlotAdapter,
+  type TemplateSnapshot,
+  type TemplateValueKind,
+  type TemplateVariableFormula,
+  type TemplateVariableProjection,
+  type TemplateVariableSlot,
+} from './types';

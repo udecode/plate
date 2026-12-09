@@ -490,6 +490,22 @@ export const steps = [
     key: [],
   },
   {
+    name: 'template-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:template-invariants',
+    light: 'pnpm check:template-invariants --light',
+    invariant:
+      'Reactive template projection (live controller, pure #4/#13 lens, and frozen snapshot) agrees on conditional chains with zero CRDT mutations on mode/data toggles; length-prefixed deriveTemplateNodeId is injective and deterministic across mail-merge packets; #29 CalcGraph evaluates O(dirty-subgraph) nodes and captures cycle/budget diagnostics; keyed controller.remerge preserves CRDT IDs/NodeKeys and user-edited rows while refusing duplicate keys and propose-only views with zero partial record writes; #4/#13 lens strips hidden nested branches, records, and synced roots; copy-on-override clause transclusion isolates linked sync from deal overrides with bijective 3-way rebase, CAS stale detection, and atomic undo; and #34 HTML + OOXML w:sdt codecs round-trip losslessly.',
+    fix: 'Fix packages/plitejs/src/template/* or BlockReplaceDecoration policy in packages/plitejs/src/react/* and rerun pnpm check:template-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/template-invariants.ts',
+      'packages/plitejs/src/template/',
+      'packages/platejs/src/template/'
+    ),
+    key: [],
+  },
+  {
     name: 'relational-pivot-invariants',
     cores: 2,
     private: true,

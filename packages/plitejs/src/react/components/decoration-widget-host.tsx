@@ -117,7 +117,7 @@ export const BlockFoldHost = ({
     return coverage.registerBoundary({
       anchor: { type: 'placeholder' as const },
       boundaryId: fold.boundaryId,
-      copyPolicy: 'model',
+      copyPolicy: fold.copyPolicy,
       coveredPathRanges: [
         {
           anchor: anchorPath,
@@ -133,7 +133,7 @@ export const BlockFoldHost = ({
       ownerNodeKey:
         fold.containerKey === ROOT_CONTAINER_KEY ? null : fold.containerKey,
       ownerPath: fold.parentPath,
-      reason: 'app-collapse',
+      reason: fold.coverageReason,
       selectionPolicy: 'skip',
       state: 'intentionally-hidden',
       version: 1,
