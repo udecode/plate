@@ -29,7 +29,12 @@ import {
   SEGMENTED_SCRIPT,
 } from './inkAnchor.internal';
 import { digest } from './inkCodec.internal';
-import { reflowInlineMark, reflowMarginMark } from './inkReflow.internal';
+import {
+  reflowInlineMark,
+  reflowMarginMark,
+  reflowMultiBlockInlineMark,
+  reflowMultiBlockMarginMark,
+} from './inkReflow.internal';
 
 export {
   gapAround,
@@ -484,16 +489,28 @@ export const placeMark = ({
     const marginDx =
       side === 'left'
         ? now.box.left - block.left
-        : now.box.left + now.box.width - block.left - copy.width;
-    const anchor = matchMarginBlock(copy, block, mark, now);
-    const placed = reflowMarginMark({
-      anchor,
-      block,
-      copy,
-      marginDx,
-      mark,
-      now,
-    });
+        : blocks.length > 1
+          ? Math.max(...blocks.map((b) => b.now.box.left + b.now.box.width)) -
+            Math.max(...blocks.map((b) => b.block.left + b.copy.width))
+          : now.box.left + now.box.width - block.left - copy.width;
+    const placed =
+      blocks.length > 1
+        ? reflowMultiBlockMarginMark({
+            anchors: blocks.map((b) =>
+              matchMarginBlock(b.copy, b.block, mark, b.now)
+            ),
+            blocks,
+            marginDx,
+            mark,
+          })
+        : reflowMarginMark({
+            anchor: matchMarginBlock(copy, block, mark, now),
+            block,
+            copy,
+            marginDx,
+            mark,
+            now,
+          });
     const dx = hasLayerWidth
       ? clampHorizontalDx(
           mark,
@@ -591,8 +608,6 @@ export const placeMark = ({
       type: 'ink',
     };
   };
-
-  if (mark.direction === 'rtl') return fallback(false);
 
   let allExactAndHeld = true;
   const shiftsX: number[] = [];
@@ -731,6 +746,7 @@ export const placeMark = ({
 
   const multiShiftsX: number[] = [];
   const multiShiftsY: number[] = [];
+  let allRigid = true;
 
   for (const { block, copy, now, runs } of matchedBlocks) {
     const reflowed = reflowInlineMark({
@@ -741,16 +757,37 @@ export const placeMark = ({
       runs,
     });
 
-    if (!reflowed) return pinToPrimaryRun();
+    if (!reflowed || reflowed.strokes) {
+      allRigid = false;
+      break;
+    }
     multiShiftsX.push(reflowed.dx);
     multiShiftsY.push(reflowed.dy);
   }
 
-  const shift = consistentShift(multiShiftsX, multiShiftsY);
+  if (allRigid) {
+    const shift = consistentShift(multiShiftsX, multiShiftsY);
 
-  return shift
-    ? { dx: shift.dx, dy: shift.dy, type: 'ink' }
-    : pinToPrimaryRun();
+    if (shift) return { dx: shift.dx, dy: shift.dy, type: 'ink' };
+  }
+
+  const multiReflowed = reflowMultiBlockInlineMark({
+    mark,
+    matchedBlocks,
+    wordsOf: inkWords,
+  });
+
+  if (multiReflowed) {
+    return {
+      dx: multiReflowed.dx,
+      dy: multiReflowed.dy,
+      ...(multiReflowed.resynthesized && { resynthesized: true as const }),
+      ...(multiReflowed.strokes && { strokes: multiReflowed.strokes }),
+      type: 'ink',
+    };
+  }
+
+  return pinToPrimaryRun();
 };
 
 export const pointOffsetInBlock = (

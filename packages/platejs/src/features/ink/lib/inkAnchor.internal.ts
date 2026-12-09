@@ -1,8 +1,16 @@
 import type { InkCopy, InkLine, InkMark, InkMarkBlock } from './BaseInkPlugin';
+import {
+  type EqualStretch,
+  INK_VOID,
+  type InkText,
+  type InkTextAlignment,
+  diffInkCopy as diffCopy,
+  isTypoEdit,
+  mapCopySpan,
+  stretchAt,
+} from './inkDiff.internal';
 
-export const INK_VOID = String.fromCodePoint(0xff_fc);
-
-export type InkText = Readonly<{ text: string; voids?: string }>;
+export { INK_VOID, type InkText };
 
 export const inkHolds = (copy: InkText, now: InkText) =>
   now.text === copy.text && now.voids === copy.voids;
@@ -26,31 +34,10 @@ export const gapAround = (text: string, offset: number) => {
   return [start, end] as const;
 };
 
-const MAX_DIFF_TOKENS = 4096;
-const MAX_DIFF_OPS = 256;
-
 const WORD_CHAR = /[\p{L}\p{N}_]/u;
 const COMBINING_MARK = /\p{M}/u;
 export const SEGMENTED_SCRIPT =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
-const DIFF_TOKEN =
-  /\s+|\uFFFC|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]|[^\s\uFFFC\p{P}\p{S}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+|[\p{P}\p{S}]/gu;
-
-type DiffToken = Readonly<{
-  end: number;
-  start: number;
-  text: string;
-}>;
-
-type EqualStretch = Readonly<{
-  aStart: number;
-  bStart: number;
-  length: number;
-}>;
-
-type InkTextAlignment = Readonly<{
-  stretches: readonly EqualStretch[];
-}>;
 
 export type InkMatchedRun = Readonly<{
   copyEnd: number;
@@ -87,349 +74,10 @@ export const getInkAnchorMetrics = () => Object.freeze({ ...metrics });
 
 const isLowSurrogate = (code: number) => code >= 0xdc_00 && code <= 0xdf_ff;
 
-const tokenizeForDiff = (text: string): DiffToken[] => {
-  const tokens: DiffToken[] = [];
-
-  for (const match of text.matchAll(DIFF_TOKEN)) {
-    const start = match.index;
-
-    tokens.push({ end: start + match[0].length, start, text: match[0] });
-  }
-
-  return tokens;
-};
-
-const mergeStretches = (stretches: readonly EqualStretch[]): EqualStretch[] => {
-  const merged: EqualStretch[] = [];
-
-  for (const stretch of stretches) {
-    if (stretch.length <= 0) continue;
-
-    const prev = merged.at(-1);
-
-    if (
-      prev &&
-      prev.aStart + prev.length === stretch.aStart &&
-      prev.bStart + prev.length === stretch.bStart
-    ) {
-      merged[merged.length - 1] = {
-        aStart: prev.aStart,
-        bStart: prev.bStart,
-        length: prev.length + stretch.length,
-      };
-    } else {
-      merged.push(stretch);
-    }
-  }
-
-  return merged;
-};
-
-const myersEqualTokenStretches = (
-  a: readonly DiffToken[],
-  b: readonly DiffToken[],
-  maxOps: number
-): EqualStretch[] | null => {
-  const n = a.length;
-  const m = b.length;
-
-  if (n === 0 || m === 0) return [];
-
-  const maxD = Math.min(maxOps, n + m);
-  const offset = maxD;
-  const v = new Int32Array(2 * maxD + 1);
-  const trace: Int32Array[] = [];
-  let foundD = -1;
-
-  for (let d = 0; d <= maxD; d += 1) {
-    trace.push(v.slice());
-
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
-          ? v[offset + k + 1]
-          : v[offset + k - 1] + 1;
-      let y = x - k;
-
-      while (x < n && y < m && a[x].text === b[y].text) {
-        x += 1;
-        y += 1;
-      }
-      v[offset + k] = x;
-
-      if (x >= n && y >= m) {
-        foundD = d;
-        break;
-      }
-    }
-    if (foundD !== -1) break;
-  }
-
-  if (foundD === -1) return null;
-
-  const reversed: EqualStretch[] = [];
-  let x = n;
-  let y = m;
-
-  for (let d = foundD; d > 0; d -= 1) {
-    const prev = trace[d];
-    const k = x - y;
-    const prevK =
-      k === -d || (k !== d && prev[offset + k - 1] < prev[offset + k + 1])
-        ? k + 1
-        : k - 1;
-    const prevX = prev[offset + prevK];
-    const prevY = prevX - prevK;
-    const diagStartX = prevK === k + 1 ? prevX : prevX + 1;
-    const diagStartY = prevK === k + 1 ? prevY + 1 : prevY;
-
-    if (x > diagStartX) {
-      reversed.push({
-        aStart: diagStartX,
-        bStart: diagStartY,
-        length: x - diagStartX,
-      });
-    }
-    x = prevX;
-    y = prevY;
-  }
-
-  if (x > 0 && y > 0) {
-    reversed.push({ aStart: 0, bStart: 0, length: Math.min(x, y) });
-  }
-  reversed.reverse();
-
-  return mergeStretches(reversed);
-};
-
-const emitTokenStretch = (
-  out: EqualStretch[],
-  aTokens: readonly DiffToken[],
-  bTokens: readonly DiffToken[],
-  aStart: number,
-  bStart: number,
-  length: number
-) => {
-  for (let i = 0; i < length; i += 1) {
-    const aTok = aTokens[aStart + i];
-    const bTok = bTokens[bStart + i];
-
-    out.push({
-      aStart: aTok.start,
-      bStart: bTok.start,
-      length: aTok.end - aTok.start,
-    });
-  }
-};
-
-const alignTokens = (
-  aTokens: readonly DiffToken[],
-  bTokens: readonly DiffToken[],
-  order: 'prefix' | 'suffix'
-): EqualStretch[] | null => {
-  let prefix = 0;
-  let suffix = 0;
-  const trimPrefix = () => {
-    while (
-      prefix + suffix < aTokens.length &&
-      prefix + suffix < bTokens.length &&
-      aTokens[prefix].text === bTokens[prefix].text
-    ) {
-      prefix += 1;
-    }
-  };
-  const trimSuffix = () => {
-    while (
-      prefix + suffix < aTokens.length &&
-      prefix + suffix < bTokens.length &&
-      aTokens[aTokens.length - 1 - suffix].text ===
-        bTokens[bTokens.length - 1 - suffix].text
-    ) {
-      suffix += 1;
-    }
-  };
-
-  if (order === 'prefix') {
-    trimPrefix();
-    trimSuffix();
-  } else {
-    trimSuffix();
-    trimPrefix();
-  }
-
-  const midA = aTokens.slice(prefix, aTokens.length - suffix);
-  const midB = bTokens.slice(prefix, bTokens.length - suffix);
-
-  if (midA.length + midB.length > MAX_DIFF_TOKENS) return null;
-
-  const mid =
-    order === 'prefix'
-      ? myersEqualTokenStretches(midA, midB, MAX_DIFF_OPS)
-      : myersEqualTokenStretches(
-          midA.toReversed(),
-          midB.toReversed(),
-          MAX_DIFF_OPS
-        );
-
-  if (!mid) return null;
-
-  const out: EqualStretch[] = [];
-
-  if (prefix > 0) emitTokenStretch(out, aTokens, bTokens, 0, 0, prefix);
-  if (order === 'prefix') {
-    for (const stretch of mid) {
-      emitTokenStretch(
-        out,
-        aTokens,
-        bTokens,
-        stretch.aStart + prefix,
-        stretch.bStart + prefix,
-        stretch.length
-      );
-    }
-  } else {
-    for (let i = mid.length - 1; i >= 0; i -= 1) {
-      const stretch = mid[i];
-
-      emitTokenStretch(
-        out,
-        aTokens,
-        bTokens,
-        prefix + midA.length - stretch.aStart - stretch.length,
-        prefix + midB.length - stretch.bStart - stretch.length,
-        stretch.length
-      );
-    }
-  }
-  if (suffix > 0) {
-    emitTokenStretch(
-      out,
-      aTokens,
-      bTokens,
-      aTokens.length - suffix,
-      bTokens.length - suffix,
-      suffix
-    );
-  }
-
-  return mergeStretches(out);
-};
-
-const alignPrefixFirst = (a: string, b: string): EqualStretch[] | null =>
-  alignTokens(tokenizeForDiff(a), tokenizeForDiff(b), 'prefix');
-
-const alignSuffixFirst = (a: string, b: string): EqualStretch[] | null =>
-  alignTokens(tokenizeForDiff(a), tokenizeForDiff(b), 'suffix');
-
-const intersectAlignments = (
-  first: readonly EqualStretch[],
-  second: readonly EqualStretch[]
-): EqualStretch[] => {
-  const agreed: EqualStretch[] = [];
-  let i = 0;
-  let j = 0;
-
-  while (i < first.length && j < second.length) {
-    const s1 = first[i];
-    const s2 = second[j];
-    const s1End = s1.aStart + s1.length;
-    const s2End = s2.aStart + s2.length;
-    const lo = Math.max(s1.aStart, s2.aStart);
-    const hi = Math.min(s1End, s2End);
-
-    if (lo < hi && s1.bStart - s1.aStart === s2.bStart - s2.aStart) {
-      agreed.push({
-        aStart: lo,
-        bStart: lo + (s1.bStart - s1.aStart),
-        length: hi - lo,
-      });
-    }
-    if (s1End <= s2End) i += 1;
-    else j += 1;
-  }
-
-  return mergeStretches(agreed);
-};
-
-const alignmentCache = new WeakMap<
-  InkCopy,
-  WeakMap<InkText, InkTextAlignment | null>
->();
-
-const diffInkStrings = (
-  copyText: string,
-  liveText: string
-): InkTextAlignment | null => {
-  if (copyText === liveText) {
-    return {
-      stretches:
-        copyText.length > 0
-          ? [{ aStart: 0, bStart: 0, length: copyText.length }]
-          : [],
-    };
-  }
-
-  const first = alignPrefixFirst(copyText, liveText);
-
-  if (!first) return null;
-
-  const second = alignSuffixFirst(copyText, liveText);
-
-  if (!second) return null;
-
-  return { stretches: intersectAlignments(first, second) };
-};
-
-const diffInkCopy = (copy: InkCopy, now: InkText): InkTextAlignment | null => {
-  let byNow = alignmentCache.get(copy);
-
-  if (!byNow) {
-    byNow = new WeakMap();
-    alignmentCache.set(copy, byNow);
-  }
-  if (byNow.has(now)) return byNow.get(now) ?? null;
-
-  metrics.blockDiffs += 1;
-
-  const computed = diffInkStrings(copy.text, now.text);
-
-  byNow.set(now, computed);
-
-  return computed;
-};
-
-const stretchAt = (
-  stretches: readonly EqualStretch[],
-  offset: number
-): EqualStretch | undefined => {
-  let lo = 0;
-  let hi = stretches.length - 1;
-
-  while (lo <= hi) {
-    const mid = (lo + hi) >>> 1;
-    const stretch = stretches[mid];
-
-    if (offset < stretch.aStart) hi = mid - 1;
-    else if (offset >= stretch.aStart + stretch.length) lo = mid + 1;
-    else return stretch;
-  }
-
-  return undefined;
-};
-
-const mapCopySpan = (
-  alignment: InkTextAlignment,
-  copyStart: number,
-  copyEnd: number
-): number | undefined => {
-  if (copyEnd <= copyStart) return undefined;
-
-  const stretch = stretchAt(alignment.stretches, copyStart);
-
-  if (!stretch || copyEnd > stretch.aStart + stretch.length) return undefined;
-
-  return stretch.bStart + (copyStart - stretch.aStart);
-};
+const diffInkCopy = (copy: InkCopy, now: InkText) =>
+  diffCopy(copy, now, () => {
+    metrics.blockDiffs += 1;
+  });
 
 const mapCopyPoint = (
   alignment: InkTextAlignment,
@@ -582,6 +230,125 @@ const mergeWrappedRuns = (runs: InkMarkBlock['runs']) => {
   return logical;
 };
 
+const nonSpaceLen = (text: string, start: number, end: number) => {
+  let count = 0;
+
+  for (let i = start; i < end; i += 1) {
+    if (!/\s/u.test(text[i])) count += 1;
+  }
+
+  return count;
+};
+
+const mapElasticSpan = (
+  alignment: InkTextAlignment,
+  copyText: string,
+  liveText: string,
+  copyStart: number,
+  copyEnd: number
+): Readonly<{ end: number; start: number }> | undefined => {
+  const savedSlice = copyText.slice(copyStart, copyEnd);
+  const savedNonSpace = nonSpaceLen(copyText, copyStart, copyEnd);
+
+  if (savedNonSpace === 0) return undefined;
+
+  let firstHit: EqualStretch | undefined;
+  let lastHit: EqualStretch | undefined;
+  let survived = 0;
+
+  for (const s of alignment.stretches) {
+    const lo = Math.max(s.aStart, copyStart);
+    const hi = Math.min(s.aStart + s.length, copyEnd);
+
+    if (lo >= hi) continue;
+    firstHit ??= s;
+    lastHit = s;
+    survived += nonSpaceLen(copyText, lo, hi);
+  }
+
+  const liveStart =
+    firstHit && firstHit.aStart <= copyStart
+      ? firstHit.bStart + (copyStart - firstHit.aStart)
+      : copyStart === 0
+        ? 0
+        : (() => {
+            const prev = mapCopySpan(alignment, copyStart - 1, copyStart);
+
+            return prev === undefined ? undefined : prev + 1;
+          })();
+  const liveEnd =
+    lastHit && lastHit.aStart + lastHit.length >= copyEnd
+      ? lastHit.bStart + (copyEnd - lastHit.aStart)
+      : copyEnd === copyText.length
+        ? liveText.length
+        : mapCopySpan(alignment, copyEnd, copyEnd + 1);
+
+  if (
+    liveStart === undefined ||
+    liveEnd === undefined ||
+    liveEnd <= liveStart
+  ) {
+    return undefined;
+  }
+
+  const liveSlice = liveText.slice(liveStart, liveEnd);
+
+  if (
+    nonSpaceLen(liveText, liveStart, liveEnd) === 0 ||
+    savedSlice.includes(INK_VOID) !== liveSlice.includes(INK_VOID) ||
+    !boundariesHold(
+      alignment,
+      copyText,
+      liveText,
+      copyStart,
+      copyEnd,
+      liveStart,
+      liveEnd
+    )
+  ) {
+    return undefined;
+  }
+
+  if (!firstHit) {
+    return isTypoEdit(savedSlice, liveSlice)
+      ? { end: liveEnd, start: liveStart }
+      : undefined;
+  }
+
+  let effective = survived;
+
+  if (firstHit.aStart > copyStart) {
+    const sp = copyText.slice(copyStart, firstHit.aStart).trim();
+
+    if (isTypoEdit(sp, liveText.slice(liveStart, firstHit.bStart).trim())) {
+      effective += sp.length;
+    }
+  }
+  if (lastHit && lastHit.aStart + lastHit.length < copyEnd) {
+    const ss = copyText.slice(lastHit.aStart + lastHit.length, copyEnd).trim();
+
+    if (
+      isTypoEdit(
+        ss,
+        liveText.slice(lastHit.bStart + lastHit.length, liveEnd).trim()
+      )
+    ) {
+      effective += ss.length;
+    }
+  }
+
+  const savedLen = copyEnd - copyStart;
+
+  if (
+    effective < savedNonSpace * 0.5 ||
+    liveEnd - liveStart > Math.max(savedLen * 2.5, savedLen + 40)
+  ) {
+    return undefined;
+  }
+
+  return { end: liveEnd, start: liveStart };
+};
+
 export const matchMarkBlock = (
   copy: InkCopy,
   block: InkMarkBlock,
@@ -649,35 +416,68 @@ export const matchMarkBlock = (
 
     const liveStart = mapCopySpan(alignment, group.start, group.end);
 
-    if (liveStart === undefined) return { kind: 'changed' };
+    if (liveStart !== undefined) {
+      const liveEnd = liveStart + (group.end - group.start);
 
-    const liveEnd = liveStart + (group.end - group.start);
+      if (
+        !boundariesHold(
+          alignment,
+          copy.text,
+          now.text,
+          group.start,
+          group.end,
+          liveStart,
+          liveEnd
+        )
+      ) {
+        return { kind: 'changed' };
+      }
 
-    if (
-      !boundariesHold(
-        alignment,
-        copy.text,
-        now.text,
-        group.start,
-        group.end,
-        liveStart,
-        liveEnd
-      )
-    ) {
-      return { kind: 'changed' };
+      const delta = liveStart - group.start;
+
+      for (const index of group.indices) {
+        const run = block.runs[index];
+
+        mapped[index] = {
+          ...run,
+          copyEnd: run.end,
+          copyStart: run.start,
+          end: run.end + delta,
+          start: run.start + delta,
+        };
+      }
+      continue;
     }
 
-    const delta = liveStart - group.start;
+    const elastic = mapElasticSpan(
+      alignment,
+      copy.text,
+      now.text,
+      group.start,
+      group.end
+    );
 
-    for (const index of group.indices) {
+    if (!elastic) return { kind: 'changed' };
+
+    const [firstIdx, ...restIndices] = group.indices;
+    const firstRun = block.runs[firstIdx];
+
+    mapped[firstIdx] = {
+      ...firstRun,
+      copyEnd: group.end,
+      copyStart: group.start,
+      end: elastic.end,
+      start: elastic.start,
+    };
+    for (const index of restIndices) {
       const run = block.runs[index];
 
       mapped[index] = {
         ...run,
         copyEnd: run.end,
         copyStart: run.start,
-        end: run.end + delta,
-        start: run.start + delta,
+        end: elastic.end,
+        start: elastic.end,
       };
     }
   }

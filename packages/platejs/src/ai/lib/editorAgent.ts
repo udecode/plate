@@ -5108,7 +5108,7 @@ const createEditorAgentRuntime = (
     const activeMarkIds: string[] = [];
     const activeMarkIdSet = new Set<string>();
     const activeBlockIds = new Set<string>();
-    let skippedVoidMarks = 0;
+    const skippedVoidMarks = 0;
 
     for (const markId of requestedIds) {
       const mark = ink.read.mark(markId);
@@ -5119,10 +5119,6 @@ const createEditorAgentRuntime = (
       const inspected = inspectInkMarkBlocks(mark);
 
       if (!inspected) continue;
-      if (inspected.some((item) => item.isVoid)) {
-        skippedVoidMarks += 1;
-        continue;
-      }
 
       activeMarkIds.push(mark.id);
       activeMarkIdSet.add(mark.id);
@@ -5144,7 +5140,7 @@ const createEditorAgentRuntime = (
 
         const inspected = inspectInkMarkBlocks(mark);
 
-        if (!inspected || inspected.some((item) => item.isVoid)) continue;
+        if (!inspected) continue;
         if (!inspected.some((item) => activeBlockIds.has(item.blockId))) {
           continue;
         }

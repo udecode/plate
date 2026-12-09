@@ -1526,7 +1526,6 @@ export const BaseInkPlugin = definePlugin('ink', {
 
                 return (
                   saved !== undefined &&
-                  saved.lines.length > 0 &&
                   readShownElementById(editor, saved.block) !== undefined
                 );
               });
@@ -1535,11 +1534,12 @@ export const BaseInkPlugin = definePlugin('ink', {
             return mark.blocks.every((block) => {
               const saved = copy(block.copy);
 
-              if (!saved || saved.lines.length === 0) return false;
+              if (!saved) return false;
 
               const holder = readShownElementById(editor, saved.block);
 
               if (!holder) return false;
+              if (saved.lines.length === 0) return true;
 
               const matched = matchMarkBlock(
                 saved,
@@ -1566,7 +1566,7 @@ export const BaseInkPlugin = definePlugin('ink', {
           for (const block of mark.blocks) {
             const saved = copy(block.copy);
 
-            if (!saved || saved.lines.length === 0) continue;
+            if (!saved) continue;
 
             const bucket = byBlock.get(saved.block) ?? [];
 
@@ -1674,6 +1674,33 @@ export const BaseInkPlugin = definePlugin('ink', {
           if (!holder) continue;
 
           const { path } = holder;
+
+          if (items.every((item) => item.copy.lines.length === 0)) {
+            const passageMarks = mapPassageMarks(
+              items.map((item) => ({ ...item, run: null })),
+              []
+            );
+
+            out.push({
+              passage: {
+                block: blockId,
+                clusters: clusterPassageMarks(
+                  passageMarks,
+                  markById,
+                  blockId,
+                  copy
+                ),
+                copy: items[0].copy.id,
+                marks: passageMarks,
+                start: 0,
+                text: '',
+                words: [],
+              },
+              path,
+            });
+            continue;
+          }
+
           const now = inkText(state.schema, holder.node);
           const copyIds = new Set(items.map((item) => item.copy.id));
           const allExactSingleCopy =

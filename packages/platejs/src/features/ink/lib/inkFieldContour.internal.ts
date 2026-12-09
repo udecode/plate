@@ -1,5 +1,5 @@
-import type { InkLine } from './BaseInkPlugin';
-import type { InkMatchedRun } from './inkAnchor.internal';
+import type { InkCopy, InkLine, InkMarkBlock } from './BaseInkPlugin';
+import { type InkMatchedRun, lineOf } from './inkAnchor.internal';
 import type { InkBox, InkLiveBlock } from './inkMatch.internal';
 
 export type InkLiveSegment = Readonly<{
@@ -83,6 +83,110 @@ export const minDistToBoxes = (
   }
 
   return best;
+};
+
+export const collectMultiBlockGeometry = (
+  matchedBlocks: ReadonlyArray<
+    Readonly<{
+      block: InkMarkBlock;
+      copy: InkCopy;
+      now: InkLiveBlock;
+      runs: readonly InkMatchedRun[];
+    }>
+  >,
+  wordsOf: (
+    text: string
+  ) => ReadonlyArray<readonly [start: number, end: number]>
+) => {
+  const first = matchedBlocks[0];
+  const originX = first.now.box.left;
+  const originY = first.now.box.top;
+  let savedLeft = Number.POSITIVE_INFINITY;
+  let savedTop = Number.POSITIVE_INFINITY;
+  let savedRight = Number.NEGATIVE_INFINITY;
+  let savedBottom = Number.NEGATIVE_INFINITY;
+  let lhSum = 0;
+  let lhCount = 0;
+  let maxRight = first.now.box.width;
+  const allSegs: InkLiveSegment[] = [];
+  const allObstacles: InkBox[] = [];
+
+  for (const item of matchedBlocks) {
+    for (const run of item.block.runs) {
+      const line = item.copy.lines[lineOf(item.copy.lines, run.start)];
+
+      if (!line) continue;
+      savedLeft = Math.min(savedLeft, item.block.left + run.left);
+      savedRight = Math.max(savedRight, item.block.left + run.left + run.width);
+      savedTop = Math.min(savedTop, item.block.top + line.top);
+      savedBottom = Math.max(
+        savedBottom,
+        item.block.top + line.top + line.height
+      );
+    }
+    for (const line of item.copy.lines) {
+      lhSum += line.height;
+      lhCount += 1;
+    }
+
+    const segs: InkLiveSegment[] = [];
+
+    for (const run of item.runs) {
+      for (let c = run.start; c < run.end;) {
+        const line = item.now.line(c);
+
+        if (!line || line.end <= c) return undefined;
+        const segEnd = Math.min(run.end, line.end);
+        const box = item.now.measure(c, segEnd);
+
+        if (!box) return undefined;
+        segs.push({ box, end: segEnd, line, start: c });
+        c = segEnd;
+      }
+    }
+    if (segs.length === 0) return undefined;
+
+    const offX = item.now.box.left - originX;
+    const offY = item.now.box.top - originY;
+    const blockLh =
+      item.copy.lines.reduce((s, l) => s + l.height, 0) /
+        Math.max(1, item.copy.lines.length) || 24;
+
+    maxRight = Math.max(maxRight, offX + item.now.box.width);
+    for (const s of segs) {
+      allSegs.push({
+        box: { ...s.box, left: s.box.left + offX, top: s.box.top + offY },
+        end: s.end,
+        line: { ...s.line, left: s.line.left + offX, top: s.line.top + offY },
+        start: s.start,
+      });
+    }
+    for (const o of collectObstacles(
+      item.now,
+      item.runs,
+      segs,
+      wordsOf(item.now.text),
+      blockLh
+    )) {
+      allObstacles.push({ ...o, left: o.left + offX, top: o.top + offY });
+    }
+  }
+
+  if (!Number.isFinite(savedLeft) || allSegs.length === 0) return undefined;
+
+  return {
+    allObstacles,
+    allSegs,
+    avgLh: lhCount > 0 ? lhSum / lhCount : 24,
+    first,
+    maxRight,
+    originX,
+    originY,
+    savedBottom,
+    savedLeft,
+    savedRight,
+    savedTop,
+  };
 };
 
 export const collectObstacles = (

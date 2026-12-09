@@ -10,6 +10,7 @@ import {
   type InkLiveSegment,
   type Pt,
   clamp,
+  collectMultiBlockGeometry,
   collectObstacles,
   extractBubbleContours,
   minDistToBoxes,
@@ -625,10 +626,12 @@ const synthesizeStyledPolyline = (
 export const projectTopologicalBox = ({
   avgLh,
   block,
+  blockWidth,
   copy,
   isPureBox,
   mark,
   now,
+  obstacles: precomputedObstacles,
   runs,
   savedBox,
   segs,
@@ -636,16 +639,21 @@ export const projectTopologicalBox = ({
 }: Readonly<{
   avgLh: number;
   block: InkMarkBlock;
-  copy: InkCopy;
+  blockWidth?: number;
+  copy?: InkCopy;
   isPureBox: boolean;
   mark: InkMark;
   now: InkLiveBlock;
-  runs: readonly InkMatchedRun[];
-  savedBox: InkBox;
+  obstacles?: readonly InkBox[];
+  runs?: readonly InkMatchedRun[];
+  savedBox?: InkBox;
   segs: readonly InkLiveSegment[];
-  words: ReadonlyArray<readonly [start: number, end: number]>;
+  words?: ReadonlyArray<readonly [start: number, end: number]>;
 }>): InkFieldReflowResult | undefined => {
-  const compound = detectCompoundCallout(mark, copy, block, savedBox, avgLh);
+  const compound =
+    copy && savedBox
+      ? detectCompoundCallout(mark, copy, block, savedBox, avgLh)
+      : null;
 
   if (!isPureBox && !compound) return undefined;
 
@@ -655,7 +663,10 @@ export const projectTopologicalBox = ({
     avgLh ||
     24;
   const targetBoxes = segs.map((s) => s.box);
-  const obstacles = collectObstacles(now, runs, segs, words, lh);
+  const obstacles =
+    precomputedObstacles ??
+    (runs && words ? collectObstacles(now, runs, segs, words, lh) : []);
+  const layoutWidth = blockWidth ?? now.box.width;
   const strokeRadius = mark.brush.size * 0.5;
   const components = partitionTargetComponents(segs, obstacles, lh);
   const contours: Pt[][] = [];
@@ -688,7 +699,7 @@ export const projectTopologicalBox = ({
         height: obs.height,
         left: 0,
         top: obs.top,
-        width: now.box.width,
+        width: layoutWidth,
       });
     }
   }
@@ -767,7 +778,7 @@ export const projectTopologicalBox = ({
     loopInfos,
     sortedLines,
     obstacles,
-    now.box.width,
+    layoutWidth,
     lh
   )) {
     const tether = synthesizeStyledPolyline(
@@ -787,7 +798,7 @@ export const projectTopologicalBox = ({
 
   const tailLast = compound?.tailSamples.at(-1);
 
-  if (compound && tailLast) {
+  if (compound && copy && tailLast) {
     const isRight = compound.tailSide === 'right';
     const tailSig = extractHandSignature(compound.tailSamples, false);
     const savedReach = isRight
@@ -830,4 +841,134 @@ export const projectTopologicalBox = ({
     resynthesized: true,
     strokes,
   };
+};
+
+export const reflowMultiBlockInlineMark = ({
+  mark,
+  matchedBlocks,
+  wordsOf,
+}: Readonly<{
+  mark: InkMark;
+  matchedBlocks: ReadonlyArray<
+    Readonly<{
+      block: InkMarkBlock;
+      copy: InkCopy;
+      now: InkLiveBlock;
+      runs: readonly InkMatchedRun[];
+    }>
+  >;
+  wordsOf: (
+    text: string
+  ) => ReadonlyArray<readonly [start: number, end: number]>;
+}>):
+  | Readonly<{
+      dx: number;
+      dy: number;
+      resynthesized?: true;
+      strokes?: ReadonlyArray<readonly InkSample[]>;
+    }>
+  | undefined => {
+  const { samples } = mark;
+
+  if (samples.length < 2) return undefined;
+
+  const geom = collectMultiBlockGeometry(matchedBlocks, wordsOf);
+
+  if (!geom) return undefined;
+
+  const {
+    allObstacles,
+    allSegs,
+    avgLh,
+    first,
+    maxRight,
+    originX,
+    originY,
+    savedBottom,
+    savedLeft,
+    savedRight,
+    savedTop,
+  } = geom;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let pathLen = 0;
+
+  for (let i = 0; i < samples.length; i += 1) {
+    const [x, y] = samples[i];
+
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (i > 0) {
+      pathLen += Math.hypot(x - samples[i - 1][0], y - samples[i - 1][1]);
+    }
+  }
+
+  const width = maxX - minX;
+  const height = maxY - minY;
+  const firstS = samples[0];
+  const lastS = samples.at(-1);
+
+  if (!lastS) return undefined;
+  const savedH = Math.max(1, savedBottom - savedTop);
+
+  if (
+    height >= 1.6 * avgLh &&
+    width <= 0.5 * height &&
+    pathLen > 0 &&
+    Math.abs(lastS[1] - firstS[1]) >= 0.7 * pathLen
+  ) {
+    const liveMinY = Math.min(...allSegs.map((s) => s.box.top));
+    const liveMaxY = Math.max(...allSegs.map((s) => s.box.top + s.box.height));
+    const liveH = Math.max(1, liveMaxY - liveMinY);
+    const liveTop = originY + liveMinY;
+    const scale = liveH / savedH;
+
+    if (scale >= 0.35 && scale <= 4) {
+      const stretched: InkSample[] = samples.map(([x, y, p, t]) => [
+        x,
+        y < savedTop
+          ? liveTop + (y - savedTop)
+          : y > savedBottom
+            ? liveTop + liveH + (y - savedBottom)
+            : liveTop + ((y - savedTop) / savedH) * liveH,
+        p,
+        t,
+      ]);
+
+      return { dx: originX - first.block.left, dy: 0, strokes: [stretched] };
+    }
+  }
+
+  const diag = Math.hypot(width, height);
+  const endGap = Math.hypot(lastS[0] - firstS[0], lastS[1] - firstS[1]);
+  const cx = (savedLeft + savedRight) * 0.5;
+  const cy = (savedTop + savedBottom) * 0.5;
+
+  if (
+    diag <= 0 ||
+    endGap > 0.55 * diag ||
+    height < 0.65 * savedH ||
+    width < 0.65 * (savedRight - savedLeft) ||
+    minX >= cx ||
+    maxX <= cx ||
+    minY >= cy ||
+    maxY <= cy
+  ) {
+    return undefined;
+  }
+
+  return projectTopologicalBox({
+    avgLh,
+    block: first.block,
+    blockWidth: maxRight,
+    isPureBox: true,
+    mark,
+    now: first.now,
+    obstacles: allObstacles,
+    segs: allSegs,
+  });
 };

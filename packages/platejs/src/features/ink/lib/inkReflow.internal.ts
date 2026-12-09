@@ -6,12 +6,18 @@ import type {
   InkSample,
 } from './BaseInkPlugin';
 import {
+  INK_VOID,
   type InkMarginAnchor,
   type InkMatchedRun,
   lineOf,
 } from './inkAnchor.internal';
-import { projectTopologicalBox } from './inkFieldReflow.internal';
+import {
+  projectTopologicalBox,
+  reflowMultiBlockInlineMark,
+} from './inkFieldReflow.internal';
 import type { InkBox, InkLiveBlock } from './inkMatch.internal';
+
+export { reflowMultiBlockInlineMark };
 
 type InkLiveSegment = Readonly<{
   box: InkBox;
@@ -252,15 +258,28 @@ export const classifyInkMark = (
   const runsCenterX = runsBox.left + runsBox.width / 2;
   const runsCenterY = runsBox.top + runsBox.height / 2;
 
+  const hasInlineVoid = block.runs.some(
+    (run) =>
+      run.end > run.start &&
+      copy.text.slice(run.start, run.end).includes(INK_VOID)
+  );
+  const overlapX =
+    Math.min(relMaxX, runsBox.left + runsBox.width) -
+    Math.max(relMinX, runsBox.left);
+
   if (
     diag > 0 &&
     endGap <= 0.55 * diag &&
-    bounds.height >= 0.7 * runsBox.height &&
-    bounds.width >= 0.8 * runsBox.width &&
-    relMinX < runsCenterX &&
-    relMaxX > runsCenterX &&
     relMinY < runsCenterY &&
-    relMaxY > runsCenterY
+    relMaxY > runsCenterY &&
+    (hasInlineVoid
+      ? bounds.height >= 0.65 * runsBox.height &&
+        bounds.width >= 0.45 * runsBox.width &&
+        overlapX >= 0.45 * Math.min(bounds.width, runsBox.width)
+      : bounds.height >= 0.7 * runsBox.height &&
+        bounds.width >= 0.8 * runsBox.width &&
+        relMinX < runsCenterX &&
+        relMaxX > runsCenterX)
   ) {
     return 'box';
   }
@@ -439,6 +458,7 @@ const projectFlow = (
   if (totalLiveWidth <= 0 || runsBox.width <= 0) return undefined;
 
   const dense = densifySamples(mark.samples, Math.max(2, lh / 2));
+  const isRtl = mark.direction === 'rtl';
   const anchorToBottom = isBelowBaseline(dense, block.top, savedLine);
   const savedBottom = savedLine.top + lh;
   const maxOverhang = 0.5 * lh;
@@ -462,13 +482,11 @@ const projectFlow = (
       seg.box.width + maxOverhang,
       Math.max(-maxOverhang, dist - cumStarts[segIndex])
     );
+    const x = isRtl
+      ? seg.box.left + seg.box.width - local + block.left
+      : seg.box.left + local + block.left;
 
-    return [
-      seg.box.left + local + block.left,
-      mapY(sample[1], seg),
-      sample[2],
-      sample[3],
-    ];
+    return [x, mapY(sample[1], seg), sample[2], sample[3]];
   };
 
   const strokes: InkSample[][] = [];
@@ -478,7 +496,10 @@ const projectFlow = (
   let prevSample: InkSample | undefined;
 
   for (const sample of dense) {
-    const u = (sample[0] - block.left - runsBox.left) / runsBox.width;
+    const u = isRtl
+      ? (runsBox.left + runsBox.width - (sample[0] - block.left)) /
+        runsBox.width
+      : (sample[0] - block.left - runsBox.left) / runsBox.width;
     const dist = u * totalLiveWidth;
     const segIndex = segmentOf(dist);
 
@@ -535,6 +556,35 @@ const projectFlow = (
   return { dx: blockDx, dy: blockDy, strokes };
 };
 
+const stretchVerticalSpan = (
+  samples: readonly InkSample[],
+  savedTop: number,
+  savedBottom: number,
+  liveTop: number,
+  liveBottom: number,
+  avgLh: number,
+  marginDx: number,
+  blockTop = 0,
+  blockDy = 0
+): InkReflowResult => {
+  const savedH = Math.max(1, savedBottom - savedTop);
+  const liveH = Math.max(1, liveBottom - liveTop);
+  const scale = liveH / savedH;
+
+  if (Math.abs(liveH - savedH) <= avgLh / 8 || scale < 0.35 || scale > 4) {
+    return { dx: marginDx, dy: blockDy + (liveTop - savedTop) };
+  }
+
+  const stretched: InkSample[] = samples.map(([x, y, p, t]) => [
+    x,
+    mapAxis(y - blockTop, savedTop, savedH, liveTop, liveH) + blockTop,
+    p,
+    t,
+  ]);
+
+  return { dx: marginDx, dy: blockDy, strokes: [stretched] };
+};
+
 const projectSpanMargin = (
   mark: InkMark,
   copy: InkCopy,
@@ -558,33 +608,17 @@ const projectSpanMargin = (
 
   if (!firstLive || !lastLive) return { dx: marginDx, dy: blockDy };
 
-  const savedTop = copy.lines[anchor.fromLine].top;
-  const savedBottom =
-    copy.lines[anchor.toLine].top + copy.lines[anchor.toLine].height;
-  const liveTop = firstLive.top;
-  const liveBottom = lastLive.top + lastLive.height;
-  const savedH = Math.max(1, savedBottom - savedTop);
-  const liveH = Math.max(1, liveBottom - liveTop);
-  const lh = avgLineHeightOf(copy.lines) || 1;
-
-  if (Math.abs(liveH - savedH) <= lh / 8) {
-    return { dx: marginDx, dy: blockDy + (liveTop - savedTop) };
-  }
-
-  const scale = liveH / savedH;
-
-  if (scale < 0.4 || scale > 3) {
-    return { dx: marginDx, dy: blockDy + (liveTop - savedTop) };
-  }
-
-  const stretched: InkSample[] = mark.samples.map(([x, y, p, t]) => [
-    x,
-    mapAxis(y - block.top, savedTop, savedH, liveTop, liveH) + block.top,
-    p,
-    t,
-  ]);
-
-  return { dx: marginDx, dy: blockDy, strokes: [stretched] };
+  return stretchVerticalSpan(
+    mark.samples,
+    copy.lines[anchor.fromLine].top,
+    copy.lines[anchor.toLine].top + copy.lines[anchor.toLine].height,
+    firstLive.top,
+    lastLive.top + lastLive.height,
+    avgLineHeightOf(copy.lines) || 1,
+    marginDx,
+    block.top,
+    blockDy
+  );
 };
 
 const projectRigidInline = (
@@ -592,7 +626,8 @@ const projectRigidInline = (
   copy: InkCopy,
   block: InkMarkBlock,
   now: InkLiveBlock,
-  runs: readonly InkMatchedRun[]
+  runs: readonly InkMatchedRun[],
+  family: InkShapeFamily
 ): InkReflowResult | undefined => {
   const nonEmptyRuns = runs.filter((run) => run.end > run.start);
 
@@ -685,6 +720,27 @@ const projectRigidInline = (
   }
 
   if (
+    family === 'rigid' &&
+    savedLineCount === 1 &&
+    pairs.length === 1 &&
+    savedBox.width > 0 &&
+    Math.abs(liveLh - savedLh) <= savedLh / 8
+  ) {
+    const widthRatio = liveBox.width / savedBox.width;
+
+    if (widthRatio >= 0.5 && widthRatio <= 1.8) {
+      return {
+        dx:
+          blockDx +
+          (liveBox.left +
+            liveBox.width / 2 -
+            (savedBox.left + savedBox.width / 2)),
+        dy: blockDy + (liveBox.top - savedBox.top),
+      };
+    }
+  }
+
+  if (
     mark.blocks.length !== 1 ||
     savedBox.width <= 0 ||
     savedBox.height <= 0 ||
@@ -708,21 +764,21 @@ const projectRigidInline = (
     sx > 4 ||
     sy < 0.25 ||
     sy > 4 ||
-    Math.max(sx / sy, sy / sx) > 1.35 ||
-    Math.abs(sx - lineScale) / lineScale > 0.25 ||
-    Math.abs(sy - lineScale) / lineScale > 0.25
+    Math.max(sx / sy, sy / sx) > 1.8 ||
+    Math.abs(sx - lineScale) / lineScale > 0.6 ||
+    Math.abs(sy - lineScale) / lineScale > 0.45
   ) {
     return undefined;
   }
 
-  const zoomTol = Math.max(savedLh, liveLh) / 4;
+  const zoomTol = Math.max(savedLh, liveLh) / 3;
   const fitsFontZoom = pairs.every(
     ({ liveBox: liveRun, savedBox: savedRun }) => {
       if (savedRun.width <= 0 || liveRun.width <= 0) return false;
 
       const runScaleX = liveRun.width / savedRun.width;
 
-      if (Math.abs(runScaleX - lineScale) / lineScale > 0.25) return false;
+      if (Math.abs(runScaleX - sx) / sx > 0.35) return false;
 
       const expectedRelLeft = (savedRun.left - savedBox.left) * sx;
       const expectedRelTop = (savedRun.top - savedBox.top) * sy;
@@ -771,7 +827,7 @@ export const reflowInlineMark = ({
 
   if (family === 'flow') return projectFlow(mark, copy, block, now, runs);
 
-  const rigid = projectRigidInline(mark, copy, block, now, runs);
+  const rigid = projectRigidInline(mark, copy, block, now, runs, family);
 
   if (rigid) return rigid;
 
@@ -824,10 +880,10 @@ export const reflowMarginMark = ({
   const anchorEnd = anchor.liveAnchorEnd ?? anchor.liveEnd;
 
   if (anchorStart !== undefined && copy.lines.length > 0) {
+    const useLineEnd =
+      (mark.margin?.side === 'right') !== (mark.direction === 'rtl');
     const offset =
-      mark.margin?.side === 'right' &&
-      anchorEnd !== undefined &&
-      anchorEnd > anchorStart
+      useLineEnd && anchorEnd !== undefined && anchorEnd > anchorStart
         ? anchorEnd - 1
         : anchorStart;
     const liveLine = now.line(offset);
@@ -843,4 +899,74 @@ export const reflowMarginMark = ({
   }
 
   return { dx: marginDx, dy: blockDy };
+};
+
+export const reflowMultiBlockMarginMark = ({
+  anchors,
+  blocks,
+  marginDx,
+  mark,
+}: Readonly<{
+  anchors: readonly InkMarginAnchor[];
+  blocks: ReadonlyArray<
+    Readonly<{ block: InkMarkBlock; copy: InkCopy; now: InkLiveBlock }>
+  >;
+  marginDx: number;
+  mark: InkMark;
+}>): InkReflowResult => {
+  const first = blocks[0];
+  const last = blocks.at(-1);
+  const firstAnchor = anchors[0];
+  const lastAnchor = anchors.at(-1);
+  const { samples } = mark;
+  const lastSample = samples.at(-1);
+  const avgLh = avgLineHeightOf(blocks.flatMap((b) => b.copy.lines)) || 1;
+  const bounds = boundsOfSamples(samples);
+  const pathLen = pathLengthOf(samples);
+  const isVerticalSpan =
+    samples.length >= 2 &&
+    lastSample !== undefined &&
+    bounds.height >= 1.6 * avgLh &&
+    bounds.width <= 0.5 * bounds.height &&
+    pathLen > 0 &&
+    Math.abs(lastSample[1] - samples[0][1]) >= 0.7 * pathLen &&
+    isMonotoneAxis(samples, 1, 0.35 * avgLh);
+
+  if (
+    isVerticalSpan &&
+    last &&
+    lastAnchor &&
+    firstAnchor.liveStart !== undefined &&
+    lastAnchor.liveEnd !== undefined &&
+    first.copy.lines.length > 0 &&
+    last.copy.lines.length > 0
+  ) {
+    const firstLive = first.now.line(firstAnchor.liveStart);
+    const lastLive = last.now.line(
+      Math.max(lastAnchor.liveStart ?? 0, lastAnchor.liveEnd - 1)
+    );
+
+    if (firstLive && lastLive) {
+      return stretchVerticalSpan(
+        samples,
+        first.block.top + first.copy.lines[firstAnchor.fromLine].top,
+        last.block.top +
+          last.copy.lines[lastAnchor.toLine].top +
+          last.copy.lines[lastAnchor.toLine].height,
+        first.now.box.top + firstLive.top,
+        last.now.box.top + lastLive.top + lastLive.height,
+        avgLh,
+        marginDx
+      );
+    }
+  }
+
+  return reflowMarginMark({
+    anchor: firstAnchor,
+    block: first.block,
+    copy: first.copy,
+    marginDx,
+    mark,
+    now: first.now,
+  });
 };

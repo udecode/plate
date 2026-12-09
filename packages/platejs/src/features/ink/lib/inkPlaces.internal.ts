@@ -420,11 +420,7 @@ export const readInkLiveMarks = (
     shown.filter((mark) => {
       const indexed = readInkIndexedMark(read, mark);
 
-      return (
-        indexed !== undefined &&
-        indexed.aligned &&
-        indexed.copies.every((copy) => copy.lines.length > 0)
-      );
+      return indexed !== undefined && indexed.aligned;
     })
   );
 

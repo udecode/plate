@@ -762,11 +762,12 @@ export function renderInkPassageSvgFor(
   }
   if (marks.length === 0) return null;
 
-  const measuredPassage = measuredLinesOf(
-    options?.lineBoxes?.[passage.block],
-    now.text
-  );
+  const isVoidBlock = savedCopy !== undefined && savedCopy.lines.length === 0;
+  const measuredPassage = isVoidBlock
+    ? null
+    : measuredLinesOf(options?.lineBoxes?.[passage.block], now.text);
   const allExactSingleCopy =
+    !isVoidBlock &&
     !measuredPassage &&
     savedCopy !== undefined &&
     savedCopy.lines.length > 0 &&
@@ -776,20 +777,34 @@ export function renderInkPassageSvgFor(
     );
 
   const metrics = deriveBlockMetrics(savedCopy, marks, now.text);
-  const liveLines = measuredPassage
-    ? measuredPassage.lines
-    : allExactSingleCopy
-      ? savedCopy.lines
-      : synthesizeLines(now.text, metrics);
+  const liveLines = isVoidBlock
+    ? []
+    : measuredPassage
+      ? measuredPassage.lines
+      : allExactSingleCopy
+        ? savedCopy.lines
+        : synthesizeLines(now.text, metrics);
 
-  if (liveLines.length === 0) return null;
+  if (!isVoidBlock && liveLines.length === 0) return null;
 
-  const syntheticLive = createSyntheticLiveBlock(
-    now.text,
-    now.voids,
-    liveLines,
-    measuredPassage ? measuredPassage.width : metrics.width
-  );
+  const syntheticLive: InkLiveBlock = isVoidBlock
+    ? {
+        box: {
+          height: Math.max(1, savedCopy.height),
+          left: 0,
+          top: 0,
+          width: Math.max(1, savedCopy.width),
+        },
+        line: () => undefined,
+        measure: () => undefined,
+        text: '',
+      }
+    : createSyntheticLiveBlock(
+        now.text,
+        now.voids,
+        liveLines,
+        measuredPassage ? measuredPassage.width : metrics.width
+      );
 
   // Filter lines overlapping `[passage.start, passage.start + passage.text.length]`.
   const passageEnd = passage.start + passage.text.length;
@@ -816,6 +831,9 @@ export function renderInkPassageSvgFor(
     if (bottom > maxY) maxY = bottom;
   };
 
+  if (isVoidBlock && savedCopy) {
+    expand(0, 0, Math.max(1, savedCopy.width), Math.max(1, savedCopy.height));
+  }
   for (const { line } of visibleLines) {
     expand(line.left, line.top, line.left + line.width, line.top + line.height);
   }
@@ -1018,17 +1036,21 @@ export function renderInkPassageSvgFor(
       : '') +
     (freshPens.length > 0 ? `<g>${renderStrokePaths(freshPens)}</g>` : '');
 
-  const textLayer = visibleLines
-    .map(({ line, start }) =>
-      renderTextLineSvg(
-        now.text.slice(start, line.end),
-        start,
-        line,
-        voidLabels,
-        suggestions
-      )
-    )
-    .join('');
+  const textLayer =
+    isVoidBlock && savedCopy
+      ? `<rect x="0" y="0" width="${round2(savedCopy.width)}" height="${round2(savedCopy.height)}" rx="6" fill="${VOID_PILL_COLOR}" stroke="#d1d5db" stroke-width="1" />` +
+        `<text x="${round2(savedCopy.width / 2)}" y="${round2(savedCopy.height / 2)}" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-size="14" fill="${VOID_TEXT_COLOR}">${escapeXml(voidLabelOf(holder.node))}</text>`
+      : visibleLines
+          .map(({ line, start }) =>
+            renderTextLineSvg(
+              now.text.slice(start, line.end),
+              start,
+              line,
+              voidLabels,
+              suggestions
+            )
+          )
+          .join('');
 
   const viewBox = `${round2(originX)} ${round2(originY)} ${round2(rawW)} ${round2(rawH)}`;
   const bg = `<rect x="${round2(originX)}" y="${round2(originY)}" width="${round2(rawW)}" height="${round2(rawH)}" fill="#ffffff" />`;
