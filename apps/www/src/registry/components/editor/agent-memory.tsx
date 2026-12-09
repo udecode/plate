@@ -1824,16 +1824,16 @@ export function MemoryPanelSheet({
               ? `Memory, ${pendingCount} awaiting review`
               : 'Memory'
           }
-          className="shrink-0 px-2.5"
+          className="extend-touch-target shrink-0 px-2 sm:px-2.5"
           data-slot="memory-panel-trigger"
           data-testid="agent-memory-trigger"
           size="sm"
           variant="ghost"
         >
           <Lightbulb />
-          <span>Memory</span>
+          <span className="hidden sm:inline">Memory</span>
           {pendingCount > 0 && (
-            <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-white tabular-nums">
+            <span className="rounded-full bg-amber-500 px-1.5 text-xs leading-4 font-semibold text-neutral-950 tabular-nums">
               {pendingCount}
             </span>
           )}
