@@ -79,6 +79,11 @@ export const steps = [
       'packages/platejs/src/context/',
       'packages/plitejs/src/workspace/context.ts',
       'packages/plitejs/src/workspace/checkpoints.ts',
+      'packages/plitejs/src/workspace/checkpoints-branches.ts',
+      'packages/plitejs/src/workspace/checkpoints-compare.ts',
+      'packages/plitejs/src/workspace/checkpoints-document.ts',
+      'packages/plitejs/src/workspace/checkpoints-shared.ts',
+      'packages/plitejs/src/workspace/checkpoints-types.ts',
       'packages/plitejs/src/workspace/undo-host.ts',
       'packages/plitejs/src/core/text-quote-anchor.ts'
     ),

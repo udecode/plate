@@ -1021,6 +1021,117 @@ const runCheckpointInvariants = async () => {
   }
 
   reach('checkpoints-oplog-causal-selective-revert-and-no-double-commit');
+
+  // 3. Bookmarks, vA <-> vB & vA <-> live comparison, scoped ACL projection,
+  //    live snapshot persistence, and persisted branch lineage across reload.
+  const lineageStorage = memoryStorageAdapter();
+  const wsLineage = createWorkspace({
+    createEditor: ({ initialValue }) =>
+      createEditor({
+        ...(initialValue ? { initialValue } : {}),
+        plugins: [DocPlugin],
+      }),
+  });
+
+  try {
+    const hDoc = wsLineage.create({
+      id: 'doc-a' as DocId,
+      initialValue: {
+        children: [{ children: [{ text: 'Spec v1' }], id: 'p1', type: 'p' }],
+      },
+    });
+    const hPriv = wsLineage.create({
+      id: 'doc-priv' as DocId,
+      initialValue: {
+        children: [{ children: [{ text: 'Secret' }], id: 'p2', type: 'p' }],
+      },
+    });
+    const s1 = createWorkspaceCheckpoints(wsLineage, {
+      maxCheckpoints: 2,
+      namespace: 'inv-lineage',
+      storage: lineageStorage,
+    });
+    const bMain = await s1.branches.create({ id: 'b-main', name: 'Main' });
+    const lcp1 = await s1.create('v1', {
+      bookmarked: true,
+      branchId: bMain.id,
+      docIds: ['doc-a' as DocId, 'doc-priv' as DocId],
+    });
+    const docEditor = hDoc.editor();
+
+    assert.ok(docEditor);
+    docEditor.update((tx) => {
+      tx.text.insert(' +1', { at: { offset: 7, path: [0, 0] } });
+    });
+    await s1.create('v2', {
+      branchId: bMain.id,
+      docIds: ['doc-a' as DocId],
+    });
+    const bFork = await s1.branches.create({
+      baseCheckpointId: lcp1.id,
+      id: 'b-fork',
+      name: 'Fork',
+    });
+
+    assert.equal(bFork.parentBranchId, bMain.id);
+
+    docEditor.update((tx) => {
+      tx.text.insert(' +2', { at: { offset: 10, path: [0, 0] } });
+    });
+    const lcp3 = await s1.create('v3', {
+      branchId: bFork.id,
+      docIds: ['doc-a' as DocId],
+    });
+
+    // Bookmarked lcp1 survived eviction while unbookmarked v2 was evicted.
+    assert.deepEqual(
+      s1.list().map((c) => c.id),
+      [lcp1.id, lcp3.id]
+    );
+    assert.equal(lcp3.version, 3);
+    assert.equal(lcp3.parentCheckpointId, lcp1.id);
+
+    // Reload into a fresh store: branch lineage + live snapshots survive.
+    const s2 = createWorkspaceCheckpoints(wsLineage, {
+      maxCheckpoints: 2,
+      namespace: 'inv-lineage',
+      storage: lineageStorage,
+    });
+
+    await s2.load();
+    assert.deepEqual(
+      s2.branches.lineage(bFork.id).map((b) => b.id),
+      [bMain.id, bFork.id]
+    );
+    assert.equal(s2.branches.head(bFork.id)?.id, lcp3.id);
+
+    // Revoke doc-priv: unscoped compare fails closed, scoped compare projects out doc-priv.
+    hPriv.editor()?.destroy();
+    wsLineage.delete('doc-priv' as DocId);
+    const unscoped = await s2.compare(lcp1.id, lcp3.id);
+
+    assert.equal(unscoped.status, 'not-found');
+
+    const scoped = await s2.compare(lcp1.id, lcp3.id, {
+      docIds: ['doc-a' as DocId],
+    });
+
+    assert.equal(scoped.status, 'ok');
+    if (scoped.status === 'ok') {
+      assert.deepEqual(scoped.changedDocIds, ['doc-a' as DocId]);
+      assert.equal(scoped.from.kind, 'checkpoint');
+      if (scoped.from.kind === 'checkpoint') {
+        assert.deepEqual(Object.keys(scoped.from.checkpoint.docs), ['doc-a']);
+      }
+    }
+
+    s1.destroy();
+    s2.destroy();
+  } finally {
+    wsLineage.destroy();
+  }
+
+  reach('checkpoints-bookmarks-compare-and-branch-lineage');
 };
 
 const main = async () => {
@@ -1041,6 +1152,7 @@ const main = async () => {
     'workspace-patch-zero-wake-and-aggregate-budget',
     'checkpoints-live-o1-and-remount',
     'checkpoints-oplog-causal-selective-revert-and-no-double-commit',
+    'checkpoints-bookmarks-compare-and-branch-lineage',
   ]);
 
   console.log(

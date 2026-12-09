@@ -1,278 +1,36 @@
+import { ContextValidationError } from '../context';
+import { canonicalDocumentDigest } from '../core/canonical-digest';
 import type { DocumentChange } from '../core/change/document-change';
-import type { AnyEditor, EditorDocumentValue } from '../interfaces';
-import type { EditorJsonValue } from '../interfaces/json';
+import type { EditorDocumentValue } from '../interfaces';
 import type { Frontiers, OpId } from '../sync/wire/coordinates';
 import type { StorageAdapter, StorageKey } from '../sync/wire/storage-adapter';
+import type {
+  CausalCheckpointOplog,
+  CausalCheckpointOplogEntry,
+  CheckpointBranch,
+  CheckpointRestoreMode,
+  NamedCheckpoint,
+} from './checkpoints-types';
 import type { DocId } from './types';
-
-export const DEFAULT_MAX_CHECKPOINTS = 100;
-export const DEFAULT_STORAGE_NAMESPACE = 'checkpoints';
-
-/** Minimal oplog entry shape needed to compute strict causal descendants. */
-export type CausalCheckpointOplogEntry = Readonly<{
-  deps: Frontiers;
-  id: OpId;
-}>;
-
-/**
- * Structural port satisfied directly by a local causal `LocalOplog` without
- * coupling the workspace entrypoint to the sync-local entrypoint.
- */
-export type CausalCheckpointOplog = Readonly<{
-  checkout: (frontiers: Frontiers) =>
-    | Readonly<{
-        document: EditorDocumentValue;
-        frontiers: Frontiers;
-        status: 'ok';
-      }>
-    | Readonly<{ status: 'before-shallow-root' | 'missing-frontiers' }>;
-  commit?: (
-    change: DocumentChange,
-    options?: Readonly<{ author?: string; origin?: string; txId?: string }>
-  ) => unknown;
-  diff: (
-    from: Frontiers,
-    to: Frontiers
-  ) =>
-    | Readonly<{
-        added: readonly CausalCheckpointOplogEntry[];
-        change: DocumentChange;
-        status: 'ok';
-      }>
-    | Readonly<{ status: 'before-shallow-root' | 'missing-frontiers' }>;
-  frontiers: () => Frontiers;
-  revert?: (
-    target: Readonly<{ kind: 'opIds'; opIds: readonly OpId[] }>,
-    options?: Readonly<{
-      dryRun?: boolean;
-      revertAuthor?: string;
-      revertOrigin?: string;
-    }>
-  ) =>
-    | Readonly<{
-        change: DocumentChange;
-        document: EditorDocumentValue;
-        status: 'applied' | 'preview';
-      }>
-    | Readonly<{
-        reason?: string;
-        status:
-          | 'before-shallow-root'
-          | 'blocked'
-          | 'empty'
-          | 'missing-frontiers';
-      }>;
-}>;
-
-/** Compact serializable per-document causal pointer stored inside a `NamedCheckpoint`. */
-export type NamedCheckpointDocPointer = Readonly<{
-  /** Canonical SHA-256 digest of the checked-out document at checkpoint time (when oplog-backed). */
-  documentDigest?: string;
-  /** Compact `#14` causal frontier (`OpId[]`) when oplog-backed. */
-  frontiers?: Frontiers;
-}>;
-
-/** Compact serializable named checkpoint metadata record. */
-export type NamedCheckpoint = Readonly<{
-  author?: string;
-  createdAt: number;
-  docs: Readonly<Record<DocId, NamedCheckpointDocPointer>>;
-  id: string;
-  metadata?: Readonly<Record<string, EditorJsonValue>>;
-  name: string;
-  origin?: string;
-}>;
-
-/** Seed entry for pre-populating an in-memory live `DocumentCheckpoints` store (e.g. across editor remounts). */
-export type DocumentCheckpointSeed = Readonly<{
-  author?: string;
-  createdAt?: number;
-  document: EditorDocumentValue;
-  id?: string;
-  metadata?: Readonly<Record<string, EditorJsonValue>>;
-  name: string;
-  origin?: string;
-}>;
-
-/** Options for creating a named checkpoint. */
-export type CreateCheckpointOptions = Readonly<{
-  author?: string;
-  createdAt?: number;
-  id?: string;
-  metadata?: Readonly<Record<string, EditorJsonValue>>;
-  origin?: string;
-}>;
-
-/** Restore strategy for oplog-backed named checkpoints. */
-export type CheckpointRestoreMode = 'rewind' | 'selective-revert';
-
-/** Options controlling `restore()`. */
-export type RestoreCheckpointOptions = Readonly<{
-  author?: string;
-  /**
-   * `'rewind'` (default) restores the exact checkpoint state via `tx.changes.apply(diff.change)`.
-   * `'selective-revert'` reverts only strict causal descendants of the checkpoint's frontiers,
-   * preserving concurrent non-descendant peer edits.
-   */
-  mode?: CheckpointRestoreMode;
-  origin?: string;
-}>;
-
-/** Result of non-mutating `read(checkpointId)` on a single-document checkpoint store. */
-export type DocumentCheckpointReadResult =
-  | Readonly<{
-      checkpoint: NamedCheckpoint;
-      document: EditorDocumentValue;
-      status: 'ok';
-    }>
-  | Readonly<{
-      actualDigest?: string;
-      expectedDigest?: string;
-      status: 'compacted' | 'digest-mismatch' | 'not-found';
-    }>;
-
-/** Result of `restore(checkpointId)` on a single-document checkpoint store. */
-export type DocumentCheckpointRestoreResult =
-  | Readonly<{
-      checkpoint: NamedCheckpoint;
-      document: EditorDocumentValue;
-      mode: CheckpointRestoreMode;
-      status: 'restored';
-    }>
-  | Readonly<{
-      message: string;
-      status:
-        | 'blocked'
-        | 'compacted'
-        | 'digest-mismatch'
-        | 'not-found'
-        | 'unsupported';
-    }>;
-
-/** Options configuring `createDocumentCheckpoints`. */
-export type DocumentCheckpointsOptions = Readonly<{
-  docId?: DocId;
-  /** Optional pre-seeded in-memory snapshots (preserves checkpoints across keyed editor remounts). */
-  initialCheckpoints?: readonly DocumentCheckpointSeed[];
-  /** Maximum retained checkpoints before FIFO eviction (default `100`). */
-  maxCheckpoints?: number;
-  namespace?: string;
-  /** Optional `#14` `LocalOplog` enabling O(tips)-byte causal frontier checkpoints and selective revert. */
-  oplog?: CausalCheckpointOplog;
-  /**
-   * Set `true` when `editor` is bound to `localSync` so `editor.update` automatically commits
-   * to `oplog` (preventing double commits on `restore()`). Defaults to `false`.
-   */
-  oplogAutoSynced?: boolean;
-  /** Optional `#7` `StorageAdapter` persisting compact `NamedCheckpoint` metadata records. */
-  storage?: StorageAdapter;
-}>;
-
-/** Named checkpoint store bound to one document (live `Editor` or detached artifact history). */
-export type DocumentCheckpoints = Readonly<{
-  /** Re-binds this store to a newly mounted `Editor` instance (preserving history across remounts). */
-  attachEditor: (editor: AnyEditor | null) => void;
-  create: (
-    name: string,
-    options?: CreateCheckpointOptions
-  ) => Promise<NamedCheckpoint>;
-  delete: (id: string) => Promise<boolean>;
-  export: () => readonly NamedCheckpoint[];
-  get: (id: string) => NamedCheckpoint | undefined;
-  import: (checkpoints: readonly NamedCheckpoint[]) => Promise<void>;
-  list: () => readonly NamedCheckpoint[];
-  load: () => Promise<readonly NamedCheckpoint[]>;
-  read: (id: string) => Promise<DocumentCheckpointReadResult>;
-  restore: (
-    id: string,
-    options?: RestoreCheckpointOptions
-  ) => Promise<DocumentCheckpointRestoreResult>;
-  subscribe: (listener: () => void) => () => void;
-}>;
-
-/** Options configuring `createWorkspaceCheckpoints`. */
-export type WorkspaceCheckpointsOptions = Readonly<{
-  /** Optional resolver returning the `#14` `LocalOplog` for a document. */
-  getOplog?: (docId: DocId) => CausalCheckpointOplog | undefined;
-  maxCheckpoints?: number;
-  namespace?: string;
-  /** Whether workspace editors auto-commit updates to their oplogs (default `false`). */
-  oplogAutoSynced?: boolean;
-  storage?: StorageAdapter;
-}>;
-
-/** Options for creating a workspace checkpoint. */
-export type CreateWorkspaceCheckpointOptions = CreateCheckpointOptions &
-  Readonly<{
-    /**
-     * Explicit document scope for this checkpoint. When omitted, records only
-     * hydrated documents (or documents mutated since the prior checkpoint) rather
-     * than hydrating every cold document in the vault.
-     */
-    docIds?: readonly DocId[];
-  }>;
-
-/** Result of reading a workspace checkpoint. */
-export type WorkspaceCheckpointReadResult =
-  | Readonly<{
-      checkpoint: NamedCheckpoint;
-      documents: Readonly<Record<DocId, EditorDocumentValue>>;
-      status: 'ok';
-    }>
-  | Readonly<{
-      docId?: DocId;
-      status: 'compacted' | 'digest-mismatch' | 'not-found';
-    }>;
-
-/** Result of restoring a workspace checkpoint atomically across all scoped docs. */
-export type WorkspaceCheckpointRestoreResult =
-  | Readonly<{
-      checkpoint: NamedCheckpoint;
-      docIds: readonly DocId[];
-      mode: CheckpointRestoreMode;
-      status: 'restored';
-    }>
-  | Readonly<{
-      docId?: DocId;
-      message: string;
-      status:
-        | 'blocked'
-        | 'compacted'
-        | 'digest-mismatch'
-        | 'not-found'
-        | 'unsupported';
-    }>;
-
-/** Named checkpoint store over a `#6` `Workspace`. */
-export type WorkspaceCheckpoints = Readonly<{
-  create: (
-    name: string,
-    options?: CreateWorkspaceCheckpointOptions
-  ) => Promise<NamedCheckpoint>;
-  delete: (id: string) => Promise<boolean>;
-  destroy: () => void;
-  export: () => readonly NamedCheckpoint[];
-  get: (id: string) => NamedCheckpoint | undefined;
-  import: (checkpoints: readonly NamedCheckpoint[]) => Promise<void>;
-  list: () => readonly NamedCheckpoint[];
-  load: () => Promise<readonly NamedCheckpoint[]>;
-  read: (id: string) => Promise<WorkspaceCheckpointReadResult>;
-  restore: (
-    id: string,
-    options?: RestoreCheckpointOptions
-  ) => Promise<WorkspaceCheckpointRestoreResult>;
-  subscribe: (listener: () => void) => () => void;
-}>;
 
 const utf8Encoder = new TextEncoder();
 const utf8Decoder = new TextDecoder();
+const digestCache = new WeakMap<EditorDocumentValue, string>();
+
+/** Memoizes canonical SHA-256 digests per immutable `EditorDocumentValue` reference. */
+export const memoizedDocumentDigest = (doc: EditorDocumentValue): string => {
+  const cached = digestCache.get(doc);
+
+  if (cached !== undefined) return cached;
+  const computed = canonicalDocumentDigest(doc);
+
+  digestCache.set(doc, computed);
+
+  return computed;
+};
 
 const opIdKey = (id: OpId): string => `${id.peer}:${id.counter}`;
 
-/**
- * Computes the strict causal descendants of `baseFrontiers` inside `addedEntries`
- * (`anc(head) \ anc(baseFrontiers)`), excluding concurrent non-descendant peer ops.
- */
 const computeStrictCausalDescendants = (
   baseFrontiers: Frontiers,
   addedEntries: readonly CausalCheckpointOplogEntry[]
@@ -318,11 +76,108 @@ export const frontiersEqual = (a: Frontiers, b: Frontiers): boolean => {
   return true;
 };
 
+export const validateNonEmptyId = (id: string, label: string): string => {
+  if (typeof id !== 'string' || id.trim().length === 0) {
+    throw new ContextValidationError(`${label} must be a non-empty string.`);
+  }
+
+  return id;
+};
+
+export const validatePositiveVersion = (
+  version: number | undefined
+): number | undefined => {
+  if (version === undefined) return undefined;
+  if (
+    typeof version !== 'number' ||
+    !Number.isInteger(version) ||
+    version < 1
+  ) {
+    throw new ContextValidationError(
+      `Checkpoint version must be a positive integer; received ${String(version)}.`
+    );
+  }
+
+  return version;
+};
+
+export const sortCheckpointOrder = (
+  order: string[],
+  records: ReadonlyMap<string, NamedCheckpoint>
+): void => {
+  order.sort((aId, bId) => {
+    const a = records.get(aId);
+    const b = records.get(bId);
+
+    if (!a && !b) return aId.localeCompare(bId);
+    if (!a) return 1;
+    if (!b) return -1;
+
+    return (
+      a.createdAt - b.createdAt ||
+      (a.version ?? 0) - (b.version ?? 0) ||
+      a.id.localeCompare(b.id)
+    );
+  });
+};
+
+export const resolveAutoParentCheckpointId = (
+  order: readonly string[],
+  records: ReadonlyMap<string, NamedCheckpoint>,
+  branches: ReadonlyMap<string, CheckpointBranch>,
+  branchId: string | undefined,
+  explicitParent: string | null | undefined
+): string | undefined => {
+  if (explicitParent === null) return undefined;
+  if (explicitParent !== undefined) {
+    validateNonEmptyId(explicitParent, 'parentCheckpointId');
+    if (!records.has(explicitParent)) {
+      throw new ContextValidationError(
+        `Parent checkpoint "${explicitParent}" was not found.`
+      );
+    }
+
+    return explicitParent;
+  }
+
+  if (branchId !== undefined) {
+    for (let i = order.length - 1; i >= 0; i -= 1) {
+      const id = order[i];
+      const rec = id !== undefined ? records.get(id) : undefined;
+
+      if (rec?.branchId === branchId) return rec.id;
+    }
+
+    const branch = branches.get(branchId);
+
+    if (branch?.baseCheckpointId && records.has(branch.baseCheckpointId)) {
+      return branch.baseCheckpointId;
+    }
+
+    return undefined;
+  }
+
+  for (let i = order.length - 1; i >= 0; i -= 1) {
+    const id = order[i];
+    const rec = id !== undefined ? records.get(id) : undefined;
+
+    if (rec && rec.branchId === undefined) return rec.id;
+  }
+
+  return undefined;
+};
+
 const storageKeyFor = (namespace: string, id: string): StorageKey => [
   namespace,
   'cp',
   id,
 ];
+
+const snapshotKeyFor = (
+  namespace: string,
+  checkpointId: string,
+  docId: DocId
+): StorageKey => [namespace, 'snap', checkpointId, docId];
 
 export const persistCheckpointRecord = async (
   storage: StorageAdapter | undefined,
@@ -344,6 +199,105 @@ export const removeCheckpointRecord = async (
   await storage.remove(storageKeyFor(namespace, id));
 };
 
+export const persistCheckpointSnapshot = async (
+  storage: StorageAdapter | undefined,
+  namespace: string,
+  checkpointId: string,
+  docId: DocId,
+  document: EditorDocumentValue
+): Promise<void> => {
+  if (!storage) return;
+  const bytes = utf8Encoder.encode(JSON.stringify(document));
+
+  await storage.save(snapshotKeyFor(namespace, checkpointId, docId), bytes);
+};
+
+export const loadCheckpointSnapshot = async (
+  storage: StorageAdapter | undefined,
+  namespace: string,
+  checkpointId: string,
+  docId: DocId
+): Promise<EditorDocumentValue | undefined> => {
+  if (!storage) return undefined;
+  const bytes = await storage.load(
+    snapshotKeyFor(namespace, checkpointId, docId)
+  );
+
+  if (!bytes) return undefined;
+  try {
+    const parsed = JSON.parse(utf8Decoder.decode(bytes)) as EditorDocumentValue;
+
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      Array.isArray(parsed.children)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore corrupt snapshot bytes fail-closed.
+  }
+
+  return undefined;
+};
+
+export const removeCheckpointSnapshots = async (
+  storage: StorageAdapter | undefined,
+  namespace: string,
+  checkpointId: string,
+  docIds: readonly DocId[]
+): Promise<void> => {
+  if (!storage) return;
+  for (const docId of docIds) {
+    await storage.remove(snapshotKeyFor(namespace, checkpointId, docId));
+  }
+};
+
+const isValidNamedCheckpoint = (value: unknown): value is NamedCheckpoint => {
+  if (!value || typeof value !== 'object') return false;
+  const rec = value as Record<string, unknown>;
+
+  if (
+    typeof rec.id !== 'string' ||
+    rec.id.trim().length === 0 ||
+    typeof rec.name !== 'string' ||
+    rec.name.trim().length === 0 ||
+    typeof rec.createdAt !== 'number' ||
+    !Number.isFinite(rec.createdAt) ||
+    !rec.docs ||
+    typeof rec.docs !== 'object' ||
+    Array.isArray(rec.docs)
+  ) {
+    return false;
+  }
+  if (rec.bookmarked !== undefined && typeof rec.bookmarked !== 'boolean') {
+    return false;
+  }
+  if (
+    rec.branchId !== undefined &&
+    (typeof rec.branchId !== 'string' || rec.branchId.trim().length === 0)
+  ) {
+    return false;
+  }
+  if (
+    rec.parentCheckpointId !== undefined &&
+    (typeof rec.parentCheckpointId !== 'string' ||
+      rec.parentCheckpointId.trim().length === 0)
+  ) {
+    return false;
+  }
+  if (
+    rec.version !== undefined &&
+    (typeof rec.version !== 'number' ||
+      !Number.isInteger(rec.version) ||
+      rec.version < 1)
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
 export const loadCheckpointRecords = async (
   storage: StorageAdapter | undefined,
   namespace: string
@@ -355,18 +309,9 @@ export const loadCheckpointRecords = async (
   for (const chunk of chunks) {
     if (!chunk.data) continue;
     try {
-      const parsed = JSON.parse(
-        utf8Decoder.decode(chunk.data)
-      ) as NamedCheckpoint;
+      const parsed: unknown = JSON.parse(utf8Decoder.decode(chunk.data));
 
-      if (
-        parsed &&
-        typeof parsed.id === 'string' &&
-        typeof parsed.name === 'string' &&
-        typeof parsed.createdAt === 'number' &&
-        parsed.docs &&
-        typeof parsed.docs === 'object'
-      ) {
+      if (isValidNamedCheckpoint(parsed)) {
         loaded.push(parsed);
       }
     } catch {
@@ -374,9 +319,111 @@ export const loadCheckpointRecords = async (
     }
   }
 
-  loaded.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  loaded.sort(
+    (a, b) =>
+      a.createdAt - b.createdAt ||
+      (a.version ?? 0) - (b.version ?? 0) ||
+      a.id.localeCompare(b.id)
+  );
 
   return loaded;
+};
+
+export const selectCheckpointEvictionIndex = (
+  order: readonly string[],
+  records: ReadonlyMap<string, NamedCheckpoint>,
+  referencedIds: ReadonlySet<string>,
+  protectedId?: string
+): number => {
+  const isProtected = (id: string): boolean =>
+    protectedId !== undefined && id === protectedId && order.length > 1;
+
+  for (let i = 0; i < order.length; i += 1) {
+    const id = order[i];
+
+    if (id === undefined || isProtected(id)) continue;
+    const rec = records.get(id);
+
+    if (!rec?.bookmarked && !referencedIds.has(id)) return i;
+  }
+
+  for (let i = 0; i < order.length; i += 1) {
+    const id = order[i];
+
+    if (id === undefined || isProtected(id)) continue;
+    const rec = records.get(id);
+
+    if (!rec?.bookmarked) return i;
+  }
+
+  for (let i = 0; i < order.length; i += 1) {
+    const id = order[i];
+
+    if (id === undefined || isProtected(id)) continue;
+
+    return i;
+  }
+
+  return 0;
+};
+
+/**
+ * Shared 3-tier bookmark- and branch-aware FIFO eviction enforcing a strict
+ * `maxCheckpoints` ceiling:
+ * 1. Oldest unbookmarked checkpoint not referenced as a branch base/head (excluding `protectedId`).
+ * 2. Oldest unbookmarked checkpoint (excluding `protectedId`).
+ * 3. Oldest checkpoint excluding `protectedId` (even if bookmarked).
+ * 4. Oldest remaining checkpoint as final fallback.
+ */
+export const evictExcessCheckpoints = async (params: {
+  maxCheckpoints: number;
+  namespace: string;
+  onEvict?: (id: string, record: NamedCheckpoint | undefined) => void;
+  order: string[];
+  protectedId?: string;
+  records: Map<string, NamedCheckpoint>;
+  referencedIds: ReadonlySet<string>;
+  storage: StorageAdapter | undefined;
+}): Promise<readonly string[]> => {
+  const {
+    maxCheckpoints,
+    namespace,
+    onEvict,
+    order,
+    protectedId,
+    records,
+    referencedIds,
+    storage,
+  } = params;
+  const evicted: string[] = [];
+
+  while (order.length > maxCheckpoints) {
+    const idx = selectCheckpointEvictionIndex(
+      order,
+      records,
+      referencedIds,
+      protectedId
+    );
+    const [victimId] = order.splice(idx, 1);
+
+    if (victimId === undefined) break;
+    const record = records.get(victimId);
+
+    records.delete(victimId);
+    onEvict?.(victimId, record);
+    await removeCheckpointRecord(storage, namespace, victimId);
+    if (record) {
+      await removeCheckpointSnapshots(
+        storage,
+        namespace,
+        victimId,
+        Object.keys(record.docs) as DocId[]
+      );
+    }
+    evicted.push(victimId);
+  }
+
+  return evicted;
 };
 
 export type CheckpointOplogRestorePlan =

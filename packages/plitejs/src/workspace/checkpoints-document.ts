@@ -1,20 +1,36 @@
 import { ContextValidationError } from '../context';
-import { canonicalDocumentDigest } from '../core/canonical-digest';
+import type { DocumentChange } from '../core/change/document-change';
 import type { AnyEditor, EditorDocumentValue } from '../interfaces';
+import type { Frontiers } from '../sync/wire/coordinates';
+import { createCheckpointBranchController } from './checkpoints-branches';
+import {
+  evictExcessCheckpoints,
+  loadCheckpointRecords,
+  loadCheckpointSnapshot,
+  memoizedDocumentDigest,
+  persistCheckpointRecord,
+  persistCheckpointSnapshot,
+  planCheckpointOplogRestore,
+  removeCheckpointRecord,
+  removeCheckpointSnapshots,
+  resolveAutoParentCheckpointId,
+  selectCheckpointEvictionIndex,
+  sortCheckpointOrder,
+  validateNonEmptyId,
+  validatePositiveVersion,
+} from './checkpoints-shared';
 import {
   type CheckpointRestoreMode,
+  type CheckpointSnapshotRef,
   DEFAULT_MAX_CHECKPOINTS,
   DEFAULT_STORAGE_NAMESPACE,
+  type DocumentCheckpointCompareResult,
   type DocumentCheckpointReadResult,
   type DocumentCheckpoints,
   type DocumentCheckpointsOptions,
-  loadCheckpointRecords,
   type NamedCheckpoint,
   type NamedCheckpointDocPointer,
-  persistCheckpointRecord,
-  planCheckpointOplogRestore,
-  removeCheckpointRecord,
-} from './checkpoints-shared';
+} from './checkpoints-types';
 import type { DocId } from './types';
 
 /**
@@ -22,14 +38,16 @@ import type { DocId } from './types';
  *
  * - **Oplog mode (`options.oplog`):** Stores only compact `#14` `Frontiers` +
  *   `canonicalDocumentDigest` (O(tips) bytes, zero document JSON copies), verifies
- *   exact digest on `read()` and `restore()`, settles `'rewind'` via
+ *   exact digest on `read()`, `compare()`, and `restore()`, settles `'rewind'` via
  *   `tx.changes.apply(oplog.diff(head, cp).change)`, and settles
  *   `'selective-revert'` by reverting only strict causal descendants (preserving
  *   concurrent peer edits) with zero double-commit on `localSync` editors.
  * - **Live in-memory mode (no oplog):** Holds the editor's already-immutable
  *   structurally-shared `EditorDocumentValue` reference directly (O(1) create,
  *   O(1) `read()`, zero `structuredClone`, supports `initialCheckpoints` and
- *   `attachEditor()` across remounts).
+ *   `attachEditor()` across remounts). When `options.storage` is provided without
+ *   an oplog, snapshots are persisted under `[namespace, 'snap', id, docId]` so
+ *   `read()`, `compare()`, and `restore()` survive reloads.
  */
 export const createDocumentCheckpoints = (
   editor: AnyEditor | null,
@@ -55,6 +73,7 @@ export const createDocumentCheckpoints = (
 
   let activeEditor: AnyEditor | null = editor;
   let seq = 0;
+  let versionWatermark = 0;
   const order: string[] = [];
   const records = new Map<string, NamedCheckpoint>();
   const liveSnapshots = new Map<string, EditorDocumentValue>();
@@ -64,23 +83,53 @@ export const createDocumentCheckpoints = (
     for (const listener of listeners) listener();
   };
 
-  const evictIfNeeded = async (): Promise<void> => {
-    while (order.length > maxCheckpoints) {
-      const oldest = order.shift();
+  const branchController = createCheckpointBranchController({
+    ...(options?.initialBranches !== undefined
+      ? { initialBranches: options.initialBranches }
+      : {}),
+    namespace,
+    notify,
+    order,
+    records,
+    storage,
+  });
 
-      if (oldest === undefined) break;
-      records.delete(oldest);
-      liveSnapshots.delete(oldest);
-      await removeCheckpointRecord(storage, namespace, oldest);
-    }
+  const evictIfNeeded = async (protectedId?: string): Promise<void> => {
+    await evictExcessCheckpoints({
+      maxCheckpoints,
+      namespace,
+      onEvict: (victimId) => {
+        liveSnapshots.delete(victimId);
+      },
+      order,
+      ...(protectedId !== undefined ? { protectedId } : {}),
+      records,
+      referencedIds: branchController.referencedCheckpointIds(),
+      storage,
+    });
   };
 
   if (options?.initialCheckpoints) {
     for (const seed of options.initialCheckpoints) {
+      if (typeof seed.name !== 'string' || seed.name.trim().length === 0) {
+        throw new ContextValidationError('Checkpoint name must be non-empty.');
+      }
       seq += 1;
-      const id = seed.id ?? `cp-${seq}`;
+      const id =
+        seed.id !== undefined
+          ? validateNonEmptyId(seed.id, 'Checkpoint id')
+          : `cp-${seq}`;
+      const explicitVersion = validatePositiveVersion(seed.version);
+      const version = explicitVersion ?? versionWatermark + 1;
+
+      versionWatermark = Math.max(versionWatermark, version);
+
       const record: NamedCheckpoint = Object.freeze({
         ...(seed.author !== undefined ? { author: seed.author } : {}),
+        ...(seed.bookmarked ? { bookmarked: true } : {}),
+        ...(seed.branchId !== undefined
+          ? { branchId: validateNonEmptyId(seed.branchId, 'branchId') }
+          : {}),
         createdAt: seed.createdAt ?? Date.now(),
         docs: Object.freeze({
           [docId]: Object.freeze({}),
@@ -91,18 +140,33 @@ export const createDocumentCheckpoints = (
           : {}),
         name: seed.name,
         ...(seed.origin !== undefined ? { origin: seed.origin } : {}),
+        ...(seed.parentCheckpointId !== undefined
+          ? {
+              parentCheckpointId: validateNonEmptyId(
+                seed.parentCheckpointId,
+                'parentCheckpointId'
+              ),
+            }
+          : {}),
+        version,
       });
 
+      if (!records.has(id)) {
+        order.push(id);
+      }
       records.set(id, record);
       liveSnapshots.set(id, seed.document);
-      order.push(id);
     }
-    while (order.length > maxCheckpoints) {
-      const oldest = order.shift();
 
-      if (oldest === undefined) break;
-      records.delete(oldest);
-      liveSnapshots.delete(oldest);
+    const referencedIds = branchController.referencedCheckpointIds();
+
+    while (order.length > maxCheckpoints) {
+      const idx = selectCheckpointEvictionIndex(order, records, referencedIds);
+      const [victimId] = order.splice(idx, 1);
+
+      if (victimId === undefined) break;
+      records.delete(victimId);
+      liveSnapshots.delete(victimId);
     }
   }
 
@@ -112,10 +176,38 @@ export const createDocumentCheckpoints = (
     }
 
     seq += 1;
-    const id = createOptions?.id ?? `cp-${Date.now()}-${seq}`;
+    const id =
+      createOptions?.id !== undefined
+        ? validateNonEmptyId(createOptions.id, 'Checkpoint id')
+        : `cp-${Date.now()}-${seq}`;
+
+    if (records.has(id)) {
+      throw new ContextValidationError(`Checkpoint "${id}" already exists.`);
+    }
+
+    const branchId =
+      createOptions?.branchId !== undefined
+        ? validateNonEmptyId(createOptions.branchId, 'branchId')
+        : undefined;
+
+    if (branchId !== undefined && !branchController.branchesMap.has(branchId)) {
+      throw new ContextValidationError(
+        `Branch "${branchId}" does not exist; create it via branches.create() first.`
+      );
+    }
+
+    const explicitVersion = validatePositiveVersion(createOptions?.version);
+    const parentCheckpointId = resolveAutoParentCheckpointId(
+      order,
+      records,
+      branchController.branchesMap,
+      branchId,
+      createOptions?.parentCheckpointId
+    );
     const createdAt = createOptions?.createdAt ?? Date.now();
 
     let docPointer: NamedCheckpointDocPointer;
+    let liveDocToPersist: EditorDocumentValue | undefined;
 
     if (oplog) {
       const frontiers = oplog.frontiers();
@@ -128,7 +220,7 @@ export const createDocumentCheckpoints = (
       }
 
       docPointer = Object.freeze({
-        documentDigest: canonicalDocumentDigest(checkedOut.document),
+        documentDigest: memoizedDocumentDigest(checkedOut.document),
         frontiers: Object.freeze([...frontiers]),
       });
     } else {
@@ -138,14 +230,21 @@ export const createDocumentCheckpoints = (
         );
       }
       // O(1) structural-sharing reference capture: zero structuredClone, zero O(N) digest.
-      liveSnapshots.set(id, activeEditor.read.value());
+      liveDocToPersist = activeEditor.read.value();
+      liveSnapshots.set(id, liveDocToPersist);
       docPointer = Object.freeze({});
     }
+
+    const version = explicitVersion ?? versionWatermark + 1;
+
+    versionWatermark = Math.max(versionWatermark, version);
 
     const record: NamedCheckpoint = Object.freeze({
       ...(createOptions?.author !== undefined
         ? { author: createOptions.author }
         : {}),
+      ...(createOptions?.bookmarked ? { bookmarked: true } : {}),
+      ...(branchId !== undefined ? { branchId } : {}),
       createdAt,
       docs: Object.freeze({ [docId]: docPointer }),
       id,
@@ -156,20 +255,46 @@ export const createDocumentCheckpoints = (
       ...(createOptions?.origin !== undefined
         ? { origin: createOptions.origin }
         : {}),
+      ...(parentCheckpointId !== undefined ? { parentCheckpointId } : {}),
+      version,
     });
 
-    if (!records.has(id)) {
-      order.push(id);
-    }
+    order.push(id);
     records.set(id, record);
+    if (liveDocToPersist !== undefined) {
+      await persistCheckpointSnapshot(
+        storage,
+        namespace,
+        id,
+        docId,
+        liveDocToPersist
+      );
+    }
     await persistCheckpointRecord(storage, namespace, record);
-    await evictIfNeeded();
+    await evictIfNeeded(id);
     notify();
 
     return record;
   };
 
-  const readSync = (id: string): DocumentCheckpointReadResult => {
+  const resolveLiveSnapshot = async (
+    id: string
+  ): Promise<EditorDocumentValue | undefined> => {
+    const inMemory = liveSnapshots.get(id);
+
+    if (inMemory) return inMemory;
+    const loaded = await loadCheckpointSnapshot(storage, namespace, id, docId);
+
+    if (loaded) {
+      liveSnapshots.set(id, loaded);
+    }
+
+    return loaded;
+  };
+
+  const read: DocumentCheckpoints['read'] = async (
+    id
+  ): Promise<DocumentCheckpointReadResult> => {
     const record = records.get(id);
 
     if (!record) return Object.freeze({ status: 'not-found' as const });
@@ -183,7 +308,7 @@ export const createDocumentCheckpoints = (
         return Object.freeze({ status: 'compacted' as const });
       }
 
-      const actualDigest = canonicalDocumentDigest(checkedOut.document);
+      const actualDigest = memoizedDocumentDigest(checkedOut.document);
 
       if (!pointer.documentDigest || actualDigest !== pointer.documentDigest) {
         return Object.freeze({
@@ -202,7 +327,7 @@ export const createDocumentCheckpoints = (
       });
     }
 
-    const liveDoc = liveSnapshots.get(id);
+    const liveDoc = await resolveLiveSnapshot(id);
 
     if (!liveDoc) return Object.freeze({ status: 'not-found' as const });
 
@@ -213,8 +338,201 @@ export const createDocumentCheckpoints = (
     });
   };
 
-  const read: DocumentCheckpoints['read'] = (id) =>
-    Promise.resolve(readSync(id));
+  const bookmark: DocumentCheckpoints['bookmark'] = async (id, value) => {
+    const existing = records.get(id);
+
+    if (!existing) return undefined;
+    const nextBookmarked = value === undefined ? !existing.bookmarked : value;
+
+    if (Boolean(existing.bookmarked) === nextBookmarked) {
+      return existing;
+    }
+
+    const updated: NamedCheckpoint = Object.freeze({
+      ...(existing.author !== undefined ? { author: existing.author } : {}),
+      ...(nextBookmarked ? { bookmarked: true } : {}),
+      ...(existing.branchId !== undefined
+        ? { branchId: existing.branchId }
+        : {}),
+      createdAt: existing.createdAt,
+      docs: existing.docs,
+      id: existing.id,
+      ...(existing.metadata !== undefined
+        ? { metadata: existing.metadata }
+        : {}),
+      name: existing.name,
+      ...(existing.origin !== undefined ? { origin: existing.origin } : {}),
+      ...(existing.parentCheckpointId !== undefined
+        ? { parentCheckpointId: existing.parentCheckpointId }
+        : {}),
+      ...(existing.version !== undefined ? { version: existing.version } : {}),
+    });
+
+    records.set(id, updated);
+    await persistCheckpointRecord(storage, namespace, updated);
+    notify();
+
+    return updated;
+  };
+
+  type ResolvedCompareSide =
+    | Readonly<{
+        digest: string;
+        document: EditorDocumentValue;
+        frontiers?: Frontiers;
+        ok: true;
+        ref: CheckpointSnapshotRef;
+      }>
+    | Readonly<{
+        actualDigest?: string;
+        expectedDigest?: string;
+        ok: false;
+        side: 'from' | 'to';
+        status: 'compacted' | 'digest-mismatch' | 'not-found' | 'unavailable';
+      }>;
+
+  const resolveCompareSide = async (
+    targetId: string | null,
+    side: 'from' | 'to'
+  ): Promise<ResolvedCompareSide> => {
+    if (targetId !== null) {
+      const checked = await read(targetId);
+
+      if (checked.status !== 'ok') {
+        return {
+          ...(checked.actualDigest !== undefined
+            ? { actualDigest: checked.actualDigest }
+            : {}),
+          ...(checked.expectedDigest !== undefined
+            ? { expectedDigest: checked.expectedDigest }
+            : {}),
+          ok: false,
+          side,
+          status: checked.status,
+        };
+      }
+
+      const pointer = checked.checkpoint.docs[docId];
+      const digest =
+        pointer?.documentDigest ?? memoizedDocumentDigest(checked.document);
+
+      return {
+        digest,
+        document: checked.document,
+        ...(pointer?.frontiers !== undefined
+          ? { frontiers: pointer.frontiers }
+          : {}),
+        ok: true,
+        ref: Object.freeze({
+          checkpoint: checked.checkpoint,
+          kind: 'checkpoint' as const,
+        }),
+      };
+    }
+
+    if (oplog) {
+      const frontiers = oplog.frontiers();
+      const checkedOut = oplog.checkout(frontiers);
+
+      if (checkedOut.status !== 'ok') {
+        return { ok: false, side, status: 'compacted' };
+      }
+
+      return {
+        digest: memoizedDocumentDigest(checkedOut.document),
+        document: checkedOut.document,
+        frontiers: Object.freeze([...frontiers]),
+        ok: true,
+        ref: Object.freeze({ kind: 'live' as const }),
+      };
+    }
+
+    if (!activeEditor) {
+      return { ok: false, side, status: 'unavailable' };
+    }
+
+    const liveDoc = activeEditor.read.value();
+
+    return {
+      digest: memoizedDocumentDigest(liveDoc),
+      document: liveDoc,
+      ok: true,
+      ref: Object.freeze({ kind: 'live' as const }),
+    };
+  };
+
+  const compare: DocumentCheckpoints['compare'] = async (
+    fromId,
+    toId = null
+  ): Promise<DocumentCheckpointCompareResult> => {
+    if (fromId === null && toId === null) {
+      throw new ContextValidationError(
+        'At least one side of compare() must reference a checkpoint ID.'
+      );
+    }
+
+    const fromSide = await resolveCompareSide(fromId, 'from');
+
+    if (!fromSide.ok) {
+      return Object.freeze({
+        ...(fromSide.actualDigest !== undefined
+          ? { actualDigest: fromSide.actualDigest }
+          : {}),
+        ...(fromSide.expectedDigest !== undefined
+          ? { expectedDigest: fromSide.expectedDigest }
+          : {}),
+        side: fromSide.side,
+        status: fromSide.status,
+      });
+    }
+
+    const toSide = await resolveCompareSide(toId, 'to');
+
+    if (!toSide.ok) {
+      return Object.freeze({
+        ...(toSide.actualDigest !== undefined
+          ? { actualDigest: toSide.actualDigest }
+          : {}),
+        ...(toSide.expectedDigest !== undefined
+          ? { expectedDigest: toSide.expectedDigest }
+          : {}),
+        side: toSide.side,
+        status: toSide.status,
+      });
+    }
+
+    const changed =
+      fromSide.document !== toSide.document &&
+      fromSide.digest !== toSide.digest;
+
+    let change: DocumentChange | undefined;
+
+    if (oplog && fromSide.frontiers && toSide.frontiers) {
+      const diffRes = oplog.diff(fromSide.frontiers, toSide.frontiers);
+
+      if (diffRes.status === 'ok') {
+        ({ change } = diffRes);
+      }
+    }
+
+    return Object.freeze({
+      ...(change !== undefined ? { change } : {}),
+      changed,
+      from: fromSide.ref,
+      fromDigest: fromSide.digest,
+      fromDocument: fromSide.document,
+      ...(fromSide.frontiers !== undefined
+        ? { fromFrontiers: fromSide.frontiers }
+        : {}),
+      status: 'ok' as const,
+      to: toSide.ref,
+      toDigest: toSide.digest,
+      toDocument: toSide.document,
+      ...(toSide.frontiers !== undefined
+        ? { toFrontiers: toSide.frontiers }
+        : {}),
+    });
+  };
 
   const restore: DocumentCheckpoints['restore'] = async (
     id,
@@ -318,7 +636,7 @@ export const createDocumentCheckpoints = (
       });
     }
 
-    const liveDoc = liveSnapshots.get(id);
+    const liveDoc = await resolveLiveSnapshot(id);
 
     if (!liveDoc) {
       return Object.freeze({
@@ -355,12 +673,36 @@ export const createDocumentCheckpoints = (
     });
   };
 
+  const list: DocumentCheckpoints['list'] = (listOptions) => {
+    const items: NamedCheckpoint[] = [];
+
+    for (const id of order) {
+      const rec = records.get(id);
+
+      if (!rec) continue;
+      if (listOptions?.bookmarkedOnly && !rec.bookmarked) continue;
+      if (
+        listOptions?.branchId !== undefined &&
+        rec.branchId !== listOptions.branchId
+      ) {
+        continue;
+      }
+      items.push(rec);
+    }
+
+    return Object.freeze(items);
+  };
+
   return Object.freeze({
     attachEditor: (nextEditor) => {
       activeEditor = nextEditor;
     },
+    bookmark,
+    branches: branchController.store,
+    compare,
     create,
     delete: async (id) => {
+      const existing = records.get(id);
       const existed = records.delete(id);
 
       liveSnapshots.delete(id);
@@ -369,48 +711,60 @@ export const createDocumentCheckpoints = (
       if (idx !== -1) order.splice(idx, 1);
       if (existed) {
         await removeCheckpointRecord(storage, namespace, id);
+        if (existing) {
+          await removeCheckpointSnapshots(
+            storage,
+            namespace,
+            id,
+            Object.keys(existing.docs) as DocId[]
+          );
+        }
         notify();
       }
 
       return existed;
     },
-    export: () =>
-      Object.freeze(
-        order
-          .map((id) => records.get(id))
-          .filter((r): r is NamedCheckpoint => r !== undefined)
-      ),
+    export: () => list(),
     get: (id) => records.get(id),
     import: async (incoming) => {
       for (const record of incoming) {
-        if (!records.has(record.id)) order.push(record.id);
+        validateNonEmptyId(record.id, 'Checkpoint id');
+        if (records.has(record.id)) {
+          liveSnapshots.delete(record.id);
+        } else {
+          order.push(record.id);
+        }
+        if (record.version !== undefined) {
+          versionWatermark = Math.max(versionWatermark, record.version);
+        }
         records.set(record.id, record);
         await persistCheckpointRecord(storage, namespace, record);
       }
+      sortCheckpointOrder(order, records);
       await evictIfNeeded();
       notify();
     },
-    list: () =>
-      Object.freeze(
-        order
-          .map((id) => records.get(id))
-          .filter((r): r is NamedCheckpoint => r !== undefined)
-      ),
+    list,
     load: async () => {
+      await branchController.loadIntoMemory();
       const loaded = await loadCheckpointRecords(storage, namespace);
 
       for (const record of loaded) {
-        if (!records.has(record.id)) order.push(record.id);
+        if (records.has(record.id)) {
+          liveSnapshots.delete(record.id);
+        } else {
+          order.push(record.id);
+        }
+        if (record.version !== undefined) {
+          versionWatermark = Math.max(versionWatermark, record.version);
+        }
         records.set(record.id, record);
       }
+      sortCheckpointOrder(order, records);
       await evictIfNeeded();
       notify();
 
-      return Object.freeze(
-        order
-          .map((id) => records.get(id))
-          .filter((r): r is NamedCheckpoint => r !== undefined)
-      );
+      return list();
     },
     read,
     restore,
