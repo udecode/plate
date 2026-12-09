@@ -83,11 +83,17 @@ const parseFirstWrite = (result: unknown): EditorEffectHistoryReplayResult => {
         }
       } else if (status === 'skipped') {
         const reason = 'reason' in result ? result.reason : undefined;
+        const cascade = 'cascade' in result ? result.cascade : undefined;
 
-        if (reason === undefined || typeof reason === 'string') {
-          parsed = Object.freeze(
-            reason === undefined ? { status } : { reason, status }
-          );
+        if (
+          (reason === undefined || typeof reason === 'string') &&
+          (cascade === undefined || typeof cascade === 'boolean')
+        ) {
+          parsed = Object.freeze({
+            ...(cascade === undefined ? {} : { cascade }),
+            ...(reason === undefined ? {} : { reason }),
+            status,
+          });
         }
       }
     }

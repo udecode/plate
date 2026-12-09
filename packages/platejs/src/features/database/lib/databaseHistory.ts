@@ -103,7 +103,8 @@ export function createDatabaseHistory({
   const skip = (
     step: DatabaseWriteStep,
     cause: string,
-    known: Set<string>
+    known: Set<string>,
+    cascade = true
   ): EditorEffectHistoryReplayResult<DatabaseWriteStep> => {
     const reason = cause.trim() ? cause : 'Could not save the database.';
     const current = writes.get(step.writeId);
@@ -141,7 +142,9 @@ export function createDatabaseHistory({
     const action = step.target === 'before' ? 'undone' : 'redone';
     notify(`Skipped a change that can no longer be ${action}: ${reason}`);
 
-    return { reason, status: 'skipped' };
+    return cascade
+      ? { reason, status: 'skipped' }
+      : { cascade: false, reason, status: 'skipped' };
   };
 
   const rememberWrite = (step: DatabaseWriteStep) => {
@@ -219,8 +222,11 @@ export function createDatabaseHistory({
       context: EditorEffectHistoryReplayContext<DatabaseWriteStep>
     ): Promise<EditorEffectHistoryReplayResult<DatabaseWriteStep>> => {
       const known = new Set(writes.keys());
-      const skipReplay = (step: DatabaseWriteStep, cause: string) =>
-        skip(step, cause, known);
+      const skipReplay = (
+        step: DatabaseWriteStep,
+        cause: string,
+        cascade = true
+      ) => skip(step, cause, known, cascade);
       const { firstWrite } = context;
       const skipped = writes.get(original.writeId)?.skipped;
       let saveSettled = original.before !== null || !firstWrite;
@@ -261,7 +267,8 @@ export function createDatabaseHistory({
                 ? 'the request did not answer'
                 : saveSettled
                   ? 'an earlier change is still saving'
-                  : 'the save did not answer'
+                  : 'the save did not answer',
+              false
             );
             resolve(timeoutResult);
 

@@ -2760,7 +2760,7 @@ const createHistoryPlugin = <
                   settleBlocked();
                   return FAILED_HISTORY_RESULT;
                 }
-                return editedDuringClaim
+                return editedDuringClaim || ownerResult.cascade === false
                   ? EMPTY_HISTORY_RESULT
                   : replayHead(direction, false);
               }

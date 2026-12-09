@@ -13,7 +13,7 @@ export type EditorEffectHistoryKind = StateFieldHistoryPolicy | 'session';
 export type EditorEffectHistoryReplayResult<TValue = unknown> =
   | Readonly<{ status: 'applied'; value: TValue }>
   | Readonly<{ reason: string; status: 'blocked' }>
-  | Readonly<{ reason?: string; status: 'skipped' }>;
+  | Readonly<{ cascade?: boolean; reason?: string; status: 'skipped' }>;
 
 /** What History hands a session effect's replay beside the step's value. */
 export type EditorEffectHistoryReplayContext<TValue = unknown> = Readonly<{
