@@ -1,14 +1,14 @@
-import type { AnyEditor as Editor } from '../interfaces/editor';
-import { type Element, ElementApi } from '../interfaces/element';
-import type { EditorLens } from '../interfaces/lens';
-import type { Descendant } from '../interfaces/node';
-import { getEditorRuntimeOwner } from './editor-runtime';
-import { getLensRuntimeHost } from './lens-host';
-import type { LensProjectionSnapshot } from './lens-runtime';
+import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { getLensRuntimeHost } from '../../core/lens-host';
+import type { LensProjectionSnapshot } from '../../core/lens-runtime';
 import {
   mapCanonicalRangeToView,
   mapViewRangeToCanonical,
-} from './lens-text-mask';
+} from '../../core/lens-text-mask';
+import type { AnyEditor as Editor } from '../../interfaces/editor';
+import { type Element, ElementApi } from '../../interfaces/element';
+import type { EditorLens } from '../../interfaces/lens';
+import type { Descendant } from '../../interfaces/node';
 
 const textStreamLength = (children: readonly Descendant[]): number => {
   let len = 0;

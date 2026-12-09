@@ -1,8 +1,8 @@
 import { DocumentChange } from '../core/change/document-change';
 import type { JsonEditorValue } from '../core/change/tokens';
 import { cloneValue } from '../core/clone';
-import { doesChangeIntersectComposition } from '../core/composing-scope';
 import { getOwnerCompositionScope, isOwnerComposing } from '../core/view-state';
+import { doesChangeIntersectComposition } from '../sync/wire/composing-scope';
 import { documentOf } from '../sync/wire/protocol';
 import {
   applyHostSelectionPayload,

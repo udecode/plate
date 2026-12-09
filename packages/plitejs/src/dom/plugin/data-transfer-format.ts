@@ -35,7 +35,6 @@ import {
   getCompiledEditorSchemaFromApi,
   getInternalEditorSchemaFromApi,
 } from '../../core/editor-schema';
-import { importContentSlice } from '../../core/import-content-slice';
 import { reportEditorLifecycleError } from '../../core/plugin';
 import { definePluginPoint } from '../../core/plugin-point';
 import {
@@ -67,6 +66,7 @@ import {
 import { getDefined } from '../../internal/get-defined';
 import { readRemovalLanding } from '../../transforms-text/delete-text';
 import { isPlainTextPaste } from '../utils/dom';
+import { importContentSlice } from './import-content-slice';
 
 const DATA_TRANSFER_FORMATS = definePluginPoint<
   DataTransferFormatRegistration<any>

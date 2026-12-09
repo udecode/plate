@@ -1,9 +1,3 @@
-import { hasAuthoredRuntime } from '../../core/authored-runtime';
-import { computeThreeWayBranchMerge } from '../../core/branch-merge';
-import {
-  canonicalDocumentDigest,
-  canonicalJsonString,
-} from '../../core/canonical-digest';
 import {
   type AppliedOpTraceEntry,
   type BlameBlockEntry,
@@ -12,7 +6,13 @@ import {
   deduplicateRestoredSteps,
   evaluateStepLiveness,
   remapV4StepsIds,
-} from '../../core/causal/step-closure';
+} from '../../causal/step-closure';
+import { hasAuthoredRuntime } from '../../core/authored-runtime';
+import { computeThreeWayBranchMerge } from '../../core/branch-merge';
+import {
+  canonicalDocumentDigest,
+  canonicalJsonString,
+} from '../../core/canonical-digest';
 import {
   createV4DocumentChange,
   DocumentChange,

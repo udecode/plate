@@ -37,6 +37,7 @@ import {
   revealTarget,
   schema,
 } from '../src';
+import { createDOMCoverageSession } from '../src/dom/plugin/dom-coverage';
 import {
   batchSetHeightMapMeasured,
   createHeightMap,
@@ -45,8 +46,7 @@ import {
   type HeightMapCoordinateMode,
   type HeightMapEntryInput,
   type HeightMapFoldedInterval,
-} from '../src/core/height-map';
-import { createDOMCoverageSession } from '../src/dom/plugin/dom-coverage';
+} from '../src/layout/height-map';
 import {
   buildFoldingRegions,
   computeFoldingRegions,

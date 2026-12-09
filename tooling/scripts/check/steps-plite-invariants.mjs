@@ -617,7 +617,7 @@ export const steps = [
       'packages/plitejs/scripts/runtime-invariants.ts',
       'packages/plitejs/src/core/active-scope.ts',
       'packages/plitejs/src/core/lens-host.ts',
-      'packages/plitejs/src/core/lens-reservation.ts',
+      'packages/plitejs/src/sync/server/lens-reservation.ts',
       'packages/plitejs/src/core/lens-runtime.ts',
       'packages/plitejs/src/core/lens-transaction.ts',
       'packages/plitejs/src/core/get-fragment.ts',
@@ -739,7 +739,7 @@ export const steps = [
     light: 'pnpm check:multibuffer-invariants --light',
     invariant:
       'Persistent SumTree B-tree balance and monoid homomorphism, bijective composite IDs across overlaps/named roots/text.mask, pre-publication boundary/removesPrev refusal, cross-excerpt partitioning into atomic WorkspaceBranch commits, DocHandle.lens enforcement, authored propose offset alignment, canonical overlap refusal, multi-cursor typing, undo mergeWindowMs, sibling MultiBuffer sync, and fail-closed teardown hold.',
-    fix: 'Fix packages/plitejs/src/core/sum-tree.ts or packages/plitejs/src/workspace/{multibuffer,workspace,undo-manager}.ts; debug with pnpm check:multibuffer-invariants --seed=<n>',
+    fix: 'Fix packages/plitejs/src/layout/sum-tree.ts or packages/plitejs/src/workspace/{multibuffer,workspace,undo-manager}.ts; debug with pnpm check:multibuffer-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/multibuffer-invariants.ts',
       'packages/plitejs/src/authored/',
@@ -750,7 +750,7 @@ export const steps = [
       'packages/plitejs/src/core/lens-change-project.ts',
       'packages/plitejs/src/core/lens-runtime.ts',
       'packages/plitejs/src/core/owner-store.ts',
-      'packages/plitejs/src/core/sum-tree.ts',
+      'packages/plitejs/src/layout/sum-tree.ts',
       'packages/plitejs/src/transforms-node/merge-nodes.ts',
       'packages/plitejs/src/workspace/multibuffer.ts',
       'packages/plitejs/src/workspace/undo-host.ts',
@@ -768,10 +768,10 @@ export const steps = [
     light: 'pnpm check:composing-gate-invariants --light',
     invariant:
       'Composition-scope V4 intersection (disjoint pass-through, ancestor/sibling-before-scope/child-root-host/authored-record hold, fail-closed null scope), SyncClient disjoint immediate apply + intersecting quarantine + concurrent local-commit convergence + remote-delete kept recovery + bounded overflow rejoin, and localSync pre-importBatch buffering with zero false causal deps or remote echo.',
-    fix: 'Fix packages/plitejs/src/core/composing-scope.ts, packages/plitejs/src/core/view-{presentation,state}.ts, packages/plitejs/src/sync/client/{writer,client}.ts, or packages/plitejs/src/sync/local/plugin.ts; debug with pnpm check:composing-gate-invariants --seed=<n>',
+    fix: 'Fix packages/plitejs/src/sync/wire/composing-scope.ts, packages/plitejs/src/core/view-{presentation,state}.ts, packages/plitejs/src/sync/client/{writer,client}.ts, or packages/plitejs/src/sync/local/plugin.ts; debug with pnpm check:composing-gate-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/composing-gate-invariants.ts',
-      'packages/plitejs/src/core/composing-scope.ts',
+      'packages/plitejs/src/sync/wire/composing-scope.ts',
       'packages/plitejs/src/core/view-presentation.ts',
       'packages/plitejs/src/core/view-state.ts',
       'packages/plitejs/src/sync/client/writer.ts',

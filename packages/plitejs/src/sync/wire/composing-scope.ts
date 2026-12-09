@@ -1,13 +1,13 @@
-import { DocumentChange } from './change/document-change';
-import { isElementNode, type JsonElementNode } from './change/tokens';
+import { DocumentChange } from '../../core/change/document-change';
+import { isElementNode, type JsonElementNode } from '../../core/change/tokens';
 import {
   type DocumentChangeJson,
   isInternalRecordSet,
   type V4Place,
   type V4Step,
-} from './change/v4/types';
-import type { JsonEditorValue } from './document-change';
-import type { OwnerCompositionScope } from './view-presentation';
+} from '../../core/change/v4/types';
+import type { JsonEditorValue } from '../../core/document-change';
+import type { OwnerCompositionScope } from '../../core/view-presentation';
 
 export type { OwnerCompositionScope };
 

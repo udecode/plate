@@ -9,7 +9,10 @@ import type {
 import { hasCommitNodeKeyAny } from './commit';
 import { isDocumentView } from './document-view-read';
 import { getEditorRuntimeOwner, hasEditorRuntime } from './editor-runtime';
-import { pinIndexTarget, verifyIndexChangeToken } from './index-engine';
+import {
+  pinRegisteredIndexTarget,
+  verifyRegisteredIndexChangeToken,
+} from './index-host';
 import { notifyObservers } from './lifecycle-error';
 import {
   type NormalizedSelectorDependencies,
@@ -171,10 +174,10 @@ const registerCommitEntry = (
   if (deps.indexEntries.length > 0) {
     dispatcher.indexEntries.add(entry);
     entry.indexTokens = deps.indexEntries.map((dep) =>
-      verifyIndexChangeToken(editor, dep.index, dep.key)
+      verifyRegisteredIndexChangeToken(editor, dep.index, dep.key)
     );
     entry.indexPins = deps.indexEntries.map((dep) =>
-      pinIndexTarget(editor, dep.index, dep.key, () => {
+      pinRegisteredIndexTarget(editor, dep.index, dep.key, () => {
         dispatcher.dirtyIndexEntries.add(entry);
       })
     );
@@ -381,7 +384,11 @@ const getOrCreateDispatcher = (
           const prev = entry.indexTokens[i];
 
           try {
-            const next = verifyIndexChangeToken(editor, dep.index, dep.key);
+            const next = verifyRegisteredIndexChangeToken(
+              editor,
+              dep.index,
+              dep.key
+            );
 
             entry.indexTokens[i] = next;
             if (
@@ -592,10 +599,10 @@ export const subscribeEditorSelectorCommit = (
       for (const unpin of entry.indexPins) unpin();
       dispatcher.dirtyIndexEntries.delete(entry);
       entry.indexTokens = entry.deps.indexEntries.map((dep) =>
-        verifyIndexChangeToken(editor, dep.index, dep.key)
+        verifyRegisteredIndexChangeToken(editor, dep.index, dep.key)
       );
       entry.indexPins = entry.deps.indexEntries.map((dep) =>
-        pinIndexTarget(editor, dep.index, dep.key, () => {
+        pinRegisteredIndexTarget(editor, dep.index, dep.key, () => {
           dispatcher.dirtyIndexEntries.add(entry);
         })
       );

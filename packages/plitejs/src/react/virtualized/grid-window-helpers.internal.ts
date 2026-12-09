@@ -2,6 +2,7 @@ import React from 'react';
 
 import { type NodeKey, type Path, PathApi, SelectionApi } from '../..';
 import { getEditorRuntimeRoot } from '../../core/editor-runtime';
+import type { AnyEditor } from '../../interfaces/editor';
 import type {
   GridCellCoord,
   GridCellSpan,
@@ -9,8 +10,7 @@ import type {
   GridTrackInput,
   GridWindowMap,
   GridWindowSnapshot,
-} from '../../core/grid-window-map';
-import type { AnyEditor } from '../../interfaces/editor';
+} from '../../layout/grid-window-map';
 import type { EditableDOMRuntime } from '../editable/editable-dom-runtime';
 import {
   resolveAstCellRangeForLogicalCols,

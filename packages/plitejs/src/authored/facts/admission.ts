@@ -32,7 +32,6 @@ import type {
   DocumentSettleCommit,
 } from '../../core/document-admission';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import { EditorMissingReferenceError } from '../../core/missing-reference';
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import {
   getActiveEditorUpdateTags,
@@ -86,6 +85,7 @@ import {
   insertionsOf,
   type ReviewFacts,
 } from './facts';
+import { EditorMissingReferenceError } from './missing-reference';
 import {
   CONTEXTS,
   incarnationOf,

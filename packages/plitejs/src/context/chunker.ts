@@ -1,4 +1,4 @@
-import { defineIndex } from '../core/index-definition';
+import { defineIndex } from '../core/index-bootstrap';
 import { sha256HexSync } from '../core/sha256';
 import {
   captureTextQuoteAnchorsInNodes,

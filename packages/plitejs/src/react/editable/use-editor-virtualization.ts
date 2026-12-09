@@ -4,7 +4,7 @@ import type { NodeKey, Path, RootKey } from '../..';
 import type {
   HeightMapFoldedInterval,
   HeightMapViewportRange,
-} from '../../core/height-map';
+} from '../../layout/height-map';
 import type { useEditorContext } from '../hooks/use-editor-context';
 import { useEditorHostScrollElement } from '../hooks/use-editor-dom-scope';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';

@@ -18,7 +18,6 @@ import {
   type Text as TextNode,
 } from '../..';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
-import type { HeightMapFoldedInterval } from '../../core/height-map';
 import {
   flushEditorViewState,
   getLastDeliveredCommitVersion,
@@ -40,6 +39,7 @@ import {
   setEditableRootReveal,
 } from '../../dom/internal';
 import { isElementFactoryRenderer } from '../../internal/dom-text-sync';
+import type { HeightMapFoldedInterval } from '../../layout/height-map';
 import {
   ElementContext,
   ElementNodeKeyContext,

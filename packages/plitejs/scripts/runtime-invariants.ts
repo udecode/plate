@@ -105,7 +105,7 @@ const {
   translateSelectionBetweenViews,
 } = await import('../src/core/lens-host');
 const { verifyLensWritableBlock } =
-  await import('../src/core/lens-reservation');
+  await import('../src/sync/server/lens-reservation');
 const { setEditorLifecycleErrorSink } =
   await import('../src/core/lifecycle-error');
 const { getOwnerStore } = await import('../src/core/owner-store');
@@ -1847,7 +1847,7 @@ await runCase(
     );
 
     const reservationSrc = readFileSync(
-      resolve(import.meta.dir, '../src/core/lens-reservation.ts'),
+      resolve(import.meta.dir, '../src/sync/server/lens-reservation.ts'),
       'utf-8'
     );
 

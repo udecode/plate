@@ -7,7 +7,7 @@ import {
   type HeightMapEntryInput,
   type HeightMapFoldedInterval,
   type HeightMapViewportRange,
-} from '../../core/height-map';
+} from '../../layout/height-map';
 import { parseCSSPixels } from '../scroll-root';
 import type { HeightMapAnchorHost } from '../viewport-bridge';
 import { createInitialViewportIndexes } from '../viewport-plan';

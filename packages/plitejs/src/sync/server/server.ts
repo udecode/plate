@@ -41,11 +41,6 @@ import {
   projectDocumentWithLens,
   verifyLensCanonicalTransition,
 } from '../../core/lens-change-project';
-import {
-  mapCanonicalReservationRangeToLens,
-  mapLensReservationRangeToCanonical,
-  verifyLensWritableBlock,
-} from '../../core/lens-reservation';
 import type { LensProjectionSnapshot } from '../../core/lens-runtime';
 import {
   collectMutationFootprint,
@@ -249,6 +244,11 @@ import {
   type SyncStep,
   type SyncTakeBack,
 } from './grant';
+import {
+  mapCanonicalReservationRangeToLens,
+  mapLensReservationRangeToCanonical,
+  verifyLensWritableBlock,
+} from './lens-reservation';
 import { ownersToBind, seedOwnersOf } from './owners';
 import type {
   ChangeOwner,

@@ -803,10 +803,19 @@ export const syncSelectionForBeforeInput = ({
     type === 'insertText' && isDecoratedTextHost(domSelectionTextHost);
   const hasProjectedViewSelection = readPliteViewSelection(editor) !== null;
 
-  const targetRanges = getInputEventTargetRanges(event);
-  const targetRange = targetRanges.length === 1 ? targetRanges[0] : null;
-  const targetRangeUsesProjectedTextHost =
-    type === 'insertText' && isDecoratedTextRange(targetRange);
+  let cachedTargetRanges: readonly StaticRange[] | null = null;
+  const getTargetRanges = () => {
+    cachedTargetRanges ??= getInputEventTargetRanges(event);
+
+    return cachedTargetRanges;
+  };
+  const getSingleTargetRange = () => {
+    const ranges = getTargetRanges();
+
+    return ranges.length === 1 ? ranges[0] : null;
+  };
+  const getTargetRangeUsesProjectedTextHost = () =>
+    type === 'insertText' && isDecoratedTextRange(getSingleTargetRange());
   const domSelectionBelongsToEditor =
     !domSelection ||
     (!domSelectionEndpoints.anchorNode && !domSelectionEndpoints.focusNode) ||
@@ -829,7 +838,7 @@ export const syncSelectionForBeforeInput = ({
       nextNative &&
       !hasProjectedViewSelection &&
       !domSelectionUsesProjectedTextHost &&
-      !targetRangeUsesProjectedTextHost &&
+      !getTargetRangeUsesProjectedTextHost() &&
       domSelectionBelongsToEditor &&
       domSelectionEndpoints.isCollapsed &&
       isDOMText(domSelectionAnchorNode) &&
@@ -920,6 +929,9 @@ export const syncSelectionForBeforeInput = ({
     };
   }
 
+  const targetRange = getSingleTargetRange();
+  const targetRangeUsesProjectedTextHost =
+    getTargetRangeUsesProjectedTextHost();
   const shouldPreferModelSelectionForInput =
     preferModelSelectionForInput ||
     forceModelOwnedTextInput ||

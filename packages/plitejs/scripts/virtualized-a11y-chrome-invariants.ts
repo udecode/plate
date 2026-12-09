@@ -9,7 +9,7 @@ import {
 import {
   createGridWindowMap,
   type GridCellSpan,
-} from '../src/core/grid-window-map';
+} from '../src/layout/grid-window-map';
 import {
   DEFAULT_PAGE_SETTINGS,
   definePageSettingsIndex,

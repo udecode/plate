@@ -1,17 +1,17 @@
 import React from 'react';
 
 import type {
-  GridCellSpan,
-  GridRowPageBreakPush,
-  GridWindowMap,
-  GridWindowSnapshot,
-} from '../core/grid-window-map';
-import type { HeightMap, HeightMapCoordinateMode } from '../core/height-map';
-import type {
   AnyEditor as Editor,
   NodeKey,
   RootKey,
 } from '../interfaces/editor';
+import type {
+  GridCellSpan,
+  GridRowPageBreakPush,
+  GridWindowMap,
+  GridWindowSnapshot,
+} from '../layout/grid-window-map';
+import type { HeightMap, HeightMapCoordinateMode } from '../layout/height-map';
 import type { EditableViewportPlan } from './viewport-plan';
 
 /**

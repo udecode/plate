@@ -33,7 +33,6 @@ import {
   getEditorRuntimeRoot,
 } from '../../core/editor-runtime';
 import { resolveFragmentDeletedRange } from '../../core/fragment-deleted-range';
-import { importContentSlice } from '../../core/import-content-slice';
 import {
   armCutSession,
   collectMovedAnchors,
@@ -99,6 +98,7 @@ import {
   resolveMountedViewForRoot,
 } from './dom-root-runtime';
 import { isEditorRoot, isFlowHost, TEXT_HOST } from './dom-text-freshness';
+import { importContentSlice } from './import-content-slice';
 
 export {
   clearDOMClipboardFormatKey,

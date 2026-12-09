@@ -1,4 +1,4 @@
-import { defineIndex, defineRecordFoldIndex } from '../core/index-definition';
+import { defineIndex, defineRecordFoldIndex } from '../core/index-bootstrap';
 import type {
   EditorIndex,
   EditorKeyedIndex,

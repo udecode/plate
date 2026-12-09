@@ -10,7 +10,7 @@ import {
   type GridRowPageBreakPush,
   type GridWindowMap,
   type GridWindowSnapshot,
-} from '../../core/grid-window-map';
+} from '../../layout/grid-window-map';
 import { createGridViewportJumpController } from '../editable/viewport-a11y.internal';
 import {
   useClaimEditableDOMCommit,

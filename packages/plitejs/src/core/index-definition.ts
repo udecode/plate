@@ -1,12 +1,9 @@
 import {
-  type BucketIndexSpec,
   type EditorBucketIndex,
   type EditorIndex,
   EditorIndexCycleError,
   type EditorKeyedIndex,
   type IndexReadContext,
-  type KeyedIndexSpec,
-  type SingletonIndexSpec,
 } from '../interfaces/index-engine';
 import type { RecordSetHandle, SchemaRecordSet } from '../interfaces/schema';
 import { isRecordSetHandle } from './record-schema';
@@ -100,32 +97,10 @@ const assertKnownKeys = (
   }
 };
 
-/**
- * Define a standalone, demand-driven reactive index handle.
- *
- * Nominal by object identity (`name` is diagnostic only). Supports three modes:
- * - Singleton derived query: `{ compute(ctx), equals? }`
- * - Keyed Salsa DAG query: `{ keyed: true, compute(ctx, key), equals?, onCycle?, maxEntries? }`
- * - Incremental O(delta) record bucket index: `{ from, keys(record, id), order? }`
- */
-export function defineIndex<TValue>(
+/** @internal */
+export function createIndexHandle(
   name: string,
-  spec: SingletonIndexSpec<TValue>
-): EditorIndex<TValue>;
-export function defineIndex<TValue, TKey extends string | number = string>(
-  name: string,
-  spec: KeyedIndexSpec<TValue, TKey>
-): EditorKeyedIndex<TKey, TValue>;
-export function defineIndex<
-  TSpec extends SchemaRecordSet,
-  TKey extends string | number = string,
->(name: string, spec: BucketIndexSpec<TSpec, TKey>): EditorBucketIndex<TKey>;
-export function defineIndex(
-  name: string,
-  spec:
-    | BucketIndexSpec<SchemaRecordSet, string | number>
-    | KeyedIndexSpec<unknown, string | number>
-    | SingletonIndexSpec<unknown>
+  spec: unknown
 ): InternalAnyIndexHandle {
   if (typeof name !== 'string' || name.trim().length === 0) {
     throw new TypeError('defineIndex name must be a non-empty string.');

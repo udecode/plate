@@ -2,14 +2,14 @@ import React from 'react';
 import { flushSync } from 'react-dom';
 
 import type { Editor, NodeKey, Path, Range } from '../..';
+import { DOMEditor } from '../../dom/internal';
 import {
   createHeightMap,
   createUniformHeightMap,
   type HeightMap,
   type HeightMapEntryInput,
   type HeightMapFoldedInterval,
-} from '../../core/height-map';
-import { DOMEditor } from '../../dom/internal';
+} from '../../layout/height-map';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { flushMeasure, requestMeasure } from '../request-measure';
 import { canUseWindowAsScrollRoot } from '../scroll-root';

@@ -1,9 +1,3 @@
-import {
-  createHeightMap,
-  type HeightMapCoordinateMode,
-  type HeightMapEntryInput,
-  inspectHeightMapBalance,
-} from '../src/core/height-map';
 import { createEditor } from '../src/create-editor';
 import {
   createDOMPhaseScheduler,
@@ -11,6 +5,11 @@ import {
   scheduleEditorDOMPhase,
 } from '../src/dom/plugin/dom-phase-scheduler';
 import type { Element, NodeKey } from '../src/interfaces';
+import {
+  createHeightMap,
+  type HeightMapCoordinateMode,
+  type HeightMapEntryInput,
+} from '../src/layout/height-map';
 import {
   collapseVerticalMargins,
   createPaginationFrameCache,
@@ -31,6 +30,21 @@ import { flushMeasure, requestMeasure } from '../src/react/request-measure';
 import { createEditableViewportPlan } from '../src/react/viewport-plan';
 import { createSimRng } from '../src/testing/core';
 import { assertCalibration, assertReached } from './oracle-assertions';
+
+const inspectHeightMapBalance = (
+  createHeightMap as unknown as Record<
+    symbol,
+    (
+      entries: readonly HeightMapEntryInput[],
+      defaultBlockHeight?: number
+    ) => {
+      depth: number;
+      maxDegree: number;
+      minNonRootDegree: number;
+      nodeCount: number;
+    }
+  >
+)[Symbol.for('heightMap.inspectBalance')];
 
 const args = new Set(process.argv.slice(2));
 const isLight = args.has('--light');

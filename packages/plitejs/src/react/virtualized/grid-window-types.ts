@@ -1,6 +1,7 @@
 import type React from 'react';
 
 import type { NodeKey, Path } from '../..';
+import type { AnyEditor } from '../../interfaces/editor';
 import type {
   GridCellCoord,
   GridCellSpan,
@@ -8,8 +9,7 @@ import type {
   GridTrackInput,
   GridWindowMap,
   GridWindowSnapshot,
-} from '../../core/grid-window-map';
-import type { AnyEditor } from '../../interfaces/editor';
+} from '../../layout/grid-window-map';
 import type { GridViewportJumpEvent } from '../editable/viewport-a11y.internal';
 
 /** Configuration options for `useGridWindow`. */

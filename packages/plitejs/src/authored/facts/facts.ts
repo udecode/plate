@@ -10,7 +10,6 @@ import {
 } from '../../core/change/document-index';
 import { isFrozenWithRoots, visitRootNames } from '../../core/change/lazy-root';
 import type { JsonEditorValue } from '../../core/change/tokens';
-import { EditorMissingReferenceError } from '../../core/missing-reference';
 import {
   getRecordCount,
   getRecordEntries,
@@ -42,6 +41,7 @@ import {
 } from '../tree/marks';
 import type { AuthoredOutcome } from '../types';
 import { isEditingChange } from './editing';
+import { EditorMissingReferenceError } from './missing-reference';
 import {
   CONTEXTS,
   type ContextRecord,

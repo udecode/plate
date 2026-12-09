@@ -7,13 +7,13 @@ import {
   schema,
   SelectionApi,
 } from '../src';
+import { getSelectionGridInWindow } from '../src/core/state-view';
 import {
   createGridWindowMap,
   type GridCellCoord,
   type GridCellSpan,
   type GridTrackInput,
-} from '../src/core/grid-window-map';
-import { getSelectionGridInWindow } from '../src/core/state-view';
+} from '../src/layout/grid-window-map';
 import {
   balancePageColumns,
   type ColumnBalanceBlock,

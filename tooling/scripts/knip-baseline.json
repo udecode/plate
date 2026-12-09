@@ -57,7 +57,6 @@
     "packages/plitejs/src/core/editor-view-lifetime.ts": [
       "registerEditorViewLifetimeCleanup"
     ],
-    "packages/plitejs/src/core/height-map.ts": ["inspectHeightMapBalance"],
     "packages/plitejs/src/core/sha256.ts": ["sha256BitLengthWords"],
     "packages/plitejs/src/core/snapshot-index.ts": ["buildSnapshotIndex"],
     "packages/plitejs/src/core/view-state.ts": ["isEditorCompositionPending"],

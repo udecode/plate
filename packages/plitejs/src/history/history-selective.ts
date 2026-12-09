@@ -5,11 +5,11 @@ import {
   type HistoryRevertTarget,
   type Value,
 } from '..';
-import { canonicalJsonString } from '../core/canonical-digest';
 import {
   deduplicateRestoredSteps,
   evaluateStepLiveness,
-} from '../core/causal/step-closure';
+} from '../causal/step-closure';
+import { canonicalJsonString } from '../core/canonical-digest';
 import {
   bindV4DocumentChange,
   createInternalDocumentChange,

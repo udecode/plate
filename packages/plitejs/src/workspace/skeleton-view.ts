@@ -1,6 +1,6 @@
 import type { JsonNode } from '../core/change/tokens';
-import { createHeightMap, type HeightMap } from '../core/height-map';
 import type { NodeKey } from '../interfaces/editor';
+import { createHeightMap, type HeightMap } from '../layout/height-map';
 import {
   DEFAULT_SKELETON_BLOCK_HEIGHT,
   DEFAULT_SKELETON_PAGE_LIMIT,

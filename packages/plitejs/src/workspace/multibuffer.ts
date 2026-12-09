@@ -47,7 +47,6 @@ import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { MAIN_ROOT_KEY, toPublicRoot } from '../core/public-root';
 import { getChildList } from '../core/public-state';
 import { EditorReadOnlyError, EditorRefusalError } from '../core/refusal';
-import { SumTree, type SumTreeSummaryMonoid } from '../core/sum-tree';
 import {
   registerEditorAdmissionCheck,
   registerEditorTransactionGuard,
@@ -80,6 +79,7 @@ import {
 } from '../interfaces/selection';
 import { TextApi } from '../interfaces/text';
 import { readNamedRootChildren } from '../internal/root-location';
+import { SumTree, type SumTreeSummaryMonoid } from '../layout/sum-tree';
 import { registerMultiBufferWorkspace } from './diagnostics-host';
 import { WorkspaceError } from './errors';
 import type {

@@ -14,7 +14,7 @@ export {
   type GridViewportInput,
   type GridWindowMap,
   type GridWindowSnapshot,
-} from '../core/grid-window-map';
+} from '../layout/grid-window-map';
 export type {
   GridViewportJumpEvent,
   VirtualizedViewportJumpEvent,

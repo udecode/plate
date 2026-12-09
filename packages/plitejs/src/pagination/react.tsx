@@ -20,14 +20,14 @@ import type {
   Path,
   RootKey,
 } from '..';
+import { isEditorIndex } from '../core/index-definition';
+import { pinIndexTarget } from '../core/index-engine';
+import { isDefinedStateField } from '../core/state-handles';
 import {
   createHeightMap,
   type HeightMap,
   type HeightMapEntryInput,
-} from '../core/height-map';
-import { isEditorIndex } from '../core/index-definition';
-import { pinIndexTarget } from '../core/index-engine';
-import { isDefinedStateField } from '../core/state-handles';
+} from '../layout/height-map';
 import { type ReactDecorationSource, useEditorContext } from '../react';
 import { requestMeasure } from '../react/request-measure';
 import {

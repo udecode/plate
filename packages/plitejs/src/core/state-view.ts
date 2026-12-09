@@ -134,7 +134,7 @@ import {
   resolveGridSelectionInWindow,
 } from './grid-selection';
 import { topologyHolding } from './identity-owner';
-import { readEditorIndex } from './index-engine';
+import { readRegisteredEditorIndex } from './index-host';
 import { normalizeEditorValue } from './initial-value';
 import { canWrapAtTarget } from './inline-wrap';
 import {
@@ -3540,7 +3540,7 @@ export const getStateView = <
       getField: <TValue>(field: EditorStateField<TValue>) =>
         getStateFieldValue(editor, field),
       index: ((handle: unknown, key?: string | number) =>
-        readEditorIndex(editor, handle, key)) as EditorIndexReader,
+        readRegisteredEditorIndex(editor, handle, key)) as EditorIndexReader,
       key: getStateNodeKey,
       lastCommit: () => getLastCommit(editor) as EditorCommit<V> | null,
       marks: marksApi,

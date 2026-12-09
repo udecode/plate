@@ -320,9 +320,9 @@ export const steps = [
     fix: 'Fix packages/plitejs/src/core/{grid-window-map,grid-selection}.ts, packages/plitejs/src/react/virtualized/use-grid-window.ts, or packages/plitejs/src/pagination/{index,columns.internal,page-slicer.internal,react}.ts*; debug with pnpm check:grid-window-columns-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/grid-window-columns-invariants.ts',
-      'packages/plitejs/src/core/grid-window-map.ts',
+      'packages/plitejs/src/layout/grid-window-map.ts',
       'packages/plitejs/src/core/grid-selection.ts',
-      'packages/plitejs/src/core/height-map.ts',
+      'packages/plitejs/src/layout/height-map/',
       'packages/plitejs/src/react/selection-decorations.ts',
       'packages/plitejs/src/react/viewport-bridge.ts',
       'packages/plitejs/src/react/virtualized.tsx',
@@ -414,10 +414,10 @@ export const steps = [
     light: 'pnpm check:heightmap-pagination-invariants --light',
     invariant:
       'Persistent B-tree HeightMap balance and differential linear-oracle parity across splices/measurements/pushes/oracle updates, single-frame requestMeasure read-before-write batching with unrelated timer isolation and deferred re-entrancy, intrinsic PaginationFrameCache exact-width/LRU/margin-collapse laws, incremental page-slicer splittable/constant-shift/multi-section oddPage parity, and strict ascending in-flow paged viewport partitions hold.',
-    fix: 'Fix packages/plitejs/src/core/height-map.ts, packages/plitejs/src/react/{request-measure,viewport-plan,viewport-bridge,virtualized}.ts*, or packages/plitejs/src/pagination/; debug with pnpm check:heightmap-pagination-invariants --seed=<n>',
+    fix: 'Fix packages/plitejs/src/layout/height-map/, packages/plitejs/src/react/{request-measure,viewport-plan,viewport-bridge,virtualized}.ts*, or packages/plitejs/src/pagination/; debug with pnpm check:heightmap-pagination-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/heightmap-pagination-invariants.ts',
-      'packages/plitejs/src/core/height-map.ts',
+      'packages/plitejs/src/layout/height-map/',
       'packages/plitejs/src/react/request-measure.ts',
       'packages/plitejs/src/react/viewport-plan.ts',
       'packages/plitejs/src/react/viewport-bridge.ts',
@@ -474,11 +474,11 @@ export const steps = [
     light: 'pnpm check:outline-folding-hoisting-invariants --light',
     invariant:
       'Bit-packed Uint32Array FoldingRegions sanitize empty/duplicate/crossing sibling ranges with parent pointers and O(log R) queries at 50k blocks; HeightMap folded-interval masking matches a naive reference oracle across Sparse and B-tree backends in flow and paged modes with signed-gap blockAtY correctness, rangeSpan additivity, visible-unit overscan, and zero mask rebuilds on visible measurements; EditorLens unified blocks.hoist enforces composed outer write guards, section writable spans, protectAnchor, and #13 change lifting with HoistController breadcrumb invalidation; FoldController maps durable IDs and migrates NodeKeys without mutating CRDT state; and headless revealTarget, root-isolated DOMCoverage.revealRange, and #33 revealSearchMatch unfold collapsed content before mount and scroll.',
-    fix: 'Fix packages/plitejs/src/outline/*, packages/plitejs/src/core/height-map.ts, packages/plitejs/src/core/lens*.ts, packages/plitejs/src/dom/plugin/dom-coverage.ts, or packages/plitejs/src/search/decorations.ts and rerun pnpm check:outline-folding-hoisting-invariants --seed=<n>',
+    fix: 'Fix packages/plitejs/src/outline/*, packages/plitejs/src/layout/height-map/, packages/plitejs/src/core/lens*.ts, packages/plitejs/src/dom/plugin/dom-coverage.ts, or packages/plitejs/src/search/decorations.ts and rerun pnpm check:outline-folding-hoisting-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/outline-folding-hoisting-invariants.ts',
       'packages/plitejs/src/outline/',
-      'packages/plitejs/src/core/height-map.ts',
+      'packages/plitejs/src/layout/height-map/',
       'packages/plitejs/src/core/lens.ts',
       'packages/plitejs/src/core/lens-runtime.ts',
       'packages/plitejs/src/core/lens-change-lift.ts',

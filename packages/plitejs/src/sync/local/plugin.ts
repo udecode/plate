@@ -12,7 +12,6 @@ import {
   type V4RecordPropDelta,
   type V4RecordStep,
 } from '../../core/change/v4/types';
-import { doesChangeIntersectComposition } from '../../core/composing-scope';
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
 import { notifyObservers } from '../../core/lifecycle-error';
 import { definePlugin } from '../../core/plugin';
@@ -51,6 +50,7 @@ import type { EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorLens } from '../../interfaces/lens';
 import type { SchemaLensGraph } from '../../interfaces/schema-lens';
 import type { CapabilityRevocation, CapabilityToken } from '../wire/capability';
+import { doesChangeIntersectComposition } from '../wire/composing-scope';
 import type { DidKey, SigningInput } from '../wire/did-key';
 import {
   getMultiTabHostInternal,

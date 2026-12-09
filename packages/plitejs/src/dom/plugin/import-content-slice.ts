@@ -1,8 +1,11 @@
-import type { Value } from '../interfaces';
-import type { AnyEditor as Editor } from '../interfaces/editor';
-import { readNamedRootChildren } from '../internal/root-location';
-import { ContentSlice } from './content-slice';
-import { getEditorRuntimeRoot, getEditorSchema } from './editor-runtime';
+import { ContentSlice } from '../../core/content-slice';
+import {
+  getEditorRuntimeRoot,
+  getEditorSchema,
+} from '../../core/editor-runtime';
+import type { Value } from '../../interfaces';
+import type { AnyEditor as Editor } from '../../interfaces/editor';
+import { readNamedRootChildren } from '../../internal/root-location';
 
 const sameNodes = (left: readonly unknown[], right: readonly unknown[]) =>
   left.length === right.length &&

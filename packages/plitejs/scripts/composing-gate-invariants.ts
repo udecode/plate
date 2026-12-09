@@ -32,10 +32,6 @@ import {
   schema,
 } from '../src';
 import {
-  doesChangeIntersectComposition,
-  type OwnerCompositionScope,
-} from '../src/core/composing-scope';
-import {
   getOwnerCompositionScope,
   setEditorComposing,
 } from '../src/core/view-state';
@@ -46,6 +42,10 @@ import {
   loopbackTransport,
   memoryStorage,
 } from '../src/sync/server/index';
+import {
+  doesChangeIntersectComposition,
+  type OwnerCompositionScope,
+} from '../src/sync/wire/composing-scope';
 import { createMemoryLocks } from '../src/sync/wire/locks';
 import { createMultiTabCoordinator } from '../src/sync/wire/multi-tab-coordinator';
 import type { MultiTabChannel } from '../src/sync/wire/multi-tab-types';

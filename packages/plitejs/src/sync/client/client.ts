@@ -24,7 +24,6 @@ import {
 } from '../../core/change/v4/record-steps';
 import { V4_RECORD_META_SET } from '../../core/change/v4/types';
 import { cloneValue } from '../../core/clone';
-import { doesChangeIntersectComposition } from '../../core/composing-scope';
 import { getEditorLifetime } from '../../core/editor-lifetime';
 import {
   getEditorRuntime,
@@ -92,6 +91,7 @@ import {
   type SyncDocumentSnapshot,
   type SyncRoomEvent,
 } from '../protocol';
+import { doesChangeIntersectComposition } from '../wire/composing-scope';
 import {
   matchesDelegatedActorMatcher,
   normalizeDelegatedActorMatchers,

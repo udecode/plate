@@ -1,5 +1,5 @@
-import type { GridCellCoord } from '../../core/grid-window-map';
 import type { AnyEditor } from '../../interfaces/editor';
+import type { GridCellCoord } from '../../layout/grid-window-map';
 import {
   announceToEditorLiveRegion,
   canDeliverViewportJump,

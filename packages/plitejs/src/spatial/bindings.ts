@@ -1,4 +1,4 @@
-import { defineIndex } from '../core/index-definition';
+import { defineIndex } from '../core/index-bootstrap';
 import { readCommittedBucketIndex } from '../core/index-engine';
 import { definePlugin } from '../core/plugin-definition';
 import { defineRecordSet } from '../core/record-schema';

@@ -7,9 +7,9 @@ import {
   getCompiledEditorSchemaFromApi,
   getEditorSchema,
 } from '../../core/editor-runtime';
-import type { GridCellSpan } from '../../core/grid-window-map';
 import type { CompiledEditorSchema } from '../../core/schema-compiler';
 import type { AnyEditor } from '../../interfaces/editor';
+import type { GridCellSpan } from '../../layout/grid-window-map';
 
 const readPositiveSpanProp = (
   node: unknown,

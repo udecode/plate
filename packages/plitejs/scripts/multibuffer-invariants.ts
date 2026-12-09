@@ -19,8 +19,8 @@ import {
 } from '../src';
 import { authored } from '../src/authored';
 import { fractionalKeyBetween } from '../src/core/fractional-index';
-import { SumTree, type SumTreeSummaryMonoid } from '../src/core/sum-tree';
 import { history } from '../src/history';
+import { SumTree, type SumTreeSummaryMonoid } from '../src/layout/sum-tree';
 import {
   createMultiBuffer,
   createWorkspace,

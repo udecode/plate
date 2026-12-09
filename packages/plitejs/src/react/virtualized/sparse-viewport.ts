@@ -5,7 +5,7 @@ import {
   createHeightMap,
   type HeightMap,
   type HeightMapViewportRange,
-} from '../../core/height-map';
+} from '../../layout/height-map';
 
 /** Structural sparse-viewport source decoupled from sync and workspace transports. */
 export type SparseViewportSource = Readonly<{

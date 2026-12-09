@@ -1,5 +1,5 @@
 import { cloneJson, jsonEqual } from '../core/change/json';
-import { defineIndex } from '../core/index-definition';
+import { defineIndex } from '../core/index-bootstrap';
 import { ElementApi } from '../interfaces/element';
 import type { EditorIndex, IndexReadContext } from '../interfaces/index-engine';
 import type { EditorJsonValue } from '../interfaces/json';
