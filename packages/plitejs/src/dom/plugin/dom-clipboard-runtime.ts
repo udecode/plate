@@ -800,6 +800,10 @@ export const writeDOMRangeData = <V extends Value>(
 ) => {
   const clipboardFormatKey = getDOMClipboardFormatKey(editor);
 
+  if (SelectionApi.isRecord(range)) {
+    return undefined;
+  }
+
   if (SelectionApi.isNode(range) || SelectionApi.isGrid(range)) {
     writeModelBackedRangeData(
       editor,
@@ -1029,7 +1033,8 @@ const isPlainTextPasteTarget = <V extends Value>(
   if (
     !selection ||
     SelectionApi.isNode(selection) ||
-    SelectionApi.isGrid(selection)
+    SelectionApi.isGrid(selection) ||
+    SelectionApi.isRecord(selection)
   ) {
     return false;
   }
@@ -1182,7 +1187,7 @@ export const cutWithAnchors = <T>(
   cut: (tx: EditorUpdateTransaction) => T,
   options?: Readonly<{ id?: string }>
 ): T | undefined => {
-  if (SelectionApi.isMultiRange(source)) {
+  if (SelectionApi.isMultiRange(source) || SelectionApi.isRecord(source)) {
     return editor.update(cut);
   }
 
@@ -1268,6 +1273,10 @@ export const hasExcludedCopyBoundary = <V extends Value>(
         .getBoundariesForRange(member)
         .some((boundary) => boundary.copyPolicy === 'exclude')
     );
+  }
+
+  if (SelectionApi.isRecord(source)) {
+    return false;
   }
 
   const paths = SelectionApi.isGrid(source)
@@ -1626,6 +1635,10 @@ const executeCutDeletion = (
     return tx.command(editorCommands.deleteSlice, {
       direction: 'backward',
     });
+  }
+
+  if (SelectionApi.isRecord(source)) {
+    return false;
   }
 
   const deleted = tx.command(editorCommands.deleteSlice, {

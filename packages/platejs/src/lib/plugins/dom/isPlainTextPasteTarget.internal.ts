@@ -47,7 +47,8 @@ export const isPlainTextPasteTarget = (
     if (
       !selection ||
       SelectionApi.isNode(selection) ||
-      SelectionApi.isGrid(selection)
+      SelectionApi.isGrid(selection) ||
+      SelectionApi.isRecord(selection)
     ) {
       return false;
     }
@@ -58,6 +59,8 @@ export const isPlainTextPasteTarget = (
 
     return isPlainTextRange(state, selection);
   }
+
+  if (SelectionApi.isRecord(at)) return false;
 
   const target = RangeApi.isRange(at) ? at : state.ranges.get(at);
 

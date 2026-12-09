@@ -147,6 +147,9 @@ const toModelSelection = (
   viewRoot: NamedRootKey | undefined
 ): Selection => {
   if (!selection || !viewRoot || SelectionApi.root(selection)) return selection;
+  if (SelectionApi.isRecord(selection)) {
+    return selection;
+  }
   if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
     return { ...selection, root: viewRoot };
   }

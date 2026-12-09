@@ -191,3 +191,23 @@ export const readRoomEventFrame = (
 
   return { event: normalizedEvent, frame };
 };
+
+const compareJsonKeys = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+export const canonicalizeWireJson = (value: unknown): string => {
+  if (value === null || typeof value !== 'object') {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalizeWireJson(item)).join(',')}]`;
+  }
+  const entries = Object.keys(value)
+    .sort(compareJsonKeys)
+    .map(
+      (key) =>
+        `${JSON.stringify(key)}:${canonicalizeWireJson((value as Record<string, unknown>)[key])}`
+    );
+
+  return `{${entries.join(',')}}`;
+};

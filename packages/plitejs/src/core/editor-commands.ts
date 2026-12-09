@@ -370,7 +370,8 @@ export const editorCommands: EditorCommands = Object.freeze({
       const at =
         SelectionApi.isNode(target) ||
         SelectionApi.isGrid(target) ||
-        SelectionApi.isMultiRange(target)
+        SelectionApi.isMultiRange(target) ||
+        SelectionApi.isRecord(target)
           ? undefined
           : target;
       const range = readLandingRange(state, target);

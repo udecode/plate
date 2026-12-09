@@ -483,7 +483,9 @@ const handleSubmit = <TEditor extends Editor<any, any>>(
           : rawSel.bookmark;
       const resolved = mappedBm
         ? resolveSelectionBookmark(ownerEditor, mappedBm)
-        : resolveSelectionBookmark(ownerEditor, rawSel.bookmark);
+        : rawSel.bookmark.kind === 'record'
+          ? null
+          : resolveSelectionBookmark(ownerEditor, rawSel.bookmark);
 
       resolvedSel = resolved
         ? {

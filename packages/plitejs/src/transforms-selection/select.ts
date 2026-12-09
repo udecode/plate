@@ -68,6 +68,13 @@ export const select: SelectionMutationMethods['select'] = (editor, target) => {
     return;
   }
 
+  if (SelectionApi.isRecord(target)) {
+    const root = getEditorUpdateRoot(editor) ?? getCurrentSelectionRoot(editor);
+
+    writeSelection(editor, target, root);
+    return;
+  }
+
   if (SelectionApi.isMultiRange(target)) {
     const root =
       SelectionApi.root(target) ??

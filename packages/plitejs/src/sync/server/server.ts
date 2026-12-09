@@ -5402,6 +5402,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   ): SyncPresencePeerState => {
     if (
       state.pointer === undefined &&
+      state.recordSelection === undefined &&
       state.viewport === undefined &&
       state.followPeerId === undefined &&
       state.reservation === undefined
@@ -5429,6 +5430,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const hasVisiblePresence = (state: SyncPresencePeerState): boolean =>
     state.selection !== null ||
+    state.recordSelection !== undefined ||
     state.meta !== undefined ||
     state.pointer !== undefined ||
     state.viewport !== undefined ||
@@ -5437,6 +5439,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const hasProjectedPresenceFields = (state: SyncPresencePeerState): boolean =>
     state.pointer !== undefined ||
+    state.recordSelection !== undefined ||
     state.viewport !== undefined ||
     state.followPeerId !== undefined ||
     state.reservation !== undefined;
@@ -5523,8 +5526,43 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       return maskProjectedPresence(state);
     }
 
-    if (state.selection !== null && recipient.schema) {
+    if (
+      (state.selection !== null || state.recordSelection !== undefined) &&
+      recipient.schema
+    ) {
       if (room && recipient.schema !== room.schema) {
+        if (state.recordSelection !== undefined) {
+          if (state.selection === null) {
+            return dropSelectionKeepMetadata(state);
+          }
+          const withoutRecordSelection = (() => {
+            const { recordSelection: _dropped, ...rest } = state;
+
+            return rest;
+          })();
+          const peerDocRes = translateDocForPeer(
+            room,
+            documentOf(room.value),
+            recipient.schema
+          );
+
+          if (
+            !peerDocRes.ok ||
+            !hasElementIdInDocument(
+              peerDocRes.document,
+              state.selection.anchor.id
+            ) ||
+            !hasElementIdInDocument(
+              peerDocRes.document,
+              state.selection.focus.id
+            )
+          ) {
+            return dropSelectionKeepMetadata(withoutRecordSelection);
+          }
+
+          return withoutRecordSelection;
+        }
+
         const peerDocRes = translateDocForPeer(
           room,
           documentOf(room.value),
@@ -5533,6 +5571,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         if (
           !peerDocRes.ok ||
+          !state.selection ||
           !hasElementIdInDocument(
             peerDocRes.document,
             state.selection.anchor.id
@@ -5561,6 +5600,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       followPeerId: state.followPeerId ?? null,
       meta: state.meta ?? null,
       pointer: state.pointer ?? null,
+      recordSelection: state.recordSelection ?? null,
       reservation: state.reservation ?? null,
       selection: state.selection,
       viewport: state.viewport ?? null,
@@ -8129,6 +8169,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               request.room,
               peer.grant
             );
+            const expectedColdSchema =
+              slot.lastKnownSchema ?? cachedServerSchema;
+            const schemaTranslatedSender =
+              peer.schema !== '' &&
+              (slot.room !== null
+                ? peer.schema !== slot.room.schema
+                : schemaLenses !== undefined &&
+                  (expectedColdSchema === null ||
+                    peer.schema !== expectedColdSchema));
             const sanitizedFollow =
               !projectedSender &&
               frame.followPeerId !== undefined &&
@@ -8147,6 +8196,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               peer: peer.id,
               ...(!projectedSender && frame.pointer !== undefined
                 ? { pointer: frame.pointer }
+                : {}),
+              ...(!projectedSender &&
+              !schemaTranslatedSender &&
+              frame.recordSelection !== undefined
+                ? { recordSelection: frame.recordSelection }
                 : {}),
               selection: projectedSender ? null : frame.selection,
               version: frame.version,

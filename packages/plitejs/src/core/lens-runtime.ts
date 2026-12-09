@@ -140,7 +140,10 @@ import {
 } from './record-store';
 import { EditorReadOnlyError } from './refusal';
 import type { CompiledEditorSchema } from './schema-compiler/types';
-import { pickNearestSurvivingIndex } from './selection-helpers';
+import {
+  filterRecordSelectionIds,
+  pickNearestSurvivingIndex,
+} from './selection-helpers';
 import { settleSelectionMode } from './selection-protocol';
 import { readExplicitSensitivityLabelFailClosed } from './sensitivity-document';
 import { snapshotIndexOf } from './snapshot-index';
@@ -2758,6 +2761,16 @@ export class LensSession {
         );
       }
 
+      case 'record': {
+        if (snap.recordPolicies.get(selection.recordSet)?.mode === 'deny') {
+          return null;
+        }
+
+        return filterRecordSelectionIds(selection, (id) =>
+          snap.recordsApi.has(selection.recordSet, id)
+        );
+      }
+
       case 'text': {
         const anchorRoot = resolveCoordinateRoot(
           selection.anchor.root,
@@ -3264,6 +3277,19 @@ export class LensSession {
       return SelectionApi.multiRange(liftedRanges as [Range, ...Range[]], {
         primaryIndex: Math.min(target.primaryIndex, liftedRanges.length - 1),
       });
+    }
+
+    if (SelectionApi.isRecord(target)) {
+      if (snap.recordPolicies.get(target.recordSet)?.mode === 'deny') {
+        return null;
+      }
+      for (const id of target.ids) {
+        if (!snap.recordsApi.has(target.recordSet, id)) {
+          return null;
+        }
+      }
+
+      return target;
     }
 
     if (RangeApi.isRange(target)) {

@@ -44,9 +44,29 @@ export type InternalBucketIndexDef = Readonly<{
   order: 'id' | 'record-order';
 }>;
 
+export type InternalRecordFoldChange = Readonly<{
+  id: string;
+  record: Readonly<Record<string, unknown>> | undefined;
+}>;
+
+export type InternalRecordFoldIndexDef = Readonly<{
+  apply: (
+    state: unknown,
+    changes: readonly InternalRecordFoldChange[]
+  ) => boolean;
+  from: RecordSetHandle;
+  init: (
+    entries: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]>
+  ) => unknown;
+  kind: 'record-fold';
+  name: string;
+  snapshot: (state: unknown) => unknown;
+}>;
+
 export type InternalIndexDef =
   | InternalBucketIndexDef
   | InternalKeyedIndexDef
+  | InternalRecordFoldIndexDef
   | InternalSingletonIndexDef;
 
 export type InternalAnyIndexHandle =
@@ -249,6 +269,80 @@ export function defineIndex(
       equals: (raw.equals as (a: unknown, b: unknown) => boolean) ?? Object.is,
       kind: 'singleton' as const,
       name,
+    })
+  );
+
+  return handle;
+}
+
+/**
+ * Define an internal incremental `#2` record-fold index returning a standard
+ * `EditorIndex<TValue>`. Committed reads maintain `TState` in O(delta) with
+ * early cutoff when `apply` returns `false`; ephemeral draft, lens, and frozen
+ * reads evaluate cleanly from the active projected record store.
+ *
+ * @internal
+ */
+export function defineRecordFoldIndex<
+  TSpec extends SchemaRecordSet,
+  TState,
+  TValue,
+>(
+  name: string,
+  spec: Readonly<{
+    apply: (
+      state: TState,
+      changes: ReadonlyArray<
+        Readonly<{
+          id: string;
+          record: Readonly<Record<string, unknown>> | undefined;
+        }>
+      >
+    ) => boolean;
+    from: RecordSetHandle<string, TSpec>;
+    init: (
+      entries: ReadonlyArray<
+        readonly [string, Readonly<Record<string, unknown>>]
+      >
+    ) => TState;
+    snapshot: (state: TState) => TValue;
+  }>
+): EditorIndex<TValue> {
+  if (typeof name !== 'string' || name.trim().length === 0) {
+    throw new TypeError(
+      'defineRecordFoldIndex name must be a non-empty string.'
+    );
+  }
+  if (!isRecordSetHandle(spec.from)) {
+    throw new TypeError(
+      'defineRecordFoldIndex requires a `from` RecordSetHandle created by defineRecordSet.'
+    );
+  }
+  if (
+    typeof spec.init !== 'function' ||
+    typeof spec.apply !== 'function' ||
+    typeof spec.snapshot !== 'function'
+  ) {
+    throw new TypeError(
+      'defineRecordFoldIndex requires `init`, `apply`, and `snapshot` functions.'
+    );
+  }
+
+  const handle: EditorIndex<TValue> = Object.freeze({
+    kind: 'singleton' as const,
+    name,
+    '~index.handle': true as const,
+  });
+
+  INDEX_DEFS.set(
+    handle,
+    Object.freeze({
+      apply: spec.apply as InternalRecordFoldIndexDef['apply'],
+      from: spec.from,
+      init: spec.init,
+      kind: 'record-fold' as const,
+      name,
+      snapshot: spec.snapshot as InternalRecordFoldIndexDef['snapshot'],
     })
   );
 

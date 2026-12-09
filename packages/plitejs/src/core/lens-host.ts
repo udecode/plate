@@ -19,6 +19,7 @@ import type { DocumentChange } from './change/document-change';
 import type { LensSession } from './lens-runtime';
 import { toInternalRoot } from './public-root';
 import type { CompiledEditorSchema } from './schema-compiler';
+import { filterRecordSelectionIds } from './selection-helpers';
 
 export type LensRuntimeHost = Readonly<{
   areProjectedDocsEqual: (
@@ -435,6 +436,18 @@ export const translateSelectionBetweenViews = (
     return SelectionApi.multiRange(mappedRanges as [Range, Range, ...Range[]], {
       primaryIndex: Math.min(selection.primaryIndex, mappedRanges.length - 1),
     });
+  }
+
+  if (SelectionApi.isRecord(selection)) {
+    const visibleInFrom = filterRecordSelectionIds(selection, (id) =>
+      fromEditor.read.records.has(selection.recordSet, id)
+    );
+
+    if (!visibleInFrom) return null;
+
+    return filterRecordSelectionIds(visibleInFrom, (id) =>
+      toView.read.records.has(visibleInFrom.recordSet, id)
+    );
   }
 
   return translateRangeBetweenViews(fromEditor, toView, selection);

@@ -504,6 +504,11 @@
       "import": "./dist/smart-chip/index.js",
       "default": "./dist/smart-chip/index.js"
     },
+    "./spatial": {
+      "types": "./dist/spatial/index.d.ts",
+      "import": "./dist/spatial/index.js",
+      "default": "./dist/spatial/index.js"
+    },
     "./static": {
       "types": "./dist/static/index.d.ts",
       "import": "./dist/static/index.js",
@@ -905,7 +910,6 @@
     "parse5": "^8.0.1",
     "perfect-freehand": "1.2.0",
     "plitejs": "workspace:*",
-    "rbush": "4.0.1",
     "saxes": "6.0.0"
   },
   "devDependencies": {

@@ -1136,22 +1136,24 @@ export const getUpdateView = <
       assertActive();
       const rawAt = explicitAt ?? getCurrentSelection(editor) ?? undefined;
       if (!rawAt) return false;
-      const at = SelectionApi.isMultiRange(rawAt)
-        ? rawAt.ranges[rawAt.primaryIndex]
-        : SelectionApi.isGrid(rawAt)
-          ? (() => {
-              const grid = state.selection.grid(rawAt);
+      const at = SelectionApi.isRecord(rawAt)
+        ? undefined
+        : SelectionApi.isMultiRange(rawAt)
+          ? rawAt.ranges[rawAt.primaryIndex]
+          : SelectionApi.isGrid(rawAt)
+            ? (() => {
+                const grid = state.selection.grid(rawAt);
 
-              return grid
-                ? SelectionApi.nodes(grid.cellPaths, {
-                    anchorPath: grid.anchorCellPath,
-                    focusPath: grid.focusCellPath,
-                    mode: 'block',
-                    ...(grid.root === undefined ? {} : { root: grid.root }),
-                  })
-                : undefined;
-            })()
-          : rawAt;
+                return grid
+                  ? SelectionApi.nodes(grid.cellPaths, {
+                      anchorPath: grid.anchorCellPath,
+                      focusPath: grid.focusCellPath,
+                      mode: 'block',
+                      ...(grid.root === undefined ? {} : { root: grid.root }),
+                    })
+                  : undefined;
+              })()
+            : rawAt;
       if (!at) return false;
       return runInTargetRoot(
         editor,
@@ -1466,22 +1468,24 @@ export const getUpdateView = <
     const rawAt = explicitAt ?? getCurrentSelection(editor) ?? undefined;
 
     if (!rawAt) return;
-    const at = SelectionApi.isMultiRange(rawAt)
-      ? rawAt.ranges[rawAt.primaryIndex]
-      : SelectionApi.isGrid(rawAt)
-        ? (() => {
-            const grid = state.selection.grid(rawAt);
+    const at = SelectionApi.isRecord(rawAt)
+      ? undefined
+      : SelectionApi.isMultiRange(rawAt)
+        ? rawAt.ranges[rawAt.primaryIndex]
+        : SelectionApi.isGrid(rawAt)
+          ? (() => {
+              const grid = state.selection.grid(rawAt);
 
-            return grid
-              ? SelectionApi.nodes(grid.cellPaths, {
-                  anchorPath: grid.anchorCellPath,
-                  focusPath: grid.focusCellPath,
-                  mode: 'block',
-                  ...(grid.root === undefined ? {} : { root: grid.root }),
-                })
-              : undefined;
-          })()
-        : rawAt;
+              return grid
+                ? SelectionApi.nodes(grid.cellPaths, {
+                    anchorPath: grid.anchorCellPath,
+                    focusPath: grid.focusCellPath,
+                    mode: 'block',
+                    ...(grid.root === undefined ? {} : { root: grid.root }),
+                  })
+                : undefined;
+            })()
+          : rawAt;
 
     if (!at) return;
     runInTargetRoot(
@@ -1688,6 +1692,8 @@ export const getUpdateView = <
         }
       );
     }
+
+    if (SelectionApi.isRecord(target)) return undefined;
 
     const resolvedTarget = SelectionApi.isMultiRange(target)
       ? target.ranges[target.primaryIndex]
@@ -2832,6 +2838,10 @@ export const getUpdateView = <
                     break;
                   }
 
+                  case 'record': {
+                    break;
+                  }
+
                   case 'text': {
                     const anchorRoot =
                       currentSelection.anchor.root ?? currentSelectionRoot;
@@ -3077,6 +3087,10 @@ export const getUpdateView = <
                           });
                         }
                       }
+                      break;
+                    }
+
+                    case 'record': {
                       break;
                     }
 

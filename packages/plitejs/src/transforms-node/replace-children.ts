@@ -518,6 +518,10 @@ export const replaceChildren = <
         }
       }
 
+      case 'record': {
+        return undefined;
+      }
+
       default: {
         const _exhaustive: never = selection;
 

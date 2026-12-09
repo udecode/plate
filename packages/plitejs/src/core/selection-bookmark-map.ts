@@ -6,6 +6,8 @@ import {
 import {
   type DocumentChange,
   getDocumentChangeLazyBefore,
+  getInternalDocumentChangeRecords,
+  getV4RecordSteps,
   getV4Steps,
   hasInternalDocumentChangeRoot,
 } from './change/document-change';
@@ -27,6 +29,7 @@ import type {
   SelectionRangeBookmark,
 } from './selection-bookmark';
 import {
+  filterRecordSelectionIds,
   pickNearestSurvivingIndex,
   resolveSurvivingNodeEndpoints,
 } from './selection-helpers';
@@ -223,6 +226,54 @@ export const mapSelectionBookmarkCore = (
   options: MapSelectionBookmarkOptions = {}
 ): SelectionBookmark | null => {
   if (change.empty) return bookmark;
+
+  if (bookmark.kind === 'record') {
+    const droppedIds = new Set<string>();
+    const v4Steps = getV4Steps(change);
+
+    if (v4Steps) {
+      for (const step of v4Steps) {
+        if (
+          step.op !== 'patch_record' ||
+          step.recordSet !== bookmark.recordSet
+        ) {
+          continue;
+        }
+        if (step.action === 'drop') {
+          droppedIds.add(step.id);
+        } else {
+          droppedIds.delete(step.id);
+        }
+      }
+    } else {
+      for (const step of getV4RecordSteps(change)) {
+        if (step.recordSet !== bookmark.recordSet) continue;
+        if (step.action === 'drop') {
+          droppedIds.add(step.id);
+        } else {
+          droppedIds.delete(step.id);
+        }
+      }
+    }
+
+    const immutableOps = getInternalDocumentChangeRecords(change).get(
+      bookmark.recordSet
+    );
+
+    if (immutableOps) {
+      for (const [id, json] of immutableOps) {
+        if (json === null) {
+          droppedIds.add(id);
+        } else {
+          droppedIds.delete(id);
+        }
+      }
+    }
+
+    if (droppedIds.size === 0) return bookmark;
+
+    return filterRecordSelectionIds(bookmark, (id) => !droppedIds.has(id));
+  }
 
   const root: RootKey = bookmark.root ?? MAIN_ROOT_KEY;
 

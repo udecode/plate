@@ -24,7 +24,10 @@ import {
   readDocumentRootChildren,
 } from '../internal/root-location';
 import {
+  getInternalDocumentChangeRecords,
   getInternalDocumentRootChange,
+  getV4RecordSteps,
+  getV4Steps,
   mapInternalDocumentChangePosition,
   type DocumentChange,
   valueRootIndex,
@@ -33,6 +36,7 @@ import type { DocumentIndex } from './change/document-index';
 import { getRangeEndpointAssociations } from './change/range-association';
 import { isRootChangeRangeReplaced } from './change/root-change';
 import type { JsonEditorValue } from './change/tokens';
+import { isInternalRecordSet } from './change/v4/types';
 import {
   getCompiledEditorSchemaFromApi,
   getEditorSchema,
@@ -40,8 +44,10 @@ import {
 import type { InternalEditorSchemaApi } from './editor-schema';
 import { resolveGridSelectionInValue } from './grid-selection';
 import { toPublicRoot } from './public-root';
+import { getValueRecords, hasRecord } from './record-store';
 import {
   collectCoveredTopLevelSlots,
+  filterRecordSelectionIds,
   matchCanonicalNodePath,
   pickNearestSurvivingIndex,
   resolveSurvivingNodeEndpoints,
@@ -95,11 +101,16 @@ const hasOnlyKeys = (
   return Object.keys(value).every((key) => keySet.has(key));
 };
 
-/** Whether `selection` is a model-only selection with no native DOM range (`node` or `grid`). */
+/** Whether `selection` is a model-only selection with no native DOM range (`node`, `grid`, or `record`). */
 export const isModelOnlySelection = (
   selection: unknown
-): selection is Extract<EditorSelection, { kind: 'grid' | 'node' }> =>
-  SelectionApi.isNode(selection) || SelectionApi.isGrid(selection);
+): selection is Extract<
+  EditorSelection,
+  { kind: 'grid' | 'node' | 'record' }
+> =>
+  SelectionApi.isNode(selection) ||
+  SelectionApi.isGrid(selection) ||
+  SelectionApi.isRecord(selection);
 
 const compiledSchemaOf = (context: SelectionSchemaContext) =>
   getCompiledEditorSchemaFromApi(selectionSchema(context));
@@ -154,6 +165,13 @@ const assertBuiltInSelection: (
         throw new Error('Omit root to target the primary document.');
       }
       throw new Error('Invalid grid editor selection.');
+    }
+    return;
+  }
+
+  if (selection.kind === 'record') {
+    if (!SelectionApi.isRecord(selection)) {
+      throw new Error('Invalid record editor selection.');
     }
     return;
   }
@@ -315,11 +333,30 @@ const GRID_SELECTION_PERSISTENCE = {
   version: 1,
 } satisfies EditorValuePersistence<EditorSelection>;
 
+const RECORD_SELECTION_PERSISTENCE = {
+  decode(value) {
+    if (!SelectionApi.isRecord(value)) {
+      throw new Error('Invalid record editor selection.');
+    }
+
+    return value;
+  },
+  encode(value) {
+    if (!SelectionApi.isRecord(value)) {
+      throw new Error('Invalid record editor selection.');
+    }
+
+    return value;
+  },
+  version: 1,
+} satisfies EditorValuePersistence<EditorSelection>;
+
 const getSelectionPersistence = (kind: string) => {
   if (kind === 'text') return TEXT_SELECTION_PERSISTENCE;
   if (kind === 'node') return NODE_SELECTION_PERSISTENCE;
   if (kind === 'multi-range') return MULTI_RANGE_SELECTION_PERSISTENCE;
   if (kind === 'grid') return GRID_SELECTION_PERSISTENCE;
+  if (kind === 'record') return RECORD_SELECTION_PERSISTENCE;
 
   throw new Error(`Unsupported editor selection kind "${kind}".`);
 };
@@ -718,6 +755,10 @@ export const getSelectionRanges = (
       return Object.freeze(selection.ranges.map(projectSelectionRange));
     }
 
+    case 'record': {
+      return Object.freeze([]);
+    }
+
     case 'text': {
       return Object.freeze([projectSelectionRange(selection)]);
     }
@@ -851,6 +892,10 @@ export const getSelectionRange = (
     return projected;
   }
 
+  if (SelectionApi.isRecord(selection)) {
+    return null;
+  }
+
   const resolvedDocumentValue = documentValue ?? editor.read.value();
   const computeRange = () =>
     SelectionApi.isGrid(selection)
@@ -928,7 +973,8 @@ export const assertSelectionSupported = (
       (selection.kind === 'text' ||
         selection.kind === 'node' ||
         selection.kind === 'multi-range' ||
-        selection.kind === 'grid')
+        selection.kind === 'grid' ||
+        selection.kind === 'record')
     ) {
       assertBuiltInSelection(selection);
     }
@@ -943,6 +989,37 @@ export const assertSelectionSupported = (
     throw new Error('Invalid editor selection.');
   }
   assertBuiltInSelection(selection);
+
+  if (SelectionApi.isRecord(selection)) {
+    const jsonDocumentValue = documentValue as JsonEditorValue;
+
+    if (isInternalRecordSet(selection.recordSet)) {
+      throw new Error(
+        `Record selection cannot target internal record set "${selection.recordSet}".`
+      );
+    }
+
+    const compiled = compiledSchemaOf(editor);
+    const declaredSet = compiled?.recordSets.get(selection.recordSet);
+
+    if (declaredSet?.scope === 'session') {
+      throw new Error(
+        `Record selection cannot target session-scoped record set "${selection.recordSet}".`
+      );
+    }
+
+    const store = getValueRecords(jsonDocumentValue);
+
+    for (const id of selection.ids) {
+      if (!hasRecord(store, selection.recordSet, id)) {
+        throw new Error(
+          `Record selection id "${id}" does not exist in record set "${selection.recordSet}".`
+        );
+      }
+    }
+
+    return;
+  }
 
   const root = SelectionApi.root(selection) ?? fallbackRoot;
 
@@ -1172,6 +1249,10 @@ export const mapSelectionWithContext = (
       return SelectionApi.multiRange(ranges, { primaryIndex });
     }
 
+    case 'record': {
+      return selection;
+    }
+
     case 'text': {
       const range = context.mapRange(selection, options);
 
@@ -1286,7 +1367,9 @@ const landSetSelection = (
 ): Readonly<{ root: RootKey; selection: Selection }> | undefined => {
   const { root, selection } = previous;
 
-  if (!previous.inSetRoot || !selection) return undefined;
+  if (!previous.inSetRoot || !selection || selection.kind === 'record') {
+    return undefined;
+  }
   const landAfterHolder = () => {
     const owner = schema.findRootOwner(root, before);
 
@@ -1380,6 +1463,65 @@ export const mapSelectionThroughChange = (
   if (!selection || change.empty) return previous;
 
   const root = SelectionApi.root(selection) ?? previous.root;
+
+  if (SelectionApi.isRecord(selection)) {
+    const droppedIds = new Set<string>();
+    const v4Steps = getV4Steps(change);
+
+    if (v4Steps) {
+      for (const step of v4Steps) {
+        if (
+          step.op !== 'patch_record' ||
+          step.recordSet !== selection.recordSet
+        ) {
+          continue;
+        }
+        if (step.action === 'drop') {
+          droppedIds.add(step.id);
+        } else {
+          droppedIds.delete(step.id);
+        }
+      }
+    } else {
+      for (const step of getV4RecordSteps(change)) {
+        if (step.recordSet !== selection.recordSet) continue;
+        if (step.action === 'drop') {
+          droppedIds.add(step.id);
+        } else {
+          droppedIds.delete(step.id);
+        }
+      }
+    }
+
+    const immutableOps = getInternalDocumentChangeRecords(change).get(
+      selection.recordSet
+    );
+
+    if (immutableOps) {
+      for (const [id, json] of immutableOps) {
+        if (json === null) {
+          droppedIds.add(id);
+        } else {
+          droppedIds.delete(id);
+        }
+      }
+    }
+
+    const afterStore = getValueRecords(after);
+    const nextRecordSelection = filterRecordSelectionIds(
+      selection,
+      (id) =>
+        !droppedIds.has(id) && hasRecord(afterStore, selection.recordSet, id)
+    );
+    const site = valueSite(schema, () => after);
+
+    if (nextRecordSelection) {
+      assertSelectionSupported(editor, nextRecordSelection, after, root);
+    }
+
+    return carryCaret(site, previous, { root, selection: nextRecordSelection });
+  }
+
   const context = createMapContext(
     change,
     before,

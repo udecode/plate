@@ -53,7 +53,8 @@ export const omitPrimarySelectionRoot = <T extends Batch['selectionAfter']>(
 
   switch (selection.kind) {
     case 'node':
-    case 'grid': {
+    case 'grid':
+    case 'record': {
       return selection;
     }
 

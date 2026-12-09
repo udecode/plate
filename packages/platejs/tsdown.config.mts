@@ -97,6 +97,7 @@ export const plateAdditionalEntries = [
   'src/playbook/index.ts',
   'src/search/index.ts',
   'src/smart-chip/index.ts',
+  'src/spatial/index.ts',
   'src/sync/index.ts',
   'src/sync/local/index.ts',
   'src/sync/server/index.ts',
@@ -153,6 +154,10 @@ export default createPlatePackageConfig({
     },
     {
       entry: 'dist/search/index.js',
+      forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
+    },
+    {
+      entry: 'dist/spatial/index.js',
       forbiddenPackages: ['diff-match-patch-ts', 'react', 'react-dom'],
     },
     {

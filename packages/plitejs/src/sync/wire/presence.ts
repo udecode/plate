@@ -1,5 +1,26 @@
-import { hasLoneSurrogate, readJsonMeta, utf8ByteLength } from './json';
+import {
+  canonicalizeWireJson,
+  hasLoneSurrogate,
+  isPlainObject,
+  readJsonMeta,
+  utf8ByteLength,
+} from './json';
+import {
+  readPresenceRecordSelection,
+  sameWireRecordSelection,
+  SYNC_MAX_PRESENCE_RECORD_IDS,
+  SYNC_MAX_PRESENCE_RECORD_SELECTION_BYTES,
+  type SyncWireRecordSelection,
+} from './presence-record-selection';
 import { measureMessage } from './protocol';
+
+export {
+  readPresenceRecordSelection,
+  sameWireRecordSelection,
+  SYNC_MAX_PRESENCE_RECORD_IDS,
+  SYNC_MAX_PRESENCE_RECORD_SELECTION_BYTES,
+  type SyncWireRecordSelection,
+};
 
 export const SYNC_PRESENCE_PREFIX = 'p:';
 
@@ -119,6 +140,7 @@ export type SyncPresenceClientFrame = Readonly<{
   followPeerId?: string;
   meta?: SyncPresenceMeta;
   pointer?: SyncPresencePointer;
+  recordSelection?: SyncWireRecordSelection;
   selection: SyncWireSelection | null;
   version: number;
   viewport?: SyncPresenceViewport;
@@ -130,6 +152,7 @@ export type SyncPresencePeerState = Readonly<{
   meta?: SyncPresenceMeta;
   peer: string;
   pointer?: SyncPresencePointer;
+  recordSelection?: SyncWireRecordSelection;
   reservation?: SyncLeaseReservation;
   selection: SyncWireSelection | null;
   version: number;
@@ -143,6 +166,7 @@ export type SyncPresenceServerFrame =
       meta?: SyncPresenceMeta;
       peer: string;
       pointer?: SyncPresencePointer;
+      recordSelection?: SyncWireRecordSelection;
       reservation?: SyncLeaseReservation;
       selection: SyncWireSelection | null;
       type: 'presence';
@@ -160,14 +184,6 @@ export type SyncPresenceServerFrame =
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isPlainObject = (value: unknown): value is Record<string, unknown> => {
-  if (!isRecord(value)) return false;
-
-  const proto = Object.getPrototypeOf(value) as unknown;
-
-  return proto === Object.prototype || proto === null;
-};
 
 const isSafeCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -733,26 +749,9 @@ export const cloneWireSelection = (
 export const readPresenceMeta = (value: unknown): SyncPresenceMeta | null =>
   readJsonMeta(value, SYNC_MAX_PRESENCE_META_BYTES);
 
-const canonicalizeJson = (value: unknown): string => {
-  if (value === null || typeof value !== 'object') {
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => canonicalizeJson(item)).join(',')}]`;
-  }
-  const entries = Object.keys(value)
-    .sort(compareStrings)
-    .map(
-      (key) =>
-        `${JSON.stringify(key)}:${canonicalizeJson((value as Record<string, unknown>)[key])}`
-    );
-
-  return `{${entries.join(',')}}`;
-};
-
 export const canonicalPresenceMeta = (
   meta: SyncPresenceMeta | undefined
-): string => (meta === undefined ? '' : canonicalizeJson(meta));
+): string => (meta === undefined ? '' : canonicalizeWireJson(meta));
 
 export const readPresencePeerState = (
   value: unknown
@@ -801,6 +800,15 @@ export const readPresencePeerState = (
     parsedReservation = checked;
   }
 
+  let parsedRecordSelection: SyncWireRecordSelection | undefined;
+
+  if (value.recordSelection !== undefined) {
+    const checked = readPresenceRecordSelection(value.recordSelection);
+
+    if (!checked) return null;
+    parsedRecordSelection = checked;
+  }
+
   const parsedMeta =
     value.meta === undefined
       ? undefined
@@ -814,6 +822,9 @@ export const readPresencePeerState = (
     ...(parsedMeta === undefined ? {} : { meta: parsedMeta }),
     peer: value.peer,
     ...(parsedPointer === undefined ? {} : { pointer: parsedPointer }),
+    ...(parsedRecordSelection === undefined
+      ? {}
+      : { recordSelection: parsedRecordSelection }),
     ...(parsedReservation === undefined
       ? {}
       : { reservation: parsedReservation }),
@@ -893,11 +904,21 @@ export const parsePresenceClientFrame = (
     followPeerId = checked;
   }
 
+  let recordSelection: SyncWireRecordSelection | undefined;
+
+  if (parsed.recordSelection !== undefined) {
+    const checked = readPresenceRecordSelection(parsed.recordSelection);
+
+    if (!checked) return null;
+    recordSelection = checked;
+  }
+
   // Note: `reservation` is never read from inbound client `p:` frames.
   return {
     ...(followPeerId === undefined ? {} : { followPeerId }),
     ...(meta === undefined ? {} : { meta }),
     ...(pointer === undefined ? {} : { pointer }),
+    ...(recordSelection === undefined ? {} : { recordSelection }),
     selection: cloneWireSelection(parsed.selection),
     version: parsed.version,
     ...(viewport === undefined ? {} : { viewport }),
@@ -934,6 +955,9 @@ export const parsePresenceServerFrame = (
             ...(peerState.pointer === undefined
               ? {}
               : { pointer: peerState.pointer }),
+            ...(peerState.recordSelection === undefined
+              ? {}
+              : { recordSelection: peerState.recordSelection }),
             ...(peerState.reservation === undefined
               ? {}
               : { reservation: peerState.reservation }),

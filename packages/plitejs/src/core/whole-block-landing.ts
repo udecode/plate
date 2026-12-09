@@ -112,7 +112,12 @@ export const readLandingRange = (
   state: LandingStateView,
   target: NodeTarget | EditorSelection | null | undefined
 ): Range | null => {
-  if (!target || SelectionApi.isNode(target) || SelectionApi.isGrid(target)) {
+  if (
+    !target ||
+    SelectionApi.isNode(target) ||
+    SelectionApi.isGrid(target) ||
+    SelectionApi.isRecord(target)
+  ) {
     return null;
   }
   if (SelectionApi.isMultiRange(target)) {

@@ -210,6 +210,7 @@
       ],
       "platejs/search": ["../../packages/platejs/src/search/index.ts"],
       "platejs/smart-chip": ["../../packages/platejs/src/smart-chip/index.ts"],
+      "platejs/spatial": ["../../packages/platejs/src/spatial/index.ts"],
       "platejs/static": ["../../packages/platejs/src/static/index.ts"],
       "platejs/sync": ["../../packages/platejs/src/sync/index.ts"],
       "platejs/sync/cloudflare": [
@@ -302,6 +303,7 @@
         "../../packages/plitejs/src/react/virtualized.tsx"
       ],
       "plitejs/search": ["../../packages/plitejs/src/search/index.ts"],
+      "plitejs/spatial": ["../../packages/plitejs/src/spatial/index.ts"],
       "plitejs/sync": ["../../packages/plitejs/src/sync/index.ts"],
       "plitejs/sync/cloudflare": [
         "../../packages/plitejs/src/sync/cloudflare/index.ts"

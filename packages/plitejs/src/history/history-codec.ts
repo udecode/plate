@@ -1362,7 +1362,8 @@ const hasPrimarySelectionRoot = (
 
   switch (selection.kind) {
     case 'node':
-    case 'grid': {
+    case 'grid':
+    case 'record': {
       return false;
     }
 

@@ -535,6 +535,10 @@ const getSelectionNodeKeys = (
       break;
     }
 
+    case 'record': {
+      break;
+    }
+
     case 'text': {
       addRangePaths(selection);
       break;

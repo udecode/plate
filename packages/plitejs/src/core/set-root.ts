@@ -103,6 +103,10 @@ const memberOf = (selection: EditorSelection | null): number | null => {
         : null;
     }
 
+    case 'record': {
+      return null;
+    }
+
     case 'text': {
       const { anchor, focus } = selection;
 
@@ -348,6 +352,10 @@ export const settleCaret = (
             ),
           })
         );
+      }
+
+      case 'record': {
+        return brand(written);
       }
 
       case 'text': {

@@ -566,6 +566,10 @@ export const createPreviewLens = ({
         }
       }
 
+      if (SelectionApi.isRecord(view)) {
+        return { kind: 'stored', target: view };
+      }
+
       const liftedRanges: Range[] = [];
 
       for (const range of view.ranges) {

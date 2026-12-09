@@ -39,6 +39,7 @@ export type { KeptReason } from './client/outbox';
 export type {
   SyncRemoteCursor,
   SyncRemotePointer,
+  SyncRemoteRecordSelection,
   SyncRemoteReservation,
   SyncRemoteViewport,
 } from './client/presence';
@@ -69,6 +70,8 @@ export {
   SYNC_MAX_PRESENCE_ID_LENGTH,
   SYNC_MAX_PRESENCE_META_BYTES,
   SYNC_MAX_PRESENCE_PEER_ID_LENGTH,
+  SYNC_MAX_PRESENCE_RECORD_IDS,
+  SYNC_MAX_PRESENCE_RECORD_SELECTION_BYTES,
   SYNC_MAX_PRESENCE_SURFACE_LENGTH,
   type SyncLeaseConflict,
   type SyncLeaseMode,
@@ -77,6 +80,7 @@ export {
   type SyncPresenceMeta,
   type SyncPresencePointer,
   type SyncPresenceViewport,
+  type SyncWireRecordSelection,
 } from './wire/presence';
 export { createMemoryLocks } from './wire/locks';
 export {

@@ -8,7 +8,6 @@ import {
   useEditorSelector,
   useModelEditor,
 } from 'platejs/react';
-import RBush from 'rbush';
 import * as React from 'react';
 
 import { BaseBoardPlugin } from '../../../../packages/platejs/src/features/board';
@@ -93,32 +92,52 @@ type ProductionConfig = Readonly<{
   plant: BoardPlant | null;
 }>;
 
-let counting: Instruments['stats'] | null = null;
-let afterLoad: () => void = () => {};
-let rbushCounted = false;
+let stopObservingTree: (() => void) | null = null;
 
-const countRbush = (stats: Instruments['stats'], onLoad: () => void) => {
-  counting = stats;
-  afterLoad = onLoad;
-  if (rbushCounted) return;
-  rbushCounted = true;
+const observeIndexTree = (
+  stats: Instruments['stats'],
+  onIndexSync: () => void
+) => {
+  stopObservingTree?.();
 
-  // oxlint-disable-next-line typescript/unbound-method -- each original runs with `call(this)` below.
-  const { load: originalLoad, search: originalSearch } = RBush.prototype;
+  let lastSyncId: number | undefined;
 
-  RBush.prototype.load = function load(this: RBush, items) {
-    if (counting) counting.indexBuilds += 1;
+  const observerKey = Symbol.for('platejs.boardIndexTreeObservers');
+  const observerHost = globalThis as Record<
+    symbol,
+    | Set<
+        (event: {
+          op: 'insert' | 'load' | 'remove' | 'search' | 'update';
+          syncId?: number;
+        }) => void
+      >
+    | undefined
+  >;
+  let observers = observerHost[observerKey];
 
-    const loaded = originalLoad.call(this, items);
+  if (!observers) {
+    observers = new Set();
+    observerHost[observerKey] = observers;
+  }
+  const listener = (event: {
+    op: 'insert' | 'load' | 'remove' | 'search' | 'update';
+    syncId?: number;
+  }) => {
+    if (event.op === 'search') {
+      stats.visibilityRecomputes += 1;
 
-    afterLoad();
-
-    return loaded;
+      return;
+    }
+    if (event.syncId !== undefined && event.syncId !== lastSyncId) {
+      lastSyncId = event.syncId;
+      stats.indexBuilds += 1;
+      onIndexSync();
+    }
   };
-  RBush.prototype.search = function search(this: RBush, box) {
-    if (counting) counting.visibilityRecomputes += 1;
 
-    return originalSearch.call(this, box);
+  observers.add(listener);
+  stopObservingTree = () => {
+    observers.delete(listener);
   };
 };
 
@@ -191,7 +210,7 @@ export const createProductionRenderer = (config: ProductionConfig) => {
   };
   const readReindex = () => reindexes;
 
-  countRbush(stats, () => {
+  observeIndexTree(stats, () => {
     if (plant !== 'late-motion' || ![...handles].some((h) => h.unheard)) {
       return;
     }

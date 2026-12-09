@@ -103,6 +103,8 @@ import {
   readPresenceFollowPeerId,
   readPresenceMeta,
   readPresencePointer,
+  readPresenceRecordSelection,
+  type SyncWireRecordSelection,
   readPresenceViewport,
   samePresencePointer,
   samePresenceViewport,
@@ -139,6 +141,7 @@ import {
   encodeSelectionToWire,
   type SyncRemoteCursor,
   type SyncRemotePointer,
+  type SyncRemoteRecordSelection,
   type SyncRemoteReservation,
   type SyncRemoteViewport,
 } from './presence';
@@ -266,6 +269,9 @@ export type SyncClient = Readonly<{
   remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
   remotePointerIds: (surface?: string) => readonly string[];
   remotePointers: (surface?: string) => readonly SyncRemotePointer[];
+  remoteRecordSelection: (peer: string) => SyncRemoteRecordSelection | null;
+  remoteRecordSelectionIds: () => readonly string[];
+  remoteRecordSelections: () => readonly SyncRemoteRecordSelection[];
   remoteReservation: (peer: string) => SyncRemoteReservation | null;
   remoteReservationIds: () => readonly string[];
   remoteReservations: () => readonly SyncRemoteReservation[];
@@ -303,6 +309,12 @@ export type SyncClient = Readonly<{
     listener: () => void,
     surface?: string
   ) => () => void;
+  subscribeRemoteRecordSelection: (
+    peer: string,
+    listener: () => void
+  ) => () => void;
+  subscribeRemoteRecordSelectionIds: (listener: () => void) => () => void;
+  subscribeRemoteRecordSelections: (listener: () => void) => () => void;
   subscribeRemoteReservation: (
     peer: string,
     listener: () => void
@@ -754,25 +766,56 @@ const startClient = (
     }
 
     const version = writer.outbox().confirmed.version ?? 0;
+    const currentSelection = editor.read.selection.value();
     const wireSelection = encodeSelectionToWire(
       editor.read.value(),
       editor.read.selection(),
       editor.read.view.root()
     );
-    const frame = encodePresenceClientFrame({
-      ...(localPresenceFollow === undefined
-        ? {}
-        : { followPeerId: localPresenceFollow }),
-      ...(localPresenceMeta === undefined ? {} : { meta: localPresenceMeta }),
-      ...(localPresencePointer === undefined
-        ? {}
-        : { pointer: localPresencePointer }),
-      selection: wireSelection,
-      version,
-      ...(localPresenceViewport === undefined
-        ? {}
-        : { viewport: localPresenceViewport }),
-    });
+    let wireRecordSelection: SyncWireRecordSelection | undefined;
+
+    if (currentSelection?.kind === 'record') {
+      const declaredSet = getCompiledEditorSchema(editor).recordSets.get(
+        currentSelection.recordSet
+      );
+      const hasScopeTags =
+        declaredSet?.scopeTags !== undefined &&
+        declaredSet.scopeTags.length > 0;
+
+      if (declaredSet?.scope !== 'session' && !hasScopeTags) {
+        const checked = readPresenceRecordSelection(currentSelection);
+
+        if (checked) wireRecordSelection = checked;
+      }
+    }
+
+    const buildPresenceFrame = (
+      includeRecordSelection: boolean
+    ): string | null =>
+      encodePresenceClientFrame({
+        ...(localPresenceFollow === undefined
+          ? {}
+          : { followPeerId: localPresenceFollow }),
+        ...(localPresenceMeta === undefined ? {} : { meta: localPresenceMeta }),
+        ...(localPresencePointer === undefined
+          ? {}
+          : { pointer: localPresencePointer }),
+        ...(includeRecordSelection && wireRecordSelection !== undefined
+          ? { recordSelection: wireRecordSelection }
+          : {}),
+        selection: wireSelection,
+        version,
+        ...(localPresenceViewport === undefined
+          ? {}
+          : { viewport: localPresenceViewport }),
+      });
+
+    // If the combined presence frame overflows SYNC_MAX_PRESENCE_BYTES, omit
+    // only `recordSelection` so pointer, viewport, and text selection still send
+    // and peers clear any prior record selection.
+    const frame =
+      buildPresenceFrame(true) ??
+      (wireRecordSelection !== undefined ? buildPresenceFrame(false) : null);
 
     if (!frame) return;
     if (!force && frame === lastSentPresence) return;
@@ -2070,6 +2113,9 @@ const startClient = (
     remotePointer: presence.remotePointer,
     remotePointerIds: presence.remotePointerIds,
     remotePointers: presence.remotePointers,
+    remoteRecordSelection: presence.remoteRecordSelection,
+    remoteRecordSelectionIds: presence.remoteRecordSelectionIds,
+    remoteRecordSelections: presence.remoteRecordSelections,
     remoteReservation: presence.remoteReservation,
     remoteReservationIds: presence.remoteReservationIds,
     remoteReservations: presence.remoteReservations,
@@ -2190,6 +2236,9 @@ const startClient = (
     subscribeRemotePointer: presence.subscribePointer,
     subscribeRemotePointerIds: presence.subscribePointerIds,
     subscribeRemotePointers: presence.subscribePointers,
+    subscribeRemoteRecordSelection: presence.subscribeRecordSelection,
+    subscribeRemoteRecordSelectionIds: presence.subscribeRecordSelectionIds,
+    subscribeRemoteRecordSelections: presence.subscribeRecordSelections,
     subscribeRemoteReservation: presence.subscribeReservation,
     subscribeRemoteReservationIds: presence.subscribeReservationIds,
     subscribeRemoteReservations: presence.subscribeReservations,

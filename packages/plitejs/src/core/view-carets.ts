@@ -49,7 +49,9 @@ import {
   withEditorRootChildren,
   withEditorUpdateRootScope,
 } from './public-state';
+import { hasRecord, type RecordStore } from './record-store';
 import {
+  filterRecordSelectionIds,
   matchCanonicalNodePath,
   normalizeSelectionRoot,
   pickNearestSurvivingIndex,
@@ -109,6 +111,13 @@ type KeyedSelection =
       fallback: KeyedPoint;
       focusCell: NodeKey;
       kind: 'grid';
+    }>
+  | Readonly<{
+      anchorId: string;
+      focusId: string;
+      ids: readonly [string, ...string[]];
+      kind: 'record';
+      recordSet: string;
     }>;
 
 export type Bookmark = Readonly<{
@@ -332,6 +341,10 @@ const keysOf = ({ selection }: Bookmark): NodeKey[] => {
         selection.focusCell,
         selection.fallback.key,
       ];
+    }
+
+    case 'record': {
+      return [];
     }
 
     default: {
@@ -597,6 +610,14 @@ const keyBookmark = (
       };
     }
 
+    case 'record': {
+      return {
+        generation,
+        root,
+        selection,
+      };
+    }
+
     default: {
       const _exhaustive: never = selection;
 
@@ -619,6 +640,9 @@ const nodeFallbackPoint =
         }
         case 'multi-range': {
           return [...selection.ranges[selection.primaryIndex].anchor.path];
+        }
+        case 'record': {
+          return firstTextPath(children(), [0]);
         }
         case 'text': {
           return [...selection.anchor.path];
@@ -767,12 +791,65 @@ export const resolveBookmark = (
       return point && SelectionApi.text({ anchor: point, focus: point });
     }
 
+    case 'record': {
+      return SelectionApi.records(selection.recordSet, selection.ids, {
+        anchorId: selection.anchorId,
+        focusId: selection.focusId,
+      });
+    }
+
     default: {
       const _exhaustive: never = selection;
 
       return _exhaustive;
     }
   }
+};
+
+/**
+ * Prunes any parked `RecordSelection` bookmarks in `book` against `records`,
+ * dropping deleted record IDs (or removing the bookmark when none survive).
+ */
+export const pruneCaretBookRecords = (
+  book: CaretBook,
+  records: RecordStore
+): CaretBook => {
+  let writes: BookmarkWrite[] | null = null;
+
+  for (const [presentation, byRoot] of book.marks) {
+    for (const [root, bookmark] of byRoot) {
+      const sel = bookmark.selection;
+
+      if (sel.kind !== 'record') continue;
+
+      const next = filterRecordSelectionIds(sel, (id) =>
+        hasRecord(records, sel.recordSet, id)
+      );
+
+      if (next === sel) continue;
+      writes ??= [];
+      writes.push([
+        presentation,
+        root,
+        next
+          ? { generation: bookmark.generation, root, selection: next }
+          : null,
+      ]);
+    }
+  }
+
+  return writes ? setBookmarks(book, writes) : book;
+};
+
+/** Whether `book` contains any parked `RecordSelection` bookmark. */
+export const caretBookHasRecordSelection = (book: CaretBook): boolean => {
+  for (const byRoot of book.marks.values()) {
+    for (const bookmark of byRoot.values()) {
+      if (bookmark.selection.kind === 'record') return true;
+    }
+  }
+
+  return false;
 };
 
 export type BookStep = Readonly<{

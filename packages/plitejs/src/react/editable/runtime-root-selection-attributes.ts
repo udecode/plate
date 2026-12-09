@@ -238,6 +238,9 @@ const getSelectionTargetKey = (
   if (selection.kind === 'grid') {
     return `${p}:g:${selection.anchorCellPath.join('.')}:${selection.focusCellPath.join('.')}`;
   }
+  if (selection.kind === 'record') {
+    return `${p}:rec:${selection.recordSet}:${selection.anchorId}:${selection.focusId}:${selection.ids.join(',')}`;
+  }
   const ranges = selection.kind === 'text' ? [selection] : selection.ranges;
   const collapsed =
     ranges.length === 1 && RangeApi.isCollapsed(ranges[0]) ? 1 : 0;

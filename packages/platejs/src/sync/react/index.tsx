@@ -10,6 +10,8 @@ export {
   useSyncRemoteFollowerIds,
   useSyncRemotePointer,
   useSyncRemotePointerIds,
+  useSyncRemoteRecordSelection,
+  useSyncRemoteRecordSelectionIds,
   useSyncRemoteReservation,
   useSyncRemoteReservationIds,
   useSyncRemoteSpotlightIds,

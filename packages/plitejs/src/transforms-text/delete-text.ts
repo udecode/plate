@@ -472,7 +472,8 @@ const resolveDeleteTarget = (
   if (
     SelectionApi.isNode(at) ||
     SelectionApi.isGrid(at) ||
-    SelectionApi.isMultiRange(at)
+    SelectionApi.isMultiRange(at) ||
+    SelectionApi.isRecord(at)
   ) {
     return null;
   }

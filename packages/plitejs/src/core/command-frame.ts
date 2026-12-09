@@ -1285,6 +1285,10 @@ const createFramePlace = (
         });
       }
 
+      case 'record': {
+        return selection;
+      }
+
       case 'text': {
         const placed = span(selection, root, onRefuse);
 

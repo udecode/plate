@@ -3430,6 +3430,10 @@ export const getStateView = <
         });
       }
 
+      if (SelectionApi.isRecord(target)) {
+        return Object.freeze([]);
+      }
+
       if (SelectionApi.isMultiRange(target)) {
         const seen = new Set<string>();
         const entries: Array<NodeEntry<Element>> = [];
@@ -3931,6 +3935,9 @@ export const getStateView = <
                   .join('')
             );
           }
+          if (SelectionApi.isRecord(resolvedTarget)) {
+            return '';
+          }
           if (SelectionApi.isMultiRange(resolvedTarget)) {
             return resolvedTarget.ranges
               .map((range) =>
@@ -4006,6 +4013,10 @@ export const getStateView = <
                     )
                   ) as MultiRangeSelection['ranges'],
                 });
+              }
+
+              case 'record': {
+                return current;
               }
 
               case 'text': {
@@ -4342,7 +4353,12 @@ export const evaluateSchemaCanWrap = <V extends Value>(
           )
         : getCurrentSelection(editor));
 
-    if (!target || SelectionApi.isNode(target) || SelectionApi.isGrid(target)) {
+    if (
+      !target ||
+      SelectionApi.isNode(target) ||
+      SelectionApi.isGrid(target) ||
+      SelectionApi.isRecord(target)
+    ) {
       return false;
     }
     const resolvedWrapTarget = SelectionApi.isMultiRange(target)

@@ -10,7 +10,6 @@ import {
   SelectionApi,
 } from '../..';
 import { isElementNonWritable } from '../../core/non-writable';
-import { isModelOnlySelection } from '../../core/selection-protocol';
 import {
   getSelection,
   Hotkeys,
@@ -250,6 +249,10 @@ const qualifySelectionRoot = (
         )
       ) as typeof selection.ranges,
     });
+  }
+
+  if (SelectionApi.isRecord(selection)) {
+    return selection;
   }
 
   return {
@@ -861,10 +864,10 @@ export const applyEditableKeyDown = ({
     const selectionRoot = SelectionApi.root(selection);
     const viewRoot = toInternalRoot(editor.read((state) => state.view.root()));
 
-    if (
-      isModelOnlySelection(selection) &&
-      isPlainTextKeyboardInput(nativeEvent)
-    ) {
+    const isBlockModelSelection =
+      SelectionApi.isNode(selection) || SelectionApi.isGrid(selection);
+
+    if (isBlockModelSelection && isPlainTextKeyboardInput(nativeEvent)) {
       // native-override: model-only selections (NodeSelection / GridCellSelection) have no native DOM text range, so model owns replacement text input
       event.preventDefault();
       const repair = applyModelOwnedTextInput({
@@ -878,7 +881,7 @@ export const applyEditableKeyDown = ({
     }
 
     if (
-      isModelOnlySelection(selection) &&
+      isBlockModelSelection &&
       (Hotkeys.isOpenLine(nativeEvent) ||
         Hotkeys.isSoftBreak(nativeEvent) ||
         Hotkeys.isSplitBlock(nativeEvent))
@@ -1106,7 +1109,7 @@ export const applyEditableKeyDown = ({
       !nativeEvent.metaKey &&
       !nativeEvent.shiftKey &&
       nativeEvent.key === 'Escape' &&
-      isModelOnlySelection(selection) &&
+      (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) &&
       collapseNodeSelectionOnEscape(editor, selection, event.currentTarget)
     ) {
       // native-override: Escape collapsed model-only selection back to a caret, so consume the key

@@ -305,6 +305,9 @@ const compileDocumentFitter = <V extends Value>(
         (range) => isValidPoint(range.anchor) && isValidPoint(range.focus)
       );
     }
+    if (SelectionApi.isRecord(selection)) {
+      return true;
+    }
     let text: unknown;
 
     try {

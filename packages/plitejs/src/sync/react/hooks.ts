@@ -2,10 +2,12 @@ import {
   type RefObject,
   useCallback,
   useMemo,
+  useRef,
   useSyncExternalStore,
 } from 'react';
 
 import { getEditorRuntimeOwner } from '../../core/editor-runtime';
+import { getViewLensSession } from '../../core/lens-host';
 import type { AnyEditor } from '../../interfaces/editor';
 import { useOptionalEditorContext } from '../../react/hooks/use-editor-context';
 import {
@@ -15,9 +17,15 @@ import {
   useRangeGeometryOwner,
 } from '../../react/range-geometry';
 import type { SyncKeptItem } from '../client/client';
+import {
+  projectRemoteRecordSelection,
+  projectRemoteRecordSelections,
+  sameRemoteRecordSelection,
+} from '../client/lens-presence';
 import type {
   SyncRemoteCursor,
   SyncRemotePointer,
+  SyncRemoteRecordSelection,
   SyncRemoteReservation,
   SyncRemoteViewport,
 } from '../client/presence';
@@ -41,6 +49,7 @@ const GET_NULL_CURSOR = (): SyncRemoteCursor | null => null;
 const GET_NULL_POINTER = (): SyncRemotePointer | null => null;
 const GET_NULL_VIEWPORT = (): SyncRemoteViewport | null => null;
 const GET_NULL_RESERVATION = (): SyncRemoteReservation | null => null;
+const GET_NULL_RECORD_SELECTION = (): SyncRemoteRecordSelection | null => null;
 const IDLE_RANGE_GEOMETRY_OWNER: RangeGeometryOwner = Object.freeze({
   activate: () => () => {},
   getServerSnapshot: () => null,
@@ -462,6 +471,132 @@ export function useSyncRemoteReservation(
       controller ? controller.remoteReservation(peer) : GET_NULL_RESERVATION(),
     [controller, peer]
   );
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+const sameStringList = (
+  left: readonly string[],
+  right: readonly string[]
+): boolean =>
+  left.length === right.length &&
+  left.every((value, index) => value === right[index]);
+
+/**
+ * Subscribes to the sorted list of remote peer IDs holding an active
+ * document-record selection visible through any `#4` lens on `editor`.
+ */
+export function useSyncRemoteRecordSelectionIds(
+  editor?: AnyEditor | null
+): readonly string[] {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const activeEditor = editor === null ? null : (editor ?? contextEditor);
+  const controller = resolveController(editor, contextEditor);
+  const hasLens = activeEditor
+    ? getViewLensSession(activeEditor) !== undefined
+    : false;
+  const cachedIdsRef = useRef<readonly string[]>(EMPTY_IDS);
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!controller) return () => {};
+      if (!hasLens || !activeEditor) {
+        return controller.subscribeRemoteRecordSelectionIds(listener);
+      }
+
+      const stopPresence = controller.subscribeRemoteRecordSelections(listener);
+      const stopCommit =
+        getEditorRuntimeOwner(activeEditor).subscribeCommit(listener);
+
+      return () => {
+        stopPresence();
+        stopCommit();
+      };
+    },
+    [activeEditor, controller, hasLens]
+  );
+  const getSnapshot = useCallback(() => {
+    if (!controller) return GET_EMPTY_IDS();
+    if (!hasLens || !activeEditor) {
+      return controller.remoteRecordSelectionIds();
+    }
+
+    const visible = projectRemoteRecordSelections(
+      activeEditor,
+      controller.remoteRecordSelections()
+    );
+    const nextIds =
+      visible.length === 0
+        ? EMPTY_IDS
+        : Object.freeze(visible.map((entry) => entry.peer));
+
+    if (sameStringList(cachedIdsRef.current, nextIds)) {
+      return cachedIdsRef.current;
+    }
+
+    cachedIdsRef.current = nextIds;
+
+    return nextIds;
+  }, [activeEditor, controller, hasLens]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/**
+ * Subscribes to one remote peer's active document-record selection, projecting
+ * through any client-side `#4` lens on `editor` so hidden records are never
+ * exposed and updates reactively when records enter or leave the lens.
+ */
+export function useSyncRemoteRecordSelection(
+  peer: string,
+  editor?: AnyEditor | null
+): SyncRemoteRecordSelection | null {
+  const contextEditor = useOptionalEditorContext() as AnyEditor | null;
+  const activeEditor = editor === null ? null : (editor ?? contextEditor);
+  const controller = resolveController(editor, contextEditor);
+  const hasLens = activeEditor
+    ? getViewLensSession(activeEditor) !== undefined
+    : false;
+  const cachedEntryRef = useRef<SyncRemoteRecordSelection | null>(null);
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!controller) return () => {};
+
+      const stopPresence = controller.subscribeRemoteRecordSelection(
+        peer,
+        listener
+      );
+
+      if (!hasLens || !activeEditor) return stopPresence;
+
+      const stopCommit =
+        getEditorRuntimeOwner(activeEditor).subscribeCommit(listener);
+
+      return () => {
+        stopPresence();
+        stopCommit();
+      };
+    },
+    [activeEditor, controller, hasLens, peer]
+  );
+  const getSnapshot = useCallback(() => {
+    if (!controller) return GET_NULL_RECORD_SELECTION();
+
+    const raw = controller.remoteRecordSelection(peer);
+
+    if (!hasLens || !activeEditor) return raw;
+
+    const projected = projectRemoteRecordSelection(activeEditor, raw);
+
+    if (sameRemoteRecordSelection(cachedEntryRef.current, projected)) {
+      return cachedEntryRef.current;
+    }
+
+    cachedEntryRef.current = projected;
+
+    return projected;
+  }, [activeEditor, controller, hasLens, peer]);
 
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

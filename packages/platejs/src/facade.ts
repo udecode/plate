@@ -602,6 +602,7 @@ export type {
   PropertyValueOf,
   Range,
   ReadonlyAnchor,
+  RecordSelection,
   RecordSetHandle,
   RootKey,
   SchemaBlockContentOptions,

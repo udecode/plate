@@ -27,6 +27,7 @@
     "../src/hyperscript/**/*",
     "../src/interchange/**/*",
     "../src/search/**/*",
+    "../src/spatial/**/*",
     "../src/timeline/**/*",
     "../src/worker/**/*"
   ],
@@ -51,6 +52,9 @@
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/search.json"
+    },
+    {
+      "path": "../../plitejs/tsconfig.entrypoints/spatial.json"
     },
     {
       "path": "../../plitejs/tsconfig.entrypoints/testing.json"

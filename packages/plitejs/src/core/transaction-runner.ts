@@ -262,6 +262,7 @@ import {
   branchInternalSync,
   resolveEditorCommitDefaultAuthor,
   syncInternalConverge,
+  type EditorRecordCommitHook,
   type EditorTransactionGuard,
   EMPTY_CHILDREN,
   getActiveDocumentChangeBuilder,
@@ -336,6 +337,7 @@ import {
   EMPTY_RECORD_STORE,
   getRecordSetVersion,
   getValueRecords,
+  hasRecord,
   hasValueRecords,
   NO_RECORD_OPS,
   readRecord,
@@ -372,7 +374,10 @@ import {
   EditorNoncanonicalChangeError,
   EditorSchemaValidationError,
 } from './schema-validation';
-import { normalizeSelectionRoot } from './selection-helpers';
+import {
+  filterRecordSelectionIds,
+  normalizeSelectionRoot,
+} from './selection-helpers';
 import {
   assertSelectionSupported,
   getSelectionRange,
@@ -480,6 +485,8 @@ import {
   type Placement,
   recordCommitCarets,
   withPlacement,
+  caretBookHasRecordSelection,
+  pruneCaretBookRecords,
 } from './view-carets';
 import {
   getProposeOnlyCapability,
@@ -1523,6 +1530,114 @@ export const registerEditorTransactionGuard = (
     guards.delete(guard);
     if (guards.size === 0) store.guards = undefined;
   };
+};
+
+/**
+ * Register an internal pre-commit record-lifecycle hook that runs once at the
+ * end of each local transaction (excluding collaboration, history replay,
+ * branch sync/merge, and document replacement) with the coalesced record diff.
+ *
+ * @internal
+ */
+export const registerEditorRecordCommitHook = (
+  editor: Editor,
+  hook: EditorRecordCommitHook
+): (() => void) => {
+  const store = getOwnerStore(editor);
+  let { recordCommitHooks } = store;
+
+  if (!recordCommitHooks) {
+    recordCommitHooks = new Set();
+    store.recordCommitHooks = recordCommitHooks;
+  }
+
+  recordCommitHooks.add(hook);
+  let active = true;
+
+  return () => {
+    if (!active) return;
+
+    active = false;
+    recordCommitHooks.delete(hook);
+    if (recordCommitHooks.size === 0) store.recordCommitHooks = undefined;
+  };
+};
+
+const isLocalAuthorRecordTransaction = (
+  snapshot: TransactionSnapshot,
+  skipCorrections?: boolean
+): boolean =>
+  !skipCorrections &&
+  !snapshot.skipCorrections &&
+  !snapshot.tags.has('collaboration') &&
+  !snapshot.tags.has('historic') &&
+  !snapshot.tags.has('history-restore') &&
+  !snapshot.tags.has('history-skip') &&
+  snapshot.annotations.get(branchInternalSync.key)?.value !== true &&
+  snapshot.annotations.get(syncInternalConverge.key)?.value !== true &&
+  snapshot.annotations.get(documentReplacement.key)?.value !== true &&
+  !snapshot.annotations.has(historyReplayClaim.key) &&
+  !snapshot.annotations.has('history.record');
+
+const MAX_RECORD_COMMIT_HOOK_ROUNDS = 64;
+
+const runEditorRecordCommitHooks = (
+  editor: Editor,
+  snapshot: TransactionSnapshot,
+  tx: EditorUpdateTransaction,
+  skipCorrections?: boolean
+) => {
+  const store = getOwnerStore(editor);
+  const hooks = store.recordCommitHooks;
+
+  if (!hooks || hooks.size === 0) return;
+  if (!isLocalAuthorRecordTransaction(snapshot, skipCorrections)) return;
+
+  const committedRecords = snapshot.records;
+  let roundBefore = committedRecords;
+  let currentDraft = getValueRecords(snapshot.builder.value);
+
+  if (roundBefore === currentDraft) return;
+
+  for (let round = 0; round < MAX_RECORD_COMMIT_HOOK_ROUNDS; round += 1) {
+    const roundStartDraft = currentDraft;
+
+    for (const hook of [...hooks]) {
+      hook({
+        beforeRecords: roundBefore,
+        committedRecords,
+        draftRecords: roundStartDraft,
+        editor,
+        round,
+        tx,
+      });
+    }
+
+    const nextDraft = getValueRecords(snapshot.builder.value);
+
+    if (nextDraft === roundStartDraft) return;
+    roundBefore = roundStartDraft;
+    currentDraft = nextDraft;
+  }
+
+  // Final cycle check pass so any still-oscillating hook raises its cycle error,
+  // even when a plugin configured `maxIterations > MAX_RECORD_COMMIT_HOOK_ROUNDS`.
+  for (const hook of [...hooks]) {
+    hook({
+      beforeRecords: roundBefore,
+      committedRecords,
+      draftRecords: currentDraft,
+      editor,
+      round: Number.POSITIVE_INFINITY,
+      tx,
+    });
+  }
+
+  if (getValueRecords(snapshot.builder.value) !== currentDraft) {
+    throw new Error(
+      `Record commit hooks failed to converge within ${MAX_RECORD_COMMIT_HOOK_ROUNDS} rounds (possible hook cycle).`
+    );
+  }
 };
 
 /** @internal */
@@ -3507,6 +3622,10 @@ const withSelectionRoot = (
       });
     }
 
+    case 'record': {
+      return selection;
+    }
+
     case 'text': {
       return {
         ...selection,
@@ -5053,10 +5172,25 @@ export const applyTransactionSpecDocumentChangeStep = (
       }
     );
   };
+  const stepDropsRecord = (change: DocumentChange): boolean => {
+    for (const writes of getInternalDocumentChangeRecords(change).values()) {
+      for (const json of writes.values()) {
+        if (json === null) return true;
+      }
+    }
+    for (const regStep of getV4RecordSteps(change)) {
+      if (regStep.action === 'drop') return true;
+    }
+
+    return false;
+  };
   const leavesSelection =
     !explicitSelection &&
     !options.carried &&
-    isInternalRecordsOnlyChange(step.change);
+    isInternalRecordsOnlyChange(step.change) &&
+    ((!SelectionApi.isRecord(selectionBefore) &&
+      !caretBookHasRecordSelection(carets.book)) ||
+      !stepDropsRecord(step.change));
 
   if (leavesSelection) {
     bumpMutationVersion(editor);
@@ -5088,15 +5222,18 @@ export const applyTransactionSpecDocumentChangeStep = (
 
     specContext.caret = {
       ...carets,
-      book: mapBookThroughStep(carets.book, {
-        ...(options.carried ? { carried: options.carried } : {}),
-        before: (root) =>
-          step.indexedBefore.get(root) ?? valueRootIndex(step.before, root),
-        deletedRoots: step.change.deleteRoots,
-        keys: (root) => getDefined(runtimeIndexes.get(root)),
-        map: (selection, root) => mapThroughStep(selection, root).selection,
-        roots: changedRoots,
-      }),
+      book: pruneCaretBookRecords(
+        mapBookThroughStep(carets.book, {
+          ...(options.carried ? { carried: options.carried } : {}),
+          before: (root) =>
+            step.indexedBefore.get(root) ?? valueRootIndex(step.before, root),
+          deletedRoots: step.change.deleteRoots,
+          keys: (root) => getDefined(runtimeIndexes.get(root)),
+          map: (selection, root) => mapThroughStep(selection, root).selection,
+          roots: changedRoots,
+        }),
+        getValueRecords(after)
+      ),
     };
     if (explicitSelection) {
       setCurrentSelection(
@@ -6039,6 +6176,15 @@ const runEditorTransactionBody = <R>(
       finalizeWithoutOrphanedRoots(editor);
 
       const hasDocumentChange = !(snapshot?.activeChange.change.empty ?? true);
+
+      if (snapshot && draftContext?.changed && hasDocumentChange) {
+        runEditorRecordCommitHooks(
+          editor,
+          snapshot,
+          getTransactionRunnerHost().getUpdateView(editor),
+          options.skipCorrections
+        );
+      }
 
       if (
         draftContext?.changed &&
@@ -7423,6 +7569,14 @@ export const runEditorCan = <
                           const hasDocumentChange =
                             !snapshot.activeChange.change.empty;
 
+                          if (draftContext.changed && hasDocumentChange) {
+                            runEditorRecordCommitHooks(
+                              owner,
+                              snapshot,
+                              getTransactionRunnerHost().getUpdateView(owner)
+                            );
+                          }
+
                           if (
                             draftContext.changed &&
                             !snapshot.skipCorrections &&
@@ -7780,6 +7934,10 @@ const stripExplicitSelectionRoot = (
           )
         ) as typeof selection.ranges,
       });
+    }
+
+    case 'record': {
+      return selection;
     }
 
     case 'text': {
@@ -8701,6 +8859,14 @@ export const resolveSnapshotSelection = (
           resolvedRanges.length - 1
         ),
       });
+    }
+
+    case 'record': {
+      const store = getEditorDocumentRecords(editor);
+
+      return filterRecordSelectionIds(selection, (id) =>
+        hasRecord(store, selection.recordSet, id)
+      );
     }
 
     case 'text': {

@@ -58,6 +58,7 @@
     "../src/calc/**/*",
     "../src/diagnostics/**/*",
     "../src/search/**/*",
+    "../src/spatial/**/*",
     "../src/timeline/**/*",
     "../src/worker/**/*",
     "../src/html/**/*",

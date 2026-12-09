@@ -374,7 +374,9 @@ const preventNoneditableComposition = ({
         ? RangeApi.start(selection.ranges[selection.primaryIndex]).path
         : SelectionApi.isGrid(selection)
           ? selection.anchorCellPath
-          : selection.paths[0];
+          : SelectionApi.isNode(selection)
+            ? selection.paths[0]
+            : null;
     const blockPath = startPath && startPath.length > 0 ? [startPath[0]] : null;
     const blockKey = blockPath ? editorGetNodeKey(editor, blockPath) : null;
 

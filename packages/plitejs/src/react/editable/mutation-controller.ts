@@ -912,7 +912,11 @@ export const applyEditableCommand = ({
           return true;
         }
 
-        if (isModelOnlySelection(selection)) {
+        if (SelectionApi.isRecord(selection)) {
+          return true;
+        }
+
+        if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
           editor.update((tx) => {
             tx.selection.set(selection);
             tx.command(editorCommands.deleteSlice, {
@@ -1044,8 +1048,15 @@ export const applyEditableCommand = ({
                 )
               : null;
 
+          if (SelectionApi.isRecord(selection)) {
+            return false;
+          }
+
           return editor.update((tx) => {
-            if (isModelOnlySelection(selection)) {
+            if (
+              SelectionApi.isNode(selection) ||
+              SelectionApi.isGrid(selection)
+            ) {
               tx.selection.set(selection);
             } else if (normalizedMultiRange) {
               tx.selection.set(normalizedMultiRange);
@@ -1397,7 +1408,13 @@ export const applyModelOwnedTextInput = ({
                   historyCompositionId
                 )
               : undefined;
-            if (isModelOnlySelection(selection)) {
+            if (SelectionApi.isRecord(selection)) {
+              return { kind: 'none' };
+            }
+            if (
+              SelectionApi.isNode(selection) ||
+              SelectionApi.isGrid(selection)
+            ) {
               editor.update(
                 mergeHistory ? { tags: ['composition'] } : {},
                 (tx) => {

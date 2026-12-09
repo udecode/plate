@@ -5,14 +5,15 @@ description: "Read active ranges, check node membership, and run semantic select
 
 `editor.read.selection()` returns the active Slate-shaped range. Plate owns the
 complete serializable selection state: text selection, directional exact node
-selection, canonical multi-range text selection, or 2D grid cell selection.
-Plugins cannot add selection kinds.
+selection, canonical multi-range text selection, 2D grid cell selection, or
+rootless record selection. Plugins cannot add selection kinds.
 
 ```typescript
 type EditorSelection =
   | GridCellSelection
   | MultiRangeSelection
   | NodeSelection
+  | RecordSelection
   | TextSelection;
 type Selection<TSelection extends EditorSelection = EditorSelection> =
   | TSelection
@@ -54,7 +55,7 @@ selection-kind test.
 
 #### `editor.read.selection.value() => Selection`
 
-Read the complete serializable selection (`GridCellSelection | MultiRangeSelection | NodeSelection | TextSelection | null`).
+Read the complete serializable selection (`GridCellSelection | MultiRangeSelection | NodeSelection | RecordSelection | TextSelection | null`).
 On a model editor, this returns the active selection in any root, preserving
 named roots and exact structured selection fields. On a root-scoped view editor, it
 returns the selection for that view's root or `null`. Use `state.selection.value()`
@@ -118,13 +119,13 @@ create or move the targets.
 
 #### `SelectionApi.equals(left: Selection, right: Selection) => boolean`
 
-Compare complete text, node, multi-range, or grid selection values.
+Compare complete text, node, multi-range, grid, or record selection values.
 
 #### `SelectionApi.isSelection(value: unknown) => value is EditorSelection`
 
 Strictly check any built-in serializable selection shape (`text`, `node`,
-`multi-range`, or `grid`). This predicate does not verify whether its points or
-paths exist in a document.
+`multi-range`, `grid`, or `record`). This predicate does not verify whether its
+points, paths, or record IDs exist in a document.
 
 #### `SelectionApi.isText(value: unknown) => value is TextSelection`
 
@@ -145,10 +146,15 @@ disjoint ranges in one root with a valid `primaryIndex`).
 Strictly check the built-in 2D grid cell selection shape (`anchorCellPath` and
 `focusCellPath` sharing one grid ancestor path).
 
+#### `SelectionApi.isRecord(value: unknown) => value is RecordSelection`
+
+Strictly check the built-in rootless record selection shape (non-empty sorted
+unique `ids`, `recordSet` name, and member `anchorId` / `focusId`).
+
 #### `SelectionApi.root(selection) => NamedRootKey | undefined`
 
 Read the named root declared by a text, node, multi-range, or grid selection. A
-primary-root selection returns `undefined`.
+primary-root or record selection returns `undefined`.
 
 #### `SelectionApi.text(range: Range, options?) => TextSelection`
 
@@ -164,6 +170,13 @@ direction). Collapses to a `TextSelection` when one canonical range remains.
 
 Create a 2D grid cell selection from `anchorCellPath`, `focusCellPath`, and an
 optional named `root`. Both cell paths must share the same grid ancestor path.
+
+#### `SelectionApi.records(recordSet: RecordSetHandle | string, ids: readonly [string, ...string[]], options?) => RecordSelection`
+
+Create a canonical rootless selection over document-scoped records in one record
+set. IDs are deduplicated and sorted lexicographically; `anchorId` and `focusId`
+default to the first and last input IDs. Live editor validation rejects internal
+and session-scoped record sets and verifies every ID exists in the active view.
 
 #### `SelectionApi.nodes(paths: readonly [Path, ...Path[]], options) => NodeSelection`
 
@@ -226,14 +239,15 @@ if (editor.read.selection.isValid(input)) {
 ```
 
 This check accepts `null`, rejects unknown kinds, and verifies every text point,
-exact node path, disjoint multi-range endpoint, or grid cell path against its
-document root.
+exact node path, disjoint multi-range endpoint, grid cell path, or document
+record ID against the active view.
 
-In Plate React, `node` and `grid` selections are model-only: `selection()` still
-exposes their active representative range while the editor remains focused and
-the native browser selection has no range. A `multi-range` selection projects
-its primary range (`ranges[primaryIndex]`) to the native browser selection while
-keeping all secondary ranges in editor state. See
+In Plate React, `node`, `grid`, and `record` selections are model-only: the
+native browser selection has no range. For `node` and `grid`, `selection()`
+still exposes a representative range; for `record`, `selection()` returns `null`
+and text-editing keystrokes do not overwrite document blocks. A `multi-range`
+selection projects its primary range (`ranges[primaryIndex]`) to the native
+browser selection while keeping all secondary ranges in editor state. See
 [Object elements with editable children](/docs/selection#object-elements-with-editable-children)
 for asset focus, child-content navigation, and deletion.
 

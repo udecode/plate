@@ -36,8 +36,10 @@ import { locateV4StreamPointInIndex } from './change/v4/map-point';
 import { cloneFrozen } from './clone';
 import { getEditorRuntimeRoot } from './editor-runtime';
 import { isFillElementId } from './element-id';
+import { getValueRecords, hasRecord } from './record-store';
 import { mapSelectionBookmarkCore } from './selection-bookmark-map';
 import {
+  filterRecordSelectionIds,
   matchCanonicalNodePath,
   pickNearestSurvivingIndex,
   resolveSurvivingNodeEndpoints,
@@ -107,6 +109,13 @@ export type SelectionBookmark =
       focusCell: SelectionNodeBookmark;
       kind: 'grid';
       root?: NamedRootKey;
+    }>
+  | Readonly<{
+      anchorId: string;
+      focusId: string;
+      ids: readonly [string, ...string[]];
+      kind: 'record';
+      recordSet: string;
     }>;
 
 /** Options for mapping a `SelectionBookmark` through a `DocumentChange`. */
@@ -273,6 +282,10 @@ export const isSelectionBookmark = (
         isValidNodeBookmark(value.anchorCell) &&
         isValidNodeBookmark(value.focusCell)
       );
+    }
+
+    case 'record': {
+      return SelectionApi.isRecord(value);
     }
 
     default: {
@@ -516,6 +529,17 @@ export const createSelectionBookmark = (
       });
     }
 
+    case 'record': {
+      return SelectionApi.records(
+        resolvedSelection.recordSet,
+        resolvedSelection.ids,
+        {
+          anchorId: resolvedSelection.anchorId,
+          focusId: resolvedSelection.focusId,
+        }
+      );
+    }
+
     default: {
       const _exhaustive: never = resolvedSelection;
 
@@ -745,11 +769,8 @@ export const resolveSelectionBookmark = (
   if (!isSelectionBookmark(bookmark)) return null;
 
   const { editor, fallbackRoot, value } = readDocumentTarget(target);
-  const root: RootKey = bookmark.root ?? fallbackRoot;
-  const includeRoot = bookmark.root !== undefined;
-
-  if (!readDocumentRootChildren(value, root)) return null;
-
+  const root: RootKey =
+    bookmark.kind === 'record' ? fallbackRoot : (bookmark.root ?? fallbackRoot);
   const finalize = (
     candidate: EditorSelection | null
   ): EditorSelection | null => {
@@ -769,6 +790,20 @@ export const resolveSelectionBookmark = (
       return null;
     }
   };
+
+  if (bookmark.kind === 'record') {
+    const store = getValueRecords(value);
+
+    return finalize(
+      filterRecordSelectionIds(bookmark, (id) =>
+        hasRecord(store, bookmark.recordSet, id)
+      )
+    );
+  }
+
+  const includeRoot = bookmark.root !== undefined;
+
+  if (!readDocumentRootChildren(value, root)) return null;
 
   switch (bookmark.kind) {
     case 'text': {

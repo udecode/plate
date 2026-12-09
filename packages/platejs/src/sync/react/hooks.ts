@@ -9,6 +9,8 @@ import {
   useSyncRemoteFollowerIds as useRuntimeSyncRemoteFollowerIds,
   useSyncRemotePointer as useRuntimeSyncRemotePointer,
   useSyncRemotePointerIds as useRuntimeSyncRemotePointerIds,
+  useSyncRemoteRecordSelection as useRuntimeSyncRemoteRecordSelection,
+  useSyncRemoteRecordSelectionIds as useRuntimeSyncRemoteRecordSelectionIds,
   useSyncRemoteReservation as useRuntimeSyncRemoteReservation,
   useSyncRemoteReservationIds as useRuntimeSyncRemoteReservationIds,
   useSyncRemoteSpotlightIds as useRuntimeSyncRemoteSpotlightIds,
@@ -30,6 +32,7 @@ import type {
   SyncKeptItem,
   SyncRemoteCursor,
   SyncRemotePointer,
+  SyncRemoteRecordSelection,
   SyncRemoteReservation,
   SyncRemoteViewport,
   SyncStatus,
@@ -258,4 +261,29 @@ export function useSyncRemoteReservation(
   const resolved = useResolvedSyncEditor(editor);
 
   return useRuntimeSyncRemoteReservation(peer, resolved);
+}
+
+/**
+ * Subscribes to the sorted list of remote peer IDs holding an active
+ * document-record selection.
+ */
+export function useSyncRemoteRecordSelectionIds(
+  editor?: AnyEditor | null
+): readonly string[] {
+  const resolved = useResolvedSyncEditor(editor);
+
+  return useRuntimeSyncRemoteRecordSelectionIds(resolved);
+}
+
+/**
+ * Subscribes to one remote peer's active document-record selection, projecting
+ * through any client-side `#4` lens on `editor`.
+ */
+export function useSyncRemoteRecordSelection(
+  peer: string,
+  editor?: AnyEditor | null
+): SyncRemoteRecordSelection | null {
+  const resolved = useResolvedSyncEditor(editor);
+
+  return useRuntimeSyncRemoteRecordSelection(peer, resolved);
 }

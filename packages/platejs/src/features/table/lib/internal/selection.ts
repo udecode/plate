@@ -263,7 +263,10 @@ export const readTableSelection = (
   };
   const requested = at ?? currentSelection;
 
-  if (SelectionApi.isMultiRange(requested)) {
+  if (
+    SelectionApi.isMultiRange(requested) ||
+    SelectionApi.isRecord(requested)
+  ) {
     return publish(null);
   }
 

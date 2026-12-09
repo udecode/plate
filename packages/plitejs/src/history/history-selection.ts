@@ -73,6 +73,13 @@ export const cloneSelection = (
       });
     }
 
+    case 'record': {
+      return SelectionApi.records(selection.recordSet, selection.ids, {
+        anchorId: selection.anchorId,
+        focusId: selection.focusId,
+      });
+    }
+
     case 'text': {
       return {
         ...selection,
@@ -134,6 +141,19 @@ export const shouldRestoreHistoricSelection = <V extends Value>(
   batch: Batch<V>,
   target: 'after' | 'before'
 ) => {
+  const targetSelection =
+    target === 'before' ? batch.selectionBefore : batch.selectionAfter;
+  const otherSelection =
+    target === 'before' ? batch.selectionAfter : batch.selectionBefore;
+
+  if (
+    (SelectionApi.isRecord(targetSelection) ||
+      SelectionApi.isRecord(otherSelection)) &&
+    getBatchRoots(batch).size === 0
+  ) {
+    return (getHistoricSelectionRoot(batch, target) ?? MAIN_ROOT_KEY) === root;
+  }
+
   if (batch.change.empty) {
     return (
       batch.effects.length === 0 &&

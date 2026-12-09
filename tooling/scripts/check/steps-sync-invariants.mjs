@@ -69,6 +69,31 @@ export const steps = [
     key: [],
   },
   {
+    name: 'spatial-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:spatial-invariants',
+    light: 'pnpm check:spatial-invariants --light',
+    invariant:
+      'Persistent pure-TS R-tree differential oracle parity and snapshot immutability, #2 defineSpatialIndex O(delta) work counts with early cutoff and #4 lens confinement, typed CRDT defineBindingSet/createBindingPlugin O(degree) batch-delete vs isolate hooks, dangling-edge exclusion, and atomic cycle rollback, zoom-aware 2-band snapping and outline projection, orthogonal visibility-grid A* router clearance, #2 defineConnectorRouteIndex corridor cutoff and 500-obstacle kill gate, and rootless #23 RecordSelection + #19 presence lens/byte-cap confinement hold.',
+    fix: 'Fix packages/plitejs/src/spatial/, packages/plitejs/src/core/{index-definition,index-engine,selection-*,lens-*,transaction-runner}.ts, or packages/plitejs/src/sync/{wire/presence,client/*,server/server}.ts; debug with pnpm check:spatial-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/spatial-invariants.ts',
+      'packages/plitejs/src/spatial/',
+      'packages/platejs/src/spatial/',
+      'packages/plitejs/src/interfaces/selection.ts',
+      'packages/plitejs/src/core/selection-protocol.ts',
+      'packages/plitejs/src/core/selection-bookmark.ts',
+      'packages/plitejs/src/core/selection-bookmark-map.ts',
+      'packages/plitejs/src/core/index-definition.ts',
+      'packages/plitejs/src/core/index-engine.ts',
+      'packages/plitejs/src/sync/wire/presence.ts',
+      'packages/plitejs/src/sync/server/server.ts',
+      'packages/plitejs/src/sync/client/client.ts'
+    ),
+    key: [],
+  },
+  {
     name: 'spatial-pointer-agent-scale-invariants',
     cores: 2,
     private: true,

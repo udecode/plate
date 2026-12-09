@@ -131,7 +131,7 @@ export const publicReactOnlyEntrypoints = Object.freeze([
 ]);
 
 const standardReactDependencies = {
-  board: ['dom', 'static'],
+  board: ['dom', 'spatial', 'static'],
   database: ['authored'],
   dnd: ['dom', 'table'],
   'format-painter': ['standard/basic-styles'],
@@ -427,6 +427,7 @@ export const entrypointDags = {
         directory('diagnostics', [], ['plitejs/diagnostics'])
       ),
       search: headless(directory('search', [], ['plitejs/search'])),
+      spatial: headless(directory('spatial', [], ['plitejs/spatial'])),
       timeline: headless(directory('timeline', [], ['plitejs/timeline'])),
       worker: headless(directory('worker', [], ['plitejs/worker'])),
       html: client(
@@ -625,6 +626,7 @@ export const entrypointDags = {
         'hyperscript',
         'interchange',
         'search',
+        'spatial',
         'timeline',
         'worker',
       ],
@@ -798,6 +800,7 @@ export const entrypointDags = {
       ),
       interchange: headless(directory('interchange', ['root'])),
       search: headless(directory('search', ['root'])),
+      spatial: headless(directory('spatial', ['root'])),
       timeline: headless(directory('timeline', ['root'])),
       worker: headless(directory('worker', ['root', 'sync-wire'])),
       workspace: headless(
@@ -843,6 +846,7 @@ export const entrypointDags = {
       react: ['react'],
       'react-virtualized': ['react/virtualized', 'react-virtualized-core'],
       search: ['search'],
+      spatial: ['spatial'],
       sync: [
         'sync-wire',
         'sync',

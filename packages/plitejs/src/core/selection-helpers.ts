@@ -2,6 +2,7 @@ import { type Path, PathApi } from '../interfaces/path';
 import { type Point, PointApi } from '../interfaces/point';
 import {
   type EditorSelection,
+  type RecordSelection,
   SelectionApi,
   type TextSelection,
 } from '../interfaces/selection';
@@ -77,6 +78,10 @@ export const normalizeSelectionRoot = <T extends EditorSelection>(
       }) as T;
     }
 
+    case 'record': {
+      return selection;
+    }
+
     case 'text': {
       const anchor = normalizePointRoot(selection.anchor, namedRoot);
       const focus = normalizePointRoot(selection.focus, namedRoot);
@@ -140,6 +145,45 @@ export const withMappedTextSelection = (
     anchor: frozenAnchor,
     focus: frozenFocus,
   });
+};
+
+/**
+ * Filters a `RecordSelection` to IDs matching `keep`. Endpoints are chosen
+ * strictly from the surviving visible IDs (falling back to the first surviving
+ * ID when `anchorId` or `focusId` is excluded) so hidden IDs never perturb
+ * visible selection endpoints.
+ */
+export const filterRecordSelectionIds = (
+  selection: RecordSelection,
+  keep: (id: string) => boolean
+): RecordSelection | null => {
+  const surviving: string[] = [];
+
+  for (const id of selection.ids) {
+    if (keep(id)) {
+      surviving.push(id);
+    }
+  }
+
+  const first = surviving[0];
+
+  if (!first) return null;
+  if (surviving.length === selection.ids.length) {
+    return selection;
+  }
+
+  const anchorId = surviving.includes(selection.anchorId)
+    ? selection.anchorId
+    : first;
+  const focusId = surviving.includes(selection.focusId)
+    ? selection.focusId
+    : first;
+
+  return SelectionApi.records(
+    selection.recordSet,
+    [first, ...surviving.slice(1)],
+    { anchorId, focusId }
+  );
 };
 
 /**

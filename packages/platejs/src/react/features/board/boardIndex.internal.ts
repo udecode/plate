@@ -1,5 +1,3 @@
-import RBush, { type BBox } from 'rbush';
-
 import { type Element, ElementApi, type NodeKey } from '../../../core';
 import type {
   BoardFrameEntry,
@@ -43,6 +41,12 @@ import {
 } from '../../../features/board/lib/boardStroke.internal';
 import type { BoardTypes } from '../../../features/board/lib/boardTypes.internal';
 import { lineSide, segmentGap } from '../../../internal/penStroke.internal';
+import {
+  type AABB,
+  aabbFromRect,
+  createSpatialTree,
+  type SpatialEntry,
+} from '../../../spatial';
 import { INK_SLOP_PX, onInk } from './boardInk.internal';
 
 export type BoardBox = BoardPlace & BoardSize;
@@ -80,7 +84,45 @@ type ArrowEnds = Readonly<{ end: BoardArrowEnd; start: BoardArrowEnd }>;
 type ArrowRecord = ArrowEnds &
   Readonly<{ bound: readonly string[]; drawn: BoardArrowPath }>;
 
-type CullBox = BBox & { key: NodeKey };
+type BoardIndexTreeEvent = Readonly<{
+  count?: number;
+  key?: NodeKey;
+  op: 'insert' | 'load' | 'remove' | 'search' | 'update';
+  syncId?: number;
+}>;
+
+type BoardIndexTreeObserver = (event: BoardIndexTreeEvent) => void;
+
+const BOARD_INDEX_TREE_OBSERVERS = Symbol.for(
+  'platejs.boardIndexTreeObservers'
+);
+let nextTreeSyncId = 1;
+
+const allocateSyncId = (): number => {
+  const id = nextTreeSyncId;
+
+  nextTreeSyncId += 1;
+
+  return id;
+};
+
+const getTreeObservers = (): Set<BoardIndexTreeObserver> | undefined =>
+  (globalThis as Record<symbol, Set<BoardIndexTreeObserver> | undefined>)[
+    BOARD_INDEX_TREE_OBSERVERS
+  ];
+
+const hasTreeObservers = (): boolean => {
+  const observers = getTreeObservers();
+
+  return observers !== undefined && observers.size > 0;
+};
+
+const emitTreeEvent = (event: BoardIndexTreeEvent): void => {
+  const observers = getTreeObservers();
+
+  if (!observers || observers.size === 0) return;
+  for (const observer of observers) observer(event);
+};
 
 const FRAME_EDGE_PX = 8;
 
@@ -123,14 +165,6 @@ const memberTarget = (
     place: entry.place,
     size,
   });
-
-const cullBoxOf = ({ box, key }: BoardShapeLayout): CullBox => ({
-  key,
-  maxX: box.x + box.width,
-  maxY: box.y + box.height,
-  minX: box.x,
-  minY: box.y,
-});
 
 const drawArrow = (
   ends: ArrowEnds,
@@ -352,7 +386,7 @@ export const createBoardIndex = ({
   previewCleared: (ids: readonly string[]) => void;
   types: BoardTypes;
 }>) => {
-  const tree = new RBush<CullBox>();
+  const tree = createSpatialTree<NodeKey>();
   let children: readonly unknown[] | null = null;
   let entries: readonly BoardMemberEntry[] = [];
   let layouts = new Map<NodeKey, BoardShapeLayout>();
@@ -378,7 +412,6 @@ export const createBoardIndex = ({
   const measuredStamps = new Map<string, BoardNoteHeightStamp>();
   const stamps = new Map<string, BoardNoteHeightStamp>();
   let shapeEntries = new Map<string, BoardFrameEntry | BoardShapeEntry>();
-  let cull = new Map<NodeKey, CullBox>();
   let version = 0;
 
   const stampOf = (
@@ -438,14 +471,135 @@ export const createBoardIndex = ({
 
   const relayout = (layout: BoardShapeLayout, box: BoardBox) => {
     const next = { ...layout, box };
-    const previous = cull.get(layout.key);
-    const item = cullBoxOf(next);
+    const bounds = aabbFromRect(box);
 
     layouts.set(layout.key, next);
     byId.set(layout.id, next);
-    if (previous) tree.remove(previous);
-    tree.insert(item);
-    cull.set(layout.key, item);
+    if (tree.update(layout.key, bounds) && hasTreeObservers()) {
+      emitTreeEvent({ count: 1, key: layout.key, op: 'update' });
+    }
+  };
+
+  const syncTree = (
+    previousLayouts: ReadonlyMap<NodeKey, BoardShapeLayout>,
+    nextLayouts: ReadonlyMap<NodeKey, BoardShapeLayout>
+  ) => {
+    const prevSize = tree.size;
+
+    if (nextLayouts.size === 0) {
+      if (prevSize === 0) return;
+      tree.clear();
+      if (hasTreeObservers()) {
+        emitTreeEvent({ count: 0, op: 'load', syncId: allocateSyncId() });
+      }
+
+      return;
+    }
+
+    const loadAll = () => {
+      const spatialEntries: Array<SpatialEntry<NodeKey>> = [];
+
+      for (const layout of nextLayouts.values()) {
+        spatialEntries.push({
+          bounds: aabbFromRect(layout.box),
+          id: layout.key,
+        });
+      }
+      tree.load(spatialEntries);
+      if (hasTreeObservers()) {
+        emitTreeEvent({
+          count: spatialEntries.length,
+          op: 'load',
+          syncId: allocateSyncId(),
+        });
+      }
+    };
+
+    if (prevSize === 0) {
+      loadAll();
+
+      return;
+    }
+
+    const removedKeys: NodeKey[] = [];
+    const updatedEntries: Array<SpatialEntry<NodeKey>> = [];
+    const insertedEntries: Array<SpatialEntry<NodeKey>> = [];
+
+    for (const key of previousLayouts.keys()) {
+      if (!nextLayouts.has(key)) removedKeys.push(key);
+    }
+    for (const layout of nextLayouts.values()) {
+      const prev = previousLayouts.get(layout.key);
+
+      if (!prev) {
+        insertedEntries.push({
+          bounds: aabbFromRect(layout.box),
+          id: layout.key,
+        });
+      } else if (!sameBox(prev.box, layout.box)) {
+        updatedEntries.push({
+          bounds: aabbFromRect(layout.box),
+          id: layout.key,
+        });
+      }
+    }
+
+    const changedCount =
+      removedKeys.length + updatedEntries.length + insertedEntries.length;
+
+    if (changedCount === 0) return;
+
+    const total = Math.max(prevSize, nextLayouts.size);
+
+    if (changedCount > total / 4) {
+      loadAll();
+
+      return;
+    }
+
+    const appliedRemoved: NodeKey[] = [];
+    const appliedUpdated: NodeKey[] = [];
+    const appliedInserted: NodeKey[] = [];
+
+    for (const key of removedKeys) {
+      if (tree.remove(key)) appliedRemoved.push(key);
+    }
+    for (const entry of updatedEntries) {
+      if (tree.update(entry.id, entry.bounds)) appliedUpdated.push(entry.id);
+    }
+    for (const entry of insertedEntries) {
+      tree.insert(entry.id, entry.bounds);
+      appliedInserted.push(entry.id);
+    }
+
+    if (
+      hasTreeObservers() &&
+      (appliedRemoved.length > 0 ||
+        appliedUpdated.length > 0 ||
+        appliedInserted.length > 0)
+    ) {
+      const syncId = allocateSyncId();
+
+      for (const key of appliedRemoved) {
+        emitTreeEvent({ count: 1, key, op: 'remove', syncId });
+      }
+      for (const key of appliedUpdated) {
+        emitTreeEvent({ count: 1, key, op: 'update', syncId });
+      }
+      for (const key of appliedInserted) {
+        emitTreeEvent({ count: 1, key, op: 'insert', syncId });
+      }
+    }
+  };
+
+  const searchTree = (bounds: AABB): readonly NodeKey[] => {
+    const keys = tree.queryViewport(bounds);
+
+    if (hasTreeObservers()) {
+      emitTreeEvent({ count: keys.length, op: 'search' });
+    }
+
+    return keys;
   };
 
   const isStroke = (entry: BoardMemberEntry) =>
@@ -725,17 +879,15 @@ export const createBoardIndex = ({
             }
       );
     }
+    const previousLayouts = layouts;
+
     layouts = nextLayouts;
     membersOf = nextMembers;
     placements = nextPlacements;
     byId = new Map(
       [...nextLayouts.values()].map((layout) => [layout.id, layout])
     );
-
-    const items = [...nextLayouts.values()].map(cullBoxOf);
-
-    cull = new Map(items.map((item) => [item.key, item]));
-    tree.clear().load(items);
+    syncTree(previousLayouts, nextLayouts);
   };
 
   const notifyArrows = (keys: Iterable<NodeKey>) => {
@@ -1030,7 +1182,13 @@ export const createBoardIndex = ({
     },
     resolveArrow: (ends: ArrowEnds) =>
       resolveBoardArrow(ends, (id) => targets.get(id)),
-    search: (box: BBox) => tree.search(box),
+    search: (box: AABB) =>
+      searchTree(box).map((key) => {
+        const layout = layouts.get(key);
+        const bounds = layout ? aabbFromRect(layout.box) : box;
+
+        return { ...bounds, key };
+      }),
     /**
      * The ids of the members the segment from board point `from` to `to`
      * passes over, or within `INK_SLOP_PX` screen pixels of at `zoom`: a
@@ -1044,7 +1202,7 @@ export const createBoardIndex = ({
       const reach = INK_SLOP_PX / zoom + BOARD_STROKE_REACH;
       const ids: string[] = [];
 
-      for (const { key } of tree.search({
+      for (const key of searchTree({
         maxX: Math.max(from.x, to.x) + reach,
         maxY: Math.max(from.y, to.y) + reach,
         minX: Math.min(from.x, to.x) - reach,
@@ -1066,7 +1224,7 @@ export const createBoardIndex = ({
       const slop = INK_SLOP_PX / zoom;
       let top: BoardShapeLayout | undefined;
 
-      for (const { key } of tree.search({
+      for (const key of searchTree({
         maxX: at.x + slop,
         maxY: at.y + slop,
         minX: at.x - slop,
@@ -1105,12 +1263,7 @@ export const createBoardIndex = ({
     snapTargets: (area: BoardBox, except: ReadonlySet<string>) => {
       const boxes: BoardBox[] = [];
 
-      for (const { key } of tree.search({
-        maxX: area.x + area.width,
-        maxY: area.y + area.height,
-        minX: area.x,
-        minY: area.y,
-      })) {
+      for (const key of searchTree(aabbFromRect(area))) {
         const layout = layouts.get(key);
 
         if (

@@ -7,7 +7,7 @@ import {
   useEditor,
   useEditorSelector,
 } from 'platejs/react';
-import RBush, { type BBox } from 'rbush';
+import { aabbFromRect, createSpatialTree } from 'platejs/spatial';
 import * as React from 'react';
 
 import type { BoardPlant, RenderArm } from './browser-cohorts';
@@ -192,8 +192,6 @@ declare global {
 
 /** React's flag on a fiber whose component rendered and changed this commit. */
 const PERFORMED_WORK = 1;
-
-type CullBox = BBox & { index: number };
 
 const union = (left: readonly number[], right: readonly number[]) =>
   [...new Set([...left, ...right])].sort((one, other) => one - other);
@@ -680,7 +678,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
     view: BoardView
   ) => {
     const rootView = createEditorView(editor, { root: view.root });
-    const tree = new RBush<CullBox>();
+    const tree = createSpatialTree<number>();
     let children: readonly ShapeFields[] | null = null;
     let geometry: ReadonlyArray<readonly unknown[]> = [];
     let boxes: readonly ShapeBox[] = [];
@@ -700,7 +698,7 @@ export const createBoardRenderer = (config: RendererConfig) => {
         minX: camera.x,
         minY: camera.y,
       };
-      const hits = new Set(tree.search(seen).map((box) => box.index));
+      const hits = new Set(tree.queryViewport(seen));
 
       if (plant === 'cull-endpoints') {
         const sees = (point: BoardPoint) =>
@@ -799,13 +797,10 @@ export const createBoardRenderer = (config: RendererConfig) => {
           else framed.set(id, [index]);
         }
       });
-      tree.clear().load(
+      tree.load(
         boxes.map((box, index) => ({
-          index,
-          maxX: box.x + box.width,
-          maxY: box.y + box.height,
-          minX: box.x,
-          minY: box.y,
+          bounds: aabbFromRect(box),
+          id: index,
         }))
       );
 

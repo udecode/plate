@@ -55,6 +55,10 @@ const getSelectionPathKey = (
         .join(';')}`;
     }
 
+    case 'record': {
+      return `${prefix}:rec:${selection.recordSet}:${selection.anchorId}:${selection.focusId}:${selection.ids.join(',')}`;
+    }
+
     case 'text': {
       return `${prefix}:${selection.anchor.path.join('.')}:${selection.focus.path.join('.')}`;
     }
@@ -195,6 +199,9 @@ export const useSelectionPaths = (enabled: boolean) => {
             range.anchor.path,
             range.focus.path,
           ]);
+        }
+        case 'record': {
+          return [] as const;
         }
         case 'text': {
           return [selection.anchor.path, selection.focus.path] as const;

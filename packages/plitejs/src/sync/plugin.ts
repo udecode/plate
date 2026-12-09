@@ -46,10 +46,15 @@ import {
   type SyncKeptItem,
   SyncOpenCancelledError,
 } from './client/client';
+import {
+  projectRemoteRecordSelection,
+  projectRemoteRecordSelections,
+} from './client/lens-presence';
 import type { OutboxStore } from './client/outbox';
 import type {
   SyncRemoteCursor,
   SyncRemotePointer,
+  SyncRemoteRecordSelection,
   SyncRemoteReservation,
   SyncRemoteViewport,
 } from './client/presence';
@@ -198,6 +203,10 @@ export type SyncApi = Readonly<{
   remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
   /** Returns all active remote spatial pointers (or only those on `surface` when provided). */
   remotePointers: (surface?: string) => readonly SyncRemotePointer[];
+  /** Returns the active document-record selection for `peer`, or `null` if absent. */
+  remoteRecordSelection: (peer: string) => SyncRemoteRecordSelection | null;
+  /** Returns all active document-record selections in the room. */
+  remoteRecordSelections: () => readonly SyncRemoteRecordSelection[];
   /** Returns the active server-verified soft reservation for `peer`, or `null` if absent. */
   remoteReservation: (peer: string) => SyncRemoteReservation | null;
   /** Returns all active server-verified soft reservations in the room. */
@@ -283,6 +292,9 @@ export type SyncController = Readonly<{
   remotePointer: (peer: string, surface?: string) => SyncRemotePointer | null;
   remotePointerIds: (surface?: string) => readonly string[];
   remotePointers: (surface?: string) => readonly SyncRemotePointer[];
+  remoteRecordSelection: (peer: string) => SyncRemoteRecordSelection | null;
+  remoteRecordSelectionIds: () => readonly string[];
+  remoteRecordSelections: () => readonly SyncRemoteRecordSelection[];
   remoteReservation: (peer: string) => SyncRemoteReservation | null;
   remoteReservationIds: () => readonly string[];
   remoteReservations: () => readonly SyncRemoteReservation[];
@@ -325,6 +337,12 @@ export type SyncController = Readonly<{
     listener: () => void,
     surface?: string
   ) => () => void;
+  subscribeRemoteRecordSelection: (
+    peer: string,
+    listener: () => void
+  ) => () => void;
+  subscribeRemoteRecordSelectionIds: (listener: () => void) => () => void;
+  subscribeRemoteRecordSelections: (listener: () => void) => () => void;
   subscribeRemoteReservation: (
     peer: string,
     listener: () => void
@@ -366,6 +384,8 @@ const EMPTY_CURSORS: readonly SyncRemoteCursor[] = Object.freeze([]);
 const EMPTY_POINTERS: readonly SyncRemotePointer[] = Object.freeze([]);
 const EMPTY_VIEWPORTS: readonly SyncRemoteViewport[] = Object.freeze([]);
 const EMPTY_RESERVATIONS: readonly SyncRemoteReservation[] = Object.freeze([]);
+const EMPTY_RECORD_SELECTIONS: readonly SyncRemoteRecordSelection[] =
+  Object.freeze([]);
 const EMPTY_IDS: readonly string[] = Object.freeze([]);
 
 /** @internal */
@@ -449,6 +469,16 @@ export const createViewSyncApi = (
     remotePointer: (peer, surface) =>
       getController().remotePointer(peer, surface),
     remotePointers: (surface) => getController().remotePointers(surface),
+    remoteRecordSelection: (peer) =>
+      projectRemoteRecordSelection(
+        editor,
+        getController().remoteRecordSelection(peer)
+      ),
+    remoteRecordSelections: () =>
+      projectRemoteRecordSelections(
+        editor,
+        getController().remoteRecordSelections()
+      ),
     remoteReservation: (peer) => getController().remoteReservation(peer),
     remoteReservations: () => getController().remoteReservations(),
     remoteSpotlightIds: (surface) =>
@@ -606,6 +636,9 @@ export const sync = (options: SyncPluginOptions) => {
           remotePointer: () => null,
           remotePointerIds: () => EMPTY_IDS,
           remotePointers: () => EMPTY_POINTERS,
+          remoteRecordSelection: () => null,
+          remoteRecordSelectionIds: () => EMPTY_IDS,
+          remoteRecordSelections: () => EMPTY_RECORD_SELECTIONS,
           remoteReservation: () => null,
           remoteReservationIds: () => EMPTY_IDS,
           remoteReservations: () => EMPTY_RESERVATIONS,
@@ -629,6 +662,9 @@ export const sync = (options: SyncPluginOptions) => {
           subscribeRemotePointer: () => () => {},
           subscribeRemotePointerIds: noopUnsubscribe,
           subscribeRemotePointers: noopUnsubscribe,
+          subscribeRemoteRecordSelection: () => () => {},
+          subscribeRemoteRecordSelectionIds: noopUnsubscribe,
+          subscribeRemoteRecordSelections: noopUnsubscribe,
           subscribeRemoteReservation: () => () => {},
           subscribeRemoteReservationIds: noopUnsubscribe,
           subscribeRemoteReservations: noopUnsubscribe,
@@ -714,6 +750,12 @@ export const sync = (options: SyncPluginOptions) => {
       const reservationListeners = new Set<() => void>();
       const reservationIdListeners = new Set<() => void>();
       const perPeerReservationListeners = new Map<string, Set<() => void>>();
+      const recordSelectionListeners = new Set<() => void>();
+      const recordSelectionIdListeners = new Set<() => void>();
+      const perPeerRecordSelectionListeners = new Map<
+        string,
+        Set<() => void>
+      >();
       const preOpenSyncWaiters = new Set<
         Readonly<{ reject: (error: Error) => void; resolve: () => void }>
       >();
@@ -724,6 +766,8 @@ export const sync = (options: SyncPluginOptions) => {
       let stopCursorIdsSub: (() => void) | null = null;
       let stopReservationsSub: (() => void) | null = null;
       let stopReservationIdsSub: (() => void) | null = null;
+      let stopRecordSelectionsSub: (() => void) | null = null;
+      let stopRecordSelectionIdsSub: (() => void) | null = null;
       const stopPerPeerSubs = new Map<string, () => void>();
       const stopPerPeerSelectionSubs = new Map<string, () => void>();
       const stopPointerSubs = new Map<string | undefined, () => void>();
@@ -741,6 +785,7 @@ export const sync = (options: SyncPluginOptions) => {
       const stopSpotlightIdSubs = new Map<string | undefined, () => void>();
       const stopFollowerIdSubs = new Map<string, () => void>();
       const stopPerPeerReservationSubs = new Map<string, () => void>();
+      const stopPerPeerRecordSelectionSubs = new Map<string, () => void>();
 
       const notify = (set: ReadonlySet<() => void>) => {
         notifyObservers(editor, set, 'snapshot-listener', (listener) => {
@@ -976,6 +1021,17 @@ export const sync = (options: SyncPluginOptions) => {
         stopPerPeerReservationSubs.set(peer, stop);
       };
 
+      const attachPeerRecordSelectionSub = (peer: string) => {
+        if (!client || stopPerPeerRecordSelectionSubs.has(peer)) return;
+        const stop = client.subscribeRemoteRecordSelection(peer, () => {
+          const set = perPeerRecordSelectionListeners.get(peer);
+
+          if (set) notify(set);
+        });
+
+        stopPerPeerRecordSelectionSubs.set(peer, stop);
+      };
+
       const controller: SyncController = {
         decide: (id, action, view) => {
           assertCanMutateSync(view, 'sync.decide');
@@ -1018,6 +1074,12 @@ export const sync = (options: SyncPluginOptions) => {
           client?.remotePointerIds(surface) ?? EMPTY_IDS,
         remotePointers: (surface) =>
           client?.remotePointers(surface) ?? EMPTY_POINTERS,
+        remoteRecordSelection: (peer) =>
+          client?.remoteRecordSelection(peer) ?? null,
+        remoteRecordSelectionIds: () =>
+          client?.remoteRecordSelectionIds() ?? EMPTY_IDS,
+        remoteRecordSelections: () =>
+          client?.remoteRecordSelections() ?? EMPTY_RECORD_SELECTIONS,
         remoteReservation: (peer) => client?.remoteReservation(peer) ?? null,
         remoteReservationIds: () => client?.remoteReservationIds() ?? EMPTY_IDS,
         remoteReservations: () =>
@@ -1310,6 +1372,43 @@ export const sync = (options: SyncPluginOptions) => {
                 stopPerPeerSelectionSubs.delete(peer);
               }
             }
+          };
+        },
+        subscribeRemoteRecordSelection: (peer, listener) => {
+          let set = perPeerRecordSelectionListeners.get(peer);
+
+          if (!set) {
+            set = new Set();
+            perPeerRecordSelectionListeners.set(peer, set);
+          }
+          set.add(listener);
+          attachPeerRecordSelectionSub(peer);
+
+          return () => {
+            set?.delete(listener);
+            if (set?.size === 0) {
+              perPeerRecordSelectionListeners.delete(peer);
+              const stop = stopPerPeerRecordSelectionSubs.get(peer);
+
+              if (stop) {
+                stop();
+                stopPerPeerRecordSelectionSubs.delete(peer);
+              }
+            }
+          };
+        },
+        subscribeRemoteRecordSelectionIds: (listener) => {
+          recordSelectionIdListeners.add(listener);
+
+          return () => {
+            recordSelectionIdListeners.delete(listener);
+          };
+        },
+        subscribeRemoteRecordSelections: (listener) => {
+          recordSelectionListeners.add(listener);
+
+          return () => {
+            recordSelectionListeners.delete(listener);
           };
         },
         subscribeRemoteReservation: (peer, listener) => {
@@ -1711,6 +1810,14 @@ export const sync = (options: SyncPluginOptions) => {
                 openedClient.subscribeRemoteReservationIds(() => {
                   notify(reservationIdListeners);
                 });
+              stopRecordSelectionsSub =
+                openedClient.subscribeRemoteRecordSelections(() => {
+                  notify(recordSelectionListeners);
+                });
+              stopRecordSelectionIdsSub =
+                openedClient.subscribeRemoteRecordSelectionIds(() => {
+                  notify(recordSelectionIdListeners);
+                });
               for (const peer of perPeerListeners.keys()) {
                 attachPeerSub(peer);
               }
@@ -1748,6 +1855,9 @@ export const sync = (options: SyncPluginOptions) => {
               for (const peer of perPeerReservationListeners.keys()) {
                 attachPeerReservationSub(peer);
               }
+              for (const peer of perPeerRecordSelectionListeners.keys()) {
+                attachPeerRecordSelectionSub(peer);
+              }
 
               if (desiredOnline !== null) {
                 openedClient.setOnline(desiredOnline);
@@ -1784,6 +1894,8 @@ export const sync = (options: SyncPluginOptions) => {
               notify(cursorIdListeners);
               notify(reservationListeners);
               notify(reservationIdListeners);
+              notify(recordSelectionListeners);
+              notify(recordSelectionIdListeners);
               for (const set of perPeerListeners.values()) notify(set);
               for (const set of perPeerSelectionListeners.values()) notify(set);
               for (const set of pointerListeners.values()) notify(set);
@@ -1799,6 +1911,9 @@ export const sync = (options: SyncPluginOptions) => {
               for (const set of spotlightIdListeners.values()) notify(set);
               for (const set of followerIdListeners.values()) notify(set);
               for (const set of perPeerReservationListeners.values()) {
+                notify(set);
+              }
+              for (const set of perPeerRecordSelectionListeners.values()) {
                 notify(set);
               }
             })
@@ -1848,6 +1963,10 @@ export const sync = (options: SyncPluginOptions) => {
           stopReservationsSub = null;
           stopReservationIdsSub?.();
           stopReservationIdsSub = null;
+          stopRecordSelectionsSub?.();
+          stopRecordSelectionsSub = null;
+          stopRecordSelectionIdsSub?.();
+          stopRecordSelectionIdsSub = null;
           notifyObservers(
             editor,
             new Set([
@@ -1866,6 +1985,7 @@ export const sync = (options: SyncPluginOptions) => {
               ...stopSpotlightIdSubs.values(),
               ...stopFollowerIdSubs.values(),
               ...stopPerPeerReservationSubs.values(),
+              ...stopPerPeerRecordSelectionSubs.values(),
             ]),
             'snapshot-listener',
             (stop) => {
@@ -1883,6 +2003,7 @@ export const sync = (options: SyncPluginOptions) => {
           stopSpotlightIdSubs.clear();
           stopFollowerIdSubs.clear();
           stopPerPeerReservationSubs.clear();
+          stopPerPeerRecordSelectionSubs.clear();
           if (client) {
             if (!injected) {
               rememberReopenWriter(options.room, actor, client.state().writer);
@@ -1900,6 +2021,8 @@ export const sync = (options: SyncPluginOptions) => {
           notify(cursorIdListeners);
           notify(reservationListeners);
           notify(reservationIdListeners);
+          notify(recordSelectionListeners);
+          notify(recordSelectionIdListeners);
           for (const set of perPeerListeners.values()) notify(set);
           for (const set of perPeerSelectionListeners.values()) notify(set);
           for (const set of pointerListeners.values()) notify(set);

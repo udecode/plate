@@ -9,6 +9,7 @@ import { PathApi } from './path';
 import type { Point } from './point';
 import { PointApi } from './point';
 import type { Range } from './range';
+import type { RecordSetHandle } from './schema';
 
 export type SelectionAssociation = 'backward' | 'forward';
 
@@ -93,18 +94,108 @@ export type ResolvedGridSelection = Readonly<{
   root?: NamedRootKey;
 }>;
 
+/**
+ * Generic selection over one document-scoped `#1` CRDT record set.
+ * `ids` is a non-empty frozen tuple of unique IDs sorted in UTF-16 code-unit
+ * order; `anchorId` and `focusId` are exact members of `ids`.
+ */
+export type RecordSelection = Readonly<{
+  anchorId: string;
+  focusId: string;
+  ids: readonly [string, ...string[]];
+  kind: 'record';
+  recordSet: string;
+}>;
+
 export type EditorSelection =
   | GridCellSelection
   | MultiRangeSelection
   | NodeSelection
+  | RecordSelection
   | TextSelection;
 
 export type Selection<
   TSelection extends EditorSelection = EditorSelection,
 > = TSelection | null;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const INTERNAL_RECORD_SETS = new Set(['record-meta', 'shared-state']);
+
+const compareRecordIds = (left: string, right: string) =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+const isValidRecordSetName = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length > 0 &&
+  !INTERNAL_RECORD_SETS.has(value);
+
+const isCanonicalRecordIds = (
+  value: unknown
+): value is readonly [string, ...string[]] => {
+  if (!Array.isArray(value) || value.length === 0) return false;
+
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value)) return false;
+    const id = value[index];
+
+    if (typeof id !== 'string' || id.length === 0) return false;
+    if (index > 0 && compareRecordIds(value[index - 1], id) >= 0) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const canonicalizeRecordIds = (
+  ids: readonly [string, ...string[]]
+): readonly [string, ...string[]] => {
+  if (!Array.isArray(ids) || ids.length === 0) {
+    throw new Error('A record selection requires at least one record id.');
+  }
+
+  const copied: string[] = [];
+
+  for (let index = 0; index < ids.length; index += 1) {
+    if (!(index in ids)) {
+      throw new Error('Record selection ids must be non-empty strings.');
+    }
+    const id = ids[index];
+
+    if (typeof id !== 'string' || id.length === 0) {
+      throw new Error('Record selection ids must be non-empty strings.');
+    }
+
+    copied.push(id);
+  }
+
+  copied.sort(compareRecordIds);
+
+  const canonical: string[] = [];
+
+  for (const id of copied) {
+    if (canonical.at(-1) !== id) {
+      canonical.push(id);
+    }
+  }
+
+  const first = canonical[0];
+
+  if (!first) {
+    throw new Error('A record selection requires at least one record id.');
+  }
+
+  return Object.freeze([first, ...canonical.slice(1)]) as readonly [
+    string,
+    ...string[],
+  ];
+};
+
+type RecordSelectionOptions = Readonly<
+  { anchorId?: never; focusId?: never } | { anchorId: string; focusId: string }
+>;
 
 const hasOnlyKeys = (
   value: Record<string, unknown>,
@@ -218,7 +309,10 @@ const findExactPath = (paths: readonly Path[], target: Path) =>
   paths.find((path) => PathApi.equals(path, target));
 
 const readStrictPoint = (value: unknown): Point | null => {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['offset', 'path', 'root'])) {
+  if (
+    !isPlainObject(value) ||
+    !hasOnlyKeys(value, ['offset', 'path', 'root'])
+  ) {
     return null;
   }
 
@@ -252,7 +346,7 @@ const isStrictPoint = (value: unknown): value is Point =>
   readStrictPoint(value) !== null;
 
 const isMarks = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  isRecord(value);
+  isPlainObject(value);
 
 const assertAcyclicMarkValue = (
   value: unknown,
@@ -311,7 +405,7 @@ type GridCellSelectionInput = Readonly<{
 }>;
 
 const readStrictRange = (value: unknown): Range | null => {
-  if (!isRecord(value) || !hasOnlyKeys(value, ['anchor', 'focus'])) {
+  if (!isPlainObject(value) || !hasOnlyKeys(value, ['anchor', 'focus'])) {
     return null;
   }
 
@@ -358,7 +452,7 @@ export const SelectionApi = Object.freeze({
   },
   grid(input: GridCellSelectionInput): GridCellSelection {
     if (
-      !isRecord(input) ||
+      !isPlainObject(input) ||
       !hasOnlyKeys(input, ['anchorCellPath', 'focusCellPath', 'root'])
     ) {
       throw new Error('Invalid grid cell selection.');
@@ -389,7 +483,7 @@ export const SelectionApi = Object.freeze({
   },
   isGrid(value: unknown): value is GridCellSelection {
     return (
-      isRecord(value) &&
+      isPlainObject(value) &&
       hasOnlyKeys(value, ['anchorCellPath', 'focusCellPath', 'kind', 'root']) &&
       value.kind === 'grid' &&
       (value.root === undefined ||
@@ -403,7 +497,7 @@ export const SelectionApi = Object.freeze({
   },
   isMultiRange(value: unknown): value is MultiRangeSelection {
     if (
-      !isRecord(value) ||
+      !isPlainObject(value) ||
       !hasOnlyKeys(value, ['kind', 'primaryIndex', 'ranges']) ||
       value.kind !== 'multi-range' ||
       !Array.isArray(value.ranges) ||
@@ -441,7 +535,7 @@ export const SelectionApi = Object.freeze({
   },
   isNode(value: unknown): value is NodeSelection {
     return (
-      isRecord(value) &&
+      isPlainObject(value) &&
       hasOnlyKeys(value, [
         'anchorPath',
         'focusPath',
@@ -466,18 +560,32 @@ export const SelectionApi = Object.freeze({
       hasExactPath(value.paths, value.focusPath)
     );
   },
+  isRecord(value: unknown): value is RecordSelection {
+    return (
+      isPlainObject(value) &&
+      hasOnlyKeys(value, ['anchorId', 'focusId', 'ids', 'kind', 'recordSet']) &&
+      value.kind === 'record' &&
+      isValidRecordSetName(value.recordSet) &&
+      isCanonicalRecordIds(value.ids) &&
+      typeof value.anchorId === 'string' &&
+      typeof value.focusId === 'string' &&
+      value.ids.includes(value.anchorId) &&
+      value.ids.includes(value.focusId)
+    );
+  },
   isSelection(value: unknown): value is EditorSelection {
-    if (!isRecord(value) || typeof value.kind !== 'string') return false;
+    if (!isPlainObject(value) || typeof value.kind !== 'string') return false;
     if (value.kind === 'node') return SelectionApi.isNode(value);
     if (value.kind === 'text') return SelectionApi.isText(value);
     if (value.kind === 'multi-range') return SelectionApi.isMultiRange(value);
     if (value.kind === 'grid') return SelectionApi.isGrid(value);
+    if (value.kind === 'record') return SelectionApi.isRecord(value);
 
     return false;
   },
   isText(value: unknown): value is TextSelection {
     return (
-      isRecord(value) &&
+      isPlainObject(value) &&
       hasOnlyKeys(value, ['affinity', 'anchor', 'focus', 'kind', 'marks']) &&
       value.kind === 'text' &&
       isStrictPoint(value.anchor) &&
@@ -497,7 +605,7 @@ export const SelectionApi = Object.freeze({
     if (!Array.isArray(ranges) || ranges.length === 0) {
       throw new Error('A multi-range selection requires at least one range.');
     }
-    if (!isRecord(options) || !hasOnlyKeys(options, ['primaryIndex'])) {
+    if (!isPlainObject(options) || !hasOnlyKeys(options, ['primaryIndex'])) {
       throw new Error('Invalid multi-range selection options.');
     }
 
@@ -528,7 +636,7 @@ export const SelectionApi = Object.freeze({
 
       const candidate = ranges[index];
 
-      if (!isRecord(candidate)) {
+      if (!isPlainObject(candidate)) {
         throw new Error('Invalid multi-range selection range.');
       }
 
@@ -666,8 +774,66 @@ export const SelectionApi = Object.freeze({
       ...(options.root === undefined ? {} : { root: options.root }),
     }) as NodeSelection;
   },
+  records(
+    recordSet: RecordSetHandle | string,
+    ids: readonly [string, ...string[]],
+    options: RecordSelectionOptions = {}
+  ): RecordSelection {
+    const resolvedSet =
+      typeof recordSet === 'string'
+        ? recordSet
+        : isPlainObject(recordSet) && typeof recordSet.name === 'string'
+          ? recordSet.name
+          : '';
+
+    if (!isValidRecordSetName(resolvedSet)) {
+      throw new Error('Invalid record selection recordSet.');
+    }
+    if (
+      !isPlainObject(options) ||
+      !hasOnlyKeys(options, ['anchorId', 'focusId'])
+    ) {
+      throw new Error('Invalid record selection options.');
+    }
+    if ((options.anchorId === undefined) !== (options.focusId === undefined)) {
+      throw new Error(
+        'Record selection anchorId and focusId must both be provided or omitted.'
+      );
+    }
+
+    const canonicalIds = canonicalizeRecordIds(ids);
+    const anchorId =
+      options.anchorId === undefined ? canonicalIds[0] : options.anchorId;
+    const focusId =
+      options.focusId === undefined
+        ? (canonicalIds.at(-1) ?? canonicalIds[0])
+        : options.focusId;
+
+    if (typeof anchorId !== 'string' || !canonicalIds.includes(anchorId)) {
+      throw new Error(
+        'Record selection anchorId must be an exact selected record id.'
+      );
+    }
+    if (typeof focusId !== 'string' || !canonicalIds.includes(focusId)) {
+      throw new Error(
+        'Record selection focusId must be an exact selected record id.'
+      );
+    }
+
+    return Object.freeze({
+      anchorId,
+      focusId,
+      ids: canonicalIds,
+      kind: 'record',
+      recordSet: resolvedSet,
+    });
+  },
   root(selection: Range | Selection): NamedRootKey | undefined {
     if (!selection) return undefined;
+
+    if (SelectionApi.isRecord(selection)) {
+      return undefined;
+    }
 
     if (SelectionApi.isNode(selection) || SelectionApi.isGrid(selection)) {
       return selection.root;
@@ -696,7 +862,7 @@ export const SelectionApi = Object.freeze({
     range: Range,
     options: Omit<TextSelection, keyof Range | 'kind'> = {}
   ): TextSelection {
-    if (!isRecord(range)) {
+    if (!isPlainObject(range)) {
       throw new Error('Invalid text editor selection.');
     }
 
@@ -713,7 +879,10 @@ export const SelectionApi = Object.freeze({
     if (anchorRoot !== focusRoot) {
       throw new Error('Cannot target multiple editor roots in one range.');
     }
-    if (!isRecord(options) || !hasOnlyKeys(options, ['affinity', 'marks'])) {
+    if (
+      !isPlainObject(options) ||
+      !hasOnlyKeys(options, ['affinity', 'marks'])
+    ) {
       throw new Error('Invalid text selection options.');
     }
 

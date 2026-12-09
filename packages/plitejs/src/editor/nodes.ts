@@ -144,6 +144,10 @@ export function* nodes<T extends Node>(
     return;
   }
 
+  if (SelectionApi.isRecord(at)) {
+    return;
+  }
+
   let from: Path;
   let to: Path;
 

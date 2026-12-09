@@ -335,6 +335,9 @@ const collectSelectionPaths = (selection: EditorSelection | Range): Path[] => {
     if (selection.kind === 'grid') {
       return [selection.anchorCellPath, selection.focusCellPath];
     }
+    if (selection.kind === 'record') {
+      return [];
+    }
   }
 
   return [selection.anchor.path, selection.focus.path];

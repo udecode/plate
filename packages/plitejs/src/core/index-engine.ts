@@ -55,6 +55,8 @@ import {
   type InternalBucketIndexDef,
   type InternalIndexDef,
   type InternalKeyedIndexDef,
+  type InternalRecordFoldChange,
+  type InternalRecordFoldIndexDef,
   type InternalSingletonIndexDef,
   getIndexDefinition,
   indexKeyTag,
@@ -82,7 +84,11 @@ import {
 } from './plugin-registry';
 import { MAIN_ROOT_KEY, toInternalRoot, toPublicRoot } from './public-root';
 import { resolveRecordSetName } from './record-schema';
-import { EMPTY_RECORD_STORE, getValueRecords } from './record-store';
+import {
+  EMPTY_RECORD_STORE,
+  getValueRecords,
+  type RecordStore,
+} from './record-store';
 import { readStateFieldFromDocumentValue } from './state-field-runtime';
 import { getTransactionViewRuntimeHost } from './state-hosts';
 import {
@@ -117,7 +123,7 @@ type UpstreamDep = {
 type DependencyNode = {
   changedAt: number;
   errorToken: number;
-  kind: 'bucket-key' | 'entry';
+  kind: 'bucket-key' | 'entry' | 'record-fold';
   reverseDependents: Set<IndexEntry>;
   subscribers: Set<IndexSubscriber>;
 };
@@ -177,6 +183,17 @@ type IndexSubscriber = Readonly<{
   notify: () => void;
 }>;
 
+type LiveRecordFoldTable = DependencyNode & {
+  def: InternalRecordFoldIndexDef;
+  handle: EditorIndex;
+  hasValue: boolean;
+  initialized: boolean;
+  kind: 'record-fold';
+  pendingIds: Set<string> | 'full';
+  state: unknown;
+  value: unknown;
+};
+
 type LiveIndexRuntime = EditorIndexRuntimeHooks & {
   buckets: Map<EditorBucketIndex<string | number>, LiveBucketTable>;
   bucketsByRecordSet: Map<string, Set<LiveBucketTable>>;
@@ -184,6 +201,8 @@ type LiveIndexRuntime = EditorIndexRuntimeHooks & {
   configRevision: number;
   draftCache: EphemeralEvalCache | null;
   elementIdChannels: Map<string, Set<IndexEntry>>;
+  folds: Map<EditorIndex, LiveRecordFoldTable>;
+  foldsByRecordSet: Map<string, Set<LiveRecordFoldTable>>;
   nodeTypeChannelsByRoot: Map<RootKey, Map<string, Set<IndexEntry>>>;
   owner: Editor;
   revision: number;
@@ -1187,7 +1206,8 @@ const patchSortedBucketIds = (
 const drainLiveBucketTable = (
   runtime: LiveIndexRuntime,
   table: LiveBucketTable,
-  dirtySubscribers?: Set<IndexSubscriber>
+  dirtySubscribers?: Set<IndexSubscriber>,
+  overrideDocumentRecords?: RecordStore
 ) => {
   if (
     table.initialized &&
@@ -1201,7 +1221,7 @@ const drainLiveBucketTable = (
     (scope) =>
       scope === 'session'
         ? getEditorSessionRecords(runtime.owner)
-        : getEditorDocumentRecords(runtime.owner),
+        : (overrideDocumentRecords ?? getEditorDocumentRecords(runtime.owner)),
     () => getCompiledEditorSchema(runtime.owner)
   );
   const orderField =
@@ -1565,6 +1585,138 @@ const markBucketTableDirty = (
   }
 };
 
+const markRecordFoldTableDirty = (
+  table: LiveRecordFoldTable,
+  dirtySubscribers: Set<IndexSubscriber>
+) => {
+  if (table.subscribers.size === 0 && table.reverseDependents.size === 0) {
+    return;
+  }
+  propagateMaybeDirty([table], dirtySubscribers);
+};
+
+const getOrCreateRecordFoldTable = (
+  runtime: LiveIndexRuntime,
+  handle: EditorIndex,
+  def: InternalRecordFoldIndexDef
+): LiveRecordFoldTable => {
+  let table = runtime.folds.get(handle);
+
+  if (table) return table;
+
+  table = {
+    changedAt: runtime.revision,
+    def,
+    errorToken: 0,
+    handle,
+    hasValue: false,
+    initialized: false,
+    kind: 'record-fold',
+    pendingIds: 'full',
+    reverseDependents: new Set(),
+    state: undefined,
+    subscribers: new Set(),
+    value: undefined,
+  };
+  runtime.folds.set(handle, table);
+
+  const setName = resolveRecordSetName(def.from);
+  let set = runtime.foldsByRecordSet.get(setName);
+
+  if (!set) {
+    set = new Set();
+    runtime.foldsByRecordSet.set(setName, set);
+  }
+  set.add(table);
+
+  return table;
+};
+
+const drainLiveRecordFoldTable = (
+  runtime: LiveIndexRuntime,
+  table: LiveRecordFoldTable,
+  dirtySubscribers?: Set<IndexSubscriber>
+): unknown => {
+  if (
+    table.initialized &&
+    table.pendingIds !== 'full' &&
+    table.pendingIds.size === 0
+  ) {
+    return table.value;
+  }
+
+  const recordsApi = createEditorRecordsReadApi(
+    (scope) =>
+      scope === 'session'
+        ? getEditorSessionRecords(runtime.owner)
+        : getEditorDocumentRecords(runtime.owner),
+    () => getCompiledEditorSchema(runtime.owner)
+  );
+  const isFullRebuild = !table.initialized || table.pendingIds === 'full';
+
+  if (isFullRebuild) {
+    const entries = recordsApi.entries(table.def.from) as ReadonlyArray<
+      readonly [string, Readonly<Record<string, unknown>>]
+    >;
+    const nextState = table.def.init(entries);
+    const nextValue = table.def.snapshot(nextState);
+    const changed = !table.hasValue || !Object.is(table.value, nextValue);
+
+    table.state = nextState;
+    table.value = nextValue;
+    table.hasValue = true;
+    table.initialized = true;
+    table.pendingIds = new Set();
+
+    if (changed) {
+      table.changedAt = runtime.revision;
+      if (dirtySubscribers) {
+        markRecordFoldTableDirty(table, dirtySubscribers);
+      }
+    }
+
+    return table.value;
+  }
+
+  const pendingSet = table.pendingIds;
+
+  if (pendingSet === 'full') return table.value;
+  const pending = [...pendingSet];
+  const changes: InternalRecordFoldChange[] = pending.map((id) => ({
+    id,
+    record: recordsApi.get(table.def.from, id) as
+      | Readonly<Record<string, unknown>>
+      | undefined,
+  }));
+
+  let mutated: boolean;
+
+  try {
+    mutated = table.def.apply(table.state, changes);
+  } catch (error) {
+    table.pendingIds = 'full';
+    throw error;
+  }
+
+  table.pendingIds = new Set();
+
+  if (mutated) {
+    const nextValue = table.def.snapshot(table.state);
+    const changed = !table.hasValue || !Object.is(table.value, nextValue);
+
+    table.value = nextValue;
+    table.hasValue = true;
+    if (changed) {
+      table.changedAt = runtime.revision;
+      if (dirtySubscribers) {
+        markRecordFoldTableDirty(table, dirtySubscribers);
+      }
+    }
+  }
+
+  return table.value;
+};
+
 const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
   const runtime: LiveIndexRuntime = {
     buckets: new Map(),
@@ -1580,6 +1732,8 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
       runtime.elementIdChannels.clear();
       runtime.buckets.clear();
       runtime.bucketsByRecordSet.clear();
+      runtime.folds.clear();
+      runtime.foldsByRecordSet.clear();
       ACTIVE_STACKS.delete(owner);
       PAUSED_CHAINS.delete(owner);
       ACTIVE_LIVE_INDICES.delete(owner);
@@ -1591,6 +1745,8 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
     },
     draftCache: null,
     elementIdChannels: new Map(),
+    folds: new Map(),
+    foldsByRecordSet: new Map(),
     nodeTypeChannelsByRoot: new Map(),
     onCommit: (commit: EditorCommit) => {
       runtime.revision += 1;
@@ -1609,6 +1765,10 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
         for (const table of runtime.buckets.values()) {
           table.pendingIds = 'full';
           markBucketTableDirty(table, dirtySubscribers);
+        }
+        for (const table of runtime.folds.values()) {
+          table.pendingIds = 'full';
+          markRecordFoldTableDirty(table, dirtySubscribers);
         }
         for (const sub of dirtySubscribers) {
           sub.notify();
@@ -1630,6 +1790,7 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
       // 2. Records & bucket tables (record pending IDs now; isolate any active delta
       // drain in step 7 after all tree/record/state push-marking finishes).
       const touchedBucketTables = new Set<LiveBucketTable>();
+      const touchedFoldTables = new Set<LiveRecordFoldTable>();
 
       if (isReplace) {
         for (const [channel, set] of runtime.channels) {
@@ -1645,6 +1806,10 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
         for (const table of runtime.buckets.values()) {
           table.pendingIds = 'full';
           markBucketTableDirty(table, dirtySubscribers);
+        }
+        for (const table of runtime.folds.values()) {
+          table.pendingIds = 'full';
+          markRecordFoldTableDirty(table, dirtySubscribers);
         }
       } else if (hasRecords) {
         markChannelDirty(runtime.channels, 'ar', dirtySubscribers);
@@ -1666,6 +1831,17 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
               `rf:${delta.recordSet}\u0000${delta.id}\u0000${field}`,
               dirtySubscribers
             );
+          }
+
+          const foldTables = runtime.foldsByRecordSet.get(delta.recordSet);
+
+          if (foldTables) {
+            for (const table of foldTables) {
+              if (table.pendingIds !== 'full') {
+                table.pendingIds.add(delta.id);
+              }
+              touchedFoldTables.add(table);
+            }
           }
 
           const tables = runtime.bucketsByRecordSet.get(delta.recordSet);
@@ -2021,6 +2197,29 @@ const createLiveIndexRuntime = (owner: Editor): LiveIndexRuntime => {
           }
         } else {
           markBucketTableDirty(table, dirtySubscribers);
+        }
+      }
+
+      for (const table of touchedFoldTables) {
+        if (
+          table.subscribers.size === 0 &&
+          table.reverseDependents.size === 0
+        ) {
+          continue;
+        }
+        if (
+          table.initialized &&
+          table.pendingIds !== 'full' &&
+          table.pendingIds.size <= 64
+        ) {
+          try {
+            drainLiveRecordFoldTable(runtime, table, dirtySubscribers);
+          } catch {
+            table.errorToken += 1;
+            markRecordFoldTableDirty(table, dirtySubscribers);
+          }
+        } else {
+          markRecordFoldTableDirty(table, dirtySubscribers);
         }
       }
 
@@ -3157,6 +3356,28 @@ const verifyOrEvaluateLiveEntry = (
         while (top.depIndex < top.deps.length) {
           const dep = top.deps[top.depIndex];
 
+          if (dep.node.kind === 'record-fold') {
+            const fTable = dep.node as LiveRecordFoldTable;
+            let drainErrored = false;
+
+            try {
+              drainLiveRecordFoldTable(current.scope.runtime, fTable);
+            } catch {
+              fTable.errorToken += 1;
+              drainErrored = true;
+            }
+            if (
+              drainErrored ||
+              fTable.changedAt !== dep.seenChangedAt ||
+              fTable.errorToken !== dep.seenErrorToken
+            ) {
+              needsRecompute = true;
+              break;
+            }
+            top.depIndex += 1;
+            continue;
+          }
+
           if (dep.node.kind === 'bucket-key') {
             const bNode = dep.node as BucketKeyNode;
             let drainErrored = false;
@@ -3724,6 +3945,51 @@ const evaluateEphemeralIndex = (
     );
   }) as EditorIndexReader;
 
+  if (def.kind === 'record-fold') {
+    let cached = cache.entries.get(handle) as EphemeralEntry | undefined;
+
+    if (!cached) {
+      const activeLens = getActiveLensProjection(owner);
+      const lensRecordsApi =
+        activeLens && frozenDocument === activeLens.document
+          ? (activeLens.readRecords as ReturnType<
+              typeof createEditorRecordsReadApi
+            >)
+          : null;
+      const recordsApi =
+        lensRecordsApi ??
+        createEditorRecordsReadApi(
+          (scope) => {
+            if (frozenDocument) {
+              return scope === 'session'
+                ? EMPTY_RECORD_STORE
+                : getValueRecords(frozenDocument);
+            }
+
+            return scope === 'session'
+              ? getEditorSessionRecords(owner)
+              : getEditorDocumentRecords(owner);
+          },
+          () => getCompiledEditorSchema(owner)
+        );
+      const entries = recordsApi.entries(def.from) as ReadonlyArray<
+        readonly [string, Readonly<Record<string, unknown>>]
+      >;
+      const state = def.init(entries);
+      const value = def.snapshot(state);
+
+      cached = {
+        error: undefined,
+        hasError: false,
+        hasValue: true,
+        value,
+      };
+      cache.entries.set(handle, cached);
+    }
+
+    return cached.value;
+  }
+
   if (def.kind === 'bucket') {
     if (!isValidIndexKey(key)) {
       throw new TypeError(
@@ -4117,6 +4383,35 @@ export const readEditorIndex = (
     nestedKey?: string | number
   ) => readEditorIndex(editor, nestedHandle, nestedKey)) as EditorIndexReader;
 
+  if (def.kind === 'record-fold') {
+    const table = getOrCreateRecordFoldTable(
+      runtime,
+      handle as EditorIndex,
+      def
+    );
+    const activeStack = ACTIVE_STACKS.get(owner);
+
+    if (activeStack && activeStack.length > 0) {
+      recordUpstreamIntoActiveFrame(owner, table);
+    }
+
+    try {
+      const result = drainLiveRecordFoldTable(runtime, table);
+
+      if (activeStack && activeStack.length > 0) {
+        recordUpstreamIntoActiveFrame(owner, table);
+      }
+
+      return result;
+    } catch (error) {
+      table.errorToken += 1;
+      if (activeStack && activeStack.length > 0) {
+        recordUpstreamIntoActiveFrame(owner, table);
+      }
+      throw error;
+    }
+  }
+
   if (def.kind === 'bucket') {
     if (!isValidIndexKey(key)) {
       throw new TypeError(
@@ -4219,6 +4514,26 @@ export const verifyIndexChangeToken = (
         return { changedAt: 0, errorToken: 0, scopeKey };
       }
 
+      if (def.kind === 'record-fold') {
+        const table = getOrCreateRecordFoldTable(
+          runtime,
+          handle as EditorIndex,
+          def
+        );
+
+        try {
+          drainLiveRecordFoldTable(runtime, table);
+        } catch {
+          table.errorToken += 1;
+        }
+
+        return {
+          changedAt: table.changedAt,
+          errorToken: table.errorToken,
+          scopeKey: 'record-fold',
+        };
+      }
+
       if (def.kind === 'bucket') {
         const table = getOrCreateBucketTable(
           runtime,
@@ -4310,6 +4625,15 @@ export const pinIndexTarget = (
       unsubscribeLens = activeLens.subscribeDirty?.(pin.notify) ?? null;
       return;
     }
+    if (def.kind === 'record-fold') {
+      boundNode = getOrCreateRecordFoldTable(
+        runtime,
+        handle as EditorIndex,
+        def
+      );
+      boundNode.subscribers.add(pin);
+      return;
+    }
     if (def.kind === 'bucket') {
       const table = getOrCreateBucketTable(
         runtime,
@@ -4356,6 +4680,44 @@ export const pinIndexTarget = (
       }
     }
   };
+};
+
+/**
+ * Read a document-scoped `#2` bucket index directly from its committed live table,
+ * draining any pending committed delta against `committedDocumentRecords` without
+ * touching active-draft ephemeral rebuilds.
+ *
+ * @internal
+ */
+export const readCommittedBucketIndex = <TKey extends string | number>(
+  editor: Editor,
+  handle: EditorBucketIndex<TKey>,
+  key: TKey,
+  committedDocumentRecords: RecordStore
+): readonly string[] => {
+  const def = getIndexDefinition(handle);
+
+  if (def.kind !== 'bucket') {
+    throw new TypeError(
+      `readCommittedBucketIndex expected a bucket index handle.`
+    );
+  }
+  if (!isValidIndexKey(key)) {
+    throw new TypeError(
+      `Reading bucket index "${def.name}" requires a string or finite number key.`
+    );
+  }
+  const owner = getEditorRuntimeOwner(editor);
+  const runtime = getOrCreateLiveIndexRuntime(owner);
+  const table = getOrCreateBucketTable(
+    runtime,
+    handle as unknown as EditorBucketIndex<string | number>,
+    def
+  );
+
+  drainLiveBucketTable(runtime, table, undefined, committedDocumentRecords);
+
+  return table.sortedCache.get(indexKeyTag(key)) ?? EMPTY_IDS;
 };
 
 registerLensIndexHost({

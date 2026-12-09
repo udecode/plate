@@ -153,6 +153,22 @@ export type EditorTransactionGuard = (context: {
   readonly schema: EditorSchemaIdentity;
 }) => void | (() => void);
 
+/**
+ * Internal pre-commit record-lifecycle hook invoked once per local transaction
+ * (including `editor.can` dry runs) after all user writes complete, with the
+ * pre-transaction and post-draft `RecordStore` snapshots and active `tx`.
+ *
+ * @internal
+ */
+export type EditorRecordCommitHook = (context: {
+  readonly beforeRecords: RecordStore;
+  readonly committedRecords: RecordStore;
+  readonly draftRecords: RecordStore;
+  readonly editor: Editor;
+  readonly round: number;
+  readonly tx: EditorUpdateTransaction;
+}) => void;
+
 export type EditorHistoryReplayReceipt =
   | Readonly<{
       group: object;
@@ -544,6 +560,7 @@ export interface EditorOwnerStore {
   editedVersion: number;
   fenceListeners: Set<EditorCommitListener> | undefined;
   guards: Set<EditorTransactionGuard> | undefined;
+  recordCommitHooks: Set<EditorRecordCommitHook> | undefined;
   hasUnloadedRecords: boolean;
   historyRuntime: EditorHistoryRuntime | undefined;
   hydratedStateFields: Set<string>;
@@ -630,6 +647,7 @@ const createOwnerStore = (owner: Editor): EditorOwnerStore => ({
   editedVersion: 0,
   fenceListeners: undefined,
   guards: undefined,
+  recordCommitHooks: undefined,
   hasUnloadedRecords: false,
   historyRuntime: undefined,
   hydratedStateFields: new Set(),

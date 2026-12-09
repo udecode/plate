@@ -25,6 +25,7 @@ import {
   sameLeaseReservation,
   samePresencePointer,
   samePresenceViewport,
+  sameWireRecordSelection,
   type SyncLeaseReservation,
   type SyncPresenceMeta,
   type SyncPresencePeerState,
@@ -32,6 +33,7 @@ import {
   type SyncPresenceServerFrame,
   type SyncPresenceViewport,
   type SyncWirePoint,
+  type SyncWireRecordSelection,
   type SyncWireSelection,
 } from '../wire/presence';
 
@@ -44,6 +46,15 @@ export type SyncRemoteCursor = Readonly<{
   meta?: SyncPresenceMeta;
   peer: string;
   selection: Range | null;
+}>;
+
+/** Remote collaborator's active document-record selection projected from ephemeral sync presence. */
+export type SyncRemoteRecordSelection = Readonly<{
+  actor: string;
+  /** Optional ephemeral metadata advertised by the peer (`<= 256 B`). */
+  meta?: SyncPresenceMeta;
+  peer: string;
+  recordSelection: SyncWireRecordSelection;
 }>;
 
 /** Remote collaborator's active spatial pointer projected from ephemeral sync presence. */
@@ -459,6 +470,8 @@ const sameRemoteReservation = (
 
 const EMPTY_VIEWPORTS: readonly SyncRemoteViewport[] = Object.freeze([]);
 const EMPTY_RESERVATIONS: readonly SyncRemoteReservation[] = Object.freeze([]);
+const EMPTY_RECORD_SELECTIONS: readonly SyncRemoteRecordSelection[] =
+  Object.freeze([]);
 
 const viewportOfRaw = (
   raw: SyncPresencePeerState
@@ -483,6 +496,30 @@ const reservationOfRaw = (
         peer: raw.peer,
         reservation: raw.reservation,
       });
+
+const recordSelectionOfRaw = (
+  raw: SyncPresencePeerState
+): SyncRemoteRecordSelection | undefined =>
+  raw.recordSelection === undefined
+    ? undefined
+    : Object.freeze({
+        actor: raw.actor,
+        ...(raw.meta === undefined ? {} : { meta: raw.meta }),
+        peer: raw.peer,
+        recordSelection: raw.recordSelection,
+      });
+
+const sameRemoteRecordSelection = (
+  left: SyncRemoteRecordSelection | undefined,
+  right: SyncRemoteRecordSelection | undefined
+): boolean =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.actor === right.actor &&
+    left.peer === right.peer &&
+    sameWireRecordSelection(left.recordSelection, right.recordSelection) &&
+    canonicalPresenceMeta(left.meta) === canonicalPresenceMeta(right.meta));
 
 type TrackedRawPeer = SyncPresencePeerState &
   Readonly<{
@@ -530,6 +567,10 @@ export const createPresenceTracker = () => {
   const projectedPointers = new Map<string, SyncRemotePointer>();
   const projectedViewports = new Map<string, SyncRemoteViewport>();
   const projectedReservations = new Map<string, SyncRemoteReservation>();
+  const projectedRecordSelections = new Map<
+    string,
+    SyncRemoteRecordSelection
+  >();
   const ring: RingEntry[] = [];
   let confirmedVersion: number | null = null;
   let cachedIds: readonly string[] = EMPTY_IDS;
@@ -561,6 +602,9 @@ export const createPresenceTracker = () => {
   let cachedReservationIds: readonly string[] | null = EMPTY_IDS;
   let cachedReservations: readonly SyncRemoteReservation[] | null =
     EMPTY_RESERVATIONS;
+  let cachedRecordSelectionIds: readonly string[] | null = EMPTY_IDS;
+  let cachedRecordSelections: readonly SyncRemoteRecordSelection[] | null =
+    EMPTY_RECORD_SELECTIONS;
 
   const anyListeners = new Set<() => void>();
   const idListeners = new Set<() => void>();
@@ -594,6 +638,10 @@ export const createPresenceTracker = () => {
   const anyReservationListeners = new Set<() => void>();
   const reservationIdListeners = new Set<() => void>();
   const peerReservationListeners = new Map<string, Set<() => void>>();
+
+  const anyRecordSelectionListeners = new Set<() => void>();
+  const recordSelectionIdListeners = new Set<() => void>();
+  const peerRecordSelectionListeners = new Map<string, Set<() => void>>();
 
   const fireSet = (set: ReadonlySet<() => void> | undefined) => {
     if (!set || set.size === 0) return;
@@ -1085,6 +1133,45 @@ export const createPresenceTracker = () => {
     return ids;
   };
 
+  const getAllRecordSelectionIds = (): readonly string[] => {
+    if (cachedRecordSelectionIds !== null) return cachedRecordSelectionIds;
+    if (projectedRecordSelections.size === 0) {
+      cachedRecordSelectionIds = EMPTY_IDS;
+
+      return cachedRecordSelectionIds;
+    }
+
+    cachedRecordSelectionIds = Object.freeze(
+      [...projectedRecordSelections.keys()].sort((a, b) => a.localeCompare(b))
+    );
+
+    return cachedRecordSelectionIds;
+  };
+
+  const getAllRecordSelections = (): readonly SyncRemoteRecordSelection[] => {
+    if (cachedRecordSelections !== null) return cachedRecordSelections;
+
+    const ids = getAllRecordSelectionIds();
+
+    if (ids.length === 0) {
+      cachedRecordSelections = EMPTY_RECORD_SELECTIONS;
+
+      return cachedRecordSelections;
+    }
+
+    const items: SyncRemoteRecordSelection[] = [];
+
+    for (const peer of ids) {
+      const entry = projectedRecordSelections.get(peer);
+
+      if (entry) items.push(entry);
+    }
+    cachedRecordSelections =
+      items.length === 0 ? EMPTY_RECORD_SELECTIONS : Object.freeze(items);
+
+    return cachedRecordSelections;
+  };
+
   const getAllReservationIds = (): readonly string[] => {
     if (cachedReservationIds !== null) return cachedReservationIds;
     if (projectedReservations.size === 0) {
@@ -1554,6 +1641,77 @@ export const createPresenceTracker = () => {
     }
   };
 
+  const notifyRecordSelections = (
+    changedPeers: ReadonlySet<string>,
+    idsChanged: boolean
+  ) => {
+    if (idsChanged) {
+      cachedRecordSelectionIds =
+        projectedRecordSelections.size === 0 ? EMPTY_IDS : null;
+    }
+    if (idsChanged || changedPeers.size > 0) {
+      cachedRecordSelections =
+        projectedRecordSelections.size === 0 ? EMPTY_RECORD_SELECTIONS : null;
+    }
+    if (idsChanged) fireSet(recordSelectionIdListeners);
+    for (const peerId of changedPeers) {
+      fireSet(peerRecordSelectionListeners.get(peerId));
+    }
+    if (idsChanged || changedPeers.size > 0) {
+      fireSet(anyRecordSelectionListeners);
+    }
+  };
+
+  const syncSinglePeerRecordSelection = (
+    peerId: string,
+    raw: SyncPresencePeerState | undefined
+  ) => {
+    const prev = projectedRecordSelections.get(peerId);
+    const next = raw ? recordSelectionOfRaw(raw) : undefined;
+
+    if (sameRemoteRecordSelection(prev, next)) return;
+
+    const idsChanged = (prev === undefined) !== (next === undefined);
+
+    if (next === undefined) {
+      projectedRecordSelections.delete(peerId);
+    } else {
+      projectedRecordSelections.set(peerId, next);
+    }
+    notifyRecordSelections(new Set([peerId]), idsChanged);
+  };
+
+  const syncAllRecordSelections = () => {
+    const changedPeers = new Set<string>();
+    let idsChanged = false;
+
+    for (const peerId of [...projectedRecordSelections.keys()]) {
+      const raw = rawPeers.get(peerId);
+
+      if (!raw || raw.recordSelection === undefined) {
+        projectedRecordSelections.delete(peerId);
+        changedPeers.add(peerId);
+        idsChanged = true;
+      }
+    }
+
+    for (const [peerId, raw] of rawPeers) {
+      const prev = projectedRecordSelections.get(peerId);
+      const next = recordSelectionOfRaw(raw);
+
+      if (sameRemoteRecordSelection(prev, next)) continue;
+      if ((prev === undefined) !== (next === undefined)) idsChanged = true;
+      if (next !== undefined) {
+        projectedRecordSelections.set(peerId, next);
+      }
+      changedPeers.add(peerId);
+    }
+
+    if (idsChanged || changedPeers.size > 0) {
+      notifyRecordSelections(changedPeers, idsChanged);
+    }
+  };
+
   const projectPeer = (
     raw: SyncPresencePeerState,
     currentDoc: JsonEditorValue,
@@ -1734,6 +1892,9 @@ export const createPresenceTracker = () => {
         ...(incoming.pointer === undefined
           ? {}
           : { pointer: incoming.pointer }),
+        ...(incoming.recordSelection === undefined
+          ? {}
+          : { recordSelection: incoming.recordSelection }),
         ...(incoming.reservation === undefined
           ? {}
           : { reservation: incoming.reservation }),
@@ -1763,7 +1924,8 @@ export const createPresenceTracker = () => {
         projectedViewports.size === 0 &&
         spotlightPeers.size === 0 &&
         followTargetByPeer.size === 0 &&
-        projectedReservations.size === 0
+        projectedReservations.size === 0 &&
+        projectedRecordSelections.size === 0
       ) {
         return;
       }
@@ -1780,6 +1942,7 @@ export const createPresenceTracker = () => {
       const prevSpotlightSurfaces = new Set(spotlightSurfacePeers.keys());
       const prevFollowTargets = new Set(followersByTarget.keys());
       const prevReservationIds = new Set(projectedReservations.keys());
+      const prevRecordSelectionIds = new Set(projectedRecordSelections.keys());
 
       rawPeers.clear();
       projected.clear();
@@ -1798,6 +1961,7 @@ export const createPresenceTracker = () => {
       followersByTarget.clear();
       followerIdsCache.clear();
       projectedReservations.clear();
+      projectedRecordSelections.clear();
 
       if (prevIds.size > 0) {
         notifyCursors(prevIds, prevSelectionIds, true);
@@ -1851,6 +2015,9 @@ export const createPresenceTracker = () => {
       if (prevReservationIds.size > 0) {
         notifyReservations(prevReservationIds, true);
       }
+      if (prevRecordSelectionIds.size > 0) {
+        notifyRecordSelections(prevRecordSelectionIds, true);
+      }
     },
     clearPointers: () => {
       if (
@@ -1858,13 +2025,15 @@ export const createPresenceTracker = () => {
         projectedViewports.size === 0 &&
         spotlightPeers.size === 0 &&
         followTargetByPeer.size === 0 &&
-        projectedReservations.size === 0
+        projectedReservations.size === 0 &&
+        projectedRecordSelections.size === 0
       ) {
         return;
       }
       for (const [peerId, raw] of rawPeers) {
         if (
           raw.pointer !== undefined ||
+          raw.recordSelection !== undefined ||
           raw.viewport !== undefined ||
           raw.followPeerId !== undefined ||
           raw.reservation !== undefined
@@ -1872,6 +2041,7 @@ export const createPresenceTracker = () => {
           const {
             followPeerId: _droppedFollow,
             pointer: _droppedPointer,
+            recordSelection: _droppedRecordSelection,
             reservation: _droppedReservation,
             viewport: _droppedViewport,
             ...rest
@@ -1884,6 +2054,7 @@ export const createPresenceTracker = () => {
       syncAllViewports();
       syncAllFollows();
       syncAllReservations();
+      syncAllRecordSelections();
     },
     needsCursorProjection: (frame: SyncPresenceServerFrame): boolean => {
       if (frame.type === 'presence_leave') return false;
@@ -1917,6 +2088,9 @@ export const createPresenceTracker = () => {
             ...(frame.meta === undefined ? {} : { meta: frame.meta }),
             peer: frame.peer,
             ...(frame.pointer === undefined ? {} : { pointer: frame.pointer }),
+            ...(frame.recordSelection === undefined
+              ? {}
+              : { recordSelection: frame.recordSelection }),
             ...(frame.reservation === undefined
               ? {}
               : { reservation: frame.reservation }),
@@ -1970,6 +2144,7 @@ export const createPresenceTracker = () => {
           syncSinglePeerViewport(frame.peer, merged);
           syncSinglePeerFollow(frame.peer, merged);
           syncSinglePeerReservation(frame.peer, merged);
+          syncSinglePeerRecordSelection(frame.peer, merged);
 
           return;
         }
@@ -1991,6 +2166,7 @@ export const createPresenceTracker = () => {
           syncSinglePeerViewport(frame.peer, undefined);
           syncSinglePeerFollow(frame.peer, undefined);
           syncSinglePeerReservation(frame.peer, undefined);
+          syncSinglePeerRecordSelection(frame.peer, undefined);
 
           return;
         }
@@ -2011,6 +2187,7 @@ export const createPresenceTracker = () => {
           syncAllViewports();
           syncAllFollows();
           syncAllReservations();
+          syncAllRecordSelections();
         }
       }
     },
@@ -2071,6 +2248,12 @@ export const createPresenceTracker = () => {
         : getSurfacePointerIds(surface),
     remotePointers: (surface?: string): readonly SyncRemotePointer[] =>
       surface === undefined ? getAllPointers() : getSurfacePointers(surface),
+    remoteRecordSelection: (peer: string): SyncRemoteRecordSelection | null =>
+      projectedRecordSelections.get(peer) ?? null,
+    remoteRecordSelectionIds: (): readonly string[] =>
+      getAllRecordSelectionIds(),
+    remoteRecordSelections: (): readonly SyncRemoteRecordSelection[] =>
+      getAllRecordSelections(),
     remoteReservation: (peer: string): SyncRemoteReservation | null =>
       projectedReservations.get(peer) ?? null,
     remoteReservationIds: (): readonly string[] => getAllReservationIds(),
@@ -2227,6 +2410,34 @@ export const createPresenceTracker = () => {
 
       return () => {
         anyListeners.delete(listener);
+      };
+    },
+    subscribeRecordSelection: (peer: string, listener: () => void) => {
+      let set = peerRecordSelectionListeners.get(peer);
+
+      if (!set) {
+        set = new Set();
+        peerRecordSelectionListeners.set(peer, set);
+      }
+      set.add(listener);
+
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) peerRecordSelectionListeners.delete(peer);
+      };
+    },
+    subscribeRecordSelectionIds: (listener: () => void) => {
+      recordSelectionIdListeners.add(listener);
+
+      return () => {
+        recordSelectionIdListeners.delete(listener);
+      };
+    },
+    subscribeRecordSelections: (listener: () => void) => {
+      anyRecordSelectionListeners.add(listener);
+
+      return () => {
+        anyRecordSelectionListeners.delete(listener);
       };
     },
     subscribeReservation: (peer: string, listener: () => void) => {

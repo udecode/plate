@@ -933,9 +933,11 @@ const getHorizontalModelReverse = (
               at: selection.ranges[selection.primaryIndex].focus,
               mode: 'lowest',
             })?.[0]
-          : selection
-            ? state.nodes.block({ at: selection.focus, mode: 'lowest' })?.[0]
-            : undefined
+          : SelectionApi.isRecord(selection)
+            ? undefined
+            : selection
+              ? state.nodes.block({ at: selection.focus, mode: 'lowest' })?.[0]
+              : undefined
   );
   const directionTarget =
     (directionNode && editor.api.dom?.resolveDOMNode(directionNode)) ??

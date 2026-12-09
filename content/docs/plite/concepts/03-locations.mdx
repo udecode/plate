@@ -155,8 +155,9 @@ const headerRange = {
 ## Selection
 
 The editor selection is `EditorSelection | null`: a `TextSelection`, a
-directional exact `NodeSelection`, a canonical `MultiRangeSelection`, or a 2D
-`GridCellSelection`. Core owns mapping, serialization, and DOM projection.
+directional exact `NodeSelection`, a canonical `MultiRangeSelection`, a 2D
+`GridCellSelection`, or a rootless `RecordSelection`. Core owns mapping,
+serialization, and DOM projection.
 `state.selection()` returns its representative `Range | null`,
 `state.selection.value()` returns the complete `EditorSelection | null`,
 `state.selection.nodes()` and `state.selection.ranges()` expose exact node and
