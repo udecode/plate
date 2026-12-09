@@ -78,3 +78,7 @@ We are currently prioritizing:
 - **Docs & examples**: keeping `platejs.org` and registry examples in sync with the actual latest state
 
 Check the [GitHub Issues](https://github.com/udecode/plate/issues) for active bugs. If an open issue matches yours, add your reproduction there instead of opening a new one.
+
+## License
+
+By submitting a pull request, issue reproduction, patch, or other contribution to this repository, you agree that your contribution is licensed under the MIT License in [LICENSE](LICENSE), including when maintainers replay or adapt draft PR spikes into the repository.

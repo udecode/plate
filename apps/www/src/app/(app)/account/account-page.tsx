@@ -758,6 +758,46 @@ export function AccountPageClient({
                     {t.googleUnavailableNote}
                   </p>
                 )}
+
+                <p className="text-center text-xs leading-relaxed text-muted-foreground">
+                  {locale === 'cn' ? (
+                    <>
+                      登录即表示你同意{' '}
+                      <Link
+                        className="underline underline-offset-4 hover:text-foreground"
+                        href="/terms"
+                      >
+                        服务条款
+                      </Link>{' '}
+                      和{' '}
+                      <Link
+                        className="underline underline-offset-4 hover:text-foreground"
+                        href="/privacy"
+                      >
+                        隐私政策
+                      </Link>
+                      。
+                    </>
+                  ) : (
+                    <>
+                      By signing in, you agree to our{' '}
+                      <Link
+                        className="underline underline-offset-4 hover:text-foreground"
+                        href="/terms"
+                      >
+                        Terms
+                      </Link>{' '}
+                      and{' '}
+                      <Link
+                        className="underline underline-offset-4 hover:text-foreground"
+                        href="/privacy"
+                      >
+                        Privacy Policy
+                      </Link>
+                      .
+                    </>
+                  )}
+                </p>
               </div>
             </div>
           </div>

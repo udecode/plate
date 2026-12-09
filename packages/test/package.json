@@ -20,7 +20,8 @@
     "directory": "packages/test"
   },
   "files": [
-    "dist/**/*"
+    "dist/**/*",
+    "LICENSE"
   ],
   "type": "module",
   "sideEffects": false,

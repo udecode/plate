@@ -155,7 +155,7 @@ const SECTIONS = [
           If you discover a security vulnerability in <code>platejs</code>,{' '}
           <code>plitejs</code>, <code>platejs.org</code>, or{' '}
           <code>api.platejs.org</code>, report it privately to{' '}
-          <a href="mailto:security@platejs.org">security@platejs.org</a>.
+          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
         </p>
         <p>
           Machine-readable contact details are published at{' '}

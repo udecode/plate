@@ -87,7 +87,9 @@ const SECTIONS = [
           Vercel and Cloudflare Workers, D1, Durable Objects, and R2, and route
           optional AI demo prompts through Vercel AI Gateway and Google Gemini
           with Upstash rate limiting. Demo workspaces are ephemeral evaluation
-          environments (auto-purged after 30 days on Space and Paper); do not
+          environments (auto-purged after 30 days on Space and Paper; retained
+          on Agent until you delete the thread or request erasure via{' '}
+          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>); do not
           enter confidential, sensitive, or regulated personal data into public
           demos.
         </p>

@@ -252,3 +252,7 @@ The package-local `test` script covers:
 - `test:node`
 - `test:react`
 - `test:dom`
+
+## License
+
+[MIT](./LICENSE)

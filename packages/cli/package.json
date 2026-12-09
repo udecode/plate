@@ -23,7 +23,8 @@
     "plate": "./dist/bin.js"
   },
   "files": [
-    "dist/**/*"
+    "dist/**/*",
+    "LICENSE"
   ],
   "type": "module",
   "sideEffects": false,
