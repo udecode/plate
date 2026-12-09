@@ -11,9 +11,7 @@ import {
   Code2Icon,
   ItalicIcon,
   KeyboardIcon,
-  BadgeHelp,
   MessageSquareTextIcon,
-  MessagesSquareIcon,
   MoreHorizontalIcon,
   RemoveFormattingIcon,
   StrikethroughIcon,
@@ -44,10 +42,6 @@ import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import {
-  readAISelectionExcerpt,
-  useWorkspaceAiHandoff,
-} from '@/registry/components/editor/ai-config';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -57,22 +51,13 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/registry/components/editor/dropdown-menu';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
-import {
-  useFormatShortcut,
-  useShortcutProps,
-} from '@/registry/hooks/use-shortcut-props';
+import { useFormatShortcut } from '@/registry/hooks/use-shortcut-props';
 
-import {
-  AIToolbarButton,
-  type InlineAIChat,
-  InlineAIChatContext,
-  type InlineAIIntent,
-} from './ai-toolbar-button';
+import { AIToolbarButton } from './ai-toolbar-button';
 import { createCommentValue } from './comment';
 import { CommentToolbarButton } from './comment-toolbar-button';
 import { useEditorActionGuard } from './editor';
@@ -86,65 +71,6 @@ import { TurnIntoToolbarButton } from './turn-into-toolbar-button';
 
 const MENU_CONTENT =
   'ignore-click-outside/toolbar animate-none! rounded-lg border border-border bg-popover p-1 shadow-md transition-none!';
-
-const QUICK_ACTIONS: ReadonlyArray<{
-  intent: InlineAIIntent;
-  label: string;
-  prompt: string;
-}> = [
-  {
-    intent: 'edit',
-    label: 'Improve writing',
-    prompt:
-      'Improve the writing for clarity and flow, without changing meaning or adding new information.',
-  },
-  {
-    intent: 'edit',
-    label: 'Fix spelling & grammar',
-    prompt:
-      'Fix spelling, grammar, and punctuation errors within each block only, without changing meaning, tone, or adding new information.',
-  },
-  {
-    intent: 'edit',
-    label: 'Make shorter',
-    prompt:
-      'Make the content shorter by reducing verbosity within each block only, without changing meaning or removing essential information.',
-  },
-  {
-    intent: 'edit',
-    label: 'Make longer',
-    prompt:
-      'Make the content longer by elaborating on existing ideas within each block only, without changing meaning or adding new information.',
-  },
-  {
-    intent: 'edit',
-    label: 'Simplify language',
-    prompt:
-      'Simplify the language by using clearer and more straightforward wording within each block only, without changing meaning or adding new information.',
-  },
-  {
-    intent: 'generate',
-    label: 'Summarize',
-    prompt: 'Summarize the <selection> in a short paragraph.',
-  },
-  {
-    intent: 'generate',
-    label: 'Explain',
-    prompt: 'Explain the <selection> in plain words.',
-  },
-  {
-    intent: 'generate',
-    label: 'Find action items',
-    prompt:
-      'Find the action items in the <selection>. Return a Markdown task list, naming the owner and the due date when the text gives one.',
-  },
-  {
-    intent: 'generate',
-    label: 'Brainstorm ideas',
-    prompt:
-      'Brainstorm ideas that build on the <selection>. Return a short Markdown bullet list of ideas it does not already cover.',
-  },
-];
 
 const REACTIONS = ['👍', '❤️', '🎉', '👀', '😂', '🚀'] as const;
 
@@ -167,7 +93,10 @@ export function FloatingToolbarButtons() {
     <>
       {!readOnly && aiInstalled && (
         <ToolbarGroup>
-          <AskAIToolbarButton />
+          <AIToolbarButton
+            className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground [&_svg]:text-current dark:[&_svg]:text-current"
+            tooltip="Ask AI"
+          />
         </ToolbarGroup>
       )}
 
@@ -220,122 +149,6 @@ export function FloatingToolbarButtons() {
 
       {!readOnly && <FloatingMoreToolbarButton />}
     </>
-  );
-}
-
-function AskAIToolbarButton() {
-  const chat = React.use(InlineAIChatContext);
-
-  if (!chat) {
-    return (
-      <AIToolbarButton
-        className="h-7 gap-1.5 px-2 text-[13px] font-medium [&_svg]:text-current dark:[&_svg]:text-current"
-        tooltip="Ask AI"
-      />
-    );
-  }
-
-  return <AskAIMenu chat={chat} />;
-}
-
-function AskAIMenu({ chat }: { chat: InlineAIChat }) {
-  const editor = useEditor();
-  const guard = useEditorActionGuard();
-  const [open, setOpen] = React.useState(false);
-  const handoff = useWorkspaceAiHandoff();
-  const ai = editor.plugin(AIPlugin);
-  const shortcutProps = useShortcutProps(
-    { tooltip: 'Ask AI' },
-    ai.installed ? ai.shortcuts.show?.keys : undefined
-  );
-
-  const showAI = () => {
-    const current = editor.plugin(AIPlugin);
-
-    if (!current.installed || (guard && !guard('ai'))) return null;
-
-    current.api.show();
-
-    return current;
-  };
-
-  return (
-    <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
-      <DropdownMenuTrigger>
-        <ToolbarButton
-          tooltip="Ask AI"
-          {...shortcutProps}
-          className="h-7 gap-1.5 px-2 text-[13px] font-medium text-foreground"
-          data-slot="ai-toolbar-button"
-          pressed={open}
-        >
-          <PlateAiIcon />
-          Ask AI
-        </ToolbarButton>
-      </DropdownMenuTrigger>
-
-      <DropdownMenuContent
-        align="start"
-        className={`${MENU_CONTENT} min-w-[220px]`}
-        data-editor-keep-selection-visible=""
-        sideOffset={6}
-      >
-        <DropdownMenuItem finalFocus={false} onSelect={() => showAI()}>
-          <PlateAiIcon className="text-muted-foreground" />
-          Ask AI…
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          finalFocus={false}
-          onSelect={() => {
-            if (showAI()) chat.beginAsk();
-          }}
-        >
-          <BadgeHelp className="text-muted-foreground" />
-          Ask about selection
-        </DropdownMenuItem>
-
-        <DropdownMenuSeparator />
-
-        <DropdownMenuGroup aria-label="Quick actions">
-          <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
-            Quick actions
-          </DropdownMenuLabel>
-          {QUICK_ACTIONS.map((action) => (
-            <DropdownMenuItem
-              key={action.label}
-              finalFocus={false}
-              onSelect={() => {
-                // show() clears the menu error, so it runs before a refused submit sets one.
-                if (!showAI()) return;
-
-                chat.submit(action.prompt, { editor, intent: action.intent });
-              }}
-            >
-              {action.label}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-
-        {handoff && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={() => {
-                const excerpt = readAISelectionExcerpt(editor);
-
-                handoff({
-                  blockIds: excerpt.blockIds,
-                  selectionText: excerpt.markdown,
-                });
-              }}
-            >
-              <MessagesSquareIcon className="text-muted-foreground" />
-              Ask in Workspace AI
-            </DropdownMenuItem>
-          </>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

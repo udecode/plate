@@ -573,6 +573,7 @@ export function AIMenu() {
 
   const allowPresetHighlightRef = React.useRef(true);
   const lastMatchedValueRef = React.useRef<string | null>(null);
+  const inputRef = React.useRef<HTMLInputElement>(null);
   const menuHost = useAIMenuHost(editor);
   const inlineHost =
     storeOpen &&
@@ -583,6 +584,16 @@ export function AIMenu() {
       ? menuHost.element
       : null;
   const inlineOpen = !!inlineHost && isFocusedLast;
+  const floatingOpen =
+    !inlineHost && !!anchorElement && storeOpen && isFocusedLast;
+  const promptVisible = !!chat && !busy && (inlineOpen || floatingOpen);
+  const askStatus = ask?.status ?? null;
+
+  useIsomorphicLayoutEffect(() => {
+    if (!promptVisible) return;
+
+    inputRef.current?.focus({ preventScroll: true });
+  }, [askStatus, inlineHost, promptVisible, subMenu]);
 
   const close = () => {
     allowPresetHighlightRef.current = true;
@@ -810,6 +821,7 @@ export function AIMenu() {
         >
           <PlateAiIcon className="size-4 shrink-0 text-editor-primary" />
           <CommandPlainInput
+            ref={inputRef}
             className="h-9 min-w-0 flex-1 rounded-none bg-transparent px-0 py-1 text-base outline-none placeholder:text-muted-foreground md:text-sm"
             onKeyDown={(event) => {
               if (isComposingKeyEvent(event)) {
@@ -943,6 +955,12 @@ export function AIMenu() {
         onEscapeKeyDown={(event) => {
           event.preventDefault();
           dismiss();
+        }}
+        onInitialFocus={(event) => {
+          if (!inputRef.current) return;
+
+          event.preventDefault();
+          inputRef.current.focus({ preventScroll: true });
         }}
         align="center"
         side="bottom"

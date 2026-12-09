@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-floating-toolbar-ask-ai-prompt-focus",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-floating-toolbar-ask-ai-prompt-focus.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Open inline Ask AI directly from the floating toolbar with focused prompt input",
+  "targets": [
+    {
+      "name": "floating-toolbar-buttons",
+      "files": [
+        "apps/www/src/registry/components/editor/floating-toolbar-buttons.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-menu",
+      "files": ["apps/www/src/registry/components/editor/ai-menu.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-floating-toolbar-buttons-open-inline-ask-ai-ccceccc8",
+      "kind": "fix",
+      "summary": "Open the inline Ask AI prompt directly from the floating toolbar with the prompt input focused and quick actions listed underneath.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["floating-toolbar-buttons", "ai-menu"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-floating-toolbar-ask-ai-prompt-focus",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
