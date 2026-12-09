@@ -150,10 +150,6 @@
   "plate/no-branded-value": {},
   "plate/no-builder-satisfies": {},
   "plate/no-editor-pick": {
-    "packages/platejs/src/ai/lib/aiDraftSession.ts": [
-      "nodesApi: Pick<Editor['read']['nodes'], 'get'> = proposeView.read.nodes",
-      "nodesApi: Pick<Editor['read']['nodes'], 'get'>,"
-    ],
     "packages/platejs/src/ai/lib/aiOutputLanding.internal.ts": [
       "schema?: Pick<EditorCoreStateView['schema'], 'property'>,",
       "tx: Pick<EditorUpdateTransaction, 'text'>,"
