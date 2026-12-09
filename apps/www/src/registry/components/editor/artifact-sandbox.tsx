@@ -87,7 +87,11 @@ export type ArtifactSandboxPaneProps = Readonly<{
       text: string;
     }>
   ) => void;
+  /** Makes the Code tab an editable source field. */
+  onHtmlChange?: (nextHtml: string) => void;
   onModelContext?: (context: Readonly<Record<string, unknown>>) => void;
+  /** Shows a Reset action in the Code tab once `html` differs from `previousHtml`. */
+  onResetHtml?: () => void;
   onToolCall?: (
     call: Readonly<{
       arguments: Readonly<Record<string, unknown>>;
@@ -99,6 +103,7 @@ export type ArtifactSandboxPaneProps = Readonly<{
   resourceUri?: string;
   /** A cross-origin proxy page; without it the pane uses a nested srcdoc shell. */
   sandboxProxyUrl?: string;
+  syncStatusSlot?: React.ReactNode;
   title: string;
 }>;
 
@@ -215,13 +220,16 @@ export function ArtifactSandboxPane({
   hostCssVariables,
   html,
   onEvent,
+  onHtmlChange,
   onMessage,
   onModelContext,
+  onResetHtml,
   onToolCall,
   openLinkPolicy,
   previousHtml,
   resourceUri,
   sandboxProxyUrl,
+  syncStatusSlot,
   title,
 }: ArtifactSandboxPaneProps) {
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
@@ -229,6 +237,7 @@ export function ArtifactSandboxPane({
   const lifecycleRef = React.useRef<Lifecycle>('idle');
   const sentContextRef = React.useRef('');
   const resourceSentRef = React.useRef(false);
+  const proxyReadyRef = React.useRef(false);
   const eventIdRef = React.useRef(0);
   const [lifecycle, setLifecycle] = React.useState<Lifecycle>('idle');
   const [tab, setTab] = React.useState(defaultTab);
@@ -324,6 +333,21 @@ export function ArtifactSandboxPane({
     record('host-context-changed', `${theme} · ${displayMode}`, 'info', 'out');
   };
 
+  const sendProxyResource = () => {
+    if (!proxyOrigin) return;
+    resourceSentRef.current = true;
+    sendRef.current?.({
+      jsonrpc: '2.0',
+      method: 'ui/notifications/sandbox-resource-ready',
+      params: {
+        csp: compiled.effectiveCsp,
+        html,
+        sandbox: 'allow-scripts',
+      },
+    });
+    record('sandbox-resource-ready', proxyOrigin, 'info', 'out');
+  };
+
   const handleRpc = React.useEffectEvent((raw: unknown) => {
     const parsed = parseMcpUiRpcMessage(raw);
 
@@ -378,17 +402,8 @@ export function ArtifactSandboxPane({
       }
       case 'ui/notifications/sandbox-proxy-ready': {
         if (!proxyOrigin || resourceSentRef.current) break;
-        resourceSentRef.current = true;
-        sendRef.current?.({
-          jsonrpc: '2.0',
-          method: 'ui/notifications/sandbox-resource-ready',
-          params: {
-            csp: compiled.effectiveCsp,
-            html,
-            sandbox: 'allow-scripts',
-          },
-        });
-        record('sandbox-resource-ready', proxyOrigin, 'info', 'out');
+        proxyReadyRef.current = true;
+        sendProxyResource();
         break;
       }
       case 'ui/message': {
@@ -541,9 +556,23 @@ export function ArtifactSandboxPane({
 
   const syncHostContext = React.useEffectEvent(() => flushHostContext());
 
+  // The proxy announces itself once per iframe load, so later `html` edits
+  // are pushed to the already-ready proxy, which reloads its inner guest.
+  const resendProxyResource = React.useEffectEvent(() => {
+    if (!proxyReadyRef.current) return;
+    resetLifecycle();
+    sendProxyResource();
+  });
+
+  // Only the srcdoc shell embeds `html`; the proxy iframe must not remount
+  // the listener on every edit.
+  const shellHtml = sandboxProxyUrl ? null : html;
+  const shellCsp = sandboxProxyUrl ? null : compiled.metaValue;
+
   React.useEffect(() => {
     const frame = iframeRef.current;
 
+    proxyReadyRef.current = false;
     if (!frame || !hostOrigin || refusal) return undefined;
     resetLifecycle();
 
@@ -599,14 +628,18 @@ export function ArtifactSandboxPane({
       sendRef.current = null;
     };
   }, [
-    compiled.metaValue,
     hostOrigin,
-    html,
+    shellCsp,
+    shellHtml,
     proxyOrigin,
     refusal,
     reloadKey,
     sandboxProxyUrl,
   ]);
+
+  React.useEffect(() => {
+    if (sandboxProxyUrl) resendProxyResource();
+  }, [html, sandboxProxyUrl]);
 
   React.useEffect(() => {
     syncHostContext();
@@ -728,6 +761,9 @@ export function ArtifactSandboxPane({
             <SquareSplitHorizontal />
           </Button>
         </div>
+        {syncStatusSlot ? (
+          <div className="flex shrink-0 items-center">{syncStatusSlot}</div>
+        ) : null}
         <CspShield
           blockedCount={blockedCount}
           connectSrc={connectSrc}
@@ -826,7 +862,21 @@ export function ArtifactSandboxPane({
           </div>
         ) : null}
         {tab === 'code' ? (
-          <ArtifactSandboxSource className="bg-background" html={html} />
+          onHtmlChange ? (
+            <ArtifactSandboxEditableSource
+              html={html}
+              onHtmlChange={onHtmlChange}
+              onReset={
+                onResetHtml &&
+                previousHtml !== undefined &&
+                html !== previousHtml
+                  ? onResetHtml
+                  : undefined
+              }
+            />
+          ) : (
+            <ArtifactSandboxSource className="bg-background" html={html} />
+          )
         ) : null}
         {tab === 'diff' ? (
           previousHtml === undefined ? (
@@ -848,6 +898,54 @@ export function ArtifactSandboxPane({
         ) : null}
       </div>
     </section>
+  );
+}
+
+function ArtifactSandboxEditableSource({
+  html,
+  onHtmlChange,
+  onReset,
+}: {
+  html: string;
+  onHtmlChange: (nextHtml: string) => void;
+  onReset?: () => void;
+}) {
+  const lines = html === '' ? 0 : html.split('\n').length;
+
+  return (
+    <div
+      className="flex h-full min-h-0 flex-col bg-background"
+      data-slot="artifact-sandbox-editable-source"
+    >
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b px-3 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate tabular-nums">
+          {lines.toLocaleString()} {lines === 1 ? 'line' : 'lines'} ·{' '}
+          {html.length.toLocaleString()} chars
+        </span>
+        {onReset ? (
+          <Button
+            className="extend-touch-target h-6 px-2 text-xs"
+            onClick={onReset}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Reset
+          </Button>
+        ) : null}
+      </div>
+      <textarea
+        aria-label="Artifact HTML source"
+        autoCapitalize="off"
+        autoComplete="off"
+        autoCorrect="off"
+        className="min-h-0 w-full flex-1 resize-none bg-background p-3 font-mono text-xs leading-5 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset pointer-coarse:text-base"
+        onChange={(event) => onHtmlChange(event.target.value)}
+        spellCheck={false}
+        value={html}
+        wrap="off"
+      />
+    </div>
   );
 }
 

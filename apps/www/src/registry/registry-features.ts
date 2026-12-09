@@ -465,6 +465,45 @@ export const registryFeatures: Registry['items'] = [
     type: 'registry:component',
   },
   {
+    description:
+      'Slide deck artifact workspace: filmstrip rail, a live Plate editor per slide that keeps the filmstrip title in sync with the first heading, speaker notes, cite-to-chat, and a keyboard-driven full-screen presenter, with a validated state shape for persistence.',
+    files: [
+      {
+        path: 'components/editor/artifact-slides.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-slides',
+    title: 'Artifact Slides',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Design artifact workspace: live blocks on a canvas styled by closed-enum design tokens, built-in and saved design presets, and a token inspector with undo. Token edits are document records that sync over a room.',
+    files: [
+      {
+        path: 'components/editor/artifact-design.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-design',
+    title: 'Artifact Design',
+    type: 'registry:component',
+  },
+  {
+    description:
+      'Whiteboard artifact workspace: sticky notes, shapes, arrows, frames and ink on a board whose notes are inserted as their own synced shapes, with cite-to-chat.',
+    files: [
+      {
+        path: 'components/editor/artifact-whiteboard.tsx',
+        type: 'registry:component',
+      },
+    ],
+    name: 'artifact-whiteboard',
+    title: 'Artifact Whiteboard',
+    type: 'registry:component',
+  },
+  {
     dependencies: ['use-file-picker@2.1.2'],
     files: [
       {
