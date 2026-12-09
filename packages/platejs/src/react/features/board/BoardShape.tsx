@@ -36,6 +36,7 @@ const CORNERS: ReadonlyArray<readonly [BoardCorner, React.CSSProperties]> = [
 ];
 
 function Handles({ id }: { id: string }) {
+  useClaimEditableDOMCommit();
   const view = useBoardViewContext();
   const canShow = useBoardView(
     (state) => state.writable && state.tool === 'select'
@@ -69,6 +70,7 @@ function Handles({ id }: { id: string }) {
 }
 
 function AloneHandles({ id }: { id: string }) {
+  useClaimEditableDOMCommit();
   const alone = useEditorSelector(
     (editor) => editor.read.selection.nodes().length === 1
   );
@@ -594,6 +596,7 @@ export function BoardArrowLabel({
 export const useStrokePath = (
   element: Element
 ): BoardStrokePath | undefined => {
+  useClaimEditableDOMCommit();
   const view = useBoardViewContext();
   const id = shapeIdOf(element);
   const subscribe = useShapeSubscription(view, id);
