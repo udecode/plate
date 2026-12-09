@@ -1,9 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { ensureRegistry } from './registry-cache.mjs';
-import { restoreTsbuildinfoFromCache } from './tsbuildinfo-cache.mjs';
 
 const appRoot = process.cwd();
 const manifestsOnly = process.argv.includes('--manifests-only');
@@ -27,8 +26,37 @@ if (
   runPnpm(['run', 'build:source']);
 }
 
+function assertBunMatchesTypescript() {
+  const bunBin = path.join(appRoot, '../../node_modules/.bin/bun');
+  const bunVersions = spawnSync(
+    bunBin,
+    [
+      '--print',
+      'JSON.stringify([Bun.version, process.versions.typescript ?? null])',
+    ],
+    { cwd: appRoot, encoding: 'utf-8' }
+  );
+  if (bunVersions.error) throw bunVersions.error;
+  if (bunVersions.status !== 0) {
+    throw new Error(`bun --print failed: ${bunVersions.stderr}`);
+  }
+
+  const [bunVersion, bunTypescript] = JSON.parse(bunVersions.stdout);
+  const { version: typescriptVersion } = JSON.parse(
+    readFileSync(
+      path.join(appRoot, '../../node_modules/typescript/package.json'),
+      'utf-8'
+    )
+  );
+  if (bunTypescript !== typescriptVersion) {
+    throw new Error(
+      `Bun ${bunVersion} checks types with TypeScript ${bunTypescript ?? 'none'}, but the repository pins TypeScript ${typescriptVersion}. Move the bun and typescript pins in package.json together, then run pnpm install.`
+    );
+  }
+}
+
 if (!manifestsOnly) {
-  restoreTsbuildinfoFromCache(appRoot);
+  assertBunMatchesTypescript();
 }
 
 if (

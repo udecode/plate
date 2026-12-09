@@ -45,10 +45,10 @@
     "test:www-browser:webkit": "node scripts/run-www-browser.mjs webkit",
     "test:create-install": "tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/registry-create-install-e2e.mts",
     "typecheck": "pnpm editor:check && pnpm typecheck:registry && pnpm typecheck:docs && pnpm typecheck:tsc",
-    "typecheck:dev": "node scripts/sync-next-types.mjs && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.dev.json",
+    "typecheck:dev": "node scripts/sync-next-types.mjs && ../../node_modules/.bin/bun check --no-script -p tsconfig.dev.json --threads=2 --no-pretty",
     "typecheck:docs": "node scripts/ensure-registry.mjs --if-missing --quiet && pnpm build:source && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-color-reads.mts",
     "typecheck:registry": "pnpm build:changelog && node scripts/ensure-registry.mjs && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-registry-source.mts --skip-docs",
-    "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json",
+    "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && ../../node_modules/.bin/bun check --no-script -p tsconfig.typecheck.json --threads=4 --no-pretty",
     "typecheck:watch": "pnpm build:manifests && pnpm build:source && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json --watch"
   },
   "dependencies": {
