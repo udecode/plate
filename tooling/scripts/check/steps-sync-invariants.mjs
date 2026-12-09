@@ -367,6 +367,26 @@ export const steps = [
     key: [],
   },
   {
+    name: 'flow-pagination-invariants',
+    cores: 2,
+    private: true,
+    run: 'pnpm check:flow-pagination-invariants',
+    light: 'pnpm check:flow-pagination-invariants --light',
+    invariant:
+      'Coupled per-page footnote/float insertion budgets, greatest-legal-prefix Relayout and MigrateOrigin/footnoteSpill monotonic termination, interactive widows/orphans line fragmentation, DistributionSnapshot sticky-chain rollback with page-top loop-breaker and O(N) non-rearming chains, multi-column and table per-page footnote budgets, bounded MAX_ITERS=5 fixed-point LayoutIntrospector TOC/PAGEREF/STYLEREF convergence, >=99% 200-page randomized float+footnote convergence, and O(1) 1,000-page unchanged-keystroke work-count parity hold.',
+    fix: 'Fix packages/plitejs/src/pagination/{flow-insertions.internal,introspector.internal,line-breaks.internal,page-slicer.internal,index,react}.ts*; debug with pnpm check:flow-pagination-invariants --seed=<n>',
+    affected: runsScript(
+      'packages/plitejs/scripts/flow-pagination-invariants.ts',
+      'packages/plitejs/src/pagination/flow-insertions.internal.ts',
+      'packages/plitejs/src/pagination/introspector.internal.ts',
+      'packages/plitejs/src/pagination/line-breaks.internal.ts',
+      'packages/plitejs/src/pagination/page-slicer.internal.ts',
+      'packages/plitejs/src/pagination/index.ts',
+      'packages/plitejs/src/pagination/react.tsx'
+    ),
+    key: [],
+  },
+  {
     name: 'heightmap-pagination-invariants',
     cores: 2,
     private: true,

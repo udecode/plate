@@ -2,8 +2,13 @@
 
 import {
   PaginationSurface,
+  type PaginationRenderFloatProps,
+  type PaginationRenderFootnotesProps,
   type PaginationRenderPageProps,
+  useLayoutIntrospector as usePliteLayoutIntrospector,
   usePageLayout as usePlitePageLayout,
+  usePageOfBlock as usePlitePageOfBlock,
+  useRunningMarker as usePliteRunningMarker,
   useTableRowPageBreak,
 } from 'plitejs/pagination/react';
 import React, {
@@ -18,7 +23,12 @@ import React, {
 
 import {
   DEFAULT_PAGE_SETTINGS,
+  type LayoutIntrospector,
+  type PageBlockLocation,
+  type PageFlowSource,
+  type PageInsertionBudget,
   type PageLayoutSnapshot,
+  type PageRunningMarkerPolicy,
   type PageSettings,
   type PageSettingsSource,
   pageSettingsCodec,
@@ -218,6 +228,7 @@ export type PaginationViewState = {
 /** Props for `PaginationContent`, the `slots.wrapContent` wrapper of `PaginationPlugin`. */
 export type PaginationContentProps = WrapContentProps &
   Readonly<{
+    budget?: PageInsertionBudget;
     className?: string;
     /** Controlled override for paged vs pageless layout on this matched root (keeps `<Editable>` mounted). */
     enabled?: boolean;
@@ -227,10 +238,15 @@ export type PaginationContentProps = WrapContentProps &
      * mount-time setting (defaults to `false`).
      */
     fitToContainer?: boolean;
+    flow?: PageFlowSource;
     /** Select which top-level roots mount `<PaginationSurface>`. Defaults to `root === 'main'`. */
     matchRoot?: (root: RootKey) => boolean;
     page?: PageSettingsSource;
+    renderFloat?: (props: PaginationRenderFloatProps) => React.ReactNode;
     renderFooter?: (props: PaginationRenderPageProps) => React.ReactNode;
+    renderFootnotes?: (
+      props: PaginationRenderFootnotesProps
+    ) => React.ReactNode;
     renderHeader?: (props: PaginationRenderPageProps) => React.ReactNode;
     renderPage?: (props: PaginationRenderPageProps) => React.ReactNode;
     style?: React.CSSProperties;
@@ -296,13 +312,17 @@ const PaginationContentNestingContext = createContext(false);
  * untouched.
  */
 export function PaginationContent({
+  budget,
   children,
   className,
   enabled: enabledOverride,
   fitToContainer = false,
+  flow,
   matchRoot,
   page: pageOverride,
+  renderFloat,
   renderFooter,
+  renderFootnotes,
   renderHeader,
   renderPage,
   style,
@@ -347,12 +367,16 @@ export function PaginationContent({
 
   const surface = (
     <PaginationSurface
+      budget={budget}
       className={className}
       editableRef={editableRef}
       enabled={enabled}
+      flow={flow}
       page={effectivePage}
       pageGap={pageGap}
+      renderFloat={renderFloat}
       renderFooter={renderFooter}
+      renderFootnotes={renderFootnotes}
       renderHeader={renderHeader}
       renderPage={renderPage}
       style={style}
@@ -461,14 +485,9 @@ export const PaginationPlugin = definePlugin('pagination', {
   }),
 }));
 
-/**
- * Subscribe to the committed `PageLayoutSnapshot` for an explicit `editableRef`,
- * or for the primary mounted `<EditorContent />` of the enclosing `<EditorRoot>`
- * when omitted. Returns `null` when pagination is disabled or unmounted.
- */
-export function usePageLayout(
+function useResolvedEditableRef(
   editableRef?: React.RefObject<HTMLElement | null>
-): PageLayoutSnapshot | null {
+): React.RefObject<HTMLElement | null> {
   const editor = useEditor();
   const presentation = getViewPresentation(editor);
 
@@ -497,7 +516,58 @@ export function usePageLayout(
     () => EMPTY_REF
   );
 
-  return usePlitePageLayout(editableRef ?? primaryRef);
+  return editableRef ?? primaryRef;
+}
+
+/**
+ * Subscribe to the committed `PageLayoutSnapshot` for an explicit `editableRef`,
+ * or for the primary mounted `<EditorContent />` of the enclosing `<EditorRoot>`
+ * when omitted. Returns `null` when pagination is disabled or unmounted.
+ */
+export function usePageLayout(
+  editableRef?: React.RefObject<HTMLElement | null>
+): PageLayoutSnapshot | null {
+  return usePlitePageLayout(useResolvedEditableRef(editableRef));
+}
+
+/**
+ * Subscribe to the committed `LayoutIntrospector` for an explicit `editableRef`
+ * or the primary mounted `<EditorContent />` when omitted.
+ */
+export function useLayoutIntrospector(
+  editableRef?: React.RefObject<HTMLElement | null>
+): LayoutIntrospector | null {
+  return usePliteLayoutIntrospector(useResolvedEditableRef(editableRef));
+}
+
+/**
+ * Subscribe reactively to one block's resolved `PageBlockLocation` (display page
+ * number and page range), re-rendering only when that block's location changes.
+ */
+export function usePageOfBlock(
+  key: string | null | undefined,
+  editableRef?: React.RefObject<HTMLElement | null>
+): PageBlockLocation | null {
+  return usePlitePageOfBlock(key, useResolvedEditableRef(editableRef));
+}
+
+/**
+ * Subscribe reactively to the active `STYLEREF` running marker for a page and kind.
+ */
+export function useRunningMarker(
+  pageIndex: number,
+  kind: string,
+  options?: Readonly<{
+    editableRef?: React.RefObject<HTMLElement | null>;
+    policy?: PageRunningMarkerPolicy;
+  }>
+): string | null {
+  const resolvedRef = useResolvedEditableRef(options?.editableRef);
+
+  return usePliteRunningMarker(pageIndex, kind, {
+    editableRef: resolvedRef,
+    ...(options?.policy !== undefined ? { policy: options.policy } : {}),
+  });
 }
 
 export { useTableRowPageBreak };

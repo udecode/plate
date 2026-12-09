@@ -250,6 +250,31 @@ Page 1 header cells mirror live onto continuation pages without duplicating
 document rows or resize handles, clicking a continuation header focuses the real
 Page 1 cell, and `@media print` hands off to native `<thead>` repetition.
 
+## Footnotes, floats, line fragmentation, and live page references
+
+`PaginationContent` accepts a `#2` reactive `flow` index (`PageFlowSource`) and
+optional `budget` (`PageInsertionBudget`), `renderFootnotes`, and `renderFloat`
+slots to reserve per-page footnote and top/bottom float bands without mutating
+the document AST:
+
+- **Page-bottom footnotes:** Footnote citations resolve to canonical definition
+  block keys. Overflowing citations migrate with their block to the next page,
+  oversized footnotes spill across continuation pages (`continuedFromPrev` and
+  `continuedOnNext`), and uncited or duplicate definitions remain at endmatter.
+- **Page-anchored floats:** Top and bottom floats reserve coupled exclusion
+  bands inside `contentRect` so body height never drops below `minBodyHeightPx`.
+- **Line-level fragmentation and sticky-chain rollback:** `keepWithNext` chains
+  capture a rollback snapshot and move cleanly onto the next page with a
+  page-top loop-breaker. Composing `createPaginationLineBreakDecorations` into
+  `<EditorRoot decorations>` activates lazy straddling-block line measurement
+  with interactive `orphans` and `widows` splits.
+- **Bounded fixed-point introspection (`MAX_LAYOUT_INTROSPECTION_ITERS = 5`):**
+  `useLayoutIntrospector()`, `usePageOfBlock(key)`, and
+  `useRunningMarker(pageIndex, kind, options)` read converged display page
+  numbers and `STYLEREF` running markers (`"first"` or `"last"`) from the
+  host's committed layout store for live TOC page numbers, `PAGEREF`
+  cross-references, and dynamic running headers.
+
 ## Nested roots and SSR
 
 `PaginationContent` wraps only the primary document root. Nested roots (such as
@@ -265,30 +290,50 @@ measurement activates after hydration without swapping the editable DOM node.
 
 - `BasePaginationPlugin`: headless pagination plugin registering `layout.page`
   and `header:*` / `footer:*` roots for server and DOCX pipelines.
-- `DEFAULT_PAGE_SETTINGS`, `PAGE_SETTINGS_FIELD_KEY`, `paginationPageField`,
-  `pageSettingsCodec`, `definePageSettingsIndex`: default page settings, state
-  field, codec, and incremental section-settings index.
-- `DefinePageSettingsIndexOptions`, `PagePreset`, `PageOrientation`,
-  `PageMargins`, `PageNumbering`, `PageNumberPosition`, `PageSectionBreak`,
-  `PageSectionBreakEntry`, `PageSectionOverride`, `PageSectionSettings`,
-  `PageColumnFill`, `PageColumns`, `PageLayoutColumn`,
-  `PageLayoutColumnSeparator`, `PageStoryRoots`, `PageSizePx`, `PageSettings`,
-  `PageSettingsJson`, `PageSettingsSource`, `PageRect`, `PageLayoutPage`,
-  `PageLayoutSnapshot`.
+- `DEFAULT_PAGE_SETTINGS`, `DEFAULT_PAGE_INSERTION_BUDGET`,
+  `MAX_LAYOUT_INTROSPECTION_ITERS`, `PAGE_SETTINGS_FIELD_KEY`,
+  `paginationPageField`, `pageSettingsCodec`, `definePageSettingsIndex`,
+  `convergePageLayout`: default page settings, insertion budgets, state field,
+  codec, incremental section-settings index, and bounded headless convergence.
+- `ConvergePageLayoutOptions`, `ConvergePageLayoutOutput`,
+  `DefinePageSettingsIndexOptions`, `LayoutIntrospector`, `PageBlockFloatHint`,
+  `PageBlockFlowHint`, `PageBlockFootnoteCitation`, `PageBlockLocation`,
+  `PageColumnFill`, `PageColumns`, `PageFloatPlacement`, `PageFlowBlock`,
+  `PageFlowFloat`, `PageFlowFootnote`, `PageFlowMarker`, `PageFlowSnapshot`,
+  `PageFlowSource`, `PageInsertionBudget`, `PageLayoutColumn`,
+  `PageLayoutColumnSeparator`, `PageLayoutPage`, `PageLayoutSnapshot`,
+  `PageLineBox`, `PageLineBreak`, `PageMargins`, `PageNumbering`,
+  `PageNumberPosition`, `PageOrientation`, `PagePlacedFloat`,
+  `PagePlacedFootnote`, `PagePreset`, `PageRect`, `PageRunningMarkerPolicy`,
+  `PageSectionBreak`, `PageSectionBreakEntry`, `PageSectionOverride`,
+  `PageSectionSettings`, `PageSettings`, `PageSettingsJson`,
+  `PageSettingsSource`, `PageSizePx`, `PageStoryRoots`.
 
 ### `platejs/pagination/react`
 
 - `PaginationPlugin`: plugin installing `layout.page` state, view toggles, and
   default `PaginationContent` wrapper.
 - `PaginationContent`: `slots.wrapContent` component accepting `renderPage`,
-  `renderHeader`, `renderFooter`, `page`, `matchRoot`, `enabled`,
-  `fitToContainer`, `className`, and `style`. Set `fitToContainer` as a static
-  mount-time prop to scale paged sheets to narrow viewports without remounting
-  `<EditorContent />` across `Paged <-> Pageless` toggles.
-- `PaginationRenderPageProps`: render prop payload
-  `{ page, pageCount, section, sectionIndex, sectionPageIndex, settings }`.
+  `renderHeader`, `renderFooter`, `renderFootnotes`, `renderFloat`, `flow`,
+  `budget`, `page`, `matchRoot`, `enabled`, `fitToContainer`, `className`, and
+  `style`. Set `fitToContainer` as a static mount-time prop to scale paged
+  sheets to narrow viewports without remounting `<EditorContent />` across
+  `Paged <-> Pageless` toggles.
+- `PaginationRenderPageProps`, `PaginationRenderFootnotesProps`,
+  `PaginationRenderFloatProps`: render prop payloads including the committed
+  `introspector`.
 - `usePageLayout(editableRef?)`: subscribes to the host's committed
   `PageLayoutSnapshot` (or `null` when disabled).
+- `useLayoutIntrospector(editableRef?)`: subscribes to the host's committed
+  `LayoutIntrospector` (`getPageOfBlock`, `getDisplayPageNumber`,
+  `getRunningMarker`, `converged`, `iterations`).
+- `usePageOfBlock(key, editableRef?)`: fine-grained reactive subscription to one
+  block's `PageBlockLocation`.
+- `useRunningMarker(pageIndex, kind, options?)`: subscribes to the active
+  `STYLEREF` running marker for a page and kind.
+- `createPaginationLineBreakDecorations(editableRef, options?)`: `#5`
+  `<EditorRoot decorations>` bridge that paints mid-paragraph line-break gaps
+  when subscribed.
 - `useTableRowPageBreak(element)`: returns the spacer height in pixels for a
   table row element starting on a new page.
 - Re-exports all data, codec, and index symbols from `platejs/pagination`

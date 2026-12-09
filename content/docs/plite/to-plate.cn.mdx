@@ -292,7 +292,7 @@ const editor = useCreateEditor({
 | Plite | Plate | 说明 |
 | --- | --- | --- |
 | `EditorContent`（支持可选的 `virtualized`） | `EditorContent`（支持可选的 `virtualized`） | 把 `domSpec`、`renderElement`、`renderLeaf`、`renderText`、`renderPlaceholder` 和 `renderVoid` 移到插件组件或 `render.domSpec` 中。Plate 允许 `<EditorContent readOnly={false}>` 覆盖 `<EditorRoot readOnly>`，而 Plite 保持根只读锁定；当 `children.length === 0` 时 Plate 返回 `null`。 |
-| 来自 `plitejs/pagination/react` 的 `PaginationSurface` | 来自 `platejs/pagination/react` 的 `PaginationPlugin`（自定义页眉页脚通过 `slots.wrapContent` 使用 `PaginationContent`） | 在编辑器中安装 `PaginationPlugin` 并继续渲染普通 `EditorContent`；在 `EditorRoot` 内任意位置调用 `usePageLayout()`。 |
+| 来自 `plitejs/pagination/react` 的 `PaginationSurface` | 来自 `platejs/pagination/react` 的 `PaginationPlugin`（自定义页眉页脚通过 `slots.wrapContent` 使用 `PaginationContent`） | 在编辑器中安装 `PaginationPlugin` 并继续渲染普通 `EditorContent`；在 `EditorRoot` 内任意位置直接调用 `usePageLayout()`、`useLayoutIntrospector()`、`usePageOfBlock(key)` 和 `useRunningMarker(pageIndex, kind)`，无需传入 `editableRef`。 |
 | 来自 `plitejs/react/virtualized` 的 `useGridWindow`、`createGridWindowMap`、`useSparseHeightMapViewport` | 来自 `platejs/react/virtualized` 的同名导出 | 为 2D 网格窗口化与稀疏视口高度映射提供重新导出。 |
 | `EditorPlaceholder` | `EditorContent` 的 `placeholder`，空块使用 `BlockPlaceholderPlugin` | Plate 没有 `renderPlaceholder`。 |
 | `EditorRoot` | `EditorRoot` | Plate 的 `EditorRoot` 没有 `decorations` 或 `root` 属性。请通过插件的 `decorate` 添加装饰，并在 `EditorContent` 上设置 `root`。 |

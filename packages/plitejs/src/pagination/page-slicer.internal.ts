@@ -11,7 +11,10 @@ import type {
   PageLayoutSnapshot,
   PageMargins,
   PageNumbering,
+  PagePlacedFloat,
+  PagePlacedFootnote,
   PagePreset,
+  PageRect,
   PageSectionSettings,
   PageSettings,
   PageSizePx,
@@ -200,6 +203,8 @@ export type TableBreakSliceInput = Readonly<{
   basePageTop?: number;
   blockTop: number;
   firstRowOffset: number;
+  /** Optional per-page body bottom in document-relative px (honoring footnotes and bottom floats). */
+  getPageBodyBottom?: (pageIndex: number) => number;
   groupStartRow: readonly number[];
   pinnedHeaderRowCount?: number;
   rowHeights: readonly number[];
@@ -506,7 +511,7 @@ export const totalPagesHeight = (
   return last ? last.top + last.height : fallbackMetrics.pageHeight;
 };
 
-const createPageLayoutPage = (
+export const createPageLayoutPage = (
   index: number,
   top: number,
   metrics: ResolvedPageMetrics,
@@ -2626,7 +2631,10 @@ export const computeTableRowBreaks = (
     basePageTop +
     (p - basePageIndex) * metrics.pageStride +
     metrics.margins.top;
-  const tablePageEnd = (p: number) => tablePageStart(p) + metrics.contentHeight;
+  const tablePageEnd = (p: number) =>
+    input.getPageBodyBottom
+      ? input.getPageBodyBottom(p)
+      : tablePageStart(p) + metrics.contentHeight;
 
   let pageIndex =
     basePageIndex +
@@ -2669,8 +2677,11 @@ export const computeTableRowBreaks = (
         cursorY = startOfPage + headerReserve + rowH;
         pageHasRepeatedHeader = repeatHeaderCount > 0;
         while (cursorY > tablePageEnd(pageIndex) + EPSILON) {
+          const prevEnd = tablePageEnd(pageIndex);
+
           pageIndex += 1;
           pageHasRepeatedHeader = false;
+          if (tablePageEnd(pageIndex) <= prevEnd + EPSILON) break;
         }
         continue;
       }
@@ -2712,8 +2723,11 @@ export const computeTableRowBreaks = (
             cursorY = targetTop + headerReserve + spanHeight;
             pageHasRepeatedHeader = repeatHeaderCount > 0;
             while (cursorY > tablePageEnd(pageIndex) + EPSILON) {
+              const prevEnd = tablePageEnd(pageIndex);
+
               pageIndex += 1;
               pageHasRepeatedHeader = false;
+              if (tablePageEnd(pageIndex) <= prevEnd + EPSILON) break;
             }
             continue;
           }
@@ -2723,8 +2737,11 @@ export const computeTableRowBreaks = (
 
     cursorY += rowH;
     while (cursorY > tablePageEnd(pageIndex) + EPSILON) {
+      const prevEnd = tablePageEnd(pageIndex);
+
       pageIndex += 1;
       pageHasRepeatedHeader = false;
+      if (tablePageEnd(pageIndex) <= prevEnd + EPSILON) break;
     }
   }
 
@@ -2808,7 +2825,8 @@ export const buildPageLayoutSnapshot = (
   settings: PageSettings,
   pageGap = DEFAULT_PAGE_GAP,
   computedPages?: readonly PageLayoutPage[],
-  settled = true
+  settled = true,
+  convergence?: Readonly<{ converged: boolean; iterations: number }>
 ): PageLayoutSnapshot => {
   const metrics = resolveSectionPageMetrics(settings, 0, pageGap);
   const safeCount =
@@ -2821,6 +2839,8 @@ export const buildPageLayoutSnapshot = (
       : Object.freeze(buildUniformPages(safeCount, metrics));
 
   return Object.freeze({
+    converged: convergence?.converged ?? true,
+    iterations: convergence?.iterations ?? 1,
     pageCount: safeCount,
     pageGap: metrics.pageGap,
     pages,
@@ -3001,9 +3021,87 @@ const samePageLayoutSeparators = (
   return true;
 };
 
+const samePageRect = (
+  left: PageRect | undefined,
+  right: PageRect | undefined
+): boolean => {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
+  return (
+    left.top === right.top &&
+    left.left === right.left &&
+    left.width === right.width &&
+    left.height === right.height
+  );
+};
+
+const samePageFootnotes = (
+  left: readonly PagePlacedFootnote[] | undefined,
+  right: readonly PagePlacedFootnote[] | undefined
+): boolean => {
+  const lLen = left?.length ?? 0;
+  const rLen = right?.length ?? 0;
+
+  if (lLen !== rLen) return false;
+  if (lLen === 0 || left === right) return true;
+
+  for (let i = 0; i < lLen; i += 1) {
+    const lf = left?.[i];
+    const rf = right?.[i];
+
+    if (
+      !lf ||
+      !rf ||
+      lf.id !== rf.id ||
+      lf.originBlockKey !== rf.originBlockKey ||
+      lf.height !== rf.height ||
+      lf.continuedFromPrev !== rf.continuedFromPrev ||
+      lf.continuedOnNext !== rf.continuedOnNext ||
+      lf.lineRange?.[0] !== rf.lineRange?.[0] ||
+      lf.lineRange?.[1] !== rf.lineRange?.[1]
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const samePageFloats = (
+  left: readonly PagePlacedFloat[] | undefined,
+  right: readonly PagePlacedFloat[] | undefined
+): boolean => {
+  const lLen = left?.length ?? 0;
+  const rLen = right?.length ?? 0;
+
+  if (lLen !== rLen) return false;
+  if (lLen === 0 || left === right) return true;
+
+  for (let i = 0; i < lLen; i += 1) {
+    const lf = left?.[i];
+    const rf = right?.[i];
+
+    if (
+      !lf ||
+      !rf ||
+      lf.id !== rf.id ||
+      lf.originBlockKey !== rf.originBlockKey ||
+      lf.placement !== rf.placement ||
+      lf.height !== rf.height ||
+      !samePageRect(lf.rect, rf.rect)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
 export const samePageLayoutSnapshot = (
   left: PageLayoutSnapshot | null,
-  right: PageLayoutSnapshot | null
+  right: PageLayoutSnapshot | null,
+  options?: Readonly<{ ignoreConvergenceMeta?: boolean }>
 ): boolean => {
   if (left === right) return true;
   if (!left || !right) return false;
@@ -3011,6 +3109,9 @@ export const samePageLayoutSnapshot = (
     left.pageCount !== right.pageCount ||
     left.pageGap !== right.pageGap ||
     left.settled !== right.settled ||
+    (!options?.ignoreConvergenceMeta &&
+      (left.converged !== right.converged ||
+        left.iterations !== right.iterations)) ||
     left.pages.length !== right.pages.length ||
     !samePageSettings(left.settings, right.settings)
   ) {
@@ -3030,10 +3131,11 @@ export const samePageLayoutSnapshot = (
       lp.top !== rp.top ||
       lp.width !== rp.width ||
       lp.height !== rp.height ||
-      lp.contentRect.top !== rp.contentRect.top ||
-      lp.contentRect.left !== rp.contentRect.left ||
-      lp.contentRect.width !== rp.contentRect.width ||
-      lp.contentRect.height !== rp.contentRect.height ||
+      !samePageRect(lp.contentRect, rp.contentRect) ||
+      !samePageRect(lp.bodyRect, rp.bodyRect) ||
+      !samePageRect(lp.footnoteRect, rp.footnoteRect) ||
+      !samePageFootnotes(lp.footnotes, rp.footnotes) ||
+      !samePageFloats(lp.floats, rp.floats) ||
       !samePageLayoutColumns(lp.columns, rp.columns) ||
       !samePageLayoutSeparators(lp.columnSeparators, rp.columnSeparators)
     ) {

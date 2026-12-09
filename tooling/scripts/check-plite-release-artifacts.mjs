@@ -1591,7 +1591,12 @@ export const PLATE_FACADE_DIFFS = {
   },
   'platejs/pagination/react': {
     dropped: ['PaginationSurface'],
-    rebound: ['usePageLayout'],
+    rebound: [
+      'useLayoutIntrospector',
+      'usePageLayout',
+      'usePageOfBlock',
+      'useRunningMarker',
+    ],
   },
   'platejs/sync': {
     dropped: ['sync'],

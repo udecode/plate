@@ -123,7 +123,6 @@
     ],
     "packages/plitejs/src/pagination/page-slicer.internal.ts": [
       "pageContentEnd",
-      "resolvePageMetrics",
       "totalPagedHeight"
     ],
     "packages/plitejs/src/react/components/editable-rendered-element.tsx": [

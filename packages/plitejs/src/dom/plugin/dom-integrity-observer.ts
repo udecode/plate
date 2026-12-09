@@ -148,6 +148,8 @@ const PAGINATION_VIEW_ATTRIBUTES = new Set([
   'data-editor-page-break-start',
   'data-editor-page-col',
   'data-editor-page-gap',
+  'data-editor-page-line-break',
+  'data-editor-page-placed-insertion',
   'data-editor-paged',
   'data-editor-paged-id',
   'data-editor-pagination-measuring',

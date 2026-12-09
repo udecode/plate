@@ -8,12 +8,22 @@ import {
   type NamedRootKey,
   type NodeKey,
 } from '..';
+import { DEFAULT_PAGE_INSERTION_BUDGET } from './flow-insertions.internal';
+import {
+  convergePageLayout,
+  MAX_LAYOUT_INTROSPECTION_ITERS,
+} from './introspector.internal';
 import {
   DEFAULT_PAGE_SETTINGS,
   samePageSettings,
 } from './page-slicer.internal';
 
-export { DEFAULT_PAGE_SETTINGS };
+export {
+  convergePageLayout,
+  DEFAULT_PAGE_INSERTION_BUDGET,
+  DEFAULT_PAGE_SETTINGS,
+  MAX_LAYOUT_INTROSPECTION_ITERS,
+};
 
 /** Shared persisted state-field key for document page layout settings. */
 export const PAGE_SETTINGS_FIELD_KEY = 'layout.page';
@@ -193,11 +203,198 @@ export type PageLayoutColumnSeparator = Readonly<{
   x: number;
 }>;
 
+/** Running header/footer marker selection policy (`STYLEREF` / `STYLEREF \l`). */
+export type PageRunningMarkerPolicy = 'first' | 'last';
+
+/** Vertical anchor placement for a page-anchored float exclusion zone. */
+export type PageFloatPlacement = 'bottom' | 'top';
+
+/** Intrinsic relative line box inside a paragraph block for line-level fragmentation. */
+export type PageLineBox = Readonly<{
+  /** Optional UTF-16 offset within block text where this line begins. */
+  breakOffset?: number;
+  height: number;
+  top: number;
+}>;
+
+/** Measured footnote insertion referenced by a body block in headless flow pagination. */
+export type PageFlowFootnote = Readonly<{
+  height: number;
+  id: string;
+  lineHeights?: readonly number[];
+  minLines?: number;
+  originLineIndex?: number;
+  originTop?: number;
+  splittable?: boolean;
+}>;
+
+/** Measured page-anchored float insertion referenced by a body block. */
+export type PageFlowFloat = Readonly<{
+  clearancePx?: number;
+  height: number;
+  id: string;
+  placement: PageFloatPlacement;
+}>;
+
+/** Neutral running header/footer marker emitted by a block (for example `STYLEREF`). */
+export type PageFlowMarker = Readonly<{
+  kind: string;
+  value: string;
+}>;
+
+/** Headless block input for flow pagination with insertions, line fragmentation, and markers. */
+export type PageFlowBlock = Readonly<{
+  collapsedMarginTop: number;
+  columnBreakBefore?: boolean;
+  columnSpan?: 'all' | 'none';
+  floats?: readonly PageFlowFloat[];
+  footnotes?: readonly PageFlowFootnote[];
+  height: number;
+  keepLinesTogether?: boolean;
+  keepWithNext?: boolean;
+  key: string;
+  lineBoxes?: readonly PageLineBox[];
+  markers?: readonly PageFlowMarker[];
+  orphans?: number;
+  pageBreakBefore?: boolean;
+  prevMarginBottom?: number;
+  splittable?: boolean;
+  trailingPadding?: number;
+  widows?: number;
+}>;
+
+/** Per-page insertion reservation and widow/orphan fragmentation budgets. */
+export type PageInsertionBudget = Readonly<{
+  defaultOrphans?: number;
+  defaultWidows?: number;
+  floatGapPx?: number;
+  footnoteGapPx?: number;
+  footnoteSeparatorHeightPx?: number;
+  maxFloatRatio?: number;
+  maxFootnoteRatio?: number;
+  minBodyHeightPx?: number;
+}>;
+
+/** Placed footnote entry assigned to a page's footnote band. */
+export type PagePlacedFootnote = Readonly<{
+  continuedFromPrev: boolean;
+  continuedOnNext: boolean;
+  height: number;
+  id: string;
+  lineRange?: readonly [startLine: number, endLine: number];
+  originBlockKey: string;
+}>;
+
+/** Placed page-anchored float assigned to a page's top or bottom exclusion band. */
+export type PagePlacedFloat = Readonly<{
+  height: number;
+  id: string;
+  originBlockKey: string;
+  placement: PageFloatPlacement;
+  rect: PageRect;
+}>;
+
+/** Computed line-level page break inside a fragmented paragraph block. */
+export type PageLineBreak = Readonly<{
+  blockKey: string;
+  breakOffset?: number;
+  gapHeight: number;
+  lineIndex: number;
+  pageIndex: number;
+  targetTop: number;
+}>;
+
+/** Model-only footnote citation carried by a `#2` `PageFlowSource` index (zero DOM pixel heights). */
+export type PageBlockFootnoteCitation = Readonly<{
+  /** Canonical definition block key (deduplicated per definition key). */
+  definitionKey: string;
+  id?: string;
+  originTextOffset?: number;
+}>;
+
+/** Model-only page-anchored float hint carried by a `#2` `PageFlowSource` index. */
+export type PageBlockFloatHint = Readonly<{
+  clearancePx?: number;
+  estimatedHeight?: number;
+  id: string;
+  placement: PageFloatPlacement;
+}>;
+
+/** Model-only per-block flow metadata produced by a `#2` `PageFlowSource` index. */
+export type PageBlockFlowHint = Readonly<{
+  floats?: readonly PageBlockFloatHint[];
+  footnotes?: readonly PageBlockFootnoteCitation[];
+  /** True for blocks rendering layout-dependent text (TOC, PAGEREF) that must bypass the intrinsic frame cache. */
+  layoutDependent?: boolean;
+  markers?: readonly PageFlowMarker[];
+  orphans?: number;
+  widows?: number;
+}>;
+
+/** Snapshot produced by a `#2` reactive `PageFlowSource` index. */
+export type PageFlowSnapshot = Readonly<{
+  blocks: ReadonlyMap<string, PageBlockFlowHint>;
+  footnoteDefinitionKeys?: ReadonlySet<string>;
+}>;
+
+/** `#2` reactive `EditorIndex<PageFlowSnapshot>` supplying model flow facts to `PaginationSurface`. */
+export type PageFlowSource = EditorIndex<PageFlowSnapshot>;
+
+/** Resolved page placement for one document block. */
+export type PageBlockLocation = Readonly<{
+  displayPageNumber: number | null;
+  endDisplayPageNumber: number | null;
+  endPageIndex: number;
+  pageIndex: number;
+  sectionIndex: number;
+  sectionPageIndex: number;
+}>;
+
+/** Immutable query handle over one converged page layout. */
+export type LayoutIntrospector = Readonly<{
+  converged: boolean;
+  getDisplayPageNumber: (pageIndex: number) => number | null;
+  getPageOfBlock: (key: string) => PageBlockLocation | null;
+  getRunningMarker: (
+    pageIndex: number,
+    kind: string,
+    policy?: PageRunningMarkerPolicy
+  ) => string | null;
+  iterations: number;
+  pageCount: number;
+}>;
+
+/** Options for bounded headless fixed-point flow pagination (`convergePageLayout`). */
+export type ConvergePageLayoutOptions = Readonly<{
+  budget?: PageInsertionBudget;
+  maxIterations?: number;
+  measure: (
+    introspector: LayoutIntrospector | null,
+    iteration: number
+  ) => readonly PageFlowBlock[];
+  pageGap?: number;
+  settings?: PageSettings;
+}>;
+
+/** Output of bounded headless fixed-point flow pagination (`convergePageLayout`). */
+export type ConvergePageLayoutOutput = Readonly<{
+  converged: boolean;
+  introspector: LayoutIntrospector;
+  iterations: number;
+  lineBreaks: readonly PageLineBreak[];
+  snapshot: PageLayoutSnapshot;
+}>;
+
 /** Geometry of one rendered page sheet inside a paginated surface. */
 export type PageLayoutPage = Readonly<{
+  /** Effective body flow rect inside `contentRect` when footnotes or floats reserve space. */
+  bodyRect?: PageRect;
   columns?: readonly PageLayoutColumn[];
   columnSeparators?: readonly PageLayoutColumnSeparator[];
   contentRect: PageRect;
+  floats?: readonly PagePlacedFloat[];
+  footnoteRect?: PageRect;
+  footnotes?: readonly PagePlacedFootnote[];
   height: number;
   index: number;
   sectionIndex: number;
@@ -206,8 +403,10 @@ export type PageLayoutPage = Readonly<{
   width: number;
 }>;
 
-/** Immutable snapshot of the current committed page layout for a mounted editable. */
+/** Immutable serializable snapshot of the current committed page layout for a mounted editable. */
 export type PageLayoutSnapshot = Readonly<{
+  converged: boolean;
+  iterations: number;
   pageCount: number;
   pageGap: number;
   pages: readonly PageLayoutPage[];

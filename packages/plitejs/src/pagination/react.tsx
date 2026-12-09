@@ -11,6 +11,7 @@ import React, {
 } from 'react';
 
 import type {
+  Decoration,
   Editor as EditorType,
   EditorIndex,
   EditorStateField,
@@ -27,7 +28,7 @@ import {
 import { isEditorIndex } from '../core/index-definition';
 import { pinIndexTarget } from '../core/index-engine';
 import { isDefinedStateField } from '../core/state-handles';
-import { useEditorContext } from '../react';
+import { type ReactDecorationSource, useEditorContext } from '../react';
 import { requestMeasure } from '../react/request-measure';
 import {
   canUseWindowAsScrollRoot,
@@ -50,18 +51,46 @@ import {
 } from '../react/viewport-plan';
 import { resolveColumnGeometry } from './columns.internal';
 import {
+  computeFlowPageBreaks,
+  type FlowPageSliceResult,
+  hasFlowBlockExtensions,
+  isFlowPageSliceResult,
+} from './flow-insertions.internal';
+import {
   collapseVerticalMargins,
   createPaginationFrameCache,
   hashLayoutBlock,
 } from './frame-cache.internal';
 import type {
+  LayoutIntrospector,
+  PageBlockLocation,
+  PageFlowBlock,
+  PageFlowFloat,
+  PageFlowFootnote,
+  PageFlowMarker,
+  PageFlowSnapshot,
+  PageFlowSource,
+  PageInsertionBudget,
   PageLayoutPage,
   PageLayoutSnapshot,
+  PageLineBox,
+  PageLineBreak,
   PageMargins,
+  PagePlacedFloat,
+  PagePlacedFootnote,
+  PageRect,
+  PageRunningMarkerPolicy,
   PageSectionSettings,
   PageSettings,
   PageSettingsSource,
 } from './index';
+import {
+  createLayoutIntrospector,
+  type InternalLayoutIntrospector,
+  MAX_LAYOUT_INTROSPECTION_ITERS,
+  sameLayoutIntrospector,
+} from './introspector.internal';
+import { measureBlockLineBoxes } from './line-breaks.internal';
 import {
   blockFlowFlags,
   buildPageLayoutSnapshot,
@@ -96,6 +125,32 @@ export * from './index';
 
 /** Props passed to page sheet, header, and footer renderers inside `PaginationSurface`. */
 export type PaginationRenderPageProps = Readonly<{
+  introspector?: LayoutIntrospector;
+  page: PageLayoutPage;
+  pageCount: number;
+  section?: PageSectionSettings;
+  sectionIndex: number;
+  sectionPageIndex: number;
+  settings: PageSettings;
+}>;
+
+/** Props passed to `renderFootnotes` for one page's footnote band above its footer. */
+export type PaginationRenderFootnotesProps = Readonly<{
+  footnotes: readonly PagePlacedFootnote[];
+  introspector: LayoutIntrospector;
+  page: PageLayoutPage;
+  pageCount: number;
+  rect: PageRect;
+  section?: PageSectionSettings;
+  sectionIndex: number;
+  sectionPageIndex: number;
+  settings: PageSettings;
+}>;
+
+/** Props passed to `renderFloat` for one page-anchored top or bottom float exclusion band. */
+export type PaginationRenderFloatProps = Readonly<{
+  float: PagePlacedFloat;
+  introspector: LayoutIntrospector;
   page: PageLayoutPage;
   pageCount: number;
   section?: PageSectionSettings;
@@ -106,28 +161,40 @@ export type PaginationRenderPageProps = Readonly<{
 
 /** Props for `PaginationSurface`, the zero-remount native-DOM pagination wrapper over `<EditorContent />`. */
 export type PaginationSurfaceProps = Readonly<{
+  budget?: PageInsertionBudget;
   children: React.ReactNode;
   className?: string;
   editableRef: React.RefObject<HTMLElement | null>;
   enabled?: boolean;
+  flow?: PageFlowSource;
   page?: PageSettingsSource;
   pageGap?: number;
+  renderFloat?: (props: PaginationRenderFloatProps) => React.ReactNode;
   renderFooter?: (props: PaginationRenderPageProps) => React.ReactNode;
+  renderFootnotes?: (props: PaginationRenderFootnotesProps) => React.ReactNode;
   renderHeader?: (props: PaginationRenderPageProps) => React.ReactNode;
   renderPage?: (props: PaginationRenderPageProps) => React.ReactNode;
   style?: React.CSSProperties;
 }>;
 
-// --- Host-keyed PageLayoutSnapshot store (exact mounted Editable identity) ---
+// --- Host-keyed PageLayoutSnapshot + LayoutIntrospector store (exact mounted Editable identity) ---
 
 type LayoutListener = () => void;
 
 type HostLayoutStore = {
+  introspector: InternalLayoutIntrospector | null;
+  introspectorListeners: Set<LayoutListener>;
+  keyListeners: Map<string, Set<LayoutListener>>;
+  lineBreakListeners: Set<LayoutListener>;
+  lineBreaks: readonly PageLineBreak[];
   listeners: Set<LayoutListener>;
+  markerListeners: Set<LayoutListener>;
   snapshot: PageLayoutSnapshot | null;
 };
 
 type RefWatcher = {
+  kind: 'introspector' | 'key' | 'lineBreaks' | 'marker' | 'snapshot';
+  key?: string;
   listener: LayoutListener;
   ref: React.RefObject<HTMLElement | null>;
 };
@@ -137,31 +204,119 @@ const ALL_REF_WATCHERS = new Set<RefWatcher>();
 const NOOP_SUBSCRIBE = () => () => {};
 const GET_ZERO = () => 0;
 const GET_NULL = () => null;
+const EMPTY_LINE_BREAKS: readonly PageLineBreak[] = Object.freeze([]);
 
 const getHostLayoutStore = (host: HTMLElement): HostLayoutStore => {
   let store = HOST_LAYOUT_STORES.get(host);
 
   if (!store) {
-    store = { listeners: new Set(), snapshot: null };
+    store = {
+      introspector: null,
+      introspectorListeners: new Set(),
+      keyListeners: new Map(),
+      lineBreakListeners: new Set(),
+      lineBreaks: EMPTY_LINE_BREAKS,
+      listeners: new Set(),
+      markerListeners: new Set(),
+      snapshot: null,
+    };
     HOST_LAYOUT_STORES.set(host, store);
   }
 
   return store;
 };
 
-const publishHostLayoutSnapshot = (
+const sameLineBreakList = (
+  left: readonly PageLineBreak[],
+  right: readonly PageLineBreak[]
+): boolean => {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+
+    if (
+      a.blockKey !== b.blockKey ||
+      a.lineIndex !== b.lineIndex ||
+      a.pageIndex !== b.pageIndex ||
+      a.breakOffset !== b.breakOffset ||
+      Math.abs(a.gapHeight - b.gapHeight) > 0.5
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+const publishHostLayoutState = (
   host: HTMLElement,
-  next: PageLayoutSnapshot | null
+  nextSnapshot: PageLayoutSnapshot | null,
+  nextIntrospector: InternalLayoutIntrospector | null,
+  nextLineBreaks: readonly PageLineBreak[]
 ) => {
   const store = getHostLayoutStore(host);
+  const prevSnapshot = store.snapshot;
+  const prevIntrospector = store.introspector;
+  const prevLineBreaks = store.lineBreaks;
 
-  if (samePageLayoutSnapshot(store.snapshot, next)) return;
+  const snapshotChanged = !samePageLayoutSnapshot(prevSnapshot, nextSnapshot);
+  const introspectorChanged = !sameLayoutIntrospector(
+    prevIntrospector,
+    nextIntrospector
+  );
+  const lineBreaksChanged = !sameLineBreakList(prevLineBreaks, nextLineBreaks);
 
-  store.snapshot = next;
-  store.listeners.forEach((listener) => listener());
+  if (!snapshotChanged && !introspectorChanged && !lineBreaksChanged) return;
+
+  store.snapshot = nextSnapshot;
+  store.introspector = nextIntrospector;
+  store.lineBreaks = nextLineBreaks;
+
+  const notified = new Set<LayoutListener>();
+  const notifyOnce = (listener: LayoutListener) => {
+    if (notified.has(listener)) return;
+    notified.add(listener);
+    listener();
+  };
+
+  if (snapshotChanged) {
+    store.listeners.forEach(notifyOnce);
+  }
+  if (introspectorChanged) {
+    store.introspectorListeners.forEach(notifyOnce);
+    store.markerListeners.forEach(notifyOnce);
+    for (const [key, keySubs] of store.keyListeners) {
+      const prevLoc = prevIntrospector?.getPageOfBlock(key) ?? null;
+      const nextLoc = nextIntrospector?.getPageOfBlock(key) ?? null;
+
+      if (prevLoc !== nextLoc) {
+        keySubs.forEach(notifyOnce);
+      }
+    }
+  }
+  if (lineBreaksChanged) {
+    store.lineBreakListeners.forEach(notifyOnce);
+  }
+
   for (const watcher of ALL_REF_WATCHERS) {
-    if (next === null || watcher.ref.current === host) {
-      watcher.listener();
+    if (nextSnapshot !== null && watcher.ref.current !== host) continue;
+    if (watcher.kind === 'snapshot' && snapshotChanged) {
+      notifyOnce(watcher.listener);
+    } else if (watcher.kind === 'introspector' && introspectorChanged) {
+      notifyOnce(watcher.listener);
+    } else if (watcher.kind === 'marker' && introspectorChanged) {
+      notifyOnce(watcher.listener);
+    } else if (watcher.kind === 'lineBreaks' && lineBreaksChanged) {
+      notifyOnce(watcher.listener);
+    } else if (watcher.kind === 'key' && introspectorChanged && watcher.key) {
+      const prevLoc = prevIntrospector?.getPageOfBlock(watcher.key) ?? null;
+      const nextLoc = nextIntrospector?.getPageOfBlock(watcher.key) ?? null;
+
+      if (prevLoc !== nextLoc) {
+        notifyOnce(watcher.listener);
+      }
     }
   }
 };
@@ -176,6 +331,7 @@ export function usePageLayout(
   const subscribe = useCallback(
     (onStoreChange: () => void) => {
       const watcher: RefWatcher = {
+        kind: 'snapshot',
         listener: onStoreChange,
         ref: editableRef,
       };
@@ -201,6 +357,298 @@ export function usePageLayout(
   }, [editableRef]);
 
   return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
+}
+
+/**
+ * Subscribe to the committed `LayoutIntrospector` for one exact mounted
+ * editable element. Returns `null` when pagination is disabled or unmounted.
+ */
+export function useLayoutIntrospector(
+  editableRef: React.RefObject<HTMLElement | null>
+): LayoutIntrospector | null {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      const watcher: RefWatcher = {
+        kind: 'introspector',
+        listener: onStoreChange,
+        ref: editableRef,
+      };
+
+      ALL_REF_WATCHERS.add(watcher);
+      const host = editableRef.current;
+      const store = host ? getHostLayoutStore(host) : null;
+
+      store?.introspectorListeners.add(onStoreChange);
+
+      return () => {
+        ALL_REF_WATCHERS.delete(watcher);
+        store?.introspectorListeners.delete(onStoreChange);
+      };
+    },
+    [editableRef]
+  );
+
+  const getSnapshot = useCallback(() => {
+    const host = editableRef.current;
+
+    return host ? (HOST_LAYOUT_STORES.get(host)?.introspector ?? null) : null;
+  }, [editableRef]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
+}
+
+/**
+ * Fine-grained reactive subscription to one block's resolved `PageBlockLocation`
+ * (re-renders only when that exact block's page assignment or display page number changes).
+ */
+export function usePageOfBlock(
+  key: string | null | undefined,
+  editableRef: React.RefObject<HTMLElement | null>
+): PageBlockLocation | null {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!key) return NOOP_SUBSCRIBE();
+      const watcher: RefWatcher = {
+        key,
+        kind: 'key',
+        listener: onStoreChange,
+        ref: editableRef,
+      };
+
+      ALL_REF_WATCHERS.add(watcher);
+      const host = editableRef.current;
+      const store = host ? getHostLayoutStore(host) : null;
+      let keySubs = store?.keyListeners.get(key);
+
+      if (store && !keySubs) {
+        keySubs = new Set();
+        store.keyListeners.set(key, keySubs);
+      }
+      keySubs?.add(onStoreChange);
+
+      return () => {
+        ALL_REF_WATCHERS.delete(watcher);
+        if (store && keySubs) {
+          keySubs.delete(onStoreChange);
+          if (keySubs.size === 0) {
+            store.keyListeners.delete(key);
+          }
+        }
+      };
+    },
+    [editableRef, key]
+  );
+
+  const getSnapshot = useCallback(() => {
+    if (!key) return null;
+    const host = editableRef.current;
+
+    return host
+      ? (HOST_LAYOUT_STORES.get(host)?.introspector?.getPageOfBlock(key) ??
+          null)
+      : null;
+  }, [editableRef, key]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
+}
+
+/**
+ * Subscribe to the active running marker (`STYLEREF`) value for one page and kind.
+ */
+export function useRunningMarker(
+  pageIndex: number,
+  kind: string,
+  options: Readonly<{
+    editableRef: React.RefObject<HTMLElement | null>;
+    policy?: PageRunningMarkerPolicy;
+  }>
+): string | null {
+  const { editableRef, policy = 'first' } = options;
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!kind) return NOOP_SUBSCRIBE();
+      const watcher: RefWatcher = {
+        kind: 'marker',
+        listener: onStoreChange,
+        ref: editableRef,
+      };
+
+      ALL_REF_WATCHERS.add(watcher);
+      const host = editableRef.current;
+      const store = host ? getHostLayoutStore(host) : null;
+
+      store?.markerListeners.add(onStoreChange);
+
+      return () => {
+        ALL_REF_WATCHERS.delete(watcher);
+        store?.markerListeners.delete(onStoreChange);
+      };
+    },
+    [editableRef, kind]
+  );
+
+  const getSnapshot = useCallback(() => {
+    if (!kind) return null;
+    const host = editableRef.current;
+
+    return host
+      ? (HOST_LAYOUT_STORES.get(host)?.introspector?.getRunningMarker(
+          pageIndex,
+          kind,
+          policy
+        ) ?? null)
+      : null;
+  }, [editableRef, kind, pageIndex, policy]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, GET_NULL);
+}
+
+const EMPTY_DECORATIONS: ReadonlyArray<Decoration<React.ReactNode>> =
+  Object.freeze([]);
+
+const findTextLeafPointAtOffset = (
+  node: EditorElementNode,
+  basePath: Path,
+  targetOffset: number
+): Readonly<{ offset: number; path: Path }> | null => {
+  let acc = 0;
+
+  const walk = (
+    current: unknown,
+    path: Path
+  ): Readonly<{ offset: number; path: Path }> | null => {
+    if (typeof current !== 'object' || current === null) return null;
+    if ('text' in current && typeof current.text === 'string') {
+      const len = current.text.length;
+
+      if (targetOffset <= acc + len) {
+        return { offset: Math.max(0, targetOffset - acc), path };
+      }
+      acc += len;
+
+      return null;
+    }
+    if ('children' in current && Array.isArray(current.children)) {
+      const { children } = current;
+
+      for (let i = 0; i < children.length; i += 1) {
+        const hit = walk(children[i], [...path, i]);
+
+        if (hit) return hit;
+      }
+    }
+
+    return null;
+  };
+
+  return walk(node, basePath);
+};
+
+/**
+ * Create a `#5` `<EditorRoot decorations>` bridge that paints mid-paragraph
+ * line-level page-break spacers computed by `PaginationSurface`. Subscribing
+ * this source activates lazy straddling-block line measurement in `PaginationSurface`.
+ */
+export function createPaginationLineBreakDecorations(
+  editableRef: React.RefObject<HTMLElement | null>,
+  options?: Readonly<{ id?: string }>
+): ReactDecorationSource {
+  const id = options?.id ?? 'pagination.line-breaks';
+
+  return Object.freeze({
+    id,
+    observe: ({ refresh }) => {
+      let prevKeys = new Set<string>();
+      const notify = () => {
+        const host = editableRef.current;
+        const breaks = host
+          ? (HOST_LAYOUT_STORES.get(host)?.lineBreaks ?? EMPTY_LINE_BREAKS)
+          : EMPTY_LINE_BREAKS;
+        const nextKeys = new Set<string>();
+
+        for (const br of breaks) {
+          nextKeys.add(br.blockKey);
+        }
+        const changed = new Set<string>([...prevKeys, ...nextKeys]);
+
+        prevKeys = nextKeys;
+        if (changed.size > 0) {
+          refresh({ nodeKeys: [...changed] as NodeKey[] });
+        }
+      };
+      const watcher: RefWatcher = {
+        kind: 'lineBreaks',
+        listener: notify,
+        ref: editableRef,
+      };
+
+      ALL_REF_WATCHERS.add(watcher);
+      const host = editableRef.current;
+      const store = host ? getHostLayoutStore(host) : null;
+
+      store?.lineBreakListeners.add(notify);
+
+      return () => {
+        ALL_REF_WATCHERS.delete(watcher);
+        store?.lineBreakListeners.delete(notify);
+      };
+    },
+    read: ({ entry: [node, path] }) => {
+      if (path.length !== 1) return EMPTY_DECORATIONS;
+      const host = editableRef.current;
+
+      if (!host) return EMPTY_DECORATIONS;
+      const store = HOST_LAYOUT_STORES.get(host);
+
+      if (!store || store.lineBreaks.length === 0) return EMPTY_DECORATIONS;
+      const el = host.children[path[0]] as HTMLElement | undefined;
+      const blockKey = el?.getAttribute('data-editor-node-key');
+
+      if (!blockKey) return EMPTY_DECORATIONS;
+
+      const out: Array<Decoration<React.ReactNode>> = [];
+
+      for (const br of store.lineBreaks) {
+        if (br.blockKey !== blockKey || br.gapHeight <= 0.5) continue;
+        if (br.breakOffset === undefined) continue;
+        const point = findTextLeafPointAtOffset(
+          node as EditorElementNode,
+          path,
+          br.breakOffset
+        );
+
+        if (!point) continue;
+        const gapHeight = Math.round(br.gapHeight);
+
+        out.push({
+          at: point,
+          attributes: {
+            'aria-hidden': 'true',
+            'data-editor-page-line-break': 'true',
+            'data-editor-root-chrome-ignore': 'true',
+          },
+          key: `${id}:${blockKey}:${br.lineIndex}:${br.pageIndex}`,
+          kind: 'widget',
+          render: () =>
+            React.createElement('span', {
+              'aria-hidden': 'true',
+              'data-editor-page-line-break': 'true',
+              'data-editor-root-chrome-ignore': 'true',
+              style: {
+                display: 'block',
+                height: `${gapHeight}px`,
+                pointerEvents: 'none',
+                userSelect: 'none',
+                width: '100%',
+              },
+            }),
+          side: -1,
+        });
+      }
+
+      return out.length > 0 ? out : EMPTY_DECORATIONS;
+    },
+  });
 }
 
 // --- Per-row React-owned table break store ---
@@ -326,7 +774,11 @@ const BASE_PAGINATION_CSS = `@media screen {
     background-color: transparent !important;
   }
   [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-gap-row="true"],
-  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"] {
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-header-mirror="true"],
+  [data-editor-paged-id][data-editor-pagination-measuring="true"] [data-editor-page-line-break="true"] {
+    display: none !important;
+  }
+  [data-editor-paged-id]:not([data-editor-pagination-measuring="true"]) > [data-editor-page-placed-insertion="true"] {
     display: none !important;
   }
   [data-editor-page-header-mirror="true"] {
@@ -353,7 +805,8 @@ const BASE_PAGINATION_CSS = `@media screen {
   [data-editor-page-surfaces="true"],
   [data-editor-page-breaks="true"],
   [data-editor-page-gap-row="true"],
-  [data-editor-page-header-mirror="true"] {
+  [data-editor-page-header-mirror="true"],
+  [data-editor-page-line-break="true"] {
     display: none !important;
   }
   [data-editor-paged-id] table[data-editor-repeat-header-rows] > thead {
@@ -2477,6 +2930,13 @@ const clearEditablePaginationAttrs = (editable: HTMLElement) => {
   editable.removeAttribute('data-editor-paged');
   editable.removeAttribute('data-editor-paged-id');
   editable.removeAttribute('data-editor-pagination-measuring');
+  const placed = editable.querySelectorAll<HTMLElement>(
+    '[data-editor-page-placed-insertion="true"]'
+  );
+
+  for (const el of placed) {
+    el.removeAttribute('data-editor-page-placed-insertion');
+  }
 };
 
 const attachChromeBandObservers = ({
@@ -2662,13 +3122,17 @@ const attachChromeBandObservers = ({
  * scroll anchor, and stateful embeds.
  */
 export function PaginationSurface({
+  budget,
   children,
   className,
   editableRef,
   enabled = true,
+  flow,
   page = DEFAULT_PAGE_SETTINGS,
   pageGap = DEFAULT_PAGE_GAP,
+  renderFloat,
   renderFooter,
+  renderFootnotes,
   renderHeader,
   renderPage,
   style,
@@ -2741,6 +3205,45 @@ export function PaginationSurface({
     readPageSettings,
     readPageSettings
   );
+
+  const subscribeFlowSource = useCallback(
+    (onStoreChange: () => void) => {
+      if (!flow || !isEditorIndex(flow)) return NOOP_SUBSCRIBE();
+      const unpin = pinIndexTarget(editor, flow, undefined, onStoreChange);
+      const unsubCommit = editor.subscribeCommit(({ changed }) => {
+        if (changed.hasAny('configuration')) {
+          onStoreChange();
+        }
+      });
+
+      return () => {
+        unsubCommit();
+        unpin();
+      };
+    },
+    [editor, flow]
+  );
+
+  const readFlowSnapshot = useCallback((): PageFlowSnapshot | null => {
+    if (!flow || !isEditorIndex(flow)) return null;
+
+    return editor.read.index(flow) ?? null;
+  }, [editor, flow]);
+
+  const flowSnapshot = useSyncExternalStore(
+    subscribeFlowSource,
+    readFlowSnapshot,
+    readFlowSnapshot
+  );
+  const flowSnapshotRef = useRef<PageFlowSnapshot | null>(flowSnapshot);
+
+  flowSnapshotRef.current = flowSnapshot;
+  const budgetRef = useRef<PageInsertionBudget | undefined>(budget);
+
+  budgetRef.current = budget;
+  const definitionHeightsRef = useRef<Map<string, number>>(new Map());
+  const introspectionIterRef = useRef<number>(1);
+  const introspectionFeedbackRef = useRef<boolean>(false);
   const settings = useMemo<PageSettings>(() => {
     const normalized = normalizePageMargins(rawSettings.margins);
     const margins: PageMargins =
@@ -2857,6 +3360,8 @@ export function PaginationSurface({
       ? buildPageLayoutSnapshot(1, settings, pageGap, undefined, true)
       : null
   );
+  const [introspector, setIntrospector] =
+    useState<InternalLayoutIntrospector | null>(null);
   const editableRoot: RootKey =
     editor.read((state) => state.view.root()) ?? 'main';
 
@@ -2891,9 +3396,17 @@ export function PaginationSurface({
   );
 
   const publish = useCallback(
-    (host: HTMLElement, next: PageLayoutSnapshot | null) => {
-      publishHostLayoutSnapshot(host, next);
+    (
+      host: HTMLElement,
+      next: PageLayoutSnapshot | null,
+      nextIntrospector: InternalLayoutIntrospector | null = null,
+      nextLineBreaks: readonly PageLineBreak[] = EMPTY_LINE_BREAKS
+    ) => {
+      publishHostLayoutState(host, next, nextIntrospector, nextLineBreaks);
       setSnapshot((prev) => (samePageLayoutSnapshot(prev, next) ? prev : next));
+      setIntrospector((prev) =>
+        sameLayoutIntrospector(prev, nextIntrospector) ? prev : nextIntrospector
+      );
     },
     []
   );
@@ -4252,13 +4765,17 @@ export function PaginationSurface({
           } else {
             const prevWidth =
               prevIdx !== undefined ? prev?.blockWidths?.[prevIdx] : undefined;
-            const cached = hash
-              ? frameCacheRef.current.get({
-                  blockHash: hash,
-                  contentWidthPx: prevWidth ?? metrics.contentWidth,
-                  styleHash,
-                })
-              : null;
+            const isLayoutDependent = Boolean(
+              flowSnapshotRef.current?.blocks.get(key)?.layoutDependent
+            );
+            const cached =
+              hash && !isLayoutDependent
+                ? frameCacheRef.current.get({
+                    blockHash: hash,
+                    contentWidthPx: prevWidth ?? metrics.contentWidth,
+                    styleHash,
+                  })
+                : null;
             const wasMeasuredPreviously =
               prev !== null &&
               prevIdx !== undefined &&
@@ -4360,11 +4877,85 @@ export function PaginationSurface({
           tableMetaByIndex: virtualTableMetaByIndex,
         });
 
-        const nextState =
-          mode === 'incremental' &&
-          prev &&
-          dirtyIndices.length > 0 &&
-          virtualTableMetaByIndex.size === 0
+        const flowSnap = flowSnapshotRef.current;
+        const hostStore = HOST_LAYOUT_STORES.get(editable);
+        const wantLineBreaks = Boolean(
+          hostStore && hostStore.lineBreakListeners.size > 0
+        );
+        const defHeights = definitionHeightsRef.current;
+        const markersByKey = new Map<string, readonly PageFlowMarker[]>();
+        const flowItems: PageFlowBlock[] = new Array(items.length);
+
+        if (flowSnap?.footnoteDefinitionKeys) {
+          for (const defKey of flowSnap.footnoteDefinitionKeys) {
+            const defEl = blockByKey.get(defKey);
+            const defRect = mountedRectsByKey.get(defKey);
+
+            if (defEl && defRect && defRect.height > 0) {
+              defHeights.set(defKey, defRect.height / zoom);
+            }
+          }
+        }
+
+        for (let idx = 0; idx < items.length; idx += 1) {
+          const base = items[idx];
+          const hint = flowSnap?.blocks.get(base.key);
+
+          if (hint?.markers && hint.markers.length > 0) {
+            markersByKey.set(base.key, hint.markers);
+          }
+
+          const resolvedFootnotes: PageFlowFootnote[] | undefined =
+            hint?.footnotes && hint.footnotes.length > 0
+              ? hint.footnotes.map((citation) => ({
+                  height: defHeights.get(citation.definitionKey) ?? 28,
+                  id: citation.definitionKey,
+                }))
+              : undefined;
+          const resolvedFloats: PageFlowFloat[] | undefined =
+            hint?.floats && hint.floats.length > 0
+              ? hint.floats.map((fl) => ({
+                  ...(fl.clearancePx !== undefined
+                    ? { clearancePx: fl.clearancePx }
+                    : {}),
+                  height: defHeights.get(fl.id) ?? fl.estimatedHeight ?? 120,
+                  id: fl.id,
+                  placement: fl.placement,
+                }))
+              : undefined;
+
+          flowItems[idx] =
+            hint !== undefined
+              ? {
+                  ...base,
+                  ...(resolvedFloats ? { floats: resolvedFloats } : {}),
+                  ...(resolvedFootnotes
+                    ? { footnotes: resolvedFootnotes }
+                    : {}),
+                  ...(hint.markers ? { markers: hint.markers } : {}),
+                  ...(hint.orphans !== undefined
+                    ? { orphans: hint.orphans }
+                    : {}),
+                  ...(hint.widows !== undefined ? { widows: hint.widows } : {}),
+                }
+              : base;
+        }
+
+        const useFlowSolver =
+          (flowSnap !== null && flowSnap.blocks.size > 0) ||
+          wantLineBreaks ||
+          hasFlowBlockExtensions(flowItems);
+        const nextState: FlowPageSliceResult | PageSliceState = useFlowSolver
+          ? computeFlowPageBreaks(
+              flowItems,
+              metrics,
+              layoutSettings,
+              budgetRef.current
+            )
+          : mode === 'incremental' &&
+              prev &&
+              dirtyIndices.length > 0 &&
+              virtualTableMetaByIndex.size === 0
             ? computeIncrementalPageBreaks(
                 prev,
                 items,
@@ -4374,6 +4965,26 @@ export function PaginationSurface({
                 { trustedPrefix: true }
               )
             : computePageBreaks(items, metrics, layoutSettings);
+
+        const nextFlowSlice = isFlowPageSliceResult(nextState)
+          ? nextState
+          : null;
+        const nextPlacedInsertions = nextFlowSlice?.placedInsertionPages;
+        const nextLineBreaks: readonly PageLineBreak[] =
+          nextFlowSlice?.lineBreaks ?? EMPTY_LINE_BREAKS;
+        const nextBlockEndPages = nextFlowSlice?.blockEndPages;
+
+        for (const [elKey, el] of blockByKey) {
+          if (nextPlacedInsertions?.has(elKey)) {
+            if (
+              el.getAttribute('data-editor-page-placed-insertion') !== 'true'
+            ) {
+              el.setAttribute('data-editor-page-placed-insertion', 'true');
+            }
+          } else if (el.hasAttribute('data-editor-page-placed-insertion')) {
+            el.removeAttribute('data-editor-page-placed-insertion');
+          }
+        }
 
         sliceStateRef.current = nextState;
         measuredKeysRef.current = nextMeasuredKeys;
@@ -4425,16 +5036,35 @@ export function PaginationSurface({
           zoom
         );
         syncObservedBlockChildren(elements, nextState);
-        publish(
-          editable,
-          buildPageLayoutSnapshot(
-            nextState.pageCount,
-            settings,
-            pageGap,
-            nextState.pages,
-            settled
-          )
+        const iterCount = Math.min(
+          MAX_LAYOUT_INTROSPECTION_ITERS,
+          introspectionIterRef.current
         );
+        const isConverged =
+          !introspectionFeedbackRef.current ||
+          iterCount < MAX_LAYOUT_INTROSPECTION_ITERS;
+        const nextSnapshot = buildPageLayoutSnapshot(
+          nextState.pageCount,
+          settings,
+          pageGap,
+          nextState.pages,
+          settled,
+          { converged: isConverged, iterations: iterCount }
+        );
+        const nextIntrospector = createLayoutIntrospector({
+          blockEndPages: nextBlockEndPages,
+          blockPages: nextState.blockPages,
+          converged: isConverged,
+          iterations: iterCount,
+          keys: nextState.keys,
+          markersByKey,
+          pages: nextState.pages,
+          placedInsertionPages: nextPlacedInsertions,
+          previousLocations: hostStore?.introspector?._locations,
+          settings,
+        });
+
+        publish(editable, nextSnapshot, nextIntrospector, nextLineBreaks);
 
         const currentSpacerHeights = readSpacerHeights();
         const expectedMissingRanges = computeMissingIndexRanges(
@@ -4711,11 +5341,131 @@ export function PaginationSurface({
         tableMetaByIndex,
       });
 
-      const nextState =
-        mode === 'incremental' &&
-        prev &&
-        dirtyIndices.length > 0 &&
-        tableMetaByIndex.size === 0
+      const flowSnap = flowSnapshotRef.current;
+      const hostStore = HOST_LAYOUT_STORES.get(editable);
+      const wantLineBreaks = Boolean(
+        hostStore && hostStore.lineBreakListeners.size > 0
+      );
+      const defHeights = definitionHeightsRef.current;
+      const markersByKey = new Map<string, readonly PageFlowMarker[]>();
+      const flowItems: PageFlowBlock[] = new Array(items.length);
+
+      if (flowSnap?.footnoteDefinitionKeys) {
+        const hadMeasuring = editable.hasAttribute(
+          'data-editor-pagination-measuring'
+        );
+        let toggledMeasuring = false;
+
+        for (const defKey of flowSnap.footnoteDefinitionKeys) {
+          const defEl = blockByKey.get(defKey);
+
+          if (!defEl) continue;
+          if (
+            !hadMeasuring &&
+            !toggledMeasuring &&
+            defEl.getAttribute('data-editor-page-placed-insertion') === 'true'
+          ) {
+            editable.setAttribute('data-editor-pagination-measuring', 'true');
+            toggledMeasuring = true;
+          }
+          const h = defEl.getBoundingClientRect().height / zoom;
+
+          if (h > 0) {
+            defHeights.set(defKey, h);
+          }
+        }
+        if (toggledMeasuring) {
+          editable.removeAttribute('data-editor-pagination-measuring');
+        }
+      }
+
+      for (let idx = 0; idx < items.length; idx += 1) {
+        const base = items[idx];
+        const hint = flowSnap?.blocks.get(base.key);
+
+        if (hint?.markers && hint.markers.length > 0) {
+          markersByKey.set(base.key, hint.markers);
+        }
+
+        const resolvedFootnotes: PageFlowFootnote[] | undefined =
+          hint?.footnotes && hint.footnotes.length > 0
+            ? hint.footnotes.map((citation) => ({
+                height: defHeights.get(citation.definitionKey) ?? 28,
+                id: citation.definitionKey,
+              }))
+            : undefined;
+        const resolvedFloats: PageFlowFloat[] | undefined =
+          hint?.floats && hint.floats.length > 0
+            ? hint.floats.map((fl) => ({
+                ...(fl.clearancePx !== undefined
+                  ? { clearancePx: fl.clearancePx }
+                  : {}),
+                height: defHeights.get(fl.id) ?? fl.estimatedHeight ?? 120,
+                id: fl.id,
+                placement: fl.placement,
+              }))
+            : undefined;
+
+        let lineBoxes: readonly PageLineBox[] | undefined;
+
+        if (
+          wantLineBreaks &&
+          !base.splittable &&
+          !base.keepLinesTogether &&
+          base.height > 36
+        ) {
+          const el = blockByKey.get(base.key);
+
+          if (el) {
+            const hasActiveWidget = Boolean(
+              el.querySelector('[data-editor-page-line-break="true"]')
+            );
+
+            if (hasActiveWidget) {
+              editable.setAttribute('data-editor-pagination-measuring', 'true');
+            }
+            const measured = measureBlockLineBoxes(el, zoom);
+
+            if (hasActiveWidget) {
+              editable.removeAttribute('data-editor-pagination-measuring');
+            }
+            if (measured.length >= 2) {
+              lineBoxes = measured;
+            }
+          }
+        }
+
+        flowItems[idx] =
+          hint !== undefined || lineBoxes !== undefined
+            ? {
+                ...base,
+                ...(resolvedFloats ? { floats: resolvedFloats } : {}),
+                ...(resolvedFootnotes ? { footnotes: resolvedFootnotes } : {}),
+                ...(lineBoxes ? { lineBoxes } : {}),
+                ...(hint?.markers ? { markers: hint.markers } : {}),
+                ...(hint?.orphans !== undefined
+                  ? { orphans: hint.orphans }
+                  : {}),
+                ...(hint?.widows !== undefined ? { widows: hint.widows } : {}),
+              }
+            : base;
+      }
+
+      const useFlowSolver =
+        (flowSnap !== null && flowSnap.blocks.size > 0) ||
+        wantLineBreaks ||
+        hasFlowBlockExtensions(flowItems);
+      const nextState: FlowPageSliceResult | PageSliceState = useFlowSolver
+        ? computeFlowPageBreaks(
+            flowItems,
+            metrics,
+            layoutSettings,
+            budgetRef.current
+          )
+        : mode === 'incremental' &&
+            prev &&
+            dirtyIndices.length > 0 &&
+            tableMetaByIndex.size === 0
           ? computeIncrementalPageBreaks(
               prev,
               items,
@@ -4725,6 +5475,22 @@ export function PaginationSurface({
               { trustedPrefix: true }
             )
           : computePageBreaks(items, metrics, layoutSettings);
+
+      const nextFlowSlice = isFlowPageSliceResult(nextState) ? nextState : null;
+      const nextPlacedInsertions = nextFlowSlice?.placedInsertionPages;
+      const nextLineBreaks: readonly PageLineBreak[] =
+        nextFlowSlice?.lineBreaks ?? EMPTY_LINE_BREAKS;
+      const nextBlockEndPages = nextFlowSlice?.blockEndPages;
+
+      for (const [elKey, el] of blockByKey) {
+        if (nextPlacedInsertions?.has(elKey)) {
+          if (el.getAttribute('data-editor-page-placed-insertion') !== 'true') {
+            el.setAttribute('data-editor-page-placed-insertion', 'true');
+          }
+        } else if (el.hasAttribute('data-editor-page-placed-insertion')) {
+          el.removeAttribute('data-editor-page-placed-insertion');
+        }
+      }
 
       sliceStateRef.current = nextState;
       measuredKeysRef.current = nextMeasuredKeys;
@@ -4839,16 +5605,35 @@ export function PaginationSurface({
         zoom
       );
       syncObservedBlockChildren(elements, nextState);
-      publish(
-        editable,
-        buildPageLayoutSnapshot(
-          nextState.pageCount,
-          settings,
-          pageGap,
-          nextState.pages,
-          true
-        )
+      const iterCount = Math.min(
+        MAX_LAYOUT_INTROSPECTION_ITERS,
+        introspectionIterRef.current
       );
+      const isConverged =
+        !introspectionFeedbackRef.current ||
+        iterCount < MAX_LAYOUT_INTROSPECTION_ITERS;
+      const nextSnapshot = buildPageLayoutSnapshot(
+        nextState.pageCount,
+        settings,
+        pageGap,
+        nextState.pages,
+        true,
+        { converged: isConverged, iterations: iterCount }
+      );
+      const nextIntrospector = createLayoutIntrospector({
+        blockEndPages: nextBlockEndPages,
+        blockPages: nextState.blockPages,
+        converged: isConverged,
+        iterations: iterCount,
+        keys: nextState.keys,
+        markersByKey,
+        pages: nextState.pages,
+        placedInsertionPages: nextPlacedInsertions,
+        previousLocations: hostStore?.introspector?._locations,
+        settings,
+      });
+
+      publish(editable, nextSnapshot, nextIntrospector, nextLineBreaks);
     };
 
     const schedulePass = (
@@ -4930,6 +5715,14 @@ export function PaginationSurface({
               }
             }
             if (changedIndices.length > 0) {
+              if (
+                introspectionIterRef.current >= MAX_LAYOUT_INTROSPECTION_ITERS
+              ) {
+                introspectionFeedbackRef.current = true;
+                return;
+              }
+              introspectionFeedbackRef.current = true;
+              introspectionIterRef.current += 1;
               schedulePass('incremental', changedIndices);
             }
           })
@@ -5012,6 +5805,9 @@ export function PaginationSurface({
       }
     }
 
+    introspectionIterRef.current = 1;
+    introspectionFeedbackRef.current = false;
+
     const doc = editable.ownerDocument;
     const win = doc.defaultView;
     const updateScrollWindow = () => {
@@ -5056,17 +5852,23 @@ export function PaginationSurface({
 
     const onResize = () => {
       virtualConvergenceRef.current = 0;
+      introspectionIterRef.current = 1;
+      introspectionFeedbackRef.current = false;
       updateScrollWindow();
       schedulePass('full');
     };
     const onFonts = () => {
       virtualConvergenceRef.current = 0;
+      introspectionIterRef.current = 1;
+      introspectionFeedbackRef.current = false;
       fontEpochRef.current += 1;
       frameCacheRef.current.clear();
       schedulePass('full');
     };
     const onAsyncContentChange = () => {
       virtualConvergenceRef.current = 0;
+      introspectionIterRef.current = 1;
+      introspectionFeedbackRef.current = false;
       schedulePass('full');
     };
     const printMedia = win?.matchMedia?.('print');
@@ -5184,6 +5986,8 @@ export function PaginationSurface({
 
       if (!changed.has('document', viewRoot)) return;
       virtualConvergenceRef.current = 0;
+      introspectionIterRef.current = 1;
+      introspectionFeedbackRef.current = false;
       const nextBlockCount = editor.read((state) => state.children.length);
       const lengthChanged = nextBlockCount !== lastCommitBlockCount;
 
@@ -5228,9 +6032,11 @@ export function PaginationSurface({
       releaseBaseSheet?.();
     };
   }, [
+    budget,
     editableRef,
     editor,
     enabled,
+    flowSnapshot,
     hasVirtualizedChild,
     layoutSettings,
     metrics,
@@ -5677,6 +6483,7 @@ export function PaginationSurface({
               const pageLeft = (surfaceWidth - pageItem.width) / 2;
               const section = settings.sections?.[pageItem.sectionIndex];
               const renderProps: PaginationRenderPageProps = {
+                ...(introspector ? { introspector } : {}),
                 page: pageItem,
                 pageCount,
                 ...(section !== undefined ? { section } : {}),
@@ -5761,6 +6568,7 @@ export function PaginationSurface({
               );
               const section = settings.sections?.[pageItem.sectionIndex];
               const renderProps: PaginationRenderPageProps = {
+                ...(introspector ? { introspector } : {}),
                 page: pageItem,
                 pageCount,
                 ...(section !== undefined ? { section } : {}),
@@ -5787,6 +6595,67 @@ export function PaginationSurface({
                       {renderHeader(renderProps)}
                     </div>
                   ) : null}
+                  {renderFootnotes &&
+                  introspector &&
+                  pageItem.footnoteRect &&
+                  pageItem.footnotes &&
+                  pageItem.footnotes.length > 0 ? (
+                    <div
+                      data-editor-page-footnotes={pageItem.index}
+                      style={{
+                        height: pageItem.footnoteRect.height,
+                        left: pageLeft + pageItem.footnoteRect.left,
+                        overflow: 'hidden',
+                        pointerEvents: 'auto',
+                        position: 'absolute',
+                        top: pageItem.top + pageItem.footnoteRect.top,
+                        width: pageItem.footnoteRect.width,
+                      }}
+                    >
+                      {renderFootnotes({
+                        footnotes: pageItem.footnotes,
+                        introspector,
+                        page: pageItem,
+                        pageCount,
+                        rect: pageItem.footnoteRect,
+                        ...(section !== undefined ? { section } : {}),
+                        sectionIndex: pageItem.sectionIndex,
+                        sectionPageIndex: pageItem.sectionPageIndex,
+                        settings,
+                      })}
+                    </div>
+                  ) : null}
+                  {renderFloat &&
+                  introspector &&
+                  pageItem.floats &&
+                  pageItem.floats.length > 0
+                    ? pageItem.floats.map((fl) => (
+                        <div
+                          data-editor-page-float={fl.id}
+                          key={`${pageItem.index}-${fl.id}`}
+                          style={{
+                            height: fl.rect.height,
+                            left: pageLeft + fl.rect.left,
+                            overflow: 'hidden',
+                            pointerEvents: 'auto',
+                            position: 'absolute',
+                            top: pageItem.top + fl.rect.top,
+                            width: fl.rect.width,
+                          }}
+                        >
+                          {renderFloat({
+                            float: fl,
+                            introspector,
+                            page: pageItem,
+                            pageCount,
+                            ...(section !== undefined ? { section } : {}),
+                            sectionIndex: pageItem.sectionIndex,
+                            sectionPageIndex: pageItem.sectionPageIndex,
+                            settings,
+                          })}
+                        </div>
+                      ))
+                    : null}
                   {renderFooter ? (
                     <div
                       data-editor-page-footer={pageItem.index}
