@@ -23,7 +23,7 @@ import type {
 import { useFlushDeferredSelectorsOnRender } from '../hooks/use-editor-selector';
 import { useIsomorphicLayoutEffect } from '../hooks/use-isomorphic-layout-effect';
 import { useOptionalPliteRuntimeContext } from '../hooks/use-plite-runtime';
-import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
+import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { usePendingInsertionMarksEffect } from './composition-state';
 import { useDecorationDOMRepairBridge } from './decoration-repair-bridge';
 import {
@@ -264,11 +264,7 @@ export const useEditableRootRuntime = ({
 
     const activeElement = focusedElementOnPage(root);
 
-    if (
-      !ReactEditor.isFocused(editor) &&
-      activeElement !== root &&
-      !containsShadowAware(root, activeElement)
-    ) {
+    if (activeElement !== root && !containsShadowAware(root, activeElement)) {
       if (isHistoryReplayInFlight(editor) || shouldSkipDOMSelection(editor)) {
         return false;
       }
