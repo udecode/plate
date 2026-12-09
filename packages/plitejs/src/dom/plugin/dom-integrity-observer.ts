@@ -623,6 +623,11 @@ export class DOMIntegrityObserver {
   }
 
   flushRecords() {
+    if (this.ownedDepth > 0 && this.ownedOwner) {
+      this.discardPending(this.ownedOwner);
+      return;
+    }
+
     const records = this.takeRecords();
 
     if (records.length > 0) this.handleMutations(records);

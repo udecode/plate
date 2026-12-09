@@ -950,6 +950,8 @@ export const updateBlockFlowTextLeafRecord = ({
     const canPatchPlainInPlace =
       !revisionChanged &&
       prevRec.fastTextNode !== null &&
+      prevRec.fastTextNode.isConnected &&
+      prevRec.dom.contains(prevRec.fastTextNode) &&
       child.text.length > 0 &&
       leafSpec.tags.length === 0 &&
       !leafSpec.className &&

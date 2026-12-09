@@ -552,10 +552,12 @@ export const populateTextSpan = (
   isConnected: boolean,
   parentElementNode: ElementNode | null = null
 ): globalThis.Text | null => {
-  if (isConnected) {
-    markDOMSyncMutationTarget(span, 'childList');
+  if (span.hasChildNodes()) {
+    if (isConnected) {
+      markDOMSyncMutationTarget(span, 'childList');
+    }
+    span.textContent = '';
   }
-  span.textContent = '';
 
   const { text } = textNode;
   const marks = extractTextMarks(textNode);
@@ -635,6 +637,9 @@ export const populateTextSpan = (
 
     populateEmptyZeroWidthElement(doc, zw, zeroWidth);
     host.appendChild(zw);
+    if (isConnected) {
+      markDOMSyncMutationTarget(span, 'childList');
+    }
     span.appendChild(leafSpan);
 
     return null;
@@ -656,6 +661,9 @@ export const populateTextSpan = (
     const tn = doc.createTextNode(text);
 
     leafSpan.appendChild(tn);
+    if (isConnected) {
+      markDOMSyncMutationTarget(span, 'childList');
+    }
     span.appendChild(leafSpan);
 
     return tn;
@@ -724,6 +732,9 @@ export const populateTextSpan = (
     }
     stringSpan.appendChild(doc.createTextNode(displayedText));
     host.appendChild(stringSpan);
+    if (isConnected) {
+      markDOMSyncMutationTarget(span, 'childList');
+    }
     span.appendChild(leafSpan);
   }
 
