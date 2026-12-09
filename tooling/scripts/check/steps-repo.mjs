@@ -412,6 +412,7 @@ export const steps = [
     invariant:
       'Registry and preview demos tell a product story without QA-harness controls, synthetic copy, visible JSON dumps, >300-line bloat, ignored iframeHeight metadata, or hardcoded heights exceeding their /blocks frame.',
     affected: touches(
+      'apps/www/src/components/',
       'apps/www/src/registry/examples/',
       'apps/www/src/previews/',
       'apps/www/src/app/(app)/blocks/blocks-catalog.ts',

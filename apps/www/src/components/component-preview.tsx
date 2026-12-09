@@ -73,7 +73,7 @@ function PreviewSurface({
     <div
       ref={containerRef}
       className={cn(
-        'preview relative flex size-full flex-col p-0',
+        'preview relative flex min-h-0 w-full shrink grow flex-col p-0',
         !height && 'min-h-[350px] md:min-h-[460px]',
         padding === 'md' && 'p-4',
         {
@@ -90,9 +90,9 @@ function PreviewSurface({
               <div
                 key={resetKey}
                 className={cn(
-                  'min-h-0 size-full grow',
-                  align === 'start' && 'grid min-w-0 [&>*]:min-w-0',
-                  align === 'start' && height && 'grid-rows-[minmax(0,1fr)]'
+                  'min-h-0 w-full shrink grow',
+                  align === 'start' &&
+                    'grid min-w-0 grid-rows-[minmax(0,1fr)] [&>*]:min-w-0'
                 )}
               >
                 {preview}
@@ -194,6 +194,10 @@ function ComponentPreviewInner({
     };
   }
 
+  const effectiveHeight =
+    height ??
+    (item.meta?.iframeHeight ? `${item.meta.iframeHeight}px` : undefined);
+
   const content = (
     <>
       <BlockViewer
@@ -220,7 +224,7 @@ function ComponentPreviewInner({
             align={align}
             consoleEnabled={consoleEnabled}
             eager={eager}
-            height={height}
+            height={effectiveHeight}
             name={name}
             padding={padding}
             preview={Preview}

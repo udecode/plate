@@ -22,6 +22,11 @@ export const BLOCKS_CATALOG_FILE =
 export const BLOCK_PREVIEW_FRAME_FILE =
   'apps/www/src/app/(app)/blocks/block-preview-frame.tsx';
 export const BLOCK_FRAME_HEIGHT_FILE = 'apps/www/src/lib/block-frame-height.ts';
+export const BLOCK_VIEWER_FILE = 'apps/www/src/components/block-viewer.tsx';
+export const COMPONENT_PREVIEW_FILE =
+  'apps/www/src/components/component-preview.tsx';
+export const EXAMPLE_RUNTIME_FILE =
+  'apps/www/src/components/example-runtime.tsx';
 export const REGISTRY_EXAMPLES_FILE =
   'apps/www/src/registry/registry-examples.ts';
 export const BASELINE = 'tooling/scripts/check-demo-craft-baseline.json';
@@ -31,6 +36,7 @@ export const DEMO_CRAFT_RULES = [
   'demo-frame-overflow',
   'demo-harness-control',
   'demo-ignored-iframe-height',
+  'demo-inline-preview-containment',
   'demo-size',
   'demo-synthetic-copy',
   'demo-visible-json',
@@ -322,6 +328,79 @@ export const scanBlockFrameContracts = (root = REPO_ROOT) => {
   return { findings, resolvedHeights };
 };
 
+export const scanInlinePreviewContracts = (root = REPO_ROOT) => {
+  const findings = [];
+  const blockViewerPath = path.join(root, BLOCK_VIEWER_FILE);
+  const previewPath = path.join(root, COMPONENT_PREVIEW_FILE);
+  const runtimePath = path.join(root, EXAMPLE_RUNTIME_FILE);
+
+  if (existsSync(blockViewerPath)) {
+    const source = readFileSync(blockViewerPath, 'utf-8');
+    const inlineAnchor = source.indexOf('data-inline-preview');
+    const inlineSection =
+      inlineAnchor === -1
+        ? source
+        : source.slice(Math.max(0, inlineAnchor - 500), inlineAnchor + 120);
+
+    if (
+      !inlineSection.includes('flex-col') ||
+      !/\bflex\b/u.test(inlineSection)
+    ) {
+      findings.push({
+        file: BLOCK_VIEWER_FILE,
+        identity: 'inline-preview-not-flex-col',
+        line:
+          inlineAnchor === -1
+            ? 1
+            : source.slice(0, inlineAnchor).split(/\r?\n/u).length,
+        rule: 'demo-inline-preview-containment',
+      });
+    }
+  }
+
+  if (existsSync(previewPath)) {
+    const source = readFileSync(previewPath, 'utf-8');
+    if (
+      /align\s*===\s*'start'\s*&&\s*height\s*&&\s*'grid-rows-\[minmax\(0,1fr\)\]'/u.test(
+        source
+      ) ||
+      !source.includes('grid-rows-[minmax(0,1fr)]')
+    ) {
+      const line =
+        source
+          .split(/\r?\n/u)
+          .findIndex((text) => text.includes('grid-rows-[minmax(0,1fr)]')) + 1;
+      findings.push({
+        file: COMPONENT_PREVIEW_FILE,
+        identity: 'preview-surface-unbounded-height',
+        line: Math.max(1, line),
+        rule: 'demo-inline-preview-containment',
+      });
+    }
+  }
+
+  if (existsSync(runtimePath)) {
+    const source = readFileSync(runtimePath, 'utf-8');
+    const gateAnchor = source.indexOf('export function ExampleViewportGate');
+    const gateSection =
+      gateAnchor === -1 ? source : source.slice(gateAnchor, gateAnchor + 1400);
+
+    if (!gateSection.includes('min-h-0') || !gateSection.includes('flex-col')) {
+      findings.push({
+        file: EXAMPLE_RUNTIME_FILE,
+        identity: 'viewport-gate-breaks-flex-chain',
+        line:
+          gateAnchor === -1
+            ? 1
+            : source.slice(0, gateAnchor).split(/\r?\n/u).length,
+        rule: 'demo-inline-preview-containment',
+      });
+    }
+  }
+
+  return findings;
+};
+
 const collectDemoFiles = (root) => {
   const entries = [];
 
@@ -362,8 +441,9 @@ export const scanDemoCraft = (root = REPO_ROOT) => {
   const entries = collectDemoFiles(root);
   const { findings: contractFindings, resolvedHeights } =
     scanBlockFrameContracts(root);
+  const inlinePreviewFindings = scanInlinePreviewContracts(root);
 
-  const findings = [...contractFindings];
+  const findings = [];
   const byFile = new Map();
 
   const recordHits = (rel, source, hits) => {
@@ -382,7 +462,7 @@ export const scanDemoCraft = (root = REPO_ROOT) => {
     });
   };
 
-  for (const hit of contractFindings) {
+  for (const hit of [...contractFindings, ...inlinePreviewFindings]) {
     const fullPath = path.join(root, hit.file);
     const source = existsSync(fullPath) ? readFileSync(fullPath, 'utf-8') : '';
     recordHits(hit.file, source, [hit]);

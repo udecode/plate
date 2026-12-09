@@ -516,7 +516,9 @@ function BlockViewerView({
             /> */}
 
             {previewNode ? (
-              <div className="size-full overflow-y-auto">{previewNode}</div>
+              <div className="flex size-full flex-col overflow-y-auto">
+                {previewNode}
+              </div>
             ) : (
               <div
                 className={cn(
@@ -695,7 +697,7 @@ function InlineBlockViewerView({
     return (
       <div
         className={cn(
-          'w-full overflow-y-auto group-data-[view=code]/block-view-wrapper:hidden [&_[data-slot=editor-frame]]:max-h-(--inline-preview-max-height)',
+          'flex w-full flex-col overflow-y-auto group-data-[view=code]/block-view-wrapper:hidden [&_[data-slot=editor-frame]]:max-h-(--inline-preview-max-height)',
           !explicitHeight && 'min-h-[350px] max-h-[780px] md:min-h-[460px]'
         )}
         data-inline-preview=""

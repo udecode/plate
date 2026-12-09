@@ -374,7 +374,10 @@ export function ExampleViewportGate({
   }, [activated]);
 
   return (
-    <div ref={containerRef} className={cn('size-full', className)}>
+    <div
+      ref={containerRef}
+      className={cn('flex min-h-0 size-full shrink grow flex-col', className)}
+    >
       {activated ? children : fallback}
     </div>
   );

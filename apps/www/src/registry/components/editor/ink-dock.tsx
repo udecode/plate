@@ -231,18 +231,24 @@ const keepFocus = (event: React.MouseEvent) => event.preventDefault();
 const editorContainerOf = (editable: HTMLElement | null) =>
   editable?.closest<HTMLElement>('[data-slot="editor-container"]') ?? null;
 
-const dockScrollHostOf = (editable: HTMLElement | null) => {
-  const container = editorContainerOf(editable);
+const isScrollableOverflow = (overflowY: string) =>
+  overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay';
 
-  if (container) return container;
+const dockScrollHostOf = (editable: HTMLElement | null): HTMLElement | null => {
+  let node: HTMLElement | null =
+    editorContainerOf(editable) ?? editable?.parentElement ?? null;
 
-  const parent = editable?.parentElement;
+  while (node && node !== document.documentElement && node !== document.body) {
+    const { overflowY } = getComputedStyle(node);
 
-  if (!parent) return null;
+    if (isScrollableOverflow(overflowY)) return node;
+    if (overflowY === 'hidden' || overflowY === 'clip') return null;
+    node = node.parentElement;
+  }
 
-  const { overflowY } = getComputedStyle(parent);
+  const root = document.scrollingElement;
 
-  return overflowY === 'auto' || overflowY === 'scroll' ? parent : null;
+  return root instanceof HTMLElement ? root : null;
 };
 
 const isEditableEventTarget = (target: EventTarget | null) => {
@@ -1338,6 +1344,7 @@ export function InkDock() {
 
     const wrapper = dockWrapperRef.current;
     const editable = editableRef.current;
+    const container = editorContainerOf(editable);
     const scroller = dockScrollHostOf(editable);
 
     if (!wrapper || !scroller) return undefined;
@@ -1361,16 +1368,23 @@ export function InkDock() {
     };
 
     sync();
-    if (typeof ResizeObserver === 'undefined') return undefined;
+    const isRootScroller = scroller === document.scrollingElement;
 
-    const observer = new ResizeObserver(sync);
+    if (isRootScroller) window.addEventListener('resize', sync);
 
-    observer.observe(scroller);
-    observer.observe(wrapper);
-    if (editable) observer.observe(editable);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+
+    if (observer) {
+      observer.observe(scroller);
+      if (container && container !== scroller) observer.observe(container);
+      observer.observe(wrapper);
+      if (editable) observer.observe(editable);
+    }
 
     return () => {
-      observer.disconnect();
+      if (isRootScroller) window.removeEventListener('resize', sync);
+      observer?.disconnect();
     };
   }, [collapsed, dockVisible, editableRef, showLasso, showTools]);
 

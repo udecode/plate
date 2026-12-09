@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "fix",
-  "summary": "Keep InkDock pinned at the bottom of scrolling editors on iPadOS Safari without height-zero sticky clipping",
+  "summary": "Keep InkDock pinned at the bottom of scrolling editors and overflow-visible ancestor scrollers without height-zero sticky clipping",
   "targets": [
     {
       "name": "ink-dock",
@@ -28,7 +28,7 @@
     {
       "id": "2026-12-09-ink-dock-keep-inkdock-pinned-at-d51a7e3d",
       "kind": "fix",
-      "summary": "Keep InkDock pinned at the bottom of scrolling editors on iPadOS Safari without height-zero sticky clipping",
+      "summary": "Keep InkDock pinned at the bottom of scrolling editors and overflow-visible ancestor scrollers without height-zero sticky clipping",
       "details": [],
       "migrationNotes": [],
       "targets": ["ink-dock"],
