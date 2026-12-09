@@ -1,12 +1,11 @@
 'use client';
 
-import type { InkTool } from 'platejs/ink';
 import {
   encodeInkStrokePayload,
-  InkContent,
-  InkPlugin,
   type InkStrokePlaybackPayload,
-} from 'platejs/ink/react';
+  type InkTool,
+} from 'platejs/ink';
+import { InkContent, InkPlugin } from 'platejs/ink/react';
 import { type Editor, useViewStore } from 'platejs/react';
 import { memoryStorageAdapter } from 'platejs/sync/local';
 import {

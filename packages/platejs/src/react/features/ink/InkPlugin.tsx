@@ -1,14 +1,9 @@
 import { readShownPreview } from '../../../facade';
 import {
   BaseInkPlugin,
-  encodeInkStrokePayload,
   type InkDigitizedMode,
   type InkPassage,
-  type InkPlaybackStroke,
   type InkStrokePlaybackPayload,
-  type InkStrokeTextBinding,
-  type InkStrokeTextBindingInput,
-  type InkStrokeTextMode,
   type InkTool,
 } from '../../../features/ink/lib';
 import { isComposingKeyEvent, toReactPlugin } from '../../core';
@@ -39,21 +34,14 @@ import {
   storeInkStrokePayload,
 } from './inkStrokeText.internal';
 
-export { encodeInkStrokePayload };
-
 export type {
   InkAnchoredMarkInput,
   InkAnchoredSample,
   InkAnchorLayout,
   InkAnchorMeasureOptions,
   InkAnchorTarget,
-  InkPlaybackStroke,
   InkStrokeBlobStore,
   InkStrokePlaybackOptions,
-  InkStrokePlaybackPayload,
-  InkStrokeTextBinding,
-  InkStrokeTextBindingInput,
-  InkStrokeTextMode,
   InkStrokeTextPaintContext,
   InkStrokeTextPainter,
   InkStrokeTimeline,
