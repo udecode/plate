@@ -56,6 +56,7 @@ import {
 import { getCompiledEditorSchema } from '../../core/plugin-registry';
 import { applyDocumentChange } from '../../core/public-state';
 import { withRecordConstraintReplayExempt } from '../../core/record-constraints';
+import { getValueRecords, withValueRecords } from '../../core/record-store';
 import { EditorReadOnlyError } from '../../core/refusal';
 import {
   createElementIdMint,
@@ -2081,9 +2082,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
   const serveFromHead = (room: LoadedRoom) => {
     const { editor, isSetValued, value } = room;
-    const change = documentChangeBetween(valueOf(editor), value, {
-      isSetValued,
-    });
+    const change = documentChangeBetween(
+      valueOf(editor),
+      withValueRecords({ ...value }, getValueRecords(value)),
+      {
+        isSetValued,
+      }
+    );
 
     if (!change.empty) {
       withRecordConstraintReplayExempt(() => {
@@ -11063,10 +11068,14 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         const isSetValued = schemaSetValuedResolver(
           getCompiledEditorSchema(getEditorRuntimeOwner(room.editor))
         );
-        const change = documentChangeBetween(currentDoc, targetDoc, {
-          isSetValued,
-          preserveElementIds: true,
-        });
+        const change = documentChangeBetween(
+          currentDoc,
+          withValueRecords({ ...targetDoc }, getValueRecords(targetDoc)),
+          {
+            isSetValued,
+            preserveElementIds: true,
+          }
+        );
         const published = change.toJSON();
         const bytes = utf8ByteLength(JSON.stringify(published));
         const writer = `federation:${input.regionId}`;
