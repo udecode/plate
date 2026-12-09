@@ -494,6 +494,49 @@ const createDiscussionStore = () => {
 
 type DiscussionStore = ReturnType<typeof createDiscussionStore>;
 
+type DiscussionStoreRegistry = {
+  listeners: Set<() => void>;
+  store: DiscussionStore | null;
+};
+
+const discussionStoreByOwner = new WeakMap<object, DiscussionStoreRegistry>();
+
+const getOrCreateDiscussionStoreRegistry = (
+  owner: object
+): DiscussionStoreRegistry => {
+  let registry = discussionStoreByOwner.get(owner);
+  if (!registry) {
+    registry = { listeners: new Set(), store: null };
+    discussionStoreByOwner.set(owner, registry);
+  }
+  return registry;
+};
+
+const useRegisteredDiscussionStore = (
+  editor: RuntimeEditor
+): DiscussionStore | null => {
+  const owner = getCommentsPanelOwner(editor);
+  const subscribe = React.useCallback(
+    (listener: () => void) => {
+      const registry = getOrCreateDiscussionStoreRegistry(owner);
+      registry.listeners.add(listener);
+      return () => {
+        registry.listeners.delete(listener);
+        if (registry.store === null && registry.listeners.size === 0) {
+          discussionStoreByOwner.delete(owner);
+        }
+      };
+    },
+    [owner]
+  );
+  const getSnapshot = React.useCallback(
+    () => discussionStoreByOwner.get(owner)?.store ?? null,
+    [owner]
+  );
+
+  return React.useSyncExternalStore(subscribe, getSnapshot, () => null);
+};
+
 const DiscussionContext = React.createContext<DiscussionStore | null>(null);
 const CommentThreadIndexContext =
   React.createContext<CommentThreadIndex | null>(null);
@@ -528,12 +571,31 @@ const readAuthoredViewMode = (editor: RuntimeEditor) => {
 };
 
 const useDiscussionController = () => {
+  const editor = useEditor();
+  const owner = getCommentsPanelOwner(editor);
   const threadIndex = useCommentThreadIndex();
   const [store] = React.useState(createDiscussionStore);
 
   useIsomorphicLayoutEffect(() => {
     store.syncIndex(threadIndex);
   }, [store, threadIndex]);
+
+  useIsomorphicLayoutEffect(() => {
+    const registry = getOrCreateDiscussionStoreRegistry(owner);
+    const previous = registry.store;
+    registry.store = store;
+    for (const listener of [...registry.listeners]) listener();
+
+    return () => {
+      if (registry.store === store) {
+        registry.store = previous;
+        for (const listener of [...registry.listeners]) listener();
+      }
+      if (registry.store === null && registry.listeners.size === 0) {
+        discussionStoreByOwner.delete(owner);
+      }
+    };
+  }, [owner, store]);
 
   return { store, threadIndex };
 };
@@ -1338,19 +1400,57 @@ function SuggestionDiscussionBlock({
   );
 }
 
-function DiscussionBlockContent({
+function SuggestionDiscussionBlockTrigger({
+  blockKey,
+  store,
+}: {
+  blockKey: NodeKey;
+  store: DiscussionStore;
+}) {
+  const cards = useAuthoredGroups({ anchored: true, at: blockKey });
+  const threads = React.useSyncExternalStore(
+    store.subscribeThreads,
+    store.getThreads,
+    store.getThreads
+  );
+
+  let threadCount = 0;
+
+  if (cards.length > 0 && threads.size > 0) {
+    const seen = new Set<string>();
+
+    for (const card of cards) {
+      for (const id of threads.get(card.id) ?? NO_IDS) {
+        seen.add(id);
+      }
+    }
+
+    threadCount = seen.size;
+  }
+
+  return (
+    <DiscussionBlockTriggerButton
+      blockKey={blockKey}
+      cards={cards.length}
+      store={store}
+      threads={threadCount}
+    />
+  );
+}
+
+function DiscussionBlockTriggerButton({
   blockKey,
   cards,
-  children,
+  store,
   threads,
-}: React.PropsWithChildren<{
+}: {
   blockKey: NodeKey;
   cards: number;
+  store: DiscussionStore;
   threads: number;
-}>) {
+}) {
   const editor = useEditor();
   const commentsPanel = useCommentsPanelState(editor);
-  const store = useDiscussionStore();
   const subscribe = React.useCallback(
     (listener: () => void) => store.subscribeBlock(blockKey, listener),
     [blockKey, store]
@@ -1371,6 +1471,9 @@ function DiscussionBlockContent({
   const visibleComments = commentsPanel.open ? 0 : block.comments + threads;
   const hasComments = visibleComments > 0;
   const totalCount = visibleComments + cards;
+
+  if (totalCount === 0) return null;
+
   const icon =
     hasComments && cards > 0 ? (
       <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0" />
@@ -1382,41 +1485,90 @@ function DiscussionBlockContent({
   const itemLabel = totalCount === 1 ? 'item' : 'items';
 
   return (
+    <Button
+      aria-expanded={isActive}
+      aria-label={`${isActive ? 'Close' : 'Open'} ${
+        totalCount
+      } discussion ${itemLabel} for this block`}
+      className="ms-1 mt-0.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5! py-0 text-xs font-medium text-muted-foreground/75 tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground"
+      contentEditable={false}
+      data-active={isActive}
+      data-discussion-block-trigger
+      data-editor-keep-selection-visible
+      data-ink-passthrough=""
+      onClick={(event) => {
+        event.stopPropagation();
+        store.selectBlock(blockKey, event.currentTarget);
+      }}
+      onMouseDown={(event) => event.preventDefault()}
+      ref={setTriggerRef}
+      type="button"
+      variant="ghost"
+    >
+      {icon}
+      <span
+        aria-hidden="true"
+        className="leading-none after:content-[attr(data-count)]"
+        data-count={totalCount}
+      />
+    </Button>
+  );
+}
+
+/**
+ * Renders the block discussion trigger against either the enclosing
+ * `DiscussionRoot` context or the editor-owner store registered lazily by
+ * `DiscussionRoot` in `afterEditable`.
+ */
+export function DiscussionBlockTrigger({ blockKey }: { blockKey: NodeKey }) {
+  const editor = useEditor();
+  const contextStore = React.useContext(DiscussionContext);
+  const registeredStore = useRegisteredDiscussionStore(editor);
+  const store = contextStore ?? registeredStore;
+  const suggestions = useEditorSelector(
+    (current) => current.plugin(AuthoredReactPlugin).installed,
+    { dependsOn: 'configuration' }
+  );
+
+  if (!store) return null;
+
+  return suggestions ? (
+    <SuggestionDiscussionBlockTrigger blockKey={blockKey} store={store} />
+  ) : (
+    <DiscussionBlockTriggerButton
+      blockKey={blockKey}
+      cards={0}
+      store={store}
+      threads={0}
+    />
+  );
+}
+
+function DiscussionBlockContent({
+  blockKey,
+  cards,
+  children,
+  threads,
+}: React.PropsWithChildren<{
+  blockKey: NodeKey;
+  cards: number;
+  threads: number;
+}>) {
+  const store = useDiscussionStore();
+
+  return (
     <div className="flex w-full justify-between">
       <div className="w-full min-w-0">{children}</div>
       <div
         className="relative start-0 size-0 select-none"
         contentEditable={false}
       >
-        {totalCount > 0 && (
-          <Button
-            aria-expanded={isActive}
-            aria-label={`${isActive ? 'Close' : 'Open'} ${
-              totalCount
-            } discussion ${itemLabel} for this block`}
-            className="ms-1 mt-0.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5! py-0 text-xs font-medium text-muted-foreground/75 tabular-nums transition-colors hover:bg-accent hover:text-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground"
-            contentEditable={false}
-            data-active={isActive}
-            data-discussion-block-trigger
-            data-editor-keep-selection-visible
-            data-ink-passthrough=""
-            onClick={(event) => {
-              event.stopPropagation();
-              store.selectBlock(blockKey, event.currentTarget);
-            }}
-            onMouseDown={(event) => event.preventDefault()}
-            ref={setTriggerRef}
-            type="button"
-            variant="ghost"
-          >
-            {icon}
-            <span
-              aria-hidden="true"
-              className="leading-none after:content-[attr(data-count)]"
-              data-count={totalCount}
-            />
-          </Button>
-        )}
+        <DiscussionBlockTriggerButton
+          blockKey={blockKey}
+          cards={cards}
+          store={store}
+          threads={threads}
+        />
       </div>
     </div>
   );

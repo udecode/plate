@@ -1092,7 +1092,11 @@ export function CommentThreadCard({
               : undefined
           }
           resolved={thread.resolution !== null}
-          showExcerpt={thread.target.type === 'range' && index === 0}
+          showExcerpt={
+            thread.target.type === 'range' &&
+            index === 0 &&
+            Boolean(thread.excerpt)
+          }
           threadLength={thread.messages.length}
         />
       ))}
