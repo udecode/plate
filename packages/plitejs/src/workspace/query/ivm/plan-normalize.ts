@@ -1,4 +1,9 @@
 import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  type SensitivityLabel,
+  type SensitivityLattice,
+} from '../../../core/sensitivity';
+import {
   assertValidShapeFilter,
   canonicalShapeKey,
   compareCodePoints,
@@ -40,6 +45,7 @@ const RESERVED_METRIC_NAMES = new Set([
 ]);
 const ALLOWED_SPEC_KEYS = new Set([
   'aggregate',
+  'clearance',
   'from',
   'groupedTopK',
   'interval',
@@ -50,6 +56,7 @@ const ALLOWED_SPEC_KEYS = new Set([
   'pivot',
   'project',
   'schedule',
+  'sensitivityLattice',
   'where',
 ]);
 export const SCHEDULE_INTERVAL_FIELDS = new Set<
@@ -331,6 +338,7 @@ interface NormalizedSchedulePlan {
 export interface NormalizedLiveQueryPlan {
   readonly aggregate: NormalizedAggregatePlan | undefined;
   readonly canonicalKey: string;
+  readonly clearances: readonly SensitivityLabel[];
   readonly from: LiveQuerySourceSpec;
   readonly groupedTopK: NormalizedGroupedTopKPlan | undefined;
   readonly interval: NormalizedIntervalPlan | undefined;
@@ -342,12 +350,20 @@ export interface NormalizedLiveQueryPlan {
   readonly project: Readonly<Record<string, string>> | undefined;
   readonly requiredSources: readonly NormalizedSourceRef[];
   readonly schedule: NormalizedSchedulePlan | undefined;
+  readonly sensitivityLattice: SensitivityLattice;
   readonly where: RecordFilter | undefined;
 }
 
+/** Optional store-level default clearance and sensitivity lattice enforced on every live query. */
+export type LiveQuerySensitivityDefaults = Readonly<{
+  clearance?: SensitivityLabel;
+  lattice?: SensitivityLattice;
+}>;
+
 /** Validates and canonicalizes a `LiveQuerySpec`, throwing `WorkspaceQueryError('invalid-query')` on invalid input. */
 export const normalizeLiveQuerySpec = (
-  spec: LiveQuerySpec
+  spec: LiveQuerySpec,
+  sensitivityDefaults?: LiveQuerySensitivityDefaults
 ): NormalizedLiveQueryPlan => {
   assertPlainObject(spec, 'LiveQuerySpec must be an object.');
 
@@ -866,6 +882,29 @@ export const normalizeLiveQuerySpec = (
     sourceMap.set(encodeSourceKey(ref), ref);
   }
 
+  const sensitivityLattice =
+    spec.sensitivityLattice ??
+    sensitivityDefaults?.lattice ??
+    DEFAULT_SENSITIVITY_LATTICE;
+  const clearances: SensitivityLabel[] = [];
+
+  if (sensitivityDefaults?.clearance !== undefined) {
+    try {
+      clearances.push(
+        sensitivityLattice.normalize(sensitivityDefaults.clearance)
+      );
+    } catch {
+      invalidQuery('Invalid store-level sensitivity clearance.');
+    }
+  }
+  if (spec.clearance !== undefined) {
+    try {
+      clearances.push(sensitivityLattice.normalize(spec.clearance));
+    } catch {
+      invalidQuery('Invalid LiveQuerySpec sensitivity clearance.');
+    }
+  }
+
   const canonicalKey = canonicalJsonSerialize({
     aggregate:
       normalizedAggregate !== undefined
@@ -875,6 +914,7 @@ export const normalizeLiveQuerySpec = (
             groupingMasks: normalizedAggregate.groupingMasks,
           }
         : null,
+    clearances,
     from:
       spec.from.kind === 'docs'
         ? { kind: 'docs', where: canonicalShapeKey(spec.from.where) }
@@ -908,12 +948,15 @@ export const normalizeLiveQuerySpec = (
     pivot: normalizedPivot ?? null,
     project: normalizedProject ?? null,
     schedule: normalizedSchedule ?? null,
+    sensitivityLattice:
+      clearances.length > 0 ? sensitivityLattice.fingerprint : null,
     where: spec.where ?? null,
   });
 
   return {
     aggregate: normalizedAggregate,
     canonicalKey,
+    clearances: Object.freeze(clearances),
     from: spec.from,
     groupedTopK: normalizedGroupedTopK,
     interval: normalizedInterval,
@@ -925,6 +968,7 @@ export const normalizeLiveQuerySpec = (
     project: normalizedProject,
     requiredSources: [...sourceMap.values()],
     schedule: normalizedSchedule,
+    sensitivityLattice,
     where: spec.where,
   };
 };

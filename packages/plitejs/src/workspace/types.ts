@@ -1,5 +1,6 @@
 import type { DocumentChangeJson } from '../core/change/document-change';
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
+import type { SensitivityLabel } from '../core/sensitivity';
 import type {
   EditorBranch,
   EditorBranchBlockedReason,
@@ -119,6 +120,8 @@ export type DocSummary = Readonly<{
   properties: Readonly<Record<string, EditorJsonValue>>;
   /** Monotonic summary-content revision; advances only when summary content changes. */
   summaryRevision: number;
+  /** Optional monotonic effective sensitivity label of the document (`#41`). */
+  sensitivity?: SensitivityLabel;
   tags: readonly string[];
   title: string;
 }>;

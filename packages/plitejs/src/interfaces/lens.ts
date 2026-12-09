@@ -58,7 +58,20 @@ export type LensBlockContext = LensReadContext &
     siblings: readonly ReadElement[];
   }>;
 
+/** Context passed to `blocks.admitWrite` on canonical block transitions. */
+export type LensBlockWriteContext = Readonly<{
+  /** Canonical block before the write (`undefined` on insert). */
+  before: ReadElement | undefined;
+  ctx: LensReadContext;
+  kind: 'insert' | 'remove' | 'update';
+  /** Proposed next canonical block (`undefined` on remove). */
+  next: Element | undefined;
+  root: RootKey;
+}>;
+
 type EditorLensBlocksCommonSpec = Readonly<{
+  /** Final canonical write admission predicate for block inserts, updates, and removals. */
+  admitWrite?: (context: LensBlockWriteContext) => boolean;
   /** Allow inserting a new block (default `true` unless `readOnly`). */
   canInsert?: (block: Element, ctx: LensReadContext) => boolean;
   /** Allow removing an existing visible block (default `true` unless `readOnly`). */

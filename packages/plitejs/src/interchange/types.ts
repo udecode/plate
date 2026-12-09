@@ -10,6 +10,9 @@ import type {
   JsonEditorValue,
   Range,
   SchemaLens,
+  SchemaSensitivitySource,
+  SensitivityLabel,
+  SensitivityLattice,
   Text,
   TextQuoteAnchor,
   TextQuoteRelocation,
@@ -150,6 +153,8 @@ export type InterchangeDiagnosticCode =
   | 'interchange-sanitized-url'
   | 'interchange-schema-invalid'
   | 'interchange-schema-lens-error'
+  | 'interchange-sensitivity-denied'
+  | 'interchange-sensitivity-redacted'
   | 'interchange-unknown-attribute-preserved'
   | 'interchange-unsupported-node';
 
@@ -486,6 +491,22 @@ export type InterchangeAuthoredProjector = (
       ok: false;
     }>;
 
+/** Monotonic sensitivity egress policy enforced prior to interchange downcast conversion and anchor capture. */
+export type InterchangeSensitivityPolicy = Readonly<{
+  /** Maximum sensitivity label permitted in the exported artifact (`clearance ⊒ label`). */
+  clearance: SensitivityLabel;
+  /** Property key inspected on blocks, text marks, and records (default `'sensitivity'`). */
+  labelProperty?: string;
+  /** Sensitivity lattice governing ordering and compartments (default `DEFAULT_SENSITIVITY_LATTICE`). */
+  lattice?: SensitivityLattice;
+  /** How non-dominated content is handled: `'reject'` (default, fail-closed), `'redact'`, or `'strip'`. */
+  mode?: 'redact' | 'reject' | 'strip';
+  /** Replacement text used in `'redact'` mode (default `'[REDACTED]'`). */
+  redactionText?: string;
+  /** Optional editor schema supplying static `#1` record field `acl.sensitivity` floors. */
+  schema?: SchemaSensitivitySource | null;
+}>;
+
 /** Configuration for `createInterchangePipeline`. */
 export type InterchangePipelineOptions = Readonly<{
   /** Default authored handling on downcast (`'accepted'`) and upcast (`'strip'`). */
@@ -498,6 +519,7 @@ export type InterchangePipelineOptions = Readonly<{
   sanitize?: InterchangeSanitizePolicy | false;
   schema?: InterchangeSchemaView;
   schemaLens?: SchemaLens;
+  sensitivity?: InterchangeSensitivityPolicy;
   unknownAttributes?: InterchangeUnknownAttributePolicy;
 }>;
 
@@ -558,6 +580,7 @@ type InterchangeDowncastCommonOptions = Readonly<{
   preservedByNodeId?: Readonly<Record<string, InterchangePreservedBag>>;
   projectAuthored?: InterchangeAuthoredProjector;
   schemaLens?: SchemaLens;
+  sensitivity?: InterchangeSensitivityPolicy;
 }>;
 
 /** Discriminated input to `pipeline.downcast` and `pipeline.downcastHtml`. */
@@ -583,6 +606,7 @@ export type InterchangeDowncastInput =
 export type InterchangeDowncastResult =
   | Readonly<{
       diagnostics: readonly InterchangeWarningDiagnostic[];
+      maxSensitivity?: SensitivityLabel;
       ok: true;
       tree: InterchangeTree;
     }>
@@ -599,6 +623,7 @@ export type InterchangeDowncastHtmlResult =
   | Readonly<{
       diagnostics: readonly InterchangeWarningDiagnostic[];
       html: string;
+      maxSensitivity?: SensitivityLabel;
       ok: true;
       tree: InterchangeTree;
     }>

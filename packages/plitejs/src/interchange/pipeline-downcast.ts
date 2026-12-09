@@ -1,4 +1,15 @@
 import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  DEFAULT_SENSITIVITY_PROPERTY,
+  type SensitivityLabel,
+} from '../core/sensitivity';
+import {
+  computeNodeSubtreeSensitivity,
+  computeRecordSensitivity,
+  readExplicitSensitivityLabelFailClosed,
+  readSchemaRecordFieldSensitivities,
+} from '../core/sensitivity-document';
+import {
   ContentSlice,
   type Descendant,
   type EditorDocumentRecords,
@@ -102,6 +113,280 @@ export const runInterchangeDowncast = (
     throw new TypeError(
       `Invalid downcast input kind "${String((input as Record<string, unknown>).kind)}".`
     );
+  }
+
+  const sensitivityPolicy = input.sensitivity ?? options.sensitivity;
+  const redactedNodeIds = new Set<string>();
+  let maxSensitivity: SensitivityLabel | undefined;
+
+  if (sensitivityPolicy) {
+    const lattice = sensitivityPolicy.lattice ?? DEFAULT_SENSITIVITY_LATTICE;
+    const clearance = lattice.normalize(sensitivityPolicy.clearance);
+    const labelProperty =
+      sensitivityPolicy.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
+    const mode = sensitivityPolicy.mode ?? 'reject';
+    const redactionText = sensitivityPolicy.redactionText ?? '[REDACTED]';
+    let deniedDetail: string | undefined;
+    let emittedMax = lattice.bottom;
+
+    const filterNodes = (
+      nodes: readonly Descendant[],
+      inherited: SensitivityLabel
+    ): readonly Descendant[] => {
+      const out: Descendant[] = [];
+
+      for (const node of nodes) {
+        if (deniedDetail) break;
+        if (TextApi.isText(node)) {
+          const leafLabel = lattice.join(
+            inherited,
+            readExplicitSensitivityLabelFailClosed(
+              node,
+              lattice,
+              labelProperty
+            ) ?? lattice.bottom
+          );
+
+          if (!lattice.dominates(clearance, leafLabel)) {
+            if (mode === 'reject') {
+              deniedDetail = `Text leaf sensitivity "${leafLabel.level}" exceeds export clearance "${clearance.level}".`;
+              break;
+            }
+            diagnostics.push(
+              Object.freeze({
+                action: mode === 'strip' ? 'removed' : 'dropped',
+                code: 'interchange-sensitivity-redacted',
+                impact: 'lossy',
+                kind: 'content',
+                message: `Sensitivity policy (${mode}) protected text exceeding clearance "${clearance.level}".`,
+                severity: 'warning',
+              })
+            );
+            if (mode === 'redact') {
+              out.push(Object.freeze({ text: redactionText }));
+            }
+            continue;
+          }
+          emittedMax = lattice.join(emittedMax, leafLabel);
+          out.push(node);
+          continue;
+        }
+
+        if (ElementApi.isElement(node)) {
+          const ownLabel = lattice.join(
+            inherited,
+            readExplicitSensitivityLabelFailClosed(
+              node,
+              lattice,
+              labelProperty
+            ) ?? lattice.bottom
+          );
+          const subtreeLabel = lattice.join(
+            ownLabel,
+            computeNodeSubtreeSensitivity(node, lattice, labelProperty)
+          );
+          const nodeId =
+            typeof (node as Readonly<{ id?: unknown }>).id === 'string'
+              ? (node as Readonly<{ id: string }>).id
+              : undefined;
+
+          if (!lattice.dominates(clearance, ownLabel)) {
+            if (mode === 'reject') {
+              deniedDetail = `Element "${node.type}" sensitivity "${ownLabel.level}" exceeds export clearance "${clearance.level}".`;
+              break;
+            }
+            if (nodeId) redactedNodeIds.add(nodeId);
+            diagnostics.push(
+              Object.freeze({
+                action: mode === 'strip' ? 'removed' : 'dropped',
+                code: 'interchange-sensitivity-redacted',
+                impact: 'lossy',
+                kind: 'element',
+                message: `Sensitivity policy (${mode}) protected "${node.type}" exceeding clearance "${clearance.level}".`,
+                severity: 'warning',
+              })
+            );
+            if (mode === 'redact') {
+              const cleaned: Record<string, unknown> = {
+                children: Object.freeze([
+                  Object.freeze({ text: redactionText }),
+                ]),
+                type: node.type,
+              };
+
+              if (nodeId) cleaned.id = nodeId;
+              out.push(Object.freeze(cleaned) as unknown as Descendant);
+            }
+            continue;
+          }
+
+          if (
+            mode === 'reject' &&
+            !lattice.dominates(clearance, subtreeLabel)
+          ) {
+            deniedDetail = `Element "${node.type}" subtree sensitivity "${subtreeLabel.level}" exceeds export clearance "${clearance.level}".`;
+            break;
+          }
+
+          const filteredChildren = filterNodes(node.children, ownLabel);
+
+          if (deniedDetail) break;
+
+          if (filteredChildren.length === 0 && node.children.length > 0) {
+            if (nodeId) redactedNodeIds.add(nodeId);
+            continue;
+          }
+
+          const hadChildChange =
+            filteredChildren.length !== node.children.length ||
+            filteredChildren.some((c, i) => c !== node.children[i]);
+
+          if (hadChildChange) {
+            if (nodeId) redactedNodeIds.add(nodeId);
+            const cleaned: Record<string, unknown> = {};
+
+            for (const [k, v] of Object.entries(node)) {
+              if (k === bagPropertyKey) continue;
+              cleaned[k] = k === 'children' ? filteredChildren : v;
+            }
+            out.push(Object.freeze(cleaned) as unknown as Descendant);
+          } else {
+            out.push(node);
+          }
+          emittedMax = lattice.join(emittedMax, ownLabel);
+        }
+      }
+
+      return Object.freeze(out);
+    };
+
+    sourceContent = filterNodes(sourceContent, lattice.bottom);
+
+    if (!deniedDetail && sourceRoots) {
+      const nextRoots: Record<string, readonly Descendant[]> = {};
+
+      for (const [rootKey, rootNodes] of Object.entries(sourceRoots)) {
+        const filtered = filterNodes(rootNodes, lattice.bottom);
+
+        if (deniedDetail) break;
+        nextRoots[rootKey] = filtered;
+      }
+      sourceRoots = Object.freeze(nextRoots);
+    }
+
+    if (!deniedDetail && sourceRecords) {
+      const nextRecords: Record<
+        string,
+        Record<string, Record<string, unknown>>
+      > = {};
+
+      for (const [setName, recordsById] of Object.entries(sourceRecords)) {
+        const fieldFloors = readSchemaRecordFieldSensitivities(
+          sensitivityPolicy.schema,
+          setName,
+          lattice
+        );
+        const filteredSet: Record<string, Record<string, unknown>> = {};
+
+        for (const [recordId, rawRec] of Object.entries(recordsById)) {
+          if (!rawRec || typeof rawRec !== 'object') continue;
+          const rec = rawRec;
+          const rowLabel =
+            readExplicitSensitivityLabelFailClosed(
+              rec,
+              lattice,
+              labelProperty
+            ) ?? lattice.bottom;
+
+          if (!lattice.dominates(clearance, rowLabel)) {
+            if (mode === 'reject') {
+              deniedDetail = `Record "${setName}:${recordId}" sensitivity "${rowLabel.level}" exceeds export clearance "${clearance.level}".`;
+              break;
+            }
+            diagnostics.push(
+              Object.freeze({
+                action: 'removed',
+                code: 'interchange-sensitivity-redacted',
+                impact: 'lossy',
+                kind: 'content',
+                message: `Sensitivity policy (${mode}) omitted record "${setName}:${recordId}".`,
+                severity: 'warning',
+              })
+            );
+            continue;
+          }
+
+          const fullRecLabel = computeRecordSensitivity(
+            rec,
+            fieldFloors,
+            lattice,
+            labelProperty
+          );
+
+          if (
+            mode === 'reject' &&
+            !lattice.dominates(clearance, fullRecLabel)
+          ) {
+            deniedDetail = `Record "${setName}:${recordId}" field sensitivity "${fullRecLabel.level}" exceeds export clearance "${clearance.level}".`;
+            break;
+          }
+
+          const keptFields: Record<string, unknown> = {};
+          let effRecLabel = rowLabel;
+
+          for (const [fieldKey, fieldVal] of Object.entries(rec)) {
+            const floor = fieldFloors.get(fieldKey);
+
+            if (floor && !lattice.dominates(clearance, floor)) {
+              diagnostics.push(
+                Object.freeze({
+                  action: 'removed',
+                  code: 'interchange-sensitivity-redacted',
+                  impact: 'lossy',
+                  kind: 'property',
+                  message: `Sensitivity policy (${mode}) omitted field "${fieldKey}" on record "${setName}:${recordId}".`,
+                  severity: 'warning',
+                })
+              );
+              continue;
+            }
+            if (floor) effRecLabel = lattice.join(effRecLabel, floor);
+            keptFields[fieldKey] = fieldVal;
+          }
+          emittedMax = lattice.join(emittedMax, effRecLabel);
+          filteredSet[recordId] = Object.freeze(keptFields);
+        }
+        if (deniedDetail) break;
+        if (Object.keys(filteredSet).length > 0) {
+          nextRecords[setName] = Object.freeze(filteredSet);
+        }
+      }
+      sourceRecords =
+        Object.keys(nextRecords).length > 0
+          ? Object.freeze(nextRecords)
+          : undefined;
+    }
+
+    if (deniedDetail) {
+      return Object.freeze({
+        diagnostics: Object.freeze<
+          readonly [InterchangeErrorDiagnostic, ...InterchangeDiagnostic[]]
+        >([
+          Object.freeze({
+            action: 'rejected',
+            code: 'interchange-sensitivity-denied',
+            impact: 'lossy',
+            kind: 'content',
+            message: deniedDetail,
+            severity: 'error',
+          }),
+          ...diagnostics,
+        ]),
+        ok: false,
+      });
+    }
+
+    maxSensitivity = emittedMax;
   }
 
   const hasPendingAuthored = nodesHaveAuthoredMarks(sourceContent, sourceRoots);
@@ -321,6 +606,7 @@ export const runInterchangeDowncast = (
       input.preservedByNodeId &&
       ElementApi.isElement(node) &&
       typeof record.id === 'string' &&
+      !redactedNodeIds.has(record.id) &&
       Object.hasOwn(input.preservedByNodeId, record.id)
     ) {
       return input.preservedByNodeId[record.id];
@@ -668,6 +954,7 @@ export const runInterchangeDowncast = (
 
   return Object.freeze({
     diagnostics: Object.freeze(diagnostics),
+    ...(maxSensitivity ? { maxSensitivity } : {}),
     ok: true,
     tree,
   });

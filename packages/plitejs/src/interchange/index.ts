@@ -93,6 +93,7 @@ export type {
   InterchangeSanitizePolicy,
   InterchangeSanitizeResult,
   InterchangeSchemaView,
+  InterchangeSensitivityPolicy,
   InterchangeSerializeHtmlResult,
   InterchangeSidecars,
   InterchangeSourceSpan,

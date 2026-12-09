@@ -10,6 +10,7 @@ import {
   encryptEnvelope,
   type KeyEpochId,
   type KeyEpochRecord,
+  type ResolveEnvelopeDek,
   type VerifiedKeyEpochGraph,
 } from './crypto';
 
@@ -177,6 +178,11 @@ const parseChunkedSnapshotManifest = (
  */
 export const sealChunkedEncryptedSnapshot = async (
   options: Readonly<{
+    dek?: Readonly<{
+      dekId: string;
+      dekKey: CryptoKey;
+      retentionBucket: string;
+    }>;
     docId: string;
     epochKey: CryptoKey;
     epochRecord: KeyEpochRecord;
@@ -187,8 +193,16 @@ export const sealChunkedEncryptedSnapshot = async (
     spaceId: string;
   }>
 ): Promise<readonly EncryptedEnvelope[]> => {
-  const { docId, epochKey, epochRecord, identity, mode, payload, spaceId } =
-    options;
+  const {
+    dek,
+    docId,
+    epochKey,
+    epochRecord,
+    identity,
+    mode,
+    payload,
+    spaceId,
+  } = options;
   const maxEnvelopeBytes = options.maxEnvelopeBytes ?? SYNC_MAX_MESSAGE_BYTES;
 
   if (!Number.isSafeInteger(maxEnvelopeBytes) || maxEnvelopeBytes < 1024) {
@@ -201,6 +215,7 @@ export const sealChunkedEncryptedSnapshot = async (
 
   if (payload.byteLength <= chunkPlaintextBudget) {
     const single = await encryptEnvelope({
+      ...(dek ? { dek } : {}),
       docId,
       epochKey,
       epochRecord,
@@ -253,6 +268,7 @@ export const sealChunkedEncryptedSnapshot = async (
         slice
       );
       const chunkEnv = await encryptEnvelope({
+        ...(dek ? { dek } : {}),
         docId,
         epochKey,
         epochRecord,
@@ -293,6 +309,7 @@ export const sealChunkedEncryptedSnapshot = async (
       version: 1,
     };
     const manifestEnv = await encryptEnvelope({
+      ...(dek ? { dek } : {}),
       docId,
       epochKey,
       epochRecord,
@@ -474,6 +491,7 @@ export const openChunkedEncryptedSnapshot = async (
     expectedDocId: string;
     expectedSpaceId: string;
     identity: DeviceIdentity;
+    resolveDek?: ResolveEnvelopeDek;
     verifiedGraph?: VerifiedKeyEpochGraph;
   }>
 ): Promise<Uint8Array | null> => {
@@ -486,6 +504,7 @@ export const openChunkedEncryptedSnapshot = async (
       expectedDocId: options.expectedDocId,
       expectedSpaceId: options.expectedSpaceId,
       identity: options.identity,
+      ...(options.resolveDek ? { resolveDek: options.resolveDek } : {}),
       verifiedGraph: options.verifiedGraph,
     });
 

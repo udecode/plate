@@ -1239,9 +1239,13 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         ? (entry.editor as unknown as Editor).read.value()
         : entry?.evictedDocument?.document);
 
+    if (!doc) {
+      return activeCloudSafePolicy?.maxSensitivity !== undefined;
+    }
+
     if (
-      doc &&
-      doc.meta?.['markdown.frontmatter'] !== undefined &&
+      (doc.meta?.['markdown.frontmatter'] !== undefined ||
+        activeCloudSafePolicy?.maxSensitivity !== undefined) &&
       !inspectDocumentMetaCloudSafe(doc, activeCloudSafePolicy).ok
     ) {
       if (entry) entry.transportBlocked = true;

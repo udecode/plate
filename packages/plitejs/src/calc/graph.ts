@@ -18,6 +18,7 @@ import {
   rangeReadKey,
   rangeReducerKey,
 } from './reducer-eval';
+import { createCalcSensitivityTracker } from './sensitivity';
 import type {
   CalcCellRef,
   CalcCycleInfo,
@@ -42,9 +43,9 @@ const DEFAULT_MAX_WORK = 1_000_000;
  * Salsa early cutoff, iterative Tarjan SCC / bounded fixed-point cycle recovery,
  * and cross-doc invalidation.
  */
-export const createCalcGraph = <TValue>(
-  options: CalcGraphOptions<TValue> = {}
-): CalcGraph<TValue> => {
+export const createCalcGraph = <TValue, TLabel = unknown>(
+  options: CalcGraphOptions<TValue, TLabel> = {}
+): CalcGraph<TValue, TLabel> => {
   const equals: (left: TValue, right: TValue) => boolean =
     options.equals ?? Object.is;
   const maxWork = options.maxWork ?? DEFAULT_MAX_WORK;
@@ -96,6 +97,16 @@ export const createCalcGraph = <TValue>(
   const occupancy = new CalcSheetOccupancy();
   const spatialRanges = new CalcSpatialRangeIndex();
   const dirtyQueue = new Set<CalcNodeKey>();
+  const sensitivity = createCalcSensitivityTracker(options.sensitivity, {
+    fieldSetIndex,
+    fieldSetReducers,
+    formulas,
+    inputs,
+    occupancy,
+    rangeReads,
+    rangeReducers,
+    refsByKey,
+  });
 
   const trackDocKey = (docId: string | undefined, key: CalcNodeKey): void => {
     if (docId === undefined) return;
@@ -593,6 +604,7 @@ export const createCalcGraph = <TValue>(
 
     propagateDownstream([key]);
     pendingDirty = true;
+    sensitivity.markDirty();
   };
 
   const setFormula = (
@@ -700,12 +712,39 @@ export const createCalcGraph = <TValue>(
     }
     propagateDownstream([key]);
     pendingDirty = true;
+    sensitivity.markDirty();
+  };
+
+  const setInputSensitivity = (
+    rawRef: CalcNodeRef,
+    label: TLabel | undefined
+  ): void => {
+    if (rawRef.kind === 'range') {
+      throw new TypeError(
+        'CalcGraph.setInputSensitivity does not accept a "range" ref.'
+      );
+    }
+    if (!sensitivity.enabled) {
+      throw new Error(
+        'CalcGraph.setInputSensitivity requires options.sensitivity to be configured.'
+      );
+    }
+
+    const ref = normalizeNodeRef(rawRef);
+    const key = calcNodeKey(ref);
+
+    refsByKey.set(key, ref);
+    trackDocKey(ref.docId, key);
+    if (!sensitivity.setInputLabel(ref, key, label)) return;
+    currentRevision += 1;
+    pendingDirty = true;
   };
 
   const removeNode = (rawRef: CalcNodeRef): boolean => {
     const ref = normalizeNodeRef(rawRef);
     const key = calcNodeKey(ref);
-    const existed = inputs.has(key) || formulas.has(key);
+    const existed =
+      inputs.has(key) || formulas.has(key) || sensitivity.hasInput(key);
 
     if (!existed) return false;
 
@@ -718,6 +757,7 @@ export const createCalcGraph = <TValue>(
     recordPendingPrev(key, prevVal);
     currentRevision += 1;
     inputs.delete(key);
+    sensitivity.deleteKey(key);
     inputChangedRevision.set(key, currentRevision);
     removeExistingFormula(key);
     untrackDocKey(ref.docId, key);
@@ -742,6 +782,7 @@ export const createCalcGraph = <TValue>(
 
     propagateDownstream([key]);
     pendingDirty = true;
+    sensitivity.markDirty();
 
     return true;
   };
@@ -796,6 +837,7 @@ export const createCalcGraph = <TValue>(
     occupancy.clear();
     spatialRanges.clear();
     dirtyQueue.clear();
+    sensitivity.clear();
     pendingDirty = false;
   };
 
@@ -808,16 +850,59 @@ export const createCalcGraph = <TValue>(
     }
   };
 
-  const flush = (): CalcFlushResult => runGraphFlush(flushHost);
+  const flush = (): CalcFlushResult => {
+    const hadWork =
+      pendingDirty || dirtyQueue.size > 0 || sensitivity.isDirty();
+    const base = runGraphFlush(flushHost);
+
+    return sensitivity.finishFlush(base, hadWork, listeners);
+  };
 
   const get = (rawRef: CalcNodeRef): TValue | undefined => {
-    if (batchDepth === 0 && (pendingDirty || dirtyQueue.size > 0)) {
-      runGraphFlush(flushHost);
+    if (
+      batchDepth === 0 &&
+      (pendingDirty || dirtyQueue.size > 0 || sensitivity.isDirty())
+    ) {
+      flush();
     }
 
     const key = calcNodeKey(normalizeNodeRef(rawRef));
 
     return getCurrentNodeValue(key);
+  };
+
+  const getSensitivity = (rawRef: CalcNodeRef): TLabel | undefined => {
+    if (!sensitivity.enabled) return undefined;
+    if (
+      batchDepth === 0 &&
+      (pendingDirty || dirtyQueue.size > 0 || sensitivity.isDirty())
+    ) {
+      flush();
+    }
+
+    return sensitivity.getLabel(calcNodeKey(normalizeNodeRef(rawRef)));
+  };
+
+  const getDependencies = (rawRef: CalcNodeRef): readonly CalcNodeRef[] => {
+    if (batchDepth === 0 && (pendingDirty || dirtyQueue.size > 0)) {
+      flush();
+    }
+    const key = calcNodeKey(normalizeNodeRef(rawRef));
+    const formula = formulas.get(key);
+
+    if (!formula) return Object.freeze([]);
+    const out: CalcNodeRef[] = [];
+
+    for (const depKey of formula.deps) {
+      const ref =
+        refsByKey.get(depKey) ??
+        rangeReads.get(depKey)?.range ??
+        rangeReducers.get(depKey)?.range;
+
+      if (ref) out.push(ref);
+    }
+
+    return Object.freeze(out);
   };
 
   const has = (rawRef: CalcNodeRef): boolean => {
@@ -867,12 +952,15 @@ export const createCalcGraph = <TValue>(
     flush,
     get,
     getCycleInfo,
+    getDependencies,
+    getSensitivity,
     has,
     invalidate,
     removeNode,
     revision: () => currentRevision,
     setFormula,
     setInput,
+    setInputSensitivity,
     subscribe,
   });
 };

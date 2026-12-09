@@ -7,7 +7,7 @@ import type {
   SqliteStatement,
 } from './types';
 
-export const WORKSPACE_QUERY_SCHEMA_VERSION = 2;
+export const WORKSPACE_QUERY_SCHEMA_VERSION = 3;
 const DEFAULT_TABLE_PREFIX = 'wq_';
 const MIN_SQLITE_VERSION = Object.freeze({
   major: 3,
@@ -495,6 +495,7 @@ export const buildCreateSchemaStatements = (
     'summary_revision INTEGER NOT NULL DEFAULT 0',
     'grant_generation INTEGER NOT NULL DEFAULT 0',
     "content_hash TEXT NOT NULL DEFAULT ''",
+    'sensitivity_json TEXT',
     ...docGcs.map((c) => generatedColumnDdl(c, 'properties_json')),
   ];
 
@@ -503,6 +504,7 @@ export const buildCreateSchemaStatements = (
     'record_set TEXT NOT NULL COLLATE BINARY',
     'record_id TEXT NOT NULL COLLATE BINARY',
     'data_json TEXT NOT NULL',
+    'sensitivity_json TEXT',
     ...recGcs.map((c) => generatedColumnDdl(c, 'data_json')),
     'PRIMARY KEY (doc_id, record_set, record_id)',
   ];

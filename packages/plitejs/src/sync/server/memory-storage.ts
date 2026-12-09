@@ -7,13 +7,17 @@ import {
   type Checkpoint,
   type ClaimedOutboxIntent,
   collectLeaseReservationConflicts,
+  type ComplianceLedgerEntry,
+  complianceEntryTimestamp,
   composeLeasePresence,
   computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
+  evaluateActiveLegalHolds,
   hasConflictingReservationForBlocks,
+  materializeHoldStates,
   OUTBOX_DEAD_LETTER_MAX_BYTES,
   OUTBOX_DEAD_LETTER_MAX_ROWS,
   OUTBOX_MAX_BYTES,
@@ -44,6 +48,7 @@ import {
   type SyncStorageExpected,
   type SyncStorageInit,
   type SyncStorageLimits,
+  validateHoldTransition,
   type WriterMark,
 } from './storage';
 import {
@@ -360,6 +365,37 @@ export const createMemoryStorageWithClock = (
   const outboxKeysByRoom = new Map<string, Map<string, number>>();
   const cursorsByRoom = new Map<string, Map<string, SyncProjectionCursor>>();
   const leasesByRoom = new Map<string, Map<string, SyncActorLease>>();
+  const complianceByRoom = new Map<string, ComplianceLedgerEntry[]>();
+  const complianceHighWaterByRoom = new Map<string, number>();
+
+  const complianceOf = (name: string): ComplianceLedgerEntry[] => {
+    let entries = complianceByRoom.get(name);
+
+    if (!entries) {
+      entries = [];
+      complianceByRoom.set(name, entries);
+    }
+
+    return entries;
+  };
+
+  const evaluateRoomHolds = (name: string, now?: number) => {
+    const entries = complianceByRoom.get(name);
+
+    if (!entries || entries.length === 0) {
+      return { blockingHoldIds: Object.freeze([] as string[]), held: false };
+    }
+    const prevHigh = complianceHighWaterByRoom.get(name) ?? 0;
+    const effectiveNow = Math.max(prevHigh, now ?? clock.now());
+
+    complianceHighWaterByRoom.set(name, effectiveNow);
+
+    return evaluateActiveLegalHolds(
+      materializeHoldStates(entries).values(),
+      { docId: name, room: name },
+      { highWaterAt: effectiveNow, now: effectiveNow }
+    );
+  };
 
   const countersOf = (name: string): RoomCounters => {
     let counters = countersByRoom.get(name);
@@ -1558,8 +1594,54 @@ export const createMemoryStorageWithClock = (
 
         return { ok: true, removed: true };
       }),
+    appendComplianceEntry: async (name, input, options) => {
+      const entries = complianceOf(name);
+      const prevHigh = complianceHighWaterByRoom.get(name) ?? 0;
+      const recordedAt = Math.max(prevHigh, complianceEntryTimestamp(input));
+
+      if (input.kind !== 'erasure-certificate') {
+        const holds = materializeHoldStates(entries);
+        const checked = await validateHoldTransition(
+          holds.get(input.holdId),
+          input,
+          {
+            ...(options?.trustRoots ? { trustRoots: options.trustRoots } : {}),
+          }
+        );
+
+        if (!checked.ok) {
+          return Object.freeze({
+            message: checked.reason,
+            ok: false,
+            reason: 'worm-violation' as const,
+          });
+        }
+      }
+
+      entries.push(input);
+      complianceHighWaterByRoom.set(name, recordedAt);
+
+      return Object.freeze({
+        entry: input,
+        ok: true,
+        sequence: entries.length,
+      });
+    },
+    listComplianceEntries: (name) =>
+      asStorageCall(() =>
+        Object.freeze([...(complianceByRoom.get(name) ?? [])])
+      ),
     reset: (name, create, expected) =>
       asStorageCall((): SyncRoomUpdateResult => {
+        const holdCheck = evaluateRoomHolds(name, create.checkpoint.at);
+
+        if (holdCheck.held) {
+          return Object.freeze({
+            blockingHoldIds: holdCheck.blockingHoldIds,
+            ok: false,
+            reason: 'legal-hold' as const,
+          });
+        }
         const existing = rooms.get(name);
 
         if (expected && (!existing || !matchesExpected(existing, expected))) {
@@ -1573,7 +1655,7 @@ export const createMemoryStorageWithClock = (
 
         rooms.set(name, room);
         // Clear active actor leases on epoch reset while preserving lease_generation,
-        // outbox rows, outbox_seq, outbox dedup keys, and projection cursors.
+        // outbox rows, outbox_seq, outbox dedup keys, projection cursors, and compliance ledger.
         leasesByRoom.delete(name);
 
         return { ok: true, room: stored(room) };
@@ -1759,6 +1841,8 @@ export const createMemoryStorageWithClock = (
           room.marks.set(mark.writer, mark);
         }
         room.receipts.set(receiptKey, receipt);
+        let compactionSkipped: 'legal-hold' | undefined;
+
         if (entry && checkpoint) {
           room.checkpoints.push({
             at: entry.at,
@@ -1766,7 +1850,13 @@ export const createMemoryStorageWithClock = (
             version: entry.version,
           });
           if (checkpoint.compactThrough !== undefined) {
-            compactThrough(room, checkpoint.compactThrough);
+            const holdCheck = evaluateRoomHolds(name, entry.at);
+
+            if (holdCheck.held) {
+              compactionSkipped = 'legal-hold';
+            } else {
+              compactThrough(room, checkpoint.compactThrough);
+            }
           }
         }
         room.revision += 1;
@@ -1881,6 +1971,7 @@ export const createMemoryStorageWithClock = (
         }
 
         return {
+          ...(compactionSkipped !== undefined ? { compactionSkipped } : {}),
           floor: room.floor,
           ok: true,
           outbox: committedOutbox,

@@ -3,6 +3,7 @@ import type {
   SyncGrant,
   SyncGrantScope,
 } from '../../core/authored-runtime';
+import type { SensitivityLattice } from '../../core/sensitivity';
 import { normalizeSyncGrantScope } from '../wire/capability';
 import {
   isValidActor,
@@ -75,7 +76,8 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> => {
 
 export const readSyncGrant = (
   value: unknown,
-  now?: number
+  now?: number,
+  options?: Readonly<{ sensitivityLattice?: SensitivityLattice }>
 ): SyncGrant | null => {
   if (typeof value !== 'object' || value === null) return null;
 
@@ -115,7 +117,10 @@ export const readSyncGrant = (
   let normalizedScope: SyncGrantScope | undefined;
 
   if (scope !== undefined) {
-    const parsedScope = normalizeSyncGrantScope(scope);
+    const parsedScope = normalizeSyncGrantScope(
+      scope,
+      options?.sensitivityLattice
+    );
 
     if (parsedScope === null) return null;
     normalizedScope = parsedScope;

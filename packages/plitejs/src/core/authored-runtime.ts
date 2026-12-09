@@ -20,6 +20,7 @@ import { getViewLensSession } from './lens-host';
 import { definePluginPoint } from './plugin-point';
 import { toInternalRoot } from './public-root';
 import type { CompiledEditorSchema } from './schema-compiler';
+import type { SensitivityLabel } from './sensitivity';
 
 /** Access level granted by a sync room for a connection or server turn. */
 export type SyncAccess = 'read' | 'suggest' | 'edit';
@@ -113,6 +114,8 @@ export type SyncDelegatedActor =
  */
 export type SyncGrantScope = Readonly<{
   blocks?: readonly string[];
+  /** Optional monotonic sensitivity clearance ceiling compiled onto `#4`/`#13` `EditorLens`. */
+  clearance?: SensitivityLabel;
   lens?: string;
   recordFields?: Readonly<Record<string, readonly string[]>>;
   roots?: readonly string[];

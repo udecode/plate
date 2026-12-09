@@ -3,6 +3,7 @@ import type {
   EditorSchemaPluginProvider,
   SchemaValueBrand,
 } from '../core/schema-source.internal';
+import type { SensitivityLabel } from '../core/sensitivity';
 import type { Element } from './element';
 import type { EditorJsonValue } from './json';
 import type { Text } from './text';
@@ -476,6 +477,11 @@ export type SchemaRecordFieldAcl = Readonly<{
    * and `projectRead`).
    */
   scopeTags?: readonly string[];
+  /**
+   * Optional static monotonic sensitivity floor (`#41`) enforced by sensitivity
+   * lenses, `#20` workspace queries, `#34` interchange exports, and `#8` CloudSafe.
+   */
+  sensitivity?: SensitivityLabel;
   /**
    * Set to `false` inside a `suggestWritable: true` record set to forbid
    * `access: 'suggest'` peers from modifying or clearing this field.

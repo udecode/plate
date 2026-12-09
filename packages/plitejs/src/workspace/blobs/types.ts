@@ -1,7 +1,14 @@
 import type {
+  ComplianceLedger,
   DeviceIdentity,
+  DidKey,
+  ErasureCertificate,
   KeyEpochId,
   KeyEpochRecord,
+  LegalHoldExtensionRecord,
+  LegalHoldRecord,
+  LegalHoldReleaseRecord,
+  SigningInput,
   StorageAdapter,
 } from '../../sync/local';
 
@@ -35,17 +42,21 @@ export type BlobStoreErrorCode =
   | 'already-closed'
   | 'corrupt-chunk'
   | 'corrupt-manifest'
+  | 'crypto-shred-requires-dek'
+  | 'crypto-shredded'
   | 'destroyed'
   | 'egress-denied'
   | 'incomplete-coverage'
   | 'invalid-argument'
   | 'invalid-range'
   | 'key-unavailable'
+  | 'legal-hold-active'
   | 'max-bytes-exceeded'
   | 'not-found'
   | 'remote-unavailable'
   | 'unauthorized-writer'
-  | 'unsupported-crypto';
+  | 'unsupported-crypto'
+  | 'worm-violation';
 
 /** Structured error thrown by `BlobStore` and blob adapters. */
 export class BlobStoreError extends Error {
@@ -79,6 +90,11 @@ export type BlobManifest = Readonly<{
  * Implementations must authorize callers by workspace/domain membership and never share one global bucket across tenants.
  */
 export type BlobRemote = Readonly<{
+  /** Optional slot/manifest deletion capability required for remote cryptographic erasure. */
+  deleteManifest?: (
+    slotId: BlobHash,
+    options?: Readonly<{ signal?: AbortSignal }>
+  ) => Promise<boolean>;
   getChunk: (
     objectId: string,
     chunkIndex: number,
@@ -229,6 +245,8 @@ export type BlobSyncReport = Readonly<{
 
 /** Options for local-only fail-closed garbage collection. */
 export type BlobGcOptions = Readonly<{
+  /** Optional expansion of held document IDs to their referenced blob URIs (enables precise doc-hold GC protection). */
+  docHoldBlobUris?: ReadonlyMap<string, ReadonlySet<BlobUri>>;
   /** Protects in-flight writes and recently touched objects younger than this window (default `60_000` ms). */
   gracePeriodMs?: number;
   liveRefs: Iterable<BlobUri>;
@@ -240,16 +258,38 @@ export type BlobGcReport = Readonly<{
   deletedChunks: number;
   deletedObjects: number;
   keptObjects: number;
+  skippedLegalHold?: number;
   skippedUnreadable: number;
+}>;
+
+/** Options for `BlobStore.cryptoShred`. */
+export type BlobCryptoShredOptions = Readonly<{
+  /** Must be `true` to purge a plaintext blob (`method: 'storage-purge'`). */
+  allowPlaintextPurge?: boolean;
+  /** Optional expansion of held document IDs to their referenced blob URIs (required to shred when doc-scoped holds exist). */
+  docHoldBlobUris?: ReadonlyMap<string, ReadonlySet<BlobUri>>;
+  /** When `true`, shreds only local replica slots even if `remote` is configured (emits `replicaScope: 'local-replica'`). */
+  localOnly?: boolean;
+  /** Explicit wall-clock override (ms). */
+  now?: number;
+  /** Optional reason string attested in the `ErasureCertificate`. */
+  reason?: string;
+  signal?: AbortSignal;
+  /** Ed25519 signer attesting the `ErasureCertificate`. */
+  signer: SigningInput;
 }>;
 
 /** Configuration for `createBlobStore()`. */
 export type CreateBlobStoreOptions = Readonly<{
+  /** Allow local wall-clock expiry of `'compliance'` holds (defaults to `false`). */
+  allowLocalComplianceExpiry?: boolean;
   /** Fail-closed egress policy invoked before any remote read/write that discloses a blob slot ID. */
   authorizeEgress?: (uri: BlobUri) => boolean | Promise<boolean>;
   /** Fixed chunk size for this store (`4 KiB..4 MiB`, default `256 KiB`). */
   chunkSize?: number;
   e2ee?: BlobE2eeConfig;
+  /** Trusted root `did:key`s authorized to place, extend, and release WORM legal holds. */
+  holdTrustRoots?: readonly DidKey[];
   locks?: BlobLocks;
   maxBlobBytes?: number;
   namespace?: string;
@@ -260,8 +300,19 @@ export type CreateBlobStoreOptions = Readonly<{
 
 /** Content-addressed chunked blob store backed by a `#7` lock-free `StorageAdapter`. */
 export type BlobStore = Readonly<{
+  applyHoldRecord: (
+    record: LegalHoldExtensionRecord | LegalHoldRecord | LegalHoldReleaseRecord,
+    options?: Readonly<{ now?: number }>
+  ) => Promise<ComplianceLedger>;
   collectGarbage: (options: BlobGcOptions) => Promise<BlobGcReport>;
+  cryptoShred: (
+    uri: BlobUri,
+    options: BlobCryptoShredOptions
+  ) => Promise<ErasureCertificate>;
   destroy: () => void;
+  listComplianceLedger: (
+    options?: Readonly<{ signer?: SigningInput }>
+  ) => Promise<ComplianceLedger>;
   openRead: (
     uri: BlobUri,
     options?: BlobReadOptions
@@ -332,6 +383,7 @@ export type MemoryBlobRemote = BlobRemote &
   Readonly<{
     chunkCount: () => number;
     clear: () => void;
+    deleteManifest: NonNullable<BlobRemote['deleteManifest']>;
     hasChunk: NonNullable<BlobRemote['hasChunk']>;
     hasManifest: NonNullable<BlobRemote['hasManifest']>;
     manifestCount: () => number;

@@ -1,3 +1,8 @@
+import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  type SensitivityLabel,
+  type SensitivityLattice,
+} from '../../core/sensitivity';
 import type { EditorJsonValue } from '../../interfaces/json';
 import type { DocId } from '../types';
 import { WorkspaceQueryError } from './errors';
@@ -105,7 +110,9 @@ export const compileAggregateRecordsQuery = (
   spec: RecordAggregateSpec,
   options: Readonly<{
     clampLimit: (limit: number | undefined) => number;
+    extraWhere?: Readonly<{ params: readonly SqliteValue[]; sql: string }>;
     generatedColumns: readonly NormalizedGeneratedColumn[];
+    sensitivityLattice?: SensitivityLattice;
     tablePrefix: string;
   }>
 ): CompiledAggregateQuery => {
@@ -116,9 +123,17 @@ export const compileAggregateRecordsQuery = (
   const dimCount = groupBy.length;
   const isPureUngrouped = dimCount === 0;
   const groupingMasks = resolveGroupingMasks(groupBy, spec.grouping);
-
+  const lattice =
+    spec.sensitivityLattice ??
+    options.sensitivityLattice ??
+    DEFAULT_SENSITIVITY_LATTICE;
   const whereParts: string[] = [];
   const whereParams: SqliteValue[] = [];
+
+  if (options.extraWhere) {
+    whereParts.push(options.extraWhere.sql);
+    whereParams.push(...options.extraWhere.params);
+  }
 
   if (spec.recordSet !== undefined) {
     whereParams.push(spec.recordSet);
@@ -141,7 +156,7 @@ export const compileAggregateRecordsQuery = (
 
   const whereSql =
     whereParts.length > 0 ? ` WHERE ${whereParts.join(' AND ')}` : '';
-  const filteredCteBody = `SELECT r.doc_id, r.record_set, r.record_id, r.data_json FROM "${p}records" r${whereSql}`;
+  const filteredCteBody = `SELECT r.doc_id, r.record_set, r.record_id, r.data_json, r.sensitivity_json FROM "${p}records" r${whereSql}`;
 
   type MetricDecoder = Readonly<{
     as: string;
@@ -285,7 +300,11 @@ export const compileAggregateRecordsQuery = (
   const branchSqls: string[] = [];
 
   for (const mask of groupingMasks) {
-    const branchCols: string[] = [`${mask} AS __gmask`, 'COUNT(*) AS __count'];
+    const branchCols: string[] = [
+      `${mask} AS __gmask`,
+      'COUNT(*) AS __count',
+      'json_group_array(DISTINCT r.sensitivity_json) AS __sens',
+    ];
     const branchGroupBy: string[] = [];
 
     for (let i = 0; i < dimCount; i += 1) {
@@ -487,6 +506,10 @@ export const compileAggregateRecordsQuery = (
         return found.present ? found.value : undefined;
       }),
       groupingMasks,
+      sensitivity: {
+        lattice,
+        readLabel: (row) => row.sensitivity,
+      },
     });
 
     const delta = rawRows.map((row) => {
@@ -497,11 +520,24 @@ export const compileAggregateRecordsQuery = (
         typeof row.data_json === 'string'
           ? (JSON.parse(row.data_json) as Record<string, EditorJsonValue>)
           : {};
+      let rowSens: SensitivityLabel | undefined;
+
+      if (
+        typeof row.sensitivity_json === 'string' &&
+        row.sensitivity_json.length > 0
+      ) {
+        try {
+          rowSens = lattice.normalize(JSON.parse(row.sensitivity_json));
+        } catch {
+          rowSens = lattice.top;
+        }
+      }
       const rec: QueryRecordRow = {
         data: parsed,
         docId,
         recordId,
         recordSet,
+        ...(rowSens ? { sensitivity: rowSens } : {}),
       };
 
       return {
@@ -599,6 +635,25 @@ export const compileAggregateRecordsQuery = (
 
         const key = encodeAggregateGroupKey(groupingMask, rawValues);
 
+        let groupSensitivity: SensitivityLabel | undefined;
+
+        if (typeof row.__sens === 'string') {
+          try {
+            const arr = JSON.parse(row.__sens) as unknown[];
+
+            for (const entry of arr) {
+              if (typeof entry !== 'string' || entry.length === 0) continue;
+              const parsed = lattice.normalize(JSON.parse(entry));
+
+              groupSensitivity = groupSensitivity
+                ? lattice.join(groupSensitivity, parsed)
+                : parsed;
+            }
+          } catch {
+            groupSensitivity = lattice.top;
+          }
+        }
+
         return Object.freeze({
           count: Number(row.__count ?? 0),
           groupKeys: Object.freeze(groupKeys),
@@ -606,6 +661,7 @@ export const compileAggregateRecordsQuery = (
           key,
           metrics: Object.freeze(metrics),
           missingMask,
+          ...(groupSensitivity ? { sensitivity: groupSensitivity } : {}),
         });
       });
 

@@ -1,3 +1,13 @@
+import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  DEFAULT_SENSITIVITY_PROPERTY,
+  type SensitivityLabel,
+  type SensitivityLattice,
+} from '../core/sensitivity';
+import {
+  readDocumentSensitivity,
+  readExplicitSensitivityLabelFailClosed,
+} from '../core/sensitivity-document';
 import type { EditorDocumentValue } from '../interfaces/editor';
 import type { EditorJsonValue } from '../interfaces/json';
 import { sha256HexSync } from '../sync/wire/sha256';
@@ -33,9 +43,10 @@ export type CloudSafeDenialReason =
   | 'frontmatter-private'
   | 'invalid-receipt'
   | 'missing-file'
-  | 'policy-mismatch';
+  | 'policy-mismatch'
+  | 'sensitivity-exceeded';
 
-/** Policy governing fail-closed `CloudSafe` frontmatter privacy inspection. */
+/** Policy governing fail-closed `CloudSafe` frontmatter and sensitivity inspection. */
 export type CloudSafePolicy = Readonly<{
   /** Keys whose `false` (or falsy string) value denies cloud dispatch. */
   denyWhenFalseKeys?: readonly string[];
@@ -43,44 +54,55 @@ export type CloudSafePolicy = Readonly<{
   denyWhenTrueKeys?: readonly string[];
   /** Map of lowercase key -> disallowed string values (case-insensitive). */
   denyWhenValueIn?: Readonly<Record<string, readonly string[]>>;
+  /** Optional sensitivity property key inspected on document blocks/records/frontmatter (default `'sensitivity'`). */
+  labelProperty?: string;
+  /** Optional maximum sensitivity label permitted for cloud egress (`maxSensitivity ⊒ docSensitivity`). */
+  maxSensitivity?: SensitivityLabel;
   /** Keys accepted as explicit opt-in when `requireExplicitOptIn` is `true`. */
   optInKeys?: readonly string[];
   /** When `true`, only documents explicitly opted in pass. Default `false`. */
   requireExplicitOptIn?: boolean;
+  /** Sensitivity lattice governing `maxSensitivity` comparisons (default `DEFAULT_SENSITIVITY_LATTICE`). */
+  sensitivityLattice?: SensitivityLattice;
 }>;
 
 /** Default fail-closed `CloudSafePolicy` covering Reflect Open and Obsidian conventions. */
-export const DEFAULT_CLOUD_SAFE_POLICY: Required<CloudSafePolicy> =
-  Object.freeze({
-    denyWhenFalseKeys: Object.freeze([
-      'ai',
-      'ai_allowed',
-      'aiallowed',
-      'cloud',
-      'cloud_safe',
-      'cloudsafe',
-    ]),
-    denyWhenTrueKeys: Object.freeze([
-      'local_only',
-      'localonly',
-      'no_cloud',
-      'nocloud',
+export const DEFAULT_CLOUD_SAFE_POLICY: Readonly<{
+  denyWhenFalseKeys: readonly string[];
+  denyWhenTrueKeys: readonly string[];
+  denyWhenValueIn: Readonly<Record<string, readonly string[]>>;
+  optInKeys: readonly string[];
+  requireExplicitOptIn: boolean;
+}> = Object.freeze({
+  denyWhenFalseKeys: Object.freeze([
+    'ai',
+    'ai_allowed',
+    'aiallowed',
+    'cloud',
+    'cloud_safe',
+    'cloudsafe',
+  ]),
+  denyWhenTrueKeys: Object.freeze([
+    'local_only',
+    'localonly',
+    'no_cloud',
+    'nocloud',
+    'private',
+  ]),
+  denyWhenValueIn: Object.freeze({
+    sync: Object.freeze(['disabled', 'local', 'none', 'off']),
+    visibility: Object.freeze([
+      'confidential',
+      'internal',
+      'local',
       'private',
+      'restricted',
+      'secret',
     ]),
-    denyWhenValueIn: Object.freeze({
-      sync: Object.freeze(['disabled', 'local', 'none', 'off']),
-      visibility: Object.freeze([
-        'confidential',
-        'internal',
-        'local',
-        'private',
-        'restricted',
-        'secret',
-      ]),
-    }),
-    optInKeys: Object.freeze(['cloud_safe', 'cloudsafe', 'public']),
-    requireExplicitOptIn: false,
-  });
+  }),
+  optInKeys: Object.freeze(['cloud_safe', 'cloudsafe', 'public']),
+  requireExplicitOptIn: false,
+});
 
 /** Pure frontmatter evaluation result (without disk I/O). */
 export type CloudSafeEvaluation =
@@ -143,8 +165,11 @@ type ResolvedCloudSafePolicy = Readonly<{
   denyWhenTrue: ReadonlySet<string>;
   denyWhenValueIn: ReadonlyMap<string, ReadonlySet<string>>;
   fingerprint: string;
+  labelProperty: string;
+  maxSensitivity: SensitivityLabel | undefined;
   optInKeys: ReadonlySet<string>;
   requireExplicitOptIn: boolean;
+  sensitivityLattice: SensitivityLattice;
 }>;
 
 const verifiedReceipts = new WeakSet<object>();
@@ -194,14 +219,30 @@ const resolvePolicy = (policy?: CloudSafePolicy): ResolvedCloudSafePolicy => {
   const requireExplicitOptIn =
     policy?.requireExplicitOptIn ??
     DEFAULT_CLOUD_SAFE_POLICY.requireExplicitOptIn;
+  const sensitivityLattice =
+    policy?.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
+  const labelProperty = policy?.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
+  const maxSensitivity =
+    policy?.maxSensitivity !== undefined
+      ? sensitivityLattice.normalize(policy.maxSensitivity)
+      : undefined;
 
   const fingerprint = sha256HexSync(
     JSON.stringify({
       denyWhenFalseList,
       denyWhenTrueList,
       canonicalValueIn,
+      labelProperty:
+        labelProperty === DEFAULT_SENSITIVITY_PROPERTY
+          ? undefined
+          : labelProperty,
+      maxSensitivity: maxSensitivity ?? undefined,
       optInList,
       requireExplicitOptIn,
+      sensitivityLattice:
+        maxSensitivity !== undefined
+          ? sensitivityLattice.fingerprint
+          : undefined,
     })
   );
 
@@ -210,8 +251,11 @@ const resolvePolicy = (policy?: CloudSafePolicy): ResolvedCloudSafePolicy => {
     denyWhenTrue: new Set(denyWhenTrueList),
     denyWhenValueIn,
     fingerprint,
+    labelProperty,
+    maxSensitivity,
     optInKeys: new Set(optInList),
     requireExplicitOptIn,
+    sensitivityLattice,
   };
 };
 
@@ -840,6 +884,31 @@ const evaluateFrontmatterFields = (
       ) {
         sawExplicitOptIn = true;
       }
+      if (
+        resolved.maxSensitivity &&
+        lowerKey === resolved.labelProperty.toLowerCase()
+      ) {
+        const fmLabel = readExplicitSensitivityLabelFailClosed(
+          { [resolved.labelProperty]: value },
+          resolved.sensitivityLattice,
+          resolved.labelProperty
+        );
+
+        if (
+          fmLabel &&
+          !resolved.sensitivityLattice.dominates(
+            resolved.maxSensitivity,
+            fmLabel
+          )
+        ) {
+          return Object.freeze({
+            detail: `Frontmatter sensitivity "${fmLabel.level}" exceeds CloudSafe maxSensitivity "${resolved.maxSensitivity.level}".`,
+            key,
+            ok: false,
+            reason: 'sensitivity-exceeded',
+          });
+        }
+      }
     }
   }
 
@@ -879,18 +948,18 @@ export const inspectFrontmatterCloudSafe = (
   );
 };
 
-/** Evaluates live `document.meta['markdown.frontmatter']` fail-closed. */
+/** Evaluates live `document.meta['markdown.frontmatter']` and document sensitivity fail-closed. */
 export const inspectDocumentMetaCloudSafe = (
   document: EditorDocumentValue,
   policy?: CloudSafePolicy
 ): CloudSafeEvaluation => {
   const resolved = resolvePolicy(policy);
+  let frontmatterEval: CloudSafeEvaluation;
   const stored = document.meta?.[MARKDOWN_FRONTMATTER_META_KEY];
 
   if (stored === undefined) {
-    return evaluateFrontmatterFields(null, resolved);
-  }
-  if (
+    frontmatterEval = evaluateFrontmatterFields(null, resolved);
+  } else if (
     typeof stored !== 'object' ||
     stored === null ||
     !('format' in stored) ||
@@ -903,23 +972,47 @@ export const inspectDocumentMetaCloudSafe = (
       ok: false,
       reason: 'frontmatter-malformed',
     });
+  } else {
+    const normalizedBody = stored.value.replaceAll(/\r\n?/g, '\n');
+    const parsedBlock =
+      stored.format === 'yaml'
+        ? parseStrictYamlBlock(normalizedBody)
+        : parseStrictTomlBlock(normalizedBody);
+
+    if (!parsedBlock.ok) {
+      return Object.freeze({
+        detail: parsedBlock.detail,
+        ok: false,
+        reason: 'frontmatter-malformed',
+      });
+    }
+    frontmatterEval = evaluateFrontmatterFields(parsedBlock.fields, resolved);
   }
 
-  const normalizedBody = stored.value.replaceAll(/\r\n?/g, '\n');
-  const parsedBlock =
-    stored.format === 'yaml'
-      ? parseStrictYamlBlock(normalizedBody)
-      : parseStrictTomlBlock(normalizedBody);
+  if (!frontmatterEval.ok) return frontmatterEval;
 
-  if (!parsedBlock.ok) {
-    return Object.freeze({
-      detail: parsedBlock.detail,
-      ok: false,
-      reason: 'frontmatter-malformed',
+  if (resolved.maxSensitivity) {
+    const summary = readDocumentSensitivity(document, {
+      labelProperty: resolved.labelProperty,
+      lattice: resolved.sensitivityLattice,
     });
+
+    if (
+      !resolved.sensitivityLattice.dominates(
+        resolved.maxSensitivity,
+        summary.maxLabel
+      )
+    ) {
+      return Object.freeze({
+        detail: `Document sensitivity "${summary.maxLabel.level}" exceeds CloudSafe maxSensitivity "${resolved.maxSensitivity.level}".`,
+        key: resolved.labelProperty,
+        ok: false,
+        reason: 'sensitivity-exceeded',
+      });
+    }
   }
 
-  return evaluateFrontmatterFields(parsedBlock.fields, resolved);
+  return frontmatterEval;
 };
 
 const mintCloudSafeReceipt = <T>(

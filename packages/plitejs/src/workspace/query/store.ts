@@ -1,5 +1,15 @@
 import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  DEFAULT_SENSITIVITY_PROPERTY,
+  type SensitivityLabel,
+  type SensitivityLattice,
+} from '../../core/sensitivity';
+import {
+  readDocumentSensitivity,
+  readExplicitSensitivityLabelFailClosed,
+} from '../../core/sensitivity-document';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
 import {
@@ -375,6 +385,112 @@ export const createWorkspaceQueryStore = async (
 
   const { driver } = options;
   const { vectorIndex } = options;
+  const defaultSensitivityLattice: SensitivityLattice =
+    options.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
+  const sensitivityLabelProperty =
+    options.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
+  const storeDefaultClearance: SensitivityLabel | undefined =
+    options.clearance !== undefined
+      ? defaultSensitivityLattice.normalize(options.clearance)
+      : undefined;
+
+  const resolveEffectiveClearances = (
+    callClearance: SensitivityLabel | undefined,
+    callLattice: SensitivityLattice | undefined
+  ): Readonly<{
+    clearances: readonly SensitivityLabel[];
+    lattice: SensitivityLattice;
+  }> => {
+    const lattice = callLattice ?? defaultSensitivityLattice;
+    const clearances: SensitivityLabel[] = [];
+
+    if (storeDefaultClearance !== undefined) {
+      clearances.push(lattice.normalize(storeDefaultClearance));
+    }
+    if (callClearance !== undefined) {
+      try {
+        clearances.push(lattice.normalize(callClearance));
+      } catch (error) {
+        throw new WorkspaceQueryError(
+          'invalid-query',
+          error instanceof Error ? error.message : 'Invalid clearance label.'
+        );
+      }
+    }
+
+    return { clearances, lattice };
+  };
+
+  const buildSensitivitySqlPredicate = async (
+    table: 'docs' | 'records',
+    alias: string,
+    clearances: readonly SensitivityLabel[],
+    lattice: SensitivityLattice
+  ): Promise<Readonly<{
+    params: readonly SqliteValue[];
+    sql: string;
+  }> | null> => {
+    if (clearances.length === 0) return null;
+    const distinctRows = await runDriverQuery<{
+      sensitivity_json: SqliteValue;
+    }>(
+      `SELECT DISTINCT sensitivity_json FROM "${p}${table}" WHERE sensitivity_json IS NOT NULL`
+    );
+    const allowed: string[] = [];
+
+    for (const row of distinctRows) {
+      if (typeof row.sensitivity_json !== 'string') continue;
+      try {
+        const parsed = lattice.normalize(JSON.parse(row.sensitivity_json));
+
+        if (clearances.every((c) => lattice.dominates(c, parsed))) {
+          allowed.push(row.sensitivity_json);
+        }
+      } catch {
+        // Malformed or unknown labels fail closed (excluded).
+      }
+    }
+
+    if (allowed.length === 0) {
+      return { params: [], sql: `${alias}.sensitivity_json IS NULL` };
+    }
+
+    return {
+      params: [JSON.stringify(allowed)],
+      sql: `(${alias}.sensitivity_json IS NULL OR ${alias}.sensitivity_json IN (SELECT value FROM json_each(?)))`,
+    };
+  };
+
+  const parseStoredSensitivity = (
+    raw: SqliteValue | undefined
+  ): SensitivityLabel | undefined => {
+    if (typeof raw !== 'string' || raw.length === 0) return undefined;
+    try {
+      return defaultSensitivityLattice.normalize(JSON.parse(raw));
+    } catch {
+      return defaultSensitivityLattice.top;
+    }
+  };
+
+  const extractRecordSensitivityJson = (
+    rawRecordJson: string
+  ): string | null => {
+    try {
+      const parsed = JSON.parse(rawRecordJson) as unknown;
+      const label = readExplicitSensitivityLabelFailClosed(
+        parsed,
+        defaultSensitivityLattice,
+        sensitivityLabelProperty
+      );
+
+      if (!label) return null;
+
+      return canonicalizeJsonText(label);
+    } catch {
+      return null;
+    }
+  };
+
   const config = normalizeSchemaConfig(options);
   const p = config.tablePrefix;
   const hasScopeTokens = config.ftsFilterFields.length > 0;
@@ -864,7 +980,44 @@ export const createWorkspaceQueryStore = async (
     const tagsJson = canonicalizeJsonText(summary.tags);
     const aliasesJson = canonicalizeJsonText(summary.aliases);
     const propertiesJson = canonicalizeJsonText(summary.properties);
-    const summaryJson = serializeSummaryJson(summary);
+    let effectiveSummary = summary;
+    let docSensitivity: SensitivityLabel | undefined = summary.sensitivity
+      ? defaultSensitivityLattice.normalize(summary.sensitivity)
+      : undefined;
+
+    if (doc.document !== undefined) {
+      const docSummarySens = readDocumentSensitivity(doc.document, {
+        labelProperty: sensitivityLabelProperty,
+        lattice: defaultSensitivityLattice,
+      });
+
+      if (
+        !defaultSensitivityLattice.equals(
+          docSummarySens.maxLabel,
+          defaultSensitivityLattice.bottom
+        )
+      ) {
+        docSensitivity = docSensitivity
+          ? defaultSensitivityLattice.join(
+              docSensitivity,
+              docSummarySens.maxLabel
+            )
+          : docSummarySens.maxLabel;
+      }
+    }
+
+    if (docSensitivity !== undefined) {
+      effectiveSummary = Object.freeze({
+        ...summary,
+        sensitivity: docSensitivity,
+      });
+    }
+
+    const docSensitivityJson =
+      docSensitivity !== undefined
+        ? canonicalizeJsonText(docSensitivity)
+        : null;
+    const summaryJson = serializeSummaryJson(effectiveSummary);
     const grantGen = doc.grantGeneration ?? fallbackGrantGen;
     const stmts: SqliteStatement[] = [];
     const touchedSets = new Set<string>();
@@ -905,11 +1058,11 @@ export const createWorkspaceQueryStore = async (
         : '';
 
     const docInsertCols = hasScopeTokens
-      ? 'doc_id, title, title_fts, collection, body_text, tags_text, aliases_text, scope_tokens, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash'
-      : 'doc_id, title, title_fts, collection, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash';
+      ? 'doc_id, title, title_fts, collection, body_text, tags_text, aliases_text, scope_tokens, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash, sensitivity_json'
+      : 'doc_id, title, title_fts, collection, body_text, tags_text, aliases_text, tags_json, aliases_json, properties_json, summary_json, summary_revision, grant_generation, content_hash, sensitivity_json';
     const docInsertPlaceholders = hasScopeTokens
-      ? '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?'
-      : '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?';
+      ? '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?'
+      : '?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?';
     const scopeUpdateSql = hasScopeTokens
       ? ', scope_tokens = excluded.scope_tokens'
       : '';
@@ -940,10 +1093,11 @@ export const createWorkspaceQueryStore = async (
           summary.summaryRevision,
           grantGen,
           contentHash,
+          docSensitivityJson,
         ],
         sql: isBulkInsert
           ? `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders})`
-          : `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, body_text = excluded.body_text, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = excluded.content_hash`,
+          : `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, body_text = excluded.body_text, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = excluded.content_hash, sensitivity_json = excluded.sensitivity_json`,
       });
     } else {
       stmts.push({
@@ -963,8 +1117,9 @@ export const createWorkspaceQueryStore = async (
           summary.summaryRevision,
           grantGen,
           '',
+          docSensitivityJson,
         ],
-        sql: `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = ''`,
+        sql: `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = '', sensitivity_json = excluded.sensitivity_json`,
       });
     }
 
@@ -1030,14 +1185,20 @@ export const createWorkspaceQueryStore = async (
         normalizedReplaceRecords
       )) {
         for (const [recordId, canonicalText] of Object.entries(setEntries)) {
-          rows.push([docId, setName, recordId, canonicalText]);
+          rows.push([
+            docId,
+            setName,
+            recordId,
+            canonicalText,
+            extractRecordSensitivityJson(canonicalText),
+          ]);
         }
       }
       appendChunkedInserts(
         stmts,
         `"${p}records"`,
-        'doc_id, record_set, record_id, data_json',
-        4,
+        'doc_id, record_set, record_id, data_json, sensitivity_json',
+        5,
         rows
       );
     } else if (recordSync.kind === 'ops') {
@@ -1053,11 +1214,14 @@ export const createWorkspaceQueryStore = async (
               sql: `DELETE FROM "${p}records" WHERE doc_id = ? AND record_set = ? AND record_id = ?`,
             });
           } else {
+            const canonicalText = normalizeRecordValueText(rawVal);
+
             upsertRows.push([
               docId,
               setName,
               recordId,
-              normalizeRecordValueText(rawVal),
+              canonicalText,
+              extractRecordSensitivityJson(canonicalText),
             ]);
           }
         }
@@ -1065,10 +1229,10 @@ export const createWorkspaceQueryStore = async (
       appendChunkedInserts(
         stmts,
         `"${p}records"`,
-        'doc_id, record_set, record_id, data_json',
-        4,
+        'doc_id, record_set, record_id, data_json, sensitivity_json',
+        5,
         upsertRows,
-        ' ON CONFLICT(doc_id, record_set, record_id) DO UPDATE SET data_json = excluded.data_json'
+        ' ON CONFLICT(doc_id, record_set, record_id) DO UPDATE SET data_json = excluded.data_json, sensitivity_json = excluded.sensitivity_json'
       );
     }
 
@@ -1700,21 +1864,29 @@ export const createWorkspaceQueryStore = async (
         doc_id: SqliteValue;
         record_id: SqliteValue;
         record_set: SqliteValue;
+        sensitivity_json: SqliteValue;
       }>(
-        `SELECT doc_id, record_set, record_id, data_json FROM "${p}records" WHERE record_set = ? COLLATE BINARY`,
+        `SELECT doc_id, record_set, record_id, data_json, sensitivity_json FROM "${p}records" WHERE record_set = ? COLLATE BINARY`,
         [recordSet]
       );
 
-      return rows.map((row) =>
-        Object.freeze({
+      return rows.map((row) => {
+        const sens = parseStoredSensitivity(row.sensitivity_json);
+
+        return Object.freeze({
           data: JSON.parse(String(row.data_json)) as Readonly<
             Record<string, EditorJsonValue>
           >,
           docId: String(row.doc_id) as DocId,
           recordId: String(row.record_id),
           recordSet: String(row.record_set),
-        })
-      );
+          ...(sens ? { sensitivity: sens } : {}),
+        });
+      });
+    },
+    sensitivityDefaults: {
+      clearance: storeDefaultClearance,
+      lattice: defaultSensitivityLattice,
     },
     withReadGuard,
   });
@@ -1724,13 +1896,26 @@ export const createWorkspaceQueryStore = async (
       spec: RecordAggregateSpec
     ): Promise<RecordAggregateResult> => {
       assertOpen();
-      const compiled = compileAggregateRecordsQuery(spec, {
-        clampLimit,
-        generatedColumns: config.generatedColumns,
-        tablePrefix: p,
-      });
+      const { clearances, lattice } = resolveEffectiveClearances(
+        spec.clearance,
+        spec.sensitivityLattice
+      );
 
       return withReadGuard(spec.signal, async () => {
+        const extraWhere =
+          (await buildSensitivitySqlPredicate(
+            'records',
+            'r',
+            clearances,
+            lattice
+          )) ?? undefined;
+        const compiled = compileAggregateRecordsQuery(spec, {
+          clampLimit,
+          extraWhere,
+          generatedColumns: config.generatedColumns,
+          sensitivityLattice: lattice,
+          tablePrefix: p,
+        });
         const rows = await runDriverQuery(compiled.sql, compiled.params);
 
         if (compiled.needsExactNumericFallback(rows)) {
@@ -2109,6 +2294,8 @@ export const createWorkspaceQueryStore = async (
         vectorIndex,
       });
 
+      const { clearances: hybridClearances, lattice: hybridLattice } =
+        resolveEffectiveClearances(spec.clearance, spec.sensitivityLattice);
       const emptySegments = Object.freeze([]);
       const compiledWhere =
         spec.where !== undefined
@@ -2157,6 +2344,17 @@ export const createWorkspaceQueryStore = async (
         if (compiledWhere) {
           whereParts.push(compiledWhere.sql);
           whereParams.push(...compiledWhere.params);
+        }
+        const sensPred = await buildSensitivitySqlPredicate(
+          'docs',
+          'd',
+          hybridClearances,
+          hybridLattice
+        );
+
+        if (sensPred) {
+          whereParts.push(sensPred.sql);
+          whereParams.push(...sensPred.params);
         }
 
         const rows = await runDriverQuery<{
@@ -2255,10 +2453,16 @@ export const createWorkspaceQueryStore = async (
       // Step 2: Run lexical candidates (if requested) + validate vector candidates inside one fenced read snapshot.
       const lexicalHits = validated.hasLexical
         ? await store.searchDocs({
+            ...(spec.clearance !== undefined
+              ? { clearance: spec.clearance }
+              : {}),
             ...(spec.fields !== undefined ? { fields: spec.fields } : {}),
             limit: validated.candidateLimit,
             ...(spec.prefix !== undefined ? { prefix: spec.prefix } : {}),
             query: validated.query,
+            ...(spec.sensitivityLattice !== undefined
+              ? { sensitivityLattice: spec.sensitivityLattice }
+              : {}),
             ...(spec.signal ? { signal: spec.signal } : {}),
             ...(spec.snippet !== undefined ? { snippet: spec.snippet } : {}),
             ...(spec.weights !== undefined ? { weights: spec.weights } : {}),
@@ -2605,20 +2809,10 @@ export const createWorkspaceQueryStore = async (
     queryDocs: async (spec: DocQuerySpec = {}): Promise<DocQueryPage> => {
       assertOpen();
       const limit = clampLimit(spec.limit);
-
-      const whereParts: string[] = [];
-      const whereParams: SqliteValue[] = [];
-
-      if (spec.where !== undefined) {
-        const compiled = compileShapeFilterToSql(spec.where, {
-          alias: 'd',
-          generatedColumns: config.generatedColumns,
-          tablePrefix: p,
-        });
-
-        whereParts.push(compiled.sql);
-        whereParams.push(...compiled.params);
-      }
+      const { clearances, lattice } = resolveEffectiveClearances(
+        spec.clearance,
+        spec.sensitivityLattice
+      );
 
       const sortTerms = buildSortTerms({
         alias: 'd',
@@ -2628,37 +2822,64 @@ export const createWorkspaceQueryStore = async (
         where: spec.where,
       });
       const queryFp = computeQueryFingerprint({
+        clearances: clearances.length > 0 ? clearances : null,
         kind: 'docs',
+        lattice: clearances.length > 0 ? lattice.fingerprint : null,
         orderBy: spec.orderBy ?? [],
         where: spec.where ?? null,
       });
 
-      const cursorParts: string[] = [...whereParts];
-      const cursorParams: SqliteValue[] = [...whereParams];
-
-      if (spec.cursor !== undefined) {
-        const cursorVals = decodeQueryCursor(spec.cursor, queryFp);
-
-        cursorParts.push(
-          buildKeysetCursorPredicate(sortTerms, cursorVals, cursorParams)
-        );
-      }
-
-      const selectSortCols: string[] = [];
-      const selectParams: SqliteValue[] = [];
-
-      for (const term of sortTerms) {
-        selectParams.push(...term.params);
-        selectSortCols.push(`${term.exprSql} AS "${term.alias}"`);
-      }
-
-      const orderParams: SqliteValue[] = [];
-      const orderBySql = buildOrderBySql(sortTerms, orderParams);
-      const whereClause =
-        cursorParts.length > 0 ? ` WHERE ${cursorParts.join(' AND ')}` : '';
-      const sql = `SELECT d.summary_json, ${selectSortCols.join(', ')} FROM "${p}docs" d${whereClause} ORDER BY ${orderBySql} LIMIT ?`;
-
       return withReadGuard(spec.signal, async () => {
+        const whereParts: string[] = [];
+        const whereParams: SqliteValue[] = [];
+
+        if (spec.where !== undefined) {
+          const compiled = compileShapeFilterToSql(spec.where, {
+            alias: 'd',
+            generatedColumns: config.generatedColumns,
+            tablePrefix: p,
+          });
+
+          whereParts.push(compiled.sql);
+          whereParams.push(...compiled.params);
+        }
+        const sensPred = await buildSensitivitySqlPredicate(
+          'docs',
+          'd',
+          clearances,
+          lattice
+        );
+
+        if (sensPred) {
+          whereParts.push(sensPred.sql);
+          whereParams.push(...sensPred.params);
+        }
+
+        const cursorParts: string[] = [...whereParts];
+        const cursorParams: SqliteValue[] = [...whereParams];
+
+        if (spec.cursor !== undefined) {
+          const cursorVals = decodeQueryCursor(spec.cursor, queryFp);
+
+          cursorParts.push(
+            buildKeysetCursorPredicate(sortTerms, cursorVals, cursorParams)
+          );
+        }
+
+        const selectSortCols: string[] = [];
+        const selectParams: SqliteValue[] = [];
+
+        for (const term of sortTerms) {
+          selectParams.push(...term.params);
+          selectSortCols.push(`${term.exprSql} AS "${term.alias}"`);
+        }
+
+        const orderParams: SqliteValue[] = [];
+        const orderBySql = buildOrderBySql(sortTerms, orderParams);
+        const whereClause =
+          cursorParts.length > 0 ? ` WHERE ${cursorParts.join(' AND ')}` : '';
+        const sql = `SELECT d.summary_json, ${selectSortCols.join(', ')} FROM "${p}docs" d${whereClause} ORDER BY ${orderBySql} LIMIT ?`;
+
         const rows = await runDriverQuery(sql, [
           ...selectParams,
           ...cursorParams,
@@ -2718,28 +2939,10 @@ export const createWorkspaceQueryStore = async (
     ): Promise<RecordQueryPage> => {
       assertOpen();
       const limit = clampLimit(spec.limit);
-
-      const whereParts: string[] = [];
-      const whereParams: SqliteValue[] = [];
-
-      if (spec.recordSet !== undefined) {
-        whereParams.push(spec.recordSet);
-        whereParts.push('(r.record_set = ? COLLATE BINARY)');
-      }
-      if (spec.docId !== undefined) {
-        whereParams.push(spec.docId);
-        whereParts.push('(r.doc_id = ? COLLATE BINARY)');
-      }
-      if (spec.where !== undefined) {
-        const compiled = compileRecordFilterToSql(spec.where, {
-          alias: 'r',
-          generatedColumns: config.generatedColumns,
-          tablePrefix: p,
-        });
-
-        whereParts.push(compiled.sql);
-        whereParams.push(...compiled.params);
-      }
+      const { clearances, lattice } = resolveEffectiveClearances(
+        spec.clearance,
+        spec.sensitivityLattice
+      );
 
       const sortTerms = buildSortTerms({
         alias: 'r',
@@ -2749,39 +2952,74 @@ export const createWorkspaceQueryStore = async (
         where: spec.where,
       });
       const queryFp = computeQueryFingerprint({
+        clearances: clearances.length > 0 ? clearances : null,
         docId: spec.docId ?? null,
         kind: 'records',
+        lattice: clearances.length > 0 ? lattice.fingerprint : null,
         orderBy: spec.orderBy ?? [],
         recordSet: spec.recordSet ?? null,
         where: spec.where ?? null,
       });
 
-      const cursorParts: string[] = [...whereParts];
-      const cursorParams: SqliteValue[] = [...whereParams];
-
-      if (spec.cursor !== undefined) {
-        const cursorVals = decodeQueryCursor(spec.cursor, queryFp);
-
-        cursorParts.push(
-          buildKeysetCursorPredicate(sortTerms, cursorVals, cursorParams)
-        );
-      }
-
-      const selectSortCols: string[] = [];
-      const selectParams: SqliteValue[] = [];
-
-      for (const term of sortTerms) {
-        selectParams.push(...term.params);
-        selectSortCols.push(`${term.exprSql} AS "${term.alias}"`);
-      }
-
-      const orderParams: SqliteValue[] = [];
-      const orderBySql = buildOrderBySql(sortTerms, orderParams);
-      const whereClause =
-        cursorParts.length > 0 ? ` WHERE ${cursorParts.join(' AND ')}` : '';
-      const sql = `SELECT r.doc_id, r.record_set, r.record_id, r.data_json, ${selectSortCols.join(', ')} FROM "${p}records" r${whereClause} ORDER BY ${orderBySql} LIMIT ?`;
-
       return withReadGuard(spec.signal, async () => {
+        const whereParts: string[] = [];
+        const whereParams: SqliteValue[] = [];
+
+        if (spec.recordSet !== undefined) {
+          whereParams.push(spec.recordSet);
+          whereParts.push('(r.record_set = ? COLLATE BINARY)');
+        }
+        if (spec.docId !== undefined) {
+          whereParams.push(spec.docId);
+          whereParts.push('(r.doc_id = ? COLLATE BINARY)');
+        }
+        if (spec.where !== undefined) {
+          const compiled = compileRecordFilterToSql(spec.where, {
+            alias: 'r',
+            generatedColumns: config.generatedColumns,
+            tablePrefix: p,
+          });
+
+          whereParts.push(compiled.sql);
+          whereParams.push(...compiled.params);
+        }
+        const sensPred = await buildSensitivitySqlPredicate(
+          'records',
+          'r',
+          clearances,
+          lattice
+        );
+
+        if (sensPred) {
+          whereParts.push(sensPred.sql);
+          whereParams.push(...sensPred.params);
+        }
+
+        const cursorParts: string[] = [...whereParts];
+        const cursorParams: SqliteValue[] = [...whereParams];
+
+        if (spec.cursor !== undefined) {
+          const cursorVals = decodeQueryCursor(spec.cursor, queryFp);
+
+          cursorParts.push(
+            buildKeysetCursorPredicate(sortTerms, cursorVals, cursorParams)
+          );
+        }
+
+        const selectSortCols: string[] = [];
+        const selectParams: SqliteValue[] = [];
+
+        for (const term of sortTerms) {
+          selectParams.push(...term.params);
+          selectSortCols.push(`${term.exprSql} AS "${term.alias}"`);
+        }
+
+        const orderParams: SqliteValue[] = [];
+        const orderBySql = buildOrderBySql(sortTerms, orderParams);
+        const whereClause =
+          cursorParts.length > 0 ? ` WHERE ${cursorParts.join(' AND ')}` : '';
+        const sql = `SELECT r.doc_id, r.record_set, r.record_id, r.data_json, r.sensitivity_json, ${selectSortCols.join(', ')} FROM "${p}records" r${whereClause} ORDER BY ${orderBySql} LIMIT ?`;
+
         const rows = await runDriverQuery(sql, [
           ...selectParams,
           ...cursorParams,
@@ -2792,16 +3030,19 @@ export const createWorkspaceQueryStore = async (
         const hasMore = rows.length > limit;
         const pageRows = hasMore ? rows.slice(0, limit) : rows;
         const items: readonly QueryRecordRow[] = Object.freeze(
-          pageRows.map((row) =>
-            Object.freeze({
+          pageRows.map((row) => {
+            const sens = parseStoredSensitivity(row.sensitivity_json);
+
+            return Object.freeze({
               data: JSON.parse(String(row.data_json)) as Readonly<
                 Record<string, EditorJsonValue>
               >,
               docId: String(row.doc_id) as DocId,
               recordId: String(row.record_id),
               recordSet: String(row.record_set),
-            })
-          )
+              ...(sens ? { sensitivity: sens } : {}),
+            });
+          })
         );
 
         let nextCursor: string | null = null;
@@ -3012,12 +3253,33 @@ export const createWorkspaceQueryStore = async (
       spec: DocHierarchySpec
     ): Promise<DocHierarchyResult> => {
       assertOpen();
-      const plan = compileHierarchyQuery(spec, {
-        generatedColumns: config.generatedColumns,
-        tablePrefix: p,
-      });
+      const { clearances, lattice } = resolveEffectiveClearances(
+        spec.clearance,
+        spec.sensitivityLattice
+      );
 
       return withReadGuard(spec.signal, async (snapshotGen) => {
+        const extraAnchorWhere =
+          (await buildSensitivitySqlPredicate(
+            'docs',
+            'd',
+            clearances,
+            lattice
+          )) ?? undefined;
+        const extraStepWhere =
+          (await buildSensitivitySqlPredicate(
+            'docs',
+            'n',
+            clearances,
+            lattice
+          )) ?? undefined;
+        const plan = compileHierarchyQuery(spec, {
+          extraAnchorWhere,
+          extraStepWhere,
+          generatedColumns: config.generatedColumns,
+          tablePrefix: p,
+        });
+
         if (plan.chunks.length === 0) {
           return Object.freeze({
             byOrigin: Object.freeze({}) as Readonly<
@@ -3150,6 +3412,9 @@ export const createWorkspaceQueryStore = async (
             )
           : [];
 
+      const { clearances: searchClearances, lattice: searchLattice } =
+        resolveEffectiveClearances(spec.clearance, spec.sensitivityLattice);
+
       return withReadGuard(spec.signal, async (queryGen) => {
         if (ftsMatch === null) {
           return Object.freeze({
@@ -3173,10 +3438,24 @@ export const createWorkspaceQueryStore = async (
           whereParts.push(compiled.sql);
           whereParams.push(...compiled.params);
         }
+        const sensPred = await buildSensitivitySqlPredicate(
+          'docs',
+          'd',
+          searchClearances,
+          searchLattice
+        );
+
+        if (sensPred) {
+          whereParts.push(sensPred.sql);
+          whereParams.push(...sensPred.params);
+        }
 
         const queryFp = computeQueryFingerprint({
+          clearances: searchClearances.length > 0 ? searchClearances : null,
           fields: normalizedFields ?? 'all',
           kind: 'search',
+          lattice:
+            searchClearances.length > 0 ? searchLattice.fingerprint : null,
           orderBy: sortPlan.normalizedOrderBy,
           prefix: spec.prefix ?? true,
           query: ftsMatch,

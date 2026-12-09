@@ -1,5 +1,9 @@
 import { canonicalJsonString } from '../../core/canonical-digest';
 import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  type SensitivityLattice,
+} from '../../core/sensitivity';
+import {
   capabilityCoversResource,
   CAPABILITY_TOKEN_PREFIX,
   type CapabilityScope,
@@ -84,6 +88,7 @@ export type IssueCapabilityOptions = Readonly<{
   nonce?: string;
   notBefore?: number;
   scope: CapabilityScope;
+  sensitivityLattice?: SensitivityLattice;
 }>;
 
 /** Options for `attenuateCapability`. */
@@ -98,6 +103,7 @@ export type AttenuateCapabilityOptions = Readonly<{
   notBefore?: number;
   parent: CapabilityToken;
   scope: CapabilityScope;
+  sensitivityLattice?: SensitivityLattice;
 }>;
 
 /** Options for `revokeCapability`. */
@@ -119,6 +125,8 @@ export type VerifyCapabilityOptions = Readonly<{
   resource?: string;
   /** Optional unordered collection of signed revocations merged as a convergent G-Set. */
   revocations?: Iterable<CapabilityRevocation>;
+  /** Optional sensitivity lattice governing clearance validation and attenuation (defaults to `DEFAULT_SENSITIVITY_LATTICE`). */
+  sensitivityLattice?: SensitivityLattice;
   /** Trusted root authority `did:key`s that may originate a capability chain. */
   trustRoots: Iterable<DidKey>;
 }>;
@@ -200,6 +208,83 @@ const revocationSignPayload = (
     revokedCutoff ? canonicalJsonString(revokedCutoff) : '',
   ]);
 
+const validateTimestamp = (value: number | undefined, label: string): void => {
+  if (value !== undefined && !isPositiveSafeTimestamp(value)) {
+    throw new TypeError(`Capability ${label} must be a positive safe integer.`);
+  }
+};
+
+const signCapabilityBody = async (
+  options: Readonly<{
+    audience: DidKey;
+    expiresAt: number | undefined;
+    issuedAt: number;
+    issuer: SigningInput;
+    issuerDid: DidKey;
+    maxDelegationDepth: number;
+    meta: Readonly<Record<string, unknown>> | undefined;
+    nonce: string | undefined;
+    notBefore: number | undefined;
+    proof?: CapabilityToken;
+    scope: CapabilityScope;
+  }>
+): Promise<CapabilityToken> => {
+  if (!isPositiveSafeTimestamp(options.issuedAt)) {
+    throw new TypeError('Capability issuedAt must be a positive safe integer.');
+  }
+  validateTimestamp(options.notBefore, 'notBefore');
+  validateTimestamp(options.expiresAt, 'expiresAt');
+  if (
+    options.notBefore !== undefined &&
+    options.expiresAt !== undefined &&
+    options.notBefore > options.expiresAt
+  ) {
+    throw new RangeError('Capability notBefore cannot exceed expiresAt.');
+  }
+  const nonce = options.nonce ?? randomNonce();
+
+  if (!isSafeScopeIdentifier(nonce, MAX_NONCE_LENGTH)) {
+    throw new TypeError('Invalid capability nonce.');
+  }
+  let meta: Readonly<Record<string, unknown>> | undefined;
+
+  if (options.meta !== undefined) {
+    const parsedMeta = readJsonMeta(options.meta, SYNC_MAX_GRANT_META_BYTES);
+
+    if (!parsedMeta) throw new TypeError('Invalid capability meta.');
+    meta = parsedMeta;
+  }
+  const body: UnsignedCapabilityBody = {
+    audience: options.audience,
+    ...(options.expiresAt !== undefined
+      ? { expiresAt: options.expiresAt }
+      : {}),
+    issuedAt: options.issuedAt,
+    issuer: options.issuerDid,
+    maxDelegationDepth: options.maxDelegationDepth,
+    ...(meta !== undefined ? { meta } : {}),
+    nonce,
+    ...(options.notBefore !== undefined
+      ? { notBefore: options.notBefore }
+      : {}),
+    ...(options.proof ? { proofCid: options.proof.cid } : {}),
+    scope: options.scope,
+    version: 1 as const,
+  };
+  const cid = computeCapabilityCid(body);
+  const signature = await signEd25519Bytes(
+    options.issuer,
+    capabilitySignPayload(cid)
+  );
+
+  return Object.freeze({
+    ...body,
+    cid,
+    ...(options.proof ? { proof: options.proof } : {}),
+    signature,
+  });
+};
+
 /** Issues a root Ed25519-signed `CapabilityToken`. */
 export const issueCapability = async (
   options: IssueCapabilityOptions
@@ -210,39 +295,14 @@ export const issueCapability = async (
     throw new TypeError('Capability audience must be a valid Ed25519 did:key.');
   }
 
-  const scope = normalizeCapabilityScope(options.scope, options.audience);
+  const scope = normalizeCapabilityScope(
+    options.scope,
+    options.audience,
+    options.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE
+  );
 
   if (!scope) {
     throw new TypeError('Invalid CapabilityScope.');
-  }
-
-  const issuedAt = options.issuedAt ?? Date.now();
-
-  if (!isPositiveSafeTimestamp(issuedAt)) {
-    throw new TypeError('Capability issuedAt must be a positive safe integer.');
-  }
-  if (
-    options.notBefore !== undefined &&
-    !isPositiveSafeTimestamp(options.notBefore)
-  ) {
-    throw new TypeError(
-      'Capability notBefore must be a positive safe integer.'
-    );
-  }
-  if (
-    options.expiresAt !== undefined &&
-    !isPositiveSafeTimestamp(options.expiresAt)
-  ) {
-    throw new TypeError(
-      'Capability expiresAt must be a positive safe integer.'
-    );
-  }
-  if (
-    options.notBefore !== undefined &&
-    options.expiresAt !== undefined &&
-    options.notBefore > options.expiresAt
-  ) {
-    throw new RangeError('Capability notBefore cannot exceed expiresAt.');
   }
 
   const maxDelegationDepth = options.maxDelegationDepth ?? 0;
@@ -257,49 +317,17 @@ export const issueCapability = async (
     );
   }
 
-  const nonce = options.nonce ?? randomNonce();
-
-  if (!isSafeScopeIdentifier(nonce, MAX_NONCE_LENGTH)) {
-    throw new TypeError('Invalid capability nonce.');
-  }
-
-  let meta: Readonly<Record<string, unknown>> | undefined;
-
-  if (options.meta !== undefined) {
-    const parsedMeta = readJsonMeta(options.meta, SYNC_MAX_GRANT_META_BYTES);
-
-    if (!parsedMeta) {
-      throw new TypeError('Invalid capability meta.');
-    }
-    meta = parsedMeta;
-  }
-
-  const body: UnsignedCapabilityBody = {
+  return signCapabilityBody({
     audience: options.audience,
-    ...(options.expiresAt !== undefined
-      ? { expiresAt: options.expiresAt }
-      : {}),
-    issuedAt,
-    issuer: issuerDid,
+    expiresAt: options.expiresAt,
+    issuedAt: options.issuedAt ?? Date.now(),
+    issuer: options.issuer,
+    issuerDid,
     maxDelegationDepth,
-    ...(meta !== undefined ? { meta } : {}),
-    nonce,
-    ...(options.notBefore !== undefined
-      ? { notBefore: options.notBefore }
-      : {}),
+    meta: options.meta,
+    nonce: options.nonce,
+    notBefore: options.notBefore,
     scope,
-    version: 1 as const,
-  };
-  const cid = computeCapabilityCid(body);
-  const signature = await signEd25519Bytes(
-    options.issuer,
-    capabilitySignPayload(cid)
-  );
-
-  return Object.freeze({
-    ...body,
-    cid,
-    signature,
   });
 };
 
@@ -328,67 +356,54 @@ export const attenuateCapability = async (
     );
   }
 
-  const scope = normalizeCapabilityScope(options.scope, options.audience);
+  const lattice = options.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
+  const scope = normalizeCapabilityScope(
+    options.scope,
+    options.audience,
+    lattice
+  );
 
   if (!scope) {
     throw new TypeError('Invalid CapabilityScope.');
   }
   if (
-    !isAttenuatedScope(parent.scope, scope, parent.audience, options.audience)
+    !isAttenuatedScope(
+      parent.scope,
+      scope,
+      parent.audience,
+      options.audience,
+      lattice
+    )
   ) {
     throw new Error(
       'Child capability scope widens parent scope; attenuation must be monotonic.'
     );
   }
 
-  const issuedAt = options.issuedAt ?? Date.now();
-
-  if (!isPositiveSafeTimestamp(issuedAt)) {
-    throw new TypeError('Capability issuedAt must be a positive safe integer.');
-  }
-
   const expiresAt = options.expiresAt ?? parent.expiresAt;
 
-  if (parent.expiresAt !== undefined) {
-    if (
-      expiresAt === undefined ||
+  if (
+    parent.expiresAt !== undefined &&
+    (expiresAt === undefined ||
       !isPositiveSafeTimestamp(expiresAt) ||
-      expiresAt > parent.expiresAt
-    ) {
-      throw new RangeError(
-        'Child capability expiresAt must not exceed parent expiresAt.'
-      );
-    }
-  } else if (expiresAt !== undefined && !isPositiveSafeTimestamp(expiresAt)) {
-    throw new TypeError(
-      'Capability expiresAt must be a positive safe integer.'
+      expiresAt > parent.expiresAt)
+  ) {
+    throw new RangeError(
+      'Child capability expiresAt must not exceed parent expiresAt.'
     );
   }
 
   const notBefore = options.notBefore ?? parent.notBefore;
 
-  if (parent.notBefore !== undefined) {
-    if (
-      notBefore === undefined ||
-      !isPositiveSafeTimestamp(notBefore) ||
-      notBefore < parent.notBefore
-    ) {
-      throw new RangeError(
-        'Child capability notBefore must not precede parent notBefore.'
-      );
-    }
-  } else if (notBefore !== undefined && !isPositiveSafeTimestamp(notBefore)) {
-    throw new TypeError(
-      'Capability notBefore must be a positive safe integer.'
-    );
-  }
-
   if (
-    notBefore !== undefined &&
-    expiresAt !== undefined &&
-    notBefore > expiresAt
+    parent.notBefore !== undefined &&
+    (notBefore === undefined ||
+      !isPositiveSafeTimestamp(notBefore) ||
+      notBefore < parent.notBefore)
   ) {
-    throw new RangeError('Capability notBefore cannot exceed expiresAt.');
+    throw new RangeError(
+      'Child capability notBefore must not precede parent notBefore.'
+    );
   }
 
   const maxDelegationDepth =
@@ -404,47 +419,18 @@ export const attenuateCapability = async (
     );
   }
 
-  const nonce = options.nonce ?? randomNonce();
-
-  if (!isSafeScopeIdentifier(nonce, MAX_NONCE_LENGTH)) {
-    throw new TypeError('Invalid capability nonce.');
-  }
-
-  let meta: Readonly<Record<string, unknown>> | undefined;
-
-  if (options.meta !== undefined) {
-    const parsedMeta = readJsonMeta(options.meta, SYNC_MAX_GRANT_META_BYTES);
-
-    if (!parsedMeta) {
-      throw new TypeError('Invalid capability meta.');
-    }
-    meta = parsedMeta;
-  }
-
-  const body: UnsignedCapabilityBody = {
+  return signCapabilityBody({
     audience: options.audience,
-    ...(expiresAt !== undefined ? { expiresAt } : {}),
-    issuedAt,
-    issuer: issuerDid,
+    expiresAt,
+    issuedAt: options.issuedAt ?? Date.now(),
+    issuer: options.issuer,
+    issuerDid,
     maxDelegationDepth,
-    ...(meta !== undefined ? { meta } : {}),
-    nonce,
-    ...(notBefore !== undefined ? { notBefore } : {}),
-    proofCid: parent.cid,
-    scope,
-    version: 1 as const,
-  };
-  const cid = computeCapabilityCid(body);
-  const signature = await signEd25519Bytes(
-    options.issuer,
-    capabilitySignPayload(cid)
-  );
-
-  return Object.freeze({
-    ...body,
-    cid,
+    meta: options.meta,
+    nonce: options.nonce,
+    notBefore,
     proof: parent,
-    signature,
+    scope,
   });
 };
 
@@ -731,6 +717,20 @@ export const verifyCapability = async (
     });
   }
 
+  const lattice = options.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
+
+  if (
+    root.scope.clearance !== undefined &&
+    !lattice.isValid(root.scope.clearance)
+  ) {
+    return Object.freeze({
+      code: 'invalid-token' as const,
+      ok: false as const,
+      reason:
+        'Root capability clearance is invalid for the active sensitivity lattice.',
+    });
+  }
+
   // Check structural chaining, attenuation, and temporal bounds across hops.
   let effectiveNotBefore = root.notBefore;
   let effectiveExpiresAt = root.expiresAt;
@@ -761,7 +761,8 @@ export const verifyCapability = async (
         parent.scope,
         child.scope,
         parent.audience,
-        child.audience
+        child.audience,
+        lattice
       )
     ) {
       return Object.freeze({

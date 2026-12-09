@@ -269,6 +269,9 @@ export const createInterchangePipeline = (
         ...serialized.diagnostics,
       ]),
       html: serialized.html,
+      ...(result.maxSensitivity
+        ? { maxSensitivity: result.maxSensitivity }
+        : {}),
       ok: true,
       tree: result.tree,
     });

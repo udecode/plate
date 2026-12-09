@@ -5,26 +5,46 @@ import {
   SYNC_DEFAULT_CHUNK_BYTES,
   SYNC_DEFAULT_MAX_DOCUMENT_BYTES,
 } from '../wire/chunking';
-import type { StorageAdapter } from '../wire/storage-adapter';
 import {
   canonicalJsonString,
   decodeJsonBytes,
   encodeJsonBytes,
   type EncryptedEnvelope,
-  type EnvelopeAuditMetadata,
   envelopeIdOf,
   evaluateEnvelopeCausalAccess,
+  isValidDekId,
   isValidKeyEpochId,
-  type KeyEpochId,
+  isValidRetentionBucket,
   type KeyEpochRecord,
   type VerifiedKeyEpochGraph,
   verifyEnvelopeSignature,
   verifyKeyEpochGraph,
 } from './crypto';
+import {
+  type BlindRelay,
+  type BlindRelayEvent,
+  type BlindRelayOptions,
+  type BlindRelayTransport,
+  createRelayComplianceMethods,
+  isRelayTargetShreddedInLedger,
+  loadRelayComplianceEntries,
+  RELAY_NAMESPACE,
+} from './relay-compliance';
 import { memoryStorageAdapter } from './storage';
 
+export type {
+  BlindRelay,
+  BlindRelayCryptoShredOptions,
+  BlindRelayDekPublishResult,
+  BlindRelayEnvelopePage,
+  BlindRelayEpochResult,
+  BlindRelayEvent,
+  BlindRelayOptions,
+  BlindRelayPublishResult,
+  BlindRelayTransport,
+} from './relay-compliance';
+
 const UTF8_ENCODER = new TextEncoder();
-const RELAY_NAMESPACE = 'blind-relay';
 // 1 MiB accommodates 500-device genesis.
 const DEFAULT_MAX_EPOCH_BYTES = 1024 * 1024;
 const DEFAULT_MAX_CONCURRENT_HEADS = 16;
@@ -53,128 +73,6 @@ const isChunkedEnvelopeManifest = (
   Number.isSafeInteger((value as { totalBytes: number }).totalBytes) &&
   (value as { totalBytes: number }).totalBytes >= 0;
 
-/** Result of publishing an encrypted envelope to a `BlindRelay`. */
-export type BlindRelayPublishResult =
-  | Readonly<{
-      audit: EnvelopeAuditMetadata;
-      envelopeId: string;
-      ok: true;
-    }>
-  | Readonly<{
-      headEpochIds?: readonly KeyEpochId[];
-      message: string;
-      ok: false;
-      reason:
-        | 'invalid-epoch-chain'
-        | 'invalid-signature'
-        | 'key-pending'
-        | 'size'
-        | 'stale-epoch'
-        | 'unauthorized'
-        | 'unsupported-version';
-    }>;
-
-/** Result of publishing a signed v2 `KeyEpochRecord` to a `BlindRelay`. */
-export type BlindRelayEpochResult =
-  | Readonly<{
-      hasConcurrentHeads: boolean;
-      headEpochIds: readonly KeyEpochId[];
-      ok: true;
-    }>
-  | Readonly<{
-      headDepth?: number;
-      headEpochIds?: readonly KeyEpochId[];
-      message: string;
-      ok: false;
-      reason:
-        | 'epoch-conflict'
-        | 'invalid-epoch-chain'
-        | 'size'
-        | 'stale-heads'
-        | 'too-many-heads'
-        | 'unauthorized';
-    }>;
-
-/** Live event pushed to `BlindRelay` subscribers. */
-export type BlindRelayEvent =
-  | Readonly<{ envelope: EncryptedEnvelope; id: string; type: 'envelope' }>
-  | Readonly<{ record: KeyEpochRecord; type: 'epoch' }>;
-
-/** Paginated page returned by `BlindRelay.listEnvelopes`. */
-export type BlindRelayEnvelopePage = Readonly<{
-  envelopes: ReadonlyArray<
-    Readonly<{ envelope: EncryptedEnvelope; id: string }>
-  >;
-  nextCursor: string | null;
-}>;
-
-/** Options for `createBlindRelay`. */
-export type BlindRelayOptions = Readonly<{
-  /** Allow the first published genesis epoch to bootstrap the trust anchor when `trustedGenesisEpochId` is omitted (defaults to `true`). */
-  allowBootstrapGenesis?: boolean;
-  /** Cap on simultaneous unmerged concurrent DAG heads (defaults to `16`). */
-  maxConcurrentHeads?: number;
-  /** Maximum canonical UTF-8 byte length of one stored `EncryptedEnvelope`. */
-  maxEnvelopeBytes?: number;
-  /** Maximum canonical UTF-8 byte length of one stored `KeyEpochRecord` (defaults to `1 MiB`). */
-  maxEpochBytes?: number;
-  /**
-   * Maximum allowed epoch depth lag behind the latest DAG head for still-authorized non-revoked writers.
-   * Defaults to `0` (reject writes targeting superseded ancestor epochs); set to `> 0` for lagging-writer grace.
-   */
-  maxStaleEpochLag?: number;
-  storage?: StorageAdapter;
-  /** Optional pinned genesis `KeyEpochId` trust anchor. */
-  trustedGenesisEpochId?: KeyEpochId;
-}>;
-
-/**
- * Content-blind zero-knowledge relay authority supporting causal BeeKEM key-epoch DAGs.
- * Verifies signed `KeyEpochRecord` graphs, writer roles, concurrent revocation safety,
- * lagging-writer depth limits, and envelope Ed25519 signatures without ever holding a DEK.
- */
-export type BlindRelay = Readonly<{
-  listEnvelopes: (
-    spaceId: string,
-    docId: string,
-    options?: Readonly<{
-      cursor?: string;
-      limit?: number;
-      maxResponseBytes?: number;
-    }>
-  ) => Promise<BlindRelayEnvelopePage>;
-  listEpochs: (
-    spaceId: string,
-    docId: string
-  ) => Promise<readonly KeyEpochRecord[]>;
-  publishEnvelope: (
-    envelope: EncryptedEnvelope
-  ) => Promise<BlindRelayPublishResult>;
-  publishEpoch: (record: KeyEpochRecord) => Promise<BlindRelayEpochResult>;
-  subscribe: (
-    spaceId: string,
-    docId: string,
-    listener: (event: BlindRelayEvent) => void
-  ) => () => void;
-}>;
-
-/** Scoped transport binding a `LocalOplog` / `localSync` client to one `(spaceId, docId)` on a `BlindRelay`. */
-export type BlindRelayTransport = Readonly<{
-  listEnvelopes: (
-    options?: Readonly<{
-      cursor?: string;
-      limit?: number;
-      maxResponseBytes?: number;
-    }>
-  ) => Promise<BlindRelayEnvelopePage>;
-  listEpochs: () => Promise<readonly KeyEpochRecord[]>;
-  publishEnvelope: (
-    envelope: EncryptedEnvelope
-  ) => Promise<BlindRelayPublishResult>;
-  publishEpoch: (record: KeyEpochRecord) => Promise<BlindRelayEpochResult>;
-  subscribe: (listener: (event: BlindRelayEvent) => void) => () => void;
-}>;
-
 type CachedDocState = {
   epochs: KeyEpochRecord[];
   graph: VerifiedKeyEpochGraph | null;
@@ -198,6 +96,9 @@ export const createBlindRelay = (
     options.maxConcurrentHeads ?? DEFAULT_MAX_CONCURRENT_HEADS;
   const maxStaleEpochLag = options.maxStaleEpochLag ?? 0;
   const allowBootstrapGenesis = options.allowBootstrapGenesis ?? true;
+  const configuredHoldTrustRoots = options.holdTrustRoots
+    ? [...options.holdTrustRoots]
+    : undefined;
   const pinnedGenesisEpochId = options.trustedGenesisEpochId;
 
   const docQueues = new Map<string, Promise<void>>();
@@ -349,7 +250,22 @@ export const createBlindRelay = (
     cached.knownEnvelopeIds = known;
   };
 
+  const compliance = createRelayComplianceMethods({
+    configuredHoldTrustRoots,
+    getVerifiedGraph: async (spaceId, docId) => {
+      const state = await getVerifiedDocState(spaceId, docId);
+
+      return state.graph;
+    },
+    serializeDoc,
+    storage,
+  });
+
   return Object.freeze({
+    applyHoldRecord: compliance.applyHoldRecord,
+    cryptoShred: compliance.cryptoShred,
+    listComplianceLedger: compliance.listComplianceLedger,
+    listDekSlots: compliance.listDekSlots,
     listEnvelopes: async (spaceId, docId, listOptions = {}) => {
       const chunks = await storage.loadRange([
         RELAY_NAMESPACE,
@@ -517,10 +433,16 @@ export const createBlindRelay = (
 
         return Object.freeze([...cached.epochs]);
       }),
+    publishDekSlot: compliance.publishDekSlot,
     publishEnvelope: async (envelope) => {
       if (
         !isRecord(envelope) ||
-        envelope.version !== 1 ||
+        (envelope.version !== 1 &&
+          !(
+            envelope.version === 2 &&
+            isValidDekId(envelope.dekId) &&
+            isValidRetentionBucket(envelope.retentionBucket)
+          )) ||
         envelope.algorithm !== 'aes-256-gcm+hkdf+ed25519' ||
         typeof envelope.spaceId !== 'string' ||
         typeof envelope.docId !== 'string' ||
@@ -545,19 +467,36 @@ export const createBlindRelay = (
         });
       }
 
-      const canonicalEnvelope: EncryptedEnvelope = Object.freeze({
-        algorithm: envelope.algorithm,
-        ciphertext: envelope.ciphertext,
-        docId: envelope.docId,
-        epochId: envelope.epochId,
-        iv: envelope.iv,
-        kind: envelope.kind,
-        salt: envelope.salt,
-        sig: envelope.sig,
-        spaceId: envelope.spaceId,
-        version: envelope.version,
-        writerDeviceId: envelope.writerDeviceId,
-      });
+      const canonicalEnvelope: EncryptedEnvelope =
+        envelope.version === 2
+          ? Object.freeze({
+              algorithm: envelope.algorithm,
+              ciphertext: envelope.ciphertext,
+              dekId: envelope.dekId,
+              docId: envelope.docId,
+              epochId: envelope.epochId,
+              iv: envelope.iv,
+              kind: envelope.kind,
+              retentionBucket: envelope.retentionBucket,
+              salt: envelope.salt,
+              sig: envelope.sig,
+              spaceId: envelope.spaceId,
+              version: 2 as const,
+              writerDeviceId: envelope.writerDeviceId,
+            })
+          : Object.freeze({
+              algorithm: envelope.algorithm,
+              ciphertext: envelope.ciphertext,
+              docId: envelope.docId,
+              epochId: envelope.epochId,
+              iv: envelope.iv,
+              kind: envelope.kind,
+              salt: envelope.salt,
+              sig: envelope.sig,
+              spaceId: envelope.spaceId,
+              version: 1 as const,
+              writerDeviceId: envelope.writerDeviceId,
+            });
       const bytes = UTF8_ENCODER.encode(canonicalJsonString(canonicalEnvelope));
 
       if (bytes.byteLength > maxEnvelopeBytes) {
@@ -613,6 +552,30 @@ export const createBlindRelay = (
               ok: false,
               reason: sigCheck.reason,
             });
+          }
+
+          if (canonicalEnvelope.version === 2) {
+            const complianceEntries = await loadRelayComplianceEntries(
+              storage,
+              canonicalEnvelope.spaceId,
+              canonicalEnvelope.docId
+            );
+
+            if (
+              isRelayTargetShreddedInLedger(
+                complianceEntries,
+                canonicalEnvelope.epochId,
+                canonicalEnvelope.retentionBucket,
+                canonicalEnvelope.dekId
+              )
+            ) {
+              return Object.freeze({
+                headEpochIds,
+                message: `Envelope targets cryptographically shredded DEK "${canonicalEnvelope.dekId}".`,
+                ok: false,
+                reason: 'crypto-shredded' as const,
+              });
+            }
           }
 
           const access = evaluateEnvelopeCausalAccess(canonicalEnvelope, graph);
@@ -982,9 +945,22 @@ export const loopbackBlindRelayTransport = (
   options: Readonly<{ docId: string; spaceId: string }>
 ): BlindRelayTransport =>
   Object.freeze({
+    applyHoldRecord: (record, applyOptions) =>
+      relay.applyHoldRecord(
+        options.spaceId,
+        options.docId,
+        record,
+        applyOptions
+      ),
+    cryptoShred: (shredOptions) =>
+      relay.cryptoShred(options.spaceId, options.docId, shredOptions),
+    listComplianceLedger: () =>
+      relay.listComplianceLedger(options.spaceId, options.docId),
+    listDekSlots: () => relay.listDekSlots(options.spaceId, options.docId),
     listEnvelopes: (listOptions) =>
       relay.listEnvelopes(options.spaceId, options.docId, listOptions),
     listEpochs: () => relay.listEpochs(options.spaceId, options.docId),
+    publishDekSlot: (slot) => relay.publishDekSlot(slot),
     publishEnvelope: (envelope) => relay.publishEnvelope(envelope),
     publishEpoch: (record) => relay.publishEpoch(record),
     subscribe: (listener) =>

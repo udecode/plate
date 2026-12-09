@@ -1,3 +1,7 @@
+import type {
+  SensitivityLabel,
+  SensitivityLattice,
+} from '../../../core/sensitivity';
 import type { EditorJsonValue } from '../../../interfaces/json';
 import { WorkspaceQueryError } from '../errors';
 import type {
@@ -609,6 +613,10 @@ type IvmAggregateOptions<TRow> = Readonly<{
   counter?: IvmWorkCounter;
   groupBy?: ReadonlyArray<(row: TRow) => EditorJsonValue | undefined>;
   groupingMasks?: readonly number[];
+  sensitivity?: Readonly<{
+    lattice: SensitivityLattice;
+    readLabel: (row: TRow) => SensitivityLabel | undefined;
+  }>;
 }>;
 
 export type IvmAggregateOperator<TRow> = Readonly<{
@@ -622,6 +630,7 @@ interface GroupState<TRow> {
   groupKeys: ReadonlyArray<EditorJsonValue | null>;
   groupingMask: number;
   key: string;
+  labelCounts: Map<string, { count: number; label: SensitivityLabel }> | null;
   lastEmitted: RecordAggregateGroup | null;
   missingMask: number;
 }
@@ -640,7 +649,7 @@ const UNGROUPED_KEY = 'g:0:[]';
 export const createIvmAggregate = <TRow>(
   options: IvmAggregateOptions<TRow>
 ): IvmAggregateOperator<TRow> => {
-  const { aggregates, counter } = options;
+  const { aggregates, counter, sensitivity } = options;
   const groupReaders = options.groupBy ?? [];
   const dimCount = groupReaders.length;
   const isPureUngrouped = dimCount === 0;
@@ -675,20 +684,55 @@ export const createIvmAggregate = <TRow>(
       groupKeys: Object.freeze(groupKeys),
       groupingMask,
       key,
+      labelCounts: sensitivity ? new Map() : null,
       lastEmitted: null,
       missingMask,
     };
   };
 
-  const materializeGroup = (state: GroupState<TRow>): RecordAggregateGroup =>
-    Object.freeze({
+  const applySensitivity = (
+    state: GroupState<TRow>,
+    row: TRow,
+    weight: number
+  ): void => {
+    if (!sensitivity || !state.labelCounts) return;
+    const rawLabel = sensitivity.readLabel(row);
+
+    if (!rawLabel) return;
+    const norm = sensitivity.lattice.normalize(rawLabel);
+    const lk = JSON.stringify(norm);
+    const existing = state.labelCounts.get(lk);
+    const nextCount = (existing?.count ?? 0) + weight;
+
+    if (nextCount <= 0) {
+      state.labelCounts.delete(lk);
+    } else {
+      state.labelCounts.set(lk, { count: nextCount, label: norm });
+    }
+  };
+
+  const materializeGroup = (state: GroupState<TRow>): RecordAggregateGroup => {
+    let groupSensitivity: SensitivityLabel | undefined;
+
+    if (sensitivity && state.labelCounts && state.labelCounts.size > 0) {
+      for (const entry of state.labelCounts.values()) {
+        if (entry.count <= 0) continue;
+        groupSensitivity = groupSensitivity
+          ? sensitivity.lattice.join(groupSensitivity, entry.label)
+          : entry.label;
+      }
+    }
+
+    return Object.freeze({
       count: state.bucket.count,
       groupKeys: state.groupKeys,
       groupingMask: state.groupingMask,
       key: state.key,
       metrics: state.bucket.materialize(),
       missingMask: state.missingMask,
+      ...(groupSensitivity ? { sensitivity: groupSensitivity } : {}),
     });
+  };
 
   const ensureUngroupedInitial = (): ZSetDelta<RecordAggregateGroup> => {
     if (!isPureUngrouped) return [];
@@ -743,6 +787,7 @@ export const createIvmAggregate = <TRow>(
           }
           touchedKeys.add(UNGROUPED_KEY);
           state.bucket.apply(change.row, change.weight);
+          applySensitivity(state, change.row, change.weight);
           continue;
         }
 
@@ -762,6 +807,7 @@ export const createIvmAggregate = <TRow>(
           }
           touchedKeys.add(gKey);
           state.bucket.apply(change.row, change.weight);
+          applySensitivity(state, change.row, change.weight);
         }
       }
 

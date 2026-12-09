@@ -1,5 +1,9 @@
 import type { CriticalPathResult } from '../../calc/types';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import type {
+  SensitivityLabel,
+  SensitivityLattice,
+} from '../../core/sensitivity';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
 import type {
@@ -81,6 +85,8 @@ export type CreateWorkspaceQueryStoreOptions = Readonly<{
   bodyTextExtractor?: BodyTextExtractor;
   /** Optional version stamp included in `schema_fingerprint` so extractor logic changes trigger clean rebuilds. */
   bodyTextExtractorVersion?: string;
+  /** Optional store-level default sensitivity clearance enforced across every query and IVM watch (`#41`). */
+  clearance?: SensitivityLabel;
   /** Runtime-neutral SQLite driver instance. */
   driver: SqliteQueryDriver;
   /** Enable external-content FTS5 virtual table and sync triggers (default `true`). */
@@ -93,6 +99,10 @@ export type CreateWorkspaceQueryStoreOptions = Readonly<{
   ftsFilterFields?: readonly string[];
   /** Indexed JSON1 generated columns for hot `properties.*` / `data.*` predicates and sorts. */
   generatedColumns?: readonly GeneratedColumnSpec[];
+  /** Optional sensitivity property key inspected when extracting document/record sensitivity (default `'sensitivity'`). */
+  labelProperty?: string;
+  /** Sensitivity lattice governing clearance checks (default `DEFAULT_SENSITIVITY_LATTICE`). */
+  sensitivityLattice?: SensitivityLattice;
   /** Opt-in per-block SQLite cache (`doc_blocks` / `doc_skeletons` / `doc_block_heights`) for O(K) lazy hydration (default `false`). */
   storeBlocks?: boolean;
   /** Safe SQLite table prefix (`[A-Za-z_][A-Za-z0-9_]{0,31}`, default `'wq_'`). */
@@ -125,10 +135,12 @@ export type QuerySortSpec = Readonly<{
 
 /** Query specification for `WorkspaceQueryStore.queryDocs`. */
 export type DocQuerySpec = Readonly<{
+  clearance?: SensitivityLabel;
   cursor?: string;
   includeTotal?: boolean;
   limit?: number;
   orderBy?: readonly QuerySortSpec[];
+  sensitivityLattice?: SensitivityLattice;
   signal?: AbortSignal;
   where?: ShapeFilter;
 }>;
@@ -173,6 +185,7 @@ export type DocSearchHit = Readonly<{
 
 /** Full-text BM25 search specification for `WorkspaceQueryStore.searchDocs`. */
 export type DocSearchSpec = Readonly<{
+  clearance?: SensitivityLabel;
   cursor?: string;
   /** Optional subset of FTS5 columns to match (e.g. `['title']` for title-only search). Defaults to all four columns. */
   fields?: readonly DocSearchField[];
@@ -184,6 +197,7 @@ export type DocSearchSpec = Readonly<{
   orderBy?: readonly QuerySortSpec[];
   prefix?: boolean;
   query: string;
+  sensitivityLattice?: SensitivityLattice;
   signal?: AbortSignal;
   snippet?: DocSearchSnippetOptions;
   weights?: DocSearchWeights;
@@ -264,6 +278,7 @@ export type ReciprocalRankEntry<TKey extends string = string> = Readonly<{
 /** Hybrid FTS5 + Vector Reciprocal Rank Fusion specification for `WorkspaceQueryStore.hybridSearchDocs`. */
 export type HybridDocSearchSpec = Readonly<{
   candidateLimit?: number;
+  clearance?: SensitivityLabel;
   fields?: readonly DocSearchField[];
   lexicalWeight?: number;
   limit?: number;
@@ -271,6 +286,7 @@ export type HybridDocSearchSpec = Readonly<{
   prefix?: boolean;
   query?: string;
   rrfK?: number;
+  sensitivityLattice?: SensitivityLattice;
   signal?: AbortSignal;
   snippet?: DocSearchSnippetOptions;
   vector?: readonly number[] | Float32Array;
@@ -304,6 +320,7 @@ export type DocHierarchyDirection = 'ancestors' | 'descendants';
 
 /** Specification for `WorkspaceQueryStore.queryHierarchy`. */
 export type DocHierarchySpec = Readonly<{
+  clearance?: SensitivityLabel;
   direction: DocHierarchyDirection;
   /** One or more starting document IDs (batched in one recursive CTE). */
   docIds: readonly DocId[];
@@ -315,6 +332,7 @@ export type DocHierarchySpec = Readonly<{
   maxDepth?: number;
   /** Required `properties.<path>` field storing parent `DocId` text (e.g. `'properties.parentDocumentId'`). */
   parentField: string;
+  sensitivityLattice?: SensitivityLattice;
   signal?: AbortSignal;
   /** Optional `ShapeFilter` enforced on both starting anchors (`depth = 0`) and traversed nodes. */
   where?: ShapeFilter;
@@ -341,12 +359,14 @@ export type DocHierarchyResult = Readonly<{
 
 /** Query specification for `WorkspaceQueryStore.queryRecords`. */
 export type RecordQuerySpec = Readonly<{
+  clearance?: SensitivityLabel;
   cursor?: string;
   docId?: DocId;
   includeTotal?: boolean;
   limit?: number;
   orderBy?: readonly QuerySortSpec[];
   recordSet?: string;
+  sensitivityLattice?: SensitivityLattice;
   signal?: AbortSignal;
   where?: RecordFilter;
 }>;
@@ -357,6 +377,7 @@ export type QueryRecordRow = Readonly<{
   docId: DocId;
   recordId: string;
   recordSet: string;
+  sensitivity?: SensitivityLabel;
 }>;
 
 /** Keyset-paginated result returned by `WorkspaceQueryStore.queryRecords`. */
@@ -394,6 +415,7 @@ export type GroupingSpec =
 /** Grouping and aggregation specification for `WorkspaceQueryStore.aggregateRecords`. */
 export type RecordAggregateSpec = Readonly<{
   aggregates: readonly RecordAggregateMetricSpec[];
+  clearance?: SensitivityLabel;
   docId?: DocId;
   /** Up to 8 unique grouping field paths. */
   groupBy?: readonly string[];
@@ -404,6 +426,7 @@ export type RecordAggregateSpec = Readonly<{
     Readonly<{ direction?: 'asc' | 'desc'; field: string }>
   >;
   recordSet?: string;
+  sensitivityLattice?: SensitivityLattice;
   signal?: AbortSignal;
   where?: RecordFilter;
 }>;
@@ -420,6 +443,7 @@ export type RecordAggregateGroup = Readonly<{
   metrics: Readonly<Record<string, EditorJsonValue | null>>;
   /** Bitmask: bit `i === 1` means concrete dimension `i` was `undefined` (absent) rather than JSON `null`. */
   missingMask: number;
+  sensitivity?: SensitivityLabel;
 }>;
 
 /** Result returned by `WorkspaceQueryStore.aggregateRecords`. */
@@ -592,17 +616,21 @@ export type JoinedQueryRow<
   base: TBase;
   joined: TJoined;
   key: string;
+  sensitivity?: SensitivityLabel;
 }>;
 
 /** Projected output row with an injective stable `key` for React lists. */
 export type ProjectedQueryRow = Readonly<{
   key: string;
+  sensitivity?: SensitivityLabel;
   values: Readonly<Record<string, EditorJsonValue | null>>;
 }>;
 
 /** Single unified JSON-serializable specification for `WorkspaceQueryStore.watch`. */
 export type LiveQuerySpec = Readonly<{
   aggregate?: LiveQueryAggregateSpec;
+  /** Optional sensitivity clearance ceiling (`clearance ⊒ row.sensitivity`), pre-filtering all source legs before join/aggregate/sort. */
+  clearance?: SensitivityLabel;
   from: LiveQuerySourceSpec;
   groupedTopK?: LiveQueryGroupedTopKSpec;
   interval?: LiveQueryIntervalSpec;
@@ -616,6 +644,7 @@ export type LiveQuerySpec = Readonly<{
   /** Post-sort field projection (`outputKey -> fieldPath`), allowing sorting on unprojected fields. */
   project?: Readonly<Record<string, string>>;
   schedule?: LiveQueryScheduleSpec;
+  sensitivityLattice?: SensitivityLattice;
   /** Optional post-join filter (`base.*` / `<alias>.*` when `joins` is present; source paths otherwise). */
   where?: RecordFilter;
 }>;

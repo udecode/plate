@@ -1,4 +1,8 @@
 import type { ScheduleTaskInput } from '../../../calc/types';
+import type {
+  SensitivityLabel,
+  SensitivityLattice,
+} from '../../../core/sensitivity';
 import type { EditorJsonValue } from '../../../interfaces/json';
 import { compareCodePoints, evaluateShapeFilter } from '../../shape-filter';
 import type { DocSummary } from '../../types';
@@ -71,15 +75,39 @@ const readSourceRowField = (
     ? readDocSummaryField(row as DocSummary, field)
     : readRecordRowField(row as QueryRecordRow, field);
 
+const rowMatchesClearances = (
+  row: SourceRow,
+  clearances: readonly SensitivityLabel[],
+  lattice: SensitivityLattice
+): boolean => {
+  if (clearances.length === 0) return true;
+  const label = row.sensitivity;
+
+  if (!label) return true;
+  try {
+    const norm = lattice.normalize(label);
+
+    return clearances.every((c) => lattice.dominates(c, norm));
+  } catch {
+    return false;
+  }
+};
+
 const createSourceFilter = (
-  source: LiveQuerySourceSpec
+  source: LiveQuerySourceSpec,
+  clearances: readonly SensitivityLabel[],
+  lattice: SensitivityLattice
 ): IvmOperator<SourceRow, SourceRow> => {
   if (source.kind === 'docs') {
     const { where } = source;
 
-    return createIvmFilter((row) =>
-      where === undefined ? true : evaluateShapeFilter(row as DocSummary, where)
-    );
+    return createIvmFilter((row) => {
+      if (!rowMatchesClearances(row, clearances, lattice)) return false;
+
+      return where === undefined
+        ? true
+        : evaluateShapeFilter(row as DocSummary, where);
+    });
   }
 
   const { docId, recordSet, where } = source;
@@ -89,6 +117,7 @@ const createSourceFilter = (
 
     if (rec.recordSet !== recordSet) return false;
     if (docId !== undefined && rec.docId !== docId) return false;
+    if (!rowMatchesClearances(rec, clearances, lattice)) return false;
 
     return where === undefined ? true : evaluateRecordFilter(rec, where);
   });
@@ -166,7 +195,23 @@ export const compileLiveQueryPipeline = (
 ): CompiledLiveQueryPipeline => {
   const hasJoins = plan.joins.length > 0;
   const baseSourceKey = encodeSourceKey(normalizeSourceKeyRef(plan.from));
-  const baseFilter = createSourceFilter(plan.from);
+  const { clearances, sensitivityLattice } = plan;
+  const baseFilter = createSourceFilter(
+    plan.from,
+    clearances,
+    sensitivityLattice
+  );
+
+  const joinOptionalLabels = (
+    a: SensitivityLabel | undefined,
+    b: SensitivityLabel | undefined
+  ): SensitivityLabel | undefined => {
+    if (!a && !b) return undefined;
+    if (!a) return b;
+    if (!b) return a;
+
+    return sensitivityLattice.join(a, b);
+  };
 
   const aliasKinds = new Map<string, 'docs' | 'records'>();
 
@@ -190,18 +235,31 @@ export const compileLiveQueryPipeline = (
 
   for (const join of plan.joins) {
     const rightSourceKey = encodeSourceKey(normalizeSourceKeyRef(join.right));
-    const rightFilter = createSourceFilter(join.right);
+    const rightFilter = createSourceFilter(
+      join.right,
+      clearances,
+      sensitivityLattice
+    );
     const joinOp = createIvmHashJoin<JoinedQueryRow, SourceRow, JoinedQueryRow>(
       {
-        combine: (left, right, outputKey) =>
-          Object.freeze({
+        combine: (left, right, outputKey) => {
+          const combinedSensitivity = joinOptionalLabels(
+            left.sensitivity,
+            right?.sensitivity
+          );
+
+          return Object.freeze({
             base: left.base,
             joined: Object.freeze({
               ...left.joined,
               [join.as]: right,
             }),
             key: outputKey,
-          }),
+            ...(combinedSensitivity
+              ? { sensitivity: combinedSensitivity }
+              : {}),
+          });
+        },
         counter,
         kind: join.kind ?? 'inner',
         leftKey: (leftRow) => {
@@ -284,8 +342,12 @@ export const compileLiveQueryPipeline = (
           values[outKey] = found.present ? found.value : null;
         }
 
+        const rowSens = (row as Readonly<{ sensitivity?: SensitivityLabel }>)
+          .sensitivity;
+
         return Object.freeze({
           key,
+          ...(rowSens ? { sensitivity: rowSens } : {}),
           values: Object.freeze(values),
         });
       })
@@ -341,6 +403,9 @@ export const compileLiveQueryPipeline = (
             base: change.row,
             joined: Object.freeze({}),
             key: change.key,
+            ...(change.row.sensitivity
+              ? { sensitivity: change.row.sensitivity }
+              : {}),
           }),
           weight: change.weight,
         })
@@ -640,6 +705,11 @@ export const compileLiveQueryPipeline = (
         return found.present ? found.value : undefined;
       }),
       groupingMasks: aggSpec.groupingMasks,
+      sensitivity: {
+        lattice: sensitivityLattice,
+        readLabel: (row) =>
+          (row as Readonly<{ sensitivity?: SensitivityLabel }>).sensitivity,
+      },
     });
 
     sortOp = createIvmSortTopK<RecordAggregateGroup>({

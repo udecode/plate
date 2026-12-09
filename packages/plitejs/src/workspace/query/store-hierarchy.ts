@@ -54,6 +54,11 @@ const buildParentTextExpr = (
 export const compileHierarchyQuery = (
   spec: DocHierarchySpec,
   options: Readonly<{
+    extraAnchorWhere?: Readonly<{
+      params: readonly SqliteValue[];
+      sql: string;
+    }>;
+    extraStepWhere?: Readonly<{ params: readonly SqliteValue[]; sql: string }>;
     generatedColumns: readonly NormalizedGeneratedColumn[];
     tablePrefix: string;
   }>
@@ -139,7 +144,7 @@ export const compileHierarchyQuery = (
     matchingGc
   );
 
-  const anchorWhere =
+  const baseAnchorWhere =
     spec.where !== undefined
       ? compileShapeFilterToSql(spec.where, {
           alias: 'd',
@@ -147,7 +152,7 @@ export const compileHierarchyQuery = (
           tablePrefix: p,
         })
       : null;
-  const stepWhere =
+  const baseStepWhere =
     spec.where !== undefined
       ? compileShapeFilterToSql(spec.where, {
           alias: 'n',
@@ -155,6 +160,23 @@ export const compileHierarchyQuery = (
           tablePrefix: p,
         })
       : null;
+
+  const combineWhere = (
+    a: Readonly<{ params: readonly SqliteValue[]; sql: string }> | null,
+    b: Readonly<{ params: readonly SqliteValue[]; sql: string }> | undefined
+  ): Readonly<{ params: readonly SqliteValue[]; sql: string }> | null => {
+    if (a && b) {
+      return {
+        params: [...a.params, ...b.params],
+        sql: `(${a.sql}) AND (${b.sql})`,
+      };
+    }
+
+    return a ?? b ?? null;
+  };
+
+  const anchorWhere = combineWhere(baseAnchorWhere, options.extraAnchorWhere);
+  const stepWhere = combineWhere(baseStepWhere, options.extraStepWhere);
 
   const includeSelf = spec.includeSelf === true;
   const depthFilter = includeSelf ? '' : ' WHERE h.depth > 0';

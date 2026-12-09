@@ -15,6 +15,7 @@ export { createBlobStore } from './store';
 export {
   BLOB_INLINE_THRESHOLD_BYTES,
   type BlobByteRange,
+  type BlobCryptoShredOptions,
   type BlobE2eeConfig,
   type BlobGcOptions,
   type BlobGcReport,

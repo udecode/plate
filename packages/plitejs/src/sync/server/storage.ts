@@ -1,6 +1,16 @@
 import type { DocumentChangeJson } from '../../core/change/document-change';
 import type { JsonEditorValue } from '../../core/change/tokens';
 import type { EditorSchemaIdentity } from '../../interfaces/schema';
+import type { DidKey } from '../wire/did-key';
+import {
+  type ComplianceLedgerEntry,
+  complianceEntryTimestamp,
+  materializeHoldStates,
+} from '../wire/ediscovery';
+import {
+  evaluateActiveLegalHolds,
+  validateHoldTransition,
+} from '../wire/legal-hold-eval';
 import {
   doLeaseReservationsConflict,
   reservationConflictsWithBlocks,
@@ -26,6 +36,14 @@ import type {
 } from './outbox-types';
 
 export * from './outbox-types';
+
+export {
+  complianceEntryTimestamp,
+  evaluateActiveLegalHolds,
+  materializeHoldStates,
+  validateHoldTransition,
+  type ComplianceLedgerEntry,
+};
 
 export {
   readLeaseReservation,
@@ -442,6 +460,7 @@ export type ExpectedReservationCheck = Readonly<{
 /** Outcome of an atomic `SyncStorage.settle` transaction. */
 export type SyncSettleResult =
   | Readonly<{
+      compactionSkipped?: 'legal-hold';
       floor: number;
       ok: true;
       outbox: readonly OutboxIntent[];
@@ -466,7 +485,17 @@ export type SyncSettleResult =
 /** Outcome of an atomic `SyncStorage.updateSchema` or `SyncStorage.reset` transaction. */
 export type SyncRoomUpdateResult =
   | Readonly<{ ok: true; room: StoredRoom }>
+  | Readonly<{
+      blockingHoldIds: readonly string[];
+      ok: false;
+      reason: 'legal-hold';
+    }>
   | SyncStorageConflict;
+
+/** Result of atomically appending a compliance ledger entry in `SyncStorage`. */
+export type SyncComplianceAppendResult =
+  | Readonly<{ entry: ComplianceLedgerEntry; ok: true; sequence: number }>
+  | Readonly<{ message: string; ok: false; reason: 'worm-violation' }>;
 
 /** Recorded in-place schema transition boundary kept while `version >= floor`. */
 export type SyncSchemaBoundary = Readonly<{
@@ -593,6 +622,12 @@ export type SyncStorage = Readonly<{
     room: string,
     options: SyncOutboxAckOptions
   ) => Promise<SyncOutboxAckResult>;
+  /** Atomically validates and appends a WORM legal hold or erasure entry to `room`'s compliance ledger. */
+  appendComplianceEntry?: (
+    room: string,
+    input: ComplianceLedgerEntry,
+    options?: Readonly<{ trustRoots?: readonly DidKey[] }>
+  ) => Promise<SyncComplianceAppendResult>;
   /** The newest checkpoint at or below `version`. */
   checkpoint: (room: string, version: number) => Promise<Checkpoint | null>;
   /**
@@ -648,6 +683,10 @@ export type SyncStorage = Readonly<{
     room: string,
     now?: number
   ) => Promise<readonly SyncActorLease[]>;
+  /** Lists persisted WORM compliance ledger entries for `room` in sequence order. */
+  listComplianceEntries?: (
+    room: string
+  ) => Promise<readonly ComplianceLedgerEntry[]>;
   /** Lists outbox intents for `room` (never exposing live claim tokens) without creating a room. */
   listOutbox: (
     room: string,

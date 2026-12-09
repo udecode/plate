@@ -57,6 +57,12 @@ const DOMAIN_EPOCH_SIG = 'local-sync-e2ee-v2:epoch-sig\u0000';
 const DOMAIN_ENVELOPE_KEY = 'local-sync-e2ee-v1:envelope-key';
 const DOMAIN_ENVELOPE_AAD = 'local-sync-e2ee-v1:envelope-aad';
 const DOMAIN_ENVELOPE_SIG = 'local-sync-e2ee-v1:envelope-sig\u0000';
+const DOMAIN_ENVELOPE_V2_KEY = 'local-sync-e2ee-v2:envelope-key';
+const DOMAIN_ENVELOPE_V2_AAD = 'local-sync-e2ee-v2:envelope-aad';
+const DOMAIN_ENVELOPE_V2_SIG = 'local-sync-e2ee-v2:envelope-sig\u0000';
+const DOMAIN_DEK_SLOT_KEY = 'local-sync-e2ee-v2:dek-slot-key';
+const DOMAIN_DEK_SLOT_AAD = 'local-sync-e2ee-v2:dek-slot-aad';
+const DOMAIN_DEK_SLOT_SIG = 'local-sync-e2ee-v2:dek-slot-sig\u0000';
 const DOMAIN_SUBKEY = 'local-sync-e2ee-v1:subkey\u0000';
 
 /** Runtime type guard for branded content-addressed `KeyEpochId`. */
@@ -254,6 +260,7 @@ export type VerifyKeyEpochGraphResult =
 
 /** Typed unreadable reasons for E2EE envelope processing. */
 export type UnreadableEnvelopeReason =
+  | 'crypto-shredded'
   | 'invalid-ciphertext'
   | 'invalid-signature'
   | 'key-pending'
@@ -2014,8 +2021,11 @@ export type EnvelopeKind =
 /**
  * Pure-TS WebCrypto authenticated envelope (`HKDF-SHA-256` per-envelope key +
  * `AES-256-GCM` + domain-separated `Ed25519` Encrypt-then-Sign).
+ * Version 1 derives directly from `epochKey`; version 2 derives from a shreddable
+ * per-`(epochId, retentionBucket, dekId)` DEK so cryptographic erasure destroys only
+ * the DEK slot while keeping the epoch graph and history hashes intact.
  */
-export type EncryptedEnvelope = Readonly<{
+export type EncryptedEnvelopeV1 = Readonly<{
   algorithm: 'aes-256-gcm+hkdf+ed25519';
   ciphertext: string;
   docId: string;
@@ -2028,6 +2038,83 @@ export type EncryptedEnvelope = Readonly<{
   version: 1;
   writerDeviceId: string;
 }>;
+
+export type EncryptedEnvelopeV2 = Readonly<{
+  algorithm: 'aes-256-gcm+hkdf+ed25519';
+  ciphertext: string;
+  dekId: string;
+  docId: string;
+  epochId: KeyEpochId;
+  iv: string;
+  kind: EnvelopeKind;
+  retentionBucket: string;
+  salt: string;
+  sig: string;
+  spaceId: string;
+  version: 2;
+  writerDeviceId: string;
+}>;
+
+export type EncryptedEnvelope = EncryptedEnvelopeV1 | EncryptedEnvelopeV2;
+
+/** In-memory shreddable retention DEK bound to one `(epochId, retentionBucket, dekId)`. */
+export type ShreddableRetentionDek = Readonly<{
+  dekId: string;
+  dekKey: CryptoKey;
+  rawKeyDigest: string;
+  retentionBucket: string;
+}>;
+
+/** Persisted epoch-wrapped write-once DEK slot for NIST SP 800-88 Rev. 2 cryptographic erasure. */
+export type ShreddableDekSlot = Readonly<{
+  algorithm: 'aes-256-gcm+hkdf+ed25519';
+  dekId: string;
+  docId: string;
+  epochId: KeyEpochId;
+  iv: string;
+  retentionBucket: string;
+  salt: string;
+  sig: string;
+  spaceId: string;
+  version: 1;
+  wrappedKey: string;
+  writerDeviceId: string;
+}>;
+
+/** Resolver callback supplied to `decryptEnvelope` for v2 shreddable-DEK envelopes. */
+export type ResolveEnvelopeDek = (
+  ref: Readonly<{
+    dekId: string;
+    epochId: KeyEpochId;
+    epochKey: CryptoKey;
+    retentionBucket: string;
+  }>
+) => Promise<CryptoKey | 'shredded' | null> | CryptoKey | 'shredded' | null;
+
+const VALID_DEK_OR_BUCKET_PATTERN = /^[A-Za-z0-9._:@-]{1,128}$/;
+
+export const isValidRetentionBucket = (value: unknown): value is string =>
+  typeof value === 'string' && VALID_DEK_OR_BUCKET_PATTERN.test(value);
+
+export const isValidDekId = (value: unknown): value is string =>
+  typeof value === 'string' && VALID_DEK_OR_BUCKET_PATTERN.test(value);
+
+export const isShreddableDekSlot = (
+  value: unknown
+): value is ShreddableDekSlot =>
+  isPlainObject(value) &&
+  value.version === 1 &&
+  value.algorithm === 'aes-256-gcm+hkdf+ed25519' &&
+  isValidDekId(value.dekId) &&
+  isNonEmptyString(value.docId) &&
+  isValidKeyEpochId(value.epochId) &&
+  isNonEmptyString(value.iv) &&
+  isValidRetentionBucket(value.retentionBucket) &&
+  isNonEmptyString(value.salt) &&
+  isNonEmptyString(value.sig) &&
+  isNonEmptyString(value.spaceId) &&
+  isNonEmptyString(value.wrappedKey) &&
+  isNonEmptyString(value.writerDeviceId);
 
 /** Diagnostics entry surfaced whenever an encrypted envelope cannot be opened. */
 export type UnreadableEnvelope = Readonly<{
@@ -2054,6 +2141,26 @@ const envelopeKeyInfo = (
     kind,
   ]);
 
+const envelopeV2KeyInfo = (
+  spaceId: string,
+  docId: string,
+  epochId: KeyEpochId,
+  retentionBucket: string,
+  dekId: string,
+  writerDeviceId: string,
+  kind: EnvelopeKind
+): Uint8Array<ArrayBuffer> =>
+  encodeInjectiveFields([
+    DOMAIN_ENVELOPE_V2_KEY,
+    spaceId,
+    docId,
+    epochId,
+    retentionBucket,
+    dekId,
+    writerDeviceId,
+    kind,
+  ]);
+
 const envelopeAadBytes = (
   spaceId: string,
   docId: string,
@@ -2074,10 +2181,55 @@ const envelopeAadBytes = (
     salt,
   ]);
 
-const envelopeSignatureBytes = (
-  envelope: Omit<EncryptedEnvelope, 'sig'>
+const envelopeV2AadBytes = (
+  spaceId: string,
+  docId: string,
+  epochId: KeyEpochId,
+  retentionBucket: string,
+  dekId: string,
+  kind: EnvelopeKind,
+  writerDeviceId: string,
+  salt: string
 ): Uint8Array<ArrayBuffer> =>
-  toCryptoBytes(
+  encodeInjectiveFields([
+    DOMAIN_ENVELOPE_V2_AAD,
+    '2',
+    'aes-256-gcm+hkdf+ed25519',
+    spaceId,
+    docId,
+    epochId,
+    retentionBucket,
+    dekId,
+    kind,
+    writerDeviceId,
+    salt,
+  ]);
+
+const envelopeSignatureBytes = (
+  envelope: Omit<EncryptedEnvelopeV1, 'sig'> | Omit<EncryptedEnvelopeV2, 'sig'>
+): Uint8Array<ArrayBuffer> => {
+  if (envelope.version === 2) {
+    return toCryptoBytes(
+      UTF8_ENCODER.encode(
+        `${DOMAIN_ENVELOPE_V2_SIG}${canonicalJsonString({
+          algorithm: envelope.algorithm,
+          ciphertext: envelope.ciphertext,
+          dekId: envelope.dekId,
+          docId: envelope.docId,
+          epochId: envelope.epochId,
+          iv: envelope.iv,
+          kind: envelope.kind,
+          retentionBucket: envelope.retentionBucket,
+          salt: envelope.salt,
+          spaceId: envelope.spaceId,
+          version: envelope.version,
+          writerDeviceId: envelope.writerDeviceId,
+        })}`
+      )
+    );
+  }
+
+  return toCryptoBytes(
     UTF8_ENCODER.encode(
       `${DOMAIN_ENVELOPE_SIG}${canonicalJsonString({
         algorithm: envelope.algorithm,
@@ -2093,6 +2245,408 @@ const envelopeSignatureBytes = (
       })}`
     )
   );
+};
+
+const dekSlotKeyInfo = (
+  spaceId: string,
+  docId: string,
+  epochId: KeyEpochId,
+  retentionBucket: string,
+  dekId: string,
+  writerDeviceId: string
+): Uint8Array<ArrayBuffer> =>
+  encodeInjectiveFields([
+    DOMAIN_DEK_SLOT_KEY,
+    spaceId,
+    docId,
+    epochId,
+    retentionBucket,
+    dekId,
+    writerDeviceId,
+  ]);
+
+const dekSlotAadBytes = (
+  spaceId: string,
+  docId: string,
+  epochId: KeyEpochId,
+  retentionBucket: string,
+  dekId: string,
+  writerDeviceId: string,
+  salt: string
+): Uint8Array<ArrayBuffer> =>
+  encodeInjectiveFields([
+    DOMAIN_DEK_SLOT_AAD,
+    '1',
+    'aes-256-gcm+hkdf+ed25519',
+    spaceId,
+    docId,
+    epochId,
+    retentionBucket,
+    dekId,
+    writerDeviceId,
+    salt,
+  ]);
+
+const dekSlotSignatureBytes = (
+  slot: Omit<ShreddableDekSlot, 'sig'>
+): Uint8Array<ArrayBuffer> =>
+  toCryptoBytes(
+    UTF8_ENCODER.encode(
+      `${DOMAIN_DEK_SLOT_SIG}${canonicalJsonString({
+        algorithm: slot.algorithm,
+        dekId: slot.dekId,
+        docId: slot.docId,
+        epochId: slot.epochId,
+        iv: slot.iv,
+        retentionBucket: slot.retentionBucket,
+        salt: slot.salt,
+        spaceId: slot.spaceId,
+        version: slot.version,
+        wrappedKey: slot.wrappedKey,
+        writerDeviceId: slot.writerDeviceId,
+      })}`
+    )
+  );
+
+/**
+ * Generates a fresh 256-bit shreddable retention DEK and wraps it under `epochKey` into an
+ * authenticated write-once `ShreddableDekSlot` bound to `(spaceId, docId, epochId, retentionBucket, dekId)`.
+ */
+export const createShreddableDekSlot = async (
+  options: Readonly<{
+    dekId?: string;
+    docId: string;
+    epochKey: CryptoKey;
+    epochRecord: KeyEpochRecord;
+    identity: DeviceIdentity;
+    members?: readonly E2eeEpochMember[];
+    retentionBucket?: string;
+    spaceId: string;
+  }>
+): Promise<
+  Readonly<{ dek: ShreddableRetentionDek; slot: ShreddableDekSlot }>
+> => {
+  const { docId, epochKey, epochRecord, identity, spaceId } = options;
+  const retentionBucket = options.retentionBucket ?? 'default';
+
+  if (!isValidRetentionBucket(retentionBucket)) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      `Invalid retentionBucket "${String(retentionBucket)}".`
+    );
+  }
+  if (epochRecord.spaceId !== spaceId || epochRecord.docId !== docId) {
+    throw new LocalSyncError(
+      'invalid-epoch-chain',
+      'epochRecord does not match DEK slot (spaceId, docId).'
+    );
+  }
+
+  let writerRole: E2eeMemberRole | null = null;
+
+  if (options.members) {
+    writerRole =
+      options.members.find((m) => m.deviceId === identity.deviceId)?.role ??
+      null;
+  } else {
+    const cached = epochKeyRoleCache.get(epochKey);
+
+    if (
+      cached &&
+      cached.deviceId === identity.deviceId &&
+      cached.epochId === epochRecord.epochId
+    ) {
+      writerRole = cached.role;
+    } else if (epochRecord.depth === 0) {
+      for (const op of epochRecord.ops) {
+        if (op.kind === 'add' && op.member.deviceId === identity.deviceId) {
+          writerRole = op.member.role;
+          break;
+        }
+      }
+    }
+  }
+  if (writerRole !== null && writerRole !== 'admin' && writerRole !== 'edit') {
+    throw new LocalSyncError(
+      'unauthorized',
+      `Device "${identity.deviceId}" lacks write role in epoch ${epochRecord.epochId}.`
+    );
+  }
+
+  const randomSuffix = new Uint8Array(12);
+  const rawDekBytes = new Uint8Array(32);
+  const saltBytes = new Uint8Array(16);
+  const ivBytes = new Uint8Array(12);
+
+  crypto.getRandomValues(randomSuffix);
+  crypto.getRandomValues(rawDekBytes);
+  crypto.getRandomValues(saltBytes);
+  crypto.getRandomValues(ivBytes);
+
+  const dekId = options.dekId ?? `dek-${toBase64Url(randomSuffix)}`;
+
+  if (!isValidDekId(dekId)) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      `Invalid dekId "${String(dekId)}".`
+    );
+  }
+
+  const subtle = getSubtle();
+  const [rawKeyDigest, dekKey] = await Promise.all([
+    sha256HexBytes(rawDekBytes),
+    subtle.importKey('raw', toCryptoBytes(rawDekBytes), 'HKDF', false, [
+      'deriveKey',
+      'deriveBits',
+    ]),
+  ]);
+
+  const salt = toBase64Url(saltBytes);
+  const iv = toBase64Url(ivBytes);
+  const info = dekSlotKeyInfo(
+    spaceId,
+    docId,
+    epochRecord.epochId,
+    retentionBucket,
+    dekId,
+    identity.deviceId
+  );
+  const aad = dekSlotAadBytes(
+    spaceId,
+    docId,
+    epochRecord.epochId,
+    retentionBucket,
+    dekId,
+    identity.deviceId,
+    salt
+  );
+  const wrapKey = await subtle.deriveKey(
+    {
+      hash: 'SHA-256',
+      info,
+      name: 'HKDF',
+      salt: toCryptoBytes(saltBytes),
+    },
+    epochKey,
+    { length: 256, name: 'AES-GCM' },
+    false,
+    ['encrypt']
+  );
+  const wrappedRaw = new Uint8Array(
+    await subtle.encrypt(
+      { additionalData: aad, iv: toCryptoBytes(ivBytes), name: 'AES-GCM' },
+      wrapKey,
+      toCryptoBytes(rawDekBytes)
+    )
+  );
+  rawDekBytes.fill(0);
+
+  const unsigned: Omit<ShreddableDekSlot, 'sig'> = {
+    algorithm: 'aes-256-gcm+hkdf+ed25519',
+    dekId,
+    docId,
+    epochId: epochRecord.epochId,
+    iv,
+    retentionBucket,
+    salt,
+    spaceId,
+    version: 1,
+    wrappedKey: toBase64Url(wrappedRaw),
+    writerDeviceId: identity.deviceId,
+  };
+  const sigRaw = new Uint8Array(
+    await subtle.sign(
+      'Ed25519',
+      identity.signingKeyPair.privateKey,
+      dekSlotSignatureBytes(unsigned)
+    )
+  );
+
+  return Object.freeze({
+    dek: Object.freeze({
+      dekId,
+      dekKey,
+      rawKeyDigest,
+      retentionBucket,
+    }),
+    slot: Object.freeze({
+      ...unsigned,
+      sig: toBase64Url(sigRaw),
+    }),
+  });
+};
+
+/** Verifies Ed25519 signature and writer write-role on a `ShreddableDekSlot` without unwrapping it. */
+export const verifyShreddableDekSlotSignature = async (
+  slot: ShreddableDekSlot,
+  epochRecord: KeyEpochRecord,
+  membersOrGraph?: readonly E2eeEpochMember[] | VerifiedKeyEpochGraph
+): Promise<
+  | Readonly<{ ok: true; role: 'admin' | 'edit' }>
+  | Readonly<{
+      ok: false;
+      reason: 'invalid-signature' | 'unauthorized' | 'unsupported-version';
+    }>
+> => {
+  if (!isShreddableDekSlot(slot)) {
+    return Object.freeze({ ok: false, reason: 'unsupported-version' });
+  }
+  if (
+    slot.spaceId !== epochRecord.spaceId ||
+    slot.docId !== epochRecord.docId ||
+    slot.epochId !== epochRecord.epochId
+  ) {
+    return Object.freeze({ ok: false, reason: 'invalid-signature' });
+  }
+  const members = resolveEpochMembersForSignature(epochRecord, membersOrGraph);
+
+  if (!members) {
+    return Object.freeze({ ok: false, reason: 'unauthorized' });
+  }
+  const member = members.find((m) => m.deviceId === slot.writerDeviceId);
+
+  if (!member || (member.role !== 'admin' && member.role !== 'edit')) {
+    return Object.freeze({ ok: false, reason: 'unauthorized' });
+  }
+  const saltBytes = fromBase64Url(slot.salt);
+  const ivBytes = fromBase64Url(slot.iv);
+  const wrappedBytes = fromBase64Url(slot.wrappedKey);
+
+  if (
+    !saltBytes ||
+    saltBytes.byteLength !== 16 ||
+    !ivBytes ||
+    ivBytes.byteLength !== 12 ||
+    !wrappedBytes ||
+    wrappedBytes.byteLength < 16
+  ) {
+    return Object.freeze({ ok: false, reason: 'invalid-signature' });
+  }
+  const { sig, ...unsigned } = slot;
+  const valid = await verifyEd25519(
+    member.signingPublicKey,
+    sig,
+    dekSlotSignatureBytes(unsigned)
+  );
+
+  if (!valid) {
+    return Object.freeze({ ok: false, reason: 'invalid-signature' });
+  }
+
+  return Object.freeze({ ok: true, role: member.role });
+};
+
+/** Unwraps an authenticated `ShreddableDekSlot` using `epochKey`. */
+export const unwrapShreddableDekSlot = async (
+  options: Readonly<{
+    epochKey: CryptoKey;
+    epochRecord: KeyEpochRecord;
+    expectedDocId: string;
+    expectedSpaceId: string;
+    membersOrGraph?: readonly E2eeEpochMember[] | VerifiedKeyEpochGraph;
+    slot: ShreddableDekSlot;
+  }>
+): Promise<
+  | Readonly<{ dek: ShreddableRetentionDek; ok: true }>
+  | Readonly<{ ok: false; reason: UnreadableEnvelopeReason }>
+> => {
+  const {
+    epochKey,
+    epochRecord,
+    expectedDocId,
+    expectedSpaceId,
+    membersOrGraph,
+    slot,
+  } = options;
+
+  if (slot.spaceId !== expectedSpaceId || slot.docId !== expectedDocId) {
+    return Object.freeze({ ok: false, reason: 'invalid-signature' });
+  }
+  const sigCheck = await verifyShreddableDekSlotSignature(
+    slot,
+    epochRecord,
+    membersOrGraph
+  );
+
+  if (!sigCheck.ok) return sigCheck;
+
+  const saltBytes = fromBase64Url(slot.salt);
+  const ivBytes = fromBase64Url(slot.iv);
+  const wrappedBytes = fromBase64Url(slot.wrappedKey);
+
+  if (!saltBytes || !ivBytes || !wrappedBytes) {
+    return Object.freeze({ ok: false, reason: 'invalid-ciphertext' });
+  }
+
+  try {
+    const subtle = getSubtle();
+    const wrapKey = await subtle.deriveKey(
+      {
+        hash: 'SHA-256',
+        info: dekSlotKeyInfo(
+          slot.spaceId,
+          slot.docId,
+          slot.epochId,
+          slot.retentionBucket,
+          slot.dekId,
+          slot.writerDeviceId
+        ),
+        name: 'HKDF',
+        salt: toCryptoBytes(saltBytes),
+      },
+      epochKey,
+      { length: 256, name: 'AES-GCM' },
+      false,
+      ['decrypt']
+    );
+    const rawDekBytes = new Uint8Array(
+      await subtle.decrypt(
+        {
+          additionalData: dekSlotAadBytes(
+            slot.spaceId,
+            slot.docId,
+            slot.epochId,
+            slot.retentionBucket,
+            slot.dekId,
+            slot.writerDeviceId,
+            slot.salt
+          ),
+          iv: toCryptoBytes(ivBytes),
+          name: 'AES-GCM',
+        },
+        wrapKey,
+        toCryptoBytes(wrappedBytes)
+      )
+    );
+
+    if (rawDekBytes.byteLength !== 32) {
+      rawDekBytes.fill(0);
+
+      return Object.freeze({ ok: false, reason: 'invalid-ciphertext' });
+    }
+    const rawKeyDigest = await sha256HexBytes(rawDekBytes);
+    const dekKey = await subtle.importKey(
+      'raw',
+      toCryptoBytes(rawDekBytes),
+      'HKDF',
+      false,
+      ['deriveKey', 'deriveBits']
+    );
+    rawDekBytes.fill(0);
+
+    return Object.freeze({
+      dek: Object.freeze({
+        dekId: slot.dekId,
+        dekKey,
+        rawKeyDigest,
+        retentionBucket: slot.retentionBucket,
+      }),
+      ok: true,
+    });
+  } catch {
+    return Object.freeze({ ok: false, reason: 'invalid-ciphertext' });
+  }
+};
 
 /** Computes deterministic content-addressed hex SHA-256 ID for an `EncryptedEnvelope`. */
 export const envelopeIdOf = (envelope: EncryptedEnvelope): Promise<string> =>
@@ -2104,6 +2658,12 @@ export const envelopeIdOf = (envelope: EncryptedEnvelope): Promise<string> =>
  */
 export const encryptEnvelope = async (
   options: Readonly<{
+    /** Optional shreddable retention DEK; when supplied emits a `version: 2` envelope. */
+    dek?: Readonly<{
+      dekId: string;
+      dekKey: CryptoKey;
+      retentionBucket: string;
+    }>;
     docId: string;
     epochKey: CryptoKey;
     epochRecord: KeyEpochRecord;
@@ -2114,13 +2674,30 @@ export const encryptEnvelope = async (
     spaceId: string;
   }>
 ): Promise<EncryptedEnvelope> => {
-  const { docId, epochKey, epochRecord, identity, kind, plaintext, spaceId } =
-    options;
+  const {
+    dek,
+    docId,
+    epochKey,
+    epochRecord,
+    identity,
+    kind,
+    plaintext,
+    spaceId,
+  } = options;
 
   if (epochRecord.spaceId !== spaceId || epochRecord.docId !== docId) {
     throw new LocalSyncError(
       'invalid-epoch-chain',
       'epochRecord does not match envelope (spaceId, docId).'
+    );
+  }
+  if (
+    dek &&
+    (!isValidDekId(dek.dekId) || !isValidRetentionBucket(dek.retentionBucket))
+  ) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      'Shreddable DEK requires valid dekId and retentionBucket.'
     );
   }
 
@@ -2166,21 +2743,42 @@ export const encryptEnvelope = async (
 
   const salt = toBase64Url(saltBytes);
   const iv = toBase64Url(ivBytes);
-  const info = envelopeKeyInfo(
-    spaceId,
-    docId,
-    epochRecord.epochId,
-    identity.deviceId,
-    kind
-  );
-  const aad = envelopeAadBytes(
-    spaceId,
-    docId,
-    epochRecord.epochId,
-    kind,
-    identity.deviceId,
-    salt
-  );
+  const info = dek
+    ? envelopeV2KeyInfo(
+        spaceId,
+        docId,
+        epochRecord.epochId,
+        dek.retentionBucket,
+        dek.dekId,
+        identity.deviceId,
+        kind
+      )
+    : envelopeKeyInfo(
+        spaceId,
+        docId,
+        epochRecord.epochId,
+        identity.deviceId,
+        kind
+      );
+  const aad = dek
+    ? envelopeV2AadBytes(
+        spaceId,
+        docId,
+        epochRecord.epochId,
+        dek.retentionBucket,
+        dek.dekId,
+        kind,
+        identity.deviceId,
+        salt
+      )
+    : envelopeAadBytes(
+        spaceId,
+        docId,
+        epochRecord.epochId,
+        kind,
+        identity.deviceId,
+        salt
+      );
   const perEnvelopeKey = await subtle.deriveKey(
     {
       hash: 'SHA-256',
@@ -2188,7 +2786,7 @@ export const encryptEnvelope = async (
       name: 'HKDF',
       salt: toCryptoBytes(saltBytes),
     },
-    epochKey,
+    dek ? dek.dekKey : epochKey,
     { length: 256, name: 'AES-GCM' },
     false,
     ['encrypt']
@@ -2200,18 +2798,35 @@ export const encryptEnvelope = async (
       toCryptoBytes(plaintext)
     )
   );
-  const unsigned: Omit<EncryptedEnvelope, 'sig'> = {
-    algorithm: 'aes-256-gcm+hkdf+ed25519',
-    ciphertext: toBase64Url(cipherRaw),
-    docId,
-    epochId: epochRecord.epochId,
-    iv,
-    kind,
-    salt,
-    spaceId,
-    version: 1,
-    writerDeviceId: identity.deviceId,
-  };
+  const unsigned:
+    | Omit<EncryptedEnvelopeV1, 'sig'>
+    | Omit<EncryptedEnvelopeV2, 'sig'> = dek
+    ? {
+        algorithm: 'aes-256-gcm+hkdf+ed25519',
+        ciphertext: toBase64Url(cipherRaw),
+        dekId: dek.dekId,
+        docId,
+        epochId: epochRecord.epochId,
+        iv,
+        kind,
+        retentionBucket: dek.retentionBucket,
+        salt,
+        spaceId,
+        version: 2,
+        writerDeviceId: identity.deviceId,
+      }
+    : {
+        algorithm: 'aes-256-gcm+hkdf+ed25519',
+        ciphertext: toBase64Url(cipherRaw),
+        docId,
+        epochId: epochRecord.epochId,
+        iv,
+        kind,
+        salt,
+        spaceId,
+        version: 1,
+        writerDeviceId: identity.deviceId,
+      };
   const sigRaw = new Uint8Array(
     await subtle.sign(
       'Ed25519',
@@ -2277,10 +2892,17 @@ export const verifyEnvelopeSignature = async (
 > => {
   if (
     !isPlainObject(envelope) ||
-    envelope.version !== 1 ||
+    (envelope.version !== 1 && envelope.version !== 2) ||
     envelope.algorithm !== 'aes-256-gcm+hkdf+ed25519'
   ) {
     return Object.freeze({ ok: false, reason: 'unsupported-version' });
+  }
+  if (
+    envelope.version === 2 &&
+    (!isValidDekId(envelope.dekId) ||
+      !isValidRetentionBucket(envelope.retentionBucket))
+  ) {
+    return Object.freeze({ ok: false, reason: 'invalid-signature' });
   }
   if (
     envelope.spaceId !== epochRecord.spaceId ||
@@ -2516,6 +3138,8 @@ export const decryptEnvelope = async (
     expectedDocId: string;
     expectedSpaceId: string;
     identity: DeviceIdentity;
+    /** Resolver for v2 shreddable-DEK envelopes. */
+    resolveDek?: ResolveEnvelopeDek;
     verifiedGraph?: VerifiedKeyEpochGraph;
   }>
 ): Promise<
@@ -2536,7 +3160,7 @@ export const decryptEnvelope = async (
 
   if (
     !isPlainObject(envelope) ||
-    envelope.version !== 1 ||
+    (envelope.version !== 1 && envelope.version !== 2) ||
     envelope.algorithm !== 'aes-256-gcm+hkdf+ed25519'
   ) {
     return Object.freeze({ ok: false, reason: 'unsupported-version' });
@@ -2619,21 +3243,78 @@ export const decryptEnvelope = async (
       reason: 'invalid-ciphertext',
     });
   }
-  const info = envelopeKeyInfo(
-    envelope.spaceId,
-    envelope.docId,
-    envelope.epochId,
-    envelope.writerDeviceId,
-    envelope.kind
-  );
-  const aad = envelopeAadBytes(
-    envelope.spaceId,
-    envelope.docId,
-    envelope.epochId,
-    envelope.kind,
-    envelope.writerDeviceId,
-    envelope.salt
-  );
+  let baseKey: CryptoKey = unwrapped.epochKey;
+
+  if (envelope.version === 2) {
+    if (!options.resolveDek) {
+      return Object.freeze({
+        audit: access.audit,
+        ok: false,
+        reason: 'key-unavailable',
+      });
+    }
+    const resolved = await options.resolveDek({
+      dekId: envelope.dekId,
+      epochId: envelope.epochId,
+      epochKey: unwrapped.epochKey,
+      retentionBucket: envelope.retentionBucket,
+    });
+
+    if (resolved === 'shredded') {
+      return Object.freeze({
+        audit: access.audit,
+        ok: false,
+        reason: 'crypto-shredded',
+      });
+    }
+    if (!resolved) {
+      return Object.freeze({
+        audit: access.audit,
+        ok: false,
+        reason: 'key-unavailable',
+      });
+    }
+    baseKey = resolved;
+  }
+
+  const info =
+    envelope.version === 2
+      ? envelopeV2KeyInfo(
+          envelope.spaceId,
+          envelope.docId,
+          envelope.epochId,
+          envelope.retentionBucket,
+          envelope.dekId,
+          envelope.writerDeviceId,
+          envelope.kind
+        )
+      : envelopeKeyInfo(
+          envelope.spaceId,
+          envelope.docId,
+          envelope.epochId,
+          envelope.writerDeviceId,
+          envelope.kind
+        );
+  const aad =
+    envelope.version === 2
+      ? envelopeV2AadBytes(
+          envelope.spaceId,
+          envelope.docId,
+          envelope.epochId,
+          envelope.retentionBucket,
+          envelope.dekId,
+          envelope.kind,
+          envelope.writerDeviceId,
+          envelope.salt
+        )
+      : envelopeAadBytes(
+          envelope.spaceId,
+          envelope.docId,
+          envelope.epochId,
+          envelope.kind,
+          envelope.writerDeviceId,
+          envelope.salt
+        );
 
   try {
     const perEnvelopeKey = await getSubtle().deriveKey(
@@ -2643,7 +3324,7 @@ export const decryptEnvelope = async (
         name: 'HKDF',
         salt: toCryptoBytes(saltBytes),
       },
-      unwrapped.epochKey,
+      baseKey,
       { length: 256, name: 'AES-GCM' },
       false,
       ['decrypt']

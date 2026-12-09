@@ -27,6 +27,19 @@ export {
   type VerifyCapabilityInvocationResult,
 } from '../wire/capability-invocation';
 export {
+  computeDestroyedKeyDigest,
+  type ErasureBasis,
+  type ErasureCertificate,
+  type ErasureMethod,
+  type ErasureReplicaScope,
+  type ErasureTarget,
+  issueErasureCertificate,
+  type IssueErasureCertificateOptions,
+  type ShreddedEntryHeader,
+  verifyErasureCertificate,
+  type VerifyErasureCertificateResult,
+} from '../wire/crypto-shred';
+export {
   type DeviceSigningIdentityLike,
   type DidKey,
   didKeyOf,
@@ -41,6 +54,22 @@ export {
   type SigningInput,
 } from '../wire/did-key';
 export {
+  buildComplianceLedger,
+  type ComplianceLedger,
+  type ComplianceLedgerEntry,
+  createEDiscoveryManifest,
+  type CreateEDiscoveryManifestOptions,
+  type EDiscoveryBlobEntry,
+  type EDiscoveryDocumentEntry,
+  type EDiscoveryManifest,
+  type SpoliationConflict,
+  verifyComplianceLedger,
+  type VerifyComplianceLedgerResult,
+  verifyEDiscoveryManifest,
+  type VerifyEDiscoveryManifestOptions,
+  type VerifyEDiscoveryManifestResult,
+} from '../wire/ediscovery';
+export {
   createHashChain,
   type CreateHashChainOptions,
   type HashChainBuilder,
@@ -51,6 +80,31 @@ export {
   verifyHashChain,
   type VerifyHashChainOptions,
 } from '../wire/hash-chain';
+export {
+  type ActiveLegalHoldRecord,
+  extendLegalHold,
+  type ExtendLegalHoldOptions,
+  type HoldLedgerRecord,
+  issueLegalHold,
+  type IssueLegalHoldOptions,
+  type LegalHoldEvaluation,
+  type LegalHoldExtensionRecord,
+  type LegalHoldMode,
+  type LegalHoldRecord,
+  type LegalHoldReleaseRecord,
+  type LegalHoldScope,
+  type LegalHoldTarget,
+  releaseLegalHold,
+  type ReleaseLegalHoldOptions,
+  verifyLegalHold,
+  verifyLegalHoldRelease,
+  type VerifyLegalHoldResult,
+} from '../wire/legal-hold';
+export {
+  evaluateActiveLegalHolds,
+  holdScopeCoversTarget,
+  type MaterializedHoldState,
+} from '../wire/legal-hold-eval';
 export {
   type MultiTabCoordinator,
   type MultiTabResourceHost,
@@ -113,6 +167,7 @@ export {
 export {
   ancestorEpochsOf,
   createGenesisKeyEpoch,
+  createShreddableDekSlot,
   decryptEnvelope,
   deriveEpochBits,
   deriveEpochSubkey,
@@ -124,6 +179,8 @@ export {
   encodeInjectiveFields,
   encryptEnvelope,
   type EncryptedEnvelope,
+  type EncryptedEnvelopeV1,
+  type EncryptedEnvelopeV2,
   type EnvelopeAuditMetadata,
   type EnvelopeKind,
   type EnvelopeLagStatus,
@@ -132,7 +189,10 @@ export {
   exportDeviceIdentity,
   generateDeviceIdentity,
   importDeviceIdentity,
+  isShreddableDekSlot,
+  isValidDekId,
   isValidKeyEpochId,
+  isValidRetentionBucket,
   type KeyEpochId,
   type KeyEpochRecord,
   type KeyEpochResult,
@@ -140,16 +200,21 @@ export {
   parseKeyEpochId,
   type RatchetTreePathEntry,
   type RatchetTreeUpdate,
+  type ResolveEnvelopeDek,
   rotateKeyEpoch,
   type SerializedDeviceIdentity,
+  type ShreddableDekSlot,
+  type ShreddableRetentionDek,
   type TreePathCiphertext,
   type UnreadableEnvelope,
   type UnreadableEnvelopeReason,
   unwrapEpochKey,
+  unwrapShreddableDekSlot,
   type VerifiedKeyEpochGraph,
   verifyEnvelopeSignature,
   verifyKeyEpochGraph,
   type VerifyKeyEpochGraphResult,
+  verifyShreddableDekSlotSignature,
 } from './crypto';
 export { LocalSyncError, type LocalSyncErrorCode } from './errors';
 export {
@@ -160,6 +225,8 @@ export {
   type CreateLocalOplogOptions,
   type LocalE2eeConfig,
   type LocalOplog,
+  type LocalOplogCryptoShredOptions,
+  type LocalOplogEDiscoveryOptions,
   type OplogBlameResult,
   type OplogCheckoutResult,
   type OplogCommitOptions,
@@ -187,6 +254,8 @@ export {
 } from './plugin';
 export {
   type BlindRelay,
+  type BlindRelayCryptoShredOptions,
+  type BlindRelayDekPublishResult,
   type BlindRelayEnvelopePage,
   type BlindRelayEpochResult,
   type BlindRelayEvent,

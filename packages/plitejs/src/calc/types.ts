@@ -162,12 +162,37 @@ export type CalcFlushResult = Readonly<{
   revision: number;
 }>;
 
+/**
+ * Structural join-semilattice contract accepted by `CalcGraphOptions.sensitivity`
+ * (satisfied directly by `SensitivityLattice` with zero package coupling).
+ */
+export type CalcSensitivityLatticeLike<TLabel = unknown> = Readonly<{
+  bottom: TLabel;
+  equals?: (left: TLabel, right: TLabel) => boolean;
+  join: (left: TLabel, right: TLabel) => TLabel;
+  normalize?: (label: TLabel) => TLabel;
+  top?: TLabel;
+}>;
+
+/** Sensitivity/taint propagation configuration on `createCalcGraph`. */
+export type CalcSensitivityOptions<TLabel = unknown> = Readonly<{
+  /** Cycle taint strategy (`'fail-closed'` default joins cycles with `lattice.top`; `'join-inputs'` joins SCC inputs). */
+  cyclePolicy?: 'fail-closed' | 'join-inputs';
+  /** Optional explicit declassification hook per node. */
+  declassify?: (
+    ref: CalcNodeRef
+  ) => Readonly<{ label: TLabel; sever?: boolean }> | undefined;
+  lattice: CalcSensitivityLatticeLike<TLabel>;
+}>;
+
 /** Configuration options for `createCalcGraph`. */
-export type CalcGraphOptions<TValue> = Readonly<{
+export type CalcGraphOptions<TValue, TLabel = unknown> = Readonly<{
   cycle?: CalcCyclePolicy<TValue>;
   equals?: (left: TValue, right: TValue) => boolean;
   /** Maximum node evaluations per flush before throwing `CalcBudgetExceededError` (default `1_000_000`). */
   maxWork?: number;
+  /** Optional monotonic sensitivity-label propagation across dynamic deps, ranges, field sets, and cycles. */
+  sensitivity?: CalcSensitivityOptions<TLabel>;
 }>;
 
 /** Thrown when a `CalcGraph.flush()` exceeds its configured `maxWork` DoS budget. */
@@ -191,7 +216,7 @@ export type CalcDependencyAnalysis = Readonly<{
 }>;
 
 /** Incremental range-compressed dependency graph engine. */
-export type CalcGraph<TValue> = Readonly<{
+export type CalcGraph<TValue, TLabel = unknown> = Readonly<{
   batch: <TResult>(fn: () => TResult) => TResult;
   clear: () => void;
   clearDoc: (docId: string) => void;
@@ -200,12 +225,18 @@ export type CalcGraph<TValue> = Readonly<{
   /** Flushes dirty state if needed so callers never read stale values. */
   get: (ref: CalcNodeRef) => TValue | undefined;
   getCycleInfo: (ref: CalcNodeRef) => CalcCycleInfo | null;
+  /** Direct recorded dependencies of a formula node (flushes dirty state if needed). */
+  getDependencies: (ref: CalcNodeRef) => readonly CalcNodeRef[];
+  /** Propagated sensitivity label for `ref` (returns `undefined` when `options.sensitivity` is unset). */
+  getSensitivity: (ref: CalcNodeRef) => TLabel | undefined;
   has: (ref: CalcNodeRef) => boolean;
   invalidate: (ref: CalcNodeRef) => void;
   removeNode: (ref: CalcNodeRef) => boolean;
   revision: () => number;
   setFormula: (ref: CalcNodeRef, spec: CalcFormulaSpec<TValue>) => void;
   setInput: (ref: CalcNodeRef, value: TValue) => void;
+  /** Attach or clear an input sensitivity label on `ref` (marks sensitivity dirty even when value is unchanged). */
+  setInputSensitivity: (ref: CalcNodeRef, label: TLabel | undefined) => void;
   subscribe: (listener: (result: CalcFlushResult) => void) => () => void;
 }>;
 

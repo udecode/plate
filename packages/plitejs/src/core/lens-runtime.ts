@@ -83,6 +83,7 @@ import {
 import { compareFractionalKeys } from './fractional-index';
 import {
   type InternalEditorLens,
+  type InternalLensSensitivity,
   type InternalLensStage,
   type InternalRecordSetLens,
   getInternalEditorLens,
@@ -141,6 +142,7 @@ import { EditorReadOnlyError } from './refusal';
 import type { CompiledEditorSchema } from './schema-compiler/types';
 import { pickNearestSurvivingIndex } from './selection-helpers';
 import { settleSelectionMode } from './selection-protocol';
+import { readExplicitSensitivityLabelFailClosed } from './sensitivity-document';
 import { snapshotIndexOf } from './snapshot-index';
 import { registerDocumentValueRoots } from './unique-directory';
 import { countCoreWork } from './work';
@@ -168,6 +170,7 @@ export type ResolvedRecordSetPolicy = Readonly<{
     }>
   >;
   stageScopeTags: ReadonlyArray<ReadonlySet<string> | undefined>;
+  stageSensitivities: readonly InternalLensSensitivity[];
 }>;
 
 /** Resolved block & subtree coordinate map for one visible root. */
@@ -1029,6 +1032,49 @@ export class LensSession {
       stageIndex: number;
     }> = [];
     const stageScopeTags: Array<ReadonlySet<string> | undefined> = [];
+    const stageSensitivities: InternalLensSensitivity[] = [];
+
+    const stageHidesFieldsBySensitivity = (
+      sens: InternalLensSensitivity | undefined
+    ): boolean => {
+      if (!sens || !compiledSet) return false;
+      const checkMap = (
+        map:
+          | ReadonlyMap<
+              string,
+              Readonly<{
+                acl?: Readonly<{
+                  sensitivity?: {
+                    compartments?: readonly string[];
+                    level: string;
+                  };
+                }>;
+              }>
+            >
+          | undefined
+      ): boolean => {
+        if (!map) return false;
+        for (const field of map.values()) {
+          if (
+            field.acl?.sensitivity &&
+            !sens.lattice.dominates(sens.clearance, field.acl.sensitivity)
+          ) {
+            return true;
+          }
+        }
+
+        return false;
+      };
+
+      if (checkMap(compiledSet.fields)) return true;
+      if (compiledSet.mixins) {
+        for (const mixinFields of compiledSet.mixins.values()) {
+          if (checkMap(mixinFields)) return true;
+        }
+      }
+
+      return false;
+    };
 
     const stageHidesFieldsByTags = (
       tags: ReadonlySet<string> | undefined
@@ -1067,6 +1113,9 @@ export class LensSession {
 
       stageScopeTags.push(stageTags);
       effectiveTags = intersectScopeTags(effectiveTags, stageTags);
+      if (stage.sensitivity) {
+        stageSensitivities.push(stage.sensitivity);
+      }
 
       if (stage.readOnly) {
         if (mode === 'write') mode = 'read-only';
@@ -1081,7 +1130,9 @@ export class LensSession {
         mode = 'deny';
       }
 
-      const stageHidesByTags = stageHidesFieldsByTags(stageTags);
+      const stageHidesByTags =
+        stageHidesFieldsByTags(stageTags) ||
+        stageHidesFieldsBySensitivity(stage.sensitivity);
 
       if (stageHidesByTags) hidesAnyField = true;
 
@@ -1147,23 +1198,41 @@ export class LensSession {
       mode = 'deny';
     }
 
-    // Remove fields denied by any stage's `scopeTags`.
+    // Remove fields denied by any stage's `scopeTags` or `sensitivity`.
     if (mode !== 'deny' && compiledSet) {
       const checkFieldMap = (
         map: ReadonlyMap<
           string,
-          Readonly<{ acl?: Readonly<{ scopeTags?: readonly string[] }> }>
+          Readonly<{
+            acl?: Readonly<{
+              scopeTags?: readonly string[];
+              sensitivity?: { compartments?: readonly string[]; level: string };
+            }>;
+          }>
         >
       ) => {
         for (const [key, field] of map) {
-          if (!field.acl?.scopeTags) continue;
-          const allowedInAll = stageScopeTags.every((tags) =>
-            matchesScopeTags(field.acl?.scopeTags, tags)
-          );
+          if (field.acl?.scopeTags) {
+            const allowedInAll = stageScopeTags.every((tags) =>
+              matchesScopeTags(field.acl?.scopeTags, tags)
+            );
 
-          if (!allowedInAll) {
-            hidesAnyField = true;
-            effectiveFields?.delete(key);
+            if (!allowedInAll) {
+              hidesAnyField = true;
+              effectiveFields?.delete(key);
+            }
+          }
+          const fieldSens = field.acl?.sensitivity;
+
+          if (fieldSens && stageSensitivities.length > 0) {
+            const sensAllowed = stageSensitivities.every((sens) =>
+              sens.lattice.dominates(sens.clearance, fieldSens)
+            );
+
+            if (!sensAllowed) {
+              hidesAnyField = true;
+              effectiveFields?.delete(key);
+            }
           }
         }
       };
@@ -1191,8 +1260,14 @@ export class LensSession {
       const tagAllowed = stageScopeTags.every((tags) =>
         matchesScopeTags(schemaField?.acl?.scopeTags, tags)
       );
+      const orderFieldSens = schemaField?.acl?.sensitivity;
+      const sensAllowed =
+        !orderFieldSens ||
+        stageSensitivities.every((sens) =>
+          sens.lattice.dominates(sens.clearance, orderFieldSens)
+        );
 
-      orderFieldVisible = inFields && tagAllowed;
+      orderFieldVisible = inFields && tagAllowed && sensAllowed;
     }
 
     return Object.freeze({
@@ -1205,6 +1280,7 @@ export class LensSession {
       scopeTags: effectiveTags,
       stageRules: Object.freeze(stageRules),
       stageScopeTags: Object.freeze(stageScopeTags),
+      stageSensitivities: Object.freeze(stageSensitivities),
     });
   }
 
@@ -1230,6 +1306,13 @@ export class LensSession {
     if (field?.acl?.scopeTags) {
       for (const tags of policy.stageScopeTags) {
         if (!matchesScopeTags(field.acl.scopeTags, tags)) {
+          return false;
+        }
+      }
+    }
+    if (field?.acl?.sensitivity) {
+      for (const sens of policy.stageSensitivities) {
+        if (!sens.lattice.dominates(sens.clearance, field.acl.sensitivity)) {
           return false;
         }
       }
@@ -1281,6 +1364,16 @@ export class LensSession {
     ) {
       return false;
     }
+    if (
+      field?.acl?.sensitivity &&
+      stage.sensitivity &&
+      !stage.sensitivity.lattice.dominates(
+        stage.sensitivity.clearance,
+        field.acl.sensitivity
+      )
+    ) {
+      return false;
+    }
 
     return true;
   }
@@ -1308,7 +1401,11 @@ export class LensSession {
     policy: ResolvedRecordSetPolicy,
     schema: CompiledEditorSchema | null | undefined
   ): Readonly<Record<string, EditorJsonValue>> {
-    if (policy.fields === undefined && policy.scopeTags === undefined) {
+    if (
+      policy.fields === undefined &&
+      policy.scopeTags === undefined &&
+      policy.stageSensitivities.length === 0
+    ) {
       return record;
     }
 
@@ -1385,8 +1482,15 @@ export class LensSession {
 
       const ids = getRecordIds(inputStore, setName);
 
-      // Fast path: no row filter, no field filter, no tag filter -> reuse persistent set version O(1).
-      if (!rule?.where && !rule?.fields && stageTags === undefined) {
+      const stageSens = stage.sensitivity;
+
+      // Fast path: no row filter, no field filter, no tag filter, no sensitivity filter -> reuse persistent set version O(1).
+      if (
+        !rule?.where &&
+        !rule?.fields &&
+        stageTags === undefined &&
+        stageSens === undefined
+      ) {
         nextStore[setName] = version;
         continue;
       }
@@ -1399,18 +1503,39 @@ export class LensSession {
           | undefined;
 
         if (!rec) continue;
+        if (stageSens) {
+          const rowLabel = readExplicitSensitivityLabelFailClosed(
+            rec,
+            stageSens.lattice,
+            stageSens.labelProperty
+          );
+
+          if (
+            rowLabel &&
+            !stageSens.lattice.dominates(stageSens.clearance, rowLabel)
+          ) {
+            continue;
+          }
+        }
         if (rule?.where && !rule.where(rec, id, upstreamCtx)) {
           continue;
         }
 
         let projectedRec = rec;
 
-        if (rule?.fields || stageTags !== undefined) {
+        if (
+          rule?.fields ||
+          stageTags !== undefined ||
+          stageSens !== undefined
+        ) {
           const filtered: Record<string, EditorJsonValue> = {};
 
           for (const [key, val] of Object.entries(rec)) {
             if (rule?.fields && !rule.fields.has(key)) continue;
-            if (stageTags !== undefined && compiledSet) {
+            if (
+              (stageTags !== undefined || stageSens !== undefined) &&
+              compiledSet
+            ) {
               const fieldDef =
                 compiledSet.fields?.get(key) ??
                 (compiledSet.mixins
@@ -1420,8 +1545,19 @@ export class LensSession {
                   : undefined);
 
               if (
+                stageTags !== undefined &&
                 fieldDef?.acl?.scopeTags &&
                 !matchesScopeTags(fieldDef.acl.scopeTags, stageTags)
+              ) {
+                continue;
+              }
+              if (
+                stageSens !== undefined &&
+                fieldDef?.acl?.sensitivity &&
+                !stageSens.lattice.dominates(
+                  stageSens.clearance,
+                  fieldDef.acl.sensitivity
+                )
               ) {
                 continue;
               }
@@ -1715,6 +1851,7 @@ export class LensSession {
             scopeTags: undefined,
             stageRules: Object.freeze([]),
             stageScopeTags: Object.freeze([]),
+            stageSensitivities: Object.freeze([]),
           })
         );
       }
@@ -4336,7 +4473,9 @@ export class LensSession {
     const allRootNames = new Set([...beforeRootNames, ...afterRootNames]);
     const hasPerBlockWriteGuards = this.internal.stages.some(
       (s) =>
-        s.blocks?.writable !== undefined || s.blocks?.canRemove !== undefined
+        s.blocks?.writable !== undefined ||
+        s.blocks?.canRemove !== undefined ||
+        s.blocks?.admitWrite !== undefined
     );
 
     for (const root of allRootNames) {
@@ -4642,6 +4781,41 @@ export class LensSession {
               );
             }
           }
+          if (
+            policy.stageSensitivities.length > 0 &&
+            beforeRaw !== null &&
+            afterRaw !== null
+          ) {
+            const beforeParsed = JSON.parse(beforeRaw) as Readonly<
+              Record<string, unknown>
+            >;
+            const afterParsed = JSON.parse(afterRaw) as Readonly<
+              Record<string, unknown>
+            >;
+
+            for (const sens of policy.stageSensitivities) {
+              if (sens.allowDeclassify) continue;
+              const beforeLabel =
+                readExplicitSensitivityLabelFailClosed(
+                  beforeParsed,
+                  sens.lattice,
+                  sens.labelProperty
+                ) ?? sens.lattice.bottom;
+              const afterLabel =
+                readExplicitSensitivityLabelFailClosed(
+                  afterParsed,
+                  sens.lattice,
+                  sens.labelProperty
+                ) ?? sens.lattice.bottom;
+
+              if (!sens.lattice.dominates(afterLabel, beforeLabel)) {
+                throw new EditorLensError(
+                  'write-denied',
+                  `Lens forbids declassifying record "${id}" in "${setName}".`
+                );
+              }
+            }
+          }
         }
       }
     };
@@ -4862,12 +5036,68 @@ export class LensSession {
     beforeSnap: LensProjectionSnapshot
   ): void {
     const afterById = new Map<string, Descendant>();
+    const beforeIds = new Set<string>();
+    const hasBlockAdmitWrite = this.internal.stages.some(
+      (s) => s.blocks?.admitWrite !== undefined
+    );
+
+    const runBlockAdmitWrite = (
+      kind: 'insert' | 'remove' | 'update',
+      beforeBlock: ReadElement | undefined,
+      afterBlock: Element | undefined
+    ): void => {
+      if (!hasBlockAdmitWrite) return;
+      const schemaView =
+        getRegisteredLensIndexHost()?.createSchemaView(this.owner) ??
+        createFallbackSchemaView(this.owner);
+
+      for (let i = 0; i < this.internal.stages.length; i += 1) {
+        const stage = getDefined(this.internal.stages[i]);
+        const admit = stage.blocks?.admitWrite;
+
+        if (!admit) continue;
+        const stageFrame = beforeSnap.stageSnapshots[i];
+
+        if (!stageFrame) continue;
+        const ctx = this.buildStageReadContext(
+          root,
+          stageFrame.document,
+          stageFrame.sessionRecords,
+          stageFrame.recordsApi,
+          schemaView,
+          i,
+          beforeSnap.baseLane
+        );
+
+        if (
+          !admit({ before: beforeBlock, ctx, kind, next: afterBlock, root })
+        ) {
+          throw new EditorLensError(
+            'write-denied',
+            `Lens blocks.admitWrite rejected ${kind} in root "${root}".`
+          );
+        }
+      }
+    };
+
+    for (const node of beforeList) {
+      if (ElementApi.isElement(node)) {
+        const { id } = node as Readonly<{ id?: unknown }>;
+
+        if (typeof id === 'string') beforeIds.add(id);
+      }
+    }
 
     for (const node of afterList) {
       if (ElementApi.isElement(node)) {
         const { id } = node as Readonly<{ id?: unknown }>;
 
-        if (typeof id === 'string') afterById.set(id, node);
+        if (typeof id === 'string') {
+          afterById.set(id, node);
+          if (!beforeIds.has(id)) {
+            runBlockAdmitWrite('insert', undefined, node);
+          }
+        }
       }
     }
 
@@ -4882,11 +5112,17 @@ export class LensSession {
 
         if (!afterBlock) {
           this.assertBlocksRemovable([cIdx], root, beforeSnap);
+          runBlockAdmitWrite('remove', beforeBlock as ReadElement, undefined);
         } else if (
           afterBlock !== beforeBlock &&
           !jsonEqual(beforeBlock, afterBlock)
         ) {
           this.assertBlocksWritable([cIdx], root, beforeSnap);
+          runBlockAdmitWrite(
+            'update',
+            beforeBlock as ReadElement,
+            afterBlock as Element
+          );
         }
         continue;
       }
@@ -4895,11 +5131,17 @@ export class LensSession {
 
       if (!afterAtPos) {
         this.assertBlocksRemovable([cIdx], root, beforeSnap);
+        runBlockAdmitWrite('remove', beforeBlock as ReadElement, undefined);
       } else if (
         afterAtPos !== beforeBlock &&
         !jsonEqual(beforeBlock, afterAtPos)
       ) {
         this.assertBlocksWritable([cIdx], root, beforeSnap);
+        runBlockAdmitWrite(
+          'update',
+          beforeBlock as ReadElement,
+          afterAtPos as Element
+        );
       }
     }
   }

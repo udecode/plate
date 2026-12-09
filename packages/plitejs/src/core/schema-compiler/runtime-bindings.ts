@@ -261,7 +261,11 @@ const compileRecordFieldMap = (
           );
         }
         for (const aclKey of Object.keys(entry.acl)) {
-          if (aclKey !== 'scopeTags' && aclKey !== 'suggestWritable') {
+          if (
+            aclKey !== 'scopeTags' &&
+            aclKey !== 'sensitivity' &&
+            aclKey !== 'suggestWritable'
+          ) {
             compileFailure(
               'invalid-record-set-acl',
               `Unknown option "${aclKey}" on record field acl at ${fieldPath}.acl.`,
@@ -269,6 +273,52 @@ const compileRecordFieldMap = (
               `${fieldPath}.acl`
             );
           }
+        }
+        let sensitivity: SchemaRecordFieldAcl['sensitivity'];
+
+        if (entry.acl.sensitivity !== undefined) {
+          const rawSens = entry.acl.sensitivity;
+
+          if (
+            typeof rawSens !== 'object' ||
+            rawSens === null ||
+            Array.isArray(rawSens) ||
+            typeof rawSens.level !== 'string' ||
+            rawSens.level.length === 0
+          ) {
+            compileFailure(
+              'invalid-record-set-acl',
+              `Record field acl.sensitivity at ${fieldPath}.acl must have a non-empty level string.`,
+              [fieldSource],
+              `${fieldPath}.acl.sensitivity`
+            );
+          }
+          let comps: readonly string[] | undefined;
+
+          if (rawSens.compartments !== undefined) {
+            if (
+              !Array.isArray(rawSens.compartments) ||
+              rawSens.compartments.some(
+                (c) => typeof c !== 'string' || c.length === 0
+              )
+            ) {
+              compileFailure(
+                'invalid-record-set-acl',
+                `Record field acl.sensitivity.compartments at ${fieldPath}.acl must be an array of non-empty strings.`,
+                [fieldSource],
+                `${fieldPath}.acl.sensitivity`
+              );
+            }
+            const unique = [...new Set(rawSens.compartments)].sort((a, b) =>
+              a < b ? -1 : a > b ? 1 : 0
+            );
+
+            if (unique.length > 0) comps = Object.freeze(unique);
+          }
+          sensitivity = Object.freeze({
+            ...(comps ? { compartments: comps } : {}),
+            level: rawSens.level,
+          });
         }
         if (
           entry.acl.suggestWritable !== undefined &&
@@ -297,6 +347,7 @@ const compileRecordFieldMap = (
 
         acl = Object.freeze({
           ...(scopeTags ? { scopeTags } : {}),
+          ...(sensitivity ? { sensitivity } : {}),
           ...(entry.acl.suggestWritable !== undefined
             ? { suggestWritable: entry.acl.suggestWritable }
             : {}),
@@ -1253,6 +1304,8 @@ const haveEquivalentFieldMaps = (
         (currentField.acl?.suggestWritable === false) ||
       JSON.stringify(existingField.acl?.scopeTags ?? null) !==
         JSON.stringify(currentField.acl?.scopeTags ?? null) ||
+      JSON.stringify(existingField.acl?.sensitivity ?? null) !==
+        JSON.stringify(currentField.acl?.sensitivity ?? null) ||
       JSON.stringify(canonicalDescriptor(existingField.descriptor)) !==
         JSON.stringify(canonicalDescriptor(currentField.descriptor)) ||
       !haveEquivalentRuntimeValidationBindings(

@@ -1,3 +1,11 @@
+import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  DEFAULT_SENSITIVITY_PROPERTY,
+} from '../../../core/sensitivity';
+import {
+  readDocumentSensitivity,
+  readExplicitSensitivityLabelFailClosed,
+} from '../../../core/sensitivity-document';
 import type { EditorJsonValue } from '../../../interfaces/json';
 import type { DocId, DocSummary } from '../../types';
 import { WorkspaceQueryError } from '../errors';
@@ -21,6 +29,7 @@ import {
 } from './plan';
 import {
   encodeSourceKey,
+  type LiveQuerySensitivityDefaults,
   type LiveSourceKey,
   type NormalizedLiveQueryPlan,
   normalizeLiveQuerySpec,
@@ -110,6 +119,7 @@ interface LiveViewHostOptions {
   loadRecordSetSnapshot: (
     recordSet: string
   ) => Promise<readonly QueryRecordRow[]>;
+  sensitivityDefaults?: LiveQuerySensitivityDefaults;
   withReadGuard: <T>(
     signal: AbortSignal | undefined,
     fn: (snapshotGen: number) => Promise<T>,
@@ -366,6 +376,34 @@ export const createLiveViewHost = (
       });
   };
 
+  const labelProperty = DEFAULT_SENSITIVITY_PROPERTY;
+  const hostLattice =
+    options.sensitivityDefaults?.lattice ?? DEFAULT_SENSITIVITY_LATTICE;
+
+  const enrichLiveDocSummary = (doc: WorkspaceQueryIngestDoc): DocSummary => {
+    const cloned = cloneJsonValue(doc.summary);
+    let docSens = cloned.sensitivity
+      ? hostLattice.normalize(cloned.sensitivity)
+      : undefined;
+
+    if (doc.document !== undefined) {
+      const summarySens = readDocumentSensitivity(doc.document, {
+        labelProperty,
+        lattice: hostLattice,
+      });
+
+      if (!hostLattice.equals(summarySens.maxLabel, hostLattice.bottom)) {
+        docSens = docSens
+          ? hostLattice.join(docSens, summarySens.maxLabel)
+          : summarySens.maxLabel;
+      }
+    }
+
+    return docSens
+      ? Object.freeze({ ...cloned, sensitivity: docSens })
+      : cloned;
+  };
+
   const applyBatchToSourceTable = (
     tableEntry: SourceTableEntry,
     plan: LiveCommitPlan
@@ -387,7 +425,7 @@ export const createLiveViewHost = (
       for (const doc of plan.effectiveUpserts) {
         appendChanges(
           raw,
-          table.set(doc.summary.id, cloneJsonValue(doc.summary))
+          table.set(doc.summary.id, enrichLiveDocSummary(doc))
         );
       }
     } else {
@@ -417,11 +455,18 @@ export const createLiveViewHost = (
 
           if (setRecords !== undefined) {
             for (const [recordId, rawVal] of Object.entries(setRecords)) {
+              const data = parseRecordDataObject(rawVal);
+              const sens = readExplicitSensitivityLabelFailClosed(
+                data,
+                hostLattice,
+                labelProperty
+              );
               const row: QueryRecordRow = Object.freeze({
-                data: parseRecordDataObject(rawVal),
+                data,
                 docId: doc.summary.id,
                 recordId,
                 recordSet: targetSet,
+                ...(sens ? { sensitivity: sens } : {}),
               });
 
               nextEntries.push([
@@ -445,11 +490,18 @@ export const createLiveViewHost = (
             if (rawVal === null) {
               appendChanges(raw, table.delete(pk));
             } else {
+              const data = parseRecordDataObject(rawVal);
+              const sens = readExplicitSensitivityLabelFailClosed(
+                data,
+                hostLattice,
+                labelProperty
+              );
               const row: QueryRecordRow = Object.freeze({
-                data: parseRecordDataObject(rawVal),
+                data,
                 docId: doc.summary.id,
                 recordId,
                 recordSet: targetSet,
+                ...(sens ? { sensitivity: sens } : {}),
               });
 
               appendChanges(raw, table.set(pk, row));
@@ -726,7 +778,7 @@ export const createLiveViewHost = (
       spec: TSpec
     ): WorkspaceLiveQuery<InferLiveQueryData<TSpec>> => {
       options.assertOpen();
-      const plan = normalizeLiveQuerySpec(spec);
+      const plan = normalizeLiveQuerySpec(spec, options.sensitivityDefaults);
 
       let entry = viewsByKey.get(plan.canonicalKey);
 

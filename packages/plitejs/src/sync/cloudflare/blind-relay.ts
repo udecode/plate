@@ -1,7 +1,9 @@
 import { isValidPeerId } from '../local/coordinates';
 import {
   type EncryptedEnvelope,
+  isValidDekId,
   isValidKeyEpochId,
+  isValidRetentionBucket,
   type KeyEpochId,
   type KeyEpochRecord,
   type VerifyKeyEpochGraphResult,
@@ -61,10 +63,12 @@ const META_EXTERNAL_ALARM = 'external_alarm';
 const ALLOWED_ENVELOPE_KEYS = new Set([
   'algorithm',
   'ciphertext',
+  'dekId',
   'docId',
   'epochId',
   'iv',
   'kind',
+  'retentionBucket',
   'salt',
   'sig',
   'spaceId',
@@ -894,8 +898,17 @@ const validateEnvelopeInput = (
     }
   }
 
+  const isV1 =
+    raw.version === 1 &&
+    raw.dekId === undefined &&
+    raw.retentionBucket === undefined;
+  const isV2 =
+    raw.version === 2 &&
+    isValidDekId(raw.dekId) &&
+    isValidRetentionBucket(raw.retentionBucket);
+
   if (
-    raw.version !== 1 ||
+    (!isV1 && !isV2) ||
     raw.algorithm !== 'aes-256-gcm+hkdf+ed25519' ||
     typeof raw.spaceId !== 'string' ||
     typeof raw.docId !== 'string' ||
@@ -918,7 +931,8 @@ const validateEnvelopeInput = (
     raw.sig.length === 0
   ) {
     return {
-      message: 'Payload is not a valid v1 aes-256-gcm+hkdf+ed25519 envelope.',
+      message:
+        'Payload is not a valid v1/v2 aes-256-gcm+hkdf+ed25519 envelope.',
       ok: false,
       reason: 'unsupported-version',
     };
@@ -933,20 +947,38 @@ const validateEnvelopeInput = (
     };
   }
 
+  const envelope: EncryptedEnvelope = isV2
+    ? Object.freeze({
+        algorithm: raw.algorithm,
+        ciphertext: raw.ciphertext,
+        dekId: raw.dekId as string,
+        docId: raw.docId,
+        epochId: raw.epochId,
+        iv: raw.iv,
+        kind: raw.kind,
+        retentionBucket: raw.retentionBucket as string,
+        salt: raw.salt,
+        sig: raw.sig,
+        spaceId: raw.spaceId,
+        version: 2 as const,
+        writerDeviceId: raw.writerDeviceId,
+      })
+    : Object.freeze({
+        algorithm: raw.algorithm,
+        ciphertext: raw.ciphertext,
+        docId: raw.docId,
+        epochId: raw.epochId,
+        iv: raw.iv,
+        kind: raw.kind,
+        salt: raw.salt,
+        sig: raw.sig,
+        spaceId: raw.spaceId,
+        version: 1 as const,
+        writerDeviceId: raw.writerDeviceId,
+      });
+
   return {
-    envelope: Object.freeze({
-      algorithm: raw.algorithm,
-      ciphertext: raw.ciphertext,
-      docId: raw.docId,
-      epochId: raw.epochId,
-      iv: raw.iv,
-      kind: raw.kind,
-      salt: raw.salt,
-      sig: raw.sig,
-      spaceId: raw.spaceId,
-      version: raw.version,
-      writerDeviceId: raw.writerDeviceId,
-    }),
+    envelope,
     ok: true,
   };
 };

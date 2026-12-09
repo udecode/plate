@@ -50,6 +50,11 @@ export const createMemoryBlobRemote = (): MemoryBlobRemote => {
       manifests.clear();
       chunks.clear();
     },
+    deleteManifest: (slotId, options) => {
+      throwIfAborted(options?.signal);
+
+      return Promise.resolve(manifests.delete(slotId));
+    },
     getChunk: (objectId, chunkIndex, options) => {
       throwIfAborted(options?.signal);
       chunkGets += 1;

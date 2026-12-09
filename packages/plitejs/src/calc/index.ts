@@ -39,6 +39,8 @@ export {
   type CalcRangeReducer,
   type CalcRangeRef,
   type CalcRangeSnapshot,
+  type CalcSensitivityLatticeLike,
+  type CalcSensitivityOptions,
   type CalcSumArithmetic,
   type CalcWorkspaceSource,
   type ConnectEditorCalcOptions,

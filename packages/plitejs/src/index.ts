@@ -253,6 +253,7 @@ export type {
   EditorRecordSetLens,
   EditorRecordSetLensSpec,
   LensBlockContext,
+  LensBlockWriteContext,
   LensReadContext,
   LensRecordFieldAccess,
   LensRecordFieldKey,
@@ -262,6 +263,30 @@ export type {
   LiftLensChangeOptions,
   ProjectDocumentChangeOptions,
 } from './interfaces/lens';
+export {
+  DEFAULT_SENSITIVITY_LATTICE,
+  defineSensitivityLattice,
+  dominatesSensitivity,
+  joinSensitivity,
+  propagateTaint,
+  type CompiledSchemaSensitivityView,
+  type DocumentSensitivitySummary,
+  type PropagateTaintDeclassifyContext,
+  type PropagateTaintOptions,
+  type PropagateTaintResult,
+  type ReadDocumentSensitivityOptions,
+  type SchemaSensitivitySource,
+  type SensitivityDeclassification,
+  type SensitivityLabel,
+  type SensitivityLattice,
+  type SensitivityLatticeSpec,
+  type TaintCyclePolicy,
+} from './core/sensitivity';
+export { readDocumentSensitivity } from './core/sensitivity-document';
+export {
+  createSensitivityLens,
+  type CreateSensitivityLensOptions,
+} from './core/sensitivity-lens';
 export { createEditorView } from './editor-runtime-view';
 export { isEditor } from './interfaces/editor';
 export type {

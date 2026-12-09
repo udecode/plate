@@ -88,6 +88,7 @@ export const collectWorkspaceBlobGarbage = async (
 
   const summaries = options.workspace.list();
   const missingDocIds: DocId[] = [];
+  const docHoldBlobUris = new Map<string, ReadonlySet<BlobUri>>();
 
   for (const summary of summaries) {
     const doc = await options.workspace.readDocument(summary.id);
@@ -96,7 +97,10 @@ export const collectWorkspaceBlobGarbage = async (
       missingDocIds.push(summary.id);
       continue;
     }
-    for (const uri of scanDocumentBlobRefs(doc)) {
+    const refs = scanDocumentBlobRefs(doc);
+
+    docHoldBlobUris.set(summary.id, refs);
+    for (const uri of refs) {
       liveRefs.add(uri);
     }
   }
@@ -109,6 +113,7 @@ export const collectWorkspaceBlobGarbage = async (
   }
 
   return options.blobs.collectGarbage({
+    ...(missingDocIds.length === 0 ? { docHoldBlobUris } : {}),
     gracePeriodMs: options.gracePeriodMs,
     liveRefs,
     now: options.now,

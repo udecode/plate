@@ -86,6 +86,11 @@ import {
   translateRecordCrdtStateWithSchemaLens,
 } from '../../core/schema-lens';
 import { computeEditorWireSchemaFingerprint } from '../../core/schema-wire-fingerprint';
+import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  type SensitivityLattice,
+} from '../../core/sensitivity';
+import { readDocumentSensitivity } from '../../core/sensitivity-document';
 import { createEditor } from '../../create-editor';
 import type {
   EditorBranchConflict,
@@ -109,7 +114,32 @@ import {
   composeLenses,
   verifyLensCanonicalTransition,
 } from '../wire/capability-lens';
+import {
+  computeDestroyedKeyDigest,
+  type ErasureBasis,
+  type ErasureCertificate,
+  issueErasureCertificate,
+  type ShreddedEntryHeader,
+} from '../wire/crypto-shred';
 import { type DidKey, didKeyOf, type SigningInput } from '../wire/did-key';
+import {
+  buildComplianceLedger,
+  type ComplianceLedger,
+  type ComplianceLedgerEntry,
+  complianceEntryTimestamp,
+  createEDiscoveryManifest,
+  type EDiscoveryManifest,
+  materializeHoldStates,
+} from '../wire/ediscovery';
+import type {
+  LegalHoldExtensionRecord,
+  LegalHoldRecord,
+  LegalHoldReleaseRecord,
+} from '../wire/legal-hold';
+import {
+  evaluateActiveLegalHolds,
+  validateHoldTransition,
+} from '../wire/legal-hold-eval';
 import { rebaseOver, SYNC_REBASE } from '../wire/protocol';
 import {
   type CommitProvenance,
@@ -151,6 +181,7 @@ import {
   versionVectorMerge,
 } from './coordinates';
 import {
+  createShreddableDekSlot,
   decodeJsonBytes,
   decryptEnvelope,
   type DeviceIdentity,
@@ -158,13 +189,20 @@ import {
   encryptEnvelope,
   type EncryptedEnvelope,
   envelopeIdOf,
+  isShreddableDekSlot,
+  isValidDekId,
   isValidKeyEpochId,
+  isValidRetentionBucket,
   isWithinRevokedCutoff,
   type KeyEpochId,
   type KeyEpochRecord,
+  type ResolveEnvelopeDek,
   sha256HexBytes,
+  type ShreddableDekSlot,
+  type ShreddableRetentionDek,
   type UnreadableEnvelope,
   unwrapEpochKey,
+  unwrapShreddableDekSlot,
   type VerifiedKeyEpochGraph,
   verifyKeyEpochGraph,
 } from './crypto';
@@ -330,12 +368,56 @@ export type LocalE2eeConfig = Readonly<{
   /** Optional per-envelope byte budget for chunking large encrypted snapshots on relay publication (defaults to 256 KiB). */
   maxEnvelopeBytes?: number;
   relay?: BlindRelayTransport;
+  /** Optional retention bucket tag for v2 shreddable DEK envelopes (enables `useShreddableDek`). */
+  retentionBucket?: string;
   spaceId: string;
   trustedGenesisEpochId: KeyEpochId;
+  /** When `true`, seals new envelopes as `version: 2` under write-once shreddable DEKs. */
+  useShreddableDek?: boolean;
+}>;
+
+/** Options for `LocalOplog.cryptoShred`. */
+export type LocalOplogCryptoShredOptions = Readonly<{
+  /** Must be `true` to purge a plaintext oplog (`method: 'storage-purge'`). */
+  allowPlaintextPurge?: boolean;
+  /** Legal or policy basis (defaults to `'gdpr-art-17'`). */
+  basis?: ErasureBasis;
+  /** Optional retention bucket filter for E2EE DEK shredding. */
+  bucketIds?: readonly string[];
+  /** Optional epoch filter for E2EE DEK shredding. */
+  epochIds?: readonly KeyEpochId[];
+  /** Explicit wall-clock timestamp (ms) for hold evaluation and certificate issuance. */
+  now?: number;
+  /** Optional reason string attested in the `ErasureCertificate`. */
+  reason?: string;
+  /** `'document'` shreds the whole doc (default); `'before-frontier'` seals a shallow root then shreds pre-root DEKs. */
+  scope?: 'before-frontier' | 'document';
+  /** Target frontier for `scope: 'before-frontier'` (defaults to current frontiers). */
+  shallowFrontier?: Frontiers;
+  /** Ed25519 signer attesting the signed `ErasureCertificate`. */
+  signer: SigningInput;
+}>;
+
+/** Options for `LocalOplog.exportEDiscoveryManifest`. */
+export type LocalOplogEDiscoveryOptions = Readonly<{
+  /** Optional external case reference. */
+  caseRef?: string;
+  /** Include the signed `OplogAuditChain` (defaults to `true`). */
+  includeAuditChain?: boolean;
+  /** Include the current document canonical digest (defaults to `true`). */
+  includeDocument?: boolean;
+  /** Litigation or compliance matter ID (defaults to `docId`). */
+  matterId?: string;
+  /** Explicit wall-clock timestamp (ms) for manifest issuance. */
+  now?: number;
+  /** Ed25519 signer attesting the `EDiscoveryManifest`. */
+  signer: SigningInput;
 }>;
 
 /** Options for `createLocalOplog`. */
 export type CreateLocalOplogOptions = Readonly<{
+  /** Allow local wall-clock expiry of `'compliance'` holds (defaults to `false`; client devices never expire compliance holds on local clock alone). */
+  allowLocalComplianceExpiry?: boolean;
   /** Default `CapabilityToken` attached to commits signed by `signer`. */
   capability?: CapabilityToken;
   /** Trusted root `did:key`s for offline capability chain verification. */
@@ -347,6 +429,10 @@ export type CreateLocalOplogOptions = Readonly<{
   docId: string;
   e2ee?: LocalE2eeConfig;
   editor?: EditorRuntimeCarrier;
+  /** Trusted root `did:key`s for `ErasureCertificate` verification. */
+  erasureTrustRoots?: readonly DidKey[];
+  /** Trusted root `did:key`s for WORM `LegalHold` placement/extension/release. */
+  holdTrustRoots?: readonly DidKey[];
   initialValue?: EditorDocumentValue;
   maxChunkBytes?: number;
   namespace?: string;
@@ -358,6 +444,8 @@ export type CreateLocalOplogOptions = Readonly<{
   /** Optional convergent G-Set capability revocations checked on import and provenance verification. */
   revocations?: readonly CapabilityRevocation[];
   schemaLenses?: SchemaLensGraph;
+  /** Sensitivity lattice used for capability clearance attenuation and lens compilation. */
+  sensitivityLattice?: SensitivityLattice;
   /** Signature verification policy on `importBatch` (defaults to `'verify-if-present'`). */
   signaturePolicy?: OplogSignaturePolicy;
   /** Optional default Ed25519 signer (`SigningIdentity` or `DeviceIdentity`) signing local commits. */
@@ -478,6 +566,10 @@ export type OplogRevertResult =
 
 /** Headless causal oplog supporting 4-mode Loro export, pending deps, canonical replay, checkout/diff/blame/revert, cold merge, and E2EE. */
 export type LocalOplog = Readonly<{
+  applyHoldRecord: (
+    record: LegalHoldExtensionRecord | LegalHoldRecord | LegalHoldReleaseRecord,
+    options?: Readonly<{ now?: number }>
+  ) => Promise<ComplianceLedger>;
   blame: (frontiers?: Frontiers) => OplogBlameResult;
   checkout: (frontiers: Frontiers) => OplogCheckoutResult;
   commit: (
@@ -490,6 +582,9 @@ export type LocalOplog = Readonly<{
   ) => Promise<OplogEntry>;
   compact: (options?: OplogCompactOptions) => Promise<OplogCompactResult>;
   conflicts: () => readonly EditorBranchConflict[];
+  cryptoShred: (
+    options: LocalOplogCryptoShredOptions
+  ) => Promise<ErasureCertificate>;
   destroy: () => void;
   diff: (from: Frontiers, to: Frontiers) => OplogDiffResult;
   readonly docId: string;
@@ -499,6 +594,9 @@ export type LocalOplog = Readonly<{
   exportAuditChain: (
     options?: ExportOplogAuditChainOptions
   ) => Promise<OplogAuditChain>;
+  exportEDiscoveryManifest: (
+    options: LocalOplogEDiscoveryOptions
+  ) => Promise<EDiscoveryManifest>;
   flush: () => Promise<StorageKey | null>;
   frontiers: () => Frontiers;
   frontiersToVersionVector: (frontiers: Frontiers) => VersionVector | null;
@@ -506,6 +604,9 @@ export type LocalOplog = Readonly<{
     payloads: readonly Uint8Array[],
     options?: OplogImportOptions
   ) => Promise<OplogImportResult>;
+  listComplianceLedger: (
+    options?: Readonly<{ signer?: SigningInput }>
+  ) => Promise<ComplianceLedger>;
   load: () => Promise<OplogLoadResult>;
   mergeCold: (
     options: Readonly<{
@@ -1057,8 +1158,10 @@ export const isPayloadAllowedByRevokedCutoff = (
 
 const isEncryptedEnvelopeShape = (raw: unknown): raw is EncryptedEnvelope =>
   isRecord(raw) &&
-  typeof raw.version === 'number' &&
-  Number.isSafeInteger(raw.version) &&
+  (raw.version === 1 ||
+    (raw.version === 2 &&
+      isValidDekId(raw.dekId) &&
+      isValidRetentionBucket(raw.retentionBucket))) &&
   typeof raw.algorithm === 'string' &&
   raw.algorithm.length > 0 &&
   typeof raw.ciphertext === 'string' &&
@@ -1118,6 +1221,24 @@ export const createLocalOplog = (
     : [];
   const capabilityResource = options.resource ?? docId;
   const resolveOfflineLens = options.resolveLens;
+  const sensitivityLattice =
+    options.sensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
+  const configuredHoldTrustRoots = options.holdTrustRoots
+    ? [...options.holdTrustRoots]
+    : undefined;
+  const allowLocalComplianceExpiry =
+    options.allowLocalComplianceExpiry ?? false;
+  const useShreddableDek =
+    options.e2ee?.useShreddableDek === true ||
+    options.e2ee?.retentionBucket !== undefined;
+  const configuredRetentionBucket = options.e2ee?.retentionBucket ?? 'default';
+
+  if (useShreddableDek && !isValidRetentionBucket(configuredRetentionBucket)) {
+    throw new LocalSyncError(
+      'invalid-payload',
+      `Invalid e2ee.retentionBucket "${String(configuredRetentionBucket)}".`
+    );
+  }
 
   if (schemaLenses !== undefined && !isSchemaLensGraph(schemaLenses)) {
     throw new LocalSyncError(
@@ -1542,6 +1663,251 @@ export const createLocalOplog = (
   let e2eeGraph: VerifiedKeyEpochGraph | null = null;
   let activeEpochRecord: KeyEpochRecord | null = null;
   let activeEpochKey: CryptoKey | null = null;
+
+  const complianceLedgerEntries: ComplianceLedgerEntry[] = [];
+  let complianceLoaded = false;
+  let complianceHighWaterAt = 0;
+  const activeDekByEpochBucket = new Map<string, ShreddableRetentionDek>();
+  const dekCacheById = new Map<string, ShreddableRetentionDek>();
+  const shreddedDekIds = new Set<string>();
+  const shreddedBuckets = new Set<string>();
+  const shreddedEpochIds = new Set<string>();
+  const shreddedDocCertificates = new Map<string, ErasureCertificate>();
+
+  const recordErasureInMemory = (cert: ErasureCertificate): void => {
+    shreddedDocCertificates.set(cert.certificateId, cert);
+    for (const id of cert.shreddedDekIds) shreddedDekIds.add(id);
+    const buckets = cert.target.retentionBuckets;
+
+    if (buckets && buckets.length > 0) {
+      for (const bucket of buckets) {
+        if (cert.shreddedEpochIds.length > 0) {
+          for (const epochId of cert.shreddedEpochIds) {
+            shreddedBuckets.add(`${epochId}\u0000${bucket}`);
+          }
+        } else {
+          shreddedBuckets.add(`*\u0000${bucket}`);
+        }
+      }
+    } else if (cert.shreddedEpochIds.length > 0) {
+      for (const epochId of cert.shreddedEpochIds) {
+        shreddedEpochIds.add(epochId);
+      }
+    }
+  };
+
+  const loadComplianceState = async (): Promise<void> => {
+    if (complianceLoaded || !storage) {
+      complianceLoaded = true;
+
+      return;
+    }
+    const ledgerChunks = await storage.loadRange([
+      namespace,
+      docId,
+      'compliance',
+      'ledger',
+    ]);
+    const loaded: Array<
+      Readonly<{ entry: ComplianceLedgerEntry; seq: number }>
+    > = [];
+
+    for (const chunk of ledgerChunks) {
+      const parsed = decodeJsonBytes(chunk.data);
+      const seqStr = chunk.key.at(-1) ?? '0';
+      const seq = Number.parseInt(seqStr, 10);
+
+      if (isRecord(parsed) && typeof parsed.kind === 'string') {
+        loaded.push({
+          entry: parsed as unknown as ComplianceLedgerEntry,
+          seq: Number.isFinite(seq) ? seq : 0,
+        });
+      }
+    }
+    loaded.sort((a, b) => a.seq - b.seq);
+    complianceLedgerEntries.length = 0;
+    for (const { entry } of loaded) {
+      complianceLedgerEntries.push(entry);
+      const ts = complianceEntryTimestamp(entry);
+
+      if (ts > complianceHighWaterAt) {
+        complianceHighWaterAt = ts;
+      }
+      if (entry.kind === 'erasure-certificate') {
+        recordErasureInMemory(entry);
+      }
+    }
+    complianceLoaded = true;
+  };
+
+  const appendComplianceEntry = async (
+    entry: ComplianceLedgerEntry
+  ): Promise<void> => {
+    complianceLedgerEntries.push(entry);
+    const ts = complianceEntryTimestamp(entry);
+
+    if (ts > complianceHighWaterAt) {
+      complianceHighWaterAt = ts;
+    }
+    if (entry.kind === 'erasure-certificate') {
+      recordErasureInMemory(entry);
+    }
+    if (storage) {
+      await storage.save(
+        [
+          namespace,
+          docId,
+          'compliance',
+          'ledger',
+          String(complianceLedgerEntries.length).padStart(10, '0'),
+        ],
+        encodeJsonBytes(entry)
+      );
+    }
+  };
+
+  const evaluateDocHolds = (now?: number) => {
+    const effectiveNow = Math.max(complianceHighWaterAt, now ?? Date.now());
+
+    return evaluateActiveLegalHolds(
+      materializeHoldStates(complianceLedgerEntries).values(),
+      {
+        docId,
+        sensitivity: readDocumentSensitivity(currentDocument, {
+          lattice: sensitivityLattice,
+        }).maxLabel,
+      },
+      {
+        allowLocalComplianceExpiry,
+        clientAdvisoryClock: true,
+        highWaterAt: effectiveNow,
+        now: effectiveNow,
+        sensitivityLattice,
+      }
+    );
+  };
+
+  const ensureActiveRetentionDek = async (
+    ctx: Readonly<{
+      epochKey: CryptoKey;
+      epochRecord: KeyEpochRecord;
+      verifiedGraph: VerifiedKeyEpochGraph;
+    }>,
+    bucket: string
+  ): Promise<ShreddableRetentionDek> => {
+    await loadComplianceState();
+    const { epochId } = ctx.epochRecord;
+
+    if (
+      shreddedEpochIds.has(epochId) ||
+      shreddedBuckets.has(`${epochId}\u0000${bucket}`) ||
+      shreddedBuckets.has(`*\u0000${bucket}`)
+    ) {
+      throw new LocalSyncError(
+        'crypto-shredded',
+        `Retention bucket "${bucket}" in epoch ${epochId} has been cryptographically shredded and cannot accept new writes.`
+      );
+    }
+
+    const cacheKey = `${epochId}\u0000${bucket}`;
+    const existing = activeDekByEpochBucket.get(cacheKey);
+
+    if (existing && !shreddedDekIds.has(existing.dekId)) {
+      return existing;
+    }
+
+    if (!options.e2ee) {
+      throw new LocalSyncError('unauthorized', 'E2EE context unavailable.');
+    }
+
+    const created = await createShreddableDekSlot({
+      docId,
+      epochKey: ctx.epochKey,
+      epochRecord: ctx.epochRecord,
+      identity: options.e2ee.identity,
+      retentionBucket: bucket,
+      spaceId: options.e2ee.spaceId,
+    });
+
+    if (storage) {
+      await storage.save(
+        [
+          namespace,
+          docId,
+          'compliance',
+          'deks',
+          epochId,
+          bucket,
+          created.dek.dekId,
+        ],
+        encodeJsonBytes(created.slot)
+      );
+    }
+    activeDekByEpochBucket.set(cacheKey, created.dek);
+    dekCacheById.set(
+      `${epochId}\u0000${bucket}\u0000${created.dek.dekId}`,
+      created.dek
+    );
+
+    return created.dek;
+  };
+
+  const resolveEnvelopeDek: ResolveEnvelopeDek = async ({
+    dekId,
+    epochId,
+    epochKey,
+    retentionBucket,
+  }) => {
+    await loadComplianceState();
+    if (
+      shreddedDekIds.has(dekId) ||
+      shreddedEpochIds.has(epochId) ||
+      shreddedBuckets.has(`${epochId}\u0000${retentionBucket}`) ||
+      shreddedBuckets.has(`*\u0000${retentionBucket}`)
+    ) {
+      return 'shredded';
+    }
+    const idKey = `${epochId}\u0000${retentionBucket}\u0000${dekId}`;
+    const cached = dekCacheById.get(idKey);
+
+    if (cached) return cached.dekKey;
+    if (!storage || !options.e2ee) return null;
+
+    const rawBytes = await storage.load([
+      namespace,
+      docId,
+      'compliance',
+      'deks',
+      epochId,
+      retentionBucket,
+      dekId,
+    ]);
+
+    if (!rawBytes) {
+      return shreddedDocCertificates.size > 0 ? 'shredded' : null;
+    }
+    const parsed = decodeJsonBytes(rawBytes);
+
+    if (!isShreddableDekSlot(parsed)) return null;
+    const epochRecord =
+      e2eeGraph?.epochs.find((e) => e.epochId === epochId) ??
+      e2eeEpochs.find((e) => e.epochId === epochId);
+
+    if (!epochRecord) return null;
+    const unwrapped = await unwrapShreddableDekSlot({
+      epochKey,
+      epochRecord,
+      expectedDocId: docId,
+      expectedSpaceId: options.e2ee.spaceId,
+      ...(e2eeGraph ? { membersOrGraph: e2eeGraph } : {}),
+      slot: parsed,
+    });
+
+    if (!unwrapped.ok) return null;
+    dekCacheById.set(idKey, unwrapped.dek);
+
+    return unwrapped.dek.dekKey;
+  };
 
   const assertAlive = (): void => {
     if (destroyed) {
@@ -3242,6 +3608,7 @@ export const createLocalOplog = (
               checkExpiration: false,
               resource: capabilityResource,
               revocations: mergedRevocations,
+              sensitivityLattice,
               trustRoots: configuredCapabilityTrustRoots,
             });
 
@@ -3255,6 +3622,27 @@ export const createLocalOplog = (
                   'Snapshot baseAttestation capability verification failed.',
                 status: 'invalid',
               });
+            }
+            if (
+              attCapRes.verified.scope.clearance !== undefined &&
+              payload.baseDocument !== undefined
+            ) {
+              const baseSens = readDocumentSensitivity(payload.baseDocument, {
+                lattice: sensitivityLattice,
+              }).maxLabel;
+
+              if (
+                !sensitivityLattice.dominates(
+                  attCapRes.verified.scope.clearance,
+                  baseSens
+                )
+              ) {
+                return Object.freeze({
+                  message:
+                    'Snapshot baseAttestation signer clearance does not dominate baseDocument sensitivity.',
+                  status: 'invalid',
+                });
+              }
             }
           }
         }
@@ -3362,7 +3750,8 @@ export const createLocalOplog = (
 
           const scopeLens = capabilityScopeToLens(
             capToken.scope,
-            capToken.scope.access
+            capToken.scope.access,
+            { sensitivityLattice }
           );
           const combined =
             namedLens && scopeLens
@@ -4224,7 +4613,8 @@ export const createLocalOplog = (
 
   const writeChunkToStorage = async (
     kind: 'inc' | 'shallow' | 'snap',
-    plaintext: Uint8Array
+    plaintext: Uint8Array,
+    writeOptions?: Readonly<{ retentionBucket?: string }>
   ): Promise<StorageKey> => {
     if (!storage) {
       throw new LocalSyncError(
@@ -4240,7 +4630,14 @@ export const createLocalOplog = (
         throw new LocalSyncError('unauthorized', 'E2EE context unavailable.');
       }
 
+      const dek = useShreddableDek
+        ? await ensureActiveRetentionDek(
+            ctx,
+            writeOptions?.retentionBucket ?? configuredRetentionBucket
+          )
+        : undefined;
       const envelope = await encryptEnvelope({
+        ...(dek ? { dek } : {}),
         docId,
         epochKey: ctx.epochKey,
         epochRecord: ctx.epochRecord,
@@ -4304,6 +4701,7 @@ export const createLocalOplog = (
         expectedDocId: docId,
         expectedSpaceId: options.e2ee.spaceId,
         identity: options.e2ee.identity,
+        resolveDek: resolveEnvelopeDek,
         ...(verifiedGraph ? { verifiedGraph } : { epochs: e2eeEpochs }),
       });
 
@@ -4384,6 +4782,14 @@ export const createLocalOplog = (
     const seenKeys = new Set<string>();
 
     for (const chunk of allFirst) {
+      const epochSeg = chunk.key[2];
+
+      if (
+        epochSeg !== PLAINTEXT_EPOCH_SEGMENT &&
+        !isValidKeyEpochId(epochSeg)
+      ) {
+        continue;
+      }
       const kind = chunk.key[3];
 
       if (kind === 'inc') {
@@ -4397,6 +4803,14 @@ export const createLocalOplog = (
     const snapChunks: StorageChunk[] = [];
 
     for (const chunk of allSecond) {
+      const epochSeg = chunk.key[2];
+
+      if (
+        epochSeg !== PLAINTEXT_EPOCH_SEGMENT &&
+        !isValidKeyEpochId(epochSeg)
+      ) {
+        continue;
+      }
       const kind = chunk.key[3];
 
       if (kind === 'snap' || kind === 'shallow') {
@@ -4725,6 +5139,39 @@ export const createLocalOplog = (
   };
 
   const oplog: LocalOplog = Object.freeze({
+    applyHoldRecord: async (record, applyOptions) => {
+      assertAlive();
+      await loadComplianceState();
+      const now = Math.max(
+        complianceHighWaterAt,
+        applyOptions?.now ?? Date.now()
+      );
+      const holds = materializeHoldStates(complianceLedgerEntries);
+      const checked = await validateHoldTransition(
+        holds.get(record.holdId),
+        record,
+        {
+          sensitivityLattice,
+          ...(configuredHoldTrustRoots
+            ? { trustRoots: configuredHoldTrustRoots }
+            : {}),
+        }
+      );
+
+      if (!checked.ok) {
+        throw new LocalSyncError('worm-violation', checked.reason);
+      }
+      if (now > complianceHighWaterAt) {
+        complianceHighWaterAt = now;
+      }
+      await appendComplianceEntry(record);
+
+      return buildComplianceLedger(
+        docId,
+        complianceLedgerEntries,
+        defaultSigner
+      );
+    },
     blame: (frontiers?: Frontiers): OplogBlameResult => {
       assertAlive();
       const targetFrontiers = frontiers ?? currentFrontiers;
@@ -5207,6 +5654,15 @@ export const createLocalOplog = (
     compact: async (compactOptions = {}) => {
       assertAlive();
       await drainPendingSignatures();
+      await loadComplianceState();
+      const holdCheck = evaluateDocHolds();
+
+      if (holdCheck.held) {
+        throw new LocalSyncError(
+          'legal-hold-active',
+          `Cannot compact doc "${docId}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
+        );
+      }
       if (!storage) {
         throw new LocalSyncError(
           'storage-error',
@@ -5244,6 +5700,14 @@ export const createLocalOplog = (
       > = [];
 
       for (const chunk of existingChunks) {
+        const epochSeg = chunk.key[2];
+
+        if (
+          epochSeg !== PLAINTEXT_EPOCH_SEGMENT &&
+          !isValidKeyEpochId(epochSeg)
+        ) {
+          continue;
+        }
         const kind = chunk.key[3];
 
         if (kind !== 'inc' && kind !== 'snap' && kind !== 'shallow') continue;
@@ -5371,6 +5835,394 @@ export const createLocalOplog = (
       });
     },
     conflicts: () => activeConflicts,
+    cryptoShred: async (shredOptions) => {
+      assertAlive();
+      await drainPendingSignatures();
+      await loadComplianceState();
+
+      const now = Math.max(
+        complianceHighWaterAt,
+        shredOptions.now ?? Date.now()
+      );
+      const holdCheck = evaluateDocHolds(now);
+
+      if (holdCheck.held) {
+        throw new LocalSyncError(
+          'legal-hold-active',
+          `Cannot erase doc "${docId}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
+        );
+      }
+
+      const scope = shredOptions.scope ?? 'document';
+      const ledgerBefore = await buildComplianceLedger(
+        docId,
+        complianceLedgerEntries
+      );
+
+      const buildShreddedHeaders = (
+        entries: readonly OplogEntry[]
+      ): readonly ShreddedEntryHeader[] =>
+        Object.freeze(
+          entries.map((e) =>
+            Object.freeze({
+              ...(e.capabilityCid !== undefined
+                ? { capabilityCid: e.capabilityCid }
+                : {}),
+              contentHash: e.contentHash,
+              ...(e.depHashes ? { depHashes: e.depHashes } : {}),
+              deps: Object.freeze(e.deps.map(formatOpId)),
+              id: formatOpId(e.id),
+              ...(e.signature !== undefined ? { signature: e.signature } : {}),
+              ...(e.signer !== undefined ? { signer: e.signer } : {}),
+            })
+          )
+        );
+
+      const purgeWarmState = (): void => {
+        const emptyDoc = cloneJson(createEditor().read.value());
+
+        baseDocument = emptyDoc;
+        currentDocument = cloneJson(emptyDoc);
+        readyEntries.clear();
+        pendingEntries.clear();
+        flushedEntryKeys.clear();
+        flushedPendingKeys.clear();
+        shallowRootState = null;
+        shallowRootHashesState = null;
+        shallowBaseVvState = Object.freeze({});
+        shallowLamportFloorState = 0;
+        shallowRecordCrdtState = null;
+        flushedBaseDocument = false;
+        activeConflicts = Object.freeze([]);
+        pendingConflictContext = null;
+        rebuildMaterializedState();
+      };
+
+      if (!options.e2ee) {
+        if (shredOptions.allowPlaintextPurge !== true) {
+          throw new LocalSyncError(
+            'crypto-shred-requires-dek',
+            `Doc "${docId}" is stored in plaintext without shreddable DEKs; pass allowPlaintextPurge: true for storage-purge.`
+          );
+        }
+        const allEntries = topologicalOrder(readyEntries);
+        const shreddedHeaders = buildShreddedHeaders(allEntries);
+        const erasedEnvelopeIds: string[] = [];
+
+        if (storage) {
+          const allChunks = await storage.loadRange([namespace, docId]);
+
+          for (const chunk of allChunks) {
+            if (chunk.key[2] !== PLAINTEXT_EPOCH_SEGMENT) continue;
+            const id = chunk.key.at(-1);
+
+            if (id) erasedEnvelopeIds.push(id);
+            await storage.remove(chunk.key);
+          }
+        }
+        const digest = await computeDestroyedKeyDigest({
+          docId,
+          erasedEnvelopeIds,
+          method: 'storage-purge',
+        });
+
+        purgeWarmState();
+
+        const cert = await issueErasureCertificate({
+          basis: shredOptions.basis ?? 'gdpr-art-17',
+          coveredEnvelopeIds: erasedEnvelopeIds,
+          destroyedKeyDigests: [digest],
+          erasedAt: now,
+          ledgerHeadHash: ledgerBefore.headHash,
+          method: 'storage-purge',
+          ...(shredOptions.reason !== undefined
+            ? { reason: shredOptions.reason }
+            : {}),
+          replicaScope: 'local-replica',
+          shreddedEntryHeaders: shreddedHeaders,
+          signer: shredOptions.signer,
+          target: { docId, scope: 'document' },
+        });
+
+        await appendComplianceEntry(cert);
+
+        return cert;
+      }
+
+      if (!storage) {
+        throw new LocalSyncError(
+          'storage-error',
+          'Cannot cryptoShred an E2EE LocalOplog without a StorageAdapter.'
+        );
+      }
+
+      const targetEpochFilter = shredOptions.epochIds
+        ? new Set(shredOptions.epochIds)
+        : null;
+      const targetBucketFilter = shredOptions.bucketIds
+        ? new Set(shredOptions.bucketIds)
+        : null;
+
+      // Scan existing encrypted chunks and DEK slots before destroying keys.
+      const allDocChunks = await storage.loadRange([namespace, docId]);
+      const encryptedEnvelopes: Array<
+        Readonly<{
+          envelope: EncryptedEnvelope;
+          envelopeId: string;
+          key: StorageKey;
+        }>
+      > = [];
+
+      for (const chunk of allDocChunks) {
+        const epochSeg = chunk.key[2];
+
+        if (!isValidKeyEpochId(epochSeg)) continue;
+        const kind = chunk.key[3];
+
+        if (kind !== 'inc' && kind !== 'snap' && kind !== 'shallow') continue;
+        const parsed = decodeJsonBytes(chunk.data);
+
+        if (isEncryptedEnvelopeShape(parsed)) {
+          encryptedEnvelopes.push({
+            envelope: parsed,
+            envelopeId: chunk.key.at(-1) ?? (await envelopeIdOf(parsed)),
+            key: chunk.key,
+          });
+        }
+      }
+
+      const dekChunks = await storage.loadRange([
+        namespace,
+        docId,
+        'compliance',
+        'deks',
+      ]);
+      const dekSlots: Array<
+        Readonly<{
+          key: StorageKey;
+          rawBytes: Uint8Array;
+          slot: ShreddableDekSlot;
+        }>
+      > = [];
+
+      for (const chunk of dekChunks) {
+        const parsed = decodeJsonBytes(chunk.data);
+
+        if (isShreddableDekSlot(parsed)) {
+          dekSlots.push({ key: chunk.key, rawBytes: chunk.data, slot: parsed });
+        }
+      }
+
+      const hasV1Envelopes = encryptedEnvelopes.some(
+        (item) => item.envelope.version === 1
+      );
+
+      if (dekSlots.length === 0) {
+        if (hasV1Envelopes) {
+          throw new LocalSyncError(
+            'crypto-shred-requires-dek',
+            `Doc "${docId}" contains version 1 epoch-key envelopes without shreddable DEKs; enable e2ee.useShreddableDek to support cryptographic erasure.`
+          );
+        }
+        throw new LocalSyncError(
+          'crypto-shred-requires-dek',
+          `Doc "${docId}" has no shreddable DEK slots to destroy.`
+        );
+      }
+
+      let survivorDekId: string | null = null;
+      let erasedEntries: readonly OplogEntry[] = topologicalOrder(readyEntries);
+
+      if (scope === 'before-frontier') {
+        const targetFrontiers = shredOptions.shallowFrontier
+          ? normalizeFrontiers(shredOptions.shallowFrontier)
+          : currentFrontiers;
+        const targetVv = computeFrontiersToVv(targetFrontiers);
+
+        if (!targetVv) {
+          throw new LocalSyncError(
+            'invalid-payload',
+            'shallowFrontier is not present in this oplog.'
+          );
+        }
+        const ancMap = collectAncestors(
+          targetFrontiers.map(formatOpId),
+          readyEntries
+        );
+
+        erasedEntries = topologicalOrder(ancMap);
+        const postCutoverBucket = `${configuredRetentionBucket}-cutover-${now}`;
+        const shallowBytes = await exportPayload({
+          frontiers: targetFrontiers,
+          mode: 'shallow-snapshot',
+        });
+
+        await writeChunkToStorage('shallow', shallowBytes, {
+          retentionBucket: postCutoverBucket,
+        });
+        const activeCtx = await ensureE2eeReady();
+        const postDek = activeCtx
+          ? activeDekByEpochBucket.get(
+              `${activeCtx.epochRecord.epochId}\u0000${postCutoverBucket}`
+            )
+          : undefined;
+
+        survivorDekId = postDek?.dekId ?? null;
+      }
+
+      const matchingSlots = dekSlots.filter(({ slot }) => {
+        if (survivorDekId && slot.dekId === survivorDekId) return false;
+        if (targetEpochFilter && !targetEpochFilter.has(slot.epochId)) {
+          return false;
+        }
+        if (
+          targetBucketFilter &&
+          !targetBucketFilter.has(slot.retentionBucket)
+        ) {
+          return false;
+        }
+
+        return true;
+      });
+
+      if (matchingSlots.length === 0) {
+        throw new LocalSyncError(
+          'crypto-shred-requires-dek',
+          `No matching shreddable DEK slots found for doc "${docId}".`
+        );
+      }
+
+      const targetDekIdSet = new Set(matchingSlots.map((s) => s.slot.dekId));
+
+      // Fail closed if any surviving snapshot (v1 or another bucket/epoch) still retains erased data!
+      for (const item of encryptedEnvelopes) {
+        const env = item.envelope;
+
+        if (env.version === 1) {
+          throw new LocalSyncError(
+            'mixed-bucket-snapshot',
+            `Surviving version 1 envelope "${item.envelopeId}" in epoch ${env.epochId} is not protected by a shreddable DEK; selective erasure would leave data recoverable.`
+          );
+        }
+        if (
+          scope === 'document' &&
+          (env.kind === 'snap' || env.kind === 'shallow') &&
+          !targetDekIdSet.has(env.dekId)
+        ) {
+          throw new LocalSyncError(
+            'mixed-bucket-snapshot',
+            `Surviving snapshot "${item.envelopeId}" (epoch ${env.epochId}, bucket "${env.retentionBucket}") would retain erased history; shred all covering epochs/buckets or use scope: 'before-frontier'.`
+          );
+        }
+      }
+
+      const destroyedKeyDigests: string[] = [];
+      const shreddedSlotDekIds: string[] = [];
+      const shreddedSlotBuckets = new Set<string>();
+      const shreddedSlotEpochs = new Set<KeyEpochId>();
+
+      for (const entry of matchingSlots) {
+        destroyedKeyDigests.push(
+          await computeDestroyedKeyDigest({
+            dekId: entry.slot.dekId,
+            docId: entry.slot.docId,
+            epochId: entry.slot.epochId,
+            retentionBucket: entry.slot.retentionBucket,
+            slotSig: entry.slot.sig,
+            spaceId: entry.slot.spaceId,
+          })
+        );
+        shreddedSlotDekIds.push(entry.slot.dekId);
+        shreddedSlotBuckets.add(entry.slot.retentionBucket);
+        shreddedSlotEpochs.add(entry.slot.epochId);
+        await storage.remove(entry.key);
+        const epochBucketKey = `${entry.slot.epochId}\u0000${entry.slot.retentionBucket}`;
+        const activeDek = activeDekByEpochBucket.get(epochBucketKey);
+
+        if (activeDek?.dekId === entry.slot.dekId) {
+          activeDekByEpochBucket.delete(epochBucketKey);
+        }
+        dekCacheById.delete(
+          `${entry.slot.epochId}\u0000${entry.slot.retentionBucket}\u0000${entry.slot.dekId}`
+        );
+      }
+
+      const erasedEnvelopeIds = encryptedEnvelopes
+        .filter(
+          (item) =>
+            item.envelope.version === 2 &&
+            targetDekIdSet.has(item.envelope.dekId)
+        )
+        .map((item) => item.envelopeId);
+
+      const shreddedHeaders = buildShreddedHeaders(erasedEntries);
+
+      if (scope === 'document' && !targetEpochFilter && !targetBucketFilter) {
+        purgeWarmState();
+      } else if (scope === 'before-frontier') {
+        const targetFrontiers = shredOptions.shallowFrontier
+          ? normalizeFrontiers(shredOptions.shallowFrontier)
+          : currentFrontiers;
+        const targetVv = computeFrontiersToVv(targetFrontiers);
+
+        if (targetVv) {
+          const ancMap = collectAncestors(
+            targetFrontiers.map(formatOpId),
+            readyEntries
+          );
+          const materializedAtRoot = materializeSubset(ancMap);
+          let nextFloor = shallowLamportFloorState;
+
+          for (const ancEntry of ancMap.values()) {
+            if (ancEntry.lamport > nextFloor) nextFloor = ancEntry.lamport;
+          }
+          const nextShallowRootHashes = resolveDepHashes(targetFrontiers);
+
+          baseDocument = cloneJson(materializedAtRoot.document);
+          for (const ancKey of ancMap.keys()) readyEntries.delete(ancKey);
+          shallowRootState = targetFrontiers;
+          shallowRootHashesState = nextShallowRootHashes ?? null;
+          shallowBaseVvState = versionVectorMerge(shallowBaseVvState, targetVv);
+          shallowLamportFloorState = nextFloor;
+          shallowRecordCrdtState =
+            mutableRecordSets.size > 0
+              ? cloneJson(materializedAtRoot.recordCrdt)
+              : null;
+          if (nextFloor > maxLamport) maxLamport = nextFloor;
+          rebuildMaterializedState();
+        }
+      }
+
+      const cert = await issueErasureCertificate({
+        basis: shredOptions.basis ?? 'gdpr-art-17',
+        coveredEnvelopeIds: erasedEnvelopeIds,
+        destroyedKeyDigests,
+        erasedAt: now,
+        ...(scope === 'before-frontier' && shallowRootState
+          ? { frontiers: shallowRootState }
+          : {}),
+        ledgerHeadHash: ledgerBefore.headHash,
+        method: 'cryptographic-erasure',
+        ...(shredOptions.reason !== undefined
+          ? { reason: shredOptions.reason }
+          : {}),
+        replicaScope: 'local-replica',
+        shreddedDekIds: shreddedSlotDekIds,
+        shreddedEntryHeaders: shreddedHeaders,
+        shreddedEpochIds: [...shreddedSlotEpochs],
+        signer: shredOptions.signer,
+        target: {
+          docId,
+          epochIds: [...shreddedSlotEpochs],
+          retentionBuckets: [...shreddedSlotBuckets],
+          scope,
+        },
+      });
+
+      await appendComplianceEntry(cert);
+
+      return cert;
+    },
     destroy: () => {
       if (destroyed) return;
       destroyed = true;
@@ -5413,6 +6265,48 @@ export const createLocalOplog = (
         shallowRoot: shallowRootState,
         shallowRootHashes: shallowRootHashesState,
         signer: exportOptions?.signer ?? defaultSigner,
+      });
+    },
+    exportEDiscoveryManifest: async (manifestOptions) => {
+      assertAlive();
+      await drainPendingSignatures();
+      await loadComplianceState();
+      const complianceLedger = await buildComplianceLedger(
+        docId,
+        complianceLedgerEntries,
+        manifestOptions.signer
+      );
+      const includeAudit = manifestOptions.includeAuditChain !== false;
+      const includeDoc = manifestOptions.includeDocument !== false;
+      const auditChain = includeAudit
+        ? await oplog.exportAuditChain({ signer: manifestOptions.signer })
+        : undefined;
+
+      return createEDiscoveryManifest({
+        ...(manifestOptions.caseRef !== undefined
+          ? { caseRef: manifestOptions.caseRef }
+          : {}),
+        complianceLedger,
+        documents: [
+          {
+            ...(auditChain ? { auditHeadHash: auditChain.chain.headHash } : {}),
+            ...(includeDoc
+              ? {
+                  canonicalDocumentDigest:
+                    canonicalDocumentDigest(currentDocument),
+                }
+              : {}),
+            docId,
+            maxSensitivity: readDocumentSensitivity(currentDocument, {
+              lattice: sensitivityLattice,
+            }).maxLabel,
+          },
+        ],
+        ...(manifestOptions.now !== undefined
+          ? { exportedAt: manifestOptions.now }
+          : {}),
+        matterId: manifestOptions.matterId ?? docId,
+        signer: manifestOptions.signer,
       });
     },
     flush: async () => {
@@ -5483,7 +6377,10 @@ export const createLocalOplog = (
         compactAfterOps > 0 &&
         opsSinceCompact >= compactAfterOps
       ) {
-        await oplog.compact({ shallow: false });
+        await loadComplianceState();
+        if (!evaluateDocHolds().held) {
+          await oplog.compact({ shallow: false });
+        }
       }
 
       return key;
@@ -5505,8 +6402,19 @@ export const createLocalOplog = (
 
       return ingestDecodedPayloads(decoded, importOptions);
     },
+    listComplianceLedger: async (listOptions) => {
+      assertAlive();
+      await loadComplianceState();
+
+      return buildComplianceLedger(
+        docId,
+        complianceLedgerEntries,
+        listOptions?.signer ?? defaultSigner
+      );
+    },
     load: async () => {
       assertAlive();
+      await loadComplianceState();
       if (!storage) {
         return Object.freeze({
           appliedCount: 0,

@@ -5,13 +5,17 @@ import {
   type Checkpoint,
   type ClaimedOutboxIntent,
   collectLeaseReservationConflicts,
+  type ComplianceLedgerEntry,
+  complianceEntryTimestamp,
   composeLeasePresence,
   computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
+  evaluateActiveLegalHolds,
   hasConflictingReservationForBlocks,
+  materializeHoldStates,
   OUTBOX_DEAD_LETTER_MAX_BYTES,
   OUTBOX_DEAD_LETTER_MAX_ROWS,
   OUTBOX_DEFAULT_MAX_ATTEMPTS,
@@ -29,6 +33,7 @@ import {
   type SyncActorLease,
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
+  type SyncComplianceAppendResult,
   type SyncOutboxAckResult,
   type SyncOutboxDiscardResult,
   type SyncOutboxNackEntry,
@@ -43,6 +48,7 @@ import {
   type SyncStorageExpected,
   type SyncStorageInit,
   type SyncStorageLimits,
+  validateHoldTransition,
 } from '../server/storage';
 import {
   assertValidConsumer,
@@ -87,6 +93,7 @@ CREATE TABLE IF NOT EXISTS projection_cursors (consumer TEXT PRIMARY KEY, epoch 
 CREATE TABLE IF NOT EXISTS actor_leases (peer TEXT PRIMARY KEY, actor TEXT NOT NULL, lease_id TEXT NOT NULL, epoch TEXT, generation INTEGER NOT NULL, acquired_at INTEGER NOT NULL, renewed_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, presence TEXT NOT NULL, reservation TEXT) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS actor_leases_expires ON actor_leases (expires_at);
 CREATE TABLE IF NOT EXISTS turn_receipts (epoch TEXT NOT NULL, actor TEXT NOT NULL, idempotency_key TEXT NOT NULL, writer TEXT NOT NULL, seq INTEGER NOT NULL, revision INTEGER NOT NULL, outbox_seqs TEXT NOT NULL, PRIMARY KEY (epoch, actor, idempotency_key)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS compliance_ledger (sequence INTEGER PRIMARY KEY, kind TEXT NOT NULL, recorded_at INTEGER NOT NULL, payload TEXT NOT NULL);
 `;
 
 /** A SQLite row holds at most 8 MB, so a document takes as many rows as it needs. */
@@ -1836,11 +1843,110 @@ export const sqliteStorage = (
           return { ok: true, removed: true };
         });
       }),
+    appendComplianceEntry: async (name, input, options) => {
+      own(name);
+      const readEntriesSync = (): ComplianceLedgerEntry[] => {
+        const loaded: ComplianceLedgerEntry[] = [];
+
+        for (const row of rows(
+          'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
+        )) {
+          loaded.push(
+            JSON.parse(row.payload as string) as ComplianceLedgerEntry
+          );
+        }
+
+        return loaded;
+      };
+      const existing = readEntriesSync();
+      const highWater = existing.reduce(
+        (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+        0
+      );
+      const recordedAt = Math.max(highWater, complianceEntryTimestamp(input));
+
+      if (input.kind !== 'erasure-certificate') {
+        const holds = materializeHoldStates(existing);
+        const checked = await validateHoldTransition(
+          holds.get(input.holdId),
+          input,
+          {
+            ...(options?.trustRoots ? { trustRoots: options.trustRoots } : {}),
+          }
+        );
+
+        if (!checked.ok) {
+          return Object.freeze({
+            message: checked.reason,
+            ok: false,
+            reason: 'worm-violation' as const,
+          });
+        }
+      }
+
+      return storage.transactionSync((): SyncComplianceAppendResult => {
+        const latest = readEntriesSync();
+        const latestHigh = latest.reduce(
+          (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+          0
+        );
+        const effectiveAt = Math.max(latestHigh, recordedAt);
+        const sequence = latest.length + 1;
+
+        sql.exec(
+          'INSERT INTO compliance_ledger (sequence, kind, recorded_at, payload) VALUES (?, ?, ?, ?)',
+          sequence,
+          input.kind,
+          effectiveAt,
+          JSON.stringify(input)
+        );
+
+        return Object.freeze({ entry: input, ok: true, sequence });
+      });
+    },
+    listComplianceEntries: (name) =>
+      asStorageCall(() => {
+        own(name);
+
+        return Object.freeze(
+          rows(
+            'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
+          ).map(
+            (row) => JSON.parse(row.payload as string) as ComplianceLedgerEntry
+          )
+        );
+      }),
     reset: (name, create, expected) =>
       asStorageCall((): SyncRoomUpdateResult => {
         own(name);
 
         return storage.transactionSync((): SyncRoomUpdateResult => {
+          const complianceEntries = rows(
+            'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
+          ).map(
+            (row) => JSON.parse(row.payload as string) as ComplianceLedgerEntry
+          );
+
+          if (complianceEntries.length > 0) {
+            const highWater = complianceEntries.reduce(
+              (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+              0
+            );
+            const effectiveNow = Math.max(highWater, create.checkpoint.at);
+            const holdCheck = evaluateActiveLegalHolds(
+              materializeHoldStates(complianceEntries).values(),
+              { docId: name, room: name },
+              { highWaterAt: effectiveNow, now: effectiveNow }
+            );
+
+            if (holdCheck.held) {
+              return Object.freeze({
+                blockingHoldIds: holdCheck.blockingHoldIds,
+                ok: false,
+                reason: 'legal-hold' as const,
+              });
+            }
+          }
           if (expected) {
             const current = stored();
 
@@ -2120,6 +2226,8 @@ export const sqliteStorage = (
               );
             }
           }
+          let compactionSkipped: 'legal-hold' | undefined;
+
           if (entry && checkpoint) {
             writeCheckpoint({
               at: entry.at,
@@ -2127,7 +2235,31 @@ export const sqliteStorage = (
               version: entry.version,
             });
             if (checkpoint.compactThrough !== undefined) {
-              compactThrough(checkpoint.compactThrough, current.epoch);
+              const complianceEntries = rows(
+                'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
+              ).map(
+                (row) =>
+                  JSON.parse(row.payload as string) as ComplianceLedgerEntry
+              );
+              const highWater = complianceEntries.reduce(
+                (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+                0
+              );
+              const effectiveNow = Math.max(highWater, entry.at);
+              const holdCheck =
+                complianceEntries.length > 0
+                  ? evaluateActiveLegalHolds(
+                      materializeHoldStates(complianceEntries).values(),
+                      { docId: name, room: name },
+                      { highWaterAt: effectiveNow, now: effectiveNow }
+                    )
+                  : { held: false };
+
+              if (holdCheck.held) {
+                compactionSkipped = 'legal-hold';
+              } else {
+                compactThrough(checkpoint.compactThrough, current.epoch);
+              }
             }
           }
 
@@ -2235,6 +2367,7 @@ export const sqliteStorage = (
           }
 
           return {
+            ...(compactionSkipped !== undefined ? { compactionSkipped } : {}),
             floor: floorOf(),
             ok: true,
             outbox: committedOutbox,

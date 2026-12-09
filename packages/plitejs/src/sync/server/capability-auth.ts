@@ -1,5 +1,6 @@
 import type { SyncGrant } from '../../core/authored-runtime';
 import { canonicalJsonString } from '../../core/canonical-digest';
+import type { SensitivityLattice } from '../../core/sensitivity';
 import {
   type CapabilityRevocation,
   type CapabilityToken,
@@ -42,6 +43,8 @@ export type CreateCapabilityAuthorizerOptions = Readonly<{
     nonce: string,
     context: Readonly<{ audience: DidKey; expiresAt: number; room: string }>
   ) => Promise<boolean> | boolean;
+  /** Optional sensitivity lattice for verifying capability `clearance` attenuation. */
+  sensitivityLattice?: SensitivityLattice;
   /** Trusted root authority `did:key`s permitted to originate capability chains. */
   trustRoots: Iterable<DidKey>;
 }>;
@@ -95,6 +98,9 @@ export const createCapabilityAuthorizer = (
       revocations,
       room: request.room,
       seenNonce: options.seenNonce,
+      ...(options.sensitivityLattice
+        ? { sensitivityLattice: options.sensitivityLattice }
+        : {}),
       trustRoots,
     });
 
@@ -162,6 +168,9 @@ export const createCapabilityAuthorizer = (
       checkExpiration: false,
       resource: resourceForRoom(context.room),
       revocations,
+      ...(options.sensitivityLattice
+        ? { sensitivityLattice: options.sensitivityLattice }
+        : {}),
       trustRoots,
     });
 

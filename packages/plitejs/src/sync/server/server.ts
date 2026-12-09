@@ -73,6 +73,11 @@ import {
   translateElementNodeWithSchemaLens,
 } from '../../core/schema-lens';
 import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  type SensitivityLattice,
+} from '../../core/sensitivity';
+import { createSensitivityLens } from '../../core/sensitivity-lens';
+import {
   bindSharedRoom,
   registerSyncActorElementMint,
   registerSyncWriterScope,
@@ -123,7 +128,27 @@ import {
   utf8ByteLength,
   type WireCreditPool,
 } from '../wire/chunking';
+import {
+  computeDestroyedKeyDigest,
+  type ErasureBasis,
+  type ErasureCertificate,
+  issueErasureCertificate,
+} from '../wire/crypto-shred';
+import type { DidKey, SigningInput } from '../wire/did-key';
+import {
+  buildComplianceLedger,
+  type ComplianceLedger,
+  createEDiscoveryManifest,
+  type EDiscoveryManifest,
+  materializeHoldStates,
+} from '../wire/ediscovery';
 import { isPlainObject, readRoomEventFrame } from '../wire/json';
+import type {
+  LegalHoldExtensionRecord,
+  LegalHoldRecord,
+  LegalHoldReleaseRecord,
+} from '../wire/legal-hold';
+import { evaluateActiveLegalHolds } from '../wire/legal-hold-eval';
 import {
   cloneWireSelection,
   encodePresenceServerFrame,
@@ -647,6 +672,36 @@ export type SyncServerTurnOptions = Readonly<{
   respectReservations?: boolean | Readonly<{ leaseId?: string }>;
 }>;
 
+/** Options for `SyncServer.cryptoShred`. */
+export type SyncServerCryptoShredOptions = Readonly<{
+  /** Must be `true` for plaintext `SyncServer` storage purge (`method: 'storage-purge'`). */
+  allowPlaintextPurge?: boolean;
+  /** Legal or policy basis (defaults to `'gdpr-art-17'`). */
+  basis?: ErasureBasis;
+  /** Optional wall-clock override (ms). */
+  now?: number;
+  /** Optional reason string recorded in the signed `ErasureCertificate`. */
+  reason?: string;
+  /** Ed25519 signer attesting the `ErasureCertificate`. */
+  signer: SigningInput;
+}>;
+
+/** Options for `SyncServer.exportEDiscoveryManifest`. */
+export type SyncServerEDiscoveryOptions = Readonly<{
+  /** Optional audit chain head hash to pin into the manifest. */
+  auditChainHeadHash?: string;
+  /** Optional external case reference. */
+  caseRef?: string;
+  /** Include the canonical digest of the current room document (defaults to `true`). */
+  includeDocument?: boolean;
+  /** Litigation or compliance matter ID (defaults to `room`). */
+  matterId?: string;
+  /** Optional wall-clock override (ms). */
+  now?: number;
+  /** Ed25519 signer attesting the `EDiscoveryManifest`. */
+  signer: SigningInput;
+}>;
+
 /** Authoritative sync server returned by `createSyncServer`. */
 export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   /** Acknowledges claimed outbox intents matching `{ consumer, claimToken }`. */
@@ -654,6 +709,12 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     name: string,
     options: SyncOutboxAckOptions
   ) => Promise<SyncOutboxAckResult>;
+  /** Validates and appends a signed WORM legal hold, extension, or release record for `name`. */
+  applyHoldRecord: (
+    name: string,
+    record: LegalHoldExtensionRecord | LegalHoldRecord | LegalHoldReleaseRecord,
+    options?: Readonly<{ now?: number }>
+  ) => Promise<ComplianceLedger>;
   /**
    * Pushes one ephemeral JSON room event to live joined peers on this server
    * instance without writing to `SyncStorage`. Serialized after prior turns in
@@ -676,12 +737,25 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
     update: SyncProjectionCursorCommit
   ) => Promise<SyncProjectionCursorCommitResult>;
   connect: SyncConnect;
+  /**
+   * Purges plaintext room history when `allowPlaintextPurge: true` and no WORM legal hold is active,
+   * returning a signed `ErasureCertificate` with `method: 'storage-purge'`.
+   */
+  cryptoShred: (
+    name: string,
+    options: SyncServerCryptoShredOptions
+  ) => Promise<ErasureCertificate>;
   /** Permanently deletes quarantined dead-letter intents in `name` while preserving dedup keys. */
   discardDeadLetter: (
     name: string,
     options?: SyncOutboxDiscardOptions
   ) => Promise<SyncOutboxDiscardResult>;
   disconnect: (name: string, match?: SyncBroadcastMatch) => Promise<void>;
+  /** Exports a signed, offline-verifiable `EDiscoveryManifest` covering the room's full compliance ledger. */
+  exportEDiscoveryManifest: (
+    name: string,
+    options: SyncServerEDiscoveryOptions
+  ) => Promise<EDiscoveryManifest>;
   getBlocks: (
     name: string,
     query: DocumentBlockQuery,
@@ -702,6 +776,11 @@ export type SyncServer<TEditor extends AnyEditor = Editor> = Readonly<{
   ) => Promise<SyncProjectionCursor | null>;
   /** Lists active durable headless actor leases in `name` without creating a room. */
   listActorLeases: (name: string) => Promise<readonly SyncActorLease[]>;
+  /** Returns the hash-chained WORM compliance ledger for `name`. */
+  listComplianceLedger: (
+    name: string,
+    options?: Readonly<{ signer?: SigningInput }>
+  ) => Promise<ComplianceLedger>;
   /** Lists outbox intents in `name` (without live claim tokens) without creating a room. */
   listOutbox: (
     name: string,
@@ -965,6 +1044,16 @@ export type SyncServerOptions<
    * (default 30 days). Pass `null` to disable compaction completely.
    */
   retentionMs?: number | null;
+  /**
+   * Optional trusted root `did:key`s authorized to place, extend, and release
+   * WORM `LegalHold` records via `server.applyHoldRecord`.
+   */
+  holdTrustRoots?: readonly DidKey[];
+  /**
+   * Optional sensitivity lattice used to validate `SyncGrantScope.clearance` and
+   * compile sensitivity clearance lenses.
+   */
+  sensitivityLattice?: SensitivityLattice;
   /**
    * Optional Cambria-style schema-lens graph enabling zero-reset room upgrades
    * and live multi-version delta translation across peer `EditorSchemaIdentity` versions.
@@ -1275,6 +1364,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   chunkBytes,
   clock,
   editor: createEditor,
+  holdTrustRoots,
   hostHooks,
   isGrantRevoked,
   lens: resolveLensOption,
@@ -1294,6 +1384,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   projectionKey,
   retentionMs = RETENTION_MS,
   schemaLenses,
+  sensitivityLattice: configuredSensitivityLattice,
   storage,
   triggers = [],
   unload: unloadAfter = 'idle',
@@ -1304,6 +1395,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     );
   }
   const serverClock = clock ?? systemClock;
+  const sensitivityLattice =
+    configuredSensitivityLattice ?? DEFAULT_SENSITIVITY_LATTICE;
+  const grantReadOptions = { sensitivityLattice } as const;
+  const configuredHoldTrustRoots = holdTrustRoots
+    ? [...holdTrustRoots]
+    : undefined;
   const nowMs = () => serverClock.now();
   const waitUnref = (ms: number, fire: () => void): (() => void) => {
     if (clock) return clock.wait(ms, fire);
@@ -1827,7 +1924,12 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
               )
           );
 
-          if (!resetResult.ok) continue;
+          if (!resetResult.ok) {
+            if (resetResult.reason === 'legal-hold') {
+              return room;
+            }
+            continue;
+          }
 
           const migratedRoom = makeRoom(resetResult.room);
 
@@ -5000,7 +5102,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (compiledScopeLensCache.has(grant)) {
       return compiledScopeLensCache.get(grant) ?? null;
     }
-    const compiled = capabilityScopeToLens(grant.scope, grant.access);
+    const compiled = capabilityScopeToLens(grant.scope, grant.access, {
+      sensitivityLattice,
+    });
 
     compiledScopeLensCache.set(grant, compiled);
 
@@ -5131,8 +5235,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
         projectionKey && grant.scope !== undefined
           ? `\0scope:${JSON.stringify(grant.scope)}`
           : '';
+      const latticeSuffix =
+        grant.scope?.clearance !== undefined
+          ? `\0lattice:${sensitivityLattice.fingerprint}`
+          : '';
 
-      return { key: `${prefix}:${raw}${scopeSuffix}`, ok: true };
+      return {
+        key: `${prefix}:${raw}${scopeSuffix}${latticeSuffix}`,
+        ok: true,
+      };
     } catch (error) {
       return { error, ok: false };
     }
@@ -5159,9 +5270,19 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           ok: false,
         };
       }
-      const canonical = documentOf(projected);
+      let canonical = documentOf(projected);
 
       editor.read.schema.assertDocument(canonical);
+      if (grant.scope?.clearance !== undefined) {
+        const clearanceGuard = createSensitivityLens({
+          clearance: grant.scope.clearance,
+          lattice: sensitivityLattice,
+        });
+
+        canonical = documentOf(
+          projectDocumentWithLens(editor, canonical, clearanceGuard).document
+        );
+      }
 
       return { document: canonical, ok: true };
     } catch (error) {
@@ -5209,6 +5330,16 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
         if (!redacted.ok) return redacted;
         canonical = redacted.document;
+        if (grant.scope?.clearance !== undefined) {
+          const clearanceGuard = createSensitivityLens({
+            clearance: grant.scope.clearance,
+            lattice: sensitivityLattice,
+          });
+          canonical = documentOf(
+            projectDocumentWithLens(room.editor, canonical, clearanceGuard)
+              .document
+          );
+        }
       }
 
       room.projectionCache.set(keyResult.key, {
@@ -6932,7 +7063,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
   const connect: SyncConnect = (host, request, restored) => {
     const keptJoined = restored?.kind === 'joined' ? restored : null;
     const keptPending = restored?.kind === 'pending' ? restored : null;
-    const restoredGrant = keptJoined ? readSyncGrant(keptJoined.grant) : null;
+    const restoredGrant = keptJoined
+      ? readSyncGrant(keptJoined.grant, undefined, grantReadOptions)
+      : null;
     const peerId =
       keptJoined?.peer ?? keptPending?.peer ?? uuidForClock(serverClock);
     const since = keptPending?.since ?? nowMs();
@@ -7291,7 +7424,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     const authorizeLive = async (token: string) => {
       const granted = await authorize({ room: request.room, token });
 
-      return peer.open ? readSyncGrant(granted, nowMs()) : undefined;
+      return peer.open
+        ? readSyncGrant(granted, nowMs(), grantReadOptions)
+        : undefined;
     };
 
     const hello = async (message: SyncHello) => {
@@ -8452,7 +8587,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       name,
       async (initialRoom, slot): Promise<SyncServerRunResult<T>> => {
         let room = initialRoom;
-        const checkedGrant = readSyncGrant(grant, nowMs());
+        const checkedGrant = readSyncGrant(grant, nowMs(), grantReadOptions);
         let includeCanonical = true;
         const failRun = (
           receipt: SyncReceipt,
@@ -9063,6 +9198,11 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
           );
 
           if (!resetResult.ok) {
+            if (resetResult.reason === 'legal-hold') {
+              throw new Error(
+                `Room ${name} reset blocked by active WORM legal hold(s): [${resetResult.blockingHoldIds.join(', ')}].`
+              );
+            }
             throw new Error(`Room ${name} reset failed unexpectedly.`);
           }
 
@@ -9255,7 +9395,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     match: SyncPeerMatch,
     grant: SyncGrant
   ): Promise<void> => {
-    const checked = readSyncGrant(grant, nowMs());
+    const checked = readSyncGrant(grant, nowMs(), grantReadOptions);
 
     if (!checked) {
       throw new TypeError('Invalid or expired sync grant.');
@@ -9336,7 +9476,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     let checkedGrant: SyncGrant | null = null;
 
     if (grantInput !== undefined) {
-      checkedGrant = readSyncGrant(grantInput, nowMs());
+      checkedGrant = readSyncGrant(grantInput, nowMs(), grantReadOptions);
       if (!checkedGrant) {
         throw new TypeError('Invalid or expired sync grant.');
       }
@@ -9723,7 +9863,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     options?: SyncServerPresenceOptions
   ): Promise<SyncActorLeaseResult> => {
     const initialNow = nowMs();
-    const checkedGrant = readSyncGrant(grant, initialNow);
+    const checkedGrant = readSyncGrant(grant, initialNow, grantReadOptions);
 
     if (!checkedGrant) {
       throw new TypeError('Invalid or expired sync grant.');
@@ -10496,19 +10636,174 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     );
   });
 
+  const applyHoldRecord = async (
+    name: string,
+    record: LegalHoldExtensionRecord | LegalHoldRecord | LegalHoldReleaseRecord,
+    _options?: Readonly<{ now?: number }>
+  ): Promise<ComplianceLedger> => {
+    if (!storage.appendComplianceEntry || !storage.listComplianceEntries) {
+      throw new Error(
+        'SyncStorage does not support WORM compliance ledger operations (appendComplianceEntry/listComplianceEntries).'
+      );
+    }
+    const appended = await storage.appendComplianceEntry(name, record, {
+      ...(configuredHoldTrustRoots
+        ? { trustRoots: configuredHoldTrustRoots }
+        : {}),
+    });
+
+    if (!appended.ok) {
+      throw new Error(
+        `WORM legal hold rejected for room "${name}": ${appended.message}`
+      );
+    }
+    const entries = await storage.listComplianceEntries(name);
+
+    return buildComplianceLedger(name, entries);
+  };
+
+  const listComplianceLedger = async (
+    name: string,
+    options?: Readonly<{ signer?: SigningInput }>
+  ): Promise<ComplianceLedger> => {
+    const entries = storage.listComplianceEntries
+      ? await storage.listComplianceEntries(name)
+      : [];
+
+    return buildComplianceLedger(name, entries, options?.signer);
+  };
+
+  const cryptoShred = async (
+    name: string,
+    options: SyncServerCryptoShredOptions
+  ): Promise<ErasureCertificate> => {
+    if (options.allowPlaintextPurge !== true) {
+      throw new Error(
+        `SyncServer room "${name}" stores plaintext checkpoints without shreddable DEKs; pass allowPlaintextPurge: true for storage-purge or use E2EE BlindRelay cryptographic erasure.`
+      );
+    }
+    if (!storage.appendComplianceEntry || !storage.listComplianceEntries) {
+      throw new Error(
+        'SyncStorage does not support WORM compliance ledger operations.'
+      );
+    }
+    const now = options.now ?? nowMs();
+    const entriesBefore = await storage.listComplianceEntries(name);
+    const holdCheck = evaluateActiveLegalHolds(
+      materializeHoldStates(entriesBefore).values(),
+      { docId: name, room: name },
+      { highWaterAt: now, now }
+    );
+
+    if (holdCheck.held) {
+      throw new Error(
+        `Cannot erase room "${name}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
+      );
+    }
+    const [ledgerBefore, priorRoom] = await Promise.all([
+      buildComplianceLedger(name, entriesBefore),
+      storage.peek(name),
+    ]);
+
+    await resetEpoch(name);
+
+    const destroyedDigest = await computeDestroyedKeyDigest({
+      epoch: priorRoom?.epoch ?? null,
+      head: priorRoom?.head ?? 0,
+      method: 'storage-purge',
+      room: name,
+    });
+    const cert = await issueErasureCertificate({
+      basis: options.basis ?? 'gdpr-art-17',
+      destroyedKeyDigests: [destroyedDigest],
+      erasedAt: now,
+      ledgerHeadHash: ledgerBefore.headHash,
+      method: 'storage-purge',
+      ...(options.reason !== undefined ? { reason: options.reason } : {}),
+      replicaScope: 'local-replica',
+      signer: options.signer,
+      target: { docId: name, room: name, scope: 'room' },
+    });
+    const appended = await storage.appendComplianceEntry(name, cert);
+
+    if (!appended.ok) {
+      throw new Error(
+        `Failed to record erasure certificate for room "${name}": ${appended.message}`
+      );
+    }
+
+    return cert;
+  };
+
+  const exportEDiscoveryManifest = async (
+    name: string,
+    options: SyncServerEDiscoveryOptions
+  ): Promise<EDiscoveryManifest> => {
+    const entries = storage.listComplianceEntries
+      ? await storage.listComplianceEntries(name)
+      : [];
+    const complianceLedger = await buildComplianceLedger(
+      name,
+      entries,
+      options.signer
+    );
+    let canonicalDocumentDigest: string | undefined;
+    let roomVersion: number | undefined;
+
+    if (options.includeDocument !== false) {
+      const snap = await storage.readSnapshot(name);
+
+      if (snap) {
+        const { baseValue } = replayEntries(
+          name,
+          snap.checkpoint,
+          snap.entries,
+          snap.room.head
+        );
+
+        canonicalDocumentDigest = await documentDigestOf(documentOf(baseValue));
+        roomVersion = snap.room.head;
+      }
+    }
+
+    return createEDiscoveryManifest({
+      ...(options.caseRef !== undefined ? { caseRef: options.caseRef } : {}),
+      complianceLedger,
+      documents: [
+        {
+          ...(options.auditChainHeadHash !== undefined
+            ? { auditHeadHash: options.auditChainHeadHash }
+            : {}),
+          ...(canonicalDocumentDigest !== undefined
+            ? { canonicalDocumentDigest }
+            : {}),
+          docId: name,
+          ...(roomVersion !== undefined ? { roomVersion } : {}),
+        },
+      ],
+      ...(options.now !== undefined ? { exportedAt: options.now } : {}),
+      matterId: options.matterId ?? name,
+      signer: options.signer,
+    });
+  };
+
   const server: SyncServer<TEditor> = {
     ackOutbox,
+    applyHoldRecord,
     broadcast,
     claimOutbox,
     commitProjectionCursor,
     connect,
+    cryptoShred,
     discardDeadLetter,
     disconnect,
+    exportEDiscoveryManifest,
     getBlocks,
     getDocument,
     getSkeleton,
     getProjectionCursor,
     listActorLeases,
+    listComplianceLedger,
     listOutbox,
     listOutboxRooms,
     listPeers,

@@ -532,6 +532,18 @@ export const canonicalCompiledRecordSet = (
             ...(field.acl.scopeTags
               ? { scopeTags: [...field.acl.scopeTags] }
               : {}),
+            ...(field.acl.sensitivity
+              ? {
+                  sensitivity: {
+                    ...(field.acl.sensitivity.compartments
+                      ? {
+                          compartments: [...field.acl.sensitivity.compartments],
+                        }
+                      : {}),
+                    level: field.acl.sensitivity.level,
+                  },
+                }
+              : {}),
             ...(field.acl.suggestWritable !== undefined
               ? { suggestWritable: field.acl.suggestWritable }
               : {}),

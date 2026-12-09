@@ -7,13 +7,17 @@ import {
   type CheckpointMeta,
   type ClaimedOutboxIntent,
   collectLeaseReservationConflicts,
+  type ComplianceLedgerEntry,
+  complianceEntryTimestamp,
   composeLeasePresence,
   computeOutboxBackoffMs,
   DELETED_IDS_MAX_BYTES,
   DELETED_IDS_MAX_ROWS,
   type DeletedIdRecord,
   deletedIdRecordBytes,
+  evaluateActiveLegalHolds,
   hasConflictingReservationForBlocks,
+  materializeHoldStates,
   OUTBOX_DEAD_LETTER_MAX_BYTES,
   OUTBOX_DEAD_LETTER_MAX_ROWS,
   OUTBOX_DEFAULT_MAX_ATTEMPTS,
@@ -32,6 +36,7 @@ import {
   type SyncActorLease,
   type SyncActorLeasePutResult,
   type SyncActorLeaseRemoveResult,
+  type SyncComplianceAppendResult,
   type SyncOutboxAckResult,
   type SyncOutboxDiscardResult,
   type SyncOutboxNackEntry,
@@ -49,6 +54,7 @@ import {
   type SyncStorageLimits,
   type SyncLeaseReservation,
   type SyncPresencePeerState,
+  validateHoldTransition,
   type WriterMark,
 } from '../server/storage';
 import {
@@ -292,6 +298,14 @@ const schemaStatements = (schema: string): readonly string[] => {
   revision BIGINT NOT NULL,
   outbox_seqs TEXT NOT NULL,
   PRIMARY KEY (room, epoch, actor, idempotency_key)
+)`,
+    `CREATE TABLE IF NOT EXISTS ${t('sync_compliance_ledger')} (
+  room TEXT NOT NULL,
+  sequence INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  recorded_at BIGINT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY (room, sequence)
 )`
   );
 
@@ -2368,9 +2382,101 @@ export const postgresStorage = ({
         return { ok: true, removed: true };
       }),
 
+    appendComplianceEntry: (name, input, options) =>
+      inTx(async (tx): Promise<SyncComplianceAppendResult> => {
+        await lockRoom(tx, name);
+        const existingRes = await tx.query(
+          `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
+          [name]
+        );
+        const existing = existingRes.rows.map(
+          (row) =>
+            JSON.parse(toStr(row.payload, 'payload')) as ComplianceLedgerEntry
+        );
+        const highWater = existing.reduce(
+          (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+          0
+        );
+        const recordedAt = Math.max(highWater, complianceEntryTimestamp(input));
+
+        if (input.kind !== 'erasure-certificate') {
+          const holds = materializeHoldStates(existing);
+          const checked = await validateHoldTransition(
+            holds.get(input.holdId),
+            input,
+            {
+              ...(options?.trustRoots
+                ? { trustRoots: options.trustRoots }
+                : {}),
+            }
+          );
+
+          if (!checked.ok) {
+            return Object.freeze({
+              message: checked.reason,
+              ok: false,
+              reason: 'worm-violation' as const,
+            });
+          }
+        }
+        const sequence = existing.length + 1;
+
+        await tx.query(
+          `INSERT INTO ${t('sync_compliance_ledger')} (room, sequence, kind, recorded_at, payload)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [name, sequence, input.kind, recordedAt, JSON.stringify(input)]
+        );
+
+        return Object.freeze({ entry: input, ok: true, sequence });
+      }),
+
+    listComplianceEntries: (name) =>
+      inTx(async (tx): Promise<readonly ComplianceLedgerEntry[]> => {
+        const res = await tx.query(
+          `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
+          [name]
+        );
+
+        return Object.freeze(
+          res.rows.map(
+            (row) =>
+              JSON.parse(toStr(row.payload, 'payload')) as ComplianceLedgerEntry
+          )
+        );
+      }),
+
     reset: (name, create, expected) =>
       inTx(async (tx): Promise<SyncRoomUpdateResult> => {
         await lockRoom(tx, name);
+        const complianceRes = await tx.query(
+          `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
+          [name]
+        );
+
+        if (complianceRes.rows.length > 0) {
+          const entries = complianceRes.rows.map(
+            (row) =>
+              JSON.parse(toStr(row.payload, 'payload')) as ComplianceLedgerEntry
+          );
+          const highWater = entries.reduce(
+            (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+            0
+          );
+          const effectiveNow = Math.max(highWater, create.checkpoint.at);
+          const holdCheck = evaluateActiveLegalHolds(
+            materializeHoldStates(entries).values(),
+            { docId: name, room: name },
+            { highWaterAt: effectiveNow, now: effectiveNow }
+          );
+
+          if (holdCheck.held) {
+            return Object.freeze({
+              blockingHoldIds: holdCheck.blockingHoldIds,
+              ok: false,
+              reason: 'legal-hold' as const,
+            });
+          }
+        }
         const current = await readRoom(tx, name, 'update');
 
         if (expected && !matchesExpected(current, expected)) {
@@ -2652,6 +2758,8 @@ export const postgresStorage = ({
 
         let nextFloor = current.floor;
 
+        let compactionSkipped: 'legal-hold' | undefined;
+
         if (settlement.checkpoint) {
           const checkpointVersion = settlement.entry?.version ?? current.head;
           const checkpointAt = settlement.entry?.at ?? Date.now();
@@ -2671,52 +2779,84 @@ export const postgresStorage = ({
           );
 
           if (settlement.checkpoint.compactThrough !== undefined) {
-            const floorRes = await tx.query(
-              `SELECT MAX(version) AS floor
-               FROM ${t('sync_checkpoints')}
-               WHERE room = $1 AND version <= $2`,
-              [name, settlement.checkpoint.compactThrough]
+            const complianceRes = await tx.query(
+              `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
+              [name]
             );
-            const rawFloor = floorRes.rows[0]?.floor;
-            const candidate =
-              rawFloor === null || rawFloor === undefined
-                ? current.floor
-                : toInt(rawFloor, 'floor');
+            let held = false;
 
-            if (candidate > current.floor) {
-              nextFloor = candidate;
-              await tx.query(
-                `DELETE FROM ${t('sync_entries')}
-                 WHERE room = $1 AND version <= $2`,
-                [name, nextFloor]
+            if (complianceRes.rows.length > 0) {
+              const entries = complianceRes.rows.map(
+                (row) =>
+                  JSON.parse(
+                    toStr(row.payload, 'payload')
+                  ) as ComplianceLedgerEntry
               );
-              await tx.query(
-                `DELETE FROM ${t('sync_checkpoints')}
-                 WHERE room = $1 AND version < $2`,
-                [name, nextFloor]
+              const highWater = entries.reduce(
+                (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+                0
               );
-              await tx.query(
-                `DELETE FROM ${t('sync_deleted_ids')}
-                 WHERE room = $1 AND version <= $2`,
-                [name, nextFloor]
-              );
-              await tx.query(
-                `UPDATE ${t('sync_receipts')}
-                 SET published = NULL
-                 WHERE room = $1 AND epoch = $2 AND version <= $3 AND published IS NOT NULL`,
-                [name, current.epoch, nextFloor]
-              );
-              if (current.schemaBoundaries?.length) {
-                const retained = current.schemaBoundaries.filter(
-                  (b) => b.version >= nextFloor
-                );
+              const effectiveNow = Math.max(highWater, checkpointAt);
 
+              ({ held } = evaluateActiveLegalHolds(
+                materializeHoldStates(entries).values(),
+                { docId: name, room: name },
+                { highWaterAt: effectiveNow, now: effectiveNow }
+              ));
+            }
+            if (held) {
+              compactionSkipped = 'legal-hold';
+            } else {
+              const floorRes = await tx.query(
+                `SELECT MAX(version) AS floor
+                 FROM ${t('sync_checkpoints')}
+                 WHERE room = $1 AND version <= $2`,
+                [name, settlement.checkpoint.compactThrough]
+              );
+              const rawFloor = floorRes.rows[0]?.floor;
+              const candidate =
+                rawFloor === null || rawFloor === undefined
+                  ? current.floor
+                  : toInt(rawFloor, 'floor');
+
+              if (candidate > current.floor) {
+                nextFloor = candidate;
                 await tx.query(
-                  `UPDATE ${t('sync_rooms')}
-                   SET schema_boundaries = $2
-                   WHERE room = $1`,
-                  [name, retained.length > 0 ? JSON.stringify(retained) : null]
+                  `DELETE FROM ${t('sync_entries')}
+                   WHERE room = $1 AND version <= $2`,
+                  [name, nextFloor]
                 );
+                await tx.query(
+                  `DELETE FROM ${t('sync_checkpoints')}
+                   WHERE room = $1 AND version < $2`,
+                  [name, nextFloor]
+                );
+                await tx.query(
+                  `DELETE FROM ${t('sync_deleted_ids')}
+                   WHERE room = $1 AND version <= $2`,
+                  [name, nextFloor]
+                );
+                await tx.query(
+                  `UPDATE ${t('sync_receipts')}
+                   SET published = NULL
+                   WHERE room = $1 AND epoch = $2 AND version <= $3 AND published IS NOT NULL`,
+                  [name, current.epoch, nextFloor]
+                );
+                if (current.schemaBoundaries?.length) {
+                  const retained = current.schemaBoundaries.filter(
+                    (b) => b.version >= nextFloor
+                  );
+
+                  await tx.query(
+                    `UPDATE ${t('sync_rooms')}
+                     SET schema_boundaries = $2
+                     WHERE room = $1`,
+                    [
+                      name,
+                      retained.length > 0 ? JSON.stringify(retained) : null,
+                    ]
+                  );
+                }
               }
             }
           }
@@ -2848,6 +2988,7 @@ export const postgresStorage = ({
         }
 
         return {
+          ...(compactionSkipped !== undefined ? { compactionSkipped } : {}),
           floor: nextFloor,
           ok: true,
           outbox: committedOutbox,

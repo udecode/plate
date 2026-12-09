@@ -12,6 +12,7 @@ import type {
   EditorRecordSetLens,
   EditorRecordSetLensSpec,
   LensBlockContext,
+  LensBlockWriteContext,
   LensReadContext,
   LensRecordFieldAccess,
   LensRecordWriteContext,
@@ -19,6 +20,7 @@ import type {
 import type { RecordSetHandle } from '../interfaces/schema';
 import { isRecord } from './change/json';
 import { isRecordSetHandle, resolveRecordSetName } from './record-schema';
+import type { SensitivityLabel, SensitivityLattice } from './sensitivity';
 
 /** Normalized internal representation of one per-record-set lens rule. */
 export type InternalRecordSetLens = Readonly<{
@@ -41,9 +43,18 @@ export type InternalRecordSetLens = Readonly<{
   ) => boolean;
 }>;
 
+/** Internal sensitivity enforcement metadata attached to a lens stage by `createSensitivityLens`. */
+export type InternalLensSensitivity = Readonly<{
+  allowDeclassify: boolean;
+  clearance: SensitivityLabel;
+  labelProperty: string;
+  lattice: SensitivityLattice;
+}>;
+
 /** Normalized internal representation of one single `defineLens` stage. */
 export type InternalLensStage = Readonly<{
   blocks?: Readonly<{
+    admitWrite?: (context: LensBlockWriteContext) => boolean;
     canInsert?: (block: Element, ctx: LensReadContext) => boolean;
     canRemove?: (block: ReadElement, ctx: LensBlockContext) => boolean;
     prepareInsert?: (block: Element, ctx: LensReadContext) => Element;
@@ -68,6 +79,7 @@ export type InternalLensStage = Readonly<{
     allowDelete: boolean;
   }>;
   scopeTags?: ReadonlySet<string>;
+  sensitivity?: InternalLensSensitivity;
   stateFields: 'deny' | 'passthrough' | 'read-only';
   text?: Readonly<{
     mask: (
@@ -103,6 +115,7 @@ const LENS_SPEC_KEYS = new Set([
 ]);
 const TEXT_SPEC_KEYS = new Set(['mask']);
 const BLOCKS_SPEC_KEYS = new Set([
+  'admitWrite',
   'canInsert',
   'canRemove',
   'prepareInsert',
@@ -293,6 +306,7 @@ const normalizeBlocksSpec = (
   }
 
   assertClosedKeys(blocks, BLOCKS_SPEC_KEYS, 'defineLens.blocks');
+  validateFunctionOption(blocks.admitWrite, 'defineLens.blocks.admitWrite');
   validateFunctionOption(blocks.canInsert, 'defineLens.blocks.canInsert');
   validateFunctionOption(blocks.canRemove, 'defineLens.blocks.canRemove');
   validateFunctionOption(
@@ -319,6 +333,7 @@ const normalizeBlocksSpec = (
   }
 
   return Object.freeze({
+    ...(blocks.admitWrite ? { admitWrite: blocks.admitWrite } : {}),
     ...(blocks.canInsert ? { canInsert: blocks.canInsert } : {}),
     ...(blocks.canRemove ? { canRemove: blocks.canRemove } : {}),
     ...(blocks.prepareInsert ? { prepareInsert: blocks.prepareInsert } : {}),
@@ -551,6 +566,37 @@ export const composeLenses = (
       name,
       readOnly,
       stages: Object.freeze(stages),
+    })
+  );
+
+  return handle;
+};
+
+/** Attach internal sensitivity metadata to a single-stage `EditorLens` handle. */
+export const attachLensSensitivity = (
+  lens: EditorLens,
+  sensitivity: InternalLensSensitivity
+): EditorLens => {
+  const internal = getInternalEditorLens(lens);
+  const stages = Object.freeze(
+    internal.stages.map((stage) =>
+      Object.freeze({
+        ...stage,
+        sensitivity,
+      })
+    )
+  );
+  const handle: EditorLens = Object.freeze({
+    name: internal.name,
+    '~lens.handle': true as const,
+  });
+
+  LENS_INTERNALS.set(
+    handle,
+    Object.freeze({
+      name: internal.name,
+      readOnly: internal.readOnly,
+      stages,
     })
   );
 

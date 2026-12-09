@@ -3,6 +3,11 @@ import type {
   SyncDelegatedActor,
   SyncGrantScope,
 } from '../../core/authored-runtime';
+import {
+  DEFAULT_SENSITIVITY_LATTICE,
+  type SensitivityLabel,
+  type SensitivityLattice,
+} from '../../core/sensitivity';
 import { isValidPeerId, type VersionVector } from './coordinates';
 import {
   isValidActor,
@@ -30,6 +35,7 @@ const FORBIDDEN_OBJECT_KEYS = new Set([
 ]);
 const SYNC_GRANT_SCOPE_KEYS = new Set([
   'blocks',
+  'clearance',
   'lens',
   'recordFields',
   'roots',
@@ -38,6 +44,7 @@ const CAPABILITY_SCOPE_KEYS = new Set([
   'access',
   'allowedActorKinds',
   'blocks',
+  'clearance',
   'decide',
   'delegatedActors',
   'lens',
@@ -107,8 +114,59 @@ export const isPositiveSafeTimestamp = (value: unknown): value is number =>
  * Validates and canonicalizes a `SyncGrantScope` (rejecting empty arrays,
  * prototype keys, and malformed entries; sorting and deduplicating all lists).
  */
+const normalizeClearanceStructural = (
+  value: unknown,
+  sensitivityLattice?: SensitivityLattice
+): SensitivityLabel | null => {
+  if (sensitivityLattice) {
+    try {
+      return sensitivityLattice.normalize(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length > 0) {
+    return null;
+  }
+  for (const key of Object.keys(value)) {
+    if (key !== 'level' && key !== 'compartments') return null;
+  }
+  if (
+    !isSafeScopeIdentifier(value.level, 128) ||
+    FORBIDDEN_OBJECT_KEYS.has(value.level)
+  ) {
+    return null;
+  }
+  if (value.compartments === undefined) {
+    return Object.freeze({ level: value.level });
+  }
+  if (
+    !Array.isArray(value.compartments) ||
+    value.compartments.length > MAX_SCOPE_LIST_LENGTH
+  ) {
+    return null;
+  }
+  const set = new Set<string>();
+
+  for (const comp of value.compartments) {
+    if (!isSafeScopeIdentifier(comp, 128) || FORBIDDEN_OBJECT_KEYS.has(comp)) {
+      return null;
+    }
+    set.add(comp);
+  }
+  if (set.size === 0) {
+    return Object.freeze({ level: value.level });
+  }
+
+  return Object.freeze({
+    compartments: Object.freeze([...set].sort()),
+    level: value.level,
+  });
+};
+
 export const normalizeSyncGrantScope = (
-  value: unknown
+  value: unknown,
+  sensitivityLattice?: SensitivityLattice
 ): SyncGrantScope | null => {
   if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length > 0) {
     return null;
@@ -211,9 +269,22 @@ export const normalizeSyncGrantScope = (
     recordFields = Object.freeze(out);
   }
 
+  let clearance: SensitivityLabel | undefined;
+
+  if (value.clearance !== undefined) {
+    const normalizedClearance = normalizeClearanceStructural(
+      value.clearance,
+      sensitivityLattice
+    );
+
+    if (!normalizedClearance) return null;
+    clearance = normalizedClearance;
+  }
+
   if (
     roots === undefined &&
     blocks === undefined &&
+    clearance === undefined &&
     lens === undefined &&
     recordFields === undefined
   ) {
@@ -222,6 +293,7 @@ export const normalizeSyncGrantScope = (
 
   return Object.freeze({
     ...(blocks !== undefined ? { blocks } : {}),
+    ...(clearance !== undefined ? { clearance } : {}),
     ...(lens !== undefined ? { lens } : {}),
     ...(recordFields !== undefined ? { recordFields } : {}),
     ...(roots !== undefined ? { roots } : {}),
@@ -398,7 +470,8 @@ const normalizeDelegatedActorsList = (
 
 export const normalizeCapabilityScope = (
   value: unknown,
-  audience: DidKey
+  audience: DidKey,
+  sensitivityLattice?: SensitivityLattice
 ): CapabilityScope | null => {
   if (!isPlainObject(value) || Object.getOwnPropertySymbols(value).length > 0) {
     return null;
@@ -449,19 +522,26 @@ export const normalizeCapabilityScope = (
   const hasStructural =
     value.roots !== undefined ||
     value.blocks !== undefined ||
+    value.clearance !== undefined ||
     value.lens !== undefined ||
     value.recordFields !== undefined;
   let structural: SyncGrantScope | undefined;
 
   if (hasStructural) {
-    const normalized = normalizeSyncGrantScope({
-      ...(value.blocks !== undefined ? { blocks: value.blocks } : {}),
-      ...(value.lens !== undefined ? { lens: value.lens } : {}),
-      ...(value.recordFields !== undefined
-        ? { recordFields: value.recordFields }
-        : {}),
-      ...(value.roots !== undefined ? { roots: value.roots } : {}),
-    });
+    const normalized = normalizeSyncGrantScope(
+      {
+        ...(value.blocks !== undefined ? { blocks: value.blocks } : {}),
+        ...(value.clearance !== undefined
+          ? { clearance: value.clearance }
+          : {}),
+        ...(value.lens !== undefined ? { lens: value.lens } : {}),
+        ...(value.recordFields !== undefined
+          ? { recordFields: value.recordFields }
+          : {}),
+        ...(value.roots !== undefined ? { roots: value.roots } : {}),
+      },
+      sensitivityLattice
+    );
 
     if (!normalized) return null;
     structural = normalized;
@@ -471,6 +551,9 @@ export const normalizeCapabilityScope = (
     access,
     ...(allowedActorKinds !== undefined ? { allowedActorKinds } : {}),
     ...(structural?.blocks !== undefined ? { blocks: structural.blocks } : {}),
+    ...(structural?.clearance !== undefined
+      ? { clearance: structural.clearance }
+      : {}),
     ...(decide ? { decide: true } : {}),
     ...(delegatedActors !== undefined ? { delegatedActors } : {}),
     ...(structural?.lens !== undefined ? { lens: structural.lens } : {}),
@@ -603,13 +686,30 @@ export const isAttenuatedScope = (
   parent: CapabilityScope,
   child: CapabilityScope,
   parentAudience: DidKey,
-  childAudience: DidKey
+  childAudience: DidKey,
+  sensitivityLattice: SensitivityLattice = DEFAULT_SENSITIVITY_LATTICE
 ): boolean => {
   if (!isResourceAttenuated(parent.resource, child.resource)) return false;
   if (ACCESS_RANK[child.access] > ACCESS_RANK[parent.access]) return false;
   if (child.decide && (!parent.decide || child.access === 'read')) return false;
 
   if (parent.lens !== undefined && child.lens !== parent.lens) return false;
+
+  if (parent.clearance !== undefined) {
+    if (child.clearance === undefined) return false;
+    try {
+      if (!sensitivityLattice.dominates(parent.clearance, child.clearance)) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  } else if (
+    child.clearance !== undefined &&
+    !sensitivityLattice.isValid(child.clearance)
+  ) {
+    return false;
+  }
 
   if (parent.roots !== undefined) {
     if (child.roots === undefined) return false;
@@ -667,6 +767,7 @@ export const syncGrantScopeFromCapability = (
   if (
     scope.roots === undefined &&
     scope.blocks === undefined &&
+    scope.clearance === undefined &&
     scope.lens === undefined &&
     scope.recordFields === undefined
   ) {
@@ -675,6 +776,7 @@ export const syncGrantScopeFromCapability = (
 
   return Object.freeze({
     ...(scope.blocks !== undefined ? { blocks: scope.blocks } : {}),
+    ...(scope.clearance !== undefined ? { clearance: scope.clearance } : {}),
     ...(scope.lens !== undefined ? { lens: scope.lens } : {}),
     ...(scope.recordFields !== undefined
       ? { recordFields: scope.recordFields }
