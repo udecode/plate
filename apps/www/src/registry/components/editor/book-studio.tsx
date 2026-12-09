@@ -759,7 +759,7 @@ const BOOK_SERIF = 'Georgia, "Iowan Old Style", "Palatino Linotype", serif';
 
 // Shared by the live editable and every cloned page so both set type identically.
 const BOOK_TYPE_CLASS = cn(
-  'text-[13.5px] leading-[1.54] text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal]',
+  'whitespace-pre-wrap break-words text-[13.5px] leading-[1.54] text-(--book-ink) [font-family:var(--book-serif)] [font-kerning:normal] [-webkit-line-break:auto] [-webkit-nbsp-mode:normal] [&_strong]:font-bold',
   '[&_h2+p]:indent-0 [&_h2+p]:first-letter:float-left [&_h2+p]:first-letter:pe-1.5 [&_h2+p]:first-letter:pt-1 [&_h2+p]:first-letter:text-[42px] [&_h2+p]:first-letter:leading-[0.8] [&_h2+p]:first-letter:text-(--book-accent)'
 );
 
@@ -1068,28 +1068,67 @@ function cloneBookPage(source: MirrorSource, slice: BookPageSlice) {
     ? Math.min(page.top + page.height - 2, nextPage.top - 2)
     : page.top + page.height - 2;
 
-  for (const child of Array.from(source.editable.children)) {
-    if (
-      !(child instanceof HTMLElement) ||
-      child.dataset.editorNode !== 'element'
-    ) {
-      continue;
+  const blocks = Array.from(source.editable.children).filter(
+    (child): child is HTMLElement =>
+      child instanceof HTMLElement && child.dataset.editorNode === 'element'
+  );
+
+  if (blocks.length === 0) return clones;
+
+  // Binary-search for the first block at or below `minTop`, then step back to catch
+  // any tall paragraph that began on an earlier page and overflows onto this page.
+  let lo = 0;
+  let hi = blocks.length;
+
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+
+    if ((blocks[mid]?.offsetTop ?? 0) < minTop) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
     }
+  }
 
+  let start = lo;
+
+  while (start > 0) {
+    const prev = blocks[start - 1];
+
+    if (!prev || prev.offsetTop + prev.offsetHeight <= minTop) break;
+    start -= 1;
+  }
+
+  const editableRect = source.editable.getBoundingClientRect();
+  const useRects = editableRect.width > 0 && source.editable.offsetWidth > 0;
+  const invScale = useRects
+    ? source.editable.offsetWidth / editableRect.width
+    : 1;
+
+  for (let i = start; i < blocks.length; i += 1) {
+    const child = blocks[i];
+
+    if (!child) continue;
     const top = child.offsetTop;
-    const bottom = top + child.offsetHeight;
 
-    if (bottom <= minTop || top >= maxTop) continue;
+    if (top >= maxTop) break;
+    if (top + child.offsetHeight <= minTop) continue;
 
+    const rect = useRects ? child.getBoundingClientRect() : null;
+    const exactTop = rect ? (rect.top - editableRect.top) * invScale : top;
+    const exactLeft = rect
+      ? (rect.left - editableRect.left) * invScale
+      : child.offsetLeft;
+    const exactWidth = rect ? rect.width * invScale : child.offsetWidth;
     const clone = child.cloneNode(true) as HTMLElement;
 
     clone.removeAttribute('contenteditable');
     Object.assign(clone.style, {
-      left: `${child.offsetLeft}px`,
+      left: `${exactLeft}px`,
       margin: '0',
       position: 'absolute',
-      top: `${top - page.top}px`,
-      width: `${child.offsetWidth}px`,
+      top: `${exactTop - page.top}px`,
+      width: `${exactWidth}px`,
     });
     clones.push(clone);
   }
@@ -2196,7 +2235,7 @@ function CoverLayer({
           />
           <span className="absolute inset-y-0 left-0 w-3 bg-linear-to-r from-black/40 to-transparent" />
         </span>
-        <span className="absolute inset-0 [transform:rotateY(180deg)] overflow-hidden rounded-s-[5px] backface-hidden">
+        <span className="absolute inset-0 [transform:rotateY(180deg)] overflow-hidden rounded-s-[5px] shadow-[0_18px_40px_rgb(0_0_0/0.24),0_2px_6px_rgb(0_0_0/0.1)] backface-hidden">
           {spread ? (
             <Bookplate asset={asset} loading={false} />
           ) : (
@@ -2613,7 +2652,6 @@ function BookReader({
   const docEditTimeRef = React.useRef(0);
   const pulseTimerRef = React.useRef(0);
   const scrollRafRef = React.useRef(0);
-  const measuredTopsRef = React.useRef<Map<number, number>>(new Map());
   const pendingBlockJumpRef = React.useRef<{
     attempts: number;
     blockIndex: number;
@@ -2732,6 +2770,9 @@ function BookReader({
 
       if (next instanceof Node && frame.contains(next)) return;
       setEditorFocused(false);
+      if (next === null && !isMouseSelectingRef.current) {
+        editor.api.dom.blur();
+      }
     };
 
     frame.addEventListener('focusin', onFocusIn);
@@ -2741,7 +2782,7 @@ function BookReader({
       frame.removeEventListener('focusin', onFocusIn);
       frame.removeEventListener('focusout', onFocusOut);
     };
-  }, []);
+  }, [editor]);
 
   React.useEffect(() => {
     if (paged) cancelAnimationFrame(scrollRafRef.current);
@@ -2768,7 +2809,6 @@ function BookReader({
     return () => observer.disconnect();
   }, []);
 
-  // Map pages to block ranges using fast height estimates overlaid with mounted DOM positions.
   const measureRef = React.useRef<() => void>(() => {});
 
   const runMeasure = () => {
@@ -2821,81 +2861,19 @@ function BookReader({
 
     liveChaptersRef.current = liveChapters;
 
-    const lastPage = layout.pages.at(-1);
-    const totalSpan = lastPage ? lastPage.top + lastPage.height : 1;
     const mountedBlocks = Array.from(editable.children).filter(
       (child): child is HTMLElement =>
         child instanceof HTMLElement && child.dataset.editorNode === 'element'
     );
-    const measured = new Map<number, number>(measuredTopsRef.current);
-
-    if (mountedBlocks.length === liveCount) {
-      measured.clear();
-      for (let i = 0; i < mountedBlocks.length; i += 1) {
-        measured.set(i, mountedBlocks[i]?.offsetTop ?? 0);
-      }
-    } else {
-      for (const block of mountedBlocks) {
-        const nodeKey = block.dataset.editorNodeKey;
-        const path = nodeKey
-          ? editor.read.nodes.path(
-              nodeKey as Parameters<PlateEditor['read']['nodes']['path']>[0]
-            )
-          : null;
-        const idx = path?.[0];
-
-        if (typeof idx === 'number' && idx >= 0 && idx < liveCount) {
-          measured.set(idx, block.offsetTop);
-        }
-      }
-    }
-    measuredTopsRef.current = measured;
-
-    // Piecewise-linear interpolation between mounted anchors guarantees strictly monotone blockTops.
-    const anchors: Array<{ idx: number; top: number }> = [
-      { idx: 0, top: measured.get(0) ?? BOOK_PAGE_GEOMETRY.margins.top },
-    ];
-    const sortedMeasured = Array.from(measured.entries()).sort(
-      (a, b) => a[0] - b[0]
-    );
-
-    for (const [idx, top] of sortedMeasured) {
-      if (idx === 0) continue;
-      const prev = anchors.at(-1);
-
-      anchors.push({ idx, top: prev ? Math.max(prev.top, top) : top });
-    }
-    if ((anchors.at(-1)?.idx ?? 0) < liveCount) {
-      const prev = anchors.at(-1);
-
-      anchors.push({
-        idx: liveCount,
-        top: prev ? Math.max(prev.top, totalSpan) : totalSpan,
-      });
-    }
-
     const blockTops = new Array<number>(liveCount);
-    let anchorCursor = 0;
+    let prevTop = BOOK_PAGE_GEOMETRY.margins.top;
 
     for (let i = 0; i < liveCount; i += 1) {
-      while (
-        anchorCursor + 1 < anchors.length &&
-        (anchors[anchorCursor + 1]?.idx ?? liveCount) <= i
-      ) {
-        anchorCursor += 1;
-      }
-      const a0 = anchors[anchorCursor];
-      const a1 = anchors[anchorCursor + 1];
+      const el = mountedBlocks[i];
+      const top = el ? Math.max(prevTop, el.offsetTop) : prevTop;
 
-      if (!a0) {
-        blockTops[i] = 0;
-      } else if (!a1 || a1.idx <= a0.idx) {
-        blockTops[i] = a0.top;
-      } else {
-        const t = (i - a0.idx) / (a1.idx - a0.idx);
-
-        blockTops[i] = a0.top + (a1.top - a0.top) * t;
-      }
+      blockTops[i] = top;
+      prevTop = top;
     }
 
     const next = computeBookPageSlices(
@@ -3048,10 +3026,6 @@ function BookReader({
     cancelAnimationFrame(measureFrameRef.current);
     measureFrameRef.current = requestAnimationFrame(() => measureRef.current());
   }, []);
-
-  React.useLayoutEffect(() => {
-    measuredTopsRef.current.clear();
-  }, [blockCount]);
 
   const prevPagedRef = React.useRef(paged);
 
@@ -3395,7 +3369,6 @@ function BookReader({
     const unsubscribe = editor.subscribeCommit(({ changed }) => {
       if (changed.has('document')) {
         docEditTimeRef.current = performance.now();
-        measuredTopsRef.current.clear();
       }
     });
 
@@ -4501,8 +4474,9 @@ function BookReader({
           {paged && !printing && (
             <div
               className="absolute inset-y-0 shadow-[0_24px_60px_-20px_rgb(0_0_0/0.45),0_2px_6px_rgb(0_0_0/0.12)] print:hidden"
+              data-slot="book-shadow"
               style={
-                spread && coverMode === 'closed'
+                spread && coverMode !== null
                   ? { left: PAGE_W, width: PAGE_W }
                   : { insetInline: 0 }
               }
@@ -4622,21 +4596,12 @@ function BookReader({
               <EditorContent
                 aria-label={`${asset.title} by ${asset.author}`}
                 className={cn(
-                  'relative w-full cursor-text select-text overflow-x-hidden whitespace-break-spaces break-words selection:bg-(--book-accent)/22 focus-visible:outline-none [&_strong]:font-bold [print-color-adjust:exact]',
+                  'relative w-full cursor-text select-text overflow-x-hidden selection:bg-(--book-accent)/22 focus-visible:outline-none [print-color-adjust:exact]',
                   BOOK_TYPE_CLASS,
                   'caret-(--book-accent)'
                 )}
                 disableDefaultStyles
                 spellCheck={false}
-                virtualized={
-                  printing
-                    ? undefined
-                    : {
-                        estimatedBlockSize: 135,
-                        onViewportRangeChange: scheduleMeasure,
-                        overscan: 45,
-                      }
-                }
               />
             </EditorContainer>
           </div>
