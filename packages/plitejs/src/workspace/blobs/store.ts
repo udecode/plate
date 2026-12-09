@@ -6,6 +6,7 @@ import {
   type KeyEpochRecord,
   type VerifiedKeyEpochGraph,
 } from '../../sync/local';
+import { loadChunkedComplianceLedger } from '../../sync/wire/compliance-ledger';
 import { isPlainObject } from '../../sync/wire/json';
 import { createSha256Hasher } from '../../sync/wire/sha256';
 import type { StorageKey } from '../../sync/wire/storage-adapter';
@@ -152,12 +153,6 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
     'compliance',
     'ledger',
   ];
-  const complianceLedgerKey = (seq: number): StorageKey => [
-    namespace,
-    'compliance',
-    'ledger',
-    String(seq).padStart(10, '0'),
-  ];
   const shreddedUriKey = (hash: BlobHash): StorageKey => [
     namespace,
     'compliance',
@@ -178,29 +173,12 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
     options.allowLocalComplianceExpiry ?? false;
 
   const loadComplianceEntries = async (): Promise<ComplianceLedgerEntry[]> => {
-    const chunks = await storage.loadRange(complianceLedgerPrefix());
-    const loaded: Array<
-      Readonly<{ entry: ComplianceLedgerEntry; seq: number }>
-    > = [];
+    const { entries } = await loadChunkedComplianceLedger(
+      storage,
+      complianceLedgerPrefix()
+    );
 
-    for (const chunk of chunks) {
-      try {
-        const parsed: unknown = JSON.parse(UTF8_DECODER.decode(chunk.data));
-        const seq = Number.parseInt(chunk.key.at(-1) ?? '0', 10);
-
-        if (isPlainObject(parsed) && typeof parsed.kind === 'string') {
-          loaded.push({
-            entry: parsed as unknown as ComplianceLedgerEntry,
-            seq: Number.isFinite(seq) ? seq : 0,
-          });
-        }
-      } catch {
-        // Ignore corrupt compliance entries.
-      }
-    }
-    loaded.sort((a, b) => a.seq - b.seq);
-
-    return loaded.map((item) => item.entry);
+    return entries;
   };
 
   const isUriOrSlotShredded = async (
@@ -213,6 +191,16 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
       (await storage.load(shreddedSlotKey(slotId))) !== null
     ) {
       return true;
+    }
+    const uri = formatBlobUri(hash);
+    const entries = await loadComplianceEntries();
+
+    for (const entry of entries) {
+      if (entry.kind !== 'erasure-certificate') continue;
+      if (entry.shreddedBlobUris.includes(uri)) return true;
+      if (slotId !== undefined && entry.shreddedDekIds.includes(slotId)) {
+        return true;
+      }
     }
 
     return false;
@@ -2376,7 +2364,7 @@ export const createBlobStore = (options: CreateBlobStoreOptions): BlobStore => {
       allowLocalComplianceExpiry,
       assertAlive,
       assertValidUri,
-      complianceLedgerKey,
+      complianceLedgerPrefix,
       configuredHoldTrustRoots,
       e2ee,
       headKey,

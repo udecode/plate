@@ -1,4 +1,8 @@
 import type { JsonNode } from '../../core/change/tokens';
+import type {
+  SensitivityLabel,
+  SensitivityLattice,
+} from '../../core/sensitivity';
 import {
   DEFAULT_BLOCK_BATCH_MAX_BYTES,
   DEFAULT_SKELETON_PAGE_LIMIT,
@@ -29,6 +33,15 @@ export type StoreBlockMethodDeps = Readonly<{
     conflictSql?: string
   ) => void;
   assertOpen: () => void;
+  buildSensitivitySqlPredicate: (
+    table: 'docs' | 'records',
+    alias: string,
+    clearances: readonly SensitivityLabel[],
+    lattice: SensitivityLattice
+  ) => Promise<Readonly<{
+    params: readonly SqliteValue[];
+    sql: string;
+  }> | null>;
   config: NormalizedSchemaConfig;
   docRevocationFence: (
     docId: DocId
@@ -41,6 +54,13 @@ export type StoreBlockMethodDeps = Readonly<{
   isClosedOrRebuilding: () => boolean;
   maxBatchParams: number;
   p: string;
+  resolveEffectiveClearances: (
+    callClearance: SensitivityLabel | undefined,
+    callLattice: SensitivityLattice | undefined
+  ) => Readonly<{
+    clearances: readonly SensitivityLabel[];
+    lattice: SensitivityLattice;
+  }>;
   runDriverQuery: <T extends SqliteRow = SqliteRow>(
     sql: string,
     params?: readonly SqliteValue[]
@@ -61,6 +81,7 @@ export const createStoreBlockMethods = (
   const {
     appendChunkedInserts,
     assertOpen,
+    buildSensitivitySqlPredicate,
     config,
     docRevocationFence,
     enqueueWrite,
@@ -68,9 +89,56 @@ export const createStoreBlockMethods = (
     isClosedOrRebuilding,
     maxBatchParams: MAX_BATCH_PARAMS,
     p,
+    resolveEffectiveClearances,
     runDriverQuery,
     withReadGuard,
   } = deps;
+
+  const readClearedSkeletonRow = async (
+    docId: DocId
+  ): Promise<
+    | Readonly<{
+        block_count: SqliteValue;
+        schema: SqliteValue;
+        view_revision: SqliteValue;
+      }>
+    | undefined
+  > => {
+    const { clearances, lattice } = resolveEffectiveClearances(
+      undefined,
+      undefined
+    );
+    const sensPred = await buildSensitivitySqlPredicate(
+      'docs',
+      'd',
+      clearances,
+      lattice
+    );
+
+    if (sensPred) {
+      const [row] = await runDriverQuery<{
+        block_count: SqliteValue;
+        schema: SqliteValue;
+        view_revision: SqliteValue;
+      }>(
+        `SELECT s.view_revision, s.block_count, s.schema FROM "${p}doc_skeletons" s INNER JOIN "${p}docs" d ON d.doc_id = s.doc_id WHERE s.doc_id = ? AND ${sensPred.sql} LIMIT 1`,
+        [docId, ...sensPred.params]
+      );
+
+      return row;
+    }
+
+    const [row] = await runDriverQuery<{
+      block_count: SqliteValue;
+      schema: SqliteValue;
+      view_revision: SqliteValue;
+    }>(
+      `SELECT view_revision, block_count, schema FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
+      [docId]
+    );
+
+    return row;
+  };
 
   return {
     getDocumentSkeleton: async (
@@ -88,14 +156,7 @@ export const createStoreBlockMethods = (
 
       return withReadGuard(skeletonOptions?.signal, async () => {
         const fenceBefore = docRevocationFence(docId);
-        const [skelRow] = await runDriverQuery<{
-          block_count: SqliteValue;
-          schema: SqliteValue;
-          view_revision: SqliteValue;
-        }>(
-          `SELECT view_revision, block_count, schema FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
-          [docId]
-        );
+        const skelRow = await readClearedSkeletonRow(docId);
 
         if (!skelRow) return null;
         const blockCount = Number(skelRow.block_count ?? 0);
@@ -191,13 +252,7 @@ export const createStoreBlockMethods = (
 
       return withReadGuard(hydrateOptions?.signal, async () => {
         const fenceBefore = docRevocationFence(docId);
-        const [skelRow] = await runDriverQuery<{
-          block_count: SqliteValue;
-          view_revision: SqliteValue;
-        }>(
-          `SELECT view_revision, block_count FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
-          [docId]
-        );
+        const skelRow = await readClearedSkeletonRow(docId);
 
         if (!skelRow) return null;
         const viewRevision = String(skelRow.view_revision ?? '');
@@ -389,10 +444,7 @@ export const createStoreBlockMethods = (
         ) {
           return 0;
         }
-        const [skel] = await runDriverQuery<{ doc_id: SqliteValue }>(
-          `SELECT doc_id FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
-          [docId]
-        );
+        const skel = await readClearedSkeletonRow(docId);
 
         if (!skel) return 0;
 

@@ -68,6 +68,7 @@ import {
   generateDeviceIdentity,
   generateSigningIdentity,
   issueCapability,
+  issueErasureCertificate,
   issueLegalHold,
   LocalSyncError,
   memoryStorageAdapter,
@@ -936,6 +937,124 @@ const verifyPropagationSubstrates = async () => {
   ivmRestricted.close();
   await store.close();
   mark('workspace-query-ivm-clearance');
+
+  // Block-level skeleton & hydration reads must enforce store default clearance with zero existence oracle.
+  const blockStore = await createWorkspaceQueryStore({
+    clearance: { level: 'internal' },
+    driver: createBunBatchDriver(new Database(':memory:')),
+    storeBlocks: true,
+  });
+
+  await blockStore.ingest({
+    upserts: [
+      {
+        bodyText: 'Public block text',
+        document: {
+          children: [
+            {
+              children: [{ text: 'Public block text' }],
+              id: 'b-pub-1',
+              type: 'p',
+            },
+          ],
+        },
+        summary: {
+          aliases: [],
+          id: docPubId,
+          links: [],
+          properties: {},
+          sensitivity: { level: 'public' },
+          summaryRevision: 1,
+          tags: [],
+          title: 'Public Doc',
+        },
+      },
+      {
+        bodyText: 'Restricted block secret',
+        document: {
+          children: [
+            {
+              children: [{ text: 'Restricted block secret' }],
+              id: 'b-sec-1',
+              type: 'p',
+            },
+          ],
+        },
+        summary: {
+          aliases: [],
+          id: docSecId,
+          links: [],
+          properties: {},
+          sensitivity: { level: 'restricted' },
+          summaryRevision: 1,
+          tags: [],
+          title: 'Secret Doc',
+        },
+      },
+    ],
+  });
+
+  assert.equal(
+    await blockStore.getDocumentSkeleton(docSecId),
+    null,
+    'getDocumentSkeleton must fail closed to null for docs exceeding store clearance'
+  );
+  assert.equal(
+    await blockStore.hydrateBlocks(docSecId, { range: { end: 10, start: 0 } }),
+    null,
+    'hydrateBlocks(range) must fail closed to null for docs exceeding store clearance'
+  );
+  assert.equal(
+    await blockStore.hydrateBlocks(docSecId, { blockIds: ['b-sec-1'] }),
+    null,
+    'hydrateBlocks(blockIds) must fail closed to null for docs exceeding store clearance'
+  );
+  assert.equal(
+    await blockStore.updateBlockHeightHints(docSecId, 'desktop', {
+      'b-sec-1': 42,
+    }),
+    0,
+    'updateBlockHeightHints must refuse hidden docs without existence oracle'
+  );
+  const pubSkeleton = await blockStore.getDocumentSkeleton(docPubId);
+  const pubBatch = await blockStore.hydrateBlocks(docPubId, {
+    range: { end: 10, start: 0 },
+  });
+
+  assert.equal(pubSkeleton?.blockCount, 1);
+  assert.equal(pubBatch?.blocks.length, 1);
+  assert.equal(pubBatch?.blocks[0]?.id, 'b-pub-1');
+
+  // Summary-only upsert omitting sensitivity must preserve existing restricted sensitivity
+  // rather than clobbering sensitivity_json to NULL and exposing cached restricted blocks.
+  await blockStore.ingest({
+    upserts: [
+      {
+        summary: {
+          aliases: [],
+          id: docSecId,
+          links: [],
+          properties: {},
+          summaryRevision: 2,
+          tags: ['updated-summary'],
+          title: 'Secret Doc Renamed',
+        },
+      },
+    ],
+  });
+  assert.equal(
+    await blockStore.getDocumentSkeleton(docSecId),
+    null,
+    'Summary-only upsert omitting sensitivity must not reopen restricted cached skeleton'
+  );
+  assert.equal(
+    await blockStore.hydrateBlocks(docSecId, { range: { end: 10, start: 0 } }),
+    null,
+    'Summary-only upsert omitting sensitivity must not reopen restricted cached blocks'
+  );
+
+  await blockStore.close();
+  mark('workspace-query-block-clearance');
 };
 
 const verifyLegalHoldCryptoShredAndEDiscovery = async () => {
@@ -1977,6 +2096,504 @@ const verifyLegalHoldCryptoShredAndEDiscovery = async () => {
     assert.equal(resurrectedEnv.reason, 'crypto-shredded');
   }
   mark('blind-relay-v2-shred');
+
+  // 6. Crash-atomicity (persist WORM certificate before deleting slots/DEKs/chunks),
+  //    serialized LocalOplog compliance appends, epoch-scoped inbound erasure holds,
+  //    SyncServer.applyFederatedErasure scope guard, and SQLite recorded_at high-water parity.
+  const wrapFailOnComplianceSave = (
+    inner: ReturnType<typeof memoryStorageAdapter>,
+    shouldFail: () => boolean
+  ) => ({
+    load: inner.load.bind(inner),
+    loadRange: inner.loadRange.bind(inner),
+    remove: inner.remove.bind(inner),
+    removeRange: inner.removeRange.bind(inner),
+    save: async (key: readonly string[], data: Uint8Array) => {
+      if (
+        shouldFail() &&
+        key.includes('compliance') &&
+        key.includes('ledger')
+      ) {
+        throw new Error('simulated compliance ledger write failure');
+      }
+
+      return inner.save(key, data);
+    },
+  });
+
+  // 6a. BlobStore.cryptoShred must not record a false local-and-remote certificate when
+  //     remote.deleteManifest fails, must not delete local slots when compliance save fails,
+  //     and must not cross-contaminate expired vs active doc holds in GC or cryptoShred.
+  let failBlobLedger = false;
+  let failRemoteDelete = false;
+  const rawBlobRemote = createMemoryBlobRemote();
+  const atomicBlobRemote = {
+    ...rawBlobRemote,
+    deleteManifest: async (
+      slotId: Parameters<NonNullable<typeof rawBlobRemote.deleteManifest>>[0],
+      opts?: Parameters<NonNullable<typeof rawBlobRemote.deleteManifest>>[1]
+    ) => {
+      if (failRemoteDelete) {
+        throw new Error('simulated remote manifest delete failure');
+      }
+
+      return rawBlobRemote.deleteManifest(slotId, opts);
+    },
+  };
+  const atomicBlobInner = memoryStorageAdapter();
+  const atomicBlobStore = createBlobStore({
+    e2ee: {
+      activeEpoch: () => genesis.epochRecord,
+      domainId: docId,
+      epochs: () => [genesis.epochRecord],
+      identity: device,
+      spaceId,
+      trustedGenesisEpochId: genesis.epochRecord.epochId,
+    },
+    holdTrustRoots: [didKeyOf(legalAuthority)],
+    remote: atomicBlobRemote,
+    storage: wrapFailOnComplianceSave(atomicBlobInner, () => failBlobLedger),
+  });
+  const atomicBlob = await atomicBlobStore.put(payloadBytes);
+
+  await atomicBlobStore.push(atomicBlob.uri);
+  failRemoteDelete = true;
+  await assert.rejects(
+    () =>
+      atomicBlobStore.cryptoShred(atomicBlob.uri, {
+        now: now + 7000,
+        signer: legalAuthority,
+      }),
+    /simulated remote manifest delete failure/
+  );
+  failRemoteDelete = false;
+  const ledgerAfterRemoteFail = await atomicBlobStore.listComplianceLedger();
+
+  assert.equal(
+    ledgerAfterRemoteFail.links.length,
+    0,
+    'Failed remote.deleteManifest must not persist a false local-and-remote WORM certificate'
+  );
+  assert.equal(rawBlobRemote.manifestCount(), 1);
+  assert.deepEqual(
+    await atomicBlobStore.read(atomicBlob.uri),
+    payloadBytes,
+    'Blob must remain readable after failed remote.deleteManifest'
+  );
+
+  // Local-only compliance save failure must leave local slot intact.
+  failBlobLedger = true;
+  await assert.rejects(
+    () =>
+      atomicBlobStore.cryptoShred(atomicBlob.uri, {
+        localOnly: true,
+        now: now + 7100,
+        signer: legalAuthority,
+      }),
+    /simulated compliance ledger write failure/
+  );
+  failBlobLedger = false;
+  assert.deepEqual(
+    await atomicBlobStore.read(atomicBlob.uri),
+    payloadBytes,
+    'BlobStore local payload must survive failed compliance certificate persistence'
+  );
+
+  // Expired doc hold (doc-expired) must not be cross-contaminated by an active doc hold (doc-active).
+  const blobExpiredDoc = await atomicBlobStore.put(
+    new TextEncoder().encode('Expired doc blob')
+  );
+  const blobActiveDoc = await atomicBlobStore.put(
+    new TextEncoder().encode('Active doc blob')
+  );
+  const expiredDocHold = await issueLegalHold({
+    holdId: 'hold-doc-expired',
+    issuedAt: now,
+    issuer: legalAuthority,
+    matterId: 'matter-exp',
+    mode: 'governance',
+    releaseAuthorities: [didKeyOf(legalAuthority)],
+    retainUntil: now + 1000,
+    scope: { docIds: ['doc-expired'] },
+  });
+  const activeDocHold = await issueLegalHold({
+    holdId: 'hold-doc-active',
+    issuedAt: now,
+    issuer: legalAuthority,
+    matterId: 'matter-act',
+    mode: 'compliance',
+    retainUntil: 'indefinite',
+    scope: { docIds: ['doc-active'] },
+  });
+
+  await atomicBlobStore.applyHoldRecord(expiredDocHold, { now });
+  await atomicBlobStore.applyHoldRecord(activeDocHold, { now });
+  const docHoldMap = new Map<string, ReadonlySet<string>>([
+    ['doc-active', new Set([blobActiveDoc.uri])],
+    ['doc-expired', new Set([blobExpiredDoc.uri])],
+  ]);
+  const expiredDocCert = await atomicBlobStore.cryptoShred(blobExpiredDoc.uri, {
+    docHoldBlobUris: docHoldMap,
+    localOnly: true,
+    now: now + 8000,
+    signer: legalAuthority,
+  });
+
+  assert.equal(expiredDocCert.method, 'cryptographic-erasure');
+  await assert.rejects(
+    () =>
+      atomicBlobStore.cryptoShred(blobActiveDoc.uri, {
+        docHoldBlobUris: docHoldMap,
+        localOnly: true,
+        now: now + 8100,
+        signer: legalAuthority,
+      }),
+    (err: unknown) =>
+      err instanceof BlobStoreError && err.code === 'legal-hold-active'
+  );
+  atomicBlobStore.destroy();
+
+  // 6b. LocalOplog concurrent applyHoldRecord serialization, rollback on save failure,
+  //     cert-before-delete on cryptoShred, and epoch-scoped hold veto on applyErasureCertificate.
+  let failOplogLedger = false;
+  const atomicOplogInner = memoryStorageAdapter();
+  const atomicOplog = createLocalOplog({
+    docId,
+    e2ee: {
+      identity: device,
+      initialEpochs: [genesis.epochRecord],
+      retentionBucket: 'atomic-bucket',
+      spaceId,
+      trustedGenesisEpochId: genesis.epochRecord.epochId,
+      useShreddableDek: true,
+    },
+    holdTrustRoots: [didKeyOf(legalAuthority)],
+    storage: wrapFailOnComplianceSave(atomicOplogInner, () => failOplogLedger),
+  });
+  const holdConcurrentA = await issueLegalHold({
+    holdId: 'hold-conc-a',
+    issuedAt: now,
+    issuer: legalAuthority,
+    matterId: 'matter-conc',
+    mode: 'governance',
+    releaseAuthorities: [didKeyOf(legalAuthority)],
+    retainUntil: 'indefinite',
+    scope: { docIds: ['other-doc'] },
+  });
+  const holdConcurrentB = await issueLegalHold({
+    holdId: 'hold-conc-b',
+    issuedAt: now + 10,
+    issuer: legalAuthority,
+    matterId: 'matter-conc',
+    mode: 'governance',
+    releaseAuthorities: [didKeyOf(legalAuthority)],
+    retainUntil: 'indefinite',
+    scope: { docIds: ['other-doc-2'] },
+  });
+
+  await Promise.all([
+    atomicOplog.applyHoldRecord(holdConcurrentA, { now }),
+    atomicOplog.applyHoldRecord(holdConcurrentB, { now: now + 10 }),
+  ]);
+  const concLedger = await atomicOplog.listComplianceLedger();
+
+  assert.equal(
+    concLedger.links.length,
+    2,
+    'Concurrent LocalOplog.applyHoldRecord calls must serialize to distinct sequences'
+  );
+
+  // Failed compliance save must not poison in-memory ledger.
+  const holdFailWrite = await issueLegalHold({
+    holdId: 'hold-fail-write',
+    issuedAt: now + 20,
+    issuer: legalAuthority,
+    matterId: 'matter-conc',
+    mode: 'governance',
+    releaseAuthorities: [didKeyOf(legalAuthority)],
+    retainUntil: 'indefinite',
+    scope: { docIds: [docId] },
+  });
+
+  failOplogLedger = true;
+  await assert.rejects(
+    () => atomicOplog.applyHoldRecord(holdFailWrite, { now: now + 20 }),
+    /simulated compliance ledger write failure/
+  );
+  failOplogLedger = false;
+  const ledgerAfterFailedHold = await atomicOplog.listComplianceLedger();
+
+  assert.equal(
+    ledgerAfterFailedHold.links.length,
+    2,
+    'Failed storage.save must not mutate in-memory LocalOplog complianceLedgerEntries'
+  );
+
+  // Commit + flush so a DEK slot exists, then fail compliance save during cryptoShred.
+  atomicOplog.commit(
+    documentChangeBetween(
+      atomicOplog.document(),
+      {
+        children: [
+          { children: [{ text: 'Atomic E2EE' }], id: 'p-a1', type: 'p' },
+        ],
+      },
+      { isSetValued: () => false }
+    )
+  );
+  await atomicOplog.flush();
+  const dekChunksBeforeFail = await atomicOplogInner.loadRange([
+    'oplog',
+    docId,
+    'compliance',
+    'deks',
+  ]);
+
+  assert.ok(dekChunksBeforeFail.length >= 1);
+  failOplogLedger = true;
+  await assert.rejects(
+    () =>
+      atomicOplog.cryptoShred({
+        now: now + 100,
+        signer: legalAuthority,
+      }),
+    /simulated compliance ledger write failure/
+  );
+  failOplogLedger = false;
+  const dekChunksAfterFail = await atomicOplogInner.loadRange([
+    'oplog',
+    docId,
+    'compliance',
+    'deks',
+  ]);
+
+  assert.equal(
+    dekChunksAfterFail.length,
+    dekChunksBeforeFail.length,
+    'LocalOplog.cryptoShred must not remove DEKs before persisting ErasureCertificate'
+  );
+
+  // Epoch-scoped WORM legal hold must block LocalOplog.applyErasureCertificate!
+  const epochOnlyHold = await issueLegalHold({
+    holdId: 'hold-epoch-inbound',
+    issuedAt: now + 150,
+    issuer: legalAuthority,
+    matterId: 'matter-epoch-inbound',
+    mode: 'compliance',
+    retainUntil: 'indefinite',
+    scope: { epochIds: [genesis.epochRecord.epochId] },
+  });
+
+  await atomicOplog.applyHoldRecord(epochOnlyHold, { now: now + 150 });
+  const inboundEpochCert = await issueErasureCertificate({
+    basis: 'gdpr-art-17',
+    destroyedKeyDigests: ['0'.repeat(64)],
+    erasedAt: now + 200,
+    ledgerHeadHash: concLedger.headHash,
+    method: 'cryptographic-erasure',
+    replicaScope: 'local-and-remote',
+    shreddedEpochIds: [genesis.epochRecord.epochId],
+    signer: legalAuthority,
+    target: {
+      docId,
+      epochIds: [genesis.epochRecord.epochId],
+      scope: 'document',
+    },
+  });
+  const inboundEpochRes = await atomicOplog.applyErasureCertificate(
+    inboundEpochCert,
+    { erasureTrustRoots: [didKeyOf(legalAuthority)], now: now + 200 }
+  );
+
+  assert.equal(
+    inboundEpochRes.status,
+    'spoliation-conflict',
+    'LocalOplog.applyErasureCertificate must enforce epoch-scoped WORM legal holds'
+  );
+
+  // Even when a certificate names only shreddedDekIds (omitting epochIds), applyErasureCertificate
+  // must inspect the matched DEK slot's epochId and block on an active epoch-scoped hold.
+  const firstDekChunk = dekChunksAfterFail[0];
+
+  assert.ok(firstDekChunk, 'expected remaining DEK chunk');
+  const firstDekPayload = JSON.parse(
+    new TextDecoder().decode(firstDekChunk.data)
+  ) as { dekId: string };
+  const dekOnlyCert = await issueErasureCertificate({
+    basis: 'gdpr-art-17',
+    destroyedKeyDigests: ['3'.repeat(64)],
+    erasedAt: now + 210,
+    ledgerHeadHash: concLedger.headHash,
+    method: 'cryptographic-erasure',
+    replicaScope: 'local-and-remote',
+    shreddedDekIds: [firstDekPayload.dekId],
+    signer: legalAuthority,
+    target: {
+      docId,
+      scope: 'document',
+    },
+  });
+  const dekOnlyRes = await atomicOplog.applyErasureCertificate(dekOnlyCert, {
+    erasureTrustRoots: [didKeyOf(legalAuthority)],
+    now: now + 210,
+  });
+
+  assert.equal(
+    dekOnlyRes.status,
+    'spoliation-conflict',
+    'LocalOplog.applyErasureCertificate must enforce epoch holds for DEKs matched only by dekId'
+  );
+  atomicOplog.destroy();
+
+  // Interrupted plaintext purge after cert save must finish cleanup on retry and on fresh load().
+  let failPlainRemove = false;
+  const plainInner = memoryStorageAdapter();
+  const plainFaultStorage = {
+    load: plainInner.load.bind(plainInner),
+    loadRange: plainInner.loadRange.bind(plainInner),
+    remove: async (key: readonly string[]) => {
+      if (failPlainRemove) {
+        throw new Error('simulated chunk delete crash');
+      }
+
+      return plainInner.remove(key);
+    },
+    removeRange: plainInner.removeRange.bind(plainInner),
+    save: plainInner.save.bind(plainInner),
+  };
+  const plainOplog = createLocalOplog({
+    docId: 'doc-plain-crash',
+    storage: plainFaultStorage,
+  });
+
+  plainOplog.commit(
+    documentChangeBetween(
+      plainOplog.document(),
+      {
+        children: [
+          {
+            children: [{ text: 'Must not resurrect' }],
+            id: 'p-pc1',
+            type: 'p',
+          },
+        ],
+      },
+      { isSetValued: () => false }
+    )
+  );
+  await plainOplog.flush();
+  const plainPurgeCert = await issueErasureCertificate({
+    basis: 'gdpr-art-17',
+    destroyedKeyDigests: ['4'.repeat(64)],
+    erasedAt: now + 220,
+    ledgerHeadHash: '0'.repeat(64),
+    method: 'storage-purge',
+    replicaScope: 'local-replica',
+    signer: legalAuthority,
+    target: { docId: 'doc-plain-crash', scope: 'document' },
+  });
+
+  failPlainRemove = true;
+  await assert.rejects(
+    () =>
+      plainOplog.applyErasureCertificate(plainPurgeCert, {
+        erasureTrustRoots: [didKeyOf(legalAuthority)],
+        now: now + 220,
+      }),
+    /simulated chunk delete crash/
+  );
+  failPlainRemove = false;
+  plainOplog.destroy();
+
+  // Reopen fresh oplog: load() must sweep residual plaintext chunks and never restore purged text.
+  const reopenedPlain = createLocalOplog({
+    docId: 'doc-plain-crash',
+    storage: plainInner,
+  });
+  const loadedPlain = await reopenedPlain.load();
+
+  assert.equal(loadedPlain.status, 'empty');
+  assert.ok(
+    !JSON.stringify(loadedPlain.document).includes('Must not resurrect'),
+    'Fresh load() after interrupted plaintext purge must not restore purged content'
+  );
+  reopenedPlain.destroy();
+
+  // 6c. BlindRelay.cryptoShred must persist ErasureCertificate before removing DEK slots.
+  let failRelayLedger = false;
+  const atomicRelayInner = memoryStorageAdapter();
+  const atomicRelay = createBlindRelay({
+    holdTrustRoots: [didKeyOf(legalAuthority)],
+    storage: wrapFailOnComplianceSave(atomicRelayInner, () => failRelayLedger),
+  });
+
+  await atomicRelay.publishEpoch(genesis.epochRecord);
+  await atomicRelay.publishDekSlot(slot);
+  failRelayLedger = true;
+  await assert.rejects(
+    () =>
+      atomicRelay.cryptoShred(spaceId, docId, {
+        bucketIds: ['relay-bucket'],
+        now: now + 6000,
+        signer: legalAuthority,
+      }),
+    /simulated compliance ledger write failure/
+  );
+  failRelayLedger = false;
+  const relaySlotsAfterFail = await atomicRelay.listDekSlots(spaceId, docId);
+
+  assert.equal(
+    relaySlotsAfterFail.length,
+    1,
+    'BlindRelay.cryptoShred must not remove DEK slots before persisting ErasureCertificate'
+  );
+
+  // 6d. SyncServer.applyFederatedErasure must reject non-room/document scopes (e.g. scope: 'blob').
+  const scopeGuardSrv = createSyncServer({
+    editor: () =>
+      createEditor({
+        initialValue: [{ children: [{ text: '' }], type: 'p' }],
+      }),
+    storage: memoryStorage(),
+  });
+
+  await scopeGuardSrv.update('scope-room', editGrant, (tx) => {
+    tx.text.insert('Keep me intact', { at: { offset: 0, path: [0, 0] } });
+  });
+  const blobScopedCert = await issueErasureCertificate({
+    basis: 'gdpr-art-17',
+    destroyedKeyDigests: ['1'.repeat(64)],
+    erasedAt: now + 300,
+    ledgerHeadHash: concLedger.headHash,
+    method: 'storage-purge',
+    replicaScope: 'local-and-remote',
+    shreddedBlobUris: [`blob:sha256:${'a'.repeat(64)}`],
+    signer: legalAuthority,
+    target: {
+      blobUri: `blob:sha256:${'a'.repeat(64)}`,
+      docId: 'scope-room',
+      room: 'scope-room',
+      scope: 'blob',
+    },
+  });
+  const scopeGuardRes = await scopeGuardSrv.applyFederatedErasure(
+    'scope-room',
+    blobScopedCert,
+    { erasureTrustRoots: [didKeyOf(legalAuthority)], now: now + 300 }
+  );
+
+  assert.equal(
+    scopeGuardRes.status,
+    'invalid',
+    'applyFederatedErasure must reject blob-scoped certificates from wiping a room'
+  );
+  const scopeGuardDoc = await scopeGuardSrv.getDocument('scope-room');
+
+  assert.ok(
+    JSON.stringify(scopeGuardDoc?.document).includes('Keep me intact'),
+    'Room document must remain intact after rejected blob-scoped erasure certificate'
+  );
+  mark('compliance-crash-atomicity-and-epoch-parity');
 };
 
 const SUBTLE_OPS = [
@@ -2357,11 +2974,13 @@ const main = async () => {
       'interchange-sensitivity-projection',
       'cloud-safe-sensitivity-gate',
       'workspace-query-ivm-clearance',
+      'workspace-query-block-clearance',
       'worm-hold-lifecycle',
       'oplog-crypto-shred-and-ediscovery',
       'sync-server-worm-hold',
       'blob-store-hold-and-shred',
       'blind-relay-v2-shred',
+      'compliance-crash-atomicity-and-epoch-parity',
       'v2-dek-budget-gate',
     ],
     witnessed

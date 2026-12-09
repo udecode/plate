@@ -72,11 +72,14 @@ import {
   computeSettleQuarantineNow,
   decideActorLeasePut,
   decideOutboxNackItem,
+  decideOutboxReplayRow,
   decideProjectionCursorCommit,
   decideResetComplianceAppend,
   evaluateComplianceHoldsForRoom,
   exceedsOutboxCapacity,
+  extractComplianceTargetEpochIds,
   hasCrossedSchemaBoundary,
+  matchesOutboxDeadLetterRow,
 } from '../server/storage-policy';
 
 /** Single row returned by a PostgreSQL driver query. */
@@ -1386,12 +1389,25 @@ export const postgresStorage = ({
 
             if (
               discarded.length < limit &&
-              row &&
-              row.dead_lettered_at !== null &&
-              (item.deadLetterGeneration === undefined ||
-                rowGen === item.deadLetterGeneration) &&
-              (epoch === null || toStr(row.epoch, 'epoch') === epoch) &&
-              (!topicSet || topicSet.has(toStr(row.topic, 'topic')))
+              matchesOutboxDeadLetterRow(
+                row
+                  ? {
+                      deadLetterGeneration: rowGen,
+                      deadLetteredAt:
+                        row.dead_lettered_at === null ||
+                        row.dead_lettered_at === undefined
+                          ? null
+                          : toInt(row.dead_lettered_at, 'dead_lettered_at'),
+                      epoch: toStr(row.epoch, 'epoch'),
+                      topic: toStr(row.topic, 'topic'),
+                    }
+                  : null,
+                {
+                  deadLetterGeneration: item.deadLetterGeneration,
+                  epoch,
+                  topicSet,
+                }
+              )
             ) {
               await tx.query(
                 `DELETE FROM ${t('sync_outbox')} WHERE room = $1 AND seq = $2`,
@@ -1724,26 +1740,29 @@ export const postgresStorage = ({
 
         const tryReviveRow = async (row: PostgresRow): Promise<boolean> => {
           const seq = toInt(row.seq, 'seq');
-          const prevError = toNullableStr(row.last_error, 'last_error');
-          const errBytes = prevError ? utf8ByteLength(prevError) : 0;
-          const nextBytes = Math.max(0, toInt(row.bytes, 'bytes') - errBytes);
+          const decision = decideOutboxReplayRow(
+            {
+              bytes: toInt(row.bytes, 'bytes'),
+              lastError: toNullableStr(row.last_error, 'last_error'),
+              maxAttempts:
+                row.max_attempts === null || row.max_attempts === undefined
+                  ? null
+                  : toInt(row.max_attempts, 'max_attempts'),
+              replayedCount:
+                row.replayed_count === null || row.replayed_count === undefined
+                  ? null
+                  : toInt(row.replayed_count, 'replayed_count'),
+            },
+            {
+              liveBytes,
+              liveRows,
+              maxAttemptsOverride: maxAttempts,
+              maxOutboxBytes,
+              maxOutboxRows,
+            }
+          );
 
-          if (
-            liveRows + 1 > maxOutboxRows ||
-            liveBytes + nextBytes > maxOutboxBytes
-          ) {
-            return false;
-          }
-
-          const nextMaxAttempts =
-            maxAttempts ??
-            (row.max_attempts === null || row.max_attempts === undefined
-              ? OUTBOX_DEFAULT_MAX_ATTEMPTS
-              : toInt(row.max_attempts, 'max_attempts'));
-          const nextReplayed =
-            (row.replayed_count === null || row.replayed_count === undefined
-              ? 0
-              : toInt(row.replayed_count, 'replayed_count')) + 1;
+          if (!decision.ok) return false;
 
           await tx.query(
             `UPDATE ${t('sync_outbox')}
@@ -1752,10 +1771,16 @@ export const postgresStorage = ({
                  attempts = 0, max_attempts = $3, replayed_count = $4,
                  last_error = NULL, bytes = $5
              WHERE room = $1 AND seq = $2`,
-            [name, seq, nextMaxAttempts, nextReplayed, nextBytes]
+            [
+              name,
+              seq,
+              decision.nextMaxAttempts,
+              decision.nextReplayedCount,
+              decision.nextBytes,
+            ]
           );
           liveRows += 1;
-          liveBytes += nextBytes;
+          liveBytes += decision.nextBytes;
           replayed.push(seq);
 
           return true;
@@ -1780,11 +1805,23 @@ export const postgresStorage = ({
             if (
               replayed.length < limit &&
               row &&
-              row.dead_lettered_at !== null &&
-              (item.deadLetterGeneration === undefined ||
-                rowGen === item.deadLetterGeneration) &&
-              (epoch === null || toStr(row.epoch, 'epoch') === epoch) &&
-              (!topicSet || topicSet.has(toStr(row.topic, 'topic'))) &&
+              matchesOutboxDeadLetterRow(
+                {
+                  deadLetterGeneration: rowGen,
+                  deadLetteredAt:
+                    row.dead_lettered_at === null ||
+                    row.dead_lettered_at === undefined
+                      ? null
+                      : toInt(row.dead_lettered_at, 'dead_lettered_at'),
+                  epoch: toStr(row.epoch, 'epoch'),
+                  topic: toStr(row.topic, 'topic'),
+                },
+                {
+                  deadLetterGeneration: item.deadLetterGeneration,
+                  epoch,
+                  topicSet,
+                }
+              ) &&
               (await tryReviveRow(row))
             ) {
               continue;
@@ -2297,7 +2334,7 @@ export const postgresStorage = ({
         await lockRoom(tx, name);
         const current = await readRoom(tx, name, 'update');
         const complianceRes = await tx.query(
-          `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
+          `SELECT payload, recorded_at FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
           [name]
         );
 
@@ -2305,12 +2342,24 @@ export const postgresStorage = ({
           (row) =>
             JSON.parse(toStr(row.payload, 'payload')) as ComplianceLedgerEntry
         );
+        const persistedHighWater = complianceRes.rows.reduce(
+          (max, row) =>
+            Math.max(
+              max,
+              row.recorded_at === null || row.recorded_at === undefined
+                ? 0
+                : toInt(row.recorded_at, 'recorded_at')
+            ),
+          0
+        );
 
         const holdCheck = evaluateComplianceHoldsForRoom(
           complianceEntries,
           name,
           current?.epoch,
-          create.checkpoint.at
+          create.holdEvalAt ?? create.checkpoint.at,
+          persistedHighWater,
+          extractComplianceTargetEpochIds(create.complianceEntry)
         );
 
         if (holdCheck.held) {
@@ -2324,7 +2373,8 @@ export const postgresStorage = ({
         const complianceAppendPlan = create.complianceEntry
           ? decideResetComplianceAppend(
               complianceEntries,
-              create.complianceEntry
+              create.complianceEntry,
+              persistedHighWater
             )
           : null;
 
@@ -2668,7 +2718,7 @@ export const postgresStorage = ({
 
           if (settlement.checkpoint.compactThrough !== undefined) {
             const complianceRes = await tx.query(
-              `SELECT payload FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
+              `SELECT payload, recorded_at FROM ${t('sync_compliance_ledger')} WHERE room = $1 ORDER BY sequence ASC`,
               [name]
             );
             const entries = complianceRes.rows.map(
@@ -2677,11 +2727,22 @@ export const postgresStorage = ({
                   toStr(row.payload, 'payload')
                 ) as ComplianceLedgerEntry
             );
+            const persistedHighWater = complianceRes.rows.reduce(
+              (max, row) =>
+                Math.max(
+                  max,
+                  row.recorded_at === null || row.recorded_at === undefined
+                    ? 0
+                    : toInt(row.recorded_at, 'recorded_at')
+                ),
+              0
+            );
             const { held } = evaluateComplianceHoldsForRoom(
               entries,
               name,
               current.epoch,
-              checkpointAt
+              checkpointAt,
+              persistedHighWater
             );
             if (held) {
               compactionSkipped = 'legal-hold';

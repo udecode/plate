@@ -68,12 +68,15 @@ import {
   computeSettleQuarantineNow,
   decideActorLeasePut,
   decideOutboxNackItem,
+  decideOutboxReplayRow,
   decideProjectionCursorCommit,
   decideResetComplianceAppend,
   evaluateComplianceHoldsForRoom,
   exceedsOutboxCapacity,
+  extractComplianceTargetEpochIds,
   hasCrossedSchemaBoundary,
   isOutboxRowQuarantinable,
+  matchesOutboxDeadLetterRow,
 } from './storage-policy';
 
 type StoredDeletedId = Readonly<{ bytes: number; record: DeletedIdRecord }>;
@@ -411,13 +414,18 @@ export const createMemoryStorageWithClock = (
     return entries;
   };
 
-  const evaluateRoomHolds = (name: string, now?: number) =>
+  const evaluateRoomHolds = (
+    name: string,
+    now?: number,
+    extraEpochIds?: readonly string[]
+  ) =>
     evaluateComplianceHoldsForRoom(
       complianceByRoom.get(name) ?? [],
       name,
       rooms.get(name)?.epoch,
       now ?? clock.now(),
-      complianceHighWaterByRoom.get(name) ?? 0
+      complianceHighWaterByRoom.get(name) ?? 0,
+      extraEpochIds
     );
 
   const countersOf = (name: string): RoomCounters => {
@@ -871,16 +879,16 @@ export const createMemoryStorageWithClock = (
           for (const row of rows) bySeq.set(row.seq, row);
 
           for (const item of items) {
-            const row = bySeq.get(item.seq);
+            const row = bySeq.get(item.seq) ?? null;
 
             if (
               discarded.length < limit &&
               row &&
-              row.deadLetteredAt !== null &&
-              (item.deadLetterGeneration === undefined ||
-                row.deadLetterGeneration === item.deadLetterGeneration) &&
-              (epoch === null || row.epoch === epoch) &&
-              (!topicSet || topicSet.has(row.topic))
+              matchesOutboxDeadLetterRow(row, {
+                deadLetterGeneration: item.deadLetterGeneration,
+                epoch,
+                topicSet,
+              })
             ) {
               dropSeqs.add(row.seq);
               discarded.push(row.seq);
@@ -891,9 +899,7 @@ export const createMemoryStorageWithClock = (
         } else {
           for (const row of rows) {
             if (discarded.length >= limit) break;
-            if (row.deadLetteredAt === null) continue;
-            if (epoch !== null && row.epoch !== epoch) continue;
-            if (topicSet && !topicSet.has(row.topic)) continue;
+            if (!matchesOutboxDeadLetterRow(row, { epoch, topicSet })) continue;
             dropSeqs.add(row.seq);
             discarded.push(row.seq);
           }
@@ -1101,27 +1107,23 @@ export const createMemoryStorageWithClock = (
         }
 
         const tryRevive = (row: StoredOutboxRow): boolean => {
-          const prevErrBytes = row.lastError
-            ? utf8ByteLength(row.lastError)
-            : 0;
-          const nextRowBytes = Math.max(0, row.bytes - prevErrBytes);
+          const decision = decideOutboxReplayRow(row, {
+            liveBytes,
+            liveRows,
+            maxAttemptsOverride: maxAttempts,
+            maxOutboxBytes,
+            maxOutboxRows,
+          });
 
-          if (
-            liveRows + 1 > maxOutboxRows ||
-            liveBytes + nextRowBytes > maxOutboxBytes
-          ) {
-            return false;
-          }
+          if (!decision.ok) return false;
           row.deadLetteredAt = null;
           row.nextAttemptAt = null;
           row.claimToken = null;
           row.claimExpiresAt = null;
           row.consumer = null;
           row.attempts = 0;
-          row.replayedCount += 1;
-          if (maxAttempts !== undefined) {
-            row.maxAttempts = maxAttempts;
-          }
+          row.replayedCount = decision.nextReplayedCount;
+          row.maxAttempts = decision.nextMaxAttempts;
           applyRowError(row, null);
           liveRows += 1;
           liveBytes += row.bytes;
@@ -1136,16 +1138,16 @@ export const createMemoryStorageWithClock = (
           for (const row of rows) bySeq.set(row.seq, row);
 
           for (const item of items) {
-            const row = bySeq.get(item.seq);
+            const row = bySeq.get(item.seq) ?? null;
 
             if (
               replayed.length < limit &&
               row &&
-              row.deadLetteredAt !== null &&
-              (item.deadLetterGeneration === undefined ||
-                row.deadLetterGeneration === item.deadLetterGeneration) &&
-              (epoch === null || row.epoch === epoch) &&
-              (!topicSet || topicSet.has(row.topic)) &&
+              matchesOutboxDeadLetterRow(row, {
+                deadLetterGeneration: item.deadLetterGeneration,
+                epoch,
+                topicSet,
+              }) &&
               tryRevive(row)
             ) {
               continue;
@@ -1155,9 +1157,7 @@ export const createMemoryStorageWithClock = (
         } else {
           for (const row of rows) {
             if (replayed.length >= limit) break;
-            if (row.deadLetteredAt === null) continue;
-            if (epoch !== null && row.epoch !== epoch) continue;
-            if (topicSet && !topicSet.has(row.topic)) continue;
+            if (!matchesOutboxDeadLetterRow(row, { epoch, topicSet })) continue;
             if (!tryRevive(row)) break;
           }
         }
@@ -1478,7 +1478,11 @@ export const createMemoryStorageWithClock = (
       ),
     reset: (name, create, expected) =>
       asStorageCall((): SyncRoomUpdateResult => {
-        const holdCheck = evaluateRoomHolds(name, create.checkpoint.at);
+        const holdCheck = evaluateRoomHolds(
+          name,
+          create.holdEvalAt ?? create.checkpoint.at,
+          extractComplianceTargetEpochIds(create.complianceEntry)
+        );
 
         if (holdCheck.held) {
           return Object.freeze({

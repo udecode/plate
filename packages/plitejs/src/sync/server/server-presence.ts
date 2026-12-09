@@ -63,6 +63,14 @@ export type ServerPresenceDeps = Readonly<{
     document: JsonEditorValue,
     grant: SyncGrant
   ) => JsonEditorValue;
+  reportError: (
+    error: unknown,
+    context: Readonly<{
+      action: string;
+      peer?: string;
+      room?: string;
+    }>
+  ) => void;
   resolveGrantLens: (
     roomName: string,
     grant: SyncGrant | null
@@ -80,22 +88,22 @@ export type ServerPresenceDeps = Readonly<{
     canonicalDoc: JsonEditorValue,
     peerSchema: string
   ) => TranslateDocResult;
-  unload: (name: string, slot: Slot) => void;
   unloadAfter: 'host' | 'idle';
   waitUnref: (ms: number, fire: () => void) => () => void;
 }>;
 
 export const createServerPresenceController = (deps: ServerPresenceDeps) => {
   const {
+    enqueueSlotTurn,
     getCachedServerSchema,
     isProjectedGrant,
     live,
     nowMs,
     projectLensForRoom,
+    reportError,
     schemaLenses,
     storage,
     translateDocForPeer,
-    unload,
     unloadAfter,
     waitUnref,
   } = deps;
@@ -731,29 +739,37 @@ export const createServerPresenceController = (deps: ServerPresenceDeps) => {
     const delay = Math.max(0, lease.expiresAt - now);
 
     lease.timer = waitUnref(delay, () => {
-      const task = (slot.hookTurns[0] ?? Promise.resolve()).then(async () => {
-        const fireNow = nowMs();
-        const current = slot.serverPresence.get(peer);
+      void enqueueSlotTurn(
+        name,
+        slot,
+        async () => {
+          const fireNow = nowMs();
+          const current = slot.serverPresence.get(peer);
 
-        if (!current || current.generation !== generation) return;
-        if (current.expiresAt > fireNow) {
-          armServerLeaseTimer(name, slot, current, fireNow);
+          if (!current || current.generation !== generation) return;
+          if (current.expiresAt > fireNow) {
+            armServerLeaseTimer(name, slot, current, fireNow);
 
-          return;
-        }
-        await pruneRoomActorLeases(name, slot, fireNow, true).catch(() => {});
-        if (
-          slot.pendingTurns === 0 &&
-          !slot.room &&
-          slot.connections.size === 0 &&
-          slot.peers.size === 0 &&
-          slot.serverPresence.size === 0
-        ) {
-          unload(name, slot);
-        }
+            return;
+          }
+          try {
+            await pruneRoomActorLeases(name, slot, fireNow, true);
+          } catch (error) {
+            reportError(error, {
+              action: 'pruneActorLeases',
+              peer,
+              room: name,
+            });
+          }
+        },
+        { checkUnload: true, touchIdle: false }
+      ).catch((error: unknown) => {
+        reportError(error, {
+          action: 'pruneActorLeases',
+          peer,
+          room: name,
+        });
       });
-
-      slot.hookTurns[0] = task.catch(() => {});
     });
   };
 

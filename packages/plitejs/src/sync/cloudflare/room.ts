@@ -165,7 +165,13 @@ export class SyncRoomHost<
     if (sockets.length === 0) {
       this.#connections.clearAll();
       if (room && this.#storage && hasWakeWork()) {
-        void this.#reconcileStorageOnWake(room, now);
+        const reconcile = () => this.#reconcileStorageOnWake(room, now);
+
+        if (state.blockConcurrencyWhile) {
+          void state.blockConcurrencyWhile(reconcile);
+        } else {
+          void reconcile();
+        }
       }
 
       return;
@@ -198,7 +204,13 @@ export class SyncRoomHost<
     }
 
     if (room && this.#storage && hasWakeWork()) {
-      void this.#reconcileStorageOnWake(room, now);
+      const reconcile = () => this.#reconcileStorageOnWake(room, now);
+
+      if (state.blockConcurrencyWhile) {
+        void state.blockConcurrencyWhile(reconcile);
+      } else {
+        void reconcile();
+      }
     }
 
     const stalePeers: string[] = [];

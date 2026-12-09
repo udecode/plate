@@ -83,6 +83,7 @@ export type ServerComplianceApiDeps = Readonly<{
       at?: number;
       complianceEntry?: ErasureCertificate;
       expected?: SyncStorageExpected;
+      holdEvalAt?: number;
     }>
   ) => Promise<Readonly<{ alreadyApplied?: true; room: StoredRoom }>>;
   slotOf: (name: string) => Slot;
@@ -235,6 +236,7 @@ export const createServerComplianceApi = (deps: ServerComplianceApiDeps) => {
         await resetEpochInTurn(name, slot, {
           at: effectiveNow,
           complianceEntry: cert,
+          holdEvalAt: callerNow,
           ...(priorRoom
             ? {
                 expected: {
@@ -588,11 +590,19 @@ export const createServerComplianceApi = (deps: ServerComplianceApiDeps) => {
         );
         const effectiveNow = Math.max(highWater, callerNow);
         const priorRoom = await storage.peek(name);
+        const targetEpochIds = [
+          ...new Set([
+            ...certificate.shreddedEpochIds,
+            ...(certificate.target.epochIds ?? []),
+          ]),
+        ];
         const holdCheck = evaluateComplianceHoldsForRoom(
           entriesBefore,
           name,
           priorRoom?.epoch,
-          callerNow
+          callerNow,
+          0,
+          targetEpochIds
         );
 
         if (holdCheck.held) {
@@ -611,9 +621,30 @@ export const createServerComplianceApi = (deps: ServerComplianceApiDeps) => {
           });
         }
 
+        if (
+          certificate.target.scope !== undefined &&
+          certificate.target.scope !== 'room' &&
+          certificate.target.scope !== 'document'
+        ) {
+          return Object.freeze({
+            reason: `ErasureCertificate "${certificate.certificateId}" has scope "${certificate.target.scope}" which cannot erase room "${name}".`,
+            status: 'invalid' as const,
+          });
+        }
+
         const resetOutcome = await resetEpochInTurn(name, slot, {
           at: effectiveNow,
           complianceEntry: certificate,
+          holdEvalAt: callerNow,
+          ...(priorRoom
+            ? {
+                expected: {
+                  epoch: priorRoom.epoch,
+                  head: priorRoom.head,
+                  revision: priorRoom.revision,
+                },
+              }
+            : {}),
         });
 
         if (resetOutcome.alreadyApplied) {

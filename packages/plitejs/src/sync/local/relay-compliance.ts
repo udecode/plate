@@ -1,4 +1,8 @@
-import { isRecord } from '../../core/change/json';
+import {
+  appendChunkedComplianceEntry,
+  evaluateDualClockLegalHolds,
+  loadChunkedComplianceLedger,
+} from '../wire/compliance-ledger';
 import {
   computeDestroyedKeyDigest,
   type ErasureBasis,
@@ -10,7 +14,6 @@ import {
   buildComplianceLedger,
   type ComplianceLedger,
   type ComplianceLedgerEntry,
-  complianceEntryTimestamp,
   materializeHoldStates,
 } from '../wire/ediscovery';
 import type {
@@ -18,11 +21,8 @@ import type {
   LegalHoldRecord,
   LegalHoldReleaseRecord,
 } from '../wire/legal-hold';
-import {
-  evaluateActiveLegalHolds,
-  validateHoldTransition,
-} from '../wire/legal-hold-eval';
-import type { StorageAdapter } from '../wire/storage-adapter';
+import { validateHoldTransition } from '../wire/legal-hold-eval';
+import type { StorageAdapter, StorageKey } from '../wire/storage-adapter';
 import {
   decodeJsonBytes,
   encodeJsonBytes,
@@ -222,35 +222,22 @@ export type BlindRelayTransport = Readonly<{
   subscribe: (listener: (event: BlindRelayEvent) => void) => () => void;
 }>;
 
+const relayComplianceLedgerPrefix = (
+  spaceId: string,
+  docId: string
+): StorageKey => [RELAY_NAMESPACE, spaceId, docId, 'compliance', 'ledger'];
+
 export const loadRelayComplianceEntries = async (
   storage: StorageAdapter,
   spaceId: string,
   docId: string
 ): Promise<ComplianceLedgerEntry[]> => {
-  const chunks = await storage.loadRange([
-    RELAY_NAMESPACE,
-    spaceId,
-    docId,
-    'compliance',
-    'ledger',
-  ]);
-  const loaded: Array<Readonly<{ entry: ComplianceLedgerEntry; seq: number }>> =
-    [];
+  const { entries } = await loadChunkedComplianceLedger(
+    storage,
+    relayComplianceLedgerPrefix(spaceId, docId)
+  );
 
-  for (const chunk of chunks) {
-    const parsed = decodeJsonBytes(chunk.data);
-    const seq = Number.parseInt(chunk.key.at(-1) ?? '0', 10);
-
-    if (isRecord(parsed) && typeof parsed.kind === 'string') {
-      loaded.push({
-        entry: parsed as unknown as ComplianceLedgerEntry,
-        seq: Number.isFinite(seq) ? seq : 0,
-      });
-    }
-  }
-  loaded.sort((a, b) => a.seq - b.seq);
-
-  return loaded.map((item) => item.entry);
+  return entries;
 };
 
 export const isRelayTargetShreddedInLedger = (
@@ -304,10 +291,9 @@ export const createRelayComplianceMethods = (
         | LegalHoldReleaseRecord
     ): Promise<ComplianceLedger> =>
       serializeDoc(spaceId, docId, async () => {
-        const entries = await loadRelayComplianceEntries(
+        const { entries, nextSequence } = await loadChunkedComplianceLedger(
           storage,
-          spaceId,
-          docId
+          relayComplianceLedgerPrefix(spaceId, docId)
         );
         const holds = materializeHoldStates(entries);
         const checked = await validateHoldTransition(
@@ -323,20 +309,13 @@ export const createRelayComplianceMethods = (
         if (!checked.ok) {
           throw new LocalSyncError('worm-violation', checked.reason);
         }
-        const sequence = entries.length + 1;
-
-        await storage.save(
-          [
-            RELAY_NAMESPACE,
-            spaceId,
-            docId,
-            'compliance',
-            'ledger',
-            String(sequence).padStart(10, '0'),
-          ],
-          encodeJsonBytes(record)
+        await appendChunkedComplianceEntry(
+          storage,
+          relayComplianceLedgerPrefix(spaceId, docId),
+          entries,
+          record,
+          nextSequence
         );
-        entries.push(record);
 
         return buildComplianceLedger(docId, entries);
       }),
@@ -346,17 +325,11 @@ export const createRelayComplianceMethods = (
       shredOptions: BlindRelayCryptoShredOptions
     ): Promise<ErasureCertificate> =>
       serializeDoc(spaceId, docId, async () => {
-        const entries = await loadRelayComplianceEntries(
+        const { entries, nextSequence } = await loadChunkedComplianceLedger(
           storage,
-          spaceId,
-          docId
+          relayComplianceLedgerPrefix(spaceId, docId)
         );
-        const highWater = entries.reduce(
-          (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-          0
-        );
-        const now = Math.max(highWater, shredOptions.now ?? Date.now());
-        const holdStates = [...materializeHoldStates(entries).values()];
+        const callerNow = shredOptions.now ?? Date.now();
         const [ledgerBefore, dekChunks] = await Promise.all([
           buildComplianceLedger(docId, entries),
           storage.loadRange([RELAY_NAMESPACE, spaceId, docId, 'deks']),
@@ -380,6 +353,19 @@ export const createRelayComplianceMethods = (
           const parsed = decodeJsonBytes(chunk.data);
 
           if (!isShreddableDekSlot(parsed)) continue;
+          // Sweep any lingering DEK slots already covered by a durable ErasureCertificate
+          // from an earlier interrupted shred without re-issuing duplicate certificates.
+          if (
+            isRelayTargetShreddedInLedger(
+              entries,
+              parsed.epochId,
+              parsed.retentionBucket,
+              parsed.dekId
+            )
+          ) {
+            await storage.remove(chunk.key);
+            continue;
+          }
           if (targetEpochs && !targetEpochs.has(parsed.epochId)) continue;
           if (targetBuckets && !targetBuckets.has(parsed.retentionBucket)) {
             continue;
@@ -388,32 +374,17 @@ export const createRelayComplianceMethods = (
           candidateEpochIds.add(parsed.epochId);
         }
 
-        const blockingHoldIds = new Set<string>();
-        const docHoldCheck = evaluateActiveLegalHolds(
-          holdStates,
-          { docId },
-          { highWaterAt: now, now }
+        const holdCheck = evaluateDualClockLegalHolds(
+          entries,
+          { docId, epochIds: [...candidateEpochIds] },
+          { now: callerNow }
         );
+        const now = holdCheck.effectiveNow;
 
-        for (const id of docHoldCheck.blockingHoldIds) {
-          blockingHoldIds.add(id);
-        }
-        for (const epochId of candidateEpochIds) {
-          const epochHoldCheck = evaluateActiveLegalHolds(
-            holdStates,
-            { docId, epochId },
-            { highWaterAt: now, now }
-          );
-
-          for (const id of epochHoldCheck.blockingHoldIds) {
-            blockingHoldIds.add(id);
-          }
-        }
-
-        if (blockingHoldIds.size > 0) {
+        if (holdCheck.held) {
           throw new LocalSyncError(
             'legal-hold-active',
-            `Cannot shred relay DEKs for doc "${docId}" while active WORM legal hold(s) [${[...blockingHoldIds].sort().join(', ')}] are in effect.`
+            `Cannot shred relay DEKs for doc "${docId}" while active WORM legal hold(s) [${holdCheck.blockingHoldIds.join(', ')}] are in effect.`
           );
         }
 
@@ -466,23 +437,19 @@ export const createRelayComplianceMethods = (
           },
         });
 
+        // Persist the WORM certificate before deleting DEK slots so a crash
+        // or storage failure never destroys keys without an anti-resurrection record.
+        await appendChunkedComplianceEntry(
+          storage,
+          relayComplianceLedgerPrefix(spaceId, docId),
+          entries,
+          cert,
+          nextSequence
+        );
+
         for (const { chunk } of matchingChunks) {
           await storage.remove(chunk.key);
         }
-
-        const nextSeq = entries.length + 1;
-
-        await storage.save(
-          [
-            RELAY_NAMESPACE,
-            spaceId,
-            docId,
-            'compliance',
-            'ledger',
-            String(nextSeq).padStart(10, '0'),
-          ],
-          encodeJsonBytes(cert)
-        );
 
         return cert;
       }),

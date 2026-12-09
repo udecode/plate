@@ -327,7 +327,19 @@ export const localSync = (options: LocalSyncPluginOptions) => {
       let isLocalFlushDirty = (): boolean => false;
       let autoMergeInFlight = false;
       let cachedHeldDraftKeyPromise: Promise<CryptoKey> | null = null;
+      const MAX_SEEN_RELAY_ENVELOPES = 4096;
       const seenRelayEnvelopeIds = new Set<string>();
+      const markRelayEnvelopeSeen = (id: string): void => {
+        if (seenRelayEnvelopeIds.has(id)) return;
+        if (seenRelayEnvelopeIds.size >= MAX_SEEN_RELAY_ENVELOPES) {
+          const oldest = seenRelayEnvelopeIds.values().next().value;
+
+          if (oldest !== undefined) {
+            seenRelayEnvelopeIds.delete(oldest);
+          }
+        }
+        seenRelayEnvelopeIds.add(id);
+      };
       const listeners = new Set<() => void>();
       const initialEpochId = options.e2ee
         ? (options.e2ee.initialEpochs.at(-1)?.epochId ?? null)
@@ -1279,7 +1291,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
                   publishFailed = true;
                   break;
                 }
-                seenRelayEnvelopeIds.add(id);
+                markRelayEnvelopeSeen(id);
                 item.sealed.publishedIndex = idx + 1;
               }
 
@@ -1353,7 +1365,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
             return;
           }
 
-          seenRelayEnvelopeIds.add(id);
+          markRelayEnvelopeSeen(id);
           pendingEnvelopes.delete(id);
           if (
             (decrypted.reason === 'stale-epoch' ||
@@ -1384,7 +1396,7 @@ export const localSync = (options: LocalSyncPluginOptions) => {
           return;
         }
 
-        seenRelayEnvelopeIds.add(id);
+        markRelayEnvelopeSeen(id);
         pendingEnvelopes.delete(id);
         clearUnreadable(id);
 

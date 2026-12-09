@@ -28,6 +28,7 @@ export type RoomSocket = {
 /** Minimal Durable Object state interface required by `syncRoom`. */
 export type RoomState = {
   acceptWebSocket(socket: RoomSocket): void;
+  blockConcurrencyWhile?<T>(callback: () => Promise<T>): Promise<T>;
   getWebSockets(): RoomSocket[];
   readonly id: Readonly<{ name?: string }>;
   setWebSocketAutoResponse?(

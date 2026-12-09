@@ -65,11 +65,14 @@ import {
   computeSettleQuarantineNow,
   decideActorLeasePut,
   decideOutboxNackItem,
+  decideOutboxReplayRow,
   decideProjectionCursorCommit,
   decideResetComplianceAppend,
   evaluateComplianceHoldsForRoom,
   exceedsOutboxCapacity,
+  extractComplianceTargetEpochIds,
   hasCrossedSchemaBoundary,
+  matchesOutboxDeadLetterRow,
 } from '../server/storage-policy';
 import type {
   SyncLeaseReservation,
@@ -1009,13 +1012,22 @@ export const sqliteStorage = (
 
               if (
                 discarded.length < limit &&
-                row &&
-                row.dead_lettered_at !== null &&
-                (item.deadLetterGeneration === undefined ||
-                  ((row.dead_letter_generation as number | null) ?? 0) ===
-                    item.deadLetterGeneration) &&
-                (epoch === null || row.epoch === epoch) &&
-                (!topicSet || topicSet.has(row.topic as string))
+                matchesOutboxDeadLetterRow(
+                  row
+                    ? {
+                        deadLetterGeneration:
+                          (row.dead_letter_generation as number | null) ?? 0,
+                        deadLetteredAt: row.dead_lettered_at as number | null,
+                        epoch: row.epoch as string,
+                        topic: row.topic as string,
+                      }
+                    : null,
+                  {
+                    deadLetterGeneration: item.deadLetterGeneration,
+                    epoch,
+                    topicSet,
+                  }
+                )
               ) {
                 sql.exec('DELETE FROM outbox WHERE seq = ?', item.seq);
                 discarded.push(item.seq);
@@ -1280,33 +1292,33 @@ export const sqliteStorage = (
 
           const tryReviveRow = (row: Row): boolean => {
             const seq = row.seq as number;
-            const prevError = (row.last_error as string | null) ?? null;
-            const errBytes = prevError ? utf8ByteLength(prevError) : 0;
-            const nextBytes = Math.max(0, (row.bytes as number) - errBytes);
+            const decision = decideOutboxReplayRow(
+              {
+                bytes: row.bytes as number,
+                lastError: (row.last_error as string | null) ?? null,
+                maxAttempts: (row.max_attempts as number | null) ?? null,
+                replayedCount: (row.replayed_count as number | null) ?? null,
+              },
+              {
+                liveBytes,
+                liveRows,
+                maxAttemptsOverride: maxAttempts,
+                maxOutboxBytes,
+                maxOutboxRows,
+              }
+            );
 
-            if (
-              liveRows + 1 > maxOutboxRows ||
-              liveBytes + nextBytes > maxOutboxBytes
-            ) {
-              return false;
-            }
-
-            const nextMaxAttempts =
-              maxAttempts ??
-              (row.max_attempts as number | null) ??
-              OUTBOX_DEFAULT_MAX_ATTEMPTS;
-            const nextReplayed =
-              ((row.replayed_count as number | null) ?? 0) + 1;
+            if (!decision.ok) return false;
 
             sql.exec(
               'UPDATE outbox SET dead_lettered_at = NULL, next_attempt_at = NULL, claim_token = NULL, claim_expires_at = NULL, consumer = NULL, attempts = 0, max_attempts = ?, replayed_count = ?, last_error = NULL, bytes = ? WHERE seq = ?',
-              nextMaxAttempts,
-              nextReplayed,
-              nextBytes,
+              decision.nextMaxAttempts,
+              decision.nextReplayedCount,
+              decision.nextBytes,
               seq
             );
             liveRows += 1;
-            liveBytes += nextBytes;
+            liveBytes += decision.nextBytes;
             replayed.push(seq);
 
             return true;
@@ -1322,12 +1334,20 @@ export const sqliteStorage = (
               if (
                 replayed.length < limit &&
                 row &&
-                row.dead_lettered_at !== null &&
-                (item.deadLetterGeneration === undefined ||
-                  ((row.dead_letter_generation as number | null) ?? 0) ===
-                    item.deadLetterGeneration) &&
-                (epoch === null || row.epoch === epoch) &&
-                (!topicSet || topicSet.has(row.topic as string)) &&
+                matchesOutboxDeadLetterRow(
+                  {
+                    deadLetterGeneration:
+                      (row.dead_letter_generation as number | null) ?? 0,
+                    deadLetteredAt: row.dead_lettered_at as number | null,
+                    epoch: row.epoch as string,
+                    topic: row.topic as string,
+                  },
+                  {
+                    deadLetterGeneration: item.deadLetterGeneration,
+                    epoch,
+                    topicSet,
+                  }
+                ) &&
                 tryReviveRow(row)
               ) {
                 continue;
@@ -1803,17 +1823,25 @@ export const sqliteStorage = (
 
         return storage.transactionSync((): SyncRoomUpdateResult => {
           const current = stored();
-          const complianceEntries = rows(
-            'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
-          ).map(
+          const complianceRows = rows(
+            'SELECT payload, recorded_at FROM compliance_ledger ORDER BY sequence ASC'
+          );
+          const complianceEntries = complianceRows.map(
             (row) => JSON.parse(row.payload as string) as ComplianceLedgerEntry
+          );
+          const persistedHighWater = complianceRows.reduce(
+            (max, row) =>
+              Math.max(max, (row.recorded_at as number | null) ?? 0),
+            0
           );
 
           const holdCheck = evaluateComplianceHoldsForRoom(
             complianceEntries,
             name,
             current?.epoch,
-            create.checkpoint.at
+            create.holdEvalAt ?? create.checkpoint.at,
+            persistedHighWater,
+            extractComplianceTargetEpochIds(create.complianceEntry)
           );
 
           if (holdCheck.held) {
@@ -1826,7 +1854,8 @@ export const sqliteStorage = (
           const complianceAppendPlan = create.complianceEntry
             ? decideResetComplianceAppend(
                 complianceEntries,
-                create.complianceEntry
+                create.complianceEntry,
+                persistedHighWater
               )
             : null;
 
@@ -2132,17 +2161,24 @@ export const sqliteStorage = (
               version: entry.version,
             });
             if (checkpoint.compactThrough !== undefined) {
-              const complianceEntries = rows(
-                'SELECT payload FROM compliance_ledger ORDER BY sequence ASC'
-              ).map(
+              const complianceRows = rows(
+                'SELECT payload, recorded_at FROM compliance_ledger ORDER BY sequence ASC'
+              );
+              const complianceEntries = complianceRows.map(
                 (row) =>
                   JSON.parse(row.payload as string) as ComplianceLedgerEntry
+              );
+              const persistedHighWater = complianceRows.reduce(
+                (max, row) =>
+                  Math.max(max, (row.recorded_at as number | null) ?? 0),
+                0
               );
               const holdCheck = evaluateComplianceHoldsForRoom(
                 complianceEntries,
                 name,
                 current.epoch,
-                entry.at
+                entry.at,
+                persistedHighWater
               );
 
               if (holdCheck.held) {

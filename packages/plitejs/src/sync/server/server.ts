@@ -1155,8 +1155,15 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     if (unloadAfter === 'host') return;
     slot.idle?.();
     slot.idle = waitUnref(IDLE_MS, () => {
-      slot.hookTurns[0] = (slot.hookTurns[0] ?? Promise.resolve()).then(() => {
-        unload(name, slot);
+      void enqueueSlotTurn(
+        name,
+        slot,
+        () => {
+          unload(name, slot);
+        },
+        { checkUnload: true, touchIdle: false }
+      ).catch((error: unknown) => {
+        reportError(error);
       });
     });
   };
@@ -1528,13 +1535,13 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
     nowMs,
     projectLensForRoom,
     projectRead,
+    reportError,
     resolveGrantLens,
     schemaLenses,
     slotOf,
     storage,
     syncRoomOnPeek,
     translateDocForPeer,
-    unload,
     unloadAfter,
     waitUnref,
   });
@@ -4533,6 +4540,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
       at?: number;
       complianceEntry?: ErasureCertificate;
       expected?: SyncStorageExpected;
+      holdEvalAt?: number;
     }>
   ): Promise<Readonly<{ alreadyApplied?: true; room: StoredRoom }>> => {
     try {
@@ -4551,6 +4559,9 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
             checkpoint: { at: options?.at ?? nowMs(), document, version: 0 },
             ...(options?.complianceEntry
               ? { complianceEntry: options.complianceEntry }
+              : {}),
+            ...(options?.holdEvalAt !== undefined
+              ? { holdEvalAt: options.holdEvalAt }
               : {}),
             owners: () =>
               seedOwnersOf(
@@ -4617,6 +4628,7 @@ export const createSyncServer = <TEditor extends AnyEditor = Editor>({
 
       serveFromHead(room);
       slot.room = room;
+      slot.hydratedLeases = false;
       clearServerPresenceLeases(name, slot, false);
       refuseOtherEpochs(room, slot);
 

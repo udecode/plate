@@ -564,12 +564,12 @@ export const steps = [
     affected: runsScript(
       'packages/plitejs/scripts/causal-undo-replay-invariants.ts',
       'packages/plitejs/src/core/canonical-digest.ts',
-      'packages/plitejs/src/core/causal/',
+      'packages/plitejs/src/causal/',
       'packages/plitejs/src/core/content-completion.ts',
       'packages/plitejs/src/sync/local/',
       'packages/plitejs/src/history/',
       'packages/plitejs/src/workspace/undo-manager.ts',
-      'packages/plitejs/src/workspace/undo-host.ts',
+      'packages/plitejs/src/workspace/workspace-host.ts',
       'packages/plitejs/src/workspace/workspace.ts'
     ),
   },
@@ -600,9 +600,13 @@ export const steps = [
       'packages/plitejs/scripts/causal-e2ee-invariants.ts',
       'packages/plitejs/src/sync/local/ratchet-tree.ts',
       'packages/plitejs/src/sync/local/ratchet-tree-dag.ts',
+      'packages/plitejs/src/sync/local/ratchet-tree-dag-ops.ts',
       'packages/plitejs/src/sync/local/crypto.ts',
+      'packages/plitejs/src/sync/local/crypto-deks.ts',
       'packages/plitejs/src/sync/local/crypto-epochs.ts',
-      'packages/plitejs/src/sync/local/crypto-envelopes.ts'
+      'packages/plitejs/src/sync/local/crypto-epoch-graph.ts',
+      'packages/plitejs/src/sync/local/crypto-envelopes.ts',
+      'packages/plitejs/src/sync/local/crypto-identity.ts'
     ),
   },
   {
@@ -650,9 +654,14 @@ export const steps = [
       'packages/plitejs/src/layout/sum-tree.ts',
       'packages/plitejs/src/transforms-node/merge-nodes.ts',
       'packages/plitejs/src/workspace/multibuffer.ts',
-      'packages/plitejs/src/workspace/undo-host.ts',
+      'packages/plitejs/src/workspace/multibuffer-edits.ts',
+      'packages/plitejs/src/workspace/multibuffer-helpers.ts',
+      'packages/plitejs/src/workspace/multibuffer-v4-edits.ts',
+      'packages/plitejs/src/workspace/workspace-host.ts',
       'packages/plitejs/src/workspace/undo-manager.ts',
       'packages/plitejs/src/workspace/workspace.ts',
+      'packages/plitejs/src/workspace/workspace-branch.ts',
+      'packages/plitejs/src/workspace/workspace-branch-merge.ts',
       'packages/plitejs/src/workspace/react/multibuffer.ts'
     ),
   },
@@ -688,6 +697,9 @@ export const steps = [
       'packages/plitejs/src/react/node-decoration-host.ts',
       'packages/plitejs/src/react/selection-decorations.ts',
       'packages/plitejs/src/workspace/multibuffer.ts',
+      'packages/plitejs/src/workspace/multibuffer-edits.ts',
+      'packages/plitejs/src/workspace/multibuffer-helpers.ts',
+      'packages/plitejs/src/workspace/multibuffer-v4-edits.ts',
       'packages/platejs/src/features/table/lib/internal/selection.ts',
       'packages/platejs/src/react/features/table/TablePlugin.tsx'
     ),

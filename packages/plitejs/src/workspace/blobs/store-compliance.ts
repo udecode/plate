@@ -6,17 +6,18 @@ import {
   decryptEnvelope,
   type EncryptedEnvelope,
   type ErasureCertificate,
-  evaluateActiveLegalHolds,
   issueErasureCertificate,
   type KeyEpochId,
   type KeyEpochRecord,
   type VerifiedKeyEpochGraph,
 } from '../../sync/local';
-import type { DidKey } from '../../sync/wire/did-key';
 import {
-  complianceEntryTimestamp,
-  materializeHoldStates,
-} from '../../sync/wire/ediscovery';
+  appendChunkedComplianceEntry,
+  evaluateDualClockLegalHolds,
+  loadChunkedComplianceLedger,
+} from '../../sync/wire/compliance-ledger';
+import type { DidKey } from '../../sync/wire/did-key';
+import { materializeHoldStates } from '../../sync/wire/ediscovery';
 import { isPlainObject } from '../../sync/wire/json';
 import { validateHoldTransition } from '../../sync/wire/legal-hold-eval';
 import type {
@@ -54,7 +55,7 @@ export type BlobStoreComplianceDeps = Readonly<{
   allowLocalComplianceExpiry: boolean;
   assertAlive: () => void;
   assertValidUri: (uri: BlobUri) => BlobHash;
-  complianceLedgerKey: (seq: number) => StorageKey;
+  complianceLedgerPrefix: () => StorageKey;
   configuredHoldTrustRoots: readonly DidKey[] | undefined;
   e2ee: BlobE2eeConfig | undefined;
   headKey: (objectId: string) => StorageKey;
@@ -85,7 +86,7 @@ export const createBlobStoreCompliance = (
     allowLocalComplianceExpiry,
     assertAlive,
     assertValidUri,
-    complianceLedgerKey,
+    complianceLedgerPrefix,
     configuredHoldTrustRoots,
     e2ee,
     headKey,
@@ -127,51 +128,62 @@ export const createBlobStoreCompliance = (
       undefined,
       async (): Promise<BlobGcReport> => {
         const complianceEntries = await loadComplianceEntries();
-        const complianceHighWater = complianceEntries.reduce(
-          (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-          0
-        );
-        const holdEvalNow = Math.max(complianceHighWater, gcNow);
         const holdStates = materializeHoldStates(complianceEntries);
-        const activeHolds = [...holdStates.values()]
-          .filter((state) => {
-            if (state.release) return false;
-            if (state.latest.retainUntil !== 'indefinite') {
-              const canExpire =
-                state.latest.mode !== 'compliance' ||
-                allowLocalComplianceExpiry;
+        const candidateBlobUris = new Set<BlobUri>();
 
-              if (canExpire && holdEvalNow >= state.latest.retainUntil) {
-                return false;
-              }
-            }
-
-            return true;
-          })
-          .map((state) => state.latest);
-        const failClosedHoldAll = activeHolds.some(
-          (hold) =>
-            hold.scope.workspaceId !== undefined ||
-            (hold.scope.docIds !== undefined &&
-              hold.scope.docIds.length > 0 &&
-              gcOptions.docHoldBlobUris === undefined)
-        );
-        const heldBlobUris = new Set<BlobUri>();
-
-        for (const hold of activeHolds) {
-          if (hold.scope.blobUris) {
-            for (const u of hold.scope.blobUris) {
-              if (isBlobUri(u)) heldBlobUris.add(u);
+        for (const state of holdStates.values()) {
+          if (state.release) continue;
+          if (state.latest.scope.blobUris) {
+            for (const u of state.latest.scope.blobUris) {
+              if (isBlobUri(u)) candidateBlobUris.add(u);
             }
           }
-          if (hold.scope.docIds && gcOptions.docHoldBlobUris) {
-            for (const docId of hold.scope.docIds) {
+          if (state.latest.scope.docIds && gcOptions.docHoldBlobUris) {
+            for (const docId of state.latest.scope.docIds) {
               const uris = gcOptions.docHoldBlobUris.get(docId);
 
               if (uris) {
-                for (const u of uris) heldBlobUris.add(u);
+                for (const u of uris) {
+                  if (isBlobUri(u)) candidateBlobUris.add(u);
+                }
               }
             }
+          }
+        }
+        const failClosedHoldAll = evaluateDualClockLegalHolds(
+          complianceEntries,
+          {
+            blobUri: '__gc_probe__',
+            ...(gcOptions.docHoldBlobUris !== undefined
+              ? { docHoldBlobUris: new Set<string>() }
+              : {}),
+          },
+          {
+            allowLocalComplianceExpiry,
+            clientAdvisoryClock: true,
+            now: gcNow,
+          }
+        ).held;
+        const heldBlobUris = new Set<BlobUri>();
+
+        for (const uri of candidateBlobUris) {
+          if (
+            evaluateDualClockLegalHolds(
+              complianceEntries,
+              {
+                blobUri: uri,
+                ...(gcOptions.docHoldBlobUris !== undefined
+                  ? { docHoldBlobUrisByDocId: gcOptions.docHoldBlobUris }
+                  : {}),
+              },
+              {
+                allowLocalComplianceExpiry,
+                clientAdvisoryClock: true,
+                now: gcNow,
+              }
+            ).held
+          ) {
+            heldBlobUris.add(uri);
           }
         }
 
@@ -439,7 +451,10 @@ export const createBlobStoreCompliance = (
     assertAlive();
 
     return withLock(STORE_GC_COMMIT_LOCK, undefined, async () => {
-      const entries = await loadComplianceEntries();
+      const { entries, nextSequence } = await loadChunkedComplianceLedger(
+        storage,
+        complianceLedgerPrefix()
+      );
       const holds = materializeHoldStates(entries);
       const checked = await validateHoldTransition(
         holds.get(record.holdId),
@@ -454,13 +469,13 @@ export const createBlobStoreCompliance = (
       if (!checked.ok) {
         throw new BlobStoreError('worm-violation', checked.reason);
       }
-      const sequence = entries.length + 1;
-
-      await storage.save(
-        complianceLedgerKey(sequence),
-        UTF8_ENCODER.encode(JSON.stringify(record))
+      await appendChunkedComplianceEntry(
+        storage,
+        complianceLedgerPrefix(),
+        entries,
+        record,
+        nextSequence
       );
-      entries.push(record);
 
       return buildComplianceLedger(e2ee?.domainId ?? namespace, entries);
     });
@@ -488,43 +503,26 @@ export const createBlobStoreCompliance = (
     const hash = assertValidUri(uri);
 
     return withLock(STORE_GC_COMMIT_LOCK, shredOptions.signal, async () => {
-      const entries = await loadComplianceEntries();
-      const highWater = entries.reduce(
-        (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-        0
+      const { entries, nextSequence } = await loadChunkedComplianceLedger(
+        storage,
+        complianceLedgerPrefix()
       );
-      const erasedAt = Math.max(highWater, shredOptions.now ?? now());
-      const holdStates = materializeHoldStates(entries);
-      let resolvedDocHoldBlobUris: Set<string> | undefined;
-
-      if (shredOptions.docHoldBlobUris) {
-        resolvedDocHoldBlobUris = new Set<string>();
-        for (const state of holdStates.values()) {
-          if (state.release || !state.latest.scope.docIds) continue;
-          for (const docId of state.latest.scope.docIds) {
-            const uris = shredOptions.docHoldBlobUris.get(docId);
-
-            if (uris) {
-              for (const u of uris) resolvedDocHoldBlobUris.add(u);
-            }
-          }
-        }
-      }
-      const holdCheck = evaluateActiveLegalHolds(
-        holdStates.values(),
+      const callerNow = shredOptions.now ?? now();
+      const holdCheck = evaluateDualClockLegalHolds(
+        entries,
         {
           blobUri: uri,
-          ...(resolvedDocHoldBlobUris !== undefined
-            ? { docHoldBlobUris: resolvedDocHoldBlobUris }
+          ...(shredOptions.docHoldBlobUris !== undefined
+            ? { docHoldBlobUrisByDocId: shredOptions.docHoldBlobUris }
             : {}),
         },
         {
           allowLocalComplianceExpiry,
           clientAdvisoryClock: true,
-          highWaterAt: erasedAt,
-          now: erasedAt,
+          now: callerNow,
         }
       );
+      const erasedAt = holdCheck.effectiveNow;
 
       if (holdCheck.held) {
         throw new BlobStoreError(
@@ -545,6 +543,12 @@ export const createBlobStoreCompliance = (
             `Blob ${uri} is stored in plaintext without per-blob encryption; pass allowPlaintextPurge: true for storage-purge.`
           );
         }
+        if (remote && !shredOptions.localOnly && !remote.deleteManifest) {
+          throw new BlobStoreError(
+            'remote-unavailable',
+            'BlobRemote does not implement deleteManifest; pass localOnly: true for a local-replica erasure attestation.'
+          );
+        }
         const localSlotBytes = await storage.load(slotKey(hash));
         const objectIds = new Set<string>();
 
@@ -556,39 +560,18 @@ export const createBlobStoreCompliance = (
           } catch {
             // Best-effort parse.
           }
-          await storage.remove(slotKey(hash));
         }
-        for (const objId of objectIds) {
-          await storage.removeRange(objectPrefix(objId));
-          await storage.remove(headKey(objId));
-        }
-        let replicaScope: 'local-and-remote' | 'local-replica' =
-          'local-replica';
-
-        if (remote && !shredOptions.localOnly) {
-          if (!remote.deleteManifest) {
-            throw new BlobStoreError(
-              'remote-unavailable',
-              'BlobRemote does not implement deleteManifest; pass localOnly: true for a local-replica erasure attestation.'
-            );
-          }
-          await remote.deleteManifest(hash, { signal: shredOptions.signal });
-          replicaScope = 'local-and-remote';
-        }
-        await storage.save(
-          shreddedUriKey(hash),
-          UTF8_ENCODER.encode(JSON.stringify({ erasedAt, uri }))
-        );
-        await storage.save(
-          shreddedSlotKey(hash),
-          UTF8_ENCODER.encode(JSON.stringify({ erasedAt, slotId: hash }))
-        );
+        const replicaScope: 'local-and-remote' | 'local-replica' =
+          remote && !shredOptions.localOnly
+            ? 'local-and-remote'
+            : 'local-replica';
         const digest = await computeDestroyedKeyDigest({
           hash,
           method: 'storage-purge',
           namespace,
           uri,
         });
+        // Issue the signed certificate first so signer failures never touch local or remote state.
         const cert = await issueErasureCertificate({
           basis: 'gdpr-art-17',
           destroyedKeyDigests: [digest],
@@ -604,10 +587,37 @@ export const createBlobStoreCompliance = (
           target: { blobUri: uri, scope: 'blob' },
         });
 
-        await storage.save(
-          complianceLedgerKey(entries.length + 1),
-          UTF8_ENCODER.encode(JSON.stringify(cert))
+        // For local-and-remote attestations, confirm remote deletion before persisting
+        // the WORM certificate so a remote outage never records a false remote-erasure claim.
+        if (remote && !shredOptions.localOnly && remote.deleteManifest) {
+          await remote.deleteManifest(hash, { signal: shredOptions.signal });
+        }
+
+        // Persist the WORM certificate before deleting local slots/chunks so a local
+        // compliance storage failure leaves local data intact for retry.
+        await appendChunkedComplianceEntry(
+          storage,
+          complianceLedgerPrefix(),
+          entries,
+          cert,
+          nextSequence
         );
+
+        await storage.save(
+          shreddedUriKey(hash),
+          UTF8_ENCODER.encode(JSON.stringify({ erasedAt, uri }))
+        );
+        await storage.save(
+          shreddedSlotKey(hash),
+          UTF8_ENCODER.encode(JSON.stringify({ erasedAt, slotId: hash }))
+        );
+        if (localSlotBytes) {
+          await storage.remove(slotKey(hash));
+        }
+        for (const objId of objectIds) {
+          await storage.removeRange(objectPrefix(objId));
+          await storage.remove(headKey(objId));
+        }
 
         return cert;
       }
@@ -643,11 +653,13 @@ export const createBlobStoreCompliance = (
 
       const destroyedKeyDigests: string[] = [];
       const destroyedSlotIds: BlobHash[] = [];
+      const localSlotExists = new Set<BlobHash>();
 
       for (const candidateSlotId of candidateSlotIds) {
         const localSlotBytes = await storage.load(slotKey(candidateSlotId));
 
         if (localSlotBytes) {
+          localSlotExists.add(candidateSlotId);
           destroyedKeyDigests.push(
             await computeDestroyedKeyDigest({
               domainId: e2ee.domainId,
@@ -657,14 +669,16 @@ export const createBlobStoreCompliance = (
             })
           );
           destroyedSlotIds.push(candidateSlotId);
-          await storage.remove(slotKey(candidateSlotId));
-        }
-        if (remote && !shredOptions.localOnly && remote.deleteManifest) {
-          const deletedRemote = await remote.deleteManifest(candidateSlotId, {
-            signal: shredOptions.signal,
-          });
+        } else if (remote && !shredOptions.localOnly) {
+          const remoteExists = remote.hasManifest
+            ? await remote.hasManifest(candidateSlotId, {
+                signal: shredOptions.signal,
+              })
+            : (await remote.getManifest(candidateSlotId, {
+                signal: shredOptions.signal,
+              })) !== null;
 
-          if (deletedRemote && !destroyedSlotIds.includes(candidateSlotId)) {
+          if (remoteExists) {
             destroyedKeyDigests.push(
               await computeDestroyedKeyDigest({
                 domainId: e2ee.domainId,
@@ -677,18 +691,7 @@ export const createBlobStoreCompliance = (
             destroyedSlotIds.push(candidateSlotId);
           }
         }
-        await storage.save(
-          shreddedSlotKey(candidateSlotId),
-          UTF8_ENCODER.encode(
-            JSON.stringify({ erasedAt, slotId: candidateSlotId, uri })
-          )
-        );
       }
-
-      await storage.save(
-        shreddedUriKey(hash),
-        UTF8_ENCODER.encode(JSON.stringify({ erasedAt, uri }))
-      );
 
       if (destroyedKeyDigests.length === 0) {
         destroyedKeyDigests.push(
@@ -705,6 +708,7 @@ export const createBlobStoreCompliance = (
           ? 'local-and-remote'
           : 'local-replica';
 
+      // Issue the signed certificate first so signer failures never touch local or remote state.
       const cert = await issueErasureCertificate({
         basis: 'gdpr-art-17',
         destroyedKeyDigests,
@@ -727,9 +731,41 @@ export const createBlobStoreCompliance = (
         },
       });
 
+      // Confirm remote deletion before persisting a local-and-remote WORM certificate
+      // so a remote outage never records a false remote-erasure attestation.
+      if (remote && !shredOptions.localOnly && remote.deleteManifest) {
+        for (const candidateSlotId of candidateSlotIds) {
+          await remote.deleteManifest(candidateSlotId, {
+            signal: shredOptions.signal,
+          });
+        }
+      }
+
+      // Persist the WORM certificate before deleting local slots so a local storage
+      // failure leaves local slots intact while anti-resurrection checks also read the ledger.
+      await appendChunkedComplianceEntry(
+        storage,
+        complianceLedgerPrefix(),
+        entries,
+        cert,
+        nextSequence
+      );
+
+      for (const candidateSlotId of candidateSlotIds) {
+        await storage.save(
+          shreddedSlotKey(candidateSlotId),
+          UTF8_ENCODER.encode(
+            JSON.stringify({ erasedAt, slotId: candidateSlotId, uri })
+          )
+        );
+        if (localSlotExists.has(candidateSlotId)) {
+          await storage.remove(slotKey(candidateSlotId));
+        }
+      }
+
       await storage.save(
-        complianceLedgerKey(entries.length + 1),
-        UTF8_ENCODER.encode(JSON.stringify(cert))
+        shreddedUriKey(hash),
+        UTF8_ENCODER.encode(JSON.stringify({ erasedAt, uri }))
       );
 
       return cert;

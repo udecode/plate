@@ -931,7 +931,7 @@ export const createWorkspaceQueryStore = async (
           '',
           docSensitivityJson,
         ],
-        sql: `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = '', sensitivity_json = excluded.sensitivity_json`,
+        sql: `INSERT INTO "${p}docs" (${docInsertCols}) VALUES (${docInsertPlaceholders}) ON CONFLICT(doc_id) DO UPDATE SET title = excluded.title, title_fts = excluded.title_fts, collection = excluded.collection, tags_text = excluded.tags_text, aliases_text = excluded.aliases_text${scopeUpdateSql}, tags_json = excluded.tags_json, aliases_json = excluded.aliases_json, properties_json = excluded.properties_json, summary_json = excluded.summary_json, summary_revision = excluded.summary_revision, grant_generation = CASE WHEN excluded.grant_generation > 0 THEN excluded.grant_generation ELSE "${p}docs".grant_generation END, content_hash = '', sensitivity_json = COALESCE(excluded.sensitivity_json, "${p}docs".sensitivity_json)`,
       });
     }
 
@@ -1707,6 +1707,7 @@ export const createWorkspaceQueryStore = async (
   const blockMethods = createStoreBlockMethods({
     appendChunkedInserts,
     assertOpen,
+    buildSensitivitySqlPredicate,
     config,
     docRevocationFence,
     enqueueWrite,
@@ -1714,6 +1715,7 @@ export const createWorkspaceQueryStore = async (
     isClosedOrRebuilding: () => closed || cacheState === 'rebuilding',
     maxBatchParams: MAX_BATCH_PARAMS,
     p,
+    resolveEffectiveClearances,
     runDriverQuery,
     withReadGuard,
   });

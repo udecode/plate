@@ -613,6 +613,12 @@ export const createWriter = ({
     const before = record.batches;
 
     record = applyWrite(record, write);
+    if (write.drop && write.drop.length > 0) {
+      for (const droppedSeq of write.drop) {
+        openedSentSeqs.delete(droppedSeq);
+        resequenced.delete(droppedSeq);
+      }
+    }
     const pruneResult = pruneDelegatedHead(record.head, record.batches);
     const persistedWrite: OutboxWrite =
       pruneResult.head === record.head
@@ -2964,6 +2970,8 @@ export const createWriter = ({
     dropLocal: (seq: number) => {
       if (destroyed) return;
       record = applyWrite(record, { drop: [seq] });
+      openedSentSeqs.delete(seq);
+      resequenced.delete(seq);
     },
     flushCoalesced: () => {
       if (destroyed) return;

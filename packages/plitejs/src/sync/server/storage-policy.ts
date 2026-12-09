@@ -1,12 +1,14 @@
 import { cloneValue } from '../../core/clone';
 import {
+  computeComplianceHighWater,
+  evaluateDualClockLegalHolds,
+} from '../wire/compliance-ledger';
+import {
   type ComplianceLedgerEntry,
   collectLeaseReservationConflicts,
   complianceEntryTimestamp,
   composeLeasePresence,
   computeOutboxBackoffMs,
-  evaluateActiveLegalHolds,
-  materializeHoldStates,
   OUTBOX_DEFAULT_MAX_ATTEMPTS,
   type OutboxBackoffPolicy,
   type OutboxIntentInput,
@@ -69,48 +71,48 @@ export type OutboxNackDecision =
       outcome: 'retried';
     }>;
 
+/** Extracts every epoch ID referenced by an optional `ComplianceLedgerEntry` erasure certificate. */
+export const extractComplianceTargetEpochIds = (
+  entry: ComplianceLedgerEntry | undefined
+): readonly string[] => {
+  if (!entry || entry.kind !== 'erasure-certificate') return [];
+
+  return [
+    ...new Set([...entry.shreddedEpochIds, ...(entry.target.epochIds ?? [])]),
+  ];
+};
+
 /** Evaluates active WORM legal holds for `room` without mutating any state. */
 export const evaluateComplianceHoldsForRoom = (
   entries: readonly ComplianceLedgerEntry[],
   room: string,
   epochId: string | undefined,
   at: number,
-  persistedHighWater = 0
+  persistedHighWater = 0,
+  extraEpochIds?: readonly string[]
 ): Readonly<{ blockingHoldIds: readonly string[]; held: boolean }> => {
-  if (entries.length === 0) {
-    return { blockingHoldIds: Object.freeze([] as string[]), held: false };
+  const epochIds: string[] = [];
+
+  if (epochId !== undefined) epochIds.push(epochId);
+  if (extraEpochIds) {
+    for (const id of extraEpochIds) epochIds.push(id);
   }
-  const highWater = entries.reduce(
-    (max, e) => Math.max(max, complianceEntryTimestamp(e)),
-    persistedHighWater
-  );
-  const effectiveNow = Math.max(highWater, at);
-  const holdStates = [...materializeHoldStates(entries).values()];
-  const holdTarget = {
-    docId: room,
-    ...(epochId !== undefined ? { epochId } : {}),
-    room,
-  };
-  const currentClockCheck = evaluateActiveLegalHolds(holdStates, holdTarget, {
-    highWaterAt: at,
-    now: at,
-  });
-  const highWaterCheck = evaluateActiveLegalHolds(holdStates, holdTarget, {
-    highWaterAt: effectiveNow,
-    now: effectiveNow,
-  });
-  const blockingHoldIds = Object.freeze(
-    [
-      ...new Set([
-        ...currentClockCheck.blockingHoldIds,
-        ...highWaterCheck.blockingHoldIds,
-      ]),
-    ].sort()
+  const result = evaluateDualClockLegalHolds(
+    entries,
+    {
+      docId: room,
+      ...(epochIds.length > 0 ? { epochIds } : {}),
+      room,
+    },
+    {
+      now: at,
+      persistedHighWater,
+    }
   );
 
   return {
-    blockingHoldIds,
-    held: blockingHoldIds.length > 0,
+    blockingHoldIds: result.blockingHoldIds,
+    held: result.held,
   };
 };
 
@@ -133,8 +135,8 @@ export const decideResetComplianceAppend = (
     );
 
   if (alreadyPresent) return null;
-  const highWater = existingEntries.reduce(
-    (max, e) => Math.max(max, complianceEntryTimestamp(e)),
+  const highWater = computeComplianceHighWater(
+    existingEntries,
     persistedHighWater
   );
 
@@ -503,6 +505,82 @@ export const decideProjectionCursorCommit = (
   }
 
   return { nextSchema, ok: true };
+};
+
+/** Row snapshot used by `matchesOutboxDeadLetterRow` and `decideOutboxReplayRow`. */
+export type OutboxDeadLetterRowSnapshot = Readonly<{
+  bytes?: number;
+  deadLetterGeneration: number;
+  deadLetteredAt: number | null;
+  epoch: string;
+  lastError?: string | null;
+  maxAttempts?: number | null;
+  replayedCount?: number | null;
+  seq: number;
+  topic: string;
+}>;
+
+/** Shared filter predicate for `SyncStorage.discardDeadLetter` and `replayDeadLetter`. */
+export const matchesOutboxDeadLetterRow = (
+  row: Pick<
+    OutboxDeadLetterRowSnapshot,
+    'deadLetterGeneration' | 'deadLetteredAt' | 'epoch' | 'topic'
+  > | null,
+  filter: Readonly<{
+    deadLetterGeneration?: number;
+    epoch: string | null;
+    topicSet: ReadonlySet<string> | null;
+  }>
+): boolean =>
+  row !== null &&
+  row.deadLetteredAt !== null &&
+  (filter.deadLetterGeneration === undefined ||
+    row.deadLetterGeneration === filter.deadLetterGeneration) &&
+  (filter.epoch === null || row.epoch === filter.epoch) &&
+  (filter.topicSet === null || filter.topicSet.has(row.topic));
+
+/** Pure capacity and transition plan for reviving one dead-lettered outbox row. */
+export const decideOutboxReplayRow = (
+  row: Readonly<{
+    bytes: number;
+    lastError: string | null;
+    maxAttempts: number | null;
+    replayedCount: number | null;
+  }>,
+  limits: Readonly<{
+    liveBytes: number;
+    liveRows: number;
+    maxAttemptsOverride: number | undefined;
+    maxOutboxBytes: number;
+    maxOutboxRows: number;
+  }>
+):
+  | Readonly<{ ok: false }>
+  | Readonly<{
+      nextBytes: number;
+      nextMaxAttempts: number;
+      nextReplayedCount: number;
+      ok: true;
+    }> => {
+  const prevErrBytes = row.lastError ? utf8ByteLength(row.lastError) : 0;
+  const nextBytes = Math.max(0, row.bytes - prevErrBytes);
+
+  if (
+    limits.liveRows + 1 > limits.maxOutboxRows ||
+    limits.liveBytes + nextBytes > limits.maxOutboxBytes
+  ) {
+    return { ok: false };
+  }
+
+  return {
+    nextBytes,
+    nextMaxAttempts:
+      limits.maxAttemptsOverride ??
+      row.maxAttempts ??
+      OUTBOX_DEFAULT_MAX_ATTEMPTS,
+    nextReplayedCount: (row.replayedCount ?? 0) + 1,
+    ok: true,
+  };
 };
 
 /** Returns true when a projection cursor must fall back to a snapshot due to a schema transition. */

@@ -8,10 +8,7 @@ import {
   complianceEntryTimestamp,
   materializeHoldStates,
 } from '../wire/ediscovery';
-import {
-  evaluateActiveLegalHolds,
-  validateHoldTransition,
-} from '../wire/legal-hold-eval';
+import { validateHoldTransition } from '../wire/legal-hold-eval';
 import {
   doLeaseReservationsConflict,
   reservationConflictsWithBlocks,
@@ -40,7 +37,6 @@ export * from './outbox-types';
 
 export {
   complianceEntryTimestamp,
-  evaluateActiveLegalHolds,
   materializeHoldStates,
   validateHoldTransition,
   type ComplianceLedgerEntry,
@@ -530,6 +526,8 @@ export type SyncStorageInit = Readonly<{
   checkpoint: Checkpoint;
   /** Optional `ErasureCertificate` committed atomically with `reset` (idempotent by `certificateId`). */
   complianceEntry?: ErasureCertificate;
+  /** Optional caller clock evaluated alongside the monotonic ledger high-water inside `reset`. */
+  holdEvalAt?: number;
   owners: () => readonly ChangeOwner[];
   rules: number;
   schema: string;
