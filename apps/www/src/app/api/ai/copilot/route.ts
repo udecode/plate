@@ -78,6 +78,14 @@ export async function POST(request: NextRequest) {
   // Prepaid requests ignore caller-supplied system prompts so anonymous callers
   // cannot repurpose /api/ai/copilot into a custom-prompt endpoint.
   const { system: _ignoredSystem, ...prepaidBody } = body;
+
+  if (typeof prepaidBody.prompt !== 'string' || !prepaidBody.prompt.trim()) {
+    return new Response('', {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      status: 200,
+    });
+  }
+
   const serverApiKey = process.env.AI_GATEWAY_API_KEY?.trim();
 
   if (

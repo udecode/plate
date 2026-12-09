@@ -28,18 +28,24 @@ jobs:
         run: |
           build=true
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' || true)"
-            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base"; then
-              if git diff --quiet "$base" "$GITHUB_SHA" -- .github/workflows/deploy.yml; then
-                set +e
-                VERCEL_GIT_COMMIT_MESSAGE="$(git log -1 --format=%B "$GITHUB_SHA")" VERCEL_GIT_PREVIOUS_SHA="$base" VERCEL_GIT_COMMIT_SHA="$GITHUB_SHA" node apps/www/scripts/vercel-ignore-build.mjs
-                result=$?
-                set -e
-                case "$result" in
-                  0) build=false ;;
-                  1) build=true ;;
-                  *) exit "$result" ;;
-                esac
+            # Never skip while another deploy on this branch is still in flight
+            # (e.g. a revert pushed over a live-building commit must queue and
+            # recheck against the published SHA once the earlier run finishes).
+            active_runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=$GITHUB_REF_NAME&per_page=10" | jq --arg id "$GITHUB_RUN_ID" '[.workflow_runs[] | select((.id | tostring) != $id and (.status == "in_progress" or .status == "queued"))] | length' || echo 1)"
+            if [[ "$active_runs" == "0" ]]; then
+              base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=$GITHUB_REF_NAME&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' || true)"
+              if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base"; then
+                if git diff --quiet "$base" "$GITHUB_SHA" -- .github/workflows/deploy.yml; then
+                  set +e
+                  VERCEL_GIT_COMMIT_MESSAGE="$(git log -1 --format=%B "$GITHUB_SHA")" VERCEL_GIT_PREVIOUS_SHA="$base" VERCEL_GIT_COMMIT_SHA="$GITHUB_SHA" node apps/www/scripts/vercel-ignore-build.mjs
+                  result=$?
+                  set -e
+                  case "$result" in
+                    0) build=false ;;
+                    1) build=true ;;
+                    *) exit "$result" ;;
+                  esac
+                fi
               fi
             fi
           fi
@@ -74,15 +80,62 @@ jobs:
             exit 1
           fi
 
+      - name: Recheck whether the site changed after acquiring deploy slot
+        id: recheck
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" == main ]]; then
+              domain=platejs.org
+            else
+              domain=beta.platejs.org
+            fi
+            live_id="$(curl --fail --silent --show-error --max-time 30 \
+              --header "Authorization: Bearer $VERCEL_TOKEN" \
+              "https://api.vercel.com/v4/aliases/$domain?teamId=$VERCEL_ORG_ID" | jq --raw-output '.deploymentId // empty' || true)"
+            base=""
+            if [[ -n "$live_id" ]]; then
+              base="$(curl --fail --silent --show-error --max-time 30 \
+                --header "Authorization: Bearer $VERCEL_TOKEN" \
+                "https://api.vercel.com/v13/deployments/$live_id?teamId=$VERCEL_ORG_ID" | jq --raw-output '.meta.githubCommitSha // empty' || true)"
+            fi
+            # Only skip when Vercel confirms the live deployed commit SHA; if
+            # the alias lookup fails, keep build=true rather than trusting an
+            # older workflow run that could miss a revert behind an active build.
+            if [[ -n "$base" ]] && git fetch --no-tags --depth=1 origin "$base"; then
+              if git diff --quiet "$base" "$GITHUB_SHA" -- .github/workflows/deploy.yml; then
+                set +e
+                VERCEL_GIT_COMMIT_MESSAGE="$(git log -1 --format=%B "$GITHUB_SHA")" VERCEL_GIT_PREVIOUS_SHA="$base" VERCEL_GIT_COMMIT_SHA="$GITHUB_SHA" node apps/www/scripts/vercel-ignore-build.mjs
+                result=$?
+                set -e
+                case "$result" in
+                  0) build=false ;;
+                  1) build=true ;;
+                  *) exit "$result" ;;
+                esac
+              fi
+            fi
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          if [[ "$build" != true ]]; then
+            echo "Skipped queued deploy for $GITHUB_SHA: no site changes since live deployed commit." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.recheck.outputs.build == 'true'
         with:
           node-version: 22
 
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        if: steps.recheck.outputs.build == 'true'
         with:
           cache: false
 
       - name: Restore node_modules cache
+        if: steps.recheck.outputs.build == 'true'
         id: node-modules-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -93,6 +146,7 @@ jobs:
           key: deploy-node-modules-${{ runner.os }}-node22-${{ hashFiles('pnpm-lock.yaml') }}
 
       - name: Restore Turbo package cache
+        if: steps.recheck.outputs.build == 'true'
         id: turbo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -102,6 +156,7 @@ jobs:
             turbo-pkg-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Restore build cache
+        if: steps.recheck.outputs.build == 'true'
         id: build-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -113,6 +168,7 @@ jobs:
             www-${{ github.ref_name }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Restore Vercel CLI cache
+        if: steps.recheck.outputs.build == 'true'
         id: vercel-cli-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -120,6 +176,7 @@ jobs:
           key: vercel-cli-${{ runner.os }}-node22-${{ env.VERCEL_CLI_VERSION }}
 
       - name: Install Vercel CLI
+        if: steps.recheck.outputs.build == 'true'
         run: |
           if [[ ! -x "$HOME/.vercel-cli/node_modules/.bin/vercel" ]]; then
             mkdir -p "$HOME/.vercel-cli"
@@ -128,6 +185,7 @@ jobs:
           echo "$HOME/.vercel-cli/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Pull branch deployment settings
+        if: steps.recheck.outputs.build == 'true'
         run: |
           if [[ "$GITHUB_REF_NAME" == main ]]; then
             vercel pull --yes --environment=production
@@ -138,6 +196,7 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Build deployment
+        if: steps.recheck.outputs.build == 'true'
         id: build
         env:
           NEXT_PUBLIC_SITE_URL: ${{ github.ref_name == 'main' && 'https://platejs.org' || 'https://beta.platejs.org' }}
@@ -153,6 +212,7 @@ jobs:
           fi
 
       - name: Upload deployment without assigning domains
+        if: steps.recheck.outputs.build == 'true'
         id: deploy
         run: |
           git checkout --detach "$GITHUB_SHA"
@@ -176,6 +236,7 @@ jobs:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
 
       - name: Check deployed routes
+        if: steps.recheck.outputs.build == 'true'
         shell: bash
         env:
           DEPLOYMENT_URL: ${{ steps.deploy.outputs.url }}
@@ -267,6 +328,7 @@ jobs:
           exit "$failed"
 
       - name: Publish the current branch deployment
+        if: steps.recheck.outputs.build == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

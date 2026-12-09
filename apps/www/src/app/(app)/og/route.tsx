@@ -204,10 +204,17 @@ export async function GET(request: Request) {
   const hasUnexpectedParams = [...searchParams.keys()].some(
     (key) => !ALLOWED_OG_QUERY_PARAMS.has(key)
   );
+  const hasDuplicateParams = [...ALLOWED_OG_QUERY_PARAMS].some(
+    (key) => searchParams.getAll(key).length > 1
+  );
   const hasCustomParams =
     searchParams.has('title') || searchParams.has('description');
 
-  if (hasUnexpectedParams || (!hasCustomParams && searchParams.has('sig'))) {
+  if (
+    hasUnexpectedParams ||
+    hasDuplicateParams ||
+    (!hasCustomParams && searchParams.has('sig'))
+  ) {
     return invalidOgRedirect();
   }
 

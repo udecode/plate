@@ -5,6 +5,11 @@ on:
   pull_request:
     types: [closed]
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number whose caches should be deleted
+        required: true
+        type: string
 
 permissions:
   actions: write
@@ -13,32 +18,38 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - name: 🧹 Cleanup caches
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           REPO: ${{ github.repository }}
-          BRANCH: refs/pull/${{ github.event.pull_request.number }}/merge
         run: |
-          # Install GitHub CLI cache extension
-          gh extension install actions/gh-actions-cache
+          if [[ ! "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "Invalid PR number: $PR_NUMBER"
+            exit 1
+          fi
 
-          echo "Fetching list of cache keys..."
-          cacheKeys=$(gh actions-cache list -R $REPO -B $BRANCH | cut -f 1)
+          BRANCH="refs/pull/$PR_NUMBER/merge"
+          PREVIEW_PREFIX="www-preview-pr-$PR_NUMBER-"
 
-          # Continue even if some cache deletions fail
           set +e
+          deleted=0
 
-          if [ -z "$cacheKeys" ]; then
-            echo "No caches found to delete"
+          merge_ids="$(gh api --paginate "repos/$REPO/actions/caches?ref=$BRANCH" --jq '.actions_caches[].id' 2>/dev/null || true)"
+          preview_ids="$(gh api --paginate "repos/$REPO/actions/caches?key=$PREVIEW_PREFIX" --jq '.actions_caches[].id' 2>/dev/null || true)"
+          all_ids="$(printf '%s\n%s\n' "$merge_ids" "$preview_ids" | awk 'NF && !seen[$0]++')"
+
+          if [[ -z "$all_ids" ]]; then
+            echo "No caches found to delete for PR #$PR_NUMBER"
             exit 0
           fi
 
-          echo "Deleting caches..."
-          for cacheKey in $cacheKeys; do
-            echo "Deleting cache: $cacheKey"
-            gh actions-cache delete "$cacheKey" -R $REPO -B $BRANCH --confirm
-          done
+          while IFS= read -r cache_id; do
+            [[ -n "$cache_id" ]] || continue
+            if gh api --method DELETE "repos/$REPO/actions/caches/$cache_id" > /dev/null 2>&1; then
+              deleted=$((deleted + 1))
+            fi
+          done <<< "$all_ids"
 
-          echo "Cache cleanup completed"
+          echo "Deleted $deleted cache entries for PR #$PR_NUMBER"

@@ -21,6 +21,8 @@ type SearchResult = {
 } & Record<string, unknown>;
 
 const MAX_SEARCH_QUERY_LENGTH = 128;
+const MAX_SEARCH_RESULTS = 60;
+const MAX_SEARCH_TAGS = 10;
 const SEARCH_CACHE_CONTROL =
   'public, max-age=60, s-maxage=3600, stale-while-revalidate=86400';
 
@@ -81,7 +83,7 @@ function getLocaleSearchApi(locale: DocsSearchLocale): SearchAPI {
         maxResult: 4,
         properties: ['page_id'],
       },
-      limit: 20,
+      limit: MAX_SEARCH_RESULTS,
     },
   });
 
@@ -125,23 +127,33 @@ export async function GET(request: Request) {
     });
   }
 
-  let searchRequest = request;
+  const trimmedQuery = query.slice(0, MAX_SEARCH_QUERY_LENGTH);
+  const rawLimit = url.searchParams.get('limit');
+  const parsedLimit = rawLimit === null ? MAX_SEARCH_RESULTS : Number(rawLimit);
+  const limit =
+    Number.isInteger(parsedLimit) && parsedLimit >= 1
+      ? Math.min(parsedLimit, MAX_SEARCH_RESULTS)
+      : MAX_SEARCH_RESULTS;
+  const rawTag = url.searchParams.get('tag');
+  const tag = rawTag
+    ? rawTag
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .slice(0, MAX_SEARCH_TAGS)
+    : undefined;
 
-  if (query.length > MAX_SEARCH_QUERY_LENGTH) {
-    url.searchParams.set('query', query.slice(0, MAX_SEARCH_QUERY_LENGTH));
-    searchRequest = new Request(url, {
-      headers: request.headers,
-      method: request.method,
-    });
-  }
-
-  const response = await getLocaleSearchApi(rawLocale).GET(searchRequest);
-  const results = (await response.json()) as unknown;
+  const rawResults = await getLocaleSearchApi(rawLocale).search(trimmedQuery, {
+    limit,
+    ...(tag && tag.length > 0 ? { tag } : {}),
+  });
+  const results = Array.isArray(rawResults)
+    ? rawResults.slice(0, limit)
+    : rawResults;
 
   if (!Array.isArray(results)) {
     return Response.json(results, {
       headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
-      status: response.status,
     });
   }
 
@@ -163,6 +175,5 @@ export async function GET(request: Request) {
 
   return Response.json(taggedResults, {
     headers: { 'Cache-Control': SEARCH_CACHE_CONTROL },
-    status: response.status,
   });
 }
