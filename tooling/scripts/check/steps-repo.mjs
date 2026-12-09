@@ -906,6 +906,23 @@ export const steps = [
     key: [],
   },
   {
+    // Live-checkout GA cutover readiness assertions are quarantined out of
+    // test-slow-tooling-core so pre-GA repo drift never poisons tooling runs.
+    name: 'ga-preflight',
+    private: true,
+    optIn: '--audit',
+    run: 'node --test tooling/scripts/ga-cutover.live.mjs',
+    fix: 'Update tooling/scripts/ga-cutover.mjs rules or fix the flagged pre-GA checkout surface, then rerun pnpm check ga-preflight',
+    invariant:
+      'Live checkout passes GA cutover preflight, dry-run Step 1/Step 4 transforms, Gate 8 trade-dress clearance, active-channel starter checks, and Gate 9 bill protection.',
+    affected: touches(
+      'tooling/scripts/ga-cutover.mjs',
+      'tooling/scripts/ga-cutover.live.mjs',
+      'tooling/scripts/ga-cutover.test.mjs'
+    ),
+    key: [],
+  },
+  {
     // It asks shadcn's live theme service about every value /create offers,
     // and that service can retire a value with no change here, so its pass
     // lasts one day.

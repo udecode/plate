@@ -23,6 +23,8 @@ import { TEST_SLOW_SHARDS } from './test-slow-shards.mjs';
 export const FULL_RUN_HOUR = 4;
 export const PERF_STEP = 'cross-editor-perf-gate';
 export const PERF_RUN_HOUR = 3;
+export const ATTRIBUTION_BUDGET_MS = 5 * 60_000;
+export const MAX_ATTRIBUTED_STEPS = 3;
 
 const MD_ONLY_DIRS = ['docs/plans/', 'docs/research/', 'docs/editor-behavior/'];
 const NON_SKIP_MD_DIRS = [
@@ -645,15 +647,67 @@ const nextUntested = (good, bad, skipped) => {
   return -1;
 };
 
-export const searchFirstBad = (commits, fails, deadline) => {
-  const startVerdict = Date.now() < deadline ? fails(commits[0]) : false;
+export const shouldRunAttribution = ({
+  attributedCount = 0,
+  deadline,
+  maxSteps = MAX_ATTRIBUTED_STEPS,
+  now = Date.now(),
+}) => {
+  if (attributedCount >= maxSteps) {
+    return { reason: 'step-cap', run: false };
+  }
+  if (now >= deadline) {
+    return { reason: 'deadline', run: false };
+  }
+  return { reason: null, run: true };
+};
+
+export const lastRunReds = (events, tip) => {
+  const reds = new Map();
+  if (!tip) return reds;
+  for (const event of events) {
+    if (
+      event.dry ||
+      event.offNext ||
+      event.tip !== tip ||
+      !event.step ||
+      isDeployStep(event.step) ||
+      isPerfStep(event.step)
+    ) {
+      continue;
+    }
+    if (event.kind === 'red') {
+      reds.set(event.step, event);
+    } else if (event.kind === 'flake' || event.kind === 'passed') {
+      reds.delete(event.step);
+    }
+  }
+  return reds;
+};
+
+export const searchFirstBad = (commits, fails, deadline, now = Date.now) => {
+  if (commits.length < 2) {
+    return { range: commits[0] ?? '' };
+  }
+  if (now() >= deadline) {
+    return {
+      range: `${commits[0]}..${commits.at(-1)}`,
+      timedOut: true,
+    };
+  }
+  const startVerdict = fails(commits[0]);
   if (startVerdict === true) {
     return { failsAtStart: commits[0] };
   }
   let good = 0;
   let bad = commits.length - 1;
   const skipped = new Set();
-  while (bad - good > 1 && Date.now() < deadline) {
+  let timedOut = false;
+  while (bad - good > 1) {
+    if (now() >= deadline) {
+      timedOut = true;
+      break;
+    }
     const mid = nextUntested(good, bad, skipped);
     if (mid === -1) break;
     const verdict = fails(commits[mid]);
@@ -661,8 +715,11 @@ export const searchFirstBad = (commits, fails, deadline) => {
     else if (verdict) bad = mid;
     else good = mid;
   }
-  return bad - good === 1 && !(good === 0 && startVerdict === 'skip')
-    ? { culprit: commits[bad] }
+  if (bad - good === 1 && !(good === 0 && startVerdict === 'skip')) {
+    return { culprit: commits[bad] };
+  }
+  return timedOut
+    ? { range: `${commits[good]}..${commits[bad]}`, timedOut: true }
     : { range: `${commits[good]}..${commits[bad]}` };
 };
 
