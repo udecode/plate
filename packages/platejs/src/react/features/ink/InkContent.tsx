@@ -1,5 +1,6 @@
 import * as React from 'react';
 
+import { clearEditableDOMSelection } from '../../../dom/plite-dom.internal';
 import { readShownPreview, subscribeEditorViewState } from '../../../facade';
 import {
   BaseInkPlugin,
@@ -129,25 +130,6 @@ const isForeignEditableTarget = (
   const value = host.getAttribute('contenteditable');
 
   return value === '' || value === 'true' || value === 'plaintext-only';
-};
-
-const clearEditableNativeSelection = (editable: HTMLElement) => {
-  const root = editable.getRootNode();
-  const selection =
-    root instanceof ShadowRoot && 'getSelection' in root
-      ? (
-          root as ShadowRoot & { getSelection?: () => Selection | null }
-        ).getSelection?.()
-      : editable.ownerDocument.getSelection();
-
-  if (
-    selection &&
-    selection.rangeCount > 0 &&
-    ((selection.anchorNode && editable.contains(selection.anchorNode)) ||
-      (selection.focusNode && editable.contains(selection.focusNode)))
-  ) {
-    selection.removeAllRanges();
-  }
 };
 
 const INK_HIGHLIGHTS_SVG_STYLE: React.CSSProperties = {
@@ -363,7 +345,7 @@ function InkLayer({
         ) {
           doc.activeElement.blur();
         }
-        clearEditableNativeSelection(editable);
+        clearEditableDOMSelection(editable, { policy: 'owned' });
       }
 
       return;

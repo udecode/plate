@@ -135,6 +135,7 @@ const standardReactDependencies = {
   database: ['authored'],
   dnd: ['dom', 'table'],
   'format-painter': ['standard/basic-styles'],
+  ink: ['dom'],
   table: ['authored', 'dom'],
   toc: ['pagination/react'],
 };
