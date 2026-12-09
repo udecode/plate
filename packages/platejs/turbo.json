@@ -8285,6 +8285,7 @@
         "source-hash:partition:migrations",
         "source-hash:partition:sync-cloudflare",
         "source-hash:partition:sync-local",
+        "source-hash:partition:sync-mesh",
         "source-hash:partition:sync-postgres",
         "source-hash:partition:sync-react",
         "source-hash:partition:sync-server",

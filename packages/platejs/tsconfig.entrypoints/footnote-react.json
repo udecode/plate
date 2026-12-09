@@ -21,6 +21,9 @@
   "include": ["../src/react/features/footnote/**/*"],
   "references": [
     {
+      "path": "./core.json"
+    },
+    {
       "path": "./footnote.json"
     },
     {
