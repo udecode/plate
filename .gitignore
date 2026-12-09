@@ -176,3 +176,7 @@ packages/platejs/docs/
 /private-apps/*/src/lib/doc-share/doc-share-store.ts
 /private-apps/*/src/lib/doc-share/doc-share-worker.ts
 /private-apps/*/src/lib/doc-share/README.md
+
+# Materialized on demand in monorepo worktrees from private-apps/shared/edge-guard;
+# standalone buyer mirrors (plate-plus/{space,paper,agent}) commit a flat copy via publish-templates.mjs.
+/private-apps/*/src/server/edge-guard/

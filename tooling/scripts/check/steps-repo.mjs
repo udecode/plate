@@ -649,6 +649,7 @@ export const steps = [
       'private-apps/space builds, typechecks, and passes tests against local Plate packages.',
     affected: touches(
       'private-apps/space/',
+      'private-apps/shared/edge-guard/',
       'api/pro/registry/floating-discussion/',
       'api/pro/registry/doc-share/',
       'business/src/registry/security-kernel/'
@@ -666,6 +667,7 @@ export const steps = [
       'private-apps/paper builds, typechecks, and passes tests against local Plate packages.',
     affected: touches(
       'private-apps/paper/',
+      'private-apps/shared/edge-guard/',
       'api/pro/registry/floating-discussion/',
       'api/pro/registry/doc-share/',
       'business/src/registry/security-kernel/'
@@ -683,6 +685,7 @@ export const steps = [
       'private-apps/agent builds, typechecks, and passes tests against local Plate packages.',
     affected: touches(
       'private-apps/agent/',
+      'private-apps/shared/edge-guard/',
       'api/pro/registry/agent-starter/',
       'api/pro/registry/collab-do/',
       'api/pro/registry/live-blocks/',
