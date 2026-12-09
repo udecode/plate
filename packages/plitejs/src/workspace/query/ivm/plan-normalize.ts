@@ -244,7 +244,7 @@ const normalizeSortList = (
   return Object.freeze(out);
 };
 
-const validateMetricList = (
+export const validateMetricList = (
   aggregates: readonly RecordAggregateMetricSpec[],
   label: string,
   validateRowField: (field: unknown) => void
@@ -357,6 +357,7 @@ export interface NormalizedLiveQueryPlan {
 /** Optional store-level default clearance and sensitivity lattice enforced on every live query. */
 export type LiveQuerySensitivityDefaults = Readonly<{
   clearance?: SensitivityLabel;
+  labelProperty?: string;
   lattice?: SensitivityLattice;
 }>;
 
@@ -948,8 +949,7 @@ export const normalizeLiveQuerySpec = (
     pivot: normalizedPivot ?? null,
     project: normalizedProject ?? null,
     schedule: normalizedSchedule ?? null,
-    sensitivityLattice:
-      clearances.length > 0 ? sensitivityLattice.fingerprint : null,
+    sensitivityLattice: sensitivityLattice.fingerprint,
     where: spec.where ?? null,
   });
 

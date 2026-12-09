@@ -135,6 +135,7 @@ type SubAuthorityEnvelope =
       message: CrossTabCohortDeltaMessage;
     }>
   | Readonly<{
+      epoch: number;
       kind: 'sub-rpc-req';
       method: 'catchup' | 'commit';
       payload: unknown;
@@ -142,6 +143,7 @@ type SubAuthorityEnvelope =
       senderId: string;
     }>
   | Readonly<{
+      epoch: number;
       errorCode?: string;
       errorMessage?: string;
       kind: 'sub-rpc-res';
@@ -329,6 +331,7 @@ export const attachWorkspaceCohortCoordinator = <
   const pendingSubRpcs = new Map<
     string,
     {
+      epoch: number;
       reject: (err: unknown) => void;
       resolve: (val: unknown) => void;
       timer: ReturnType<typeof setTimeout>;
@@ -501,28 +504,6 @@ export const attachWorkspaceCohortCoordinator = <
       }
     }
 
-    const ensureSeededDoc = async (docId: DocId) => {
-      const existing = authoritativeDocs.get(docId);
-
-      if (existing) return existing;
-      const local = await options.readLocalDoc(docId);
-
-      if (local) {
-        const seeded = {
-          deleted: false,
-          document: cloneJson(local.document),
-          summary: local.summary,
-          version: docVersions.get(docId) ?? 1,
-        };
-
-        authoritativeDocs.set(docId, seeded);
-
-        return seeded;
-      }
-
-      return null;
-    };
-
     const rebaseOntoAuthoritative = (
       docId: DocId,
       baseDoc: EditorDocumentValue,
@@ -597,9 +578,42 @@ export const attachWorkspaceCohortCoordinator = <
           }
 
           const ops: CrossTabCohortAuthoritativeOp[] = [];
+          const stagedAuthoritative = new Map<
+            DocId,
+            {
+              deleted: boolean;
+              document?: EditorDocumentValue;
+              summary?: DocSummary;
+              version: number;
+            }
+          >();
+          const readEffectiveDoc = async (docId: DocId) => {
+            const staged = stagedAuthoritative.get(docId);
+
+            if (staged !== undefined) return staged;
+            const existingDoc = authoritativeDocs.get(docId);
+
+            if (existingDoc !== undefined) return existingDoc;
+            const local = await options.readLocalDoc(docId);
+
+            if (local) {
+              const seeded = {
+                deleted: false,
+                document: cloneJson(local.document),
+                summary: local.summary,
+                version: docVersions.get(docId) ?? 1,
+              };
+
+              stagedAuthoritative.set(docId, seeded);
+
+              return seeded;
+            }
+
+            return null;
+          };
 
           for (const docOp of payload.docs) {
-            const current = await ensureSeededDoc(docOp.docId);
+            const current = await readEffectiveDoc(docOp.docId);
 
             // Never resurrect a doc that was deleted on an edit commit from a stale tab.
             if (current?.deleted && !docOp.isCreate) {
@@ -635,7 +649,7 @@ export const attachWorkspaceCohortCoordinator = <
             }
             const nextVersion = (current?.version ?? 0) + 1;
 
-            authoritativeDocs.set(docOp.docId, {
+            stagedAuthoritative.set(docOp.docId, {
               deleted: false,
               document: nextDoc,
               summary: nextSummary,
@@ -651,10 +665,11 @@ export const attachWorkspaceCohortCoordinator = <
           }
 
           for (const delId of payload.deletes) {
-            const current = authoritativeDocs.get(delId);
+            const current =
+              stagedAuthoritative.get(delId) ?? authoritativeDocs.get(delId);
             const nextVersion = (current?.version ?? 0) + 1;
 
-            authoritativeDocs.set(delId, {
+            stagedAuthoritative.set(delId, {
               deleted: true,
               version: nextVersion,
             });
@@ -663,6 +678,10 @@ export const attachWorkspaceCohortCoordinator = <
               kind: 'delete',
               version: nextVersion,
             });
+          }
+
+          for (const [docId, entry] of stagedAuthoritative) {
+            authoritativeDocs.set(docId, entry);
           }
 
           cohortSeq += 1;
@@ -822,12 +841,16 @@ export const attachWorkspaceCohortCoordinator = <
         );
       }, SUB_RPC_TIMEOUT_MS);
 
+      const reqEpoch = subEpoch;
+
       pendingSubRpcs.set(reqId, {
+        epoch: reqEpoch,
         reject,
         resolve: resolve as (v: unknown) => void,
         timer,
       });
       coordinator.publish<SubAuthorityEnvelope>(subBusTopic, {
+        epoch: reqEpoch,
         kind: 'sub-rpc-req',
         method,
         payload,
@@ -955,6 +978,21 @@ export const attachWorkspaceCohortCoordinator = <
       }
       if (env.kind === 'sub-rpc-req') {
         if (!subIsLeader || !subAuthority) return;
+        const reqEpoch = subEpoch;
+
+        if (env.epoch > 0 && env.epoch !== reqEpoch) {
+          coordinator.publish<SubAuthorityEnvelope>(subBusTopic, {
+            epoch: reqEpoch,
+            errorCode: 'leader-changed',
+            errorMessage: 'Cohort sub-RPC epoch mismatch.',
+            kind: 'sub-rpc-res',
+            ok: false,
+            reqId: env.reqId,
+            targetTabId: env.senderId,
+          });
+
+          return;
+        }
         const handler =
           env.method === 'commit'
             ? subAuthority.handleCommit(
@@ -966,6 +1004,7 @@ export const attachWorkspaceCohortCoordinator = <
           (result) => {
             if (destroyed) return;
             coordinator.publish<SubAuthorityEnvelope>(subBusTopic, {
+              epoch: reqEpoch,
               kind: 'sub-rpc-res',
               ok: true,
               reqId: env.reqId,
@@ -976,6 +1015,7 @@ export const attachWorkspaceCohortCoordinator = <
           (error: unknown) => {
             if (destroyed) return;
             coordinator.publish<SubAuthorityEnvelope>(subBusTopic, {
+              epoch: reqEpoch,
               errorCode:
                 error instanceof MultiTabCoordinatorError
                   ? error.code
@@ -997,6 +1037,9 @@ export const attachWorkspaceCohortCoordinator = <
         const pending = pendingSubRpcs.get(env.reqId);
 
         if (!pending) return;
+        if (env.epoch < pending.epoch || env.epoch < subEpoch) {
+          return;
+        }
         pendingSubRpcs.delete(env.reqId);
         clearTimeout(pending.timer);
         if (env.ok) {

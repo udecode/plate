@@ -14,6 +14,7 @@ import { createEditorViewRuntime } from '../editor-runtime-view';
 import type { Editor } from '../index';
 import type { DocId, StagedDoc, Workspace } from './types';
 import { parseDocId, parseDocUrl } from './url';
+import { getWorkspaceHost } from './workspace-host';
 
 /** Options controlling atomicity, author attribution, write guards, and proposing intent for multi-document diagnostic quick-fix batches. */
 export type ApplyWorkspaceDiagnosticActionsOptions = Readonly<{
@@ -108,11 +109,38 @@ export const applyWorkspaceDiagnosticActions = async <
     });
   }
 
+  const host = getWorkspaceHost(workspace);
+  const startGrantGen = host?.getGrantGeneration();
+  const isGrantChanged = (): boolean =>
+    startGrantGen !== undefined && host?.getGrantGeneration() !== startGrantGen;
+  const failGrantChanged = (): WorkspaceDiagnosticBatchOutcome => {
+    branch.destroy();
+    for (let i = 0; i < requests.length; i += 1) {
+      if (!outcomes[i]) {
+        outcomes[i] = Object.freeze({
+          diagnosticId: requests[i].diagnosticId,
+          reason: 'write-denied',
+          status: 'refused',
+        });
+      }
+    }
+
+    return Object.freeze({
+      appliedCount: 0,
+      committed: false,
+      outcomes: Object.freeze(outcomes),
+      skippedCount: requests.length,
+    });
+  };
+
   const branch = workspace.branch();
   let stagedAppliedCount = 0;
 
   try {
     for (const [docId, docRequests] of byDoc.entries()) {
+      if (isGrantChanged()) {
+        return failGrantChanged();
+      }
       let stagedDoc: StagedDoc<TEditor>;
 
       try {
@@ -139,7 +167,12 @@ export const applyWorkspaceDiagnosticActions = async <
         continue;
       }
 
+      if (isGrantChanged()) {
+        return failGrantChanged();
+      }
+
       const stagedEditor = stagedDoc as unknown as Editor;
+      const handleLens = host?.getHandleLens(docId);
 
       if (
         options.intent === 'propose' &&
@@ -169,14 +202,39 @@ export const applyWorkspaceDiagnosticActions = async <
       }
 
       const writeTarget =
-        options.intent === 'propose'
+        handleLens !== undefined || options.intent === 'propose'
           ? createEditorViewRuntime(stagedEditor, {
-              authored: { intent: 'propose' },
+              ...(options.intent === 'propose'
+                ? { authored: { intent: 'propose' } }
+                : {}),
               ...(options.authorId !== undefined
                 ? { authorId: options.authorId }
                 : {}),
+              ...(handleLens !== undefined ? { lens: handleLens } : {}),
             })
           : stagedEditor;
+
+      if (writeTarget.read.view.isReadOnly()) {
+        for (const item of docRequests) {
+          outcomes[item.index] = Object.freeze({
+            diagnosticId: item.request.diagnosticId,
+            docId,
+            reason: 'read-only',
+            status: 'read-only',
+          });
+        }
+        if (atomic) {
+          branch.destroy();
+
+          return Object.freeze({
+            appliedCount: 0,
+            committed: false,
+            outcomes: Object.freeze(outcomes),
+            skippedCount: requests.length,
+          });
+        }
+        continue;
+      }
 
       const batchResult = executeDiagnosticBatchOnEditor(
         writeTarget,
@@ -205,6 +263,10 @@ export const applyWorkspaceDiagnosticActions = async <
         outcomes: Object.freeze(outcomes),
         skippedCount: requests.length,
       });
+    }
+
+    if (isGrantChanged()) {
+      return failGrantChanged();
     }
 
     const mergeResult = branch.merge(

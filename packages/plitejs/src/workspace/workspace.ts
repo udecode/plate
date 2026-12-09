@@ -1,12 +1,6 @@
 import {
-  getAuthoredSyncCapability,
-  withAuthoredPreLiftedProposal,
-} from '../core/authored-runtime';
-import { createBranch, runWithInternalBranchMergePolicy } from '../core/branch';
-import {
   DocumentChange,
   documentChangeBetween,
-  isInternalDocumentChangeNoop,
   isInternalRecordsOnlyChange,
   rebaseDocumentChange,
 } from '../core/change/document-change';
@@ -16,21 +10,13 @@ import { gridSchemaSpecOf } from '../core/change/v4/grid';
 import { isInternalRecordSet } from '../core/change/v4/types';
 import {
   type EditorRuntimeCarrier,
-  getEditorRuntime,
   getEditorRuntimeOwner,
-  getEditorRuntimeRoot,
-  setEditorRuntime,
 } from '../core/editor-runtime';
 import { composeLenses } from '../core/lens-bootstrap';
-import { getOwnerStore, syncInternalConverge } from '../core/owner-store';
+import { syncInternalConverge } from '../core/owner-store';
 import { getCompiledEditorSchema } from '../core/plugin-registry';
 import { AUTHORED_INTERNAL_RECORD_SETS } from '../core/record-policy';
-import {
-  getRecordText,
-  getValueRecords,
-  recordOpsBetween,
-  type RecordStore,
-} from '../core/record-store';
+import { getRecordText, getValueRecords } from '../core/record-store';
 import {
   type CompiledEditorSchema,
   isPersistedSchemaCompatible,
@@ -41,11 +27,6 @@ import { EditorSchemaValidationError } from '../core/schema-validation';
 import { runWithCohortObserverGuard } from '../core/transaction-runner';
 import { createEditorView } from '../editor-runtime-view';
 import type {
-  EditorBranch,
-  EditorBranchCheckpoint,
-  EditorBranchDiff,
-} from '../interfaces/branch';
-import type {
   Editor,
   EditorDocumentValue,
   EditorView,
@@ -53,7 +34,7 @@ import type {
   PluginsOf,
   ValueOf,
 } from '../interfaces/editor';
-import type { EditorIndex, IndexReadContext } from '../interfaces/index-engine';
+import type { IndexReadContext } from '../interfaces/index-engine';
 import type { EditorLens } from '../interfaces/lens';
 import type { EditorSchemaIdentity } from '../interfaces/schema';
 import { SYNC_REBASE } from '../sync/wire/protocol';
@@ -66,35 +47,22 @@ import {
 } from '../sync/wire/skeleton';
 import {
   attachMemoryGovernor,
-  attachTelemetry,
   getAttachedMemoryGovernor,
-  getAttachedTelemetrySink,
-  registerMemoryGovernorHost,
-  registerTelemetryHost,
-  type InternalTelemetrySink,
 } from '../telemetry/internal';
 import type { MemoryPressureGovernor } from '../telemetry/types';
 import {
   attachWorkspaceCohortCoordinator,
   type CohortRebaseContext,
   type CrossTabCohortAuthoritativeOp,
-  type CrossTabCohortCommitDoc,
   type WorkspaceCohortBridge,
 } from './coordinated-cohort';
-import {
-  registerWorkspaceDiagnosticsHost,
-  type WorkspaceHandleLifecycleEvent,
-} from './diagnostics-host';
 import { assertClosedWorkspaceOptions, WorkspaceError } from './errors';
 import {
   type CloudSafePolicy,
   inspectDocumentMetaCloudSafe,
 } from './frontmatter-cloud-safe';
 import { WorkspaceGraphStore } from './graph';
-import {
-  createEphemeralWorkspaceIndexReader,
-  WorkspaceIndexRuntime,
-} from './index-engine';
+import { WorkspaceIndexRuntime } from './index-engine';
 import {
   createDocSummaryIndex,
   defaultDocProjection,
@@ -114,33 +82,21 @@ import {
 import type {
   CreateWorkspaceOptions,
   DocHandle,
-  DocHandleSnapshot,
-  DocHandleStatus,
   DocId,
   DocSummary,
   DocSummaryInput,
   DocumentBlockSource,
   DocumentSkeletonView,
-  DocUrl,
   OpenDocumentSkeletonOptions,
   OpenWorkspaceOptions,
-  ShapeCursor,
-  ShapeSpec,
   ShapeSubscriptionStatus,
-  StagedDoc,
   Workspace,
-  WorkspaceBranch,
-  WorkspaceBranchCheckpoint,
-  WorkspaceBranchConflict,
-  WorkspaceBranchMergeResult,
   WorkspaceCommit,
   WorkspaceDelta,
   WorkspaceDocCohortOp,
   WorkspaceDocDelta,
-  WorkspaceLinkRef,
   WorkspaceOpenOptions,
   WorkspaceRecordDelta,
-  WorkspaceShapeSnapshot,
   WorkspaceShapeSubscription,
   WorkspaceSubmitCreateEntry,
   WorkspaceSubmitDocEntry,
@@ -149,310 +105,43 @@ import type {
   WorkspaceWireServerMessage,
 } from './types';
 import {
-  registerWorkspaceUndoHost,
-  type WorkspaceInternalMergeOptions,
-  type WorkspaceRecordedCohort,
-  type WorkspaceRecordedCreatedDoc,
-  type WorkspaceRecordedDeletedDoc,
-  type WorkspaceRecordedModifiedDoc,
-  type WorkspaceUndoTrackPredicate,
-} from './undo-host';
-import {
   formatDocUrl,
   isValidDocId,
   parseDocId,
   resolveDocIdInput,
 } from './url';
-
-const DEFAULT_MAX_OPEN_DOCS = 64;
-const UNCHANGED_RECORD_DELTA: WorkspaceRecordDelta = Object.freeze({
-  kind: 'unchanged',
-});
-const REPLACE_RECORD_DELTA: WorkspaceRecordDelta = Object.freeze({
-  kind: 'replace',
-});
-
-const extractPublicRecordDelta = (
-  before: RecordStore,
-  after: RecordStore
-): WorkspaceRecordDelta => {
-  if (before === after) return UNCHANGED_RECORD_DELTA;
-  const ops = recordOpsBetween(before, after);
-
-  if (ops.size === 0) return UNCHANGED_RECORD_DELTA;
-
-  let out: Record<string, Readonly<Record<string, string | null>>> | null =
-    null;
-
-  for (const [setName, writes] of ops) {
-    if (
-      isInternalRecordSet(setName) ||
-      AUTHORED_INTERNAL_RECORD_SETS.has(setName)
-    ) {
-      continue;
-    }
-
-    const setWrites: Record<string, string | null> = Object.create(null);
-    let count = 0;
-
-    for (const [id, text] of writes) {
-      setWrites[id] = text;
-      count += 1;
-    }
-
-    if (count > 0) {
-      out ??= Object.create(null);
-      if (out !== null) {
-        out[setName] = Object.freeze(setWrites);
-      }
-    }
-  }
-
-  return out === null
-    ? UNCHANGED_RECORD_DELTA
-    : Object.freeze({ kind: 'ops', ops: Object.freeze(out) });
-};
-const DEFAULT_RESOLVE_MAX_DOCS = 32;
-const CREATE_WORKSPACE_ALLOWED_KEYS = new Set([
-  'coordinator',
-  'createEditor',
-  'createId',
-  'maxOpenDocs',
-  'projection',
-  'transport',
-]);
-const OPEN_WORKSPACE_ALLOWED_KEYS = new Set([
-  'coordinator',
-  'createEditor',
-  'createId',
-  'maxOpenDocs',
-  'namespace',
-  'projection',
-  'storage',
-  'transport',
-]);
-const CREATE_DOC_ALLOWED_KEYS = new Set(['id', 'initialValue', 'summary']);
-const OPEN_DOC_ALLOWED_KEYS = new Set(['lens', 'resolve', 'signal']);
-const OPEN_SKELETON_ALLOWED_KEYS = new Set([
-  'defaultBlockHeight',
-  'layoutKey',
-  'limit',
-  'localSource',
-  'maxCachedBlocks',
-  'signal',
-  'start',
-]);
-const SHAPE_SPEC_ALLOWED_KEYS = new Set(['where']);
-const MERGE_ALLOWED_KEYS = new Set([
-  'author',
-  'dryRun',
-  'origin',
-  'resolutions',
-  'strategy',
-  'txid',
-  'validate',
-]);
-const REBASE_ALLOWED_KEYS = new Set(['dryRun', 'resolutions', 'strategy']);
-const BLOCKED_STAGED_DOC_KEYS = new Set<PropertyKey>([
-  'checkpoint',
-  'destroy',
-  'merge',
-  'rebase',
-  'restore',
-]);
-
-const toAbortError = (signal: AbortSignal, fallback: string): Error =>
-  signal.reason instanceof Error ? signal.reason : new Error(fallback);
-
-const createConfinedStagedDoc = <TEditor extends EditorRuntimeCarrier>(
-  branch: EditorBranch<TEditor>
-): StagedDoc<TEditor> => {
-  const proxy = new Proxy(branch, {
-    get(target, prop) {
-      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return undefined;
-
-      return Reflect.get(target, prop, target);
-    },
-    getOwnPropertyDescriptor(target, prop) {
-      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return undefined;
-
-      return Reflect.getOwnPropertyDescriptor(target, prop);
-    },
-    has(target, prop) {
-      if (BLOCKED_STAGED_DOC_KEYS.has(prop)) return false;
-
-      return Reflect.has(target, prop);
-    },
-    ownKeys(target) {
-      return Reflect.ownKeys(target).filter(
-        (key) => !BLOCKED_STAGED_DOC_KEYS.has(key)
-      );
-    },
-  });
-
-  const rawBranch = branch as unknown as Editor;
-
-  setEditorRuntime(
-    proxy as unknown as Editor,
-    getEditorRuntime(rawBranch),
-    getEditorRuntimeOwner(rawBranch),
-    getEditorRuntimeRoot(rawBranch)
-  );
-
-  return proxy;
-};
-
-type InternalHandle<TEditor extends EditorRuntimeCarrier> = {
-  baseSummaryMeta?: DocSummaryInput;
-  confirmedDoc?: EditorDocumentValue;
-  dirty: boolean;
-  editor: TEditor | null;
-  evictedDocument?: PersistedDocument;
-  generation: number;
-  grantGeneration: number;
-  handle: DocHandle<TEditor>;
-  incarnation: number;
-  lastAuthoritativeDoc?: EditorDocumentValue;
-  transportBlocked?: boolean;
-  id: DocId;
-  lens?: EditorLens;
-  listeners: Set<() => void>;
-  pendingWaiters: Array<
-    Readonly<{
-      reject: (error: unknown) => void;
-      resolve: (handle: DocHandle<TEditor>) => void;
-    }>
-  >;
-  retainCount: number;
-  serverVersion: number;
-  skipNextCommitCount: number;
-  snapshot: DocHandleSnapshot<TEditor>;
-  status: DocHandleStatus;
-  stopEditorSub: (() => void) | null;
-  summary: DocSummary | null;
-  summaryIndex: EditorIndex<DocSummaryInput> | null;
-  url: DocUrl;
-};
-
-type InternalShapeSub = {
-  closed: boolean;
-  cursor: ShapeCursor | null;
-  id: string;
-  listeners: Set<() => void>;
-  liveWaiters: Array<
-    Readonly<{ reject: (error: unknown) => void; resolve: () => void }>
-  >;
-  matchedSummaries: Map<DocId, DocSummary>;
-  snapshot: WorkspaceShapeSnapshot;
-  spec: ShapeSpec;
-  status: ShapeSubscriptionStatus;
-  subscription: WorkspaceShapeSubscription;
-};
-
-type QueuedSubmit = {
-  creates: readonly WorkspaceSubmitCreateEntry[];
-  deleteWasReady: ReadonlyMap<DocId, boolean>;
-  deletes: readonly DocId[];
-  docs: Array<{ change: DocumentChange; docId: DocId }>;
-  grantGeneration: number;
-  onRefused?: (
-    receipt: Extract<WorkspaceSubmitReceipt, { status: 'refused' }>
-  ) => void;
-  txid: string;
-};
-
-const makeInitialSnapshot = <TEditor extends EditorRuntimeCarrier>(
-  status: DocHandleStatus,
-  summary: DocSummary | null,
-  editor: TEditor | null
-): DocHandleSnapshot<TEditor> => {
-  if (status === 'ready' && editor !== null && summary !== null) {
-    return Object.freeze({ editor, status: 'ready', summary });
-  }
-  if (status === 'opening') {
-    return Object.freeze({ editor: null, status: 'opening', summary });
-  }
-  if (status === 'unavailable') {
-    return Object.freeze({
-      editor: null,
-      status: 'unavailable',
-      summary: null,
-    });
-  }
-
-  return Object.freeze({ editor: null, status: 'idle', summary });
-};
-
-const makeShapeSnapshot = (
-  status: ShapeSubscriptionStatus,
-  cursor: ShapeCursor | null,
-  matchedSummaries: ReadonlyMap<DocId, DocSummary>
-): WorkspaceShapeSnapshot => {
-  const docs = [...matchedSummaries.values()].sort((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-  );
-
-  return Object.freeze({
-    cursor,
-    docs: Object.freeze(docs),
-    status,
-  });
-};
-
-const linkIdentityKey = (link: WorkspaceLinkRef): string =>
-  link.resolved
-    ? `r|${link.targetId}|${link.kind}|${link.root ?? ''}|${link.blockId ?? ''}|${link.sourceBlockId ?? ''}`
-    : `u|${link.unresolvedTarget}|${link.kind}|${link.root ?? ''}|${link.blockId ?? ''}|${link.sourceBlockId ?? ''}|${link.label ?? ''}`;
-
-const mergeSummaryLinks = (
-  projectedLinks: readonly WorkspaceLinkRef[] | undefined,
-  baseLinks: readonly WorkspaceLinkRef[] | undefined
-): readonly WorkspaceLinkRef[] | undefined => {
-  if (!baseLinks || baseLinks.length === 0) return projectedLinks;
-  if (!projectedLinks || projectedLinks.length === 0) return baseLinks;
-
-  const seen = new Set<string>();
-  const merged: WorkspaceLinkRef[] = [];
-
-  for (const link of baseLinks) {
-    const key = linkIdentityKey(link);
-
-    if (!seen.has(key)) {
-      seen.add(key);
-      merged.push(link);
-    }
-  }
-  for (const link of projectedLinks) {
-    const key = linkIdentityKey(link);
-
-    if (!seen.has(key)) {
-      seen.add(key);
-      merged.push(link);
-    }
-  }
-
-  return merged;
-};
-
-const mergeSummaryMeta = (
-  projected: DocSummaryInput,
-  baseMeta?: DocSummaryInput
-): DocSummaryInput => {
-  if (!baseMeta) return projected;
-
-  return {
-    aliases:
-      projected.aliases !== undefined ? projected.aliases : baseMeta.aliases,
-    collection: projected.collection ?? baseMeta.collection,
-    links: mergeSummaryLinks(projected.links, baseMeta.links),
-    properties:
-      projected.properties !== undefined
-        ? { ...baseMeta.properties, ...projected.properties }
-        : baseMeta.properties,
-    tags: projected.tags !== undefined ? projected.tags : baseMeta.tags,
-    title: projected.title !== undefined ? projected.title : baseMeta.title,
-  };
-};
+import { createWorkspaceBranchFactory } from './workspace-branch';
+import {
+  CREATE_DOC_ALLOWED_KEYS,
+  CREATE_WORKSPACE_ALLOWED_KEYS,
+  DEFAULT_MAX_OPEN_DOCS,
+  DEFAULT_RESOLVE_MAX_DOCS,
+  extractPublicRecordDelta,
+  type InternalHandle,
+  type InternalShapeSub,
+  type InternalSkeletonView,
+  makeInitialSnapshot,
+  makeShapeSnapshot,
+  mergeSummaryMeta,
+  OPEN_DOC_ALLOWED_KEYS,
+  OPEN_SKELETON_ALLOWED_KEYS,
+  OPEN_WORKSPACE_ALLOWED_KEYS,
+  type PreparedWorkspaceDispatch,
+  type QueuedSubmit,
+  REPLACE_RECORD_DELTA,
+  SHAPE_SPEC_ALLOWED_KEYS,
+  toAbortError,
+  UNCHANGED_RECORD_DELTA,
+} from './workspace-helpers';
+import {
+  registerWorkspaceHost,
+  type WorkspaceHandleLifecycleEvent,
+  type WorkspaceInternalBridgePort,
+  type WorkspaceInternalMergeOptions,
+  type WorkspaceRecordedCohort,
+  type WorkspaceUndoTrackPredicate,
+} from './workspace-host';
+import { attachWorkspaceTelemetryAndGovernor } from './workspace-telemetry';
 
 /**
  * Creates a neutral, pure-TypeScript multi-document `Workspace` managing lazy
@@ -471,31 +160,6 @@ export const createWorkspace = <TEditor extends EditorRuntimeCarrier = Editor>(
 
   return createWorkspaceInternal(options);
 };
-
-export type WorkspaceInternalBridgePort = Readonly<{
-  deleteDocument: (id: DocId, syncTransport: boolean) => boolean;
-  getSchemaContext: (docId?: DocId) => Readonly<{
-    compiledSchema: CompiledEditorSchema;
-    gridSpec: ReturnType<typeof gridSchemaSpecOf>;
-    isSetValued: ReturnType<typeof schemaSetValuedResolver>;
-    validateDocument: (doc: EditorDocumentValue) => void;
-  }>;
-  hasTransport: () => boolean;
-  isTransportBlocked: (id: DocId) => boolean;
-  setCloudSafePolicy: (policy: CloudSafePolicy | undefined) => void;
-  setTransportBlocked: (id: DocId, blocked: boolean) => void;
-}>;
-
-const workspaceBridgePortRegistry = new WeakMap<
-  object,
-  WorkspaceInternalBridgePort
->();
-
-/** Internal friend port used by `WorkspaceFilesystemBridge` inside `plitejs/workspace`. */
-export const getWorkspaceBridgePort = (
-  workspace: object
-): WorkspaceInternalBridgePort | undefined =>
-  workspaceBridgePortRegistry.get(workspace);
 
 /**
  * Opens a durable local-first `Workspace` backed by a lock-free `StorageAdapter`.
@@ -566,6 +230,15 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     return `wtx-${cohortTxSeq}`;
   };
   const cohortListeners = new Set<(cohort: WorkspaceRecordedCohort) => void>();
+  const cohortDocIdListeners = new Set<
+    (
+      event: Readonly<{
+        created: readonly DocId[];
+        deleted: readonly DocId[];
+        modified: readonly DocId[];
+      }>
+    ) => void
+  >();
   const destroyListeners = new Set<() => void>();
   const handleLifecycleListeners = new Set<
     (event: WorkspaceHandleLifecycleEvent) => void
@@ -678,7 +351,6 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
   const lruOrder = new Set<DocId>();
   const coveringShapes = new Map<DocId, Set<string>>();
   const shapeSubs = new Map<string, InternalShapeSub>();
-  type InternalSkeletonView = ReturnType<typeof createDocumentSkeletonView>;
   const activeSkeletonViews = new Map<DocId, Set<InternalSkeletonView>>();
   const skeletonGovernorDisposers = new WeakMap<object, () => void>();
   const cachedEditorJsonBytes = new WeakMap<Editor, number>();
@@ -796,12 +468,6 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       }
     }
   };
-
-  type PreparedWorkspaceDispatch = Readonly<{
-    commit: WorkspaceCommit;
-    indexListeners: ReadonlyArray<() => void>;
-    updatedShapeSubs: readonly InternalShapeSub[];
-  }>;
 
   const pendingLocalOpens = new Map<DocId, Promise<DocHandle<TEditor>>>();
 
@@ -3566,1506 +3232,43 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     return entry.handle;
   };
 
-  const createWorkspaceBranch = (): WorkspaceBranch<TEditor> => {
-    assertAlive();
-
-    type ForkRecord = {
-      baseEditorRef: TEditor;
-      baseRevision: string;
-      branch: EditorBranch<TEditor>;
-      handleEntry: InternalHandle<TEditor>;
-      releasePin: () => void;
-      stagedDoc: StagedDoc<TEditor>;
-      stopBranchSub: () => void;
-      summaryIndex: EditorIndex<DocSummaryInput>;
-    };
-
-    type CreatedRecord = {
-      baseSummaryMeta?: DocSummaryInput;
-      editor: EditorBranch<TEditor>;
-      id: DocId;
-      stagedDoc: StagedDoc<TEditor>;
-      stopBranchSub: () => void;
-      summaryIndex: EditorIndex<DocSummaryInput>;
-    };
-
-    type BranchCheckpointPayload = Readonly<{
-      createdSnapshots: ReadonlyMap<
-        DocId,
-        Readonly<{
-          baseSummaryMeta?: DocSummaryInput;
-          checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
-          record: CreatedRecord;
-          value: EditorDocumentValue;
-        }>
-      >;
-      deletedEntries: ReadonlyMap<DocId, string>;
-      forkCheckpoints: ReadonlyMap<
-        DocId,
-        Readonly<{
-          baseEditorRef: TEditor;
-          checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
-          handleEntry: InternalHandle<TEditor>;
-          record: ForkRecord;
-        }>
-      >;
-    }>;
-
-    const destroyBranchEditor = (branch: EditorBranch<TEditor>): void => {
-      (branch as unknown as Editor).destroy();
-    };
-
-    const forks = new Map<DocId, ForkRecord>();
-    const stashedForks = new Set<ForkRecord>();
-    const created = new Map<DocId, CreatedRecord>();
-    const stashedCreated = new Set<CreatedRecord>();
-    const deleted = new Map<DocId, string>();
-    const checkpoints = new WeakMap<
-      WorkspaceBranchCheckpoint,
-      BranchCheckpointPayload
-    >();
-    let branchClosed = false;
-    let branchVersion = 0;
-    let cachedStagedGraph: {
-      branchVersion: number;
-      graph: WorkspaceGraphStore;
-      workspaceRevision: number;
-    } | null = null;
-
-    const bumpBranchVersion = (): void => {
-      branchVersion += 1;
-      cachedStagedGraph = null;
-    };
-
-    const assertBranchOpen = (): void => {
-      assertAlive();
-      if (branchClosed) {
-        throw new WorkspaceError(
-          'branch-closed',
-          'WorkspaceBranch has been destroyed.'
-        );
-      }
-    };
-
-    const buildStagedGraph = (): WorkspaceGraphStore => {
-      if (
-        cachedStagedGraph !== null &&
-        cachedStagedGraph.workspaceRevision === workspaceRevision &&
-        cachedStagedGraph.branchVersion === branchVersion
-      ) {
-        return cachedStagedGraph.graph;
-      }
-
-      const staged = graph.clone();
-      const upserts: DocSummary[] = [];
-      const deletes: DocId[] = [...deleted.keys()];
-
-      for (const [docId, fork] of forks) {
-        if (deleted.has(docId)) continue;
-        const projected = (fork.branch as unknown as Editor).read.index(
-          fork.summaryIndex
-        );
-        const merged = mergeSummaryMeta(
-          projected,
-          fork.handleEntry.baseSummaryMeta
-        );
-        const rev = (fork.handleEntry.summary?.summaryRevision ?? 0) + 1;
-
-        upserts.push(normalizeDocSummary(docId, merged, rev));
-      }
-
-      for (const [docId, rec] of created) {
-        if (deleted.has(docId)) continue;
-        const projected = (rec.editor as unknown as Editor).read.index(
-          rec.summaryIndex
-        );
-        const merged = mergeSummaryMeta(projected, rec.baseSummaryMeta);
-
-        upserts.push(normalizeDocSummary(docId, merged, 1));
-      }
-
-      staged.applyBatch(upserts, deletes);
-      cachedStagedGraph = {
-        branchVersion,
-        graph: staged,
-        workspaceRevision,
-      };
-
-      return staged;
-    };
-
-    const forkReadyHandle = (
-      entry: InternalHandle<TEditor>
-    ): StagedDoc<TEditor> => {
-      if (deleted.has(entry.id)) {
-        throw new WorkspaceError(
-          'doc-not-found',
-          `Document "${entry.id}" is marked deleted in this branch.`,
-          { docId: entry.id }
-        );
-      }
-
-      const existingFork = forks.get(entry.id);
-
-      if (existingFork) return existingFork.stagedDoc;
-
-      if (entry.status !== 'ready' || entry.editor === null) {
-        throw new WorkspaceError(
-          entry.status === 'unavailable' ? 'doc-unavailable' : 'doc-not-ready',
-          `Document "${entry.id}" is not hydrated (status: ${entry.status}). Call await branch.open("${entry.id}") first.`,
-          { docId: entry.id }
-        );
-      }
-
-      const releasePin = entry.handle.retain();
-      const liveEditor = entry.editor;
-      let docBranch: EditorBranch<TEditor>;
-
-      try {
-        docBranch = createBranch(
-          liveEditor as unknown as Editor
-        ) as unknown as EditorBranch<TEditor>;
-      } catch (error) {
-        releasePin();
-        throw error;
-      }
-      const stagedDoc = createConfinedStagedDoc(docBranch);
-      const stopBranchSub = (docBranch as unknown as Editor).subscribeCommit(
-        () => {
-          bumpBranchVersion();
-        }
-      );
-
-      forks.set(entry.id, {
-        baseEditorRef: liveEditor,
-        baseRevision: (liveEditor as unknown as Editor).read.revision(),
-        branch: docBranch,
-        handleEntry: entry,
-        releasePin,
-        stagedDoc,
-        stopBranchSub,
-        summaryIndex: createDocSummaryIndex(entry.id, projection),
-      });
-      bumpBranchVersion();
-
-      return stagedDoc;
-    };
-
-    const stagedGraphReader = Object.freeze({
-      backlinks: (
-        id: DocId,
-        opts?: Readonly<{ kind?: 'embed' | 'link' | 'relation' }>
-      ) => {
-        assertBranchOpen();
-
-        return buildStagedGraph().backlinks(id, opts);
-      },
-      hasCycle: (
-        fromId: DocId,
-        opts?: Readonly<{
-          kind?: 'embed' | 'link' | 'relation';
-          maxDepth?: number;
-        }>
-      ) => {
-        assertBranchOpen();
-
-        return buildStagedGraph().hasCycle(fromId, opts);
-      },
-      outgoing: (
-        id: DocId,
-        opts?: Readonly<{ kind?: 'embed' | 'link' | 'relation' }>
-      ) => {
-        assertBranchOpen();
-
-        return buildStagedGraph().outgoing(id, opts);
-      },
-      reachable: (
-        fromId: DocId,
-        opts?: Readonly<{
-          direction?: 'incoming' | 'outgoing';
-          kind?: 'embed' | 'link' | 'relation';
-          maxDepth?: number;
-        }>
-      ) => {
-        assertBranchOpen();
-
-        return buildStagedGraph().reachable(fromId, opts);
-      },
-      resolveAlias: (target: string) => {
-        assertBranchOpen();
-
-        return buildStagedGraph().resolveAlias(target);
-      },
-      unresolved: (fromId?: DocId) => {
-        assertBranchOpen();
-
-        return buildStagedGraph().unresolved(fromId);
-      },
-      wouldCreateCycle: (
-        fromId: DocId,
-        toId: DocId,
-        opts?: Readonly<{
-          kind?: 'embed' | 'link' | 'relation';
-          maxDepth?: number;
-        }>
-      ) => {
-        assertBranchOpen();
-
-        return buildStagedGraph().wouldCreateCycle(fromId, toId, opts);
-      },
-    });
-
-    const branchApi: WorkspaceBranch<TEditor> = Object.freeze({
-      checkpoint: () => {
-        assertBranchOpen();
-        const forkCheckpoints = new Map<
-          DocId,
-          Readonly<{
-            baseEditorRef: TEditor;
-            checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
-            handleEntry: InternalHandle<TEditor>;
-            record: ForkRecord;
-          }>
-        >();
-
-        for (const [docId, fork] of forks) {
-          forkCheckpoints.set(docId, {
-            baseEditorRef: fork.baseEditorRef,
-            checkpoint: fork.branch.checkpoint(),
-            handleEntry: fork.handleEntry,
-            record: fork,
-          });
-        }
-        const createdSnapshots = new Map<
-          DocId,
-          Readonly<{
-            baseSummaryMeta?: DocSummaryInput;
-            checkpoint: EditorBranchCheckpoint<ValueOf<TEditor>>;
-            record: CreatedRecord;
-            value: EditorDocumentValue;
-          }>
-        >();
-
-        for (const [docId, rec] of created) {
-          createdSnapshots.set(docId, {
-            baseSummaryMeta: rec.baseSummaryMeta,
-            checkpoint: rec.editor.checkpoint(),
-            record: rec,
-            value: cloneJson((rec.editor as unknown as Editor).read.value()),
-          });
-        }
-        const handle = Object.freeze({
-          createdCount: created.size,
-          deletedCount: deleted.size,
-          modifiedCount: forks.size,
-        }) as WorkspaceBranchCheckpoint;
-
-        checkpoints.set(handle, {
-          createdSnapshots,
-          deletedEntries: new Map(deleted),
-          forkCheckpoints,
-        });
-
-        return handle;
-      },
-      create: (createOpts) => {
-        assertBranchOpen();
-        assertClosedWorkspaceOptions(
-          createOpts,
-          CREATE_DOC_ALLOWED_KEYS,
-          'WorkspaceBranch.create'
-        );
-        const docId = createOpts?.id ?? mintDocId();
-
-        if (!isValidDocId(docId)) {
-          throw new WorkspaceError(
-            'invalid-doc-id',
-            `Invalid workspace document ID: "${String(docId)}".`
-          );
-        }
-        if (
-          created.has(docId) ||
-          (handles.has(docId) && !deleted.has(docId) && graph.hasSummary(docId))
-        ) {
-          throw new WorkspaceError(
-            'doc-exists',
-            `Document "${docId}" already exists.`,
-            { docId }
-          );
-        }
-        deleted.delete(docId);
-
-        const initialSummary = createOpts?.summary
-          ? normalizeDocSummary(docId, createOpts.summary, 1)
-          : undefined;
-        const rawEditor = options.createEditor({
-          docId,
-          initialValue: createOpts?.initialValue,
-          summary: initialSummary,
-        });
-        const branchEditor = createBranch(
-          rawEditor as unknown as Editor
-        ) as unknown as EditorBranch<TEditor>;
-
-        // Destroy temporary seed editor; branchEditor holds its own copy-on-write state.
-        (rawEditor as unknown as Editor).destroy();
-
-        const stagedDoc = createConfinedStagedDoc(branchEditor);
-        const stopBranchSub = (
-          branchEditor as unknown as Editor
-        ).subscribeCommit(() => {
-          bumpBranchVersion();
-        });
-
-        created.set(docId, {
-          baseSummaryMeta: createOpts?.summary,
-          editor: branchEditor,
-          id: docId,
-          stagedDoc,
-          stopBranchSub,
-          summaryIndex: createDocSummaryIndex(docId, projection),
-        });
-        bumpBranchVersion();
-
-        return Object.freeze({ doc: stagedDoc, id: docId });
-      },
-      delete: (idOrUrl) => {
-        assertBranchOpen();
-        const id = resolveDocIdInput(idOrUrl);
-
-        const createdRec = created.get(id);
-
-        if (createdRec) {
-          created.delete(id);
-          // Stash instead of destroying so `restore(checkpoint)` can revive the exact EditorBranch.
-          stashedCreated.add(createdRec);
-          bumpBranchVersion();
-
-          return;
-        }
-        const entry = handles.get(id);
-
-        if (!entry || (!graph.hasSummary(id) && entry.status !== 'ready')) {
-          throw new WorkspaceError(
-            'doc-not-found',
-            `Document "${id}" does not exist.`,
-            { docId: id }
-          );
-        }
-        const existingFork = forks.get(id);
-
-        if (existingFork) {
-          forks.delete(id);
-          stashedForks.add(existingFork);
-        }
-        const baseRev =
-          entry.status === 'ready' && entry.editor !== null
-            ? (entry.editor as unknown as Editor).read.revision()
-            : `summary:${entry.summary?.summaryRevision ?? 0}`;
-
-        deleted.set(id, baseRev);
-        bumpBranchVersion();
-      },
-      destroy: () => {
-        if (branchClosed) return;
-        branchClosed = true;
-        cachedStagedGraph = null;
-        const allForks = new Set<ForkRecord>([
-          ...forks.values(),
-          ...stashedForks,
-        ]);
-
-        for (const fork of allForks) {
-          fork.stopBranchSub();
-          try {
-            destroyBranchEditor(fork.branch);
-          } catch {
-            // Ignore teardown errors.
-          }
-          fork.releasePin();
-        }
-        forks.clear();
-        stashedForks.clear();
-        const allCreated = new Set<CreatedRecord>([
-          ...created.values(),
-          ...stashedCreated,
-        ]);
-
-        for (const rec of allCreated) {
-          rec.stopBranchSub();
-          try {
-            destroyBranchEditor(rec.editor);
-          } catch {
-            // Ignore teardown errors.
-          }
-        }
-        created.clear();
-        stashedCreated.clear();
-        deleted.clear();
-      },
-      diff: () => {
-        assertBranchOpen();
-        const modified = new Map<DocId, EditorBranchDiff>();
-        let parentChanged = false;
-
-        for (const [docId, fork] of forks) {
-          if (deleted.has(docId)) continue;
-          const d = fork.branch.diff();
-
-          if (d.parentChanged) parentChanged = true;
-          if (!d.empty) {
-            modified.set(docId, d);
-          }
-        }
-
-        const createdIds = Object.freeze([...created.keys()]);
-        const deletedIds = Object.freeze([...deleted.keys()]);
-
-        return Object.freeze({
-          created: createdIds,
-          deleted: deletedIds,
-          empty:
-            createdIds.length === 0 &&
-            deletedIds.length === 0 &&
-            modified.size === 0,
-          modified,
-          parentChanged,
-        });
-      },
-      doc: (idOrUrl) => {
-        assertBranchOpen();
-        const id = resolveDocIdInput(idOrUrl);
-        const createdRec = created.get(id);
-
-        if (createdRec) return createdRec.stagedDoc;
-
-        const entry = ensureHandleEntry(id);
-
-        return forkReadyHandle(entry);
-      },
-      graph: stagedGraphReader,
-      merge: (mergeOpts) => {
-        assertClosedWorkspaceOptions(
-          mergeOpts,
-          MERGE_ALLOWED_KEYS,
-          'WorkspaceBranch.merge'
-        );
-        if (branchClosed) {
-          return Object.freeze({
-            message: 'WorkspaceBranch has been destroyed.',
-            reason: 'branch-closed',
-            status: 'blocked',
-          });
-        }
-        if (committing) {
-          return Object.freeze({
-            message: 'Cannot merge while another workspace commit is active.',
-            reason: 'reentrant-commit',
-            status: 'blocked',
-          });
-        }
-
-        const strategy = mergeOpts?.strategy ?? 'abort';
-
-        const runPhase1Prepare = ():
-          | Readonly<{
-              dirtyForks: Array<
-                Readonly<{ change: DocumentChange; fork: ForkRecord }>
-              >;
-              preCommitRevisions: Map<DocId, string>;
-              status: 'ready';
-            }>
-          | Readonly<{
-              result: WorkspaceBranchMergeResult;
-              status: 'early';
-            }> => {
-          const conflicts: WorkspaceBranchConflict[] = [];
-
-          for (const docId of created.keys()) {
-            const existing = handles.get(docId);
-
-            if (
-              existing &&
-              (graph.hasSummary(docId) || existing.status === 'ready')
-            ) {
-              conflicts.push(
-                Object.freeze({
-                  docId,
-                  kind: 'doc-exists',
-                  reason: `Document "${docId}" already exists in the live workspace.`,
-                })
-              );
-            }
-          }
-
-          for (const [docId, baseRev] of deleted) {
-            const entry = handles.get(docId);
-
-            if (
-              !entry ||
-              (!graph.hasSummary(docId) && entry.status !== 'ready')
-            ) {
-              conflicts.push(
-                Object.freeze({
-                  docId,
-                  kind: 'doc-deleted-conflict',
-                  reason: `Document "${docId}" was already deleted concurrently.`,
-                })
-              );
-              continue;
-            }
-            const currentRev =
-              entry.status === 'ready' && entry.editor !== null
-                ? (entry.editor as unknown as Editor).read.revision()
-                : `summary:${entry.summary?.summaryRevision ?? 0}`;
-
-            if (currentRev !== baseRev && strategy === 'abort') {
-              conflicts.push(
-                Object.freeze({
-                  docId,
-                  kind: 'doc-deleted-conflict',
-                  reason: `Document "${docId}" was modified concurrently before deletion.`,
-                })
-              );
-            }
-          }
-
-          const dirtyForks: Array<
-            Readonly<{ change: DocumentChange; fork: ForkRecord }>
-          > = [];
-          const preCommitRevisions = new Map<DocId, string>();
-
-          for (const [docId, fork] of forks) {
-            if (deleted.has(docId)) continue;
-            const d = fork.branch.diff();
-
-            if (d.empty) continue;
-
-            if (
-              fork.handleEntry.status !== 'ready' ||
-              fork.handleEntry.editor !== fork.baseEditorRef
-            ) {
-              return {
-                result: Object.freeze({
-                  docId,
-                  message: `Parent handle for "${docId}" is no longer available.`,
-                  reason: 'doc-unavailable',
-                  status: 'blocked',
-                }),
-                status: 'early',
-              };
-            }
-
-            preCommitRevisions.set(
-              docId,
-              (fork.baseEditorRef as unknown as Editor).read.revision()
-            );
-
-            const dryResult = fork.branch.merge({
-              dryRun: true,
-              resolutions: mergeOpts?.resolutions?.[docId],
-              strategy,
-            });
-
-            if (dryResult.status === 'conflict') {
-              conflicts.push(
-                Object.freeze({
-                  conflicts: dryResult.conflicts,
-                  docId,
-                  kind: 'doc-conflict',
-                })
-              );
-            } else if (dryResult.status === 'blocked') {
-              return {
-                result: Object.freeze({
-                  docId,
-                  message: dryResult.message,
-                  reason: dryResult.reason,
-                  status: 'blocked',
-                }),
-                status: 'early',
-              };
-            } else if (dryResult.status === 'merged') {
-              dirtyForks.push({ change: dryResult.change, fork });
-            }
-          }
-
-          if (conflicts.length > 0) {
-            return {
-              result: Object.freeze({
-                conflicts: Object.freeze(conflicts) as readonly [
-                  WorkspaceBranchConflict,
-                  ...WorkspaceBranchConflict[],
-                ],
-                status: 'conflict',
-              }),
-              status: 'early',
-            };
-          }
-
-          if (
-            created.size === 0 &&
-            deleted.size === 0 &&
-            dirtyForks.length === 0
-          ) {
-            return {
-              result: Object.freeze({ status: 'unchanged' }),
-              status: 'early',
-            };
-          }
-
-          return { dirtyForks, preCommitRevisions, status: 'ready' };
-        };
-
-        let prepared = runPhase1Prepare();
-
-        if (prepared.status === 'early') return prepared.result;
-
-        if (mergeOpts?.validate) {
-          const verdict = mergeOpts.validate(branchApi);
-
-          if (!verdict.ok) {
-            return Object.freeze({
-              message:
-                verdict.message ??
-                'Workspace branch validation predicate declined commit.',
-              reason: 'validation-failed',
-              status: 'blocked',
-            });
-          }
-          // Re-verify after `validate()` in case the callback mutated staged or live docs.
-          prepared = runPhase1Prepare();
-          if (prepared.status === 'early') return prepared.result;
-        }
-
-        const { dirtyForks, preCommitRevisions } = prepared;
-        const createdIds = Object.freeze([...created.keys()]);
-        const deletedIds = Object.freeze([...deleted.keys()]);
-        const modifiedIds = Object.freeze(
-          dirtyForks.map(({ fork }) => fork.handleEntry.id)
-        );
-
-        if (mergeOpts?.dryRun) {
-          return Object.freeze({
-            created: createdIds,
-            deleted: deletedIds,
-            modified: modifiedIds,
-            status: 'merged',
-          });
-        }
-
-        // Pre-build EVERY live created editor BEFORE mutating any live doc so factory throws leave zero torn state.
-        const preparedCreates: Array<
-          Readonly<{
-            baseSummaryMeta?: DocSummaryInput;
-            docId: DocId;
-            liveEditor: TEditor;
-            rec: CreatedRecord;
-            stagedValue: EditorDocumentValue;
-          }>
-        > = [];
-
-        try {
-          for (const [docId, rec] of created) {
-            const stagedValue = cloneJson(
-              (rec.editor as unknown as Editor).read.value()
-            );
-            const liveEditor = options.createEditor({
-              docId,
-              initialValue: cloneJson(stagedValue),
-            });
-
-            preparedCreates.push({
-              baseSummaryMeta: rec.baseSummaryMeta,
-              docId,
-              liveEditor,
-              rec,
-              stagedValue,
-            });
-          }
-        } catch (error) {
-          for (const item of preparedCreates) {
-            try {
-              (item.liveEditor as unknown as Editor).destroy();
-            } catch {
-              // Ignore teardown error during rollback.
-            }
-          }
-          throw error;
-        }
-
-        // Re-verify revisions immediately prior to entering commit lock.
-        for (const { fork } of dirtyForks) {
-          const { id } = fork.handleEntry;
-
-          if (
-            fork.handleEntry.status !== 'ready' ||
-            fork.handleEntry.editor !== fork.baseEditorRef ||
-            (fork.baseEditorRef as unknown as Editor).read.revision() !==
-              preCommitRevisions.get(id)
-          ) {
-            for (const item of preparedCreates) {
-              try {
-                (item.liveEditor as unknown as Editor).destroy();
-              } catch {
-                // Ignore teardown error during rollback.
-              }
-            }
-
-            return Object.freeze({
-              docId: id,
-              message: `Document "${id}" changed between prepare and commit.`,
-              reason: 'reentrant-commit',
-              status: 'blocked',
-            });
-          }
-        }
-
-        // Preflight every dirty fork on a detached branch clone using the
-        // live-rebased dry-run change before mutating ANY live editor so a
-        // later doc's guard/correction refusal emits zero speculative commits
-        // or deltas and leaves all staged work intact for retry.
-        if (dirtyForks.length > 1) {
-          for (const { change: rebasedChange, fork } of dirtyForks) {
-            const docId = fork.handleEntry.id;
-            const liveEditor = fork.baseEditorRef as unknown as Editor;
-
-            if (rebasedChange.empty) continue;
-            const probe = createBranch(liveEditor);
-            let probeError: unknown = null;
-            let probeBlockedMessage: string | null = null;
-
-            try {
-              const revBefore = probe.read.revision();
-              const noopBefore = isInternalDocumentChangeNoop(
-                rebasedChange,
-                probe.read.value()
-              );
-
-              const applyPreflight = () => {
-                probe.update((tx) => {
-                  tx.changes.apply(rebasedChange);
-                });
-              };
-
-              if (
-                getAuthoredSyncCapability(liveEditor)?.writesAuthored(
-                  rebasedChange
-                )
-              ) {
-                withAuthoredPreLiftedProposal(probe, applyPreflight);
-              } else {
-                applyPreflight();
-              }
-              if (!noopBefore && probe.read.revision() === revBefore) {
-                probeBlockedMessage = `Live merge preflight for "${docId}" was blocked.`;
-              }
-            } catch (error) {
-              probeError = error;
-            } finally {
-              probe.destroy();
-            }
-            if (probeError !== null || probeBlockedMessage !== null) {
-              for (const item of preparedCreates) {
-                try {
-                  (item.liveEditor as unknown as Editor).destroy();
-                } catch {
-                  // Ignore teardown errors during preflight abort.
-                }
-              }
-
-              return Object.freeze({
-                docId,
-                message:
-                  probeBlockedMessage ??
-                  (probeError instanceof Error
-                    ? probeError.message
-                    : `Live merge preflight for "${docId}" failed.`),
-                reason: 'refused',
-                status: 'blocked',
-              });
-            }
-          }
-        }
-
-        const mergeAuthor = mergeOpts?.author;
-        const mergeOrigin = mergeOpts?.origin;
-        const mergeTxId = mergeOpts?.txid ?? mintCohortTxId();
-        const internalMerge = activeInternalMerge;
-        const hasCohortListeners = cohortListeners.size > 0;
-        const allTouchedDocIds = [...modifiedIds, ...createdIds, ...deletedIds];
-        const skipPerDocHistory =
-          internalMerge?.skipPerDocHistory === true ||
-          isTrackedByUndoManager(mergeAuthor, mergeOrigin, allTouchedDocIds);
-        const targetEditors = dirtyForks.map(
-          ({ fork }) => fork.baseEditorRef as unknown as Editor
-        );
-        const wireDocs: Array<{ change: DocumentChange; docId: DocId }> = [];
-        const wireCreates: WorkspaceSubmitCreateEntry[] = [];
-        const wireDeletes: DocId[] = [...deletedIds];
-        const deleteWasReady = new Map<DocId, boolean>();
-        const addedSummaries: DocId[] = [];
-        const updatedSummaries: DocId[] = [];
-        const removedSummaries: DocId[] = [];
-        const touchedHandles: Array<InternalHandle<TEditor>> = [];
-        const recordedModified: WorkspaceRecordedModifiedDoc[] = [];
-        const recordedCreated: WorkspaceRecordedCreatedDoc[] = [];
-        const recordedDeleted: WorkspaceRecordedDeletedDoc[] = [];
-        const appliedForks: Array<{
-          beforeDoc: EditorDocumentValue;
-          entry: InternalHandle<TEditor>;
-          liveEditor: Editor;
-          prevBranchTail: ReturnType<typeof getOwnerStore>['branchTail'];
-          prevBranchTailNext:
-            | NonNullable<
-                ReturnType<typeof getOwnerStore>['branchTail']
-              >['next']
-            | undefined;
-          prevSkipNextCommitCount: number;
-          prevSummary: DocSummary | null;
-        }> = [];
-        const deferredBranchFinalizers: Array<() => void> = [];
-        const captureDeletes = new Map<
-          DocId,
-          (doc: EditorDocumentValue | null) => void
-        >();
-        let forkBlockedResult: WorkspaceBranchMergeResult | null = null;
-        let preparedDispatch: PreparedWorkspaceDispatch | null = null;
-        let preparedDelta: WorkspaceDelta | null = null;
-        let syncRefusal: Extract<
-          WorkspaceSubmitReceipt,
-          { status: 'refused' }
-        > | null = null;
-
-        let dispatched = false;
-        const dispatchOnce = (): void => {
-          if (dispatched) return;
-          dispatched = true;
-          dispatchWorkspaceDelta(preparedDelta);
-          flushHandleNotifications(touchedHandles);
-          dispatchWorkspaceCommit(preparedDispatch);
-        };
-
-        try {
-          runWithCohortObserverGuard(targetEditors, (cancelCohortObservers) => {
-            committing = true;
-            try {
-              const branchDeltaEntries: WorkspaceDocDelta[] = [];
-
-              for (const { fork } of dirtyForks) {
-                const docId = fork.handleEntry.id;
-                const liveEditor = fork.baseEditorRef as unknown as Editor;
-                const liveOwner = getEditorRuntimeOwner(liveEditor);
-                const liveStore = getOwnerStore(liveOwner);
-                const prevBranchTail = liveStore.branchTail;
-                const prevBranchTailNext = prevBranchTail?.next;
-                const prevSkipNextCommitCount =
-                  fork.handleEntry.skipNextCommitCount;
-                const revBefore = liveEditor.read.revision();
-                const liveBeforeValue = liveEditor.read.value();
-                const beforeDoc = hasCohortListeners
-                  ? cloneJson(liveBeforeValue)
-                  : liveBeforeValue;
-                const beforeRecords = getValueRecords(liveBeforeValue);
-                const prevSummary = fork.handleEntry.summary;
-                const res = runWithInternalBranchMergePolicy(
-                  liveOwner,
-                  {
-                    author: mergeAuthor,
-                    deferredFinalizers: deferredBranchFinalizers,
-                    historySkip: skipPerDocHistory,
-                    origin: mergeOrigin,
-                  },
-                  () =>
-                    fork.branch.merge({
-                      resolutions: mergeOpts?.resolutions?.[docId],
-                      strategy,
-                    })
-                );
-
-                if (res.status !== 'merged') {
-                  forkBlockedResult = Object.freeze({
-                    docId,
-                    message:
-                      res.status === 'blocked'
-                        ? res.message
-                        : `Prepared branch merge for "${docId}" unexpectedly returned "${res.status}".`,
-                    reason: res.status === 'blocked' ? res.reason : 'refused',
-                    status: 'blocked',
-                  });
-                  throw new WorkspaceError(
-                    'committing',
-                    `Prepared branch merge for "${docId}" unexpectedly returned "${res.status}".`,
-                    { docId }
-                  );
-                }
-                appliedForks.push({
-                  beforeDoc,
-                  entry: fork.handleEntry,
-                  liveEditor,
-                  prevBranchTail,
-                  prevBranchTailNext,
-                  prevSkipNextCommitCount,
-                  prevSummary,
-                });
-                if (liveEditor.read.revision() !== revBefore) {
-                  fork.handleEntry.skipNextCommitCount += 1;
-                }
-                const liveAfterValue = liveEditor.read.value();
-
-                if (hasCohortListeners && !res.change.empty) {
-                  const afterDoc = cloneJson(liveAfterValue);
-
-                  recordedModified.push(
-                    Object.freeze({
-                      afterDoc,
-                      beforeDoc,
-                      change: res.change,
-                      docId,
-                      incarnation: fork.handleEntry.incarnation,
-                      inverse: res.change.invert(beforeDoc),
-                    })
-                  );
-                }
-                const updatedSummary = computeSummaryFromEditor(
-                  fork.handleEntry,
-                  fork.baseEditorRef
-                );
-                const summaryChanged =
-                  updatedSummary !== fork.handleEntry.summary;
-
-                if (summaryChanged) {
-                  fork.handleEntry.summary = updatedSummary;
-                  updateHandleSnapshotOnly(fork.handleEntry);
-                  touchedHandles.push(fork.handleEntry);
-                  updatedSummaries.push(docId);
-                }
-                const bodyChanged =
-                  !res.change.empty && !isInternalRecordsOnlyChange(res.change);
-                const recordDelta = extractPublicRecordDelta(
-                  beforeRecords,
-                  getValueRecords(liveAfterValue)
-                );
-
-                if (
-                  summaryChanged ||
-                  bodyChanged ||
-                  recordDelta.kind !== 'unchanged'
-                ) {
-                  branchDeltaEntries.push(
-                    Object.freeze({
-                      bodyChanged,
-                      docId,
-                      kind: 'upsert' as const,
-                      recordDelta,
-                      summary: fork.handleEntry.summary ?? updatedSummary,
-                      summaryChanged,
-                    })
-                  );
-                }
-                if ((transportConn || cohortBridge) && !res.change.empty) {
-                  wireDocs.push({ change: res.change, docId });
-                }
-              }
-
-              // All dirty forks committed cleanly; now advance their branch bases.
-              for (const finalize of deferredBranchFinalizers) {
-                finalize();
-              }
-
-              for (const item of preparedCreates) {
-                const entry = ensureHandleEntry(item.docId);
-
-                entry.incarnation = mintDocIncarnation();
-                entry.baseSummaryMeta = item.baseSummaryMeta;
-                bindHydratedEditor(entry, item.liveEditor, {
-                  emitCommit: false,
-                  notify: false,
-                });
-                recordedCreated.push(
-                  Object.freeze({
-                    afterDoc: cloneJson(item.stagedValue),
-                    ...(item.baseSummaryMeta !== undefined
-                      ? { baseSummaryMeta: item.baseSummaryMeta }
-                      : {}),
-                    docId: item.docId,
-                    incarnation: entry.incarnation,
-                  })
-                );
-                touchedHandles.push(entry);
-                addedSummaries.push(item.docId);
-                if (entry.summary) {
-                  branchDeltaEntries.push(
-                    Object.freeze({
-                      bodyChanged: true,
-                      docId: item.docId,
-                      kind: 'upsert' as const,
-                      recordDelta: REPLACE_RECORD_DELTA,
-                      summary: entry.summary,
-                      summaryChanged: true,
-                    })
-                  );
-                }
-                if (transportConn) {
-                  wireCreates.push({
-                    docId: item.docId,
-                    initialValue: cloneJson(item.stagedValue),
-                    summary: item.baseSummaryMeta,
-                  });
-                }
-                item.rec.stopBranchSub();
-                destroyBranchEditor(item.rec.editor);
-              }
-              created.clear();
-
-              for (const docId of deletedIds) {
-                const entry = handles.get(docId);
-
-                if (entry) {
-                  const deletedBeforeDoc =
-                    entry.editor !== null
-                      ? cloneJson(
-                          (entry.editor as unknown as Editor).read.value()
-                        )
-                      : entry.evictedDocument
-                        ? cloneJson(entry.evictedDocument.document)
-                        : null;
-                  let beforeDocPromise:
-                    | Promise<EditorDocumentValue | null>
-                    | undefined;
-
-                  if (
-                    deletedBeforeDoc === null &&
-                    hasCohortListeners &&
-                    persistence &&
-                    transportConn === null
-                  ) {
-                    beforeDocPromise = new Promise<EditorDocumentValue | null>(
-                      (resolve) => {
-                        captureDeletes.set(docId, resolve);
-                      }
-                    );
-                  }
-
-                  recordedDeleted.push(
-                    Object.freeze({
-                      ...(entry.baseSummaryMeta !== undefined
-                        ? { baseSummaryMeta: entry.baseSummaryMeta }
-                        : {}),
-                      beforeDoc: deletedBeforeDoc,
-                      ...(beforeDocPromise !== undefined
-                        ? { beforeDocPromise }
-                        : {}),
-                      docId,
-                      incarnation: entry.incarnation,
-                    })
-                  );
-                  deleteWasReady.set(docId, entry.status === 'ready');
-                  if (entry.editor !== null) {
-                    entry.stopEditorSub?.();
-                    entry.stopEditorSub = null;
-                    const oldEditor = entry.editor;
-
-                    entry.editor = null;
-                    entry.summaryIndex = null;
-                    entry.generation += 1;
-                    lruOrder.delete(docId);
-                    if (transportConn) {
-                      sendWire({ docId, type: 'doc-close' });
-                    }
-                    try {
-                      (oldEditor as unknown as Editor).destroy();
-                    } catch {
-                      // Ignore teardown errors.
-                    }
-                  }
-                  entry.evictedDocument = undefined;
-                  entry.baseSummaryMeta = undefined;
-                  entry.lens = undefined;
-                  entry.confirmedDoc = undefined;
-                  entry.dirty = false;
-                  entry.summary = null;
-                  entry.status = 'unavailable';
-                  updateHandleSnapshotOnly(entry);
-                  touchedHandles.push(entry);
-                }
-                coveringShapes.delete(docId);
-                removedSummaries.push(docId);
-                branchDeltaEntries.push(
-                  Object.freeze({
-                    docId,
-                    kind: 'remove' as const,
-                    reason: 'deleted' as const,
-                  })
-                );
-              }
-              deleted.clear();
-              bumpBranchVersion();
-
-              // Publish graph, indexes, and revision BEFORE per-editor commit observers drain.
-              preparedDispatch = commitWorkspaceState({
-                added: addedSummaries,
-                author: mergeAuthor,
-                ...(captureDeletes.size > 0 ? { captureDeletes } : {}),
-                origin: mergeOrigin,
-                persistDocs: [...createdIds, ...modifiedIds],
-                removed: removedSummaries,
-                skipPersistence: transportConn !== null,
-                txid: mergeTxId,
-                updated: updatedSummaries,
-              });
-              preparedDelta = prepareWorkspaceDelta(branchDeltaEntries, {
-                author: mergeAuthor,
-                origin: mergeOrigin,
-                txid: mergeTxId,
-              });
-            } catch (commitError) {
-              // Roll back any live editors already mutated earlier in this cohort,
-              // restore their branch lineage tails, and cancel queued commit observers
-              // so zero speculative commits or deltas leak and staged work stays intact.
-              for (let i = appliedForks.length - 1; i >= 0; i -= 1) {
-                const applied = appliedForks[i];
-                const appliedOwner = getEditorRuntimeOwner(applied.liveEditor);
-
-                try {
-                  const rollbackIsSetValued = schemaSetValuedResolver(
-                    getCompiledEditorSchema(appliedOwner)
-                  );
-                  const rollbackChange = documentChangeBetween(
-                    applied.liveEditor.read.value(),
-                    applied.beforeDoc,
-                    { isSetValued: rollbackIsSetValued }
-                  );
-
-                  if (!rollbackChange.empty) {
-                    getEditorRuntime(applied.liveEditor).update(
-                      (tx) => {
-                        tx.changes.apply(rollbackChange);
-                      },
-                      {
-                        ignoreGuardRefusals: true,
-                        skipCorrections: true,
-                        tags: ['history-skip'],
-                      }
-                    );
-                  }
-                } catch {
-                  // Best-effort rollback on catastrophic failure.
-                }
-                const appliedStore = getOwnerStore(appliedOwner);
-
-                if (applied.prevBranchTail) {
-                  applied.prevBranchTail.next =
-                    applied.prevBranchTailNext ?? null;
-                }
-                appliedStore.branchTail = applied.prevBranchTail;
-                applied.entry.skipNextCommitCount =
-                  applied.prevSkipNextCommitCount;
-                applied.entry.summary = applied.prevSummary;
-                updateHandleSnapshotOnly(applied.entry);
-              }
-              cancelCohortObservers();
-              for (const item of preparedCreates) {
-                try {
-                  (item.liveEditor as unknown as Editor).destroy();
-                } catch {
-                  // Ignore teardown errors during rollback.
-                }
-              }
-              dispatched = true;
-              if (forkBlockedResult !== null) return;
-              throw commitError;
-            } finally {
-              committing = false;
-            }
-
-            // Dispatch optimistic revision BEFORE synchronous transport refusal so commit revisions stay monotonic.
-            dispatchOnce();
-
-            // Enqueue cohort submit BEFORE per-editor commit observers run so any observer edit queues after it.
-            if (
-              transportConn &&
-              (wireDocs.length > 0 ||
-                wireCreates.length > 0 ||
-                wireDeletes.length > 0)
-            ) {
-              enqueueSubmit({
-                creates: wireCreates,
-                deleteWasReady,
-                deletes: wireDeletes,
-                docs: wireDocs,
-                onRefused: (receipt) => {
-                  syncRefusal = receipt;
-                },
-              });
-              if (syncRefusal === null) {
-                enqueuePersistenceCohort(
-                  [
-                    ...addedSummaries,
-                    ...updatedSummaries,
-                    ...createdIds,
-                    ...modifiedIds,
-                  ],
-                  removedSummaries
-                );
-              }
-            } else if (cohortBridge) {
-              const cohortDocs: CrossTabCohortCommitDoc[] = [];
-              const wireDocsById = new Map(
-                wireDocs.map((item) => [item.docId, item] as const)
-              );
-              const touchedIds = new Set<DocId>([
-                ...addedSummaries,
-                ...updatedSummaries,
-                ...createdIds,
-                ...modifiedIds,
-              ]);
-
-              for (const docId of touchedIds) {
-                const entry = handles.get(docId);
-
-                if (!entry?.summary) continue;
-                const docVal =
-                  entry.editor !== null
-                    ? cloneJson(
-                        (entry.editor as unknown as Editor).read.value()
-                      )
-                    : entry.evictedDocument?.document
-                      ? cloneJson(entry.evictedDocument.document)
-                      : undefined;
-
-                if (!docVal) continue;
-                const wireDoc = wireDocsById.get(docId);
-
-                cohortDocs.push({
-                  ...(wireDoc ? { change: wireDoc.change.toJSON() } : {}),
-                  docId,
-                  document: docVal,
-                  isCreate: createdIds.includes(docId),
-                  summary: entry.summary,
-                });
-              }
-              cohortBridge.submitCommit({
-                deletes: removedSummaries,
-                docs: cohortDocs,
-              });
-            }
-          });
-        } finally {
-          dispatchOnce();
-        }
-
-        if (forkBlockedResult !== null) {
-          return forkBlockedResult;
-        }
-
-        if (syncRefusal !== null) {
-          const refused: Extract<
-            WorkspaceSubmitReceipt,
-            { status: 'refused' }
-          > = syncRefusal;
-
-          return Object.freeze({
-            ...(refused.docId !== undefined ? { docId: refused.docId } : {}),
-            message: refused.message,
-            reason: 'remote-refused',
-            status: 'blocked',
-          });
-        }
-
-        if (
-          cohortListeners.size > 0 &&
-          (recordedModified.length > 0 ||
-            recordedCreated.length > 0 ||
-            recordedDeleted.length > 0)
-        ) {
-          const recordedCohort: WorkspaceRecordedCohort = Object.freeze({
-            ...(mergeAuthor !== undefined ? { author: mergeAuthor } : {}),
-            created: Object.freeze(recordedCreated),
-            deleted: Object.freeze(recordedDeleted),
-            modified: Object.freeze(recordedModified),
-            ...(mergeOrigin !== undefined ? { origin: mergeOrigin } : {}),
-            ...(internalMerge?.replayToken !== undefined
-              ? { replayToken: internalMerge.replayToken }
-              : {}),
-            timestamp: Date.now(),
-            txid: mergeTxId,
-          });
-
-          for (const listener of [...cohortListeners]) {
-            listener(recordedCohort);
-          }
-        }
-
-        return Object.freeze({
-          created: createdIds,
-          deleted: deletedIds,
-          modified: modifiedIds,
-          status: 'merged',
-        });
-      },
-      open: async (idOrUrl, openOpts) => {
-        assertBranchOpen();
-        const id = resolveDocIdInput(idOrUrl);
-        const createdRec = created.get(id);
-
-        if (createdRec) return createdRec.stagedDoc;
-
-        await openSingleDoc(id, { signal: openOpts?.signal });
-        assertBranchOpen();
-        const entry = ensureHandleEntry(id);
-
-        return forkReadyHandle(entry);
-      },
-      readIndex: ((handle: object, key?: string | number) => {
-        assertBranchOpen();
-        const stagedGraph = buildStagedGraph();
-        const ephemeral = createEphemeralWorkspaceIndexReader(stagedGraph);
-
-        return (ephemeral as (h: object, k?: string | number) => unknown)(
-          handle,
-          key
-        );
-      }) as WorkspaceBranch<TEditor>['readIndex'],
-      rebase: (rebaseOpts) => {
-        assertClosedWorkspaceOptions(
-          rebaseOpts,
-          REBASE_ALLOWED_KEYS,
-          'WorkspaceBranch.rebase'
-        );
-        if (branchClosed) {
-          return Object.freeze({
-            message: 'WorkspaceBranch has been destroyed.',
-            reason: 'branch-closed',
-            status: 'blocked',
-          });
-        }
-
-        const strategy = rebaseOpts?.strategy ?? 'abort';
-        const conflicts: WorkspaceBranchConflict[] = [];
-        const toRebase: ForkRecord[] = [];
-
-        // Phase 1: dry-run rebase every forked doc first so conflicts never half-rebase.
-        for (const [docId, fork] of forks) {
-          if (deleted.has(docId)) continue;
-          const dryRes = fork.branch.rebase({
-            dryRun: true,
-            resolutions: rebaseOpts?.resolutions?.[docId],
-            strategy,
-          });
-
-          if (dryRes.status === 'conflict') {
-            conflicts.push(
-              Object.freeze({
-                conflicts: dryRes.conflicts,
-                docId,
-                kind: 'doc-conflict',
-              })
-            );
-          } else if (dryRes.status === 'blocked') {
-            return Object.freeze({
-              docId,
-              message: dryRes.message,
-              reason: dryRes.reason,
-              status: 'blocked',
-            });
-          } else if (dryRes.status === 'rebased') {
-            toRebase.push(fork);
-          }
-        }
-
-        if (conflicts.length > 0) {
-          return Object.freeze({
-            conflicts: Object.freeze(conflicts) as readonly [
-              WorkspaceBranchConflict,
-              ...WorkspaceBranchConflict[],
-            ],
-            status: 'conflict',
-          });
-        }
-
-        if (toRebase.length === 0) {
-          return Object.freeze({
-            rebased: Object.freeze([]),
-            status: 'unchanged',
-          });
-        }
-
-        const rebasedIds = Object.freeze(
-          toRebase.map((fork) => fork.handleEntry.id)
-        );
-
-        if (rebaseOpts?.dryRun) {
-          return Object.freeze({
-            rebased: rebasedIds,
-            status: 'rebased',
-          });
-        }
-
-        for (const fork of toRebase) {
-          const docId = fork.handleEntry.id;
-
-          fork.branch.rebase({
-            resolutions: rebaseOpts?.resolutions?.[docId],
-            strategy,
-          });
-        }
-        bumpBranchVersion();
-
-        return Object.freeze({
-          rebased: rebasedIds,
-          status: 'rebased',
-        });
-      },
-      restore: (checkpoint) => {
-        assertBranchOpen();
-        const payload = checkpoints.get(checkpoint);
-
-        if (!payload) {
-          throw new WorkspaceError(
-            'branch-closed',
-            'Invalid or foreign WorkspaceBranchCheckpoint.'
-          );
-        }
-
-        deleted.clear();
-        for (const [docId, baseRev] of payload.deletedEntries) {
-          deleted.set(docId, baseRev);
-        }
-
-        for (const [docId, fork] of [...forks.entries()]) {
-          const saved = payload.forkCheckpoints.get(docId);
-
-          if (!saved || saved.record !== fork) {
-            forks.delete(docId);
-            stashedForks.add(fork);
-          }
-        }
-        for (const [docId, saved] of payload.forkCheckpoints) {
-          stashedForks.delete(saved.record);
-          saved.record.branch.restore(saved.checkpoint);
-          forks.set(docId, saved.record);
-        }
-
-        for (const [docId, rec] of [...created.entries()]) {
-          const saved = payload.createdSnapshots.get(docId);
-
-          if (!saved || saved.record !== rec) {
-            created.delete(docId);
-            stashedCreated.add(rec);
-          }
-        }
-        for (const [docId, saved] of payload.createdSnapshots) {
-          stashedCreated.delete(saved.record);
-          saved.record.editor.restore(saved.checkpoint);
-          created.set(docId, saved.record);
-        }
-        bumpBranchVersion();
-      },
-    });
-
-    return branchApi;
-  };
+  const createWorkspaceBranch = createWorkspaceBranchFactory({
+    assertAlive,
+    bindHydratedEditor,
+    cohortDocIdListeners,
+    cohortListeners,
+    commitWorkspaceState,
+    computeSummaryFromEditor,
+    coveringShapes,
+    dispatchWorkspaceCommit,
+    dispatchWorkspaceDelta,
+    enqueuePersistenceCohort,
+    enqueueSubmit,
+    ensureHandleEntry,
+    flushHandleNotifications,
+    getActiveInternalMerge: () => activeInternalMerge,
+    getCohortBridge: () => cohortBridge,
+    getTransportConn: () => transportConn,
+    getWorkspaceRevision: () => workspaceRevision,
+    graph,
+    handles,
+    isCommitting: () => committing,
+    isTrackedByUndoManager,
+    lruOrder,
+    mintCohortTxId,
+    mintDocId,
+    mintDocIncarnation,
+    openSingleDoc,
+    options,
+    persistence,
+    prepareWorkspaceDelta,
+    projection,
+    sendWire,
+    setCommitting: (value) => {
+      committing = value;
+    },
+    updateHandleSnapshotOnly,
+  });
 
   const graphReader = graph.asReader();
 
@@ -6263,7 +4466,7 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
 
   const frozenWorkspace = Object.freeze(workspaceObj);
 
-  workspaceBridgePortRegistry.set(frozenWorkspace, {
+  const bridgePort: WorkspaceInternalBridgePort = Object.freeze({
     deleteDocument: (id, syncTransport) => {
       if (syncTransport) {
         return workspaceObj.delete(id);
@@ -6361,7 +4564,8 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     },
   });
 
-  registerWorkspaceUndoHost(frozenWorkspace, {
+  registerWorkspaceHost(frozenWorkspace, {
+    bridge: bridgePort,
     createDetachedEditor: (docId, initialValue) =>
       options.createEditor({
         docId,
@@ -6379,6 +4583,20 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
       );
     },
     isAlive: () => !destroyed,
+    listHydrated: () => {
+      const hydrated: Array<Readonly<{ docId: DocId; editor: Editor }>> = [];
+
+      for (const entry of handles.values()) {
+        if (entry.status === 'ready' && entry.editor !== null) {
+          hydrated.push({
+            docId: entry.id,
+            editor: entry.editor as unknown as Editor,
+          });
+        }
+      }
+
+      return hydrated;
+    },
     mergeWithInternalOptions: (branch, mergeOptions, internalOptions) => {
       const prev = activeInternalMerge;
 
@@ -6396,37 +4614,19 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
         undoTrackers.delete(predicate);
       };
     },
+    subscribeCohortDocIds: (listener) => {
+      cohortDocIdListeners.add(listener);
+
+      return () => {
+        cohortDocIdListeners.delete(listener);
+      };
+    },
     subscribeCohorts: (listener) => {
       cohortListeners.add(listener);
 
       return () => {
         cohortListeners.delete(listener);
       };
-    },
-    subscribeDestroy: (listener) => {
-      destroyListeners.add(listener);
-
-      return () => {
-        destroyListeners.delete(listener);
-      };
-    },
-  });
-
-  registerWorkspaceDiagnosticsHost(frozenWorkspace, {
-    grantGeneration: () => latestGrantGeneration,
-    listHydrated: () => {
-      const hydrated: Array<Readonly<{ docId: DocId; editor: Editor }>> = [];
-
-      for (const entry of handles.values()) {
-        if (entry.status === 'ready' && entry.editor !== null) {
-          hydrated.push({
-            docId: entry.id,
-            editor: entry.editor as unknown as Editor,
-          });
-        }
-      }
-
-      return hydrated;
     },
     subscribeDestroy: (listener) => {
       destroyListeners.add(listener);
@@ -6444,243 +4644,26 @@ const createWorkspaceInternal = <TEditor extends EditorRuntimeCarrier = Editor>(
     },
   });
 
-  const estimateDocJsonBytes = (value: unknown): number => {
-    try {
-      return Math.max(256, JSON.stringify(value).length * 2);
-    } catch {
-      return 1024;
-    }
-  };
-
-  const EDITOR_RUNTIME_OVERHEAD_BYTES = 16_384;
-  const childTelemetryDisposers = new WeakMap<object, () => void>();
-  const childGovernorDisposers = new WeakMap<object, () => void>();
-
-  const syncChildAttachmentsForEditor = (
-    editorObj: Editor,
-    sink: InternalTelemetrySink | null,
-    governor: MemoryPressureGovernor | null
-  ): void => {
-    childTelemetryDisposers.get(editorObj)?.();
-    childTelemetryDisposers.delete(editorObj);
-    if (sink) {
-      childTelemetryDisposers.set(editorObj, attachTelemetry(editorObj, sink));
-    }
-
-    childGovernorDisposers.get(editorObj)?.();
-    childGovernorDisposers.delete(editorObj);
-    if (governor) {
-      childGovernorDisposers.set(
-        editorObj,
-        attachMemoryGovernor(editorObj, governor)
-      );
-    }
-  };
-
-  handleLifecycleListeners.add((event) => {
-    const editorObj = event.editor;
-
-    if (event.kind === 'hydrated') {
-      const wsGovernor = getAttachedMemoryGovernor(frozenWorkspace);
-
-      syncChildAttachmentsForEditor(
-        editorObj,
-        getAttachedTelemetrySink(frozenWorkspace),
-        wsGovernor
-      );
-      wsGovernor?.markDirty();
-    } else if (event.kind === 'beforeEvict') {
-      clearEditorByteTracking(editorObj);
-      childTelemetryDisposers.get(editorObj)?.();
-      childTelemetryDisposers.delete(editorObj);
-      childGovernorDisposers.get(editorObj)?.();
-      childGovernorDisposers.delete(editorObj);
-    }
-  });
-
-  registerTelemetryHost(frozenWorkspace, {
-    onSinkChange: (sink) => {
-      for (const entry of handles.values()) {
-        if (entry.status === 'ready' && entry.editor !== null) {
-          const editorObj = entry.editor as unknown as Editor;
-
-          childTelemetryDisposers.get(editorObj)?.();
-          childTelemetryDisposers.delete(editorObj);
-          if (sink) {
-            childTelemetryDisposers.set(
-              editorObj,
-              attachTelemetry(editorObj, sink)
-            );
-          }
-        }
-      }
-    },
-  });
-
-  let workspacePoolSeq = 0;
-
-  const getEditorJsonBytes = (editorObj: Editor): number => {
-    const cached = cachedEditorJsonBytes.get(editorObj);
-
-    if (cached !== undefined) return cached;
-    const bytes = estimateDocJsonBytes(editorObj.read.persisted());
-
-    cachedEditorJsonBytes.set(editorObj, bytes);
-    if (!editorByteCommitUnsubs.has(editorObj)) {
-      editorByteCommitUnsubs.set(
-        editorObj,
-        editorObj.subscribeCommit(() => {
-          cachedEditorJsonBytes.delete(editorObj);
-          getAttachedMemoryGovernor(frozenWorkspace)?.markDirty();
-        })
-      );
-    }
-
-    return bytes;
-  };
-
-  const getEvictedDocBytes = (evictedDoc: object): number => {
-    const cached = cachedEvictedDocBytes.get(evictedDoc);
-
-    if (cached !== undefined) return cached;
-    const bytes = estimateDocJsonBytes(evictedDoc);
-
-    cachedEvictedDocBytes.set(evictedDoc, bytes);
-
-    return bytes;
-  };
-
-  registerMemoryGovernorHost(frozenWorkspace, {
-    attach: (governor) => {
-      workspacePoolSeq += 1;
-      const poolId = `workspace:${workspacePoolSeq}`;
-
-      for (const entry of handles.values()) {
-        if (entry.status === 'ready' && entry.editor !== null) {
-          const editorObj = entry.editor as unknown as Editor;
-
-          childGovernorDisposers.get(editorObj)?.();
-          childGovernorDisposers.set(
-            editorObj,
-            attachMemoryGovernor(editorObj, governor)
-          );
-        }
-      }
-      for (const set of activeSkeletonViews.values()) {
-        for (const view of set) {
-          attachSkeletonGovernor(view, governor);
-        }
-      }
-
-      const measureWorkspaceBytes = (): Readonly<{
-        pinned: number;
-        used: number;
-      }> => {
-        let used = 0;
-        let pinned = 0;
-
-        for (const entry of handles.values()) {
-          if (entry.status === 'ready' && entry.editor !== null) {
-            const docJsonBytes = getEditorJsonBytes(
-              entry.editor as unknown as Editor
-            );
-            const totalDocBytes = EDITOR_RUNTIME_OVERHEAD_BYTES + docJsonBytes;
-            const evictable =
-              entry.retainCount === 0 &&
-              !entry.dirty &&
-              !committing &&
-              !hasPendingSubmitFor(entry.id);
-            const retainsJsonOnEvict =
-              !transportConn &&
-              (!persistence || entry.dirty || cohortListeners.size > 0);
-
-            used += totalDocBytes;
-            if (!evictable) {
-              pinned += totalDocBytes;
-            } else if (retainsJsonOnEvict) {
-              pinned += docJsonBytes;
-            }
-          } else if (entry.evictedDocument) {
-            const retainedBytes = getEvictedDocBytes(entry.evictedDocument);
-
-            used += retainedBytes;
-            pinned += retainedBytes;
-          }
-        }
-
-        return { pinned, used };
-      };
-
-      const unregisterPool = governor.registerPool({
-        evictBytes: (targetBytes) => {
-          if (targetBytes <= 0 || committing || destroyed) return 0;
-          let freed = 0;
-
-          for (const candidateId of [...lruOrder]) {
-            if (freed >= targetBytes) break;
-            const candidate = handles.get(candidateId);
-
-            if (
-              !candidate ||
-              candidate.status !== 'ready' ||
-              !candidate.editor
-            ) {
-              continue;
-            }
-            if (
-              candidate.retainCount > 0 ||
-              candidate.dirty ||
-              hasPendingSubmitFor(candidate.id)
-            ) {
-              continue;
-            }
-            const docJsonBytes = getEditorJsonBytes(
-              candidate.editor as unknown as Editor
-            );
-            const retainsJsonOnEvict =
-              !transportConn &&
-              (!persistence || candidate.dirty || cohortListeners.size > 0);
-
-            if (evictHandleInternal(candidate, false)) {
-              freed += retainsJsonOnEvict
-                ? EDITOR_RUNTIME_OVERHEAD_BYTES
-                : EDITOR_RUNTIME_OVERHEAD_BYTES + docJsonBytes;
-            }
-          }
-
-          return freed;
-        },
-        id: poolId,
-        pinnedBytes: () => measureWorkspaceBytes().pinned,
-        tier: 2,
-        usedBytes: () => measureWorkspaceBytes().used,
-      });
-
-      const detachAll = () => {
-        unregisterPool();
-        for (const entry of handles.values()) {
-          if (entry.editor !== null) {
-            const editorObj = entry.editor as unknown as Editor;
-
-            clearEditorByteTracking(editorObj);
-            childGovernorDisposers.get(editorObj)?.();
-            childGovernorDisposers.delete(editorObj);
-          }
-        }
-        for (const set of activeSkeletonViews.values()) {
-          for (const view of set) {
-            detachSkeletonGovernor(view);
-          }
-        }
-      };
-
-      destroyListeners.add(detachAll);
-
-      return () => {
-        destroyListeners.delete(detachAll);
-        detachAll();
-      };
-    },
+  attachWorkspaceTelemetryAndGovernor({
+    activeSkeletonViews,
+    attachSkeletonGovernor,
+    cachedEditorJsonBytes,
+    cachedEvictedDocBytes,
+    clearEditorByteTracking,
+    cohortListeners,
+    destroyListeners,
+    detachSkeletonGovernor,
+    editorByteCommitUnsubs,
+    evictHandleInternal,
+    frozenWorkspace,
+    handleLifecycleListeners,
+    handles,
+    hasPendingSubmitFor,
+    hasTransport: transportConn !== null,
+    isCommitting: () => committing,
+    isDestroyed: () => destroyed,
+    lruOrder,
+    persistence,
   });
 
   return frozenWorkspace;

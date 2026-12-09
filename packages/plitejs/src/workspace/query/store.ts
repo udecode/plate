@@ -1,4 +1,4 @@
-import type { JsonEditorValue, JsonNode } from '../../core/change/tokens';
+import type { JsonEditorValue } from '../../core/change/tokens';
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import {
   DEFAULT_SENSITIVITY_LATTICE,
@@ -12,25 +12,8 @@ import {
 } from '../../core/sensitivity-document';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type { EditorJsonValue } from '../../interfaces/json';
-import {
-  buildIndexedDocumentBlocks,
-  DEFAULT_BLOCK_BATCH_MAX_BYTES,
-  DEFAULT_SKELETON_PAGE_LIMIT,
-  type DocumentBlockBatch,
-  type DocumentBlockQuery,
-  type DocumentSkeleton,
-  type DocumentSkeletonBlock,
-  type HydratedDocumentBlock,
-  MAX_SKELETON_PAGE_LIMIT,
-} from '../../sync/wire/skeleton';
-import { WorkspaceError } from '../errors';
-import type {
-  DocId,
-  DocSummary,
-  Workspace,
-  WorkspaceDelta,
-  WorkspaceDocDelta,
-} from '../types';
+import { buildIndexedDocumentBlocks } from '../../sync/wire/skeleton';
+import type { DocId, DocSummary, Workspace } from '../types';
 import { WorkspaceQueryError } from './errors';
 import {
   canonicalizeJsonText,
@@ -41,19 +24,7 @@ import {
   isPublicQueryRecordSet,
   serializeSummaryJson,
 } from './extract';
-import {
-  buildScopeTokensForSummary,
-  compileShapeFilterToFtsScope,
-  segmentFtsText,
-  stripSyntheticCjkBreaks,
-} from './fts-text';
-import {
-  type AuthorizedLexicalRow,
-  computeAuthorizedBm25Scores,
-  fuseReciprocalRank,
-  MAX_HYBRID_CANDIDATES,
-  validateHybridSearchSpec,
-} from './hybrid';
+import { buildScopeTokensForSummary, segmentFtsText } from './fts-text';
 import { createLiveViewHost, type LiveViewHost } from './ivm/host';
 import {
   assertSupportedSqliteVersion,
@@ -67,20 +38,17 @@ import {
 import {
   buildKeysetCursorPredicate,
   buildOrderBySql,
-  buildSearchSortPlan,
   buildSortTerms,
   compileRecordFilterToSql,
   compileShapeFilterToSql,
-  compileStoreFts5Query,
   computeQueryFingerprint,
-  createSnippetSentinels,
   decodeQueryCursor,
   encodeQueryCursor,
-  normalizeFtsSearchFields,
-  parseSnippetSegments,
 } from './sql-compiler';
 import { compileAggregateRecordsQuery } from './store-aggregate';
+import { createStoreBlockMethods } from './store-blocks';
 import { compileHierarchyQuery, decodeHierarchyRows } from './store-hierarchy';
+import { createStoreSearchMethods } from './store-search';
 import type {
   BodyTextExtractor,
   CreateWorkspaceQueryStoreOptions,
@@ -88,13 +56,6 @@ import type {
   DocHierarchySpec,
   DocQueryPage,
   DocQuerySpec,
-  DocSearchField,
-  DocSearchHit,
-  DocSearchPage,
-  DocSearchSpec,
-  HybridDocSearchHit,
-  HybridDocSearchPage,
-  HybridDocSearchSpec,
   InferLiveQueryData,
   LiveQuerySpec,
   QueryRecordRow,
@@ -105,7 +66,6 @@ import type {
   SqliteRow,
   SqliteStatement,
   SqliteValue,
-  VectorSearchHit,
   WorkspaceLiveQuery,
   WorkspaceQueryAttachOptions,
   WorkspaceQueryCacheState,
@@ -115,12 +75,15 @@ import type {
   WorkspaceQueryStore,
   WorkspaceQueryStoreStatus,
 } from './types';
-
-const isBenignColdReadError = (error: unknown): boolean =>
-  error instanceof WorkspaceError &&
-  (error.code === 'destroyed' ||
-    error.code === 'doc-not-found' ||
-    error.code === 'doc-unavailable');
+import {
+  awaitWithAbort,
+  buildWorkspaceReconcileBatch,
+  isBenignColdReadError,
+  readSyncWorkspaceDoc,
+  registerStoreReconcileMetaReader,
+  type StagedDeltaPacket,
+  stageWorkspaceDelta,
+} from './workspace-delta-staging';
 
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 1000;
@@ -143,36 +106,6 @@ const checkAborted = (signal: AbortSignal | undefined): void => {
   if (signal?.aborted) {
     throw new WorkspaceQueryError('aborted', 'Workspace query aborted.');
   }
-};
-
-const awaitWithAbort = <T>(
-  promise: Promise<T>,
-  signal: AbortSignal | undefined
-): Promise<T> => {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    return Promise.reject(
-      new WorkspaceQueryError('aborted', 'Workspace query aborted.')
-    );
-  }
-
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => {
-      reject(new WorkspaceQueryError('aborted', 'Workspace query aborted.'));
-    };
-
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    );
-  });
 };
 
 const normalizeRecordValueText = (value: EditorJsonValue | string): string => {
@@ -242,127 +175,6 @@ const appendChunkedInserts = (
 const isWorkspaceSource = <TEditor extends EditorRuntimeCarrier>(
   source: Workspace<TEditor> | readonly WorkspaceQueryIngestDoc[]
 ): source is Workspace<TEditor> => !Array.isArray(source);
-
-const readSyncWorkspaceDoc = <TEditor extends EditorRuntimeCarrier>(
-  workspace: Workspace<TEditor>,
-  docId: DocId,
-  bodyTextExtractor: BodyTextExtractor,
-  includeDocument = false
-): Readonly<{
-  bodyText: string;
-  document?: EditorDocumentValue;
-  records: Readonly<Record<string, Readonly<Record<string, string>>>>;
-}> | null => {
-  const handle = workspace.doc(docId);
-  const editor = handle.editor();
-
-  if (editor === null) return null;
-  const value = (editor as unknown as Editor).read.value();
-
-  return {
-    bodyText: bodyTextExtractor(value, docId),
-    ...(includeDocument ? { document: value } : {}),
-    records: extractPublicDocumentRecords(value),
-  };
-};
-
-type StagedDeltaEntry =
-  | Readonly<{ kind: 'clear' }>
-  | Readonly<{ docId: DocId; kind: 'remove' }>
-  | Readonly<{ kind: 'invalidate-content'; summary: DocSummary }>
-  | Readonly<{
-      bodyChanged: boolean;
-      bodyText?: string;
-      docId: DocId;
-      document?: EditorDocumentValue;
-      kind: 'upsert';
-      needsColdRead: boolean;
-      recordDelta: Extract<
-        WorkspaceDocDelta,
-        { kind: 'upsert' }
-      >['recordDelta'];
-      recordsSync?: Readonly<Record<string, Readonly<Record<string, string>>>>;
-      summary: DocSummary;
-    }>;
-
-type StagedDeltaPacket = Readonly<{
-  deltaSeq: number;
-  entries: readonly StagedDeltaEntry[];
-  extractionError?: unknown;
-  grantGeneration: number;
-}>;
-
-const stageWorkspaceDelta = (
-  workspace: Workspace<EditorRuntimeCarrier>,
-  delta: WorkspaceDelta,
-  bodyTextExtractor: BodyTextExtractor,
-  storeBlocks = false
-): StagedDeltaPacket => {
-  const entries: StagedDeltaEntry[] = [];
-
-  try {
-    for (const entry of delta.entries) {
-      if (entry.kind === 'clear') {
-        entries.push({ kind: 'clear' });
-        continue;
-      }
-      if (entry.kind === 'remove') {
-        entries.push({ docId: entry.docId, kind: 'remove' });
-        continue;
-      }
-      if (entry.kind === 'invalidate-content') {
-        entries.push({ kind: 'invalidate-content', summary: entry.summary });
-        continue;
-      }
-
-      const editor = workspace.doc(entry.docId).editor();
-
-      if (editor !== null) {
-        const value = (editor as unknown as Editor).read.value();
-
-        entries.push({
-          bodyChanged: entry.bodyChanged,
-          bodyText: entry.bodyChanged
-            ? bodyTextExtractor(value, entry.docId)
-            : undefined,
-          docId: entry.docId,
-          ...(storeBlocks && entry.bodyChanged ? { document: value } : {}),
-          kind: 'upsert',
-          needsColdRead: false,
-          recordDelta: entry.recordDelta,
-          recordsSync:
-            entry.recordDelta.kind === 'replace'
-              ? extractPublicDocumentRecords(value)
-              : undefined,
-          summary: entry.summary,
-        });
-      } else {
-        entries.push({
-          bodyChanged: entry.bodyChanged,
-          docId: entry.docId,
-          kind: 'upsert',
-          needsColdRead:
-            entry.bodyChanged || entry.recordDelta.kind === 'replace',
-          recordDelta: entry.recordDelta,
-          summary: entry.summary,
-        });
-      }
-    }
-
-    return {
-      deltaSeq: delta.deltaSeq,
-      entries,
-      grantGeneration: delta.grantGeneration,
-    };
-  } catch (error) {
-    return {
-      deltaSeq: delta.deltaSeq,
-      entries: [],
-      extractionError: error,
-      grantGeneration: delta.grantGeneration,
-    };
-  }
-};
 
 /**
  * Creates a strictly disposable, runtime-neutral SQLite query store for workspaces
@@ -1886,8 +1698,41 @@ export const createWorkspaceQueryStore = async (
     },
     sensitivityDefaults: {
       clearance: storeDefaultClearance,
+      labelProperty: sensitivityLabelProperty,
       lattice: defaultSensitivityLattice,
     },
+    withReadGuard,
+  });
+
+  const blockMethods = createStoreBlockMethods({
+    appendChunkedInserts,
+    assertOpen,
+    config,
+    docRevocationFence,
+    enqueueWrite,
+    executeStatements,
+    isClosedOrRebuilding: () => closed || cacheState === 'rebuilding',
+    maxBatchParams: MAX_BATCH_PARAMS,
+    p,
+    runDriverQuery,
+    withReadGuard,
+  });
+
+  const searchMethods = createStoreSearchMethods({
+    assertOpen,
+    awaitWriteBarrier,
+    buildSensitivitySqlPredicate,
+    checkAborted,
+    clampLimit,
+    config,
+    ftsFilterFieldSet,
+    getClearEpoch: () => clearEpoch,
+    hasScopeTokens,
+    invalidatedContentDocs,
+    p,
+    resolveEffectiveClearances,
+    runDriverQuery,
+    vectorIndex,
     withReadGuard,
   });
 
@@ -2043,93 +1888,20 @@ export const createWorkspaceQueryStore = async (
               }
             }
 
-            const currentIds = new Set<DocId>();
-            const upserts: WorkspaceQueryIngestDoc[] = [];
-            const invalidateContent: DocSummary[] = [];
-
-            for (const summary of initialSummaries) {
-              currentIds.add(summary.id);
-              const summaryJson = serializeSummaryJson(summary);
-              const existing = existingById.get(summary.id);
-              const hydrated = initialHydrated.get(summary.id);
-
-              if (hydrated !== undefined) {
-                const nextHash = computeDocContentHash(
-                  summaryJson,
-                  hydrated.bodyText,
-                  computeRecordsFingerprint(hydrated.records)
-                );
-
-                if (
-                  existing === undefined ||
-                  existing.summaryJson !== summaryJson ||
-                  existing.contentHash !== nextHash
-                ) {
-                  upserts.push({
-                    bodyText: hydrated.bodyText,
-                    ...(hydrated.document !== undefined
-                      ? { document: hydrated.document }
-                      : {}),
-                    recordSync: { kind: 'replace', records: hydrated.records },
-                    summary,
-                  });
-                }
-                continue;
-              }
-
-              let coldDoc: EditorDocumentValue | null = null;
-
-              try {
-                coldDoc = await untypedWorkspace.readDocument(summary.id);
-              } catch (error) {
-                if (!isBenignColdReadError(error)) {
-                  throw error;
-                }
-                coldDoc = null;
-              }
-              if (coldDoc !== null) {
-                const bodyText = bodyTextExtractor(coldDoc, summary.id);
-                const records = extractPublicDocumentRecords(coldDoc);
-                const nextHash = computeDocContentHash(
-                  summaryJson,
-                  bodyText,
-                  computeRecordsFingerprint(records)
-                );
-
-                if (
-                  existing === undefined ||
-                  existing.summaryJson !== summaryJson ||
-                  existing.contentHash !== nextHash
-                ) {
-                  upserts.push({
-                    bodyText,
-                    ...(config.storeBlocks ? { document: coldDoc } : {}),
-                    recordSync: { kind: 'replace', records },
-                    summary,
-                  });
-                }
-              } else if (existing?.hasContent) {
-                invalidateContent.push(summary);
-              } else if (
-                existing === undefined ||
-                existing.summaryJson !== summaryJson
-              ) {
-                upserts.push({ summary });
-              }
-            }
-
-            const removes: DocId[] = [];
-
-            for (const docId of existingById.keys()) {
-              if (!currentIds.has(docId)) {
-                removes.push(docId);
-              }
-            }
+            const { invalidateContent, removes, upserts } =
+              await buildWorkspaceReconcileBatch({
+                bodyTextExtractor,
+                existingById,
+                initialHydrated,
+                initialSummaries,
+                storeBlocks: config.storeBlocks,
+                workspace: untypedWorkspace,
+              });
 
             if (
-              removes.length > 0 ||
-              invalidateContent.length > 0 ||
-              upserts.length > 0
+              (removes?.length ?? 0) > 0 ||
+              (invalidateContent?.length ?? 0) > 0 ||
+              (upserts?.length ?? 0) > 0
             ) {
               await applyIngestInternal({
                 invalidateContent,
@@ -2176,631 +1948,8 @@ export const createWorkspaceQueryStore = async (
       await awaitWriteBarrier();
     },
 
-    getDocumentSkeleton: async (
-      docId: DocId,
-      skeletonOptions?: Readonly<{
-        expectedRevision?: string;
-        layoutKey?: string;
-        limit?: number;
-        signal?: AbortSignal;
-        start?: number;
-      }>
-    ): Promise<DocumentSkeleton | null> => {
-      assertOpen();
-      if (!config.storeBlocks) return null;
-
-      return withReadGuard(skeletonOptions?.signal, async () => {
-        const fenceBefore = docRevocationFence(docId);
-        const [skelRow] = await runDriverQuery<{
-          block_count: SqliteValue;
-          schema: SqliteValue;
-          view_revision: SqliteValue;
-        }>(
-          `SELECT view_revision, block_count, schema FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
-          [docId]
-        );
-
-        if (!skelRow) return null;
-        const blockCount = Number(skelRow.block_count ?? 0);
-        const viewRevision = String(skelRow.view_revision ?? '');
-        const schema =
-          typeof skelRow.schema === 'string' ? skelRow.schema : undefined;
-        const start =
-          skeletonOptions?.start !== undefined &&
-          Number.isSafeInteger(skeletonOptions.start) &&
-          skeletonOptions.start >= 0
-            ? Math.min(skeletonOptions.start, blockCount)
-            : 0;
-        const limit =
-          skeletonOptions?.limit !== undefined &&
-          Number.isSafeInteger(skeletonOptions.limit) &&
-          skeletonOptions.limit > 0
-            ? Math.min(skeletonOptions.limit, MAX_SKELETON_PAGE_LIMIT)
-            : DEFAULT_SKELETON_PAGE_LIMIT;
-        const layoutKey = skeletonOptions?.layoutKey;
-
-        const blockRows =
-          layoutKey !== undefined
-            ? await runDriverQuery<{
-                block_hash: SqliteValue;
-                block_id: SqliteValue;
-                block_index: SqliteValue;
-                block_type: SqliteValue;
-                byte_length: SqliteValue;
-                height_hint: SqliteValue;
-              }>(
-                `SELECT b.block_index, b.block_id, b.block_type, b.block_hash, b.byte_length, h.height_hint FROM "${p}doc_blocks" b LEFT JOIN "${p}doc_block_heights" h ON h.doc_id = b.doc_id AND h.layout_key = ? AND h.block_id = b.block_id AND h.block_hash = b.block_hash WHERE b.doc_id = ? AND b.block_index >= ? ORDER BY b.block_index ASC LIMIT ?`,
-                [layoutKey, docId, start, limit]
-              )
-            : await runDriverQuery<{
-                block_hash: SqliteValue;
-                block_id: SqliteValue;
-                block_index: SqliteValue;
-                block_type: SqliteValue;
-                byte_length: SqliteValue;
-                height_hint?: SqliteValue;
-              }>(
-                `SELECT block_index, block_id, block_type, block_hash, byte_length FROM "${p}doc_blocks" WHERE doc_id = ? AND block_index >= ? ORDER BY block_index ASC LIMIT ?`,
-                [docId, start, limit]
-              );
-
-        const fenceAfter = docRevocationFence(docId);
-
-        if (
-          fenceAfter.clear !== fenceBefore.clear ||
-          fenceAfter.doc !== fenceBefore.doc
-        ) {
-          return null;
-        }
-
-        const blocks: DocumentSkeletonBlock[] = blockRows.map((row) => {
-          const hint =
-            typeof row.height_hint === 'number' &&
-            Number.isFinite(row.height_hint) &&
-            row.height_hint > 0
-              ? row.height_hint
-              : undefined;
-
-          return Object.freeze({
-            byteLength: Number(row.byte_length ?? 0),
-            hash: String(row.block_hash ?? ''),
-            ...(hint === undefined ? {} : { heightHint: hint }),
-            id: String(row.block_id ?? ''),
-            type: String(row.block_type ?? 'paragraph'),
-          });
-        });
-        const nextStart =
-          start + blocks.length < blockCount
-            ? start + blocks.length
-            : undefined;
-
-        return Object.freeze({
-          blockCount,
-          blocks: Object.freeze(blocks),
-          ...(nextStart === undefined ? {} : { nextStart }),
-          ...(schema === undefined ? {} : { schema }),
-          start,
-          viewRevision,
-        });
-      });
-    },
-
-    hybridSearchDocs: async (
-      spec: HybridDocSearchSpec
-    ): Promise<HybridDocSearchPage> => {
-      assertOpen();
-      const validated = validateHybridSearchSpec(spec, {
-        fts: config.fts,
-        vectorIndex,
-      });
-
-      const { clearances: hybridClearances, lattice: hybridLattice } =
-        resolveEffectiveClearances(spec.clearance, spec.sensitivityLattice);
-      const emptySegments = Object.freeze([]);
-      const compiledWhere =
-        spec.where !== undefined
-          ? compileShapeFilterToSql(spec.where, {
-              alias: 'd',
-              generatedColumns: config.generatedColumns,
-              tablePrefix: p,
-            })
-          : null;
-
-      type ValidatedVectorRow = Readonly<{
-        docId: DocId;
-        score: number;
-        summary: DocSummary;
-      }>;
-
-      const validateVectorHitsInGuard = async (
-        rawHits: readonly VectorSearchHit[]
-      ): Promise<readonly ValidatedVectorRow[]> => {
-        if (rawHits.length === 0) return [];
-
-        const deduped: VectorSearchHit[] = [];
-        const seen = new Set<DocId>();
-
-        for (const hit of rawHits) {
-          if (
-            !hit ||
-            typeof hit.docId !== 'string' ||
-            typeof hit.score !== 'number' ||
-            !Number.isFinite(hit.score) ||
-            seen.has(hit.docId) ||
-            invalidatedContentDocs.has(hit.docId)
-          ) {
-            continue;
-          }
-          seen.add(hit.docId);
-          deduped.push(hit);
-        }
-
-        if (deduped.length === 0) return [];
-
-        const docIdsJson = JSON.stringify(deduped.map((h) => h.docId));
-        const whereParts = ['d.doc_id IN (SELECT value FROM json_each(?))'];
-        const whereParams: SqliteValue[] = [docIdsJson];
-
-        if (compiledWhere) {
-          whereParts.push(compiledWhere.sql);
-          whereParams.push(...compiledWhere.params);
-        }
-        const sensPred = await buildSensitivitySqlPredicate(
-          'docs',
-          'd',
-          hybridClearances,
-          hybridLattice
-        );
-
-        if (sensPred) {
-          whereParts.push(sensPred.sql);
-          whereParams.push(...sensPred.params);
-        }
-
-        const rows = await runDriverQuery<{
-          content_hash: SqliteValue;
-          doc_id: SqliteValue;
-          summary_json: SqliteValue;
-        }>(
-          `SELECT d.doc_id, d.content_hash, d.summary_json FROM "${p}docs" d WHERE ${whereParts.join(' AND ')}`,
-          whereParams
-        );
-
-        const rowById = new Map<
-          DocId,
-          Readonly<{ contentHash: string; summary: DocSummary }>
-        >();
-
-        for (const row of rows) {
-          if (typeof row.doc_id !== 'string') continue;
-          rowById.set(row.doc_id as DocId, {
-            contentHash: String(row.content_hash ?? ''),
-            summary: JSON.parse(String(row.summary_json)) as DocSummary,
-          });
-        }
-
-        const authorized: ValidatedVectorRow[] = [];
-
-        for (const hit of deduped) {
-          const row = rowById.get(hit.docId);
-
-          if (!row) continue;
-          if (
-            hit.contentHash !== undefined &&
-            hit.contentHash !== row.contentHash
-          ) {
-            continue;
-          }
-          authorized.push({
-            docId: hit.docId,
-            score: hit.score,
-            summary: row.summary,
-          });
-          if (authorized.length >= validated.candidateLimit) break;
-        }
-
-        return authorized;
-      };
-
-      // Step 1: Collect raw vector candidates OUTSIDE withReadGuard so external I/O never starves writes/revocations.
-      let rawVectorHits: readonly VectorSearchHit[] = [];
-
-      if (validated.hasVector && vectorIndex && validated.vector) {
-        const maxOverfetch = Math.min(
-          MAX_HYBRID_CANDIDATES,
-          Math.max(validated.candidateLimit, validated.candidateLimit * 8)
-        );
-        let fetchLimit = validated.candidateLimit;
-
-        for (let attempt = 0; attempt < 4; attempt += 1) {
-          await awaitWriteBarrier(spec.signal);
-          assertOpen();
-          const epochBefore = clearEpoch;
-          const adapterHits = await vectorIndex.search({
-            limit: fetchLimit,
-            ...(spec.signal ? { signal: spec.signal } : {}),
-            vector: validated.vector,
-            ...(spec.where !== undefined ? { where: spec.where } : {}),
-          });
-
-          checkAborted(spec.signal);
-          if (clearEpoch !== epochBefore) {
-            rawVectorHits = [];
-            continue;
-          }
-
-          rawVectorHits = adapterHits;
-
-          if (
-            !compiledWhere ||
-            adapterHits.length < fetchLimit ||
-            fetchLimit >= maxOverfetch
-          ) {
-            break;
-          }
-
-          const checkedCount = await withReadGuard(spec.signal, async () => {
-            const valid = await validateVectorHitsInGuard(adapterHits);
-
-            return valid.length;
-          });
-
-          if (checkedCount >= validated.candidateLimit) break;
-          fetchLimit = Math.min(maxOverfetch, fetchLimit * 2);
-        }
-      }
-
-      // Step 2: Run lexical candidates (if requested) + validate vector candidates inside one fenced read snapshot.
-      const lexicalHits = validated.hasLexical
-        ? await store.searchDocs({
-            ...(spec.clearance !== undefined
-              ? { clearance: spec.clearance }
-              : {}),
-            ...(spec.fields !== undefined ? { fields: spec.fields } : {}),
-            limit: validated.candidateLimit,
-            ...(spec.prefix !== undefined ? { prefix: spec.prefix } : {}),
-            query: validated.query,
-            ...(spec.sensitivityLattice !== undefined
-              ? { sensitivityLattice: spec.sensitivityLattice }
-              : {}),
-            ...(spec.signal ? { signal: spec.signal } : {}),
-            ...(spec.snippet !== undefined ? { snippet: spec.snippet } : {}),
-            ...(spec.weights !== undefined ? { weights: spec.weights } : {}),
-            ...(spec.where !== undefined ? { where: spec.where } : {}),
-          })
-        : null;
-
-      return withReadGuard(spec.signal, async (snapshotGen) => {
-        const authorizedVectorRows =
-          validated.hasVector && rawVectorHits.length > 0
-            ? await validateVectorHitsInGuard(rawVectorHits)
-            : [];
-
-        let orderedLexicalItems: readonly DocSearchHit[] =
-          lexicalHits?.items ?? [];
-        const lexicalScoreOverride = new Map<DocId, number>();
-
-        if (
-          validated.hasLexical &&
-          spec.where !== undefined &&
-          orderedLexicalItems.length > 0
-        ) {
-          const lexIdsJson = JSON.stringify(
-            orderedLexicalItems.map((item) => item.docId)
-          );
-          const lexRows = await runDriverQuery<{
-            aliases_text: SqliteValue;
-            body_text: SqliteValue;
-            doc_id: SqliteValue;
-            tags_text: SqliteValue;
-            title_fts: SqliteValue;
-          }>(
-            `SELECT d.doc_id, d.title_fts, d.body_text, d.tags_text, d.aliases_text FROM "${p}docs" d WHERE d.doc_id IN (SELECT value FROM json_each(?))${compiledWhere ? ` AND ${compiledWhere.sql}` : ''}`,
-            compiledWhere ? [lexIdsJson, ...compiledWhere.params] : [lexIdsJson]
-          );
-
-          const bm25Rows: AuthorizedLexicalRow[] = [];
-          const allowedLexIds = new Set<DocId>();
-
-          for (const row of lexRows) {
-            if (typeof row.doc_id !== 'string') continue;
-            const docId = row.doc_id as DocId;
-
-            allowedLexIds.add(docId);
-            bm25Rows.push({
-              aliasesText: String(row.aliases_text ?? ''),
-              bodyText: String(row.body_text ?? ''),
-              docId,
-              tagsText: String(row.tags_text ?? ''),
-              titleText: String(row.title_fts ?? ''),
-            });
-          }
-
-          const authorizedScores = computeAuthorizedBm25Scores(
-            validated.query,
-            bm25Rows,
-            spec.fields,
-            spec.weights
-          );
-
-          for (const [id, score] of authorizedScores.entries()) {
-            lexicalScoreOverride.set(id as DocId, score);
-          }
-
-          orderedLexicalItems = orderedLexicalItems
-            .filter((item) => allowedLexIds.has(item.docId))
-            .slice()
-            .sort((a, b) => {
-              const sa = lexicalScoreOverride.get(a.docId) ?? a.score;
-              const sb = lexicalScoreOverride.get(b.docId) ?? b.score;
-
-              if (sa !== sb) return sa - sb;
-
-              return a.docId < b.docId ? -1 : a.docId > b.docId ? 1 : 0;
-            });
-        }
-
-        const lexicalByDoc = new Map<DocId, DocSearchHit>();
-
-        for (const item of orderedLexicalItems) {
-          if (!lexicalByDoc.has(item.docId)) {
-            lexicalByDoc.set(item.docId, item);
-          }
-        }
-
-        const vectorByDoc = new Map<DocId, ValidatedVectorRow>();
-
-        for (const row of authorizedVectorRows) {
-          if (!vectorByDoc.has(row.docId)) {
-            vectorByDoc.set(row.docId, row);
-          }
-        }
-
-        const rrfLists: Array<
-          Readonly<{ items: readonly DocId[]; weight: number }>
-        > = [];
-        const lexicalListIdx = validated.hasLexical ? 0 : -1;
-
-        if (validated.hasLexical) {
-          rrfLists.push({
-            items: orderedLexicalItems.map((item) => item.docId),
-            weight: validated.lexicalWeight,
-          });
-        }
-        const vectorListIdx = validated.hasVector ? rrfLists.length : -1;
-
-        if (validated.hasVector) {
-          rrfLists.push({
-            items: authorizedVectorRows.map((row) => row.docId),
-            weight: validated.vectorWeight,
-          });
-        }
-
-        const fused = fuseReciprocalRank(rrfLists, { k: validated.rrfK });
-        const totalCandidates = fused.length;
-        const pageSlice = fused.slice(
-          validated.offset,
-          validated.offset + validated.limit
-        );
-
-        const items: HybridDocSearchHit[] = [];
-
-        for (const entry of pageSlice) {
-          const lex = lexicalByDoc.get(entry.key);
-          const vec = vectorByDoc.get(entry.key);
-          const summary = lex?.summary ?? vec?.summary;
-
-          if (!summary) continue;
-
-          items.push(
-            Object.freeze({
-              docId: entry.key,
-              lexicalRank:
-                lexicalListIdx >= 0
-                  ? (entry.ranks[lexicalListIdx] ?? null)
-                  : null,
-              lexicalScore: lex
-                ? (lexicalScoreOverride.get(entry.key) ?? lex.score)
-                : null,
-              rrfScore: entry.score,
-              snippet: lex?.snippet ?? '',
-              snippetSegments: lex?.snippetSegments ?? emptySegments,
-              summary,
-              vectorRank:
-                vectorListIdx >= 0
-                  ? (entry.ranks[vectorListIdx] ?? null)
-                  : null,
-              vectorScore: vec?.score ?? null,
-            })
-          );
-        }
-
-        return Object.freeze({
-          indexGeneration: snapshotGen,
-          items: Object.freeze(items),
-          totalCandidates,
-        });
-      });
-    },
-
-    hydrateBlocks: async (
-      docId: DocId,
-      query: DocumentBlockQuery,
-      hydrateOptions?: Readonly<{ signal?: AbortSignal }>
-    ): Promise<DocumentBlockBatch | null> => {
-      assertOpen();
-      if (!config.storeBlocks) return null;
-
-      return withReadGuard(hydrateOptions?.signal, async () => {
-        const fenceBefore = docRevocationFence(docId);
-        const [skelRow] = await runDriverQuery<{
-          block_count: SqliteValue;
-          view_revision: SqliteValue;
-        }>(
-          `SELECT view_revision, block_count FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
-          [docId]
-        );
-
-        if (!skelRow) return null;
-        const viewRevision = String(skelRow.view_revision ?? '');
-        const blockCount = Number(skelRow.block_count ?? 0);
-
-        if (
-          query.expectedRevision !== undefined &&
-          query.expectedRevision !== viewRevision
-        ) {
-          return Object.freeze({
-            blocks: Object.freeze([]),
-            missingIds: Object.freeze([]),
-            revisionMismatch: true as const,
-            unchangedIds: Object.freeze([]),
-            viewRevision,
-          });
-        }
-
-        const maxBytes =
-          query.maxBytes !== undefined &&
-          Number.isSafeInteger(query.maxBytes) &&
-          query.maxBytes > 0
-            ? query.maxBytes
-            : DEFAULT_BLOCK_BATCH_MAX_BYTES;
-        const known = query.knownHashes;
-        const blocks: HydratedDocumentBlock[] = [];
-        const unchangedIds: string[] = [];
-        const missingIds: string[] = [];
-        let bytesUsed = 0;
-        let nextIndex: number | undefined;
-
-        if ('range' in query) {
-          const start = Math.max(
-            0,
-            Math.min(blockCount, Math.floor(query.range.start))
-          );
-          const end = Math.max(
-            start,
-            Math.min(blockCount, Math.floor(query.range.end))
-          );
-          const rows =
-            end > start
-              ? await runDriverQuery<{
-                  block_hash: SqliteValue;
-                  block_id: SqliteValue;
-                  block_index: SqliteValue;
-                  block_json: SqliteValue;
-                  byte_length: SqliteValue;
-                }>(
-                  `SELECT block_index, block_id, block_hash, byte_length, block_json FROM "${p}doc_blocks" WHERE doc_id = ? AND block_index >= ? AND block_index < ? ORDER BY block_index ASC`,
-                  [docId, start, end]
-                )
-              : [];
-
-          for (const row of rows) {
-            const id = String(row.block_id ?? '');
-            const hash = String(row.block_hash ?? '');
-            const index = Number(row.block_index ?? 0);
-            const byteLength = Number(row.byte_length ?? 0);
-
-            if (known && known[id] === hash) {
-              unchangedIds.push(id);
-              continue;
-            }
-            if (blocks.length > 0 && bytesUsed + byteLength > maxBytes) {
-              nextIndex = index;
-              break;
-            }
-            blocks.push(
-              Object.freeze({
-                hash,
-                id,
-                index,
-                node: JSON.parse(String(row.block_json)) as JsonNode,
-              })
-            );
-            bytesUsed += byteLength;
-          }
-        } else {
-          const uniqueIds = [...new Set(query.blockIds)];
-          const foundById = new Map<
-            string,
-            Readonly<{
-              byteLength: number;
-              hash: string;
-              index: number;
-              json: string;
-            }>
-          >();
-
-          for (let i = 0; i < uniqueIds.length; i += MAX_BATCH_PARAMS - 1) {
-            const slice = uniqueIds.slice(i, i + MAX_BATCH_PARAMS - 1);
-            const placeholders = slice.map(() => '?').join(', ');
-            const rows = await runDriverQuery<{
-              block_hash: SqliteValue;
-              block_id: SqliteValue;
-              block_index: SqliteValue;
-              block_json: SqliteValue;
-              byte_length: SqliteValue;
-            }>(
-              `SELECT block_index, block_id, block_hash, byte_length, block_json FROM "${p}doc_blocks" WHERE doc_id = ? AND block_id IN (${placeholders})`,
-              [docId, ...slice]
-            );
-
-            for (const row of rows) {
-              const id = String(row.block_id ?? '');
-
-              foundById.set(id, {
-                byteLength: Number(row.byte_length ?? 0),
-                hash: String(row.block_hash ?? ''),
-                index: Number(row.block_index ?? 0),
-                json: String(row.block_json ?? '{}'),
-              });
-            }
-          }
-
-          for (const id of uniqueIds) {
-            const entry = foundById.get(id);
-
-            if (!entry) {
-              missingIds.push(id);
-              continue;
-            }
-            if (known && known[id] === entry.hash) {
-              unchangedIds.push(id);
-              continue;
-            }
-            if (blocks.length > 0 && bytesUsed + entry.byteLength > maxBytes) {
-              break;
-            }
-            blocks.push(
-              Object.freeze({
-                hash: entry.hash,
-                id,
-                index: entry.index,
-                node: JSON.parse(entry.json) as JsonNode,
-              })
-            );
-            bytesUsed += entry.byteLength;
-          }
-        }
-
-        const fenceAfter = docRevocationFence(docId);
-
-        if (
-          fenceAfter.clear !== fenceBefore.clear ||
-          fenceAfter.doc !== fenceBefore.doc
-        ) {
-          return null;
-        }
-
-        return Object.freeze({
-          blocks: Object.freeze(blocks),
-          missingIds: Object.freeze(missingIds),
-          ...(nextIndex === undefined ? {} : { nextIndex }),
-          unchangedIds: Object.freeze(unchangedIds),
-          viewRevision,
-        });
-      });
-    },
-
+    ...blockMethods,
+    ...searchMethods,
     ingest: async (batch: WorkspaceQueryIngestBatch): Promise<void> => {
       assertOpen();
       await enqueueWrite(() => applyIngestInternal(batch));
@@ -3307,357 +2456,6 @@ export const createWorkspaceQueryStore = async (
       });
     },
 
-    searchDocs: async (spec: DocSearchSpec): Promise<DocSearchPage> => {
-      assertOpen();
-      if (!config.fts) {
-        throw new WorkspaceQueryError(
-          'invalid-query',
-          'Full-text search is disabled on this WorkspaceQueryStore (fts: false).'
-        );
-      }
-      const limit = clampLimit(spec.limit);
-
-      if (spec.cursor !== undefined && spec.offset !== undefined) {
-        throw new WorkspaceQueryError(
-          'invalid-query',
-          'searchDocs cannot specify both cursor and offset.'
-        );
-      }
-      const { offset } = spec;
-
-      if (offset !== undefined && (!Number.isInteger(offset) || offset < 0)) {
-        throw new WorkspaceQueryError(
-          'invalid-query',
-          `searchDocs offset must be a non-negative integer, got ${String(offset)}.`
-        );
-      }
-
-      const MAX_BM25_WEIGHT = 1_000_000;
-      const weights = {
-        aliases: spec.weights?.aliases ?? 4,
-        body: spec.weights?.body ?? 1,
-        tags: spec.weights?.tags ?? 4,
-        title: spec.weights?.title ?? 10,
-      };
-
-      for (const [label, weight] of Object.entries(weights)) {
-        if (
-          typeof weight !== 'number' ||
-          !Number.isFinite(weight) ||
-          weight < 0 ||
-          weight > MAX_BM25_WEIGHT
-        ) {
-          throw new WorkspaceQueryError(
-            'invalid-query',
-            `BM25 weight "${label}" must be a finite number between 0 and ${MAX_BM25_WEIGHT}.`
-          );
-        }
-      }
-
-      const maxTokens = spec.snippet?.maxTokens ?? 16;
-
-      if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 64) {
-        throw new WorkspaceQueryError(
-          'invalid-query',
-          'snippet.maxTokens must be an integer between 1 and 64.'
-        );
-      }
-      const highlightStart = spec.snippet?.highlightStart ?? '[';
-      const highlightEnd = spec.snippet?.highlightEnd ?? ']';
-      const ellipsis = spec.snippet?.ellipsis ?? '...';
-
-      const normalizedFields = normalizeFtsSearchFields(spec.fields);
-      const sortPlan = buildSearchSortPlan({
-        alias: 'd',
-        generatedColumns: config.generatedColumns,
-        orderBy: spec.orderBy,
-        where: spec.where,
-      });
-
-      const scopeExpr =
-        hasScopeTokens && spec.where !== undefined
-          ? compileShapeFilterToFtsScope(spec.where, ftsFilterFieldSet)
-          : null;
-      const ftsMatch = compileStoreFts5Query(spec.query, {
-        fields: spec.fields,
-        hasScopeTokens,
-        prefix: spec.prefix ?? true,
-        scopeExpr,
-        tokenizer: config.tokenizer,
-      });
-
-      const SNIPPET_COL_INDEX: Readonly<Record<DocSearchField, number>> = {
-        aliases: 3,
-        body: 1,
-        tags: 2,
-        title: 0,
-      };
-      const SNIPPET_TIE_ORDER: readonly DocSearchField[] = [
-        'body',
-        'title',
-        'tags',
-        'aliases',
-      ];
-      const snippetColIdx =
-        normalizedFields !== null && normalizedFields.length === 1
-          ? SNIPPET_COL_INDEX[normalizedFields[0]]
-          : -1;
-      const useMultiColCfgSnippet =
-        snippetColIdx === -1 && (hasScopeTokens || normalizedFields !== null);
-      const multiSnippetFields: readonly DocSearchField[] =
-        useMultiColCfgSnippet
-          ? SNIPPET_TIE_ORDER.filter(
-              (field) =>
-                normalizedFields === null || normalizedFields.includes(field)
-            )
-          : [];
-
-      const { clearances: searchClearances, lattice: searchLattice } =
-        resolveEffectiveClearances(spec.clearance, spec.sensitivityLattice);
-
-      return withReadGuard(spec.signal, async (queryGen) => {
-        if (ftsMatch === null) {
-          return Object.freeze({
-            indexGeneration: queryGen,
-            items: Object.freeze([]),
-            nextCursor: null,
-            ...(spec.includeTotal ? { totalCount: 0 } : {}),
-          });
-        }
-
-        const whereParts: string[] = [`"${p}docs_fts" MATCH ?`];
-        const whereParams: SqliteValue[] = [ftsMatch];
-
-        if (spec.where !== undefined) {
-          const compiled = compileShapeFilterToSql(spec.where, {
-            alias: 'd',
-            generatedColumns: config.generatedColumns,
-            tablePrefix: p,
-          });
-
-          whereParts.push(compiled.sql);
-          whereParams.push(...compiled.params);
-        }
-        const sensPred = await buildSensitivitySqlPredicate(
-          'docs',
-          'd',
-          searchClearances,
-          searchLattice
-        );
-
-        if (sensPred) {
-          whereParts.push(sensPred.sql);
-          whereParams.push(...sensPred.params);
-        }
-
-        const queryFp = computeQueryFingerprint({
-          clearances: searchClearances.length > 0 ? searchClearances : null,
-          fields: normalizedFields ?? 'all',
-          kind: 'search',
-          lattice:
-            searchClearances.length > 0 ? searchLattice.fingerprint : null,
-          orderBy: sortPlan.normalizedOrderBy,
-          prefix: spec.prefix ?? true,
-          query: ftsMatch,
-          weights,
-          where: spec.where ?? null,
-        });
-
-        let cursorWhereSql = '';
-        const cursorParams: SqliteValue[] = [];
-
-        if (spec.cursor !== undefined) {
-          const cursorVals = decodeQueryCursor(spec.cursor, queryFp, queryGen);
-          const pred = buildKeysetCursorPredicate(
-            sortPlan.outerTerms,
-            cursorVals,
-            cursorParams
-          );
-
-          cursorWhereSql = ` WHERE ${pred}`;
-        }
-
-        const orderParams: SqliteValue[] = [];
-        const orderBySql = buildOrderBySql(sortPlan.outerTerms, orderParams);
-
-        const sentinels = createSnippetSentinels(ellipsis);
-        const bm25Sql = hasScopeTokens
-          ? `bm25("${p}docs_fts", ?, ?, ?, ?, 0)`
-          : `bm25("${p}docs_fts", ?, ?, ?, ?)`;
-        const cteParams: SqliteValue[] = useMultiColCfgSnippet
-          ? [
-              sentinels.open,
-              sentinels.close,
-              ellipsis,
-              maxTokens,
-              weights.title,
-              weights.body,
-              weights.tags,
-              weights.aliases,
-              ...whereParams,
-            ]
-          : [
-              weights.title,
-              weights.body,
-              weights.tags,
-              weights.aliases,
-              sentinels.open,
-              sentinels.close,
-              ellipsis,
-              maxTokens,
-              ...whereParams,
-            ];
-        const cteExtraCols =
-          sortPlan.cteSelectCols.length > 0
-            ? `, ${sortPlan.cteSelectCols.join(', ')}`
-            : '';
-        const outerKeyCols = sortPlan.outerTerms
-          .filter((t) => t.alias !== 'score' && t.alias !== 'doc_id')
-          .map((t) => `, "${t.alias}"`)
-          .join('');
-        const offsetSql = offset !== undefined ? ' OFFSET ?' : '';
-        const queryParams: SqliteValue[] = [
-          ...cteParams,
-          ...cursorParams,
-          ...orderParams,
-          limit + 1,
-          ...(offset !== undefined ? [offset] : []),
-        ];
-
-        if (queryParams.length > 90) {
-          throw new WorkspaceQueryError(
-            'invalid-query',
-            `searchDocs compiled query exceeds SQLite/D1 90-parameter budget (${queryParams.length} params); simplify where or orderBy.`
-          );
-        }
-
-        let sql: string;
-
-        if (useMultiColCfgSnippet) {
-          const snSelectCols = multiSnippetFields
-            .map(
-              (field) =>
-                `snippet("${p}docs_fts", ${SNIPPET_COL_INDEX[field]}, cfg.o, cfg.c, cfg.e, cfg.m) AS sn_${field}`
-            )
-            .join(', ');
-          const snOuterCols = multiSnippetFields
-            .map((field) => `sn_${field}`)
-            .join(', ');
-
-          sql = `WITH cfg(o, c, e, m) AS (VALUES (?, ?, ?, ?)), hits AS (SELECT d.doc_id, d.summary_json, ${bm25Sql} AS score, ${snSelectCols}${cteExtraCols} FROM cfg, "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}) SELECT doc_id, summary_json, score, ${snOuterCols}${outerKeyCols} FROM hits${cursorWhereSql} ORDER BY ${orderBySql} LIMIT ?${offsetSql}`;
-        } else {
-          sql = `WITH hits AS (SELECT d.doc_id, d.summary_json, ${bm25Sql} AS score, snippet("${p}docs_fts", ${snippetColIdx}, ?, ?, ?, ?) AS raw_snippet${cteExtraCols} FROM "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}) SELECT doc_id, summary_json, score, raw_snippet${outerKeyCols} FROM hits${cursorWhereSql} ORDER BY ${orderBySql} LIMIT ?${offsetSql}`;
-        }
-        const rows = await runDriverQuery(sql, queryParams);
-
-        const pickBestMultiSnippet = (row: SqliteRow): string => {
-          let bestText = '';
-          let bestCount = -1;
-          let firstNonEmpty = '';
-
-          for (const field of multiSnippetFields) {
-            const candidate = String(row[`sn_${field}`] ?? '');
-
-            if (firstNonEmpty.length === 0 && candidate.length > 0) {
-              firstNonEmpty = candidate;
-            }
-            let count = 0;
-            let pos = 0;
-
-            for (;;) {
-              const idx = candidate.indexOf(sentinels.open, pos);
-
-              if (idx === -1) break;
-              count += 1;
-              pos = idx + sentinels.open.length;
-            }
-            if (count > bestCount) {
-              bestCount = count;
-              bestText = candidate;
-            }
-          }
-
-          return bestCount > 0 ? bestText : firstNonEmpty;
-        };
-
-        const hasMore = rows.length > limit;
-        const pageRows = hasMore ? rows.slice(0, limit) : rows;
-        const items: readonly DocSearchHit[] = Object.freeze(
-          pageRows.map((row) => {
-            const rawSnippet = useMultiColCfgSnippet
-              ? pickBestMultiSnippet(row)
-              : String(row.raw_snippet ?? '');
-            const cleanSnippet =
-              config.tokenizer === 'trigram'
-                ? rawSnippet
-                : stripSyntheticCjkBreaks(rawSnippet);
-            const parsedSnippet = parseSnippetSegments(
-              cleanSnippet,
-              highlightStart,
-              highlightEnd,
-              sentinels.open,
-              sentinels.close
-            );
-            const rawScore = Number(row.score ?? 0);
-            const score = Number.isFinite(rawScore)
-              ? rawScore === 0
-                ? 0
-                : rawScore
-              : 0;
-
-            return Object.freeze({
-              docId: String(row.doc_id) as DocId,
-              score,
-              snippet: parsedSnippet.text,
-              snippetSegments: parsedSnippet.segments,
-              summary: JSON.parse(String(row.summary_json)) as DocSummary,
-            });
-          })
-        );
-
-        let nextCursor: string | null = null;
-
-        if (offset === undefined && hasMore && pageRows.length > 0) {
-          const last = pageRows.at(-1);
-
-          if (last !== undefined) {
-            nextCursor = encodeQueryCursor({
-              fp: queryFp,
-              gen: queryGen,
-              v: sortPlan.outerTerms.map((term) => {
-                const val = last[term.alias] ?? null;
-
-                if (typeof val === 'number') {
-                  return Number.isFinite(val) ? (val === 0 ? 0 : val) : 0;
-                }
-                if (typeof val === 'string') return val;
-
-                return null;
-              }),
-            });
-          }
-        }
-
-        let totalCount: number | undefined;
-
-        if (spec.includeTotal) {
-          const countRows = await runDriverQuery<{ c: SqliteValue }>(
-            `SELECT COUNT(*) AS c FROM "${p}docs_fts" JOIN "${p}docs" d ON d.rowid = "${p}docs_fts".rowid WHERE ${whereParts.join(' AND ')}`,
-            whereParams
-          );
-
-          totalCount = Number(countRows[0]?.c ?? 0);
-        }
-
-        return Object.freeze({
-          indexGeneration: queryGen,
-          items,
-          nextCursor,
-          ...(totalCount !== undefined ? { totalCount } : {}),
-        });
-      });
-    },
-
     status: async (): Promise<WorkspaceQueryStoreStatus> =>
       withReadGuard(
         undefined,
@@ -3694,91 +2492,6 @@ export const createWorkspaceQueryStore = async (
       return () => {
         listeners.delete(listener);
       };
-    },
-
-    updateBlockHeightHints: async (
-      docId: DocId,
-      layoutKey: string,
-      hints: Readonly<Record<string, number>>
-    ): Promise<number> => {
-      assertOpen();
-      if (!config.storeBlocks) return 0;
-      if (typeof layoutKey !== 'string' || layoutKey.length === 0) {
-        throw new WorkspaceQueryError(
-          'invalid-query',
-          'layoutKey must be a non-empty string.'
-        );
-      }
-      const entries = Object.entries(hints).filter(
-        ([id, h]) =>
-          id.length > 0 && typeof h === 'number' && Number.isFinite(h) && h > 0
-      );
-
-      if (entries.length === 0) return 0;
-      const fenceBefore = docRevocationFence(docId);
-
-      return enqueueWrite(async () => {
-        if (closed || cacheState === 'rebuilding') return 0;
-        const fenceNow = docRevocationFence(docId);
-
-        if (
-          fenceNow.clear !== fenceBefore.clear ||
-          fenceNow.doc !== fenceBefore.doc
-        ) {
-          return 0;
-        }
-        const [skel] = await runDriverQuery<{ doc_id: SqliteValue }>(
-          `SELECT doc_id FROM "${p}doc_skeletons" WHERE doc_id = ? LIMIT 1`,
-          [docId]
-        );
-
-        if (!skel) return 0;
-
-        const hashById = new Map<string, string>();
-        const ids = entries.map(([id]) => id);
-
-        for (let i = 0; i < ids.length; i += MAX_BATCH_PARAMS - 1) {
-          const slice = ids.slice(i, i + MAX_BATCH_PARAMS - 1);
-          const placeholders = slice.map(() => '?').join(', ');
-          const rows = await runDriverQuery<{
-            block_hash: SqliteValue;
-            block_id: SqliteValue;
-          }>(
-            `SELECT block_id, block_hash FROM "${p}doc_blocks" WHERE doc_id = ? AND block_id IN (${placeholders})`,
-            [docId, ...slice]
-          );
-
-          for (const row of rows) {
-            hashById.set(String(row.block_id), String(row.block_hash));
-          }
-        }
-
-        const heightRows: Array<readonly SqliteValue[]> = [];
-
-        for (const [id, height] of entries) {
-          const hash = hashById.get(id);
-
-          if (hash !== undefined) {
-            heightRows.push([docId, layoutKey, id, hash, height]);
-          }
-        }
-        if (heightRows.length === 0) return 0;
-
-        const stmts: SqliteStatement[] = [];
-
-        appendChunkedInserts(
-          stmts,
-          `"${p}doc_block_heights"`,
-          'doc_id, layout_key, block_id, block_hash, height_hint',
-          5,
-          heightRows,
-          ' ON CONFLICT(doc_id, layout_key, block_id) DO UPDATE SET block_hash = excluded.block_hash, height_hint = excluded.height_hint'
-        );
-        // Never bump index_generation or notify live IVM views on viewport height writes.
-        await executeStatements(stmts, false);
-
-        return heightRows.length;
-      });
     },
 
     verifyIntegrity: async (): Promise<
@@ -3852,6 +2565,41 @@ export const createWorkspaceQueryStore = async (
       return liveViewHost.watch(spec);
     },
   });
+
+  registerStoreReconcileMetaReader(store, async () =>
+    withReadGuard(undefined, async () => {
+      const existingRows = await runDriverQuery<{
+        content_hash: SqliteValue;
+        doc_id: SqliteValue;
+        has_content: SqliteValue;
+        summary_json: SqliteValue;
+      }>(
+        `SELECT d.doc_id, d.summary_json, d.content_hash, (CASE WHEN d.body_text != '' OR EXISTS (SELECT 1 FROM "${p}records" r WHERE r.doc_id = d.doc_id) THEN 1 ELSE 0 END) AS has_content FROM "${p}docs" d`
+      );
+      const result: Array<
+        Readonly<{
+          contentHash: string | null;
+          docId: DocId;
+          hasContent: boolean;
+          summaryJson: string;
+        }>
+      > = [];
+
+      for (const row of existingRows) {
+        if (typeof row.doc_id === 'string') {
+          result.push({
+            contentHash:
+              row.content_hash === null ? null : String(row.content_hash),
+            docId: row.doc_id as DocId,
+            hasContent: Number(row.has_content ?? 0) === 1,
+            summaryJson: String(row.summary_json ?? ''),
+          });
+        }
+      }
+
+      return result;
+    })
+  );
 
   return store;
 };

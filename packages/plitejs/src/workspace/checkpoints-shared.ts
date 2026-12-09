@@ -273,7 +273,7 @@ const opIdKey = (id: OpId): string => `${id.peer}:${id.counter}`;
  * Computes the strict causal descendants of `baseFrontiers` inside `addedEntries`
  * (`anc(head) \ anc(baseFrontiers)`), excluding concurrent non-descendant peer ops.
  */
-export const computeStrictCausalDescendants = (
+const computeStrictCausalDescendants = (
   baseFrontiers: Frontiers,
   addedEntries: readonly CausalCheckpointOplogEntry[]
 ): readonly OpId[] => {
@@ -377,4 +377,90 @@ export const loadCheckpointRecords = async (
   loaded.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 
   return loaded;
+};
+
+export type CheckpointOplogRestorePlan =
+  | Readonly<{ change: DocumentChange; status: 'apply' }>
+  | Readonly<{ status: 'empty' }>
+  | Readonly<{
+      message: string;
+      status: 'blocked' | 'compacted' | 'unsupported';
+    }>;
+
+export const planCheckpointOplogRestore = (
+  oplog: CausalCheckpointOplog,
+  pointerFrontiers: Frontiers,
+  headFrontiers: Frontiers,
+  mode: CheckpointRestoreMode,
+  options: Readonly<{ author?: string; docLabel?: string; origin: string }>
+): CheckpointOplogRestorePlan => {
+  const suffix = options.docLabel ? ` for "${options.docLabel}"` : '';
+
+  if (mode === 'selective-revert') {
+    if (!oplog.revert) {
+      return {
+        message: `Oplog${suffix} does not support selective-revert.`,
+        status: 'unsupported',
+      };
+    }
+
+    const forward = oplog.diff(pointerFrontiers, headFrontiers);
+
+    if (forward.status !== 'ok') {
+      return {
+        message: `Oplog diff failed${suffix} (${forward.status}).`,
+        status: 'compacted',
+      };
+    }
+
+    const descendants = computeStrictCausalDescendants(
+      pointerFrontiers,
+      forward.added
+    );
+
+    if (descendants.length === 0) {
+      return { status: 'empty' };
+    }
+
+    const preview = oplog.revert(
+      { kind: 'opIds', opIds: descendants },
+      {
+        dryRun: true,
+        ...(options.author !== undefined
+          ? { revertAuthor: options.author }
+          : {}),
+        revertOrigin: options.origin,
+      }
+    );
+
+    if (preview.status === 'empty') {
+      return { status: 'empty' };
+    }
+    if (preview.status === 'preview' || preview.status === 'applied') {
+      return { change: preview.change, status: 'apply' };
+    }
+
+    return {
+      message:
+        'reason' in preview && preview.reason
+          ? preview.reason
+          : `Selective revert blocked${suffix} (${preview.status}).`,
+      status:
+        preview.status === 'before-shallow-root' ||
+        preview.status === 'missing-frontiers'
+          ? 'compacted'
+          : 'blocked',
+    };
+  }
+
+  const rewind = oplog.diff(headFrontiers, pointerFrontiers);
+
+  if (rewind.status !== 'ok') {
+    return {
+      message: `Oplog diff failed${suffix} (${rewind.status}).`,
+      status: 'compacted',
+    };
+  }
+
+  return { change: rewind.change, status: 'apply' };
 };

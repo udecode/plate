@@ -6,14 +6,7 @@ import type { EditorRuntimeCarrier } from '../core/editor-runtime';
 import { hasNonWritableAt } from '../core/non-writable';
 import { withEditorUpdateRootScope } from '../core/public-state';
 import { createEditorViewRuntime } from '../editor-runtime-view';
-import type {
-  Editor,
-  EditorLens,
-  NodeKey,
-  Path,
-  Range,
-  RootKey,
-} from '../index';
+import type { Editor, EditorLens, Range, RootKey } from '../index';
 import { ElementApi, PathApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import {
@@ -34,8 +27,9 @@ import {
   assertNotAborted,
   composeOptionalLenses,
   DEFAULT_REPLACE_MAX_DOCS,
+  hasOverlappingStructuralPaths,
   isLensOrReadOnlyError,
-  type StructuralNodeEdit,
+  type PlannedStructuralEdit,
   type WorkspaceReplaceDocOutcome,
   type WorkspaceReplaceOptions,
   type WorkspaceReplaceResult,
@@ -44,58 +38,9 @@ import {
   type WorkspaceSearchQuery,
 } from './search-types';
 import type { DocId, StagedDoc, Workspace, WorkspaceBranch } from './types';
-import { getWorkspaceUndoHost } from './undo-host';
+import { getWorkspaceHost } from './workspace-host';
 
 let replaceTxCounter = 0;
-
-type PlannedStructuralEdit = Readonly<{
-  edit: StructuralNodeEdit;
-  key: NodeKey;
-  path: Path;
-  range: Range | null;
-  root: RootKey;
-}>;
-
-const hasOverlappingStructuralPaths = (
-  edits: readonly PlannedStructuralEdit[]
-): boolean => {
-  const byRoot = new Map<RootKey, PlannedStructuralEdit[]>();
-
-  for (const item of edits) {
-    let list = byRoot.get(item.root);
-
-    if (!list) {
-      list = [];
-      byRoot.set(item.root, list);
-    }
-    list.push(item);
-  }
-
-  for (const list of byRoot.values()) {
-    for (let i = 0; i < list.length; i += 1) {
-      for (let j = i + 1; j < list.length; j += 1) {
-        const a = list[i];
-        const b = list[j];
-
-        if (PathApi.equals(a.path, b.path)) return true;
-        if (
-          (a.edit.kind === 'remove' || a.edit.kind === 'replaceText') &&
-          PathApi.isAncestor(a.path, b.path)
-        ) {
-          return true;
-        }
-        if (
-          (b.edit.kind === 'remove' || b.edit.kind === 'replaceText') &&
-          PathApi.isAncestor(b.path, a.path)
-        ) {
-          return true;
-        }
-      }
-    }
-  }
-
-  return false;
-};
 
 const stageDocReplacements = (
   docId: DocId,
@@ -611,12 +556,16 @@ export const replaceInWorkspace = async <
   const maxDocs = Math.max(1, options.maxDocs ?? DEFAULT_REPLACE_MAX_DOCS);
   const globalLimit = options.limit ?? Number.POSITIVE_INFINITY;
   const origin = options.origin ?? 'workspace-search-replace';
-  const host = getWorkspaceUndoHost(workspace);
+  const host = getWorkspaceHost(workspace);
 
   const searchQuery: WorkspaceSearchQuery =
     spec.kind === 'text'
       ? { kind: 'text', options: spec.options, query: spec.query }
       : { kind: 'pattern', pattern: spec.pattern };
+
+  const startGrantGen = host?.getGrantGeneration();
+  const isGrantChanged = (): boolean =>
+    startGrantGen !== undefined && host?.getGrantGeneration() !== startGrantGen;
 
   // Find touched doc IDs authoritatively first (respecting lens, where, docIds) so untouched docs are never opened.
   const matchedDocIds: DocId[] = [];
@@ -628,6 +577,18 @@ export const replaceInWorkspace = async <
     signal: options.signal,
     where: options.where,
   })) {
+    if (isGrantChanged()) {
+      return Object.freeze({
+        committed: false,
+        docs: Object.freeze([]),
+        dryRun,
+        previewedCount: 0,
+        reason: 'grant-changed',
+        replacedCount: 0,
+        skippedCount: 0,
+        status: 'refused',
+      });
+    }
     if (!seenDocs.has(hit.docId)) {
       seenDocs.add(hit.docId);
       matchedDocIds.push(hit.docId);
@@ -644,6 +605,19 @@ export const replaceInWorkspace = async <
         });
       }
     }
+  }
+
+  if (isGrantChanged()) {
+    return Object.freeze({
+      committed: false,
+      docs: Object.freeze([]),
+      dryRun,
+      previewedCount: 0,
+      reason: 'grant-changed',
+      replacedCount: 0,
+      skippedCount: 0,
+      status: 'refused',
+    });
   }
 
   if (matchedDocIds.length === 0) {
@@ -680,6 +654,20 @@ export const replaceInWorkspace = async <
     try {
       for (const docId of matchedDocIds) {
         assertNotAborted(options.signal);
+        if (isGrantChanged()) {
+          branch.destroy();
+
+          return Object.freeze({
+            committed: false,
+            docs: Object.freeze(docOutcomes),
+            dryRun,
+            previewedCount: 0,
+            reason: 'grant-changed',
+            replacedCount: 0,
+            skippedCount: totalSkipped,
+            status: 'refused',
+          });
+        }
         const remainingBudget = globalLimit - totalPreviewed;
 
         if (remainingBudget <= 0) break;
@@ -707,6 +695,21 @@ export const replaceInWorkspace = async <
             dryRun,
             previewedCount: 0,
             reason: 'open-failed',
+            replacedCount: 0,
+            skippedCount: totalSkipped,
+            status: 'refused',
+          });
+        }
+
+        if (isGrantChanged()) {
+          branch.destroy();
+
+          return Object.freeze({
+            committed: false,
+            docs: Object.freeze(docOutcomes),
+            dryRun,
+            previewedCount: 0,
+            reason: 'grant-changed',
             replacedCount: 0,
             skippedCount: totalSkipped,
             status: 'refused',
@@ -758,6 +761,21 @@ export const replaceInWorkspace = async <
           replacedCount: 0,
           skippedCount: totalSkipped,
           status: 'no-op',
+        });
+      }
+
+      if (isGrantChanged()) {
+        branch.destroy();
+
+        return Object.freeze({
+          committed: false,
+          docs: Object.freeze(docOutcomes),
+          dryRun,
+          previewedCount: 0,
+          reason: 'grant-changed',
+          replacedCount: 0,
+          skippedCount: totalSkipped,
+          status: 'refused',
         });
       }
 
@@ -828,6 +846,19 @@ export const replaceInWorkspace = async <
 
   for (const docId of matchedDocIds) {
     assertNotAborted(options.signal);
+    if (isGrantChanged()) {
+      docOutcomes.push(
+        Object.freeze({
+          docId,
+          previewedCount: 0,
+          reason: 'grant-changed',
+          replacedCount: 0,
+          skippedCount: 0,
+          status: 'refused',
+        })
+      );
+      break;
+    }
     const remainingBudget = globalLimit - totalPreviewed;
 
     if (remainingBudget <= 0) break;
@@ -854,6 +885,21 @@ export const replaceInWorkspace = async <
         continue;
       }
 
+      if (isGrantChanged()) {
+        branch.destroy();
+        docOutcomes.push(
+          Object.freeze({
+            docId,
+            previewedCount: 0,
+            reason: 'grant-changed',
+            replacedCount: 0,
+            skippedCount: 0,
+            status: 'refused',
+          })
+        );
+        break;
+      }
+
       const effectiveLens = composeOptionalLenses(
         host?.getHandleLens(docId),
         options.lens
@@ -873,6 +919,21 @@ export const replaceInWorkspace = async <
         branch.destroy();
         docOutcomes.push(staged.outcome);
         continue;
+      }
+
+      if (isGrantChanged()) {
+        branch.destroy();
+        docOutcomes.push(
+          Object.freeze({
+            docId,
+            previewedCount: 0,
+            reason: 'grant-changed',
+            replacedCount: 0,
+            skippedCount: staged.outcome.skippedCount,
+            status: 'refused',
+          })
+        );
+        break;
       }
 
       const mergeResult = mergeBatch(branch);

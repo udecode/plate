@@ -1,12 +1,14 @@
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
-import { composeLenses } from '../core/lens-bootstrap';
-import type {
-  Editor,
-  EditorLens,
-  NamedRootKey,
-  NodeTextRangeView,
-  Path,
-  Range,
+import {
+  type Editor,
+  type EditorLens,
+  type NamedRootKey,
+  type NodeKey,
+  type NodeTextRangeView,
+  type Path,
+  PathApi,
+  type Range,
+  type RootKey,
 } from '../index';
 import {
   type CompiledSearchQuery,
@@ -25,6 +27,11 @@ import type { CreateMultiBufferOptions, MultiBuffer } from './multibuffer';
 import { evaluateShapeFilter } from './shape-filter';
 import type { DocId, ShapeFilter, Workspace } from './types';
 import { parseDocId, parseDocUrl } from './url';
+import {
+  assertWorkspaceNotAborted,
+  composeOptionalLenses,
+  projectColdDocumentWithLens,
+} from './workspace-host';
 
 export const DEFAULT_SKELETON_BATCH_SIZE = 64;
 export const DEFAULT_REPLACE_MAX_DOCS = 64;
@@ -270,23 +277,62 @@ export type WorkspaceReplaceResult = Readonly<{
   status: 'committed' | 'conflict' | 'dry-run' | 'no-op' | 'refused';
 }>;
 
-export const assertNotAborted = (signal?: AbortSignal): void => {
-  if (!signal?.aborted) return;
-  if (signal.reason instanceof Error) throw signal.reason;
-  throw new DOMException(
-    'The workspace search operation was aborted.',
-    'AbortError'
+export type PlannedStructuralEdit = Readonly<{
+  edit: StructuralNodeEdit;
+  key: NodeKey;
+  path: Path;
+  range: Range | null;
+  root: RootKey;
+}>;
+
+export const hasOverlappingStructuralPaths = (
+  edits: readonly PlannedStructuralEdit[]
+): boolean => {
+  const byRoot = new Map<RootKey, PlannedStructuralEdit[]>();
+
+  for (const item of edits) {
+    let list = byRoot.get(item.root);
+
+    if (!list) {
+      list = [];
+      byRoot.set(item.root, list);
+    }
+    list.push(item);
+  }
+
+  for (const list of byRoot.values()) {
+    for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        const a = list[i];
+        const b = list[j];
+
+        if (PathApi.equals(a.path, b.path)) return true;
+        if (
+          (a.edit.kind === 'remove' || a.edit.kind === 'replaceText') &&
+          PathApi.isAncestor(a.path, b.path)
+        ) {
+          return true;
+        }
+        if (
+          (b.edit.kind === 'remove' || b.edit.kind === 'replaceText') &&
+          PathApi.isAncestor(b.path, a.path)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+};
+
+export const assertNotAborted = (signal?: AbortSignal): void =>
+  assertWorkspaceNotAborted(
+    signal,
+    'The workspace search operation was aborted.'
   );
-};
 
-export const composeOptionalLenses = (
-  first: EditorLens | undefined,
-  second: EditorLens | undefined
-): EditorLens | undefined => {
-  if (first && second) return composeLenses(first, second);
-
-  return first ?? second;
-};
+export { composeOptionalLenses, projectColdDocumentWithLens };
 
 const normalizeDocIdInput = (idOrUrl: string): DocId | null => {
   const parsed = parseDocUrl(idOrUrl);

@@ -1,4 +1,7 @@
 export { executeDiagnosticBatchOnEditor } from './actions';
+export { createControllerContext } from './controller-context';
+export { createControllerNavigation } from './controller-navigation';
+export { createControllerRunner } from './controller-runner';
 export {
   defaultDiagnosticAttributes,
   flattenBlockDiagnosticDecorations,
@@ -13,6 +16,5 @@ export {
   type DiagnosticActionRequest,
   type DiagnosticActionWriteGuard,
   type DiagnosticAnalyzer,
-  type DiagnosticProducer,
   type DiagnosticStore,
 } from './types';

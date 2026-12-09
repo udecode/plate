@@ -28,9 +28,9 @@ import {
   type Range,
   RangeApi,
 } from '../index';
-import { getMultiBufferWorkspace } from './diagnostics-host';
 import type { MultiBuffer } from './multibuffer';
 import type { DocId } from './types';
+import { getMultiBufferWorkspace } from './workspace-host';
 
 /** Options for `createMultiBufferDiagnosticDecorationSource`, including owner/severity filters and optional composite widget rendering. */
 export type MultiBufferDiagnosticDecorationOptions<TWidget = never> = Readonly<{

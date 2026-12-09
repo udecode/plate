@@ -12,7 +12,6 @@ import {
   type PackedContextItem,
   type TextQuoteNodesSchema,
 } from '../context';
-import { composeLenses } from '../core/lens-bootstrap';
 import { projectDocumentWithLens } from '../core/lens-change-project';
 import { createEditorViewRuntime } from '../editor-runtime-view';
 import type { AnyEditor, Descendant, EditorDocumentValue } from '../interfaces';
@@ -26,7 +25,11 @@ import type {
   WorkspaceGraphReader,
   WorkspaceLinkKind,
 } from './types';
-import { getWorkspaceUndoHost } from './undo-host';
+import {
+  assertWorkspaceNotAborted,
+  composeOptionalLenses,
+  getWorkspaceHost,
+} from './workspace-host';
 
 const DEFAULT_PAGERANK_DAMPING = 0.85;
 const DEFAULT_PAGERANK_MAX_ITERATIONS = 30;
@@ -362,20 +365,10 @@ export const rankWorkspaceGraph = (
   return Object.freeze(ranked);
 };
 
-export const composeOptionalLenses = (
-  handleLens: EditorLens | undefined,
-  callerLens: EditorLens | undefined
-): EditorLens | undefined => {
-  if (handleLens && callerLens) return composeLenses(handleLens, callerLens);
+export { composeOptionalLenses };
 
-  return handleLens ?? callerLens;
-};
-
-export const assertNotAborted = (signal?: AbortSignal): void => {
-  if (signal?.aborted) {
-    throw new DOMException('Operation aborted.', 'AbortError');
-  }
-};
+export const assertNotAborted = (signal?: AbortSignal): void =>
+  assertWorkspaceNotAborted(signal, 'Operation aborted.');
 
 const DEFAULT_WS_CHUNK_INDEX = defineChunkIndex('ws-pack:default');
 
@@ -410,7 +403,7 @@ const readAuthorizedDocChunks = async (
   signal?: AbortSignal
 ): Promise<readonly DocumentChunk[] | null> => {
   assertNotAborted(signal);
-  const host = getWorkspaceUndoHost(workspace);
+  const host = getWorkspaceHost(workspace);
   const handleLens = host?.getHandleLens(docId);
   const effectiveLens = composeOptionalLenses(handleLens, callerLens);
   const handle = workspace.doc(docId);
@@ -527,7 +520,7 @@ export const packWorkspaceContext = async (
   }
 
   assertNotAborted(options.signal);
-  const host = getWorkspaceUndoHost(workspace);
+  const host = getWorkspaceHost(workspace);
   const startGrantGen = host?.getGrantGeneration() ?? 0;
   const summariesById = new Map<DocId, DocSummary>();
 

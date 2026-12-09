@@ -1,18 +1,16 @@
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
+import {
+  defineSensitivityLattice,
+  type SensitivityLattice,
+  type SensitivityLatticeSpec,
+} from '../../core/sensitivity';
 import type { Editor, EditorDocumentValue } from '../../interfaces/editor';
 import type {
   DocumentBlockBatch,
   DocumentBlockQuery,
   DocumentSkeleton,
 } from '../../sync/wire/skeleton';
-import { WorkspaceError } from '../errors';
-import type {
-  DocId,
-  DocSummary,
-  Workspace,
-  WorkspaceDelta,
-  WorkspaceDocDelta,
-} from '../types';
+import type { DocId, DocSummary, Workspace } from '../types';
 import { type QueryErrorCode, WorkspaceQueryError } from './errors';
 import {
   extractDocumentBodyText,
@@ -20,6 +18,7 @@ import {
   serializeSummaryJson,
 } from './extract';
 import { normalizeLiveQuerySpec } from './ivm/plan-normalize';
+import { canonicalJsonSerialize } from './ivm/values';
 import type {
   BodyTextExtractor,
   DocHierarchyResult,
@@ -48,12 +47,15 @@ import type {
   WorkspaceQueryWorkerClientOptions,
   WorkspaceQueryWorkerHostOptions,
 } from './types';
-
-const isBenignColdReadError = (error: unknown): boolean =>
-  error instanceof WorkspaceError &&
-  (error.code === 'destroyed' ||
-    error.code === 'doc-not-found' ||
-    error.code === 'doc-unavailable');
+import {
+  awaitWithAbort,
+  buildWorkspaceReconcileBatch,
+  type ExistingReconcileEntry,
+  getStoreReconcileMetaReader,
+  isBenignColdReadError,
+  type StagedDeltaPacket,
+  stageWorkspaceDelta,
+} from './workspace-delta-staging';
 
 const RPC_CHANNEL = 'workspace-query-v2';
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -80,6 +82,7 @@ type RpcRequestMessage = Readonly<{
     | 'rebuild-chunk'
     | 'rebuild-commit'
     | 'rebuild-finalize'
+    | 'reconcile-meta'
     | 'searchDocs'
     | 'status'
     | 'updateBlockHeightHints'
@@ -175,140 +178,58 @@ const toWireError = (
   };
 };
 
-const stripSignal = <T extends Readonly<{ signal?: AbortSignal }>>(
+const serializeLatticeForWire = (
+  lattice: SensitivityLattice
+): SensitivityLatticeSpec => ({
+  ...(lattice.compartments !== undefined
+    ? { compartments: [...lattice.compartments] }
+    : {}),
+  levels: [...lattice.levels] as [string, ...string[]],
+});
+
+const serializeSpecForWire = <
+  T extends Readonly<{
+    sensitivityLattice?: SensitivityLattice;
+    signal?: AbortSignal;
+  }>,
+>(
   spec: T
-): Omit<T, 'signal'> => {
-  const { signal: _ignored, ...rest } = spec;
+): Omit<T, 'sensitivityLattice' | 'signal'> &
+  Readonly<{ sensitivityLattice?: SensitivityLatticeSpec }> => {
+  const { sensitivityLattice, signal: _ignored, ...rest } = spec;
 
-  return rest;
-};
-
-const awaitWithAbort = <T>(
-  promise: Promise<T>,
-  signal: AbortSignal | undefined
-): Promise<T> => {
-  if (!signal) return promise;
-  if (signal.aborted) {
-    return Promise.reject(
-      new WorkspaceQueryError('aborted', 'Workspace query aborted.')
-    );
+  if (sensitivityLattice === undefined) {
+    return rest;
   }
 
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => {
-      reject(new WorkspaceQueryError('aborted', 'Workspace query aborted.'));
-    };
-
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    );
-  });
+  return {
+    ...rest,
+    sensitivityLattice: serializeLatticeForWire(sensitivityLattice),
+  };
 };
 
-type StagedWorkerDeltaEntry =
-  | Readonly<{ kind: 'clear' }>
-  | Readonly<{ docId: DocId; kind: 'remove' }>
-  | Readonly<{ kind: 'invalidate-content'; summary: DocSummary }>
-  | Readonly<{
-      bodyChanged: boolean;
-      bodyText?: string;
-      docId: DocId;
-      document?: EditorDocumentValue;
-      kind: 'upsert';
-      needsColdRead: boolean;
-      recordDelta: Extract<
-        WorkspaceDocDelta,
-        { kind: 'upsert' }
-      >['recordDelta'];
-      recordsSync?: Readonly<Record<string, Readonly<Record<string, string>>>>;
-      summary: DocSummary;
-    }>;
-
-type StagedWorkerDeltaPacket = Readonly<{
-  deltaSeq: number;
-  entries: readonly StagedWorkerDeltaEntry[];
-  extractionError?: unknown;
-  grantGeneration: number;
-}>;
-
-const stageWorkerDelta = (
-  workspace: Workspace<EditorRuntimeCarrier>,
-  delta: WorkspaceDelta,
-  bodyTextExtractor: BodyTextExtractor,
-  storeBlocks: boolean
-): StagedWorkerDeltaPacket => {
-  const entries: StagedWorkerDeltaEntry[] = [];
-
-  try {
-    for (const entry of delta.entries) {
-      if (entry.kind === 'clear') {
-        entries.push({ kind: 'clear' });
-        continue;
-      }
-      if (entry.kind === 'remove') {
-        entries.push({ docId: entry.docId, kind: 'remove' });
-        continue;
-      }
-      if (entry.kind === 'invalidate-content') {
-        entries.push({ kind: 'invalidate-content', summary: entry.summary });
-        continue;
-      }
-
-      const editor = workspace.doc(entry.docId).editor();
-
-      if (editor !== null) {
-        const value = (editor as unknown as Editor).read.value();
-
-        entries.push({
-          bodyChanged: entry.bodyChanged,
-          bodyText: entry.bodyChanged
-            ? bodyTextExtractor(value, entry.docId)
-            : undefined,
-          docId: entry.docId,
-          ...(storeBlocks && entry.bodyChanged ? { document: value } : {}),
-          kind: 'upsert',
-          needsColdRead: false,
-          recordDelta: entry.recordDelta,
-          recordsSync:
-            entry.recordDelta.kind === 'replace'
-              ? extractPublicDocumentRecords(value)
-              : undefined,
-          summary: entry.summary,
-        });
-      } else {
-        entries.push({
-          bodyChanged: entry.bodyChanged,
-          docId: entry.docId,
-          kind: 'upsert',
-          needsColdRead:
-            entry.bodyChanged || entry.recordDelta.kind === 'replace',
-          recordDelta: entry.recordDelta,
-          summary: entry.summary,
-        });
-      }
-    }
-
-    return {
-      deltaSeq: delta.deltaSeq,
-      entries,
-      grantGeneration: delta.grantGeneration,
-    };
-  } catch (error) {
-    return {
-      deltaSeq: delta.deltaSeq,
-      entries: [],
-      extractionError: error,
-      grantGeneration: delta.grantGeneration,
-    };
+const deserializeSpecFromWire = <T>(raw: T): T => {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return raw;
   }
+  const obj = raw as Record<string, unknown>;
+  const rawLattice = obj.sensitivityLattice;
+
+  if (
+    rawLattice === undefined ||
+    rawLattice === null ||
+    typeof rawLattice !== 'object' ||
+    typeof (rawLattice as { normalize?: unknown }).normalize === 'function'
+  ) {
+    return raw;
+  }
+
+  return {
+    ...obj,
+    sensitivityLattice: defineSensitivityLattice(
+      rawLattice as SensitivityLatticeSpec
+    ),
+  } as T;
 };
 
 /**
@@ -483,7 +404,7 @@ export const createWorkspaceQueryWorkerHost = (
         existing.view.close();
       }
       try {
-        const view = store.watch(msg.spec);
+        const view = store.watch(deserializeSpecFromWire(msg.spec));
         const entry: HostWatchEntry = {
           inFlight: false,
           pending: null,
@@ -583,22 +504,39 @@ export const createWorkspaceQueryWorkerHost = (
     const run = async (): Promise<unknown> => {
       switch (msg.method) {
         case 'queryDocs': {
-          return store.queryDocs(msg.payload as DocQuerySpec | undefined);
+          return store.queryDocs(
+            deserializeSpecFromWire(msg.payload as DocQuerySpec | undefined)
+          );
         }
         case 'queryHierarchy': {
-          return store.queryHierarchy(msg.payload as DocHierarchySpec);
+          return store.queryHierarchy(
+            deserializeSpecFromWire(msg.payload as DocHierarchySpec)
+          );
         }
         case 'searchDocs': {
-          return store.searchDocs(msg.payload as DocSearchSpec);
+          return store.searchDocs(
+            deserializeSpecFromWire(msg.payload as DocSearchSpec)
+          );
         }
         case 'hybridSearchDocs': {
-          return store.hybridSearchDocs(msg.payload as HybridDocSearchSpec);
+          return store.hybridSearchDocs(
+            deserializeSpecFromWire(msg.payload as HybridDocSearchSpec)
+          );
         }
         case 'queryRecords': {
-          return store.queryRecords(msg.payload as RecordQuerySpec | undefined);
+          return store.queryRecords(
+            deserializeSpecFromWire(msg.payload as RecordQuerySpec | undefined)
+          );
         }
         case 'aggregateRecords': {
-          return store.aggregateRecords(msg.payload as RecordAggregateSpec);
+          return store.aggregateRecords(
+            deserializeSpecFromWire(msg.payload as RecordAggregateSpec)
+          );
+        }
+        case 'reconcile-meta': {
+          const reader = getStoreReconcileMetaReader(store);
+
+          return reader ? reader() : null;
         }
         case 'ingest': {
           await store.ingest(msg.payload as WorkspaceQueryIngestBatch);
@@ -831,7 +769,7 @@ export const createWorkspaceQueryWorkerClient = (
     return after.clear !== before.clear || after.doc !== before.doc;
   };
 
-  const bumpPacketRevocations = (packet: StagedWorkerDeltaPacket): void => {
+  const bumpPacketRevocations = (packet: StagedDeltaPacket): void => {
     for (const entry of packet.entries) {
       if (entry.kind === 'clear') {
         clientClearEpoch += 1;
@@ -1282,7 +1220,7 @@ export const createWorkspaceQueryWorkerClient = (
 
   const sendStagedPacket = async (
     workspace: Workspace<EditorRuntimeCarrier>,
-    packet: StagedWorkerDeltaPacket
+    packet: StagedDeltaPacket
   ): Promise<void> => {
     if (closed) return;
     if (packet.extractionError !== undefined) {
@@ -1532,7 +1470,7 @@ export const createWorkspaceQueryWorkerClient = (
 
   const forwardStagedPacket = (
     workspace: Workspace<EditorRuntimeCarrier>,
-    packet: StagedWorkerDeltaPacket,
+    packet: StagedDeltaPacket,
     onError?: (error: unknown) => void
   ): void => {
     if (closed || closing) return;
@@ -1554,19 +1492,38 @@ export const createWorkspaceQueryWorkerClient = (
     });
   };
 
-  return Object.freeze({
-    aggregateRecords: async (spec: RecordAggregateSpec) => {
-      assertOpen();
-      await awaitLocalPostBarrier(spec.signal);
-      assertOpen();
-      assertClientReadyForQuery();
+  const callReadRpc = async <
+    TResult,
+    TSpec extends Readonly<{
+      sensitivityLattice?: SensitivityLattice;
+      signal?: AbortSignal;
+    }>,
+  >(
+    method: RpcRequestMessage['method'],
+    spec: TSpec,
+    transformPayload?: (
+      wireSpec: ReturnType<typeof serializeSpecForWire<TSpec>>
+    ) => unknown
+  ): Promise<TResult> => {
+    assertOpen();
+    await awaitLocalPostBarrier(spec.signal);
+    assertOpen();
+    assertClientReadyForQuery();
+    const wireSpec = serializeSpecForWire(spec);
 
-      return callRpc<RecordAggregateResult>(
+    return callRpc<TResult>(
+      method,
+      transformPayload ? transformPayload(wireSpec) : wireSpec,
+      spec.signal
+    );
+  };
+
+  return Object.freeze({
+    aggregateRecords: async (spec: RecordAggregateSpec) =>
+      callReadRpc<RecordAggregateResult, RecordAggregateSpec>(
         'aggregateRecords',
-        stripSignal(spec),
-        spec.signal
-      );
-    },
+        spec
+      ),
 
     attach: <TEditor extends EditorRuntimeCarrier = Editor>(
       workspace: Workspace<TEditor>,
@@ -1588,7 +1545,7 @@ export const createWorkspaceQueryWorkerClient = (
         if (activeRebuildWorkspace === untypedWorkspace) {
           return;
         }
-        const packet = stageWorkerDelta(
+        const packet = stageWorkspaceDelta(
           untypedWorkspace,
           delta,
           bodyTextExtractor,
@@ -1658,76 +1615,55 @@ export const createWorkspaceQueryWorkerClient = (
 
           if (currentStatus.state !== 'ready') return;
 
-          const existingById = new Map<DocId, string>();
-          let cursor: string | undefined;
+          const existingById = new Map<DocId, ExistingReconcileEntry>();
+          const metaRows = await callRpc<ReadonlyArray<
+            Readonly<{
+              contentHash: string | null;
+              docId: DocId;
+              hasContent: boolean;
+              summaryJson: string;
+            }>
+          > | null>('reconcile-meta').catch(() => null);
 
-          for (;;) {
-            const page = await callRpc<DocQueryPage>('queryDocs', {
-              ...(cursor !== undefined ? { cursor } : {}),
-              limit: 1000,
-            });
-
-            for (const item of page.items) {
-              existingById.set(item.id, serializeSummaryJson(item));
-            }
-            if (page.nextCursor === null) break;
-            cursor = page.nextCursor;
-          }
-
-          const currentIds = new Set<DocId>();
-          const upserts: WorkspaceQueryIngestDoc[] = [];
-          const invalidateContent: DocSummary[] = [];
-
-          for (const summary of initialSummaries) {
-            currentIds.add(summary.id);
-            const hydrated = initialHydrated.get(summary.id);
-            const existingJson = existingById.get(summary.id);
-
-            if (hydrated !== undefined) {
-              upserts.push({
-                bodyText: hydrated.bodyText,
-                ...(storeBlocks && hydrated.document !== undefined
-                  ? { document: hydrated.document }
-                  : {}),
-                recordSync: { kind: 'replace', records: hydrated.records },
-                summary,
+          if (metaRows !== null) {
+            for (const row of metaRows) {
+              existingById.set(row.docId, {
+                contentHash: row.contentHash,
+                hasContent: row.hasContent,
+                summaryJson: row.summaryJson,
               });
-            } else {
-              let coldDoc: EditorDocumentValue | null = null;
+            }
+          } else {
+            let cursor: string | undefined;
 
-              try {
-                coldDoc = await untypedWorkspace.readDocument(summary.id);
-              } catch (error) {
-                if (!isBenignColdReadError(error)) {
-                  throw error;
-                }
-                coldDoc = null;
-              }
-              if (coldDoc !== null) {
-                upserts.push({
-                  bodyText: bodyTextExtractor(coldDoc, summary.id),
-                  ...(storeBlocks ? { document: coldDoc } : {}),
-                  recordSync: {
-                    kind: 'replace',
-                    records: extractPublicDocumentRecords(coldDoc),
-                  },
-                  summary,
+            for (;;) {
+              const page = await callRpc<DocQueryPage>('queryDocs', {
+                ...(cursor !== undefined ? { cursor } : {}),
+                limit: 1000,
+              });
+
+              for (const item of page.items) {
+                existingById.set(item.id, {
+                  summaryJson: serializeSummaryJson(item),
                 });
-              } else if (existingJson !== undefined) {
-                invalidateContent.push(summary);
-              } else {
-                upserts.push({ summary });
               }
+              if (page.nextCursor === null) break;
+              cursor = page.nextCursor;
             }
           }
 
-          const removes: DocId[] = [];
-
-          for (const docId of existingById.keys()) {
-            if (!currentIds.has(docId)) {
-              removes.push(docId);
-            }
-          }
+          const {
+            invalidateContent = [],
+            removes = [],
+            upserts = [],
+          } = await buildWorkspaceReconcileBatch({
+            bodyTextExtractor,
+            existingById,
+            initialHydrated,
+            initialSummaries,
+            storeBlocks,
+            workspace: untypedWorkspace,
+          });
 
           if (
             removes.length > 0 ||
@@ -1802,7 +1738,9 @@ export const createWorkspaceQueryWorkerClient = (
         'getDocumentSkeleton',
         {
           docId,
-          ...(skeletonOptions ? { options: stripSignal(skeletonOptions) } : {}),
+          ...(skeletonOptions
+            ? { options: serializeSpecForWire(skeletonOptions) }
+            : {}),
         },
         skeletonOptions?.signal
       );
@@ -1856,40 +1794,14 @@ export const createWorkspaceQueryWorkerClient = (
       await enqueueLocalPost(() => callRpc<void>('ingest', batch));
     },
 
-    queryDocs: async (spec: DocQuerySpec = {}) => {
-      assertOpen();
-      await awaitLocalPostBarrier(spec.signal);
-      assertOpen();
-      assertClientReadyForQuery();
+    queryDocs: async (spec: DocQuerySpec = {}) =>
+      callReadRpc<DocQueryPage, DocQuerySpec>('queryDocs', spec),
 
-      return callRpc<DocQueryPage>('queryDocs', stripSignal(spec), spec.signal);
-    },
+    queryHierarchy: async (spec: DocHierarchySpec) =>
+      callReadRpc<DocHierarchyResult, DocHierarchySpec>('queryHierarchy', spec),
 
-    queryHierarchy: async (spec: DocHierarchySpec) => {
-      assertOpen();
-      await awaitLocalPostBarrier(spec.signal);
-      assertOpen();
-      assertClientReadyForQuery();
-
-      return callRpc<DocHierarchyResult>(
-        'queryHierarchy',
-        stripSignal(spec),
-        spec.signal
-      );
-    },
-
-    queryRecords: async (spec: RecordQuerySpec = {}) => {
-      assertOpen();
-      await awaitLocalPostBarrier(spec.signal);
-      assertOpen();
-      assertClientReadyForQuery();
-
-      return callRpc<RecordQueryPage>(
-        'queryRecords',
-        stripSignal(spec),
-        spec.signal
-      );
-    },
+    queryRecords: async (spec: RecordQuerySpec = {}) =>
+      callReadRpc<RecordQueryPage, RecordQuerySpec>('queryRecords', spec),
 
     rebuild: async <TEditor extends EditorRuntimeCarrier = Editor>(
       source: Workspace<TEditor> | readonly WorkspaceQueryIngestDoc[]
@@ -1900,7 +1812,7 @@ export const createWorkspaceQueryWorkerClient = (
         const untypedWs = isWs
           ? (source as unknown as Workspace<EditorRuntimeCarrier>)
           : null;
-        const bufferedPackets: StagedWorkerDeltaPacket[] = [];
+        const bufferedPackets: StagedDeltaPacket[] = [];
         let stopRebuildDelta: (() => void) | null = null;
         const rebuildSnapshotSeq =
           untypedWs !== null ? untypedWs.deltaSeq() : -1;
@@ -1908,7 +1820,7 @@ export const createWorkspaceQueryWorkerClient = (
         if (untypedWs !== null) {
           activeRebuildWorkspace = untypedWs;
           stopRebuildDelta = untypedWs.subscribeDeltas((delta) => {
-            const staged = stageWorkerDelta(
+            const staged = stageWorkspaceDelta(
               untypedWs,
               delta,
               bodyTextExtractor,
@@ -2100,40 +2012,18 @@ export const createWorkspaceQueryWorkerClient = (
       });
     },
 
-    hybridSearchDocs: async (spec: HybridDocSearchSpec) => {
-      assertOpen();
-      await awaitLocalPostBarrier(spec.signal);
-      assertOpen();
-      assertClientReadyForQuery();
-
-      const stripped = stripSignal(spec);
-      const payload =
-        stripped.vector !== undefined
-          ? {
-              ...stripped,
-              vector: Array.from(stripped.vector),
-            }
-          : stripped;
-
-      return callRpc<HybridDocSearchPage>(
+    hybridSearchDocs: async (spec: HybridDocSearchSpec) =>
+      callReadRpc<HybridDocSearchPage, HybridDocSearchSpec>(
         'hybridSearchDocs',
-        payload,
-        spec.signal
-      );
-    },
+        spec,
+        (wireSpec) =>
+          wireSpec.vector !== undefined
+            ? { ...wireSpec, vector: Array.from(wireSpec.vector) }
+            : wireSpec
+      ),
 
-    searchDocs: async (spec: DocSearchSpec) => {
-      assertOpen();
-      await awaitLocalPostBarrier(spec.signal);
-      assertOpen();
-      assertClientReadyForQuery();
-
-      return callRpc<DocSearchPage>(
-        'searchDocs',
-        stripSignal(spec),
-        spec.signal
-      );
-    },
+    searchDocs: async (spec: DocSearchSpec) =>
+      callReadRpc<DocSearchPage, DocSearchSpec>('searchDocs', spec),
 
     status: async () => {
       assertOpen();
@@ -2192,9 +2082,25 @@ export const createWorkspaceQueryWorkerClient = (
       spec: TSpec
     ): WorkspaceLiveQuery<InferLiveQueryData<TSpec>> => {
       assertOpen();
-      const plan = normalizeLiveQuerySpec(spec);
+      const wireSpec = serializeSpecForWire(spec) as unknown as LiveQuerySpec;
+      let canonicalKey: string;
 
-      let entry = watchesByKey.get(plan.canonicalKey);
+      try {
+        ({ canonicalKey } = normalizeLiveQuerySpec(spec));
+      } catch (error) {
+        if (
+          error instanceof WorkspaceQueryError &&
+          error.code === 'invalid-query' &&
+          spec.clearance !== undefined &&
+          spec.sensitivityLattice === undefined
+        ) {
+          canonicalKey = `raw:${canonicalJsonSerialize(wireSpec)}`;
+        } else {
+          throw error;
+        }
+      }
+
+      let entry = watchesByKey.get(canonicalKey);
 
       if (entry !== undefined) {
         entry.handleCount += 1;
@@ -2203,7 +2109,7 @@ export const createWorkspaceQueryWorkerClient = (
         const viewId = nextViewId;
 
         entry = {
-          canonicalKey: plan.canonicalKey,
+          canonicalKey,
           closed: false,
           handleCount: 1,
           lastSeq: 0,
@@ -2217,11 +2123,11 @@ export const createWorkspaceQueryWorkerClient = (
             status: 'loading',
             totalCount: 0,
           }),
-          spec,
+          spec: wireSpec,
           viewId,
         };
         watchesById.set(viewId, entry);
-        watchesByKey.set(plan.canonicalKey, entry);
+        watchesByKey.set(canonicalKey, entry);
 
         const targetEntry = entry;
 
@@ -2241,7 +2147,7 @@ export const createWorkspaceQueryWorkerClient = (
             const openMsg: RpcWatchOpenMessage = {
               channel: RPC_CHANNEL,
               kind: 'watch-open',
-              spec,
+              spec: wireSpec,
               viewId,
             };
 

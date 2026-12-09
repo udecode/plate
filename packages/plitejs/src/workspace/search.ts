@@ -1,5 +1,4 @@
 import type { EditorRuntimeCarrier } from '../core/editor-runtime';
-import { projectDocumentWithLens } from '../core/lens-change-project';
 import type {
   Descendant,
   Editor,
@@ -8,7 +7,7 @@ import type {
   NamedRootKey,
   RootKey,
 } from '../index';
-import { createEditor, ElementApi } from '../index';
+import { ElementApi } from '../index';
 import { MAIN_ROOT_KEY } from '../internal/root-location';
 import {
   type CompiledSearchQuery,
@@ -26,6 +25,7 @@ import {
   composeOptionalLenses,
   DEFAULT_SKELETON_BATCH_SIZE,
   isPersistedBlockId,
+  projectColdDocumentWithLens,
   resolveCandidateDocIds,
   SearchRevisionMismatchError,
   type SkeletonBlockSource,
@@ -38,7 +38,7 @@ import {
   type WorkspaceSearchQuery,
 } from './search-types';
 import type { DocId, Workspace } from './types';
-import { getWorkspaceUndoHost } from './undo-host';
+import { getWorkspaceHost } from './workspace-host';
 
 export {
   SearchRevisionMismatchError,
@@ -328,12 +328,18 @@ export async function* searchWorkspace<
       ? compileSearchQuery(query.query, query.options)
       : null;
 
+  const host = getWorkspaceHost(workspace);
+  const startGrantGen = host?.getGrantGeneration();
+  const isGrantChanged = (): boolean =>
+    startGrantGen !== undefined && host?.getGrantGeneration() !== startGrantGen;
   const candidateIds = await resolveCandidateDocIds(workspace, query, options);
-  const host = getWorkspaceUndoHost(workspace);
+
+  if (isGrantChanged()) return;
   let totalYielded = 0;
 
   for (const docId of candidateIds) {
     assertNotAborted(options?.signal);
+    if (isGrantChanged()) return;
     const handle = workspace.doc(docId);
     const handleLens = host?.getHandleLens(docId);
     const effectiveLens = composeOptionalLenses(handleLens, options?.lens);
@@ -400,6 +406,12 @@ export async function* searchWorkspace<
         signal: options.signal,
       });
 
+      if (isGrantChanged()) {
+        skeletonView?.close();
+
+        return;
+      }
+
       if (skeletonView) {
         try {
           for await (const match of createSkeletonSearchCursor(
@@ -442,16 +454,12 @@ export async function* searchWorkspace<
 
     const rawDoc = await workspace.readDocument(docId);
 
+    if (isGrantChanged()) return;
     if (!rawDoc) continue;
 
-    let projectedDoc: EditorDocumentValue = rawDoc;
-
-    if (effectiveLens) {
-      const scratch = createEditor({ initialValue: rawDoc });
-
-      projectedDoc = projectDocumentWithLens(scratch, rawDoc, effectiveLens)
-        .document as unknown as EditorDocumentValue;
-    }
+    const projectedDoc = effectiveLens
+      ? projectColdDocumentWithLens(host, docId, rawDoc, effectiveLens)
+      : rawDoc;
 
     const roots = iterateDocumentValueRoots(projectedDoc);
 
@@ -525,7 +533,10 @@ export const createWorkspaceSearchMultiBuffer = async <
   const contextAfter = Math.max(0, options?.contextAfter ?? 0);
   const maxExcerpts = Math.max(1, options?.maxExcerpts ?? 256);
   const fallbackToFullDoc = Boolean(options?.fallbackToFullDoc);
-  const host = getWorkspaceUndoHost(workspace);
+  const host = getWorkspaceHost(workspace);
+  const startGrantGen = host?.getGrantGeneration();
+  const isGrantChanged = (): boolean =>
+    startGrantGen !== undefined && host?.getGrantGeneration() !== startGrantGen;
 
   const byDocRoot = new Map<
     string,
@@ -572,13 +583,19 @@ export const createWorkspaceSearchMultiBuffer = async <
     } else {
       const rawDoc = await workspace.readDocument(group.docId);
 
+      if (isGrantChanged()) {
+        skippedHits.push(...group.hits);
+        continue;
+      }
+
       if (rawDoc) {
         const projected = effectiveLens
-          ? (projectDocumentWithLens(
-              createEditor({ initialValue: rawDoc }),
+          ? projectColdDocumentWithLens(
+              host,
+              group.docId,
               rawDoc,
               effectiveLens
-            ).document as unknown as EditorDocumentValue)
+            )
           : rawDoc;
 
         const projectedRoots = projected.roots as

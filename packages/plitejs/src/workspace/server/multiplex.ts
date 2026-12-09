@@ -1,21 +1,13 @@
 import type { EditorRuntimeCarrier } from '../../core/editor-runtime';
 import type { Editor } from '../../interfaces/editor';
-import {
-  createWireChunkBudget,
-  createWireCreditPool,
-} from '../../sync/wire/chunking';
-import {
-  encodeMuxClose,
-  encodeMuxData,
-  parseMuxFrame,
-  SYNC_MAX_MUX_CHANNELS,
-} from '../../sync/wire/multi-tab-mux';
+import { createWireChunkBudget } from '../../sync/wire/chunking';
 import type { MultiTabMuxDial } from '../../sync/wire/multi-tab-types';
 import { SYNC_CLOSE } from '../../sync/wire/protocol';
 import {
-  createWorkspaceSocketCodec,
-  type WorkspaceSocketCodec,
-} from '../socket-codec';
+  createLoopbackMuxDial,
+  createServerMuxSocket,
+} from '../../sync/wire/server-multiplex';
+import { createWorkspaceSocketCodec } from '../socket-codec';
 import type {
   WorkspaceWireClientMessage,
   WorkspaceWireServerMessage,
@@ -28,7 +20,9 @@ export type WorkspaceMuxWebSocketLike = Readonly<{
     type: 'close' | 'error' | 'message',
     listener: (event: unknown) => void
   ) => void;
+  bufferedAmount?: number;
   close?: (code?: number, reason?: string) => void;
+  getBufferedAmount?: () => number;
   on?: (
     type: 'close' | 'error' | 'message',
     listener: (...args: readonly unknown[]) => void
@@ -41,26 +35,6 @@ export type MultiplexedWorkspaceSocketConnection = Readonly<{
   close: () => void;
   receive: (text: string) => void;
 }>;
-
-const textFromMessage = (payload: unknown): string | null => {
-  if (typeof payload === 'string') return payload;
-  if (payload instanceof Uint8Array) {
-    return new TextDecoder().decode(payload);
-  }
-  if (payload instanceof ArrayBuffer) {
-    return new TextDecoder().decode(new Uint8Array(payload));
-  }
-  if (
-    typeof payload === 'object' &&
-    payload !== null &&
-    'data' in payload &&
-    payload.data !== undefined
-  ) {
-    return textFromMessage(payload.data);
-  }
-
-  return null;
-};
 
 const parseAuthMeta = (meta: string): WorkspaceAuthRequest | null => {
   try {
@@ -93,207 +67,91 @@ export const multiplexWorkspaceSocket = <
   server: WorkspaceSyncServer<TEditor>,
   socket: WorkspaceMuxWebSocketLike
 ): MultiplexedWorkspaceSocketConnection => {
-  type ChannelEntry = {
-    codec: WorkspaceSocketCodec;
-    conn: Readonly<{
-      close: () => void;
-      send: (message: WorkspaceWireClientMessage) => void;
-    }>;
-    suppressClose: boolean;
-  };
-  const channels = new Map<string, ChannelEntry>();
   const sharedBudget = createWireChunkBudget();
-  const sharedCreditPool = createWireCreditPool();
   let channelSeq = 0;
-  let closed = false;
 
-  const closeAll = () => {
-    if (closed) return;
-    closed = true;
-    const active = [...channels.values()];
+  return createServerMuxSocket(socket, (_ch, meta, callbacks) => {
+    const auth = parseAuthMeta(meta);
 
-    channels.clear();
-    for (const entry of active) {
-      entry.suppressClose = true;
-      entry.codec.close('closed');
-      try {
-        entry.conn.close();
-      } catch {
-        // Ignore individual peer teardown errors.
-      }
-    }
-  };
+    if (!auth) return null;
 
-  const safeSend = (data: string): void => {
-    if (closed) return;
-    try {
-      socket.send(data);
-    } catch {
-      closeAll();
-    }
-  };
+    let conn: ReturnType<WorkspaceSyncServer<TEditor>['connect']> | null = null;
+    let codecClosed = false;
 
-  const receive = (text: string) => {
-    if (closed) return;
-    const parsed = parseMuxFrame(text);
+    const closeCodec = (
+      reason: 'closed' | 'protocol' | 'reopened' | 'unauthorized'
+    ) => {
+      if (codecClosed) return;
+      codecClosed = true;
+      codec.close(reason);
+    };
 
-    if (!parsed) return;
+    const closeChannelProtocolError = () => {
+      if (callbacks.isChannelClosed()) return;
+      closeCodec('protocol');
+      callbacks.closeChannel(1002);
+    };
 
-    if (parsed.kind === 'open') {
-      const auth = parseAuthMeta(parsed.meta);
+    channelSeq += 1;
+    const codec = createWorkspaceSocketCodec({
+      budget: sharedBudget,
+      creditPool: callbacks.creditPool,
+      idPrefix: `w${channelSeq.toString(36)}`,
+      onMessage: (message) => {
+        if (callbacks.isChannelClosed() || !conn) return;
+        if (
+          typeof message !== 'object' ||
+          message === null ||
+          Array.isArray(message) ||
+          typeof (message as { type?: unknown }).type !== 'string'
+        ) {
+          closeChannelProtocolError();
 
-      if (!auth) {
-        safeSend(encodeMuxClose(parsed.ch, SYNC_CLOSE.unauthorized));
-
-        return;
-      }
-      const prev = channels.get(parsed.ch);
-
-      if (prev) {
-        prev.suppressClose = true;
-        prev.codec.close('reopened');
-        channels.delete(parsed.ch);
-        prev.conn.close();
-      }
-      if (channels.size >= SYNC_MAX_MUX_CHANNELS) {
-        safeSend(encodeMuxClose(parsed.ch, SYNC_CLOSE.refused));
-
-        return;
-      }
-      let channelClosed = false;
-      let entry: ChannelEntry | null = null;
-      let conn: ReturnType<WorkspaceSyncServer['connect']> | null = null;
-      const closeChannelProtocolError = () => {
-        if (closed || channelClosed) return;
-        channelClosed = true;
-        codec.close('protocol');
-        if (entry && channels.get(parsed.ch) === entry) {
-          channels.delete(parsed.ch);
+          return;
         }
-        conn?.close();
-        safeSend(encodeMuxClose(parsed.ch, 1002));
-      };
+        try {
+          conn.send(message as WorkspaceWireClientMessage);
+        } catch {
+          closeChannelProtocolError();
+        }
+      },
+      onProtocolError: closeChannelProtocolError,
+      sendFrame: (frame) => {
+        callbacks.sendData(frame);
+      },
+    });
 
-      channelSeq += 1;
-      const codec = createWorkspaceSocketCodec({
-        budget: sharedBudget,
-        creditPool: sharedCreditPool,
-        idPrefix: `w${channelSeq.toString(36)}`,
-        onMessage: (message) => {
-          if (closed || channelClosed || !conn) return;
-          if (
-            typeof message !== 'object' ||
-            message === null ||
-            Array.isArray(message) ||
-            typeof (message as { type?: unknown }).type !== 'string'
-          ) {
-            closeChannelProtocolError();
+    try {
+      conn = server.connect(auth, {
+        onClose: (reason) => {
+          closeCodec('closed');
+          const code =
+            reason === 'grant-revoked' || reason === 'unauthorized'
+              ? SYNC_CLOSE.unauthorized
+              : 1000;
 
-            return;
-          }
-          try {
-            conn.send(message as WorkspaceWireClientMessage);
-          } catch {
-            closeChannelProtocolError();
-          }
+          callbacks.closeChannel(code);
         },
-        onProtocolError: closeChannelProtocolError,
-        sendFrame: (frame) => {
-          if (closed || channelClosed) return;
-          safeSend(encodeMuxData(parsed.ch, frame));
+        onMessage: (message: WorkspaceWireServerMessage) => {
+          if (callbacks.isChannelClosed()) return;
+          codec.sendMessage(message);
         },
       });
+    } catch {
+      closeCodec('unauthorized');
 
-      try {
-        conn = server.connect(auth, {
-          onClose: (reason) => {
-            if (channelClosed) return;
-            channelClosed = true;
-            codec.close('closed');
-            if (entry && channels.get(parsed.ch) === entry) {
-              channels.delete(parsed.ch);
-            }
-            if (!closed && !entry?.suppressClose) {
-              const code =
-                reason === 'grant-revoked' || reason === 'unauthorized'
-                  ? SYNC_CLOSE.unauthorized
-                  : 1000;
-
-              safeSend(encodeMuxClose(parsed.ch, code));
-            }
-          },
-          onMessage: (message: WorkspaceWireServerMessage) => {
-            if (closed || channelClosed) return;
-            codec.sendMessage(message);
-          },
-        });
-      } catch {
-        codec.close('unauthorized');
-        safeSend(encodeMuxClose(parsed.ch, SYNC_CLOSE.unauthorized));
-
-        return;
-      }
-
-      entry = { codec, conn, suppressClose: false };
-      if (!channelClosed) {
-        channels.set(parsed.ch, entry);
-      }
-
-      return;
+      return null;
     }
 
-    if (parsed.kind === 'data') {
-      const entry = channels.get(parsed.ch);
-
-      if (!entry) return;
-      entry.codec.receiveFrame(parsed.data);
-
-      return;
-    }
-
-    if (parsed.kind === 'close') {
-      const entry = channels.get(parsed.ch);
-
-      if (!entry) return;
-      entry.suppressClose = true;
-      entry.codec.close('closed');
-      channels.delete(parsed.ch);
-      entry.conn.close();
-    }
-  };
-
-  const onMessage = (raw: unknown) => {
-    const text = textFromMessage(raw);
-
-    if (text !== null) {
-      receive(text);
-    }
-  };
-
-  const onClose = () => {
-    closeAll();
-  };
-
-  if (typeof socket.on === 'function') {
-    socket.on('message', onMessage);
-    socket.on('close', onClose);
-    socket.on('error', onClose);
-  } else if (typeof socket.addEventListener === 'function') {
-    socket.addEventListener('message', onMessage);
-    socket.addEventListener('close', onClose);
-    socket.addEventListener('error', onClose);
-  }
-
-  return Object.freeze({
-    close: () => {
-      closeAll();
-      try {
-        socket.close?.();
-      } catch {
-        // Ignore already-closed sockets.
-      }
-    },
-    receive,
+    return {
+      close: () => {
+        closeCodec('closed');
+        conn?.close();
+      },
+      receive: (data) => {
+        codec.receiveFrame(data);
+      },
+    };
   });
 };
 
@@ -301,41 +159,9 @@ export const multiplexWorkspaceSocket = <
  * In-process loopback `MultiTabMuxDial` connecting directly to a
  * `WorkspaceSyncServer` over `m:` virtual channels with zero network I/O.
  */
-export const loopbackWorkspaceMuxDial =
-  <TEditor extends EditorRuntimeCarrier = Editor>(
-    server: WorkspaceSyncServer<TEditor>
-  ): MultiTabMuxDial =>
-  (events) => {
-    let closed = false;
-    const mux = multiplexWorkspaceSocket(server, {
-      close: (code) => {
-        if (closed) return;
-        closed = true;
-        events.closed(code);
-      },
-      send: (data) => {
-        if (!closed) {
-          queueMicrotask(() => {
-            if (!closed) events.text(data);
-          });
-        }
-      },
-    });
-
-    queueMicrotask(() => {
-      if (!closed) events.open();
-    });
-
-    return {
-      close: () => {
-        if (closed) return;
-        closed = true;
-        mux.close();
-      },
-      send: (data) => {
-        if (!closed) {
-          mux.receive(data);
-        }
-      },
-    };
-  };
+export const loopbackWorkspaceMuxDial = <
+  TEditor extends EditorRuntimeCarrier = Editor,
+>(
+  server: WorkspaceSyncServer<TEditor>
+): MultiTabMuxDial =>
+  createLoopbackMuxDial((socket) => multiplexWorkspaceSocket(server, socket));

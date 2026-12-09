@@ -3,7 +3,6 @@ import { canonicalDocumentDigest } from '../core/canonical-digest';
 import type { AnyEditor, EditorDocumentValue } from '../interfaces';
 import {
   type CheckpointRestoreMode,
-  computeStrictCausalDescendants,
   DEFAULT_MAX_CHECKPOINTS,
   DEFAULT_STORAGE_NAMESPACE,
   type DocumentCheckpointReadResult,
@@ -13,6 +12,7 @@ import {
   type NamedCheckpoint,
   type NamedCheckpointDocPointer,
   persistCheckpointRecord,
+  planCheckpointOplogRestore,
   removeCheckpointRecord,
 } from './checkpoints-shared';
 import type { DocId } from './types';
@@ -253,96 +253,15 @@ export const createDocumentCheckpoints = (
 
       const headFrontiers = oplog.frontiers();
 
-      if (mode === 'selective-revert') {
-        if (!oplog.revert) {
-          return Object.freeze({
-            message: 'Attached oplog does not support selective-revert.',
-            status: 'unsupported' as const,
-          });
-        }
+      const plan = planCheckpointOplogRestore(
+        oplog,
+        pointer.frontiers,
+        headFrontiers,
+        mode,
+        { author, origin }
+      );
 
-        const forwardDiff = oplog.diff(pointer.frontiers, headFrontiers);
-
-        if (forwardDiff.status !== 'ok') {
-          return Object.freeze({
-            message: `Oplog diff failed (${forwardDiff.status}).`,
-            status: 'compacted' as const,
-          });
-        }
-
-        const strictDescendants = computeStrictCausalDescendants(
-          pointer.frontiers,
-          forwardDiff.added
-        );
-
-        if (strictDescendants.length === 0) {
-          return Object.freeze({
-            checkpoint: record,
-            document: activeEditor.read.value(),
-            mode,
-            status: 'restored' as const,
-          });
-        }
-
-        const preview = oplog.revert(
-          { kind: 'opIds', opIds: strictDescendants },
-          {
-            dryRun: true,
-            ...(author !== undefined ? { revertAuthor: author } : {}),
-            revertOrigin: origin,
-          }
-        );
-
-        if (preview.status === 'empty') {
-          return Object.freeze({
-            checkpoint: record,
-            document: activeEditor.read.value(),
-            mode,
-            status: 'restored' as const,
-          });
-        }
-
-        if (preview.status !== 'preview' && preview.status !== 'applied') {
-          return Object.freeze({
-            message:
-              'reason' in preview && preview.reason
-                ? preview.reason
-                : `Selective revert refused (${preview.status}).`,
-            status:
-              preview.status === 'before-shallow-root' ||
-              preview.status === 'missing-frontiers'
-                ? ('compacted' as const)
-                : ('blocked' as const),
-          });
-        }
-
-        try {
-          activeEditor.update(
-            {
-              ...(author !== undefined ? { author } : {}),
-              origin,
-            },
-            (tx) => {
-              tx.changes.apply(preview.change);
-            }
-          );
-        } catch (error) {
-          return Object.freeze({
-            message:
-              error instanceof Error
-                ? error.message
-                : 'Failed to apply selective-revert change to editor.',
-            status: 'blocked' as const,
-          });
-        }
-
-        if (!oplogAutoSynced && oplog.commit) {
-          oplog.commit(preview.change, {
-            ...(author !== undefined ? { author } : {}),
-            origin,
-          });
-        }
-
+      if (plan.status === 'empty') {
         return Object.freeze({
           checkpoint: record,
           document: activeEditor.read.value(),
@@ -350,15 +269,10 @@ export const createDocumentCheckpoints = (
           status: 'restored' as const,
         });
       }
-
-      // Rewind mode: apply exact oplog.diff(head, checkpoint).change through tx.changes.apply
-      // so editor history, branch lineage, and records stay intact.
-      const rewindDiff = oplog.diff(headFrontiers, pointer.frontiers);
-
-      if (rewindDiff.status !== 'ok') {
+      if (plan.status !== 'apply') {
         return Object.freeze({
-          message: `Oplog diff failed (${rewindDiff.status}).`,
-          status: 'compacted' as const,
+          message: plan.message,
+          status: plan.status,
         });
       }
 
@@ -369,7 +283,7 @@ export const createDocumentCheckpoints = (
             origin,
           },
           (tx) => {
-            tx.changes.apply(rewindDiff.change);
+            tx.changes.apply(plan.change);
           }
         );
       } catch (error) {
@@ -377,13 +291,13 @@ export const createDocumentCheckpoints = (
           message:
             error instanceof Error
               ? error.message
-              : 'Failed to apply rewind change to editor.',
+              : `Failed to apply ${mode} change to editor.`,
           status: 'blocked' as const,
         });
       }
 
-      if (!oplogAutoSynced && oplog.commit && !rewindDiff.change.empty) {
-        oplog.commit(rewindDiff.change, {
+      if (!oplogAutoSynced && oplog.commit && !plan.change.empty) {
+        oplog.commit(plan.change, {
           ...(author !== undefined ? { author } : {}),
           origin,
         });

@@ -9,6 +9,7 @@ import type {
   PersistedDocument,
 } from '../interfaces/editor';
 import { isPlainObject } from '../sync/wire/json';
+import { sha256HexSync } from '../sync/wire/sha256';
 import type { StorageAdapter, StorageKey } from '../sync/wire/storage-adapter';
 import { WorkspaceError } from './errors';
 import type { DocId, DocSummary, DocSummaryInput } from './types';
@@ -80,21 +81,6 @@ type StoredCohortBatch = Readonly<{
   nextIdSeq: number;
   upserts: readonly StoredCohortUpsert[];
 }>;
-
-const sha256Hex = async (bytes: Uint8Array): Promise<string> => {
-  const buf = new ArrayBuffer(bytes.byteLength);
-  const view = new Uint8Array(buf);
-
-  view.set(bytes);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', view));
-  let out = '';
-
-  for (const byte of digest) {
-    out += byte.toString(16).padStart(2, '0');
-  }
-
-  return out;
-};
 
 const generateWriterId = (): string => {
   const bytes = new Uint8Array(8);
@@ -585,7 +571,7 @@ export const createWorkspacePersistenceRuntime = (
         if (item.document !== undefined) {
           const bytes = UTF8_ENCODER.encode(JSON.stringify(item.document));
 
-          docHash = await sha256Hex(bytes);
+          docHash = sha256HexSync(bytes);
           chunkId = `${padCohortSeq(nextSeq)}-${writerId}-${docHash.slice(0, 16)}`;
           await storage.save([namespace, 'docs', item.docId, chunkId], bytes);
           if (prevChunkId) {
@@ -913,7 +899,7 @@ export const createWorkspacePersistenceRuntime = (
         );
       }
 
-      const actualHash = await sha256Hex(bytes);
+      const actualHash = sha256HexSync(bytes);
 
       if (actualHash !== ref.docHash) {
         throw new WorkspaceError(

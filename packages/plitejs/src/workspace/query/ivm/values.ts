@@ -1,11 +1,17 @@
 import type { EditorJsonValue } from '../../../interfaces/json';
-import { compareCodePoints } from '../../shape-filter';
+import {
+  assertValidFilterAst,
+  compareCodePoints,
+  compareOrdered,
+  jsonDeepEqual,
+  readSummaryField,
+} from '../../shape-filter';
 import type { DocSummary } from '../../types';
 import { WorkspaceQueryError } from '../errors';
 import type { QueryRecordRow, QuerySortSpec, RecordFilter } from '../types';
 
-const MAX_FILTER_DEPTH = 8;
-const MAX_FILTER_NODES = 64;
+export { jsonDeepEqual };
+
 const FORBIDDEN_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype']);
 const DOC_TOP_FIELDS = new Set([
   'aliases',
@@ -24,47 +30,6 @@ export type FieldReader<TRow> = (row: TRow, field: string) => FieldLookupResult;
 
 const normalizeFiniteNumber = (value: number): number =>
   value === 0 ? 0 : value;
-
-/** Structural JSON equality matching SQLite/ShapeFilter (`-0 === 0`, key-order independent). */
-export const jsonDeepEqual = (left: unknown, right: unknown): boolean => {
-  if (typeof left === 'number' && typeof right === 'number') {
-    return left === right;
-  }
-  if (Object.is(left, right)) return true;
-  if (
-    left === null ||
-    right === null ||
-    typeof left !== 'object' ||
-    typeof right !== 'object'
-  ) {
-    return false;
-  }
-  if (Array.isArray(left) || Array.isArray(right)) {
-    if (!Array.isArray(left) || !Array.isArray(right)) return false;
-    if (left.length !== right.length) return false;
-    for (let i = 0; i < left.length; i += 1) {
-      if (!jsonDeepEqual(left[i], right[i])) return false;
-    }
-
-    return true;
-  }
-  const leftObj = left as Record<string, unknown>;
-  const rightObj = right as Record<string, unknown>;
-  const leftKeys = Object.keys(leftObj);
-  const rightKeys = Object.keys(rightObj);
-
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (const key of leftKeys) {
-    if (
-      !Object.hasOwn(rightObj, key) ||
-      !jsonDeepEqual(leftObj[key], rightObj[key])
-    ) {
-      return false;
-    }
-  }
-
-  return true;
-};
 
 /** Deterministic canonical JSON serialization with sorted object keys and `-0 -> 0`. */
 export const canonicalJsonSerialize = (value: unknown): string => {
@@ -176,41 +141,7 @@ const readNestedObjectPath = (
 export const readDocSummaryField = (
   summary: DocSummary,
   field: string
-): FieldLookupResult => {
-  switch (field) {
-    case 'id': {
-      return { present: true, value: summary.id };
-    }
-    case 'title': {
-      return { present: true, value: summary.title };
-    }
-    case 'collection': {
-      return summary.collection === undefined
-        ? { present: false }
-        : { present: true, value: summary.collection };
-    }
-    case 'tags': {
-      return {
-        present: true,
-        value: summary.tags as unknown as EditorJsonValue,
-      };
-    }
-    case 'aliases': {
-      return {
-        present: true,
-        value: summary.aliases as unknown as EditorJsonValue,
-      };
-    }
-    default: {
-      if (!field.startsWith('properties.')) return { present: false };
-
-      return readNestedObjectPath(
-        summary.properties,
-        field.slice('properties.'.length)
-      );
-    }
-  }
-};
+): FieldLookupResult => readSummaryField(summary, field);
 
 /** Reads a record row field (`docId`, `recordSet`, `recordId`, `data.*`). */
 export const readRecordRowField = (
@@ -235,179 +166,18 @@ export const readRecordRowField = (
   }
 };
 
-const compareOrderedScalars = (
-  left: EditorJsonValue,
-  right: EditorJsonValue
-): number | null => {
-  if (typeof left === 'number' && typeof right === 'number') {
-    if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
-
-    return left < right ? -1 : left > right ? 1 : 0;
-  }
-  if (typeof left === 'string' && typeof right === 'string') {
-    return compareCodePoints(left, right);
-  }
-
-  return null;
-};
-
-const assertValidFilterJsonValue = (
-  value: unknown,
-  op: string,
-  seen = new Set<object>()
-): void => {
-  if (
-    value === null ||
-    typeof value === 'boolean' ||
-    typeof value === 'string'
-  ) {
-    return;
-  }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      throw new WorkspaceQueryError(
-        'invalid-query',
-        `Filter "${op}" value must be a finite number.`
-      );
-    }
-
-    return;
-  }
-  if (typeof value === 'object') {
-    if (seen.has(value)) {
-      throw new WorkspaceQueryError(
-        'invalid-query',
-        `Filter "${op}" value cannot contain circular references.`
-      );
-    }
-    seen.add(value);
-    try {
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          assertValidFilterJsonValue(item, op, seen);
-        }
-      } else {
-        for (const entry of Object.values(value as Record<string, unknown>)) {
-          if (entry !== undefined) {
-            assertValidFilterJsonValue(entry, op, seen);
-          }
-        }
-      }
-    } finally {
-      seen.delete(value);
-    }
-
-    return;
-  }
-  throw new WorkspaceQueryError(
-    'invalid-query',
-    `Filter "${op}" value must be a JSON value.`
-  );
-};
+const compareOrderedScalars = compareOrdered;
 
 /** Validates a `RecordFilter` AST against depth, node count, and custom field validator. */
 export const assertValidPathFilter = (
   filter: RecordFilter,
   validateField: (field: string) => void
 ): void => {
-  let visited = 0;
-
-  const visit = (node: RecordFilter, depth: number): void => {
-    visited += 1;
-    if (depth > MAX_FILTER_DEPTH) {
-      throw new WorkspaceQueryError(
-        'invalid-query',
-        `Filter exceeds maximum nesting depth of ${MAX_FILTER_DEPTH}.`
-      );
-    }
-    if (visited > MAX_FILTER_NODES) {
-      throw new WorkspaceQueryError(
-        'invalid-query',
-        `Filter exceeds maximum node count of ${MAX_FILTER_NODES}.`
-      );
-    }
-    if (typeof node !== 'object' || node === null || Array.isArray(node)) {
-      throw new WorkspaceQueryError(
-        'invalid-query',
-        'Filter node must be an object.'
-      );
-    }
-
-    switch (node.op) {
-      case 'eq':
-      case 'neq':
-      case 'gt':
-      case 'gte':
-      case 'lt':
-      case 'lte':
-      case 'contains': {
-        const { op } = node;
-
-        validateField(node.field);
-        if (!Object.hasOwn(node, 'value') || node.value === undefined) {
-          throw new WorkspaceQueryError(
-            'invalid-query',
-            `Filter "${op}" requires a defined value.`
-          );
-        }
-        assertValidFilterJsonValue(node.value, op);
-
-        return;
-      }
-      case 'exists': {
-        validateField(node.field);
-        if (node.value !== undefined && typeof node.value !== 'boolean') {
-          throw new WorkspaceQueryError(
-            'invalid-query',
-            'Filter "exists" value must be a boolean when provided.'
-          );
-        }
-
-        return;
-      }
-      case 'in': {
-        validateField(node.field);
-        if (!Array.isArray(node.values)) {
-          throw new WorkspaceQueryError(
-            'invalid-query',
-            'Filter "in" requires an array of values.'
-          );
-        }
-        for (const item of node.values) {
-          assertValidFilterJsonValue(item, 'in');
-        }
-
-        return;
-      }
-      case 'and':
-      case 'or': {
-        if (!Array.isArray(node.filters)) {
-          throw new WorkspaceQueryError(
-            'invalid-query',
-            `Filter "${node.op}" requires a filters array.`
-          );
-        }
-        for (const child of node.filters) {
-          visit(child, depth + 1);
-        }
-
-        return;
-      }
-      case 'not': {
-        visit(node.filter, depth + 1);
-
-        return;
-      }
-      default: {
-        throw new WorkspaceQueryError(
-          'invalid-query',
-          `Unknown filter operator "${String((node as { op?: unknown }).op)}".`
-        );
-      }
-    }
-  };
-
-  visit(filter, 1);
+  assertValidFilterAst(filter, {
+    createError: (message) => new WorkspaceQueryError('invalid-query', message),
+    label: 'Filter',
+    validateField,
+  });
 };
 
 /** Evaluates a `RecordFilter` AST against any row using `readField`, matching 2-valued SQLite semantics. */

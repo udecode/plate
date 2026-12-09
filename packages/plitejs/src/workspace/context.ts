@@ -19,7 +19,7 @@ import { createEditorViewRuntime } from '../editor-runtime-view';
 import type { AnyEditor, Descendant, NamedRootKey } from '../interfaces';
 import { assertNotAborted, composeOptionalLenses } from './context-pack';
 import type { DocId, Workspace } from './types';
-import { getWorkspaceUndoHost } from './undo-host';
+import { getWorkspaceHost } from './workspace-host';
 
 export {
   type PackedWorkspaceContext,
@@ -148,7 +148,7 @@ export const applyWorkspacePatch = async (
   );
 
   assertNotAborted(options?.signal);
-  const host = getWorkspaceUndoHost(workspace);
+  const host = getWorkspaceHost(workspace);
   const startGrantGen = host?.getGrantGeneration() ?? 0;
   const authorizedIds = new Set(workspace.list().map((s) => s.id));
   const conflicts: StructuralPatchConflict[] = [];

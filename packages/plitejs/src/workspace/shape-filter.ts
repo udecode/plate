@@ -51,41 +51,100 @@ const validateFieldPath = (field: unknown): void => {
   }
 };
 
-/** Validates a `ShapeFilter` AST against depth, node-count, and field-path bounds. */
-export const assertValidShapeFilter = (filter: ShapeFilter): void => {
+const assertValidFilterJsonValue = (
+  value: unknown,
+  op: string,
+  createError: (message: string) => Error,
+  seen = new Set<object>()
+): void => {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw createError(`Filter "${op}" value must be a finite number.`);
+    }
+
+    return;
+  }
+  if (typeof value === 'object') {
+    if (seen.has(value)) {
+      throw createError(
+        `Filter "${op}" value cannot contain circular references.`
+      );
+    }
+    seen.add(value);
+    try {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          assertValidFilterJsonValue(item, op, createError, seen);
+        }
+      } else {
+        for (const entry of Object.values(value as Record<string, unknown>)) {
+          if (entry !== undefined) {
+            assertValidFilterJsonValue(entry, op, createError, seen);
+          }
+        }
+      }
+    } finally {
+      seen.delete(value);
+    }
+
+    return;
+  }
+  throw createError(`Filter "${op}" value must be a JSON value.`);
+};
+
+const COMPARE_KEYS = new Set(['field', 'op', 'value']);
+const IN_KEYS = new Set(['field', 'op', 'values']);
+const LINKS_TO_KEYS = new Set(['kind', 'op', 'targetId']);
+const GROUP_KEYS = new Set(['filters', 'op']);
+const NOT_KEYS = new Set(['filter', 'op']);
+
+export const assertValidFilterAst = (
+  filter: unknown,
+  options: Readonly<{
+    allowLinksTo?: boolean;
+    createError: (message: string) => Error;
+    label: string;
+    validateField: (field: string) => void;
+  }>
+): void => {
+  const { allowLinksTo = false, createError, label, validateField } = options;
   let visited = 0;
 
-  const visit = (node: ShapeFilter, depth: number): void => {
+  const visit = (rawNode: unknown, depth: number): void => {
     visited += 1;
     if (depth > MAX_FILTER_DEPTH) {
-      throw new WorkspaceError(
-        'invalid-shape',
-        `ShapeFilter exceeds maximum nesting depth of ${MAX_FILTER_DEPTH}.`
+      throw createError(
+        `${label} exceeds maximum nesting depth of ${MAX_FILTER_DEPTH}.`
       );
     }
     if (visited > MAX_FILTER_NODES) {
-      throw new WorkspaceError(
-        'invalid-shape',
-        `ShapeFilter exceeds maximum node count of ${MAX_FILTER_NODES}.`
+      throw createError(
+        `${label} exceeds maximum node count of ${MAX_FILTER_NODES}.`
       );
     }
-    if (typeof node !== 'object' || node === null || Array.isArray(node)) {
-      throw new WorkspaceError(
-        'invalid-shape',
-        'ShapeFilter node must be an object.'
-      );
+    if (
+      typeof rawNode !== 'object' ||
+      rawNode === null ||
+      Array.isArray(rawNode)
+    ) {
+      throw createError(`${label} node must be an object.`);
     }
 
+    const node = rawNode as Record<string, unknown>;
     const assertAllowedKeys = (
       allowed: ReadonlySet<string>,
       opName: string
     ) => {
       for (const key of Object.keys(node)) {
         if (!allowed.has(key)) {
-          throw new WorkspaceError(
-            'invalid-shape',
-            `Unknown option "${key}" on ShapeFilter "${opName}".`
-          );
+          throw createError(`Unknown option "${key}" on ${label} "${opName}".`);
         }
       }
     };
@@ -100,47 +159,48 @@ export const assertValidShapeFilter = (filter: ShapeFilter): void => {
       case 'contains': {
         const opName = node.op;
 
-        assertAllowedKeys(new Set(['field', 'op', 'value']), opName);
-        validateFieldPath(node.field);
-        if (!('value' in node) || node.value === undefined) {
-          throw new WorkspaceError(
-            'invalid-shape',
-            `ShapeFilter "${opName}" requires a defined value.`
-          );
+        assertAllowedKeys(COMPARE_KEYS, opName);
+        validateField(node.field as string);
+        if (!Object.hasOwn(node, 'value') || node.value === undefined) {
+          throw createError(`${label} "${opName}" requires a defined value.`);
         }
+        assertValidFilterJsonValue(node.value, opName, createError);
 
         return;
       }
       case 'exists': {
-        assertAllowedKeys(new Set(['field', 'op', 'value']), 'exists');
-        validateFieldPath(node.field);
+        assertAllowedKeys(COMPARE_KEYS, 'exists');
+        validateField(node.field as string);
         if (node.value !== undefined && typeof node.value !== 'boolean') {
-          throw new WorkspaceError(
-            'invalid-shape',
-            'ShapeFilter "exists" value must be a boolean when provided.'
+          throw createError(
+            `${label} "exists" value must be a boolean when provided.`
           );
         }
 
         return;
       }
       case 'in': {
-        assertAllowedKeys(new Set(['field', 'op', 'values']), 'in');
-        validateFieldPath(node.field);
+        assertAllowedKeys(IN_KEYS, 'in');
+        validateField(node.field as string);
         if (!Array.isArray(node.values)) {
-          throw new WorkspaceError(
-            'invalid-shape',
-            'ShapeFilter "in" operator requires an array of values.'
+          throw createError(
+            `${label} "in" operator requires an array of values.`
           );
+        }
+        for (const item of node.values) {
+          assertValidFilterJsonValue(item, 'in', createError);
         }
 
         return;
       }
       case 'linksTo': {
-        assertAllowedKeys(new Set(['kind', 'op', 'targetId']), 'linksTo');
+        if (!allowLinksTo) {
+          throw createError(`Unknown ${label} operator "linksTo".`);
+        }
+        assertAllowedKeys(LINKS_TO_KEYS, 'linksTo');
         if (!isValidDocId(node.targetId)) {
-          throw new WorkspaceError(
-            'invalid-shape',
-            `ShapeFilter "linksTo" requires a valid DocId, got "${String(node.targetId)}".`
+          throw createError(
+            `${label} "linksTo" requires a valid DocId, got "${String(node.targetId)}".`
           );
         }
         if (
@@ -149,9 +209,8 @@ export const assertValidShapeFilter = (filter: ShapeFilter): void => {
           node.kind !== 'link' &&
           node.kind !== 'relation'
         ) {
-          throw new WorkspaceError(
-            'invalid-shape',
-            `ShapeFilter "linksTo" has invalid link kind "${String(node.kind)}".`
+          throw createError(
+            `${label} "linksTo" has invalid link kind "${typeof node.kind === 'string' ? node.kind : JSON.stringify(node.kind)}".`
           );
         }
 
@@ -159,12 +218,9 @@ export const assertValidShapeFilter = (filter: ShapeFilter): void => {
       }
       case 'and':
       case 'or': {
-        assertAllowedKeys(new Set(['filters', 'op']), node.op);
+        assertAllowedKeys(GROUP_KEYS, node.op);
         if (!Array.isArray(node.filters)) {
-          throw new WorkspaceError(
-            'invalid-shape',
-            `ShapeFilter "${node.op}" requires a filters array.`
-          );
+          throw createError(`${label} "${node.op}" requires a filters array.`);
         }
         for (const child of node.filters) {
           visit(child, depth + 1);
@@ -173,21 +229,28 @@ export const assertValidShapeFilter = (filter: ShapeFilter): void => {
         return;
       }
       case 'not': {
-        assertAllowedKeys(new Set(['filter', 'op']), 'not');
+        assertAllowedKeys(NOT_KEYS, 'not');
         visit(node.filter, depth + 1);
 
         return;
       }
       default: {
-        throw new WorkspaceError(
-          'invalid-shape',
-          `Unknown ShapeFilter operator "${String((node as { op?: unknown }).op)}".`
-        );
+        throw createError(`Unknown ${label} operator "${String(node.op)}".`);
       }
     }
   };
 
   visit(filter, 1);
+};
+
+/** Validates a `ShapeFilter` AST against depth, node-count, and field-path bounds. */
+export const assertValidShapeFilter = (filter: ShapeFilter): void => {
+  assertValidFilterAst(filter, {
+    allowLinksTo: true,
+    createError: (message) => new WorkspaceError('invalid-shape', message),
+    label: 'ShapeFilter',
+    validateField: validateFieldPath,
+  });
 };
 
 type FieldLookupResult =
@@ -270,7 +333,7 @@ export const compareCodePoints = (left: string, right: string): number => {
   return i < left.length ? 1 : j < right.length ? -1 : 0;
 };
 
-const compareOrdered = (
+export const compareOrdered = (
   left: EditorJsonValue,
   right: EditorJsonValue
 ): number | null => {
@@ -286,7 +349,7 @@ const compareOrdered = (
   return null;
 };
 
-const shapeJsonEqual = (left: unknown, right: unknown): boolean => {
+export const jsonDeepEqual = (left: unknown, right: unknown): boolean => {
   if (typeof left === 'number' && typeof right === 'number') {
     return left === right;
   }
@@ -303,7 +366,7 @@ const shapeJsonEqual = (left: unknown, right: unknown): boolean => {
     if (!Array.isArray(left) || !Array.isArray(right)) return false;
     if (left.length !== right.length) return false;
     for (let i = 0; i < left.length; i += 1) {
-      if (!shapeJsonEqual(left[i], right[i])) return false;
+      if (!jsonDeepEqual(left[i], right[i])) return false;
     }
 
     return true;
@@ -317,7 +380,7 @@ const shapeJsonEqual = (left: unknown, right: unknown): boolean => {
   for (const key of leftKeys) {
     if (
       !Object.hasOwn(rightObj, key) ||
-      !shapeJsonEqual(leftObj[key], rightObj[key])
+      !jsonDeepEqual(leftObj[key], rightObj[key])
     ) {
       return false;
     }
@@ -339,12 +402,12 @@ export const evaluateShapeFilter = (
     case 'eq': {
       const found = readSummaryField(summary, filter.field);
 
-      return found.present && shapeJsonEqual(found.value, filter.value);
+      return found.present && jsonDeepEqual(found.value, filter.value);
     }
     case 'neq': {
       const found = readSummaryField(summary, filter.field);
 
-      return found.present && !shapeJsonEqual(found.value, filter.value);
+      return found.present && !jsonDeepEqual(found.value, filter.value);
     }
     case 'gt':
     case 'gte':
@@ -368,7 +431,7 @@ export const evaluateShapeFilter = (
       if (!found.present) return false;
 
       return filter.values.some((candidate) =>
-        shapeJsonEqual(found.value, candidate)
+        jsonDeepEqual(found.value, candidate)
       );
     }
     case 'contains': {
@@ -379,7 +442,7 @@ export const evaluateShapeFilter = (
         return found.value.includes(filter.value);
       }
       if (Array.isArray(found.value)) {
-        return found.value.some((item) => shapeJsonEqual(item, filter.value));
+        return found.value.some((item) => jsonDeepEqual(item, filter.value));
       }
 
       return false;

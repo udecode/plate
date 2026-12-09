@@ -6,7 +6,6 @@ import type { Frontiers } from '../sync/wire/coordinates';
 import {
   type CausalCheckpointOplog,
   type CheckpointRestoreMode,
-  computeStrictCausalDescendants,
   DEFAULT_MAX_CHECKPOINTS,
   DEFAULT_STORAGE_NAMESPACE,
   frontiersEqual,
@@ -14,13 +13,14 @@ import {
   type NamedCheckpoint,
   type NamedCheckpointDocPointer,
   persistCheckpointRecord,
+  planCheckpointOplogRestore,
   removeCheckpointRecord,
   type WorkspaceCheckpointReadResult,
   type WorkspaceCheckpoints,
   type WorkspaceCheckpointsOptions,
 } from './checkpoints-shared';
 import type { DocId, Workspace } from './types';
-import { getWorkspaceUndoHost } from './undo-host';
+import { getWorkspaceHost } from './workspace-host';
 
 export { createDocumentCheckpoints } from './checkpoints-document';
 export type {
@@ -82,10 +82,10 @@ export const createWorkspaceCheckpoints = (
   const touchedSinceLast = new Set<DocId>();
   const listeners = new Set<() => void>();
 
-  const host = getWorkspaceUndoHost(workspace);
-  const unsubCohorts = host?.subscribeCohorts((cohort) => {
-    for (const m of cohort.modified) touchedSinceLast.add(m.docId);
-    for (const c of cohort.created) touchedSinceLast.add(c.docId);
+  const host = getWorkspaceHost(workspace);
+  const unsubCohorts = host?.subscribeCohortDocIds((cohort) => {
+    for (const id of cohort.modified) touchedSinceLast.add(id);
+    for (const id of cohort.created) touchedSinceLast.add(id);
   });
 
   const notify = (): void => {
@@ -317,74 +317,26 @@ export const createWorkspaceCheckpoints = (
           });
         }
 
-        if (mode === 'selective-revert') {
-          if (!docOplog.revert) {
-            return Object.freeze({
-              docId,
-              message: `Oplog for "${docId}" does not support selective-revert.`,
-              status: 'unsupported' as const,
-            });
-          }
+        const plan = planCheckpointOplogRestore(
+          docOplog,
+          pointer.frontiers,
+          head,
+          mode,
+          { author, docLabel: docId, origin }
+        );
 
-          const forward = docOplog.diff(pointer.frontiers, head);
-
-          if (forward.status !== 'ok') {
-            return Object.freeze({
-              docId,
-              message: `Oplog diff failed for "${docId}" (${forward.status}).`,
-              status: 'compacted' as const,
-            });
-          }
-
-          const descendants = computeStrictCausalDescendants(
-            pointer.frontiers,
-            forward.added
-          );
-
-          if (descendants.length > 0) {
-            const preview = docOplog.revert(
-              { kind: 'opIds', opIds: descendants },
-              {
-                dryRun: true,
-                ...(author !== undefined ? { revertAuthor: author } : {}),
-                revertOrigin: origin,
-              }
-            );
-
-            if (preview.status === 'preview' || preview.status === 'applied') {
-              preparedChanges.set(docId, {
-                beforeDoc: headCheckout.document,
-                change: preview.change,
-                headFrontiers: head,
-                oplog: docOplog,
-              });
-            } else if (preview.status !== 'empty') {
-              return Object.freeze({
-                docId,
-                message: `Selective revert blocked for "${docId}" (${preview.status}).`,
-                status:
-                  preview.status === 'before-shallow-root' ||
-                  preview.status === 'missing-frontiers'
-                    ? ('compacted' as const)
-                    : ('blocked' as const),
-              });
-            }
-          }
-        } else {
-          const rewind = docOplog.diff(head, pointer.frontiers);
-
-          if (rewind.status !== 'ok') {
-            return Object.freeze({
-              docId,
-              message: `Oplog diff failed for "${docId}" (${rewind.status}).`,
-              status: 'compacted' as const,
-            });
-          }
+        if (plan.status === 'apply') {
           preparedChanges.set(docId, {
             beforeDoc: headCheckout.document,
-            change: rewind.change,
+            change: plan.change,
             headFrontiers: head,
             oplog: docOplog,
+          });
+        } else if (plan.status !== 'empty') {
+          return Object.freeze({
+            docId,
+            message: plan.message,
+            status: plan.status,
           });
         }
       } else {

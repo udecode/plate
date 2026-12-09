@@ -376,7 +376,8 @@ export const createLiveViewHost = (
       });
   };
 
-  const labelProperty = DEFAULT_SENSITIVITY_PROPERTY;
+  const labelProperty =
+    options.sensitivityDefaults?.labelProperty ?? DEFAULT_SENSITIVITY_PROPERTY;
   const hostLattice =
     options.sensitivityDefaults?.lattice ?? DEFAULT_SENSITIVITY_LATTICE;
 

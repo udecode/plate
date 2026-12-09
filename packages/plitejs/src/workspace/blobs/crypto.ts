@@ -13,6 +13,11 @@ import {
   type VerifiedKeyEpochGraph,
   verifyKeyEpochGraph,
 } from '../../sync/local';
+import {
+  fromBase64Url,
+  toBase64Url,
+  toCryptoBytes,
+} from '../../sync/wire/did-key';
 import { isPlainObject } from '../../sync/wire/json';
 import { sha256Sync } from '../../sync/wire/sha256';
 import {
@@ -24,6 +29,8 @@ import {
   MIN_BLOB_CHUNK_BYTES,
 } from './types';
 import { isBlobHash } from './uri';
+
+export { toBase64Url };
 
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
@@ -59,15 +66,6 @@ export type OpenedBlobSlot = Readonly<{
   payload: EncryptedBlobSlotPayload;
   writerDeviceId: string;
 }>;
-
-const toCryptoBytes = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
-  const buf = new ArrayBuffer(bytes.byteLength);
-  const view = new Uint8Array(buf);
-
-  view.set(bytes);
-
-  return view;
-};
 
 const getSubtle = (): SubtleCrypto => {
   const subtle = globalThis.crypto?.subtle;
@@ -107,45 +105,6 @@ const bytesToHex = (bytes: Uint8Array): string => {
   }
 
   return out;
-};
-
-export const toBase64Url = (bytes: Uint8Array): string => {
-  let binary = '';
-
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-
-  return btoa(binary)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-};
-
-const fromBase64Url = (encoded: string): Uint8Array | null => {
-  if (typeof encoded !== 'string' || !/^[A-Za-z0-9_-]*$/.test(encoded)) {
-    return null;
-  }
-  const mod = encoded.length % 4;
-
-  if (mod === 1) return null;
-
-  const padded =
-    encoded.replace(/-/g, '+').replace(/_/g, '/') +
-    (mod === 0 ? '' : '='.repeat(4 - mod));
-
-  try {
-    const binary = atob(padded);
-    const out = new Uint8Array(binary.length);
-
-    for (let i = 0; i < binary.length; i += 1) {
-      out[i] = binary.charCodeAt(i);
-    }
-
-    return out;
-  } catch {
-    return null;
-  }
 };
 
 /** Generates a 128-bit random lowercase hex object identifier. */

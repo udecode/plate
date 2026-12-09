@@ -40,9 +40,9 @@ import type {
   WorkspaceUndoRevertTarget,
 } from './types';
 import {
-  getWorkspaceUndoHost,
+  getWorkspaceHost,
   type WorkspaceRecordedCohort,
-} from './undo-host';
+} from './workspace-host';
 
 type MutableDocRecord = {
   afterDoc: EditorDocumentValue;
@@ -311,7 +311,7 @@ export const createWorkspaceUndoManager = <
   workspace: Workspace<TEditor>,
   options: WorkspaceUndoManagerOptions = {}
 ): WorkspaceUndoManager => {
-  const host = getWorkspaceUndoHost(workspace);
+  const host = getWorkspaceHost(workspace);
 
   if (!host) {
     throw new Error(
