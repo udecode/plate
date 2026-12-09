@@ -204,7 +204,7 @@ const COPY = {
     orgSeatsCardLabel: '组织 GitHub 席位',
     orgSeatsHeading: '组织 GitHub 席位 (plate-plus)',
     orgSeatsHint:
-      '邀请组织成员加入私有 GitHub 组织，按组织统一计费且不限开发者人数。',
+      '邀请单一法人组织内的成员加入私有 GitHub 组织（默认自助防滥用上限 25 席，发邮件至 zbeyens@udecode.dev 可免费提高上限）。',
     orgSeatsRequired:
       '需要 Pro、Business 或 Founding Plus Team 权限以邀请组织成员。Founding Plus Personal 覆盖 1 个开发者席位；升级至 Pro 即可获得不限组织席位。',
     perpetualNote:
@@ -293,7 +293,7 @@ const COPY = {
     orgSeatsCardLabel: 'Org GitHub seats',
     orgSeatsHeading: 'Org GitHub seats (plate-plus)',
     orgSeatsHint:
-      'Invite teammates in your organization to the private GitHub org. Flat per-org pricing includes unlimited developers.',
+      'Invite teammates in your single legal entity to the private GitHub org (25-seat self-serve anti-abuse default; email zbeyens@udecode.dev to raise your cap at no extra fee).',
     orgSeatsRequired:
       'Pro, Business, or Founding Plus Team access is required to invite org teammates. Founding Plus Personal covers 1 developer seat; upgrade to Pro for unlimited org seats.',
     perpetualNote:

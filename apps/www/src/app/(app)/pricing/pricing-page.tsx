@@ -84,12 +84,12 @@ const COPY = {
       },
       {
         answer:
-          'Pro（$1,490/年，折合 $124/月）与 Business（$4,990/年，折合 $416/月）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，同时保留已安装代码的永久使用权。数字源码授权一经访问不予退款，建议先用 MIT 核心和 Space 在线演示完成评估。',
+          'Pro（$1,490/年，折合 $124/月，不含税）与 Business（$4,990/年，折合 $416/月，不含税）均为按年授权，不设月付方案。由于模板和安全模块会直接作为源码安装到你的仓库中，按年授权用于持续支持升级技能、新模块、安全更新与 plate verify CI，正常取消后仍保留已安装代码的永久使用权。你可以在组织内自由调整或移植源码至自有技术栈，技术栈差异不构成退款理由。数字源码授权一经开通不予退款，建议先用 MIT 核心和 Space 在线演示完成评估。',
         question: '为什么仅按年计费？不续费会怎样？',
       },
       {
         answer:
-          '一份 Pro 或 Business 授权覆盖 1 个组织下的不限开发者与不限内部或自有 SaaS 应用。需要将 Plate Pro 或 Business 源码交付给客户代码库的外包机构、向终端客户再分发源码的 AI 应用构建平台，以及多法人企业集团需要 Enterprise / OEM 授权。',
+          '一份 Pro 或 Business 授权覆盖 1 个单一法人组织下的不限内部开发者与不限内部或自有 SaaS 应用（自助 plate-plus GitHub 邀请默认防滥用上限为 25 个活跃席位，发邮件至 zbeyens@udecode.dev 可免费提高上限）。需要将 Plate Pro 或 Business 源码交付给客户代码库的外包机构、向终端客户再分发源码的 AI 应用构建平台，以及多法人企业集团需要 Enterprise / OEM 授权。',
         question: '「1 个组织」覆盖哪些范围？什么时候需要 OEM？',
       },
       {
@@ -104,8 +104,8 @@ const COPY = {
       },
       {
         answer:
-          '当前 Pro（$1,490/年）与 Business（$4,990/年）均为早期组织锁定的 Beta 优惠价，正式版（GA）发布后会上调。每张交付卡片与 /pricing.md 都会明确标注「现已可用」或「早期访问」，在 Business 交付物正式开放前不会向 Business 扣费。',
-        question: '这些 Beta 价格会锁定吗？目前哪些内容已上线？',
+          '当前 Pro（$1,490/年，不含税）与 Business（$4,990/年，不含税）均为正式版（GA）前的 Beta 优惠价。每张交付卡片与 /pricing.md 都会明确标注「现已可用」或「早期访问」，在 Business 交付物正式开放前不会向 Business 扣费。后续如调整续费价格或条款，将至少提前 30 天通知，你可在续费前无违约金取消。',
+        question: '目前哪些内容已上线？价格或目录变更如何处理？',
       },
     ],
     faqHeading: '常见问题',
@@ -136,10 +136,11 @@ const COPY = {
       license: '商业许可',
       privacy: '隐私政策',
       proDocs: 'Plate Pro 文档',
+      security: '安全说明',
       terms: '服务条款',
     },
     manageAccount: '登录 / 管理账户',
-    metaLine: ['按年授权', 'Beta 锁定价', '1 组织不限开发者与自有应用'],
+    metaLine: ['按年授权', '美元计价 · 不含税', '1 组织不限开发者与自有应用'],
     monthlyBillingNote: (monthly: number) => `约 $${monthly}/月 · Beta 价`,
     priceYearUnit: '/年',
     seeDeliverables: {
@@ -149,8 +150,8 @@ const COPY = {
     terms: [
       '仅按年计费，无月付方案',
       '1 组织 · 不限开发者与自有应用',
-      '不续费也保留已安装代码',
-      '数字源码授权一经访问不予退款',
+      '正常取消后保留已安装代码',
+      '数字源码授权一经开通不予退款（不含税）',
     ],
     tierDocs: {
       business: '查看 Business 文档',
@@ -268,12 +269,13 @@ const COPY = {
       license: 'Commercial License',
       privacy: 'Privacy Policy',
       proDocs: 'Plate Pro docs',
+      security: 'Security',
       terms: 'Terms of Service',
     },
     manageAccount: 'Sign in / Manage account',
     metaLine: [
       'Annual licensing',
-      'Beta rate locked',
+      'Prices exclude applicable VAT and taxes',
       '1 org, unlimited devs & own apps',
     ],
     monthlyBillingNote: (monthly: number) => `~$${monthly}/mo · Beta rate`,
@@ -286,7 +288,7 @@ const COPY = {
       'Annual billing only, no monthly plan',
       '1 org · unlimited devs & own apps',
       'Perpetual fallback on installed code',
-      'Digital source licenses non-refundable once accessed',
+      'Non-refundable once provisioned (excl. VAT)',
     ],
     tierDocs: {
       business: 'Explore Business docs',
@@ -1068,17 +1070,18 @@ export function PricingPageClient({
           <ul className="flex flex-wrap items-center gap-x-5 gap-y-2">
             {(
               [
-                ['license', '/docs/license'],
-                ['proDocs', '/docs/pro'],
-                ['businessDocs', '/docs/business'],
-                ['terms', '/terms'],
-                ['privacy', '/privacy'],
+                ['license', '/docs/license', false],
+                ['proDocs', '/docs/pro', true],
+                ['businessDocs', '/docs/business', true],
+                ['terms', '/terms', false],
+                ['privacy', '/privacy', false],
+                ['security', '/security', false],
               ] as const
-            ).map(([key, href]) => (
+            ).map(([key, href, localized]) => (
               <li key={key}>
                 <Link
                   className="font-medium text-foreground underline-offset-4 hover:underline"
-                  href={hrefWithLocale(href, locale)}
+                  href={localized ? hrefWithLocale(href, locale) : href}
                 >
                   {t.legalLinks[key]}
                 </Link>

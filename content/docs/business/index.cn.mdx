@@ -3,11 +3,11 @@ title: Plate Business
 description: 在自有基础设施中强制执行服务端安全边界，运行 62 项必拦安全金丝雀测试，并在 PR 中接入 plate verify CI。
 ---
 
-Plate Business（按年 `$4,990/年`，折合 `$416/月`，为早期组织锁定的 Beta 优惠价，不设月付方案；按组织统一计费，不限开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加自有源码 TypeScript 服务端安全模块、63 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
+Plate Business（按年 `$4,990/年`，折合 `$416/月`，Beta 优惠价，不含税，不设月付方案；按单一法人组织统一计费，不限内部开发者与自有应用）包含 [Plate Pro](/cn/docs/pro) 的全部内容，外加自有源码 TypeScript 服务端安全模块、63 项确定性必拦安全金丝雀测试，以及运行在你自己基础设施中的 `plate verify` CI。
 
 - **零客户 PII：** Plate 不托管生产同步房间，不接触终端用户文档，也不在运行时向外发送遥测或联网校验。
 - **自有源码 TypeScript：** 安全模块通过 `@platejs/cli sync` 配合 Bearer 鉴权安装到 `src/server/plate-security/`，无需私有 `.npmrc` 包。
-- **不续费也保留已安装代码：** 复制到你代码库中的每个安全模块在订阅结束后仍享有永久使用授权。详见[商业许可](/cn/docs/license)。
+- **不续费也保留已安装代码：** 复制到你代码库中的每个安全模块在订阅结束后仍享有永久使用授权。详见[商业许可](/docs/license)。
 
 ## 安装 Business 模块与技能
 
@@ -163,5 +163,6 @@ jobs:
 - **自托管架构：** 支持部署在 Cloudflare Workers/DO/D1、Vercel 搭配同步旁路服务，或私有 VPC/Postgres 基础设施中，运行时无外发出站授权遥测。
 - **欧盟增值税与发票：** 商业订阅由 **UDECODE SRL**（`Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium`，增值税号 `BE0775.660.203`）开具账单。Stripe 结账支持填写企业 VAT 税号与欧盟反向征税发票。年度发票、采购订单（PO）、定制 DPA 以及异步 Enterprise / OEM 合同（`定制`，无销售电话）请联系 `zbeyens@udecode.dev`。
 - **Founding Plus 20% 忠实用户折扣：** Founding Plus 终身版买家升级至 Plate Business 时自动享 20% 折扣。
+- **安全工具免责声明：** `@plate-business/*` 模块、Compliance PDF 工具与 `plate verify` CI 为自托管工程工具，不构成法律意见、HIPAA BAA 或任何合规认证（HIPAA、SOC 2、ISO 27001、GDPR 或 21 CFR Part 11）。
 
-详见[商业许可](/cn/docs/license)、[服务条款](/terms)、[隐私政策](/privacy)与[定价](/cn/pricing)，或在 [/cn/account](/cn/account) 管理 API 密钥与组织席位。
+详见[商业许可](/docs/license)、[服务条款](/terms)、[隐私政策](/privacy)、[安全说明](/security)与[定价](/cn/pricing)，或在 [/cn/account](/cn/account) 管理 API 密钥与组织席位。

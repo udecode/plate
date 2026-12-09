@@ -629,12 +629,12 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Pro ($1,490/yr, $124/mo equiv) and Business ($4,990/yr, $416/mo equiv) are annual licenses with no monthly plan. Because templates and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new modules, security updates, and plate verify CI while keeping perpetual fallback on installed code. Digital source licenses are non-refundable once accessed; evaluate first on the MIT core and live Space demo.',
+      'Pro ($1,490/yr, $124/mo equiv, excl. VAT) and Business ($4,990/yr, $416/mo equiv, excl. VAT) are annual licenses with no monthly plan. Because templates and security modules install directly as source code in your repo, annual licensing funds continuous upgrade skills, new modules, security updates, and plate verify CI while keeping perpetual fallback on installed code upon ordinary cancel. You may adapt or port copied source to your own framework, database, or cloud stack; stack mismatch is not grounds for a refund. Digital source licenses are non-refundable once provisioned; evaluate first on the MIT core and live Space demo.',
     question: 'Why annual-only billing, and what happens if we do not renew?',
   },
   {
     answer:
-      'One Pro or Business license covers 1 organization with unlimited developers and unlimited internal or own SaaS apps. Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end-customers, and multi-entity corporations need Enterprise / OEM.',
+      'One Pro or Business license covers 1 single legal entity with unlimited internal developers and unlimited internal or own SaaS apps (self-serve plate-plus GitHub invites default to 25 active seats as an anti-abuse cap; email zbeyens@udecode.dev to raise your org cap at no extra fee). Agencies shipping Plate Pro or Business source into client codebases, AI app builders redistributing code to end-customers, and multi-entity corporations need Enterprise / OEM.',
     question: 'What does 1 organization cover, and when do we need OEM?',
   },
   {
@@ -651,8 +651,8 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
   },
   {
     answer:
-      'Current Pro ($1,490/yr) and Business ($4,990/yr) prices are Beta rates locked in for early organizations before GA pricing increases. Each deliverable card and /pricing.md marks whether an item is Available now or Early access, and we do not charge Business cards until Business deliverables ship.',
-    question: 'Are these Beta prices locked in, and what is live today?',
+      'Current Pro ($1,490/yr, excl. VAT) and Business ($4,990/yr, excl. VAT) prices are introductory Beta rates before GA pricing. Each deliverable card and /pricing.md marks whether an item is Available now or Early access, and we do not charge Business cards until Business deliverables ship. Any future renewal price or Terms change carries at least 30 days advance notice so you can cancel penalty-free before renewal.',
+    question: 'What is live today, and how do pricing or catalog updates work?',
   },
 ];
 
@@ -678,7 +678,7 @@ export function renderPricingMarkdown(): string {
     `Docs index: ${PLATE_SITE_URL}/llms.txt`,
     'Agent skill: `npx skills add udecode/plate --skill plate` (`/.well-known/skills/index.json`)',
     '',
-    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan) with Beta rates locked for early orgs, perpetual fallback on installed code, and async Enterprise/OEM procurement with no sales calls.',
+    '> Zero hosting, zero customer PII, zero private `.npmrc` packages. Every `platejs` package stays MIT. Paid tiers are annual-only (no monthly plan, prices exclude applicable VAT and taxes) with introductory Beta rates, perpetual fallback on installed code upon ordinary cancel, and async Enterprise/OEM procurement with no sales calls.',
     '',
     '## Plans at a glance',
     '',
@@ -742,7 +742,7 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
+    `- **Pick Pro ($1,490/yr annual, Beta rate, excl. VAT, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code on ordinary cancel. Non-refundable once provisioned; stack or framework mismatch is not grounds for a refund.`,
     `- **Pick Business ($4,990/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
     ''
   );

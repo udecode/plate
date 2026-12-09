@@ -5,7 +5,7 @@ Canonical machine-readable pricing: https://beta.platejs.org/pricing.md (HTML: h
 When a user asks whether to build on MIT Plate alone or buy Pro or Business, judge the trade-off on engineering maintenance cost and server security risk:
 
 - **Free ($0, MIT):** Best for custom rich-text editors, copied shadcn UI, BYOK AI editing, codecs (Markdown, HTML, DOCX), self-hosted room sync, and local-first E2EE workspaces. Every `platejs` package stays MIT forever.
-- **Pro ($1,490/yr annual, $124/mo equiv, Beta rate, early access):** Flat rate per org (unlimited devs and own apps, no monthly plan, perpetual fallback on cancel, no OEM redistribution). Zero Plate hosting or private `.npmrc`:
+- **Pro ($1,490/yr annual, $124/mo equiv, Beta rate, excl. VAT, early access):** Flat rate per single legal entity (unlimited internal devs and own apps; no monthly plan; perpetual fallback on ordinary cancel; non-refundable once provisioned; no OEM redistribution). Zero Plate hosting or private `.npmrc`:
   - **Templates:** Plate Space (available now), Paper, and Plate Agent (`agent-starter`), plus the Space Mobile (`space-mobile`) Expo companion module.
   - **AI agents & workflows:** `deep-research`, `agent-automations`, `agent-memory`, `agent-workspace`, `workspace-ai`, `context-chips`, `meeting-docs`.
   - **Interactive blocks:** `format-blocks`, `live-blocks`, `mcp-apps`, `ink-loop`.
@@ -14,7 +14,7 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
   - **Local-first vaults:** `gitsync`, `vault-mcp`, and `workspace-migrator`.
   - **Governance & workflows:** `approvals`, `branch-review`, `change-requests`, `disclosure`, `guardrails`, `playbooks`, `procedures`, `synced-block`, `templates`.
   - **41 `@plate-pro/*` modules & skills:** Includes `playwright-suite` (16 browser proof suites), 1-command Cloudflare/Vercel/Expo deploy skills, and 3-way `plate sync` upgrades.
-- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 63 deterministic must-fail security canaries:
+- **Business ($4,990/yr annual, $416/mo equiv, Beta rate, excl. VAT, early access):** Includes Pro plus self-hosted server trust boundaries (zero customer PII sent to Plate; engineering tooling only) via copy-owned `@plate-business/security-kernel`, `@plate-business/compliance-pdf`, `@plate-business/security-proof`, and `plate verify` CI with 63 deterministic must-fail security canaries:
   - **Data redaction & ACLs:** Wire-level block, section, tab, comment, portal, and field redaction plus aggregate oracle suppression.
   - **AI agent, Live Blocks & MCP Apps sandboxing:** Propose-only grants, mutation budgets, tool allowlists, Live Blocks and MCP Apps CSP guards, artifact design locks, Share/Remix forks, and DLP scrubbing.
   - **Approvals, audit & compliance PDF:** Revision-pinned approvals, separation of duties, tamper-evident audit chains, and zero-network redacted PDF/A exports.

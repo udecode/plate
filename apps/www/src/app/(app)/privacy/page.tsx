@@ -7,7 +7,7 @@ import { createOgImageUrl } from '@/lib/og-signature';
 
 const title = 'Privacy Policy';
 const description =
-  'How UDECODE SRL handles account and billing data for platejs.org, api.platejs.org and pro.platejs.org. Plate never hosts your editor and never stores your documents.';
+  'How UDECODE SRL handles account, billing, hosted demo, and delivery-audit data for platejs.org, api.platejs.org, and pro.platejs.org. Self-hosted Plate software never sends customer documents to Plate.';
 const ogImage = createOgImageUrl(title, description);
 
 export const metadata: Metadata = {
@@ -31,10 +31,10 @@ export const metadata: Metadata = {
 };
 
 const SUMMARY = [
-  'The public platejs.org docs and pricing pages are static HTML.',
-  'Plate never hosts your production editor servers.',
-  'Plate never stores or reads your customer documents.',
-  'AI features are bring-your-own-key and run between your app and your LLM provider.',
+  'Self-hosted Plate packages, Pro modules, Business security modules, and plate verify CI never send customer documents to Plate.',
+  'Public platejs.org pages use cookieless Cloudflare Web Analytics and zero ad or third-party tracking cookies.',
+  'Account, billing, and delivery-proof logs live strictly on api.platejs.org and Stripe.',
+  'Hosted interactive demos process temporary demo content; do not enter confidential personal data into public demos.',
 ];
 
 const SECTIONS = [
@@ -42,12 +42,19 @@ const SECTIONS = [
     body: (
       <>
         <p>
-          The data controller is <strong>UDECODE SRL</strong>, a Belgian private
-          limited company, Rue du Villageois 69, 1160 Auderghem, Brussels,
-          Belgium. Enterprise and VAT number: <code>BE0775.660.203</code>.
+          The data controller under the EU General Data Protection Regulation
+          (GDPR) is <strong>UDECODE SRL</strong>, a Belgian private limited
+          company, Rue du Villageois 69, 1160 Auderghem, Brussels, Belgium (RPM
+          Bruxelles / RPR Brussel, Enterprise and VAT number{' '}
+          <code>BE0775.660.203</code>). Privacy contact:{' '}
+          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
         </p>
         <p>
-          This policy covers <code>platejs.org</code>,{' '}
+          This policy covers three separate layers: (1) self-hosted Plate
+          software, (2) the public <code>platejs.org</code> website and hosted
+          interactive demos (<code>space.platejs.org</code>,{' '}
+          <code>paper.platejs.org</code>, <code>agent.platejs.org</code>), and
+          (3) the account, billing, and artifact-delivery service at{' '}
           <code>api.platejs.org</code> and the legacy{' '}
           <code>pro.platejs.org</code> portal.
         </p>
@@ -60,93 +67,141 @@ const SECTIONS = [
     body: (
       <>
         <p>
-          The public <code>platejs.org</code> docs and pricing pages are static
-          HTML. Reading them does not require an account.
+          <strong>Self-hosted Plate software (zero customer PII):</strong> All
+          open-source <code>platejs</code> packages, copied{' '}
+          <code>@plate/*</code> UI kits, <code>@plate-pro/*</code> templates and
+          modules, <code>@plate-business/*</code> server security modules, and{' '}
+          <code>plate verify</code> CI run inside your own infrastructure. They
+          make no runtime calls back to Plate and never send your end-user
+          documents to UDECODE SRL. AI features in self-hosted apps are
+          bring-your-own-key and communicate directly between your
+          infrastructure and your chosen model provider.
         </p>
         <p>
-          Commercial blueprints, <code>@plate-pro/*</code> slices,{' '}
-          <code>@plate-business/*</code> security modules and{' '}
-          <code>plate verify</code> CI run only inside your own infrastructure.
-          They make no runtime calls back to Plate.
-        </p>
-        <p>
-          Plate never trains AI models on your documents. AI features are
-          bring-your-own-key: requests go directly from your app to the LLM
-          provider you choose.
+          <strong>Public website and hosted interactive demos:</strong>{' '}
+          <code>platejs.org</code> is hosted on Vercel with cookieless
+          Cloudflare Web Analytics and requires no account to browse docs or
+          pricing. Interactive demos (<code>space.platejs.org</code>,{' '}
+          <code>paper.platejs.org</code>, <code>agent.platejs.org</code>) run on
+          Cloudflare Workers, D1, Durable Objects, and R2, and route optional AI
+          demo prompts through Vercel AI Gateway and Google Gemini with Upstash
+          rate limiting. Demo workspaces are ephemeral evaluation environments;
+          do not enter confidential, sensitive, or regulated personal data into
+          public demos.
         </p>
       </>
     ),
-    id: 'zero-editor-pii',
-    title: 'No customer editor data',
+    id: 'software-vs-demos',
+    title: 'Self-hosted software vs. public site and demos',
   },
   {
     body: (
       <>
         <p>
-          We collect personal data only when you sign in at{' '}
-          <code>/account</code> or buy a commercial plan through{' '}
-          <code>api.platejs.org</code>:
+          We collect personal data when you sign in at{' '}
+          <Link href="/account">/account</Link>, purchase a commercial license,
+          or download private artifacts from <code>api.platejs.org</code>:
         </p>
         <ul>
-          <li>Email address and display name.</li>
           <li>
-            OAuth profile identifier, if you sign in with GitHub or Google.
+            <strong>Account and OAuth identity:</strong> email address, display
+            name, profile image, and GitHub or Google OAuth identifiers.
           </li>
           <li>
-            GitHub usernames you invite to the <code>plate-plus</code>{' '}
-            organization.
+            <strong>Organization seats (GDPR Art. 14 notice):</strong> GitHub
+            usernames and numeric GitHub user IDs invited by a licensed
+            Organization to the <code>plate-plus</code> GitHub organization. We
+            obtain these identifiers from the inviting Organization and GitHub
+            solely to provision and manage repository access; invited teammates
+            may exercise all GDPR rights via{' '}
+            <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
           </li>
           <li>
-            API key metadata: a SHA-256 hash, the key prefix, and creation and
-            last-used timestamps. We never store raw secret keys.
+            <strong>Billing and tax details:</strong> Stripe customer and
+            subscription IDs, billing address, company name, and EU VAT IDs.
+            Stripe alone collects and stores payment card numbers (PCI DSS Level
+            1).
           </li>
           <li>
-            Stripe customer and subscription IDs, and billing and VAT details.
-            Stripe alone handles payment cards (PCI DSS Level 1).
-          </li>
-          <li>
-            Delivery and access logs: GitHub organization invitations and
-            authenticated registry downloads.
+            <strong>API keys and delivery-proof logs:</strong> SHA-256 key
+            hashes, key prefixes, creation and last-used timestamps (never raw
+            secret keys), IP address, user-agent, timestamped Terms acceptance
+            and version, GitHub invitation and membership verification records,
+            and deduplicated first-download records for registry items, skills,
+            and <code>plate verify</code> releases.
           </li>
         </ul>
       </>
     ),
     id: 'data-we-collect',
-    title: 'Data we collect (account and billing only)',
+    title: 'Data we collect on api.platejs.org',
   },
   {
     body: (
       <ul>
-        <li>Authenticate your account.</li>
-        <li>Deliver registry, CLI and GitHub organization entitlements.</li>
-        <li>Process Stripe invoices and EU VAT.</li>
-        <li>Prevent abuse and fraud.</li>
-        <li>Resolve access and support requests.</li>
-        <li>Meet Belgian accounting and legal obligations.</li>
+        <li>
+          <strong>Contract performance (GDPR Art. 6(1)(b)):</strong>{' '}
+          authenticating accounts, provisioning <code>api.platejs.org</code>{' '}
+          keys and <code>plate-plus</code> GitHub seats, delivering paid
+          catalogs, and providing support.
+        </li>
+        <li>
+          <strong>Legal obligation (GDPR Art. 6(1)(c)):</strong> VAT
+          calculation, reverse-charge verification, and retaining Belgian
+          accounting and tax invoices.
+        </li>
+        <li>
+          <strong>Legitimate interests (GDPR Art. 6(1)(f)):</strong> rate
+          limiting, abuse and credential-leak prevention, license enforcement,
+          and maintaining delivery-proof records to establish, exercise, or
+          defend payment disputes and legal claims.
+        </li>
       </ul>
     ),
-    id: 'how-we-use-data',
-    title: 'How we use data',
+    id: 'legal-bases',
+    title: 'Purposes and GDPR legal bases',
   },
   {
     body: (
-      <ul>
-        <li>
-          <strong>Stripe:</strong> payments and invoicing.
-        </li>
-        <li>
-          <strong>Cloudflare:</strong> Workers, D1 and CDN for{' '}
-          <code>api.platejs.org</code> and static site delivery.
-        </li>
-        <li>
-          <strong>GitHub:</strong> repository delivery through the{' '}
-          <code>plate-plus</code> organization.
-        </li>
-        <li>
-          <strong>Transactional email provider:</strong> one-time sign-in codes
-          and receipts.
-        </li>
-      </ul>
+      <>
+        <p>
+          We share personal data only with infrastructure subprocessors required
+          to operate Plate:
+        </p>
+        <ul>
+          <li>
+            <strong>Stripe:</strong> subscription checkout, payment card
+            processing, EU VAT calculation, PDF invoices, and the Billing
+            Portal.
+          </li>
+          <li>
+            <strong>Cloudflare:</strong> Workers, D1, R2, Durable Objects, CDN,
+            and cookieless Web Analytics for <code>api.platejs.org</code> and
+            hosted demos.
+          </li>
+          <li>
+            <strong>Vercel:</strong> hosting for <code>platejs.org</code> and AI
+            Gateway routing for hosted interactive demos.
+          </li>
+          <li>
+            <strong>GitHub:</strong> OAuth sign-in and private{' '}
+            <code>plate-plus</code> organization repository delivery.
+          </li>
+          <li>
+            <strong>Google:</strong> optional OAuth sign-in on{' '}
+            <code>api.platejs.org</code> and Gemini model inference for hosted
+            interactive demos.
+          </li>
+          <li>
+            <strong>Upstash:</strong> Redis-based rate limiting on hosted
+            interactive demos.
+          </li>
+        </ul>
+        <p>
+          We do not sell personal data or share it for cross-context behavioral
+          advertising.
+        </p>
+      </>
     ),
     id: 'subprocessors',
     title: 'Subprocessors',
@@ -155,12 +210,71 @@ const SECTIONS = [
     body: (
       <>
         <p>
-          We keep data only while your account is active, or for as long as
-          Belgian tax and accounting law requires. For invoices this is
-          typically 7 years.
+          Plate uses{' '}
+          <strong>strictly necessary first-party storage only</strong> and runs
+          zero third-party advertising trackers or cookie-based analytics (no
+          Google Analytics):
         </p>
+        <ul>
+          <li>
+            <strong>
+              Session cookies (<code>plate-api</code>):
+            </strong>{' '}
+            <code>HttpOnly</code>, <code>Secure</code> cookies set on{' '}
+            <code>api.platejs.org</code> solely to maintain authenticated
+            account sessions and OAuth CSRF state.
+          </li>
+          <li>
+            <strong>Local preferences:</strong> browser storage on{' '}
+            <code>platejs.org</code> for UI theme, language, and editor demo
+            state.
+          </li>
+          <li>
+            <strong>Analytics:</strong> cookieless Cloudflare Web Analytics
+            (aggregate page metrics without persistent user tracking cookies).
+          </li>
+        </ul>
+      </>
+    ),
+    id: 'cookies',
+    title: 'Cookies and cookieless analytics',
+  },
+  {
+    body: (
+      <>
         <p>
-          Data may be processed in the EU and the US under appropriate
+          <strong>Retention schedule:</strong>
+        </p>
+        <ul>
+          <li>
+            <strong>Account profile and active entitlements:</strong> retained
+            while your account is active and deleted upon verified erasure
+            request, except where statutory retention or dispute defense
+            applies.
+          </li>
+          <li>
+            <strong>
+              Sessions, OAuth verifications, and checkout intents:
+            </strong>{' '}
+            purged automatically on expiry; Stripe webhook receipts are purged
+            after 30 days.
+          </li>
+          <li>
+            <strong>Invoices and accounting records:</strong> retained for 7
+            years as required by Belgian tax and accounting law.
+          </li>
+          <li>
+            <strong>Billing, consent, and delivery-proof audit logs:</strong>{' '}
+            retained for the duration of active entitlements plus up to 3 years
+            (or longer if needed to resolve an open payment dispute or legal
+            claim).
+          </li>
+        </ul>
+        <p>
+          <strong>International transfers:</strong> Several subprocessors
+          operate in the United States. Where personal data is transferred
+          outside the EEA, transfers rely on the EU-US Data Privacy Framework
+          (DPF) and/or EU Standard Contractual Clauses (SCCs) with supplementary
           safeguards.
         </p>
       </>
@@ -172,31 +286,41 @@ const SECTIONS = [
     body: (
       <>
         <p>
-          Under the GDPR you can ask to access, correct, erase, restrict or port
-          your data, and you can object to its processing. California residents
-          have equivalent rights under the CCPA.
+          Under the GDPR, you have the right to access, rectify, erase,
+          restrict, or port your personal data, and to object to processing
+          based on legitimate interests. California residents have equivalent
+          rights under the CCPA/CPRA. We do not sell personal data.
         </p>
-        <p>We do not sell personal data.</p>
+        <p>
+          To exercise any privacy right or request a B2B Data Processing
+          Agreement (DPA), email{' '}
+          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>. We
+          respond within one month.
+        </p>
+        <p>
+          You also have the right to lodge a complaint with the Belgian Data
+          Protection Authority (
+          <strong>
+            Gegevensbeschermingsautoriteit / Autorité de protection des données
+          </strong>
+          , Rue de la Presse 35, 1000 Brussels, Belgium,{' '}
+          <a
+            href="https://www.autoriteprotectiondonnees.be"
+            rel="noreferrer"
+            target="_blank"
+          >
+            autoriteprotectiondonnees.be
+          </a>
+          ).
+        </p>
+        <p>
+          We post updates to this policy on this page and revise the date at the
+          top.
+        </p>
       </>
     ),
     id: 'your-rights',
-    title: 'Your rights (GDPR and CCPA)',
-  },
-  {
-    body: (
-      <>
-        <p>
-          We post changes to this policy on this page and update the date at the
-          top.
-        </p>
-        <p>
-          For privacy requests, B2B DPAs, or procurement questions, email{' '}
-          <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>.
-        </p>
-      </>
-    ),
-    id: 'contact',
-    title: 'Updates and contact',
+    title: 'Your rights and supervisory authority',
   },
 ];
 
@@ -213,7 +337,7 @@ export default function PrivacyPage() {
             {title}
           </h1>
           <p className="mt-3 text-sm text-muted-foreground">
-            Last updated: December 2, 2026
+            Last updated: December 9, 2026
           </p>
         </header>
 
@@ -273,6 +397,13 @@ export default function PrivacyPage() {
             href="/terms"
           >
             Terms of Service
+            <ArrowRightIcon className="size-3.5" />
+          </Link>
+          <Link
+            className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-4 hover:underline"
+            href="/security"
+          >
+            Security
             <ArrowRightIcon className="size-3.5" />
           </Link>
           <Link

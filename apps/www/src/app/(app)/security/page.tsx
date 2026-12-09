@@ -44,19 +44,23 @@ const SECTIONS = [
         <p>
           Plate is a zero-hosting, copy-owned editor framework operated by{' '}
           <strong>UDECODE SRL</strong> (Rue du Villageois 69, 1160 Auderghem,
-          Brussels, Belgium; VAT <code>BE0775.660.203</code>).
+          Brussels, Belgium; RPM Bruxelles / RPR Brussel; VAT{' '}
+          <code>BE0775.660.203</code>).
         </p>
         <p>
           The open-source <code>platejs</code> package, copied UI components,{' '}
-          <code>@plate-pro/*</code> blueprints, and{' '}
+          <code>@plate-pro/*</code> templates and modules, and{' '}
           <code>@plate-business/*</code> server security modules execute inside
           your own application and cloud account. None of them phone home or
           send end-user document content to Plate.
         </p>
         <p>
-          AI features are bring-your-own-key. Prompts and document excerpts move
-          directly between your infrastructure and the model provider you
-          configure.
+          AI features in self-hosted apps are bring-your-own-key. Prompts and
+          document excerpts move directly between your infrastructure and the
+          model provider you configure. <code>@plate-business/*</code> modules
+          and <code>plate verify</code> CI are self-hosted engineering tools and
+          do not constitute legal advice, a HIPAA BAA, or regulatory
+          certification.
         </p>
       </>
     ),
@@ -67,8 +71,9 @@ const SECTIONS = [
     body: (
       <>
         <p>
-          Public documentation and pricing pages on <code>platejs.org</code> are
-          static HTML with no server-side sessions or customer database queries.
+          Public documentation and pricing pages on <code>platejs.org</code> run
+          on Vercel with cookieless Cloudflare Web Analytics and no customer
+          database queries.
         </p>
         <p>
           Authenticated account management, Stripe checkout, organization API
@@ -105,26 +110,37 @@ const SECTIONS = [
     body: (
       <>
         <p>
-          Because Plate does not host customer documents, subprocessors touch
-          only buyer account, billing, and artifact-delivery metadata:
+          Because Plate does not host your production documents, subprocessors
+          touch only buyer account, billing, artifact-delivery, and public
+          evaluation demo traffic:
         </p>
         <ul>
           <li>
-            <strong>Cloudflare:</strong> Workers runtime, D1 database, R2
-            release storage, and edge CDN for <code>api.platejs.org</code> and{' '}
-            <code>platejs.org</code>.
-          </li>
-          <li>
             <strong>Stripe:</strong> subscription billing, EU VAT calculation,
             PDF invoices, and PCI DSS Level 1 card processing.
+          </li>
+          <li>
+            <strong>Cloudflare:</strong> Workers, D1, R2, Durable Objects, CDN,
+            and cookieless Web Analytics for <code>api.platejs.org</code> and
+            hosted demos (<code>space.platejs.org</code>,{' '}
+            <code>paper.platejs.org</code>, <code>agent.platejs.org</code>).
+          </li>
+          <li>
+            <strong>Vercel:</strong> hosting for <code>platejs.org</code> and AI
+            Gateway routing for hosted interactive demos.
           </li>
           <li>
             <strong>GitHub:</strong> OAuth sign-in and private{' '}
             <code>plate-plus</code> organization repository delivery.
           </li>
           <li>
-            <strong>Google:</strong> optional OAuth sign-in for non-GitHub
-            buyers.
+            <strong>Google:</strong> optional OAuth sign-in on{' '}
+            <code>api.platejs.org</code> and Gemini inference for hosted
+            interactive demos.
+          </li>
+          <li>
+            <strong>Upstash:</strong> rate limiting for hosted interactive
+            demos.
           </li>
         </ul>
       </>
@@ -187,7 +203,7 @@ export default function SecurityPage() {
             {title}
           </h1>
           <p className="mt-3 text-sm text-muted-foreground">
-            Last updated: December 2, 2026
+            Last updated: December 9, 2026
           </p>
         </header>
 

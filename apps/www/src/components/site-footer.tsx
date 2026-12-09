@@ -90,7 +90,7 @@ export function SiteFooter() {
             <span> · </span>
             <Link
               className="font-medium underline underline-offset-4"
-              href={isCn ? '/cn/docs/license' : '/docs/license'}
+              href="/docs/license"
             >
               {isCn ? '许可证' : 'License'}
             </Link>
@@ -107,6 +107,13 @@ export function SiteFooter() {
               href="/privacy"
             >
               {isCn ? '隐私' : 'Privacy'}
+            </Link>
+            <span> · </span>
+            <Link
+              className="font-medium underline underline-offset-4"
+              href="/security"
+            >
+              {isCn ? '安全' : 'Security'}
             </Link>
           </p>
         </div>

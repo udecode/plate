@@ -3,7 +3,6 @@ import Script from 'next/script';
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
 import React from 'react';
 
-import { GA } from '@/components/analytics/ga';
 import { Providers } from '@/components/context/providers';
 import { DriveBeacon } from '@/components/drive-beacon';
 import { DriveStamp } from '@/components/drive-stamp';
@@ -139,7 +138,6 @@ export default function RootLayout({
 
         {!isPliteMode && <TailwindIndicator />}
 
-        {!isPliteMode && <GA />}
         <Toaster />
         {driveDirectory() && (
           <>
