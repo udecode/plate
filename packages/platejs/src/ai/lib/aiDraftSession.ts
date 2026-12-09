@@ -848,6 +848,16 @@ export const createAIDraftSession = (
   ):
     | Readonly<{ entries: Array<readonly [Element, Path]>; ok: true }>
     | Readonly<{ ok: false; result: AIDraftActionResult }> => {
+    if (selectionContainsHiddenBlocks || !confinedEditor) {
+      return {
+        ok: false,
+        result: Object.freeze({
+          refusal: { reason: 'hidden-content' },
+          status: 'refused',
+        }),
+      };
+    }
+
     const ordered = resolveOrderedTargets(view);
 
     if (!ordered || ordered.length === 0) {

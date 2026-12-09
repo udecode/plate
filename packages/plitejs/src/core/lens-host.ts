@@ -128,14 +128,36 @@ export const isLensRangeVisible = (
 
   const snap = session.projectCurrent('stored');
   const defaultRoot = toInternalRoot(root ?? view.read.view.root());
-
-  return (
-    session.mapSelectionToView(
-      SelectionApi.text(canonicalRange),
-      defaultRoot,
-      snap
-    ) !== null
+  const mapped = session.mapSelectionToView(
+    SelectionApi.text(canonicalRange),
+    defaultRoot,
+    snap
   );
+
+  if (!mapped || mapped.kind !== 'text') return false;
+
+  const targetRoot = canonicalRange.anchor.root ?? defaultRoot;
+  const mapping = snap.rootMappings.get(targetRoot);
+
+  if (mapping && !mapping.missingSubtree) {
+    const baseLen = mapping.basePath.length;
+    const aTop = canonicalRange.anchor.path[baseLen];
+    const fTop = canonicalRange.focus.path[baseLen];
+    const vAnchorTop = mapped.anchor.path[0];
+    const vFocusTop = mapped.focus.path[0];
+
+    if (
+      aTop !== undefined &&
+      fTop !== undefined &&
+      vAnchorTop !== undefined &&
+      vFocusTop !== undefined &&
+      Math.abs(fTop - aTop) !== Math.abs(vFocusTop - vAnchorTop)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 /** Return the `LensSession` bound to a view editor or runtime, if any. */
@@ -291,10 +313,11 @@ const toLensViewRange = (
 };
 
 /** Lift a lens-local range from `view` to canonical coordinates, or null if outside. */
-const fromLensViewRange = (
+export const fromLensViewRange = (
   view: Editor,
   range: Range,
-  defaultRoot?: RootKey
+  defaultRoot?: RootKey,
+  baseLane: 'accepted' | 'proposed' | 'stored' = 'stored'
 ): Range | null => {
   const lensSession = getViewLensSession(view);
 
@@ -304,7 +327,7 @@ const fromLensViewRange = (
     const lifted = lensSession.liftViewRange(
       range,
       lensDefaultRoot(view, defaultRoot),
-      lensSession.projectCurrent('stored')
+      lensSession.projectCurrent(baseLane)
     );
 
     return {

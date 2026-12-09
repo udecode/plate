@@ -4714,6 +4714,38 @@ export const BaseCommentsPlugin = definePlugin('comments', {
         let anchor: Anchor<Range> | undefined;
         let normalizedTarget: CommentTarget;
 
+        const isLensViewRangePruned = (
+          viewRange: Range,
+          root: string | undefined
+        ): boolean => {
+          if (!isEditorLensView(commandEditor)) return false;
+          if (
+            isLensPathPrunedContainer(
+              commandEditor,
+              viewRange.anchor.path,
+              root
+            ) ||
+            isLensPathPrunedContainer(commandEditor, viewRange.focus.path, root)
+          ) {
+            return true;
+          }
+          const a0 = viewRange.anchor.path[0];
+          const f0 = viewRange.focus.path[0];
+
+          if (a0 !== undefined && f0 !== undefined && a0 !== f0) {
+            const startIdx = Math.min(a0, f0);
+            const endIdx = Math.max(a0, f0);
+
+            for (let idx = startIdx + 1; idx < endIdx; idx += 1) {
+              if (isLensPathPrunedContainer(commandEditor, [idx], root)) {
+                return true;
+              }
+            }
+          }
+
+          return false;
+        };
+
         if (input.target.type === 'range') {
           if (pending) {
             anchor = pending;
@@ -4730,14 +4762,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             ) {
               return { ok: false, reason: 'wrong-root' };
             }
-            if (
-              isEditorLensView(commandEditor) &&
-              isLensPathPrunedContainer(
-                commandEditor,
-                viewRange.anchor.path,
-                viewRoot
-              )
-            ) {
+            if (isLensViewRangePruned(viewRange, viewRoot)) {
               return { ok: false, reason: 'invalid-range' };
             }
             const lifted = liftAuthoredViewRange(commandEditor, viewRange);
@@ -4796,16 +4821,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           );
           if (!resolved.ok) return resolved;
           const viewRange = resolved.range;
-          if (
-            isEditorLensView(commandEditor) &&
-            isLensPathPrunedContainer(
-              commandEditor,
-              viewRange.anchor.path,
-              targetRoot
-            )
-          ) {
-            return { ok: false, reason: 'invalid-range' };
-          }
           if (projection === 'proposed' || projection === 'accepted') {
             const lifted = liftAuthoredRange(
               commandEditor,
@@ -4813,8 +4828,30 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               viewRange
             );
             if (!lifted) return { ok: false, reason: 'empty-range' };
+            if (isEditorLensView(commandEditor)) {
+              const targetEntry = commandEditor.read.nodes.byId(
+                input.target.id
+              );
+
+              if (
+                !targetEntry ||
+                (targetRoot !== undefined &&
+                  (targetEntry.root ?? 'main') !== targetRoot) ||
+                isLensPathPrunedContainer(
+                  commandEditor,
+                  targetEntry.path,
+                  targetRoot
+                ) ||
+                !isLensRangeVisible(commandEditor, lifted, targetRoot)
+              ) {
+                return { ok: false, reason: 'invalid-range' };
+              }
+            }
             storedRange = lifted;
           } else if (isEditorLensView(commandEditor)) {
+            if (isLensViewRangePruned(viewRange, targetRoot)) {
+              return { ok: false, reason: 'invalid-range' };
+            }
             const lifted = liftAuthoredViewRange(commandEditor, viewRange);
             if (!lifted) return { ok: false, reason: 'empty-range' };
             storedRange = lifted;

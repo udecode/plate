@@ -32,6 +32,7 @@ import {
   hasAuthoredRuntime,
   isAuthoredPreview,
   proposeInAuthoredUpdate,
+  readAuthoredView,
   resolveAuthoredAuthor,
   withAuthoredPreLiftedProposal,
 } from './authored-runtime';
@@ -379,11 +380,25 @@ const extractMintedAuthoredChangeId = (
   change: DocumentChange | undefined
 ): string | undefined => {
   if (!change) return undefined;
-  const metaOps = getInternalDocumentChangeRecords(change).get('authored-meta');
+  const records = getInternalDocumentChangeRecords(change);
 
-  if (!metaOps || metaOps.size === 0) return undefined;
-  for (const [id, value] of metaOps) {
-    if (value !== null) return id;
+  for (const setName of ['authored-meta', 'authored-events'] as const) {
+    const ops = records.get(setName);
+
+    if (!ops || ops.size === 0) continue;
+    for (const [id, value] of ops) {
+      if (typeof value !== 'string') continue;
+      try {
+        const parsed = JSON.parse(value) as Readonly<{ change?: unknown }>;
+
+        if (typeof parsed.change === 'string' && parsed.change.length > 0) {
+          return parsed.change;
+        }
+      } catch {
+        // Fall through to raw id if non-JSON.
+      }
+      if (setName === 'authored-meta' && id.length > 0) return id;
+    }
   }
 
   return undefined;
@@ -1604,7 +1619,10 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
         return Object.freeze({
           change: changeToApply,
-          ...(dryRunChangeId !== undefined ? { changeId: dryRunChangeId } : {}),
+          ...(dryRunChangeId !== undefined &&
+          dryRunChangeId !== '__dry_run_change__'
+            ? { changeId: dryRunChangeId }
+            : {}),
           document: previewDoc,
           fastForward: mergeOut.fastForward,
           status: 'merged',
@@ -1652,14 +1670,19 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         : (['history-isolate'] as const);
 
       try {
+        const targetProposeIntent =
+          readAuthoredView(rawTarget)?.intent === 'propose';
         const runLiveApply = () => {
           withRecordConstraintReplayExempt(() => {
             getEditorRuntime(rawTarget).update(
               (tx) => {
-                if (proposal !== undefined && !carriesAuthoredProposal) {
+                if (
+                  !carriesAuthoredProposal &&
+                  (proposal !== undefined || targetProposeIntent)
+                ) {
                   proposedChangeId = proposeInAuthoredUpdate(
                     rawTarget,
-                    proposal
+                    proposal ?? {}
                   );
                 }
                 tx.changes.apply(changeToApply);

@@ -68,10 +68,45 @@ export const diffTokenSequences = (
   const midAfter = after.slice(prefixLen, afterEnd);
   let truncated = false;
 
+  const isSubsequence = (
+    source: readonly string[],
+    target: readonly string[]
+  ): boolean => {
+    let sourceIndex = 0;
+
+    for (const item of target) {
+      if (source[sourceIndex] === item) sourceIndex += 1;
+    }
+
+    return sourceIndex === source.length;
+  };
+
   if (midBefore.length === 0) {
     for (const item of midAfter) append('insert', item);
   } else if (midAfter.length === 0) {
     for (const item of midBefore) append('delete', item);
+  } else if (isSubsequence(midBefore, midAfter)) {
+    let beforeIndex = 0;
+
+    for (const item of midAfter) {
+      if (midBefore[beforeIndex] === item) {
+        append('equal', item);
+        beforeIndex += 1;
+      } else {
+        append('insert', item);
+      }
+    }
+  } else if (isSubsequence(midAfter, midBefore)) {
+    let afterIndex = 0;
+
+    for (const item of midBefore) {
+      if (midAfter[afterIndex] === item) {
+        append('equal', item);
+        afterIndex += 1;
+      } else {
+        append('delete', item);
+      }
+    }
   } else if ((midBefore.length + 1) * (midAfter.length + 1) > maxCells) {
     truncated = true;
     for (const item of midBefore) append('delete', item);

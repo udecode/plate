@@ -3799,8 +3799,8 @@ export const createAuthoredPlugin = (
           const mode = explicitMode ?? previewModeOf(view);
 
           if (!mode) {
-            return storedRead(view, () =>
-              view.read.ranges.isEmpty(range) ? null : range
+            return storedRead(view, (ownerEditor) =>
+              ownerEditor.read.ranges.isEmpty(range) ? null : range
             );
           }
 

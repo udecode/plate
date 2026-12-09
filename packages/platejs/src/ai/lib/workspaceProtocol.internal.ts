@@ -1,5 +1,14 @@
-import { type Editor, type EditorBranch, ElementApi } from '../../core';
-import { createAuthoredEditorView } from '../../facade';
+import isEqual from 'lodash/isEqual.js';
+
+import {
+  type Descendant,
+  type Editor,
+  type EditorBranch,
+  type EditorDocumentValue,
+  type Element,
+  ElementApi,
+} from '../../core';
+import { createAuthoredEditorView, createEditorView } from '../../facade';
 import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import {
   type AIVisibilityLens,
@@ -117,6 +126,7 @@ export type ApplyAIEditPatchesOptions = Readonly<{
 export type CommitAIEditBranchOptions = Readonly<{
   access?: EditorAgentAccess;
   authorId: string;
+  blocks?: Readonly<Record<string, EditorBlockToolAdapter>>;
   delivery?: AIEditPatchDelivery;
   expectedRevisions?: Readonly<Record<string, string>>;
   lens?: AIVisibilityLens;
@@ -144,7 +154,11 @@ export type WorkspaceProtocolBridge = Readonly<{
       forcedAccess?: EditorAgentAccess
     ) => EditorToolResult;
   }>;
-  readBlockRevision: (editor: Editor, blockId: string) => string | null;
+  readBlockRevision: (
+    editor: Editor,
+    blockId: string,
+    blocks?: Readonly<Record<string, EditorBlockToolAdapter>>
+  ) => string | null;
   validateEditPayload: (
     item: Readonly<Record<string, unknown>>,
     label: string,
@@ -400,14 +414,19 @@ export const applyAIEditPatchesInternal = (
   patches: readonly AIEditPatch[],
   options: ApplyAIEditPatchesOptions
 ): EditorWriteReceipt => {
-  const preRevision = editor.read.revision();
+  const confined = tryResolveAILensView(
+    editor,
+    options.lens,
+    'applyAIEditPatches'
+  );
+  const preRevision = confined ? confined.read.revision() : '0';
   const parsed = parseAIEditPatchesInternal(bridge, patches, options.blocks);
 
   if (!parsed.ok) {
     return Object.freeze({
       code: 'invalid',
       ok: false,
-      postRevision: editor.read.revision(),
+      postRevision: preRevision,
       preRevision,
       reason: parsed.errors[0] ?? 'Invalid edit patches.',
     });
@@ -417,7 +436,7 @@ export const applyAIEditPatchesInternal = (
     return Object.freeze({
       code: 'unchanged',
       ok: false,
-      postRevision: editor.read.revision(),
+      postRevision: preRevision,
       preRevision,
       reason: 'No edit patches provided.',
     });
@@ -457,13 +476,180 @@ export const applyAIEditPatchesInternal = (
   ) as EditorWriteReceipt;
 };
 
+const readDocRootChildren = (
+  doc: EditorDocumentValue,
+  root: string | undefined
+): readonly Descendant[] => {
+  if (!root || root === 'main') return doc.children;
+
+  return doc.roots && Object.hasOwn(doc.roots, root)
+    ? (doc.roots[root] ?? [])
+    : [];
+};
+
+const isTableRowType = (type: unknown): boolean => type === 'tr';
+const isTableCellType = (type: unknown): boolean =>
+  type === 'td' || type === 'th';
+
+const collectTableCells = (
+  table: Element,
+  out: Map<string, Element>
+): number => {
+  let found = 0;
+
+  for (const row of table.children) {
+    if (!ElementApi.isElement(row) || !isTableRowType(row.type)) continue;
+    for (const cell of row.children) {
+      if (!ElementApi.isElement(cell) || !isTableCellType(cell.type)) continue;
+      const { id } = cell as Readonly<{ id?: unknown }>;
+
+      if (typeof id === 'string' && id.length > 0) {
+        out.set(id, cell);
+        found += 1;
+      }
+    }
+  }
+
+  return found;
+};
+
+const collectAddressableBlocks = (
+  children: readonly Descendant[]
+): Readonly<{
+  cellsByTable: ReadonlyMap<string, readonly string[]>;
+  nodes: ReadonlyMap<string, Element>;
+  topIds: readonly string[];
+}> => {
+  const nodes = new Map<string, Element>();
+  const cellsByTable = new Map<string, readonly string[]>();
+  const topIds: string[] = [];
+
+  for (const child of children) {
+    if (!ElementApi.isElement(child)) continue;
+    const { id } = child as Readonly<{ id?: unknown }>;
+
+    if (typeof id === 'string' && id.length > 0) {
+      nodes.set(id, child);
+      topIds.push(id);
+    }
+
+    const cellMap = new Map<string, Element>();
+
+    if (collectTableCells(child, cellMap) > 0) {
+      const cellIds: string[] = [];
+
+      for (const [cellId, cellNode] of cellMap) {
+        nodes.set(cellId, cellNode);
+        cellIds.push(cellId);
+      }
+      if (typeof id === 'string' && id.length > 0) {
+        cellsByTable.set(id, cellIds);
+      }
+    }
+  }
+
+  return { cellsByTable, nodes, topIds };
+};
+
+const sameTableShape = (beforeTable: Element, afterTable: Element): boolean => {
+  if (beforeTable.type !== afterTable.type) return false;
+  if (beforeTable.children.length !== afterTable.children.length) return false;
+  for (let r = 0; r < beforeTable.children.length; r += 1) {
+    const bRow = beforeTable.children[r];
+    const aRow = afterTable.children[r];
+
+    if (!ElementApi.isElement(bRow) || !ElementApi.isElement(aRow)) {
+      return false;
+    }
+    if (bRow.children.length !== aRow.children.length) return false;
+  }
+
+  return true;
+};
+
+const diffAddressableBlockIds = (
+  beforeChildren: readonly Descendant[],
+  afterChildren: readonly Descendant[]
+): Readonly<{
+  changedIds: readonly string[];
+  deletedIds: readonly string[];
+}> => {
+  const before = collectAddressableBlocks(beforeChildren);
+  const after = collectAddressableBlocks(afterChildren);
+  const changedIds: string[] = [];
+  const deletedIds: string[] = [];
+  const seen = new Set<string>();
+
+  for (const topId of after.topIds) {
+    const afterNode = after.nodes.get(topId);
+    const beforeNode = before.nodes.get(topId);
+
+    if (!afterNode) continue;
+
+    const afterCells = after.cellsByTable.get(topId);
+    const beforeCells = before.cellsByTable.get(topId);
+
+    if (
+      beforeNode &&
+      afterCells &&
+      beforeCells &&
+      sameTableShape(beforeNode, afterNode)
+    ) {
+      let anyCellDiff = false;
+
+      for (const cellId of afterCells) {
+        const aCell = after.nodes.get(cellId);
+        const bCell = before.nodes.get(cellId);
+
+        if (!bCell || !isEqual(bCell, aCell)) {
+          anyCellDiff = true;
+          if (!seen.has(cellId)) {
+            seen.add(cellId);
+            changedIds.push(cellId);
+          }
+        }
+      }
+      if (anyCellDiff) continue;
+    }
+
+    if ((!beforeNode || !isEqual(beforeNode, afterNode)) && !seen.has(topId)) {
+      seen.add(topId);
+      changedIds.push(topId);
+    }
+  }
+
+  for (const topId of before.topIds) {
+    if (!after.nodes.has(topId)) {
+      deletedIds.push(topId);
+    }
+  }
+
+  return { changedIds, deletedIds };
+};
+
 export const commitAIEditBranchInternal = (
   bridge: WorkspaceProtocolBridge,
   branch: EditorBranch,
   editor: Editor,
   options: CommitAIEditBranchOptions
 ): EditorWriteReceipt => {
-  const preRevision = editor.read.revision();
+  const confinedTarget = tryResolveAILensView(
+    editor,
+    options.lens,
+    'commitAIEditBranch'
+  );
+
+  if (!confinedTarget) {
+    return Object.freeze({
+      code: 'denied',
+      ok: false,
+      postRevision: '0',
+      preRevision: '0',
+      reason: 'Target root is hidden by the active lens.',
+    });
+  }
+
+  const preRevision = confinedTarget.read.revision();
   const access: EditorAgentAccess = options.access ?? 'suggest';
   const delivery: AIEditPatchDelivery = options.delivery ?? 'suggest';
 
@@ -477,27 +663,15 @@ export const commitAIEditBranchInternal = (
     });
   }
 
-  const confinedTarget = tryResolveAILensView(
-    editor,
-    options.lens,
-    'commitAIEditBranch'
-  );
-
-  if (!confinedTarget) {
-    return Object.freeze({
-      code: 'denied',
-      ok: false,
-      postRevision: preRevision,
-      preRevision,
-      reason: 'Target root is hidden by the active lens.',
-    });
-  }
-
   // Enforce approval-time per-block revision staleness before 3-way merge.
   const expectedEntries = Object.entries(options.expectedRevisions ?? {});
 
   for (const [blockId, expectedRevision] of expectedEntries) {
-    const liveRevision = bridge.readBlockRevision(confinedTarget, blockId);
+    const liveRevision = bridge.readBlockRevision(
+      confinedTarget,
+      blockId,
+      options.blocks
+    );
 
     if (liveRevision === null || liveRevision !== expectedRevision) {
       return Object.freeze({
@@ -510,22 +684,39 @@ export const commitAIEditBranchInternal = (
     }
   }
 
-  const beforeBlockRevisions = new Map<string, string>();
-  const beforeBlockIds = new Set<string>();
+  const targetRoot = confinedTarget.read.view.root();
+  const beforeDoc = confinedTarget.read.value();
+  const beforeChildren = readDocRootChildren(beforeDoc, targetRoot);
 
-  for (const child of confinedTarget.read.children()) {
-    if (!ElementApi.isElement(child)) continue;
-    const { id } = child as Readonly<{ id?: unknown }>;
+  // Even when expectedRevisions is omitted, refuse if any block touched by the
+  // staged branch diverged on the live target since the branch was forked.
+  const branchDiff = branch.diff();
 
-    if (typeof id === 'string' && id.length > 0) {
-      beforeBlockIds.add(id);
-      const rev = bridge.readBlockRevision(confinedTarget, id);
+  if (!branchDiff.empty && branchDiff.parentChanged) {
+    const baseChildren = readDocRootChildren(branchDiff.base, targetRoot);
+    const stagedChildren = readDocRootChildren(branchDiff.head, targetRoot);
+    const baseBlocks = collectAddressableBlocks(baseChildren);
+    const liveBlocks = collectAddressableBlocks(beforeChildren);
+    const touched = diffAddressableBlockIds(baseChildren, stagedChildren);
 
-      if (rev !== null) beforeBlockRevisions.set(id, rev);
+    for (const blockId of [...touched.changedIds, ...touched.deletedIds]) {
+      const baseNode = baseBlocks.nodes.get(blockId);
+
+      if (!baseNode) continue;
+      const liveNode = liveBlocks.nodes.get(blockId);
+
+      if (!liveNode || !isEqual(baseNode, liveNode)) {
+        return Object.freeze({
+          code: 'stale',
+          ok: false,
+          postRevision: confinedTarget.read.revision(),
+          preRevision,
+          reason: `Block "${blockId}" changed before approval.`,
+        });
+      }
     }
   }
 
-  const targetRoot = confinedTarget.read.view.root();
   const mergeTarget =
     delivery === 'suggest'
       ? createAuthoredEditorView(confinedTarget, {
@@ -537,8 +728,10 @@ export const commitAIEditBranchInternal = (
       : confinedTarget;
 
   const mergeResult = branch.merge({
-    ...(delivery === 'suggest' && options.reason
-      ? { proposal: { data: { reason: options.reason } } }
+    ...(delivery === 'suggest'
+      ? {
+          proposal: options.reason ? { data: { reason: options.reason } } : {},
+        }
       : {}),
     target: mergeTarget,
   });
@@ -573,31 +766,29 @@ export const commitAIEditBranchInternal = (
     });
   }
 
-  // Build receipt from the landed target so reminted IDs and post-proposal revisions are exact.
-  const postRevision = confinedTarget.read.revision();
-  const affectedBlockIds: string[] = [];
+  // Build receipt from mergeResult.document so reminted IDs, table cells, and
+  // post-merge revisions stay exact even if commit observers mutate after merge.
+  const landedChildren = readDocRootChildren(mergeResult.document, targetRoot);
+  const liveUnchangedAfterMerge =
+    confinedTarget.read.children() === landedChildren;
+  const receiptView = liveUnchangedAfterMerge
+    ? confinedTarget
+    : createEditorView(editor, {
+        document: mergeResult.document,
+        ...(targetRoot && targetRoot !== 'main' ? { root: targetRoot } : {}),
+      });
+  const postRevision = receiptView.read.revision();
+  const landedDiff = diffAddressableBlockIds(beforeChildren, landedChildren);
+  const affectedBlockIds: string[] = [
+    ...landedDiff.changedIds,
+    ...landedDiff.deletedIds,
+  ];
   const blockRevisions: Record<string, string> = {};
-  const afterBlockIds = new Set<string>();
 
-  for (const child of confinedTarget.read.children()) {
-    if (!ElementApi.isElement(child)) continue;
-    const { id } = child as Readonly<{ id?: unknown }>;
+  for (const id of landedDiff.changedIds) {
+    const rev = bridge.readBlockRevision(receiptView, id, options.blocks);
 
-    if (typeof id !== 'string' || id.length === 0) continue;
-    afterBlockIds.add(id);
-    const rev = bridge.readBlockRevision(confinedTarget, id);
-
-    if (rev === null) continue;
-    if (!beforeBlockIds.has(id) || beforeBlockRevisions.get(id) !== rev) {
-      affectedBlockIds.push(id);
-      blockRevisions[id] = rev;
-    }
-  }
-
-  for (const id of beforeBlockIds) {
-    if (!afterBlockIds.has(id)) {
-      affectedBlockIds.push(id);
-    }
+    if (rev !== null) blockRevisions[id] = rev;
   }
 
   return Object.freeze({

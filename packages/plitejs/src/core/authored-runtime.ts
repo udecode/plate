@@ -17,7 +17,11 @@ import type { DocumentChange } from './change/document-change';
 import type { JsonEditorValue } from './change/tokens';
 import { getDocumentViewDocument, isDocumentView } from './document-view-read';
 import { getEditorRuntimeOwner } from './editor-runtime';
-import { getViewLensSession } from './lens-host';
+import {
+  fromLensViewRange,
+  getViewLensSession,
+  isLensRangeVisible,
+} from './lens-host';
 import { definePluginPoint } from './plugin-point';
 import { toInternalRoot } from './public-root';
 import type { CompiledEditorSchema } from './schema-compiler';
@@ -590,19 +594,34 @@ export const liftAuthoredViewRange = (
   view: Editor,
   range: Range
 ): Range | null => {
-  const defaultRoot = toInternalRoot(view.read.view.root());
-  const anchorRoot = toInternalRoot(range.anchor.root ?? view.read.view.root());
-  const focusRoot = toInternalRoot(range.focus.root ?? view.read.view.root());
+  const publicRoot = view.read.view.root();
+  const defaultRoot = toInternalRoot(publicRoot);
+  const anchorRoot = toInternalRoot(range.anchor.root ?? publicRoot);
+  const focusRoot = toInternalRoot(range.focus.root ?? publicRoot);
 
   if (anchorRoot !== focusRoot || RangeApi.isCollapsed(range)) return null;
 
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));
+  const previewMode = installed ? readAuthoredView(view)?.preview : undefined;
+  const lensLifted = getViewLensSession(view)
+    ? fromLensViewRange(view, range, defaultRoot, previewMode ?? 'stored')
+    : range;
 
-  if (!installed) {
-    return view.read.ranges.isEmpty(range) ? null : range;
+  if (!lensLifted) return null;
+  if (
+    getViewLensSession(view) &&
+    !isLensRangeVisible(view, lensLifted, publicRoot)
+  ) {
+    return null;
   }
 
-  return installed.liftRange(view, defaultRoot, range);
+  if (!installed) {
+    const owner = getEditorRuntimeOwner(view);
+
+    return owner.read.ranges.isEmpty(lensLifted) ? null : lensLifted;
+  }
+
+  return installed.liftRange(view, defaultRoot, lensLifted);
 };
 
 /**

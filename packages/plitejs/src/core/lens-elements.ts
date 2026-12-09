@@ -61,23 +61,22 @@ const pruneElementRecursive = (
     projectedEl: Element,
     mapping: PrunedElementMapping
   ) => void,
-  ownsHiddenRoot?: (el: Element) => boolean
+  ownsHiddenRoot?: (el: Element) => boolean,
+  mapUpstreamChildToCanonical?: (parent: Element, childIndex: number) => number
 ): PruneElementOutcome => {
   const elCtx: LensElementContext = Object.freeze({
     ...stageCtx,
     path: Object.freeze(stagePath),
   });
 
-  if (!where(element as ReadElement, elCtx)) {
+  if (ownsHiddenRoot?.(element) || !where(element as ReadElement, elCtx)) {
     if (stagePath.length > 1) {
       hiddenDescendantPaths.push(Object.freeze(canonicalPath));
     }
     return { hidden: true };
   }
 
-  let prunedAny = ownsHiddenRoot ? ownsHiddenRoot(element) : false;
-  let hadElementChildren = false;
-  let hadTextChildren = false;
+  let prunedAny = false;
   const hiddenChildIndices = new Set<number>();
   const keptEntries: Array<{
     child: Descendant;
@@ -90,21 +89,23 @@ const pruneElementRecursive = (
     if (!child) continue;
 
     if (TextApi.isText(child)) {
-      hadTextChildren = true;
       keptEntries.push({ child, upstreamIndex: index });
       continue;
     }
 
-    hadElementChildren = true;
+    const canonicalChildIndex = mapUpstreamChildToCanonical
+      ? mapUpstreamChildToCanonical(element, index)
+      : index;
     const childOutcome = pruneElementRecursive(
       child,
       [...stagePath, index],
-      [...canonicalPath, index],
+      [...canonicalPath, canonicalChildIndex],
       where,
       stageCtx,
       hiddenDescendantPaths,
       onElementPruned,
-      ownsHiddenRoot
+      ownsHiddenRoot,
+      mapUpstreamChildToCanonical
     );
 
     if (childOutcome.hidden) {
@@ -121,31 +122,10 @@ const pruneElementRecursive = (
   }
 
   if (keptEntries.length === 0 && element.children.length > 0) {
-    if (hadElementChildren && !hadTextChildren) {
-      if (stagePath.length > 1) {
-        hiddenDescendantPaths.push(Object.freeze(canonicalPath));
-      }
-      return { hidden: true };
+    if (stagePath.length > 1) {
+      hiddenDescendantPaths.push(Object.freeze(canonicalPath));
     }
-
-    const emptyText = Object.freeze({ text: '' }) as Text;
-    const projected = Object.freeze({
-      ...element,
-      children: Object.freeze([emptyText]),
-    }) as Element;
-
-    onElementPruned(
-      element,
-      projected,
-      Object.freeze({
-        canonicalChildToViewChild: new Map(),
-        canonicalTextChildMap: new Map(),
-        hiddenChildIndices,
-        viewChildToCanonicalChild: Object.freeze([]),
-      })
-    );
-
-    return { element: projected, hidden: false, pruned: true };
+    return { hidden: true };
   }
 
   if (!prunedAny) {
@@ -228,7 +208,8 @@ export const projectTopLevelBlockWithElementsWhere = (
     projectedEl: Element,
     mapping: PrunedElementMapping
   ) => void,
-  ownsHiddenRoot?: (el: Element) => boolean
+  ownsHiddenRoot?: (el: Element) => boolean,
+  mapUpstreamChildToCanonical?: (parent: Element, childIndex: number) => number
 ): PruneElementOutcome =>
   pruneElementRecursive(
     block,
@@ -238,7 +219,8 @@ export const projectTopLevelBlockWithElementsWhere = (
     stageCtx,
     hiddenDescendantPaths,
     onElementPruned,
-    ownsHiddenRoot
+    ownsHiddenRoot,
+    mapUpstreamChildToCanonical
   );
 
 export const mapCanonicalChildThroughPrunedStack = (

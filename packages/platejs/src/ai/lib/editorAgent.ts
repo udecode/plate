@@ -1464,6 +1464,8 @@ const createEditorAgentRuntime = (
   );
   const editor = confinedEditor ?? rawEditor;
   const isRootHidden = confinedEditor === null;
+  const readCurrentRevision = (): string =>
+    isRootHidden ? '0' : editor.read.revision();
   const hasLens =
     (options.lens !== undefined && options.lens !== 'allow-all') ||
     isEditorLensView(rawEditor);
@@ -1705,7 +1707,7 @@ const createEditorAgentRuntime = (
       code,
       ok: false,
       ...(policyCode === undefined ? {} : { policyCode }),
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
       reason,
     });
@@ -2059,7 +2061,7 @@ const createEditorAgentRuntime = (
         more,
         nextCursor,
         ok: true,
-        postRevision: editor.read.revision(),
+        postRevision: readCurrentRevision(),
         preRevision,
         ...(hasRecordProviders && recordRefs !== undefined
           ? { recordRefs: Object.freeze(recordRefs) }
@@ -2535,7 +2537,7 @@ const createEditorAgentRuntime = (
         kind: 'find',
         matches: Object.freeze([]),
         ok: true,
-        postRevision: editor.read.revision(),
+        postRevision: readCurrentRevision(),
         preRevision,
         truncated: false,
       });
@@ -2606,7 +2608,7 @@ const createEditorAgentRuntime = (
       kind: 'find',
       matches: Object.freeze(matches),
       ok: true,
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
       truncated,
     });
@@ -3900,7 +3902,7 @@ const createEditorAgentRuntime = (
       delivery: effectiveDelivery,
       kind: 'write',
       ok: true,
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
     });
   };
@@ -3982,7 +3984,7 @@ const createEditorAgentRuntime = (
         more: 0,
         nextCursor: null,
         ok: true,
-        postRevision: editor.read.revision(),
+        postRevision: readCurrentRevision(),
         preRevision,
         suggestions: Object.freeze([]),
       });
@@ -4036,7 +4038,7 @@ const createEditorAgentRuntime = (
       more,
       nextCursor: more > 0 ? String(startIndex + slice.length) : null,
       ok: true,
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
       suggestions: Object.freeze(suggestions),
     });
@@ -4176,7 +4178,7 @@ const createEditorAgentRuntime = (
       code: 'applied',
       kind: 'write',
       ok: true,
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
     });
   };
@@ -4193,7 +4195,7 @@ const createEditorAgentRuntime = (
         more: 0,
         nextCursor: null,
         ok: true,
-        postRevision: editor.read.revision(),
+        postRevision: readCurrentRevision(),
         preRevision,
         truncated: false,
       });
@@ -4423,7 +4425,7 @@ const createEditorAgentRuntime = (
       more,
       nextCursor: more > 0 ? String(startIndex + comments.length) : null,
       ok: true,
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
       truncated,
     });
@@ -4526,7 +4528,7 @@ const createEditorAgentRuntime = (
         code: 'applied',
         kind: 'write',
         ok: true,
-        postRevision: editor.read.revision(),
+        postRevision: readCurrentRevision(),
         preRevision,
       });
     };
@@ -5299,7 +5301,7 @@ const createEditorAgentRuntime = (
       more: prepared.more,
       ok: true,
       passages: Object.freeze(passages),
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
       skippedVoidMarks: prepared.skippedVoidMarks,
       truncated: prepared.truncated,
@@ -5553,7 +5555,7 @@ const createEditorAgentRuntime = (
       kind: 'write',
       markIds: Object.freeze(markIds),
       ok: true,
-      postRevision: editor.read.revision(),
+      postRevision: readCurrentRevision(),
       preRevision,
     });
   };
@@ -5599,11 +5601,7 @@ const createEditorAgentRuntime = (
     input: Readonly<Record<string, unknown>>
   ): EditorToolErrorResult | null => {
     if (editor.read.view.isReadOnly()) {
-      return makeError(
-        'locked',
-        'Editor is read-only.',
-        editor.read.revision()
-      );
+      return makeError('locked', 'Editor is read-only.', readCurrentRevision());
     }
     if (shortName === 'set_ink_digitized') {
       const replayMarkIds = Array.isArray(input.markIds)
@@ -5611,7 +5609,7 @@ const createEditorAgentRuntime = (
         : [];
       const replayCheck = validateInkMarkTargets(
         replayMarkIds,
-        editor.read.revision()
+        readCurrentRevision()
       );
 
       if (!replayCheck.ok) {
@@ -5667,7 +5665,7 @@ const createEditorAgentRuntime = (
       shortName,
       signal,
     }) => {
-      const dispatchRevision = editor.read.revision();
+      const dispatchRevision = readCurrentRevision();
       let result: EditorToolResult;
 
       try {
@@ -5779,10 +5777,10 @@ const createEditorAgentRuntime = (
     idempotencyStore,
     isDisposed: () => disposed,
     makeError: (code, reason, preRevision) =>
-      makeError(code, reason, preRevision ?? editor.read.revision()),
+      makeError(code, reason, preRevision ?? readCurrentRevision()),
     ...(options.onTrace ? { onTrace: options.onTrace } : {}),
     prefix,
-    readRevision: () => editor.read.revision(),
+    readRevision: () => readCurrentRevision(),
     tools,
     validateInput: (shortName, input, editorId) =>
       validateToolInput(shortName, input, editorId, blockAdapters),
@@ -5795,7 +5793,7 @@ const createEditorAgentRuntime = (
     input: Readonly<Record<string, unknown>>,
     forcedAccess?: EditorAgentAccess
   ): EditorToolResult => {
-    const dispatchRevision = editor.read.revision();
+    const dispatchRevision = readCurrentRevision();
     const effectiveAccess = forcedAccess ?? access;
 
     try {
@@ -5949,10 +5947,10 @@ export const createSyncServerAgent = (
 const workspaceProtocolBridge: WorkspaceProtocolBridge = Object.freeze({
   buildEditItemSchema,
   createRuntime: createEditorAgentRuntime,
-  readBlockRevision: (target, blockId) => {
+  readBlockRevision: (target, blockId, blocks) => {
     const entry = findBlockById(target, blockId);
 
-    return entry ? getBlockRevision(target, entry[0], blockId) : null;
+    return entry ? getBlockRevision(target, entry[0], blockId, blocks) : null;
   },
   validateEditPayload,
 });

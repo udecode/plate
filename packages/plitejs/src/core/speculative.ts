@@ -2135,7 +2135,10 @@ const validatePromoteTarget = (
   if (lane.originProposeOnly && !isProposeOnlyEditor(target)) {
     return { ok: false, reason: 'write-policy' };
   }
-  if (lane.originLensSession && target !== lane.originView) {
+  if (
+    lane.originLensSession &&
+    getViewLensSession(target) !== lane.originLensSession
+  ) {
     return { ok: false, reason: 'write-policy' };
   }
   if (

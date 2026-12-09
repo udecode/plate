@@ -1771,6 +1771,10 @@ export class LensSession {
       baseCtx as LensReadContext<undefined>
     );
 
+    // Cap per-children entries so edits to named roots or records never grow unboundedly.
+    if (entries.length >= 4) {
+      entries.shift();
+    }
     entries.push(
       Object.freeze({
         docRecords: stageDocRecords,
@@ -2063,6 +2067,7 @@ export class LensSession {
         Element,
         PrunedElementMapping[]
       >();
+      const projectedToCanonicalEl = new WeakMap<Element, Element>();
       let narrowedAnyTreeContent = false;
 
       for (
@@ -2467,20 +2472,42 @@ export class LensSession {
             workingChildren = nextBlocks;
           }
 
-          if (!stageMissingSubtree && stage.elements?.where) {
-            const { where } = stage.elements;
+          const hasHiddenOwnedRoots =
+            allOwnedRoots.size > 0 &&
+            [...allOwnedRoots].some(
+              (ownedRoot) => !curVisibleRoots.has(ownedRoot)
+            );
+
+          if (
+            !stageMissingSubtree &&
+            (stage.elements?.where || hasHiddenOwnedRoots)
+          ) {
+            const where = stage.elements?.where ?? (() => true);
             const nextIndices: number[] = [];
             const nextStageIndices: number[] = [];
             const nextBlocks: Descendant[] = [];
-            const ownsHiddenRoot = (el: Element): boolean => {
-              const owned = new Set<string>();
+            const ownerSchema = getEditorSchema(owner);
+            const ownsHiddenRoot = hasHiddenOwnedRoots
+              ? (el: Element): boolean =>
+                  ownerSchema
+                    .getElementOwnedRoots(el)
+                    .some(
+                      (owned) =>
+                        Boolean(owned.root) && !curVisibleRoots.has(owned.root)
+                    )
+              : undefined;
+            const mapUpstreamChildToCanonical = (
+              parentEl: Element,
+              childIndex: number
+            ): number => {
+              const prevStack = canonicalRefToPruneList.get(parentEl);
 
-              collectOwnedRootsInChildren([el], owner, owned);
-              for (const ownedRoot of owned) {
-                if (!curVisibleRoots.has(ownedRoot)) return true;
-              }
+              if (!prevStack || prevStack.length === 0) return childIndex;
 
-              return false;
+              return (
+                mapViewChildThroughPrunedStack(prevStack, childIndex) ??
+                childIndex
+              );
             };
 
             for (let i = 0; i < workingChildren.length; i += 1) {
@@ -2504,6 +2531,10 @@ export class LensSession {
                 stageHiddenDescendantPaths,
                 (upstreamEl, projectedEl, mapping) => {
                   narrowedAnyTreeContent = true;
+                  const rootCanonicalEl =
+                    projectedToCanonicalEl.get(upstreamEl) ?? upstreamEl;
+
+                  projectedToCanonicalEl.set(projectedEl, rootCanonicalEl);
                   const prevList = canonicalRefToPruneList.get(upstreamEl);
                   const nextList = prevList
                     ? [...prevList, mapping]
@@ -2512,10 +2543,12 @@ export class LensSession {
                   canonicalRefToPruneList.set(projectedEl, nextList);
                   const frozenStack = Object.freeze([...nextList]);
 
+                  prunedElementRefs.set(rootCanonicalEl, frozenStack);
                   prunedElementRefs.set(upstreamEl, frozenStack);
                   prunedElementRefs.set(projectedEl, frozenStack);
                 },
-                ownsHiddenRoot
+                ownsHiddenRoot,
+                mapUpstreamChildToCanonical
               );
 
               if (outcome.hidden) {
