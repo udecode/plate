@@ -619,6 +619,7 @@ export type ArtifactVersionPill = Readonly<{
  */
 export function ArtifactVersionPills({
   className,
+  comparedId = null,
   compareLabel = 'Compare',
   liveId: liveIdProp,
   onCompare,
@@ -628,6 +629,8 @@ export function ArtifactVersionPills({
   versions,
 }: {
   className?: string;
+  /** The secondary version being compared against, when compare mode is active. */
+  comparedId?: string | null;
   compareLabel?: string;
   /** The live version; defaults to the last one. */
   liveId?: string;
@@ -654,6 +657,10 @@ export function ArtifactVersionPills({
       {versions.map((item, index) => {
         const live = item.id === liveId;
         const shown = item.id === shownId;
+        const showBookmark = Boolean(
+          onToggleBookmark &&
+          (item.bookmarked || shown || item.id === comparedId)
+        );
 
         return (
           <React.Fragment key={item.id}>
@@ -675,7 +682,7 @@ export function ArtifactVersionPills({
                 aria-pressed={shown}
                 className={cn(
                   'inline-flex h-6 items-center gap-1 rounded-full ps-2 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-                  onToggleBookmark ? 'pe-0.5' : 'pe-2',
+                  showBookmark ? 'pe-0.5' : 'pe-2',
                   shown
                     ? 'text-foreground'
                     : 'text-muted-foreground hover:text-foreground'
@@ -689,18 +696,13 @@ export function ArtifactVersionPills({
                 ) : null}
                 v{item.version}
               </button>
-              {onToggleBookmark ? (
+              {showBookmark ? (
                 <button
                   aria-label={`${item.bookmarked ? 'Remove bookmark' : 'Bookmark'} v${item.version}`}
                   aria-pressed={Boolean(item.bookmarked)}
-                  className={cn(
-                    'grid size-5 place-items-center rounded-full pe-0.5 transition-opacity outline-none focus-visible:opacity-100',
-                    item.bookmarked || shown
-                      ? 'opacity-100'
-                      : 'opacity-0 group-hover/pill:opacity-100'
-                  )}
+                  className="grid size-5 place-items-center rounded-full pe-0.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   data-slot="artifact-version-bookmark"
-                  onClick={() => onToggleBookmark(item.id)}
+                  onClick={() => onToggleBookmark?.(item.id)}
                   type="button"
                 >
                   <StarIcon

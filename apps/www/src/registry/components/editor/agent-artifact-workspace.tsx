@@ -1833,6 +1833,11 @@ export function AgentArtifactWorkspace({
                     </div>
                     <div className="flex h-9 shrink-0 items-center border-b px-2.5">
                       <ArtifactVersionPills
+                        comparedId={
+                          activePreview?.compare
+                            ? activePreview.againstId
+                            : null
+                        }
                         compareLabel={
                           activePreview?.compare ? 'Comparing' : 'Compare'
                         }

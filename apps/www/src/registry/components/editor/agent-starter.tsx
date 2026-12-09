@@ -1643,23 +1643,22 @@ export function AgentStarterWorkspace({
                           </div>
                           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                             <Bubble
+                              className="relative pe-7"
                               data-cite-kind="assistant"
                               data-cite-source={message.id}
                               variant="ghost"
                             >
                               <BubbleContent>{message.text}</BubbleContent>
-                            </Bubble>
-                            <div className="flex items-center gap-1">
-                              {message.traceSummary ? (
-                                <TraceSummary summary={message.traceSummary} />
-                              ) : null}
                               <PromptCiteReplyButton
-                                className="ms-auto"
+                                className="absolute top-0 right-0"
                                 sourceId={message.id}
                                 text={message.text}
                                 onCite={(cite) => promptRef.current?.cite(cite)}
                               />
-                            </div>
+                            </Bubble>
+                            {message.traceSummary ? (
+                              <TraceSummary summary={message.traceSummary} />
+                            ) : null}
                             {message.pendingQuestionnaire ? (
                               <AgentStarterQuestionnaireCard
                                 spec={message.pendingQuestionnaire.spec}
