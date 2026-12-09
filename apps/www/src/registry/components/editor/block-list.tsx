@@ -2,82 +2,91 @@
 
 import { cn } from 'cn';
 import { CheckIcon } from 'lucide-react';
-import { ListPlugin, type RenderNodeWrapper } from 'platejs/react';
+import { ListPlugin, type RenderNodeWrapperProps } from 'platejs/react';
 import React from 'react';
 
-type ListWrapper = RenderNodeWrapper<typeof ListPlugin>;
+type ListWrapperProps = RenderNodeWrapperProps<typeof ListPlugin>;
 
-export const BlockList: ListWrapper = (props) => {
-  const { listStyle, listType } = props.element;
+export const BlockList = Object.assign(
+  (props: ListWrapperProps) => {
+    const { listStyle, listType } = props.element;
 
-  if (!listType || listType === 'bulleted') return undefined;
+    if (!listType || listType === 'bulleted') return undefined;
 
-  return function BlockListWrapper(innerProps) {
-    const list = innerProps.editor.plugin(ListPlugin);
-    const marker = list.read.marker(innerProps.element);
+    return function BlockListWrapper(innerProps: ListWrapperProps) {
+      const list = innerProps.editor.plugin(ListPlugin);
+      const marker = list.read.marker(innerProps.element);
 
-    if (listType === 'task') {
-      return <TaskListItem {...innerProps} />;
-    }
+      if (listType === 'task') {
+        return <TaskListItem {...innerProps} />;
+      }
 
-    const listStart = marker?.ordinal;
-    const markerStyle =
-      listStart === undefined
-        ? 'none'
-        : (marker?.cssStyle ?? listStyle ?? 'decimal');
+      const listStart = marker?.ordinal;
+      const markerStyle =
+        listStart === undefined
+          ? 'none'
+          : (marker?.cssStyle ?? listStyle ?? 'decimal');
 
-    return (
-      <ol
-        className="relative m-0 p-0"
-        data-editor-html-list-id={innerProps.element.listId ?? ''}
-        data-editor-html-list-levels={
-          innerProps.element.listLevels
-            ? JSON.stringify(innerProps.element.listLevels)
-            : undefined
-        }
-        data-list-marker={marker?.label}
-        style={{ listStyleType: markerStyle }}
-        start={listStart}
-      >
-        <li>{innerProps.children}</li>
-      </ol>
-    );
-  };
-};
+      return (
+        <ol
+          className="relative m-0 p-0"
+          data-editor-html-list-id={innerProps.element.listId ?? ''}
+          data-editor-html-list-levels={
+            innerProps.element.listLevels
+              ? JSON.stringify(innerProps.element.listLevels)
+              : undefined
+          }
+          data-list-marker={marker?.label}
+          style={{ listStyleType: markerStyle }}
+          start={listStart}
+        >
+          <li>{innerProps.children}</li>
+        </ol>
+      );
+    };
+  },
+  {
+    domSpec: ({
+      editor,
+      element,
+    }: {
+      editor: ListWrapperProps['editor'];
+      element: ListWrapperProps['element'];
+    }) => {
+      const { listStyle, listType } = element;
 
-BlockList.domSpec = ({ editor, element }) => {
-  const { listStyle, listType } = element;
+      if (!listType || listType === 'bulleted') return [];
+      if (listType === 'task') return null;
 
-  if (!listType || listType === 'bulleted') return [];
-  if (listType === 'task') return null;
+      const list = editor.plugin(ListPlugin);
+      const marker = list.read.marker(element);
+      const listStart = marker?.ordinal;
+      const markerStyle =
+        listStart === undefined
+          ? 'none'
+          : (marker?.cssStyle ?? listStyle ?? 'decimal');
 
-  const list = editor.plugin(ListPlugin);
-  const marker = list.read.marker(element);
-  const listStart = marker?.ordinal;
-  const markerStyle =
-    listStart === undefined
-      ? 'none'
-      : (marker?.cssStyle ?? listStyle ?? 'decimal');
-
-  return [
-    {
-      attrs: {
-        'data-editor-html-list-id': element.listId ?? '',
-        'data-editor-html-list-levels': element.listLevels
-          ? JSON.stringify(element.listLevels)
-          : undefined,
-        'data-list-marker': marker?.label,
-        start: listStart,
-      },
-      className: 'relative m-0 p-0',
-      style: { listStyleType: markerStyle },
-      tag: 'ol',
+      return [
+        {
+          attrs: {
+            'data-editor-html-list-id': element.listId ?? '',
+            'data-editor-html-list-levels': element.listLevels
+              ? JSON.stringify(element.listLevels)
+              : undefined,
+            'data-list-marker': marker?.label,
+            start: listStart,
+          },
+          className: 'relative m-0 p-0',
+          style: { listStyleType: markerStyle },
+          tag: 'ol',
+        },
+        { tag: 'li' },
+      ];
     },
-    { tag: 'li' },
-  ];
-};
+  }
+);
 
-function TaskListItem(props: Parameters<ListWrapper>[0]) {
+function TaskListItem(props: ListWrapperProps) {
   return (
     <ul
       className="relative m-0 p-0"
@@ -102,7 +111,7 @@ function TaskListItem(props: Parameters<ListWrapper>[0]) {
   );
 }
 
-function TodoMarker(props: Parameters<ListWrapper>[0]) {
+function TodoMarker(props: ListWrapperProps) {
   const checked = props.element.checked === true;
 
   return (
