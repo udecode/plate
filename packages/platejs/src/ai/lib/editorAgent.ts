@@ -58,6 +58,7 @@ import {
 import { getHeadingLevel } from '../../features/list/lib/listIndex.internal';
 import { BaseTableCellPlugin, BaseTableRowPlugin } from '../../features/table';
 import { MarkdownPlugin } from '../../markdown';
+import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import {
   applyMinimalTextBlockEdits,
   extractCopiedBlockProps,
@@ -4799,7 +4800,9 @@ const createEditorAgentRuntime = (
           continue;
         }
 
-        const markdown = rawItem.markdown as string;
+        const markdown = normalizeEscapedAIEditNewlines(
+          rawItem.markdown as string
+        );
 
         if (!markdownPlugin.installed) {
           return makeError(
@@ -4907,8 +4910,10 @@ const createEditorAgentRuntime = (
           );
         }
 
+        const cellMarkdown = normalizeEscapedAIEditNewlines(rawItem.markdown);
+
         const markdownUrls = findDisallowedRemoteMediaUrlsInMarkdown(
-          rawItem.markdown,
+          cellMarkdown,
           options.allowRemoteMediaUrl
         );
 
@@ -4933,7 +4938,7 @@ const createEditorAgentRuntime = (
           );
         }
 
-        const parsed = markdownPlugin.api.parseSlice(rawItem.markdown, {
+        const parsed = markdownPlugin.api.parseSlice(cellMarkdown, {
           lossPolicy: 'allow',
         });
 
@@ -5163,7 +5168,10 @@ const createEditorAgentRuntime = (
         typeof rawItem.oldText === 'string' &&
         typeof rawItem.newText === 'string'
       ) {
-        const { newText, oldText } = rawItem;
+        const { oldText } = rawItem;
+        const newText = codeBlock
+          ? rawItem.newText
+          : normalizeEscapedAIEditNewlines(rawItem.newText);
         const occurrence = rawItem.occurrence as number | undefined;
 
         if (oldText === newText) {
@@ -5197,6 +5205,105 @@ const createEditorAgentRuntime = (
           return makeError('invalid', matched.reason, preRevision);
         }
 
+        if (!codeBlock && newText.includes('\n') && markdownPlugin.installed) {
+          const sourceSerialization = serializeBlockMarkdown(
+            editor,
+            target.proposed,
+            filter
+          );
+
+          if (!sourceSerialization.omittedTextMark) {
+            const mdMatch = findTextOccurrence(
+              sourceSerialization.markdown,
+              oldText,
+              occurrence
+            );
+            const replacedMarkdown = mdMatch.ok
+              ? `${sourceSerialization.markdown.slice(0, mdMatch.start)}${newText}${sourceSerialization.markdown.slice(mdMatch.end)}`
+              : `${fullText.slice(0, matched.start)}${newText}${fullText.slice(matched.end)}`;
+            const parsed = markdownPlugin.api.parseSlice(replacedMarkdown, {
+              lossPolicy: 'allow',
+            });
+
+            if (parsed.ok) {
+              const disallowedUrls = findDisallowedRemoteMediaUrls(
+                parsed.slice.content,
+                options.allowRemoteMediaUrl
+              );
+
+              if (disallowedUrls.length > 0) {
+                return makeError(
+                  'denied',
+                  `Remote media URL is not allowed: ${disallowedUrls[0]}.`,
+                  preRevision
+                );
+              }
+
+              const answerElements = parsed.slice.content.filter(
+                (item): item is Element => ElementApi.isElement(item)
+              );
+
+              if (answerElements.length > 0) {
+                const firstElement = answerElements[0];
+
+                if (
+                  answerElements.length > 1 &&
+                  firstElement &&
+                  firstElement.type === target.proposed.type &&
+                  NodeApi.string(firstElement) === fullText
+                ) {
+                  const trailing = landAIOutput(
+                    editor,
+                    targetView.read,
+                    answerElements.slice(1),
+                    { block: target.node, kind: 'kept' }
+                  ).map(stripInsertedBlockMeta);
+                  const insertPath = PathApi.next(target.path);
+
+                  if (
+                    trailing.length > 0 &&
+                    editor.read.schema.canPlace(trailing, {
+                      at: insertPath,
+                      ...(pinnedRoot ? { root: pinnedRoot } : {}),
+                    })
+                  ) {
+                    preparedEdits.push({
+                      blockId: target.blockId,
+                      blocks: trailing,
+                      key: target.key,
+                      kind: 'insert_after',
+                      path: target.path,
+                    });
+                    continue;
+                  }
+                }
+
+                const reparsed = markdownPlugin.api.parseSlice(
+                  sourceSerialization.markdown,
+                  { lossPolicy: 'allow' }
+                );
+                const roundTrip =
+                  reparsed.ok &&
+                  ElementApi.isElementList(reparsed.slice.content)
+                    ? reparsed.slice.content
+                    : null;
+
+                preparedEdits.push({
+                  answerElements,
+                  blockId: target.blockId,
+                  codeBlock: false,
+                  key: target.key,
+                  kind: 'replace',
+                  path: target.path,
+                  proposed: target.proposed,
+                  roundTrip,
+                });
+                continue;
+              }
+            }
+          }
+        }
+
         preparedEdits.push({
           blockId: target.blockId,
           codeBlock,
@@ -5213,7 +5320,9 @@ const createEditorAgentRuntime = (
         continue;
       }
 
-      const markdown = rawItem.markdown as string;
+      const markdown = normalizeEscapedAIEditNewlines(
+        rawItem.markdown as string
+      );
 
       if (!markdownPlugin.installed) {
         return makeError(

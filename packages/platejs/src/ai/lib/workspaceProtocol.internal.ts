@@ -1,5 +1,6 @@
 import type { Descendant, Editor, Path } from '../../core';
 import { openSpeculativeLane, type SpeculativeLane } from '../../facade';
+import { normalizeEscapedAIEditNewlines } from './aiEditNewlines.internal';
 import type {
   AIContextRecordProvider,
   AIContextRecordRef,
@@ -284,7 +285,7 @@ const normalizePatch = (
     return Object.freeze({
       blockId,
       expectedRevision,
-      markdown: raw.markdown as string,
+      markdown: normalizeEscapedAIEditNewlines(raw.markdown as string),
       mode,
     });
   }
@@ -293,7 +294,9 @@ const normalizePatch = (
     blockId,
     expectedRevision,
     mode: 'replace' as const,
-    newText: raw.newText as string,
+    newText: normalizeEscapedAIEditNewlines(raw.newText as string, {
+      structuralOnly: true,
+    }),
     ...(raw.occurrence !== undefined
       ? { occurrence: raw.occurrence as number }
       : {}),

@@ -866,10 +866,10 @@ export function AiBlockElement(
           />
         ) : (
           <div
-            className="flex flex-col gap-1.5 border-b border-border/80 bg-muted/30 px-3 py-2 sm:flex-row sm:items-center sm:gap-2"
+            className="flex flex-col gap-1.5 border-b border-border/80 bg-muted/30 px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-2"
             data-slot="ai-block-header"
           >
-            <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center">
+            <div className="flex min-w-0 flex-1 items-start gap-2 sm:grow-999 sm:basis-40 sm:items-center">
               <PlateAiIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground sm:mt-0" />
               <span
                 className={cn(
@@ -883,7 +883,10 @@ export function AiBlockElement(
                 {hasPrompt ? prompt : 'AI block without a prompt'}
               </span>
             </div>
-            <div className="flex items-center gap-1 sm:shrink-0">
+            <div
+              className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 sm:grow"
+              data-slot="ai-block-actions"
+            >
               {isStale && (
                 <span
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/12 px-2 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-300"
@@ -897,13 +900,13 @@ export function AiBlockElement(
                 </span>
               )}
               <span
-                className="max-w-56 truncate rounded-md border border-border/80 bg-background px-1.5 py-0.5 text-xs text-muted-foreground"
+                className="max-w-full truncate rounded-md border border-border/80 bg-background px-1.5 py-0.5 text-xs text-muted-foreground sm:max-w-56"
                 data-slot="ai-block-scope"
               >
                 {scopeLabel}
               </span>
               {readOnly ? null : (
-                <div className="ms-auto flex items-center gap-0.5">
+                <div className="ms-auto flex shrink-0 items-center gap-0.5">
                   <Button
                     aria-label="Edit AI prompt"
                     className="extend-touch-target size-7 text-muted-foreground"
@@ -993,7 +996,7 @@ export function AiBlockElement(
           >
             <div
               aria-live="polite"
-              className="flex min-w-0 flex-1 flex-wrap gap-x-3 gap-y-1"
+              className="flex min-w-0 flex-auto flex-wrap gap-x-3 gap-y-1"
             >
               {cloudSafe.allowed ? null : (
                 <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400">
@@ -1012,7 +1015,7 @@ export function AiBlockElement(
               ) : null}
             </div>
             {canReview ? (
-              <div className="ms-auto flex items-center gap-1.5">
+              <div className="ms-auto flex flex-wrap items-center justify-end gap-1.5">
                 {authoredView && (
                   <Button
                     aria-pressed={showingChanges}
