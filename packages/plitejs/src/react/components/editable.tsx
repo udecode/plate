@@ -42,7 +42,7 @@ import type {
 } from '../editable/input-controller';
 import {
   classifyEditableTarget,
-  guardExternalTextEvents,
+  guardForeignSurfaceEvents,
   isOwnEditableTarget,
   markCopyChainUsed,
   registerEnclosingEditableRuntime,
@@ -62,6 +62,7 @@ import {
   resolveEditableSelectableOwnerClickTarget,
 } from '../editable/selection-void-target';
 import { activateViewCaret } from '../editable/view-caret-restore';
+import { useNestedEditorSurface } from '../foreign-surface';
 import {
   EditableDOMRuntimeContext,
   useEditableDOMRuntime,
@@ -82,6 +83,7 @@ import {
 } from '../hooks/use-plite-runtime';
 import type { ReactRuntimeEditor } from '../plugin/react-editor';
 import { recordPliteReactRender } from '../render-profiler';
+import { useOptionalPliteViewContext } from '../view-context';
 import { usePliteViewSelectionPresence } from '../view-selection-decoration';
 import type { MountedTopLevelRange } from '../viewport-commands';
 import { EditableDOMCommitFence } from './editable-dom-commit-fence';
@@ -602,13 +604,29 @@ export const EditableDOMRoot = (
       runtime.setExternalMouseGesture(false);
     },
   };
-  const guardedAttributes = guardExternalTextEvents(
+  const viewContext = useOptionalPliteViewContext();
+  const { handleNestedAfterKeyDown, handleNestedBeforeKeyDown } =
+    useNestedEditorSurface({
+      childEditor: editor,
+      childRuntime: runtime,
+      nestedHost: viewContext?.nestedHost,
+      readOnly,
+    });
+  const editableEventBindingsWithNested = {
+    ...editableEventBindingsWithDropCursor,
+    onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (handleNestedBeforeKeyDown(event)) return;
+      editableEventBindingsWithDropCursor.onKeyDown?.(event);
+      handleNestedAfterKeyDown(event);
+    },
+  };
+  const guardedAttributes = guardForeignSurfaceEvents(
     attributes,
     activateCopyChain
   );
-  const ownedEventBindings = guardExternalTextEvents(
+  const ownedEventBindings = guardForeignSurfaceEvents(
     {
-      ...editableEventBindingsWithDropCursor,
+      ...editableEventBindingsWithNested,
       ...rootInteractionEventBindings,
       onBlurCapture: (event: React.FocusEvent<HTMLDivElement>) =>
         attributes.onBlurCapture?.(event),

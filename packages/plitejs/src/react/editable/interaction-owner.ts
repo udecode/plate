@@ -10,6 +10,13 @@ import {
 } from '../../core/root-target';
 import { getSelection, isDOMElement, isDOMNode } from '../../dom';
 import {
+  findExternalTextSurface,
+  findForeignSurfaceRecord,
+  hasComposingForeignSurfaceForRoot,
+  type InternalExternalTextCallbacks,
+  type InternalForeignSurfaceRecord,
+} from '../../dom/internal';
+import {
   findDOMRootRuntime,
   getEventTargetInRoot,
   isNodeSelectionFocusTarget,
@@ -43,48 +50,27 @@ import { applyUserKeyDownHandler } from './keyboard-input-strategy';
 import { getEditorRuntimeOwner, toInternalRoot } from './runtime-editor-api';
 
 type ExternalHostOwner = Readonly<{
-  root: () => HTMLElement | null;
-  focus: () => void;
-  blur: (relatedTarget: EventTarget | null) => void;
-  keyDown: (
-    event: Readonly<{ nativeEvent: KeyboardEvent }>,
-    deliver: () => void
-  ) => void;
+  blur: InternalExternalTextCallbacks['blur'];
+  focus: InternalExternalTextCallbacks['focus'];
+  keyDown: InternalExternalTextCallbacks['keyDown'];
+  root: () => HTMLElement;
 }>;
 
-const EXTERNAL_HOSTS = new WeakMap<HTMLElement, ExternalHostOwner>();
+const getExternalTextSurface = (target: EventTarget | null) => {
+  const surface = findExternalTextSurface(target);
 
-export const registerExternalTextHost = (
-  host: HTMLElement,
-  owner: ExternalHostOwner
-) => {
-  if (EXTERNAL_HOSTS.has(host)) {
-    throw new Error('The external text host already has an owner.');
-  }
-  EXTERNAL_HOSTS.set(host, owner);
-  return () => {
-    if (EXTERNAL_HOSTS.get(host) === owner) EXTERNAL_HOSTS.delete(host);
+  if (!surface?.externalText) return null;
+
+  return {
+    host: surface.host,
+    owner: {
+      blur: surface.externalText.blur,
+      focus: surface.externalText.focus,
+      keyDown: surface.externalText.keyDown,
+      root: () => surface.ownerRoot,
+    } satisfies ExternalHostOwner,
+    surface,
   };
-};
-
-export const getExternalTextHostOwner = (target: EventTarget | null) => {
-  let node = target && 'nodeType' in target ? (target as Node) : null;
-  while (node) {
-    if (node.nodeType === 1) {
-      const host = node as HTMLElement;
-      const owner = EXTERNAL_HOSTS.get(host);
-      const ownerRoot = owner?.root();
-      if (owner && ownerRoot && containsShadowAware(ownerRoot, host)) {
-        return { host, owner };
-      }
-    }
-    node =
-      node.parentNode ??
-      (node.nodeType === 11 && 'host' in node
-        ? (node as ShadowRoot).host
-        : null);
-  }
-  return null;
 };
 
 export type NestedEditable =
@@ -201,6 +187,11 @@ export type EditableTarget =
       kind: 'external-text';
       owner: ExternalHostOwner;
     }>
+  | Readonly<{
+      element: HTMLElement;
+      kind: 'foreign-surface';
+      surface: InternalForeignSurfaceRecord;
+    }>
   | Readonly<{ kind: 'nested-editor'; nested: NestedEditable }>
   | Readonly<{ element: Element; kind: 'control' }>
   | Readonly<{ element: Element; kind: 'chrome-ignore' }>
@@ -216,6 +207,7 @@ export const isNonSelectableClassifiedTarget = (
 ): boolean =>
   classified.kind === 'outside' ||
   classified.kind === 'external-text' ||
+  classified.kind === 'foreign-surface' ||
   classified.kind === 'nested-editor' ||
   classified.kind === 'control' ||
   classified.kind === 'chrome-ignore' ||
@@ -263,7 +255,7 @@ export const classifyEditableTarget = (
   }
 
   const surface = options?.surface ?? 'editable';
-  const external = getExternalTextHostOwner(target);
+  const external = getExternalTextSurface(target);
 
   if (
     external &&
@@ -288,6 +280,23 @@ export const classifyEditableTarget = (
 
   if (nested) {
     return { kind: 'nested-editor', nested };
+  }
+
+  const foreignSurface = findForeignSurfaceRecord(
+    node,
+    surface === 'chrome' ? undefined : root
+  );
+
+  if (
+    foreignSurface &&
+    foreignSurface.kind === 'widget' &&
+    containsShadowAware(root, foreignSurface.host)
+  ) {
+    return {
+      element: foreignSurface.host,
+      kind: 'foreign-surface',
+      surface: foreignSurface,
+    };
   }
 
   const element = asShadowElement(node);
@@ -531,6 +540,7 @@ export const isInteractiveEditableTarget = (
 
   return (
     kind === 'external-text' ||
+    kind === 'foreign-surface' ||
     kind === 'nested-editor' ||
     kind === 'control' ||
     kind === 'chrome-ignore'
@@ -704,27 +714,69 @@ type GuardedEvent = Readonly<{
   target: EventTarget | null;
 }>;
 
-const routeExternalEvent = (
-  event: GuardedEvent
-): ExternalHostOwner | 'drop' | 'outer' => {
+type ForeignEventRoute =
+  | Readonly<{ kind: 'drop' }>
+  | Readonly<{ kind: 'external-text'; owner: ExternalHostOwner }>
+  | Readonly<{ kind: 'outer' }>
+  | Readonly<{ kind: 'surface'; surface: InternalForeignSurfaceRecord }>;
+
+const routeForeignSurfaceEvent = (event: GuardedEvent): ForeignEventRoute => {
   const { target } = resolveEditableEventTarget(event);
 
   // React bubbles a portal's events through its React parents, so a
   // popover an element renders reaches here from outside the editor.
   if (isDOMNode(target) && !containsShadowAware(event.currentTarget, target)) {
-    return 'drop';
+    return { kind: 'drop' };
   }
-  const external = getExternalTextHostOwner(target);
-  if (!external || !containsShadowAware(event.currentTarget, external.host)) {
-    return 'outer';
+
+  // Scope lookup to `event.currentTarget` so a widget inside a nested editor
+  // resolves to the parent's `'nested-editor'` surface on the parent's root
+  // instead of returning `'drop'`.
+  const surface = findForeignSurfaceRecord(target, event.currentTarget);
+
+  if (
+    !surface ||
+    surface.host === event.currentTarget ||
+    !containsShadowAware(event.currentTarget, surface.host)
+  ) {
+    return { kind: 'outer' };
   }
-  return external.owner.root() === event.currentTarget
-    ? external.owner
-    : 'drop';
+
+  if (surface.kind === 'external-text' && surface.externalText) {
+    return {
+      kind: 'external-text',
+      owner: {
+        blur: surface.externalText.blur,
+        focus: surface.externalText.focus,
+        keyDown: surface.externalText.keyDown,
+        root: () => surface.ownerRoot,
+      },
+    };
+  }
+
+  return { kind: 'surface', surface };
 };
 
-/** Keep every React event family outside the outer editing pipeline. */
-export const guardExternalTextEvents = <T extends object>(
+const SURFACE_OUTER_CAPTURED_EVENTS = new Set([
+  'onBeforeInput',
+  'onBeforeInputCapture',
+  'onCompositionEnd',
+  'onCompositionStart',
+  'onCompositionUpdate',
+  'onCopy',
+  'onCut',
+  'onDrop',
+  'onInput',
+  'onKeyDownCapture',
+  'onPaste',
+]);
+
+/**
+ * Keep external-text and registered foreign surface events cleanly fenced from
+ * the outer editing pipeline while preserving focus continuity and explicit
+ * `shouldCaptureEvent` yield decisions.
+ */
+export const guardForeignSurfaceEvents = <T extends object>(
   handlers: T,
   activate: () => void,
   yielded?: Readonly<{
@@ -741,10 +793,10 @@ export const guardExternalTextEvents = <T extends object>(
         return [
           name,
           (event: ReactKeyboardEvent<HTMLDivElement>) => {
-            const route = routeExternalEvent(event);
-            if (route === 'outer') return handler(event);
-            if (route !== 'drop') {
-              route.keyDown(event, () => {
+            const route = routeForeignSurfaceEvent(event);
+            if (route.kind === 'outer') return handler(event);
+            if (route.kind === 'external-text') {
+              route.owner.keyDown(event, () => {
                 if (!yielded) return;
                 applyUserKeyDownHandler({
                   editor: yielded.editor,
@@ -752,6 +804,26 @@ export const guardExternalTextEvents = <T extends object>(
                   handler: yielded.onKeyDown,
                 });
               });
+              return undefined;
+            }
+            if (route.kind === 'surface') {
+              const shouldCapture = route.surface.shouldCaptureEvent
+                ? route.surface.shouldCaptureEvent(event.nativeEvent)
+                : true;
+
+              if (
+                !shouldCapture &&
+                yielded &&
+                !event.defaultPrevented &&
+                !hasComposingForeignSurfaceForRoot(event.currentTarget)
+              ) {
+                applyUserKeyDownHandler({
+                  editor: yielded.editor,
+                  event,
+                  handler: yielded.onKeyDown,
+                });
+              }
+              return undefined;
             }
             return undefined;
           },
@@ -760,18 +832,64 @@ export const guardExternalTextEvents = <T extends object>(
       return [
         name,
         (event: GuardedEvent) => {
-          const route = routeExternalEvent(event);
-          if (route === 'outer') return handler(event);
-          if (route === 'drop') return undefined;
-          if (name === 'onFocusCapture') {
-            activate();
-            route.focus();
-          } else if (name === 'onBlurCapture') {
-            route.blur(event.relatedTarget ?? null);
-          } else if (name === 'onMouseDownCapture' && !event.defaultPrevented) {
-            activate();
+          const route = routeForeignSurfaceEvent(event);
+          if (route.kind === 'outer') return handler(event);
+          if (route.kind === 'drop') return undefined;
+          if (route.kind === 'external-text') {
+            if (name === 'onFocusCapture') {
+              activate();
+              route.owner.focus();
+            } else if (name === 'onBlurCapture') {
+              route.owner.blur(event.relatedTarget ?? null);
+            } else if (
+              name === 'onMouseDownCapture' &&
+              !event.defaultPrevented
+            ) {
+              activate();
+            }
+            return undefined;
           }
-          return undefined;
+
+          // Registered `'widget'` or `'nested-editor'` surface: notify focus
+          // lifecycle only when entering/leaving `host` without claiming parent
+          // copy-chain activation, and let focus/blur continue to runtime
+          // handlers for `internal-control` selection-source transitions.
+          if (name === 'onFocusCapture') {
+            const related = event.relatedTarget ?? null;
+            const entering =
+              !isDOMNode(related) ||
+              !containsShadowAware(route.surface.host, related);
+
+            if (entering) {
+              route.surface.onFocusChange?.(true, related);
+            }
+            return handler(event);
+          }
+          if (name === 'onBlurCapture') {
+            const related = event.relatedTarget ?? null;
+            const leaving =
+              !isDOMNode(related) ||
+              !containsShadowAware(route.surface.host, related);
+
+            if (leaving) {
+              route.surface.onFocusChange?.(false, related);
+            }
+            return handler(event);
+          }
+
+          if (SURFACE_OUTER_CAPTURED_EVENTS.has(name)) {
+            const { nativeEvent } = event;
+            const shouldCapture =
+              nativeEvent && route.surface.shouldCaptureEvent
+                ? route.surface.shouldCaptureEvent(nativeEvent)
+                : true;
+
+            if (shouldCapture) {
+              return undefined;
+            }
+          }
+
+          return handler(event);
         },
       ];
     })

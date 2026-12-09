@@ -35,12 +35,17 @@ import {
   type RootSegment,
 } from './controller-helpers';
 import {
+  type ForeignSearchManager,
+  createForeignSearchManager,
+} from './foreign-sources';
+import {
   type CompiledQueryInternal,
   DEFAULT_SEARCH_OPTIONS,
   type NormalizedSearchOptions,
 } from './query';
 import type {
   IndexedSearchMatch,
+  SearchActiveEntry,
   SearchController,
   SearchControllerSnapshot,
   SearchReplaceOptions,
@@ -337,8 +342,10 @@ export const materializeMatches = (
 };
 
 export type ControllerRuntime = {
+  activateDocumentIndex: (index: number) => void;
   allocMatchId: (key: NodeKey | null) => string;
   anchored: ActiveAnchor | null;
+  batchNotify: (fn: () => void) => void;
   buildSnapshot: () => SearchControllerSnapshot;
   cachedSnapshot: SearchControllerSnapshot;
   currentActiveIndex: number;
@@ -346,6 +353,7 @@ export type ControllerRuntime = {
   currentVersion: number;
   destroyed: boolean;
   readonly editor: Editor;
+  foreign: ForeignSearchManager;
   heldAllRoots: boolean;
   readonly heldByRoot: Map<RootKey, HeldRootRefresh>;
   inRoot: <T>(root: RootKey, fn: () => T) => T;
@@ -391,29 +399,57 @@ export type ControllerRuntime = {
 };
 
 export const createControllerRuntime = (editor: Editor): ControllerRuntime => {
+  let suppressNotifyDepth = 0;
+  let pendingNotify = false;
+  let handleForeignChange = () => {};
+  const foreign = createForeignSearchManager(editor, () => {
+    handleForeignChange();
+  });
+
   const rt: ControllerRuntime = {
+    activateDocumentIndex: () => {},
     allocMatchId: () => '',
     anchored: null,
+    batchNotify: (fn: () => void) => {
+      suppressNotifyDepth += 1;
+      try {
+        fn();
+      } finally {
+        suppressNotifyDepth -= 1;
+        if (suppressNotifyDepth === 0 && pendingNotify) {
+          pendingNotify = false;
+          rt.notifySnapshotIfChanged();
+        }
+      }
+    },
     buildSnapshot: () =>
       Object.freeze({
+        activeEntry: null,
+        activeForeignMatch: null,
         activeIndex: -1,
         activeMatch: null,
         caseSensitive: false,
         count: 0,
         error: null,
+        foreignCount: 0,
         query: '',
         regexp: false,
+        totalCount: 0,
         version: 0,
         wholeWord: false,
       }),
     cachedSnapshot: Object.freeze({
+      activeEntry: null,
+      activeForeignMatch: null,
       activeIndex: -1,
       activeMatch: null,
       caseSensitive: false,
       count: 0,
       error: null,
+      foreignCount: 0,
       query: '',
       regexp: false,
+      totalCount: 0,
       version: 0,
       wholeWord: false,
     }),
@@ -422,6 +458,7 @@ export const createControllerRuntime = (editor: Editor): ControllerRuntime => {
     currentVersion: 0,
     destroyed: false,
     editor,
+    foreign,
     heldAllRoots: false,
     heldByRoot: new Map(),
     inRoot: (root, fn) => withEditorUpdateRootScope(editor, root, fn),
@@ -453,17 +490,53 @@ export const createControllerRuntime = (editor: Editor): ControllerRuntime => {
     txDraft: null,
   };
 
+  handleForeignChange = () => {
+    const docCount = rt.search && !rt.search.failed ? rt.search.count : 0;
+    const fState = rt.foreign.state();
+
+    if (
+      docCount === 0 &&
+      fState.matches.length > 0 &&
+      fState.activeForeignIndex === -1
+    ) {
+      rt.foreign.setActiveForeignIndex(0);
+    } else if (
+      docCount > 0 &&
+      rt.currentActiveIndex === -1 &&
+      fState.activeForeignIndex === -1
+    ) {
+      rt.activateDocumentIndex(0);
+    }
+    rt.currentVersion += 1;
+    rt.notifySnapshotIfChanged();
+  };
+
   const buildSnapshot = (): SearchControllerSnapshot => {
     const expectedOptions = rt.search?.options ?? DEFAULT_SEARCH_OPTIONS;
+    const docCount = rt.search && !rt.search.failed ? rt.search.count : 0;
+    const activeMatch = getMatchAt(rt.search, rt.currentActiveIndex);
+    const foreignState = rt.foreign.state();
+    const foreignCount = foreignState.matches.length;
+    const activeForeignMatch =
+      activeMatch === null ? foreignState.activeForeignMatch : null;
+    const activeEntry: SearchActiveEntry | null = activeMatch
+      ? Object.freeze({ kind: 'document' as const, match: activeMatch })
+      : activeForeignMatch
+        ? Object.freeze({ kind: 'foreign' as const, match: activeForeignMatch })
+        : null;
 
     return Object.freeze({
+      activeEntry,
+      activeForeignMatch,
       activeIndex: rt.currentActiveIndex,
-      activeMatch: getMatchAt(rt.search, rt.currentActiveIndex),
+      activeMatch,
       caseSensitive: expectedOptions.caseSensitive,
-      count: rt.search && !rt.search.failed ? rt.search.count : 0,
+      count: docCount,
       error: rt.currentError,
+      foreignCount,
       query: rt.search?.query ?? '',
       regexp: expectedOptions.regexp,
+      totalCount: docCount + foreignCount,
       version: rt.currentVersion,
       wholeWord: expectedOptions.wholeWord,
     });
@@ -472,13 +545,20 @@ export const createControllerRuntime = (editor: Editor): ControllerRuntime => {
   rt.cachedSnapshot = buildSnapshot();
 
   const notifySnapshotIfChanged = () => {
+    if (suppressNotifyDepth > 0) {
+      pendingNotify = true;
+      return;
+    }
     const next = rt.buildSnapshot();
 
     if (
       rt.cachedSnapshot.activeIndex === next.activeIndex &&
       rt.cachedSnapshot.activeMatch === next.activeMatch &&
+      rt.cachedSnapshot.activeForeignMatch === next.activeForeignMatch &&
       rt.cachedSnapshot.caseSensitive === next.caseSensitive &&
       rt.cachedSnapshot.count === next.count &&
+      rt.cachedSnapshot.foreignCount === next.foreignCount &&
+      rt.cachedSnapshot.totalCount === next.totalCount &&
       rt.cachedSnapshot.error === next.error &&
       rt.cachedSnapshot.query === next.query &&
       rt.cachedSnapshot.regexp === next.regexp &&

@@ -1,4 +1,8 @@
-import { readComposedSelectionRange } from '../../internal/shadow-dom';
+import {
+  getShadowRootOf,
+  readComposedSelectionRange,
+  shadowRootsAbove,
+} from '../../internal/shadow-dom';
 import {
   containsShadowAware,
   type DOMPoint,
@@ -42,6 +46,13 @@ const toLiveDOMRange = (
   tree: Document | ShadowRoot,
   abstractRange: AbstractRange
 ): Range | null => {
+  if (
+    abstractRange.startContainer.getRootNode() !==
+    abstractRange.endContainer.getRootNode()
+  ) {
+    return null;
+  }
+
   const ownerDocument =
     tree.nodeType === 9 ? (tree as Document) : tree.ownerDocument;
 
@@ -89,21 +100,52 @@ const isComposedSelectionBackward = (selection: Selection): boolean => {
   );
 };
 
+const collectEffectiveShadowRoots = (
+  scope: Document | Element | ShadowRoot,
+  extraShadowRoots?: readonly ShadowRoot[]
+): ShadowRoot[] => {
+  const roots = new Set<ShadowRoot>(shadowRootsAbove(scope));
+
+  if (scope.nodeType === 1) {
+    const ownShadow = getShadowRootOf(scope as Element);
+
+    if (ownShadow) roots.add(ownShadow);
+  }
+  if (extraShadowRoots) {
+    for (const root of extraShadowRoots) {
+      roots.add(root);
+    }
+  }
+
+  return [...roots];
+};
+
 /**
  * Reads `selection`'s anchor and focus as DOM points without retargeting
- * Shadow DOM selections to their shadow host.
+ * Shadow DOM selections to their shadow host. Supports both shadow-hosted
+ * editors and light-DOM editors hosting Shadow DOM islands when `shadowRoots`
+ * are passed or registered on `scope`.
  */
 export const readShadowAwareDOMSelectionPoints = (
   scope: Document | Element | ShadowRoot | null | undefined,
-  selection: Selection | null
+  selection: Selection | null,
+  shadowRoots?: readonly ShadowRoot[]
 ): DOMSelectionPoints | null => {
   if (!selection) return null;
 
   if (scope) {
     const tree = scope.getRootNode() as Document | ShadowRoot;
+    const effectiveShadowRoots = collectEffectiveShadowRoots(
+      scope,
+      shadowRoots
+    );
 
-    if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
-      const composed = readComposedSelectionRange(scope, selection);
+    if (effectiveShadowRoots.length > 0) {
+      const composed = readComposedSelectionRange(
+        scope,
+        selection,
+        effectiveShadowRoots
+      );
 
       if (composed) {
         return getDOMRangeSelectionPoints(
@@ -111,7 +153,12 @@ export const readShadowAwareDOMSelectionPoints = (
           isComposedSelectionBackward(selection)
         );
       }
-      if (readsSelectionAsHost(tree)) return null;
+      if (
+        tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE &&
+        readsSelectionAsHost(tree)
+      ) {
+        return null;
+      }
     }
   }
 
@@ -121,20 +168,33 @@ export const readShadowAwareDOMSelectionPoints = (
 /**
  * Reads a cloned live `Range` from `selection` without retargeting Shadow DOM
  * selections to their shadow host or throwing when `getRangeAt` is absent.
+ * Returns `null` for cross-tree composed ranges (use `readComposedSelectionRange`
+ * or `readShadowAwareDOMSelectionPoints` for cross-tree static endpoints).
  */
 export const readShadowAwareDOMSelectionRange = (
   scope: Document | Element | ShadowRoot,
-  selection: Selection | null
+  selection: Selection | null,
+  shadowRoots?: readonly ShadowRoot[]
 ): Range | null => {
   if (!selection) return null;
 
   const tree = scope.getRootNode() as Document | ShadowRoot;
+  const effectiveShadowRoots = collectEffectiveShadowRoots(scope, shadowRoots);
 
-  if (tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE) {
-    const composed = readComposedSelectionRange(scope, selection);
+  if (effectiveShadowRoots.length > 0) {
+    const composed = readComposedSelectionRange(
+      scope,
+      selection,
+      effectiveShadowRoots
+    );
 
     if (composed) return toLiveDOMRange(tree, composed);
-    if (readsSelectionAsHost(tree)) return null;
+    if (
+      tree.nodeType === tree.DOCUMENT_FRAGMENT_NODE &&
+      readsSelectionAsHost(tree)
+    ) {
+      return null;
+    }
   }
 
   if (selection.rangeCount === 0) return null;

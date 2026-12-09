@@ -54,6 +54,8 @@ import {
   type DOMIntegrityRepairEvidence,
   findDOMRootRuntime,
   findEditorDOMRootRuntime,
+  findExternalTextSurface,
+  hasComposingForeignSurfaceForRoot,
   IS_NODE_MAP_DIRTY,
   isCanonicalDOMTextHostDisplay,
   observeDataTransferInsertion,
@@ -63,7 +65,6 @@ import {
   resolveDOMTargetView,
   resolveDOMTextFlowEntry,
   resolveDOMTextFlowRecordDOMText,
-  setEditableExternalTextScroll,
 } from '../../dom/internal';
 import {
   focusEditableElement,
@@ -154,7 +155,6 @@ import {
 import {
   classifyEditableTarget,
   type EditableTarget,
-  getExternalTextHostOwner,
 } from './interaction-owner';
 import type { DeferredMutation } from './model-input-strategy';
 import {
@@ -832,7 +832,7 @@ export class EditableDOMRuntime {
       focusSelection: (root) => focusSelectionTarget(this.editorValue, root),
       isOwnedInputTarget: (target) =>
         !!this.rootElement &&
-        getExternalTextHostOwner(target)?.owner.root() === this.rootElement,
+        findExternalTextSurface(target)?.ownerRoot === this.rootElement,
       hasReplacedRange: (range) => this.hasReplacedRange(range),
       isComposing: () => this.state.isComposing,
       isSelectionHeld: () =>
@@ -863,10 +863,6 @@ export class EditableDOMRuntime {
         this.onDOMSelectionChange = null;
         this.scheduleOnDOMSelectionChange = null;
         runAllRuntimeSteps([
-          () => {
-            this.disposeExternalTextScroll?.();
-            this.disposeExternalTextScroll = null;
-          },
           () => this.externalText.destroy(),
           () => {
             runAllRuntimeSteps(
@@ -1820,7 +1816,9 @@ export class EditableDOMRuntime {
     this.rootRuntime.releaseDisposable(key);
   }
 
-  private disposeExternalTextScroll: (() => void) | null = null;
+  hasForeignComposing(): boolean {
+    return hasComposingForeignSurfaceForRoot(this.rootRef.current);
+  }
 
   private readonly domSelectionChangeListeners = new Set<() => void>();
 
@@ -1855,12 +1853,7 @@ export class EditableDOMRuntime {
 
     this.rootRuntime.setRoot(node);
     if (this.rootRef.current !== previous) {
-      this.disposeExternalTextScroll?.();
-      this.disposeExternalTextScroll = this.rootRef.current
-        ? setEditableExternalTextScroll(this.rootRef.current, (target) =>
-            this.externalText.resolveScrollTarget(target)
-          )
-        : null;
+      this.externalText.onRootChange();
       for (const listener of this.rootChangeListeners) {
         listener(this.rootRef.current);
       }
@@ -2128,7 +2121,8 @@ export class EditableDOMRuntime {
     focusPolicy: EditorHistoryFocusPolicy,
     rootCheck: HistoryRootCheck,
     origin: HistoryReplayOrigin,
-    replayOptions?: HistoryReplayOptions
+    replayOptions?: HistoryReplayOptions,
+    beforeReplay?: (direction: 'redo' | 'undo') => boolean
   ): Promise<EditableHistoryReplayResult> {
     const root = this.rootElement;
 
@@ -2139,13 +2133,16 @@ export class EditableDOMRuntime {
       return { reason: 'not-installed', status: 'unavailable' };
     }
     this.finishAndroidComposition('settle');
-    if (this.state.isComposing) {
+    if (this.state.isComposing || this.hasForeignComposing()) {
       return { reason: 'composing', status: 'unavailable' };
     }
     if (!this.settleInput()) {
       return this.connected && this.rootElement === root
         ? { reason: 'composing', status: 'unavailable' }
         : { reason: 'unmounted', status: 'unavailable' };
+    }
+    if (beforeReplay && !beforeReplay(direction)) {
+      return { status: 'empty' };
     }
 
     const active = focusedElementOnPage(root);
@@ -2324,7 +2321,8 @@ export class EditableDOMRuntime {
     onOutcome?: (result: EditableHistoryReplayResult) => void,
     rootCheck: HistoryRootCheck = 'check',
     origin: HistoryReplayOrigin = 'view',
-    replayOptions?: HistoryReplayOptions
+    replayOptions?: HistoryReplayOptions,
+    beforeReplay?: (direction: 'redo' | 'undo') => boolean
   ): void {
     const deliver = (result: EditableHistoryReplayResult) => {
       this.observeHistoryReplay(direction, () =>
@@ -2338,7 +2336,8 @@ export class EditableDOMRuntime {
       focusPolicy,
       rootCheck,
       origin,
-      replayOptions
+      replayOptions,
+      beforeReplay
     ).then(deliver, (error: unknown) => {
       this.reportHistoryReplayError(direction, 'replay', error);
       deliver({ status: 'failed' });
@@ -2363,7 +2362,11 @@ export class EditableDOMRuntime {
       return Object.freeze({ reason: 'read-only', status: 'blocked' });
     }
     this.finishAndroidComposition('settle');
-    if (this.state.isComposing || !this.settleInput()) {
+    if (
+      this.state.isComposing ||
+      this.hasForeignComposing() ||
+      !this.settleInput()
+    ) {
       return Object.freeze({
         reason:
           this.connected && this.rootElement === root
@@ -2652,14 +2655,23 @@ export class EditableDOMRuntime {
       compositionTookViewCaret = takesViewCaret(kind);
     };
     const handleBeforeInput = (event: InputEvent) => {
-      const { kind } = classifyEditableTarget(
+      const classified = classifyEditableTarget(
         node,
         getEventTargetInRoot(node, event)
       );
 
-      if (kind === 'external-text') return;
+      if (classified.kind === 'external-text') return;
+      if (classified.kind === 'foreign-surface') {
+        const captured = classified.surface.shouldCaptureEvent
+          ? classified.surface.shouldCaptureEvent(event)
+          : true;
+
+        if (captured) return;
+      }
       if (
-        this.state.isComposing ? compositionTookViewCaret : takesViewCaret(kind)
+        this.state.isComposing
+          ? compositionTookViewCaret
+          : takesViewCaret(classified.kind)
       ) {
         setEditableModelSelectionPreference({
           inputController: this.inputController,
@@ -2672,11 +2684,20 @@ export class EditableDOMRuntime {
       this.nativeInputHandlers.beforeInput?.(event);
     };
     const handleInput = (event: Event) => {
-      if (
-        classifyEditableTarget(node, getEventTargetInRoot(node, event)).kind ===
-        'external-text'
-      ) {
+      const classified = classifyEditableTarget(
+        node,
+        getEventTargetInRoot(node, event)
+      );
+
+      if (classified.kind === 'external-text') {
         return;
+      }
+      if (classified.kind === 'foreign-surface') {
+        const captured = classified.surface.shouldCaptureEvent
+          ? classified.surface.shouldCaptureEvent(event)
+          : true;
+
+        if (captured) return;
       }
       if (
         this.compositionLease.held &&
@@ -2744,6 +2765,7 @@ export class EditableDOMRuntime {
       const { kind } = classifyEditableTarget(node, target);
       const isInteractiveTarget =
         kind === 'external-text' ||
+        kind === 'foreign-surface' ||
         kind === 'nested-editor' ||
         kind === 'control' ||
         kind === 'chrome-ignore';

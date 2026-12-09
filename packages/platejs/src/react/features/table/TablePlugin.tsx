@@ -10,7 +10,7 @@ import {
   SelectionApi,
   TextApi,
 } from '../../../core';
-import { isComposingKeyEvent } from '../../../dom';
+import { isComposingKeyEvent, readComposedSelectionRange } from '../../../dom';
 import {
   clearEditableDOMSelection,
   getSelection,
@@ -19,7 +19,7 @@ import {
   usesAppleDOMHotkeys,
   writeEditableDOMSelection,
 } from '../../../dom/plite-dom.internal';
-import { readComposedSelectionRange, readShownPreview } from '../../../facade';
+import { readShownPreview } from '../../../facade';
 import {
   BaseTableCellPlugin,
   BaseTablePlugin,

@@ -309,6 +309,8 @@ const config = defineConfig({
         'apps/plite/src/app/providers.tsx',
         // This route proves which raw Plite view the document's editor reaches.
         'apps/plite/src/app/dev/view-focus-chain/page.tsx',
+        // This route proves foreign surface bridge and nested editor routing.
+        'apps/plite/src/app/dev/foreign-surface-bridge/page.tsx',
         // This route proves a selection stays in one member of a set root.
         'apps/plite/src/app/dev/set-root-selection/page.tsx',
         // This route proves a press on root chrome acts on the copy it surrounds.

@@ -1,6 +1,7 @@
 export {
   applyPreserveCase,
   compileSearchQuery,
+  createNestedEditorSearchSource,
   createSearchController,
   createSearchCursor,
   createSearchDecorationSource,

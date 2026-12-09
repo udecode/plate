@@ -481,6 +481,9 @@ export {
   closestShadowAware,
   FOREIGN_CONTENTEDITABLE_SELECTOR,
   getActiveElement,
+  readComposedSelectionRange,
+  registerClosedShadowRoot,
+  shadowRootsAbove,
 } from '../../internal/shadow-dom';
 
 export const NATIVE_INTERACTIVE_CONTROL_SELECTOR =

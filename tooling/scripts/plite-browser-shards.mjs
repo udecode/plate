@@ -95,6 +95,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     areas: ['apps/plite', 'packages/plitejs'],
     name: 'plite-browser-editing',
     owns: [
+      'apps/plite/src/app/dev/foreign-surface-bridge/',
       'apps/plite/src/app/focus-blur/',
       'apps/plite/src/app/mobile-lab/',
       'apps/www/src/app/(app)/examples/plite/_examples/content-completion',
@@ -118,6 +119,7 @@ export const PLITE_BROWSER_SHARDS = Object.freeze([
     specs: [
       'tests/plite-browser/content-completion.spec.ts',
       'tests/plite-browser/focus-blur.test.ts',
+      'tests/plite-browser/foreign-surface-bridge.test.ts',
       'tests/plite-browser/ime-cost.spec.ts',
       'tests/plite-browser/mobile-lab.test.ts',
       'tests/plite-browser/plite-examples.spec.ts',

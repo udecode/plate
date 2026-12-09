@@ -249,6 +249,7 @@ export const useRuntimeFocusMouseEvents = ({
       // pull focus back from an outside target or another internal control.
       if (
         (blurKind === 'external-text' ||
+          blurKind === 'foreign-surface' ||
           blurKind === 'control' ||
           blurKind === 'chrome-ignore') &&
         !isPointerFocus(event) &&
@@ -324,6 +325,7 @@ export const useRuntimeFocusMouseEvents = ({
 
       if (
         focusTarget.kind === 'external-text' ||
+        focusTarget.kind === 'foreign-surface' ||
         focusTarget.kind === 'control' ||
         focusTarget.kind === 'chrome-ignore'
       ) {

@@ -23,6 +23,8 @@ import {
 } from '../../core/view-carets';
 import { getSelection, isDOMElement, isDOMNode, isDOMText } from '../../dom';
 import {
+  findExternalTextSurface,
+  hasComposingForeignSurfaceForRoot,
   IS_NODE_MAP_DIRTY,
   isAndroidDOMHost,
   isWebKitDOMHost,
@@ -84,7 +86,6 @@ import {
 } from './input-state';
 import {
   findNestedEditable,
-  getExternalTextHostOwner,
   isCopyChainContentCurrent,
   markCopyChainUsed,
 } from './interaction-owner';
@@ -427,7 +428,12 @@ export const syncEditorSelectionFromDOM = ({
   const root = ReactEditor.resolveDocumentOrShadowRoot(editor);
   const domSelection = root ? getSelection(root) : null;
 
-  if (!editorElement || !root || !domSelection) {
+  if (
+    !editorElement ||
+    !root ||
+    !domSelection ||
+    hasComposingForeignSurfaceForRoot(editorElement)
+  ) {
     return;
   }
 
@@ -668,7 +674,8 @@ export const applyEditableDOMSelectionChange = ({
         isAndroidHost: isAndroidDOMHost(editorElement),
         mode: 'selection-change',
       }
-    )
+    ) ||
+    hasComposingForeignSurfaceForRoot(editorElement)
   ) {
     state.pendingNativeTextInputRepairSuppressedDOMSelection = false;
     return;
@@ -725,10 +732,9 @@ export const applyEditableDOMSelectionChange = ({
     readEditableDOMSelectionNodes(editorElement, domSelection);
 
   if (
-    getExternalTextHostOwner(activeElement)?.owner.root() === editorElement ||
-    getExternalTextHostOwner(selectionAnchorNode)?.owner.root() ===
-      editorElement ||
-    getExternalTextHostOwner(selectionFocusNode)?.owner.root() === editorElement
+    findExternalTextSurface(activeElement)?.ownerRoot === editorElement ||
+    findExternalTextSurface(selectionAnchorNode)?.ownerRoot === editorElement ||
+    findExternalTextSurface(selectionFocusNode)?.ownerRoot === editorElement
   ) {
     return;
   }

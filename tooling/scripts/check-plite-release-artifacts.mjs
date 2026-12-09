@@ -1522,12 +1522,20 @@ function createPliteRuntimeIdentityConsumerSource() {
 
 export const PLATE_DOM_EXPORTS = [
   'ariaKeyShortcuts',
+  'closestShadowAware',
+  'createSyncEpoch',
   'dataTransferFormats',
   'domCommands',
+  'getActiveElement',
   'isComposingKeyEvent',
   'isHotkey',
   'projectViewportRectToContainer',
+  'readComposedSelectionRange',
   'readContainerFrame',
+  'readShadowAwareSelectionPoints',
+  'registerClosedShadowRoot',
+  'registerForeignSurface',
+  'shadowRootsAbove',
   'usesAppleDOMHotkeys',
   'writeDataTransferFragment',
 ];

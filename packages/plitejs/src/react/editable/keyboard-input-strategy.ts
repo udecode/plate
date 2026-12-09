@@ -20,6 +20,7 @@ import {
 import type { DOMPhaseScheduler } from '../../dom/internal';
 import {
   DOMRootRuntime,
+  hasComposingForeignSurfaceForRoot,
   hasDOMHostQuirk,
   isBlinkDOMHost,
   isWebKitDOMHost,
@@ -553,6 +554,7 @@ export const applyEditableKeyDown = ({
 
   if (
     classified.kind === 'external-text' ||
+    classified.kind === 'foreign-surface' ||
     classified.kind === 'nested-editor' ||
     classified.kind === 'control' ||
     classified.kind === 'chrome-ignore'
@@ -633,7 +635,8 @@ export const applyEditableKeyDown = ({
       !isPliteViewSelectionCollapsed(projectedSelection) &&
       isPlainTextKeyboardInput(nativeEvent) &&
       !nativeEvent.isComposing &&
-      !ReactEditor.isComposing(editor)
+      !ReactEditor.isComposing(editor) &&
+      !hasComposingForeignSurfaceForRoot(root)
     ) {
       // native-override: model replaces an expanded projected cross-root selection instead of mutating one DOM root
       event.preventDefault();
@@ -682,7 +685,12 @@ export const applyEditableKeyDown = ({
       !readOnly &&
       !event.isDefaultPrevented() &&
       !nativeEvent.defaultPrevented &&
+      !hasComposingForeignSurfaceForRoot(root) &&
       classified.kind !== 'external-text' &&
+      !(
+        classified.kind === 'foreign-surface' &&
+        classified.surface.getUndo?.() !== undefined
+      ) &&
       nested?.kind !== 'foreign' &&
       !isNativeTextControlTarget(target) &&
       !insideForeignEditable;

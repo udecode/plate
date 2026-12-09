@@ -1,4 +1,13 @@
 export {
+  findExternalTextSurface,
+  findForeignSurfaceRecord,
+  hasComposingForeignSurfaceForRoot,
+  type InternalExternalTextCallbacks,
+  type InternalForeignSurfaceRecord,
+  registerExternalTextSurface,
+  registerNestedEditorSurface,
+} from '../foreign-surface';
+export {
   observeDataTransferInsertion,
   recordDataTransferOutcome,
 } from '../plugin/data-transfer-format';
@@ -29,7 +38,6 @@ export {
   hasPointPath,
   isTrackedMutation,
   resolveVisualLineBoundaryPoint,
-  setEditableExternalTextScroll,
   setEditableRootReveal,
   setEditorDOMEditableElement,
   setEditorDOMRootElement,

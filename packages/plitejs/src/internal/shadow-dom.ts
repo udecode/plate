@@ -117,8 +117,85 @@ export const findForeignContentEditable = (
   return !root || current === root ? candidate : null;
 };
 
+const CLOSED_SHADOW_ROOTS = new WeakMap<
+  Element,
+  { count: number; observed: boolean; shadowRoot: ShadowRoot }
+>();
+
 /**
- * Retrieves the deepest active element in the DOM, considering nested shadow DOMs.
+ * Register a closed `ShadowRoot` against its host element so Shadow-DOM-aware
+ * focus and selection helpers (`getActiveElement`, `focusedElementOnPage`,
+ * `readComposedSelectionRange`) can resolve targets inside it. Ref-counted so
+ * overlapping registrations never clobber each other on dispose.
+ */
+export const registerClosedShadowRoot = (
+  host: Element,
+  shadowRoot: ShadowRoot
+): (() => void) => {
+  if (shadowRoot.host !== host) {
+    throw new Error(
+      'Cannot register a ShadowRoot whose host does not match the provided element.'
+    );
+  }
+
+  const existing = CLOSED_SHADOW_ROOTS.get(host);
+
+  if (existing && existing.shadowRoot === shadowRoot) {
+    existing.count += 1;
+  } else {
+    CLOSED_SHADOW_ROOTS.set(host, {
+      count: 1,
+      observed: false,
+      shadowRoot,
+    });
+  }
+
+  let disposed = false;
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    const current = CLOSED_SHADOW_ROOTS.get(host);
+
+    if (!current || current.shadowRoot !== shadowRoot) return;
+    if (current.count > 0) current.count -= 1;
+    if (current.count === 0 && !current.observed) {
+      CLOSED_SHADOW_ROOTS.delete(host);
+    }
+  };
+};
+
+/** Non-counted observation used when a mounted editor walks enclosing shadow trees. */
+export const observeClosedShadowRoot = (
+  host: Element,
+  shadowRoot: ShadowRoot
+): void => {
+  if (shadowRoot.host !== host) return;
+
+  const existing = CLOSED_SHADOW_ROOTS.get(host);
+
+  if (existing && existing.shadowRoot === shadowRoot) {
+    existing.observed = true;
+  } else {
+    CLOSED_SHADOW_ROOTS.set(host, {
+      count: 0,
+      observed: true,
+      shadowRoot,
+    });
+  }
+};
+
+export const getShadowRootOf = (
+  host: Element | null | undefined
+): ShadowRoot | null => {
+  if (!host) return null;
+
+  return host.shadowRoot ?? CLOSED_SHADOW_ROOTS.get(host)?.shadowRoot ?? null;
+};
+
+/**
+ * Retrieves the deepest active element in the DOM, considering nested open and
+ * registered closed shadow DOMs.
  */
 export const getActiveElement = (root?: Document | Node | null) => {
   const rootNode = root?.getRootNode?.() ?? null;
@@ -143,8 +220,11 @@ export const getActiveElement = (root?: Document | Node | null) => {
     activeElement = ownerDocument?.activeElement ?? null;
   }
 
-  while (activeElement?.shadowRoot?.activeElement) {
-    ({ activeElement } = activeElement.shadowRoot);
+  while (activeElement) {
+    const inner = getShadowRootOf(activeElement)?.activeElement ?? null;
+
+    if (!inner || inner === activeElement) break;
+    activeElement = inner;
   }
 
   return activeElement;

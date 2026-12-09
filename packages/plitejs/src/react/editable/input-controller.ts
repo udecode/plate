@@ -12,7 +12,11 @@ import {
   type Selection,
 } from '../..';
 import { containsShadowAware, isDOMElement } from '../../dom';
-import { DOMRootRuntime, resolveWritingAxesInRoot } from '../../dom/internal';
+import {
+  DOMRootRuntime,
+  findExternalTextSurface,
+  resolveWritingAxesInRoot,
+} from '../../dom/internal';
 import { closestShadowAware } from '../../dom/utils/dom';
 import { asShadowElement } from '../../internal/shadow-dom';
 import { ReactEditor, type ReactRuntimeEditor } from '../plugin/react-editor';
@@ -22,7 +26,6 @@ import {
   setEditableCompositionSelectionSource,
 } from './input-state';
 import {
-  getExternalTextHostOwner,
   isForeignEditableTarget,
   isInteractiveEditableTarget,
   resolveEditableEventTarget,
@@ -107,7 +110,7 @@ export const isTextFieldTarget = (target: EventTarget | null) =>
       TEXT_INPUT_TYPES.has((target as HTMLInputElement).type)));
 
 export const isNativeTextControlTarget = (target: EventTarget | null) =>
-  isTextFieldTarget(target) && !getExternalTextHostOwner(target);
+  isTextFieldTarget(target) && !findExternalTextSurface(target);
 
 export const isNativeDraggableTarget = (
   editor: ReactRuntimeEditor,

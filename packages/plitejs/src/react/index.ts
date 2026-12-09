@@ -47,6 +47,13 @@ export type {
   ExternalTextState,
   ExternalTextView,
 } from './external-text';
+export type {
+  ForeignSurfaceHandle,
+  ForeignSurfaceProps,
+  NestedEditorOptions,
+  UseForeignSurfaceOptions,
+} from './foreign-surface';
+export { useForeignSurface } from './foreign-surface';
 export {
   EditorRoot,
   type CommitContext,

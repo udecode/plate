@@ -6,6 +6,8 @@ import {
   createDOMGeometryKernel,
   type DOMPhaseScheduler,
   findDOMRootRuntime,
+  findExternalTextSurface,
+  hasComposingForeignSurfaceForRoot,
   resolveWritingAxesInRoot,
 } from '../../dom/internal';
 import { resolveDOMPointInRoot } from '../../dom/plugin/dom-editor';
@@ -49,7 +51,6 @@ import {
 } from './input-state';
 import {
   findNestedEditable,
-  getExternalTextHostOwner,
   isInteractiveEditableTarget,
   type NestedEditable,
 } from './interaction-owner';
@@ -325,6 +326,7 @@ export const useRuntimeKeyboardEvents = ({
         event.key === 'Escape' ||
         MODIFIER_ONLY_KEYS.has(event.key) ||
         inputController.state.isComposing ||
+        hasComposingForeignSurfaceForRoot(event.currentTarget) ||
         isInteractiveEditableTarget(editor, target, event.currentTarget)
       ) {
         return;
@@ -705,7 +707,7 @@ export const useRuntimeKeyboardEvents = ({
       const shouldCaptureTextHistory =
         decision.intent === 'history' &&
         !isNativeTextControlTarget(target) &&
-        (nestedReadOnlyView || !!getExternalTextHostOwner(target));
+        (nestedReadOnlyView || !!findExternalTextSurface(target));
       const shouldCapture =
         decision.targetOwner === 'internal-control' &&
         (shouldCaptureTextHistory ||

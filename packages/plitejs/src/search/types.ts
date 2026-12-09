@@ -202,15 +202,60 @@ export type SearchMatchLocation = Readonly<{
   match: IndexedSearchMatch;
 }>;
 
+/** Single match returned by a headless `ForeignSearchSource`. */
+export type ForeignSearchHit = Readonly<{
+  from?: number;
+  id: string;
+  text: string;
+  to?: number;
+}>;
+
+/** Headless foreign search participant registered explicitly on a `SearchController`. */
+export type ForeignSearchSource = Readonly<{
+  /** Stable host NodeKey anchoring this source in document reading order. */
+  anchorNodeKey?: NodeKey;
+  clearHighlights?: () => void;
+  highlight?: (
+    matches: readonly ForeignSearchHit[],
+    activeMatchId: string | null
+  ) => void;
+  id: string;
+  query: (query: string, options: SearchOptions) => readonly ForeignSearchHit[];
+  replace?: (matchId: string, replacement: string) => boolean;
+  reveal?: (matchId: string) => boolean | void;
+  /** Subscribe to foreign mutations so the controller re-queries automatically. */
+  subscribe?: (onInvalidate: () => void) => () => void;
+}>;
+
+/** Indexed match originating from a registered `ForeignSearchSource`. */
+export type ForeignSearchMatch = Readonly<{
+  anchorNodeKey?: NodeKey;
+  from?: number;
+  id: string;
+  matchId: string;
+  sourceId: string;
+  text: string;
+  to?: number;
+}>;
+
+/** Discriminated active search entry across document and foreign matches. */
+export type SearchActiveEntry =
+  | Readonly<{ kind: 'document'; match: IndexedSearchMatch }>
+  | Readonly<{ kind: 'foreign'; match: ForeignSearchMatch }>;
+
 /** Immutable snapshot of a `SearchController` suitable for `useSyncExternalStore`. */
 export type SearchControllerSnapshot = Readonly<{
+  activeEntry: SearchActiveEntry | null;
+  activeForeignMatch: ForeignSearchMatch | null;
   activeIndex: number;
   activeMatch: IndexedSearchMatch | null;
   caseSensitive: boolean;
   count: number;
   error: Error | null;
+  foreignCount: number;
   query: string;
   regexp: boolean;
+  totalCount: number;
   version: number;
   wholeWord: boolean;
 }>;
@@ -236,6 +281,7 @@ export type SearchControllerOptions = Readonly<{
 export type SearchController = Readonly<{
   clear: () => void;
   destroy: () => void;
+  foreignMatches: () => readonly ForeignSearchMatch[];
   handleCommit: (commit: EditorCommit) => void;
   matchAt: (point: Point) => SearchMatchLocation | null;
   matches: (
@@ -256,6 +302,7 @@ export type SearchController = Readonly<{
       ) => DecorationAttributes;
     }>
   ) => readonly Decoration[];
+  registerForeignSource: (source: ForeignSearchSource) => () => void;
   replace: (
     replacement: string,
     options?: SearchControllerReplaceOptions
@@ -270,12 +317,14 @@ export type SearchController = Readonly<{
     replacement: string,
     options?: SearchReplaceOptions
   ) => number;
+  replaceForeignMatch: (id: string, replacement: string) => boolean;
   replaceInTx: (
     view: Editor,
     tx: EditorCoreUpdateTransaction,
     replacement: string,
     options?: SearchReplaceOptions
   ) => boolean;
+  revealForeignMatch: (id: string) => boolean;
   search: (query: string, options?: SearchOptions) => void;
   select: (options?: Readonly<{ view?: Editor }>) => boolean;
   selectInTx: (view: Editor, tx: EditorCoreUpdateTransaction) => boolean;

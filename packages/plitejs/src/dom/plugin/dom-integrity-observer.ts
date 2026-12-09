@@ -1,5 +1,9 @@
 import { asShadowElement } from '../../internal/shadow-dom';
 import {
+  findForeignSurfaceRecord,
+  isForeignSurfaceHostForRoot,
+} from '../foreign-surface';
+import {
   closestShadowAware,
   containsShadowAware,
   getSelection,
@@ -101,6 +105,43 @@ const nonEditableOwnerOf = (mutation: MutationRecord) => {
     : null;
 };
 
+const isForeignSurfaceMutationIgnored = (
+  root: HTMLElement,
+  mutation: MutationRecord
+): 'ignore' | 'protect' | null => {
+  const surface = findForeignSurfaceRecord(mutation.target, root);
+
+  if (surface) {
+    if (
+      mutation.target === surface.host &&
+      mutation.type === 'attributes' &&
+      mutation.attributeName !== null &&
+      EDITOR_DOM_ATTRIBUTES.has(mutation.attributeName)
+    ) {
+      return 'protect';
+    }
+
+    const ignored = surface.shouldIgnoreMutation
+      ? surface.shouldIgnoreMutation(mutation)
+      : true;
+
+    return ignored ? 'ignore' : 'protect';
+  }
+
+  if (mutation.type === 'childList') {
+    const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
+
+    if (
+      changedNodes.length > 0 &&
+      changedNodes.every((node) => isForeignSurfaceHostForRoot(root, node))
+    ) {
+      return 'ignore';
+    }
+  }
+
+  return null;
+};
+
 const isInsideOwnedRoot = (
   root: HTMLElement,
   mutation: MutationRecord,
@@ -109,16 +150,36 @@ const isInsideOwnedRoot = (
 ): boolean => {
   if (seen.has(mutation)) return false;
   seen.add(mutation);
-  const targetElement = asShadowElement(mutation.target);
-  const nonEditableOwner = nonEditableOwnerOf(mutation);
 
-  if (nonEditableOwner && nonEditableOwner !== root) return false;
+  const foreignDecision = isForeignSurfaceMutationIgnored(root, mutation);
+
+  if (foreignDecision === 'ignore') return false;
+
+  const targetElement = asShadowElement(mutation.target);
+
+  if (foreignDecision !== 'protect') {
+    const nonEditableOwner = nonEditableOwnerOf(mutation);
+
+    if (
+      nonEditableOwner &&
+      nonEditableOwner !== root &&
+      containsShadowAware(root, nonEditableOwner)
+    ) {
+      return false;
+    }
+  }
 
   const nestedRoot = targetElement
     ? (closestShadowAware(targetElement, '[data-editor]') as HTMLElement | null)
     : null;
 
-  if (nestedRoot && nestedRoot !== root) return false;
+  if (
+    nestedRoot &&
+    nestedRoot !== root &&
+    containsShadowAware(root, nestedRoot)
+  ) {
+    return false;
+  }
 
   if (mutation.target === root || containsShadowAware(root, mutation.target)) {
     return true;
@@ -203,6 +264,7 @@ const EDITOR_DOM_ATTRIBUTES = new Set([
   'data-editor-drop-cursor',
   'data-editor-external-text',
   'data-editor-external-text-path',
+  'data-editor-foreign-surface',
   'data-editor-inactive-selection',
   'data-editor-inactive-selection-caret',
   'data-editor-inline',
@@ -495,7 +557,14 @@ export class DOMIntegrityObserver {
     const records = this.restoreCompositionLine(this.takeRecords());
 
     if (records.length === 0) return;
-    if (records.some((record) => !isRootChromeMutation(record))) {
+    if (
+      records.some(
+        (record) =>
+          !isRootChromeMutation(record) &&
+          (!this.root ||
+            isForeignSurfaceMutationIgnored(this.root, record) !== 'ignore')
+      )
+    ) {
       this.options.onDOMChange?.();
     }
 
@@ -671,7 +740,13 @@ export class DOMIntegrityObserver {
     );
 
     if (!root || records.length === 0) return;
-    if (records.some((record) => !isRootChromeMutation(record))) {
+    if (
+      records.some(
+        (record) =>
+          !isRootChromeMutation(record) &&
+          isForeignSurfaceMutationIgnored(root, record) !== 'ignore'
+      )
+    ) {
       this.options.onDOMChange?.();
     }
 

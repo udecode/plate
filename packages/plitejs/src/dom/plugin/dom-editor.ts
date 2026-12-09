@@ -68,6 +68,7 @@ import {
   asShadowElement,
   isNonEditableAttribute,
 } from '../../internal/shadow-dom';
+import { resolveForeignSurfaceScrollTarget } from '../foreign-surface';
 import {
   closestShadowAware,
   containsShadowAware,
@@ -1091,21 +1092,6 @@ type EditableRootRevealRegistration = Readonly<{
   revealMounted?: EditableRootReveal;
 }>;
 
-type EditableExternalTextScrollResolution = Readonly<{
-  host: HTMLElement;
-  path: Path;
-  scroll: () => DOMRect | null;
-}>;
-
-type EditableExternalTextScrollHandler = (
-  target: Path | Point | Range
-) => EditableExternalTextScrollResolution | null;
-
-const ELEMENT_TO_EXTERNAL_TEXT_SCROLL = new WeakMap<
-  Element,
-  EditableExternalTextScrollHandler
->();
-
 const ELEMENT_TO_ROOT_REVEAL = new WeakMap<
   Element,
   EditableRootRevealRegistration
@@ -1204,19 +1190,6 @@ const getScrollTargetRoot = (
   if (hasEditorRuntime(editor)) return getEditorRuntimeRoot(editor);
 
   return null;
-};
-
-export const setEditableExternalTextScroll = (
-  element: Element,
-  handler: EditableExternalTextScrollHandler
-) => {
-  ELEMENT_TO_EXTERNAL_TEXT_SCROLL.set(element, handler);
-
-  return () => {
-    if (ELEMENT_TO_EXTERNAL_TEXT_SCROLL.get(element) === handler) {
-      ELEMENT_TO_EXTERNAL_TEXT_SCROLL.delete(element);
-    }
-  };
 };
 
 export const setEditableRootReveal = (
@@ -2725,6 +2698,35 @@ const DOMEditorImpl: DOMEditorInterface = {
       return true;
     };
 
+    const collectCandidateNodeKeys = (
+      view: EditorType,
+      scrollTarget: Path | Point | Range
+    ): NodeKey[] | undefined => {
+      const targetPath = PathApi.isPath(scrollTarget)
+        ? scrollTarget
+        : PointApi.isPoint(scrollTarget)
+          ? scrollTarget.path
+          : RangeApi.isRange(scrollTarget)
+            ? scrollTarget.focus.path
+            : null;
+
+      if (!targetPath || targetPath.length === 0) return undefined;
+
+      const keys: NodeKey[] = [];
+      let current: Path = targetPath;
+
+      while (current.length > 0) {
+        if (editorHasPath(view, current)) {
+          const key = editorGetNodeKey(view, current);
+
+          if (key) keys.push(key);
+        }
+        current = current.slice(0, -1);
+      }
+
+      return keys.length > 0 ? keys : undefined;
+    };
+
     const scrollExternalTextTarget = (
       view: EditorType,
       scrollTarget: Path | Point | Range
@@ -2732,14 +2734,19 @@ const DOMEditorImpl: DOMEditorInterface = {
       const editable =
         EDITOR_TO_ELEMENT.get(view) ??
         (typeof view.read === 'function' ? DOMEditorImpl.editable(view) : null);
-      const resolve = editable
-        ? ELEMENT_TO_EXTERNAL_TEXT_SCROLL.get(editable)
-        : undefined;
-      const resolved = resolve?.(scrollTarget) ?? null;
+      const resolved = editable
+        ? resolveForeignSurfaceScrollTarget(
+            editable,
+            scrollTarget,
+            collectCandidateNodeKeys(view, scrollTarget)
+          )
+        : null;
 
       if (!resolved) return false;
 
-      revealInEditableRoot(resolved.host, resolved.path);
+      if (resolved.path) {
+        revealInEditableRoot(resolved.host, resolved.path);
+      }
       const revealedRect = resolved.scroll();
 
       if (isStale()) return true;

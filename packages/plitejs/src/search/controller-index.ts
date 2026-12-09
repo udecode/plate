@@ -86,9 +86,14 @@ export const createControllerIndexer = (
           ? matcher.resolveActiveStart()
           : null);
 
+    const hadActiveForeign =
+      followActive && rt.foreign.state().activeForeignIndex >= 0;
+
     let nextActiveIndex = -1;
 
-    if (replaceAfterPoint !== null) {
+    if (hadActiveForeign) {
+      nextActiveIndex = -1;
+    } else if (replaceAfterPoint !== null) {
       nextActiveIndex =
         next.count > 0
           ? resolveActiveIndex(next, replaceAfterPoint, 'after-start')
@@ -113,6 +118,17 @@ export const createControllerIndexer = (
       nextActiveIndex = followActive
         ? Math.max(0, previousActiveIndex) % next.count
         : 0;
+    }
+
+    if (nextActiveIndex >= 0) {
+      rt.foreign.setActiveForeignIndex(-1);
+    } else if (
+      followActive &&
+      next.count === 0 &&
+      rt.foreign.matches().length > 0 &&
+      rt.foreign.state().activeForeignIndex === -1
+    ) {
+      rt.foreign.setActiveForeignIndex(0);
     }
 
     const activeEntry = getMatchEntryAt(next, nextActiveIndex);

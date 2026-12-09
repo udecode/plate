@@ -20,8 +20,10 @@ import type { AnyEditor, Editor, RootKey } from '../../interfaces/editor';
 import type { Range } from '../../interfaces/range';
 import {
   asShadowElement,
+  getShadowRootOf,
   hasDirectOwnedEditorNode,
   isNonEditableAttribute,
+  observeClosedShadowRoot,
   parentAcrossShadow,
   readComposedSelectionRange,
   shadowRootsAbove,
@@ -157,9 +159,6 @@ const LAST_ACTIVE_DOM_ROOT_RUNTIME_BY_EDITOR = new WeakMap<
   DOMRootRuntime
 >();
 const MOUNTED_VIEWS_BY_DOCUMENT = new WeakMap<object, MountedViews>();
-// A closed shadow root is reachable only from inside it, so registration
-// records each shadow root above a view.
-const SHADOW_ROOT_BY_HOST = new WeakMap<Element, ShadowRoot>();
 const DOCUMENT_DOM_SCOPE_LISTENERS = new WeakMap<object, Set<() => void>>();
 const DETACHED_DOM_INPUT_RUNTIME_BY_EDITOR = new WeakMap<
   AnyEditor,
@@ -476,7 +475,7 @@ const registerTreesAbove = (element: Element) => {
     if ('host' in tree) {
       const shadowRoot = tree as ShadowRoot;
 
-      SHADOW_ROOT_BY_HOST.set(shadowRoot.host, shadowRoot);
+      observeClosedShadowRoot(shadowRoot.host, shadowRoot);
       node = shadowRoot.host;
     } else {
       const frame = node.ownerDocument.defaultView?.frameElement;
@@ -487,8 +486,7 @@ const registerTreesAbove = (element: Element) => {
   }
 };
 
-const shadowRootOf = (host: Element) =>
-  host.shadowRoot ?? SHADOW_ROOT_BY_HOST.get(host);
+const shadowRootOf = (host: Element) => getShadowRootOf(host);
 
 /**
  * Whether the element itself holds focus. It walks up from the element, so a

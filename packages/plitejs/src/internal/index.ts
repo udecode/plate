@@ -275,9 +275,4 @@ export {
   registerEditableKeyDownFallback,
   runEditableKeyDownFallback,
 } from './editable-key-down-fallback';
-export {
-  closestShadowAware,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
-  getActiveElement,
-  readComposedSelectionRange,
-} from './shadow-dom';
+export { FOREIGN_CONTENTEDITABLE_SELECTOR } from './shadow-dom';

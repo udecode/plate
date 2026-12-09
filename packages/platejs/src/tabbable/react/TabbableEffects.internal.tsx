@@ -13,16 +13,13 @@ import {
   type Path,
   type Point,
 } from '../../core';
+import { closestShadowAware, getActiveElement } from '../../dom';
 import {
   containsShadowAware,
   isDOMElement,
   isDOMNode,
 } from '../../dom/plite-dom.internal';
-import {
-  closestShadowAware,
-  FOREIGN_CONTENTEDITABLE_SELECTOR,
-  getActiveElement,
-} from '../../facade';
+import { FOREIGN_CONTENTEDITABLE_SELECTOR } from '../../facade';
 import { useEditor, useEditorReadOnly, usePluginStore } from '../../react/core';
 import { registerEditableKeyDownFallback } from '../../react/utils/editableKeyDown.internal';
 import { TabbablePlugin } from './TabbablePlugin';

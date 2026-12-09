@@ -37,6 +37,7 @@ import {
 import { EditorRoot as RuntimeEditorRoot } from '../internal/plite-components';
 import { usePlateInstancesWarn } from '../internal/usePlateInstancesWarn';
 import { usePlateModelRevision } from '../internal/usePlateModelRevision';
+import type { NestedEditorOptions } from '../plite-react';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
 export type SelectionChangeContext<E = Editor> = CommitContext<E> & {
@@ -77,6 +78,9 @@ export interface EditorRootProps<E extends EditorReference = Editor> {
 
   /** Bidirectional writable lens projecting this mounted view. */
   lens?: EditorLens;
+
+  /** Policy when this independent `<EditorRoot>` is physically mounted inside a parent `<EditorContent>`. */
+  nested?: NestedEditorOptions;
 
   /** Observe every published editor commit. */
   onCommit?: (context: CommitContext<E>) => void;
@@ -308,6 +312,7 @@ function PlateInner({
   containerRef,
   editor,
   lens,
+  nested,
   primary,
   readOnly,
   onCommit,
@@ -371,6 +376,7 @@ function PlateInner({
         authored={authored}
         decorations={decorations}
         editor={currentEditor}
+        nested={nested}
         readOnly={plateReadOnly}
       >
         <PlateReadOnlyContext value={plateReadOnly}>

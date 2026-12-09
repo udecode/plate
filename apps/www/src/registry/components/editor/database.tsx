@@ -15,6 +15,7 @@ import {
   type EditorElementProps,
   useEditor,
   useEditorReadOnly,
+  useForeignSurface,
   usePath,
   usePluginStore,
 } from 'platejs/react';
@@ -330,19 +331,65 @@ export function DatabaseElement(
     effectiveView.config.hiddenProperties.length === 0 &&
     !toolbarOpen;
 
+  const foreignSurface = useForeignSurface({
+    at: path,
+    exitOnEscape: 'block',
+    onExit: (direction) => {
+      if (readOnly) return true;
+      return leave(
+        direction === 'block'
+          ? 'block'
+          : direction === 'backward'
+            ? 'previous'
+            : 'next'
+      );
+    },
+    undo: {
+      focusPolicy: 'preserve',
+      mode: 'host',
+      onBlocked: (direction, reason) => {
+        if (reason === 'busy') {
+          toast.error('Still saving the last change.');
+        } else if (reason === 'outside-scope') {
+          toast.error(
+            direction === 'redo'
+              ? 'The next redo is outside this database. Redo it from the page.'
+              : 'The last change was outside this database. Undo it from the page.'
+          );
+        }
+      },
+      validateHostBatch: (direction) => {
+        if (readOnly || !edit) return 'empty';
+        if (editor.read.history.pending() !== null) return 'busy';
+        if (direction === 'redo' && !editor.read.history.hasRedo()) {
+          return editor.read.history().redos.length > 0 ? 'busy' : 'empty';
+        }
+        const history = editor.read.history();
+        const entry = (direction === 'redo' ? history.redos : history.undos).at(
+          -1
+        );
+
+        if (!entry) return 'empty';
+
+        return isDatabaseHistoryEntry(entry, props.element.databaseId)
+          ? 'allow'
+          : 'outside-scope';
+      },
+    },
+  });
+
   return (
     <EditorElement {...props} className={isPage ? 'my-0' : 'my-2'}>
       {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Keyboard and clipboard boundary isolating database grid controls from the host editor. */}
       <div
+        {...foreignSurface.surfaceProps}
         aria-label={
           data.status === 'ready'
             ? data.database.title || 'Database'
             : 'Database'
         }
         className="group/database select-none"
-        contentEditable={false}
         data-database-boundary=""
-        data-editor-root-chrome-ignore="true"
         onCopy={stopClipboard}
         onCut={stopClipboard}
         onKeyDown={(event) => {
@@ -360,55 +407,22 @@ export function DatabaseElement(
           ) {
             return;
           }
-          const key = event.key.toLowerCase();
-          const redo =
-            (mod && event.shiftKey && key === 'z') ||
-            (event.ctrlKey && !event.metaKey && !event.shiftKey && key === 'y');
-          const undo = mod && !event.shiftKey && key === 'z';
 
-          if (!event.altKey && (undo || redo)) {
-            event.preventDefault();
-            if (readOnly || !edit) return;
-            if (editor.read.history.pending() !== null) {
-              toast.error('Still saving the last change.');
-
-              return;
-            }
-            if (redo && !editor.read.history.hasRedo()) {
-              if (editor.read.history().redos.length > 0) {
-                toast.error('Still saving the last change.');
-              }
-
-              return;
-            }
-            const history = editor.read.history();
-            const entry = (redo ? history.redos : history.undos).at(-1);
-
-            if (!entry) return;
-
-            if (!isDatabaseHistoryEntry(entry, props.element.databaseId)) {
-              toast.error(
-                redo
-                  ? 'The next redo is outside this database. Redo it from the page.'
-                  : 'The last change was outside this database. Undo it from the page.'
-              );
-            } else if (
-              editor.api.history[redo ? 'redo' : 'undo']().status === 'busy'
-            ) {
-              toast.error('Still saving the last change.');
-            }
-          } else if (event.key === 'Tab' && !mod && !event.altKey) {
+          if (event.key === 'Tab' && !mod && !event.altKey) {
             if (leave(event.shiftKey ? 'previous' : 'next')) {
               event.preventDefault();
             }
-          } else if (event.key === 'Escape') {
-            if (leave('block')) event.preventDefault();
           } else if (mod && event.key.toLowerCase() === 'a') {
             event.preventDefault();
           }
+
+          foreignSurface.surfaceProps.onKeyDown(event);
         }}
         onPaste={stopClipboard}
-        ref={boundary}
+        ref={(node) => {
+          boundary.current = node;
+          foreignSurface.attach(node);
+        }}
         role="region"
       >
         {isPendingLink ? (

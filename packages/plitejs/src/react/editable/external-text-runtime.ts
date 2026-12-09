@@ -26,6 +26,10 @@ import {
 } from '../../core/non-writable';
 import { setShownSelectionAsView } from '../../core/view-carets';
 import { containsShadowAware, isDOMElement, isDOMNode } from '../../dom';
+import {
+  findExternalTextSurface,
+  registerExternalTextSurface,
+} from '../../dom/internal';
 import { focusedElementOnPage } from '../../dom/plugin/dom-root-runtime';
 import {
   closestShadowAware,
@@ -61,11 +65,7 @@ import {
   getNativeTextInputUpdateTags,
 } from './input-history';
 import { openInputTarget } from './input-target';
-import {
-  classifyEditableTarget,
-  getExternalTextHostOwner,
-  registerExternalTextHost,
-} from './interaction-owner';
+import { classifyEditableTarget } from './interaction-owner';
 import {
   dispatchCommand,
   editorCommands,
@@ -181,6 +181,44 @@ export class ExternalTextRuntime {
 
   constructor(runtime: EditableDOMRuntime) {
     this.runtime = runtime;
+  }
+
+  private syncHostRegistration(entry: Entry) {
+    entry.disposeHost?.();
+    entry.disposeHost = null;
+    const ownerRoot = this.runtime.rootElement;
+
+    if (!entry.active || !ownerRoot) return;
+    entry.disposeHost = registerExternalTextSurface({
+      callbacks: {
+        blur: (relatedTarget) => this.focusChanged(entry, false, relatedTarget),
+        focus: () => this.focusChanged(entry, true),
+        keyDown: (event, deliver) => {
+          const native = event.nativeEvent;
+          if (YIELDED_KEYS.get(native) !== entry) return;
+          YIELDED_KEYS.delete(native);
+          if (this.yieldable(entry, native)) {
+            this.deliverKey(entry, deliver);
+          }
+        },
+      },
+      host: entry.host,
+      nodeKey: entry.elementKey,
+      ownerRoot,
+      resolveScrollTarget: (target) => {
+        const resolved = this.resolveScrollTarget(target);
+
+        return resolved && resolved.host === entry.host
+          ? { path: resolved.path, scroll: resolved.scroll }
+          : null;
+      },
+    });
+  }
+
+  onRootChange() {
+    for (const entry of this.entries.values()) {
+      this.syncHostRegistration(entry);
+    }
   }
 
   metrics() {
@@ -313,19 +351,7 @@ export class ExternalTextRuntime {
     this.ensureTabFocusListeners(host.ownerDocument);
     this.counters.mountedViews += 1;
     this.counters.canonicalCodeUnits += entry.state.text.length;
-    entry.disposeHost = registerExternalTextHost(host, {
-      root: () => this.runtime.rootElement,
-      focus: () => this.focusChanged(entry, true),
-      blur: (relatedTarget) => this.focusChanged(entry, false, relatedTarget),
-      keyDown: (event, deliver) => {
-        const native = event.nativeEvent;
-        if (YIELDED_KEYS.get(native) !== entry) return;
-        YIELDED_KEYS.delete(native);
-        if (this.yieldable(entry, native)) {
-          this.deliverKey(entry, deliver);
-        }
-      },
-    });
+    this.syncHostRegistration(entry);
     this.registerCoverage(entry, binding);
     this.call(entry, 'mount', () => {
       entry.view = entry.adapter.mount({
@@ -1211,9 +1237,9 @@ export class ExternalTextRuntime {
     const root = this.runtime.rootElement;
     if (!root || !isDOMNode(target) || !target.isConnected) return false;
     if (target === root) return true;
-    const external = getExternalTextHostOwner(target);
+    const external = findExternalTextSurface(target);
     if (external) {
-      return external.owner.root() === root;
+      return external.ownerRoot === root;
     }
     if (isDOMElement(target) && target.shadowRoot !== null) {
       return false;

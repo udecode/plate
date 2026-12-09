@@ -69,12 +69,17 @@ export type {
   DOMText,
 } from './utils/dom';
 export {
+  closestShadowAware,
   containsShadowAware,
+  getActiveElement,
   getDefaultView,
   getSelection,
   isDOMElement,
   isDOMNode,
   isDOMText,
+  readComposedSelectionRange,
+  registerClosedShadowRoot,
+  shadowRootsAbove,
 } from './utils/dom';
 
 export { usesAppleDOMHotkeys } from './utils/environment';
@@ -90,7 +95,20 @@ export { Hotkeys, isComposingKeyEvent, isHotkey } from './utils/hotkeys';
 export { ariaKeyShortcuts } from './utils/hotkey-match';
 
 export type { DOMSelectionPoints } from './utils/selection-writes';
-export { readDOMSelectionRange } from './utils/selection-writes';
+export {
+  readDOMSelectionRange,
+  readShadowAwareDOMSelectionPoints as readShadowAwareSelectionPoints,
+} from './utils/selection-writes';
+export type {
+  ForeignSurfaceBridge,
+  ForeignSurfaceExitDirection,
+  ForeignSurfaceHostUndoVerdict,
+  ForeignSurfaceScrollTarget,
+  ForeignSurfaceUndo,
+  SyncEpoch,
+  SyncEpochReconcileInput,
+} from './foreign-surface';
+export { createSyncEpoch, registerForeignSurface } from './foreign-surface';
 export type {
   DOMSelectionSnapshot,
   EditableDOMSelectionClearPolicy,

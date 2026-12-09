@@ -3,6 +3,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
 
+import { closestShadowAware } from '../../dom';
 import {
   clearEditableDOMSelection,
   containsShadowAware,
@@ -10,7 +11,6 @@ import {
   isNestedEditableOrInput,
 } from '../../dom/plite-dom.internal';
 import {
-  closestShadowAware,
   ElementApi,
   PathApi,
   SelectionApi,

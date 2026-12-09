@@ -76,6 +76,10 @@ export const createSearchController = (
   const rt = createControllerRuntime(editor);
   const matcher = createControllerMatcher(rt);
   const indexer = createControllerIndexer(rt, matcher);
+
+  rt.activateDocumentIndex = (index: number) => {
+    indexer.setActiveIndexInternal(index);
+  };
   const replacer = createControllerReplacer(rt, matcher, indexer);
   let unregisterGovernorPool: (() => void) | null = null;
 
@@ -354,26 +358,33 @@ export const createSearchController = (
             );
             const matchesChanged = anyMatchesChanged || segmentsChanged;
 
-            indexer.settle(
-              {
-                ...rt.search,
-                activeRoots,
-                byRoot,
-                byRootSegments: built.byRootSegments,
-                count: built.count,
-                fromDraft: false,
-                mergedMatches: matchesChanged ? null : rt.search.mergedMatches,
-                owners: nextOwners,
-                segments: built.segments,
-              },
-              {
-                changedKeys,
-                error: null,
-                followActive: true,
-                matchesChanged,
-                replaceAfterPoint,
-              }
-            );
+            const currentSearch = rt.search;
+
+            rt.batchNotify(() => {
+              rt.foreign.reorder();
+              indexer.settle(
+                {
+                  ...currentSearch,
+                  activeRoots,
+                  byRoot,
+                  byRootSegments: built.byRootSegments,
+                  count: built.count,
+                  fromDraft: false,
+                  mergedMatches: matchesChanged
+                    ? null
+                    : currentSearch.mergedMatches,
+                  owners: nextOwners,
+                  segments: built.segments,
+                },
+                {
+                  changedKeys,
+                  error: null,
+                  followActive: true,
+                  matchesChanged,
+                  replaceAfterPoint,
+                }
+              );
+            });
           }
         }
       }
@@ -422,6 +433,7 @@ export const createSearchController = (
     if (rt.destroyed) return;
     rt.destroyed = true;
     unsubscribeCommit?.();
+    rt.foreign.destroy();
     rt.releaseAnchored();
     rt.releasePendingReplaceAfter();
     rt.releasePendingSkipAdvance();
@@ -456,17 +468,34 @@ export const createSearchController = (
         rt.search.schema !== rt.editor.read.schema.identity() ||
         getActiveEditorTransaction(rt.editor) !== null
       ) {
-        indexer.publish(query, normalized, false);
-      } else {
-        rt.notifySnapshotIfChanged();
+        rt.batchNotify(() => {
+          indexer.publish(query, normalized, false);
+          const failed = rt.search?.failed ?? false;
+
+          rt.foreign.query(query, normalized, failed);
+          if (
+            !failed &&
+            query !== '' &&
+            (rt.search?.count ?? 0) === 0 &&
+            rt.foreign.matches().length > 0
+          ) {
+            rt.foreign.setActiveForeignIndex(0);
+          } else {
+            rt.foreign.setActiveForeignIndex(-1);
+          }
+        });
       }
+
+      rt.notifySnapshotIfChanged();
     });
 
   const controller: SearchController = Object.freeze({
     clear: () => {
+      rt.foreign.clear();
       searchApi('');
     },
     destroy,
+    foreignMatches: () => rt.foreign.matches(),
     handleCommit,
     matchAt: (point: Point): SearchMatchLocation | null => {
       if (!rt.search || rt.search.failed || rt.search.count === 0) return null;
@@ -507,14 +536,45 @@ export const createSearchController = (
       return materializeMatches(rt.search);
     },
     move: (delta: -1 | 1) => {
-      if (!rt.search || rt.search.failed || rt.search.count === 0) return;
-      const nextIndex =
-        (rt.currentActiveIndex + delta + rt.search.count) % rt.search.count;
+      if (!rt.search || rt.search.failed) return;
+      const docCount = rt.search.count;
+      const foreignCount = rt.foreign.matches().length;
+      const totalCount = docCount + foreignCount;
 
-      indexer.setActiveIndexInternal(nextIndex);
+      if (totalCount === 0) return;
+
+      const currentForeign = rt.foreign.state().activeForeignIndex;
+      const currentGlobal =
+        rt.currentActiveIndex >= 0
+          ? rt.currentActiveIndex
+          : currentForeign >= 0
+            ? docCount + currentForeign
+            : 0;
+      const nextGlobal = (currentGlobal + delta + totalCount) % totalCount;
+
+      if (nextGlobal < docCount) {
+        rt.foreign.setActiveForeignIndex(-1);
+        indexer.setActiveIndexInternal(nextGlobal);
+      } else {
+        if (rt.currentActiveIndex !== -1) {
+          const prevActive = getMatchAt(rt.search, rt.currentActiveIndex);
+
+          rt.currentActiveIndex = -1;
+          rt.releaseAnchored();
+          if (prevActive) {
+            const root = rootOfPoint(prevActive.range.anchor);
+
+            rt.sendToRoot(root, 'all');
+          }
+        }
+        rt.foreign.setActiveForeignIndex(nextGlobal - docCount);
+        rt.currentVersion += 1;
+        rt.notifySnapshotIfChanged();
+      }
     },
     observeDecorations,
     readDecorations,
+    registerForeignSource: (source) => rt.foreign.register(source),
     replace: (
       replacement: string,
       opts?: SearchControllerReplaceOptions
@@ -581,7 +641,10 @@ export const createSearchController = (
         }
       ),
     replaceAllInTx: replacer.replaceAllInTx,
+    replaceForeignMatch: (id: string, replacement: string): boolean =>
+      rt.foreign.replace(id, replacement),
     replaceInTx: replacer.replaceInTx,
+    revealForeignMatch: (id: string): boolean => rt.foreign.reveal(id),
     search: searchApi,
     select: (opts?: Readonly<{ view?: Editor }>): boolean => {
       const targetView = opts?.view ?? rt.editor;
@@ -599,8 +662,32 @@ export const createSearchController = (
       return selected;
     },
     selectInTx: replacer.selectInTx,
-    setActiveIndex: (index: number): boolean =>
-      indexer.setActiveIndexInternal(index),
+    setActiveIndex: (index: number): boolean => {
+      const docCount = rt.search && !rt.search.failed ? rt.search.count : 0;
+      const foreignCount = rt.foreign.matches().length;
+
+      if (index >= 0 && index < docCount) {
+        rt.foreign.setActiveForeignIndex(-1);
+        return indexer.setActiveIndexInternal(index);
+      }
+      if (index >= docCount && index < docCount + foreignCount) {
+        if (rt.currentActiveIndex !== -1 && rt.search) {
+          const prevActive = getMatchAt(rt.search, rt.currentActiveIndex);
+
+          rt.currentActiveIndex = -1;
+          rt.releaseAnchored();
+          if (prevActive) {
+            rt.sendToRoot(rootOfPoint(prevActive.range.anchor), 'all');
+          }
+        }
+        rt.foreign.setActiveForeignIndex(index - docCount);
+        rt.currentVersion += 1;
+        rt.notifySnapshotIfChanged();
+        return true;
+      }
+
+      return indexer.setActiveIndexInternal(index);
+    },
     snapshot: (): SearchControllerSnapshot => rt.cachedSnapshot,
     subscribe: (listener: (snapshot: SearchControllerSnapshot) => void) => {
       rt.snapshotListeners.add(listener);

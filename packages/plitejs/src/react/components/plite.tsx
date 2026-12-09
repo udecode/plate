@@ -84,6 +84,11 @@ import {
   toInternalRoot,
 } from '../editable/runtime-editor-api';
 import { getSchemaInvalidatedNodeKeys } from '../editable/schema-runtime-invalidation';
+import type {
+  NestedEditorHostBinding,
+  NestedEditorOptions,
+} from '../foreign-surface';
+import { EditableDOMRuntimeContext } from '../hooks/use-claim-editable-dom-commit';
 import { useOptionalEditorContext } from '../hooks/use-editor-context';
 import {
   ReadOnlyScopeContext,
@@ -175,6 +180,8 @@ export type EditorRootProps<
     decorations?: ReadonlyArray<
       DecorationSource<NoInfer<E>, React.ReactNode>
     > | null;
+    /** Policy when this independent `<EditorRoot>` is physically mounted inside a parent `<EditorContent>`. */
+    nested?: NestedEditorOptions;
     onCommit?: (context: CommitContext<NoInfer<E>>) => void;
     onSelectionChange?: (context: SelectionChangeContext<NoInfer<E>>) => void;
     onValueChange?: (context: ValueChangeContext<NoInfer<E>>) => void;
@@ -189,6 +196,7 @@ type EditorRuntimeViewProps<E extends ReactEditorType<any, any>> = {
   lens?: EditorLens;
   lifetime?: object;
   lockLink?: ViewLockScope;
+  nested?: NestedEditorOptions;
   onCommit?: (context: CommitContext<E>) => void;
   onSelectionChange?: (context: SelectionChangeContext<E>) => void;
   onValueChange?: (context: ValueChangeContext<E>) => void;
@@ -253,7 +261,7 @@ export const SurfaceRoot = ({
   editor,
   nested = false,
   ...props
-}: EditorRootProps & {
+}: Omit<EditorRootProps, 'nested'> & {
   nested?: boolean;
 }) => {
   const runtimeContext = useOptionalPliteRuntimeContext();
@@ -463,6 +471,7 @@ const useEditorRuntimeViewRender = <
     lifetime,
     lockLink,
     mountedIn,
+    nested,
     presentation,
     preserveReadOnlyOverride = false,
   }: EditorRuntimeViewProps<E>,
@@ -478,14 +487,22 @@ const useEditorRuntimeViewRender = <
   } = runtimeContext;
   const parentViewContext = useOptionalPliteViewContext();
   const parentEditor = useOptionalEditorContext();
-  const inheritedElement =
-    useContext(ElementNodeKeyContext) ?? use(ElementContext);
+  const inheritedEditableRuntime = useContext(EditableDOMRuntimeContext);
+  const inheritedElementContext = use(ElementContext);
+  const inheritedElementNodeKey =
+    useContext(ElementNodeKeyContext) ??
+    inheritedElementContext?.nodeKey ??
+    null;
+  const inheritedElement = inheritedElementNodeKey ?? inheritedElementContext;
   const inheritedEditingArea = useContext(PliteEditingAreaContext);
   const inheritedExplicitReadOnly = useExplicitReadOnlyOverride();
   const inheritedHydration = useContext(PliteHydrationContext);
   const hasClientDOM = useHydrated();
   const [resetsElementContext] = useState(() => inheritedElement !== null);
   const [resetsEditingArea] = useState(() => inheritedEditingArea);
+  const [resetsEditableRuntime] = useState(
+    () => isOwnedRoot && inheritedEditableRuntime !== null
+  );
   const inheritedContentRoot = useContext(PliteContentRootContext);
   const contentRootOwner = isOwnedRoot ? null : inheritedContentRoot.owner;
   const contentRootInstance = isOwnedRoot
@@ -688,17 +705,43 @@ const useEditorRuntimeViewRender = <
     }),
     [effectiveImperativeTextFlow, hasClientDOM]
   );
+  const nestedHost = useMemo<NestedEditorHostBinding | null>(
+    () =>
+      isOwnedRoot && inheritedEditableRuntime
+        ? {
+            hostNodeKey: inheritedElementNodeKey,
+            options: nested,
+            parentRuntime: inheritedEditableRuntime,
+          }
+        : null,
+    [inheritedEditableRuntime, inheritedElementNodeKey, isOwnedRoot, nested]
+  );
   const viewContextValue = useMemo<PliteViewContextValue>(
     () => ({
       decorationManager: decorationManager as unknown as PliteDecorationStore,
       editor: reactEditor as unknown as EditorContextValue,
+      ...(nestedHost ? { nestedHost } : {}),
       provider: activeProvider,
       selectorContext,
     }),
-    [activeProvider, decorationManager, reactEditor, selectorContext]
+    [
+      activeProvider,
+      decorationManager,
+      nestedHost,
+      reactEditor,
+      selectorContext,
+    ]
   );
 
   let scopedChildren: React.ReactNode = children;
+
+  if (resetsEditableRuntime) {
+    scopedChildren = (
+      <EditableDOMRuntimeContext value={null}>
+        {scopedChildren}
+      </EditableDOMRuntimeContext>
+    );
+  }
 
   if (resetsEditingArea) {
     scopedChildren = (
