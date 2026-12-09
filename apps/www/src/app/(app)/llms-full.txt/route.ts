@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 
 import {
   filterMainDocsPages,
+  getLLMsTextResponseHeaders,
   getPlateLLMFullMarkdown,
-  MARKDOWN_CACHE_CONTROL,
 } from '@/lib/llm';
 import { getPlateLLMSource } from '@/lib/llm-source';
 
@@ -27,10 +27,9 @@ function getCachedFullMarkdown() {
 }
 
 export async function GET() {
-  return new NextResponse(await getCachedFullMarkdown(), {
-    headers: {
-      'Cache-Control': MARKDOWN_CACHE_CONTROL,
-      'Content-Type': 'text/plain; charset=utf-8',
-    },
+  const text = await getCachedFullMarkdown();
+
+  return new NextResponse(text, {
+    headers: getLLMsTextResponseHeaders(text),
   });
 }

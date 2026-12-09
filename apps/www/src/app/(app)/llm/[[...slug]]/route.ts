@@ -1,7 +1,7 @@
-import { notFound } from 'next/navigation';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import {
+  createMarkdownNotFoundResponse,
   getAbsoluteUrl,
   getMarkdownResponseHeaders,
   getPlateLLMPageMarkdownFromPage,
@@ -31,7 +31,7 @@ export async function GET(
     : getRegistryDocLLMPageMarkdown({ docUrl, locale: 'en', slug: pageSlug });
 
   if (!content) {
-    notFound();
+    return createMarkdownNotFoundResponse({ docUrl, locale: 'en' });
   }
 
   return new NextResponse(content, {

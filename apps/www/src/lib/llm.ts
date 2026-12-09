@@ -5,6 +5,7 @@ import {
   type LoaderConfig,
   type LoaderOutput,
 } from 'fumadocs-core/source';
+import { NextResponse } from 'next/server';
 
 import { registryExamples } from '@/registry/registry-examples';
 
@@ -75,6 +76,7 @@ export function estimateMarkdownTokens(markdown: string) {
 
 export const MARKDOWN_CACHE_CONTROL =
   'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
+export const AGENT_CONTENT_SIGNAL = 'ai-train=yes, search=yes, ai-input=yes';
 
 export function getMarkdownResponseHeaders(
   markdown: string,
@@ -92,11 +94,69 @@ export function getMarkdownResponseHeaders(
 
   return {
     'Cache-Control': MARKDOWN_CACHE_CONTROL,
+    'Content-Signal': AGENT_CONTENT_SIGNAL,
     'Content-Type': 'text/markdown; charset=utf-8',
     Link: links.join(', '),
     ...(varyAccept ? { Vary: 'Accept' } : {}),
     'X-Markdown-Tokens': String(estimateMarkdownTokens(markdown)),
   };
+}
+
+export function getLLMsTextResponseHeaders(
+  text: string
+): Record<string, string> {
+  return {
+    'Cache-Control': MARKDOWN_CACHE_CONTROL,
+    'Content-Signal': AGENT_CONTENT_SIGNAL,
+    'Content-Type': 'text/plain; charset=utf-8',
+    Link: [
+      `<${getAbsoluteUrl('/llms.txt')}>; rel="describedby"; type="text/plain"`,
+      `<${getAbsoluteUrl('/.well-known/skills/index.json')}>; rel="service-meta"`,
+    ].join(', '),
+    'X-Markdown-Tokens': String(estimateMarkdownTokens(text)),
+  };
+}
+
+export function createMarkdownNotFoundResponse({
+  docUrl,
+  locale = 'en',
+}: {
+  docUrl: string;
+  locale?: 'cn' | 'en';
+}) {
+  const prefix = locale === 'cn' ? '/cn' : '';
+  const body = [
+    '# 404: Page not found',
+    '',
+    `No Plate documentation page exists at ${docUrl}.`,
+    '',
+    'Where to look next:',
+    '',
+    `- [Docs index](${getAbsoluteUrl('/llms.txt')}): full Plate documentation map and copied UI install commands`,
+    `- [Agents bundle](${getAbsoluteUrl(`${prefix}/llms-agents.txt`)}): coding-agent setup, skills, and shadcn MCP`,
+    `- [Guides bundle](${getAbsoluteUrl(`${prefix}/llms-guides.txt`)}): installation, guides, and core concepts`,
+    `- [Plugins bundle](${getAbsoluteUrl(`${prefix}/llms-plugins.txt`)}): Plate plugin documentation`,
+    `- [Pro & Business bundle](${getAbsoluteUrl(`${prefix}/llms-pro.txt`)}): templates, @plate-pro/* modules, and Business security`,
+    `- [Pricing](${getAbsoluteUrl('/pricing.md')}): Free (MIT), Pro, Business, and Enterprise tiers`,
+    '- Local installed docs: `node_modules/platejs/dist/docs/llms.txt`',
+    '',
+    'Append `.md` to any `/docs/<path>` URL or send `Accept: text/markdown`.',
+  ].join('\n');
+
+  return new NextResponse(body, {
+    headers: {
+      'Cache-Control': 'public, max-age=300, s-maxage=3600',
+      'Content-Signal': AGENT_CONTENT_SIGNAL,
+      'Content-Type': 'text/markdown; charset=utf-8',
+      Link: [
+        `<${getAbsoluteUrl('/llms.txt')}>; rel="describedby"; type="text/plain"`,
+        `<${getAbsoluteUrl('/.well-known/skills/index.json')}>; rel="service-meta"`,
+      ].join(', '),
+      'X-Markdown-Tokens': String(estimateMarkdownTokens(body)),
+      'X-Robots-Tag': 'noindex',
+    },
+    status: 404,
+  });
 }
 
 const getPageFrontmatter = async (page: PlateLLMPage) => {
@@ -215,7 +275,15 @@ export function stripNestedRootNodes(nodes: PageTreeNode[]): PageTreeNode[] {
   return result;
 }
 
-export type DocsSectionBundleSlug = 'agents' | 'guides' | 'plite' | 'plugins';
+export const DOCS_SECTION_BUNDLES = [
+  'agents',
+  'guides',
+  'plugins',
+  'plite',
+  'pro',
+] as const;
+
+export type DocsSectionBundleSlug = (typeof DOCS_SECTION_BUNDLES)[number];
 
 const SECTION_BUNDLE_META: Record<
   DocsSectionBundleSlug,
@@ -237,16 +305,19 @@ const SECTION_BUNDLE_META: Record<
     intro: 'Plate plugin documentation.',
     title: 'Plate Plugins Bundle',
   },
+  pro: {
+    intro:
+      'Plate Pro templates, copy-owned @plate-pro/* modules, Plate Business security modules, and plate verify CI.',
+    title: 'Plate Pro & Business Bundle',
+  },
 };
 
 export function isSectionBundleSlug(
   value: string | undefined
 ): value is DocsSectionBundleSlug {
   return (
-    value === 'agents' ||
-    value === 'guides' ||
-    value === 'plite' ||
-    value === 'plugins'
+    value !== undefined &&
+    (DOCS_SECTION_BUNDLES as readonly string[]).includes(value)
   );
 }
 
@@ -291,6 +362,9 @@ export async function getSectionBundleMarkdown({
   if (section === 'plite') {
     const plite = sidebar.nested.find((root) => root.href === '/docs/plite');
     collectSidebarHrefs(plite?.sections, seen, hrefs);
+  } else if (section === 'pro') {
+    const pro = sidebar.nested.find((root) => root.href === '/docs/pro');
+    collectSidebarHrefs(pro?.sections, seen, hrefs);
   } else if (section === 'agents') {
     const agents = sidebar.main.sections.find(
       (s) => s.title === 'For Coding Agents'
@@ -350,7 +424,7 @@ export async function getSectionBundleMarkdown({
     '',
   ];
 
-  if (section !== 'plite') {
+  if (section !== 'plite' && section !== 'pro') {
     headerLines.push(PLATE_REGISTRY_MARKDOWN, '');
   }
 
@@ -414,6 +488,7 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
     '- [Agents bundle](/llms-agents.txt): Agent setup, skills, and MCP server in one file',
     '- [Guides bundle](/llms-guides.txt): Get Started, Installation, Guides, and Core Concepts',
     '- [Plugins bundle](/llms-plugins.txt): Plate plugin documentation',
+    '- [Pro & Business bundle](/llms-pro.txt): Plate Pro templates, @plate-pro/* modules, Business security modules, and plate verify CI',
     '- [Pricing](/pricing.md): Free (MIT), Pro ($1,490/yr), Business ($4,990/yr), Enterprise (Custom), and Founding Plus',
     '- [Full docs](/llms-full.txt): Complete Plate documentation',
     '',
@@ -425,6 +500,47 @@ export function getPlateLLMsIndex<C extends LoaderConfig>(
 
   for (const child of stripNestedRootNodes(pageTree.children)) {
     lines.push(appendMarkdownHints(formatter.indexNode(child, lang)));
+  }
+
+  const proRoot = getDocsSidebar(lang === 'cn' ? 'cn' : 'en').nested.find(
+    (root) => root.href === '/docs/pro'
+  );
+
+  if (proRoot?.sections.length) {
+    const proLines: string[] = [];
+    const seen = new Set<string>();
+
+    for (const section of proRoot.sections) {
+      const sectionItems: string[] = [];
+
+      for (const item of section.items ?? []) {
+        if (!item.href?.startsWith('/docs') || seen.has(item.href)) continue;
+        seen.add(item.href);
+
+        const normalized = item.href.replace(TRAILING_SLASHES_REGEX, '');
+        const label =
+          (lang === 'cn' ? item.titleCn : undefined) ||
+          item.title ||
+          normalized;
+        const description = item.description ? `: ${item.description}` : '';
+
+        sectionItems.push(
+          `  - [${label}](${normalized}) ([.md](${normalized}.md))${description}`
+        );
+      }
+
+      if (sectionItems.length > 0) {
+        const heading =
+          (lang === 'cn' ? section.titleCn : undefined) ||
+          section.title ||
+          'Pro & Business';
+        proLines.push(`- **${heading}**`, ...sectionItems);
+      }
+    }
+
+    if (proLines.length > 0) {
+      lines.push('', '## Plate Pro & Business', '', ...proLines);
+    }
   }
 
   const componentLines = [...COMPONENT_DOCS_BY_NAME.values()]

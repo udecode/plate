@@ -2,6 +2,8 @@ import { rewritePath } from 'fumadocs-core/negotiation';
 import { type NextRequest, NextResponse } from 'next/server';
 
 const MARKDOWN_EXTENSION_REGEX = /\.md$/;
+const AGENT_DISCOVERY_LINK =
+  '</llms.txt>; rel="describedby"; type="text/plain", </.well-known/skills/index.json>; rel="service-meta"';
 const markdownRewrites = [
   rewritePath('/cn/docs{/*path}', '/cn/llm{/*path}'),
   rewritePath('/docs{/*path}', '/llm{/*path}'),
@@ -93,13 +95,18 @@ export function proxy(request: NextRequest) {
 
   const pathname = getMarkdownRewrite(requestPathname);
 
-  if (
-    !pathname ||
-    pathname === requestPathname ||
-    (!requestPathname.endsWith('.md') &&
-      !prefersMarkdown(request.headers.get('accept')))
-  ) {
+  if (!pathname || pathname === requestPathname) {
     return NextResponse.next();
+  }
+
+  const isNegotiatedRoute = !requestPathname.endsWith('.md');
+
+  if (isNegotiatedRoute && !prefersMarkdown(request.headers.get('accept'))) {
+    const response = NextResponse.next();
+    response.headers.set('Vary', 'Accept');
+    response.headers.set('Link', AGENT_DISCOVERY_LINK);
+
+    return response;
   }
 
   const url = request.nextUrl.clone();
@@ -107,7 +114,7 @@ export function proxy(request: NextRequest) {
 
   const response = NextResponse.rewrite(url);
 
-  if (!requestPathname.endsWith('.md')) {
+  if (isNegotiatedRoute) {
     response.headers.set('Vary', 'Accept');
   }
 

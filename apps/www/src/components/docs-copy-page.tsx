@@ -8,6 +8,7 @@ import {
   Copy,
   FileText,
   Link2,
+  Terminal,
 } from 'lucide-react';
 import * as React from 'react';
 import type { ComponentPropsWithoutRef, Ref } from 'react';
@@ -64,10 +65,11 @@ const DISCORD_URL = 'https://discord.gg/mAZRuBzGM3';
 
 const getLLMPromptUrl = (
   baseUrl: string,
-  { product, url }: DocsCopyPageItemContext
+  { product, url }: DocsCopyPageItemContext,
+  queryParam = 'q'
 ) =>
   `${baseUrl}?${new URLSearchParams({
-    q: `I'm looking at this ${product} documentation: ${getMarkdownUrl(url)}.
+    [queryParam]: `I'm looking at this ${product} documentation: ${getMarkdownUrl(url)}.
 Help me understand how to use it. Be ready to explain concepts, give examples, or help debug based on it.`,
   })}`;
 
@@ -84,6 +86,13 @@ const menuItems = [
     icon: Code2,
     key: 'source',
     label: 'View Source',
+  },
+  {
+    getHref: (context: DocsCopyPageItemContext) =>
+      getLLMPromptUrl('https://cursor.com/link/prompt', context, 'text'),
+    icon: Terminal,
+    key: 'cursor',
+    label: 'Ask in Cursor',
   },
   {
     getHref: (context: DocsCopyPageItemContext) =>

@@ -58,6 +58,11 @@ const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
       titleCn: 'llms-plugins.txt',
     },
     {
+      href: '/llms-pro.txt',
+      title: 'llms-pro.txt',
+      titleCn: 'llms-pro.txt',
+    },
+    {
       href: '/pricing.md',
       title: 'pricing.md',
       titleCn: 'pricing.md',
@@ -73,7 +78,7 @@ const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
 };
 
 const LOCALIZED_BUNDLE_HREF_REGEX =
-  /^\/llms-(?:agents|guides|plugins|plite)\.txt$/;
+  /^\/llms-(?:agents|guides|plugins|plite|pro)\.txt$/;
 
 function getLabelValues(label: SidebarNavItem['label']) {
   return castArray(label).filter(Boolean);

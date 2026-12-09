@@ -2,20 +2,13 @@ import { notFound } from 'next/navigation';
 import { NextResponse, type NextRequest } from 'next/server';
 
 import {
-  type DocsSectionBundleSlug,
+  DOCS_SECTION_BUNDLES,
   getAbsoluteUrl,
   getMarkdownResponseHeaders,
   getSectionBundleMarkdown,
   isSectionBundleSlug,
 } from '@/lib/llm';
 import { getPlateLLMSource } from '@/lib/llm-source';
-
-const SECTION_BUNDLES: readonly DocsSectionBundleSlug[] = [
-  'agents',
-  'guides',
-  'plugins',
-  'plite',
-];
 
 export async function GET(
   _req: NextRequest,
@@ -44,5 +37,5 @@ export async function GET(
 }
 
 export function generateStaticParams() {
-  return SECTION_BUNDLES.map((section) => ({ section }));
+  return DOCS_SECTION_BUNDLES.map((section) => ({ section }));
 }

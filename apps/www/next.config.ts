@@ -290,11 +290,11 @@ const nextConfig = (_phase: string) => {
       return [
         {
           destination: '/llms/:section',
-          source: '/llms-:section(agents|guides|plugins|plite).txt',
+          source: '/llms-:section(agents|guides|plugins|plite|pro).txt',
         },
         {
           destination: '/cn/llms/:section',
-          source: '/cn/llms-:section(agents|guides|plugins|plite).txt',
+          source: '/cn/llms-:section(agents|guides|plugins|plite|pro).txt',
         },
         {
           destination: '/llm',
