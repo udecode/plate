@@ -54,7 +54,6 @@ export type CompiledModelBinding = Readonly<{
   elementType: string | null;
   family: object | null;
   kind: 'element' | 'mark' | 'none';
-  markPlacement: 'leaf' | 'text' | null;
   name: string;
   propertyKey: string | null;
   propertyHandles: Readonly<Record<string, SchemaPropertyHandle | undefined>>;
@@ -1535,7 +1534,6 @@ export const compilePlateModel = (editor: Editor): CompiledPlateModel => {
       elementType: element ? elementType : null,
       family: getPluginSchemaFamily(plugin),
       kind: element ? 'element' : mark ? 'mark' : 'none',
-      markPlacement: mark ? (plugin.render.mark?.placement ?? 'leaf') : null,
       name: plugin.name,
       propertyKey: ownsPropertyKey ? propertyKey : null,
       propertyHandles: Object.freeze(propertyHandles),

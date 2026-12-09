@@ -392,6 +392,8 @@ const isSameRenderCoreMetadata = (
   base: AnyBasePlugin
 ): boolean =>
   plugin.render.contentAttributes === base.render.contentAttributes &&
+  (plugin.render.mark?.placement ?? 'leaf') ===
+    (base.render.mark?.placement ?? 'leaf') &&
   plugin.render.mark?.leafComponent === base.render.mark?.leafComponent &&
   plugin.render.mark?.leafAttributes === base.render.mark?.leafAttributes &&
   plugin.render.mark?.textAttributes === base.render.mark?.textAttributes &&
@@ -555,13 +557,12 @@ export const createPlateModelPublication = (
 
       if (binding.kind === 'none' || !plugin) return;
       if (binding.kind !== 'mark') return;
-      if (
-        binding.markPlacement === 'leaf' ||
-        plugin.render.mark?.leafComponent
-      ) {
+      const markPlacement = plugin.render.mark?.placement ?? 'leaf';
+
+      if (markPlacement === 'leaf' || plugin.render.mark?.leafComponent) {
         leafRenderers.push(binding.name);
       }
-      if (binding.markPlacement === 'text') {
+      if (markPlacement === 'text') {
         textRenderers.push(binding.name);
       }
       if (plugin.render.mark?.leafAttributes) {
