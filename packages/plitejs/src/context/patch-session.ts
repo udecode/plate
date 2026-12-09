@@ -34,6 +34,8 @@ type PatchLaneMeta = Readonly<{
   op: StructuralPatchOp['op'];
 }>;
 
+let patchSessionSeq = 0;
+
 /**
  * Creates an interactive `#10` `SpeculativeLane`-backed structural patch staging
  * session over an `Editor` or `#4` `EditorView`.
@@ -43,8 +45,6 @@ type PatchLaneMeta = Readonly<{
  * - `commit()` invokes the exact same unified `applyStructuralPatch` executor
  *   once inside one atomic settlement.
  */
-let patchSessionSeq = 0;
-
 export const createStructuralPatchSession = (
   target: AnyEditor,
   options?: StructuralPatchSessionOptions
