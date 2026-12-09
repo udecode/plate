@@ -20,6 +20,10 @@ const SKIP_DIRS = new Set([
   'node_modules',
 ]);
 
+// Gitignored copies materialized on demand by private-apps/*/tooling/sync-plate.mjs.
+const MATERIALIZED_PRIVATE_APP_RE =
+  /^private-apps\/[^/]+\/src\/(?:server\/plate-security\/security-kernel(?:\/|$)|lib\/doc-share\/(?:doc-share-store\.ts|doc-share-worker\.ts|README\.md)$)/u;
+
 // Upstream shadcn style sheets synced verbatim by sync-shadcn.
 const SKIP_STYLE_SHEET_RE =
   /^apps\/www\/src\/registry\/styles\/style-[^/]+\.css$/;
@@ -760,18 +764,21 @@ export function checkSourceContent(relativePath, content, filePath) {
   return findings;
 }
 
-function listFiles(dir) {
+function listFiles(dir, repoRoot) {
   const out = [];
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    const rel = path.relative(repoRoot, full).split(path.sep).join('/');
+    if (MATERIALIZED_PRIVATE_APP_RE.test(rel)) continue;
     if (entry.isDirectory()) {
       if (SKIP_DIRS.has(entry.name)) continue;
-      out.push(...listFiles(path.join(dir, entry.name)));
+      out.push(...listFiles(full, repoRoot));
     } else if (
       SOURCE_EXT_RE.test(entry.name) &&
       !TEST_FILE_RE.test(entry.name)
     ) {
-      out.push(path.join(dir, entry.name));
+      out.push(full);
     }
   }
   return out;
@@ -781,7 +788,9 @@ export function runCheck(repoRoot, explicitFiles = []) {
   const files =
     explicitFiles.length > 0
       ? explicitFiles.map((f) => path.resolve(repoRoot, f))
-      : SCAN_ROOTS.flatMap((root) => listFiles(path.join(repoRoot, root)));
+      : SCAN_ROOTS.flatMap((root) =>
+          listFiles(path.join(repoRoot, root), repoRoot)
+        );
 
   const findings = [];
   for (const filePath of files) {

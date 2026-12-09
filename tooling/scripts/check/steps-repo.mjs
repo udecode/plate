@@ -467,16 +467,15 @@ export const steps = [
     fix: 'Remove new plitejs/internal bridges, extract >150 LOC custom template glue or >1000 LOC pure-TS registry engines, avoid new >1000 LOC monoliths, or add a hack disposition tag to newly done plite-substrate.md rows (run node tooling/scripts/ceo/check-surface-budget.mjs --lower after shrinking debt)',
     invariant:
       'plitejs/internal bridges, custom >150 LOC template glue, >1000 LOC pure-TS registry engines, giant core/tooling files, and undisposed done substrate hacks only shrink.',
-    affected: touches(
-      'packages/plitejs/package.json',
-      'packages/plitejs/src/',
-      'packages/platejs/package.json',
-      'packages/platejs/src/',
-      'apps/www/src/registry/',
-      'private-apps/',
-      'docs/plans/topics/plite-substrate.md',
-      'tooling/scripts/'
-    ),
+    affected: (files) =>
+      touches(
+        'packages/plitejs/package.json',
+        'packages/platejs/package.json',
+        'apps/www/src/registry/',
+        'private-apps/',
+        'docs/plans/topics/plite-substrate.md',
+        'tooling/scripts/'
+      )(files) || files.some((file) => /^packages\/[^/]+\/src\//u.test(file)),
     key: [],
   },
   {
@@ -487,24 +486,30 @@ export const steps = [
     fix: 'Fix the reported bill-protection or security invariant above (or add an expiring allowlist entry in .bill-guard.json) and rerun node tooling/scripts/check-bill-security.mjs',
     invariant:
       'Deployed apps, Workers, auth configs, AI/PDF/Upstash guards, and GitHub workflows satisfy static bill-protection and anti-abuse invariants (<300ms).',
-    affected: touches(
-      '.agents/skills/bill-guard/',
-      '.bill-guard.json',
-      '.github/workflows/',
-      'api/',
-      'apps/www/next.config',
-      'apps/www/src/app/(app)/og/',
-      'apps/www/src/app/api/',
-      'apps/www/src/app/rd/',
-      'apps/www/src/lib/',
-      'apps/www/src/proxy.ts',
-      'apps/www/src/server/',
-      'apps/www/vercel.json',
-      'apps/www/wrangler.',
-      'private-apps/',
-      'tooling/scripts/check-bill-security.mjs',
-      'vercel.json'
-    ),
+    affected: (files) =>
+      touches(
+        '.agents/skills/bill-guard/',
+        '.bill-guard.json',
+        '.github/workflows/',
+        'api/',
+        'apps/plite/next.config',
+        'apps/plite/src/',
+        'apps/www/next.config',
+        'apps/www/src/registry/components/editor/ai-config.ts',
+        'apps/www/vercel.json',
+        'apps/www/wrangler.',
+        'private-apps/',
+        'tooling/scripts/check-bill-security.mjs',
+        'vercel.json',
+        'wrangler.'
+      )(files) ||
+      files.some(
+        (file) =>
+          file.startsWith('apps/www/src/') &&
+          !file.startsWith('apps/www/src/components/') &&
+          !file.startsWith('apps/www/src/registry/') &&
+          !file.startsWith('apps/www/src/__tests__/')
+      ),
     key: [],
   },
   {

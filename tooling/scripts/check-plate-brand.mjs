@@ -135,11 +135,16 @@ const SCANNED_DIRS = [
   { dir: 'content/docs', ext: /\.mdx?$/u },
 ];
 
+// Gitignored copies materialized on demand by private-apps/*/tooling/sync-plate.mjs.
+const MATERIALIZED_PRIVATE_APP_RE =
+  /^private-apps\/[^/]+\/src\/(?:server\/plate-security\/security-kernel(?:\/|$)|lib\/doc-share\/(?:doc-share-store\.ts|doc-share-worker\.ts|README\.md)$)/u;
+
 const walkFiles = (root, relDir, extRe, out) => {
   const fullDir = path.join(root, relDir);
   if (!existsSync(fullDir)) return;
   for (const entry of readdirSync(fullDir, { withFileTypes: true })) {
     const rel = `${relDir}/${entry.name}`;
+    if (MATERIALIZED_PRIVATE_APP_RE.test(rel)) continue;
     if (entry.isDirectory()) {
       if (rel === 'content/docs/plite' || rel === 'content/docs/releases') {
         continue;
