@@ -85,10 +85,11 @@ const SECTIONS = [
           hosted demos (<code>space.platejs.org</code>,{' '}
           <code>paper.platejs.org</code>, <code>agent.platejs.org</code>) run on
           Vercel and Cloudflare Workers, D1, Durable Objects, and R2, and route
-          optional AI demo prompts through Vercel AI Gateway and Google Gemini
-          with Upstash rate limiting. Demo workspaces are ephemeral evaluation
-          environments (auto-purged after 30 days on Space and Paper; retained
-          on Agent until you delete the thread or request erasure via{' '}
+          optional AI demo prompts through Vercel AI Gateway to Google Gemini
+          and OpenAI models with Upstash rate limiting. Demo workspaces are
+          ephemeral evaluation environments (auto-purged after 30 days on Space
+          and Paper; retained on Agent until you delete the thread or request
+          erasure via{' '}
           <a href="mailto:zbeyens@udecode.dev">zbeyens@udecode.dev</a>); do not
           enter confidential, sensitive, or regulated personal data into public
           demos.
@@ -179,9 +180,9 @@ const SECTIONS = [
             Portal.
           </li>
           <li>
-            <strong>Cloudflare:</strong> Workers, D1, R2, Durable Objects, CDN,
-            and cookieless Web Analytics for <code>api.platejs.org</code> and
-            hosted demos.
+            <strong>Cloudflare:</strong> Workers, D1, R2, Durable Objects,
+            Turnstile bot protection, CDN, and cookieless Web Analytics for{' '}
+            <code>api.platejs.org</code> and hosted demos.
           </li>
           <li>
             <strong>Vercel:</strong> hosting for <code>platejs.org</code> and AI
@@ -193,16 +194,27 @@ const SECTIONS = [
           </li>
           <li>
             <strong>Google:</strong> optional OAuth sign-in on{' '}
-            <code>api.platejs.org</code> and Gemini model inference for hosted
-            interactive demos.
+            <code>api.platejs.org</code>, Gemini model inference, and Google
+            Fonts for hosted interactive demos.
+          </li>
+          <li>
+            <strong>OpenAI:</strong> optional model inference routed through
+            Vercel AI Gateway for hosted interactive demos.
           </li>
           <li>
             <strong>Upstash:</strong> Redis-based rate limiting on hosted
             interactive demos.
           </li>
+          <li>
+            <strong>jsDelivr:</strong> static CDN delivery for emoji and editor
+            demo assets on hosted interactive demos.
+          </li>
         </ul>
         <p>
-          We do not sell personal data or share it for cross-context behavioral
+          Optional web-search connectors on <code>agent.platejs.org</code> (such
+          as Tavily, Exa, Brave, or Firecrawl), when enabled on a hosted demo,
+          receive only the search query submitted during that run. We do not
+          sell personal data or share it for cross-context behavioral
           advertising.
         </p>
       </>
@@ -222,11 +234,14 @@ const SECTIONS = [
         <ul>
           <li>
             <strong>
-              Session cookies (<code>plate-api</code>):
+              Session cookies (<code>plate-api</code> and hosted demos):
             </strong>{' '}
             <code>HttpOnly</code>, <code>Secure</code> cookies set on{' '}
-            <code>api.platejs.org</code> solely to maintain authenticated
-            account sessions and OAuth CSRF state.
+            <code>api.platejs.org</code> and hosted demo origins (
+            <code>space.platejs.org</code>, <code>paper.platejs.org</code>,{' '}
+            <code>agent.platejs.org</code>) solely to maintain authenticated
+            sessions and OAuth CSRF state (storing session metadata including IP
+            address and user-agent).
           </li>
           <li>
             <strong>Local preferences:</strong> browser storage on{' '}
