@@ -310,6 +310,29 @@ export const steps = [
     key: [],
   },
   {
+    name: 'api-reference-docs',
+    land: true,
+    run: 'node tooling/scripts/check-api-reference-docs.mjs',
+    fix: 'Add a JSDoc comment explaining what each newly exported public platejs symbol is for (or run node tooling/scripts/check-api-reference-docs.mjs --lower after documenting or removing baselined exports)',
+    invariant:
+      'Every new public platejs export carries a JSDoc summary against apps/www/api-reference-baseline.json from source without running turbo build.',
+    affected: (files) =>
+      touches(
+        'apps/www/api-reference-baseline.json',
+        'packages/platejs/package.json',
+        'packages/plitejs/package.json',
+        'tooling/scripts/check-api-reference-docs.mjs',
+        'tooling/scripts/finding-baseline.mjs',
+        'tooling/scripts/plate-public-exports.mjs'
+      )(files) ||
+      files.some(
+        (file) =>
+          /^packages\/(?:plitejs|platejs)\/src\//u.test(file) &&
+          !TEST.test(file)
+      ),
+    key: [],
+  },
+  {
     name: 'entrypoint-owners',
     land: true,
     run: 'node tooling/scripts/migrate-platejs-entrypoint-imports.mjs --owners-only',

@@ -316,12 +316,6 @@ export function useIsInsidePagination(): boolean {
   return useContext(PaginationContentNestingContext);
 }
 
-/**
- * `slots.wrapContent` component for `PaginationPlugin`. Wraps matched top-level
- * `<EditorContent />` roots (default `'main'`) in a zero-remount
- * `PaginationSurface` and passes unmatched or nested roots straight through
- * untouched.
- */
 function PaginationFootnoteOrdinalsBridge({
   editableRef,
   enabled,
@@ -366,6 +360,12 @@ function PaginationFootnoteOrdinalsBridge({
   return null;
 }
 
+/**
+ * `slots.wrapContent` component for `PaginationPlugin`. Wraps matched top-level
+ * `<EditorContent />` roots (default `'main'`) in a zero-remount
+ * `PaginationSurface` and passes unmatched or nested roots straight through
+ * untouched.
+ */
 export function PaginationContent({
   budget,
   children,

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -8,22 +8,42 @@ const require = createRequire(import.meta.url);
 const ts = require('@typescript/typescript6');
 
 const SOURCE_EXTENSIONS = ['.ts', '.tsx', '.mts', '.js', '.jsx'];
+const DECLARATION_EXTENSIONS = ['.d.ts', '.d.mts', '.d.cts'];
 const BUILT_EXT_PATTERN = /\.(?:d\.[cm]?ts|[cm]?js|[cm]?ts|tsx|jsx)$/u;
 
 const hasModifier = (node, kind) =>
   ts.canHaveModifiers(node) &&
   Boolean(ts.getModifiers(node)?.some((modifier) => modifier.kind === kind));
 
-const collectBindingNames = (name, out) => {
+const hasJsDocComment = (comment) => {
+  if (typeof comment === 'string') return comment.trim().length > 0;
+  if (!Array.isArray(comment)) return false;
+  return comment.some((part) => {
+    if (typeof part === 'string') return part.trim().length > 0;
+    if (typeof part.text === 'string' && part.text.trim().length > 0) {
+      return true;
+    }
+    return Boolean(part.name);
+  });
+};
+
+const hasJsDocSummary = (node) =>
+  Boolean(node?.jsDoc?.some((doc) => hasJsDocComment(doc.comment)));
+
+const collectBindingEntries = (name, inheritedDoc, out) => {
   if (ts.isIdentifier(name)) {
-    out.push(name.text);
+    out.push({ documented: inheritedDoc, name: name.text });
   } else if (
     ts.isObjectBindingPattern(name) ||
     ts.isArrayBindingPattern(name)
   ) {
     for (const element of name.elements) {
       if (ts.isBindingElement(element)) {
-        collectBindingNames(element.name, out);
+        collectBindingEntries(
+          element.name,
+          inheritedDoc || hasJsDocSummary(element),
+          out
+        );
       }
     }
   }
@@ -53,6 +73,13 @@ const declarationSignature = (stmt, text, decl) => {
   return '';
 };
 
+const addRecord = (map, name, sig, documented) => {
+  const entry = map.get(name) ?? { documented: false, sigs: [] };
+  if (sig) entry.sigs.push(sig);
+  if (documented) entry.documented = true;
+  map.set(name, entry);
+};
+
 const summarizeFile = (file, text, astCache) => {
   const cacheKey = `${file}\0${text}`;
   const cached = astCache?.get(cacheKey);
@@ -74,11 +101,19 @@ const summarizeFile = (file, text, astCache) => {
   const starReExports = [];
   const namedReExports = [];
 
-  const addSig = (map, name, sig) => {
-    const list = map.get(name) ?? [];
-    if (sig) list.push(sig);
-    map.set(name, list);
-  };
+  // TypeScript .d.ts emit drops a function's implementation signature when
+  // overload signatures exist, so only overload JSDoc survives into packed API docs.
+  const overloadedFunctions = new Set();
+  for (const stmt of sourceFile.statements) {
+    if (
+      ts.isFunctionDeclaration(stmt) &&
+      !stmt.body &&
+      stmt.name &&
+      ts.isIdentifier(stmt.name)
+    ) {
+      overloadedFunctions.add(stmt.name.text);
+    }
+  }
 
   for (const stmt of sourceFile.statements) {
     if (
@@ -108,42 +143,64 @@ const summarizeFile = (file, text, astCache) => {
     }
 
     if (
-      (ts.isFunctionDeclaration(stmt) ||
-        ts.isClassDeclaration(stmt) ||
-        ts.isInterfaceDeclaration(stmt) ||
-        ts.isTypeAliasDeclaration(stmt) ||
-        ts.isEnumDeclaration(stmt) ||
-        ts.isModuleDeclaration(stmt)) &&
-      stmt.name &&
-      ts.isIdentifier(stmt.name)
+      ts.isFunctionDeclaration(stmt) ||
+      ts.isClassDeclaration(stmt) ||
+      ts.isInterfaceDeclaration(stmt) ||
+      ts.isTypeAliasDeclaration(stmt) ||
+      ts.isEnumDeclaration(stmt) ||
+      ts.isModuleDeclaration(stmt)
     ) {
+      const hasName = Boolean(stmt.name && ts.isIdentifier(stmt.name));
+      const isExported = hasModifier(stmt, ts.SyntaxKind.ExportKeyword);
+      const isDefault = hasModifier(stmt, ts.SyntaxKind.DefaultKeyword);
+      if (!hasName && !(isExported && isDefault)) continue;
+
+      const name = hasName ? stmt.name.text : 'default';
+      const isOverloadImpl =
+        hasName &&
+        ts.isFunctionDeclaration(stmt) &&
+        Boolean(stmt.body) &&
+        overloadedFunctions.has(name);
+      const documented = isOverloadImpl ? false : hasJsDocSummary(stmt);
       const sig = declarationSignature(stmt, text);
-      addSig(locals, stmt.name.text, sig);
-      if (hasModifier(stmt, ts.SyntaxKind.ExportKeyword)) {
-        const exportedName = hasModifier(stmt, ts.SyntaxKind.DefaultKeyword)
-          ? 'default'
-          : stmt.name.text;
-        addSig(directExports, exportedName, sig);
+      if (hasName) addRecord(locals, name, sig, documented);
+      if (isExported) {
+        addRecord(directExports, isDefault ? 'default' : name, sig, documented);
       }
       continue;
     }
 
     if (ts.isVariableStatement(stmt)) {
       const isExported = hasModifier(stmt, ts.SyntaxKind.ExportKeyword);
+      const stmtDoc = hasJsDocSummary(stmt);
       for (const decl of stmt.declarationList.declarations) {
         const sig = declarationSignature(stmt, text, decl);
-        const names = [];
-        collectBindingNames(decl.name, names);
-        for (const name of names) {
-          addSig(locals, name, sig);
-          if (isExported) addSig(directExports, name, sig);
+        const entries = [];
+        collectBindingEntries(
+          decl.name,
+          stmtDoc || hasJsDocSummary(decl),
+          entries
+        );
+        for (const { documented, name } of entries) {
+          addRecord(locals, name, sig, documented);
+          if (isExported) addRecord(directExports, name, sig, documented);
         }
       }
       continue;
     }
 
     if (ts.isExportAssignment(stmt) && !stmt.isExportEquals) {
-      addSig(directExports, 'default', '');
+      const documented = hasJsDocSummary(stmt);
+      if (ts.isIdentifier(stmt.expression)) {
+        namedReExports.push({
+          documented,
+          exportedName: 'default',
+          fromSpec: null,
+          origName: stmt.expression.text,
+        });
+      } else {
+        addRecord(directExports, 'default', '', documented);
+      }
       continue;
     }
 
@@ -155,14 +212,24 @@ const summarizeFile = (file, text, astCache) => {
       if (!stmt.exportClause) {
         if (fromSpec) starReExports.push(fromSpec);
       } else if (ts.isNamespaceExport(stmt.exportClause)) {
-        addSig(directExports, stmt.exportClause.name.text, '');
+        addRecord(
+          directExports,
+          stmt.exportClause.name.text,
+          '',
+          hasJsDocSummary(stmt)
+        );
       } else if (ts.isNamedExports(stmt.exportClause)) {
         for (const element of stmt.exportClause.elements) {
           const origName = element.propertyName
             ? element.propertyName.text
             : element.name.text;
           const exportedName = element.name.text;
-          namedReExports.push({ exportedName, fromSpec, origName });
+          namedReExports.push({
+            documented: false,
+            exportedName,
+            fromSpec,
+            origName,
+          });
         }
       }
     }
@@ -189,6 +256,20 @@ const getExportTarget = (value) => {
   );
 };
 
+const getTypesTarget = (value) => {
+  if (typeof value === 'string') {
+    return DECLARATION_EXTENSIONS.some((ext) => value.endsWith(ext))
+      ? value
+      : null;
+  }
+  if (!value || typeof value !== 'object') return null;
+  return (
+    getTypesTarget(value.types) ??
+    getTypesTarget(value.import) ??
+    getTypesTarget(value.default)
+  );
+};
+
 const resolveEntrypointSource = (dir, target, read) => {
   const candidates = [];
   if (target.startsWith('./dist/')) {
@@ -206,8 +287,8 @@ const resolveEntrypointSource = (dir, target, read) => {
 };
 
 /**
- * Extracts exported symbols and type signatures per entrypoint directly from
- * workspace TypeScript sources (no built dist or generated manifest required).
+ * Extracts exported symbols, type signatures, and JSDoc presence per entrypoint
+ * directly from workspace TypeScript sources (no built dist or manifest needed).
  */
 export function collectPackagePublicExports({
   astCache,
@@ -251,22 +332,89 @@ export function collectPackagePublicExports({
     return sourceFile;
   };
 
+  const externalTypesCache = new Map();
+  const resolveExternalTypes = (fromFile, specifier) => {
+    const pkgPrefix = fromFile.startsWith('packages/')
+      ? fromFile.split('/').slice(0, 2).join('/')
+      : '';
+    const cacheKey = `${pkgPrefix}\0${specifier}`;
+    if (externalTypesCache.has(cacheKey)) {
+      return externalTypesCache.get(cacheKey);
+    }
+
+    const pkgName = specifier.startsWith('@')
+      ? specifier.split('/').slice(0, 2).join('/')
+      : specifier.split('/')[0];
+    const subpath =
+      specifier === pkgName ? '.' : `./${specifier.slice(pkgName.length + 1)}`;
+    const roots = [
+      ...(pkgPrefix ? [`${pkgPrefix}/node_modules/${pkgName}`] : []),
+      `node_modules/${pkgName}`,
+    ];
+
+    for (const modDir of roots) {
+      const raw = read(`${modDir}/package.json`);
+      if (raw === null) continue;
+      let pkg;
+      try {
+        pkg = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      let typesRel = null;
+      if (pkg.exports && typeof pkg.exports === 'object') {
+        const entry = Object.keys(pkg.exports).some((key) =>
+          key.startsWith('.')
+        )
+          ? pkg.exports[subpath]
+          : subpath === '.'
+            ? pkg.exports
+            : null;
+        typesRel = getTypesTarget(entry);
+      }
+      if (!typesRel && subpath === '.') {
+        typesRel = pkg.types ?? pkg.typings ?? 'index.d.ts';
+      }
+      if (typeof typesRel === 'string') {
+        const candidate = path.posix.normalize(
+          path.posix.join(modDir, typesRel)
+        );
+        if (read(candidate) !== null) {
+          externalTypesCache.set(cacheKey, candidate);
+          return candidate;
+        }
+      }
+    }
+
+    externalTypesCache.set(cacheKey, null);
+    return null;
+  };
+
   const fileExportsCache = new Map();
   const visiting = new Set();
 
   const resolveImport = (fromFile, specifier) => {
     if (specTargets.has(specifier)) return resolveSpecifier(specifier);
-    if (!specifier.startsWith('.')) return null;
+    if (!specifier.startsWith('.')) {
+      return resolveExternalTypes(fromFile, specifier);
+    }
 
     const base = path.posix.normalize(
       path.posix.join(path.posix.dirname(fromFile), specifier)
     );
     const stripped = base.replace(BUILT_EXT_PATTERN, '');
     const candidates = [
-      base,
       ...SOURCE_EXTENSIONS.map((ext) => `${base}${ext}`),
-      ...SOURCE_EXTENSIONS.map((ext) => `${stripped}${ext}`),
+      ...(stripped !== base
+        ? SOURCE_EXTENSIONS.map((ext) => `${stripped}${ext}`)
+        : []),
+      ...DECLARATION_EXTENSIONS.map((ext) => `${base}${ext}`),
+      ...(stripped !== base
+        ? DECLARATION_EXTENSIONS.map((ext) => `${stripped}${ext}`)
+        : []),
       ...SOURCE_EXTENSIONS.map((ext) => `${base}/index${ext}`),
+      ...DECLARATION_EXTENSIONS.map((ext) => `${base}/index${ext}`),
+      base,
     ];
     for (const candidate of candidates) {
       if (read(candidate) !== null) return candidate;
@@ -288,52 +436,68 @@ export function collectPackagePublicExports({
     }
 
     const summary = summarizeFile(file, text, astCache);
-    const mergeSigs = (name, sigs) => {
-      const list = exportsMap.get(name) ?? [];
-      for (const sig of sigs) {
-        if (sig) list.push(sig);
+    const mergeRecord = (targetMap, name, record, extraDoc = false) => {
+      const entry = targetMap.get(name) ?? { documented: false, sigs: [] };
+      if (record) {
+        for (const sig of record.sigs) {
+          if (sig) entry.sigs.push(sig);
+        }
+        if (record.documented) entry.documented = true;
       }
-      exportsMap.set(name, list);
+      if (extraDoc) entry.documented = true;
+      targetMap.set(name, entry);
     };
 
-    for (const [name, sigs] of summary.directExports) {
-      mergeSigs(name, sigs);
+    // Direct and explicit named exports shadow `export *` re-exports per ESM/TS rules.
+    const explicitExports = new Map();
+
+    for (const [name, record] of summary.directExports) {
+      mergeRecord(explicitExports, name, record);
     }
 
-    for (const fromSpec of summary.starReExports) {
-      const target = resolveImport(file, fromSpec);
-      if (!target) continue;
-      for (const [name, sigs] of getFileExports(target)) {
-        if (name === 'default') continue;
-        mergeSigs(name, sigs);
-      }
-    }
-
-    for (const { exportedName, fromSpec, origName } of summary.namedReExports) {
+    for (const {
+      documented,
+      exportedName,
+      fromSpec,
+      origName,
+    } of summary.namedReExports) {
       if (fromSpec) {
         const target = resolveImport(file, fromSpec);
-        const sigs = target ? (getFileExports(target).get(origName) ?? []) : [];
-        mergeSigs(exportedName, sigs);
+        const record = target ? getFileExports(target).get(origName) : null;
+        mergeRecord(explicitExports, exportedName, record, documented);
         continue;
       }
 
-      const localSigs = summary.locals.get(origName);
-      if (localSigs) {
-        mergeSigs(exportedName, localSigs);
+      const localRecord = summary.locals.get(origName);
+      if (localRecord) {
+        mergeRecord(explicitExports, exportedName, localRecord, documented);
         continue;
       }
 
       const imported = summary.imports.get(origName);
       if (imported) {
         const target = resolveImport(file, imported.fromSpec);
-        const sigs = target
-          ? (getFileExports(target).get(imported.origName) ?? [])
-          : [];
-        mergeSigs(exportedName, sigs);
+        const record = target
+          ? getFileExports(target).get(imported.origName)
+          : null;
+        mergeRecord(explicitExports, exportedName, record, documented);
         continue;
       }
 
-      mergeSigs(exportedName, []);
+      mergeRecord(explicitExports, exportedName, null, documented);
+    }
+
+    for (const [name, record] of explicitExports) {
+      exportsMap.set(name, record);
+    }
+
+    for (const fromSpec of summary.starReExports) {
+      const target = resolveImport(file, fromSpec);
+      if (!target) continue;
+      for (const [name, record] of getFileExports(target)) {
+        if (name === 'default' || explicitExports.has(name)) continue;
+        mergeRecord(exportsMap, name, record);
+      }
     }
 
     visiting.delete(file);
@@ -343,6 +507,7 @@ export function collectPackagePublicExports({
 
   const exportsByEntrypoint = new Map();
   const signaturesByEntrypoint = new Map();
+  const documentationByEntrypoint = new Map();
 
   for (const specifier of specTargets.keys()) {
     const pkgName = specifier.startsWith('@')
@@ -354,11 +519,19 @@ export function collectPackagePublicExports({
     if (!sourceFile) continue;
 
     const fileExports = getFileExports(sourceFile);
+    const sigMap = new Map();
+    const docMap = new Map();
+    for (const [name, record] of fileExports) {
+      sigMap.set(name, record.sigs);
+      docMap.set(name, record.documented);
+    }
     exportsByEntrypoint.set(specifier, new Set(fileExports.keys()));
-    signaturesByEntrypoint.set(specifier, fileExports);
+    signaturesByEntrypoint.set(specifier, sigMap);
+    documentationByEntrypoint.set(specifier, docMap);
   }
 
   return {
+    documentationByEntrypoint,
     exportsByEntrypoint,
     packages,
     signaturesByEntrypoint,
@@ -373,13 +546,8 @@ export function collectWorkspacePlateExports(repoRoot) {
   const cache = new Map();
   const read = (relPath) => {
     if (cache.has(relPath)) return cache.get(relPath);
-    const fullPath = path.join(repoRoot, relPath);
-    if (!existsSync(fullPath)) {
-      cache.set(relPath, null);
-      return null;
-    }
     try {
-      const content = readFileSync(fullPath, 'utf-8');
+      const content = readFileSync(path.join(repoRoot, relPath), 'utf-8');
       cache.set(relPath, content);
       return content;
     } catch {
