@@ -3,6 +3,7 @@ import {
   isAuthoredPreview,
 } from '../core/authored-runtime';
 import { isDocumentView } from '../core/document-view-read';
+import { getEditorRuntimeOwner } from '../core/editor-runtime';
 import { hasNonWritableAt } from '../core/non-writable';
 import { createEditorViewRuntime } from '../editor-runtime-view';
 import {
@@ -363,17 +364,17 @@ type PluginActionBridge = Readonly<{
   ) => DiagnosticBatchActionOutcome;
 }>;
 
-const PLUGIN_BRIDGES = new WeakMap<Editor, PluginActionBridge>();
+const PLUGIN_BRIDGES = new WeakMap<object, PluginActionBridge>();
 
 export const registerDiagnosticsPluginBridge = (
   editor: Editor,
   bridge: PluginActionBridge
 ) => {
-  PLUGIN_BRIDGES.set(editor, bridge);
+  PLUGIN_BRIDGES.set(getEditorRuntimeOwner(editor), bridge);
 };
 
 export const unregisterDiagnosticsPluginBridge = (editor: Editor) => {
-  PLUGIN_BRIDGES.delete(editor);
+  PLUGIN_BRIDGES.delete(getEditorRuntimeOwner(editor));
 };
 
 const resolveWriteEditor = (
@@ -461,7 +462,7 @@ export const applyDiagnosticAction = (
     });
   }
 
-  const bridge = PLUGIN_BRIDGES.get(editor);
+  const bridge = PLUGIN_BRIDGES.get(getEditorRuntimeOwner(editor));
 
   if (bridge) {
     return bridge.applyAction(
@@ -575,7 +576,7 @@ export const applyDiagnosticActions = (
     });
   }
 
-  const bridge = PLUGIN_BRIDGES.get(editor);
+  const bridge = PLUGIN_BRIDGES.get(getEditorRuntimeOwner(editor));
 
   if (bridge) {
     return bridge.applyActions(viewRes.targetEditor, requests, options);

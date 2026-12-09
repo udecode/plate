@@ -34,6 +34,8 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  applyPrimaryLintFix,
+  fixAllLintFindings,
   isProse,
   LintPopover,
   useLintFindings,
@@ -568,6 +570,10 @@ export function createGuardrailsKit(
       },
       initialState: { rules: initialRules },
       shortcuts: {
+        fix: {
+          handler: ({ editor }) => applyPrimaryLintFix(editor),
+          keys: 'alt+enter',
+        },
         next: {
           handler: ({ editor }) => {
             editor.plugin(BaseLintPlugin).update.move(1);
@@ -961,6 +967,15 @@ export function GuardrailsPanel({
     }
   );
 
+  const fixableMatchedFindings = React.useMemo(
+    () =>
+      matchedLintByRow.filter(
+        (finding): finding is ReturnType<typeof useLintFindings>[number] =>
+          finding !== undefined && finding.fixes.length > 0
+      ),
+    [matchedLintByRow]
+  );
+
   return (
     <aside
       aria-label="Compliance guardrails"
@@ -968,23 +983,39 @@ export function GuardrailsPanel({
       data-slot="guardrails-panel"
       data-state={isBlocked ? 'blocked' : 'clear'}
     >
-      <div className="flex items-center gap-2">
-        <span
-          aria-hidden="true"
-          className={cn(
-            'size-2 rounded-full',
-            isBlocked
-              ? 'bg-destructive'
-              : issueCount > 0
-                ? 'bg-amber-500'
-                : 'bg-emerald-600'
-          )}
-        />
-        <h3 className="text-sm font-semibold">
-          {issueCount === 0
-            ? 'Ready to send'
-            : `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to review`}
-        </h3>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span
+            aria-hidden="true"
+            className={cn(
+              'size-2 rounded-full',
+              isBlocked
+                ? 'bg-destructive'
+                : issueCount > 0
+                  ? 'bg-amber-500'
+                  : 'bg-emerald-600'
+            )}
+          />
+          <h3 className="text-sm font-semibold">
+            {issueCount === 0
+              ? 'Ready to send'
+              : `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'} to review`}
+          </h3>
+        </div>
+        {fixableMatchedFindings.length > 1 && (
+          <Button
+            className="h-6 px-2 text-xs text-muted-foreground"
+            onClick={() => {
+              fixAllLintFindings(editor, fixableMatchedFindings);
+              editor.api.dom.focus();
+            }}
+            onMouseDown={(event) => event.preventDefault()}
+            size="sm"
+            variant="ghost"
+          >
+            Fix all
+          </Button>
+        )}
       </div>
 
       {report.projectionRefused && (
@@ -1025,9 +1056,30 @@ export function GuardrailsPanel({
                     {blocking ? 'Blocks sending' : 'Suggestion'}
                   </span>
                 </div>
-                <p className="truncate text-xs text-muted-foreground">
-                  “{item.matchedText}”
-                </p>
+                {matchingLint ? (
+                  <button
+                    className="truncate text-left text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    onClick={() => {
+                      const range = lint.api.range(matchingLint.id);
+
+                      lint.update.select(matchingLint.id);
+                      if (range) {
+                        editor.api.dom.scrollIntoView(range, {
+                          scrollMode: 'if-needed',
+                        });
+                      }
+                      editor.api.dom.focus();
+                    }}
+                    onMouseDown={(event) => event.preventDefault()}
+                    type="button"
+                  >
+                    “{item.matchedText}”
+                  </button>
+                ) : (
+                  <p className="truncate text-xs text-muted-foreground">
+                    “{item.matchedText}”
+                  </p>
+                )}
                 {matchingLint && (
                   <Button
                     className="h-7 self-start text-xs"

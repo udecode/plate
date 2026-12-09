@@ -6,7 +6,8 @@ import {
   type Element,
   RangeApi,
 } from 'platejs';
-import { BaseLintPlugin, type LintRule } from 'platejs/lint';
+import { applyDiagnosticActions } from 'platejs/diagnostics';
+import { BaseLintPlugin, type LintFinding, type LintRule } from 'platejs/lint';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type EditableSiblingProps,
@@ -85,6 +86,70 @@ const SEVERITY_DOT: Record<'error' | 'info' | 'warning', string> = {
   warning: 'bg-amber-600 dark:bg-amber-400',
 };
 
+const SEVERITY_ORDER: Record<LintFinding['severity'], number> = {
+  error: 3,
+  info: 1,
+  warning: 2,
+};
+
+const HOVER_OPEN_DELAY_MS = 140;
+const HOVER_CLOSE_DELAY_MS = 180;
+
+const clearTimer = (
+  ref: React.RefObject<number | null>,
+  kindRef: React.RefObject<'close' | 'open' | null>
+) => {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current);
+    ref.current = null;
+  }
+  kindRef.current = null;
+};
+
+const restartTimer = (
+  ref: React.RefObject<number | null>,
+  kindRef: React.RefObject<'close' | 'open' | null>,
+  kind: 'close' | 'open',
+  delayMs: number,
+  callback: () => void
+) => {
+  clearTimer(ref, kindRef);
+  kindRef.current = kind;
+  ref.current = window.setTimeout(() => {
+    ref.current = null;
+    kindRef.current = null;
+    callback();
+  }, delayMs);
+};
+
+/** Apply the primary fix for the highest-severity finding at the caret. */
+export function applyPrimaryLintFix(editor: Editor): boolean {
+  const lint = editor.plugin(BaseLintPlugin);
+  const primary = lint.api.at()[0];
+
+  if (!primary || primary.fixes.length === 0) return false;
+
+  return Boolean(lint.update.fix(primary.id));
+}
+
+/** Apply every fixable lint finding in one atomic, single-undo transaction. */
+export function fixAllLintFindings(
+  editor: Editor,
+  findings?: readonly LintFinding[]
+): number {
+  const lint = editor.plugin(BaseLintPlugin);
+  const targets = (findings ?? lint.api.findings()).filter(
+    (finding) => finding.fixes.length > 0
+  );
+
+  if (targets.length === 0) return 0;
+
+  return applyDiagnosticActions(
+    editor,
+    targets.map((finding) => ({ diagnosticId: finding.id }))
+  ).appliedCount;
+}
+
 /** Findings in document order, read again whenever the list changes. */
 export function useLintFindings() {
   const lint = useEditor().plugin(BaseLintPlugin);
@@ -123,26 +188,59 @@ export function LintPopover({
   Readonly<{ nonDismissableRuleIds?: ReadonlySet<string> }>) {
   const editor = useEditor();
   const lint = editor.plugin(BaseLintPlugin);
-  const findings = useLintFindingsAt();
+  const caretFindings = useLintFindingsAt();
+  const allFindings = useLintFindings();
   const version = usePluginStore(BaseLintPlugin, 'version');
   const focused = useEditorFocused();
   const readOnly = useEditorReadOnly();
   const editableElement = useEditorEditableElement(editor);
-  const primary = findings[0];
-  const primaryId = primary?.id;
-  const { locked, manualRange } = useEditorSelector(
+  const [closed, setClosed] = React.useState<Readonly<{
+    id: string;
+    ruleId: string;
+  }> | null>(null);
+  const [hoveredIds, setHoveredIds] = React.useState<readonly string[] | null>(
+    null
+  );
+  const [layoutTick, setLayoutTick] = React.useState(0);
+  const hoverTimerRef = React.useRef<number | null>(null);
+  const hoverTimerKindRef = React.useRef<'close' | 'open' | null>(null);
+  const hoveredSpanRef = React.useRef<HTMLElement | null>(null);
+
+  const closeHover = React.useCallback(() => {
+    clearTimer(hoverTimerRef, hoverTimerKindRef);
+    hoveredSpanRef.current = null;
+    setHoveredIds(null);
+  }, []);
+
+  const scheduleHoverClose = React.useCallback(() => {
+    restartTimer(
+      hoverTimerRef,
+      hoverTimerKindRef,
+      'close',
+      HOVER_CLOSE_DELAY_MS,
+      () => {
+        hoveredSpanRef.current = null;
+        setHoveredIds(null);
+      }
+    );
+  }, []);
+
+  const cancelHoverClose = React.useCallback(() => {
+    if (hoverTimerKindRef.current === 'close') {
+      clearTimer(hoverTimerRef, hoverTimerKindRef);
+    }
+  }, []);
+
+  const { manualRange, matchesFinding } = useEditorSelector(
     (current) => {
       const selection = current.read.selection();
       const currentLint = current.plugin(BaseLintPlugin);
       const currentFindings = currentLint.api.at();
-      const range =
-        primaryId === undefined ? null : currentLint.api.range(primaryId);
-      const lock = current.plugin(BaseLockPlugin);
       const expanded =
         selection !== null &&
         RangeApi.isRange(selection) &&
         !RangeApi.isCollapsed(selection);
-      const matchesFinding =
+      const matched =
         expanded &&
         currentFindings.some((item) => {
           const itemRange = currentLint.api.range(item.id);
@@ -151,20 +249,188 @@ export function LintPopover({
         });
 
       return {
-        locked: Boolean(lock.installed && range && lock.read.isLocked(range)),
-        manualRange: expanded && !matchesFinding,
+        manualRange: expanded && !matched,
+        matchesFinding: matched,
       };
     },
     {
       equalityFn: (a, b) =>
-        a.locked === b.locked && a.manualRange === b.manualRange,
+        a.manualRange === b.manualRange &&
+        a.matchesFinding === b.matchesFinding,
     }
   );
-  const [closed, setClosed] = React.useState<Readonly<{
-    id: string;
-    ruleId: string;
-  }> | null>(null);
-  const [layoutTick, setLayoutTick] = React.useState(0);
+
+  const caretOpen =
+    caretFindings.length > 0 &&
+    focused &&
+    !readOnly &&
+    !manualRange &&
+    closed === null;
+
+  const hoveredFindings = React.useMemo(() => {
+    if (caretOpen || readOnly || manualRange || !hoveredIds?.length) {
+      return [];
+    }
+
+    const byId = new Map(allFindings.map((finding) => [finding.id, finding]));
+
+    return hoveredIds
+      .map((id) => byId.get(id))
+      .filter((finding): finding is LintFinding => finding !== undefined);
+  }, [allFindings, caretOpen, hoveredIds, manualRange, readOnly]);
+
+  const isHoverMode = !caretOpen && hoveredFindings.length > 0;
+  const findings = caretOpen ? caretFindings : hoveredFindings;
+  const primary = findings[0];
+  const primaryId = primary?.id;
+
+  const locked = useEditorSelector(
+    (current) => {
+      if (primaryId === undefined) return false;
+      const range = current.plugin(BaseLintPlugin).api.range(primaryId);
+      const lock = current.plugin(BaseLockPlugin);
+
+      return Boolean(lock.installed && range && lock.read.isLocked(range));
+    },
+    { equalityFn: Object.is }
+  );
+
+  React.useEffect(() => {
+    const editable = editableElement ?? editableRef.current;
+
+    if (!editable || readOnly) return undefined;
+
+    const resolveSpanFindings = (span: HTMLElement): readonly string[] => {
+      const spanRange = document.createRange();
+
+      if (span.firstChild?.nodeType === Node.TEXT_NODE) {
+        spanRange.setStart(span.firstChild, 0);
+        spanRange.setEnd(
+          span.firstChild,
+          span.firstChild.textContent?.length ?? 0
+        );
+      } else {
+        spanRange.selectNodeContents(span);
+      }
+
+      const matched: LintFinding[] = [];
+
+      for (const finding of lint.api.findings()) {
+        const range = lint.api.range(finding.id);
+        const findingDom = range && editor.api.dom.resolveDOMRange(range);
+
+        if (!findingDom) continue;
+        if (
+          findingDom.compareBoundaryPoints(
+            globalThis.Range.START_TO_END,
+            spanRange
+          ) > 0 &&
+          findingDom.compareBoundaryPoints(
+            globalThis.Range.END_TO_START,
+            spanRange
+          ) < 0
+        ) {
+          matched.push(finding);
+        }
+      }
+
+      matched.sort(
+        (a, b) => SEVERITY_ORDER[b.severity] - SEVERITY_ORDER[a.severity]
+      );
+
+      return matched.map((finding) => finding.id);
+    };
+
+    const resetHover = () => {
+      clearTimer(hoverTimerRef, hoverTimerKindRef);
+      hoveredSpanRef.current = null;
+      setHoveredIds(null);
+    };
+
+    const queueClose = () => {
+      restartTimer(
+        hoverTimerRef,
+        hoverTimerKindRef,
+        'close',
+        HOVER_CLOSE_DELAY_MS,
+        () => {
+          hoveredSpanRef.current = null;
+          setHoveredIds(null);
+        }
+      );
+    };
+
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const span = target?.closest<HTMLElement>('[data-lint-severity]') ?? null;
+
+      if (!span || !editable.contains(span)) {
+        if (hoveredSpanRef.current !== null) {
+          hoveredSpanRef.current = null;
+          queueClose();
+        }
+        return;
+      }
+
+      if (span === hoveredSpanRef.current) {
+        if (hoverTimerKindRef.current === 'close') {
+          clearTimer(hoverTimerRef, hoverTimerKindRef);
+        }
+        return;
+      }
+
+      hoveredSpanRef.current = span;
+      restartTimer(
+        hoverTimerRef,
+        hoverTimerKindRef,
+        'open',
+        HOVER_OPEN_DELAY_MS,
+        () => {
+          if (!span.isConnected) return;
+          const ids = resolveSpanFindings(span);
+
+          setHoveredIds(ids.length > 0 ? ids : null);
+        }
+      );
+    };
+
+    const onPointerLeave = () => {
+      hoveredSpanRef.current = null;
+      queueClose();
+    };
+
+    const offCommit = editor.subscribeCommit(() => {
+      if (lint.api.at().length > 0) resetHover();
+    });
+
+    editable.addEventListener('pointerdown', resetHover);
+    editable.addEventListener('pointermove', onPointerMove);
+    editable.addEventListener('pointerleave', onPointerLeave);
+
+    return () => {
+      offCommit();
+      editable.removeEventListener('pointerdown', resetHover);
+      editable.removeEventListener('pointermove', onPointerMove);
+      editable.removeEventListener('pointerleave', onPointerLeave);
+      clearTimer(hoverTimerRef, hoverTimerKindRef);
+    };
+  }, [editableElement, editableRef, editor, lint, readOnly]);
+
+  React.useEffect(() => {
+    if (!isHoverMode) return undefined;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      clearTimer(hoverTimerRef, hoverTimerKindRef);
+      hoveredSpanRef.current = null;
+      setHoveredIds(null);
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isHoverMode]);
 
   React.useEffect(() => {
     if (!closed) return undefined;
@@ -226,15 +492,10 @@ export function LintPopover({
     };
   }, [closed, editableRef, editor, lint]);
 
-  const isOpen =
-    primary !== undefined &&
-    focused &&
-    !readOnly &&
-    !manualRange &&
-    closed === null;
+  const isOpen = primary !== undefined && (caretOpen || isHoverMode);
 
-  useYieldFloatingToolbar(isOpen, {
-    dismissOnClose: true,
+  useYieldFloatingToolbar(caretOpen, {
+    dismissOnClose: matchesFinding,
     mode: 'desktop',
   });
 
@@ -298,76 +559,130 @@ export function LintPopover({
         anchorHidden={hidden}
         boundary={editableElement}
         className="flex w-auto max-w-80 flex-col gap-2 divide-y p-3"
+        data-mode={isHoverMode ? 'hover' : 'caret'}
         data-severity={primary.severity}
         data-slot="lint-popover"
-        onEscapeKeyDown={() =>
-          setClosed({ id: primary.id, ruleId: primary.ruleId })
-        }
+        onEscapeKeyDown={() => {
+          if (isHoverMode) {
+            closeHover();
+            return;
+          }
+          setClosed({ id: primary.id, ruleId: primary.ruleId });
+        }}
         onFinalFocus={(event) => event.preventDefault()}
         onInitialFocus={(event) => event.preventDefault()}
         onMouseDown={(event) => event.preventDefault()}
+        onPointerEnter={isHoverMode ? cancelHoverClose : undefined}
+        onPointerLeave={isHoverMode ? scheduleHoverClose : undefined}
         side="bottom"
       >
-        {findings.map((finding, findingIndex) => (
-          <div
-            className={
-              findingIndex > 0
-                ? 'flex flex-col gap-2 pt-2'
-                : 'flex flex-col gap-2'
-            }
-            data-finding-severity={finding.severity}
-            key={finding.id}
-          >
-            <div className="flex items-start gap-2">
-              <span
-                aria-hidden="true"
-                className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[finding.severity]}`}
-              />
-              <p className="text-sm">{finding.message}</p>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {!locked &&
-                finding.fixes.map((fix, index) => (
-                  <Button
-                    key={`${finding.id}:${fix.label ?? ''}:${fix.text}`}
-                    onClick={() => lint.update.fix(finding.id, index)}
-                    size="sm"
-                    variant={index === 0 ? 'default' : 'secondary'}
-                  >
-                    {fix.label ??
-                      (fix.text.trim() === '' ? 'Remove' : fix.text)}
-                  </Button>
-                ))}
-              {!locked && finding.fixes.length > 0 && (
-                <Button
-                  onClick={() => {
-                    if (lint.update.fix(finding.id)) lint.update.move(1);
-                  }}
-                  size="sm"
-                  variant="ghost"
-                >
-                  Fix and next
-                </Button>
-              )}
-              {nonDismissableRuleIds?.has(finding.ruleId) ? (
+        {findings.map((finding, findingIndex) => {
+          const primaryFix = finding.fixes[0];
+          const beforeText = finding.text.trim();
+          const afterText = primaryFix?.text.trim() ?? '';
+          const showDiff =
+            primaryFix !== undefined &&
+            beforeText.length > 0 &&
+            beforeText !== afterText;
+
+          return (
+            <div
+              className={
+                findingIndex > 0
+                  ? 'flex flex-col gap-2 pt-2'
+                  : 'flex flex-col gap-2'
+              }
+              data-finding-severity={finding.severity}
+              key={finding.id}
+            >
+              <div className="flex items-start gap-2">
                 <span
-                  className="inline-flex items-center rounded bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive"
-                  data-slot="lint-required-badge"
+                  aria-hidden="true"
+                  className={`mt-1.5 size-2 shrink-0 rounded-full ${SEVERITY_DOT[finding.severity]}`}
+                />
+                <p className="text-sm">{finding.message}</p>
+              </div>
+              {showDiff && (
+                <div
+                  className="flex flex-wrap items-center gap-1.5 rounded bg-muted/60 px-2 py-1 text-xs"
+                  data-slot="lint-diff-preview"
                 >
-                  Required
-                </span>
-              ) : (
-                <Button
-                  onClick={() => lint.api.dismiss(finding.id)}
-                  size="sm"
-                  variant="ghost"
-                >
-                  Dismiss
-                </Button>
+                  <span className="text-muted-foreground line-through">
+                    {beforeText}
+                  </span>
+                  {afterText.length > 0 && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="text-muted-foreground"
+                      >
+                        →
+                      </span>
+                      <span className="font-medium text-foreground">
+                        {afterText}
+                      </span>
+                    </>
+                  )}
+                </div>
               )}
+              <div className="flex flex-wrap gap-1">
+                {!locked &&
+                  finding.fixes.map((fix, index) => (
+                    <Button
+                      key={`${finding.id}:${fix.label ?? ''}:${fix.text}`}
+                      onClick={() => {
+                        lint.update.fix(finding.id, index);
+                        if (isHoverMode) closeHover();
+                      }}
+                      size="sm"
+                      title={
+                        !isHoverMode && findingIndex === 0 && index === 0
+                          ? 'Apply fix (Alt+Enter)'
+                          : undefined
+                      }
+                      variant={index === 0 ? 'default' : 'secondary'}
+                    >
+                      {fix.label ??
+                        (fix.text.trim() === '' ? 'Remove' : fix.text)}
+                    </Button>
+                  ))}
+                {!locked && finding.fixes.length > 0 && (
+                  <Button
+                    onClick={() => {
+                      if (lint.update.fix(finding.id)) {
+                        if (isHoverMode) closeHover();
+                        lint.update.move(1);
+                      }
+                    }}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Fix and next
+                  </Button>
+                )}
+                {nonDismissableRuleIds?.has(finding.ruleId) ? (
+                  <span
+                    className="inline-flex items-center rounded bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive"
+                    data-slot="lint-required-badge"
+                  >
+                    Required
+                  </span>
+                ) : (
+                  <Button
+                    onClick={() => {
+                      lint.api.dismiss(finding.id);
+                      if (isHoverMode) closeHover();
+                    }}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    Dismiss
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </FloatingPopoverContent>
     </FloatingPopover>
   );
@@ -383,6 +698,10 @@ export const LintKit = [
       },
     },
     shortcuts: {
+      fix: {
+        keys: 'alt+enter',
+        handler: ({ editor }) => applyPrimaryLintFix(editor),
+      },
       next: {
         keys: 'f8',
         handler: ({ editor }) => {

@@ -21,7 +21,8 @@ docs:
 - Applies a fix as its own undo step, and refuses a finding whose text changed or targets a locked or read-only range.
 - Dismisses false positives for the current session without modifying the document.
 - Keeps a server reply only while its block matches the one it sent, marks and properties included.
-- Moves between findings with `F8` and `Shift+F8`, and closes the caret popover with `Escape`.
+- Moves between findings with `F8` and `Shift+F8`, applies the primary fix at the caret with `Alt+Enter`, inspects underlines on pointer hover without moving the caret, and closes the popover with `Escape`.
+- Applies all non-overlapping fixable findings in one undo step via `fixAllLintFindings`.
 
 </PackageInfo>
 
@@ -53,9 +54,10 @@ const editor = createEditor({
 </Steps>
 
 `LintKit` configures `BaseLintPlugin` with two example rules, `fillerWords` and
-`commaSpacing`, underline classes per severity, the `F8` and `Shift+F8` keys and
-`LintPopover`. The same file exports `useLintFindings` and `useLintFindingsAt`
-for your own lint UI.
+`commaSpacing`, underline classes per severity, the `F8`, `Shift+F8`, and
+`Alt+Enter` keys, and `LintPopover`. The same file exports `useLintFindings`,
+`useLintFindingsAt`, `applyPrimaryLintFix`, and `fixAllLintFindings` for your
+own lint UI.
 
 <ComponentSource name="lint" />
 
@@ -234,9 +236,12 @@ export function useLintFindingsAt() {
 ```
 
 `LintPopover` opens while the editor is focused and editable, anchored to the
-primary finding's live range from `api.range(id)`. It lists every overlapping
-finding at the caret with its message, rule id, fix buttons, **Fix and next**
-and **Dismiss**. Pressing `Escape` closes the popover until the caret leaves the
+primary finding's live range from `api.range(id)`. Moving a non-touch pointer
+over an underlined finding also opens `LintPopover` after a short hover delay
+without moving the caret, keeping the popover open as the pointer moves onto
+the card. It lists every overlapping finding with its message, inline diff
+preview for text rewrites and deletions, fix buttons, **Fix and next**, and
+**Dismiss**. Pressing `Escape` closes the popover until the caret leaves the
 finding or you navigate to another finding with `F8`. Its buttons keep focus in
 the editor, so typing continues after the fixed text.
 
@@ -252,6 +257,7 @@ The copied `useVisibleAnchor` hook does this with `useEditableClip`.
 | --- | --- |
 | `F8` | Select the next finding span, wrapping to the first. |
 | `Shift+F8` | Select the previous finding span, wrapping to the last. |
+| `Alt+Enter` | Apply the primary fix for the highest-severity finding at the caret. |
 | `Escape` | Close `LintPopover` while the caret stays on the current finding. |
 
 When findings overlap on different spans, `F8` steps through each distinct span
@@ -454,7 +460,7 @@ npx shadcn@latest add @plate/guardrails
 
 <ComponentPreview
   name="guardrails-demo"
-  caption="Switch compliance presets, inspect the AI draft preview gate before applying, fix evasion-resistant banned claims and test secrets with one click, or add the FINRA disclosure to clear cached claim findings across blocks."
+  caption="Switch guardrail presets, add a custom blocked phrase, or insert the sample AI draft to inspect inline findings and fix them one by one or in one undoable batch."
 />
 
 `platejs/guardrails` normalizes default-ignorable characters, combining marks, `NFKC` compatibility forms, Cyrillic and Greek lookalikes, and bidi override spans back to exact UTF-16 offsets while suppressing fixes that would split multi-character ligatures. In collaborative apps enforcing server-side `onAdmit` policy rules, live `BaseLintPlugin` squiggles flag edits as the user types while refused sync batches surface through the sync client's `keptItems()` review queue.

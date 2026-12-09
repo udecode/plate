@@ -23,6 +23,7 @@ import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-b
 import {
   commaSpacing,
   fillerWords,
+  fixAllLintFindings,
   isProse,
   LintKit,
   useLintFindings,
@@ -101,6 +102,9 @@ function LintBar() {
   const severities = (['error', 'warning', 'info'] as const).filter(
     (severity) => findings.some((finding) => finding.severity === severity)
   );
+  const fixableCount = findings.filter(
+    (finding) => finding.fixes.length > 0
+  ).length;
 
   return (
     <div
@@ -188,23 +192,40 @@ function LintBar() {
           </PopoverContent>
         ) : null}
       </Popover>
-      <Button
-        className="h-7 gap-1.5 px-2 text-muted-foreground"
-        disabled={findings.length === 0}
-        onClick={() => {
-          lint.update.move(1);
-          editor.api.dom.focus();
-        }}
-        onMouseDown={(event) => event.preventDefault()}
-        size="sm"
-        variant="ghost"
-      >
-        <ArrowDownIcon className="size-3.5" />
-        Next issue
-        <kbd className="rounded border bg-muted px-1 font-sans text-[11px] leading-4">
-          F8
-        </kbd>
-      </Button>
+      <div className="flex items-center gap-1">
+        {fixableCount > 1 && (
+          <Button
+            className="h-7 px-2 text-muted-foreground"
+            onClick={() => {
+              setOpen(false);
+              fixAllLintFindings(editor);
+              editor.api.dom.focus();
+            }}
+            onMouseDown={(event) => event.preventDefault()}
+            size="sm"
+            variant="ghost"
+          >
+            Fix all
+          </Button>
+        )}
+        <Button
+          className="h-7 gap-1.5 px-2 text-muted-foreground"
+          disabled={findings.length === 0}
+          onClick={() => {
+            lint.update.move(1);
+            editor.api.dom.focus();
+          }}
+          onMouseDown={(event) => event.preventDefault()}
+          size="sm"
+          variant="ghost"
+        >
+          <ArrowDownIcon className="size-3.5" />
+          Next issue
+          <kbd className="rounded border bg-muted px-1 font-sans text-[11px] leading-4">
+            F8
+          </kbd>
+        </Button>
+      </div>
     </div>
   );
 }

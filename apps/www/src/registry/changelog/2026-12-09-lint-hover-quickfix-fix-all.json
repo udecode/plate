@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-lint-hover-quickfix-fix-all",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-lint-hover-quickfix-fix-all.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add hover inspection, Alt+Enter quick-fix, inline diff previews, and single-undo Fix all to lint and guardrails UI",
+  "targets": [
+    {
+      "name": "lint",
+      "files": ["apps/www/src/registry/components/editor/lint.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "lint-demo",
+      "files": [
+        "apps/www/src/registry/examples/lint-demo.tsx",
+        "apps/www/src/registry/examples/values/lint-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "guardrails",
+      "files": ["apps/www/src/registry/components/editor/guardrails.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-lint-hover-inspection-alt-enter-abd00498",
+      "kind": "behavior",
+      "summary": "Add hover inspection, Alt+Enter quick-fix, inline diff previews, and single-undo Fix all to lint and guardrails UI",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["lint", "lint-demo", "guardrails"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-lint-hover-quickfix-fix-all",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
