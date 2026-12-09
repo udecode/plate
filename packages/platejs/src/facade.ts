@@ -622,6 +622,8 @@ export type {
   EditorLifecycleErrorSink,
   EditorNextOptions,
   HistoryApi,
+  HistorySessionOwner,
+  HistorySessionReplay,
   EditorNodeChangeContext,
   EditorNodeGetOptions,
   EditorNodesReadOptions,

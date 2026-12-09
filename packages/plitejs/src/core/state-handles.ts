@@ -1,9 +1,6 @@
 import type {
-  Editor,
   EditorEffect,
   EditorEffectHistoryKind,
-  EditorEffectHistoryReplayContext,
-  EditorEffectHistoryReplayResult,
   EditorEffectType,
   EditorStateField,
   EditorUpdateAnnotation,
@@ -16,21 +13,11 @@ import type {
 import type { EditorJsonValue } from '../interfaces/json';
 import type { DocumentChange } from './change/document-change';
 
-type EffectSessionHistoryRuntime<TValue = unknown> = Readonly<{
-  replay: (
-    editor: Editor,
-    value: TValue,
-    context: EditorEffectHistoryReplayContext<TValue>
-  ) =>
-    | EditorEffectHistoryReplayResult<TValue>
-    | Promise<EditorEffectHistoryReplayResult<TValue>>;
-}>;
-
 export type EffectTypeRuntime<
   TValue = unknown,
   TEncoded extends EditorJsonValue = EditorJsonValue,
 > = Readonly<{
-  history: EffectSessionHistoryRuntime<TValue> | StateFieldHistoryPolicy;
+  history: EditorEffectHistoryKind;
   invert: (value: TValue) => TValue;
   key: string;
   map: (value: TValue, changes: DocumentChange) => TValue | undefined;

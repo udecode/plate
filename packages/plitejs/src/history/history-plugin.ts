@@ -182,6 +182,15 @@ import {
   shouldMergeCompositionBatch,
   shouldMergeExplicitBatch,
 } from './history-merge-policy';
+import {
+  clearHistorySessionOwners,
+  flushHistorySessionOwners,
+  getAdmittedSessionEffect,
+  hasHistorySessionReplay,
+  registerHistorySessionOwner,
+  resolveHistorySessionReplay,
+  retainAdmittedSessionEffect,
+} from './history-owners';
 import { recordLocalHistoryRecordWriteIds } from './history-record-rebind';
 import {
   checkedCarryProgram,
@@ -270,6 +279,8 @@ export type {
   HistoryRevertOptions,
   HistoryRevertTarget,
   HistoryScopeFilter,
+  HistorySessionOwner,
+  HistorySessionReplay,
 } from '..';
 
 const HEAD_ROOTS = new WeakMap<object, readonly RootKey[]>();
@@ -446,8 +457,7 @@ const readRevertRoots = (
     for (const index of matchedIndices) {
       if (
         entries[index].batch.effects.some(
-          (effect) =>
-            typeof getEffectTypeRuntime(effect.type).history === 'object'
+          (effect) => getEffectTypeRuntime(effect.type).history === 'session'
         )
       ) {
         return 'blocked';
@@ -1465,9 +1475,14 @@ const recordHistoryStep = (
       'History record cannot run inside editor.update or a transaction spec.'
     );
   }
-  if (typeof getEffectTypeRuntime(effect).history !== 'object') {
+  if (getEffectTypeRuntime(effect).history !== 'session') {
     throw new Error(
-      `History records only session effects; "${effect.key}" has no replay owner.`
+      `History records only session effects; "${effect.key}" is not a session effect.`
+    );
+  }
+  if (!hasHistorySessionReplay(editor, effect)) {
+    throw new Error(
+      `History records only registered session effects; "${effect.key}" has no active replay owner.`
     );
   }
 
@@ -2154,7 +2169,7 @@ const createHistoryPlugin = <
     }
 
     const sessionEffects = effects.filter(
-      (effect) => typeof getEffectTypeRuntime(effect.type).history === 'object'
+      (effect) => getEffectTypeRuntime(effect.type).history === 'session'
     );
 
     if (
@@ -2259,7 +2274,7 @@ const createHistoryPlugin = <
       reportFailedHistoryReplay(editor, 'undo', cause);
     }
     const lastEntryHasSessionEffect = lastEntry?.batch.effects.some(
-      (effect) => typeof getEffectTypeRuntime(effect.type).history === 'object'
+      (effect) => getEffectTypeRuntime(effect.type).history === 'session'
     );
     const nativeMerge = canMergeNativeHistory(
       prepared.group?.native,
@@ -2599,13 +2614,16 @@ const createHistoryPlugin = <
         entry: NonNullable<ReturnType<typeof peekHistoryEntry>>,
         sessionEffect: EditorEffect
       ): HistoryResult => {
-        const sessionHistory = getEffectTypeRuntime(sessionEffect.type).history;
-
-        if (typeof sessionHistory !== 'object') {
+        if (getEffectTypeRuntime(sessionEffect.type).history !== 'session') {
           throw new Error(
-            `Session history effect "${sessionEffect.type.key}" has no replay owner.`
+            `Session history effect "${sessionEffect.type.key}" is not a session effect.`
           );
         }
+
+        const replayOwner = resolveHistorySessionReplay(
+          editor,
+          sessionEffect.type
+        );
 
         const owner = getEditorRuntimeOwner(editor);
         const { activation } = runtime;
@@ -2614,6 +2632,9 @@ const createHistoryPlugin = <
         const request = nextHistoryReplayRequest;
         nextHistoryReplayRequest += 1;
         const root = getEditorUpdateRoot(editor);
+        const releaseAdmitted = replayOwner
+          ? retainAdmittedSessionEffect(editor, sessionEffect.type)
+          : () => {};
         // The store's claim says whether this replay still settles, so a
         // configure that keeps the store keeps it settleable, and the check
         // creates no store after deactivation.
@@ -2650,6 +2671,7 @@ const createHistoryPlugin = <
           );
         };
         const fail = (cause: unknown): HistorySettlement => {
+          releaseAdmitted();
           if (holdsClaim()) {
             try {
               settleBlocked();
@@ -2674,12 +2696,18 @@ const createHistoryPlugin = <
             tx.annotations.set(historyReplayClaim, request);
           });
         } catch (error) {
-          if (!holdsClaim()) throw error;
+          if (!holdsClaim()) {
+            releaseAdmitted();
+            throw error;
+          }
           return fail(error);
         } finally {
           runtime.pendingReplayClaims.delete(request);
         }
-        if (!holdsClaim()) return claimBlocked ?? FAILED_HISTORY_RESULT;
+        if (!holdsClaim()) {
+          releaseAdmitted();
+          return claimBlocked ?? FAILED_HISTORY_RESULT;
+        }
 
         const settle = (
           ownerResult: EditorEffectHistoryReplayResult
@@ -2705,12 +2733,16 @@ const createHistoryPlugin = <
             );
             if (ownerResult.status === 'skipped') {
               if (companionChange.empty) {
+                const editedDuringClaim =
+                  captureHistoryState(editor)?.pendingReplay?.edited === true;
                 settleSkipped();
                 if (holdsClaim()) {
                   settleBlocked();
                   return FAILED_HISTORY_RESULT;
                 }
-                return replayHead(direction);
+                return editedDuringClaim
+                  ? EMPTY_HISTORY_RESULT
+                  : replayHead(direction, false);
               }
               getEditorRuntime(owner).update(
                 (tx) => {
@@ -2777,17 +2809,28 @@ const createHistoryPlugin = <
           } catch (error) {
             runtime.preparedReplays.delete(request);
             return fail(error);
+          } finally {
+            releaseAdmitted();
           }
         };
+
+        if (!replayOwner) {
+          return settle({
+            reason: 'history-owner-unregistered',
+            status: 'skipped',
+          });
+        }
 
         const write =
           direction === 'undo' ? firstWriteOf(entry.identity) : undefined;
         let ownerResult;
         try {
-          ownerResult = sessionHistory.replay(
-            editor,
+          ownerResult = replayOwner(
             sessionEffect.value,
-            Object.freeze({ firstWrite: write?.parsed ?? null })
+            Object.freeze({
+              editor,
+              firstWrite: write?.parsed ?? null,
+            })
           );
         } catch (error) {
           return fail(error);
@@ -2806,14 +2849,20 @@ const createHistoryPlugin = <
           ownerResult
         ).then(
           (result) => {
-            if (withdrawn) return FAILED_HISTORY_RESULT;
+            if (withdrawn) {
+              releaseAdmitted();
+              return FAILED_HISTORY_RESULT;
+            }
             if (write) write.settleUndo = null;
             const settled = settle(result);
             if (settled.status === 'pending') return settled.settled;
             return settled.status === 'busy' ? FAILED_HISTORY_RESULT : settled;
           },
           (error: unknown) => {
-            if (withdrawn) return FAILED_HISTORY_RESULT;
+            if (withdrawn) {
+              releaseAdmitted();
+              return FAILED_HISTORY_RESULT;
+            }
             if (write) write.settleUndo = null;
             return fail(error);
           }
@@ -2826,6 +2875,7 @@ const createHistoryPlugin = <
                   new Promise<HistorySettlement>((resolve) => {
                     write.settleUndo = (settlement) => {
                       withdrawn = true;
+                      releaseAdmitted();
                       resolve(settlement);
                     };
                   }),
@@ -2835,7 +2885,10 @@ const createHistoryPlugin = <
           status: 'pending',
         });
       };
-      const replayHead = (direction: HistoryAction): HistoryResult => {
+      const replayHead = (
+        direction: HistoryAction,
+        shouldFlush = true
+      ): HistoryResult => {
         const owner = getEditorRuntimeOwner(editor);
 
         if (editor !== owner && editor.read.view.isReadOnly()) {
@@ -2852,6 +2905,10 @@ const createHistoryPlugin = <
           );
         }
         if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        if (shouldFlush) {
+          flushHistorySessionOwners(editor);
+          if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        }
 
         let entry: ReturnType<typeof peekHistoryEntry>;
         const drops = crossingDropCount(editor);
@@ -2917,7 +2974,11 @@ const createHistoryPlugin = <
             });
           }
 
-          return replaySelective(direction, { onMissingParent: 'block' });
+          return replaySelective(
+            direction,
+            { onMissingParent: 'block' },
+            false
+          );
         }
 
         if (lensSession) {
@@ -2951,17 +3012,19 @@ const createHistoryPlugin = <
         }
 
         const sessionEffect = entry.batch.effects.find(
-          (effect) =>
-            typeof getEffectTypeRuntime(effect.type).history === 'object'
+          (effect) => getEffectTypeRuntime(effect.type).history === 'session'
         );
 
         return sessionEffect
           ? replaySession(direction, entry, sessionEffect)
           : applyReplay(direction);
       };
-      const replay = (direction: HistoryAction): HistoryResult => {
+      const replay = (
+        direction: HistoryAction,
+        shouldFlush = true
+      ): HistoryResult => {
         try {
-          return replayHead(direction);
+          return replayHead(direction, shouldFlush);
         } finally {
           for (const cause of takeDroppedHistoryCauses(editor)) {
             reportFailedHistoryReplay(editor, direction, cause);
@@ -2978,8 +3041,7 @@ const createHistoryPlugin = <
         const owner = getEditorRuntimeOwner(editor);
         const targetEntry = entries[targetIndex];
         const hasSessionEffect = targetEntry.batch.effects.some(
-          (effect) =>
-            typeof getEffectTypeRuntime(effect.type).history === 'object'
+          (effect) => getEffectTypeRuntime(effect.type).history === 'session'
         );
 
         const preservedRefusal = historyRefusalOf(targetEntry.batch);
@@ -2999,7 +3061,7 @@ const createHistoryPlugin = <
               !orphanedVerdict &&
               (onMissingParent === undefined || onMissingParent === 'block'))
           ) {
-            return replay(direction);
+            return replay(direction, false);
           }
         } else if (hasSessionEffect) {
           return Object.freeze({
@@ -3234,7 +3296,8 @@ const createHistoryPlugin = <
 
       const replaySelective = (
         direction: HistoryAction,
-        replayOptions: HistoryReplayOptions
+        replayOptions: HistoryReplayOptions,
+        shouldFlush = true
       ): HistoryResult => {
         const owner = getEditorRuntimeOwner(editor);
 
@@ -3250,6 +3313,10 @@ const createHistoryPlugin = <
           );
         }
         if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        if (shouldFlush) {
+          flushHistorySessionOwners(editor);
+          if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        }
         if (direction === 'redo' && isRedoFrozen(editor)) {
           return resolveFrozenRedo(editor)
             ? BUSY_HISTORY_RESULT
@@ -3293,6 +3360,8 @@ const createHistoryPlugin = <
           );
         }
         if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
+        flushHistorySessionOwners(editor);
+        if (readPendingHistoryReplay(editor)) return BUSY_HISTORY_RESULT;
 
         const { entries } = resolveHistoryStackEntries(editor, 'undos');
         const matchedIndices: number[] = [];
@@ -3309,7 +3378,7 @@ const createHistoryPlugin = <
           if (
             entries[index].batch.effects.some(
               (effect) =>
-                typeof getEffectTypeRuntime(effect.type).history === 'object'
+                getEffectTypeRuntime(effect.type).history === 'session'
             )
           ) {
             return Object.freeze({
@@ -3612,6 +3681,8 @@ const createHistoryPlugin = <
           replayOptions?.onMissingParent !== undefined
             ? replaySelective('redo', replayOptions ?? {})
             : replay('redo'),
+        register: (effect, owner) =>
+          registerHistorySessionOwner(editor, effect, owner),
         revert: (target, revertOptions) => revertEntries(target, revertOptions),
         undo: (replayOptions) =>
           hasScopeFilter(replayOptions) ||
@@ -3801,6 +3872,7 @@ const createHistoryPlugin = <
       runtime.lastAutomaticGroupTime = undefined;
       context.onCleanup(
         registerEditorHistoryRuntime(editor, {
+          admittedSessionEffect: (key) => getAdmittedSessionEffect(editor, key),
           changesTopStep: (before, commit, effects) =>
             commitChangesHistoryTopStep(editor, before, commit, effects),
           entryOf: (commit) => COMMIT_ENTRIES.get(commit) ?? null,
@@ -3914,6 +3986,7 @@ const createHistoryPlugin = <
         }
 
         clearHistoryState(editor);
+        clearHistorySessionOwners(editor);
         runtime.lastAutomaticGroupTime = undefined;
         runtime.activation = undefined;
       });

@@ -1,10 +1,7 @@
 import type {
-  Editor,
   EditorCoreStateView,
   EditorEffect,
   EditorEffectHistoryKind,
-  EditorEffectHistoryReplayContext,
-  EditorEffectHistoryReplayResult,
   EditorEffectType,
   EditorUpdateAnnotation,
   EditorValuePersistence,
@@ -31,29 +28,19 @@ type DefineEffectBaseOptions<
   persist?: EditorValuePersistence<TValue, TEncoded>;
 }>;
 
-type DefineEffectSessionHistory<TValue> = Readonly<{
-  replay: (
-    editor: Editor,
-    value: TValue,
-    context: EditorEffectHistoryReplayContext<TValue>
-  ) =>
-    | EditorEffectHistoryReplayResult<TValue>
-    | Promise<EditorEffectHistoryReplayResult<TValue>>;
-}>;
-
 type DefineLocalEffectOptions<
   TValue,
   TEncoded extends EditorJsonValue,
 > = DefineEffectBaseOptions<TValue, TEncoded> &
   Readonly<{
-    history?: DefineEffectSessionHistory<TValue> | StateFieldHistoryPolicy;
+    history?: EditorEffectHistoryKind;
   }>;
 
 type DefineSessionEffectOptions<
   TValue,
   TEncoded extends EditorJsonValue,
 > = DefineLocalEffectOptions<TValue, TEncoded> &
-  Readonly<{ history: DefineEffectSessionHistory<TValue> }>;
+  Readonly<{ history: 'session' }>;
 
 type DefineStandardLocalEffectOptions<
   TValue,
@@ -66,7 +53,7 @@ export type DefineEffectOptions<
   TEncoded extends EditorJsonValue = EditorJsonValue,
 > = DefineLocalEffectOptions<TValue, TEncoded>;
 
-/** Define a session effect, which History replays through its owner. */
+/** Define a session effect, which History replays through an editor-registered owner. */
 export function defineEffect<
   TValue = null,
   TEncoded extends EditorJsonValue = EditorJsonValue,
@@ -86,16 +73,9 @@ export function defineEffect<
 >(options: DefineEffectOptions<TValue, TEncoded>): EditorEffectType<TValue> {
   const { key } = options;
   const history = options.history ?? 'push';
-  const sessionHistory =
-    typeof history === 'object' &&
-    history !== null &&
-    !Array.isArray(history) &&
-    Object.keys(history).length === 1 &&
-    Object.hasOwn(history, 'replay') &&
-    typeof history.replay === 'function';
 
   if (!key) throw new Error('Editor effect key cannot be empty.');
-  if (history !== 'push' && history !== 'skip' && !sessionHistory) {
+  if (history !== 'push' && history !== 'skip' && history !== 'session') {
     throw new Error(`Editor effect "${key}" has an invalid history policy.`);
   }
   const rawCollab = (options as Readonly<{ collab?: unknown }>).collab;
@@ -121,9 +101,7 @@ export function defineEffect<
   registerEffectTypeRuntime<TValue, TEncoded>(
     handle,
     Object.freeze({
-      history: sessionHistory
-        ? Object.freeze({ replay: history.replay })
-        : history,
+      history,
       invert: options.invert ?? ((value) => value),
       key,
       map: options.map ?? ((value) => value),

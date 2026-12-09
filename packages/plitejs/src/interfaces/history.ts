@@ -1,4 +1,4 @@
-import type { EditorEffectType } from './editor';
+import type { Editor, EditorEffectType } from './editor';
 
 export type StateFieldHistoryPolicy = 'push' | 'skip';
 
@@ -17,9 +17,30 @@ export type EditorEffectHistoryReplayResult<TValue = unknown> =
 
 /** What History hands a session effect's replay beside the step's value. */
 export type EditorEffectHistoryReplayContext<TValue = unknown> = Readonly<{
+  /** The editor or view replaying this step. */
+  editor: Editor;
   /** The step's first write, until an undo of the step applies. */
   firstWrite: Promise<EditorEffectHistoryReplayResult<TValue>> | null;
 }>;
+
+/** Callback replaying one live-session history effect value. */
+export type HistorySessionReplay<TValue = unknown> = (
+  value: TValue,
+  context: EditorEffectHistoryReplayContext<TValue>
+) =>
+  | EditorEffectHistoryReplayResult<TValue>
+  | Promise<EditorEffectHistoryReplayResult<TValue>>;
+
+/** Live owner registered for one session history effect on an editor. */
+export type HistorySessionOwner<TValue = unknown> =
+  | Readonly<{
+      flush?: () => void;
+      replay: HistorySessionReplay<TValue>;
+    }>
+  | Readonly<{
+      flush: () => void;
+      replay?: never;
+    }>;
 
 /** Policy when a selective or peer undo targets an element whose parent was deleted. */
 export type HistoryMissingParentPolicy = 'block' | 'skip';
@@ -109,15 +130,23 @@ export type HistoryRecordResult =
 
 export type HistoryApi = {
   /**
-   * Record one session step, whose effect History replays through its owner,
-   * in its own update. Throws inside an update, for an effect without a
-   * replay owner, and for a first write that is not a promise.
+   * Record one session step, whose effect History replays through its registered
+   * owner, in its own update. Throws inside an update, for an effect without an
+   * active replay owner on this editor, and for a first write that is not a promise.
    */
   record: <TValue>(
     effect: EditorEffectType<TValue, 'session'>,
     value: NoInfer<TValue>,
     options?: HistoryRecordOptions<NoInfer<TValue>>
   ) => HistoryRecordResult;
+  /**
+   * Register a live replay and/or pre-replay flush owner for a session history
+   * effect on this editor or lens scope. Returns an idempotent disposer.
+   */
+  register: <TValue>(
+    effect: EditorEffectType<TValue, 'session'>,
+    owner: HistorySessionOwner<NoInfer<TValue>>
+  ) => () => void;
   /** Replay the current redo batch (or newest matching scoped batch) as one complete editor update. */
   redo: (options?: HistoryReplayOptions) => HistoryResult;
   /** Surgically revert all matching entries in one atomic commit without unwinding unrelated work. */

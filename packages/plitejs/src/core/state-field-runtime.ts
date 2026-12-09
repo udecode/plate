@@ -669,11 +669,21 @@ const emitEditorEffectInternal = <TValue>(
   }
 
   if (!installed) {
-    throw new Error(
-      `Editor effect "${type.key}" is not installed. Add it to an plugin's effects.`
-    );
-  }
-  if (installed.type !== type) {
+    const admitted = peekOwnerStore(
+      editor
+    )?.historyRuntime?.admittedSessionEffect(type.key);
+
+    if (!admitted) {
+      throw new Error(
+        `Editor effect "${type.key}" is not installed. Add it to an plugin's effects.`
+      );
+    }
+    if (admitted !== type) {
+      throw new Error(
+        `Editor effect "${type.key}" does not match the registered session effect descriptor.`
+      );
+    }
+  } else if (installed.type !== type) {
     throw new Error(
       `Editor effect "${type.key}" does not match the installed descriptor from "${installed.pluginName}".`
     );

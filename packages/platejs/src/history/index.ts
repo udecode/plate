@@ -8,6 +8,8 @@ export {
   type HistoryRevertOptions,
   type HistoryRevertTarget,
   type HistoryScopeFilter,
+  type HistorySessionOwner,
+  type HistorySessionReplay,
   type HistoryStateApi,
   type HistoryTxApi,
 } from 'plitejs/history';

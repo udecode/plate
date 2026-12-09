@@ -3,8 +3,6 @@ import {
   definePlugin,
   type DocxTableRow,
   type Editor,
-  type EditorEffectHistoryReplayContext,
-  type EditorEffectHistoryReplayResult,
   property,
 } from '../../../core';
 import { buildDatabaseExportTable } from './databaseCalc';
@@ -77,24 +75,12 @@ export type DatabaseWriteStep = {
   databaseId: string;
   target: 'after' | 'before';
   writeId: string;
-  skipped?: string;
   unanswered?: boolean;
 };
 
 /** Editor history effect that replays database row and cell writes on undo and redo. */
 export const databaseWriteEffect = defineEffect<DatabaseWriteStep>({
-  history: {
-    replay: async (
-      editor,
-      step,
-      context
-    ): Promise<EditorEffectHistoryReplayResult<DatabaseWriteStep>> => ({
-      status: 'applied',
-      value: await editor
-        .plugin(BaseDatabasePlugin)
-        .api.replayWrite(step, context),
-    }),
-  },
+  history: 'session',
   invert: (step) => ({
     ...step,
     target: step.target === 'after' ? 'before' : 'after',
@@ -136,12 +122,6 @@ export type DatabaseData =
  * AI autofill / export snapshot injection points.
  */
 export const BaseDatabasePlugin = definePlugin('database', {
-  api: ({ store }) => ({
-    replayWrite: (
-      step: DatabaseWriteStep,
-      context: EditorEffectHistoryReplayContext<DatabaseWriteStep>
-    ): Promise<DatabaseWriteStep> => store.get('replayWrite')(step, context),
-  }),
   effectTypes: [databaseWriteEffect],
   formats: ({ defineFormats, schema: { type } }) =>
     defineFormats({
@@ -251,19 +231,10 @@ export const BaseDatabasePlugin = definePlugin('database', {
     aiAutofill: DatabaseAutofillAdapter | null;
     exportBaseUrl: string | null;
     exportSnapshots: Readonly<Record<string, DatabaseSnapshot>> | null;
-    replayWrite: (
-      step: DatabaseWriteStep,
-      context: EditorEffectHistoryReplayContext<DatabaseWriteStep>
-    ) => Promise<DatabaseWriteStep>;
   } => ({
     aiAutofill: null,
     exportBaseUrl: null,
     exportSnapshots: null,
-    replayWrite: (step) =>
-      Promise.resolve({
-        ...step,
-        skipped: step.skipped ?? 'Database changes cannot be undone here.',
-      }),
   }),
   schema: {
     element: {

@@ -486,6 +486,8 @@ export type {
   HistoryRevertOptions,
   HistoryRevertTarget,
   HistoryScopeFilter,
+  HistorySessionOwner,
+  HistorySessionReplay,
   HistorySettlement,
   EditorNodeUnsetOptions,
   EditorRootEntry,

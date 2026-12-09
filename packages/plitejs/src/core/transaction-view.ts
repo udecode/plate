@@ -1994,7 +1994,7 @@ export const getUpdateView = <
         type: EditorEffectType<TValue, StateFieldHistoryPolicy>,
         value: TValue
       ) => {
-        if (typeof getEffectTypeRuntime(type).history === 'object') {
+        if (getEffectTypeRuntime(type).history === 'session') {
           throw new Error(
             `Session effect "${type.key}" records through editor.api.history.record, not in an update.`
           );

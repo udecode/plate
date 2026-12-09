@@ -67,6 +67,8 @@ import type {
   HistoryRevertOptions,
   HistoryRevertTarget,
   HistoryScopeFilter,
+  HistorySessionOwner,
+  HistorySessionReplay,
   HistorySettlement,
   StateFieldHistoryPolicy,
 } from './history';
@@ -550,6 +552,8 @@ export type {
   HistoryRevertOptions,
   HistoryRevertTarget,
   HistoryScopeFilter,
+  HistorySessionOwner,
+  HistorySessionReplay,
   HistorySettlement,
   StateFieldHistoryPolicy,
 };

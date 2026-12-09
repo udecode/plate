@@ -1497,8 +1497,7 @@ export const normalizeRestoredHistory = <V extends Value>(
   const persistent = (batches: ReadonlyArray<Batch<V>>) =>
     batches.filter((batch) =>
       batch.effects.every(
-        (effect) =>
-          typeof getEffectTypeRuntime(effect.type).history !== 'object'
+        (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
       )
     );
 
@@ -1597,8 +1596,7 @@ export const encodeHistoryValue = <V extends Value>(
   const persistent = (batches: ReadonlyArray<Batch<V>>) =>
     batches.filter((batch) =>
       batch.effects.every(
-        (effect) =>
-          typeof getEffectTypeRuntime(effect.type).history !== 'object'
+        (effect) => getEffectTypeRuntime(effect.type).history !== 'session'
       )
     );
 

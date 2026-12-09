@@ -62,7 +62,7 @@ export type DatabaseHistory = {
   replayWrite: (
     original: DatabaseWriteStep,
     context: EditorEffectHistoryReplayContext<DatabaseWriteStep>
-  ) => Promise<DatabaseWriteStep>;
+  ) => Promise<EditorEffectHistoryReplayResult<DatabaseWriteStep>>;
   subscribe: (listener: () => void) => () => void;
 };
 
@@ -100,7 +100,11 @@ export function createDatabaseHistory({
     });
   };
 
-  const skip = (step: DatabaseWriteStep, cause: string, known: Set<string>) => {
+  const skip = (
+    step: DatabaseWriteStep,
+    cause: string,
+    known: Set<string>
+  ): EditorEffectHistoryReplayResult<DatabaseWriteStep> => {
     const reason = cause.trim() ? cause : 'Could not save the database.';
     const current = writes.get(step.writeId);
 
@@ -137,7 +141,7 @@ export function createDatabaseHistory({
     const action = step.target === 'before' ? 'undone' : 'redone';
     notify(`Skipped a change that can no longer be ${action}: ${reason}`);
 
-    return { ...step, skipped: reason };
+    return { reason, status: 'skipped' };
   };
 
   const rememberWrite = (step: DatabaseWriteStep) => {
@@ -213,12 +217,12 @@ export function createDatabaseHistory({
     replayWrite: async (
       original: DatabaseWriteStep,
       context: EditorEffectHistoryReplayContext<DatabaseWriteStep>
-    ): Promise<DatabaseWriteStep> => {
+    ): Promise<EditorEffectHistoryReplayResult<DatabaseWriteStep>> => {
       const known = new Set(writes.keys());
       const skipReplay = (step: DatabaseWriteStep, cause: string) =>
         skip(step, cause, known);
       const { firstWrite } = context;
-      const skipped = original.skipped ?? writes.get(original.writeId)?.skipped;
+      const skipped = writes.get(original.writeId)?.skipped;
       let saveSettled = original.before !== null || !firstWrite;
       void firstWrite?.then(
         () => {
@@ -233,7 +237,7 @@ export function createDatabaseHistory({
       let givenUp = false;
       let counted = false;
       const deadline = Date.now() + timeoutMs;
-      let giveUp: () => void;
+      let giveUp: () => EditorEffectHistoryReplayResult<DatabaseWriteStep>;
       let sent = false;
 
       replaying.add(original.writeId);
@@ -243,11 +247,15 @@ export function createDatabaseHistory({
 
         changePending(original.databaseId, 1);
         counted = true;
-        const timeout = new Promise<DatabaseWriteStep>((resolve) => {
+        let timeoutResult: EditorEffectHistoryReplayResult<DatabaseWriteStep> | null =
+          null;
+        const timeout = new Promise<
+          EditorEffectHistoryReplayResult<DatabaseWriteStep>
+        >((resolve) => {
           giveUp = () => {
-            if (givenUp) return;
+            if (givenUp && timeoutResult) return timeoutResult;
             givenUp = true;
-            step = skipReplay(
+            timeoutResult = skipReplay(
               step,
               sent
                 ? 'the request did not answer'
@@ -255,108 +263,139 @@ export function createDatabaseHistory({
                   ? 'an earlier change is still saving'
                   : 'the save did not answer'
             );
-            resolve(step);
+            resolve(timeoutResult);
+
+            return timeoutResult;
           };
           timer = setTimeout(giveUp, timeoutMs);
         });
-        const replay = queue(original.databaseId, async () => {
-          if (givenUp || Date.now() >= deadline) {
-            giveUp();
-
-            return null;
-          }
-
-          if (step.before === null) {
-            if (!firstWrite) {
-              step = skipReplay(step, 'the change was not saved');
-
-              return null;
+        const replay = queue(
+          original.databaseId,
+          async (): Promise<
+            | {
+                kind: 'applied';
+                request: DatabaseReplayRequest;
+                step: DatabaseWriteStep;
+              }
+            | {
+                kind: 'result';
+                result: EditorEffectHistoryReplayResult<DatabaseWriteStep>;
+              }
+          > => {
+            if (givenUp || Date.now() >= deadline) {
+              return { kind: 'result', result: giveUp() };
             }
-            let settled: EditorEffectHistoryReplayResult<DatabaseWriteStep>;
+
+            if (step.before === null) {
+              if (!firstWrite) {
+                return {
+                  kind: 'result',
+                  result: skipReplay(step, 'the change was not saved'),
+                };
+              }
+              let settled: EditorEffectHistoryReplayResult<DatabaseWriteStep>;
+              try {
+                settled = await firstWrite;
+              } catch {
+                return {
+                  kind: 'result',
+                  result: givenUp
+                    ? giveUp()
+                    : skipReplay(step, 'the change was not saved'),
+                };
+              }
+              if (settled.status !== 'applied') {
+                return {
+                  kind: 'result',
+                  result: {
+                    reason:
+                      settled.status === 'blocked'
+                        ? settled.reason
+                        : (settled.reason ?? 'skipped'),
+                    status: 'skipped',
+                  },
+                };
+              }
+              if (settled.value.unanswered || settled.value.before === null) {
+                return {
+                  kind: 'result',
+                  result: givenUp
+                    ? giveUp()
+                    : skipReplay(step, 'the change was not saved'),
+                };
+              }
+              step = { ...step, before: settled.value.before };
+            }
+            if (givenUp || Date.now() >= deadline) {
+              return { kind: 'result', result: giveUp() };
+            }
+            const marked = writes.get(step.writeId)?.skipped;
+            if (marked !== undefined) {
+              return { kind: 'result', result: skipReplay(step, marked) };
+            }
+            if (!isOnline()) {
+              return { kind: 'result', result: skipReplay(step, 'offline') };
+            }
+
+            const undo = step.target === 'before';
+            const before = step.before ?? [];
+            const rows = undo ? before : step.after;
+            const expect = undo ? step.after : before;
+            const request: DatabaseReplayRequest = {
+              databaseId: step.databaseId,
+              ...(rows.length ? { rows } : {}),
+              ...(expect.length ? { expect } : {}),
+              ...(step.added.length
+                ? {
+                    replayTag: `${DATABASE_REPLAY_TAG_PREFIX}${step.writeId}`,
+                    ...(undo ? { trash: step.added } : { restore: step.added }),
+                  }
+                : {}),
+            };
+
+            sent = true;
+            const controller = new AbortController();
+            const abortTimer = setTimeout(() => controller.abort(), abortMs);
             try {
-              settled = await firstWrite;
-            } catch {
-              if (!givenUp) step = skipReplay(step, 'the change was not saved');
+              await send(request, controller.signal);
+            } catch (error) {
+              if (!givenUp) {
+                const classified = classifyError(error);
+                const detail =
+                  'reason' in classified
+                    ? classified.reason?.trim()
+                    : undefined;
+                const reason =
+                  classified.kind === 'not_found'
+                    ? detail || 'the row or database is no longer available'
+                    : classified.kind === 'conflict'
+                      ? detail || 'someone else changed it'
+                      : detail || 'Could not save the database.';
 
-              return null;
+                return { kind: 'result', result: skipReplay(step, reason) };
+              }
+
+              return { kind: 'result', result: giveUp() };
+            } finally {
+              clearTimeout(abortTimer);
             }
-            if (settled.status !== 'applied') return null;
-            if (settled.value.unanswered || settled.value.before === null) {
-              if (!givenUp) step = skipReplay(step, 'the change was not saved');
 
-              return null;
-            }
-            step = { ...step, before: settled.value.before };
+            return { kind: 'applied', request, step };
           }
-          if (givenUp || Date.now() >= deadline) {
-            giveUp();
-
-            return null;
-          }
-          const marked = writes.get(step.writeId)?.skipped;
-          if (marked !== undefined) {
-            step = skipReplay(step, marked);
-
-            return null;
-          }
-          if (!isOnline()) {
-            step = skipReplay(step, 'offline');
-
-            return null;
-          }
-
-          const undo = step.target === 'before';
-          const before = step.before ?? [];
-          const rows = undo ? before : step.after;
-          const expect = undo ? step.after : before;
-          const request: DatabaseReplayRequest = {
-            databaseId: step.databaseId,
-            ...(rows.length ? { rows } : {}),
-            ...(expect.length ? { expect } : {}),
-            ...(step.added.length
-              ? {
-                  replayTag: `${DATABASE_REPLAY_TAG_PREFIX}${step.writeId}`,
-                  ...(undo ? { trash: step.added } : { restore: step.added }),
-                }
-              : {}),
-          };
-
-          sent = true;
-          const controller = new AbortController();
-          const abortTimer = setTimeout(() => controller.abort(), abortMs);
-          try {
-            await send(request, controller.signal);
-          } catch (error) {
+        ).then(
+          (outcome): EditorEffectHistoryReplayResult<DatabaseWriteStep> => {
+            if (outcome.kind === 'result') return outcome.result;
             if (!givenUp) {
-              const classified = classifyError(error);
-              const detail =
-                'reason' in classified ? classified.reason?.trim() : undefined;
-              const reason =
-                classified.kind === 'not_found'
-                  ? detail || 'the row or database is no longer available'
-                  : classified.kind === 'conflict'
-                    ? detail || 'someone else changed it'
-                    : detail || 'Could not save the database.';
-              step = skipReplay(step, reason);
+              try {
+                apply(outcome.request);
+              } catch {
+                // Ignore optimistic cache apply errors after replay succeeds.
+              }
             }
 
-            return null;
-          } finally {
-            clearTimeout(abortTimer);
+            return { status: 'applied', value: outcome.step };
           }
-
-          return request;
-        }).then((request) => {
-          if (!givenUp && request) {
-            try {
-              apply(request);
-            } catch {
-              // Ignore optimistic cache apply errors after replay succeeds.
-            }
-          }
-
-          return step;
-        });
+        );
 
         return await Promise.race([replay, timeout]);
       } finally {

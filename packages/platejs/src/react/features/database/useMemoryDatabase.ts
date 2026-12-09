@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
+import { HistoryPlugin } from '../../../core';
 import { isEditorLensView } from '../../../facade';
 import {
   createDatabaseHistory,
@@ -8,10 +9,10 @@ import {
   type DatabaseEdit,
   type DatabaseHistory,
   type DatabaseSummary,
+  databaseWriteEffect,
   type MemoryDatabaseStore,
 } from '../../../features/database';
 import { getEditorRuntimeOwner, useEditor } from '../../core';
-import { DatabasePlugin } from './DatabasePlugin';
 
 const histories = new WeakMap<
   object,
@@ -82,11 +83,13 @@ export function useMemoryDatabase(
   );
 
   useEffect(() => {
-    if (!editor.plugin(DatabasePlugin).installed) return;
+    const historyPlugin = editor.plugin(HistoryPlugin);
 
-    editor
-      .plugin(DatabasePlugin)
-      .store.set({ replayWrite: history.replayWrite });
+    if (!historyPlugin.installed) return undefined;
+
+    return historyPlugin.api.register(databaseWriteEffect, {
+      replay: history.replayWrite,
+    });
   }, [editor, history]);
 
   const edit = useMemo<DatabaseEdit>(

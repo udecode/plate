@@ -223,6 +223,7 @@ export type EditorHistoryUndoStepSummary = Readonly<{
 }>;
 
 export type EditorHistoryRuntime = Readonly<{
+  admittedSessionEffect: (key: string) => EditorEffectType | undefined;
   changesTopStep: (
     before: EditorDocumentValue,
     commit: EditorCommit,

@@ -19,6 +19,7 @@ import {
   type Editor,
   type EditorCommit,
   type EditorDocumentValue,
+  type EditorEffectHistoryReplayContext,
   type EditorEffectHistoryReplayResult,
   type EditorJsonValue,
   type EditorUpdateTransaction,
@@ -250,32 +251,9 @@ const SKIPPABLE_HISTORY_REJECTION_CODES = new Set([
   'thread-missing',
 ]);
 
-const COMMENT_CREATION_HISTORY_REPLAYERS = new WeakMap<
-  object,
-  (
-    editor: RuntimeAnyEditor,
-    transition: CommentCreationHistoryTransition
-  ) => Promise<
-    EditorEffectHistoryReplayResult<CommentCreationHistoryTransition>
-  >
->();
-
 const commentCreationHistoryEffect =
   defineEffect<CommentCreationHistoryTransition>({
-    history: {
-      replay: (editor, transition) => {
-        const replay = COMMENT_CREATION_HISTORY_REPLAYERS.get(
-          getInternalEditorRuntimeOwner(editor)
-        );
-
-        return replay
-          ? replay(editor, transition)
-          : {
-              reason: 'comments-owner-unavailable',
-              status: 'blocked',
-            };
-      },
-    },
+    history: 'session',
     invert: ({ previous, value, ...transition }) => ({
       ...transition,
       previous: value,
@@ -293,6 +271,23 @@ const commentCreationHistoryEffect =
         attachment,
       });
     },
+  });
+
+type CommentResolutionHistoryTransition = Readonly<{
+  previous: CommentResolution;
+  threadId: string;
+  value: CommentResolution;
+}>;
+
+const commentResolutionHistoryEffect =
+  defineEffect<CommentResolutionHistoryTransition>({
+    history: 'session',
+    invert: ({ previous, threadId, value }) => ({
+      previous: value,
+      threadId,
+      value: previous,
+    }),
+    key: 'comments.resolution',
   });
 
 export type PendingComment = Readonly<{ excerpt: string; id: string }>;
@@ -715,12 +710,12 @@ type InFlightMutation = {
  * `CommentAnchor` records, and save `api.anchors()` alongside the document,
  * or opt into `storage: 'crdt'` to store and sync threads, messages, resolve
  * state, and quote-verified anchors natively in document CRDT records.
- * Successful local thread creation joins session undo after durable commit,
- * except when `history: 'skip'`, through a read-only view, or on a
- * `propose-only` view.
+ * Successful local thread creation, resolve, and reopen transitions join
+ * session undo after durable commit, except when `history: 'skip'`, through a
+ * read-only view, or on a `propose-only` view.
  */
 export const BaseCommentsPlugin = definePlugin('comments', {
-  effectTypes: [commentCreationHistoryEffect],
+  effectTypes: [commentCreationHistoryEffect, commentResolutionHistoryEffect],
   initialState,
   initialViewState: (): CommentsPluginViewState => ({
     activeIds: EMPTY_IDS,
@@ -2801,6 +2796,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     lastNotifiedSnapshot = snapshot;
     savedAnchorTokens = anchorsToSave();
     ensureCommitSubscription();
+    registerHistoryOwners();
     syncSource();
     refreshViews()();
   };
@@ -3422,11 +3418,21 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     });
   };
 
+  type CrdtHistoryRecordSpec =
+    | Readonly<{
+        kind: 'creation';
+        step: CommentCreationHistoryTransition;
+      }>
+    | Readonly<{
+        kind: 'resolution';
+        step: CommentResolutionHistoryTransition;
+      }>;
+
   type CrdtWriteRequest = Readonly<{
     commandEditor: RuntimeAnyEditor;
     createHistoryStep?: (
       canonical: CommentThread
-    ) => CommentCreationHistoryTransition | null;
+    ) => CrdtHistoryRecordSpec | null;
     operation: CommentOperation;
   }>;
 
@@ -3781,7 +3787,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       }
     };
 
-    const historyStep =
+    const historyRecord =
       canonical && crdtWrite.createHistoryStep
         ? crdtWrite.createHistoryStep(canonical)
         : null;
@@ -3793,17 +3799,26 @@ export const BaseCommentsPlugin = definePlugin('comments', {
           ? (crdtWrite.commandEditor as Editor)
           : editor;
 
-      if (historyStep) {
+      if (historyRecord) {
         try {
-          const histResult = recordEditorHistoryEffect(
-            crdtWrite.commandEditor,
-            commentCreationHistoryEffect,
-            historyStep,
-            (tx) => {
-              tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
-              applyCrdtOps(tx);
-            }
-          );
+          const writeRecords = (tx: EditorUpdateTransaction) => {
+            tx.annotations.set(LOCAL_COMMENT_RECORD_WRITE, localWriteToken);
+            applyCrdtOps(tx);
+          };
+          const histResult =
+            historyRecord.kind === 'creation'
+              ? recordEditorHistoryEffect(
+                  crdtWrite.commandEditor,
+                  commentCreationHistoryEffect,
+                  historyRecord.step,
+                  writeRecords
+                )
+              : recordEditorHistoryEffect(
+                  crdtWrite.commandEditor,
+                  commentResolutionHistoryEffect,
+                  historyRecord.step,
+                  writeRecords
+                );
           if (histResult.status !== 'recorded') {
             rollbackMemory();
             return {
@@ -4395,8 +4410,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
   ) => isEqual(left, right);
 
   const replayCreation = async (
-    replayEditor: RuntimeAnyEditor,
-    transition: CommentCreationHistoryTransition
+    transition: CommentCreationHistoryTransition,
+    {
+      editor: replayEditor,
+    }: EditorEffectHistoryReplayContext<CommentCreationHistoryTransition>
   ): Promise<
     EditorEffectHistoryReplayResult<CommentCreationHistoryTransition>
   > => {
@@ -4586,6 +4603,141 @@ export const BaseCommentsPlugin = definePlugin('comments', {
       : { reason: `comments-${result.status}`, status: 'blocked' };
   };
 
+  const replayResolution = async (
+    transition: CommentResolutionHistoryTransition,
+    {
+      editor: replayEditor,
+    }: EditorEffectHistoryReplayContext<CommentResolutionHistoryTransition>
+  ): Promise<
+    EditorEffectHistoryReplayResult<CommentResolutionHistoryTransition>
+  > => {
+    const result = await enqueue<
+      EditorEffectHistoryReplayResult<CommentResolutionHistoryTransition>
+    >(transition.threadId, async () => {
+      const current = threads.get(transition.threadId) ?? null;
+      if (!current || !isEqual(current.resolution, transition.previous)) {
+        return {
+          status: 'applied',
+          value: {
+            reason: 'comments-resolution-changed',
+            status: 'skipped',
+          } as const,
+        };
+      }
+
+      try {
+        let value: CommentThread | null = null;
+        const { version: _version, ...rest } = current;
+        const proposed = freezeComment({
+          ...rest,
+          resolution: transition.value,
+        });
+        const operation: CommentOperation = transition.value
+          ? 'resolve'
+          : 'reopen';
+        const mutation = await commitMutation(
+          transition.threadId,
+          operation,
+          proposed,
+          readEditorAuthor(replayEditor),
+          undefined,
+          {
+            afterWrite: (canonical) => {
+              value = canonical;
+            },
+            allowEmpty: true,
+            ...(isCrdtStorage
+              ? {
+                  crdtWrite: {
+                    commandEditor: replayEditor,
+                    operation,
+                  },
+                }
+              : {}),
+            fromReplay: true,
+            isCurrent: () => {
+              const latest = threads.get(transition.threadId);
+              return Boolean(
+                latest && isEqual(latest.resolution, transition.previous)
+              );
+            },
+          }
+        );
+
+        if (mutation.status !== 'applied') {
+          const reason =
+            mutation.status === 'rejected' && mutation.code
+              ? `comments-${mutation.code}`
+              : `comments-${mutation.status}`;
+          const shouldSkip =
+            mutation.status === 'stale' ||
+            (mutation.status === 'rejected' &&
+              mutation.code !== undefined &&
+              SKIPPABLE_HISTORY_REJECTION_CODES.has(mutation.code));
+          return {
+            status: 'applied',
+            value: {
+              reason,
+              status: shouldSkip ? 'skipped' : 'blocked',
+            } as const,
+          };
+        }
+
+        const canonicalThread = value as CommentThread | null;
+        return {
+          status: 'applied',
+          value: {
+            status: 'applied',
+            value: Object.freeze({
+              previous: current.resolution,
+              threadId: transition.threadId,
+              value: canonicalThread
+                ? canonicalThread.resolution
+                : transition.value,
+            }),
+          } as const,
+        };
+      } catch (error) {
+        reportEditorLifecycleError({
+          cause: error,
+          direction: transition.value ? 'redo' : 'undo',
+          editor: replayEditor,
+          phase: 'replay',
+          source: 'history',
+        });
+        return {
+          status: 'applied',
+          value: {
+            reason: 'comments-mutation-failed',
+            status: 'blocked',
+          } as const,
+        };
+      }
+    });
+
+    return result.status === 'applied'
+      ? result.value
+      : { reason: `comments-${result.status}`, status: 'blocked' };
+  };
+
+  let disposeCreationHistory: (() => void) | null = null;
+  let disposeResolutionHistory: (() => void) | null = null;
+
+  const registerHistoryOwners = () => {
+    const history = editor.plugin(HistoryPlugin);
+    if (!history.installed) return;
+    disposeCreationHistory?.();
+    disposeResolutionHistory?.();
+    disposeCreationHistory = history.api.register(
+      commentCreationHistoryEffect,
+      { replay: replayCreation }
+    );
+    disposeResolutionHistory = history.api.register(
+      commentResolutionHistoryEffect,
+      { replay: replayResolution }
+    );
+  };
+
   const isChangeTargetInRoot = (
     target: Extract<CommentTarget, { type: 'change' }>,
     confinedRoot: NamedRootKey
@@ -4643,6 +4795,27 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             if (proposed !== null && 'invalid' in proposed) {
               return { reason: proposed.invalid, status: 'invalid' };
             }
+            const buildResolutionHistoryStep = (
+              canonical: CommentThread
+            ): CommentResolutionHistoryTransition | null => {
+              if (operation !== 'resolve' && operation !== 'reopen') {
+                return null;
+              }
+              if (signal?.aborted) return null;
+              if (commandEditor.read.view.isReadOnly()) return null;
+              if (
+                store.get('history') === 'skip' ||
+                isProposeOnlyView(commandEditor)
+              ) {
+                return null;
+              }
+              if (!commandEditor.plugin(HistoryPlugin).installed) return null;
+              return Object.freeze({
+                previous: current.resolution,
+                threadId: id,
+                value: canonical.resolution,
+              });
+            };
             return commitMutation(
               id,
               operation,
@@ -4651,8 +4824,42 @@ export const BaseCommentsPlugin = definePlugin('comments', {
               undefined,
               {
                 ...(isCrdtStorage
-                  ? { crdtWrite: { commandEditor, operation } }
-                  : {}),
+                  ? {
+                      crdtWrite: {
+                        commandEditor,
+                        ...(operation === 'resolve' || operation === 'reopen'
+                          ? {
+                              createHistoryStep: (canonical) => {
+                                const step =
+                                  buildResolutionHistoryStep(canonical);
+                                return step
+                                  ? {
+                                      kind: 'resolution' as const,
+                                      step,
+                                    }
+                                  : null;
+                              },
+                            }
+                          : {}),
+                        operation,
+                      },
+                    }
+                  : operation === 'resolve' || operation === 'reopen'
+                    ? {
+                        afterWrite: (canonical) => {
+                          if (!canonical) return;
+                          const step = buildResolutionHistoryStep(canonical);
+                          if (!step) return;
+                          const history = commandEditor.plugin(HistoryPlugin);
+                          if (history.installed) {
+                            history.api.record(
+                              commentResolutionHistoryEffect,
+                              step
+                            );
+                          }
+                        },
+                      }
+                    : {}),
                 signal,
               }
             );
@@ -4689,11 +4896,10 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     }
     pendingBeforeDocument = null;
     lastLiveRanges.clear();
-    if (
-      COMMENT_CREATION_HISTORY_REPLAYERS.get(runtimeOwner) === replayCreation
-    ) {
-      COMMENT_CREATION_HISTORY_REPLAYERS.delete(runtimeOwner);
-    }
+    disposeCreationHistory?.();
+    disposeCreationHistory = null;
+    disposeResolutionHistory?.();
+    disposeResolutionHistory = null;
     activePresentations.clear();
     threadIndex.destroy();
     new Set([
@@ -4738,7 +4944,6 @@ export const BaseCommentsPlugin = definePlugin('comments', {
     anchorListeners.clear();
   };
 
-  COMMENT_CREATION_HISTORY_REPLAYERS.set(runtimeOwner, replayCreation);
   registerCommentRangeReader(runtimeOwner, readRangeForView);
 
   return {
@@ -5029,7 +5234,15 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                       ? {
                           crdtWrite: {
                             commandEditor,
-                            createHistoryStep: buildCreationHistoryStep,
+                            createHistoryStep: (canonical) => {
+                              const step = buildCreationHistoryStep(canonical);
+                              return step
+                                ? {
+                                    kind: 'creation' as const,
+                                    step,
+                                  }
+                                : null;
+                            },
                             operation: 'createThread',
                           },
                         }
@@ -5038,12 +5251,13 @@ export const BaseCommentsPlugin = definePlugin('comments', {
                             if (!canonical) return;
                             const step = buildCreationHistoryStep(canonical);
                             if (!step) return;
-                            recordEditorHistoryEffect(
-                              commandEditor,
-                              commentCreationHistoryEffect,
-                              step,
-                              () => {}
-                            );
+                            const history = commandEditor.plugin(HistoryPlugin);
+                            if (history.installed) {
+                              history.api.record(
+                                commentCreationHistoryEffect,
+                                step
+                              );
+                            }
                           },
                         }),
                     signal: input.signal,
@@ -5467,7 +5681,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             () => null,
             options.signal
           ),
-        /** Reopen a resolved discussion without touching document history. */
+        /** Reopen a resolved discussion and record the toggle in session undo. */
         reopen: (
           id: string,
           options: CommentMutationOptions = {}
@@ -5524,7 +5738,7 @@ export const BaseCommentsPlugin = definePlugin('comments', {
             options.signal
           );
         },
-        /** Close a discussion outside document history. Reopen is its inverse. */
+        /** Close a discussion and record the toggle in session undo. */
         resolve: (
           id: string,
           options: CommentMutationOptions = {}
