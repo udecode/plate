@@ -187,6 +187,7 @@ export const steps = [
     name: 'www',
     land: true,
     cores: 4,
+    after: ['www-registry'],
     holds: ['apps/www/.registry-build', 'apps/www/.source', 'apps/www/.next'],
     run: 'pnpm --filter www typecheck:tsc && node apps/www/scripts/tsbuildinfo-cache.mjs save',
     invariant:
@@ -309,11 +310,12 @@ export const steps = [
   {
     name: 'cross-editor-perf-gate',
     cores: 4,
-    alone: 'runs sequential single-Chromium cross-editor benchmarks',
-    run: 'node benchmarks/cross-editor/gate.mjs --run --rounds=3 --warmups=1',
-    fix: 'Fix the regressed cross-editor lane or DOM leak against benchmarks/cross-editor/policy.json and rerun pnpm check cross-editor-perf-gate',
+    alone:
+      'runs sequential single-Chromium deterministic work-count benchmarks',
+    run: 'node benchmarks/cross-editor/gate.mjs --run',
+    fix: 'Fix the regressed Plate/Plite work-count or DOM leak budget in benchmarks/cross-editor/policy.json and rerun pnpm check cross-editor-perf-gate',
     invariant:
-      'Plate and Plite hold every ratcheted #1 React ceiling and zero-leak DOM budget in benchmarks/cross-editor/policy.json.',
+      'Plate and Plite hold every deterministic browser work-count and zero-leak DOM budget in benchmarks/cross-editor/policy.json.',
     optIn: '--perf',
   },
 ];
