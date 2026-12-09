@@ -13,6 +13,7 @@ import {
   useLazyDocsSidebar,
 } from '@/hooks/use-lazy-docs-sidebar';
 import { useLocale } from '@/hooks/useLocale';
+import { getAccountNavLabel, useAccountSession } from '@/lib/account-session';
 import { normalizeDocsHref } from '@/lib/docs-nav-metadata';
 import { isDocsNavItemExpanded, selectDocsSidebar } from '@/lib/docs-sidebar';
 import { cn } from '@/lib/utils';
@@ -78,6 +79,7 @@ export function MobileNav({
 }) {
   const [open, setOpen] = React.useState(false);
   const locale = useLocale();
+  const { authenticated } = useAccountSession();
   const content = i18n[locale];
   const pathname = usePathname() ?? '';
   const sidebar = useLazyDocsSidebar(locale, open);
@@ -108,7 +110,9 @@ export function MobileNav({
         rel={external ? 'noreferrer' : undefined}
         target={external ? '_blank' : undefined}
       >
-        {getNavTitle(item, locale)}
+        {item.href === '/account'
+          ? getAccountNavLabel(locale, authenticated)
+          : getNavTitle(item, locale)}
         <NavLabel label={item.label} />
       </MobileLink>
     );

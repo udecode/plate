@@ -37,6 +37,7 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { useMutationObserver } from '@/hooks/use-mutation-observer';
 import { useLocale } from '@/hooks/useLocale';
+import { getAccountNavLabel, useAccountSession } from '@/lib/account-session';
 import { getCommandMenuSearchState } from '@/lib/command-menu-search';
 import {
   getRegistryClipboardInstallCommand,
@@ -541,6 +542,7 @@ export function CommandMenuDialog({
 }) {
   const router = useRouter();
   const locale = useLocale();
+  const { authenticated } = useAccountSession();
   const content = i18n[locale];
   const [renderDelayedGroups, setRenderDelayedGroups] = React.useState(false);
   const [copyLabel, setCopyLabel] = React.useState('');
@@ -780,7 +782,10 @@ export function CommandMenuDialog({
               {navItems
                 .filter((navItem) => navItem.href)
                 .map((navItem) => {
-                  const title = getNavTitle(navItem, locale);
+                  const isAccountNavItem = navItem.href === '/account';
+                  const title = isAccountNavItem
+                    ? getAccountNavLabel(locale, authenticated)
+                    : getNavTitle(navItem, locale);
 
                   return (
                     <CommandMenuItem
@@ -804,9 +809,10 @@ export function CommandMenuDialog({
                         'nav',
                         'navigation',
                         title ?? '',
+                        navItem.title ?? '',
                         navItem.titleCn ?? '',
                       ]}
-                      value={`Page ${title ?? ''} ${navItem.titleCn ?? ''} ${
+                      value={`Page ${title ?? ''} ${navItem.title ?? ''} ${navItem.titleCn ?? ''} ${
                         navItem.href ?? ''
                       }`}
                     >

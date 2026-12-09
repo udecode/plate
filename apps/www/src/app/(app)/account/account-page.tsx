@@ -30,6 +30,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
+import {
+  type AccountResponse,
+  type AuthProviders,
+  fetchAccountSession,
+  markAccountSessionSignedOut,
+  PLATE_API_URL,
+  type PlanTier,
+  useAccountSession,
+} from '@/lib/account-session';
 import { getTierCheckoutHref } from '@/lib/pricing';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 
@@ -47,85 +56,11 @@ type ApiKeyScopePreset =
   | 'skills:read,verify:run'
   | 'verify:run';
 
-type PlanTier =
-  | 'business'
-  | 'enterprise'
-  | 'founding_plus_personal'
-  | 'founding_plus_team'
-  | 'free'
-  | 'pro';
-
-type AuthProviders = {
-  github: boolean;
-  google: boolean;
-};
-
-type AccountResponse = {
-  apiKeys: Array<{
-    createdAt: string;
-    id: string;
-    keyPrefix: string;
-    lastUsedAt: string | null;
-    name: string;
-    scopes: string;
-  }>;
-  entitlement: {
-    businessLoyaltyDiscountPercent: number;
-    hasBusinessModules: boolean;
-    hasPlateVerifyCi: boolean;
-    hasProBlueprints: boolean;
-    isFoundingPlus: boolean;
-    keepInstalledCodeOnCancel: true;
-    proUpgradeCreditUsd?: number;
-    tier: PlanTier;
-    unlimitedOrgDevs: boolean;
-  };
-  hasStripeCustomer: boolean;
-  licenses: Array<{
-    createdAt: string;
-    githubUsername: string;
-    id: string;
-    invitationId: number | null;
-    invitationSentAt: string | null;
-  }>;
-  linkedProviders?: string[];
-  providers?: AuthProviders;
-  sessionAuthMethod?: string | null;
-  stripeEnabled: boolean;
-  user: {
-    email: string;
-    foundingPlusKind: 'personal' | 'team' | null;
-    githubUsername: string | null;
-    id: string;
-    image: string | null;
-    isFoundingPlus: boolean;
-    name: string | null;
-    planTier: PlanTier;
-  };
-};
-
-type AccountSessionResponse =
-  | ({ authenticated: true } & AccountResponse)
-  | {
-      authenticated: false;
-      providers?: AuthProviders;
-      user: null;
-    };
-
 type AccountState =
   | { data: AccountResponse; status: 'signed-in' }
   | { error: string; status: 'error' }
   | { providers: AuthProviders; status: 'signed-out' }
   | { status: 'loading' };
-
-const PLATE_API_URL = (
-  process.env.NEXT_PUBLIC_PLATE_API_URL || 'https://api.platejs.org'
-).replace(/\/$/, '');
-
-const DEFAULT_AUTH_PROVIDERS: AuthProviders = {
-  github: true,
-  google: false,
-};
 
 const PLAN_LABELS: Record<PlanTier, string> = {
   business: 'Business',
@@ -361,17 +296,6 @@ function formatDate(value: string | null, locale: AccountLocale): string {
   });
 }
 
-function normalizeAuthProviders(raw: unknown): AuthProviders {
-  if (!raw || typeof raw !== 'object') {
-    return DEFAULT_AUTH_PROVIDERS;
-  }
-  const candidate = raw as Partial<AuthProviders>;
-  return {
-    github: candidate.github ?? true,
-    google: Boolean(candidate.google),
-  };
-}
-
 function CopyableCommand({
   command,
   copiedLabel,
@@ -406,48 +330,6 @@ function CopyableCommand({
   );
 }
 
-async function fetchAccountState(locale: AccountLocale): Promise<AccountState> {
-  try {
-    const response = await fetch(`${PLATE_API_URL}/session`, {
-      credentials: 'include',
-    });
-    if (response.status === 401) {
-      const payload = (await response.json().catch(() => ({}))) as {
-        providers?: unknown;
-      };
-      return {
-        providers: normalizeAuthProviders(payload.providers),
-        status: 'signed-out',
-      };
-    }
-    if (!response.ok) {
-      return {
-        error:
-          locale === 'cn'
-            ? `账户 API 返回 HTTP ${response.status}。`
-            : `Account API returned HTTP ${response.status}.`,
-        status: 'error',
-      };
-    }
-    const payload = (await response.json()) as AccountSessionResponse;
-    if (!payload.authenticated || !payload.user) {
-      return {
-        providers: normalizeAuthProviders(payload.providers),
-        status: 'signed-out',
-      };
-    }
-    return { data: payload, status: 'signed-in' };
-  } catch {
-    return {
-      error:
-        locale === 'cn'
-          ? '无法连接 api.platejs.org，请稍后重试或重新登录。'
-          : 'Could not reach api.platejs.org. Sign in again or retry once the API is reachable.',
-      status: 'error',
-    };
-  }
-}
-
 export function AccountPageClient({
   locale = 'en',
 }: {
@@ -457,7 +339,17 @@ export function AccountPageClient({
   const accountPath = locale === 'cn' ? '/cn/account' : '/account';
   const pricingPath = locale === 'cn' ? '/cn/pricing' : '/pricing';
 
-  const [state, setState] = React.useState<AccountState>({ status: 'loading' });
+  const [rawState, setState] = React.useState<AccountState>({
+    status: 'loading',
+  });
+  const session = useAccountSession();
+  const state: AccountState =
+    rawState.status === 'signed-in' && session.status === 'signed-out'
+      ? {
+          providers: rawState.data.providers ?? { github: true, google: false },
+          status: 'signed-out',
+        }
+      : rawState;
   const [authCallbackError, setAuthCallbackError] = React.useState<
     string | null
   >(null);
@@ -488,11 +380,11 @@ export function AccountPageClient({
 
   const loadAccount = React.useCallback(async () => {
     setState({ status: 'loading' });
-    setState(await fetchAccountState(locale));
+    setState(await fetchAccountSession(locale, { force: true }));
   }, [locale]);
 
   const refreshAccountInPlace = React.useCallback(async () => {
-    const nextState = await fetchAccountState(locale);
+    const nextState = await fetchAccountSession(locale, { force: true });
     if (nextState.status === 'signed-in' || nextState.status === 'signed-out') {
       setState(nextState);
     }
@@ -510,7 +402,7 @@ export function AccountPageClient({
       window.history.replaceState(null, '', nextUrl);
     }
 
-    void fetchAccountState(locale).then((nextState) => {
+    void fetchAccountSession(locale).then((nextState) => {
       if (!active) return;
       if (errorCode) {
         setAuthCallbackError(formatAuthCallbackError(errorCode, locale));
@@ -521,6 +413,26 @@ export function AccountPageClient({
       active = false;
     };
   }, [locale]);
+
+  React.useEffect(() => {
+    if (state.status !== 'signed-out' || session.status !== 'signed-in') {
+      return undefined;
+    }
+
+    let active = true;
+    void fetchAccountSession(locale, { force: true }).then((nextState) => {
+      if (!active) return;
+      if (
+        nextState.status === 'signed-in' ||
+        nextState.status === 'signed-out'
+      ) {
+        setState(nextState);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [locale, session.status, state.status]);
 
   const githubSignInHref = `${PLATE_API_URL}/sign-in?provider=github&returnTo=${encodeURIComponent(accountPath)}`;
   const googleSignInHref = `${PLATE_API_URL}/sign-in?provider=google&returnTo=${encodeURIComponent(accountPath)}`;
@@ -549,6 +461,9 @@ export function AccountPageClient({
         url?: string;
       };
       if (!response.ok || !payload.url) {
+        if (response.status === 401) {
+          markAccountSessionSignedOut();
+        }
         setLinkError(
           payload.error ??
             payload.message ??
@@ -588,6 +503,7 @@ export function AccountPageClient({
         );
         return;
       }
+      markAccountSessionSignedOut();
       setCreatedToken(null);
       setLinkError(null);
       await loadAccount();
@@ -627,6 +543,9 @@ export function AccountPageClient({
         token?: string;
       };
       if (!response.ok || !payload.token) {
+        if (response.status === 401) {
+          markAccountSessionSignedOut();
+        }
         setKeyError(payload.error ?? t.errCreateKey);
         return;
       }
@@ -649,6 +568,9 @@ export function AccountPageClient({
         method: 'DELETE',
       });
       if (!response.ok) {
+        if (response.status === 401) {
+          markAccountSessionSignedOut();
+        }
         const payload = (await response.json().catch(() => ({}))) as {
           error?: string;
         };
@@ -685,6 +607,9 @@ export function AccountPageClient({
         error?: string;
       };
       if (!response.ok) {
+        if (response.status === 401) {
+          markAccountSessionSignedOut();
+        }
         setInviteError(payload.error ?? t.errInvite);
         return;
       }
@@ -706,6 +631,9 @@ export function AccountPageClient({
         method: 'DELETE',
       });
       if (!response.ok) {
+        if (response.status === 401) {
+          markAccountSessionSignedOut();
+        }
         const payload = (await response.json().catch(() => ({}))) as {
           error?: string;
         };

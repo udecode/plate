@@ -6,26 +6,26 @@ import { usePathname } from 'next/navigation';
 
 import { Button } from '@/components/ui/button';
 import { getLocalizedPath, useLocale } from '@/hooks/useLocale';
+import { getAccountNavLabel, useAccountSession } from '@/lib/account-session';
 import { cn } from '@/lib/utils';
 
 const CN_PREFIX_REGEX = /^\/cn(?=\/|$)/;
 
 const COPY = {
   cn: {
-    account: '账户',
-    ariaLabel: '登录或管理账户',
-    signIn: '登录',
+    accountAriaLabel: '管理账户',
+    signInAriaLabel: '登录或管理账户',
   },
   en: {
-    account: 'Account',
-    ariaLabel: 'Sign in or manage account',
-    signIn: 'Sign in',
+    accountAriaLabel: 'Manage account',
+    signInAriaLabel: 'Sign in or manage account',
   },
 } as const;
 
 export function AccountLink({ className }: { className?: string }) {
   const locale = useLocale();
   const pathname = usePathname() ?? '';
+  const { authenticated } = useAccountSession();
   const normalizedPathname =
     pathname.replace(CN_PREFIX_REGEX, '').replace(/(.)\/$/, '$1') || '/';
   const isActive =
@@ -33,7 +33,7 @@ export function AccountLink({ className }: { className?: string }) {
     normalizedPathname.startsWith('/account/');
   const href = getLocalizedPath(locale, '/account');
   const t = COPY[locale];
-  const label = isActive ? t.account : t.signIn;
+  const label = getAccountNavLabel(locale, authenticated);
 
   return (
     <Button
@@ -47,12 +47,22 @@ export function AccountLink({ className }: { className?: string }) {
       )}
     >
       <Link
-        aria-label={t.ariaLabel}
+        aria-label={authenticated ? t.accountAriaLabel : t.signInAriaLabel}
         data-active={isActive || undefined}
+        data-authenticated={authenticated ? 'true' : 'false'}
         data-slot="account-link"
         href={href}
       >
-        <UserRoundIcon className="size-3.5 shrink-0" />
+        <span className="relative inline-flex shrink-0">
+          <UserRoundIcon className="size-3.5 shrink-0" />
+          {authenticated && (
+            <span
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-emerald-500 ring-1 ring-background"
+              data-slot="account-status-dot"
+            />
+          )}
+        </span>
         <span className="hidden sm:inline">{label}</span>
       </Link>
     </Button>
