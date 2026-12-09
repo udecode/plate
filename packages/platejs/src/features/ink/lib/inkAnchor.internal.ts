@@ -67,8 +67,11 @@ export type InkMatchedBlock =
   | Readonly<{ kind: 'matched'; runs: readonly InkMatchedRun[] }>;
 
 export type InkMarginAnchor = Readonly<{
+  anchorLine: number;
   changed: boolean;
   fromLine: number;
+  liveAnchorEnd?: number;
+  liveAnchorStart?: number;
   liveEnd?: number;
   liveStart?: number;
   toLine: number;
@@ -682,12 +685,12 @@ export const matchMarkBlock = (
   return { kind: 'matched', runs: mapped };
 };
 
-export const marginLineSpanOf = (
+const marginLinePlacementOf = (
   lines: readonly InkLine[],
   mark: InkMark,
   blockTop: number
-): readonly [from: number, to: number] => {
-  if (lines.length === 0) return [0, 0];
+): Readonly<{ anchorLine: number; from: number; to: number }> => {
+  if (lines.length === 0) return { anchorLine: 0, from: 0, to: 0 };
 
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
@@ -698,19 +701,47 @@ export const marginLineSpanOf = (
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
-  if (!Number.isFinite(minY)) return [0, lines.length - 1];
+  if (!Number.isFinite(minY)) {
+    return { anchorLine: 0, from: 0, to: lines.length - 1 };
+  }
 
+  const markHeight = Math.max(0, maxY - minY);
+  const midY = (minY + maxY) / 2;
   let from = -1;
   let to = -1;
+  let bestLine = 0;
+  let bestOverlap = -1;
+  let bestCenterDist = Number.POSITIVE_INFINITY;
   let nearest = 0;
   let bestDist = Number.POSITIVE_INFINITY;
 
   for (const [index, line] of lines.entries()) {
     const lineBottom = line.top + line.height;
+    const overlap = Math.max(
+      0,
+      Math.min(maxY, lineBottom) - Math.max(minY, line.top)
+    );
+    const minMeaningfulOverlap = Math.min(markHeight, line.height) * 0.25;
 
-    if (line.top <= maxY && lineBottom >= minY) {
+    if (
+      overlap > 0 &&
+      (minMeaningfulOverlap === 0 || overlap >= minMeaningfulOverlap)
+    ) {
       if (from === -1) from = index;
       to = index;
+    }
+
+    if (overlap > 0) {
+      const centerDist = Math.abs(line.top + line.height / 2 - midY);
+
+      if (
+        overlap > bestOverlap + 0.5 ||
+        (Math.abs(overlap - bestOverlap) <= 0.5 && centerDist < bestCenterDist)
+      ) {
+        bestOverlap = overlap;
+        bestCenterDist = centerDist;
+        bestLine = index;
+      }
     }
 
     const dist =
@@ -726,7 +757,21 @@ export const marginLineSpanOf = (
     }
   }
 
-  return from === -1 ? [nearest, nearest] : [from, to];
+  const anchorLine = bestOverlap > 0 ? bestLine : nearest;
+
+  return from === -1
+    ? { anchorLine, from: anchorLine, to: anchorLine }
+    : { anchorLine, from, to };
+};
+
+export const marginLineSpanOf = (
+  lines: readonly InkLine[],
+  mark: InkMark,
+  blockTop: number
+): readonly [from: number, to: number] => {
+  const { from, to } = marginLinePlacementOf(lines, mark, blockTop);
+
+  return [from, to];
 };
 
 const trimmedRange = (text: string, from: number, to: number) => {
@@ -777,10 +822,15 @@ export const matchMarginBlock = (
   mark: InkMark,
   now: InkText
 ): InkMarginAnchor => {
-  const [fromLine, toLine] = marginLineSpanOf(copy.lines, mark, block.top);
+  const {
+    anchorLine,
+    from: fromLine,
+    to: toLine,
+  } = marginLinePlacementOf(copy.lines, mark, block.top);
 
   if (copy.lines.length === 0) {
     return {
+      anchorLine: 0,
       changed: !inkHolds(copy, now),
       fromLine: 0,
       toLine: 0,
@@ -789,25 +839,50 @@ export const matchMarginBlock = (
 
   const rawStart = lineStart(copy.lines, fromLine);
   const rawEnd = copy.lines[toLine].end;
+  const anchorRawStart = lineStart(copy.lines, anchorLine);
+  const anchorRawEnd = copy.lines[anchorLine].end;
 
   if (inkHolds(copy, now)) {
+    const spanTrim = trimmedRange(copy.text, rawStart, rawEnd);
+    const anchorTrim = trimmedRange(copy.text, anchorRawStart, anchorRawEnd);
+
     return {
+      anchorLine,
       changed: false,
       fromLine,
-      liveEnd: rawEnd,
-      liveStart: rawStart,
+      liveAnchorEnd: anchorTrim?.[1] ?? anchorRawEnd,
+      liveAnchorStart: anchorTrim?.[0] ?? anchorRawStart,
+      liveEnd: spanTrim?.[1] ?? rawEnd,
+      liveStart: spanTrim?.[0] ?? rawStart,
       toLine,
     };
   }
 
   const alignment = diffInkCopy(copy, now);
 
-  if (!alignment) return { changed: true, fromLine, toLine };
+  if (!alignment) return { anchorLine, changed: true, fromLine, toLine };
+
+  const anchorTrim = trimmedRange(copy.text, anchorRawStart, anchorRawEnd);
+  const anchorLiveStart =
+    anchorTrim && mapCopySpan(alignment, anchorTrim[0], anchorTrim[1]);
+  const anchorBounds =
+    anchorLiveStart !== undefined && anchorTrim
+      ? {
+          liveAnchorEnd: anchorLiveStart + (anchorTrim[1] - anchorTrim[0]),
+          liveAnchorStart: anchorLiveStart,
+        }
+      : undefined;
 
   const trimmed = trimmedRange(copy.text, rawStart, rawEnd);
 
   if (!trimmed) {
-    return { changed: now.text.trim().length > 0, fromLine, toLine };
+    return {
+      anchorLine,
+      changed: now.text.trim().length > 0,
+      fromLine,
+      ...anchorBounds,
+      toLine,
+    };
   }
 
   const [trimStart, trimEnd] = trimmed;
@@ -818,8 +893,13 @@ export const matchMarginBlock = (
 
   if (fullLiveStart !== undefined && voidOk) {
     return {
+      anchorLine,
       changed: false,
       fromLine,
+      ...(anchorBounds ?? {
+        liveAnchorEnd: fullLiveStart + (trimEnd - trimStart),
+        liveAnchorStart: fullLiveStart,
+      }),
       liveEnd: fullLiveStart + (trimEnd - trimStart),
       liveStart: fullLiveStart,
       toLine,
@@ -837,8 +917,10 @@ export const matchMarginBlock = (
       : mapBoundaryLines(alignment, copy, fromLine, toLine);
 
   return {
+    anchorLine,
     changed: true,
     fromLine,
+    ...anchorBounds,
     ...bounds,
     toLine,
   };

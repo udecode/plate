@@ -235,7 +235,7 @@ const inkInputs = (
 };
 
 const MARGIN_BURST_MS = 4000;
-const MARGIN_BURST_LINE_GAP = 1.5;
+const MARGIN_BURST_LINE_GAP = 0.65;
 
 const markYRange = (mark: InkMark): readonly [number, number] => {
   let minY = Number.POSITIVE_INFINITY;
@@ -253,18 +253,77 @@ const alignMarginBursts = (
   ink: Array<InkPlaced['ink'][number]>,
   entryOf: (mark: InkMark) => InkIndexedMark | undefined
 ) => {
+  const calloutAnchors: Array<
+    Readonly<{
+      at: number;
+      author: string;
+      avgLh: number;
+      blockId: string;
+      dy: number;
+      side: 'left' | 'right';
+      tipX: number;
+      tipY: number;
+    }>
+  > = [];
   const groups = new Map<string, number[]>();
 
   for (const [index, item] of ink.entries()) {
-    if (!item.mark.margin || item.strokes !== undefined) {
+    const entry = entryOf(item.mark);
+    const copy = entry?.copies[0];
+    const block = item.mark.blocks[0];
+
+    if (!copy || !block) continue;
+
+    if (!item.mark.margin) {
+      if (item.mark.blocks.length !== 1 || copy.lines.length === 0) continue;
+
+      const avgLh =
+        copy.lines.reduce((sum, line) => sum + line.height, 0) /
+        copy.lines.length;
+      const edgeThreshold = Math.max(10, 0.45 * avgLh);
+      let minSample = item.mark.samples[0];
+      let maxSample = item.mark.samples[0];
+
+      for (const sample of item.mark.samples) {
+        if (sample[0] < minSample[0]) minSample = sample;
+        if (sample[0] > maxSample[0]) maxSample = sample;
+      }
+      if (!minSample || !maxSample) continue;
+
+      const reachesRight =
+        maxSample[0] - block.left > copy.width + edgeThreshold;
+      const reachesLeft = minSample[0] - block.left < -edgeThreshold;
+
+      if (reachesRight === reachesLeft) continue;
+
+      const side = reachesRight ? 'right' : 'left';
+      const savedTip = reachesRight ? maxSample : minSample;
+      const placedPts = (item.strokes ?? [item.mark.samples]).flat();
+      let placedTip = placedPts[0];
+
+      for (const pt of placedPts) {
+        if (reachesRight ? pt[0] > placedTip[0] : pt[0] < placedTip[0]) {
+          placedTip = pt;
+        }
+      }
+      if (!placedTip) continue;
+
+      calloutAnchors.push({
+        at: item.mark.at,
+        author: item.mark.author,
+        avgLh,
+        blockId: copy.block,
+        dy: placedTip[1] + item.dy - savedTip[1],
+        side,
+        tipX: savedTip[0],
+        tipY: savedTip[1],
+      });
       continue;
     }
 
-    const blockId = entryOf(item.mark)?.copies[0]?.block;
+    if (item.strokes !== undefined) continue;
 
-    if (!blockId) continue;
-
-    const key = `${blockId}|${item.mark.author}|${item.mark.margin.side}`;
+    const key = `${copy.block}|${item.mark.author}|${item.mark.margin.side}`;
     const list = groups.get(key) ?? [];
 
     list.push(index);
@@ -272,6 +331,43 @@ const alignMarginBursts = (
   }
 
   for (const indices of groups.values()) {
+    if (indices.length === 0) continue;
+
+    indices.sort((a, b) => byMark(ink[a].mark, ink[b].mark));
+
+    for (const idx of indices) {
+      const item = ink[idx];
+      const side = item.mark.margin?.side;
+      const blockId = entryOf(item.mark)?.copies[0]?.block;
+
+      if (!side || !blockId) continue;
+
+      const [minY, maxY] = markYRange(item.mark);
+      let minX = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+
+      for (const [x] of item.mark.samples) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+      }
+
+      const attached = calloutAnchors.find(
+        (anchor) =>
+          anchor.blockId === blockId &&
+          anchor.author === item.mark.author &&
+          anchor.side === side &&
+          Math.abs(item.mark.at - anchor.at) <= MARGIN_BURST_MS &&
+          Math.max(0, minY - anchor.tipY, anchor.tipY - maxY) <=
+            0.75 * anchor.avgLh &&
+          Math.max(0, minX - anchor.tipX, anchor.tipX - maxX) <=
+            2 * anchor.avgLh
+      );
+
+      if (attached && item.dy !== attached.dy) {
+        ink[idx] = { ...item, dy: attached.dy };
+      }
+    }
+
     if (indices.length < 2) continue;
 
     indices.sort((a, b) => byMark(ink[a].mark, ink[b].mark));

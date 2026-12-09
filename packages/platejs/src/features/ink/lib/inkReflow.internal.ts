@@ -192,7 +192,15 @@ export const classifyInkMark = (
     const [lineIndex] = runLines;
     const lh = copy.lines[lineIndex].height;
     const maxFlowHeight = mark.brush.opacity < 1 ? 1.25 * lh : 0.95 * lh;
-    const minFlowWidth = block.runs.length >= 2 ? 0.8 * lh : 1.2 * lh;
+    const isFlatSingleWordUnderline =
+      block.runs.length === 1 &&
+      bounds.height <= 0.45 * lh &&
+      bounds.width >= Math.max(8, 0.5 * lh);
+    const minFlowWidth = isFlatSingleWordUnderline
+      ? Math.max(8, 0.5 * lh)
+      : block.runs.length >= 2
+        ? 0.8 * lh
+        : 1.2 * lh;
 
     if (
       lh > 0 &&
@@ -732,17 +740,11 @@ export const reflowInlineMark = ({
   now: InkLiveBlock;
   runs: readonly InkMatchedRun[];
 }>): InkReflowResult | undefined => {
-  const family = classifyInkMark(mark, copy, block);
-
-  if (family === 'flow') return projectFlow(mark, copy, block, now, runs);
-  if (family === 'box') {
-    return projectBox(mark, copy, block, now, runs, getUnmarkedBoxes());
-  }
-
   const savedBox = savedRunsBoxOf(copy, block);
   const avgLh = avgLineHeightOf(copy.lines);
   const calloutSide =
     savedBox &&
+    block.runs.some((run) => run.end > run.start) &&
     detectMarginCalloutSide({
       avgLh,
       block,
@@ -770,6 +772,13 @@ export const reflowInlineMark = ({
     });
   }
 
+  const family = classifyInkMark(mark, copy, block);
+
+  if (family === 'flow') return projectFlow(mark, copy, block, now, runs);
+  if (family === 'box') {
+    return projectBox(mark, copy, block, now, runs, getUnmarkedBoxes());
+  }
+
   return projectRigidInline(mark, copy, block, now, runs);
 };
 
@@ -795,14 +804,24 @@ export const reflowMarginMark = ({
   }
 
   const blockDy = now.box.top - block.top;
+  const anchorStart = anchor.liveAnchorStart ?? anchor.liveStart;
+  const anchorEnd = anchor.liveAnchorEnd ?? anchor.liveEnd;
 
-  if (anchor.liveStart !== undefined && copy.lines.length > 0) {
-    const liveLine = now.line(anchor.liveStart);
+  if (anchorStart !== undefined && copy.lines.length > 0) {
+    const offset =
+      mark.margin?.side === 'right' &&
+      anchorEnd !== undefined &&
+      anchorEnd > anchorStart
+        ? anchorEnd - 1
+        : anchorStart;
+    const liveLine = now.line(offset);
+    const savedLine =
+      copy.lines[anchor.anchorLine] ?? copy.lines[anchor.fromLine];
 
-    if (liveLine) {
+    if (liveLine && savedLine) {
       return {
         dx: marginDx,
-        dy: blockDy + (liveLine.top - copy.lines[anchor.fromLine].top),
+        dy: blockDy + (liveLine.top - savedLine.top),
       };
     }
   }

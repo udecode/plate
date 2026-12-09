@@ -62,7 +62,10 @@ type Point = readonly [x: number, y: number];
 
 const LAYER_CLAMP_INSET = 4;
 
-const INK_RUNS = new RegExp(`[^\\s${INK_VOID}]+|${INK_VOID}`, 'gu');
+const INK_RUNS = new RegExp(
+  `[^\\s${INK_VOID}\\u2014\\u2013/]+|[\\u2014\\u2013/]|${INK_VOID}`,
+  'gu'
+);
 
 const textsBySchema = new WeakMap<object, WeakMap<Node, InkText>>();
 
@@ -583,7 +586,13 @@ export const placeMark = ({
   const shiftsY: number[] = [];
 
   for (const { block, copy, now } of blocks) {
+    const marginCalloutResized =
+      blocks.length === 1 &&
+      Math.abs(now.box.width - copy.width) > 0.5 &&
+      points.some(([x]) => x - block.left > copy.width || x - block.left < 0);
+
     if (
+      marginCalloutResized ||
       !inkHolds(copy, now) ||
       !copyHolds(copy, block, now, markedLines(copy, block, points, radius))
     ) {

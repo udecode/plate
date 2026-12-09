@@ -201,8 +201,8 @@ export const detectMarginCalloutSide = ({
   if (mark.blocks.length !== 1 || copy.lines.length === 0) return null;
 
   const lh = avgLh || 1;
-  const edgeThreshold = Math.max(12, 0.75 * lh);
-  const runThreshold = Math.max(16, lh);
+  const edgeThreshold = Math.max(10, 0.45 * lh);
+  const runThreshold = Math.max(14, 0.65 * lh);
   const relMinX = bounds.minX - block.left;
   const relMaxX = bounds.maxX - block.left;
   const reachesRight =
@@ -302,12 +302,17 @@ export const projectMarginCallout = ({
   const savedMarginEdge = isRight ? copy.width : 0;
   const liveMarginEdge = isRight ? now.box.width : 0;
 
-  const mapMarginZoneSample = ([x, y, p, t]: InkSample): InkSample => {
+  const mapMarginZoneSample = (
+    [x, y, p, t]: InkSample,
+    atTextBoundary = false
+  ): InkSample => {
     const relX = x - block.left;
     const relY = y - block.top;
     let liveRelX: number;
 
-    if (isRight) {
+    if (atTextBoundary) {
+      liveRelX = liveTextEdge;
+    } else if (isRight) {
       if (relX >= savedMarginEdge) {
         liveRelX = liveMarginEdge + (relX - savedMarginEdge);
       } else {
@@ -337,14 +342,14 @@ export const projectMarginCallout = ({
     return isRight ? relX > savedTextEdge : relX < savedTextEdge;
   };
 
-  const chunks: Array<{ margin: boolean; samples: InkSample[] }> = [];
+  const rawChunks: Array<{ margin: boolean; samples: InkSample[] }> = [];
 
   for (const sample of dense) {
     const margin = inMarginZone(sample);
-    const prevChunk = chunks.at(-1);
+    const prevChunk = rawChunks.at(-1);
 
     if (!prevChunk) {
-      chunks.push({ margin, samples: [sample] });
+      rawChunks.push({ margin, samples: [sample] });
       continue;
     }
     if (prevChunk.margin === margin) {
@@ -355,7 +360,7 @@ export const projectMarginCallout = ({
     const prevSample = prevChunk.samples.at(-1);
 
     if (!prevSample) {
-      chunks.push({ margin, samples: [sample] });
+      rawChunks.push({ margin, samples: [sample] });
       continue;
     }
 
@@ -373,7 +378,35 @@ export const projectMarginCallout = ({
     ];
 
     prevChunk.samples.push(edgeSample);
-    chunks.push({ margin, samples: [edgeSample, sample] });
+    rawChunks.push({ margin, samples: [edgeSample, sample] });
+  }
+
+  // Keep small loop overhangs past savedTextEdge (like the right cap of an oval)
+  // in the text chunk so wrapping doesn't detach the cap into the margin line.
+  const maxLoopOverhang = Math.max(12, 0.65 * lh);
+  const maxMarginCap = Math.max(8, 0.35 * lh);
+  const chunks: Array<{ margin: boolean; samples: InkSample[] }> = [];
+
+  for (const chunk of rawChunks) {
+    const isLoopOverhang =
+      chunk.margin &&
+      chunk.samples.every((sample) => {
+        const relX = sample[0] - block.left;
+        const pastText = isRight ? relX - savedTextEdge : savedTextEdge - relX;
+        const pastMargin = isRight
+          ? relX - savedMarginEdge
+          : savedMarginEdge - relX;
+
+        return pastText <= maxLoopOverhang && pastMargin <= maxMarginCap;
+      });
+    const margin = isLoopOverhang ? false : chunk.margin;
+    const prev = chunks.at(-1);
+
+    if (prev && prev.margin === margin) {
+      prev.samples.push(...chunk.samples.slice(1));
+    } else {
+      chunks.push({ margin, samples: [...chunk.samples] });
+    }
   }
 
   const liveBox = unionBoxes(segs.map((seg) => seg.box));
@@ -399,11 +432,23 @@ export const projectMarginCallout = ({
 
   const strokes: InkSample[][] = [];
 
-  for (const chunk of chunks) {
+  for (const [chunkIndex, chunk] of chunks.entries()) {
     if (chunk.samples.length < 2) continue;
 
     if (chunk.margin) {
-      strokes.push(chunk.samples.map(mapMarginZoneSample));
+      const startsAtText = chunkIndex > 0 && !chunks[chunkIndex - 1].margin;
+      const endsAtText =
+        chunkIndex < chunks.length - 1 && !chunks[chunkIndex + 1].margin;
+      const lastIndex = chunk.samples.length - 1;
+
+      strokes.push(
+        chunk.samples.map((sample, index) =>
+          mapMarginZoneSample(
+            sample,
+            (startsAtText && index === 0) || (endsAtText && index === lastIndex)
+          )
+        )
+      );
     } else if (liveLineTops.size > 1) {
       const split = splitSamplesAcrossSegments({
         block,
