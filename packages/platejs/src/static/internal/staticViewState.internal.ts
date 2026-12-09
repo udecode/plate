@@ -97,16 +97,16 @@ export const sameStaticElementProps = (
   if (leftKeys.length !== rightKeys.length) return false;
   for (const key of leftKeys) {
     if (key === 'children') continue;
-    if (!(key in right)) return false;
+    if (!Object.hasOwn(right, key)) return false;
     const a = left[key];
     const b = right[key];
 
-    if (a === b) continue;
+    if (Object.is(a, b)) continue;
     if (
       Array.isArray(a) &&
       Array.isArray(b) &&
       a.length === b.length &&
-      a.every((item, index) => item === b[index])
+      a.every((item, index) => Object.is(item, b[index]))
     ) {
       continue;
     }

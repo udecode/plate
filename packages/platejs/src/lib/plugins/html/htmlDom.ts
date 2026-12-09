@@ -186,39 +186,44 @@ export const traverseHtmlNode = (
 ): void => {
   if (!callback(node)) return;
 
-  let child = node.firstChild;
+  let child = domFirstChild(node);
 
   while (child) {
     const currentChild = child;
-    const previousChild = child.previousSibling;
-    child = child.nextSibling;
+    const previousChild = domPreviousSibling(child);
+    child = domNextSibling(child);
 
     traverseHtmlNode(currentChild, callback);
 
+    const currentDetached =
+      !domPreviousSibling(currentChild) &&
+      !domNextSibling(currentChild) &&
+      !domParentNode(currentChild);
+
     if (
-      !currentChild.previousSibling &&
-      !currentChild.nextSibling &&
-      !currentChild.parentNode &&
+      currentDetached &&
       child &&
-      previousChild !== child.previousSibling &&
-      child.parentNode
+      previousChild !== domPreviousSibling(child) &&
+      domParentNode(child)
     ) {
-      child = previousChild ? previousChild.nextSibling : node.firstChild;
+      child = previousChild
+        ? domNextSibling(previousChild)
+        : domFirstChild(node);
     } else if (
-      !currentChild.previousSibling &&
-      !currentChild.nextSibling &&
-      !currentChild.parentNode &&
+      currentDetached &&
       child &&
-      !child.previousSibling &&
-      !child.nextSibling &&
-      !child.parentNode
+      !domPreviousSibling(child) &&
+      !domNextSibling(child) &&
+      !domParentNode(child)
     ) {
       if (previousChild) {
-        child = previousChild.nextSibling
-          ? previousChild.nextSibling.nextSibling
-          : null;
-      } else if (node.firstChild) {
-        child = node.firstChild.nextSibling;
+        const nextAfterPrevious = domNextSibling(previousChild);
+
+        child = nextAfterPrevious ? domNextSibling(nextAfterPrevious) : null;
+      } else {
+        const firstChild = domFirstChild(node);
+
+        if (firstChild) child = domNextSibling(firstChild);
       }
     }
   }
@@ -260,18 +265,18 @@ export const removeHtmlNodesBetweenComments = (
     if (!isHtmlComment(node)) return true;
 
     if (node.data === start) {
-      let sibling = node.nextSibling;
+      let sibling = domNextSibling(node);
 
-      node.remove();
+      domRemove(node);
 
       while (sibling && !isClosingComment(sibling)) {
-        const { nextSibling } = sibling;
+        const next = domNextSibling(sibling);
 
-        sibling.remove();
-        sibling = nextSibling;
+        domRemove(sibling);
+        sibling = next;
       }
 
-      if (sibling && isClosingComment(sibling)) sibling.remove();
+      if (sibling && isClosingComment(sibling)) domRemove(sibling);
     }
 
     return true;
@@ -299,6 +304,8 @@ type DomProtoIntrinsics = Readonly<{
   parentElement?: () => HTMLElement | null;
   parentNode?: () => ParentNode | null;
   previousElementSibling?: () => Element | null;
+  previousSibling?: () => ChildNode | null;
+  querySelectorAll?: (selectors: string) => NodeListOf<Element>;
   remove?: () => void;
   removeAttribute?: (name: string) => void;
   replaceChildren?: (...nodes: Array<Node | string>) => void;
@@ -386,6 +393,13 @@ const getDomIntrinsics = (target: object): DomProtoIntrinsics => {
         proto,
         'previousElementSibling'
       ),
+      previousSibling: getProtoGetter<ChildNode | null>(
+        proto,
+        'previousSibling'
+      ),
+      querySelectorAll: getProtoMethod<
+        (selectors: string) => NodeListOf<Element>
+      >(proto, 'querySelectorAll'),
       remove: getProtoMethod<() => void>(proto, 'remove'),
       removeAttribute: getProtoMethod<(name: string) => void>(
         proto,
@@ -441,6 +455,12 @@ export const domNextSibling = (node: Node): ChildNode | null => {
   const getter = getDomIntrinsics(node).nextSibling;
 
   return getter ? Reflect.apply(getter, node, []) : node.nextSibling;
+};
+
+const domPreviousSibling = (node: Node): ChildNode | null => {
+  const getter = getDomIntrinsics(node).previousSibling;
+
+  return getter ? Reflect.apply(getter, node, []) : node.previousSibling;
 };
 
 export const domChildNodes = (node: Node): NodeListOf<ChildNode> => {
@@ -584,20 +604,46 @@ export const domReplaceChildren = (
   }
 };
 
+export const domQuerySelectorAll = <T extends Element = Element>(
+  root: ParentNode,
+  selectors: string
+): NodeListOf<T> => {
+  const method = getDomIntrinsics(root).querySelectorAll;
+
+  return (
+    method
+      ? Reflect.apply(method, root, [selectors])
+      : root.querySelectorAll(selectors)
+  ) as NodeListOf<T>;
+};
+
 export const domDocumentBody = (doc: Document): HTMLElement | null => {
   const getter = getDomIntrinsics(doc).body;
 
   return getter ? Reflect.apply(getter, doc, []) : doc.body;
 };
 
+const getOwnDocumentFactory = <T>(
+  doc: Document,
+  key: 'createElement' | 'createTextNode'
+): T | undefined => {
+  const descriptor = Object.getOwnPropertyDescriptor(doc, key);
+
+  return typeof descriptor?.value === 'function'
+    ? (descriptor.value as T)
+    : undefined;
+};
+
 export const domCreateElement = (
   doc: Document,
   tagName: string
 ): HTMLElement => {
-  const ownCreateElement: unknown = Reflect.get(doc, 'createElement');
+  const ownCreateElement = getOwnDocumentFactory<
+    (tagName: string) => HTMLElement
+  >(doc, 'createElement');
 
-  if (typeof ownCreateElement === 'function') {
-    return Reflect.apply(ownCreateElement, doc, [tagName]) as HTMLElement;
+  if (ownCreateElement) {
+    return Reflect.apply(ownCreateElement, doc, [tagName]);
   }
   const method = getDomIntrinsics(doc).createElement;
 
@@ -607,8 +653,13 @@ export const domCreateElement = (
 };
 
 export const domCreateTextNode = (doc: Document, data: string): Text => {
-  if (typeof doc.createTextNode === 'function') {
-    return doc.createTextNode(data);
+  const ownCreateTextNode = getOwnDocumentFactory<(data: string) => Text>(
+    doc,
+    'createTextNode'
+  );
+
+  if (ownCreateTextNode) {
+    return Reflect.apply(ownCreateTextNode, doc, [data]);
   }
   const method = getDomIntrinsics(doc).createTextNode;
 
@@ -624,12 +675,15 @@ export const restoreAppleConvertedSpaces = (
   if (sourceHtml !== undefined && !APPLE_SPACE_HINT_RE.test(sourceHtml)) {
     return;
   }
-  root.querySelectorAll('span.Apple-converted-space').forEach((span) => {
-    if (span.childNodes.length !== 1 || span.textContent !== '\u00A0') {
+  const ownerDocument = domOwnerDocument(root);
+
+  if (!ownerDocument) return;
+  domQuerySelectorAll(root, 'span.Apple-converted-space').forEach((span) => {
+    if (domChildNodes(span).length !== 1 || domTextContent(span) !== '\u00A0') {
       return;
     }
 
-    span.replaceWith(domCreateTextNode(root.ownerDocument, ' '));
+    domReplaceWith(span, domCreateTextNode(ownerDocument, ' '));
   });
 };
 
@@ -651,10 +705,11 @@ export const withinDomParseLimits = (
     ) {
       nodes += 1;
       if (nodes > maxNodes) return false;
+      const nextDepth = depth + 1;
+
+      if (nextDepth > maxDepth) return false;
 
       if (domNodeType(child) === 1) {
-        const nextDepth = depth + 1;
-
         if (!walk(child, nextDepth)) return false;
         if (
           domLocalName(child as Element) === 'template' &&
@@ -663,6 +718,7 @@ export const withinDomParseLimits = (
           nodes += 1;
           if (
             nodes > maxNodes ||
+            nextDepth + 1 > maxDepth ||
             !walk((child as HTMLTemplateElement).content, nextDepth + 1)
           ) {
             return false;

@@ -1,4 +1,18 @@
 import type { DataTransferSnapshot } from '../../../dom/plite-dom.internal';
+import {
+  domChildNodes,
+  domCreateElement,
+  domFirstChild,
+  domNodeType,
+  domOwnerDocument,
+  domParentElement,
+  domQuerySelectorAll,
+  domRemove,
+  domRemoveAttribute,
+  domReplaceWith,
+  domTagName,
+  domTextContent,
+} from './htmlDom';
 
 const NOTION_BLOCKS_MIME = 'text/_notion-blocks-v3-production';
 const MAX_NOTION_BLOCKS = 10_000;
@@ -16,7 +30,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
 const isWhitespaceTextNode = (node: globalThis.Node) =>
-  node.nodeType === node.TEXT_NODE && !(node.textContent ?? '').trim();
+  domNodeType(node) === 3 && !(domTextContent(node) ?? '').trim();
 
 const normalizeText = (value: string) => value.replace(/\s+/g, ' ').trim();
 
@@ -113,28 +127,24 @@ const collectNotionUlDescriptors = (rawJson: string): NotionUlDescriptor[] => {
 };
 
 const extractListItemTitle = (item: HTMLElement) => {
-  const first = Array.from(item.childNodes).find(
-    (child) => !isWhitespaceTextNode(child)
-  );
+  const children = Array.from(domChildNodes(item));
+  const first = children.find((child) => !isWhitespaceTextNode(child));
 
   if (!first) return '';
-  if (
-    first.nodeType === first.ELEMENT_NODE &&
-    (first as HTMLElement).tagName === 'P'
-  ) {
-    return normalizeText(first.textContent ?? '');
+  if (domNodeType(first) === 1 && domTagName(first as HTMLElement) === 'P') {
+    return normalizeText(domTextContent(first) ?? '');
   }
 
   let out = '';
 
-  for (const child of Array.from(item.childNodes)) {
+  for (const child of children) {
     if (
-      child.nodeType === child.ELEMENT_NODE &&
-      BLOCK_TAG_RE.test((child as HTMLElement).tagName)
+      domNodeType(child) === 1 &&
+      BLOCK_TAG_RE.test(domTagName(child as HTMLElement))
     ) {
       break;
     }
-    out += child.textContent ?? '';
+    out += domTextContent(child) ?? '';
   }
 
   return normalizeText(out);
@@ -155,35 +165,37 @@ const matchesDescriptor = (
 };
 
 const convertListItemToDetails = (document: Document, item: HTMLElement) => {
-  const ul = item.parentElement;
+  const ul = domParentElement(item);
 
-  if (!ul || ul.tagName !== 'UL') return;
+  if (!ul || domTagName(ul) !== 'UL') return;
 
-  const details = document.createElement('details');
-  const summary = document.createElement('summary');
-  const first = Array.from(item.childNodes).find(
-    (child) => !isWhitespaceTextNode(child)
-  );
+  const details = domCreateElement(document, 'details');
+  const summary = domCreateElement(document, 'summary');
+  const itemChildren = Array.from(domChildNodes(item));
+  const first = itemChildren.find((child) => !isWhitespaceTextNode(child));
 
   if (
     first &&
-    first.nodeType === first.ELEMENT_NODE &&
-    (first as HTMLElement).tagName === 'P'
+    domNodeType(first) === 1 &&
+    domTagName(first as HTMLElement) === 'P'
   ) {
-    while (item.firstChild && item.firstChild !== first) {
-      item.firstChild.remove();
+    while (true) {
+      const leading = domFirstChild(item);
+
+      if (!leading || leading === first) break;
+      domRemove(leading);
     }
-    summary.append(...Array.from(first.childNodes));
-    first.remove();
-    details.append(summary, ...Array.from(item.childNodes));
+    summary.append(...Array.from(domChildNodes(first)));
+    domRemove(first);
+    details.append(summary, ...Array.from(domChildNodes(item)));
   } else {
     let seenBlock = false;
 
-    for (const child of Array.from(item.childNodes)) {
+    for (const child of itemChildren) {
       if (
         !seenBlock &&
-        child.nodeType === child.ELEMENT_NODE &&
-        BLOCK_TAG_RE.test((child as HTMLElement).tagName)
+        domNodeType(child) === 1 &&
+        BLOCK_TAG_RE.test(domTagName(child as HTMLElement))
       ) {
         seenBlock = true;
       }
@@ -195,39 +207,36 @@ const convertListItemToDetails = (document: Document, item: HTMLElement) => {
     }
     const lastSummaryNode = summary.lastChild;
 
-    if (
-      lastSummaryNode &&
-      lastSummaryNode.nodeType === lastSummaryNode.TEXT_NODE
-    ) {
-      lastSummaryNode.textContent = (lastSummaryNode.textContent ?? '').replace(
-        /[\r\n]+$/,
-        ''
-      );
+    if (lastSummaryNode && domNodeType(lastSummaryNode) === 3) {
+      lastSummaryNode.textContent = (
+        domTextContent(lastSummaryNode) ?? ''
+      ).replace(/[\r\n]+$/, '');
     }
     details.prepend(summary);
   }
 
-  const children = Array.from(ul.children).filter(
-    (child): child is HTMLElement => child.tagName === 'LI'
+  const children = Array.from(domChildNodes(ul)).filter(
+    (child): child is HTMLElement =>
+      domNodeType(child) === 1 && domTagName(child as HTMLElement) === 'LI'
   );
   const index = children.indexOf(item);
   const before = children.slice(0, index);
   const after = children.slice(index + 1);
 
   if (before.length === 0 && after.length === 0) {
-    ul.replaceWith(details);
+    domReplaceWith(ul, details);
   } else if (before.length > 0 && after.length > 0) {
     const afterUl = ul.cloneNode(false) as HTMLElement;
 
-    afterUl.removeAttribute('id');
-    item.remove();
+    domRemoveAttribute(afterUl, 'id');
+    domRemove(item);
     afterUl.append(...after);
     ul.after(details, afterUl);
   } else if (before.length > 0) {
-    item.remove();
+    domRemove(item);
     ul.after(details);
   } else {
-    item.remove();
+    domRemove(item);
     ul.before(details);
   }
 };
@@ -246,7 +255,9 @@ export const prepareNotionClipboardHtml = (
 
   if (!descriptors.some((descriptor) => descriptor.kind === 'toggle')) return;
 
-  const listItems = Array.from(root.querySelectorAll<HTMLElement>('ul > li'));
+  const listItems = Array.from(
+    domQuerySelectorAll<HTMLElement>(root, 'ul > li')
+  );
 
   if (listItems.length === 0) return;
 
@@ -288,8 +299,12 @@ export const prepareNotionClipboardHtml = (
     }
   }
 
+  const ownerDocument = domOwnerDocument(root);
+
+  if (!ownerDocument) return;
+
   // Convert bottom-up so nested toggles transform before their enclosing `<li>`.
   for (let i = togglesToConvert.length - 1; i >= 0; i -= 1) {
-    convertListItemToDetails(root.ownerDocument, togglesToConvert[i]);
+    convertListItemToDetails(ownerDocument, togglesToConvert[i]);
   }
 };

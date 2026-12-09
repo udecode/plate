@@ -752,7 +752,8 @@ export const assertStaticConflicts = (rules: readonly CompiledHtmlRule[]) => {
   for (let index = 0; index < rules.length; index++) {
     const left = rules[index];
 
-    for (const right of rules.slice(index + 1)) {
+    for (let rightIndex = index + 1; rightIndex < rules.length; rightIndex++) {
+      const right = rules[rightIndex];
       if (left.rulePriority !== right.rulePriority) {
         continue;
       }

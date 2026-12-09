@@ -233,29 +233,15 @@ const decodeHtmlTransferWithArtifact = (
   }
   const targetDocument = createBrowserHtmlDocument();
   const root = materializeHtmlAst(parsed.ast, targetDocument);
-  restoreAppleConvertedSpaces(root, context.data);
-  prepareNotionClipboardHtml(root, context.snapshot);
-  const result = decodeMaterializedHtmlWithEditor(
+
+  return finishDecodedTransferRoot(
     editor,
-    'slice',
     root,
     parsed.ast.diagnostics,
-    { lossPolicy: 'allow' },
-    (read) => read(context.state),
-    context.snapshot,
-    true
-  ) as HtmlSliceParseResult;
-
-  if (!result.ok) return null;
-  // A payload that loses all of its content still reports what it lost.
-  result.diagnostics.forEach((diagnostic) => {
-    context.report({
-      impact: 'impact' in diagnostic ? diagnostic.impact : 'lossy',
-      message: diagnostic.message,
-    });
-  });
-
-  return result.slice;
+    context,
+    '',
+    false
+  );
 };
 
 const getCompiledHtmlArtifact = (context: DataTransferDecodeContext) => {

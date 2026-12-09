@@ -633,7 +633,12 @@ const materializeNode = (
 
   node.attrs.forEach(({ name, value }) => {
     if (!VALID_DOM_NAME.test(name)) return;
-    if (node.tagName === 'img' && name.toLowerCase() === 'name') return;
+    if (
+      (node.tagName === 'img' || node.tagName === 'iframe') &&
+      name.toLowerCase() === 'name'
+    ) {
+      return;
+    }
     try {
       element.setAttribute(name, value);
     } catch {

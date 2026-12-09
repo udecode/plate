@@ -380,7 +380,10 @@ export const sanitizeHtmlDom = (
       sanitizeContent(element, tag, childPlace, hidesLater);
       if (tag === 'form' && namespace === HTML_NAMESPACE) {
         neutralizeFormElement(element);
-      } else if (tag === 'img' && namespace === HTML_NAMESPACE) {
+      } else if (
+        (tag === 'img' || tag === 'iframe') &&
+        namespace === HTML_NAMESPACE
+      ) {
         domRemoveAttribute(element, 'name');
       }
       cursor = next;
@@ -432,6 +435,9 @@ export const sanitizeHtmlDom = (
     rootEntersMathml || rootPlace === 'inside' || rootPlace === 'hidden';
 
   sanitizeAttributes(root, tag, rootInMath);
+  if ((tag === 'img' || tag === 'iframe') && rootNamespace === HTML_NAMESPACE) {
+    domRemoveAttribute(root, 'name');
+  }
   const rootChildPlace: HtmlMathmlPlace | undefined = rootEntersMathml
     ? 'inside'
     : (rootPlace ?? (admitsMathml ? 'outside' : undefined));

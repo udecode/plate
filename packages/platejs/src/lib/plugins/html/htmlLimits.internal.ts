@@ -1,7 +1,7 @@
+import { utf8ByteLength } from '../../../interchange';
 import { DEFAULT_TEXT_PARSE_LIMITS } from '../../../internal/plugin/conversionLaws';
 
-export const getHtmlByteLength = (source: string) =>
-  new TextEncoder().encode(source).byteLength;
+export const getHtmlByteLength = (source: string) => utf8ByteLength(source);
 
 export const fitsHtmlByteLimit = (source: string) =>
   getHtmlByteLength(source) <= DEFAULT_TEXT_PARSE_LIMITS.maxBytes;
