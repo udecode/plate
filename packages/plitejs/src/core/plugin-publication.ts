@@ -2686,7 +2686,8 @@ export const prepareScopedPluginPublication = <TEditor extends Editor>(
 export const prepareInitialPluginPublication = (
   editor: Editor,
   input: PluginInput,
-  initializeDocument: boolean
+  initializeDocument: boolean,
+  validateDocument = true
 ): PreparedPluginPublication =>
   prepareScopedPluginPublication(
     editor,
@@ -2696,6 +2697,7 @@ export const prepareInitialPluginPublication = (
     {
       initialPublication: true,
       initializeDocument,
+      validateDocument,
     }
   );
 

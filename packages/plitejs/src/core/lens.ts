@@ -1,9 +1,10 @@
-import type { RootKey } from '../interfaces/editor';
+import type { EditorDocumentValue, RootKey } from '../interfaces/editor';
 import type { Element, ReadElement } from '../interfaces/element';
 import type { EditorJsonValue } from '../interfaces/json';
 import type {
   EditorLens,
   EditorLensBlocksSpec,
+  EditorLensElementsSpec,
   EditorLensHoistRange,
   EditorLensHoistSpec,
   EditorLensRecordsSpec,
@@ -15,6 +16,7 @@ import type {
   EditorRecordSetLensSpec,
   LensBlockContext,
   LensBlockWriteContext,
+  LensElementContext,
   LensReadContext,
   LensRecordFieldAccess,
   LensRecordWriteContext,
@@ -82,14 +84,21 @@ export type InternalLensStage = Readonly<{
     where?: (block: ReadElement, ctx: LensBlockContext) => boolean;
     writable?: (block: ReadElement, ctx: LensBlockContext) => boolean;
   }>;
+  elements?: Readonly<{
+    where: (element: ReadElement, ctx: LensElementContext) => boolean;
+  }>;
   name: string | undefined;
+  prepare?: (
+    doc: EditorDocumentValue,
+    ctx: LensReadContext<undefined>
+  ) => unknown;
   readOnly: boolean;
   records?: Readonly<{
     defaultAccess: 'deny' | 'passthrough' | 'read-only';
     sets: ReadonlyMap<string, InternalRecordSetLens>;
   }>;
   roots?: Readonly<{
-    allow: (root: RootKey) => boolean;
+    allow: (root: RootKey, ctx: LensReadContext) => boolean;
     allowCreate: boolean;
     allowDelete: boolean;
   }>;
@@ -120,7 +129,9 @@ const RECORD_LENS_INTERNALS = new WeakMap<
 
 const LENS_SPEC_KEYS = new Set([
   'blocks',
+  'elements',
   'name',
+  'prepare',
   'readOnly',
   'records',
   'roots',
@@ -128,6 +139,7 @@ const LENS_SPEC_KEYS = new Set([
   'stateFields',
   'text',
 ]);
+const ELEMENTS_SPEC_KEYS = new Set(['where']);
 const TEXT_SPEC_KEYS = new Set(['mask']);
 const BLOCKS_SPEC_KEYS = new Set([
   'admitWrite',
@@ -421,8 +433,29 @@ const normalizeBlocksSpec = (
   });
 };
 
-const normalizeRootsSpec = (
-  roots: EditorLensRootsSpec | undefined
+const normalizeElementsSpec = <TPrepared>(
+  elements: EditorLensElementsSpec<TPrepared> | undefined
+): InternalLensStage['elements'] => {
+  if (elements === undefined) return undefined;
+  if (!isRecord(elements)) {
+    throw new TypeError('defineLens({ elements }) must be an object.');
+  }
+
+  assertClosedKeys(elements, ELEMENTS_SPEC_KEYS, 'defineLens.elements');
+  if (typeof elements.where !== 'function') {
+    throw new TypeError('defineLens.elements.where must be a function.');
+  }
+
+  return Object.freeze({
+    where: elements.where as (
+      element: ReadElement,
+      ctx: LensElementContext
+    ) => boolean,
+  });
+};
+
+const normalizeRootsSpec = <TPrepared>(
+  roots: EditorLensRootsSpec<TPrepared> | undefined
 ): InternalLensStage['roots'] => {
   if (roots === undefined) return undefined;
   if (!isRecord(roots)) {
@@ -433,10 +466,10 @@ const normalizeRootsSpec = (
   validateBooleanOption(roots.allowCreate, 'defineLens.roots.allowCreate');
   validateBooleanOption(roots.allowDelete, 'defineLens.roots.allowDelete');
 
-  let allow: (root: RootKey) => boolean;
+  let allow: (root: RootKey, ctx: LensReadContext) => boolean;
 
   if (typeof roots.allow === 'function') {
-    ({ allow } = roots);
+    allow = roots.allow as (root: RootKey, ctx: LensReadContext) => boolean;
   } else if (Array.isArray(roots.allow)) {
     const allowed = new Set<string>();
 
@@ -513,8 +546,8 @@ const normalizeRecordsSpec = (
   });
 };
 
-const normalizeTextSpec = (
-  text: EditorLensTextSpec | undefined
+const normalizeTextSpec = <TPrepared>(
+  text: EditorLensTextSpec<TPrepared> | undefined
 ): InternalLensStage['text'] => {
   if (text === undefined) return undefined;
   if (!isRecord(text)) {
@@ -526,11 +559,19 @@ const normalizeTextSpec = (
     throw new TypeError('defineLens.text.mask must be a function.');
   }
 
-  return Object.freeze({ mask: text.mask });
+  return Object.freeze({
+    mask: text.mask as (
+      text: string,
+      element: ReadElement,
+      ctx: LensReadContext
+    ) => readonly EditorLensTextMask[],
+  });
 };
 
 /** Define a frozen, composable bidirectional editor view lens. */
-export const defineLens = (spec: EditorLensSpec): EditorLens => {
+export const defineLens = <TPrepared = undefined>(
+  spec: EditorLensSpec<TPrepared>
+): EditorLens => {
   if (!isRecord(spec)) {
     throw new TypeError('defineLens(spec) requires an object spec.');
   }
@@ -539,9 +580,13 @@ export const defineLens = (spec: EditorLensSpec): EditorLens => {
   if (spec.name !== undefined && typeof spec.name !== 'string') {
     throw new TypeError('defineLens.name must be a string.');
   }
+  validateFunctionOption(spec.prepare, 'defineLens.prepare');
   validateBooleanOption(spec.readOnly, 'defineLens.readOnly');
 
-  const blocks = normalizeBlocksSpec(spec.blocks);
+  const blocks = normalizeBlocksSpec(
+    spec.blocks as EditorLensBlocksSpec | undefined
+  );
+  const elements = normalizeElementsSpec(spec.elements);
   const roots = normalizeRootsSpec(spec.roots);
   const records = normalizeRecordsSpec(spec.records);
   const scopeTags = validateScopeTags(spec.scopeTags, 'defineLens');
@@ -563,7 +608,9 @@ export const defineLens = (spec: EditorLensSpec): EditorLens => {
 
   const stage: InternalLensStage = Object.freeze({
     ...(blocks ? { blocks } : {}),
+    ...(elements ? { elements } : {}),
     name: spec.name,
+    ...(spec.prepare ? { prepare: spec.prepare } : {}),
     readOnly: spec.readOnly === true,
     ...(records ? { records } : {}),
     ...(roots ? { roots } : {}),

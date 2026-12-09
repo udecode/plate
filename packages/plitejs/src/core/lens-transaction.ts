@@ -882,14 +882,15 @@ export const wrapLensTransaction = <V extends Value>(
     },
     {
       create: (root: string, children?: readonly Descendant[]) => {
-        if (!session.canCreateRoot(root)) {
+        const snap = liveSnap();
+
+        if (!session.canCreateRoot(root, snap)) {
           throw new EditorLensError(
             'create-denied',
             `Lens forbids creating root "${root}".`
           );
         }
         assertBlocksWritableHere();
-        const snap = liveSnap();
         const prepared =
           children !== undefined
             ? session.prepareInsertedBlocks(children, root, snap)
@@ -898,13 +899,14 @@ export const wrapLensTransaction = <V extends Value>(
         return rawTx.roots.create(root, prepared);
       },
       delete: (root: string) => {
-        if (!session.canDeleteRoot(root)) {
+        const snap = liveSnap();
+
+        if (!session.canDeleteRoot(root, snap)) {
           throw new EditorLensError(
             'delete-denied',
             `Lens forbids deleting root "${root}".`
           );
         }
-        const snap = liveSnap();
 
         if (!session.isRootAllowedInSnapshot(root, snap)) {
           throw new EditorLensError(
@@ -916,7 +918,9 @@ export const wrapLensTransaction = <V extends Value>(
 
         if (
           mapping &&
-          (mapping.hiddenIndices.length > 0 || mapping.basePath.length > 0)
+          (mapping.hiddenIndices.length > 0 ||
+            mapping.prunedCanonicalIndices.size > 0 ||
+            mapping.basePath.length > 0)
         ) {
           throw new EditorLensError(
             'non-interference',
@@ -933,13 +937,14 @@ export const wrapLensTransaction = <V extends Value>(
         root: string,
         options?: Readonly<{ at?: unknown; slot?: string }>
       ) => {
-        if (!session.canCreateRoot(root)) {
+        const snap = liveSnap();
+
+        if (!session.canCreateRoot(root, snap)) {
           throw new EditorLensError(
             'create-denied',
             `Lens forbids forking root "${root}".`
           );
         }
-        const snap = liveSnap();
         let liftedOptions: Record<string, unknown> | undefined = options
           ? { ...options }
           : undefined;

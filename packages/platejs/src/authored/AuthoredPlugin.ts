@@ -20,6 +20,8 @@ const BaseAuthoredPlugin = definePlugin('authored', {
   dependencies: [authoredRecords],
 });
 
+const NATIVE_AUTHORED_PLUGIN = authored({ authorId: readEditorAuthor });
+
 // The package declaration build cannot print the inferred `.extend()` type,
 // which inlines Plite's private plugin brand (TS4094), so this annotation names
 // its parts. Delete it once that build passes without it.
@@ -27,7 +29,7 @@ const AuthoredRuntimePlugin: InternalBasePluginRuntimeExtension<
   typeof BaseAuthoredPlugin,
   InternalPluginDefinitionOf<typeof BaseAuthoredPlugin>,
   NativeAuthoredPlugin
-> = BaseAuthoredPlugin.extend(() => authored({ authorId: readEditorAuthor }));
+> = BaseAuthoredPlugin.extend(NATIVE_AUTHORED_PLUGIN);
 
 /**
  * Suggestions attributed to the author the writing view names with

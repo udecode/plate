@@ -8,6 +8,7 @@ import type {
   EditorBranchMergeOptions,
   EditorBranchMergeResult,
   EditorBranchOptions,
+  EditorBranchProposalOptions,
   EditorBranchRebaseOptions,
   EditorBranchRebaseResult,
 } from '../interfaces/branch';
@@ -30,6 +31,7 @@ import {
   getAuthoredSyncCapability,
   hasAuthoredRuntime,
   isAuthoredPreview,
+  proposeInAuthoredUpdate,
   resolveAuthoredAuthor,
   withAuthoredPreLiftedProposal,
 } from './authored-runtime';
@@ -91,6 +93,7 @@ import {
 } from './owner-store';
 import { getPluginCompartmentOwner } from './plugin-compartment';
 import { getCompiledEditorSchema, getPluginRegistry } from './plugin-registry';
+import { MAIN_ROOT_KEY } from './public-root';
 import {
   getEditorDocumentValue,
   hasOpenDraft,
@@ -110,7 +113,10 @@ import {
   withValueRecords,
 } from './record-store';
 import { EditorReadOnlyError, EditorRefusalError } from './refusal';
-import { schemaSetValuedResolver } from './schema-compiler';
+import {
+  internedUniquePropertiesOf,
+  schemaSetValuedResolver,
+} from './schema-compiler';
 import { isBoundToSharedRoom, readSyncActorElementMint } from './shared-room';
 import { getLiveSelection } from './state-view';
 import type { SpeculativeUpdate } from './update-policy';
@@ -179,6 +185,12 @@ export const registerEditorBranchFactory = (
   CUSTOM_BRANCH_FACTORIES.set(getEditorRuntimeOwner(editor), factory);
 };
 
+const BRANCH_TRUSTED_SOURCES = new WeakMap<Editor, Editor>();
+
+/** @internal */
+export const getBranchTrustedSource = (editor: Editor): Editor | undefined =>
+  BRANCH_TRUSTED_SOURCES.get(getEditorRuntimeOwner(editor));
+
 /**
  * Share the immutable persistent tree and record stores from `source` into `target`
  * when `target` was freshly created from `source`'s current document snapshot.
@@ -187,14 +199,34 @@ export const registerEditorBranchFactory = (
  */
 export const shareBranchDocumentStore = (
   source: EditorRuntimeCarrier,
-  target: EditorRuntimeCarrier
+  target: EditorRuntimeCarrier,
+  targetCompiledSchema?: ReturnType<typeof getCompiledEditorSchema>
 ): void => {
-  const sourceStore = getOwnerStore(getEditorRuntimeOwner(source));
-  const targetStore = getOwnerStore(getEditorRuntimeOwner(target));
+  const sourceOwner = getEditorRuntimeOwner(source);
+  const targetOwner = getEditorRuntimeOwner(target);
+  const sourceStore = getOwnerStore(sourceOwner);
+  const targetStore = getOwnerStore(targetOwner);
 
+  BRANCH_TRUSTED_SOURCES.set(targetOwner, sourceOwner);
   if (sourceStore.roots) targetStore.roots = sourceStore.roots;
   if (sourceStore.children) targetStore.children = sourceStore.children;
+  targetStore.currentChildrenRoot = MAIN_ROOT_KEY;
   targetStore.records = sourceStore.records;
+  targetStore.documentState = sourceStore.documentState
+    ? { ...sourceStore.documentState }
+    : undefined;
+  const resolvedSchema =
+    targetCompiledSchema ?? getCompiledEditorSchema(targetOwner);
+  if (
+    sourceStore.rootDirectory &&
+    sourceStore.rootDirectory.uniqueProperties ===
+      internedUniquePropertiesOf(resolvedSchema)
+  ) {
+    targetStore.rootDirectory = sourceStore.rootDirectory;
+  } else {
+    targetStore.rootDirectory = undefined;
+  }
+  targetStore.snapshotCache.clear();
 };
 
 const resolveLiveBranchPlugins = (
@@ -298,10 +330,64 @@ const ALLOWED_BRANCH_OPTIONS = new Set(['at', 'id', 'selection']);
 const ALLOWED_REBASE_OPTIONS = new Set(['dryRun', 'resolutions', 'strategy']);
 const ALLOWED_MERGE_OPTIONS = new Set([
   'dryRun',
+  'proposal',
   'resolutions',
   'strategy',
   'target',
 ]);
+
+const ALLOWED_PROPOSAL_OPTIONS = new Set(['changeId', 'data']);
+
+const readProposalOptions = (
+  value: unknown
+): EditorBranchProposalOptions | undefined => {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) {
+    throw new TypeError('branch.merge() proposal must be a plain object.');
+  }
+  assertClosedOptions(
+    value,
+    ALLOWED_PROPOSAL_OPTIONS,
+    'branch.merge().proposal'
+  );
+  const { changeId, data } = value;
+
+  if (
+    changeId !== undefined &&
+    (typeof changeId !== 'string' || changeId.length === 0)
+  ) {
+    throw new TypeError(
+      'branch.merge() proposal.changeId must be a non-empty string.'
+    );
+  }
+
+  if (data !== undefined && !isRecord(data)) {
+    throw new TypeError(
+      'branch.merge() proposal.data must be a plain JSON object.'
+    );
+  }
+
+  return Object.freeze({
+    ...(changeId !== undefined ? { changeId } : {}),
+    ...(data !== undefined
+      ? { data: data as EditorBranchProposalOptions['data'] }
+      : {}),
+  });
+};
+
+const extractMintedAuthoredChangeId = (
+  change: DocumentChange | undefined
+): string | undefined => {
+  if (!change) return undefined;
+  const metaOps = getInternalDocumentChangeRecords(change).get('authored-meta');
+
+  if (!metaOps || metaOps.size === 0) return undefined;
+  for (const [id, value] of metaOps) {
+    if (value !== null) return id;
+  }
+
+  return undefined;
+};
 
 const assertClosedOptions = (
   options: unknown,
@@ -655,7 +741,9 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
   if (hasOmittedFields) {
     branchStore.omittedRequiredRecordFields = isFieldOmittedByLens;
   }
-  let base: EditorDocumentValue = getEditorDocumentValue(branchEditor);
+  let base: EditorDocumentValue = trustedSharedSource
+    ? initialDocument
+    : getEditorDocumentValue(branchEditor);
   let baseEpoch = 0;
   let localHead: LocalBranchCommitNode | null = null;
   let pendingBaseChange: DocumentChange | null = null;
@@ -1152,6 +1240,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
       const strategy = readStrategy(mergeOptions?.strategy);
       const resolutions = readResolutions(mergeOptions?.resolutions);
+      const proposal = readProposalOptions(mergeOptions?.proposal);
       const dryRun = mergeOptions?.dryRun === true;
       const rawTarget: Editor = (mergeOptions?.target ??
         sourceAsEditor) as Editor;
@@ -1214,12 +1303,19 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
       }
 
       if (sourceLensSession && rawTarget !== sourceAsEditor) {
-        return Object.freeze({
-          message:
-            'Cannot merge a branch created from a lens view into a different target outside that lens.',
-          reason: 'write-policy',
-          status: 'blocked',
-        });
+        const targetLensSession = getViewLensSession(rawTarget);
+
+        if (
+          !targetLensSession ||
+          targetLensSession.lens !== sourceLensSession.lens
+        ) {
+          return Object.freeze({
+            message:
+              'Cannot merge a branch created from a lens view into a different target outside that lens.',
+            reason: 'write-policy',
+            status: 'blocked',
+          });
+        }
       }
 
       if (isDocumentView(rawTarget) || rawTarget.read.view.isReadOnly()) {
@@ -1417,6 +1513,15 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         });
       }
 
+      if (proposal !== undefined && !hasAuthoredRuntime(parentOwner)) {
+        return Object.freeze({
+          message:
+            'Cannot merge with proposal options when authored changes are not installed.',
+          reason: 'write-policy',
+          status: 'blocked',
+        });
+      }
+
       const carriesAuthoredProposal =
         getAuthoredSyncCapability(rawTarget)?.writesAuthored(changeToApply) ===
         true;
@@ -1425,12 +1530,19 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
         let admitted = false;
         let dryRunError: unknown;
         let dryRunThrew = false;
+        let dryRunChangeId: string | undefined;
 
         try {
           const runDryCan = () =>
             withRecordConstraintReplayExempt(() =>
               getEditorRuntime(rawTarget).can(
                 (tx) => {
+                  if (proposal !== undefined && !carriesAuthoredProposal) {
+                    dryRunChangeId = proposeInAuthoredUpdate(
+                      rawTarget,
+                      proposal
+                    );
+                  }
                   tx.changes.apply(changeToApply);
                 },
                 { tags: ['history-isolate'] }
@@ -1492,6 +1604,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
         return Object.freeze({
           change: changeToApply,
+          ...(dryRunChangeId !== undefined ? { changeId: dryRunChangeId } : {}),
           document: previewDoc,
           fastForward: mergeOut.fastForward,
           status: 'merged',
@@ -1531,6 +1644,7 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
 
       let applyError: unknown;
       let threw = false;
+      let proposedChangeId: string | undefined;
 
       const internalPolicy = PENDING_BRANCH_MERGE_POLICY.get(parentOwner);
       const mergeTags = internalPolicy?.historySkip
@@ -1542,6 +1656,12 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
           withRecordConstraintReplayExempt(() => {
             getEditorRuntime(rawTarget).update(
               (tx) => {
+                if (proposal !== undefined && !carriesAuthoredProposal) {
+                  proposedChangeId = proposeInAuthoredUpdate(
+                    rawTarget,
+                    proposal
+                  );
+                }
                 tx.changes.apply(changeToApply);
               },
               {
@@ -2245,8 +2365,13 @@ export const createDocumentBranch = <TEditor extends EditorRuntimeCarrier>(
             );
       }
 
+      const mergedChangeId =
+        proposedChangeId ??
+        extractMintedAuthoredChangeId(published?.commit.changes);
+
       return Object.freeze({
         change: landedChange,
+        ...(mergedChangeId !== undefined ? { changeId: mergedChangeId } : {}),
         document: landedDoc,
         fastForward: mergeOut.fastForward,
         status: 'merged',

@@ -47,7 +47,6 @@ import {
   setEditorPluginInputValidator,
   setEditorStateViewTransform,
   setEditorTransactionViewTransform,
-  shareBranchDocumentStore,
   type SnapshotInput,
   type Value,
   withCompiledEditorSchemaCapabilityEntries,
@@ -1307,6 +1306,7 @@ const installPlateRuntimePlugins = (
   initialization?: Readonly<{
     initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput;
+    trustedSharedSource?: Editor;
   }>,
   schema?: EditorApplicationSchema,
   sourcePluginsKey?: object
@@ -1333,6 +1333,9 @@ const installPlateRuntimePlugins = (
           descriptorAliases: configuration.descriptorAliases,
           initialSelection: initialization?.initialSelection,
           initialValue: initialization?.initialValue,
+          trustedSharedSource: initialization?.trustedSharedSource as
+            | RuntimeEditor<any, any>
+            | undefined,
         }
       );
     });
@@ -1573,6 +1576,7 @@ type BuildEditorOptions<TEditor extends Editor> = EditorOptions<
     | ((context: { editor: TEditor }) => InitialValue)
     | InitialValue;
   lifecycleErrorSink?: EditorLifecycleErrorSink<TEditor>;
+  trustedSharedSource?: Editor;
 };
 
 /** @internal */
@@ -1590,6 +1594,7 @@ export const buildEditor = <TEditor extends Editor = Editor>(
     plugins = [],
     readOnly,
     schema,
+    trustedSharedSource,
     userId,
   } = options;
   const editorUserId = resolveEditorUserId(userId);
@@ -1635,20 +1640,25 @@ export const buildEditor = <TEditor extends Editor = Editor>(
           : undefined,
         pluginInputs.runtime,
         userPlugins,
-        initialValue === undefined
-          ? initialSelection === undefined
-            ? undefined
-            : { initialSelection }
-          : {
-              initialValue: () =>
-                resolveBaseInitialValue(editor, {
-                  initialSelection,
-                  initialValue:
-                    typeof initialValue === 'function'
-                      ? () => initialValue({ editor: editor as TEditor })
-                      : initialValue,
-                }),
-            },
+        trustedSharedSource !== undefined
+          ? {
+              ...(initialSelection !== undefined ? { initialSelection } : {}),
+              trustedSharedSource,
+            }
+          : initialValue === undefined
+            ? initialSelection === undefined
+              ? undefined
+              : { initialSelection }
+            : {
+                initialValue: () =>
+                  resolveBaseInitialValue(editor, {
+                    initialSelection,
+                    initialValue:
+                      typeof initialValue === 'function'
+                        ? () => initialValue({ editor: editor as TEditor })
+                        : initialValue,
+                  }),
+              },
         schema,
         getPluginTupleKey(pluginInputs.plate)
       );
@@ -1671,7 +1681,12 @@ export const buildEditor = <TEditor extends Editor = Editor>(
             ...(branchInput.initialSelection !== undefined
               ? { initialSelection: branchInput.initialSelection }
               : {}),
-            initialValue: branchInput.initialValue,
+            ...(branchInput.trustedSharedSource
+              ? {
+                  trustedSharedSource:
+                    branchInput.trustedSharedSource as Editor,
+                }
+              : { initialValue: branchInput.initialValue }),
             ...(lifecycleErrorSink !== undefined ? { lifecycleErrorSink } : {}),
             ...(maxLength !== undefined ? { maxLength } : {}),
             plugins: branchPlugins,
@@ -1683,12 +1698,6 @@ export const buildEditor = <TEditor extends Editor = Editor>(
         );
 
         copyPluginStores(branchInput.sourceOwner, branchEditor);
-        if (branchInput.trustedSharedSource) {
-          shareBranchDocumentStore(
-            branchInput.trustedSharedSource,
-            branchEditor
-          );
-        }
 
         return branchEditor;
       }

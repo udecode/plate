@@ -39,9 +39,11 @@ export class EditorLensError extends Error {
 }
 
 /** Pure read context exposed to lens visibility, admission, and preparation callbacks. */
-export type LensReadContext = Readonly<{
+export type LensReadContext<TPrepared = unknown> = Readonly<{
   /** Evaluate a reactive index (`defineIndex`) within this lens's upstream frame. */
   index: EditorIndexReader;
+  /** Per-stage prepared snapshot state returned by `prepare`, or `undefined`. */
+  prepared: TPrepared;
   /** Read records within this lens's upstream frame. */
   records: IndexReadRecordsApi;
   /** Active root key being evaluated (`'main'` or named root). */
@@ -51,7 +53,7 @@ export type LensReadContext = Readonly<{
 }>;
 
 /** Context passed to per-block `where`, `writable`, and `canRemove` callbacks. */
-export type LensBlockContext = LensReadContext &
+export type LensBlockContext<TPrepared = unknown> = LensReadContext<TPrepared> &
   Readonly<{
     /** Zero-based index of `block` within `siblings` (in the upstream lens's frame). */
     childIndex: number;
@@ -59,11 +61,19 @@ export type LensBlockContext = LensReadContext &
     siblings: readonly ReadElement[];
   }>;
 
+/** Context passed to recursive `elements.where` callbacks. */
+export type LensElementContext<TPrepared = unknown> =
+  LensReadContext<TPrepared> &
+    Readonly<{
+      /** Element path in this stage's upstream document coordinates relative to `root`. */
+      path: Path;
+    }>;
+
 /** Context passed to `blocks.admitWrite` on canonical block transitions. */
-export type LensBlockWriteContext = Readonly<{
+export type LensBlockWriteContext<TPrepared = unknown> = Readonly<{
   /** Canonical block before the write (`undefined` on insert). */
   before: ReadElement | undefined;
-  ctx: LensReadContext;
+  ctx: LensReadContext<TPrepared>;
   kind: 'insert' | 'remove' | 'update';
   /** Proposed next canonical block (`undefined` on remove). */
   next: Element | undefined;
@@ -82,7 +92,7 @@ export type EditorLensHoistRange = Readonly<{
  * Non-destructive hoist-root configuration focusing either a container's children
  * (`mode: 'container'`) or a flat sibling section around an anchor (`mode: 'section'`).
  */
-export type EditorLensHoistSpec =
+export type EditorLensHoistSpec<TPrepared = unknown> =
   | Readonly<{
       /** Stored element `id` of the container block to hoist. */
       id: string;
@@ -101,7 +111,7 @@ export type EditorLensHoistSpec =
       range: (
         siblings: readonly ReadElement[],
         anchorIndex: number,
-        ctx: LensReadContext & Readonly<{ parentPath: Path }>
+        ctx: LensReadContext<TPrepared> & Readonly<{ parentPath: Path }>
       ) => EditorLensHoistRange | null;
     }>
   | Readonly<{
@@ -118,55 +128,71 @@ export type EditorLensHoistSpec =
       range?: (
         siblings: readonly ReadElement[],
         anchorIndex: number,
-        ctx: LensReadContext & Readonly<{ parentPath: Path }>
+        ctx: LensReadContext<TPrepared> & Readonly<{ parentPath: Path }>
       ) => EditorLensHoistRange | null;
     }>;
-type EditorLensBlocksCommonSpec = Readonly<{
+type EditorLensBlocksCommonSpec<TPrepared = unknown> = Readonly<{
   /** Final canonical write admission predicate for block inserts, updates, and removals. */
-  admitWrite?: (context: LensBlockWriteContext) => boolean;
+  admitWrite?: (context: LensBlockWriteContext<TPrepared>) => boolean;
   /** Allow inserting a new block (default `true` unless `readOnly`). */
-  canInsert?: (block: Element, ctx: LensReadContext) => boolean;
+  canInsert?: (block: Element, ctx: LensReadContext<TPrepared>) => boolean;
   /** Allow removing an existing visible block (default `true` unless `readOnly`). */
-  canRemove?: (block: ReadElement, ctx: LensBlockContext) => boolean;
+  canRemove?: (block: ReadElement, ctx: LensBlockContext<TPrepared>) => boolean;
   /**
    * Non-destructively hoist either a container element's children (string `id` shorthand
    * or `{ id, mode: 'container' }`) or a flat sibling section (`{ id, mode: 'section' | 'auto', range }`)
    * as the view's top-level blocks.
    */
-  hoist?: string | EditorLensHoistSpec;
+  hoist?: string | EditorLensHoistSpec<TPrepared>;
   /** Stamp or normalize a newly inserted, split, or pasted block before canonical commit. */
-  prepareInsert?: (block: Element, ctx: LensReadContext) => Element;
+  prepareInsert?: (block: Element, ctx: LensReadContext<TPrepared>) => Element;
   /** Lock all block/text writes in this lens while permitting configured record writes. */
   readOnly?: boolean;
   /** Per-block writability predicate for existing visible blocks (default `true` unless `readOnly`). */
-  writable?: (block: ReadElement, ctx: LensBlockContext) => boolean;
+  writable?: (block: ReadElement, ctx: LensBlockContext<TPrepared>) => boolean;
 }>;
 
 /** Structural and block-level projection and write policy for an `EditorLens`. */
-export type EditorLensBlocksSpec = EditorLensBlocksCommonSpec &
-  (
-    | Readonly<{
-        select?: never;
-        /** Per-block visibility predicate. Mutually exclusive with `select`. */
-        where?: (block: ReadElement, ctx: LensBlockContext) => boolean;
-      }>
-    | Readonly<{
-        /**
-         * Single-pass O(N) selector returning strictly increasing child indices.
-         * Mutually exclusive with `where`. Ideal for heading-section redaction.
-         */
-        select: (
-          children: readonly ReadElement[],
-          ctx: LensReadContext
-        ) => readonly number[];
-        where?: never;
-      }>
-  );
+export type EditorLensBlocksSpec<TPrepared = unknown> =
+  EditorLensBlocksCommonSpec<TPrepared> &
+    (
+      | Readonly<{
+          select?: never;
+          /** Per-block visibility predicate. Mutually exclusive with `select`. */
+          where?: (
+            block: ReadElement,
+            ctx: LensBlockContext<TPrepared>
+          ) => boolean;
+        }>
+      | Readonly<{
+          /**
+           * Single-pass O(N) selector returning strictly increasing child indices.
+           * Mutually exclusive with `where`. Ideal for heading-section redaction.
+           */
+          select: (
+            children: readonly ReadElement[],
+            ctx: LensReadContext<TPrepared>
+          ) => readonly number[];
+          where?: never;
+        }>
+    );
+
+/** Recursive nested-element and inline visibility policy for an `EditorLens`. */
+export type EditorLensElementsSpec<TPrepared = unknown> = Readonly<{
+  /**
+   * Recursive visibility predicate evaluated on top-level blocks, nested blocks,
+   * and inline elements in this stage's upstream document coordinates.
+   * Surviving containers that lose a hidden descendant become opaque read-only atoms.
+   */
+  where: (element: ReadElement, ctx: LensElementContext<TPrepared>) => boolean;
+}>;
 
 /** Root visibility and lifecycle policy for an `EditorLens`. */
-export type EditorLensRootsSpec = Readonly<{
+export type EditorLensRootsSpec<TPrepared = unknown> = Readonly<{
   /** Visible roots (`'main'` for primary root, plus allowed named roots). */
-  allow: readonly RootKey[] | ((root: RootKey) => boolean);
+  allow:
+    | readonly RootKey[]
+    | ((root: RootKey, ctx: LensReadContext<TPrepared>) => boolean);
   /** Allow creating new named roots (default `false` when `roots` is specified). */
   allowCreate?: boolean;
   /** Allow deleting visible named roots (default `false` when `roots` is specified). */
@@ -274,7 +300,7 @@ export type EditorLensTextMask = Readonly<{
 }>;
 
 /** Sub-block text-span masking policy for an `EditorLens`. */
-export type EditorLensTextSpec = Readonly<{
+export type EditorLensTextSpec<TPrepared = unknown> = Readonly<{
   /**
    * Return non-overlapping canonical UTF-16 text-stream spans `[start, end)` to
    * replace with `replacement` inside every visible text-bearing element. Must
@@ -283,19 +309,29 @@ export type EditorLensTextSpec = Readonly<{
   mask: (
     text: string,
     element: ReadElement,
-    ctx: LensReadContext
+    ctx: LensReadContext<TPrepared>
   ) => readonly EditorLensTextMask[];
 }>;
 
 /** Complete declarative specification passed to `defineLens`. */
-export type EditorLensSpec = Readonly<{
-  blocks?: EditorLensBlocksSpec;
+export type EditorLensSpec<TPrepared = undefined> = Readonly<{
+  blocks?: EditorLensBlocksSpec<TPrepared>;
+  /** Recursive nested-element and inline visibility policy. */
+  elements?: EditorLensElementsSpec<TPrepared>;
   /** Diagnostic name for the lens. */
   name?: string;
+  /**
+   * Precompute read-only document state once per upstream stage snapshot before
+   * evaluating `roots`, `blocks`, `elements`, `records`, and `text`.
+   */
+  prepare?: (
+    doc: EditorDocumentValue,
+    ctx: LensReadContext<undefined>
+  ) => TPrepared;
   /** Lock all writes (blocks, roots, records, and state fields) through this lens. */
   readOnly?: boolean;
   records?: EditorLensRecordsSpec;
-  roots?: EditorLensRootsSpec;
+  roots?: EditorLensRootsSpec<TPrepared>;
   /**
    * Viewer ACL scope tags checked against `SchemaRecordSet.scopeTags` and
    * `SchemaRecordField.acl.scopeTags` (any-match per tagged set/field; `[]`
@@ -308,7 +344,7 @@ export type EditorLensSpec = Readonly<{
    */
   stateFields?: 'deny' | 'passthrough' | 'read-only';
   /** Sub-block text-span masking policy applied recursively to visible text-bearing elements. */
-  text?: EditorLensTextSpec;
+  text?: EditorLensTextSpec<TPrepared>;
 }>;
 
 /** Options for `projectDocumentChange`. */

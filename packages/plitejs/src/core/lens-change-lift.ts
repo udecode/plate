@@ -529,7 +529,7 @@ export const liftProjectedDocumentChange = (
 
     switch (step.op) {
       case 'create_root': {
-        if (!session.canCreateRoot(step.root)) {
+        if (!session.canCreateRoot(step.root, curSnap)) {
           throw new EditorLensError(
             'create-denied',
             `Lens forbids creating root "${step.root}".`
@@ -540,7 +540,7 @@ export const liftProjectedDocumentChange = (
         break;
       }
       case 'delete_root': {
-        if (!session.canDeleteRoot(step.root)) {
+        if (!session.canDeleteRoot(step.root, curSnap)) {
           throw new EditorLensError(
             'delete-denied',
             `Lens forbids deleting root "${step.root}".`
@@ -550,7 +550,9 @@ export const liftProjectedDocumentChange = (
 
         if (
           mapping &&
-          (mapping.hiddenIndices.length > 0 || mapping.basePath.length > 0)
+          (mapping.hiddenIndices.length > 0 ||
+            mapping.prunedCanonicalIndices.size > 0 ||
+            mapping.basePath.length > 0)
         ) {
           throw new EditorLensError(
             'non-interference',

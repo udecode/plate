@@ -6,6 +6,7 @@ import type {
   EditorViewOptions,
   Value,
 } from '../interfaces/editor';
+import type { EditorJsonObject } from '../interfaces/json';
 import type { Descendant } from '../interfaces/node';
 import type { Path } from '../interfaces/path';
 import type { Point } from '../interfaces/point';
@@ -370,6 +371,10 @@ type AuthoredRuntime = {
     document: EditorDocumentValue;
     lane: 'accepted' | 'proposed';
   }> | null;
+  proposeInUpdate?: (
+    view: Editor,
+    input?: Readonly<{ changeId?: string; data?: EditorJsonObject }>
+  ) => string;
   /** Read a root's projected children directly from the ledger for an explicit preview mode. */
   readProjectedRoot: (
     view: Editor,
@@ -555,6 +560,15 @@ export const mapToAuthoredView = <T extends AuthoredLocation>(
 
 export const hasAuthoredRuntime = (view: Editor): boolean =>
   AUTHORED_RUNTIMES.has(getEditorRuntimeOwner(view));
+
+export const proposeInAuthoredUpdate = (
+  view: Editor,
+  input?: Readonly<{ changeId?: string; data?: EditorJsonObject }>
+): string | undefined =>
+  AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view))?.proposeInUpdate?.(
+    view,
+    input
+  );
 
 export const hasAuthoredChangesAt = (view: Editor, path: Path): boolean => {
   const installed = AUTHORED_RUNTIMES.get(getEditorRuntimeOwner(view));

@@ -85,6 +85,59 @@ export const getEditorViewLens = (editor: unknown): EditorLens | undefined =>
 export const isEditorLensView = (editor: unknown): boolean =>
   getEditorViewLens(editor) !== undefined;
 
+/**
+ * Return `true` when `path` (in `view`'s projected coordinates) targets a block
+ * that had descendants pruned by `elements.where` (an opaque read-only container).
+ */
+export const isLensPathPrunedContainer = (
+  view: Editor,
+  path: Path,
+  root?: RootKey
+): boolean => {
+  const session = getViewLensSession(view);
+
+  if (!session) return false;
+
+  const snap = session.projectCurrent('stored');
+  const targetRoot = toInternalRoot(root ?? view.read.view.root());
+  const mapping = snap.rootMappings.get(targetRoot);
+
+  if (!mapping || mapping.missingSubtree) return false;
+  if (path.length === 0) return mapping.prunedCanonicalIndices.size > 0;
+
+  const v0 = path[0];
+
+  if (v0 === undefined) return false;
+  const c0 = mapping.viewToCanonical[v0];
+
+  return c0 !== undefined && mapping.prunedCanonicalIndices.has(c0);
+};
+
+/**
+ * Return `true` when a canonical `Range` is visible in `view` without hitting
+ * or spanning hidden roots, hidden blocks, or pruned descendants.
+ */
+export const isLensRangeVisible = (
+  view: Editor,
+  canonicalRange: Range,
+  root?: RootKey
+): boolean => {
+  const session = getViewLensSession(view);
+
+  if (!session) return true;
+
+  const snap = session.projectCurrent('stored');
+  const defaultRoot = toInternalRoot(root ?? view.read.view.root());
+
+  return (
+    session.mapSelectionToView(
+      SelectionApi.text(canonicalRange),
+      defaultRoot,
+      snap
+    ) !== null
+  );
+};
+
 /** Return the `LensSession` bound to a view editor or runtime, if any. */
 export const getViewLensSession = (editor: unknown): LensSession | undefined =>
   typeof editor === 'object' && editor !== null

@@ -10,6 +10,7 @@ import {
   type SyncAuthoredCapability,
 } from '../core/authored-runtime';
 import { authoredVeto } from '../core/authored-veto';
+import { getBranchTrustedSource } from '../core/branch';
 import { type DraftStep, UNSCOPED_ORIGINS } from '../core/change/builder';
 import {
   applyDocumentChangeValue,
@@ -96,9 +97,9 @@ import {
   withoutGeneration,
 } from '../core/editor-schema';
 import { loadElementIds } from '../core/element-id';
-import { getViewLensSession } from '../core/lens-host';
+import { getViewLensSession, isEditorLensView } from '../core/lens-host';
 import { notifyObservers } from '../core/lifecycle-error';
-import { getEditorSessionRecords } from '../core/owner-store';
+import { getEditorSessionRecords, getOwnerStore } from '../core/owner-store';
 import { definePlugin } from '../core/plugin';
 import {
   getCompiledEditorSchema,
@@ -1242,22 +1243,118 @@ const placeIds = (
 const ledgerOf = (editor: Editor) =>
   getDefined(getReviewLedger(getEditorRuntimeOwner(editor)));
 
-const changesOf = (editor: Editor, value: JsonEditorValue): BookView => {
-  if (isDocumentView(editor)) {
-    let book = FOREIGN_DOCUMENT_BOOKS.get(value);
+const filterBookView = (
+  book: BookView,
+  isAllowed: (id: string) => boolean
+): BookView => {
+  const isSuppressedGroup = (id: string): boolean => {
+    if (!isAllowed(id)) return true;
+    const members = book.members(id);
 
-    if (!book) {
-      book = new ChangeBook(
+    return members.some((entry) => !isAllowed(entry.id));
+  };
+
+  return Object.freeze({
+    cardsOf: (ids) =>
+      book
+        .cardsOf(ids.filter(isAllowed))
+        .filter((group) => !isSuppressedGroup(group.id)),
+    change: (id) => (isAllowed(id) ? book.change(id) : null),
+    changeSpansIn: (root, changeId) =>
+      isAllowed(changeId) ? book.changeSpansIn(root, changeId) : [],
+    firstRankIn: (root, groupId) =>
+      isSuppressedGroup(groupId) ? null : book.firstRankIn(root, groupId),
+    groupOf: (id) => (isSuppressedGroup(id) ? null : book.groupOf(id)),
+    groupSpansIn: (root, groupId) =>
+      isSuppressedGroup(groupId) ? [] : book.groupSpansIn(root, groupId),
+    has: (id) => isAllowed(id) && book.has(id),
+    idsAuthoredBy: (authorId) => {
+      const ids = new Set<string>();
+
+      for (const id of book.idsAuthoredBy(authorId)) {
+        if (isAllowed(id)) ids.add(id);
+      }
+
+      return ids;
+    },
+    *idsFrom(from) {
+      for (const id of book.idsFrom(from)) {
+        if (isAllowed(id)) yield id;
+      }
+    },
+    idsIn: (root, from, to) => {
+      const ids = new Set<string>();
+
+      for (const id of book.idsIn(root, from, to)) {
+        if (isAllowed(id)) ids.add(id);
+      }
+
+      return ids;
+    },
+    idsShown: (root, spans, dissolves) => {
+      const ids = new Set<string>();
+
+      for (const id of book.idsShown(root, spans, dissolves)) {
+        if (isAllowed(id)) ids.add(id);
+      }
+
+      return ids;
+    },
+    inCard: (group) => {
+      if (isSuppressedGroup(group)) return () => false;
+      const check = book.inCard(group);
+
+      return (id) => isAllowed(id) && check(id);
+    },
+    members: (id) =>
+      isSuppressedGroup(id)
+        ? []
+        : book.members(id).filter((entry) => isAllowed(entry.id)),
+    occurrences: (id) => (isAllowed(id) ? book.occurrences(id) : []),
+    pendingInOrder: (ids) => book.pendingInOrder(ids).filter(isAllowed),
+    ranksNaming: (incarnations) => book.ranksNaming(incarnations),
+  });
+};
+
+const changesOf = (editor: Editor, value: JsonEditorValue): BookView => {
+  let book: BookView;
+
+  if (isDocumentView(editor)) {
+    let cached = FOREIGN_DOCUMENT_BOOKS.get(value);
+
+    if (!cached) {
+      cached = new ChangeBook(
         (node) => node,
         () => getCompiledEditorSchema(editor)
       ).sync(value);
-      FOREIGN_DOCUMENT_BOOKS.set(value, book);
+      FOREIGN_DOCUMENT_BOOKS.set(value, cached);
     }
-
-    return book;
+    book = cached;
+  } else {
+    book = ledgerOf(editor).changes(value);
   }
 
-  return ledgerOf(editor).changes(value);
+  if (isEditorLensView(editor)) {
+    const lensSession = getViewLensSession(editor);
+    const snap = lensSession?.projectCurrent('stored');
+
+    if (
+      snap &&
+      (snap.suppressedAuthoredChangeIds.size > 0 ||
+        snap.visibleAuthoredChangeIds !== undefined)
+    ) {
+      const suppressed = snap.suppressedAuthoredChangeIds;
+      const visible = snap.visibleAuthoredChangeIds;
+
+      return filterBookView(
+        book,
+        (id) =>
+          !suppressed.has(id) && (visible === undefined || visible.has(id))
+      );
+    }
+  }
+
+  return book;
 };
 
 const lookupOf = (editor: Editor, value: JsonEditorValue, book: BookView) => ({
@@ -2453,6 +2550,114 @@ export const createAuthoredPlugin = (
     });
   };
 
+  const proposeActiveUpdate = (
+    targetEditor: Editor,
+    value: EditorDocumentValue,
+    input: { changeId?: string; data?: EditorJsonObject } = {}
+  ): string => {
+    const state = stateOf(targetEditor);
+    const owner = getEditorRuntimeOwner(targetEditor);
+    const update = getActiveEditorUpdateId(targetEditor);
+
+    if (!update) {
+      throw new Error('Authored proposals require an active update.');
+    }
+    if (state.forced.has(update)) {
+      throw unrepresentable(
+        'tx.authored.propose() can only be called once per update.'
+      );
+    }
+
+    const phase = state.phases.get(update);
+
+    if (phase && phase.withdrawnIds.size > 0) {
+      phase.compoundWithdrawPropose = true;
+    }
+    if (phase?.decidedNonWithdraw) {
+      throw unrepresentable(
+        'Cannot propose after decide() in the same update.'
+      );
+    }
+    if (
+      phase &&
+      phase.withdrawnIds.size > 0 &&
+      (hasUnrecordedDraftSteps(owner) ||
+        currentRecordingFrontierCheckpoint(owner) !==
+          phase.postWithdrawCheckpoint)
+    ) {
+      throw unrepresentable(
+        'Call propose() immediately after withdraw() before writing edits.'
+      );
+    }
+
+    if (input.data !== undefined && !isMetaDataObject(input.data)) {
+      throw new Error('Authored proposal data must be a plain JSON object.');
+    }
+    const data = input.data !== undefined ? cloneValue(input.data) : undefined;
+
+    if (input.changeId !== undefined && isEditingChange(input.changeId)) {
+      throw new Error(
+        `Authored change ids starting with ${editingChangeOf('')} are reserved for Editing.`
+      );
+    }
+
+    const dryRun = isEditorDryRun(targetEditor);
+    const changeId =
+      input.changeId ?? (dryRun ? '__dry_run_change__' : createChangeId());
+    const claim =
+      state.marks.authorOf(changeId) === null ? null : claimOf(value, changeId);
+    const view = getAuthoredUpdateView(targetEditor);
+    const writer = authorOf(view);
+
+    if (claim && claim.author !== writer) {
+      if (isProposeOnlyView(view)) {
+        refuseWritePolicy(
+          'authored.propose',
+          `Cannot append to pending change "${changeId}" authored by "${claim.author}".`
+        );
+      }
+      throw unrepresentable(
+        `Cannot append to pending change "${changeId}" authored by "${claim.author}".`
+      );
+    }
+    const reusedWithdrawn = phase?.withdrawnIds.has(changeId) ?? false;
+    const decided =
+      !claim &&
+      (reusedWithdrawn ||
+        state.marks.authorOf(changeId) !== null ||
+        factsOf(value).verdictOf(changeId) !== null);
+
+    if (phase && phase.withdrawnIds.size > 0) {
+      phase.compoundWithdrawPropose = true;
+    }
+
+    // A pending change takes more writes; an id decided or withdrawn
+    // before starts a new incarnation, so its old claims and verdicts
+    // never touch it.
+    state.forced.set(
+      update,
+      claim
+        ? {
+            at: claim.at,
+            changeId,
+            ...(data !== undefined ? { data } : {}),
+            inc: claim.inc,
+          }
+        : {
+            at: dryRun ? 0 : now(),
+            changeId,
+            ...(data !== undefined ? { data } : {}),
+            inc: decided
+              ? dryRun
+                ? '__dry_run_inc__'
+                : createIncarnationId()
+              : undefined,
+          }
+    );
+
+    return changeId;
+  };
+
   return definePlugin('authored', {
     dependencies: [authoredRecords],
     schema: authoredMarksSchema,
@@ -3470,119 +3675,8 @@ export const createAuthoredPlugin = (
           return decideCovered({ action: 'reject', changes }, true);
         }),
         propose: txOnly(
-          (input: { changeId?: string; data?: EditorJsonObject } = {}) => {
-            const state = stateOf(editor);
-            const owner = getEditorRuntimeOwner(editor);
-            const update = getActiveEditorUpdateId(editor);
-
-            if (!update) {
-              throw new Error('Authored proposals require an active update.');
-            }
-            if (state.forced.has(update)) {
-              throw unrepresentable(
-                'tx.authored.propose() can only be called once per update.'
-              );
-            }
-
-            const phase = state.phases.get(update);
-
-            if (phase && phase.withdrawnIds.size > 0) {
-              phase.compoundWithdrawPropose = true;
-            }
-            if (phase?.decidedNonWithdraw) {
-              throw unrepresentable(
-                'Cannot propose after decide() in the same update.'
-              );
-            }
-            if (
-              phase &&
-              phase.withdrawnIds.size > 0 &&
-              (hasUnrecordedDraftSteps(owner) ||
-                currentRecordingFrontierCheckpoint(owner) !==
-                  phase.postWithdrawCheckpoint)
-            ) {
-              throw unrepresentable(
-                'Call propose() immediately after withdraw() before writing edits.'
-              );
-            }
-
-            if (input.data !== undefined && !isMetaDataObject(input.data)) {
-              throw new Error(
-                'Authored proposal data must be a plain JSON object.'
-              );
-            }
-            const data =
-              input.data !== undefined ? cloneValue(input.data) : undefined;
-
-            if (
-              input.changeId !== undefined &&
-              isEditingChange(input.changeId)
-            ) {
-              throw new Error(
-                `Authored change ids starting with ${editingChangeOf('')} are reserved for Editing.`
-              );
-            }
-
-            const dryRun = isEditorDryRun(editor);
-            const changeId =
-              input.changeId ??
-              (dryRun ? '__dry_run_change__' : createChangeId());
-            const value = tx.value();
-            const claim =
-              state.marks.authorOf(changeId) === null
-                ? null
-                : claimOf(value, changeId);
-            const view = getAuthoredUpdateView(editor);
-            const writer = authorOf(view);
-
-            if (claim && claim.author !== writer) {
-              if (isProposeOnlyView(view)) {
-                refuseWritePolicy(
-                  'authored.propose',
-                  `Cannot append to pending change "${changeId}" authored by "${claim.author}".`
-                );
-              }
-              throw unrepresentable(
-                `Cannot append to pending change "${changeId}" authored by "${claim.author}".`
-              );
-            }
-            const reusedWithdrawn = phase?.withdrawnIds.has(changeId) ?? false;
-            const decided =
-              !claim &&
-              (reusedWithdrawn ||
-                state.marks.authorOf(changeId) !== null ||
-                factsOf(value).verdictOf(changeId) !== null);
-
-            if (phase && phase.withdrawnIds.size > 0) {
-              phase.compoundWithdrawPropose = true;
-            }
-
-            // A pending change takes more writes; an id decided or withdrawn
-            // before starts a new incarnation, so its old claims and verdicts
-            // never touch it.
-            state.forced.set(
-              update,
-              claim
-                ? {
-                    at: claim.at,
-                    changeId,
-                    ...(data !== undefined ? { data } : {}),
-                    inc: claim.inc,
-                  }
-                : {
-                    at: dryRun ? 0 : now(),
-                    changeId,
-                    ...(data !== undefined ? { data } : {}),
-                    inc: decided
-                      ? dryRun
-                        ? '__dry_run_inc__'
-                        : createIncarnationId()
-                      : undefined,
-                  }
-            );
-
-            return changeId;
-          }
+          (input: { changeId?: string; data?: EditorJsonObject } = {}) =>
+            proposeActiveUpdate(editor, tx.value(), input)
         ),
       };
     },
@@ -3779,6 +3873,12 @@ export const createAuthoredPlugin = (
             lane: preview,
           };
         },
+        proposeInUpdate: (view, input) =>
+          proposeActiveUpdate(
+            view,
+            storedValue(owner) as unknown as EditorDocumentValue,
+            input
+          ),
         readProjectedRoot: (view, mode, root) => {
           const preview = ledger.preview(
             storedValue(view),
@@ -3896,8 +3996,32 @@ export const createAuthoredPlugin = (
       const isPreLiftedProposal = () => isAuthoredPreLiftedProposal(editor);
 
       let framed = false;
+      let skipTrustedBranchInit = false;
 
       beforePublish(() => {
+        const trustedSource = getBranchTrustedSource(owner);
+
+        if (trustedSource && STATES.has(trustedSource)) {
+          const sourceStore = getOwnerStore(trustedSource);
+          const targetStore = getOwnerStore(owner);
+
+          if (
+            sourceStore.roots === targetStore.roots &&
+            sourceStore.records === targetStore.records
+          ) {
+            const parentLedger = getReviewLedger(trustedSource);
+            const value = storedValue(owner);
+
+            if (parentLedger?.isCleanFor(value)) {
+              ledger.adoptCleanBaseline(value);
+              skipTrustedBranchInit = true;
+              framed = false;
+
+              return;
+            }
+          }
+        }
+
         const value = editor.read.value();
 
         ({ framed } = ledger.prepare(value));
@@ -3909,6 +4033,7 @@ export const createAuthoredPlugin = (
         }
       });
       afterPublish(() => {
+        if (skipTrustedBranchInit) return;
         if (framed) prepareCommandFrame(editor);
 
         const schema = getCompiledEditorSchema(editor);

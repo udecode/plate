@@ -9,6 +9,7 @@ import type {
   Value,
   ValueOf,
 } from './editor';
+import type { EditorJsonObject } from './json';
 
 /** Merge or rebase conflict resolution strategy. */
 export type EditorBranchConflictStrategy = 'abort' | 'branch' | 'parent';
@@ -103,10 +104,23 @@ export type EditorBranchRebaseOptions = Readonly<{
   strategy?: EditorBranchConflictStrategy;
 }>;
 
+/** Authored proposal options attached when merging a branch into an authored target. */
+export type EditorBranchProposalOptions = Readonly<{
+  /** Optional explicit authored change ID to mint or extend. */
+  changeId?: string;
+  /** Optional plain JSON metadata stored on the authored change (for example `{ reason }`). */
+  data?: EditorJsonObject;
+}>;
+
 /** Options for `branch.merge(options?)`. */
 export type EditorBranchMergeOptions = Readonly<{
   /** Compute and verify the merge outcome via admission checks without mutating target or branch. */
   dryRun?: boolean;
+  /**
+   * Optional authored proposal options (`changeId` / `data`) applied when merging
+   * into an authored target editor or propose-only view.
+   */
+  proposal?: EditorBranchProposalOptions;
   /** Per-conflict deterministic choices keyed by `EditorBranchConflict.id`. */
   resolutions?: Readonly<Record<string, EditorBranchConflictChoice>>;
   /** Conflict strategy: `'abort'` (default), `'branch'`, or `'parent'`. */
@@ -155,6 +169,8 @@ export type EditorBranchRebaseResult<V extends Value = Value> =
 export type EditorBranchMergeResult<V extends Value = Value> =
   | Readonly<{
       change: DocumentChange;
+      /** Authored change ID minted or extended when merging as a proposal. */
+      changeId?: string;
       document: EditorDocumentValue<V>;
       fastForward: boolean;
       status: 'merged';

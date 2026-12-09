@@ -8,6 +8,7 @@ import {
 import {
   createDocumentBranch,
   setDefaultBranchEditorCreator,
+  shareBranchDocumentStore,
 } from './core/branch';
 import type { DocumentChange } from './core/change/document-change';
 import { createCommandDispatch } from './core/command-registry';
@@ -191,6 +192,53 @@ export type PluginsFromOptions<TOptions> = TOptions extends {
 
 const createEditorId = () => `editor-${(nextEditorId += 1)}`;
 
+const applyInitialSelection = (
+  editor: AnyEditor,
+  selection: PersistedSelection
+) => {
+  const explicitSelection =
+    selection !== null && selection !== 'start' && selection !== 'end'
+      ? selection
+      : null;
+
+  if (explicitSelection !== null) {
+    if (!SelectionApi.isSelection(explicitSelection)) {
+      assertSelectionSupported(editor, explicitSelection);
+    }
+    if (SelectionApi.isText(explicitSelection)) {
+      if (explicitSelection.anchor.root !== explicitSelection.focus.root) {
+        throw new Error('Cannot target multiple editor roots in one range.');
+      }
+      if (explicitSelection.marks !== undefined) {
+        snapshotEditorJsonValue(explicitSelection.marks, 'editor selection');
+      }
+    }
+  }
+
+  const selectedRoot =
+    explicitSelection !== null
+      ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
+      : MAIN_ROOT_KEY;
+
+  if (explicitSelection !== null && selectedRoot !== MAIN_ROOT_KEY) {
+    const { roots } = getEditorDocumentValue(editor);
+
+    if (!roots || !Object.hasOwn(roots, selectedRoot)) {
+      throw new Error(
+        'Initial selection cannot be mapped through schema fitting.'
+      );
+    }
+  }
+
+  initializeEditorSchemaSelection(
+    editor,
+    withEditorUpdateRootScope(editor, selectedRoot, () =>
+      resolveSnapshotSelection(editor, selection)
+    ),
+    selectedRoot
+  );
+};
+
 const publishInitialPlugins = <TEditor extends AnyEditor>(
   editor: TEditor,
   input: PluginInput | readonly InternalPluginPublicationEntry[],
@@ -206,6 +254,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
     selectionOverride?: Readonly<{ selection: PersistedSelection }>;
+    trustedSharedSource?: AnyEditor;
   }> = {},
   compiledEntries = false
 ) => {
@@ -214,11 +263,12 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
       'Editor schema initialization requires an editor without active anchors.'
     );
   }
+  const hasTrustedSharedSource = options.trustedSharedSource !== undefined;
   const publication = compiledEntries
     ? prepareScopedPluginPublication(
         editor,
         input as readonly InternalPluginPublicationEntry[],
-        options.initialValue
+        options.initialValue || hasTrustedSharedSource
           ? {
               initialPublication: true,
               initializeDocument: false,
@@ -232,7 +282,8 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     : prepareInitialPluginPublication(
         editor,
         input as PluginInput,
-        !explicitInitialDocument
+        !explicitInitialDocument && !hasTrustedSharedSource,
+        !hasTrustedSharedSource
       );
   const restoreDocument = saveEditorSchemaDocument(editor);
   const restoreSelection = saveEditorSchemaSelection(editor);
@@ -275,7 +326,25 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     publication.stage(() => {
       // Load and validate the initial document and selection under the
       // candidate schema before any plugin activates.
-      if (options.initialValue) {
+      if (options.trustedSharedSource) {
+        shareBranchDocumentStore(
+          options.trustedSharedSource,
+          editor,
+          publication.schemaCompilation().schema
+        );
+        if (!getOwnerStore(editor).rootDirectory) {
+          seedUniqueMaps(editor);
+        }
+        if (options.initialSelection !== undefined) {
+          applyInitialSelection(editor, options.initialSelection);
+          assertSelectionSupported(
+            editor,
+            getLiveSelection(editor),
+            getEditorDocumentValue(editor),
+            getCurrentSelectionRoot(editor)
+          );
+        }
+      } else if (options.initialValue) {
         const resolvedSnapshot = options.initialValue();
 
         const snapshotResult = initializeEditorSchemaSnapshot(
@@ -319,55 +388,7 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
               publication.schemaCompilation()
             );
         if (options.initialSelection !== undefined) {
-          const selection = options.initialSelection;
-          const explicitSelection =
-            selection !== null && selection !== 'start' && selection !== 'end'
-              ? selection
-              : null;
-
-          if (explicitSelection !== null) {
-            if (!SelectionApi.isSelection(explicitSelection)) {
-              assertSelectionSupported(editor, explicitSelection);
-            }
-            if (SelectionApi.isText(explicitSelection)) {
-              if (
-                explicitSelection.anchor.root !== explicitSelection.focus.root
-              ) {
-                throw new Error(
-                  'Cannot target multiple editor roots in one range.'
-                );
-              }
-              if (explicitSelection.marks !== undefined) {
-                snapshotEditorJsonValue(
-                  explicitSelection.marks,
-                  'editor selection'
-                );
-              }
-            }
-          }
-
-          const selectedRoot =
-            explicitSelection !== null
-              ? (SelectionApi.root(explicitSelection) ?? MAIN_ROOT_KEY)
-              : MAIN_ROOT_KEY;
-
-          if (explicitSelection !== null && selectedRoot !== MAIN_ROOT_KEY) {
-            const { roots } = getEditorDocumentValue(editor);
-
-            if (!roots || !Object.hasOwn(roots, selectedRoot)) {
-              throw new Error(
-                'Initial selection cannot be mapped through schema fitting.'
-              );
-            }
-          }
-
-          initializeEditorSchemaSelection(
-            editor,
-            withEditorUpdateRootScope(editor, selectedRoot, () =>
-              resolveSnapshotSelection(editor, selection)
-            ),
-            selectedRoot
-          );
+          applyInitialSelection(editor, options.initialSelection);
         } else if (mappedSelection) {
           initializeEditorSchemaSelection(
             editor,
@@ -441,7 +462,9 @@ const publishInitialPlugins = <TEditor extends AnyEditor>(
     throw error;
   }
   publication.afterPublish();
-  seedUniqueMaps(editor);
+  if (!options.trustedSharedSource || !getOwnerStore(editor).rootDirectory) {
+    seedUniqueMaps(editor);
+  }
 
   if (getPluginRegistry(editor).schemaContributions.records.size > 0) {
     disarmSchemaBootstrap(editor);
@@ -646,6 +669,7 @@ export const initializePluginEntries = <TEditor extends AnyEditor>(
     ) => void;
     initialSelection?: PersistedSelection;
     initialValue?: () => SnapshotInput<ValueOf<TEditor>>;
+    trustedSharedSource?: AnyEditor;
   }> = {}
 ) => {
   if (options.descriptorAliases) {
@@ -715,8 +739,10 @@ export const createBranchEditor = <
   V extends Value = Value,
   const TPlugins extends readonly unknown[] = readonly [],
 >(
-  options: CreateEditorOptions<V, TPlugins> = {}
-): Editor<V, TPlugins> => createEditorImplementation(options, 'branch');
+  options: CreateEditorOptions<V, TPlugins> = {},
+  trustedSharedSource?: AnyEditor
+): Editor<V, TPlugins> =>
+  createEditorImplementation(options, 'branch', false, trustedSharedSource);
 
 /** @internal */
 export const createEditorFromResolved = <
@@ -770,7 +796,8 @@ const createEditorImplementation = <
 >(
   options: CreateEditorOptions<V, TPlugins>,
   lifetime: 'branch' | 'dormant' | 'live' | boolean,
-  validated = false
+  validated = false,
+  trustedSharedSource?: AnyEditor
 ): Editor<V, TPlugins> => {
   const resolvedLifetime: 'branch' | 'dormant' | 'live' =
     typeof lifetime === 'boolean' ? (lifetime ? 'dormant' : 'live') : lifetime;
@@ -962,10 +989,13 @@ const createEditorImplementation = <
       : undefined;
   const initialState = initializePublicState(
     editor,
-    initialEnvelope || deferredEdgeSelection
+    trustedSharedSource || initialEnvelope || deferredEdgeSelection
       ? {
           initialSelection: undefined,
-          initialValue: initialEnvelope ? undefined : resolved.initialValue,
+          initialValue:
+            trustedSharedSource || initialEnvelope
+              ? undefined
+              : resolved.initialValue,
           maxLength: resolved.maxLength,
           readOnly: resolved.readOnly,
         }
@@ -974,7 +1004,9 @@ const createEditorImplementation = <
 
   // Snapshot raw JSON initialValue.meta before plugins hydrate codecs into
   // non-JSON live values such as Date, Map, Set, or typed arrays.
-  snapshotInitialDocumentState(editor);
+  if (!trustedSharedSource) {
+    snapshotInitialDocumentState(editor);
+  }
 
   armSchemaBootstrap(editor);
 
@@ -987,17 +1019,42 @@ const createEditorImplementation = <
       resolved.plugins as PluginInput,
       initialState.explicit,
       {
-        ...(initialEnvelope
+        ...(trustedSharedSource
+          ? {
+              ...(resolved.initialSelection !== undefined
+                ? { initialSelection: resolved.initialSelection }
+                : {}),
+              trustedSharedSource,
+            }
+          : {}),
+        ...(!trustedSharedSource && initialEnvelope
           ? {
               allowEmptyDocument: true,
               initialValue: () => initialEnvelope,
               selectionOverride: initialSelectionOverride,
             }
           : {}),
-        ...(deferredEdgeSelection
+        ...(!trustedSharedSource && deferredEdgeSelection
           ? { initialSelection: deferredEdgeSelection }
           : {}),
       }
+    );
+  } else if (trustedSharedSource) {
+    shareBranchDocumentStore(trustedSharedSource, editor);
+    if (!getOwnerStore(editor).rootDirectory) {
+      seedUniqueMaps(editor);
+    }
+    if (resolved.initialSelection !== undefined) {
+      applyInitialSelection(editor, resolved.initialSelection);
+      assertSelectionSupported(
+        editor,
+        getLiveSelection(editor),
+        getEditorDocumentValue(editor),
+        getCurrentSelectionRoot(editor)
+      );
+    }
+    getEditorSchema(editor).adoptDocumentBaseline(
+      getEditorDocumentValue(editor)
     );
   } else if (initialEnvelope) {
     initializeEditorSchemaSnapshot(
@@ -1123,27 +1180,22 @@ setDefaultBranchEditorCreator((input) => {
     input.plugins && input.plugins.length > 0
       ? flattenBranchPlugins(input.plugins)
       : [];
-  const branch = createBranchEditor<Value, readonly PluginInput[]>({
-    id: input.id,
-    ...(input.initialSelection !== undefined
-      ? { initialSelection: input.initialSelection }
-      : {}),
-    initialValue: input.initialValue,
-    ...(input.lifecycleErrorSink !== undefined
-      ? { lifecycleErrorSink: input.lifecycleErrorSink }
-      : {}),
-    ...(input.maxLength !== undefined ? { maxLength: input.maxLength } : {}),
-    ...(flatPlugins.length > 0 ? { plugins: flatPlugins } : {}),
-  }) as unknown as AnyEditor;
 
-  if (input.trustedSharedSource) {
-    const sourceStore = getOwnerStore(input.trustedSharedSource);
-    const branchStore = getOwnerStore(branch);
-
-    if (sourceStore.roots) branchStore.roots = sourceStore.roots;
-    if (sourceStore.children) branchStore.children = sourceStore.children;
-    branchStore.records = sourceStore.records;
-  }
-
-  return branch;
+  return createBranchEditor<Value, readonly PluginInput[]>(
+    {
+      id: input.id,
+      ...(input.initialSelection !== undefined
+        ? { initialSelection: input.initialSelection }
+        : {}),
+      ...(input.trustedSharedSource
+        ? {}
+        : { initialValue: input.initialValue }),
+      ...(input.lifecycleErrorSink !== undefined
+        ? { lifecycleErrorSink: input.lifecycleErrorSink }
+        : {}),
+      ...(input.maxLength !== undefined ? { maxLength: input.maxLength } : {}),
+      ...(flatPlugins.length > 0 ? { plugins: flatPlugins } : {}),
+    },
+    input.trustedSharedSource
+  );
 });

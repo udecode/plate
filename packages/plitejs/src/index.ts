@@ -146,6 +146,7 @@ export type {
   EditorBranchMergeOptions,
   EditorBranchMergeResult,
   EditorBranchOptions,
+  EditorBranchProposalOptions,
   EditorBranchRebaseOptions,
   EditorBranchRebaseResult,
 } from './interfaces/branch';
@@ -246,10 +247,15 @@ export {
   liftLensChange,
   projectDocumentChange,
 } from './core/lens-change-project';
+export {
+  isLensPathPrunedContainer,
+  isLensRangeVisible,
+} from './core/lens-host';
 export { EditorLensError } from './interfaces/lens';
 export type {
   EditorLens,
   EditorLensBlocksSpec,
+  EditorLensElementsSpec,
   EditorLensErrorCode,
   EditorLensHoistRange,
   EditorLensHoistSpec,
@@ -262,6 +268,7 @@ export type {
   EditorRecordSetLensSpec,
   LensBlockContext,
   LensBlockWriteContext,
+  LensElementContext,
   LensReadContext,
   LensRecordFieldAccess,
   LensRecordFieldKey,

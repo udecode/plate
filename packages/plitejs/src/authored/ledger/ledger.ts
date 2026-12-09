@@ -1425,6 +1425,23 @@ export class ReviewLedger {
   }
 
   /** Build what keys read, so the first key derives only its own edit. */
+  isCleanFor(value: JsonEditorValue): boolean {
+    const roots = contentRootsOf(value);
+
+    if (roots.size !== this.checked.size) return false;
+    for (const [root, index] of roots) {
+      const last = this.checked.get(root);
+
+      if (!last || last.nodes !== index.nodes) return false;
+    }
+
+    return this.book.sync(value).idsFrom({ start: null }).next().done === true;
+  }
+
+  adoptCleanBaseline(value: JsonEditorValue): void {
+    this.checked = contentRootsOf(value);
+  }
+
   prepare(value: JsonEditorValue): Readonly<{ framed: boolean }> {
     this.check(value);
     primeInsertions(value);

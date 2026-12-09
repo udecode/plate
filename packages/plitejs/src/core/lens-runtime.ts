@@ -89,6 +89,16 @@ import {
   getInternalEditorLens,
 } from './lens';
 import {
+  type PrunedElementMapping,
+  type PrunedElementMappingStack,
+  collectAuthoredIdsInNodes,
+  doesRangeTouchHiddenDescendants,
+  isPathHiddenByDescendants,
+  mapCanonicalChildThroughPrunedStack,
+  mapViewChildThroughPrunedStack,
+  projectTopLevelBlockWithElementsWhere,
+} from './lens-elements';
+import {
   type CompiledElementTextMask,
   type ElementTextMaskStack,
   childPointToStreamOffset,
@@ -181,6 +191,8 @@ export type LensRootMapping = Readonly<{
   basePath: Path;
   canonicalChildren: readonly Descendant[];
   canonicalToView: ReadonlyMap<number, number>;
+  /** Canonical paths of descendants hidden by `elements.where` inside surviving blocks. */
+  hiddenDescendantPaths: readonly Path[];
   /** Strictly increasing indices into `canonicalChildren` that are hidden. */
   hiddenIndices: readonly number[];
   /** Canonical index of the hoisted section anchor within `canonicalChildren` (section mode). */
@@ -201,6 +213,8 @@ export type LensRootMapping = Readonly<{
   protectedAnchorCanonicalIndices: ReadonlySet<number>;
   /** Accumulated anchor element IDs protected across all composed section-hoist stages. */
   protectedAnchorIds: ReadonlySet<string>;
+  /** Canonical indices of surviving top-level blocks that had descendants pruned (opaque read-only). */
+  prunedCanonicalIndices: ReadonlySet<number>;
   /** Strictly increasing indices into `canonicalChildren` that are visible. */
   viewToCanonical: readonly number[];
 }>;
@@ -223,16 +237,23 @@ export type LensProjectionSnapshot = Readonly<{
   indexRevision: number;
   /** Composed outer -> inner text-mask stacks keyed by canonical or projected `Element` reference. */
   maskedElementRefs: WeakMap<Element, ElementTextMaskStack>;
+  /** Composed outer -> inner pruned-descendant child maps keyed by canonical or projected `Element` reference. */
+  prunedElementRefs: WeakMap<Element, PrunedElementMappingStack>;
   recordPolicies: ReadonlyMap<string, ResolvedRecordSetPolicy>;
   recordsApi: EditorStateRecordsApi;
   rootMappings: ReadonlyMap<string, LensRootMapping>;
   sessionRecords: RecordStore;
   stageSnapshots: readonly StageProjectionFrame[];
+  /** Authored change IDs touching hidden roots, hidden blocks, or hidden descendants. */
+  suppressedAuthoredChangeIds: ReadonlySet<string>;
+  /** Authored change IDs present exclusively on visible content (`undefined` when no authored records were pruned). */
+  visibleAuthoredChangeIds: ReadonlySet<string> | undefined;
   visibleRoots: ReadonlySet<string>;
 }>;
 
 type StageProjectionFrame = Readonly<{
   document: EditorDocumentValue;
+  prepared: unknown;
   recordsApi: IndexReadRecordsApi;
   rootBlockFrames: ReadonlyMap<string, StageRootBlockFrame>;
   sessionRecords: RecordStore;
@@ -872,13 +893,14 @@ export class LensSession {
   private lastMemoConfigRev = -1;
   private lastMemoSchemaId: unknown = undefined;
   private materializing = false;
+  private activeMaterializingVisibleRoots: ReadonlySet<string> | undefined;
   private readonly previewStreams = new WeakMap<object, LensCommitStream>();
   private projectionRevision = 1;
   private unsubscribeOwnerDirty: (() => void) | null = null;
   private readonly emittedCommits = new WeakSet<EditorCommit>();
 
   // O(1) per-block memoization for pure `blocks.where` predicates that never read
-  // `siblings`, `childIndex`, `index`, or `records` (or only read `block` + `records`).
+  // `siblings`, `childIndex`, `index`, `prepared`, or `records` (or only read `block` + `records`).
   private pureBlockMemo = new WeakMap<
     InternalLensStage,
     WeakMap<object, boolean>
@@ -886,6 +908,13 @@ export class LensSession {
   private recordAwareBlockMemo = new WeakMap<
     InternalLensStage,
     WeakMap<object, WeakMap<object, WeakMap<object, boolean>>>
+  >();
+  private prepareMemo = new WeakMap<
+    InternalLensStage,
+    WeakMap<
+      EditorDocumentValue,
+      WeakMap<RecordStore, WeakMap<RecordStore, Readonly<{ value: unknown }>>>
+    >
   >();
 
   constructor(owner: Editor, lens: EditorLens) {
@@ -948,9 +977,38 @@ export class LensSession {
     return policy;
   }
 
-  isRootAllowedByStageRules(root: string): boolean {
-    for (const stage of this.internal.stages) {
-      if (stage.roots && !stage.roots.allow(root)) {
+  private isRootAllowedInSnapshotStages(
+    root: string,
+    snap: LensProjectionSnapshot,
+    mode: 'create' | 'delete' | 'read'
+  ): boolean {
+    if (mode !== 'read' && this.internal.readOnly) return false;
+
+    const schemaView =
+      getRegisteredLensIndexHost()?.createSchemaView(this.owner) ??
+      createFallbackSchemaView(this.owner);
+
+    for (let i = 0; i < this.internal.stages.length; i += 1) {
+      const stage = getDefined(this.internal.stages[i]);
+
+      if (!stage.roots) continue;
+      if (mode === 'create' && !stage.roots.allowCreate) return false;
+      if (mode === 'delete' && !stage.roots.allowDelete) return false;
+      const stageFrame = snap.stageSnapshots[i];
+
+      if (!stageFrame) return false;
+      const ctx = this.buildStageReadContext(
+        root,
+        stageFrame.document,
+        stageFrame.sessionRecords,
+        stageFrame.recordsApi,
+        schemaView,
+        i,
+        snap.baseLane,
+        stageFrame.prepared
+      );
+
+      if (!stage.roots.allow(root, ctx)) {
         return false;
       }
     }
@@ -959,42 +1017,38 @@ export class LensSession {
   }
 
   isRootAllowedInSnapshot(root: string, snap: LensProjectionSnapshot): boolean {
-    if (!this.isRootAllowedByStageRules(root)) return false;
+    if (snap.hiddenOwnedRoots.has(root)) return false;
+    if (snap.visibleRoots.has(root)) return true;
 
-    return !snap.hiddenOwnedRoots.has(root);
+    return this.isRootAllowedInSnapshotStages(root, snap, 'read');
   }
 
   isRootAllowed(root: string): boolean {
-    if (!this.isRootAllowedByStageRules(root)) return false;
-    if (this.materializing) return true;
+    if (this.materializing) {
+      if (this.activeMaterializingVisibleRoots) {
+        return this.activeMaterializingVisibleRoots.has(root);
+      }
+
+      return !this.internal.stages.some((stage) => stage.roots !== undefined);
+    }
 
     const snap = this.projectCurrent('stored');
 
-    return !snap.hiddenOwnedRoots.has(root);
+    return this.isRootAllowedInSnapshot(root, snap);
   }
 
-  canCreateRoot(root: string): boolean {
+  canCreateRoot(root: string, snap?: LensProjectionSnapshot): boolean {
     if (this.internal.readOnly) return false;
-    for (const stage of this.internal.stages) {
-      if (!stage.roots) continue;
-      if (!stage.roots.allowCreate || !stage.roots.allow(root)) {
-        return false;
-      }
-    }
+    const resolvedSnap = snap ?? this.projectCurrent('stored');
 
-    return true;
+    return this.isRootAllowedInSnapshotStages(root, resolvedSnap, 'create');
   }
 
-  canDeleteRoot(root: string): boolean {
+  canDeleteRoot(root: string, snap?: LensProjectionSnapshot): boolean {
     if (this.internal.readOnly) return false;
-    for (const stage of this.internal.stages) {
-      if (!stage.roots) continue;
-      if (!stage.roots.allowDelete || !stage.roots.allow(root)) {
-        return false;
-      }
-    }
+    const resolvedSnap = snap ?? this.projectCurrent('stored');
 
-    return true;
+    return this.isRootAllowedInSnapshotStages(root, resolvedSnap, 'delete');
   }
 
   private streamOf(streamKey?: object): LensCommitStream {
@@ -1608,7 +1662,8 @@ export class LensSession {
     stageRecordsApi: IndexReadRecordsApi,
     schemaView: IndexSchemaView,
     stageIndex: number,
-    baseLane: ActiveProjectionLane = 'stored'
+    baseLane: ActiveProjectionLane = 'stored',
+    prepared: unknown = undefined
   ): LensReadContext {
     const { owner } = this;
 
@@ -1645,10 +1700,55 @@ export class LensSession {
 
     return Object.freeze({
       index: indexReader,
+      prepared,
       records: stageRecordsApi,
       root,
       schema: schemaView,
     });
+  }
+
+  private resolveStagePrepared(
+    stage: InternalLensStage,
+    stageDoc: EditorDocumentValue,
+    stageDocRecords: RecordStore,
+    stageSessionRecords: RecordStore,
+    baseCtx: LensReadContext
+  ): unknown {
+    if (!stage.prepare) return undefined;
+
+    let byDoc = this.prepareMemo.get(stage);
+
+    if (!byDoc) {
+      byDoc = new WeakMap();
+      this.prepareMemo.set(stage, byDoc);
+    }
+
+    let byDocRecords = byDoc.get(stageDoc);
+
+    if (!byDocRecords) {
+      byDocRecords = new WeakMap();
+      byDoc.set(stageDoc, byDocRecords);
+    }
+
+    let bySession = byDocRecords.get(stageDocRecords);
+
+    if (!bySession) {
+      bySession = new WeakMap();
+      byDocRecords.set(stageDocRecords, bySession);
+    }
+
+    const cached = bySession.get(stageSessionRecords);
+
+    if (cached) return cached.value;
+
+    const value = stage.prepare(
+      stageDoc,
+      baseCtx as LensReadContext<undefined>
+    );
+
+    bySession.set(stageSessionRecords, Object.freeze({ value }));
+
+    return value;
   }
 
   /**
@@ -1680,6 +1780,7 @@ export class LensSession {
     }
 
     let readPosition = false;
+    let readPrepared = false;
     let readRecordsOrIndex = false;
 
     const trackedCtx: LensBlockContext = {
@@ -1690,6 +1791,10 @@ export class LensSession {
       get index() {
         readPosition = true;
         return baseCtx.index;
+      },
+      get prepared() {
+        readPrepared = true;
+        return baseCtx.prepared;
       },
       get records() {
         readRecordsOrIndex = true;
@@ -1710,7 +1815,7 @@ export class LensSession {
 
     const result = Boolean(where(block, trackedCtx));
 
-    if (!readPosition && !readRecordsOrIndex) {
+    if (!readPosition && !readRecordsOrIndex && !readPrepared) {
       let map = this.pureBlockMemo.get(stage);
 
       if (!map) {
@@ -1718,7 +1823,7 @@ export class LensSession {
         this.pureBlockMemo.set(stage, map);
       }
       map.set(block, result);
-    } else if (!readPosition && readRecordsOrIndex) {
+    } else if (!readPosition && readRecordsOrIndex && !readPrepared) {
       let byDoc = this.recordAwareBlockMemo.get(stage);
 
       if (!byDoc) {
@@ -1777,6 +1882,7 @@ export class LensSession {
     ) {
       this.pureBlockMemo = new WeakMap();
       this.recordAwareBlockMemo = new WeakMap();
+      this.prepareMemo = new WeakMap();
       this.lastMemoSchemaId = schemaId;
       this.lastMemoConfigRev = configRev;
     }
@@ -1824,7 +1930,19 @@ export class LensSession {
       let curDocRecords = getValueRecords(baseDoc);
       let curSessionRecords = baseSessionRecords;
       let curVisibleRoots = new Set<string>(allCanonicalRoots);
+      this.activeMaterializingVisibleRoots = curVisibleRoots;
       const stageSnapshots: StageProjectionFrame[] = [];
+
+      const allOwnedRoots = new Set<string>();
+
+      for (const root of allCanonicalRoots) {
+        const children = rootChildrenOfDoc(baseDoc, root);
+
+        if (children) {
+          collectOwnedRootsInChildren(children, owner, allOwnedRoots);
+        }
+      }
+      const hiddenOwnedRoots = new Set<string>();
 
       // Track composed root coordinate mappings from canonical -> current stage output.
       const composedRoots = new Map<
@@ -1832,6 +1950,7 @@ export class LensSession {
         {
           basePath: Path;
           canonicalChildren: readonly Descendant[];
+          hiddenDescendantPaths: Path[];
           hoistAnchorCanonicalIndex: number | undefined;
           hoistAnchorId: string | undefined;
           hoistMode: 'container' | 'section' | undefined;
@@ -1843,6 +1962,7 @@ export class LensSession {
           protectAnchor: boolean;
           protectedAnchorCanonicalIndices: ReadonlySet<number>;
           protectedAnchorIds: ReadonlySet<string>;
+          prunedCanonicalIndices: Set<number>;
           viewToCanonical: number[];
         }
       >();
@@ -1853,6 +1973,7 @@ export class LensSession {
         composedRoots.set(root, {
           basePath: [],
           canonicalChildren: children,
+          hiddenDescendantPaths: [],
           hoistAnchorCanonicalIndex: undefined,
           hoistAnchorId: undefined,
           hoistMode: undefined,
@@ -1862,6 +1983,7 @@ export class LensSession {
           protectAnchor: false,
           protectedAnchorCanonicalIndices: new Set<number>(),
           protectedAnchorIds: new Set<string>(),
+          prunedCanonicalIndices: new Set<number>(),
           viewToCanonical: children.map((_, idx) => idx),
         });
       }
@@ -1900,6 +2022,14 @@ export class LensSession {
         Element,
         CompiledElementTextMask[]
       >();
+      const prunedElementRefs = new WeakMap<
+        Element,
+        PrunedElementMappingStack
+      >();
+      const canonicalRefToPruneList = new Map<
+        Element,
+        PrunedElementMapping[]
+      >();
       let narrowedAnyTreeContent = false;
 
       for (
@@ -1918,16 +2048,7 @@ export class LensSession {
         );
         const stageBlockFrames = new Map<string, StageRootBlockFrame>();
 
-        stageSnapshots.push(
-          Object.freeze({
-            document: curDoc,
-            recordsApi: upstreamRecordsApi,
-            rootBlockFrames: stageBlockFrames,
-            sessionRecords: curSessionRecords,
-          })
-        );
-
-        const upstreamMainCtx = this.buildStageReadContext(
+        const prepareBaseCtx = this.buildStageReadContext(
           MAIN_ROOT_KEY,
           curDoc,
           curSessionRecords,
@@ -1936,16 +2057,66 @@ export class LensSession {
           stageIdx,
           baseLane
         );
+        const stagePrepared = this.resolveStagePrepared(
+          stage,
+          curDoc,
+          curDocRecords,
+          curSessionRecords,
+          prepareBaseCtx
+        );
+
+        stageSnapshots.push(
+          Object.freeze({
+            document: curDoc,
+            prepared: stagePrepared,
+            recordsApi: upstreamRecordsApi,
+            rootBlockFrames: stageBlockFrames,
+            sessionRecords: curSessionRecords,
+          })
+        );
+
+        const upstreamMainCtx =
+          stagePrepared === undefined
+            ? prepareBaseCtx
+            : this.buildStageReadContext(
+                MAIN_ROOT_KEY,
+                curDoc,
+                curSessionRecords,
+                upstreamRecordsApi,
+                schemaView,
+                stageIdx,
+                baseLane,
+                stagePrepared
+              );
 
         // 1. Roots narrowing
         const nextVisibleRoots = new Set<string>();
 
         for (const root of curVisibleRoots) {
-          if (!stage.roots || stage.roots.allow(root)) {
+          if (!stage.roots) {
+            nextVisibleRoots.add(root);
+            continue;
+          }
+          const rootCtx =
+            root === MAIN_ROOT_KEY
+              ? upstreamMainCtx
+              : this.buildStageReadContext(
+                  root,
+                  curDoc,
+                  curSessionRecords,
+                  upstreamRecordsApi,
+                  schemaView,
+                  stageIdx,
+                  baseLane,
+                  stagePrepared
+                );
+
+          if (stage.roots.allow(root, rootCtx)) {
             nextVisibleRoots.add(root);
           }
         }
         curVisibleRoots = nextVisibleRoots;
+        this.activeMaterializingVisibleRoots = curVisibleRoots;
 
         // 2. Record stores narrowing (document + session)
         const nextDocRecords = this.projectRecordStoreForStage(
@@ -1981,10 +2152,12 @@ export class LensSession {
                   upstreamRecordsApi,
                   schemaView,
                   stageIdx,
-                  baseLane
+                  baseLane,
+                  stagePrepared
                 );
 
           let workingChildren: readonly Descendant[] = curChildren;
+          let workingStageIndices: number[] = curChildren.map((_, idx) => idx);
           let stageBasePath: Path = prevComposed.basePath;
           let stageCanonicalChildren: readonly Descendant[] =
             prevComposed.canonicalChildren;
@@ -2002,6 +2175,12 @@ export class LensSession {
           );
           const stageProtectedAnchorIds = new Set(
             prevComposed.protectedAnchorIds
+          );
+          const stageHiddenDescendantPaths = [
+            ...prevComposed.hiddenDescendantPaths,
+          ];
+          const stagePrunedCanonicalIndices = new Set(
+            prevComposed.prunedCanonicalIndices
           );
 
           if (!stageMissingSubtree && stage.blocks?.hoist !== undefined) {
@@ -2079,6 +2258,10 @@ export class LensSession {
                     }
                     stageViewToCanonical = nextIndices;
                     workingChildren = siblings.slice(startIndex, endIndex + 1);
+                    workingStageIndices = workingStageIndices.slice(
+                      startIndex,
+                      endIndex + 1
+                    );
                     stageHoistAnchorCanonicalIndex = getDefined(
                       prevComposed.viewToCanonical[anchorSiblingIdx]
                     );
@@ -2118,6 +2301,7 @@ export class LensSession {
                     stageCanonicalChildren = parentElement?.children ?? [];
                     stageViewToCanonical = nextIndices;
                     workingChildren = siblings.slice(startIndex, endIndex + 1);
+                    workingStageIndices = [...nextIndices];
                     stageHoistAnchorCanonicalIndex = anchorSiblingIdx;
                     stageHoistWritableSpan = Object.freeze({
                       endCanonical: endIndex,
@@ -2148,6 +2332,7 @@ export class LensSession {
                 stageCanonicalChildren = found.element.children;
                 workingChildren = found.element.children;
                 stageViewToCanonical = found.element.children.map((_, i) => i);
+                workingStageIndices = [...stageViewToCanonical];
                 stageHoistMode = 'container';
                 stageHoistAnchorCanonicalIndex = undefined;
                 stageHoistWritableSpan = undefined;
@@ -2215,9 +2400,13 @@ export class LensSession {
             workingChildren = selected.map((idx) =>
               getDefined(workingChildren[idx])
             );
+            workingStageIndices = selected.map((idx) =>
+              getDefined(workingStageIndices[idx])
+            );
           } else if (!stageMissingSubtree && stage.blocks?.where) {
             const elements = workingChildren as readonly ReadElement[];
             const nextIndices: number[] = [];
+            const nextStageIndices: number[] = [];
             const nextBlocks: Descendant[] = [];
 
             for (let i = 0; i < elements.length; i += 1) {
@@ -2236,10 +2425,81 @@ export class LensSession {
                 )
               ) {
                 nextIndices.push(getDefined(stageViewToCanonical[i]));
+                nextStageIndices.push(getDefined(workingStageIndices[i]));
                 nextBlocks.push(block);
               }
             }
             stageViewToCanonical = nextIndices;
+            workingStageIndices = nextStageIndices;
+            workingChildren = nextBlocks;
+          }
+
+          if (!stageMissingSubtree && stage.elements?.where) {
+            const { where } = stage.elements;
+            const nextIndices: number[] = [];
+            const nextStageIndices: number[] = [];
+            const nextBlocks: Descendant[] = [];
+            const ownsHiddenRoot = (el: Element): boolean => {
+              const owned = new Set<string>();
+
+              collectOwnedRootsInChildren([el], owner, owned);
+              for (const ownedRoot of owned) {
+                if (!curVisibleRoots.has(ownedRoot)) return true;
+              }
+
+              return false;
+            };
+
+            for (let i = 0; i < workingChildren.length; i += 1) {
+              const node = getDefined(workingChildren[i]);
+              const cIdx = getDefined(stageViewToCanonical[i]);
+              const sIdx = getDefined(workingStageIndices[i]);
+
+              if (!ElementApi.isElement(node)) {
+                nextIndices.push(cIdx);
+                nextStageIndices.push(sIdx);
+                nextBlocks.push(node);
+                continue;
+              }
+
+              const outcome = projectTopLevelBlockWithElementsWhere(
+                node,
+                sIdx,
+                [...stageBasePath, cIdx],
+                where,
+                stageCtx,
+                stageHiddenDescendantPaths,
+                (upstreamEl, projectedEl, mapping) => {
+                  narrowedAnyTreeContent = true;
+                  const prevList = canonicalRefToPruneList.get(upstreamEl);
+                  const nextList = prevList
+                    ? [...prevList, mapping]
+                    : [mapping];
+
+                  canonicalRefToPruneList.set(projectedEl, nextList);
+                  const frozenStack = Object.freeze([...nextList]);
+
+                  prunedElementRefs.set(upstreamEl, frozenStack);
+                  prunedElementRefs.set(projectedEl, frozenStack);
+                },
+                ownsHiddenRoot
+              );
+
+              if (outcome.hidden) {
+                narrowedAnyTreeContent = true;
+                continue;
+              }
+
+              if (outcome.pruned) {
+                stagePrunedCanonicalIndices.add(cIdx);
+              }
+              nextIndices.push(cIdx);
+              nextStageIndices.push(sIdx);
+              nextBlocks.push(outcome.element);
+            }
+
+            stageViewToCanonical = nextIndices;
+            workingStageIndices = nextStageIndices;
             workingChildren = nextBlocks;
           }
 
@@ -2289,6 +2549,7 @@ export class LensSession {
           composedRoots.set(root, {
             basePath: stageBasePath,
             canonicalChildren: stageCanonicalChildren,
+            hiddenDescendantPaths: stageHiddenDescendantPaths,
             hoistAnchorCanonicalIndex: stageHoistAnchorCanonicalIndex,
             hoistAnchorId: stageHoistAnchorId,
             hoistMode: stageHoistMode,
@@ -2298,6 +2559,7 @@ export class LensSession {
             protectAnchor: stageProtectAnchor,
             protectedAnchorCanonicalIndices: stageProtectedAnchorIndices,
             protectedAnchorIds: stageProtectedAnchorIds,
+            prunedCanonicalIndices: stagePrunedCanonicalIndices,
             viewToCanonical: stageViewToCanonical,
           });
           nextRootsMap[root] = freshChildren;
@@ -2331,115 +2593,79 @@ export class LensSession {
         curDoc = Object.freeze(rawDoc) as EditorDocumentValue;
         curDocRecords = nextDocRecords;
         curSessionRecords = nextSessionRecords;
-      }
 
-      // Prune content roots owned exclusively by hidden blocks (transitive fixpoint).
-      const allOwnedRoots = new Set<string>();
-
-      for (const root of allCanonicalRoots) {
-        const children = rootChildrenOfDoc(baseDoc, root);
-
-        if (children) {
-          collectOwnedRootsInChildren(children, owner, allOwnedRoots);
-        }
-      }
-
-      const hiddenOwnedRoots = new Set<string>();
-
-      if (allOwnedRoots.size > 0) {
-        const reachableRoots = new Set<string>();
-        const queue: string[] = [];
-
-        for (const root of curVisibleRoots) {
-          if (!allOwnedRoots.has(root)) {
-            reachableRoots.add(root);
-            queue.push(root);
-          }
-        }
-        while (queue.length > 0) {
-          const current = getDefined(queue.shift());
-          const children = rootChildrenOfDoc(curDoc, current);
-
-          if (!children) continue;
-          const ownedHere = new Set<string>();
-
-          collectOwnedRootsInChildren(children, owner, ownedHere);
-          for (const ownedRoot of ownedHere) {
-            if (
-              curVisibleRoots.has(ownedRoot) &&
-              !reachableRoots.has(ownedRoot)
-            ) {
-              reachableRoots.add(ownedRoot);
-              queue.push(ownedRoot);
-            }
-          }
-        }
-
-        let prunedAny = false;
-
-        for (const ownedRoot of allOwnedRoots) {
-          if (!reachableRoots.has(ownedRoot)) {
-            hiddenOwnedRoots.add(ownedRoot);
-            if (curVisibleRoots.delete(ownedRoot)) {
-              prunedAny = true;
-            }
-          }
-        }
-
-        if (prunedAny) {
-          const prunedNamedRoots: Record<string, readonly Descendant[]> = {};
-          let hasPrunedNamed = false;
+        // Prune content roots owned exclusively by hidden blocks before the next stage sees `curDoc`.
+        if (allOwnedRoots.size > 0) {
+          const reachableRoots = new Set<string>();
+          const queue: string[] = [];
 
           for (const root of curVisibleRoots) {
-            if (root === MAIN_ROOT_KEY) continue;
-            prunedNamedRoots[root] =
-              readNamedRootChildren(curDoc.roots, root) ?? Object.freeze([]);
-            hasPrunedNamed = true;
+            if (!allOwnedRoots.has(root)) {
+              reachableRoots.add(root);
+              queue.push(root);
+            }
           }
-          const prunedRaw: Record<string, unknown> = {
-            children: curVisibleRoots.has(MAIN_ROOT_KEY)
-              ? curDoc.children
-              : Object.freeze([]),
-          };
+          while (queue.length > 0) {
+            const current = getDefined(queue.shift());
+            const children = rootChildrenOfDoc(curDoc, current);
 
-          if (curDoc.meta !== undefined) prunedRaw.meta = curDoc.meta;
-          if (hasPrunedNamed) prunedRaw.roots = Object.freeze(prunedNamedRoots);
-          showValueRecords(prunedRaw, curDocRecords, (s) =>
-            recordStoreToJson(s)
-          );
-          curDoc = Object.freeze(prunedRaw) as EditorDocumentValue;
+            if (!children) continue;
+            const ownedHere = new Set<string>();
+
+            collectOwnedRootsInChildren(children, owner, ownedHere);
+            for (const ownedRoot of ownedHere) {
+              if (
+                curVisibleRoots.has(ownedRoot) &&
+                !reachableRoots.has(ownedRoot)
+              ) {
+                reachableRoots.add(ownedRoot);
+                queue.push(ownedRoot);
+              }
+            }
+          }
+
+          let prunedAny = false;
+
+          for (const ownedRoot of allOwnedRoots) {
+            if (!reachableRoots.has(ownedRoot)) {
+              hiddenOwnedRoots.add(ownedRoot);
+              if (curVisibleRoots.delete(ownedRoot)) {
+                prunedAny = true;
+              }
+            }
+          }
+
+          if (prunedAny) {
+            const prunedNamedRoots: Record<string, readonly Descendant[]> = {};
+            let hasPrunedNamed = false;
+
+            for (const root of curVisibleRoots) {
+              if (root === MAIN_ROOT_KEY) continue;
+              prunedNamedRoots[root] =
+                readNamedRootChildren(curDoc.roots, root) ?? Object.freeze([]);
+              hasPrunedNamed = true;
+            }
+            const prunedRaw: Record<string, unknown> = {
+              children: curVisibleRoots.has(MAIN_ROOT_KEY)
+                ? curDoc.children
+                : Object.freeze([]),
+            };
+
+            if (curDoc.meta !== undefined) prunedRaw.meta = curDoc.meta;
+            if (hasPrunedNamed) {
+              prunedRaw.roots = Object.freeze(prunedNamedRoots);
+            }
+            showValueRecords(prunedRaw, curDocRecords, (s) =>
+              recordStoreToJson(s)
+            );
+            curDoc = Object.freeze(prunedRaw) as EditorDocumentValue;
+            this.activeMaterializingVisibleRoots = curVisibleRoots;
+          }
         }
       }
 
       if (curVisibleRoots.size < allCanonicalRoots.length) {
         narrowedAnyTreeContent = true;
-      }
-
-      const hasFilteringStage = this.internal.stages.some(
-        (stage) =>
-          stage.blocks !== undefined ||
-          stage.roots !== undefined ||
-          stage.text !== undefined
-      );
-
-      if (narrowedAnyTreeContent || hasFilteringStage) {
-        const prunedAuthored = this.pruneUnreachableAuthoredRecords(
-          curDoc,
-          curDocRecords,
-          curVisibleRoots
-        );
-
-        if (prunedAuthored !== curDocRecords) {
-          curDocRecords = prunedAuthored;
-          const nextRaw: Record<string, unknown> = {
-            children: curDoc.children,
-          };
-
-          if (curDoc.meta !== undefined) nextRaw.meta = curDoc.meta;
-          if (curDoc.roots !== undefined) nextRaw.roots = curDoc.roots;
-          showValueRecords(nextRaw, curDocRecords, (s) => recordStoreToJson(s));
-          curDoc = Object.freeze(nextRaw) as EditorDocumentValue;
-        }
       }
 
       const elementTextMasks = new Map<string, ElementTextMaskStack>();
@@ -2489,6 +2715,9 @@ export class LensSession {
             basePath: Object.freeze([...composed.basePath]),
             canonicalChildren: composed.canonicalChildren,
             canonicalToView,
+            hiddenDescendantPaths: Object.freeze([
+              ...composed.hiddenDescendantPaths,
+            ]),
             hiddenIndices: Object.freeze(hiddenIndices),
             hoistAnchorCanonicalIndex: composed.hoistAnchorCanonicalIndex,
             hoistAnchorId: composed.hoistAnchorId,
@@ -2501,10 +2730,48 @@ export class LensSession {
             protectedAnchorCanonicalIndices:
               composed.protectedAnchorCanonicalIndices,
             protectedAnchorIds: composed.protectedAnchorIds,
+            prunedCanonicalIndices: new Set(composed.prunedCanonicalIndices),
             viewToCanonical: Object.freeze([...composed.viewToCanonical]),
           })
         );
         projectedRootsForRegistry[root] = projectedChildren;
+      }
+
+      const hasFilteringStage = this.internal.stages.some(
+        (stage) =>
+          stage.blocks !== undefined ||
+          stage.elements !== undefined ||
+          stage.roots !== undefined ||
+          stage.text !== undefined
+      );
+
+      const suppressedAuthoredChangeIds = new Set<string>();
+      let visibleAuthoredChangeIds: ReadonlySet<string> | undefined;
+
+      if (narrowedAnyTreeContent || hasFilteringStage) {
+        const visibleIds = new Set<string>();
+        const prunedAuthored = this.pruneUnreachableAuthoredRecords(
+          baseDoc,
+          curDoc,
+          curDocRecords,
+          curVisibleRoots,
+          rootMappings,
+          suppressedAuthoredChangeIds,
+          visibleIds
+        );
+
+        visibleAuthoredChangeIds = visibleIds;
+        if (prunedAuthored !== curDocRecords) {
+          curDocRecords = prunedAuthored;
+          const nextRaw: Record<string, unknown> = {
+            children: curDoc.children,
+          };
+
+          if (curDoc.meta !== undefined) nextRaw.meta = curDoc.meta;
+          if (curDoc.roots !== undefined) nextRaw.roots = curDoc.roots;
+          showValueRecords(nextRaw, curDocRecords, (s) => recordStoreToJson(s));
+          curDoc = Object.freeze(nextRaw) as EditorDocumentValue;
+        }
       }
 
       if (!curVisibleRoots.has(MAIN_ROOT_KEY)) {
@@ -2568,6 +2835,7 @@ export class LensSession {
         hiddenOwnedRoots,
         indexRevision,
         maskedElementRefs,
+        prunedElementRefs,
         recordPolicies: finalPolicies,
         recordsApi,
         rootMappings,
@@ -2576,6 +2844,8 @@ export class LensSession {
             ? prev.sessionRecords
             : curSessionRecords,
         stageSnapshots: Object.freeze(stageSnapshots),
+        suppressedAuthoredChangeIds,
+        visibleAuthoredChangeIds,
         visibleRoots: curVisibleRoots,
       });
 
@@ -2593,6 +2863,7 @@ export class LensSession {
 
       return snapshot;
     } finally {
+      this.activeMaterializingVisibleRoots = undefined;
       this.materializing = false;
     }
   }
@@ -2660,9 +2931,17 @@ export class LensSession {
 
     if (viewIdx === undefined) return null;
 
-    const canonicalTail = canonicalPath.slice(baseLen + 1);
+    if (
+      mapping.hiddenDescendantPaths.length > 0 &&
+      isPathHiddenByDescendants(canonicalPath, mapping.hiddenDescendantPaths)
+    ) {
+      return null;
+    }
 
-    if (!this.hasTextMask() || canonicalTail.length === 0) {
+    const canonicalTail = canonicalPath.slice(baseLen + 1);
+    const blockPruned = mapping.prunedCanonicalIndices.has(childIdx);
+
+    if ((!this.hasTextMask() && !blockPruned) || canonicalTail.length === 0) {
       return [viewIdx, ...canonicalTail];
     }
 
@@ -2690,6 +2969,21 @@ export class LensSession {
         projNode = undefined;
         canonNode = undefined;
         continue;
+      }
+
+      const prunedStack =
+        snap.prunedElementRefs.get(canonNode) ??
+        snap.prunedElementRefs.get(projNode);
+      let workingChildIdx = cChildIdx;
+
+      if (prunedStack && prunedStack.length > 0) {
+        const mapped = mapCanonicalChildThroughPrunedStack(
+          prunedStack,
+          workingChildIdx
+        );
+
+        if (!mapped) return null;
+        workingChildIdx = mapped.childIndex;
       }
 
       const stack =
@@ -2720,7 +3014,7 @@ export class LensSession {
         } else {
           const cOff = childPointToStreamOffset(
             canonNode.children,
-            cChildIdx,
+            workingChildIdx,
             0
           );
 
@@ -2748,8 +3042,8 @@ export class LensSession {
         continue;
       }
 
-      mappedTail.push(cChildIdx);
-      projNode = projNode.children[cChildIdx];
+      mappedTail.push(workingChildIdx);
+      projNode = projNode.children[workingChildIdx];
       canonNode = nextCanon;
     }
 
@@ -2766,8 +3060,19 @@ export class LensSession {
 
     if (!viewPath) return null;
 
-    if (this.hasTextMask() && viewPath.length >= 2) {
-      const mapping = snap.rootMappings.get(root);
+    let mappedOffset = point.offset;
+    let mappedViewPath = viewPath;
+    const mapping = snap.rootMappings.get(root);
+    const topCanonicalIdx =
+      mapping && point.path.length > mapping.basePath.length
+        ? mapping.viewToCanonical[getDefined(viewPath[0])]
+        : undefined;
+    const blockPruned =
+      mapping !== undefined &&
+      topCanonicalIdx !== undefined &&
+      mapping.prunedCanonicalIndices.has(topCanonicalIdx);
+
+    if ((this.hasTextMask() || blockPruned) && viewPath.length >= 2) {
       const parentCanonicalPath = point.path.slice(0, -1);
       const parentViewPath = viewPath.slice(0, -1);
       const canonicalRootChildren = rootChildrenOfDoc(snap.baseDoc, root);
@@ -2785,52 +3090,70 @@ export class LensSession {
           canonicalParent &&
           ElementApi.isElement(canonicalParent) &&
           projectedParent &&
-          ElementApi.isElement(projectedParent) &&
-          isTextBearingChildren(canonicalParent.children)
+          ElementApi.isElement(projectedParent)
         ) {
-          const stack =
-            snap.maskedElementRefs.get(projectedParent) ??
-            (typeof (canonicalParent as Readonly<{ id?: unknown }>).id ===
-            'string'
-              ? snap.elementTextMasks.get(
-                  (canonicalParent as Readonly<{ id: string }>).id
-                )
-              : undefined);
+          const prunedStack =
+            snap.prunedElementRefs.get(canonicalParent) ??
+            snap.prunedElementRefs.get(projectedParent);
 
-          if (stack && stack.length > 0) {
+          if (prunedStack && prunedStack.length > 0) {
             const cLeafIdx = getDefined(point.path.at(-1));
-            const cStreamOffset = childPointToStreamOffset(
-              canonicalParent.children,
+            const mapped = mapCanonicalChildThroughPrunedStack(
+              prunedStack,
               cLeafIdx,
-              point.offset
+              mappedOffset
             );
 
-            if (cStreamOffset === null) return null;
-            const vStreamOffset = mapCanonicalOffsetToView(
-              stack,
-              cStreamOffset
-            );
+            if (!mapped) return null;
+            mappedViewPath = [...parentViewPath, mapped.childIndex];
+            mappedOffset = mapped.offset ?? mappedOffset;
+          }
 
-            if (vStreamOffset === null) return null;
-            const vLeaf = streamOffsetToChildPoint(
-              projectedParent.children,
-              vStreamOffset
-            );
+          if (
+            this.hasTextMask() &&
+            isTextBearingChildren(canonicalParent.children)
+          ) {
+            const stack =
+              snap.maskedElementRefs.get(projectedParent) ??
+              (typeof (canonicalParent as Readonly<{ id?: unknown }>).id ===
+              'string'
+                ? snap.elementTextMasks.get(
+                    (canonicalParent as Readonly<{ id: string }>).id
+                  )
+                : undefined);
 
-            if (!vLeaf) return null;
-            const mappedPath: Path = [...parentViewPath, vLeaf.childIndex];
+            if (stack && stack.length > 0) {
+              const cLeafIdx = getDefined(point.path.at(-1));
+              const cStreamOffset = childPointToStreamOffset(
+                canonicalParent.children,
+                cLeafIdx,
+                point.offset
+              );
 
-            return point.root !== undefined
-              ? { offset: vLeaf.leafOffset, path: mappedPath, root: point.root }
-              : { offset: vLeaf.leafOffset, path: mappedPath };
+              if (cStreamOffset === null) return null;
+              const vStreamOffset = mapCanonicalOffsetToView(
+                stack,
+                cStreamOffset
+              );
+
+              if (vStreamOffset === null) return null;
+              const vLeaf = streamOffsetToChildPoint(
+                projectedParent.children,
+                vStreamOffset
+              );
+
+              if (!vLeaf) return null;
+              mappedViewPath = [...parentViewPath, vLeaf.childIndex];
+              mappedOffset = vLeaf.leafOffset;
+            }
           }
         }
       }
     }
 
     return point.root !== undefined
-      ? { offset: point.offset, path: viewPath, root: point.root }
-      : { offset: point.offset, path: viewPath };
+      ? { offset: mappedOffset, path: mappedViewPath, root: point.root }
+      : { offset: mappedOffset, path: mappedViewPath };
   }
 
   mapSelectionToView(
@@ -2927,6 +3250,18 @@ export class LensSession {
           );
 
           if (anchorRoot !== focusRoot) continue;
+          const rangeMapping = snap.rootMappings.get(anchorRoot);
+
+          if (
+            rangeMapping &&
+            doesRangeTouchHiddenDescendants(
+              range.anchor.path,
+              range.focus.path,
+              rangeMapping.hiddenDescendantPaths
+            )
+          ) {
+            continue;
+          }
           const anchor = this.mapCanonicalPointToView(
             range.anchor,
             anchorRoot,
@@ -2977,6 +3312,19 @@ export class LensSession {
         );
 
         if (anchorRoot !== focusRoot) return null;
+
+        const textMapping = snap.rootMappings.get(anchorRoot);
+
+        if (
+          textMapping &&
+          doesRangeTouchHiddenDescendants(
+            selection.anchor.path,
+            selection.focus.path,
+            textMapping.hiddenDescendantPaths
+          )
+        ) {
+          return null;
+        }
 
         const anchor = this.mapCanonicalPointToView(
           selection.anchor,
@@ -3117,8 +3465,9 @@ export class LensSession {
 
     const c0 = getDefined(mapping.viewToCanonical[v0]);
     const liftedTail = viewPath.slice(1);
+    const blockPruned = mapping.prunedCanonicalIndices.has(c0);
 
-    if (!this.hasTextMask() || liftedTail.length === 0) {
+    if ((!this.hasTextMask() && !blockPruned) || liftedTail.length === 0) {
       return [...mapping.basePath, c0, ...liftedTail];
     }
 
@@ -3145,6 +3494,28 @@ export class LensSession {
         mappedTail.push(vChildIdx);
         projNode = undefined;
         canonNode = undefined;
+        continue;
+      }
+
+      const prunedStack =
+        snap.prunedElementRefs.get(projNode) ??
+        snap.prunedElementRefs.get(canonNode);
+
+      if (prunedStack && prunedStack.length > 0) {
+        const mappedCanonIdx = mapViewChildThroughPrunedStack(
+          prunedStack,
+          vChildIdx
+        );
+
+        if (mappedCanonIdx === null) {
+          throw new EditorLensError(
+            'hidden-target',
+            `Path [${viewPath.join(', ')}] targets a pruned container.`
+          );
+        }
+        mappedTail.push(mappedCanonIdx);
+        projNode = projNode.children[vChildIdx];
+        canonNode = canonNode.children[mappedCanonIdx];
         continue;
       }
 
@@ -3829,6 +4200,12 @@ export class LensSession {
           'Cannot edit a hidden block through this lens.'
         );
       }
+      if (mapping.prunedCanonicalIndices.has(cIdx)) {
+        throw new EditorLensError(
+          'hidden-target',
+          'Cannot edit a block containing hidden descendants through this lens.'
+        );
+      }
 
       const block = mapping.canonicalChildren[cIdx];
 
@@ -3846,7 +4223,8 @@ export class LensSession {
           stageFrame.recordsApi,
           schemaView,
           s,
-          snap.baseLane
+          snap.baseLane,
+          stageFrame.prepared
         );
         const blockFrame = stageFrame.rootBlockFrames.get(root);
         const stageChildren = (blockFrame?.children ??
@@ -3921,7 +4299,8 @@ export class LensSession {
         stageFrame.recordsApi,
         schemaView,
         s,
-        snap.baseLane
+        snap.baseLane,
+        stageFrame.prepared
       );
       const blockCtx: LensBlockContext = Object.freeze({
         ...stageCtx,
@@ -3972,7 +4351,8 @@ export class LensSession {
           stageFrame.recordsApi,
           schemaView,
           s,
-          snap.baseLane
+          snap.baseLane,
+          stageFrame.prepared
         );
         const blockFrame = stageFrame.rootBlockFrames.get(root);
         const stageChildren = (blockFrame?.children ??
@@ -4036,7 +4416,9 @@ export class LensSession {
           stageFrame.sessionRecords,
           stageFrame.recordsApi,
           schemaView,
-          s
+          s,
+          snap.baseLane,
+          stageFrame.prepared
         );
 
         if (stage.blocks?.prepareInsert) {
@@ -4086,7 +4468,8 @@ export class LensSession {
         stageFrame.recordsApi,
         schemaView,
         stageIndex,
-        snap.baseLane
+        snap.baseLane,
+        stageFrame.prepared
       );
 
       if (
@@ -4169,7 +4552,8 @@ export class LensSession {
         stageFrame.recordsApi,
         schemaView,
         stageIndex,
-        snap.baseLane
+        snap.baseLane,
+        stageFrame.prepared
       );
       const nextPrepared = cloneJson(rule.prepareCreate(prepared, id, ctx));
 
@@ -4225,7 +4609,8 @@ export class LensSession {
         stageFrame.recordsApi,
         schemaView,
         stageIndex,
-        snap.baseLane
+        snap.baseLane,
+        stageFrame.prepared
       );
 
       if (!rule.where(materializedForChecks, id, ctx)) {
@@ -4813,14 +5198,18 @@ export class LensSession {
         continue;
       }
 
-      if (!existedBefore && existsAfter && !this.canCreateRoot(root)) {
+      if (
+        !existedBefore &&
+        existsAfter &&
+        !this.canCreateRoot(root, beforeSnap)
+      ) {
         throw new EditorLensError(
           'create-denied',
           `Lens forbids creating root "${root}".`
         );
       }
       if (existedBefore && !existsAfter) {
-        if (!this.canDeleteRoot(root)) {
+        if (!this.canDeleteRoot(root, beforeSnap)) {
           throw new EditorLensError(
             'delete-denied',
             `Lens forbids deleting root "${root}".`
@@ -4831,6 +5220,7 @@ export class LensSession {
         if (
           beforeMapping &&
           (beforeMapping.hiddenIndices.length > 0 ||
+            beforeMapping.prunedCanonicalIndices.size > 0 ||
             beforeMapping.basePath.length > 0)
         ) {
           throw new EditorLensError(
@@ -5020,6 +5410,13 @@ export class LensSession {
                 mapping.hiddenIndices
               );
             }
+            if (mapping.prunedCanonicalIndices.size > 0) {
+              this.verifyPrunedContainersPreserved(
+                beforeContainer.children,
+                afterContainer.children,
+                mapping.prunedCanonicalIndices
+              );
+            }
             if (hasPerBlockWriteGuards) {
               if (
                 !jsonEqual(beforeContainer.children, afterContainer.children)
@@ -5042,6 +5439,13 @@ export class LensSession {
                 beforeChildren ?? [],
                 afterChildren ?? [],
                 mapping.hiddenIndices
+              );
+            }
+            if (mapping.prunedCanonicalIndices.size > 0) {
+              this.verifyPrunedContainersPreserved(
+                beforeChildren ?? [],
+                afterChildren ?? [],
+                mapping.prunedCanonicalIndices
               );
             }
             if (hasPerBlockWriteGuards) {
@@ -5291,14 +5695,26 @@ export class LensSession {
     return this.internal.stages.some((stage) => stage.text?.mask !== undefined);
   }
 
+  /** Return true if any stage of this lens defines a recursive `elements.where`. */
+  hasElementsFilter(): boolean {
+    return this.internal.stages.some(
+      (stage) => stage.elements?.where !== undefined
+    );
+  }
+
   /**
    * Prune `AUTHORED_INTERNAL_RECORD_SETS` entries that are not reachable from
-   * visible projected roots/elements/marks so hidden reserves/events never leak.
+   * visible projected roots/elements/marks, and suppress any authored change ID
+   * that spans hidden roots, hidden blocks, or hidden descendants.
    */
   private pruneUnreachableAuthoredRecords(
+    baseDoc: EditorDocumentValue,
     projectedDoc: EditorDocumentValue,
     store: RecordStore,
-    visibleRoots: ReadonlySet<string>
+    visibleRoots: ReadonlySet<string>,
+    rootMappings: ReadonlyMap<string, LensRootMapping>,
+    suppressedOut: Set<string>,
+    visibleOut: Set<string>
   ): RecordStore {
     let hasAnyAuthoredSet = false;
 
@@ -5308,43 +5724,62 @@ export class LensSession {
         break;
       }
     }
-    if (!hasAnyAuthoredSet) return store;
 
-    const visibleChangeIds = new Set<string>();
-    const collectAuthoredIds = (value: unknown): void => {
-      if (Array.isArray(value)) {
-        for (const item of value) collectAuthoredIds(item);
-        return;
-      }
-      if (typeof value !== 'object' || value === null) return;
-      const rec = value as Readonly<Record<string, unknown>>;
-
-      if (typeof rec.change === 'string' && rec.change.length > 0) {
-        visibleChangeIds.add(rec.change);
-      }
-      if (typeof rec.id === 'string' && rec.id.length > 0 && 'change' in rec) {
-        visibleChangeIds.add(rec.id);
-      }
-    };
-    const walkNodes = (nodes: readonly Descendant[]): void => {
-      for (const node of nodes) {
-        const { authored } = node as Readonly<{ authored?: unknown }>;
-
-        if (authored !== undefined) collectAuthoredIds(authored);
-        if (ElementApi.isElement(node)) {
-          walkNodes(node.children);
-        }
-      }
-    };
+    const visibleChangeIds = visibleOut;
 
     if (visibleRoots.has(MAIN_ROOT_KEY)) {
-      walkNodes(projectedDoc.children);
+      collectAuthoredIdsInNodes(projectedDoc.children, visibleChangeIds);
     }
     if (projectedDoc.roots) {
       for (const [root, children] of Object.entries(projectedDoc.roots)) {
-        if (visibleRoots.has(root)) walkNodes(children);
+        if (visibleRoots.has(root)) {
+          collectAuthoredIdsInNodes(children, visibleChangeIds);
+        }
       }
     }
+
+    const hiddenChangeIds = suppressedOut;
+
+    if (!visibleRoots.has(MAIN_ROOT_KEY)) {
+      collectAuthoredIdsInNodes(baseDoc.children, hiddenChangeIds);
+    }
+    if (baseDoc.roots) {
+      for (const [root, children] of Object.entries(baseDoc.roots)) {
+        if (!visibleRoots.has(root)) {
+          collectAuthoredIdsInNodes(children, hiddenChangeIds);
+        }
+      }
+    }
+    for (const [root, mapping] of rootMappings) {
+      for (const hIdx of mapping.hiddenIndices) {
+        const hiddenBlock = mapping.canonicalChildren[hIdx];
+
+        if (hiddenBlock) {
+          collectAuthoredIdsInNodes([hiddenBlock], hiddenChangeIds);
+        }
+      }
+      if (mapping.hiddenDescendantPaths.length > 0) {
+        const canonicalRootChildren = rootChildrenOfDoc(baseDoc, root);
+
+        if (canonicalRootChildren) {
+          const docIndex = DocumentIndex.fromValue(canonicalRootChildren);
+
+          for (const hPath of mapping.hiddenDescendantPaths) {
+            const hiddenNode = docIndex.node(hPath) as Descendant | undefined;
+
+            if (hiddenNode) {
+              collectAuthoredIdsInNodes([hiddenNode], hiddenChangeIds);
+            }
+          }
+        }
+      }
+    }
+
+    for (const hiddenId of hiddenChangeIds) {
+      visibleChangeIds.delete(hiddenId);
+    }
+
+    if (!hasAnyAuthoredSet) return store;
 
     const nextStore: Record<string, RecordStore[string]> = {};
     let modified = false;
@@ -5362,6 +5797,43 @@ export class LensSession {
       let keptCount = 0;
       let totalCount = 0;
 
+      const extractRecordChangeId = (
+        recId: string,
+        rec: Readonly<Record<string, unknown>>
+      ): string | undefined => {
+        if (typeof rec.change === 'string' && rec.change.length > 0) {
+          return rec.change;
+        }
+        const { member } = rec;
+
+        if (
+          typeof member === 'object' &&
+          member !== null &&
+          typeof (member as Readonly<{ change?: unknown }>).change ===
+            'string' &&
+          (member as Readonly<{ change: string }>).change.length > 0
+        ) {
+          return (member as Readonly<{ change: string }>).change;
+        }
+        if (recId.startsWith('[')) {
+          try {
+            const parsed = JSON.parse(recId) as unknown;
+
+            if (
+              Array.isArray(parsed) &&
+              typeof parsed[0] === 'string' &&
+              parsed[0].length > 0
+            ) {
+              return parsed[0];
+            }
+          } catch {
+            // Fall through to raw id.
+          }
+        }
+
+        return recId;
+      };
+
       for (const id of getRecordIds(store, setName)) {
         totalCount += 1;
         const rec = readRecord(version, id);
@@ -5369,34 +5841,23 @@ export class LensSession {
         if (!rec) continue;
 
         let reachable = false;
+        const recChangeId = extractRecordChangeId(id, rec);
 
         if (setName === 'authored-reserves') {
           const reserveRoot =
             typeof rec.root === 'string' ? rec.root : undefined;
-          const reserveChange =
-            typeof rec.change === 'string' ? rec.change : undefined;
 
           reachable =
             reserveRoot !== undefined &&
             visibleRoots.has(reserveRoot) &&
-            reserveChange !== undefined &&
-            visibleChangeIds.has(reserveChange) &&
+            recChangeId !== undefined &&
+            visibleChangeIds.has(recChangeId) &&
             !this.hasTextMask() &&
+            !this.hasElementsFilter() &&
             !this.internal.stages.some((s) => s.blocks !== undefined);
-        } else if (setName === 'authored-meta') {
-          reachable = visibleChangeIds.has(id);
-        } else if (setName === 'authored-verdicts') {
-          const verdictChange =
-            typeof rec.change === 'string' ? rec.change : id;
-
-          reachable = visibleChangeIds.has(verdictChange);
         } else {
-          const recChange =
-            typeof rec.change === 'string' ? rec.change : undefined;
-
           reachable =
-            (recChange !== undefined && visibleChangeIds.has(recChange)) ||
-            visibleChangeIds.has(id);
+            recChangeId !== undefined && visibleChangeIds.has(recChangeId);
         }
 
         if (reachable) {
@@ -5465,7 +5926,8 @@ export class LensSession {
           stageFrame.recordsApi,
           schemaView,
           i,
-          beforeSnap.baseLane
+          beforeSnap.baseLane,
+          stageFrame.prepared
         );
 
         if (
@@ -5540,6 +6002,37 @@ export class LensSession {
           'update',
           beforeBlock as ReadElement,
           afterAtPos as Element
+        );
+      }
+    }
+  }
+
+  private verifyPrunedContainersPreserved(
+    beforeChildren: readonly Descendant[],
+    afterChildren: readonly Descendant[],
+    prunedCanonicalIndices: ReadonlySet<number>
+  ): void {
+    const ordered = [...prunedCanonicalIndices].sort((a, b) => a - b);
+    let cursor = 0;
+
+    for (const pIdx of ordered) {
+      const prunedNode = getDefined(beforeChildren[pIdx]);
+      let matched = false;
+
+      while (cursor < afterChildren.length) {
+        const candidate = getDefined(afterChildren[cursor]);
+
+        cursor += 1;
+        if (candidate === prunedNode || jsonEqual(candidate, prunedNode)) {
+          matched = true;
+          break;
+        }
+      }
+
+      if (!matched) {
+        throw new EditorLensError(
+          'hidden-target',
+          'Cannot modify or remove a block containing hidden descendants through this lens.'
         );
       }
     }
