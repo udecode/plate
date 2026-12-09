@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-remove-hyperscript-from-public-registry",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-remove-hyperscript-from-public-registry.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Use plain Plate values in html-export and public demo registry items",
+  "targets": [
+    {
+      "name": "html-export",
+      "files": [
+        "apps/www/src/registry/blocks/html-export/components/editor/html-export-value.ts",
+        "apps/www/src/registry/blocks/html-export/page.tsx",
+        "apps/www/src/registry/components/editor/html-export.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-blocks.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "copilot-demo",
+      "files": [
+        "apps/www/src/registry/examples/copilot-demo.tsx",
+        "apps/www/src/registry/examples/values/copilot-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "hundreds-editors-demo",
+      "files": [
+        "apps/www/src/registry/examples/hundreds-editors-demo.tsx",
+        "apps/www/src/registry/examples/values/multi-editors-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "multiple-editors-demo",
+      "files": [
+        "apps/www/src/registry/examples/multiple-editors-demo.tsx",
+        "apps/www/src/registry/examples/values/basic-blocks-value.tsx",
+        "apps/www/src/registry/examples/values/basic-marks-value.tsx",
+        "apps/www/src/registry/examples/values/media-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "preview-markdown-demo",
+      "files": [
+        "apps/www/src/registry/examples/preview-markdown-demo.tsx",
+        "apps/www/src/registry/examples/values/preview-md-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "tabbable-demo",
+      "files": [
+        "apps/www/src/registry/examples/tabbable-demo.tsx",
+        "apps/www/src/registry/examples/values/tabbable-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-html-export-plain-plate-values-public-a4038790",
+      "kind": "fix",
+      "summary": "Replace `@platejs/test` JSX hyperscript fixtures with plain Plate `Value` arrays so `shadcn add` installs compile cleanly without `@platejs/test`, and add `@types/prismjs` devDependency to `preview-markdown-demo`.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "html-export",
+        "copilot-demo",
+        "hundreds-editors-demo",
+        "multiple-editors-demo",
+        "preview-markdown-demo",
+        "tabbable-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-remove-hyperscript-from-public-registry",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

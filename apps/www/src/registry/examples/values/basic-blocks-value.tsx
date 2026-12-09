@@ -1,50 +1,113 @@
-/** @jsxRuntime classic */
-/** @jsx jsx */
-import { jsx } from '@platejs/test';
 import type { Value } from 'platejs';
 
-jsx;
-
-export const basicBlocksValue: Value = (
-  <fragment>
-    <hheading level={1}>Heading 1</hheading>
-    <hp>
-      This is a top-level heading, typically used for main titles and major
-      section headers.
-    </hp>
-    <hheading level={2}>Heading 2</hheading>
-    <hp>
-      Secondary headings help organize content into clear sections and
-      subsections.
-    </hp>
-    <hheading level={3}>Heading 3</hheading>
-    <hp>
-      Third-level headings provide further content structure and hierarchy.
-    </hp>
-    <hblockquote>
-      <hp>
-        Blockquotes can group multiple paragraphs, quoted lists, and replies in
-        one container.
-      </hp>
-      <hp>
-        Use nested blockquotes when you need to keep the quote hierarchy
-        explicit.
-      </hp>
-      <hblockquote>
-        <hp>Nested blockquotes keep reply chains readable.</hp>
-      </hblockquote>
-    </hblockquote>
-    <hp>
-      Use headings to create a clear document structure that helps readers
-      navigate your content effectively. Combine them with blockquotes to
-      emphasize important information.
-    </hp>
-    <element type="horizontalRule">
-      <htext />
-    </element>
-    <hp>
-      Horizontal rules help visually separate different sections of your
-      content, creating clear breaks between topics or ideas.
-    </hp>
-  </fragment>
-);
+export const basicBlocksValue: Value = [
+  {
+    type: 'heading',
+    level: 1,
+    children: [
+      {
+        text: 'Heading 1',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    children: [
+      {
+        text: 'This is a top-level heading, typically used for main titles and major section headers.',
+      },
+    ],
+  },
+  {
+    type: 'heading',
+    level: 2,
+    children: [
+      {
+        text: 'Heading 2',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    children: [
+      {
+        text: 'Secondary headings help organize content into clear sections and subsections.',
+      },
+    ],
+  },
+  {
+    type: 'heading',
+    level: 3,
+    children: [
+      {
+        text: 'Heading 3',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    children: [
+      {
+        text: 'Third-level headings provide further content structure and hierarchy.',
+      },
+    ],
+  },
+  {
+    type: 'blockquote',
+    children: [
+      {
+        type: 'paragraph',
+        children: [
+          {
+            text: 'Blockquotes can group multiple paragraphs, quoted lists, and replies in one container.',
+          },
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [
+          {
+            text: 'Use nested blockquotes when you need to keep the quote hierarchy explicit.',
+          },
+        ],
+      },
+      {
+        type: 'blockquote',
+        children: [
+          {
+            type: 'paragraph',
+            children: [
+              {
+                text: 'Nested blockquotes keep reply chains readable.',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    children: [
+      {
+        text: 'Use headings to create a clear document structure that helps readers navigate your content effectively. Combine them with blockquotes to emphasize important information.',
+      },
+    ],
+  },
+  {
+    type: 'horizontalRule',
+    children: [
+      {
+        text: '',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    children: [
+      {
+        text: 'Horizontal rules help visually separate different sections of your content, creating clear breaks between topics or ideas.',
+      },
+    ],
+  },
+];

@@ -1,40 +1,112 @@
-/** @jsxRuntime classic */
-/** @jsx jsx */
-import { jsx } from '@platejs/test';
 import type { Value } from 'platejs';
 
-jsx;
-
-export const copilotValue: Value = (
-  <fragment>
-    <hheading level={2}>Copilot</hheading>
-    <hp indent={1} listType="numbered">
-      <htext>Position your cursor at the</htext>
-      <htext bold> end of a paragraph </htext>
-      <htext>where you want to add or modify text.</htext>
-    </hp>
-    <hp indent={1} listType="numbered">
-      <htext>Press Control + Space to trigger Copilot</htext>
-    </hp>
-    <hp indent={1} listType="numbered">
-      <htext>Copilot will</htext>
-      <htext bold> automatically</htext>
-      <htext> suggest completions as you type.</htext>
-    </hp>
-    <hp indent={1} listType="numbered">
-      <htext>Choose from the suggested completions:</htext>
-    </hp>
-    <hp indent={2} listType="bulleted">
-      <htext bold>Tab</htext>:
-      <htext>Accept the entire suggested completion</htext>
-    </hp>
-    <hp indent={2} listType="bulleted">
-      <htext bold>Command + Right Arrow</htext>
-      <htext>: Complete one word at a time</htext>
-    </hp>
-    <hp indent={2} listType="bulleted">
-      <htext bold>Escape</htext>
-      <htext>: Cancel the Copilot</htext>
-    </hp>
-  </fragment>
-);
+export const copilotValue: Value = [
+  {
+    type: 'heading',
+    level: 2,
+    children: [
+      {
+        text: 'Copilot',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    indent: 1,
+    listType: 'numbered',
+    children: [
+      {
+        text: 'Position your cursor at the',
+      },
+      {
+        text: ' end of a paragraph ',
+        bold: true,
+      },
+      {
+        text: 'where you want to add or modify text.',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    indent: 1,
+    listType: 'numbered',
+    children: [
+      {
+        text: 'Press Control + Space to trigger Copilot',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    indent: 1,
+    listType: 'numbered',
+    children: [
+      {
+        text: 'Copilot will',
+      },
+      {
+        text: ' automatically',
+        bold: true,
+      },
+      {
+        text: ' suggest completions as you type.',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    indent: 1,
+    listType: 'numbered',
+    children: [
+      {
+        text: 'Choose from the suggested completions:',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    indent: 2,
+    listType: 'bulleted',
+    children: [
+      {
+        text: 'Tab',
+        bold: true,
+      },
+      {
+        text: ':',
+      },
+      {
+        text: 'Accept the entire suggested completion',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    indent: 2,
+    listType: 'bulleted',
+    children: [
+      {
+        text: 'Command + Right Arrow',
+        bold: true,
+      },
+      {
+        text: ': Complete one word at a time',
+      },
+    ],
+  },
+  {
+    type: 'paragraph',
+    indent: 2,
+    listType: 'bulleted',
+    children: [
+      {
+        text: 'Escape',
+        bold: true,
+      },
+      {
+        text: ': Cancel the Copilot',
+      },
+    ],
+  },
+];

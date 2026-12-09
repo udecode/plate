@@ -1,0 +1,1697 @@
+import type { EditorDocumentValue } from 'platejs';
+
+export const htmlExportValue: EditorDocumentValue = {
+  children: [
+    {
+      type: 'heading',
+      level: 1,
+      children: [
+        {
+          text: 'Heading 1',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'This is a top-level heading, typically used for main titles and major section headers.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Heading 2',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Secondary headings help organize content into clear sections and subsections.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 3,
+      children: [
+        {
+          text: 'Heading 3',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Third-level headings provide further content structure and hierarchy.',
+        },
+      ],
+    },
+    {
+      type: 'blockquote',
+      children: [
+        {
+          type: 'paragraph',
+          children: [
+            {
+              text: 'Blockquotes can group multiple paragraphs, quoted lists, and replies in one container.',
+            },
+          ],
+        },
+        {
+          type: 'paragraph',
+          children: [
+            {
+              text: 'Use nested blockquotes when you need to keep the quote hierarchy explicit.',
+            },
+          ],
+        },
+        {
+          type: 'blockquote',
+          children: [
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'Nested blockquotes keep reply chains readable.',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Use headings to create a clear document structure that helps readers navigate your content effectively. Combine them with blockquotes to emphasize important information.',
+        },
+      ],
+    },
+    {
+      type: 'horizontalRule',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Horizontal rules help visually separate different sections of your content, creating clear breaks between topics or ideas.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Text Formatting',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Add style and emphasis to your text using various formatting options.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Make text ',
+        },
+        {
+          text: 'bold',
+          bold: true,
+        },
+        {
+          text: ', ',
+        },
+        {
+          text: 'italic',
+          italic: true,
+        },
+        {
+          text: ', ',
+        },
+        {
+          text: 'underlined',
+          underline: true,
+        },
+        {
+          text: ', or apply a ',
+        },
+        {
+          text: 'combination',
+          bold: true,
+          italic: true,
+          underline: true,
+        },
+        {
+          text: ' of these styles for emphasis.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Add ',
+        },
+        {
+          text: 'strikethrough',
+          strikethrough: true,
+        },
+        {
+          text: ' to indicate deleted content, use ',
+        },
+        {
+          text: 'inline code',
+          code: true,
+        },
+        {
+          text: ' for technical terms, or ',
+        },
+        {
+          text: 'highlight',
+          highlight: true,
+        },
+        {
+          text: ' important information.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Format mathematical expressions with ',
+        },
+        {
+          text: 'subscript',
+          script: 'sub',
+        },
+        {
+          text: ' and ',
+        },
+        {
+          text: 'superscript',
+          script: 'sup',
+        },
+        {
+          text: ' text.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Show keyboard shortcuts like ',
+        },
+        {
+          text: '⌘ + B',
+          kbd: true,
+        },
+        {
+          text: ' for bold or ',
+        },
+        {
+          text: '⌘ + I',
+          kbd: true,
+        },
+        {
+          text: ' for italic formatting.',
+        },
+      ],
+    },
+    {
+      type: 'toc',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Click on any heading in the table of contents to smoothly scroll to that section.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Link',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Add ',
+        },
+        {
+          type: 'link',
+          target: '_blank',
+          url: 'https://en.wikipedia.org/wiki/Hypertext',
+          children: [
+            {
+              text: 'hyperlinks',
+            },
+          ],
+        },
+        {
+          text: ' or internal references like ',
+        },
+        {
+          type: 'link',
+          url: '/docs',
+          children: [
+            {
+              text: 'the Plate docs',
+            },
+          ],
+        },
+        {
+          text: ' within your text. Click any link to preview, copy, edit, or unlink it, or hold ',
+        },
+        {
+          text: 'Cmd/Ctrl',
+          bold: true,
+        },
+        {
+          text: ' and click to open it in a new tab.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Select text and press ',
+        },
+        {
+          text: 'Cmd/Ctrl+K',
+          bold: true,
+        },
+        {
+          text: ', use the toolbar button, paste a URL over selected text, type ',
+        },
+        {
+          text: 'www.platejs.org',
+          code: true,
+        },
+        {
+          text: ' followed by a space, or type ',
+        },
+        {
+          text: '[Plate](https://platejs.org)',
+          code: true,
+        },
+        {
+          text: ' to create a link.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Table',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Hover a border to insert rows or columns, double-click a column edge to auto-fit, sort from the column menu, and pick borders, stripes, or density from table options before copying it as CSV or Markdown.',
+        },
+      ],
+    },
+    {
+      type: 'table',
+      children: [
+        {
+          type: 'tableRow',
+          children: [
+            {
+              header: true,
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Service',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              header: true,
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Owner',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              header: true,
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'p95 Latency',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              header: true,
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Uptime',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'tableRow',
+          children: [
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Realtime Sync',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Maya Chen',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '18 ms',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '99.98%',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'tableRow',
+          children: [
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Document API',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Liam Patel',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '42 ms',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '99.95%',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'tableRow',
+          children: [
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Search Index',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Sofia Lind',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '95 ms',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '99.91%',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'tableRow',
+          children: [
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Export Worker',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Noah Kim',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '210 ms',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '99.84%',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'tableRow',
+          children: [
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Auth Gateway',
+                      bold: true,
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: 'Elena Rossi',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '12 ms',
+                    },
+                  ],
+                },
+              ],
+            },
+            {
+              type: 'tableCell',
+              children: [
+                {
+                  type: 'paragraph',
+                  children: [
+                    {
+                      text: '99.99%',
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Equation',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'equation',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Equations allow you to express complex mathematical concepts in both inline and block formats.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'equation',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Key features:',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'LaTeX syntax support',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Inline and block equation formats',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'equation',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Inline equation example: ',
+        },
+        {
+          type: 'inlineEquation',
+          latex: 'E=mc^2',
+          children: [
+            {
+              text: '',
+            },
+          ],
+        },
+        {
+          text: " (Einstein's famous equation)",
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'equation',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Block equation examples:',
+        },
+      ],
+    },
+    {
+      type: 'equation',
+      latex: '\\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'The quadratic formula for solving ',
+        },
+        {
+          type: 'inlineEquation',
+          latex: 'ax^2 + bx + c = 0',
+          children: [
+            {
+              text: '',
+            },
+          ],
+        },
+        {
+          text: '.',
+        },
+      ],
+    },
+    {
+      type: 'equation',
+      latex: '\\int_{a}^{b} f(x) \\, dx = F(b) - F(a)',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'The fundamental theorem of calculus.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'equation',
+      listStart: 5,
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Try these actions:',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Click on any equation to edit it. Press Escape to close the menu without editing it.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'You can navigate through the equation by using the arrow keys',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Use the slash command (/equation) to insert a new equation',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Use the slash command (/inline equation) for inline equations',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Advanced usage: Combine equations with other elements like tables or code blocks for comprehensive scientific documentation. For example:',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'The Schrödinger equation, ',
+        },
+        {
+          type: 'inlineEquation',
+          latex: 'i\\hbar\\frac{\\partial}{\\partial t}\\Psi = \\hat{H}\\Psi',
+          children: [
+            {
+              text: '',
+            },
+          ],
+        },
+        {
+          text: ', is fundamental in quantum mechanics.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Experiment with different equation types and formatting to create rich, mathematical content in your documents.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Columns',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Drag the divider between two columns to resize them. Click inside a column group to pick a layout preset from its toolbar, and hover a column to drag it or open its actions.',
+        },
+      ],
+    },
+    {
+      type: 'columnGroup',
+      children: [
+        {
+          type: 'column',
+          children: [
+            {
+              type: 'heading',
+              level: 3,
+              children: [
+                {
+                  text: 'Equal',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'Each column has a weight of 1.',
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'column',
+          children: [
+            {
+              type: 'heading',
+              level: 3,
+              children: [
+                {
+                  text: 'Columns',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'They share the row evenly.',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: 'columnGroup',
+      children: [
+        {
+          type: 'column',
+          width: 7,
+          children: [
+            {
+              type: 'heading',
+              level: 3,
+              children: [
+                {
+                  text: 'Main',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'This column has a weight of 7.',
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'column',
+          width: 3,
+          children: [
+            {
+              type: 'heading',
+              level: 3,
+              children: [
+                {
+                  text: 'Sidebar',
+                },
+              ],
+            },
+            {
+              type: 'paragraph',
+              children: [
+                {
+                  text: 'This one has a weight of 3.',
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Mention',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Mention and reference other users or entities within your text using @-mentions.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Try mentioning ',
+        },
+        {
+          type: 'mention',
+          label: 'BB-8',
+          ref: 'mention_id_1',
+          children: [
+            {
+              text: '',
+            },
+          ],
+        },
+        {
+          text: ' or ',
+        },
+        {
+          type: 'mention',
+          label: 'Boba Fett',
+          ref: 'mention_id_2',
+          children: [
+            {
+              text: '',
+            },
+          ],
+        },
+        {
+          text: '.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Date',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Insert and display dates within your text using inline date elements. These dates can be easily selected and modified using a calendar interface.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Try selecting ',
+        },
+        {
+          type: 'date',
+          value: '2024-01-01',
+          children: [
+            {
+              text: '',
+            },
+          ],
+        },
+        {
+          text: ' or ',
+        },
+        {
+          type: 'date',
+          value: '2025-05-08',
+          children: [
+            {
+              text: '',
+            },
+          ],
+        },
+        {
+          text: '.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Colors',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Add ',
+        },
+        {
+          text: 'm',
+          color: 'white',
+          backgroundColor: '#df4538',
+        },
+        {
+          text: 'u',
+          color: 'white',
+          backgroundColor: '#e2533a',
+        },
+        {
+          text: 'l',
+          color: 'white',
+          backgroundColor: '#e6603d',
+        },
+        {
+          text: 't',
+          color: 'white',
+          backgroundColor: '#e96f40',
+        },
+        {
+          text: 'i',
+          color: 'white',
+          backgroundColor: '#ec7d43',
+        },
+        {
+          text: 'p',
+          color: 'white',
+          backgroundColor: '#ef8a45',
+        },
+        {
+          text: 'l',
+          color: 'white',
+          backgroundColor: '#f29948',
+        },
+        {
+          text: 'e',
+          color: 'white',
+          backgroundColor: '#f5a74b',
+        },
+        {
+          text: ' ',
+        },
+        {
+          text: 'font',
+          color: 'rgb(252, 109, 38)',
+        },
+        {
+          text: ' and ',
+        },
+        {
+          text: 'background',
+          color: 'white',
+          backgroundColor: 'rgb(252, 109, 38)',
+        },
+        {
+          text: ' colors to create vibrant and eye-catching text.',
+        },
+      ],
+    },
+    {
+      children: [
+        {
+          text: 'Reviewers can ',
+        },
+        {
+          text: 'tighten the wording',
+        },
+        {
+          text: ' or ',
+        },
+        {
+          text: 'keep this redundant phrase',
+        },
+        {
+          text: '. Add comments from the toolbar or press Mod+Shift+M.',
+        },
+      ],
+      type: 'paragraph',
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Alignment',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'This paragraph has no alignment, so it follows the text direction. Pick Default in the toolbar to clear an alignment.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      textAlign: 'center',
+      children: [
+        {
+          text: 'This paragraph is centered.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      textAlign: 'right',
+      children: [
+        {
+          text: 'This paragraph is aligned right.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      textAlign: 'justify',
+      children: [
+        {
+          text: 'This paragraph is justified, so its lines stretch to fill the full width of the block, giving long passages clean edges on both sides.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Line Height',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'This paragraph uses the default line height. Select a block and pick a value in the toolbar to change the spacing between its lines.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      lineHeight: 1.5,
+      children: [
+        {
+          text: 'This paragraph uses a line height of 1.5, which gives long text a little more room to breathe.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      lineHeight: 2,
+      children: [
+        {
+          text: 'This paragraph uses a line height of 2, which doubles the spacing between its lines.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Indentation',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Use the toolbar to indent or outdent the selected blocks. This paragraph has no indent.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      children: [
+        {
+          text: 'This paragraph is indented one level.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      children: [
+        {
+          text: 'This paragraph is indented two levels, so it reads as part of the one above.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'List',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Create indented lists with multiple levels of indentation and customize the list style type for each level.',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      checked: true,
+      indent: 1,
+      listType: 'task',
+      children: [
+        {
+          text: 'Todo 1',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Disc 1',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Disc 2',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      checked: false,
+      indent: 3,
+      listType: 'task',
+      children: [
+        {
+          text: 'Todo 2',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'roman',
+      listStyle: 'upper-roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Roman 1',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listId: 'roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Decimal 11',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 3,
+      listId: 'roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Decimal 111',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 3,
+      listId: 'roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Decimal 112',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listId: 'roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Decimal 12',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listId: 'roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Decimal 13',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'roman',
+      listStyle: 'upper-roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Roman 2',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listId: 'roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Decimal 11',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 2,
+      listId: 'roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Decimal 12',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'roman',
+      listStyle: 'upper-roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Roman 3',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listId: 'roman',
+      listStyle: 'upper-roman',
+      listType: 'numbered',
+      children: [
+        {
+          text: 'Roman 4',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Image',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Add images by either uploading them or providing the image URL:',
+        },
+      ],
+    },
+    {
+      type: 'image',
+      textAlign: 'center',
+      url: 'https://images.unsplash.com/photo-1712688930249-98e1963af7bd?q=80&w=2070&auto=format&fit=crop&ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D',
+      width: '55%',
+      children: [
+        {
+          text: 'Image caption',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Customize image captions and resize images.',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Upload',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Our editor supports various media types for upload, including images, videos, audio, and files.',
+        },
+      ],
+    },
+    {
+      type: 'file',
+      name: 'sample.pdf',
+      url: 'https://s26.q4cdn.com/900411403/files/doc_downloads/test.pdf',
+      width: '80%',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Real-time upload status and progress tracking',
+        },
+      ],
+    },
+    {
+      type: 'audio',
+      textAlign: 'center',
+      url: 'https://samplelib.com/lib/preview/mp3/sample-3s.mp3',
+      width: '80%',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Configurable file size limits and batch upload settings',
+        },
+      ],
+    },
+    {
+      type: 'video',
+      textAlign: 'center',
+      url: 'https://videos.pexels.com/video-files/6769791/6769791-uhd_2560_1440_24fps.mp4',
+      width: '80%',
+      provider: 'file',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Clear error messages for any upload issues',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      indent: 1,
+      listType: 'bulleted',
+      children: [
+        {
+          text: 'Try it now - drag an image from your desktop or click the upload button in the toolbar',
+        },
+      ],
+    },
+    {
+      type: 'heading',
+      level: 2,
+      children: [
+        {
+          text: 'Embed',
+        },
+      ],
+    },
+    {
+      type: 'paragraph',
+      children: [
+        {
+          text: 'Embed various types of content, such as videos and tweets:',
+        },
+      ],
+    },
+    {
+      type: 'mediaEmbed',
+      textAlign: 'center',
+      url: 'https://www.youtube.com/watch?v=MyiBAziEWUA',
+      children: [
+        {
+          text: '',
+        },
+      ],
+    },
+  ],
+};

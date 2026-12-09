@@ -557,6 +557,7 @@ export const examples: Registry['items'] = [
     type: 'registry:example',
   },
   {
+    devDependencies: ['@types/prismjs'],
     files: [
       {
         path: 'examples/preview-markdown-demo.tsx',

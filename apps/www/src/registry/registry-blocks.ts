@@ -143,68 +143,8 @@ export const registryBlocks: Registry['items'] = [
         type: 'registry:component',
       },
       {
-        path: 'examples/values/align-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/basic-blocks-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/basic-marks-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/column-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/date-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/equation-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/font-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/indent-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/line-height-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/link-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/list-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/media-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/mention-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/suggestion-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/table-value.tsx',
-        type: 'registry:example',
-      },
-      {
-        path: 'examples/values/toc-value.tsx',
-        type: 'registry:example',
+        path: 'blocks/html-export/components/editor/html-export-value.ts',
+        type: 'registry:component',
       },
     ],
     meta: {

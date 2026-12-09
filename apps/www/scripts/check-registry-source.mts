@@ -588,7 +588,42 @@ assert(
   'Expected editor-basic rich-text-editor to install under the configured components editor directory'
 );
 
+const JSX_PRAGMA_RE = /@(?:jsxRuntime|jsx\s+jsx)\b/;
+const publicHyperscriptViolations: string[] = [];
+
 for (const item of normalizedRegistry.items) {
+  if (item.meta?.registry !== false) {
+    for (const dependency of item.dependencies ?? []) {
+      if (getDependencyPackageName(dependency) === '@platejs/test') {
+        publicHyperscriptViolations.push(
+          `${item.name} declares dev/test dependency ${dependency}`
+        );
+      }
+    }
+
+    for (const file of item.files ?? []) {
+      const imports = getRegistryFileImportSources(file.path);
+      if (
+        imports.some(
+          (specifier) => getImportPackageName(specifier) === '@platejs/test'
+        )
+      ) {
+        publicHyperscriptViolations.push(
+          `${item.name}:${file.path} imports @platejs/test`
+        );
+      }
+      const source = readFileSync(
+        new URL(`../src/registry/${file.path}`, import.meta.url),
+        'utf-8'
+      );
+      if (JSX_PRAGMA_RE.test(source)) {
+        publicHyperscriptViolations.push(
+          `${item.name}:${file.path} uses a JSX pragma (stripped by shadcn add on install)`
+        );
+      }
+    }
+  }
+
   for (const dependency of item.registryDependencies ?? []) {
     assert(
       !dependency.startsWith('@shadcn/'),
@@ -761,6 +796,14 @@ for (const base of PLATE_REGISTRY_BASES) {
 }
 
 await assertThemeEntries('www globals.css', globalsCss, usedThemeTokens);
+
+assert(
+  publicHyperscriptViolations.length === 0,
+  [
+    'Expected public registry items to avoid @platejs/test and JSX pragmas (shadcn CLI strips leading JSX pragmas on install). Use plain Plate Value JSON arrays instead:',
+    ...publicHyperscriptViolations,
+  ].join('\n')
+);
 
 assert(
   missingPlateUiEdges.length === 0,
