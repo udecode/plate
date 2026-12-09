@@ -7400,6 +7400,7 @@
         "source-hash:partition:column",
         "source-hash:partition:footnote",
         "source-hash:partition:html",
+        "source-hash:partition:lock",
         "source-hash:partition:standard-list",
         "source-hash:partition:static",
         "source-hash:partition:sync",
