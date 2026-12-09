@@ -636,7 +636,7 @@ export const shouldRunPerf = ({
     const yesterday = new Date(now.getTime() - 86_400_000)
       .toISOString()
       .slice(0, 10);
-    if (perfState.day === yesterday && now.getHours() < PERF_RUN_HOUR) {
+    if (perfState.day === yesterday && now.getUTCHours() < PERF_RUN_HOUR) {
       return { reason: 'before-hour', run: false };
     }
   }

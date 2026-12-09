@@ -64,7 +64,7 @@ if (!base) {
 }
 
 const readAt = (rev, files) => {
-  const output = spawnSync('git', ['cat-file', '--batch', '-Z'], {
+  const output = spawnSync('git', ['cat-file', '--batch', '-z'], {
     cwd: root,
     input: files.map((file) => `${rev}:${file}\0`).join(''),
     maxBuffer: 1024 * 1024 * 64,
@@ -72,9 +72,19 @@ const readAt = (rev, files) => {
   const copies = new Map();
   let offset = 0;
   for (const file of files) {
-    const end = output.indexOf(0, offset);
-    const header = output.toString('utf-8', offset, end).split(' ');
-    offset = end + 1;
+    const missingLine = Buffer.from(`${rev}:${file} missing\n`, 'utf-8');
+    if (
+      output.subarray(offset, offset + missingLine.length).equals(missingLine)
+    ) {
+      copies.set(file, null);
+      offset += missingLine.length;
+      continue;
+    }
+    const end = output.indexOf(10, offset);
+    const header = output
+      .toString('utf-8', offset, end === -1 ? output.length : end)
+      .split(' ');
+    offset = end === -1 ? output.length : end + 1;
     if (header.at(-1) === 'missing') {
       copies.set(file, null);
       continue;
