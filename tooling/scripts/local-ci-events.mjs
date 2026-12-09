@@ -22,11 +22,7 @@ import { TEST_SLOW_SHARDS } from './test-slow-shards.mjs';
 
 export const FULL_RUN_HOUR = 4;
 export const PERF_STEP = 'cross-editor-perf-gate';
-export const PERF_MAX_LOAD = 6;
 export const PERF_RUN_HOUR = 3;
-export const PERF_RED_DECAY_MS = 24 * 3_600_000;
-export const PERF_DEFERRED_COOLDOWN_MS = 6 * 3_600_000;
-export const PERF_RESERVATION_TTL_MS = 20 * 60_000;
 
 const MD_ONLY_DIRS = ['docs/plans/', 'docs/research/', 'docs/editor-behavior/'];
 const NON_SKIP_MD_DIRS = [
@@ -506,82 +502,11 @@ export const isDeployStep = (step) =>
 
 export const isPerfStep = (step) => step === PERF_STEP;
 
-export const perfReservationPath = (common) =>
-  join(common, 'plate-local-ci', 'perf-reservation.json');
-
-export const writePerfReservation = (
-  common,
-  {
-    nowMs = Date.now(),
-    reason = 'host-load',
-    tip = null,
-    ttlMs = PERF_RESERVATION_TTL_MS,
-  } = {}
-) => {
-  const file = perfReservationPath(common);
-  mkdirSync(dirname(file), { recursive: true });
-  const record = {
-    expiresAt: new Date(nowMs + ttlMs).toISOString(),
-    pid: process.pid,
-    reason,
-    since: new Date(nowMs).toISOString(),
-    tip,
-  };
-  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(record, null, 2)}\n`);
-  renameSync(temp, file);
-  return record;
-};
-
-export const clearPerfReservation = (common) => {
-  try {
-    rmSync(perfReservationPath(common), { force: true });
-  } catch {
-    // Best-effort cleanup.
-  }
-};
-
-export const isPerfReservationActive = (common, nowMs = Date.now()) => {
-  const file = perfReservationPath(common);
-  if (!existsSync(file)) return false;
-  try {
-    const record = JSON.parse(readFileSync(file, 'utf-8'));
-    const expiresMs = Date.parse(record?.expiresAt ?? '');
-    if (!Number.isFinite(expiresMs) || nowMs >= expiresMs) {
-      rmSync(file, { force: true });
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-export const shouldEmitPerfDeferred = (
-  events,
-  { nowMs = Date.now(), reason = 'host-load', step = PERF_STEP } = {}
-) => {
-  const latest = events.findLast(
-    (event) =>
-      !event.dry &&
-      !event.offNext &&
-      event.kind === 'perf-deferred' &&
-      event.step === step &&
-      event.reason === reason
-  );
-  if (!latest) return true;
-  const atMs = Date.parse(latest.at ?? '');
-  if (!Number.isFinite(atMs)) return true;
-  return nowMs - atMs >= PERF_DEFERRED_COOLDOWN_MS;
-};
-
-export const shouldRunQuietPerf = ({
+export const shouldRunPerf = ({
   cadence = 'on-demand',
   force = false,
   hasRedPerf = false,
   isMain = true,
-  load,
-  maxLoad = PERF_MAX_LOAD,
   now = new Date(),
   offNext = false,
   perfState = null,
@@ -611,9 +536,6 @@ export const shouldRunQuietPerf = ({
     if (perfState.day === yesterday && now.getHours() < PERF_RUN_HOUR) {
       return { reason: 'before-hour', run: false };
     }
-  }
-  if (Number.isFinite(load) && load > maxLoad) {
-    return { reason: 'host-load', run: false };
   }
   return { reason: hasRedPerf ? 'red-recovery' : 'due', run: true };
 };
@@ -1226,24 +1148,13 @@ const redAreasOf = (event) => {
   return new Set(STEP_AREAS[event.step]);
 };
 
-export const activeRedEvents = (state, events, isAncestor, nowMs) => {
+export const activeRedEvents = (state, events, isAncestor) => {
   const active = new Map();
-  let latestMs = Number.isFinite(nowMs)
-    ? nowMs
-    : Date.parse(state?.lastRunAt ?? '');
   for (const event of events) {
-    const atMs = Date.parse(event?.at ?? '');
-    if (
-      !Number.isFinite(nowMs) &&
-      Number.isFinite(atMs) &&
-      (!Number.isFinite(latestMs) || atMs > latestMs)
-    ) {
-      latestMs = atMs;
-    }
     if (event.dry || event.offNext || !isRunEvent(event)) continue;
     if (event.kind === 'green') {
       // A green run checks routine code steps, not deploys or the decoupled
-      // quiet perf gate, so those stay red until their own passed event.
+      // perf gate, so those stay red until their own passed event.
       for (const step of active.keys()) {
         if (!isDeployStep(step) && !isPerfStep(step)) active.delete(step);
       }
@@ -1262,13 +1173,6 @@ export const activeRedEvents = (state, events, isAncestor, nowMs) => {
       isAncestor(event.tip, passedTip)
     ) {
       active.delete(step);
-      continue;
-    }
-    if (isPerfStep(step) && Number.isFinite(latestMs)) {
-      const eventMs = Date.parse(event?.at ?? '');
-      if (Number.isFinite(eventMs) && latestMs - eventMs >= PERF_RED_DECAY_MS) {
-        active.delete(step);
-      }
     }
   }
   return active;
@@ -1276,16 +1180,15 @@ export const activeRedEvents = (state, events, isAncestor, nowMs) => {
 
 export const readActiveLocalCiReds = (
   common,
-  { isAncestor = () => false, nowMs = Date.now() } = {}
+  { isAncestor = () => false } = {}
 ) => {
   const active = activeRedEvents(
     readLocalCiState(common),
     readLocalCiEvents(common),
-    isAncestor,
-    nowMs
+    isAncestor
   );
   return {
-    perfReserved: isPerfReservationActive(common, nowMs),
+    perfReserved: false,
     redSteps: [...active.keys()].filter((step) => !isPerfStep(step)),
   };
 };
