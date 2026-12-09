@@ -1783,6 +1783,10 @@ export const registryFeatures: Registry['items'] = [
         path: 'components/editor/agent-artifact-workspace.tsx',
         type: 'registry:component',
       },
+      {
+        path: 'components/editor/export-document-shell.ts',
+        type: 'registry:component',
+      },
     ],
     name: 'agent-artifact-workspace',
     type: 'registry:component',

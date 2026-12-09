@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-agent-docs-microcraft",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-agent-docs-microcraft.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "new",
+  "summary": "Add artifact export/import, mention sources context, and speculative AI block streaming",
+  "targets": [
+    {
+      "name": "agent-artifact-workspace",
+      "files": [
+        "apps/www/src/registry/components/editor/agent-artifact-workspace-static.tsx",
+        "apps/www/src/registry/components/editor/agent-artifact-workspace.tsx",
+        "apps/www/src/registry/components/editor/export-document-shell.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "mention",
+      "files": ["apps/www/src/registry/components/editor/mention.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "ai-block",
+      "files": ["apps/www/src/registry/components/editor/ai-block.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "agent-memory",
+      "files": ["apps/www/src/registry/components/editor/agent-memory.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-agent-artifact-workspace-export-import-mention-sources-ce2e461a",
+      "kind": "new",
+      "summary": "Add artifact export/import, mention sources context, and speculative AI block streaming",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "agent-artifact-workspace",
+        "mention",
+        "ai-block",
+        "agent-memory"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-agent-docs-microcraft",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

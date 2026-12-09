@@ -11,6 +11,7 @@ import {
   EyeIcon,
   FileCodeIcon,
   FileTextIcon,
+  FileUpIcon,
   GitBranchIcon,
   GitForkIcon,
   ListTodoIcon,
@@ -19,6 +20,7 @@ import {
   MoreHorizontalIcon,
   PaletteIcon,
   PencilIcon,
+  PrinterIcon,
   QuoteIcon,
   RotateCcwIcon,
   Share2Icon,
@@ -68,7 +70,10 @@ import {
   type WordDiffSpan,
 } from 'platejs/ai/artifacts';
 import { AuthoredPlugin, projectAuthoredDocument } from 'platejs/authored';
+import { CommentsPlugin } from 'platejs/comments/react';
 import { isComposingKeyEvent } from 'platejs/dom';
+import { parseHtml } from 'platejs/html';
+import { parseMarkdown, serializeMarkdown } from 'platejs/markdown';
 import {
   type Editor,
   EditorContent,
@@ -76,6 +81,7 @@ import {
   useCreateEditor,
 } from 'platejs/react';
 import * as React from 'react';
+import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -99,6 +105,12 @@ import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { CodeBlockKit } from '@/registry/components/editor/code-block';
 import { DocumentDiff } from '@/registry/components/editor/diff';
 import { EditorContainer } from '@/registry/components/editor/editor';
+import {
+  escapeHtml,
+  printHtmlDocument,
+  readAppStyles,
+  stripDarkClass,
+} from '@/registry/components/editor/export-document-shell';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
@@ -373,6 +385,213 @@ const MENU_ITEM =
   'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted disabled:pointer-events-none disabled:opacity-50';
 
 const MENU_LABEL = 'px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground';
+
+const MENU_ICON = 'size-4 shrink-0 text-muted-foreground';
+
+type ArtifactFileFormat = 'docx' | 'html' | 'markdown' | 'pdf';
+
+type FormatDiagnostics = ReadonlyArray<
+  Readonly<{ message?: string; severity: string }>
+>;
+
+const fileSlug = (title: string) =>
+  title
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^\p{L}\p{N}]+/gu, '-')
+    .replaceAll(/^-+|-+$/g, '')
+    .slice(0, 80) || 'artifact';
+
+const downloadFile = (blob: Blob, filename: string) => {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+};
+
+const firstError = (diagnostics: FormatDiagnostics, fallback: string) =>
+  diagnostics.find(({ severity }) => severity === 'error')?.message ?? fallback;
+
+const toastOutcome = (
+  success: string | null,
+  diagnostics: FormatDiagnostics
+) => {
+  const warnings = diagnostics.filter(
+    ({ severity }) => severity === 'warning'
+  ).length;
+
+  if (warnings > 0) {
+    toast.warning(
+      `${success ?? 'Done'} with ${warnings} warning${warnings === 1 ? '' : 's'}.`
+    );
+  } else if (success) {
+    toast.success(`${success}.`);
+  }
+};
+
+// Renders through the static kit, loaded on demand so the workspace bundle
+// stays light. Print always uses white paper; HTML matches the app theme.
+const buildArtifactPage = async (
+  editor: Editor,
+  title: string,
+  print: boolean
+) => {
+  const [{ renderStaticHtml }, { BaseEditorKit }, { EditorStatic }] =
+    await Promise.all([
+      import('platejs/static'),
+      import('@/registry/components/editor/plugins-static'),
+      import('@/registry/components/editor/editor-static'),
+    ]);
+  const result = await renderStaticHtml(editor, {
+    component: EditorStatic,
+    presentation: BaseEditorKit,
+    projection: 'proposed',
+    props: print ? { style: { padding: '0' } } : { variant: 'export' },
+  });
+  const isDark = !print && document.documentElement.classList.contains('dark');
+  const bodyClass = isDark
+    ? document.body.className
+    : stripDarkClass(document.body.className);
+  const styles = readAppStyles(document, {
+    bodyClass,
+    html: result.data,
+    isDark,
+  });
+  const printStyles = print
+    ? '<style>@page { size: letter; margin: 16mm; } html, body { background: #fff; color: #000; color-scheme: light; margin: 0; }</style>'
+    : '';
+  const html = `<!DOCTYPE html>
+<html lang="en"${isDark ? ' class="dark"' : ''}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="${isDark ? 'dark' : 'light'}" />
+    <title>${escapeHtml(title)}</title>
+    ${styles}
+    ${printStyles}
+  </head>
+  <body class="${escapeHtml(bodyClass)}">
+    ${result.data}
+  </body>
+</html>`;
+
+  return { diagnostics: result.diagnostics, html };
+};
+
+const exportArtifact = async (
+  editor: Editor,
+  format: ArtifactFileFormat,
+  {
+    plugins,
+    title,
+    users,
+  }: Readonly<{
+    plugins: readonly PluginReference[];
+    title: string;
+    users?: Readonly<Record<string, UserProfile>>;
+  }>
+) => {
+  const slug = fileSlug(title);
+
+  try {
+    if (format === 'markdown') {
+      const result = serializeMarkdown(editor.read.value(), {
+        lossPolicy: 'allow',
+        plugins,
+        projection: 'proposed',
+      });
+
+      if (!result.ok) {
+        toast.error(firstError(result.diagnostics, 'Markdown export failed.'));
+        return;
+      }
+      downloadFile(
+        new Blob([result.data], { type: 'text/markdown' }),
+        `${slug}.md`
+      );
+      toastOutcome(`Exported ${slug}.md`, result.diagnostics);
+      return;
+    }
+    if (format === 'docx') {
+      const { exportDocx, toDocxComments } =
+        await import('platejs/docx/export');
+      const getAuthor = (userId: string) => users?.[userId];
+      const comments = editor.plugin(CommentsPlugin).installed
+        ? toDocxComments(editor, { getAuthor, projection: 'review' })
+        : null;
+      const result = await exportDocx(editor, {
+        ...(comments ? { comments: comments.comments } : {}),
+        getAuthor,
+        lossPolicy: 'allow',
+        projection: 'review',
+      });
+
+      if (!result.ok) {
+        toast.error(firstError(result.diagnostics, 'Word export failed.'));
+        return;
+      }
+      downloadFile(result.blob, `${slug}.docx`);
+      toastOutcome(`Exported ${slug}.docx`, result.diagnostics);
+      return;
+    }
+
+    const page = await buildArtifactPage(editor, title, format === 'pdf');
+
+    if (format === 'html') {
+      downloadFile(
+        new Blob([page.html], { type: 'text/html' }),
+        `${slug}.html`
+      );
+      toastOutcome(`Exported ${slug}.html`, page.diagnostics);
+      return;
+    }
+    if (await printHtmlDocument(page.html, { strictLoad: true })) {
+      toastOutcome(null, page.diagnostics);
+    }
+  } catch (error) {
+    console.error(`Could not export ${format}.`, error);
+    toast.error(`${title} could not be exported.`);
+  }
+};
+
+const importArtifactFile = async (
+  editor: Editor,
+  file: File,
+  plugins: readonly PluginReference[]
+) => {
+  const name = file.name.toLowerCase();
+
+  try {
+    const docx = name.endsWith('.docx')
+      ? await import('platejs/docx/import')
+      : null;
+    const result = docx
+      ? await docx.importDocx(file, { lossPolicy: 'allow', plugins })
+      : /\.html?$/.test(name)
+        ? parseHtml(await file.text(), { lossPolicy: 'allow', plugins })
+        : parseMarkdown(await file.text(), { lossPolicy: 'allow', plugins });
+
+    if (!result.ok) {
+      toast.error(
+        firstError(result.diagnostics, `${file.name} could not be imported.`)
+      );
+      return;
+    }
+    editor.update((tx) => {
+      tx.history.newBatch();
+      tx.value.replace(result.document);
+    });
+    toastOutcome(`Imported ${file.name}`, result.diagnostics);
+  } catch (error) {
+    console.error('Could not import.', error);
+    toast.error(`${file.name} could not be imported.`);
+  }
+};
 
 // Insertions read green and deletions red regardless of the author color.
 const TRACKED_COLORS = [
@@ -665,6 +884,7 @@ export function AgentArtifactWorkspace({
   const turnRef = React.useRef<TurnHandle | null>(null);
   const seqRef = React.useRef(0);
   const composerRef = React.useRef<HTMLDivElement>(null);
+  const importInputRef = React.useRef<HTMLInputElement>(null);
   const loadArtifact = persist?.loadArtifact;
   const resolveShare = persistence?.onShareResolve;
 
@@ -1541,6 +1761,21 @@ export function AgentArtifactWorkspace({
               )
             : undefined;
           const isDocPane = !activeExtraTab;
+          const inlineComments = editor.plugin(CommentsPlugin);
+          // Inline comments anchor in the document, so the legacy chip list
+          // only shows for hosts that still pass review comments.
+          const showReviewComments =
+            isDocPane &&
+            openComments.length > 0 &&
+            (!inlineComments.installed || reviewComments.length > 0);
+          const runExport = (format: ArtifactFileFormat) => {
+            setMoreOpen(false);
+            void exportArtifact(editor, format, {
+              plugins: editorPlugins,
+              title: active.title,
+              users,
+            });
+          };
           const switcher = (
             <ArtifactSwitcher
               activeExtraTabId={activeExtraTab?.id ?? null}
@@ -1568,97 +1803,187 @@ export function AgentArtifactWorkspace({
               />
             ) : null;
           const moreMenu = (
-            <Popover onOpenChange={setMoreOpen} open={moreOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  aria-label={
-                    openComments.length > 0
-                      ? `More, ${openComments.length} open review comments`
-                      : 'More'
-                  }
-                  className="relative size-7.5"
-                  data-slot="artifact-more-trigger"
-                  size="icon-sm"
-                  type="button"
-                  variant="ghost"
+            <>
+              <Popover onOpenChange={setMoreOpen} open={moreOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    aria-label={
+                      showReviewComments
+                        ? `More, ${openComments.length} open review comments`
+                        : 'More'
+                    }
+                    className="relative size-7.5"
+                    data-slot="artifact-more-trigger"
+                    size="icon-sm"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <MoreHorizontalIcon className="size-4" />
+                    {showReviewComments ? (
+                      <span
+                        className="absolute end-1 top-1 size-1.5 rounded-full bg-amber-500 ring-2 ring-background"
+                        data-slot="artifact-more-badge"
+                      >
+                        <span className="sr-only">{openComments.length}</span>
+                      </span>
+                    ) : null}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  className="w-72 gap-0 p-1.5"
+                  data-slot="artifact-more-menu"
                 >
-                  <MoreHorizontalIcon className="size-4" />
-                  {openComments.length > 0 && isDocPane ? (
-                    <span
-                      className="absolute end-1 top-1 size-1.5 rounded-full bg-amber-500 ring-2 ring-background"
-                      data-slot="artifact-more-badge"
+                  {isDocPane ? (
+                    <button
+                      className={MENU_ITEM}
+                      data-slot="artifact-comment-caret"
+                      disabled={paneMode !== 'edit' || activePreview !== null}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        if (!inlineComments.installed) {
+                          commentOnCaret(editor);
+                        } else if (!inlineComments.api.begin()) {
+                          setNotice('Click into a block, then comment on it.');
+                        }
+                      }}
+                      type="button"
                     >
-                      <span className="sr-only">{openComments.length}</span>
-                    </span>
+                      {inlineComments.installed ? (
+                        <MessageSquareTextIcon className={MENU_ICON} />
+                      ) : (
+                        <QuoteIcon className={MENU_ICON} />
+                      )}
+                      {inlineComments.installed
+                        ? 'Add comment'
+                        : 'Comment on cursor block'}
+                    </button>
                   ) : null}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                align="end"
-                className="w-72 gap-0 p-1.5"
-                data-slot="artifact-more-menu"
-              >
-                {isDocPane ? (
+                  {showReviewComments && !activePreview ? (
+                    <div data-slot="agent-review-comments">
+                      <p className={MENU_LABEL}>
+                        Review comments · {openComments.length}
+                      </p>
+                      {openComments.map((comment) => (
+                        <ReviewCommentButton
+                          key={comment.id}
+                          comment={comment}
+                          onAttach={() => {
+                            attachComment(comment);
+                            setMoreOpen(false);
+                          }}
+                        />
+                      ))}
+                      <div className="my-1 h-px bg-border" />
+                    </div>
+                  ) : null}
+                  {isDocPane && !activePreview ? (
+                    <div data-slot="artifact-file-actions">
+                      <div className="my-1 h-px bg-border" />
+                      <p className={MENU_LABEL}>Export</p>
+                      {(
+                        [
+                          {
+                            format: 'markdown',
+                            icon: <FileTextIcon className={MENU_ICON} />,
+                            label: 'Export Markdown (.md)',
+                          },
+                          {
+                            format: 'html',
+                            icon: <FileCodeIcon className={MENU_ICON} />,
+                            label: 'Export HTML (.html)',
+                          },
+                          {
+                            format: 'docx',
+                            icon: <FileTextIcon className={MENU_ICON} />,
+                            label: 'Export Word (.docx)',
+                          },
+                          {
+                            format: 'pdf',
+                            icon: <PrinterIcon className={MENU_ICON} />,
+                            label: 'Export PDF',
+                          },
+                        ] as const
+                      ).map(({ format, icon, label }) => (
+                        <button
+                          key={format}
+                          className={MENU_ITEM}
+                          data-format={format}
+                          data-slot="artifact-export"
+                          onClick={() => runExport(format)}
+                          type="button"
+                        >
+                          {icon}
+                          {label}
+                        </button>
+                      ))}
+                      <div className="my-1 h-px bg-border" />
+                      <p className={MENU_LABEL}>Import</p>
+                      <button
+                        className={MENU_ITEM}
+                        data-slot="artifact-import"
+                        disabled={streaming}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          importInputRef.current?.click();
+                        }}
+                        title="Import Markdown, HTML, or Word (.docx)"
+                        type="button"
+                      >
+                        <FileUpIcon className={MENU_ICON} />
+                        Import file…
+                      </button>
+                      <div className="my-1 h-px bg-border" />
+                    </div>
+                  ) : null}
                   <button
                     className={MENU_ITEM}
-                    data-slot="artifact-comment-caret"
-                    disabled={paneMode !== 'edit' || activePreview !== null}
+                    data-slot="artifact-layout-toggle"
                     onClick={() => {
-                      commentOnCaret(editor);
+                      setLayout(layout === 'split' ? 'inline' : 'split');
                       setMoreOpen(false);
                     }}
                     type="button"
                   >
-                    <QuoteIcon className="size-4 shrink-0 text-muted-foreground" />
-                    Comment on cursor block
+                    {layout === 'split' ? (
+                      <MessageSquareTextIcon className="size-4 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <Columns2Icon className="size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    {layout === 'split'
+                      ? 'Switch to inline view'
+                      : 'Switch to split view'}
                   </button>
-                ) : null}
-                {isDocPane && openComments.length > 0 && !activePreview ? (
-                  <div data-slot="agent-review-comments">
-                    <p className={MENU_LABEL}>
-                      Review comments · {openComments.length}
-                    </p>
-                    {openComments.map((comment) => (
-                      <ReviewCommentButton
-                        key={comment.id}
-                        comment={comment}
-                        onAttach={() => {
-                          attachComment(comment);
-                          setMoreOpen(false);
-                        }}
-                      />
-                    ))}
-                    <div className="my-1 h-px bg-border" />
-                  </div>
-                ) : null}
-                <button
-                  className={MENU_ITEM}
-                  data-slot="artifact-layout-toggle"
-                  onClick={() => {
-                    setLayout(layout === 'split' ? 'inline' : 'split');
-                    setMoreOpen(false);
+                  {renderSlot(moreActions, api)}
+                </PopoverContent>
+              </Popover>
+              {/* Outside the popover so closing it before the click keeps the input mounted. */}
+              {isDocPane ? (
+                <input
+                  ref={importInputRef}
+                  accept=".md,.markdown,.mdx,.html,.htm,.docx"
+                  className="hidden"
+                  data-slot="artifact-import-input"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+
+                    event.target.value = '';
+                    if (file) {
+                      void importArtifactFile(editor, file, editorPlugins);
+                    }
                   }}
-                  type="button"
-                >
-                  {layout === 'split' ? (
-                    <MessageSquareTextIcon className="size-4 shrink-0 text-muted-foreground" />
-                  ) : (
-                    <Columns2Icon className="size-4 shrink-0 text-muted-foreground" />
-                  )}
-                  {layout === 'split'
-                    ? 'Switch to inline view'
-                    : 'Switch to split view'}
-                </button>
-                {renderSlot(moreActions, api)}
-              </PopoverContent>
-            </Popover>
+                  tabIndex={-1}
+                  type="file"
+                />
+              ) : null}
+            </>
           );
           const header = (
             <div
-              className="flex h-11 shrink-0 items-center gap-2 border-b px-2 sm:px-3"
+              className="flex h-11 shrink-0 items-center gap-1 border-b px-1.5 sm:gap-2 sm:px-3"
               data-slot="artifact-header"
             >
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-1.5">
                 {switcher}
                 {versionPicker}
                 {isDocPane ? artifactStatus : null}
@@ -2173,7 +2498,9 @@ export function AgentArtifactWorkspace({
                     ) : paneMode === 'edit' ? (
                       <>
                         <SuggestionReviewBar />
-                        <EditorContainer>{content}</EditorContainer>
+                        <EditorContainer className="overflow-x-hidden">
+                          {content}
+                        </EditorContainer>
                       </>
                     ) : (
                       <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -2250,7 +2577,7 @@ function ArtifactSwitcher({
       <PopoverTrigger asChild>
         <Button
           aria-label={`Switch artifact: ${activeTitle}`}
-          className="h-7.5 max-w-[200px] min-w-0 shrink gap-1.5 px-2 text-xs font-medium sm:max-w-[240px]"
+          className="h-7.5 max-w-[200px] min-w-0 shrink gap-1.5 px-1.5 text-xs font-medium sm:max-w-[240px] sm:px-2"
           data-slot="artifact-switcher"
           size="sm"
           type="button"
@@ -2395,7 +2722,7 @@ function ArtifactContent({
     <EditorContent
       aria-label={title}
       className={cn(
-        'min-h-full px-5 py-5 ps-10 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-12',
+        'min-h-full px-5 py-5 ps-11 text-[15px] leading-7 outline-none sm:px-10 sm:py-8 sm:ps-14',
         '[&_h2]:mb-3 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mt-6 [&_h3]:mb-1 [&_h3]:text-[15px] [&_h3]:font-semibold [&_p]:mb-2.5',
         TRACKED_COLORS,
         className

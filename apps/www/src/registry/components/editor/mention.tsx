@@ -62,6 +62,7 @@ export type MentionPreviewElement = {
 export type MentionSourceItem = {
   description?: string;
   group?: string;
+  icon?: React.ReactNode;
   keywords?: readonly string[];
   label: string;
   /** Replaces the default mention insert, e.g. to insert a chip or block. */
@@ -544,6 +545,25 @@ export function MentionSubPageGroup({
   );
 }
 
+const MentionSourcesContext = React.createContext<
+  readonly MentionContextSource[] | undefined
+>(undefined);
+
+/** Supplies live `@` context groups (`Docs`, `People`) to every mention menu below. */
+export function MentionSourcesProvider({
+  children,
+  sources,
+}: {
+  children: React.ReactNode;
+  sources?: readonly MentionContextSource[];
+}) {
+  return (
+    <MentionSourcesContext.Provider value={sources}>
+      {children}
+    </MentionSourcesContext.Provider>
+  );
+}
+
 const selectSourceItem = (tx: PluginTransaction, item: MentionSourceItem) => {
   if (item.onSelect) {
     item.onSelect(tx);
@@ -570,6 +590,8 @@ export function MentionCombobox({
     sourceId: string;
   } | null>(null);
   const activeSourceRef = React.useRef<string | null>(null);
+  const contextSources = React.useContext(MentionSourcesContext);
+  const resolvedSources = sources ?? contextSources;
 
   return (
     <InlineCombobox
@@ -590,7 +612,7 @@ export function MentionCombobox({
         activeSourceRef={activeSourceRef}
         drillState={drillState}
         setDrillState={setDrillState}
-        sources={sources}
+        sources={resolvedSources}
         onCreateSubPage={onCreateSubPage}
       />
     </InlineCombobox>
@@ -680,20 +702,28 @@ function MentionComboboxContent({
           </div>
           <InlineComboboxEmpty>No results</InlineComboboxEmpty>
           <InlineComboboxGroup>
-            {items.map((item) => (
-              <InlineComboboxItem
-                key={item.ref}
-                className="h-auto flex-col items-start gap-0 py-1"
-                onSelect={(tx) => selectSourceItem(tx, item)}
-              >
-                <span className="max-w-full truncate">{item.label}</span>
-                {item.description ? (
-                  <span className="max-w-full truncate text-xs text-muted-foreground">
-                    {item.description}
-                  </span>
-                ) : null}
-              </InlineComboboxItem>
-            ))}
+            {items.map((item) => {
+              const icon = item.icon ?? activeSource.icon;
+
+              return (
+                <InlineComboboxItem
+                  key={item.ref}
+                  onSelect={(tx) => selectSourceItem(tx, item)}
+                >
+                  {icon ? (
+                    <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+                      {icon}
+                    </span>
+                  ) : null}
+                  <span className="truncate">{item.label}</span>
+                  {item.description ? (
+                    <span className="ms-auto ps-3 text-xs whitespace-nowrap text-muted-foreground">
+                      {item.description}
+                    </span>
+                  ) : null}
+                </InlineComboboxItem>
+              );
+            })}
           </InlineComboboxGroup>
         </InlineComboboxContent>
       );
@@ -710,6 +740,7 @@ function MentionComboboxContent({
         allItems.push({
           ...item,
           group: item.group ?? source.label,
+          icon: item.icon ?? source.icon,
           keywords: [
             source.label,
             item.ref,
@@ -738,7 +769,7 @@ function MentionComboboxContent({
                 }}
               >
                 {source.icon ? (
-                  <span className="me-2 shrink-0 text-muted-foreground">
+                  <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
                     {source.icon}
                   </span>
                 ) : null}
@@ -755,12 +786,16 @@ function MentionComboboxContent({
           {ranked.map((item) => (
             <InlineComboboxItem
               key={item.ref}
-              className="h-auto flex-col items-start gap-0 py-1"
               onSelect={(tx) => selectSourceItem(tx, item)}
             >
-              <span className="max-w-full truncate">{item.label}</span>
+              {item.icon ? (
+                <span className="me-2 flex size-4 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-4">
+                  {item.icon}
+                </span>
+              ) : null}
+              <span className="truncate">{item.label}</span>
               {item.description ? (
-                <span className="max-w-full truncate text-xs text-muted-foreground">
+                <span className="ms-auto ps-3 text-xs whitespace-nowrap text-muted-foreground">
                   {item.description}
                 </span>
               ) : null}

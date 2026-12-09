@@ -16,7 +16,9 @@ import {
   ElementApi,
   type Node,
   NodeApi,
+  openSpeculativeLane,
   PLUGINS,
+  type SpeculativeLane,
 } from 'platejs';
 import {
   AI_BLOCK_DEFAULT_AUTHOR_ID,
@@ -36,6 +38,7 @@ import {
   toReactPlugin,
   useEditor,
   useEditorSelector,
+  useSpeculativeLane,
 } from 'platejs/react';
 import * as React from 'react';
 
@@ -693,7 +696,17 @@ export function AiBlockElement(
     { dependsOn: 'authored' }
   );
   const [busy, setBusy] = React.useState(false);
-  const [streamingMarkdown, setStreamingMarkdown] = React.useState('');
+  // Streamed Markdown lives in a speculative lane so it never reaches undo
+  // history or the sync outbox before the refresh proposes it.
+  const laneId = `ai-block:${blockId}`;
+  const laneRef = React.useRef<SpeculativeLane | null>(null);
+  const laneSnapshot = useSpeculativeLane(laneId, editor);
+  const [fallbackMarkdown, setFallbackMarkdown] = React.useState('');
+  const streamingMarkdown =
+    laneSnapshot?.status === 'active' &&
+    typeof laneSnapshot.hypothesisTail === 'string'
+      ? laneSnapshot.hypothesisTail
+      : fallbackMarkdown;
   const [failure, setFailure] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState(false);
   const [reviewedPrompt, setReviewedPrompt] = React.useState(prompt);
@@ -744,7 +757,22 @@ export function AiBlockElement(
     };
   }, [prompt, reviewedPrompt]);
 
-  React.useEffect(() => () => abortRef.current?.abort(), []);
+  const closeLane = React.useCallback(() => {
+    try {
+      laneRef.current?.abort();
+    } catch {
+      // The lane already closed.
+    }
+    laneRef.current = null;
+  }, []);
+
+  React.useEffect(
+    () => () => {
+      abortRef.current?.abort();
+      closeLane();
+    },
+    [closeLane]
+  );
 
   React.useEffect(() => {
     if (viewIntent) lastIntentRef.current = viewIntent;
@@ -756,12 +784,44 @@ export function AiBlockElement(
     abortRef.current = controller;
     setBusy(true);
     setFailure(null);
-    setStreamingMarkdown('');
+    setFallbackMarkdown('');
+    closeLane();
+
+    const path = findAiBlock(editor, blockId)?.[1];
+
+    try {
+      if (path) {
+        laneRef.current = openSpeculativeLane(editor, {
+          anchor: { at: path, kind: 'block' },
+          hypothesisTail: '',
+          id: laneId,
+          onConflict: 'remap',
+        });
+      }
+    } catch {
+      laneRef.current = null;
+    }
+
+    const onStreamChunk = (markdown: string) => {
+      const lane = laneRef.current;
+
+      if (!lane) {
+        setFallbackMarkdown(markdown);
+        return;
+      }
+      try {
+        lane.revise({ hypothesisTail: markdown });
+      } catch {
+        closeLane();
+        setFallbackMarkdown(markdown);
+      }
+    };
+
     try {
       const outcome = await refreshAiBlock(editor, blockId, {
         ...refreshContext,
         signal: controller.signal,
-        onStreamChunk: setStreamingMarkdown,
+        onStreamChunk,
       });
 
       if (outcome.status === 'proposed') {
@@ -779,8 +839,9 @@ export function AiBlockElement(
         );
       }
     } finally {
+      closeLane();
       setBusy(false);
-      setStreamingMarkdown('');
+      setFallbackMarkdown('');
     }
   };
 
