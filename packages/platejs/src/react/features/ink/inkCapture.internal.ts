@@ -8,13 +8,11 @@ import {
 import {
   BaseInkPlugin,
   type InkBrush,
-  type InkMark,
   type InkMarkInput,
   type InkRun,
   type InkSample,
   type InkTool,
 } from '../../../features/ink/lib';
-import { matchMarkBlock } from '../../../features/ink/lib/inkAnchor.internal';
 import {
   roundPixel,
   roundSample,
@@ -483,115 +481,7 @@ const underlineFallbackRuns = (
   return runsOnLineInXSpan(live, bestIndex, points, radius);
 };
 
-const marginExitSideOf = (
-  live: InkMeasuredBlock,
-  points: readonly Point[],
-  avgLh: number
-): 'left' | 'right' | null => {
-  if (points.length < 2 || avgLh <= 0) return null;
-
-  const { maxX, minX } = boundsOfPoints(points);
-  const edgeThreshold = Math.max(10, 0.45 * avgLh);
-  const blockRight = live.box.left + live.box.width;
-  const exitsRight = maxX > blockRight + edgeThreshold && minX < blockRight;
-  const exitsLeft =
-    minX < live.box.left - edgeThreshold && maxX > live.box.left;
-
-  if (exitsRight === exitsLeft) return null;
-
-  return exitsRight ? 'right' : 'left';
-};
-
-const adjacentMarkCalloutRuns = (
-  editor: Editor,
-  blockId: string,
-  live: InkMeasuredBlock,
-  points: readonly Point[],
-  side: 'left' | 'right',
-  avgLh: number
-): InkRun[] => {
-  const first = points[0];
-  const last = points.at(-1);
-
-  if (!first || !last) return [];
-  const originPt =
-    side === 'right'
-      ? first[0] <= last[0]
-        ? first
-        : last
-      : first[0] >= last[0]
-        ? first
-        : last;
-  const inkRead = editor.plugin(BaseInkPlugin).read;
-  const marks = inkRead.marks();
-  const reach = Math.max(12, 0.65 * avgLh);
-
-  for (let i = marks.length - 1; i >= 0; i -= 1) {
-    const mark: InkMark = marks[i];
-
-    if (mark.margin || mark.blocks.length !== 1) continue;
-
-    const [markBlock] = mark.blocks;
-
-    if (!markBlock.runs.some((run) => run.end > run.start)) continue;
-
-    const copy = inkRead.copy(markBlock.copy);
-
-    if (!copy || copy.block !== blockId) continue;
-
-    const matched = matchMarkBlock(copy, markBlock, live);
-
-    if (matched.kind === 'changed') continue;
-
-    let minX = Number.POSITIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    const liveRuns: InkRun[] = [];
-
-    for (const run of matched.runs) {
-      let cursor = run.start;
-
-      while (cursor < run.end) {
-        const line = live.line(cursor);
-
-        if (!line || line.end <= cursor) break;
-
-        const segEnd = Math.min(run.end, line.end);
-        const box = live.measure(cursor, segEnd);
-
-        if (box) {
-          liveRuns.push({
-            end: segEnd,
-            left: box.left,
-            start: cursor,
-            width: box.width,
-          });
-          minX = Math.min(minX, live.box.left + box.left);
-          minY = Math.min(minY, live.box.top + box.top);
-          maxX = Math.max(maxX, live.box.left + box.left + box.width);
-          maxY = Math.max(maxY, live.box.top + box.top + box.height);
-        }
-        cursor = segEnd;
-      }
-    }
-
-    if (liveRuns.length === 0 || !Number.isFinite(minX)) continue;
-
-    const dist = Math.hypot(
-      Math.max(minX - originPt[0], 0, originPt[0] - maxX),
-      Math.max(minY - originPt[1], 0, originPt[1] - maxY)
-    );
-
-    if (dist <= reach) return liveRuns;
-  }
-
-  return [];
-};
-
 const runsOf = (
-  editor: Editor,
-  blockId: string,
   live: InkMeasuredBlock,
   points: readonly Point[],
   radius: number
@@ -603,21 +493,6 @@ const runsOf = (
     const enclosed = enclosedWordRuns(live, loopPoly);
 
     if (enclosed.length > 0) return enclosed;
-  }
-
-  const exitSide = marginExitSideOf(live, points, avgLh);
-
-  if (exitSide) {
-    const attached = adjacentMarkCalloutRuns(
-      editor,
-      blockId,
-      live,
-      points,
-      exitSide,
-      avgLh
-    );
-
-    if (attached.length > 0) return attached;
   }
 
   const runs = (inkTouchedWords(live, points, radius) ?? []).flatMap(
@@ -634,7 +509,7 @@ const runsOf = (
   );
 
   if (runs.length > 0) {
-    if (!exitSide && avgLh > 0) {
+    if (avgLh > 0) {
       const bounds = boundsOfPoints(points);
       const maxHeight = Math.max(UNDERLINE_MAX_HEIGHT, 0.75 * avgLh);
 
@@ -1038,7 +913,7 @@ export const attachInkCapture = ({
       } else {
         const raw = entered.map((entry) => ({
           entry,
-          runs: runsOf(editor, entry.block.id, entry.live, points, radius),
+          runs: runsOf(entry.live, points, radius),
         }));
         const withWords = raw.filter(({ runs }) =>
           runs.some((run) => run.end > run.start)
@@ -1049,7 +924,7 @@ export const attachInkCapture = ({
     } else {
       captured = entered.map((entry) => ({
         entry,
-        runs: runsOf(editor, entry.block.id, entry.live, points, radius),
+        runs: runsOf(entry.live, points, radius),
       }));
     }
 

@@ -52,6 +52,7 @@ export type InkLiveBlock = Readonly<{
 export type InkMargins = Readonly<{ left: number; right: number }>;
 
 export type InkPlacement = Readonly<{
+  drifted?: true;
   dx: number;
   dy: number;
   strokes?: ReadonlyArray<readonly InkSample[]>;
@@ -549,15 +550,12 @@ export const placeMark = ({
     };
   }
 
-  const fallback = (): NonNullable<InkPlacement> => {
-    const [{ block, now }] = blocks;
-    let dx = now.box.left - block.left;
-    const dy = now.box.top - block.top;
+  const clampInlineDx = (dx: number, now: InkLiveBlock) => {
     const [, maxX] = strokeBoundsX(mark, dx);
     const blockRight = now.box.left + now.box.width;
 
     if (maxX > blockRight) {
-      dx = clampHorizontalDx(
+      return clampHorizontalDx(
         mark,
         dx,
         hasLayerWidth
@@ -567,8 +565,9 @@ export const placeMark = ({
           ? Math.min(layerWidth - LAYER_CLAMP_INSET, blockRight)
           : blockRight
       );
-    } else if (hasLayerWidth) {
-      dx = clampHorizontalDx(
+    }
+    if (hasLayerWidth) {
+      return clampHorizontalDx(
         mark,
         dx,
         LAYER_CLAMP_INSET,
@@ -576,23 +575,30 @@ export const placeMark = ({
       );
     }
 
-    return { dx, dy, type: 'ink' };
+    return dx;
   };
 
-  if (mark.direction === 'rtl') return fallback();
+  const fallback = (drifted: boolean): NonNullable<InkPlacement> => {
+    const [{ block, now }] = blocks;
+    const dx = clampInlineDx(now.box.left - block.left, now);
+    const dy = now.box.top - block.top;
+
+    return {
+      ...(drifted && { drifted: true as const }),
+      dx,
+      dy,
+      type: 'ink',
+    };
+  };
+
+  if (mark.direction === 'rtl') return fallback(false);
 
   let allExactAndHeld = true;
   const shiftsX: number[] = [];
   const shiftsY: number[] = [];
 
   for (const { block, copy, now } of blocks) {
-    const marginCalloutResized =
-      blocks.length === 1 &&
-      Math.abs(now.box.width - copy.width) > 0.5 &&
-      points.some(([x]) => x - block.left > copy.width || x - block.left < 0);
-
     if (
-      marginCalloutResized ||
       !inkHolds(copy, now) ||
       !copyHolds(copy, block, now, markedLines(copy, block, points, radius))
     ) {
@@ -624,7 +630,7 @@ export const placeMark = ({
   if (allExactAndHeld) {
     const shift = consistentShift(shiftsX, shiftsY);
 
-    return shift ? { dx: shift.dx, dy: shift.dy, type: 'ink' } : fallback();
+    return shift ? { dx: shift.dx, dy: shift.dy, type: 'ink' } : fallback(true);
   }
 
   const matchedBlocks: Array<{
@@ -637,9 +643,39 @@ export const placeMark = ({
   for (const { block, copy, now } of blocks) {
     const matched = matchMarkBlock(copy, block, now);
 
-    if (matched.kind === 'changed') return fallback();
+    if (matched.kind === 'changed') return fallback(true);
     matchedBlocks.push({ block, copy, now, runs: matched.runs });
   }
+
+  const pinToPrimaryRun = (): NonNullable<InkPlacement> => {
+    const primary = matchedBlocks[0];
+    const primaryRun = primary?.runs.find((run) => run.end > run.start);
+
+    if (!primary || !primaryRun) return fallback(true);
+
+    const firstLiveLine = primary.now.line(primaryRun.start);
+
+    if (!firstLiveLine || firstLiveLine.end <= primaryRun.start) {
+      return fallback(true);
+    }
+
+    const segEnd = Math.min(primaryRun.end, firstLiveLine.end);
+    const liveRun = primary.now.measure(primaryRun.start, segEnd);
+    const savedLine =
+      primary.copy.lines[lineOf(primary.copy.lines, primaryRun.copyStart)];
+
+    if (!liveRun || !savedLine) return fallback(true);
+
+    const rawDx =
+      primary.now.box.left -
+      primary.block.left +
+      (liveRun.left - primaryRun.left);
+    const dy =
+      primary.now.box.top - primary.block.top + (liveRun.top - savedLine.top);
+    const dx = clampInlineDx(rawDx, primary.now);
+
+    return { drifted: true, dx, dy, type: 'ink' };
+  };
 
   if (matchedBlocks.length === 1) {
     const [{ block, copy, now, runs }] = matchedBlocks;
@@ -651,13 +687,13 @@ export const placeMark = ({
       const endLine = now.line(Math.max(gapStart, gapEnd - 1));
 
       if (!startLine || !endLine || startLine.end !== endLine.end) {
-        return fallback();
+        return fallback(true);
       }
 
       const gap = now.measure(gapStart, gapEnd);
       const savedLine = copy.lines[lineOf(copy.lines, run.copyStart)];
 
-      if (!gap || !savedLine) return fallback();
+      if (!gap || !savedLine) return fallback(true);
 
       return {
         dx:
@@ -675,13 +711,12 @@ export const placeMark = ({
     const reflowed = reflowInlineMark({
       block,
       copy,
-      getUnmarkedBoxes: () => [],
       mark,
       now,
       runs,
     });
 
-    if (!reflowed) return fallback();
+    if (!reflowed) return pinToPrimaryRun();
 
     return {
       dx: reflowed.dx,
@@ -698,20 +733,21 @@ export const placeMark = ({
     const reflowed = reflowInlineMark({
       block,
       copy,
-      getUnmarkedBoxes: () => [],
       mark,
       now,
       runs,
     });
 
-    if (!reflowed) return fallback();
+    if (!reflowed) return pinToPrimaryRun();
     multiShiftsX.push(reflowed.dx);
     multiShiftsY.push(reflowed.dy);
   }
 
   const shift = consistentShift(multiShiftsX, multiShiftsY);
 
-  return shift ? { dx: shift.dx, dy: shift.dy, type: 'ink' } : fallback();
+  return shift
+    ? { dx: shift.dx, dy: shift.dy, type: 'ink' }
+    : pinToPrimaryRun();
 };
 
 export const pointOffsetInBlock = (

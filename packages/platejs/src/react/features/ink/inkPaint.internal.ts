@@ -62,6 +62,7 @@ const inkStrokesOutline = (
 type InkPath = Readonly<{
   digitized: boolean;
   dimmed: boolean;
+  drifted: boolean;
   dx: number;
   dy: number;
   erasing: boolean;
@@ -72,6 +73,7 @@ type InkPath = Readonly<{
 }>;
 
 const DIGITIZED_OPACITY = 0.3;
+const DRIFTED_OPACITY = 0.35;
 const ERASING_PREVIEW_OPACITY = 0.25;
 const HALO = ['data-picked', 'stroke', 'stroke-opacity', 'stroke-width'];
 const EMPTY_ERASING: ReadonlySet<string> = new Set();
@@ -110,9 +112,14 @@ export const createInkSurface = (
     const shownStrokes: SVGPathElement[] = [];
     const left = new Set(paths.keys());
 
-    for (const { digitized = false, dx, dy, mark, strokes } of hidden
-      ? []
-      : ink) {
+    for (const {
+      digitized = false,
+      drifted = false,
+      dx,
+      dy,
+      mark,
+      strokes,
+    } of hidden ? [] : ink) {
       const { color, opacity, size } = mark.brush;
       const isHighlight = opacity < 1;
       const targetGroup = isHighlight ? highlightsInto : strokesInto;
@@ -123,8 +130,9 @@ export const createInkSurface = (
       const kept = paths.get(mark.id);
       const inked = kept?.mark !== mark || kept?.geometry !== geometry;
       const digitizedChanged = kept?.digitized !== digitized;
+      const driftedChanged = kept?.drifted !== drifted;
       const opacityChanged =
-        kept?.dimmed !== dimmed || kept?.erasing !== erasing;
+        kept?.dimmed !== dimmed || driftedChanged || kept?.erasing !== erasing;
       const moved = kept?.dx !== dx || kept?.dy !== dy;
       const path =
         kept?.path ??
@@ -139,7 +147,11 @@ export const createInkSurface = (
         path.setAttribute('fill', color);
       }
       if (inked || digitizedChanged || opacityChanged) {
-        const baseOpacity = dimmed ? opacity * DIGITIZED_OPACITY : opacity;
+        const baseOpacity = dimmed
+          ? opacity * DIGITIZED_OPACITY
+          : drifted
+            ? opacity * DRIFTED_OPACITY
+            : opacity;
         const nextOpacity = erasing
           ? baseOpacity * ERASING_PREVIEW_OPACITY
           : baseOpacity;
@@ -149,6 +161,10 @@ export const createInkSurface = (
       if (inked || digitizedChanged) {
         if (digitized) path.setAttribute('data-ink-digitized', 'true');
         else path.removeAttribute('data-ink-digitized');
+      }
+      if (inked || driftedChanged) {
+        if (drifted) path.setAttribute('data-ink-drifted', 'true');
+        else path.removeAttribute('data-ink-drifted');
       }
       if (inked || kept?.erasing !== erasing) {
         if (erasing) path.setAttribute('data-ink-erasing', 'true');
@@ -173,6 +189,7 @@ export const createInkSurface = (
         paths.set(mark.id, {
           digitized,
           dimmed,
+          drifted,
           dx,
           dy,
           erasing,

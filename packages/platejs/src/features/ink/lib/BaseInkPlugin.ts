@@ -359,7 +359,7 @@ export type InkPassageMark = Readonly<{
   margin?: InkMargin['side'];
   /** Round id recorded on the mark's digitized metadata, if any. */
   roundId?: string;
-  /** Reflow shape family inferred for the mark (`'box'`, `'flow'`, `'rigid'`, or `'span'`). */
+  /** Geometry hint inferred for the mark (`'box'`, `'flow'`, `'rigid'`, or `'span'`). Only `'flow'` and `'span'` morph across wraps; `'box'` and `'rigid'` stay rigid. */
   shape: 'box' | 'flow' | 'rigid' | 'span';
   words: readonly number[];
 }>;
