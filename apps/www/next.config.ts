@@ -237,6 +237,32 @@ const nextConfig = (_phase: string) => {
     transpilePackages: process.env.PLATE_WWW_WEBPACK ? [] : ['ts-morph'],
     typedRoutes: true,
 
+    headers() {
+      return [
+        {
+          headers: [
+            {
+              key: 'Content-Security-Policy',
+              value: "frame-ancestors 'self'",
+            },
+            {
+              key: 'Referrer-Policy',
+              value: 'strict-origin-when-cross-origin',
+            },
+            {
+              key: 'X-Content-Type-Options',
+              value: 'nosniff',
+            },
+            {
+              key: 'X-Frame-Options',
+              value: 'SAMEORIGIN',
+            },
+          ],
+          source: '/:path*',
+        },
+      ];
+    },
+
     redirects() {
       return [
         {
