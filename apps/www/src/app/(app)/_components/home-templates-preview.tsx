@@ -165,7 +165,7 @@ export function HomeTemplatesPreview({
               darkImage={meta.darkImage}
               features={appCopy.features}
               lightImage={meta.lightImage}
-              name={meta.shortName}
+              name={meta.name}
               onTryLive={() => launchLive(app)}
               status={appCopy.status}
               subtitle={appCopy.subtitle}
@@ -228,14 +228,6 @@ function TemplateCard({
             <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
               {windowTitle}
             </span>
-            <button
-              className="inline-flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-full border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-              onClick={onTryLive}
-              type="button"
-            >
-              <PlayIcon className="size-2.5 fill-current" />
-              {tryLiveLabel}
-            </button>
           </div>
 
           <button
@@ -246,19 +238,19 @@ function TemplateCard({
           >
             <Image
               alt={`${name} live application preview`}
-              className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] dark:hidden"
+              className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:hidden"
               height={760}
               src={lightImage}
               width={1200}
             />
             <Image
               alt={`${name} live application preview`}
-              className="hidden size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] dark:block"
+              className="hidden size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:block"
               height={760}
               src={darkImage}
               width={1200}
             />
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/10 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 motion-reduce:transition-none">
               <span className="inline-flex items-center gap-1.5 rounded-full border bg-background/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-sm">
                 <PlayIcon className="size-3 fill-current" />
                 {tryLiveLabel}

@@ -1,9 +1,10 @@
 'use client';
 
-import { ArrowUpRightIcon, PlayIcon, XIcon } from 'lucide-react';
+import { ArrowUpRightIcon, PlayIcon, RotateCwIcon, XIcon } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import Image from 'next/image';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import * as React from 'react';
 
 import { LabelPill } from '@/components/label-pill';
@@ -27,12 +28,45 @@ import { cn } from '@/lib/utils';
 
 export function TemplateEmbedFrame({
   className,
+  demoHref,
   embedOrigin,
   embedUrl,
   title,
 }: {
+  demoHref: string;
   embedOrigin: string;
   embedUrl: string;
+  title: string;
+  className?: string;
+}) {
+  const [attempt, setAttempt] = React.useState(0);
+
+  return (
+    <TemplateEmbedAttempt
+      // Remounting per URL and retry resets the iframe plus its load, timeout, and error state.
+      key={`${embedUrl}#${attempt}`}
+      className={className}
+      demoHref={demoHref}
+      embedOrigin={embedOrigin}
+      embedUrl={embedUrl}
+      onRetry={() => setAttempt((value) => value + 1)}
+      title={title}
+    />
+  );
+}
+
+function TemplateEmbedAttempt({
+  className,
+  demoHref,
+  embedOrigin,
+  embedUrl,
+  onRetry,
+  title,
+}: {
+  demoHref: string;
+  embedOrigin: string;
+  embedUrl: string;
+  onRetry: () => void;
   title: string;
   className?: string;
 }) {
@@ -41,7 +75,15 @@ export function TemplateEmbedFrame({
     resolvedTheme === 'dark' ? 'dark' : 'light';
   const [initialTheme] = React.useState<'dark' | 'light'>(() => activeTheme);
   const [loaded, setLoaded] = React.useState(false);
+  const [timedOut, setTimedOut] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
   const iframeRef = React.useRef<HTMLIFrameElement>(null);
+
+  React.useEffect(() => {
+    const timeout = window.setTimeout(() => setTimedOut(true), 8000);
+
+    return () => window.clearTimeout(timeout);
+  }, []);
 
   React.useEffect(() => {
     if (!loaded) return;
@@ -52,9 +94,11 @@ export function TemplateEmbedFrame({
     );
   }, [activeTheme, embedOrigin, loaded]);
 
+  const showFallback = failed || (timedOut && !loaded);
+
   return (
     <div className={cn('relative size-full bg-background', className)}>
-      {!loaded && (
+      {!loaded && !showFallback && (
         <div
           aria-live="polite"
           className="pointer-events-none absolute inset-0 flex items-center justify-center bg-muted/30 text-sm text-muted-foreground"
@@ -62,9 +106,51 @@ export function TemplateEmbedFrame({
           Loading live {title}...
         </div>
       )}
+      {showFallback && (
+        <div
+          className="absolute inset-0 z-10 flex items-center justify-center bg-background p-6"
+          data-slot="template-embed-fallback"
+          role="alert"
+        >
+          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+            <p className="text-sm font-medium text-foreground">
+              {failed
+                ? `The live ${title} preview could not load.`
+                : `The live ${title} preview has not loaded after 8 seconds.`}
+            </p>
+            <p className="text-sm text-pretty text-muted-foreground">
+              Your browser, an extension, or the network may block embedded
+              pages. Retry here, or open the demo in a new tab.
+            </p>
+            <div className="mt-1 flex flex-wrap justify-center gap-2">
+              <Button
+                className="pointer-coarse:h-10 pointer-coarse:px-4"
+                onClick={onRetry}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <RotateCwIcon className="size-3.5" />
+                Retry
+              </Button>
+              <Button
+                asChild
+                className="pointer-coarse:h-10 pointer-coarse:px-4"
+                size="sm"
+              >
+                <a href={demoHref} rel="noreferrer" target="_blank">
+                  Open in new tab
+                  <ArrowUpRightIcon className="size-3.5" />
+                </a>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       <iframe
         ref={iframeRef}
         className="size-full border-0"
+        onError={() => setFailed(true)}
         onLoad={() => {
           setLoaded(true);
           iframeRef.current?.contentWindow?.postMessage(
@@ -98,6 +184,8 @@ export function TemplateEmbedModal({
   title?: string;
 }) {
   const locale = useLocale();
+  const pathname = usePathname();
+  const onPricing = pathname === '/pricing' || pathname === '/cn/pricing';
   const meta = TEMPLATE_DEMOS[app];
   const resolvedHref = demoHref ?? meta.demoHref;
   const resolvedEmbedUrl = embedUrl ?? meta.embedUrl;
@@ -125,12 +213,24 @@ export function TemplateEmbedModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <Button asChild size="sm" variant="ghost">
-              <Link href={getLocalizedPath(locale, '/pricing')}>
-                {locale === 'cn' ? 'Pro 定价' : 'Pro pricing'}
-              </Link>
-            </Button>
-            <Button asChild size="sm" variant="outline">
+            {!onPricing && (
+              <Button
+                asChild
+                className="pointer-coarse:h-10"
+                size="sm"
+                variant="ghost"
+              >
+                <Link href={getLocalizedPath(locale, '/pricing')}>
+                  {locale === 'cn' ? 'Pro 定价' : 'Pro pricing'}
+                </Link>
+              </Button>
+            )}
+            <Button
+              asChild
+              className="pointer-coarse:h-10"
+              size="sm"
+              variant="outline"
+            >
               <a href={resolvedHref} rel="noreferrer" target="_blank">
                 {locale === 'cn' ? '新标签页打开' : 'Open in new tab'}
                 <ArrowUpRightIcon className="size-3.5" />
@@ -139,6 +239,7 @@ export function TemplateEmbedModal({
             <DialogClose asChild>
               <Button
                 aria-label="Close live preview"
+                className="extend-touch-target"
                 size="icon"
                 type="button"
                 variant="ghost"
@@ -152,6 +253,7 @@ export function TemplateEmbedModal({
         <div className="min-h-0 flex-1">
           {open && (
             <TemplateEmbedFrame
+              demoHref={resolvedHref}
               embedOrigin={meta.embedOrigin}
               embedUrl={resolvedEmbedUrl}
               title={resolvedTitle}
@@ -165,6 +267,9 @@ export function TemplateEmbedModal({
 
 export function TemplateSpotlight({ id }: { id: TemplateSpotlightId }) {
   const locale = useLocale();
+  const pathname = usePathname();
+  const onTemplatesDocs =
+    pathname === '/docs/pro/templates' || pathname === '/cn/docs/pro/templates';
   const item = getTemplateSpotlight(id);
   const [modalOpen, setModalOpen] = React.useState(false);
 
@@ -197,19 +302,19 @@ export function TemplateSpotlight({ id }: { id: TemplateSpotlightId }) {
           >
             <Image
               alt={`${template.name} preview`}
-              className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] dark:hidden"
+              className="size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:hidden"
               height={760}
               src={template.lightImage}
               width={1200}
             />
             <Image
               alt={`${template.name} preview`}
-              className="hidden size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] dark:block"
+              className="hidden size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.015] motion-reduce:transition-none motion-reduce:group-hover:scale-100 dark:block"
               height={760}
               src={template.darkImage}
               width={1200}
             />
-            <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/10 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+            <span className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 motion-reduce:transition-none">
               <span className="inline-flex items-center gap-1.5 rounded-full border bg-background/95 px-3.5 py-1.5 text-xs font-medium text-foreground shadow-sm">
                 <PlayIcon className="size-3 fill-current" />
                 {isCn
@@ -237,7 +342,7 @@ export function TemplateSpotlight({ id }: { id: TemplateSpotlightId }) {
 
             <div className="flex flex-wrap items-center gap-2">
               <Button
-                className="rounded-lg shadow-none"
+                className="rounded-lg shadow-none pointer-coarse:h-10 pointer-coarse:px-4"
                 onClick={handleLaunch}
                 size="sm"
                 type="button"
@@ -249,7 +354,7 @@ export function TemplateSpotlight({ id }: { id: TemplateSpotlightId }) {
               </Button>
               <Button
                 asChild
-                className="rounded-lg"
+                className="rounded-lg pointer-coarse:h-10 pointer-coarse:px-4"
                 size="sm"
                 variant="outline"
               >
@@ -258,12 +363,14 @@ export function TemplateSpotlight({ id }: { id: TemplateSpotlightId }) {
                   <ArrowUpRightIcon className="size-3.5" />
                 </a>
               </Button>
-              <Link
-                className="ml-auto text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                href={getLocalizedPath(locale, '/docs/pro/templates')}
-              >
-                {isCn ? 'Pro 模板' : 'Pro templates'}
-              </Link>
+              {!onTemplatesDocs && (
+                <Link
+                  className="ml-auto text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  href={getLocalizedPath(locale, '/docs/pro/templates')}
+                >
+                  {isCn ? 'Pro 模板' : 'Pro templates'}
+                </Link>
+              )}
             </div>
           </div>
         </div>

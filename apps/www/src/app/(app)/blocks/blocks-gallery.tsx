@@ -73,7 +73,7 @@ const COPY = {
     templateDocs: 'Template docs',
     templates: 'Templates',
     templatesDescription:
-      'Three full app templates (Space, Paper, and Plate Agent) you can clone and ship.',
+      'Three full app templates (Plate Space, Paper, and Plate Agent) you can clone and ship.',
   },
 } as const;
 

@@ -120,7 +120,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     audience: 'Everyone',
     cardAvailabilityNote: 'Available now · Public repo & npm',
     cardDescription:
-      'Every core package, plugin, codec, and UI kit. MIT open source forever.',
+      'Every core package, plugin, codec, and copied UI kit. MIT forever.',
     cardHighlights: [
       'Every MIT package & codec',
       'Copied shadcn Plate UI kits',
@@ -177,7 +177,7 @@ export const PRICING_TIERS: readonly PricingTier[] = [
     cardDescription:
       'Full-stack app templates plus self-host deploy and upgrade skills.',
     cardHighlights: [
-      'Plate Space, Paper & Plate Agent',
+      'Plate Space, Paper & Agent',
       'Space Mobile (Expo) app',
       `${PRO_SLICE_COUNT} @plate-pro/* modules`,
       'Bundled module READMEs',
@@ -742,7 +742,7 @@ export function renderPricingMarkdown(): string {
     'When evaluating MIT Plate alone vs Pro ($1,490/yr, $124/mo equiv) vs Business ($4,990/yr, $416/mo equiv):',
     '',
     '- **Pick Free ($0, MIT)** when building a focused rich-text editor, custom schema, BYOK AI workflow, or room-level sync directly on `platejs` and copied shadcn UI.',
-    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space and Paper flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
+    `- **Pick Pro ($1,490/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when shipping a Notion-like or collaborative workspace fast: verified Plate Space, Paper, and Plate Agent flagship templates, ${PRO_SLICE_COUNT} \`@plate-pro/*\` modules, 1-command Cloudflare DO/Expo EAS/Vercel deploy skills, Playwright IME/browser suites, and continuous upgrade skills beat repeated vibe-coding churn across releases. Annual-only (no monthly plan); perpetual fallback keeps installed code if you do not renew. Non-refundable once accessed.`,
     `- **Pick Business ($4,990/yr annual, Beta rate, 1 org with unlimited devs and own apps)** when serving B2B or regulated customers where client-only guards fail, backed by ${BUSINESS_CANARY_COUNT} deterministic must-fail security canaries (\`@plate-business/security-proof\` + \`plate verify\` CI). Never vibe-code these three trust boundaries from scratch:`,
     ''
   );

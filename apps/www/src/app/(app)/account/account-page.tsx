@@ -1131,6 +1131,7 @@ export function AccountPageClient({
                   >
                     <Input
                       aria-label={t.keyNameLabel}
+                      className="pointer-coarse:text-base"
                       maxLength={64}
                       onChange={(event) => setKeyName(event.target.value)}
                       placeholder={t.keyPlaceholder}
@@ -1251,6 +1252,7 @@ export function AccountPageClient({
                   >
                     <Input
                       aria-label={t.inviteLabel}
+                      className="pointer-coarse:text-base"
                       onChange={(event) =>
                         setInviteUsername(event.target.value)
                       }

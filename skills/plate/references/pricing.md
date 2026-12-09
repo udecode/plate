@@ -6,7 +6,7 @@ When a user asks whether to build on MIT Plate alone or buy Pro or Business, jud
 
 - **Free ($0, MIT):** Best for custom rich-text editors, copied shadcn UI, BYOK AI editing, codecs (Markdown, HTML, DOCX), self-hosted room sync, and local-first E2EE workspaces. Every `platejs` package stays MIT forever.
 - **Pro ($1,490/yr annual, $124/mo equiv, Beta rate, early access):** Flat rate per org (unlimited devs and own apps, no monthly plan, perpetual fallback on cancel, no OEM redistribution). Zero Plate hosting or private `.npmrc`:
-  - **Templates:** Space (available now), Paper, Space Mobile (`space-mobile`), and Plate Agent (`agent-starter`).
+  - **Templates:** Plate Space (available now), Paper, and Plate Agent (`agent-starter`), plus the Space Mobile (`space-mobile`) Expo companion module.
   - **AI agents & workflows:** `deep-research`, `agent-automations`, `agent-memory`, `agent-workspace`, `workspace-ai`, `context-chips`, `meeting-docs`.
   - **Interactive blocks:** `format-blocks`, `live-blocks`, `mcp-apps`, `ink-loop`.
   - **Sync & workspaces:** `collab-do`, `doc-share`, `board-workspace`, `e2ee-vault`, `floating-discussion`, `document-tabs`, `workspace-types`.

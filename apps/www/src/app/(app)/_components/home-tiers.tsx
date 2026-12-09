@@ -96,7 +96,7 @@ const TIERS: ReadonlyArray<{
       ],
       en: [
         <>
-          <Product>Space</Product>, <Product>Paper</Product> &{' '}
+          <Product>Plate Space</Product>, <Product>Paper</Product> &{' '}
           <Product>Plate Agent</Product> flagship apps
         </>,
         <>

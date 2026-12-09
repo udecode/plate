@@ -1116,7 +1116,7 @@ export const PRO_SLICES: readonly ProSliceItem[] = [
     infra: 'Cloudflare Workers + D1',
     name: 'workspace-types',
     registryDependencies: ['@plate/supertags'],
-    relatedPluginHref: '/docs/records',
+    relatedPluginHref: '/docs/workspace',
     title: 'Workspace Supertags & .base D1/JSON1 Worker',
   },
 ];

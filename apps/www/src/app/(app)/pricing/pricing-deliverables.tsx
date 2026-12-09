@@ -3,7 +3,6 @@
 import {
   ArrowRightIcon,
   ArrowUpRightIcon,
-  BotIcon,
   CheckIcon,
   ChevronDownIcon,
   ServerIcon,
@@ -36,6 +35,7 @@ import {
   PRICING_TIERS,
   PRO_SLICE_COUNT,
 } from '@/lib/pricing';
+import { TEMPLATE_DEMOS } from '@/lib/template-demos';
 import { cn } from '@/lib/utils';
 import { hrefWithLocale, toLinkHref } from '@/lib/withLocale';
 
@@ -543,14 +543,7 @@ const COPY = {
       runsOn: '运行环境',
     },
     pro: {
-      agent: {
-        description:
-          'Next.js 16 + AI SDK v7 智能体工作区，含 PromptEditor、实时文档与白板产物、Better Auth、D1 持久化与 DO 同步。',
-        liveDemo: '在线演示',
-        starterDemo: '入门演示',
-        status: '早期访问',
-        templates: '模板文档',
-      },
+      agentActions: ['在线演示', '模板文档'],
       blueprintsDescription: '可直接克隆并完全拥有的完整应用。',
       blueprintsTitle: '旗舰模板',
       docsLink: '浏览 Pro 文档',
@@ -713,27 +706,20 @@ const COPY = {
       runsOn: 'Runs on',
     },
     pro: {
-      agent: {
-        description:
-          'Next.js 16 + AI SDK v7 agent workspace with a rich prompt editor, live doc and board artifacts, Better Auth, D1 persistence, and Durable Object sync.',
-        liveDemo: 'Live demo',
-        starterDemo: 'Starter demo',
-        status: 'Early access',
-        templates: 'Template docs',
-      },
-      blueprintsDescription: 'Complete apps you clone and own.',
+      agentActions: ['Open demo', 'Docs'],
+      blueprintsDescription:
+        'Three full-stack web apps you clone and own, plus the Space Mobile Expo companion.',
       blueprintsTitle: 'Flagship templates',
       docsLink: 'Explore Pro docs',
       heading: 'What ships with Plate Pro',
       mobile: {
-        description:
-          'Expo + react-native-webview companion for Plate Space with Bearer sessions, an offline SQLite outbox, and Durable Object sync.',
+        description: `Expo companion module for Plate Space, one of the ${PRO_SLICE_COUNT} @plate-pro/* modules: a react-native-webview shell with Bearer sessions, an offline SQLite outbox, and Durable Object sync.`,
         docs: 'Module docs',
-        status: 'Early access',
+        status: 'Expo companion · Early access',
         templates: 'Template docs',
       },
-      paperActions: ['Open live Paper', 'Template docs'],
-      spaceActions: ['Open live Space', 'Template docs'],
+      paperActions: ['Open demo', 'Docs'],
+      spaceActions: ['Open demo', 'Docs'],
       skillsDescription:
         'Agent playbooks for deploys and upgrades, synced with your org key.',
       skillsLink: 'Setup in Pro Installation',
@@ -747,7 +733,7 @@ const COPY = {
       slicesDescription:
         'Each module copies TypeScript source and a private README into your repo, ready to edit.',
       slicesTitle: 'Production modules you own',
-      subtitle: `4 flagship templates, ${PRO_SLICE_COUNT} copy-owned modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
+      subtitle: `${PRO_TEMPLATES.length} flagship web templates, ${PRO_SLICE_COUNT} copy-owned modules with private READMEs, and ${PRO_SKILLS.length} coding-agent skills.`,
     },
   },
 } as const;
@@ -1068,10 +1054,6 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
   const [tab, setTab] = React.useState<SliceTab>('governance');
   const templatesHref = hrefWithLocale('/docs/pro/templates', locale);
   const mobileSlice = PRO_SLICES.find((slice) => slice.name === 'space-mobile');
-  const agentSlice = PRO_SLICES.find((slice) => slice.name === 'agent-starter');
-  const agentTemplate = PRO_TEMPLATES.find(
-    (template) => template.name === 'agent'
-  );
   const visibleSlices =
     tab === 'all'
       ? PRO_SLICES
@@ -1095,64 +1077,41 @@ export function ProDeliverables({ locale }: { locale: DeliverablesLocale }) {
 
       <div className="mt-8">
         <SubsectionHeader
-          count={4}
+          count={PRO_TEMPLATES.length}
           description={t.blueprintsDescription}
           title={t.blueprintsTitle}
         />
         <div className="mt-4">
           <HomeTemplatesPreview
             actions={{
+              agent: [
+                {
+                  href: TEMPLATE_DEMOS.agent.demoHref,
+                  label: t.agentActions[0],
+                },
+                { href: templatesHref, label: t.agentActions[1] },
+              ],
               paper: [
                 {
-                  href: 'https://paper.platejs.org/templates/project-proposal',
+                  href: TEMPLATE_DEMOS.paper.demoHref,
                   label: t.paperActions[0],
                 },
                 { href: templatesHref, label: t.paperActions[1] },
               ],
               space: [
                 {
-                  href: 'https://space.platejs.org/templates/product-spec',
+                  href: TEMPLATE_DEMOS.space.demoHref,
                   label: t.spaceActions[0],
                 },
                 { href: templatesHref, label: t.spaceActions[1] },
               ],
             }}
             locale={locale}
-            templates={['space', 'paper']}
+            templates={['space', 'paper', 'agent']}
           />
         </div>
 
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
-          {agentSlice && (
-            <FlagshipCard
-              actions={[
-                ...(agentTemplate?.demoHref
-                  ? [
-                      {
-                        external: true,
-                        href: agentTemplate.demoHref,
-                        label: t.agent.liveDemo,
-                      },
-                    ]
-                  : []),
-                ...(agentSlice.demoHref
-                  ? [
-                      {
-                        href: hrefWithLocale(agentSlice.demoHref, locale),
-                        label: t.agent.starterDemo,
-                      },
-                    ]
-                  : []),
-                { href: templatesHref, label: t.agent.templates },
-              ]}
-              codes={[`@plate-pro/${agentSlice.name}`, 'plate-plus/agent']}
-              description={t.agent.description}
-              icon={BotIcon}
-              slot="plate-agent-card"
-              status={t.agent.status}
-              title="Plate Agent"
-            />
-          )}
+        <div className="mt-4">
           {mobileSlice && (
             <FlagshipCard
               actions={[

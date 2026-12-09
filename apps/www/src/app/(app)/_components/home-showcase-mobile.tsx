@@ -285,7 +285,7 @@ function HighlightVisual({ id }: { id: HighlightId }) {
   return (
     <div className="absolute inset-1.5 flex flex-col justify-between rounded-md bg-background p-1.5">
       <div className="flex items-center gap-1">
-        <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+        <span className="size-1.5 animate-pulse rounded-full bg-emerald-500 motion-reduce:animate-none" />
         <span className="h-1.5 flex-1 rounded-full bg-foreground/20" />
       </div>
       <div className="flex h-5 items-end gap-0.5">

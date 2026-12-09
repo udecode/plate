@@ -48,6 +48,8 @@ const COPY = {
     mobile: '手机',
     open: '在新标签页打开',
     preview: '预览',
+    previewFailed: '预览加载失败。',
+    previewTimeout: '预览 12 秒后仍未加载，可能被网络或浏览器扩展拦截。',
     refresh: '刷新预览',
     retry: '重试',
     tablet: '平板',
@@ -67,6 +69,9 @@ const COPY = {
     mobile: 'Mobile',
     open: 'Open in new tab',
     preview: 'Preview',
+    previewFailed: 'The preview failed to load.',
+    previewTimeout:
+      'The preview has not loaded after 12 seconds. The network or a browser extension may be blocking it.',
     refresh: 'Refresh preview',
     retry: 'Retry',
     tablet: 'Tablet',
@@ -98,6 +103,7 @@ type SourceState =
   | { status: 'loading' };
 
 const SOURCE_TIMEOUT_MS = 15_000;
+const PREVIEW_TIMEOUT_MS = 12_000;
 
 const CANVAS_HEIGHTS = {
   default: 'h-[520px] md:h-[640px]',
@@ -116,6 +122,8 @@ export function BlockPreviewFrame({
   const [viewport, setViewport] = React.useState<Viewport>('desktop');
   const [iframeKey, setIframeKey] = React.useState(0);
   const [iframeLoaded, setIframeLoaded] = React.useState(false);
+  const [iframeFailed, setIframeFailed] = React.useState(false);
+  const [iframeTimedOut, setIframeTimedOut] = React.useState(false);
   const [nearViewport, setNearViewport] = React.useState(false);
   const [codeOpened, setCodeOpened] = React.useState(false);
   const canvasRef = React.useRef<HTMLDivElement>(null);
@@ -142,11 +150,23 @@ export function BlockPreviewFrame({
     return () => observer.disconnect();
   }, []);
 
+  React.useEffect(() => {
+    const timeout = nearViewport
+      ? window.setTimeout(() => setIframeTimedOut(true), PREVIEW_TIMEOUT_MS)
+      : undefined;
+
+    return () => window.clearTimeout(timeout);
+  }, [iframeKey, nearViewport]);
+
   const refresh = () => {
     setView('preview');
     setIframeLoaded(false);
+    setIframeFailed(false);
+    setIframeTimedOut(false);
     setIframeKey((key) => key + 1);
   };
+
+  const showPreviewFallback = iframeFailed || (iframeTimedOut && !iframeLoaded);
 
   return (
     <section
@@ -313,13 +333,54 @@ export function BlockPreviewFrame({
               sandbox="allow-downloads allow-forms allow-modals allow-popups allow-same-origin allow-scripts"
               src={previewHref}
               title={block.title}
+              onError={() => setIframeFailed(true)}
               onLoad={() => setIframeLoaded(true)}
             />
           )}
-          {!iframeLoaded && (
-            <div className="absolute inset-0 flex items-center justify-center bg-background">
-              <Spinner className="text-muted-foreground" />
+          {showPreviewFallback ? (
+            <div
+              className="absolute inset-0 flex items-center justify-center bg-background p-6"
+              role="alert"
+            >
+              <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+                <p className="text-sm text-pretty text-muted-foreground">
+                  {iframeFailed ? copy.previewFailed : copy.previewTimeout}
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button
+                    className="h-8 gap-1.5 shadow-none pointer-coarse:h-10"
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                    onClick={refresh}
+                  >
+                    <RotateCw />
+                    {copy.retry}
+                  </Button>
+                  <Button
+                    asChild
+                    className="h-8 gap-1.5 shadow-none pointer-coarse:h-10"
+                    size="sm"
+                    variant="outline"
+                  >
+                    <Link
+                      href={{ pathname: previewHref }}
+                      prefetch={false}
+                      target="_blank"
+                    >
+                      {copy.open}
+                      <ArrowUpRight />
+                    </Link>
+                  </Button>
+                </div>
+              </div>
             </div>
+          ) : (
+            !iframeLoaded && (
+              <div className="absolute inset-0 flex items-center justify-center bg-background">
+                <Spinner className="text-muted-foreground" />
+              </div>
+            )
           )}
         </div>
       </div>

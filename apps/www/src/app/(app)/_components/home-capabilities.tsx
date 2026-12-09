@@ -315,12 +315,12 @@ function Specimen({ id }: { id: CapabilityId }) {
               Thursday
             </span>{' '}
             with live metrics
-            <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-foreground align-middle" />
+            <span className="ml-0.5 inline-block h-3 w-px animate-pulse bg-foreground align-middle motion-reduce:animate-none" />
           </p>
           <div className="grid grid-cols-2 gap-2">
             <div className="flex flex-col gap-1.5 rounded-md border bg-card p-2">
               <div className="flex items-center gap-1 text-xs font-medium">
-                <span className="size-1.5 animate-pulse rounded-full bg-emerald-500" />
+                <span className="size-1.5 animate-pulse rounded-full bg-emerald-500 motion-reduce:animate-none" />
                 Live block
               </div>
               <div className="flex h-6 items-end gap-0.5">
