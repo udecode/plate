@@ -203,6 +203,25 @@ export type AgentWorkspaceShare = Readonly<{
   token: string;
 }>;
 
+/** Context handed to `renderShare` to replace the default snapshot Share popover. */
+export type AgentWorkspaceShareRenderContext = Readonly<{
+  active: AgentWorkspaceArtifact;
+  activeShare: AgentWorkspaceShare | null;
+  copied: boolean;
+  copyShareLink: () => Promise<void>;
+  liveDoc: EditorDocumentValue;
+  managedPolicyCap: AgentPermissionTier;
+  open: boolean;
+  remix: () => Promise<void>;
+  requestTier: (next: AgentPermissionTier) => void;
+  revokeShare: () => Promise<void>;
+  setOpen: (open: boolean) => void;
+  shareBusy: boolean;
+  snapshotDocument: EditorDocumentValue;
+  tier: AgentPermissionTier;
+  version: number;
+}>;
+
 /**
  * Optional host persistence. Every callback is fire-and-forget: the workspace
  * stays fully local when one is missing or resolves `null`. `expectedVersion`
@@ -470,6 +489,7 @@ export function AgentArtifactWorkspace({
   renderComposerInput,
   renderMessageActions,
   renderMessageBody,
+  renderShare,
   reviewComments = NO_COMMENTS,
   starterPrompts,
   streamIntervalMs = 55,
@@ -525,6 +545,8 @@ export function AgentArtifactWorkspace({
   renderMessageActions?: (message: AgentWorkspaceMessage) => React.ReactNode;
   /** Replaces the plain text of user and agent messages. */
   renderMessageBody?: (message: AgentWorkspaceMessage) => React.ReactNode;
+  /** Replaces the Share popover body while keeping the header Share trigger anchored `align="end"`. */
+  renderShare?: (ctx: AgentWorkspaceShareRenderContext) => React.ReactNode;
   reviewComments?: readonly ArtifactReviewComment[];
   /** One-click prompts shown above the composer; each sends a turn. */
   starterPrompts?: readonly AgentWorkspaceStarterPrompt[];
@@ -1703,6 +1725,7 @@ export function AgentArtifactWorkspace({
                       </PopoverTrigger>
                       <PopoverContent
                         align="end"
+                        collisionPadding={12}
                         className="w-auto border-0 bg-transparent p-0 shadow-none ring-0"
                       >
                         <ArtifactDesignInspector
@@ -1721,107 +1744,139 @@ export function AgentArtifactWorkspace({
                         />
                       </PopoverContent>
                     </Popover>
-                    <Popover onOpenChange={setShareOpen} open={shareOpen}>
-                      <PopoverTrigger asChild>
-                        <Button
-                          aria-label="Share"
-                          className={HEADER_BUTTON}
-                          data-slot="artifact-share-trigger"
-                          size="sm"
-                          type="button"
-                          variant="ghost"
-                        >
-                          <Share2Icon className="size-3.5" />
-                          <span className="hidden xl:inline">Share</span>
-                        </Button>
-                      </PopoverTrigger>
-                      <PopoverContent
-                        align="end"
-                        className="flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3"
-                        data-slot="artifact-share-popover"
+                  </>
+                ) : null}
+                {layout === 'split' ? (
+                  <Popover onOpenChange={setShareOpen} open={shareOpen}>
+                    <PopoverTrigger asChild>
+                      <Button
+                        aria-label="Share"
+                        className={HEADER_BUTTON}
+                        data-slot="artifact-share-trigger"
+                        size="sm"
+                        type="button"
+                        variant="ghost"
                       >
-                        <div className="space-y-0.5">
-                          <p className="text-sm font-medium">
-                            Share a read-only snapshot
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {persist?.onShareCreate
-                              ? 'Creates a read-only link. Pending suggestions and review comments stay private.'
-                              : 'Pending suggestions, locks and review comments stay private.'}
-                          </p>
-                        </div>
-                        {shareOpen ? (
-                          <AgentArtifactWorkspaceStatic
-                            artifact={{
-                              ...active,
-                              document: projectArtifactShareSnapshot(liveDoc),
-                              version:
-                                liveCheckpoint?.version ?? active.version,
-                            }}
-                            className={cn(
-                              'max-h-56 overflow-y-auto text-xs',
-                              getArtifactDesignClasses(designRecord),
-                              'm-0 sm:m-0'
-                            )}
-                          />
-                        ) : null}
-                        <div className="flex items-center gap-2">
-                          <Button
-                            className="h-8 flex-1 gap-1.5 text-xs"
-                            data-slot="artifact-share-copy"
-                            disabled={shareBusy}
-                            onClick={() => void copyShareLink()}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                          >
-                            {copied ? (
-                              <CheckIcon className="size-3.5" />
-                            ) : (
-                              <CopyIcon className="size-3.5" />
-                            )}
-                            {copied
-                              ? 'Copied'
-                              : persist?.onShareCreate
-                                ? 'Create & copy link'
-                                : 'Copy link'}
-                          </Button>
-                          <Button
-                            className="h-8 flex-1 gap-1.5 text-xs"
-                            data-slot="artifact-remix-trigger"
-                            disabled={shareBusy}
-                            onClick={() => void remix()}
-                            size="sm"
-                            type="button"
-                          >
-                            <GitForkIcon className="size-3.5" />
-                            Remix
-                          </Button>
-                        </div>
-                        {activeShare && persist?.onShareRevoke ? (
-                          <div
-                            className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs"
-                            data-slot="artifact-share-active"
-                          >
-                            <span className="truncate font-mono text-xs text-muted-foreground">
-                              {activeShare.shareId}
-                            </span>
+                        <Share2Icon className="size-3.5" />
+                        <span className="hidden xl:inline">Share</span>
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      collisionPadding={12}
+                      className={
+                        renderShare
+                          ? 'w-[min(26rem,calc(100vw-1.5rem))] gap-0 overflow-hidden p-0'
+                          : 'flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-3 p-3'
+                      }
+                      data-slot="artifact-share-popover"
+                    >
+                      {renderShare ? (
+                        shareOpen ? (
+                          renderShare({
+                            active,
+                            activeShare,
+                            copied,
+                            copyShareLink,
+                            liveDoc,
+                            managedPolicyCap: cap,
+                            open: shareOpen,
+                            remix,
+                            requestTier,
+                            revokeShare,
+                            setOpen: setShareOpen,
+                            shareBusy,
+                            snapshotDocument:
+                              projectArtifactShareSnapshot(liveDoc),
+                            tier,
+                            version: liveCheckpoint?.version ?? active.version,
+                          })
+                        ) : null
+                      ) : (
+                        <>
+                          <div className="space-y-0.5">
+                            <p className="text-sm font-medium">
+                              Share a read-only snapshot
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {persist?.onShareCreate
+                                ? 'Creates a read-only link. Pending suggestions and review comments stay private.'
+                                : 'Pending suggestions, locks and review comments stay private.'}
+                            </p>
+                          </div>
+                          {shareOpen ? (
+                            <AgentArtifactWorkspaceStatic
+                              artifact={{
+                                ...active,
+                                document: projectArtifactShareSnapshot(liveDoc),
+                                version:
+                                  liveCheckpoint?.version ?? active.version,
+                              }}
+                              className={cn(
+                                'max-h-56 overflow-y-auto text-xs',
+                                getArtifactDesignClasses(designRecord),
+                                'm-0 sm:m-0'
+                              )}
+                            />
+                          ) : null}
+                          <div className="flex items-center gap-2">
                             <Button
-                              className="h-6 gap-1 px-2 text-xs text-destructive"
+                              className="h-8 flex-1 gap-1.5 text-xs"
+                              data-slot="artifact-share-copy"
                               disabled={shareBusy}
-                              onClick={() => void revokeShare()}
+                              onClick={() => void copyShareLink()}
                               size="sm"
                               type="button"
-                              variant="ghost"
+                              variant="outline"
                             >
-                              <Trash2Icon className="size-3" />
-                              Revoke
+                              {copied ? (
+                                <CheckIcon className="size-3.5" />
+                              ) : (
+                                <CopyIcon className="size-3.5" />
+                              )}
+                              {copied
+                                ? 'Copied'
+                                : persist?.onShareCreate
+                                  ? 'Create & copy link'
+                                  : 'Copy link'}
+                            </Button>
+                            <Button
+                              className="h-8 flex-1 gap-1.5 text-xs"
+                              data-slot="artifact-remix-trigger"
+                              disabled={shareBusy}
+                              onClick={() => void remix()}
+                              size="sm"
+                              type="button"
+                            >
+                              <GitForkIcon className="size-3.5" />
+                              Remix
                             </Button>
                           </div>
-                        ) : null}
-                      </PopoverContent>
-                    </Popover>
-                  </>
+                          {activeShare && persist?.onShareRevoke ? (
+                            <div
+                              className="flex items-center justify-between gap-2 rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs"
+                              data-slot="artifact-share-active"
+                            >
+                              <span className="truncate font-mono text-xs text-muted-foreground">
+                                {activeShare.shareId}
+                              </span>
+                              <Button
+                                className="h-6 gap-1 px-2 text-xs text-destructive"
+                                disabled={shareBusy}
+                                onClick={() => void revokeShare()}
+                                size="sm"
+                                type="button"
+                                variant="ghost"
+                              >
+                                <Trash2Icon className="size-3" />
+                                Revoke
+                              </Button>
+                            </div>
+                          ) : null}
+                        </>
+                      )}
+                    </PopoverContent>
+                  </Popover>
                 ) : null}
                 {moreMenu}
               </div>
