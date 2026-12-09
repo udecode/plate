@@ -241,6 +241,8 @@ export const planAffected = (files, retargeted = [], versions = () => null) => {
 
 const LAND_SPEED_WARN_MS = 5000;
 const LAND_SPEED_FAIL_MS = 15_000;
+// Cached APFS CoW tsbuildinfo typecheck (~4-7s cold, ~36s on barrel edits); owner-approved on sync land.
+const OWNER_APPROVED_LAND_STEPS = new Set(['www']);
 
 const legacyHeavyLandSteps = (repoRoot = root) => {
   const file = join(repoRoot, 'tooling/scripts/land-speed-baseline.json');
@@ -249,7 +251,10 @@ const legacyHeavyLandSteps = (repoRoot = root) => {
     const data = JSON.parse(readFileSync(file, 'utf-8'));
     const list =
       data?.['land-speed/heavy-land-step']?.['tooling/scripts/check.mjs'];
-    return new Set(Array.isArray(list) ? list : []);
+    return new Set([
+      ...(Array.isArray(list) ? list : []),
+      ...OWNER_APPROVED_LAND_STEPS,
+    ]);
   } catch {
     return null;
   }
@@ -270,6 +275,7 @@ export const evaluateLandSpeedGuard = ({
     light ||
     status !== 0 ||
     !step?.land ||
+    OWNER_APPROVED_LAND_STEPS.has(step.name) ||
     legacyHeavy.has(step.name) ||
     isLoaded
   ) {
