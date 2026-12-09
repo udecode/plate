@@ -4,6 +4,8 @@ import path from 'node:path';
 import { u } from 'unist-builder';
 import { visit } from 'unist-util-visit';
 
+import { getAppPreviewMetadata } from '@/previews/manifest';
+import { readAppPreviewFiles } from '@/previews/source';
 import type { UnistNode, UnistTree } from '@/types/unist';
 
 import { highlightFiles } from './highlight-code';
@@ -49,7 +51,22 @@ export function rehypeComponent() {
                     },
                   ];
 
-                  const item = await getRegistryItem(name, true);
+                  const item =
+                    (await getRegistryItem(name, true)) ??
+                    (await (async () => {
+                      const preview = getAppPreviewMetadata(name);
+                      if (!preview) return null;
+                      const files = await readAppPreviewFiles(name);
+                      if (!files) return null;
+                      return {
+                        description: preview.description,
+                        files,
+                        meta: { registry: false },
+                        name: preview.name,
+                        title: preview.title,
+                        type: 'registry:example' as const,
+                      };
+                    })());
 
                   if (item?.files) {
                     const innerTree = createFileTreeForRegistryItemFiles(
@@ -169,7 +186,22 @@ export function rehypeComponent() {
                     },
                   ];
 
-                  const item = await getRegistryItem(name, true);
+                  const item =
+                    (await getRegistryItem(name, true)) ??
+                    (await (async () => {
+                      const preview = getAppPreviewMetadata(name);
+                      if (!preview) return null;
+                      const files = await readAppPreviewFiles(name);
+                      if (!files) return null;
+                      return {
+                        description: preview.description,
+                        files,
+                        meta: { registry: false },
+                        name: preview.name,
+                        title: preview.title,
+                        type: 'registry:example' as const,
+                      };
+                    })());
 
                   if (item?.files) {
                     const innerTree2 = createFileTreeForRegistryItemFiles(

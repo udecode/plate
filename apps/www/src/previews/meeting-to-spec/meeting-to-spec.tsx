@@ -49,17 +49,6 @@ import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { LinkKit } from '@/registry/components/editor/link';
 import { ListKit } from '@/registry/components/editor/list';
-import {
-  applyMeetingEnhance,
-  decideMeetingEnhance,
-  fetchMeetingExpansions,
-  type MeetingEnhanceResult,
-  readAnchorRange,
-  readGroundedAnchors,
-  readMeetingBullets,
-  readMeetingChange,
-  readMeetingLinks,
-} from '@/registry/components/editor/meeting-to-spec-engine';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import {
   BacklinksPanel,
@@ -71,6 +60,18 @@ import {
 } from '@/registry/components/editor/reference';
 import { SuggestionReviewBar } from '@/registry/components/editor/suggestion-review-bar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
+import {
+  applyMeetingEnhance,
+  decideMeetingEnhance,
+  fetchMeetingExpansions,
+  type MeetingEnhanceResult,
+  readAnchorRange,
+  readGroundedAnchors,
+  readMeetingBullets,
+  readMeetingChange,
+  readMeetingLinks,
+} from './meeting-to-spec-engine';
 import {
   MEETING_DOC_ID,
   MEETING_LENSES,
@@ -79,7 +80,7 @@ import {
   type MeetingAnchorId,
   type MeetingLensId,
   type MeetingVaultRef,
-} from '@/registry/examples/values/meeting-to-spec-value';
+} from './meeting-to-spec-value';
 
 /** Emerald inserts, rose strikethrough deletes and ringed wikilink pills for Enhance. */
 export const MeetingToSpecKit = [

@@ -20,15 +20,6 @@ import * as React from 'react';
 import { BasicBlocksKit } from '@/registry/components/editor/basic-blocks';
 import { BasicMarksKit } from '@/registry/components/editor/basic-marks';
 import {
-  BLACKOUT_MARKER_TOOL,
-  BlackoutClientView,
-  BlackoutExportPopover,
-  BlackoutMarkerController,
-  BlackoutPiiButton,
-  BlackoutRedactionKit,
-  useBlackoutSummary,
-} from '@/registry/components/editor/blackout-redaction';
-import {
   Editor,
   EditorContainer,
   EditorFrame,
@@ -42,6 +33,16 @@ import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+
+import {
+  BLACKOUT_MARKER_TOOL,
+  BlackoutClientView,
+  BlackoutExportPopover,
+  BlackoutMarkerController,
+  BlackoutPiiButton,
+  BlackoutRedactionKit,
+  useBlackoutSummary,
+} from './blackout-redaction';
 
 const SHEET_CLASS =
   'mx-auto max-w-2xl px-6 pt-14 pb-24 text-[16px] leading-[1.8] sm:px-12 [&_h2]:mb-1 [&_h2]:text-2xl [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2+p]:mb-7 [&_h2+p]:text-sm [&_h2+p]:text-muted-foreground [&_p]:mb-4';

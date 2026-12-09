@@ -32,6 +32,8 @@ import { useSyncApi, useSyncStatus } from 'platejs/sync/react';
 import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
+import { useUser } from '@/registry/components/editor/user-directory';
+
 import {
   buildMobileDiffCard,
   computeSwipeVelocityPxMs,
@@ -46,8 +48,7 @@ import {
   type SwipeAxisLock,
   type SwipeDirection,
   type SwipeSample,
-} from '@/registry/components/editor/mobile-diff-engine';
-import { useUser } from '@/registry/components/editor/user-directory';
+} from './mobile-diff-engine';
 
 const FLY_OFF_MS = 155;
 const MAX_VELOCITY_SAMPLES = 8;

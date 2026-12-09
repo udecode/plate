@@ -1,0 +1,14 @@
+---
+id: 2026-12-09-registry-logic-diet
+date: 2026-12-09
+status: draft
+kind: wiring
+summary: 'Move 7 demo previews out of the installable registry and split workspace-ai-drawer into modular sibling files'
+change: { 'type': 'source', 'date': '2026-12-09', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-09-workspace-ai-drawer-registry-logic-diet-7a1c3f90","kind":"wiring","migrationNotes":[]} -->
+
+- **`workspace-ai-drawer`**: Split the 7,891-line monolith into focused sibling modules (`workspace-ai-drawer-model.ts`, `workspace-ai-controls.tsx`, `workspace-ai-reply.tsx`, `workspace-ai-panels.tsx`, `workspace-ai-drawer-controller.tsx`, `workspace-ai-header.tsx`, `workspace-ai-tools-views.tsx`, `workspace-ai-composer.tsx`) while keeping all public exports on `workspace-ai-drawer.tsx`, and move 7 demo-only previews (`pengpt`, `ink-gestures`, `sketch-to-block`, `blackout-redaction`, `mobile-diff`, `meeting-to-spec`, `cursor-chat`) into app-hosted previews under `apps/www/src/previews/`.

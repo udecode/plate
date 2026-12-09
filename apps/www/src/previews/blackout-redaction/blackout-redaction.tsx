@@ -38,6 +38,10 @@ import {
 } from '@/components/ui/popover';
 import { BaseBasicBlocksKit } from '@/registry/components/editor/basic-blocks-static';
 import { BaseBasicMarksKit } from '@/registry/components/editor/basic-marks-static';
+import { EditorStatic } from '@/registry/components/editor/editor-static';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { ToolbarButton } from '@/registry/components/editor/toolbar';
+
 import {
   applyBlackoutTargets,
   BaseRedactionPlugin,
@@ -53,10 +57,7 @@ import {
   scanSensitiveSpansAsync,
   serializeClientPlainText,
   verifyClientZeroLeak,
-} from '@/registry/components/editor/blackout-redaction-engine';
-import { EditorStatic } from '@/registry/components/editor/editor-static';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
-import { ToolbarButton } from '@/registry/components/editor/toolbar';
+} from './blackout-redaction-engine';
 
 /** Chisel-tip black marker that turns a drag into a redaction. */
 export const BLACKOUT_MARKER_TOOL = {

@@ -623,22 +623,6 @@ export const examples: Registry['items'] = [
   },
   {
     description:
-      'Turn four cryptic call-note bullets into a tracked PRD with one Enhance click: bold phrases stay put, shorthand tails strike red, expansions land green with [[wikilinks]] and transcript citations, and the vault backlinks go from 0 to 3.',
-    files: [
-      {
-        path: 'examples/meeting-to-spec-demo.tsx',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-    },
-    name: 'meeting-to-spec-demo',
-    title: 'Meeting to Spec',
-    type: 'registry:example',
-  },
-  {
-    description:
       'A docked workspace AI drawer beside a Q4 launch doc: the active-page chip follows document switches, approval modes clamp to page grants, scheduled tasks preview tracked diffs, and Search or ask hands queries to the drawer.',
     files: [
       {
@@ -1019,76 +1003,6 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Ask a field journal page a question and watch the answer handwrite onto a ruled Plate Ink sheet, in your own hand once you clone it from two words.',
-      files: [
-        {
-          path: 'examples/pengpt-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/ink',
-            title: 'Ink',
-          },
-        ],
-      },
-      name: 'pengpt-demo',
-      title: 'Handwriting-back (PenGPT)',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Copyedit a launch post with a pen: scratch out words into tracked deletions, slice between sentences to split a paragraph, and circle a phrase for one-tap rewrites.',
-      files: [
-        {
-          path: 'examples/ink-gestures-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/ink',
-            title: 'Ink',
-          },
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestions',
-          },
-        ],
-      },
-      name: 'ink-gestures-demo',
-      title: 'Ink-to-action gestures',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Drag a black marker or run a 1-click PII and privileged-clause scan to review, accept, or dismiss proposed redactions as undoable transactions, then flip to the client view and export a verified zero-leak copy.',
-      files: [
-        {
-          path: 'examples/blackout-redaction-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/ink',
-            title: 'Ink',
-          },
-        ],
-      },
-      name: 'blackout-redaction-demo',
-      title: 'Blackout marker redaction',
-      type: 'registry:example',
-    },
-    {
-      description:
         'Live slide deck presenter over structured headings, two-column layouts, collapsible speaker notes, and isolated whiteboard frames.',
       files: [
         {
@@ -1134,28 +1048,6 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'approvals-demo',
       title: 'Formal approvals',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'Review multi-hunk tracked suggestions in portrait mobile view by swiping right to accept and left to reject with one thumb.',
-      files: [
-        {
-          path: 'examples/mobile-diff-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/suggestion',
-            title: 'Suggestions',
-          },
-        ],
-      },
-      name: 'mobile-diff-demo',
-      title: 'Swipe-to-accept mobile diff',
       type: 'registry:example',
     },
     {
@@ -1237,36 +1129,6 @@ export const demoExamples: Registry['items'] = (
     },
     {
       description:
-        'Drag a tier card or edit a number sticky on a Plate board to update a schema-validated Live Block calculator below in one frame, toggle inside the block to pulse its linked board node, or lasso new shapes to recompile.',
-      files: [
-        {
-          path: 'examples/sketch-to-block-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        containerClassName: 'h-dvh',
-        docs: [
-          {
-            route: '/docs/live-block',
-            title: 'Live Blocks',
-          },
-          {
-            route: '/docs/board',
-            title: 'Board',
-          },
-          {
-            route: '/docs/ink',
-            title: 'Ink',
-          },
-        ],
-      },
-      name: 'sketch-to-block-demo',
-      title: 'Sketch to block',
-      type: 'registry:example',
-    },
-    {
-      description:
         'Flip and edit all 61 chapters of Pride and Prejudice in one live paginated Plate document: drag page corners in 3D, fan through 700+ pages with the physical fore-edge scrubber, search the entire novel, and run tracked-diff rewrites that reflow downstream pages live.',
       files: [
         {
@@ -1289,27 +1151,6 @@ export const demoExamples: Registry['items'] = (
       },
       name: 'book-demo',
       title: 'Live book studio',
-      type: 'registry:example',
-    },
-    {
-      description:
-        'A launch-day war room where two teammates share one synced doc and sticky board: press / for a speech bubble on your live caret, or trigger a live reaction that bursts emoji from a teammate cursor.',
-      files: [
-        {
-          path: 'examples/cursor-chat-demo.tsx',
-          type: 'registry:example',
-        },
-      ],
-      meta: {
-        docs: [
-          {
-            route: '/docs/sync',
-            title: 'Sync',
-          },
-        ],
-      },
-      name: 'cursor-chat-demo',
-      title: 'Cursor chat & emote burst',
       type: 'registry:example',
     },
     {

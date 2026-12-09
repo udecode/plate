@@ -19,9 +19,15 @@
   "targets": [
     {
       "name": "ink-gestures-demo",
-      "files": ["apps/www/src/registry/examples/ink-gestures-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for ink-gestures-demo."
+        }
+      ]
     }
   ],
   "entries": [

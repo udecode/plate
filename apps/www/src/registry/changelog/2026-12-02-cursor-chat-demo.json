@@ -19,18 +19,27 @@
   "targets": [
     {
       "name": "cursor-chat",
-      "files": [
-        "apps/www/src/registry/components/editor/cursor-chat-engine.ts",
-        "apps/www/src/registry/components/editor/cursor-chat.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for cursor-chat."
+        }
+      ]
     },
     {
       "name": "cursor-chat-demo",
-      "files": ["apps/www/src/registry/examples/cursor-chat-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for cursor-chat-demo."
+        }
+      ]
     }
   ],
   "entries": [

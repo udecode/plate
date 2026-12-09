@@ -678,76 +678,6 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Client-side 6 MB Apache-2.0 PenGPT handwriting synthesis engine, Web Worker, and ruled notebook block that writes style-cloned pen replies directly onto platejs/ink.',
-    files: [
-      {
-        path: 'components/editor/pengpt-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/pengpt-worker.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/pengpt-sheet.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: { docs: [{ route: '/docs/ink' }], examples: ['pengpt-demo'] },
-    name: 'pengpt',
-    title: 'Handwriting-back (PenGPT)',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Zero-server ink-to-action gesture engine and inline edit popover that turns Plate Ink pen strokes into tracked deletions, paragraph splits, and circled span edits.',
-    files: [
-      {
-        path: 'components/editor/ink-gestures-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/ink-gestures.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/ink', title: 'Ink' },
-        { route: '/docs/suggestion', title: 'Suggestions' },
-      ],
-      examples: ['ink-gestures-demo'],
-      label: 'New',
-    },
-    name: 'ink-gestures',
-    registryDependencies: ['@plate/ink', '@plate/suggestion'],
-    title: 'Ink Gestures',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Black marker redaction with reviewable PII and privileged-clause scanning (SSN, email, phone, IBAN MOD-97, Luhn cards, legal privilege markers, and pluggable AI scanning), undoable accept/dismiss proposals, visibility filtering, and verified clean text or HTML export.',
-    files: [
-      {
-        path: 'components/editor/blackout-redaction-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/blackout-redaction.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/ink', title: 'Ink' }],
-      examples: ['blackout-redaction-demo'],
-      label: 'New',
-    },
-    name: 'blackout-redaction',
-    title: 'Blackout Redaction',
-    type: 'registry:component',
-  },
-  {
-    description:
       'CSP-safe Generative UI Live Blocks and Data-Bound Explainers rendered from sanitized json-render specs over copied shadcn components, with two-way Records bindings, Slider/Chart/Diagram/Formula primitives, Collaborative vs Personal CRDT state, SpecStream streaming, and zero-JS RSC static export.',
     files: [
       {
@@ -777,32 +707,6 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'Sketch-to-live-block: circle hand-drawn boxes on an embedded Plate board with an ink lasso, or press Make Real, to compile them into a schema-validated interactive Live Block right below the board.',
-    files: [
-      {
-        path: 'components/editor/sketch-to-block-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/sketch-to-block.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [
-        { route: '/docs/live-block', title: 'Live Blocks' },
-        { route: '/docs/board', title: 'Board' },
-        { route: '/docs/ink', title: 'Ink' },
-      ],
-      examples: ['sketch-to-block-demo'],
-      label: 'New',
-    },
-    name: 'sketch-to-block',
-    title: 'Sketch to Block',
-    type: 'registry:component',
-  },
-  {
-    description:
       'Live editable 700-page flippable book studio over one Plate PaginationPlugin document: verso/recto spread with 3D corner-drag page turns, physical page-stack scrubber across 61 chapters, full-book search, inline tracked-diff rewrites with live cross-book reflow, and continuous scroll toggle.',
     files: [
       {
@@ -824,29 +728,6 @@ export const editorComponents: Registry['items'] = [
   },
   {
     description:
-      'One-thumb mobile swipe review deck bound to pending Plate tracked suggestions with Safari scroll-lock discipline, flick velocity, and instant undo.',
-    files: [
-      {
-        path: 'components/editor/mobile-diff-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/mobile-diff.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/suggestion', title: 'Suggestions' }],
-      examples: ['mobile-diff-demo'],
-      label: 'New',
-    },
-    name: 'mobile-diff',
-    registryDependencies: ['@plate/suggestion'],
-    title: 'Mobile Diff Review',
-    type: 'registry:component',
-  },
-  {
-    description:
       'Zero-native-code typed JSON postMessage bridge and host controller for embedding a Plate WebView editor inside Expo, React Native, SwiftUI, Android, or Flutter.',
     files: [
       {
@@ -861,28 +742,6 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'mobile-webview-bridge',
     title: 'Mobile WebView Bridge',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Ephemeral / cursor chat speech bubbles and keyword-triggered emoji particle bursts synchronized over Plate native sync presence.',
-    files: [
-      {
-        path: 'components/editor/cursor-chat-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/cursor-chat.tsx',
-        type: 'registry:component',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/sync', title: 'Sync' }],
-      examples: ['cursor-chat-demo'],
-      label: 'New',
-    },
-    name: 'cursor-chat',
-    title: 'Cursor Chat',
     type: 'registry:component',
   },
   {
@@ -990,7 +849,7 @@ export const editorComponents: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/sync' }],
-      examples: ['collaboration-demo', 'cursor-chat-demo'],
+      examples: ['collaboration-demo'],
     },
     name: 'remote-cursor-overlay',
     title: 'Remote Cursor Overlay',
@@ -1097,32 +956,6 @@ export const editorComponents: Registry['items'] = [
     },
     name: 'local-sync-status',
     title: 'Local Sync Status Bar',
-    type: 'registry:component',
-  },
-  {
-    description:
-      'Granola-style meeting notes: one Enhance click expands bold shorthand bullets into a tracked spec with word-level insert and delete diffs, real [[wikilink]] references to vault notes, transcript timestamp citations and live backlinks, while every bold phrase the human wrote stays untouched.',
-    files: [
-      {
-        path: 'components/editor/meeting-to-spec-engine.ts',
-        type: 'registry:component',
-      },
-      {
-        path: 'components/editor/meeting-to-spec.tsx',
-        type: 'registry:component',
-      },
-      {
-        path: 'examples/values/meeting-to-spec-value.ts',
-        type: 'registry:example',
-      },
-    ],
-    meta: {
-      docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-      examples: ['meeting-to-spec-demo'],
-      label: 'New',
-    },
-    name: 'meeting-to-spec',
-    title: 'Meeting to Spec',
     type: 'registry:component',
   },
   {

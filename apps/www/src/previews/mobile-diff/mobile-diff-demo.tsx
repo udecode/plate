@@ -15,12 +15,13 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
-import { MobileDiffReview } from '@/registry/components/editor/mobile-diff';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import {
   UserDirectoryProvider,
   type UserProfile,
 } from '@/registry/components/editor/user-directory';
+
+import { MobileDiffReview } from './mobile-diff';
 
 const DEMO_USERS: Readonly<Record<string, UserProfile>> = {
   alex: { id: 'alex', name: 'Alex' },

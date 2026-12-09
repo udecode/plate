@@ -10,6 +10,8 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+
 import {
   applyCircleBold,
   applyCircleDelete,
@@ -25,8 +27,7 @@ import {
   type InkGestureWord,
   pickDominantInkBlock,
   suggestInlineEdits,
-} from '@/registry/components/editor/ink-gestures-engine';
-import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+} from './ink-gestures-engine';
 
 /** Notification emitted whenever a pen stroke fires an ink-to-action gesture. */
 export type InkGestureEvent = Readonly<{

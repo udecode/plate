@@ -1,6 +1,6 @@
 'use client';
 
-import { MeetingToSpecWorkspace } from '@/registry/components/editor/meeting-to-spec';
+import { MeetingToSpecWorkspace } from './meeting-to-spec';
 
 export default function MeetingToSpecDemo() {
   return <MeetingToSpecWorkspace />;

@@ -1,7 +1,7 @@
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 
-import { getAppPreview } from './index';
+import { getAppPreviewMetadata } from './manifest';
 
 function resolveWwwSrcRoot() {
   const direct = path.join(process.cwd(), 'src');
@@ -10,7 +10,7 @@ function resolveWwwSrcRoot() {
 }
 
 export async function readAppPreviewFiles(name: string) {
-  const preview = getAppPreview(name);
+  const preview = getAppPreviewMetadata(name);
   if (!preview) return null;
 
   const srcRoot = resolveWwwSrcRoot();

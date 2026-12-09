@@ -19,13 +19,15 @@
   "targets": [
     {
       "name": "pengpt",
-      "files": [
-        "apps/www/src/registry/components/editor/pengpt-engine.ts",
-        "apps/www/src/registry/components/editor/pengpt-sheet.tsx",
-        "apps/www/src/registry/components/editor/pengpt-worker.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for pengpt."
+        }
+      ]
     },
     {
       "name": "ink-dock",

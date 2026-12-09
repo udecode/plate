@@ -19,7 +19,7 @@ import {
   type MeetingSegment,
   type MeetingTurn,
   type MeetingVaultRef,
-} from '@/registry/examples/values/meeting-to-spec-value';
+} from './meeting-to-spec-value';
 
 /** Author and change id on every tracked Enhance suggestion. */
 export const MEETING_ENHANCE_ID = 'meeting-enhance';

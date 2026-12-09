@@ -28,10 +28,6 @@ import {
   UndoToolbarButton,
 } from '@/registry/components/editor/history-toolbar-button';
 import { InkKit } from '@/registry/components/editor/ink';
-import {
-  type InkGestureEvent,
-  InkGesturesController,
-} from '@/registry/components/editor/ink-gestures';
 import { ModeToolbarButton } from '@/registry/components/editor/mode-toolbar-button';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
@@ -41,6 +37,8 @@ import {
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
+import { type InkGestureEvent, InkGesturesController } from './ink-gestures';
 
 const EDITORIAL_PEN = {
   brush: { color: '#d55e00', opacity: 1, size: 2.5 },

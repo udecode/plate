@@ -11,14 +11,6 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import { BasicNodesKit } from '@/registry/components/editor/basic-nodes';
-import {
-  BoardCursorChatSurface,
-  CursorChatKit,
-} from '@/registry/components/editor/cursor-chat';
-import {
-  CURSOR_CHAT_SENT_TTL_MS,
-  encodeCursorChatMeta,
-} from '@/registry/components/editor/cursor-chat-engine';
 import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import { ListKit } from '@/registry/components/editor/list';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -27,6 +19,12 @@ import {
   resolveRemoteCursorStyle,
 } from '@/registry/components/editor/remote-cursor-overlay';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
+
+import { BoardCursorChatSurface, CursorChatKit } from './cursor-chat';
+import {
+  CURSOR_CHAT_SENT_TTL_MS,
+  encodeCursorChatMeta,
+} from './cursor-chat-engine';
 
 const ROOM = 'cursor-chat-demo';
 const TITLE = 'Launch Day · API v2.4';

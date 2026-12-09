@@ -19,19 +19,27 @@
   "targets": [
     {
       "name": "meeting-to-spec",
-      "files": [
-        "apps/www/src/registry/components/editor/meeting-to-spec-engine.ts",
-        "apps/www/src/registry/components/editor/meeting-to-spec.tsx",
-        "apps/www/src/registry/examples/values/meeting-to-spec-value.ts"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for meeting-to-spec."
+        }
+      ]
     },
     {
       "name": "meeting-to-spec-demo",
-      "files": ["apps/www/src/registry/examples/meeting-to-spec-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for meeting-to-spec-demo."
+        }
+      ]
     }
   ],
   "entries": [

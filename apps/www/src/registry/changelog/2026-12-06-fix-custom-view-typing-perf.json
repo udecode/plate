@@ -98,12 +98,15 @@
     },
     {
       "name": "sketch-to-block",
-      "files": [
-        "apps/www/src/registry/components/editor/sketch-to-block-engine.ts",
-        "apps/www/src/registry/components/editor/sketch-to-block.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for sketch-to-block."
+        }
+      ]
     },
     {
       "name": "agent-artifact-workspace",

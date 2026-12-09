@@ -19,18 +19,27 @@
   "targets": [
     {
       "name": "blackout-redaction",
-      "files": [
-        "apps/www/src/registry/components/editor/blackout-redaction-engine.ts",
-        "apps/www/src/registry/components/editor/blackout-redaction.tsx"
-      ],
-      "definitionFiles": ["apps/www/src/registry/registry-editor.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for blackout-redaction."
+        }
+      ]
     },
     {
       "name": "blackout-redaction-demo",
-      "files": ["apps/www/src/registry/examples/blackout-redaction-demo.tsx"],
-      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
-      "diagnostics": []
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for blackout-redaction-demo."
+        }
+      ]
     }
   ],
   "entries": [

@@ -19,6 +19,9 @@ import {
 } from 'platejs/sync/react';
 import * as React from 'react';
 
+import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cursor-overlay';
+import { useUser } from '@/registry/components/editor/user-directory';
+
 import {
   CURSOR_CHAT_MAX_CHARS,
   CURSOR_CHAT_SENT_TTL_MS,
@@ -33,9 +36,7 @@ import {
   QUICK_EMOTES,
   resolveEmoteParticles,
   stepEmoteParticles,
-} from '@/registry/components/editor/cursor-chat-engine';
-import { resolveRemoteCursorStyle } from '@/registry/components/editor/remote-cursor-overlay';
-import { useUser } from '@/registry/components/editor/user-directory';
+} from './cursor-chat-engine';
 
 type BurstRequest = Readonly<{
   emoji: string;

@@ -358,7 +358,7 @@ const PRIVATE_TEMPLATE_TYPECHECK_PREFIXES = [
   'packages/platejs/src/comment/',
 ];
 const PRIVATE_TEMPLATE_MIRRORED_REGISTRY =
-  /^apps\/www\/src\/registry\/(?:components\/editor\/(?:comment|diff|discussion|floating-discussion|mobile-diff|suggestion|voice-suggestions)|lib\/inline-suggestion)/u;
+  /^apps\/www\/src\/registry\/(?:components\/editor\/(?:comment|diff|discussion|floating-discussion|suggestion)|lib\/inline-suggestion)/u;
 export const privateTemplatesTypecheckAffected = (files) =>
   files.some(
     (file) =>

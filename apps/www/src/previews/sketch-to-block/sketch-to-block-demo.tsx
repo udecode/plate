@@ -17,16 +17,17 @@ import {
   EditorContainer,
   EditorFrame,
 } from '@/registry/components/editor/editor';
+
 import {
   SketchByokPopover,
   SketchLiveSyncBadge,
   SketchToBlockKit,
   SketchToBlockProvider,
-} from '@/registry/components/editor/sketch-to-block';
+} from './sketch-to-block';
 import {
   createSeededSketchBoardValue,
   type SketchBoardPresetId,
-} from '@/registry/components/editor/sketch-to-block-engine';
+} from './sketch-to-block-engine';
 
 const PRESETS: ReadonlyArray<
   Readonly<{ id: SketchBoardPresetId; label: string }>

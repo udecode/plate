@@ -60,6 +60,8 @@ import {
   sanitizeLiveBlockSpec,
 } from '@/registry/components/editor/live-block-engine';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
+import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
+
 import {
   classifyLassoSelection,
   compileSketchToSpec,
@@ -76,8 +78,7 @@ import {
   type SketchBounds,
   type SketchByokConfig,
   syncSketchBlockSpec,
-} from '@/registry/components/editor/sketch-to-block-engine';
-import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
+} from './sketch-to-block-engine';
 
 type SketchByokState = SketchByokConfig & Readonly<{ enabled: boolean }>;
 

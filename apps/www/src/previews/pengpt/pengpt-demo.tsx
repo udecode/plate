@@ -20,18 +20,19 @@ import { FixedToolbarPlugin } from '@/registry/components/editor/fixed-toolbar-b
 import { InkKit } from '@/registry/components/editor/ink';
 import { registerInkSendHandler } from '@/registry/components/editor/ink-dock';
 import { InkSwitchToolbarButton } from '@/registry/components/editor/ink-switch-toolbar-button';
-import type { PenStroke } from '@/registry/components/editor/pengpt-engine';
-import {
-  PEN_DEFAULT_REPLY_BRUSH,
-  PenSheetElement,
-  PenSheetPlugin,
-  usePenGpt,
-} from '@/registry/components/editor/pengpt-sheet';
 import { EditorKit } from '@/registry/components/editor/plugins';
 import {
   ToolbarButton,
   ToolbarGroup,
 } from '@/registry/components/editor/toolbar';
+
+import type { PenStroke } from './pengpt-engine';
+import {
+  PEN_DEFAULT_REPLY_BRUSH,
+  PenSheetElement,
+  PenSheetPlugin,
+  usePenGpt,
+} from './pengpt-sheet';
 
 const SAMPLE = 'hello world';
 const HANDS = ['Sam', 'Clara', 'Milo', 'Nora', 'Theo'];

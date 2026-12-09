@@ -22,6 +22,7 @@ import {
   parseRegistryItem,
 } from '@/lib/generated-props';
 import { cn } from '@/lib/utils';
+import { getAppPreview } from '@/previews';
 import { useMounted } from '@/registry/hooks/use-mounted';
 
 import { Icons } from './icons';
@@ -145,7 +146,8 @@ function ComponentPreviewInner({
 }) {
   const exampleConsole = useExampleConsole();
   const registryEntry: unknown = Index[name];
-  const Component = Index[name]?.component;
+  const appPreview = registryEntry ? undefined : getAppPreview(name);
+  const Component = Index[name]?.component ?? appPreview?.component;
 
   const Preview = Component ? (
     <Component {...props} id={props.id ?? name.replace('-demo', '')} />
@@ -162,7 +164,16 @@ function ComponentPreviewInner({
   let item =
     props.item ??
     parseGeneratedItem(props.__item__) ??
-    parseRegistryItem(registryEntry);
+    parseRegistryItem(registryEntry) ??
+    (appPreview
+      ? {
+          description: appPreview.description,
+          meta: { registry: false },
+          name: appPreview.name,
+          title: appPreview.title,
+          type: 'registry:example' as const,
+        }
+      : null);
 
   if (!item) {
     return (

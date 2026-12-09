@@ -473,7 +473,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Board',
     meta: {
       docs: [{ route: '/docs/board' }],
-      examples: ['board-demo', 'board-page-demo', 'sketch-to-block-demo'],
+      examples: ['board-demo', 'board-page-demo'],
     },
   },
   {
@@ -487,13 +487,7 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/ink' }],
-      examples: [
-        'ink-demo',
-        'pengpt-demo',
-        'ink-gestures-demo',
-        'blackout-redaction-demo',
-        'sketch-to-block-demo',
-      ],
+      examples: ['ink-demo'],
     },
     name: 'ink',
     registryDependencies: ['@plate/ink-switch-toolbar-button'],
@@ -1423,7 +1417,7 @@ export const registryFeatures: Registry['items'] = [
     title: 'Suggestions',
     meta: {
       docs: [{ route: '/docs/suggestion' }],
-      examples: ['discussion-demo', 'suggestion-demo', 'mobile-diff-demo'],
+      examples: ['discussion-demo', 'suggestion-demo'],
     },
   },
   {
@@ -2130,7 +2124,6 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-      examples: ['meeting-to-spec-demo'],
     },
     name: 'meeting-notes-workspace',
     title: 'Meeting Notes Workspace',
@@ -2147,7 +2140,6 @@ export const registryFeatures: Registry['items'] = [
     ],
     meta: {
       docs: [{ route: '/docs/suggestion', title: 'Suggestion' }],
-      examples: ['meeting-to-spec-demo'],
     },
     name: 'meeting-notes-workspace-static',
     title: 'Meeting Notes Workspace Static',
@@ -2157,6 +2149,38 @@ export const registryFeatures: Registry['items'] = [
     description:
       'Docked workspace AI drawer with a rich prompt editor (@ pages and blocks, / commands, $ skills, queued and steered follow-ups), streaming Markdown replies with numbered inline citations that jump to the cited block, Research, Slides, Spreadsheets and Visualize modes with deck preview and diagram insert, an MCP Connections manager, editor read and edit-proposal cards, a model picker, a + menu for files, web search and skills, Always ask / Review for me / Auto approval modes clamped by page grants, memory, skills and scheduled-task views, conversation branches, a Search-or-Ask modal, and Share-modal agent access settings.',
     files: [
+      {
+        path: 'components/editor/workspace-ai-drawer-model.ts',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-controls.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-reply.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-panels.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-drawer-controller.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-header.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-tools-views.tsx',
+        type: 'registry:component',
+      },
+      {
+        path: 'components/editor/workspace-ai-composer.tsx',
+        type: 'registry:component',
+      },
       {
         path: 'components/editor/workspace-ai-drawer.tsx',
         type: 'registry:component',
