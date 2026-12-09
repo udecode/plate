@@ -1,5 +1,6 @@
 import type { Nodes, Parent, Root, RootContent } from 'mdast';
 
+import { isGfmAlertText } from '../../../internal/plugin/markdownEscapes';
 import {
   decideUrl,
   isScriptCapableUrl,
@@ -91,7 +92,11 @@ export const cleanMarkdownDestinations = (
       (children, child) => {
         const previous = children.at(-1);
 
-        if (previous?.type === 'text' && child.type === 'text') {
+        if (
+          previous?.type === 'text' &&
+          child.type === 'text' &&
+          !isGfmAlertText(previous)
+        ) {
           children[children.length - 1] = {
             ...previous,
             value: previous.value + child.value,

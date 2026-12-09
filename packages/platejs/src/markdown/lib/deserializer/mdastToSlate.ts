@@ -9,16 +9,18 @@ export const mdastToSlate = (
   root: Root,
   options: DeserializeMdContext
 ): Descendant[] => {
-  root.children = root.children.map((child) => {
-    if (isSingleBrHtml(child)) {
-      return {
-        children: [{ type: 'text', value: '' }],
-        position: child.position,
-        type: 'paragraph',
-      };
-    }
-    return child;
-  });
+  if (options.textWire !== false) {
+    root.children = root.children.map((child) => {
+      if (isSingleBrHtml(child)) {
+        return {
+          children: [{ type: 'text', value: '' }],
+          position: child.position,
+          type: 'paragraph',
+        };
+      }
+      return child;
+    });
+  }
 
   options.onRootChildren?.(root.children);
   const marks = {};

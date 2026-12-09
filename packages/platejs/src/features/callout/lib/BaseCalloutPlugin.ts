@@ -30,7 +30,10 @@ import {
   resolveContainerWrapBlocks,
   resolveOuterContainers,
 } from '../../../internal/plugin/containerBlocks';
-import { hasEscapedTextInRange } from '../../../internal/plugin/markdownEscapes';
+import {
+  hasEscapedTextInRange,
+  markGfmAlertText,
+} from '../../../internal/plugin/markdownEscapes';
 import {
   getMarkdownParagraphType,
   groupMarkdownInlineRuns,
@@ -512,7 +515,9 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
               return {
                 children: [
                   {
-                    children: [{ type: 'html', value: marker }],
+                    children: [
+                      markGfmAlertText({ type: 'text', value: marker }),
+                    ],
                     type: 'paragraph',
                   },
                 ],
@@ -534,7 +539,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
               const mergedFirst: Paragraph = {
                 ...firstBlock,
                 children: [
-                  { type: 'html', value: `${marker}\n` },
+                  markGfmAlertText({ type: 'text', value: `${marker}\n` }),
                   ...firstBlock.children,
                 ],
               };
@@ -548,7 +553,7 @@ export const BaseCalloutPlugin = definePlugin(PLUGINS.callout, {
             return {
               children: [
                 {
-                  children: [{ type: 'html', value: marker }],
+                  children: [markGfmAlertText({ type: 'text', value: marker })],
                   type: 'paragraph',
                 },
                 ...blocks,

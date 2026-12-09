@@ -3,6 +3,17 @@ const escapedTextSpans = new WeakMap<
   Array<readonly [number, number]>
 >();
 
+const gfmAlertTextNodes = new WeakSet<object>();
+
+export const markGfmAlertText = <T extends object>(node: T): T => {
+  gfmAlertTextNodes.add(node);
+
+  return node;
+};
+
+export const isGfmAlertText = (node: object): boolean =>
+  gfmAlertTextNodes.has(node);
+
 export const recordEscapedTextSpan = (
   node: object,
   start: number,

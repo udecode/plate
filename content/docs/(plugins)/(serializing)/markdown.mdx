@@ -3,10 +3,11 @@ title: Markdown
 description: Parse Markdown documents, slices, and inline content, and serialize Plate documents to Markdown.
 ---
 
-Markdown conversion has two directions:
+Markdown conversion has three entry points:
 
 - Parse a complete Markdown file, a closed insertion slice, or inline content into Plate.
 - Serialize a schema-valid Plate document into Markdown.
+- Convert a Plate document directly to and from a standard `mdast` `Root` tree (`encodeMdast` and `decodeMdast`) for custom dialects and AST-native pipelines.
 
 Use `MarkdownPlugin` for editor-bound conversion. Use the standalone functions
 from `platejs/markdown` for detached browser, server, worker, and CLI work.
@@ -111,6 +112,98 @@ diagnosed result.
 only a drop, replacement, or unwrap that the format reports as a warning. A
 loss that keeps the content, such as a paragraph boundary folded into `<br/>`
 in a [table cell](#table-cells), warns under every policy.
+
+## AST conversion
+
+Use `encodeMdast` and `decodeMdast` to cross directly between a Plate document
+and a standard `mdast` `Root` (`MdRoot`) without generating or parsing Markdown
+text. This targets non-CommonMark formats such as Slack `mrkdwn`, Block Kit,
+Jira, Notion, and AST-native chat SDKs (`{ ast }`) without fighting CommonMark
+delimiters or double-parsing.
+
+### Detached conversion
+
+```ts
+import {
+  BaseBoldPlugin,
+  BaseHeadingPlugin,
+  BaseItalicPlugin,
+  BaseLinkPlugin,
+} from 'platejs';
+import { decodeMdast, encodeMdast, type MdRoot } from 'platejs/markdown';
+
+const plugins = [
+  BaseHeadingPlugin,
+  BaseBoldPlugin,
+  BaseItalicPlugin,
+  BaseLinkPlugin,
+] as const;
+
+const exported = encodeMdast(document, {
+  plugins,
+  projection: 'accepted',
+});
+
+if (exported.ok) {
+  const mrkdwn = compileToSlackMrkdwn(exported.ast);
+}
+
+const imported = decodeMdast(externalAst satisfies MdRoot, {
+  lossPolicy: 'allow',
+  plugins,
+});
+```
+
+### Installed editor
+
+```ts
+const exported = editor.api.markdown.encodeMdast({
+  projection: 'accepted',
+});
+
+if (exported.ok) {
+  const imported = editor.api.markdown.decodeMdast(exported.ast);
+  if (imported.ok) {
+    editor.update((tx) => tx.value.replace(imported.document));
+  }
+}
+```
+
+- **Peer-free at runtime:** `encodeMdast` and `decodeMdast` do not require
+  `unified`, `remark-parse`, or `remark-stringify` at runtime and never invoke
+  configured `remarkPlugins` or `remarkStringifyOptions`. Type checking the
+  shared `platejs/markdown` entrypoint with `skipLibCheck: false` still
+  references optional remark peer types.
+- **Carrier and mutability:** `encodeMdast` returns `{ ok: true, ast, diagnostics }`
+  with a frozen result object and a fresh, mutable `MdRoot` that can be passed
+  to `mdast` or `unified` transformers without cloning. `decodeMdast` returns
+  the same `MarkdownDocumentParseResult` shape as `parseMarkdown`.
+- **Clean semantic AST:** `encodeMdast` skips Markdown text-wire artifacts.
+  Empty paragraphs emit `{ type: 'paragraph', children: [] }`, hard breaks emit
+  `{ type: 'break' }`, math nodes keep raw TeX, literal `\u200B` stays plain
+  text, and GFM callout alerts emit plain `text` markers. Because plain `mdast`
+  carries no source escape side-table, a plain blockquote starting with a
+  literal GFM alert marker (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`,
+  or `[!CAUTION]`) decodes as a callout when `BaseCalloutPlugin` is installed.
+  Because standard `mdast` allows only phrasing inside `tableCell`, multi-block
+  and list table cells still use inline phrasing HTML.
+- **Front matter:** When `meta['markdown.frontmatter']` is valid YAML or TOML,
+  `encodeMdast` prepends a leading `yaml` or `toml` node as the first child of
+  `MdRoot`, and `decodeMdast` extracts that leading node back into
+  `meta['markdown.frontmatter']` using the same grammar rules.
+- **Untrusted AST validation:** `decodeMdast` validates and clones its input
+  iteratively without mutating the caller's tree. It strips caller `data` and
+  `position`, resolves reference links and images, applies the same URL safety
+  policy as `parseMarkdown`, and enforces `limits` (`maxNodes` including
+  projected padded table cells, attributes, and alignments, `maxDepth` up to
+  `512`, and `maxCharacters` across string values, node type names, and resolved
+  reference destinations). Non-`root`
+  inputs, non-plain objects, cycles, getter accessors, and malformed node shapes
+  throw `TypeError`.
+- **Use `serializeMarkdown` for CommonMark text:** Do not stringify
+  `encodeMdast().ast` directly with bare `remark-stringify` when producing
+  CommonMark or GFM text. `serializeMarkdown` applies CommonMark escapes, math
+  HTML protection, and front matter fence guards that raw AST encoding skips.
 
 ## Syntax
 
@@ -829,7 +922,7 @@ reportWarnings(result.diagnostics);
 | `markdown-unsafe-content` | Warning when `lossless`; lossy follows `lossPolicy` | A removed link or image destination. |
 | `markdown-tag-repair` | Warning (`impact: 'lossless'`) | An `unclosed`, `unmatched`, or `misplaced` registered tag. |
 | `markdown-property-omitted` | Warning (`impact: 'lossy'`) | A property or mark Markdown cannot carry on export, such as a paragraph's `textAlign`, or an invalid tag attribute value on import. |
-| `markdown-limit-exceeded` | Error | Source bytes, node count, or depth above `limits`. |
+| `markdown-limit-exceeded` | Error | Source bytes, character count, node count, or depth above `limits`. |
 | `markdown-inline-blocks` | Error | `parseInline` input that produced blocks. |
 | `markdown-schema-repair` | Warning; error when lossy under `'reject'` | A schema repair applied to the parsed document. |
 | `markdown-schema-invalid` | Error | Parsed content the schema rejects. |
@@ -839,10 +932,13 @@ reportWarnings(result.diagnostics);
 Authored projection diagnostics use the same result. Configuration failures and
 mapping contract violations throw.
 
-The defaults are 5 MiB of UTF-8 source, 100,000 mdast nodes, and depth 256.
+The defaults are 5 MiB of UTF-8 source (or 5,000,000 UTF-16 characters for
+`decodeMdast`), 100,000 mdast nodes, and depth 256.
 Each override in `limits` must be a positive safe integer; invalid values throw a `TypeError`.
 Markdown checks bytes before parsing and applies node/depth admission after the
-parser returns because mdast does not expose a bounded construction hook.
+parser returns because mdast does not expose a bounded construction hook. `decodeMdast`
+checks character, node (including padded table cells), and depth bounds during
+validation before decoding.
 
 ## API Reference
 
@@ -852,6 +948,8 @@ parser returns because mdast does not expose a bounded construction hook.
 | `parseMarkdownWithSpans(source, options)` | Complete `EditorDocumentValue` plus UTF-16 `blockSpans`, `frontmatterSpan`, and `rawLineEnding`. |
 | `serializeMarkdown(document, options)` | Markdown string in `data`. |
 | `serializeMarkdownPreservingSpans(input)` | Span-preserving Markdown `text`, updated `blockSpans`, `preservedSpanCount`, `rewrittenSpanCount`, and `fellBackToFresh`. |
+| `encodeMdast(document, options)` | Standard `mdast` `Root` (`MdRoot`) in `ast` without remark peers. |
+| `decodeMdast(ast, options)` | Complete `EditorDocumentValue` from a validated `MdRoot` without remark peers. |
 | `createMarkdownBridgeCodec(options)` | Frozen `WorkspaceDocumentCodec` for [`openWorkspaceFilesystemBridge`](/docs/workspace#markdown-vault-bridge). |
 | `editor.api.markdown.parse(source, options?)` | Complete document using the installed target. |
 | `editor.api.markdown.parseSlice(source, options?)` | Closed, rootless block `ContentSlice`. |
@@ -859,6 +957,8 @@ parser returns because mdast does not expose a bounded construction hook.
 | `editor.api.markdown.parsePlaceholders(source, options)` | Ordered `segments` of decoded nodes and immutable placeholder refs for a self-closing block `tag`. |
 | `editor.api.markdown.stream(options?)` | Stateful `MarkdownStream` (`append`, `set`, `finish`, `reset`) for incremental previews and strict final slices. |
 | `editor.api.markdown.serialize(options?)` | Current or supplied document using the installed target. |
+| `editor.api.markdown.encodeMdast(options?)` | Standard `mdast` `Root` (`MdRoot`) from the current or supplied document. |
+| `editor.api.markdown.decodeMdast(ast, options?)` | Complete document using the installed target from a validated `MdRoot`. |
 
 Import `MarkdownPlugin`, the standalone functions, and their result, diagnostic,
 and option types from `platejs/markdown`.
@@ -890,6 +990,17 @@ and option types from `platejs/markdown`.
 | `projection` | `'accepted'` or `'proposed'`. Required when the document has pending suggestions. |
 | `remarkStringifyOptions` | Options passed to `remark-stringify`. |
 | `spread` | Write loose lists. Defaults to `false`. |
+
+| AST encode option | Use |
+| --- | --- |
+| `document` | Editor method only: the document to encode, typed as the editor's value. Defaults to the current value. |
+| `lossPolicy` | `'reject'` (default) or `'allow'`. |
+| `projection` | `'accepted'` or `'proposed'`. Required when the document has pending suggestions. |
+
+| AST decode option | Use |
+| --- | --- |
+| `limits` | Override `maxCharacters`, `maxNodes`, or `maxDepth` (positive safe integers, with `maxDepth <= 512`; invalid values throw `TypeError`). |
+| `lossPolicy` | `'reject'` (default) or `'allow'`. |
 
 Standalone functions also require `plugins` and accept `schema`. Installed
 editor methods omit both because the plugin captures them from the editor.

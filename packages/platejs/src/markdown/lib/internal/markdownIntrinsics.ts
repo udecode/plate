@@ -151,9 +151,13 @@ export const markdownIntrinsicDecoders = {
   ) => {
     const paragraphType = getMarkdownParagraphType(options.registry);
     const children = convertChildrenDeserialize(
-      stripEmptyParagraphMarkers(
-        withoutTrailingBreakMarkup(withoutLoneBreakSeparators(node.children))
-      ),
+      options.textWire === false
+        ? node.children
+        : stripEmptyParagraphMarkers(
+            withoutTrailingBreakMarkup(
+              withoutLoneBreakSeparators(node.children)
+            )
+          ),
       marks,
       options
     );
@@ -339,10 +343,10 @@ export const encodeMarkdownParagraph = (
   node: Element,
   options: SerializeMdContext
 ): Paragraph => {
-  const empty = createEmptyParagraphPlaceholder(
-    node,
-    options.preserveEmptyParagraphs
-  );
+  const textWire = options.textWire !== false;
+  const empty = textWire
+    ? createEmptyParagraphPlaceholder(node, options.preserveEmptyParagraphs)
+    : undefined;
   const children = convertNodesSerialize(
     empty ? [empty.placeholder] : node.children,
     empty
@@ -358,7 +362,7 @@ export const encodeMarkdownParagraph = (
     { hardBreaks: true }
   );
 
-  encodeTrailingParagraphBreaks(children);
+  if (textWire) encodeTrailingParagraphBreaks(children);
 
   return { children: children as Paragraph['children'], type: 'paragraph' };
 };

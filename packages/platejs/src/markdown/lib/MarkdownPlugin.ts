@@ -32,9 +32,14 @@ import {
   withPlateFormatCompilation,
   withProjectedFormatEditor,
 } from '../../lib/editor/withPlite';
+import {
+  assertMdastRootShape,
+  resolveMdastDecodeLimits,
+} from './internal/markdownAst';
 import { groupMarkdownInlineRuns } from './internal/markdownDocument';
 import { markdownMappingsRegistryKey } from './internal/markdownMappings';
 import {
+  decodeMdastWithRuntime,
   parseMarkdownDocumentWithRuntime,
   parseMarkdownInlineWithRuntime,
   parseMarkdownPlaceholdersWithRuntime,
@@ -48,12 +53,18 @@ import {
   withMarkdownRuntime,
 } from './internal/markdownRuntime';
 import {
+  encodeMdastWithRuntime,
   serializeMarkdownSliceWithRuntime,
   serializeMarkdownWithRuntime,
 } from './internal/markdownSerialize';
 import { createMarkdownStream } from './internal/markdownStream';
 import type { MdRootContent } from './mdast';
 import type {
+  MarkdownAstDecodeOptions,
+  MarkdownAstDecodePolicy,
+  MarkdownAstEditorEncodeOptions,
+  MarkdownAstEncodeOptions,
+  MarkdownAstEncodeResult,
   MarkdownDocumentParseResult,
   MarkdownEditorSerializeOptions,
   MarkdownParseOptions,
@@ -66,6 +77,7 @@ import type {
   MarkdownStream,
   MarkdownStreamOptions,
   MarkdownSyncPluggable,
+  MdRoot,
 } from './types';
 
 export type MarkdownPluginState = {
@@ -78,6 +90,21 @@ export type MarkdownPluginState = {
 };
 
 export type MarkdownApi<V extends Value = Value> = Readonly<{
+  /**
+   * Decode a validated `mdast` root directly into an editor document through
+   * installed Plate Markdown mappings without invoking `remark-parse`.
+   */
+  decodeMdast: (
+    ast: MdRoot,
+    options?: MarkdownAstDecodePolicy
+  ) => MarkdownDocumentParseResult<V>;
+  /**
+   * Encode the editor document (or an explicit `document` override) directly
+   * into an `mdast` root without invoking `remark-stringify`.
+   */
+  encodeMdast: (
+    options?: MarkdownAstEditorEncodeOptions<V>
+  ) => MarkdownAstEncodeResult;
   parse: (
     source: string,
     options?: MarkdownParsePolicy
@@ -471,6 +498,35 @@ export const MarkdownPlugin = definePlugin(PLUGINS.markdown, {
   },
 }).extend(({ editor, store }) => ({
   api: ({ editor: context }): MarkdownApi => ({
+    decodeMdast: (ast, options) => {
+      assertOptionsObject('Markdown AST decode', options, true);
+      resolveLossPolicy(options?.lossPolicy);
+      resolveMdastDecodeLimits(options?.limits);
+      assertMdastRootShape(ast);
+
+      return withMarkdownRuntime(editor, store.get(), (runtime) =>
+        decodeMdastWithRuntime(runtime, ast, options)
+      );
+    },
+    encodeMdast: (options = {}) => {
+      assertOptionsObject('Markdown AST encode', options, true);
+      resolveLossPolicy(options.lossPolicy);
+      const projection = resolveFormatProjection(options.projection);
+
+      return withProjectedFormatEditor(
+        editor,
+        options.document ?? context.read.value(),
+        projection,
+        (view, state, projectedDocument, projectionDiagnostics) =>
+          encodeMdastWithRuntime(
+            createMarkdownRuntime(view, store.get(), state),
+            projectedDocument,
+            options,
+            projectionDiagnostics,
+            { skipAssertDocument: true }
+          )
+      );
+    },
     parse: (source, options) =>
       withMarkdownRuntime(editor, store.get(), (runtime) =>
         parseMarkdownDocumentWithRuntime(runtime, source, options)
@@ -570,6 +626,59 @@ export const serializeMarkdown = (
     ({ editor, readDocument }) =>
       readDocument(document, projection, (state, ownedDocument, diagnostics) =>
         serializeMarkdownWithRuntime(
+          createMarkdownRuntime(
+            editor,
+            editor.plugin(MarkdownPlugin).store.get(),
+            state
+          ),
+          ownedDocument,
+          policy,
+          diagnostics,
+          { skipAssertDocument: true }
+        )
+      )
+  );
+};
+
+/**
+ * Decode an `mdast` root directly into a Plate document without requiring
+ * `remark-parse` or `unified` at runtime.
+ */
+export const decodeMdast = (
+  ast: MdRoot,
+  options: MarkdownAstDecodeOptions
+): MarkdownDocumentParseResult => {
+  assertDetachedPlugins('Markdown AST decode', options);
+  const { plugins, schema, ...policy } = options;
+
+  resolveLossPolicy(policy.lossPolicy);
+  resolveMdastDecodeLimits(policy.limits);
+  assertMdastRootShape(ast);
+
+  return withDetachedMarkdownRuntime({ plugins, schema }, (runtime) =>
+    decodeMdastWithRuntime(runtime, ast, policy)
+  );
+};
+
+/**
+ * Encode a Plate document directly into an `mdast` root without requiring
+ * `remark-stringify` or `unified` at runtime.
+ */
+export const encodeMdast = (
+  document: EditorDocumentValue,
+  options: MarkdownAstEncodeOptions
+): MarkdownAstEncodeResult => {
+  assertDetachedPlugins('Markdown AST encode', options);
+  const { plugins, schema, ...policy } = options;
+
+  resolveLossPolicy(policy.lossPolicy);
+  const projection = resolveFormatProjection(policy.projection);
+
+  return withPlateFormatCompilation(
+    { plugins: [MarkdownPlugin, ...plugins], ...(schema ? { schema } : {}) },
+    ({ editor, readDocument }) =>
+      readDocument(document, projection, (state, ownedDocument, diagnostics) =>
+        encodeMdastWithRuntime(
           createMarkdownRuntime(
             editor,
             editor.plugin(MarkdownPlugin).store.get(),

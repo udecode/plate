@@ -5,6 +5,8 @@ export {
   serializeMarkdownPreservingSpans,
 } from './internal/markdownSpans';
 export {
+  decodeMdast,
+  encodeMdast,
   type MarkdownApi,
   MarkdownPlugin,
   type MarkdownPluginState,
@@ -12,6 +14,13 @@ export {
   serializeMarkdown,
 } from './MarkdownPlugin';
 export type {
+  MarkdownAstDecodeLimits,
+  MarkdownAstDecodeOptions,
+  MarkdownAstDecodePolicy,
+  MarkdownAstEditorEncodeOptions,
+  MarkdownAstEncodeOptions,
+  MarkdownAstEncodePolicy,
+  MarkdownAstEncodeResult,
   MarkdownBridgeCodecOptions,
   MarkdownDiagnostic,
   MarkdownDocumentParseResult,
@@ -39,5 +48,6 @@ export type {
   MarkdownSyncPlugin,
   MarkdownSyncTransformer,
   MarkdownWarningDiagnostic,
+  MdRoot,
   SerializeMarkdownPreservingSpansInput,
 } from './types';

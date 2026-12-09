@@ -152,7 +152,7 @@ export const withMarkdownRuntime = <T>(
 ): T =>
   editor.read((state) => run(createMarkdownRuntime(editor, options, state)));
 
-const createConversionContext = (
+export const createConversionContext = (
   runtime: MarkdownRuntime
 ): MarkdownConversionContext => ({
   isBlock: (node) => runtime.state.schema.isBlock(node),

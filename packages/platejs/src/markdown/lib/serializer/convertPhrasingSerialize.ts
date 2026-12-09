@@ -141,6 +141,22 @@ const hasNonEmptyText = (nodes: readonly Descendant[]): boolean =>
       : hasNonEmptyText(child.children)
   );
 
+const hasInlineCodeMark = (
+  leaf: Text,
+  options: SerializeMdContext
+): boolean => {
+  const plainMarkSet = new Set(options.plainMarks);
+
+  return Object.keys(leaf).some(
+    (key) =>
+      key !== 'text' &&
+      Boolean(leaf[key]) &&
+      !plainMarkSet.has(key) &&
+      !options.enclosedMarks?.get(leaf)?.has(key) &&
+      resolveLeafMark(leaf, key, options)?.kind === 'inlineCode'
+  );
+};
+
 const collectSplitCrLeaves = (
   nodes: readonly Descendant[],
   options: SerializeMdContext
@@ -153,7 +169,14 @@ const collectSplitCrLeaves = (
       if (TextApi.isText(child)) {
         if (!child.text) continue;
         if (previous?.text.endsWith('\r') && child.text.startsWith('\n')) {
-          split.add(previous);
+          const skipCodeBoundary =
+            options.textWire === false &&
+            (hasInlineCodeMark(previous, options) ||
+              hasInlineCodeMark(child, options));
+
+          if (!skipCodeBoundary) {
+            split.add(previous);
+          }
         }
         previous = child;
         continue;
@@ -287,7 +310,10 @@ export const convertPhrasingSerialize = (
       reportOmitted(node);
       const { code, marks } = marksOf(node);
       const text = splitCrLeaves.has(node) ? node.text.slice(0, -1) : node.text;
-      const lines = hardBreaks ? text.split(/\r?\n/) : [text];
+      const lines =
+        hardBreaks && !(code && phrasingOptions.textWire === false)
+          ? text.split(/\r?\n/)
+          : [text];
       const breakMarks = marks.filter(({ container }) =>
         SPANNING_KINDS.has(container.type)
       );
@@ -302,7 +328,9 @@ export const convertPhrasingSerialize = (
           items.push({
             content: code
               ? [{ type: 'inlineCode', value }]
-              : encodeLiteralText(value, { allowEmptyParagraphMarker }),
+              : phrasingOptions.textWire === false
+                ? [{ type: 'text', value }]
+                : encodeLiteralText(value, { allowEmptyParagraphMarker }),
             marks,
           });
         }

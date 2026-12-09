@@ -3,19 +3,187 @@ import type {
   FootnoteDefinition,
   FootnoteReference,
   Image,
-  ImageReference,
   Link,
-  LinkReference,
+  Parent,
   Root,
+  RootContent,
 } from 'mdast';
 import type { Plugin as UnifiedPlugin } from 'unified';
 
+import type { MarkdownDiagnostic } from '../types';
 import { walkMdast } from './walkMdast';
 
 const rootsWithDefinitions = new WeakSet<Root>();
 
 export const hasMarkdownDefinitions = (tree: Root): boolean =>
   rootsWithDefinitions.has(tree);
+
+// Matches `micromark-util-normalize-identifier` (CommonMark 4.7): collapse ASCII
+// whitespace only, trim leading/trailing ASCII space, then fold Unicode case.
+const normalizeReferenceIdentifier = (value: string): string =>
+  value
+    .replaceAll(/[\t\n\r ]+/g, ' ')
+    .replace(/^ | $/g, '')
+    .toLowerCase()
+    .toUpperCase();
+
+/**
+ * Resolve reference-style links and images against their definitions in linear
+ * time without requiring `unified`. When `unwrapUnresolved` is enabled (direct
+ * `decodeMdast`), an unresolved `linkReference` unwraps to its children and
+ * an unresolved `imageReference` falls back to its alt text while reporting a
+ * `markdown-unsupported-node` diagnostic.
+ */
+export const resolveMarkdownReferences = (
+  tree: Root,
+  options?: Readonly<{
+    initialCharacters?: number;
+    lossPolicy?: 'allow' | 'reject';
+    maxCharacters?: number;
+    normalize?: boolean;
+    report?: (diagnostic: MarkdownDiagnostic) => void;
+    unwrapUnresolved?: boolean;
+  }>
+): void => {
+  const keyOf = options?.normalize
+    ? normalizeReferenceIdentifier
+    : (value: string) => value;
+  const maxCharacters = options?.maxCharacters;
+  let totalCharacters = options?.initialCharacters ?? 0;
+  let characterLimitExceeded = false;
+
+  const chargeResolvedDefinition = (definition: Definition): boolean => {
+    if (maxCharacters === undefined) return true;
+    totalCharacters += definition.url.length + (definition.title?.length ?? 0);
+    if (totalCharacters > maxCharacters) {
+      if (!characterLimitExceeded) {
+        characterLimitExceeded = true;
+        options?.report?.({
+          actual: totalCharacters,
+          code: 'markdown-limit-exceeded',
+          limit: 'maxCharacters',
+          maximum: maxCharacters,
+          message: `Markdown AST exceeds ${maxCharacters} characters.`,
+          severity: 'error',
+        });
+      }
+
+      return false;
+    }
+
+    return true;
+  };
+
+  const definitions = new Map<string, Definition>();
+  let hasFootnoteDefinition = false;
+
+  walkMdast(
+    tree,
+    (node): node is Definition | FootnoteDefinition =>
+      node.type === 'definition' || node.type === 'footnoteDefinition',
+    (node) => {
+      if (node.type === 'definition') {
+        const key = keyOf(node.identifier);
+
+        if (!definitions.has(key)) {
+          definitions.set(key, node);
+        }
+      } else {
+        hasFootnoteDefinition = true;
+      }
+    }
+  );
+  if (definitions.size > 0 || hasFootnoteDefinition) {
+    rootsWithDefinitions.add(tree);
+  }
+  if (definitions.size === 0 && !options?.unwrapUnresolved) return;
+
+  const rewrite = (parent: { children: Parent['children'] }): void => {
+    if (characterLimitExceeded) return;
+    const next: RootContent[] = [];
+
+    for (const child of parent.children) {
+      if (characterLimitExceeded) return;
+      if (child.type === 'definition') continue;
+      if (child.type === 'linkReference') {
+        rewrite(child);
+        if (characterLimitExceeded) return;
+        const definition = definitions.get(keyOf(child.identifier));
+
+        if (definition) {
+          if (!chargeResolvedDefinition(definition)) return;
+          const resolved: Link = {
+            children: child.children,
+            position: child.position,
+            title: definition.title,
+            type: 'link',
+            url: definition.url,
+          };
+
+          next.push(resolved);
+          continue;
+        }
+        if (options?.unwrapUnresolved) {
+          options.report?.({
+            action: 'unwrapped',
+            code: 'markdown-unsupported-node',
+            impact: 'lossy',
+            message: `Markdown link reference "${child.identifier}" has no matching definition and was unwrapped.`,
+            nodeType: 'linkReference',
+            owner: 'markdown',
+            phase: 'parse',
+            severity: options.lossPolicy === 'allow' ? 'warning' : 'error',
+          });
+          for (const grandchild of child.children) {
+            next.push(grandchild);
+          }
+          continue;
+        }
+        next.push(child);
+        continue;
+      }
+      if (child.type === 'imageReference') {
+        const definition = definitions.get(keyOf(child.identifier));
+
+        if (definition) {
+          if (!chargeResolvedDefinition(definition)) return;
+          const resolved: Image = {
+            alt: child.alt,
+            position: child.position,
+            title: definition.title,
+            type: 'image',
+            url: definition.url,
+          };
+
+          next.push(resolved);
+          continue;
+        }
+        if (options?.unwrapUnresolved) {
+          options.report?.({
+            action: child.alt ? 'replaced' : 'dropped',
+            code: 'markdown-unsupported-node',
+            impact: 'lossy',
+            message: `Markdown image reference "${child.identifier}" has no matching definition.`,
+            nodeType: 'imageReference',
+            owner: 'markdown',
+            phase: 'parse',
+            severity: options.lossPolicy === 'allow' ? 'warning' : 'error',
+          });
+          if (child.alt) next.push({ type: 'text', value: child.alt });
+          continue;
+        }
+        next.push(child);
+        continue;
+      }
+      if ('children' in child) rewrite(child);
+      next.push(child);
+    }
+
+    parent.children = next;
+  };
+
+  rewrite(tree);
+};
 
 /**
  * Resolve reference-style links and images against their definitions within
@@ -25,70 +193,10 @@ export const hasMarkdownDefinitions = (tree: Root): boolean =>
  */
 export const remarkResolveMarkdownReferences: UnifiedPlugin<[], Root> =
   () => (tree) => {
-    const definitions = new Map<string, Definition>();
-    let hasFootnoteDefinition = false;
-
-    walkMdast(
-      tree,
-      (node): node is Definition | FootnoteDefinition =>
-        node.type === 'definition' || node.type === 'footnoteDefinition',
-      (node) => {
-        if (node.type === 'definition') {
-          if (!definitions.has(node.identifier)) {
-            definitions.set(node.identifier, node);
-          }
-        } else {
-          hasFootnoteDefinition = true;
-        }
-      }
-    );
-    if (definitions.size > 0 || hasFootnoteDefinition) {
-      rootsWithDefinitions.add(tree);
-    }
-    if (definitions.size === 0) return;
-
-    walkMdast(
-      tree,
-      (node): node is Definition | ImageReference | LinkReference =>
-        node.type === 'definition' ||
-        node.type === 'linkReference' ||
-        node.type === 'imageReference',
-      (node, index, parent) => {
-        if (!parent || index === undefined) return undefined;
-        if (node.type === 'definition') {
-          parent.children.splice(index, 1);
-
-          return index;
-        }
-        const reference = node;
-        const definition = definitions.get(reference.identifier);
-
-        if (!definition) return undefined;
-        const resolved: Image | Link =
-          reference.type === 'linkReference'
-            ? {
-                children: reference.children,
-                position: reference.position,
-                title: definition.title,
-                type: 'link',
-                url: definition.url,
-              }
-            : {
-                alt: reference.alt,
-                position: reference.position,
-                title: definition.title,
-                type: 'image',
-                url: definition.url,
-              };
-
-        parent.children[index] = resolved;
-        return undefined;
-      }
-    );
+    resolveMarkdownReferences(tree);
   };
 
-// CommonMark matches labels case-insensitively with collapsed whitespace.
-const normalizeLabel = (label: string) =>
+const normalizeFootnoteLabel = (label: string) =>
   label.replaceAll(/\s+/g, ' ').trim().toLowerCase();
 
 /**
@@ -119,11 +227,11 @@ export const allocateMarkdownFootnoteLabels = (
     if (labels.has(node.identifier)) continue;
     let label = node.identifier;
 
-    for (let suffix = 2; taken.has(normalizeLabel(label)); suffix++) {
+    for (let suffix = 2; taken.has(normalizeFootnoteLabel(label)); suffix++) {
       label = `${node.identifier}-${suffix}`;
     }
     labels.set(node.identifier, label);
-    taken.add(normalizeLabel(label));
+    taken.add(normalizeFootnoteLabel(label));
   }
 
   const defined = new Set(

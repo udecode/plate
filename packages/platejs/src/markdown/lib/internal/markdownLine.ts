@@ -1,6 +1,7 @@
 import type { Html, List, ListItem, Paragraph, PhrasingContent } from 'mdast';
 
 import type { Descendant } from '../../../core';
+import { isGfmAlertText } from '../../../internal/plugin/markdownEscapes';
 import type { MarkdownEncodeContext } from '../../../lib/plugin/MarkdownNodeMapping';
 import { convertNodesDeserialize } from '../deserializer/convertNodesDeserialize';
 import type { MdRootContent } from '../mdast';
@@ -20,6 +21,7 @@ import { getMarkdownDecoders, runMarkdownDecoders } from './markdownMappings';
 
 type LineWriter = Readonly<{
   report: MarkdownEncodeContext['report'];
+  textWire: boolean;
 }>;
 
 type LineSegment = Readonly<{
@@ -176,10 +178,25 @@ const lowerPhrasing = (
 
     switch (child.type) {
       case 'break': {
-        return [html('<br/>')];
+        return [line.textWire ? html('<br/>') : child];
       }
       case 'text':
       case 'inlineCode': {
+        if (!line.textWire) {
+          const { value } = child;
+
+          if (!value) return [];
+          if (child.type === 'inlineCode' || !/\r?\n/.test(value)) {
+            return [{ ...child, value }];
+          }
+
+          return value
+            .split(/\r?\n/)
+            .flatMap((part, index): PhrasingContent[] => [
+              ...(index > 0 ? [{ type: 'break' as const }] : []),
+              ...(part ? [{ ...child, value: part }] : []),
+            ]);
+        }
         const value = endsBeforeBreak
           ? child.value.replace(/\r$/, '')
           : child.value;
@@ -211,6 +228,7 @@ const lowerPhrasing = (
           ]);
       }
       case 'inlineMath': {
+        if (!line.textWire) return [child];
         let { value } = child;
 
         if (LINE_ENDING.test(value)) {
@@ -239,6 +257,7 @@ const lowerPhrasing = (
         return [{ ...child, value: escaped }];
       }
       case 'html': {
+        if (!line.textWire) return [child];
         // A cell is one line, so its break needs neither the line ending nor
         // the comment a paragraph writes after `<br />`.
         if (
@@ -307,9 +326,33 @@ const lowerList = (list: List, line: LineWriter): PhrasingContent[] => [
 const joinLineSegments = (
   segments: readonly LineSegment[],
   line: LineWriter
-): PhrasingContent[] =>
-  segments.flatMap((segment, index) => {
-    const previous = segments[index - 1];
+): PhrasingContent[] => {
+  const effectiveSegments =
+    !line.textWire && segments.length > 1
+      ? segments.filter((segment, index) => {
+          if (segment.kind !== 'text' || segment.phrasing.length > 0) {
+            return true;
+          }
+          const prev = segments[index - 1];
+          const next = segments[index + 1];
+          const bordersNonText =
+            (prev !== undefined && prev.kind !== 'text') ||
+            (next !== undefined && next.kind !== 'text');
+
+          if (!bordersNonText) return true;
+          line.report({
+            action: 'dropped',
+            message:
+              'Markdown AST table cell cannot represent an empty paragraph beside a block or list; the empty paragraph was omitted.',
+            nodeType: 'paragraph',
+          });
+
+          return false;
+        })
+      : segments;
+
+  return effectiveSegments.flatMap((segment, index) => {
+    const previous = effectiveSegments[index - 1];
 
     if (!previous || previous.kind === 'list' || segment.kind === 'list') {
       return segment.phrasing;
@@ -327,6 +370,7 @@ const joinLineSegments = (
 
     return [html('<br/>'), ...segment.phrasing];
   });
+};
 
 const lowerItem = (
   item: ListItem,
@@ -386,7 +430,9 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
       const [only] = block.children;
       const phrasing = lowerPhrasing(block.children, line);
 
-      if (phrasing.length === 0) return [];
+      if (phrasing.length === 0) {
+        return line.textWire ? [] : [{ kind: 'text', phrasing: [] }];
+      }
 
       return [
         {
@@ -414,7 +460,9 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
         if (
           index === 0 &&
           child.type === 'paragraph' &&
-          child.children[0]?.type === 'html' &&
+          (child.children[0]?.type === 'html' ||
+            (child.children[0]?.type === 'text' &&
+              isGfmAlertText(child.children[0]))) &&
           /^\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\n?$/.test(
             child.children[0].value
           )
@@ -478,7 +526,8 @@ const lowerBlock = (block: MdRootContent, line: LineWriter): LineSegment[] => {
  */
 export const encodeMarkdownLine = (
   blocks: readonly MdRootContent[],
-  report: MarkdownEncodeContext['report']
+  report: MarkdownEncodeContext['report'],
+  textWire = true
 ): PhrasingContent[] => {
   const reported = new Set<string>();
   const line: LineWriter = {
@@ -489,6 +538,7 @@ export const encodeMarkdownLine = (
       }
       report(diagnostic);
     },
+    textWire,
   };
   return joinLineSegments(
     blocks.flatMap((block) => lowerBlock(block, line)),
@@ -828,7 +878,9 @@ export const decodeMarkdownLine = (
 
     const decoded = withoutSeparatorBreaks(
       convertNodesDeserialize(
-        stripEmptyParagraphMarkers(segment),
+        options.textWire === false
+          ? [...segment]
+          : stripEmptyParagraphMarkers(segment),
         marks,
         options
       ),

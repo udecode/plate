@@ -33,6 +33,7 @@ import { createValidatedContentSlice } from '../../../internal/utils/trustedCont
 import { mdastToSlate } from '../deserializer/mdastToSlate';
 import type {
   DeserializeMdContext,
+  MarkdownAstDecodePolicy,
   MarkdownDiagnostic,
   MarkdownDocumentParseResult,
   MarkdownFrontmatter,
@@ -41,7 +42,13 @@ import type {
   MarkdownPlaceholderParseResult,
   MarkdownPlaceholderSegment,
   MarkdownSliceParseResult,
+  MdRoot,
 } from '../types';
+import {
+  cloneValidatedMdast,
+  extractLeadingFrontmatterFromMdast,
+  resolveMdastDecodeLimits,
+} from './markdownAst';
 import {
   checkMarkdownTreeLimits,
   createMarkdownSourceLocation,
@@ -61,8 +68,12 @@ import {
   getMarkdownParagraphLanding,
 } from './markdownIntrinsics';
 import type { CompiledMarkdownMappings } from './markdownMappings';
-import { hasMarkdownDefinitions } from './markdownReferences';
 import {
+  hasMarkdownDefinitions,
+  resolveMarkdownReferences,
+} from './markdownReferences';
+import {
+  createConversionContext,
   getMarkdownParser,
   getMergedOptionsDeserialize,
   type MarkdownRuntime,
@@ -605,6 +616,118 @@ const deliverMarkdownDocument = (
   }
 
   return document;
+};
+
+export const decodeMdastWithRuntime = (
+  runtime: MarkdownRuntime,
+  ast: MdRoot,
+  options: MarkdownAstDecodePolicy = {}
+): MarkdownDocumentParseResult => {
+  assertOptionsObject('Markdown AST decode', options, true);
+  const lossPolicy = resolveLossPolicy(options.lossPolicy);
+  const limits = resolveMdastDecodeLimits(options.limits);
+  const diagnostics = new MarkdownDiagnostics();
+
+  if (
+    landsMarkdownParagraph(runtime.registry) &&
+    runtime.state.schema.element(UNLANDED_MARKDOWN_PARAGRAPH_TYPE)
+  ) {
+    reportUnlandedParagraph(
+      diagnostics,
+      `The schema declares "${UNLANDED_MARKDOWN_PARAGRAPH_TYPE}", which Markdown reserves for its own paragraph.`
+    );
+
+    return failedMarkdownParse(diagnostics);
+  }
+
+  const cloned = cloneValidatedMdast(ast, limits, diagnostics.report);
+
+  if (!cloned || diagnostics.failure()) {
+    return failedMarkdownParse(diagnostics);
+  }
+
+  const frontmatter = extractLeadingFrontmatterFromMdast(
+    cloned.root,
+    lossPolicy,
+    diagnostics.report
+  );
+
+  if (diagnostics.failure()) {
+    return failedMarkdownParse(diagnostics);
+  }
+
+  resolveMarkdownReferences(cloned.root, {
+    initialCharacters: cloned.characters,
+    lossPolicy,
+    maxCharacters: limits.maxCharacters,
+    normalize: true,
+    report: diagnostics.report,
+    unwrapUnresolved: true,
+  });
+
+  if (diagnostics.failure()) {
+    return failedMarkdownParse(diagnostics);
+  }
+
+  const mergedOptions: DeserializeMdContext = {
+    ...createConversionContext(runtime),
+    limits: {
+      maxBytes: limits.maxCharacters,
+      maxDepth: limits.maxDepth,
+      maxNodes: limits.maxNodes,
+    },
+    lossPolicy,
+    mappings: runtime.formats,
+    remarkPlugins: [],
+    report: diagnostics.report,
+    sourceLocation: () => undefined,
+    state: runtime.state,
+    textWire: false,
+  };
+
+  cleanMarkdownDestinations(cloned.root, {
+    lossPolicy,
+    phase: 'parse',
+    report: mergedOptions.report,
+  });
+
+  if (diagnostics.failure()) {
+    return failedMarkdownParse(diagnostics);
+  }
+
+  let parsed: Descendant[];
+
+  try {
+    parsed = mdastToSlate(cloned.root, {
+      ...mergedOptions,
+      flowHtmlBlocks: findMarkdownFlowHtmlBlocks(cloned.root),
+    });
+  } catch (error) {
+    if (error instanceof ReportedMarkdownFailureError) {
+      return failedMarkdownParse(diagnostics);
+    }
+    throw error;
+  }
+
+  const document = !diagnostics.failure()
+    ? deliverMarkdownDocument(
+        runtime,
+        { lossPolicy },
+        frontmatter,
+        parsed,
+        diagnostics
+      )
+    : null;
+
+  if (!document || diagnostics.failure()) {
+    return failedMarkdownParse(diagnostics);
+  }
+
+  return Object.freeze({
+    diagnostics: diagnostics.warnings(),
+    document,
+    ok: true,
+  });
 };
 
 export const parseMarkdownDocumentWithRuntime = (

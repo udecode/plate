@@ -1,4 +1,4 @@
-import type { Html, Root as MdRoot } from 'mdast';
+import type { Html } from 'mdast';
 import type { Options as RemarkStringifyOptions } from 'remark-stringify';
 import type { Pluggable, Processor, Transformer } from 'unified';
 import type { Node as UnistNode } from 'unist';
@@ -30,14 +30,25 @@ import type {
   MdEmphasis,
   MdInlineCode,
   MdMdxJsxTextElement,
+  MdRoot,
   MdRootContent,
   MdStrong,
   MdText,
 } from './mdast';
 import 'mdast-util-mdx';
 
+/** Standard `mdast` document root returned by `encodeMdast` and accepted by `decodeMdast`. */
+export type { MdRoot } from './mdast';
+
 export type MarkdownParseLimits = Readonly<{
   maxBytes: number;
+  maxDepth: number;
+  maxNodes: number;
+}>;
+
+/** Resource limits enforced when decoding an `mdast` root via `decodeMdast`. */
+export type MarkdownAstDecodeLimits = Readonly<{
+  maxCharacters: number;
   maxDepth: number;
   maxNodes: number;
 }>;
@@ -98,7 +109,7 @@ export type MarkdownDiagnostic =
       Readonly<{
         actual: number;
         code: 'markdown-limit-exceeded';
-        limit: keyof MarkdownParseLimits;
+        limit: keyof MarkdownAstDecodeLimits | keyof MarkdownParseLimits;
         maximum: number;
         message: string;
         severity: 'error';
@@ -317,6 +328,18 @@ export type MarkdownSerializeResult =
       ok: false;
     }>;
 
+/** Result returned by `encodeMdast` and `editor.api.markdown.encodeMdast`. */
+export type MarkdownAstEncodeResult =
+  | Readonly<{
+      ast: MdRoot;
+      diagnostics: readonly MarkdownWarningDiagnostic[];
+      ok: true;
+    }>
+  | Readonly<{
+      diagnostics: readonly [MarkdownErrorDiagnostic, ...MarkdownDiagnostic[]];
+      ok: false;
+    }>;
+
 /**
  * A unified transformer admitted to Plate's synchronous Markdown pipeline.
  *
@@ -342,6 +365,41 @@ export type MarkdownParsePolicy = Readonly<{
   limits?: Partial<MarkdownParseLimits>;
   lossPolicy?: 'allow' | 'reject';
 }>;
+
+/** Options controlling `decodeMdast` on an installed editor. */
+export type MarkdownAstDecodePolicy = Readonly<{
+  limits?: Partial<MarkdownAstDecodeLimits>;
+  lossPolicy?: 'allow' | 'reject';
+}>;
+
+/** Standalone options for `decodeMdast`. */
+export type MarkdownAstDecodeOptions = MarkdownAstDecodePolicy &
+  Readonly<{
+    plugins: readonly RuntimePluginReference[];
+    schema?: EditorApplicationSchema;
+  }>;
+
+/** Options controlling `encodeMdast` on an installed editor or standalone call. */
+export type MarkdownAstEncodePolicy = Readonly<{
+  lossPolicy?: 'allow' | 'reject';
+  /**
+   * Version of an authored document to encode. `accepted` drops pending changes
+   * and `proposed` applies them as plain content. Required when the document
+   * has pending authored changes.
+   */
+  projection?: 'accepted' | 'proposed';
+}>;
+
+/** Standalone options for `encodeMdast`. */
+export type MarkdownAstEncodeOptions = MarkdownAstEncodePolicy &
+  Readonly<{
+    plugins: readonly RuntimePluginReference[];
+    schema?: EditorApplicationSchema;
+  }>;
+
+/** Installed editor options for `editor.api.markdown.encodeMdast`. */
+export type MarkdownAstEditorEncodeOptions<V extends Value = Value> =
+  MarkdownAstEncodePolicy & Readonly<{ document?: EditorDocumentValue<V> }>;
 
 export type MarkdownSerializePolicy = Readonly<{
   lossPolicy?: 'allow' | 'reject';
@@ -466,6 +524,8 @@ export type DeserializeMdContext = Readonly<
     state: EditorCoreStateView;
     /** Suppresses end-of-source `markdown-tag-repair` warnings during streaming previews. */
     suppressEndTagRepair?: boolean;
+    /** False when decoding an `mdast` tree directly via `decodeMdast` instead of CommonMark text. */
+    textWire?: boolean;
   };
 
 /** Attempt-local scope isolating speculative encoder caches and list audits. */
@@ -494,6 +554,8 @@ export type SerializeMdContext = Readonly<
     remarkPlugins: Pluggable[];
     splitCrLeaves?: WeakSet<Text>;
     state: EditorCoreStateView;
+    /** False when encoding an `mdast` tree directly via `encodeMdast` instead of CommonMark text. */
+    textWire?: boolean;
   };
 
 export type MdMark =

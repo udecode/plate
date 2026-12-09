@@ -850,7 +850,11 @@ const createEncodeContext = (
       return encoded;
     },
     encodeLine: (children) =>
-      encodeMarkdownLine(convertNodesSerialize(children, options), report),
+      encodeMarkdownLine(
+        convertNodesSerialize(children, options),
+        report,
+        options.textWire !== false
+      ),
     encodePhrasing: (children) => {
       const fallbackNode =
         ElementApi.isElement(node) &&
@@ -1868,7 +1872,7 @@ export const runMarkdownDecoders = (
         // CommonMark reads a code span's line endings as spaces, but
         // mdast-util-from-markdown keeps them in `value`.
         text:
-          node.type === 'inlineCode'
+          node.type === 'inlineCode' && options.textWire !== false
             ? value.replaceAll(/\r\n?|\n/g, ' ')
             : value,
       },

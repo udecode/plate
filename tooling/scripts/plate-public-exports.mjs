@@ -347,9 +347,18 @@ export function collectPackagePublicExports({
       : specifier.split('/')[0];
     const subpath =
       specifier === pkgName ? '.' : `./${specifier.slice(pkgName.length + 1)}`;
+    const typesPkgName = pkgName.startsWith('@')
+      ? `@types/${pkgName.slice(1).replace('/', '__')}`
+      : `@types/${pkgName}`;
     const roots = [
-      ...(pkgPrefix ? [`${pkgPrefix}/node_modules/${pkgName}`] : []),
+      ...(pkgPrefix
+        ? [
+            `${pkgPrefix}/node_modules/${pkgName}`,
+            `${pkgPrefix}/node_modules/${typesPkgName}`,
+          ]
+        : []),
       `node_modules/${pkgName}`,
+      `node_modules/${typesPkgName}`,
     ];
 
     for (const modDir of roots) {
