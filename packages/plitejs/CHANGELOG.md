@@ -1,5 +1,55 @@
 # plite
 
+## 54.0.0-beta.38
+
+### Minor Changes
+
+- [`c95c708`](https://github.com/udecode/plate/commit/c95c7081a173747ecd5404487508b2bfb7973ee9) by [@zbeyens](https://github.com/zbeyens) – Replace `editor.branch(options?)` with standalone `createBranch(editor, options?)` (exported from `plitejs` and `platejs` roots) and lazily host authored settlement transforms, cutting bare `createEditor()` browser bundles by ~209 KB minified (~53 KB gzipped). Also harden lens transaction read wrappers to fail closed on unlisted methods.
+
+### Patch Changes
+
+- [`cc588bf`](https://github.com/udecode/plate/commit/cc588bfe60eab77e239b23ec458fca9cf6689993) by [@zbeyens](https://github.com/zbeyens) – Key the diagnostics action plugin bridge by runtime owner so `applyDiagnosticAction` and `applyDiagnosticActions` work on view wrappers and React editors.
+
+- [`e7d4856`](https://github.com/udecode/plate/commit/e7d48560b6982660600cb1d5ecf14543ab9bba7a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Fix `useLayoutIntrospector` and `usePageOfBlock` resetting to `null` after incremental single-block edits in `PaginationSurface`, and skip the sparse incremental fast path while flow pagination or line-break listeners are active.
+  - Report accurate `endPageIndex` and `endDisplayPageNumber` in `LayoutIntrospector.getPageOfBlock` for multi-page non-flow blocks.
+
+- [`9edcc07`](https://github.com/udecode/plate/commit/9edcc07fb613035583b71d32f46ce214f429668a) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Add `{ status: 'skipped' }` support to `EditorEffectHistoryReplayResult` so diverged session history effects drop cleanly and continue undo/redo instead of blocking the history stack
+
+- [`fe390d5`](https://github.com/udecode/plate/commit/fe390d590c1452356559c488b6f6a8c7bfd6b692) by [@zbeyens](https://github.com/zbeyens) – Add `plitejs/telemetry` zero-allocation `TypedArray` ring-buffer `TelemetrySink` with lazy OpenTelemetry export, byte-weighted tiered S3-FIFO `MemoryPressureGovernor` across reactive index, workspace, blob, pagination, skeleton, and search caches, and `existenceNonInterferenceOracle` / `workBudgetOracle` assertions in `plitejs/testing/sim`
+
+- [`2773cf9`](https://github.com/udecode/plate/commit/2773cf9dfdadfeaa0e37b22356a9886c42b4f9f7) by [@zbeyens](https://github.com/zbeyens) – Add checkpoint bookmarks, arbitrary snapshot comparison descriptors, persisted live snapshots, and persisted branch lineage to `plitejs/workspace`
+
+- [`c170789`](https://github.com/udecode/plate/commit/c170789b90d7ad1063bef352c42a8dae3b34a5f1) by [@zbeyens](https://github.com/zbeyens) –
+
+  - Confine lazy transaction iterators (`tx.nodes.entries`, `tx.nodes.levels`, `tx.points.positions`) inside lens projections during `view.update()`.
+  - Keep strict JSON boundary validation and immutable snapshot freezing consistent between development and `NODE_ENV=production`, reject borrowed-constructor prototype spoofing without `Function.prototype.toString`, and memoize shared-reference DAG validation in `isEditorJsonValue`.
+  - Fix tree-shaken bundles failing on `createSensitivityLens` and detached `editor.branch({ at }).diff()`, guard `process.env.NODE_ENV` reads in neutral ESM builds, and eliminate V8 call-stack overflows on wide `MeasuredSequence` splices and top-level change ranges.
+
+- [`fa667bb`](https://github.com/udecode/plate/commit/fa667bbc8287ad9e0e28b353a404348748d5250c) by [@zbeyens](https://github.com/zbeyens) – Fix out-of-bounds selection errors during rapid typing in virtualized editors when caret repair runs before a deferred native text insert commits
+
+- [`c0fc935`](https://github.com/udecode/plate/commit/c0fc935677bae981cd38e2b73156a23903e743b9) by [@zbeyens](https://github.com/zbeyens) – Sync shifted block-text diagnostic offsets and quote anchors into `DiagnosticStore` when edits precede a finding in the same block.
+
+- [`498f31b`](https://github.com/udecode/plate/commit/498f31bd0596b6f2c7b28ca659d641c8130cd447) by [@felixfeng33](https://github.com/felixfeng33) – Respect explicit `contentEditable={false}` on `EditableDOMRoot` without toggling logical `readOnly`, skip focus repair on non-editable roots without `tabindex`, and pass `{ preventScroll: true }` to internal editable focus calls so overlays can freeze DOM editability without viewport jumps.
+
+- [`3aeb1d1`](https://github.com/udecode/plate/commit/3aeb1d11766aff8bbc9e8b8a16d0a897b828104f) by [@zbeyens](https://github.com/zbeyens) – Add generalized foreign-surface bridge (`registerForeignSurface`, `createSyncEpoch`, Shadow DOM `closestShadowAware`/`getActiveElement`/`shadowRootsAbove`/`readComposedSelectionRange`/`readShadowAwareSelectionPoints`/`registerClosedShadowRoot` in `plitejs/dom`), `useForeignSurface` and `<EditorRoot nested>` routing in `plitejs/react`, and headless `ForeignSearchSource`/`createNestedEditorSearchSource` on `SearchController` in `plitejs/search`.
+
+- [`db24586`](https://github.com/udecode/plate/commit/db2458668f81e90a6887db43e9389014de506090) by [@zbeyens](https://github.com/zbeyens) – Tree-shake the reactive index runtime out of `createEditor()` bundles when no indexes are defined, and split layout and causal helpers out of `core/`.
+
+- [`8c8beac`](https://github.com/udecode/plate/commit/8c8beac1db4fc78775d24d1f8e817d559595cc80) by [@zbeyens](https://github.com/zbeyens) – Upgrade `EditorLens` with document-scoped `prepare`, context-aware `roots.allow(root, ctx)`, and recursive `elements.where` pruning; add `proposal` metadata and returned `changeId` to `EditorBranch.merge()` with same-lens authored targets; speed up `editor.branch()` forks via shared immutable document stores.
+
+- [`9c3088b`](https://github.com/udecode/plate/commit/9c3088bbb502efa216f90afbeb12ae95763bbb12) by [@zbeyens](https://github.com/zbeyens) – Harden sync E2EE, mesh auth, compliance erasure, and storage backend parity
+
+  - Fail closed on unauthenticated `syncMeshPeer` handshakes and untrusted inbound mesh/federation legal-hold or erasure records unless `trustRoots` or explicit opt-out flags (`allowUnauthenticated`, `allowUntrustedCompliance`, `allowUntrustedErasure`) are configured.
+  - Block plaintext `LocalOplog.exportEntry()` and mesh `oplog-entry` transfer when E2EE is enabled, validate `ErasureCertificate` target document/room IDs on `LocalOplog.applyErasureCertificate()`, and wire `createLocalOplog({ erasureTrustRoots })`.
+  - Allow Cloudflare `appendOnlySqliteStorage` to delete 7-segment `blind-relay` DEK slot keys for cryptographic erasure while keeping epochs, envelopes, and WORM compliance records append-only.
+  - Commit erasure certificates atomically and idempotently in `SyncStorage.reset()`, unify outbox-limit pre-checks and hold evaluation across memory, Cloudflare DO, and PostgreSQL storage, fix atomic `revokedMaskedOpKeys` rollback in `LocalOplog`, and unify monotonic leader-epoch flooring across SharedWorker and tab coordinators.
+
+- [`f11b40c`](https://github.com/udecode/plate/commit/f11b40ce4f4f47766d4e03a31ad8f4ff09daf267) by [@zbeyens](https://github.com/zbeyens) – Fix workspace query clearance and lattice caching, worker lattice cloning, diagnostics lens enforcement and concurrency queuing, cold-doc search lens projection, offline cohort commit atomicity, filesystem bridge WAL crash recovery, post-commit listener isolation, and multiplexed server socket backpressure.
+
 ## 54.0.0-beta.37
 
 ### Patch Changes
