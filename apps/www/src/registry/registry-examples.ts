@@ -926,7 +926,7 @@ export const demoExamples: Registry['items'] = (
   [
     {
       description:
-        'A whiteboard with a note, a shape, an arrow, a frame and a pen line, and a second board to paste into.',
+        'A checkout launch whiteboard with notes, shapes, arrows, a frame and pen strokes, opening with the pen armed and a Sketch callout trigger.',
       files: [
         {
           path: 'examples/board-demo.tsx',

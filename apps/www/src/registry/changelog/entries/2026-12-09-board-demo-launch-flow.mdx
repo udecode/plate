@@ -1,0 +1,18 @@
+---
+id: 2026-12-09-board-demo-launch-flow
+date: 2026-12-09
+status: draft
+kind: behavior
+summary: 'Open the Board demo on a checkout launch whiteboard with pen marks and a Sketch callout trigger'
+change: { 'type': 'source', 'date': '2026-12-09', 'commits': [] }
+release: { 'status': 'unresolved' }
+diagnostics: []
+---
+
+<!-- entry: {"id":"2026-12-09-board-open-demo-lived-launch-a46f7931","kind":"behavior","migrationNotes":[]} -->
+
+- **`board-demo`**: Open on a checkout launch whiteboard with highlighter, pen and fine-tip strokes, arm the pen on wide boards and fit the view on narrow ones, and add a Sketch callout trigger. The second paste board is gone.
+
+<!-- entry: {"id":"2026-12-09-board-extra-toolbar-narrow-divider-5c1e2b7d","kind":"behavior","migrationNotes":[]} -->
+
+- **`board`**: `BoardElement` takes an `extraToolbar` that renders inside the board's toolbar layer, and the toolbar hides its group divider on boards narrower than 32rem.

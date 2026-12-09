@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-board-demo-launch-flow",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-board-demo-launch-flow.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Open the Board demo on a checkout launch whiteboard with pen marks and a Sketch callout trigger",
+  "targets": [
+    {
+      "name": "board-demo",
+      "files": [
+        "apps/www/src/registry/examples/board-demo.tsx",
+        "apps/www/src/registry/examples/values/board-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "board",
+      "files": [
+        "apps/www/src/registry/components/editor/board-static.tsx",
+        "apps/www/src/registry/components/editor/board-styles.tsx",
+        "apps/www/src/registry/components/editor/board.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-board-open-demo-lived-launch-a46f7931",
+      "kind": "behavior",
+      "summary": "Open on a checkout launch whiteboard with highlighter, pen and fine-tip strokes, arm the pen on wide boards and fit the view on narrow ones, and add a Sketch callout trigger. The second paste board is gone.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board-demo"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-board-demo-launch-flow",
+          "section": null
+        }
+      }
+    },
+    {
+      "id": "2026-12-09-board-extra-toolbar-narrow-divider-5c1e2b7d",
+      "kind": "behavior",
+      "summary": "`BoardElement` takes an `extraToolbar` that renders inside the board's toolbar layer, and the toolbar hides its group divider on boards narrower than 32rem.",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["board"],
+      "source": {
+        "line": 18,
+        "row": 2,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-board-demo-launch-flow",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

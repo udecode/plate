@@ -564,7 +564,7 @@ function BoardZoomLevel() {
 
 function BoardToolbarGroup({ children }: { children: React.ReactNode }) {
   return (
-    <ToolbarGroup className="max-w-full min-w-0 shrink [&>div:first-child]:max-w-full [&>div:first-child]:min-w-0 [&>div:first-child]:shrink">
+    <ToolbarGroup className="max-w-full min-w-0 shrink [&>div:first-child]:max-w-full [&>div:first-child]:min-w-0 [&>div:first-child]:shrink @max-[32rem]:[&>div:last-child]:hidden">
       <div className="flex max-w-full flex-wrap items-center justify-center gap-y-0.5">
         {children}
       </div>
@@ -1196,9 +1196,11 @@ const boardToolbar = (
 
 function StyledBoardSurface({
   className,
+  extraToolbar,
   ...props
 }: EditorElementProps<typeof BoardPlugin> & {
   className?: string;
+  extraToolbar?: React.ReactNode;
   height?: React.CSSProperties['height'];
 }) {
   return (
@@ -1209,12 +1211,29 @@ function StyledBoardSurface({
         className: cn(BOARD_SURFACE_CLASS, className),
       }}
       messages={boardMessages}
-      toolbar={boardToolbar}
+      toolbar={
+        extraToolbar ? (
+          <>
+            {boardToolbar}
+            {extraToolbar}
+          </>
+        ) : (
+          boardToolbar
+        )
+      }
     />
   );
 }
 
-export function BoardElement(props: EditorElementProps<typeof BoardPlugin>) {
+/**
+ * `extraToolbar` renders after the board's toolbar and style panel, where
+ * `useBoardView` and `useBoardActions` reach this board.
+ */
+export function BoardElement(
+  props: EditorElementProps<typeof BoardPlugin> & {
+    extraToolbar?: React.ReactNode;
+  }
+) {
   return <StyledBoardSurface {...props} className="my-4 rounded-lg border" />;
 }
 
