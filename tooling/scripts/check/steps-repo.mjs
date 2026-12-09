@@ -768,7 +768,7 @@ export const steps = [
   },
   {
     name: 'private-plate-verify',
-    cores: 3,
+    cores: 6,
     holds: ['packages/plitejs/dist', 'packages/platejs/dist'],
     private: true,
     run: 'pnpm turbo run build --filter=plitejs --filter=platejs && pnpm --dir plate-verify typecheck && pnpm --dir plate-verify build && pnpm --dir plate-verify test',
