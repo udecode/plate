@@ -81,12 +81,16 @@ export async function parseSpaceDocumentPreloads(
   if (assetSet.size === 0) return null;
 
   const chunks = [];
+  const missingAssets = [];
   let totalRawBytes = 0;
   let totalGzipBytes = 0;
 
   for (const assetRel of assetSet) {
     const full = path.join(clientDir, assetRel.replace(/^\//u, ''));
-    if (!existsSync(full)) continue;
+    if (!existsSync(full)) {
+      missingAssets.push(assetRel);
+      continue;
+    }
     const buf = readFileSync(full);
     const gzipBytes = gzipSync(buf, { level: 9 }).length;
     totalRawBytes += buf.length;
@@ -98,12 +102,25 @@ export async function parseSpaceDocumentPreloads(
     });
   }
 
+  if (missingAssets.length > 0) {
+    missingAssets.sort((a, b) => a.localeCompare(b));
+    return {
+      manifestFile,
+      missingAssets,
+      preloadCount: null,
+      preloadGzipKb: null,
+      preloadRawKb: null,
+      topChunks: [],
+    };
+  }
+
   if (chunks.length === 0) return null;
 
   chunks.sort((a, b) => b.gzipKb - a.gzipKb || a.asset.localeCompare(b.asset));
 
   return {
     manifestFile,
+    missingAssets: [],
     preloadCount: chunks.length,
     preloadGzipKb: round1(totalGzipBytes / 1024),
     preloadRawKb: round1(totalRawBytes / 1024),
@@ -394,6 +411,12 @@ async function main() {
         for (const item of budget.missing ?? []) {
           console.error(
             `  MISSING ${item.key}: baseline ${item.baseline} (build packages/plitejs, packages/platejs, and private-apps/space first)`
+          );
+        }
+        const missingAssets = result.details.spaceDoc?.missingAssets ?? [];
+        if (missingAssets.length > 0) {
+          console.error(
+            `  INCOMPLETE SPACE BUILD: manifest references ${missingAssets.length} missing client asset(s): ${missingAssets.slice(0, 5).join(', ')}`
           );
         }
       }

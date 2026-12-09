@@ -706,6 +706,14 @@ export const steps = [
           file === 'tooling/scripts/ceo/consumer-bundle-metrics.json' ||
           file === 'packages/plitejs/package.json' ||
           file === 'packages/platejs/package.json' ||
+          file === 'packages/plitejs/tsdown.config.mts' ||
+          file === 'packages/platejs/tsdown.config.mts' ||
+          file === 'tooling/config/tsdown.config.ts' ||
+          file === 'tooling/config/direct-package.config.mts' ||
+          file.startsWith('private-apps/shared/edge-guard/') ||
+          file.startsWith('api/pro/registry/floating-discussion/') ||
+          file.startsWith('api/pro/registry/doc-share/') ||
+          file.startsWith('business/src/registry/security-kernel/') ||
           ((file.startsWith('packages/plitejs/src/') ||
             file.startsWith('packages/platejs/src/') ||
             file.startsWith('private-apps/space/')) &&
