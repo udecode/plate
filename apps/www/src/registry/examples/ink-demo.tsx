@@ -2,7 +2,6 @@
 
 import {
   MessageSquareTextIcon,
-  PlayIcon,
   RotateCcwIcon,
   SettingsIcon,
 } from 'lucide-react';
@@ -17,7 +16,6 @@ import {
 } from 'platejs/react';
 import * as React from 'react';
 
-import { Button } from '@/components/ui/button';
 import {
   AgentChat,
   type AgentChatInkRequest,
@@ -62,7 +60,6 @@ import {
   scheduleInkDemoSeed,
   subscribeInkDemo,
   USERS,
-  useInkDemoColumn,
 } from '@/registry/examples/values/ink-value';
 
 const subscribe = () => () => {};
@@ -102,7 +99,7 @@ function InkDemoSetup({
 
   return (
     <span className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border bg-background/90 px-3 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground shadow-xs backdrop-blur-sm max-sm:hidden">
-      Drag to mark up · Drag dotted edge to reflow · Esc to exit
+      Draw notes · Click Send in the dock for AI suggestions · Esc to exit
     </span>
   );
 }
@@ -156,14 +153,6 @@ function InkDemoEditor({
   const [interacted, setInteracted] = React.useState(false);
   const [chatOpen, setChatOpen] = React.useState(false);
   const [pending, setPending] = React.useState<AgentChatInkRequest[]>([]);
-  const {
-    columnWidth,
-    frameRef,
-    handleProps,
-    playReflow,
-    reflowing,
-    resizing,
-  } = useInkDemoColumn(() => setInteracted(true));
 
   const handleSend = React.useCallback(
     (request: Omit<AgentChatInkRequest, 'id'>) => {
@@ -204,16 +193,6 @@ function InkDemoEditor({
               />
             </ToolbarGroup>
             <div className="ms-auto flex shrink-0 items-center gap-1.5">
-              <Button
-                className="h-7 rounded-full px-2.5 text-xs max-[539px]:hidden sm:px-3"
-                data-slot="ink-demo-reflow"
-                disabled={reflowing}
-                onClick={playReflow}
-                size="sm"
-              >
-                <PlayIcon />
-                {reflowing ? 'Reflowing…' : 'Reflow'}
-              </Button>
               <ToolbarButton
                 aria-expanded={chatOpen}
                 aria-label={chatOpen ? 'Close agent chat' : 'Open agent chat'}
@@ -243,30 +222,15 @@ function InkDemoEditor({
               Boolean((e.target as Element).closest('[data-ink-layer]')) &&
               setInteracted(true)
             }
-            style={{ '--ink-col': `${columnWidth}px` } as React.CSSProperties}
           >
-            <EditorFrame className="min-h-0 min-w-0 flex-1" ref={frameRef}>
+            <EditorFrame className="min-h-0 min-w-0 flex-1">
               <EditorContainer className="bg-background">
                 <Editor
                   aria-label="Teatro Rossini dispatch draft"
-                  className="w-full px-6 pt-14 pb-28 text-[17px] leading-[1.8] min-[540px]:px-[max(4.5rem,calc(50%-var(--ink-col)/2))] [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
+                  className="mx-auto w-full max-w-2xl px-6 pt-14 pb-28 text-[17px] leading-[1.8] sm:px-14 [&_h2]:mt-0 [&_h2]:mb-1.5 [&_h2]:text-[1.65rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&>div:nth-child(2)]:mb-7 [&>div:nth-child(2)]:text-[13px] [&>div:nth-child(2)]:tracking-wide [&>div:nth-child(2)]:text-muted-foreground"
                   variant="none"
                 />
               </EditorContainer>
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] z-10 border-s border-dashed border-border/75 max-[539px]:hidden"
-              />
-              <div
-                {...handleProps}
-                className="group/handle absolute inset-y-0 right-[max(3.75rem,calc(50%-var(--ink-col)/2-12px))] z-20 flex w-6 translate-x-1/2 cursor-ew-resize touch-none items-center justify-center data-[state=resizing]:select-none max-[539px]:hidden"
-                data-ink-passthrough="true"
-                data-slot="ink-demo-resize-handle"
-                data-state={resizing ? 'resizing' : 'idle'}
-              >
-                <div className="h-full border-s border-dashed border-border/75 transition-colors group-hover/handle:border-foreground/45 group-data-[state=resizing]/handle:border-foreground/55" />
-                <span className="absolute top-1/2 h-9 w-1.5 -translate-y-1/2 rounded-full bg-border transition-colors group-hover/handle:bg-foreground/45 group-data-[state=resizing]/handle:bg-foreground/60" />
-              </div>
             </EditorFrame>
             <InkDemoSetup
               hidden={interacted}

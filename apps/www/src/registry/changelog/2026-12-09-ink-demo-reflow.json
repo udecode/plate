@@ -15,7 +15,7 @@
     "status": "unresolved"
   },
   "kind": "behavior",
-  "summary": "Pre-mark Ink demo with reflowable annotations and draggable column guides",
+  "summary": "Pre-mark Ink demo with AI-redline annotations and defer AgentChat sidebar reveal until ink capture completes",
   "targets": [
     {
       "name": "ink-demo",
@@ -31,7 +31,7 @@
     {
       "id": "2026-12-09-ink-pre-mark-demo-reflowable-7f8166ea",
       "kind": "behavior",
-      "summary": "Pre-mark Ink demo with reflowable annotations and draggable column guides",
+      "summary": "Pre-mark Ink demo with 1D underlines, highlighter, vertical margin span, and margin cue ready for 1-tap Send, and defer AgentChat sidebar reveal until ink capture completes",
       "details": [],
       "migrationNotes": [],
       "targets": ["ink-demo"],

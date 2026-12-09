@@ -4,82 +4,10 @@ import { CommentsPlugin } from 'platejs/comments/react';
 import type { InkAnchoredSample } from 'platejs/ink/react';
 import { InkPlugin } from 'platejs/ink/react';
 import type { Editor } from 'platejs/react';
-import * as React from 'react';
 
 import { aiUser } from '@/registry/components/editor/use-chat';
 
 export const VALUE_KEY = 'ink-demo-value';
-
-export const INK_DEMO_COLUMN = {
-  default: 560,
-  max: 720,
-  min: 300,
-} as const;
-
-export const clampInkDemoColumn = (width: number, frameWidth: number) => {
-  const maxWidth = Math.min(
-    INK_DEMO_COLUMN.max,
-    Math.max(INK_DEMO_COLUMN.min, Math.floor(frameWidth - 144))
-  );
-
-  return Math.round(Math.min(maxWidth, Math.max(INK_DEMO_COLUMN.min, width)));
-};
-
-const easeInOut = (t: number) =>
-  t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
-
-export const animateInkDemoReflow = ({
-  currentWidth,
-  frameWidth,
-  onDone,
-  onWidth,
-}: {
-  currentWidth: number;
-  frameWidth: number;
-  onDone: () => void;
-  onWidth: (width: number) => void;
-}) => {
-  const startW = clampInkDemoColumn(currentWidth, frameWidth);
-  const narrowW = INK_DEMO_COLUMN.min;
-  const wideW = clampInkDemoColumn(680, frameWidth);
-  const restW = clampInkDemoColumn(INK_DEMO_COLUMN.default, frameWidth);
-  const segments: ReadonlyArray<readonly [number, number, number]> = [
-    [startW, narrowW, 1050],
-    [narrowW, narrowW, 350],
-    [narrowW, wideW, 1100],
-    [wideW, wideW, 250],
-    [wideW, restW, 650],
-  ];
-  let index = 0;
-  let segStart = performance.now();
-  let rafId = 0;
-  let stopped = false;
-
-  const step = (now: number) => {
-    if (stopped) return;
-    const [from, to, duration] = segments[index];
-    const t = Math.min(1, (now - segStart) / duration);
-
-    onWidth(Math.round(from + (to - from) * easeInOut(t)));
-    if (t >= 1) {
-      index += 1;
-      if (index >= segments.length) {
-        onDone();
-
-        return;
-      }
-      segStart = now;
-    }
-    rafId = requestAnimationFrame(step);
-  };
-
-  rafId = requestAnimationFrame(step);
-
-  return () => {
-    stopped = true;
-    cancelAnimationFrame(rafId);
-  };
-};
 
 export const USERS = {
   alice: { id: 'alice', name: 'Alice' },
@@ -89,6 +17,12 @@ export const USERS = {
 export const EDITORIAL_PEN = {
   brush: { color: '#d55e00', opacity: 1, size: 2.5 },
   type: 'draw',
+} as const;
+
+const EDITORIAL_HIGHLIGHTER = {
+  color: '#f59e0b',
+  opacity: 0.35,
+  size: 14,
 } as const;
 
 export type SavedInkDemoState = {
@@ -205,18 +139,6 @@ export const subscribeInkDemo = (editor: Editor) => {
   return () => stops.forEach((stop) => stop());
 };
 
-export const stepInkDemoColumn = (
-  key: string,
-  width: number,
-  frame: HTMLElement | null
-) => {
-  const step = key === 'ArrowRight' ? 24 : key === 'ArrowLeft' ? -24 : 0;
-
-  return step
-    ? clampInkDemoColumn(width + step, frame?.clientWidth ?? 900)
-    : null;
-};
-
 export const resolveSavedInkDemo = (
   candidate: SavedInkDemoState,
   validate: (state: SavedInkDemoState) => { destroy: () => void }
@@ -238,130 +160,6 @@ export const resolveSavedInkDemo = (
   }
 };
 
-export const startInkDemoColumnDrag = ({
-  event,
-  frame,
-  initialWidth,
-  onEnd,
-  onWidth,
-}: {
-  event: {
-    clientX: number;
-    currentTarget: Element;
-    pointerId: number;
-    preventDefault: () => void;
-    stopPropagation: () => void;
-  };
-  frame: HTMLElement | null;
-  initialWidth: number;
-  onEnd: () => void;
-  onWidth: (width: number) => void;
-}) => {
-  event.preventDefault();
-  event.stopPropagation();
-
-  const frameWidth = frame?.clientWidth ?? 900;
-  const startX = event.clientX;
-  const startW = clampInkDemoColumn(initialWidth, frameWidth);
-  const target = event.currentTarget;
-
-  target.setPointerCapture(event.pointerId);
-
-  const onMove = (moveEvent: Event) => {
-    const pointer = moveEvent as PointerEvent;
-
-    onWidth(
-      clampInkDemoColumn(
-        startW + (pointer.clientX - startX) * 2,
-        frame?.clientWidth ?? frameWidth
-      )
-    );
-  };
-  const finish = () => {
-    onEnd();
-    target.removeEventListener('pointermove', onMove);
-    target.removeEventListener('pointerup', finish);
-    target.removeEventListener('pointercancel', finish);
-  };
-
-  target.addEventListener('pointermove', onMove);
-  target.addEventListener('pointerup', finish);
-  target.addEventListener('pointercancel', finish);
-};
-
-export const useInkDemoColumn = (onInteract: () => void) => {
-  const frameRef = React.useRef<HTMLDivElement>(null);
-  const stopAnimRef = React.useRef<(() => void) | null>(null);
-  const [columnWidth, setColumnWidth] = React.useState<number>(
-    INK_DEMO_COLUMN.default
-  );
-  const [resizing, setResizing] = React.useState(false);
-  const [reflowing, setReflowing] = React.useState(false);
-
-  const stopReflow = React.useCallback(() => {
-    stopAnimRef.current?.();
-    stopAnimRef.current = null;
-    setReflowing(false);
-  }, []);
-
-  React.useEffect(() => stopReflow, [stopReflow]);
-
-  const playReflow = () => {
-    stopReflow();
-    onInteract();
-    setReflowing(true);
-    stopAnimRef.current = animateInkDemoReflow({
-      currentWidth: columnWidth,
-      frameWidth: frameRef.current?.clientWidth ?? 900,
-      onDone: () => {
-        stopAnimRef.current = null;
-        setReflowing(false);
-      },
-      onWidth: setColumnWidth,
-    });
-  };
-
-  const handleProps: React.ComponentProps<'div'> = {
-    'aria-label': 'Resize column width',
-    'aria-orientation': 'vertical',
-    'aria-valuemax': INK_DEMO_COLUMN.max,
-    'aria-valuemin': INK_DEMO_COLUMN.min,
-    'aria-valuenow': columnWidth,
-    onKeyDown: (event) => {
-      const next = stepInkDemoColumn(event.key, columnWidth, frameRef.current);
-
-      if (next === null) return;
-      event.preventDefault();
-      stopReflow();
-      onInteract();
-      setColumnWidth(next);
-    },
-    onPointerDown: (event) => {
-      stopReflow();
-      onInteract();
-      setResizing(true);
-      startInkDemoColumnDrag({
-        event,
-        frame: frameRef.current,
-        initialWidth: columnWidth,
-        onEnd: () => setResizing(false),
-        onWidth: setColumnWidth,
-      });
-    },
-    role: 'separator',
-    tabIndex: 0,
-  };
-
-  return {
-    columnWidth,
-    frameRef,
-    handleProps,
-    playReflow,
-    reflowing,
-    resizing,
-  };
-};
-
 export const scheduleInkDemoSeed = (editor: Editor) => {
   let cancelled = false;
   let rafId = 0;
@@ -381,109 +179,39 @@ export const scheduleInkDemoSeed = (editor: Editor) => {
   };
 };
 
-const underlineSamples = (wavy: boolean): InkAnchoredSample[] =>
+const underlineSamples = (): InkAnchoredSample[] =>
   Array.from({ length: 36 }, (_, index) => {
     const t = index / 35;
-    const wave = wavy
-      ? Math.sin(t * Math.PI * 8) * 0.08
-      : Math.sin(t * 6) * 0.04;
 
-    return [0.01 + t * 0.98, 0.94 + wave, 0.58];
+    return [0.01 + t * 0.98, 0.94 + Math.sin(t * 6) * 0.04, 0.58];
   });
 
-const calloutOvalSamples = (leaderEndU: number | null): InkAnchoredSample[] => {
-  const samples: InkAnchoredSample[] = [];
-  const startAngle = -0.05;
+const highlightSamples = (): InkAnchoredSample[] =>
+  Array.from({ length: 24 }, (_, index) => {
+    const t = index / 23;
 
-  for (let i = 0; i <= 44; i += 1) {
-    const angle = startAngle - (i / 44) * Math.PI * 2;
+    return [0.01 + t * 0.98, 0.52 + Math.sin(t * 4) * 0.02, 0.5];
+  });
 
-    samples.push([
-      0.5 + 0.56 * Math.cos(angle),
-      0.5 + 0.62 * Math.sin(angle),
-      0.58,
-    ]);
-  }
+const marginSpanBarSamples = (): InkAnchoredSample[] =>
+  Array.from({ length: 24 }, (_, index) => {
+    const t = index / 23;
 
-  if (leaderEndU !== null) {
-    const startU = samples.at(-1)?.[0] ?? 1.06;
-    const startV = samples.at(-1)?.[1] ?? 0.5;
+    return [0.58 + Math.sin(t * Math.PI) * 0.03, 0.1 + t * 0.78, 0.58];
+  });
 
-    for (let i = 1; i <= 18; i += 1) {
-      const t = i / 18;
-
-      samples.push([
-        startU + (leaderEndU - startU) * t,
-        startV + (0.52 - startV) * t + Math.sin(t * Math.PI) * 0.03,
-        0.55,
-      ]);
-    }
-  }
-
-  return samples;
-};
-
-const marginCheckSamples = (
-  midV: number,
-  lineV: number
+const interpolatePolyline = (
+  joints: ReadonlyArray<readonly [number, number]>,
+  stepsPerSeg = 6
 ): InkAnchoredSample[] => {
-  const joints: ReadonlyArray<readonly [number, number]> = [
-    [0.6, midV - lineV * 0.04],
-    [0.72, midV + lineV * 0.2],
-    [0.95, midV - lineV * 0.34],
-  ];
   const samples: InkAnchoredSample[] = [];
 
   for (let seg = 0; seg < joints.length - 1; seg += 1) {
     const [x0, y0] = joints[seg];
     const [x1, y1] = joints[seg + 1];
-    const steps = seg === 0 ? 8 : 12;
 
-    for (let i = seg === 0 ? 0 : 1; i <= steps; i += 1) {
-      const t = i / steps;
-
-      samples.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.58]);
-    }
-  }
-
-  return samples;
-};
-
-const marginCircleSamples = (
-  midV: number,
-  lineV: number
-): InkAnchoredSample[] =>
-  Array.from({ length: 28 }, (_, index) => {
-    const angle = (index / 27) * Math.PI * 2;
-
-    return [
-      0.42 + 0.16 * Math.cos(angle),
-      midV + lineV * 0.26 * Math.sin(angle),
-      0.56,
-    ];
-  });
-
-const marginSquareSamples = (
-  midV: number,
-  lineV: number
-): InkAnchoredSample[] => {
-  const rx = 0.15;
-  const ry = lineV * 0.24;
-  const corners: ReadonlyArray<readonly [number, number]> = [
-    [0.42 - rx, midV - ry],
-    [0.42 + rx, midV - ry],
-    [0.42 + rx, midV + ry],
-    [0.42 - rx, midV + ry],
-    [0.42 - rx, midV - ry],
-  ];
-  const samples: InkAnchoredSample[] = [];
-
-  for (let seg = 0; seg < corners.length - 1; seg += 1) {
-    const [x0, y0] = corners[seg];
-    const [x1, y1] = corners[seg + 1];
-
-    for (let i = seg === 0 ? 0 : 1; i <= 6; i += 1) {
-      const t = i / 6;
+    for (let i = seg === 0 ? 0 : 1; i <= stepsPerSeg; i += 1) {
+      const t = i / stepsPerSeg;
 
       samples.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.56]);
     }
@@ -491,6 +219,32 @@ const marginSquareSamples = (
 
   return samples;
 };
+
+const marginEditCueSamples = (
+  midV: number,
+  lineV: number
+): readonly [InkAnchoredSample[], InkAnchoredSample[]] => [
+  // Handwritten editorial "?" in the right margin beside the highlighted phrase
+  interpolatePolyline(
+    [
+      [0.24, midV - lineV * 0.18],
+      [0.34, midV - lineV * 0.36],
+      [0.62, midV - lineV * 0.36],
+      [0.72, midV - lineV * 0.18],
+      [0.54, midV - lineV * 0.02],
+      [0.44, midV + lineV * 0.08],
+      [0.45, midV + lineV * 0.18],
+    ],
+    4
+  ),
+  interpolatePolyline(
+    [
+      [0.44, midV + lineV * 0.3],
+      [0.48, midV + lineV * 0.34],
+    ],
+    3
+  ),
+];
 
 const pickSingleLinePhrase = (
   editor: Editor,
@@ -510,7 +264,7 @@ const pickSingleLinePhrase = (
   return null;
 };
 
-/** Seeds initial editorial markup using layout-relative anchors without polluting undo history. */
+/** Seeds initial 1D + margin AI-redline markup using layout-relative anchors without polluting undo history. */
 export const seedInkDemoMarkup = (editor: Editor): boolean => {
   const ink = editor.plugin(InkPlugin);
 
@@ -550,111 +304,69 @@ export const seedInkDemoMarkup = (editor: Editor): boolean => {
       at: now,
       brush,
       history: 'skip',
-      samples: underlineSamples(false),
+      samples: underlineSamples(),
       target: { blockId: openerId, kind: 'text', text: underline.text },
     });
   }
 
-  const callout = pickSingleLinePhrase(editor, openerId, [
-    'the curtain rises.',
-    'curtain rises.',
-  ]);
-
-  if (callout) {
-    const leaderEndU = showMargins
-      ? (openerBlock.box.left +
-          openerBlock.box.width +
-          26 -
-          callout.layout.box.left) /
-        callout.layout.box.width
-      : null;
-
-    ink.api.addAnchoredMark({
-      at: now + 40,
-      brush,
-      history: 'skip',
-      samples: calloutOvalSamples(leaderEndU),
-      target: { blockId: openerId, kind: 'text', text: callout.text },
-    });
-
-    if (showMargins) {
-      const midV =
-        (callout.layout.box.top +
-          callout.layout.box.height * 0.52 -
-          openerBlock.box.top) /
-        openerBlock.box.height;
-      const lineV = callout.layout.box.height / openerBlock.box.height;
-
-      ink.api.addAnchoredMark({
-        at: now + 80,
-        brush,
-        history: 'skip',
-        margin: { reach: 48, side: 'right' },
-        samples: marginCheckSamples(midV, lineV),
-        target: { blockId: openerId, kind: 'block' },
-      });
-    }
-  }
-
-  const wavy = pickSingleLinePhrase(editor, mentionId, [
+  const highlight = pickSingleLinePhrase(editor, mentionId, [
     'sounds like the tourist office',
     'the tourist office',
   ]);
 
-  if (wavy) {
+  if (highlight) {
     ink.api.addAnchoredMark({
-      at: now + 120,
-      brush,
+      at: now + 60,
+      brush: EDITORIAL_HIGHLIGHTER,
       history: 'skip',
-      samples: underlineSamples(true),
-      target: { blockId: mentionId, kind: 'text', text: wavy.text },
+      samples: highlightSamples(),
+      target: { blockId: mentionId, kind: 'text', text: highlight.text },
     });
   }
 
   if (showMargins) {
-    const openerLine = ink.api.measureAnchor({
-      blockId: openerId,
-      kind: 'text',
-      text: 'By four',
-    });
-    const mentionLine = ink.api.measureAnchor({
-      blockId: mentionId,
-      kind: 'text',
-      text: 'wants the',
+    // Left-margin vertical span bar beside the opening paragraph
+    ink.api.addAnchoredMark({
+      at: now + 120,
+      brush,
+      history: 'skip',
+      margin: { reach: 30, side: 'left' },
+      samples: marginSpanBarSamples(),
+      target: { blockId: openerId, kind: 'block' },
     });
 
-    if (openerLine) {
-      const midV =
-        (openerLine.box.top +
-          openerLine.box.height * 0.52 -
-          openerBlock.box.top) /
-        openerBlock.box.height;
-      const lineV = openerLine.box.height / openerBlock.box.height;
-
-      ink.api.addAnchoredMark({
-        at: now + 160,
-        brush,
-        history: 'skip',
-        margin: { reach: 38, side: 'left' },
-        samples: marginCircleSamples(midV, lineV),
-        target: { blockId: openerId, kind: 'block' },
+    // Right-margin burst-grouped edit cue beside the highlighted sentence
+    const cueAnchor =
+      highlight?.layout ??
+      ink.api.measureAnchor({
+        blockId: mentionId,
+        kind: 'text',
+        text: 'wants the',
       });
-    }
 
-    if (mentionLine) {
+    if (cueAnchor) {
       const midV =
-        (mentionLine.box.top +
-          mentionLine.box.height * 0.52 -
+        (cueAnchor.box.top +
+          cueAnchor.box.height * 0.5 -
           mentionBlock.box.top) /
         mentionBlock.box.height;
-      const lineV = mentionLine.box.height / mentionBlock.box.height;
+      const lineV = cueAnchor.box.height / mentionBlock.box.height;
+      const [strokeA, strokeB] = marginEditCueSamples(midV, lineV);
 
       ink.api.addAnchoredMark({
-        at: now + 200,
+        at: now + 180,
         brush,
         history: 'skip',
-        margin: { reach: 38, side: 'left' },
-        samples: marginSquareSamples(midV, lineV),
+        margin: { reach: 26, side: 'right' },
+        samples: strokeA,
+        target: { blockId: mentionId, kind: 'block' },
+      });
+      ink.api.addAnchoredMark({
+        at: now + 240,
+        brush,
+        history: 'skip',
+        margin: { reach: 26, side: 'right' },
+        samples: strokeB,
         target: { blockId: mentionId, kind: 'block' },
       });
     }

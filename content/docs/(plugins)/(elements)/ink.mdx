@@ -24,7 +24,7 @@ Explore sibling Ink demos built on `InkPlugin`:
 - Crisp blended highlighters rendered in a dedicated highlight layer (`--ink-highlight-blend`: `multiply` in light mode, `screen` in dark mode) so text stays legible and highlights remain visible over callouts, code blocks, and images.
 - Touch-visible eraser ring (`[data-ink-eraser-ring]`) with dimmed mid-drag preview (`[data-ink-erasing="true"]`) that commits atomically on `pointerup` as one undo step and cancels cleanly on `pointercancel` or window blur. Native stylus eraser-end support (`button === 5` or `buttons & 32`) works over any active draw tool, Apple Pencil / stylus touch events reject accidental palm scrolls while a finger still scrolls unless **Finger draws** is enabled, strokes seal cleanly on `lostpointercapture` without flashing away, active Draw freezes DOM editability, native text selection, iOS callouts, block drag handles, and floating formatting toolbars without toggling logical `readOnly`, and `[data-ink-passthrough]` review controls stay clickable while Draw is active.
 - Document-backed ink storage (`ink-marks`, `ink-copies`, `ink-digitized`, and `ink-rounds` records) that survives reload and syncs across peers. Under `access: 'suggest'`, `ownerField: 'author'` keeps each peer scoped to its own marks and rounds while `read.canRemoveMark(id)` filters removal commands and UI.
-- Always-visible live attachment while writing, wrapping, zooming, and marking media. Untouched marks track their words across edits elsewhere in the same paragraph via deterministic dual-alignment matching and reflow across wrapped lines by shape family (`flow`, `box`, `span`, and `rigid`). Uniform font-size changes scale `box` and single-block `rigid` marks proportionally without distorting interior edits, axis-aligned CSS `transform: scale(...)` normalizes drawing, hit-testing, and placement coordinates, flat underlines drawn slightly below a line fall back to the single nearest line above, marks on block-level media (`[data-ink-box]`, falling back to the outer block element) scale proportionally on resize, and deleting a marked block or emptying a marked paragraph removes its ink in the same undo step (`Cmd+Z` restores both together).
+- Strict 1D reflow and always-visible attachment while writing, wrapping, zooming, and marking media. Untouched marks track their words across edits elsewhere in the same paragraph via deterministic dual-alignment matching, and only 1D-invertible geometry morphs across line wraps: flow marks (underline, wavy underline, strike, highlighter), vertical margin spans, rigid margin notes, intact 2D marks (pure translation or uniform affine font zoom when line height scales proportionally), and proportional media marks (`[data-ink-box]`, falling back to the outer block element). When a 2D mark's anchored words break across lines or separate after an interior edit, Plate never warps or slices the stroke; it pins the mark rigidly to its first matched word at `0.35` opacity (`data-ink-drifted="true"`) and snaps back to `1.0` when widened back. Axis-aligned CSS `transform: scale(...)` normalizes drawing, hit-testing, and placement coordinates, flat underlines drawn slightly below a line fall back to the single nearest line above, and deleting a marked block or emptying a marked paragraph removes its ink in the same undo step (`Cmd+Z` restores both together).
 - Programmatic layout-relative anchoring through `InkPlugin.api.measureAnchor` and `InkPlugin.api.addAnchoredMark`: measure container-relative `AnchorGeometry` for any block, `[data-ink-box]` void, character range, or substring match, and write normalized `(u, v)` strokes directly as standard `InkMark` records without hardcoded pixel constants.
 - Unified document-agent ink workflow through `platejs/ai` (`useEditorAgent({ ink: true })`, `editor_read_ink`, and `editor_set_ink_digitized`), pure-JS zero-DOM `renderInkPassageSvg`, and `AgentChat`: 1-tap **Send** records a pending `ink-rounds` entry and dispatches visible text passages and Round 2 suggestion-aware Canvas 2D PNGs without locking the editor, proposals land as inline suggestions (`AuthoredPlugin`) or anchored comments (`CommentsPlugin` rendering handwritten `question` and `kind` badges), and addressed marks dim beside the replies.
 
@@ -95,7 +95,6 @@ export function InkEditor() {
         const id = nextIdRef.current;
 
         nextIdRef.current += 1;
-        setChatOpen(true);
         setPendingInkRequest({ id, ...request });
       }),
     [editor]
@@ -103,7 +102,7 @@ export function InkEditor() {
 
   return (
     <EditorRoot editor={editor}>
-      <div className="flex h-[650px] min-w-0">
+      <div className="relative flex h-[650px] min-w-0">
         <EditorFrame className="min-w-0 flex-1">
           <FixedToolbar>
             <FixedToolbarButtons>
@@ -115,13 +114,21 @@ export function InkEditor() {
             <Editor />
           </EditorContainer>
         </EditorFrame>
-        {chatOpen && (
+        {(chatOpen || pendingInkRequest !== null) && (
           <AgentChat
-            className="w-80 shrink-0 border-s"
-            onClose={() => setChatOpen(false)}
-            onInkRequestHandled={(id) =>
-              setPendingInkRequest((cur) => (cur?.id === id ? null : cur))
+            className={
+              chatOpen
+                ? 'w-80 shrink-0 border-s'
+                : 'pointer-events-none invisible absolute inset-y-0 end-0 z-20 w-80 shrink-0 border-s'
             }
+            onClose={() => {
+              setChatOpen(false);
+              setPendingInkRequest(null);
+            }}
+            onInkRequestHandled={(id) => {
+              setChatOpen(true);
+              setPendingInkRequest((cur) => (cur?.id === id ? null : cur));
+            }}
             pendingInkRequest={pendingInkRequest}
           />
         )}
@@ -144,7 +151,7 @@ export function InkEditor() {
 When you click **Send** on `InkDock` (or select marks with Lasso and click **Send**), `AgentChat` executes its own confined `<prefix>_read_ink` tool against the active editor, publishing presence metadata with `tool: 'read_ink'` so `AiCaret` and `RemoteCursorOverlay` show `Reviewing ink` while the round is read and answered.
 
 - **Policy confinement:** Every block a mark touches is checked against the agent's `filter` (including hidden descendants) and pinned root before any passage or PNG is captured. Marks drawn on non-text media blocks are skipped from text passages and reported in `skippedVoidMarks`.
-- **Two PNG views plus structured context:** For each visible live passage (up to 6 passages per read, default `maxSide: 1600`), `InkPlugin.api.images` renders `inkOnText` (strokes over rendered text) and `inkAlone` (strokes only) in Canvas 2D alongside `blockId`, block `revision`, `text`, numbered `words`, `marks`, pixel `boxes`, and inline-void visible labels.
+- **Two PNG views plus structured context:** For each visible live passage (up to 6 passages per read, default `maxSide: 1600`), `InkPlugin.api.images` renders `inkOnText` (strokes over rendered text) and `inkAlone` (strokes only) in Canvas 2D alongside `blockId`, block `revision`, `text`, numbered `words`, `marks`, pixel `boxes`, and inline-void visible labels. When an unedited passage is sent at a different viewport width than the width it was drawn at, `api.images` clones the live block into a width-pinned offscreen DOM host at draw width so proportional fonts, tracking, inline `@mention` pills, and Round 2 suggestion delete/insert styles stay faithful without mutating the live editor. Deferring `setChatOpen(true)` until `onInkRequestHandled` keeps the Send click from shrinking the editor column before capture.
 - **Non-blocking replies:** The editor stays interactive while the agent responds. Text edits land as inline suggestions (`editor_edit`), handwritten notes and questions land as anchored comments (`editor_comment` with optional `question` metadata rendered above the first answer in `comment.tsx`), and `editor_set_ink_digitized` dims the addressed marks after checking `expectedRevisions` so intervening user edits are never overwritten silently.
 
 ### Dimmed ink, Bring back, and rejected suggestions
@@ -313,7 +320,7 @@ Headless plugin (`platejs/ink`) that uses core element IDs and owns the `ink-mar
 | `editor.plugin(InkPlugin).api.setDigitizedMode(mode)` | `InkPlugin` | Sets digitized ink display to `'hide'`, `'dim'` (30% opacity), or `'show'` (full opacity). Both `'dim'` and `'show'` let the lasso pick digitized marks; `'hide'` drops digitized marks from the pick. |
 | `editor.plugin(InkPlugin).api.setFingerDraws(fingerDraws)` | `InkPlugin` | Enables or disables drawing, erasing, and lassoing with finger touch instead of native page scroll. |
 | `editor.plugin(InkPlugin).api.setPicked(ids)` | `InkPlugin` | Sets the view's picked mark ids, painted with a pick halo. |
-| `editor.plugin(InkPlugin).api.images(passages, { maxSide, priorMarkIds? })` | `InkPlugin` | Renders `inkAlone` and `inkOnText` PNG data URLs (with Round 2 authored delete/insert styling, paper-contrast pen mapping, and 40% prior-round ink), pixel mark boxes, and inline-void visible text for each live passage in Canvas 2D, or `null` if a passage is not live or exceeds `maxSide`. |
+| `editor.plugin(InkPlugin).api.images(passages, { maxSide, priorMarkIds? })` | `InkPlugin` | Renders `inkAlone` and `inkOnText` PNG data URLs (with width-pinned offscreen DOM capture for cross-width unedited passages, Round 2 authored delete/insert styling, paper-contrast pen mapping, and 40% prior-round ink), pixel mark boxes, and inline-void visible text for each live passage in Canvas 2D, or `null` if a passage is not live or exceeds `maxSide`. |
 | `editor.plugin(InkPlugin).api.setStrokeBlobStore(blobStore)`, `storeStrokePayload(blobStore, payload)`, `registerStrokePayload(blobUri, payload)` | `InkPlugin` | Connects a content-addressed `BlobStore`, stores and caches stroke playback payloads, or warms the synchronous playback cache before first paint. |
 | `editor.plugin(InkPlugin).api.setStrokePlaybackTimeline(timeline, options?)`, `setStrokePlaybackTime(timeMs)`, `resolveStrokeTipAnchor(blockId, timeMs?, container?)` | `InkPlugin` | Drives deterministic `platejs/timeline` or static-timestamp stroke playback and resolves the live nib-tip anchor geometry from the mounted block DOM. |
 | `InkContent` | `platejs/ink/react` | `wrapContent` slot component that renders sibling highlight (`--ink-highlight-blend`) and stroke SVG overlays (`data-ink-tool`, `data-ink-eraser-ring`, `var(--ink-cursor, crosshair)`, optional `className` and `style`) directly after the Editable. |
