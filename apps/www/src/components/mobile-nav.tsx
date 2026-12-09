@@ -47,19 +47,9 @@ function isExternalHref(href: string) {
 function NavLabel({ label }: { label: SidebarNavItem['label'] }) {
   if (!label) return null;
 
-  const values = Array.isArray(label) ? label : [label];
-  const statusLabel = values.find(
-    (value) => value === 'New' || value === 'Updated'
-  );
+  const values = (Array.isArray(label) ? label : [label]).filter(Boolean);
 
-  if (statusLabel) {
-    return (
-      <span
-        className="ml-2 flex size-2 shrink-0 rounded-full bg-blue-500"
-        title={statusLabel}
-      />
-    );
-  }
+  if (values.length === 0) return null;
 
   return (
     <span className="ml-2 inline-flex gap-1 align-middle">

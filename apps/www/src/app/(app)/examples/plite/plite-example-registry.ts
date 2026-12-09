@@ -96,14 +96,11 @@ export const EXPERIMENTAL_EXAMPLES = ['pagination'] as const;
 
 const hiddenExamplePaths: readonly string[] = HIDDEN_EXAMPLES;
 const experimentalExamplePaths: readonly string[] = EXPERIMENTAL_EXAMPLES;
-const upstreamPliteExamplePaths: readonly string[] =
-  UPSTREAM_PLITE_EXAMPLE_PATHS;
 
 export const getPliteExampleStatus = (
   path: string
-): 'experimental' | 'new' | undefined => {
+): 'experimental' | undefined => {
   if (experimentalExamplePaths.includes(path)) return 'experimental';
-  if (!upstreamPliteExamplePaths.includes(path)) return 'new';
 
   return undefined;
 };

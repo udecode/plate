@@ -266,7 +266,6 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
       examples: ['ai-demo'],
-      label: 'New',
     },
   },
   {
@@ -286,7 +285,6 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
       examples: ['ai-demo'],
-      label: 'New',
     },
   },
   {
@@ -304,7 +302,6 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/sync', title: 'Sync' }],
       examples: ['collaboration-demo'],
-      label: 'New',
     },
   },
   {
@@ -544,7 +541,6 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/lock' }],
       examples: ['approvals-demo'],
-      label: 'New',
     },
     name: 'approvals',
     title: 'Approvals',
@@ -582,7 +578,6 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/callout' }],
       examples: ['procedure-demo'],
-      label: 'New',
     },
   },
   {
@@ -2690,7 +2685,6 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
       examples: ['local-sync-demo'],
-      label: 'New',
     },
     name: 'e2ee-room-console',
     title: 'E2EE Room Console',
@@ -2708,7 +2702,6 @@ export const registryFeatures: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
       examples: ['local-sync-demo'],
-      label: 'New',
     },
     name: 'recovery-kit-sheet',
     title: 'Recovery Kit Sheet',

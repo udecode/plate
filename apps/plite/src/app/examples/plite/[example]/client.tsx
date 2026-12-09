@@ -81,13 +81,6 @@ function PliteExampleLinks({
             {status === 'experimental' ? (
               <span data-editor-example-experimental={slug}>Experimental</span>
             ) : null}
-            {status === 'new' ? (
-              <span
-                data-editor-example-new-dot={slug}
-                title="New"
-                aria-hidden="true"
-              />
-            ) : null}
           </Link>
         );
       })}

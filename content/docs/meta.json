@@ -392,12 +392,10 @@
         "titleCn": "插件规则"
       },
       "/docs/editing-behavior": {
-        "titleCn": "编辑行为",
-        "label": "New"
+        "titleCn": "编辑行为"
       },
       "/docs/plugin-input-rules": {
-        "titleCn": "插件输入规则",
-        "label": "New"
+        "titleCn": "插件输入规则"
       },
       "/docs/editor": {
         "title": "Editor",
@@ -431,8 +429,7 @@
       },
       "/docs/performance": {
         "titleCn": "性能",
-        "description": "Compare Plate and Slate on a large document.",
-        "label": "New"
+        "description": "Compare Plate and Slate on a large document."
       },
       "/docs/comparison": {
         "titleCn": "对比",
@@ -453,7 +450,6 @@
       "/docs/mobile": {
         "titleCn": "Mobile WebView",
         "description": "Embed a Plate editor in Expo, React Native, SwiftUI, Android, or Flutter through a typed JSON postMessage bridge.",
-        "label": "New",
         "keywords": [
           "mobile",
           "react-native",
@@ -602,7 +598,6 @@
       "/docs/deck": {
         "titleCn": "演示文稿",
         "description": "Present structured documents and board frames as a live slide deck with speaker notes and 16:9 print export.",
-        "label": "New",
         "keywords": [
           "element",
           "deck",

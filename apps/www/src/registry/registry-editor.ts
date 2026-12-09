@@ -70,7 +70,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
       examples: ['ai-demo'],
-      label: 'New',
     },
     name: 'ai-menu',
     title: 'AI Menu',
@@ -87,7 +86,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/ai', title: 'AI' }],
       examples: ['ai-demo', 'floating-toolbar-demo'],
-      label: 'New',
     },
     name: 'ai-toolbar-button',
     title: 'AI Toolbar Button',
@@ -118,9 +116,6 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
     ],
-    meta: {
-      label: 'New',
-    },
     name: 'bookmark-toolbar-button',
     title: 'Bookmark Toolbar Button',
     type: 'registry:component',
@@ -134,9 +129,6 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
     ],
-    meta: {
-      label: 'New',
-    },
     name: 'capitalization-toolbar-button',
     title: 'Capitalization Toolbar Button',
     type: 'registry:component',
@@ -186,7 +178,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/docx', title: 'DOCX' }],
       examples: ['docx-demo', 'export-demo'],
-      label: 'New',
     },
     name: 'import-toolbar-button',
     registryDependencies: ['@plate/editor'],
@@ -209,7 +200,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/examples/export', title: 'Export' }],
       examples: ['export-demo', 'docx-demo'],
-      label: 'New',
     },
     name: 'export-toolbar-button',
     registryDependencies: ['@plate/editor'],
@@ -290,7 +280,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/multi-select' }],
       examples: ['select-editor-demo'],
-      label: 'New',
     },
     name: 'select-editor',
     title: 'Select Editor',
@@ -474,7 +463,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
       examples: ['agent-composer-demo'],
-      label: 'New',
     },
     name: 'agent-composer',
     title: 'Agent Composer',
@@ -496,7 +484,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/prompt-editor' }],
       examples: ['agent-starter-demo'],
-      label: 'New',
     },
     name: 'agent-starter',
     title: 'Agent Starter',
@@ -543,9 +530,6 @@ export const editorComponents: Registry['items'] = [
         type: 'registry:component',
       },
     ],
-    meta: {
-      label: 'New',
-    },
     name: 'paragraph-border-toolbar-button',
     title: 'Paragraph Border Toolbar Button',
     type: 'registry:component',
@@ -699,7 +683,6 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/ai', title: 'AI' },
       ],
       examples: ['live-block-demo', 'live-explainer-demo'],
-      label: 'New',
     },
     name: 'live-block',
     title: 'Live Block',
@@ -720,7 +703,6 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/suggestion', title: 'Suggestion' },
       ],
       examples: ['book-demo'],
-      label: 'New',
     },
     name: 'book-studio',
     title: 'Live Book Studio',
@@ -738,7 +720,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/mobile', title: 'Mobile WebView' }],
       examples: ['mobile-webview-bridge-demo'],
-      label: 'New',
     },
     name: 'mobile-webview-bridge',
     title: 'Mobile WebView Bridge',
@@ -952,7 +933,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/local-sync', title: 'Local Sync' }],
       examples: ['local-sync-demo'],
-      label: 'New',
     },
     name: 'local-sync-status',
     title: 'Local Sync Status Bar',
@@ -970,7 +950,6 @@ export const editorComponents: Registry['items'] = [
     meta: {
       docs: [{ route: '/docs/workspace', title: 'Workspace' }],
       examples: ['workspace-query-demo'],
-      label: 'New',
     },
     name: 'workspace-query-bar',
     title: 'Workspace Query Palette',
@@ -991,7 +970,6 @@ export const editorComponents: Registry['items'] = [
         { route: '/docs/markdown', title: 'Markdown' },
       ],
       examples: ['vault-bridge-workbench-demo'],
-      label: 'New',
     },
     name: 'vault-bridge-workbench',
     title: 'Vault Bridge Workbench',

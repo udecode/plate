@@ -1,6 +1,5 @@
 'use client';
 
-import castArray from 'lodash/castArray.js';
 import { ArrowLeftIcon, ArrowRightIcon, ChevronRightIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -80,20 +79,10 @@ const AGENTS_EXPORTS_SECTION: SidebarNavItem = {
 const LOCALIZED_BUNDLE_HREF_REGEX =
   /^\/llms-(?:agents|guides|plugins|plite|pro)\.txt$/;
 
-function getLabelValues(label: SidebarNavItem['label']) {
-  return castArray(label).filter(Boolean);
-}
+function getLabels(label: SidebarNavItem['label']) {
+  if (!label) return [];
 
-function getStatusLabel(label: SidebarNavItem['label']) {
-  return getLabelValues(label).find(
-    (value) => value === 'New' || value === 'Updated'
-  );
-}
-
-function getTextLabels(label: SidebarNavItem['label']) {
-  return getLabelValues(label).filter(
-    (value) => value !== 'New' && value !== 'Updated'
-  );
+  return (Array.isArray(label) ? label : [label]).filter(Boolean);
 }
 
 function isExactPathMatch(href: string | undefined, pathname: string) {
@@ -323,10 +312,7 @@ function DocsNavItem({
 }) {
   const locale = useLocale();
   const title = getLocalizedNavTitle(item, locale);
-  const textLabels = getTextLabels(item.label);
-  const statusLabel = item.experimental
-    ? undefined
-    : getStatusLabel(item.label);
+  const labels = getLabels(item.label);
 
   if (item.disabled || !item.href) {
     return (
@@ -334,8 +320,7 @@ function DocsNavItem({
         <DocsNavItemContent
           expanded={expanded}
           experimental={item.experimental}
-          statusLabel={statusLabel}
-          textLabels={textLabels}
+          labels={labels}
           title={title}
         />
       </SidebarMenuButton>
@@ -356,8 +341,7 @@ function DocsNavItem({
           <DocsNavItemContent
             expanded={expanded}
             experimental={item.experimental}
-            statusLabel={statusLabel}
-            textLabels={textLabels}
+            labels={labels}
             title={title}
           />
         </a>
@@ -380,8 +364,7 @@ function DocsNavItem({
         <DocsNavItemContent
           expanded={expanded}
           experimental={item.experimental}
-          statusLabel={statusLabel}
-          textLabels={textLabels}
+          labels={labels}
           title={title}
         />
         {item.opensRoot ? (
@@ -395,14 +378,12 @@ function DocsNavItem({
 function DocsNavItemContent({
   expanded,
   experimental,
-  statusLabel,
-  textLabels,
+  labels,
   title,
 }: {
   experimental?: true;
   title?: string;
-  statusLabel?: string;
-  textLabels: string[];
+  labels: string[];
   expanded?: boolean;
 }) {
   return (
@@ -412,16 +393,9 @@ function DocsNavItemContent({
 
       {experimental ? <ExperimentalBadge compact /> : null}
 
-      {statusLabel ? (
-        <span
-          className="flex size-2 shrink-0 rounded-full bg-blue-500"
-          title={statusLabel}
-        />
-      ) : null}
-
-      {textLabels.length > 0 || expanded !== undefined ? (
+      {labels.length > 0 || expanded !== undefined ? (
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {textLabels.map((value) => (
+          {labels.map((value) => (
             <LabelPill key={value} label={value} />
           ))}
           {expanded === undefined ? null : (

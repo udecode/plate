@@ -446,9 +446,21 @@ function checkDocsMetaOverlay(meta: DocsMeta) {
     'Expected content/docs/meta.json pages to carry docs routes'
   );
   assert(
-    meta._plate?.items?.['/docs/plugin-input-rules']?.label === 'New',
-    'Expected content/docs/meta.json to carry nav labels'
+    meta._plate?.items?.['/docs/pro']?.label === 'Pro' &&
+      meta._plate?.items?.['/docs/business']?.label === 'Business',
+    'Expected content/docs/meta.json to carry commercial tier nav labels'
   );
+  for (const [href, item] of Object.entries(meta._plate?.items ?? {})) {
+    const labels = Array.isArray(item.label)
+      ? item.label
+      : item.label
+        ? [item.label]
+        : [];
+    assert(
+      !labels.includes('New') && !labels.includes('Updated'),
+      `Expected content/docs/meta.json item "${href}" not to carry deprecated New/Updated nav labels`
+    );
+  }
   assert(
     meta._plate?.items?.['/docs/plugin-shortcuts']?.titleCn === '插件快捷键',
     'Expected content/docs/meta.json to carry localized item labels'

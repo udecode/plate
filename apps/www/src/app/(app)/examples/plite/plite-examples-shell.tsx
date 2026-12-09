@@ -201,13 +201,6 @@ function PliteExamplesNavLinks({
                   data-editor-example-experimental={slug}
                 />
               ) : null}
-              {status === 'new' ? (
-                <span
-                  className="flex size-2 shrink-0 rounded-full bg-blue-500"
-                  data-editor-example-new-dot={slug}
-                  title="New"
-                />
-              ) : null}
             </Link>
           );
         })}
