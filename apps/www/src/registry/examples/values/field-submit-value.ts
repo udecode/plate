@@ -336,7 +336,7 @@ export const requiredProgress = (
 export const roleName = (lease: SubmitLease, role: string) =>
   lease.roles[role] ?? role;
 
-type Issue = Readonly<{ label?: string; text: string }>;
+type Issue = Readonly<{ fieldId?: string; label?: string; text: string }>;
 
 /** One labeled issue per distinct refusal, in refusal order. */
 const refused = (
@@ -351,8 +351,9 @@ const refused = (
 
   for (const refusal of refusals) {
     const issue = refusalIssue(refusal, labels, lease);
+    const key = `${issue.label ?? ''}\n${issue.text}`;
 
-    issues.set(`${issue.label ?? ''}\n${issue.text}`, issue);
+    if (!issues.has(key)) issues.set(key, issue);
   }
 
   return { issues: [...issues.values()], ok: false as const };
@@ -366,8 +367,11 @@ const refusalIssue = (
   const { refusals } = lease.copy;
 
   if (refusal.code === 'answer-conflict') {
+    const fieldId = refusal.fieldIds[0];
+
     return {
-      label: labels.get(refusal.fieldIds[0] ?? ''),
+      fieldId,
+      label: labels.get(fieldId ?? ''),
       text: refusals[refusal.code],
     };
   }
@@ -379,12 +383,14 @@ const refusalIssue = (
 
   if (refusal.code === 'waiting') {
     return {
+      fieldId: refusal.fieldId,
       label,
       text: refusals.waiting(roleName(lease, refusal.waitsOn)),
     };
   }
 
   return {
+    fieldId: refusal.fieldId,
     label,
     text: refusals[
       refusal.code === 'unknown-field' ? 'wrong-role' : refusal.code

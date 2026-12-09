@@ -1,11 +1,19 @@
 'use client';
 
 import { cn } from 'cn';
-import { CheckIcon, PlusIcon, TriangleAlertIcon, XIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  PlusIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import { EditorSchemaValidationError } from 'platejs';
 import { isComposingKeyEvent } from 'platejs/dom';
 import {
   FIELD_TESTS,
+  fillsField,
   fitsField,
   type FieldCondition,
   type FieldConditionTest,
@@ -169,6 +177,127 @@ const openSettingsGuards = new WeakMap<
 
 export const closeFieldSettings = (editor: ReturnType<typeof useEditor>) =>
   openSettingsGuards.get(editor)?.close() ?? true;
+
+type FieldChipHandle = Readonly<{
+  canFill: () => boolean;
+  focus: (options?: { open?: boolean }) => void;
+}>;
+
+const fieldChipHandles = new WeakMap<
+  ReturnType<typeof useEditor>,
+  Map<string, FieldChipHandle>
+>();
+
+export const focusField = (
+  editor: ReturnType<typeof useEditor>,
+  fieldId: string,
+  options?: { open?: boolean }
+) => {
+  const handle = fieldChipHandles.get(editor)?.get(fieldId);
+
+  if (!handle) return false;
+
+  handle.focus(options);
+
+  return true;
+};
+
+const fillableFieldIdsFrom = (
+  editor: ReturnType<typeof useEditor>,
+  fields: ReturnType<
+    ReturnType<typeof editor.plugin<typeof FieldPlugin>>['read']['fields']
+  >
+) => {
+  const fillRole = editor.plugin(FieldPlugin).store.get('fillRole') ?? null;
+
+  if (fillRole === null) return [];
+
+  const handles = fieldChipHandles.get(editor);
+
+  if (!handles) return [];
+
+  return fields
+    .filter(
+      ({ applies, fieldId, node }) =>
+        node.role === fillRole &&
+        handles.get(fieldId)?.canFill() === true &&
+        (applies !== false || fillsField(node, node.value))
+    )
+    .map(({ fieldId }) => fieldId);
+};
+
+const adjacentFillFieldIdFrom = (
+  fields: ReadonlyArray<Readonly<{ fieldId: string }>>,
+  fillableIds: readonly string[],
+  currentFieldId: string,
+  direction: -1 | 1
+) => {
+  const currentIndex = fillableIds.indexOf(currentFieldId);
+
+  if (currentIndex !== -1) {
+    return fillableIds[currentIndex + direction] ?? null;
+  }
+
+  const valid = new Set(fillableIds);
+  const start = fields.findIndex(({ fieldId }) => fieldId === currentFieldId);
+
+  if (start === -1) return null;
+
+  for (
+    let index = start + direction;
+    index >= 0 && index < fields.length;
+    index += direction
+  ) {
+    if (valid.has(fields[index].fieldId)) return fields[index].fieldId;
+  }
+
+  return null;
+};
+
+const adjacentFillFieldId = (
+  editor: ReturnType<typeof useEditor>,
+  currentFieldId: string,
+  direction: -1 | 1
+) => {
+  const fields = editor.plugin(FieldPlugin).read.fields();
+
+  return adjacentFillFieldIdFrom(
+    fields,
+    fillableFieldIdsFrom(editor, fields),
+    currentFieldId,
+    direction
+  );
+};
+
+export const focusNextRequiredField = (
+  editor: ReturnType<typeof useEditor>
+) => {
+  const fillRole = editor.plugin(FieldPlugin).store.get('fillRole') ?? null;
+
+  if (fillRole === null) return null;
+
+  const handles = fieldChipHandles.get(editor);
+
+  if (!handles) return null;
+
+  const target = editor
+    .plugin(FieldPlugin)
+    .read.fields()
+    .find(
+      ({ applies, fieldId, node }) =>
+        node.role === fillRole &&
+        node.required === true &&
+        applies === true &&
+        !fillsField(node, node.value) &&
+        handles.get(fieldId)?.canFill() === true
+    );
+
+  if (!target) return null;
+
+  focusField(editor, target.fieldId, { open: true });
+
+  return target.fieldId;
+};
 
 const optionLabel = (option: FieldOption, index: number) =>
   option.label.trim().length > 0 ? option.label : `Option ${index + 1}`;
@@ -456,18 +585,13 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         labelForOption(element.options, element.value) ?? element.value ?? ''
       );
   const beforeClose = React.useRef<() => 'refused' | 'written'>(null);
+  const chipRef = React.useRef<HTMLButtonElement>(null);
   const formKind: 'answer' | 'settings' | null =
     fills && !toggles
       ? 'answer'
       : !filling && !locked && !readOnly
         ? 'settings'
         : null;
-  const form =
-    formKind === 'answer' ? (
-      <FieldAnswerForm element={element} />
-    ) : formKind === 'settings' ? (
-      <FieldSettingsForm beforeClose={beforeClose} element={element} />
-    ) : null;
 
   const openAtPointerDownRef = React.useRef(false);
   const suppressCloseFocusRef = React.useRef(false);
@@ -481,6 +605,85 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
     openAs.formKind === formKind;
 
   if (openAs && !open) setOpenAs(null);
+
+  const liveFillRef = React.useRef({ fillRole, fills, formKind, toggles });
+
+  React.useLayoutEffect(() => {
+    liveFillRef.current = { fillRole, fills, formKind, toggles };
+  }, [fillRole, fills, formKind, toggles]);
+
+  React.useEffect(() => {
+    let handles = fieldChipHandles.get(modelEditor);
+
+    if (!handles) {
+      handles = new Map();
+      fieldChipHandles.set(modelEditor, handles);
+    }
+
+    const handle: FieldChipHandle = {
+      canFill: () => liveFillRef.current.fills,
+      focus: (options) => {
+        chipRef.current?.scrollIntoView?.({
+          block: 'nearest',
+          inline: 'nearest',
+        });
+
+        const {
+          fillRole: role,
+          formKind: kind,
+          toggles: isToggle,
+        } = liveFillRef.current;
+
+        if (options?.open && kind === 'answer' && !isToggle) {
+          suppressCloseFocusRef.current = false;
+          setOpenAs({ formKind: 'answer', role });
+
+          return;
+        }
+
+        chipRef.current?.focus();
+      },
+    };
+
+    handles.set(element.fieldId, handle);
+
+    return () => {
+      if (handles.get(element.fieldId) === handle) {
+        handles.delete(element.fieldId);
+      }
+    };
+  }, [element.fieldId, modelEditor]);
+
+  const stepFromAnswer = (direction: -1 | 1) => {
+    const nextId = adjacentFillFieldId(modelEditor, element.fieldId, direction);
+
+    if (!nextId) return false;
+
+    suppressCloseFocusRef.current = true;
+    setOpenAs(null);
+    focusField(modelEditor, nextId, { open: true });
+
+    return true;
+  };
+
+  const exitAnswerForTab = () => {
+    suppressCloseFocusRef.current = true;
+    chipRef.current?.focus();
+    setOpenAs(null);
+  };
+
+  const form =
+    formKind === 'answer' ? (
+      <FieldAnswerForm
+        element={element}
+        filling={filling}
+        onClose={() => setOpenAs(null)}
+        onExitTab={exitAnswerForTab}
+        onStep={filling ? stepFromAnswer : undefined}
+      />
+    ) : formKind === 'settings' ? (
+      <FieldSettingsForm beforeClose={beforeClose} element={element} />
+    ) : null;
 
   useYieldFloatingToolbar(open || filling);
 
@@ -510,6 +713,8 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
 
   const showAnswer = filling || locked;
   const shownAnswer = showAnswer && element.kind !== 'checkbox' ? answer : '';
+  const nonTabbableInFill =
+    filling && (!fills || (skipped && !fillsField(element, element.value)));
   const chipTitle = element.label
     ? `${element.label} (${element.role})`
     : element.role;
@@ -527,6 +732,7 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
       inlineSuggestionVariants({ on: 'parent' })
     ),
     contentEditable: false,
+    'data-field-id': element.fieldId,
     'data-state': open ? 'open' : 'closed',
     draggable: !readOnly && !filling && !locked && !open,
     onClick: (event: React.MouseEvent) => {
@@ -559,11 +765,13 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
         }
       }
 
+      suppressCloseFocusRef.current = false;
       setOpenAs({ formKind, role: fillRole });
     },
     onPointerDown: () => {
       openAtPointerDownRef.current = open;
     },
+    tabIndex: nonTabbableInFill ? -1 : undefined,
     title: chipTitle,
   };
   const chipContent = (
@@ -634,7 +842,7 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
       >
         <FloatingPopoverAnchor
           element={
-            <button {...chip} type="button">
+            <button {...chip} ref={chipRef} type="button">
               {chipContent}
             </button>
           }
@@ -651,6 +859,9 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
               suppressCloseFocusRef.current = false;
               event.preventDefault();
             }}
+            onInitialFocus={() => {
+              suppressCloseFocusRef.current = false;
+            }}
           >
             {form}
           </FloatingPopoverContent>
@@ -666,9 +877,31 @@ function FormFieldElement(props: EditorElementProps<typeof FieldPlugin>) {
   );
 }
 
-function FieldAnswerForm({ element }: { element: FieldNode }) {
+function FieldAnswerForm({
+  element,
+  filling,
+  onClose,
+  onExitTab,
+  onStep,
+}: {
+  element: FieldNode;
+  filling: boolean;
+  onClose: () => void;
+  onExitTab: () => void;
+  onStep?: (direction: -1 | 1) => boolean;
+}) {
   const editor = useEditor();
-  const { fieldId, kind, label, max, options = [], value } = element;
+  const modelEditor = useModelEditor();
+  const {
+    fieldId,
+    kind,
+    label,
+    max,
+    name,
+    options = [],
+    role,
+    value,
+  } = element;
   const [refusal, setRefusal] = React.useState<{
     stored?: FieldValue;
   } | null>(null);
@@ -682,7 +915,75 @@ function FieldAnswerForm({ element }: { element: FieldNode }) {
   const checkedCount = options.filter((entry) =>
     selectedSet.has(entry.value)
   ).length;
+  const optionDisabled = (option: FieldOption) =>
+    !selectedSet.has(option.value) && max !== undefined && checkedCount >= max;
+  const firstEnabledOptionIndex = options.findIndex(
+    (option) => !optionDisabled(option)
+  );
+  let lastEnabledOptionIndex = -1;
+
+  for (let i = options.length - 1; i >= 0; i -= 1) {
+    if (!optionDisabled(options[i])) {
+      lastEnabledOptionIndex = i;
+      break;
+    }
+  }
   const hint = countHint(element);
+  const { hasNext, hasPrev, mirroredCount, navIndex, navTotal } =
+    useEditorSelector(
+      (innerEditor) => {
+        const all = innerEditor.plugin(FieldPlugin).read.fields();
+        const count =
+          name === undefined
+            ? 1
+            : all.filter(
+                (entry) => entry.node.role === role && entry.node.name === name
+              ).length;
+        const ids = filling ? fillableFieldIdsFrom(modelEditor, all) : [];
+
+        return {
+          hasNext:
+            filling && adjacentFillFieldIdFrom(all, ids, fieldId, 1) !== null,
+          hasPrev:
+            filling && adjacentFillFieldIdFrom(all, ids, fieldId, -1) !== null,
+          mirroredCount: count,
+          navIndex: ids.indexOf(fieldId),
+          navTotal: ids.length,
+        };
+      },
+      { dependsOn: 'document' }
+    );
+  const stepOrExitTab = (event: React.KeyboardEvent, direction: -1 | 1) => {
+    if (!onStep) return;
+
+    if (onStep(direction)) {
+      event.preventDefault();
+
+      return;
+    }
+
+    onExitTab();
+  };
+  const handleSingleInputKeyDown = (event: React.KeyboardEvent) => {
+    if (isComposingKeyEvent(event)) return;
+
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+
+      if (!onStep?.(1)) onClose();
+
+      return;
+    }
+
+    // Native `<input type="date">` uses Tab to step across month/day/year segments.
+    if (event.key === 'Tab' && kind !== 'date') {
+      stepOrExitTab(event, event.shiftKey ? -1 : 1);
+    }
+  };
+  const clearOnlyControl =
+    kind === 'multiple' && firstEnabledOptionIndex === -1;
+  const showNav = filling && (hasPrev || hasNext);
+  const showFooter = mirroredCount > 1 || showNav;
 
   return (
     <div className="flex flex-col gap-1">
@@ -725,9 +1026,7 @@ function FieldAnswerForm({ element }: { element: FieldNode }) {
                   <Checkbox
                     id={`${fieldId}-pick-${index}`}
                     checked={checked}
-                    disabled={
-                      !checked && max !== undefined && checkedCount >= max
-                    }
+                    disabled={optionDisabled(option)}
                     onCheckedChange={(next) => {
                       const picked = options
                         .filter((entry) =>
@@ -738,6 +1037,19 @@ function FieldAnswerForm({ element }: { element: FieldNode }) {
                         .map((entry) => entry.value);
 
                       setValue(picked.length > 0 ? picked : undefined);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Tab' || isComposingKeyEvent(event)) {
+                        return;
+                      }
+                      if (event.shiftKey && index === firstEnabledOptionIndex) {
+                        stepOrExitTab(event, -1);
+                      } else if (
+                        !event.shiftKey &&
+                        index === lastEnabledOptionIndex
+                      ) {
+                        stepOrExitTab(event, 1);
+                      }
                     }}
                   />
                   <Label htmlFor={`${fieldId}-pick-${index}`}>
@@ -754,12 +1066,67 @@ function FieldAnswerForm({ element }: { element: FieldNode }) {
             options={options}
             value={typeof value === 'object' ? undefined : value}
             onChange={setValue}
+            onKeyDown={handleSingleInputKeyDown}
           />
         )}
-        <Button size="sm" variant="ghost" onClick={() => setValue()}>
+        <Button
+          size="sm"
+          tabIndex={
+            filling && kind !== 'date' && !clearOnlyControl ? -1 : undefined
+          }
+          variant="ghost"
+          onClick={() => setValue()}
+          onKeyDown={(event) => {
+            if (event.key !== 'Tab' || isComposingKeyEvent(event)) return;
+
+            if (!event.shiftKey) {
+              stepOrExitTab(event, 1);
+            } else if (clearOnlyControl) {
+              stepOrExitTab(event, -1);
+            }
+          }}
+        >
           Clear
         </Button>
       </div>
+      {showFooter && (
+        <div className="flex items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
+          <span className="truncate" data-slot="field-mirror-hint">
+            {mirroredCount > 1 ? `Updates ${mirroredCount} fields` : ''}
+          </span>
+          {showNav && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              {navIndex !== -1 && (
+                <span className="pe-1 tabular-nums">
+                  {navIndex + 1}/{navTotal}
+                </span>
+              )}
+              <Button
+                aria-label="Previous field"
+                className="size-6"
+                disabled={!hasPrev}
+                size="icon-sm"
+                tabIndex={-1}
+                variant="ghost"
+                onClick={() => onStep?.(-1)}
+              >
+                <ChevronUpIcon className="size-3.5" />
+              </Button>
+              <Button
+                aria-label="Next field"
+                className="size-6"
+                disabled={!hasNext}
+                size="icon-sm"
+                tabIndex={-1}
+                variant="ghost"
+                onClick={() => onStep?.(1)}
+              >
+                <ChevronDownIcon className="size-3.5" />
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       <p className="text-xs text-muted-foreground" role="status">
         {refusal && 'Not saved.'}
       </p>
@@ -1621,6 +1988,7 @@ function FieldValueInput({
   kind,
   label,
   onChange,
+  onKeyDown,
   options,
   value,
 }: {
@@ -1628,6 +1996,7 @@ function FieldValueInput({
   kind: FieldKind;
   label: string;
   onChange: (value: ScalarFieldValue | undefined) => void;
+  onKeyDown?: React.KeyboardEventHandler;
   options?: readonly FieldOption[];
   value?: ScalarFieldValue;
 }) {
@@ -1668,7 +2037,18 @@ function FieldValueInput({
           }
         }}
       >
-        <SelectTrigger aria-label={label} size="sm">
+        <SelectTrigger
+          aria-label={label}
+          size="sm"
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Tab' &&
+              event.currentTarget.getAttribute('aria-expanded') !== 'true'
+            ) {
+              onKeyDown?.(event);
+            }
+          }}
+        >
           <SelectValue>
             {picked
               ? optionLabel(picked, options?.indexOf(picked) ?? 0)
@@ -1716,6 +2096,7 @@ function FieldValueInput({
           text: event.currentTarget.value,
         });
       }}
+      onKeyDown={onKeyDown}
     />
   );
 }

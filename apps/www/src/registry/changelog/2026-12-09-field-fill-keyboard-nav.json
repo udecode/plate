@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-field-fill-keyboard-nav",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-field-fill-keyboard-nav.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "behavior",
+  "summary": "Add fill-mode keyboard stepping and next-required jump to field UI",
+  "targets": [
+    {
+      "name": "field",
+      "files": ["apps/www/src/registry/components/editor/field.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-features.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-demo",
+      "files": [
+        "apps/www/src/registry/examples/field-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-value.tsx",
+        "apps/www/src/registry/examples/values/field-value.tsx"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-fill-demo",
+      "files": ["apps/www/src/registry/examples/field-fill-demo.tsx"],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    },
+    {
+      "name": "field-submit-demo",
+      "files": [
+        "apps/www/src/registry/examples/field-submit-demo.tsx",
+        "apps/www/src/registry/examples/values/cn/field-submit-value.ts",
+        "apps/www/src/registry/examples/values/field-submit-value.ts"
+      ],
+      "definitionFiles": ["apps/www/src/registry/registry-examples.ts"],
+      "diagnostics": []
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-field-fill-mode-keyboard-stepping-713b73ee",
+      "kind": "behavior",
+      "summary": "Add fill-mode keyboard stepping and next-required jump to field UI",
+      "details": [],
+      "migrationNotes": [],
+      "targets": [
+        "field",
+        "field-demo",
+        "field-fill-demo",
+        "field-submit-demo"
+      ],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-field-fill-keyboard-nav",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}

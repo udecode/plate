@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckIcon, TriangleAlertIcon } from 'lucide-react';
+import { ArrowRightIcon, CheckIcon, TriangleAlertIcon } from 'lucide-react';
 import { fillsField, type FieldRefusal } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
 import {
@@ -27,6 +27,7 @@ import {
 import {
   closeFieldSettings,
   FieldKit,
+  focusNextRequiredField,
 } from '@/registry/components/editor/field';
 import { FieldToolbarButton } from '@/registry/components/editor/field-toolbar-button';
 import { MarkdownKit } from '@/registry/components/editor/markdown';
@@ -176,15 +177,28 @@ function FieldWorkspace({ lease }: { lease: FieldLease }) {
             {copy.prefill}
           </Button>
         )}
-        {fillRole !== null && required.size > 0 && (
-          <span
-            className="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground tabular-nums data-[state=ready]:border-emerald-500/30 data-[state=ready]:bg-emerald-500/10 data-[state=ready]:text-emerald-700 dark:data-[state=ready]:text-emerald-400"
-            data-state={ready ? 'ready' : 'pending'}
-          >
-            {ready && <CheckIcon className="size-3.5" />}
-            {ready ? copy.ready : copy.progress(done, required.size)}
-          </span>
-        )}
+        {fillRole !== null &&
+          required.size > 0 &&
+          (ready ? (
+            <span
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground tabular-nums data-[state=ready]:border-emerald-500/30 data-[state=ready]:bg-emerald-500/10 data-[state=ready]:text-emerald-700 dark:data-[state=ready]:text-emerald-400"
+              data-state="ready"
+            >
+              <CheckIcon className="size-3.5" />
+              {copy.ready}
+            </span>
+          ) : (
+            <button
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground tabular-nums transition-colors hover:border-foreground/30 hover:text-foreground"
+              data-state="pending"
+              title="Jump to next required field"
+              type="button"
+              onClick={() => focusNextRequiredField(modelEditor)}
+            >
+              {copy.progress(done, required.size)}
+              <ArrowRightIcon className="size-3.5" />
+            </button>
+          ))}
         <div className="ms-auto flex items-center gap-2">
           <ToggleGroup
             aria-label="Fill role"

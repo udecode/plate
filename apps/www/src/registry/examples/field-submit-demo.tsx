@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckIcon, TriangleAlertIcon } from 'lucide-react';
+import { ArrowRightIcon, CheckIcon, TriangleAlertIcon } from 'lucide-react';
 import { createEditor } from 'platejs';
 import { FieldPlugin } from 'platejs/field/react';
 import {
@@ -29,6 +29,8 @@ import {
 import {
   closeFieldSettings,
   FieldKit,
+  focusField,
+  focusNextRequiredField,
 } from '@/registry/components/editor/field';
 import { BaseFieldKit } from '@/registry/components/editor/field-static';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
@@ -45,11 +47,9 @@ import {
 } from '@/registry/examples/values/field-submit-value';
 
 const AUTHOR = 'author';
-// Renders the accepted document read-only, like a server-side print view.
 const presentation = createEditor({
   plugins: [...BaseBasicBlocksKit, ...BaseBasicMarksKit, ...BaseFieldKit],
 });
-
 const pill =
   'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground tabular-nums data-[state=done]:border-emerald-500/30 data-[state=done]:bg-emerald-500/10 data-[state=done]:text-emerald-700 dark:data-[state=done]:text-emerald-400 [&>svg]:size-3.5';
 const segment =
@@ -60,53 +60,43 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
   const editor = useEditor();
   const modelEditor = useModelEditor();
   const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
-  const fields = useEditorSelector(
-    (current) => current.plugin(FieldPlugin).read.fields(),
-    { dependsOn: 'document', equalityFn: Object.is }
-  );
+  const fields = useEditorSelector((c) => c.plugin(FieldPlugin).read.fields(), {
+    dependsOn: 'document',
+    equalityFn: Object.is,
+  });
   const [accepted, setAccepted] = React.useState(noneAccepted);
   const [shown, setShown] = React.useState<
     (ReturnType<typeof replaySubmission> & { fields: unknown }) | null
   >(null);
   const [view, setView] = React.useState('summary');
-  // Any edit after a submit makes its feedback stale, so it hides.
   const current = shown?.fields === fields ? shown : null;
   const prefilled = accepted.submissions.some((e) => e.role === lease.app);
   const { done, total } = requiredProgress(fields, fillRole);
   const nextRole = current?.ok ? current.nextRole : undefined;
-
-  const switchRole = (role: string) => {
-    if (!closeFieldSettings(modelEditor)) return;
-
-    const fill = role === AUTHOR ? null : role;
-    editor.plugin(FieldPlugin).store.set({ fillRole: fill });
-  };
-
+  const switchRole = (role: string) =>
+    closeFieldSettings(modelEditor) &&
+    editor
+      .plugin(FieldPlugin)
+      .store.set({ fillRole: role === AUTHOR ? null : role });
   const submit = (role: string) => {
-    const { read } = editor.plugin(FieldPlugin);
     const next = replaySubmission(
       accepted,
       editor.read.value(),
       role,
-      (other) => read.submission(other),
+      (other) => editor.plugin(FieldPlugin).read.submission(other),
       lease
     );
-
     if (next.ok) setAccepted(next.accepted);
     setShown({ ...next, fields });
   };
-
   const prefill = () => {
     if (!closeFieldSettings(modelEditor)) return;
-
     const next = prefillSubmission(editor.read.value(), lease);
-
     setShown(next.ok ? null : { ...next, fields });
     if (!next.ok) return;
-
     editor.update((tx) => {
-      for (const [fieldId, answer] of next.values) {
-        tx.plugin(FieldPlugin).update(fieldId, { value: answer });
+      for (const [id, value] of next.values) {
+        tx.plugin(FieldPlugin).update(id, { value });
       }
     });
     setAccepted(next.accepted);
@@ -128,20 +118,28 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
           </Button>
         )}
         {fillRole !== null && total > 0 && (
-          <span className={pill} data-state={done === total ? 'done' : 'todo'}>
+          <button
+            className={`${pill} enabled:cursor-pointer enabled:transition-colors enabled:hover:border-foreground/30 enabled:hover:text-foreground`}
+            data-state={done === total ? 'done' : 'todo'}
+            disabled={done === total}
+            title={done === total ? undefined : 'Jump to next required field'}
+            type="button"
+            onClick={() => focusNextRequiredField(modelEditor)}
+          >
             {done === total && <CheckIcon />}
             {done === total ? copy.ready : copy.progress(done, total)}
-          </span>
+            {done < total && <ArrowRightIcon />}
+          </button>
         )}
         <div className="ms-auto flex items-center gap-2">
           <ToggleGroup
             aria-label="Fill role"
             className="rounded-lg bg-muted p-0.5"
-            onValueChange={(role) => role && switchRole(role)}
             size="sm"
             spacing={1}
             type="single"
             value={fillRole ?? AUTHOR}
+            onValueChange={(role) => role && switchRole(role)}
           >
             {Object.entries(lease.labels).map(([role, label]) => (
               <ToggleGroupItem key={role} className={segment} value={role}>
@@ -156,7 +154,6 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
           )}
         </div>
       </div>
-
       <EditorFrame
         className="min-h-[340px] data-[state=submitted]:min-h-0 [&_h2]:mt-0 [&_h2]:mb-3 [&_h2]:text-3xl"
         data-state={current ? 'submitted' : undefined}
@@ -211,30 +208,36 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
               </div>
             </div>
           ) : (
-            <h3 className="flex items-center gap-2 font-medium text-destructive">
-              <TriangleAlertIcon className="size-4 shrink-0" />
-              {copy.fixBeforeSubmit}
-            </h3>
+            <>
+              <h3 className="flex items-center gap-2 font-medium text-destructive">
+                <TriangleAlertIcon className="size-4 shrink-0" />
+                {copy.fixBeforeSubmit}
+              </h3>
+              <ul className="flex flex-col gap-1.5 ps-6">
+                {current.issues.map((issue) => (
+                  <li
+                    key={`${issue.label ?? ''}\n${issue.text}`}
+                    className="flex flex-wrap items-center gap-2"
+                  >
+                    {issue.label && (
+                      <button
+                        className="rounded-full border border-destructive/20 bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive enabled:cursor-pointer enabled:transition-colors enabled:hover:bg-destructive/20"
+                        disabled={!issue.fieldId || fillRole === null}
+                        type="button"
+                        onClick={() =>
+                          issue.fieldId &&
+                          focusField(modelEditor, issue.fieldId, { open: true })
+                        }
+                      >
+                        {issue.label}
+                      </button>
+                    )}
+                    <span className="text-foreground/80">{issue.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
-
-          {!current.ok && (
-            <ul className="flex flex-col gap-1.5 ps-6">
-              {current.issues.map((issue) => (
-                <li
-                  key={`${issue.label ?? ''}\n${issue.text}`}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  {issue.label && (
-                    <span className="rounded-full border border-destructive/20 bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
-                      {issue.label}
-                    </span>
-                  )}
-                  <span className="text-foreground/80">{issue.text}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-
           {current.ok && view === 'summary' && (
             <div className="grid gap-3 @2xl:grid-cols-3">
               {summaryGroups(current.document, lease).map((group) => (
@@ -262,7 +265,6 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
               ))}
             </div>
           )}
-
           {current.ok && view === 'print' && (
             <div className="rounded-lg border bg-background px-6 py-5 shadow-xs sm:px-10 [&_h2]:mt-0">
               <EditorStatic
@@ -281,10 +283,9 @@ function SubmitWorkspace({ lease }: { lease: SubmitLease }) {
 export default function FieldSubmitDemo() {
   const lease = useLocale() === 'cn' ? submitLeaseCn : submitLease;
   const editor = useCreateEditor({
-    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...FieldKit],
     initialValue: lease.value,
+    plugins: [...BasicBlocksKit, ...BasicMarksKit, ...FieldKit],
   });
-
   return (
     <EditorRoot editor={editor}>
       <div

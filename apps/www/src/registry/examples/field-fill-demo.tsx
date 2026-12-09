@@ -1,12 +1,14 @@
 'use client';
 
+import { ArrowRightIcon, CheckIcon } from 'lucide-react';
 import type { Value } from 'platejs';
-import type { FieldKind, FieldSettings } from 'platejs/field';
+import { fillsField, type FieldKind, type FieldSettings } from 'platejs/field';
 import { FieldPlugin } from 'platejs/field/react';
 import {
   EditorRoot,
   useCreateEditor,
   useEditor,
+  useEditorSelector,
   useModelEditor,
   usePluginStore,
 } from 'platejs/react';
@@ -19,6 +21,7 @@ import { Editor, EditorContainer } from '@/registry/components/editor/editor';
 import {
   closeFieldSettings,
   FieldElement,
+  focusNextRequiredField,
 } from '@/registry/components/editor/field';
 import {
   RedoToolbarButton,
@@ -55,65 +58,86 @@ const petName = {
   required: true,
 } as const;
 
-const enValue: Value = [
-  { children: [{ text: 'Lease' }], level: 2, type: 'heading' },
+const enCopy = {
+  acceptRules: ' I accept the house rules.',
+  hasPet: 'I have a pet',
+  heading: 'Lease',
+  houseRules: 'House rules',
+  landlord: 'Landlord',
+  landlordRole: 'landlord',
+  landlordVal: 'Grace Hopper',
+  lets: ', lets the home to ',
+  no: 'No',
+  period: '.',
+  petName: 'Pet name',
+  petPrompt: ' Pet name: ',
+  petsAllowed: 'Pets allowed',
+  petsPrompt: 'Pets allowed? ',
+  prefix: 'The landlord, ',
+  signature: 'Signature',
+  signedBy: 'Signed by the tenant ',
+  tenant: 'Tenant name',
+  tenantRole: 'tenant',
+  yes: 'Yes',
+};
+
+const makeLease = (t: typeof enCopy): Value => [
+  { children: [{ text: t.heading }], level: 2, type: 'heading' },
   {
     children: [
-      { text: 'The landlord, ' },
-      field('landlord', 'text', 'Landlord', 'landlord', {
+      { text: t.prefix },
+      field('landlord', 'text', t.landlord, t.landlordRole, {
         name: 'landlord_name',
         required: true,
-        value: 'Grace Hopper',
+        value: t.landlordVal,
       }),
-      { text: ', lets the home to ' },
-      field('tenant', 'text', 'Tenant name', 'tenant', {
+      { text: t.lets },
+      field('tenant', 'text', t.tenant, t.tenantRole, {
         name: 'tenant_name',
         required: true,
       }),
-      { text: '.' },
+      { text: t.period },
     ],
     type: 'paragraph',
   },
   {
     children: [
-      { text: 'Pets allowed? ' },
-      field('pets', 'choice', 'Pets allowed', 'landlord', {
+      { text: t.petsPrompt },
+      field('pets', 'choice', t.petsAllowed, t.landlordRole, {
         name: 'pets_allowed',
         options: [
-          { label: 'Yes', value: 'yes' },
-          { label: 'No', value: 'no' },
+          { label: t.yes, value: 'yes' },
+          { label: t.no, value: 'no' },
         ],
         required: true,
         value: 'yes',
       }),
       { text: ' ' },
-      field('has-pet', 'checkbox', 'I have a pet', 'tenant', {
-        name: 'has_pet',
-      }),
-      { text: ' Pet name: ' },
-      field('pet-name', 'text', 'Pet name', 'tenant', petName),
+      field('has-pet', 'checkbox', t.hasPet, t.tenantRole, { name: 'has_pet' }),
+      { text: t.petPrompt },
+      field('pet-name', 'text', t.petName, t.tenantRole, petName),
     ],
     type: 'paragraph',
   },
   {
     children: [
-      field('rules', 'checkbox', 'House rules', 'tenant', {
+      field('rules', 'checkbox', t.houseRules, t.tenantRole, {
         name: 'house_rules',
         required: true,
       }),
-      { text: ' I accept the house rules.' },
+      { text: t.acceptRules },
     ],
     type: 'paragraph',
   },
   {
     children: [
-      { text: 'Signed by the tenant ' },
-      field('tenant-again', 'text', 'Tenant name', 'tenant', {
+      { text: t.signedBy },
+      field('tenant-again', 'text', t.tenant, t.tenantRole, {
         name: 'tenant_name',
         required: true,
       }),
       { text: ' ' },
-      field('tenant-signature', 'signature', 'Signature', 'tenant', {
+      field('tenant-signature', 'signature', t.signature, t.tenantRole, {
         name: 'tenant_signature',
       }),
     ],
@@ -121,71 +145,30 @@ const enValue: Value = [
   },
 ];
 
-const cnValue: Value = [
-  { children: [{ text: '租赁合同' }], level: 2, type: 'heading' },
-  {
-    children: [
-      { text: '房东 ' },
-      field('landlord', 'text', '房东姓名', '房东', {
-        name: 'landlord_name',
-        required: true,
-        value: '王明',
-      }),
-      { text: ' 将房屋出租给 ' },
-      field('tenant', 'text', '租客姓名', '租客', {
-        name: 'tenant_name',
-        required: true,
-      }),
-      { text: '。' },
-    ],
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: '是否允许养宠物？' },
-      field('pets', 'choice', '允许养宠物', '房东', {
-        name: 'pets_allowed',
-        options: [
-          { label: '是', value: 'yes' },
-          { label: '否', value: 'no' },
-        ],
-        required: true,
-        value: 'yes',
-      }),
-      { text: ' ' },
-      field('has-pet', 'checkbox', '我有宠物', '租客', {
-        name: 'has_pet',
-      }),
-      { text: ' 宠物名字：' },
-      field('pet-name', 'text', '宠物名字', '租客', petName),
-    ],
-    type: 'paragraph',
-  },
-  {
-    children: [
-      field('rules', 'checkbox', '房屋守则', '租客', {
-        name: 'house_rules',
-        required: true,
-      }),
-      { text: ' 我已阅读并接受房屋守则。' },
-    ],
-    type: 'paragraph',
-  },
-  {
-    children: [
-      { text: '租客签字 ' },
-      field('tenant-again', 'text', '租客姓名', '租客', {
-        name: 'tenant_name',
-        required: true,
-      }),
-      { text: ' ' },
-      field('tenant-signature', 'signature', '签名', '租客', {
-        name: 'tenant_signature',
-      }),
-    ],
-    type: 'paragraph',
-  },
-];
+const enValue = makeLease(enCopy);
+
+const cnValue = makeLease({
+  acceptRules: ' 我已阅读并接受房屋守则。',
+  hasPet: '我有宠物',
+  heading: '租赁合同',
+  houseRules: '房屋守则',
+  landlord: '房东姓名',
+  landlordRole: '房东',
+  landlordVal: '王明',
+  lets: ' 将房屋出租给 ',
+  no: '否',
+  period: '。',
+  petName: '宠物名字',
+  petPrompt: ' 宠物名字：',
+  petsAllowed: '允许养宠物',
+  petsPrompt: '是否允许养宠物？',
+  prefix: '房东 ',
+  signature: '签名',
+  signedBy: '租客签字 ',
+  tenant: '租客姓名',
+  tenantRole: '租客',
+  yes: '是',
+});
 
 const leases = {
   cn: {
@@ -198,6 +181,8 @@ const leases = {
       房东: '以房东身份填写',
       租客: '以租客身份填写',
     },
+    progress: (done: number, total: number) => `${done}/${total} 项必填`,
+    ready: '已填完',
     tenant: '租客',
     value: cnValue,
   },
@@ -211,6 +196,8 @@ const leases = {
       landlord: 'Fill as landlord',
       tenant: 'Fill as tenant',
     },
+    progress: (done: number, total: number) => `${done}/${total} required`,
+    ready: 'Ready',
     tenant: 'tenant',
     value: enValue,
   },
@@ -219,6 +206,7 @@ const leases = {
 export default function FieldFillDemo() {
   const lease = useLocale() === 'cn' ? leases.cn : leases.en;
   const editor = useCreateEditor({
+    initialValue: lease.value,
     plugins: [
       ...BasicBlocksKit,
       ...BasicMarksKit,
@@ -227,9 +215,7 @@ export default function FieldFillDemo() {
         initialState: { fillRole: lease.tenant },
       }),
     ],
-    initialValue: lease.value,
   });
-
   return (
     <EditorRoot editor={editor}>
       <FieldFillContent />
@@ -242,31 +228,57 @@ function FieldFillContent() {
   const editor = useEditor();
   const modelEditor = useModelEditor();
   const fillRole = usePluginStore(FieldPlugin, 'fillRole') ?? null;
+  const fields = useEditorSelector(
+    (current) => current.plugin(FieldPlugin).read.fields(),
+    { dependsOn: 'document', equalityFn: Object.is }
+  );
+  const required = new Map<string, boolean>();
+  for (const { applies, fieldId, node } of fields) {
+    if (node.role !== fillRole || !node.required || applies !== true) continue;
+    const key = node.name ?? fieldId;
+    required.set(key, required.get(key) || fillsField(node, node.value));
+  }
+  const done = [...required.values()].filter(Boolean).length;
+  const ready = required.size > 0 && done === required.size;
 
   return (
     <div className="flex w-full flex-col gap-4 p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <ToggleGroup
-          aria-label="Fill role"
-          onValueChange={(value) => {
-            if (!value) return;
-            if (!closeFieldSettings(modelEditor)) return;
-
-            editor
-              .plugin(FieldPlugin)
-              .store.set({ fillRole: value === AUTHOR ? null : value });
-          }}
-          size="sm"
-          type="single"
-          value={fillRole ?? AUTHOR}
-          variant="outline"
-        >
-          {Object.entries(lease.labels).map(([role, label]) => (
-            <ToggleGroupItem key={role} value={role}>
-              {label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <div className="flex flex-wrap items-center gap-2">
+          <ToggleGroup
+            aria-label="Fill role"
+            onValueChange={(value) => {
+              if (!value || !closeFieldSettings(modelEditor)) return;
+              editor
+                .plugin(FieldPlugin)
+                .store.set({ fillRole: value === AUTHOR ? null : value });
+            }}
+            size="sm"
+            type="single"
+            value={fillRole ?? AUTHOR}
+            variant="outline"
+          >
+            {Object.entries(lease.labels).map(([role, label]) => (
+              <ToggleGroupItem key={role} value={role}>
+                {label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          {fillRole !== null && required.size > 0 && (
+            <button
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground tabular-nums enabled:cursor-pointer enabled:transition-colors enabled:hover:border-foreground/30 enabled:hover:text-foreground data-[state=ready]:border-emerald-500/30 data-[state=ready]:bg-emerald-500/10 data-[state=ready]:text-emerald-700 dark:data-[state=ready]:text-emerald-400"
+              data-state={ready ? 'ready' : 'pending'}
+              disabled={ready}
+              title={ready ? undefined : 'Jump to next required field'}
+              type="button"
+              onClick={() => focusNextRequiredField(modelEditor)}
+            >
+              {ready && <CheckIcon className="size-3.5" />}
+              {ready ? lease.ready : lease.progress(done, required.size)}
+              {!ready && <ArrowRightIcon className="size-3.5" />}
+            </button>
+          )}
+        </div>
         <Toolbar>
           <UndoToolbarButton />
           <RedoToolbarButton />
