@@ -529,22 +529,22 @@ const bandsAt = (
     const top = input.clientY - rect.top;
     const bottom = rect.bottom - input.clientY;
 
-    if (top >= 0 && top <= topBand) {
+    if (top <= topBand) {
       return [
         {
           candidate,
-          distance: top,
+          distance: Math.max(0, top),
           edge: 'before' as const,
           line: rect.top,
           width: topBand,
         },
       ];
     }
-    if (bottom >= 0 && bottom <= bottomBand) {
+    if (bottom <= bottomBand) {
       return [
         {
           candidate,
-          distance: bottom,
+          distance: Math.max(0, bottom),
           edge: 'after' as const,
           line: rect.bottom,
           width: bottomBand,
