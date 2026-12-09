@@ -184,7 +184,7 @@ function BoardCard({
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Board card is focusable for keyboard navigation, F2 rename, and pointer drag across columns.
     <div
       className={cn(
-        'flex flex-col gap-1.5 rounded-md border border-border bg-background p-2.5 text-sm shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+        'relative flex flex-col gap-1.5 rounded-md border border-border bg-background p-2.5 text-sm shadow-xs focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
         onPointerDown && 'cursor-grab',
         dragging && 'opacity-50'
       )}
@@ -220,7 +220,7 @@ function BoardCard({
         />
       ) : (
         <button
-          className="text-left font-medium hover:underline disabled:no-underline"
+          className="text-left font-medium after:absolute after:inset-0 after:rounded-[inherit] hover:underline disabled:no-underline"
           disabled={!row.canOpen}
           onClick={() => openPage(row.id)}
           tabIndex={-1}

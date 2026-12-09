@@ -167,7 +167,7 @@ export function DatabaseTimeline({
             <div className="h-12 border-b border-border bg-muted/40" />
             {[...dated.map((item) => item.row), ...undated].map((row) => (
               <div
-                className="flex min-w-0 items-center gap-1.5 border-b border-border/60 px-2"
+                className="relative flex min-w-0 items-center gap-1.5 border-b border-border/60 px-2 hover:bg-accent/60"
                 key={row.id}
                 style={{ height: ROW_HEIGHT }}
               >
@@ -181,6 +181,7 @@ export function DatabaseTimeline({
                   onDone={() => setEditingId(null)}
                   openPage={openPage}
                   row={row}
+                  stretch
                 />
               </div>
             ))}
@@ -245,21 +246,23 @@ export function DatabaseTimeline({
                       )
                         .toISOString()
                         .slice(0, 10)}`}
-                      className={cn(
-                        'absolute top-2 h-5 rounded-md transition-opacity hover:opacity-80 disabled:cursor-default',
-                        accent ? OPTION_DOT_CLASSES[accent] : 'bg-primary/70'
-                      )}
+                      className="group/bar absolute top-1.5 flex h-6 items-center gap-1.5 text-left disabled:cursor-default"
                       disabled={!row.canOpen}
                       onClick={() => openPage(row.id)}
-                      style={{ left, width: barWidth }}
+                      style={{ left }}
                       type="button"
-                    />
-                    <span
-                      className="pointer-events-none absolute top-2 max-w-60 truncate text-xs leading-5 whitespace-nowrap text-foreground"
-                      style={{ left: left + barWidth + 6 }}
                     >
-                      {row.title || 'Untitled'}
-                    </span>
+                      <span
+                        className={cn(
+                          'h-5 shrink-0 rounded-md transition-opacity group-hover/bar:opacity-80',
+                          accent ? OPTION_DOT_CLASSES[accent] : 'bg-primary/70'
+                        )}
+                        style={{ width: barWidth }}
+                      />
+                      <span className="max-w-60 truncate text-xs leading-5 whitespace-nowrap text-foreground group-hover/bar:underline">
+                        {row.title || 'Untitled'}
+                      </span>
+                    </button>
                   </div>
                 );
               })}

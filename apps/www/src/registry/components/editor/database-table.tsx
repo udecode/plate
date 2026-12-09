@@ -417,6 +417,7 @@ export function SelectCell({
   query,
   returnFocus,
   row,
+  stretch = false,
   triggerTabIndex,
 }: {
   edit: DatabaseEdit;
@@ -427,6 +428,7 @@ export function SelectCell({
   query: string;
   returnFocus: boolean;
   row: DatabaseRow;
+  stretch?: boolean;
   triggerTabIndex?: number;
 }) {
   return (
@@ -441,7 +443,13 @@ export function SelectCell({
       <FloatingPopoverTrigger>
         <button
           aria-label={`${property.name}, ${row.title || 'Untitled'}`}
-          className="flex min-h-6 w-full flex-wrap items-center gap-1 text-left"
+          className={cn(
+            'flex min-h-6 w-full flex-wrap items-center gap-1 text-left',
+            stretch && 'after:absolute after:inset-0'
+          )}
+          onClick={(event) => {
+            if (event.shiftKey) event.preventDefault();
+          }}
           tabIndex={triggerTabIndex}
           type="button"
         >
@@ -582,9 +590,10 @@ function PropertyHeader({
       {edit && onRunAutofill ? (
         <AutofillButton
           busy={autofill.isRunning(property.id)}
-          className={
-            autoUpdate ? 'text-amber-700 dark:text-primary' : undefined
-          }
+          className={cn(
+            'relative z-10',
+            autoUpdate && 'text-amber-700 dark:text-primary'
+          )}
           label={`${
             autoUpdate ? 'Auto-updates on page edits · ' : ''
           }Run AI autofill for ${property.name}`}
@@ -657,7 +666,7 @@ function PropertyMenu({
     >
       <FloatingPopoverTrigger>
         <button
-          className="flex w-full items-center rounded px-1 py-0.5 hover:bg-accent"
+          className="flex w-full items-center rounded px-1 py-0.5 after:absolute after:inset-0 hover:bg-accent"
           tabIndex={-1}
           type="button"
         >
@@ -1071,6 +1080,7 @@ function TableCell({
           query={editing?.text ?? ''}
           returnFocus={false}
           row={row}
+          stretch
           triggerTabIndex={-1}
         />
       );
@@ -1087,6 +1097,7 @@ function TableCell({
           query={editing?.text ?? ''}
           returnFocus={false}
           row={row}
+          stretch
           triggerTabIndex={-1}
         />
       );
@@ -1127,12 +1138,12 @@ function TableCell({
   const busy = autofill.isRunning(property.id, row.id);
 
   return (
-    <div className="relative min-h-5">
+    <>
       {value}
       <AutofillButton
         busy={busy}
         className={cn(
-          'absolute top-0 right-0 bg-background',
+          'absolute top-1.5 right-2 z-10 bg-background',
           busy
             ? 'opacity-100'
             : 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100'
@@ -1142,7 +1153,7 @@ function TableCell({
         }`}
         onRun={() => autofill.run(property, [row])}
       />
-    </div>
+    </>
   );
 }
 
@@ -1413,6 +1424,7 @@ function TableRow({
             'aria-selected:bg-[color-mix(in_oklab,var(--editor-primary,_var(--primary))_11%,var(--background))]'
           )
         : cn(
+            'relative',
             isRowSelected && 'bg-editor-primary/5',
             'aria-selected:bg-editor-primary/10'
           )
@@ -1611,7 +1623,7 @@ function CalculationCell({
         <button
           aria-label={`Calculate ${property.name}`}
           className={cn(
-            'flex h-6 w-full min-w-0 items-center justify-end gap-1 rounded px-1 text-xs text-muted-foreground transition-[opacity,background-color] duration-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100',
+            'flex h-6 w-full min-w-0 items-center justify-end gap-1 rounded px-1 text-xs text-muted-foreground transition-[opacity,background-color] duration-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 after:absolute after:inset-0',
             !result && !open && 'opacity-50 group-hover/footer:opacity-100'
           )}
           type="button"
@@ -2154,17 +2166,42 @@ export function DatabaseTable({
     };
   };
 
+  const toggleCheckbox = (property: ValueProperty, row: DatabaseRow) => {
+    if (!edit) return;
+
+    const cellView = readCell(property, row.cells[property.id]);
+
+    edit.write([
+      {
+        cells: {
+          [property.id]:
+            cellView.type === 'checkbox' && cellView.value ? null : true,
+        },
+        rowId: row.id,
+      },
+    ]);
+  };
+
   const editOnPointer = (target: EventTarget) => {
     const hit = locate(target);
 
     if (
       !edit ||
       !hit?.row ||
-      !canEditAsText(hit.property) ||
-      (target as Element).closest('a, button, input, textarea')
+      (target as Element).closest(
+        'a, button, input, textarea, [role="checkbox"]'
+      )
     ) {
       return;
     }
+
+    if (hit.property.type === 'checkbox') {
+      toggleCheckbox(hit.property, hit.row);
+
+      return;
+    }
+
+    if (!canEditAsText(hit.property)) return;
 
     startEdit(hit.cell, null);
   };
@@ -2238,17 +2275,7 @@ export function DatabaseTable({
       }
       case 'toggle': {
         if (row && edit && property.type !== 'title') {
-          const cellView = readCell(property, row.cells[property.id]);
-
-          edit.write([
-            {
-              cells: {
-                [property.id]:
-                  cellView.type === 'checkbox' && cellView.value ? null : true,
-              },
-              rowId: row.id,
-            },
-          ]);
+          toggleCheckbox(property, row);
         }
         break;
       }
@@ -2634,7 +2661,7 @@ export function DatabaseTable({
             aria-valuemax={640}
             aria-valuemin={80}
             aria-valuenow={width}
-            className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize hover:bg-editor-primary/40"
+            className="absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize hover:bg-editor-primary/40"
             onDoubleClick={(event) => {
               event.stopPropagation();
               onPatchConfig({ columnWidths: { [property.id]: null } });
@@ -3092,11 +3119,12 @@ export function DatabaseTable({
                     <td
                       className={cn(
                         'px-1 py-0.5 align-top',
-                        colSeg.index === 0 &&
-                          cn(
-                            'sticky z-10 bg-background',
-                            edit ? TITLE_LEFT : 'left-0'
-                          )
+                        colSeg.index === 0
+                          ? cn(
+                              'sticky z-10 bg-background',
+                              edit ? TITLE_LEFT : 'left-0'
+                            )
+                          : 'relative'
                       )}
                       key={property.id}
                     >

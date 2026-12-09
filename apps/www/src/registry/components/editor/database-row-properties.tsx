@@ -17,6 +17,7 @@ import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Checkbox } from '@/components/ui/checkbox';
+import { cn } from '@/lib/utils';
 
 import {
   AutofillButton,
@@ -144,7 +145,7 @@ export function DatabaseRowProperties({
               </span>
             )}
           </div>
-          <div className="group/value flex min-w-0 flex-1 items-start gap-1 rounded px-1.5 py-1 has-[input:focus,textarea:focus]:bg-background has-[input:focus,textarea:focus]:ring-2 has-[input:focus,textarea:focus]:ring-ring/40">
+          <div className="group/value relative flex min-w-0 flex-1 items-start gap-1 rounded px-1.5 py-1 has-[input:focus,textarea:focus]:bg-background has-[input:focus,textarea:focus]:ring-2 has-[input:focus,textarea:focus]:ring-ring/40">
             <div className="min-w-0 flex-1">
               <PropertyValue
                 edit={edit}
@@ -197,8 +198,8 @@ function RowAutofillButton({
       busy={busy}
       className={
         busy
-          ? undefined
-          : 'opacity-0 group-hover/value:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
+          ? 'relative z-10'
+          : 'relative z-10 opacity-0 group-hover/value:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100'
       }
       label={`Run AI autofill for ${property.name}`}
       onRun={() => autofill.run(property, [row])}
@@ -225,21 +226,31 @@ function PropertyValue({
 }) {
   if (property.type === 'checkbox') {
     const view = readCell(property, row.cells[property.id]);
+    const checkboxId = `row-prop-${row.id}-${property.id}`;
 
     return (
-      <Checkbox
-        aria-label={property.name}
-        checked={view.type === 'checkbox' && view.value}
-        disabled={!edit}
-        onCheckedChange={(checked) =>
-          edit?.write([
-            {
-              cells: { [property.id]: checked === true ? true : null },
-              rowId: row.id,
-            },
-          ])
-        }
-      />
+      <label
+        className={cn(
+          'flex min-h-5 w-full items-center',
+          edit && 'after:absolute after:inset-0'
+        )}
+        htmlFor={checkboxId}
+      >
+        <Checkbox
+          aria-label={property.name}
+          checked={view.type === 'checkbox' && view.value}
+          disabled={!edit}
+          id={checkboxId}
+          onCheckedChange={(checked) =>
+            edit?.write([
+              {
+                cells: { [property.id]: checked === true ? true : null },
+                rowId: row.id,
+              },
+            ])
+          }
+        />
+      </label>
     );
   }
   if (!edit || isReadOnlyPropertyType(property.type)) {
@@ -256,6 +267,7 @@ function PropertyValue({
         query=""
         returnFocus={false}
         row={row}
+        stretch
       />
     );
   }
@@ -271,6 +283,7 @@ function PropertyValue({
         query=""
         returnFocus={false}
         row={row}
+        stretch
       />
     );
   }
@@ -292,7 +305,7 @@ function PropertyValue({
   return (
     <button
       aria-label={property.name}
-      className="block min-h-5 w-full text-left break-words"
+      className="block min-h-5 w-full text-left break-words after:absolute after:inset-0"
       onClick={onEdit}
       type="button"
     >

@@ -388,7 +388,7 @@ export function DatabaseElement(
             ? data.database.title || 'Database'
             : 'Database'
         }
-        className="group/database select-none"
+        className="group/database cursor-default select-none"
         data-database-boundary=""
         onCopy={stopClipboard}
         onCut={stopClipboard}

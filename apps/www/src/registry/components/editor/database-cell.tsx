@@ -273,7 +273,7 @@ export function FileChip({
     <span className="inline-flex max-w-full min-w-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-foreground">
       {href ? (
         <a
-          className="inline-flex min-w-0 items-center gap-1 hover:underline"
+          className="relative z-10 inline-flex min-w-0 items-center gap-1 hover:underline"
           href={href}
           onClick={(event) => event.stopPropagation()}
           rel="noreferrer noopener"
@@ -956,7 +956,7 @@ export function CellText({
           {href && (
             <a
               aria-label={`Open ${href}`}
-              className="shrink-0 text-muted-foreground hover:text-foreground"
+              className="relative z-10 shrink-0 text-muted-foreground hover:text-foreground"
               href={href}
               onClick={(event) => event.stopPropagation()}
               rel="noreferrer noopener"
@@ -1233,6 +1233,7 @@ export function ListValueCell({
   query,
   returnFocus,
   row,
+  stretch = false,
   triggerTabIndex,
 }: {
   edit: DatabaseEdit;
@@ -1244,6 +1245,7 @@ export function ListValueCell({
   returnFocus: boolean;
   row: DatabaseRow;
   people?: readonly DatabasePerson[];
+  stretch?: boolean;
   triggerTabIndex?: number;
 }) {
   return (
@@ -1257,7 +1259,13 @@ export function ListValueCell({
       <FloatingPopoverTrigger>
         <button
           aria-label={`${property.name}, ${row.title || 'Untitled'}`}
-          className="flex min-h-6 w-full min-w-0 flex-wrap gap-1 text-left"
+          className={cn(
+            'flex min-h-6 w-full min-w-0 flex-wrap gap-1 text-left',
+            stretch && 'after:absolute after:inset-0'
+          )}
+          onClick={(event) => {
+            if (event.shiftKey) event.preventDefault();
+          }}
           tabIndex={triggerTabIndex}
           type="button"
         >
