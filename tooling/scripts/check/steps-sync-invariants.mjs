@@ -95,7 +95,7 @@ export const steps = [
     run: 'pnpm check:spatial-invariants',
     light: 'pnpm check:spatial-invariants --light',
     invariant:
-      'Persistent pure-TS R-tree differential oracle parity and snapshot immutability, #2 defineSpatialIndex O(delta) work counts with early cutoff and #4 lens confinement, typed CRDT defineBindingSet/createBindingPlugin O(degree) batch-delete vs isolate hooks, dangling-edge exclusion, and atomic cycle rollback, zoom-aware 2-band snapping and outline projection, orthogonal visibility-grid A* router clearance, #2 defineConnectorRouteIndex corridor cutoff and 500-obstacle kill gate, and rootless #23 RecordSelection + #19 presence lens/byte-cap confinement hold.',
+      'Persistent pure-TS R-tree differential oracle parity and snapshot immutability, #2 defineSpatialIndex O(delta) work counts with early cutoff and #4 lens confinement, typed CRDT defineBindingSet/createBindingPlugin O(degree) batch-delete vs isolate hooks, dangling-edge exclusion, and atomic cycle rollback, zoom-aware 2-band snapping and outline projection, orthogonal visibility-grid A* router clearance, #2 defineConnectorRouteIndex corridor cutoff and 500-obstacle deterministic query/expansion work-count gate, and rootless #23 RecordSelection + #19 presence lens/byte-cap confinement hold.',
     fix: 'Fix packages/plitejs/src/spatial/, packages/plitejs/src/core/{index-definition,index-engine,selection-*,lens-*,transaction-runner}.ts, or packages/plitejs/src/sync/{wire/presence,client/*,server/server}.ts; debug with pnpm check:spatial-invariants --seed=<n>',
     affected: runsScript(
       'packages/plitejs/scripts/spatial-invariants.ts',

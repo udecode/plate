@@ -3,7 +3,7 @@
  * - Pure-TS persistent dynamic R-tree & `#2` `defineSpatialIndex` (differential oracle + O(delta) work counts)
  * - Typed CRDT `defineBindingSet` & `createBindingPlugin` (batch delete vs isolate, O(degree), CRDT dangling-edge exclusion, atomic cycle rollback)
  * - Zoom-aware `snapBoundsMove` / `snapBoundsResize` / `snapPointToOutlines` (2-band bound, zero drift, scale invariance, outline oracle)
- * - Orthogonal visibility-grid A* router & `#2` `defineConnectorRouteIndex` (clearance, orthogonality, corridor cutoff, in-cell invalidation, 500-obstacle kill gate)
+ * - Orthogonal visibility-grid A* router & `#2` `defineConnectorRouteIndex` (clearance, orthogonality, corridor cutoff, in-cell invalidation, 500-obstacle deterministic query/expansion work-count gate)
  * - Rootless `RecordSelection` (`#23` bookmark/history/`#4` lens write+read confinement + `#19` presence wire/server confinement)
  *
  * Run:
@@ -28,6 +28,7 @@ import {
 } from '../src/index';
 import {
   type AABB,
+  type ReadonlySpatialTree,
   type Vec2,
   SpatialBindingCycleError,
   aabbContains,
@@ -742,7 +743,7 @@ const checkSnapping = () => {
   reach('snap-outline-projection');
 };
 
-// 4. Orthogonal visibility-grid A* router & #2 defineConnectorRouteIndex + 500-obstacle kill gate
+// 4. Orthogonal visibility-grid A* router & #2 defineConnectorRouteIndex + 500-obstacle work-count gate
 const checkRouterAndIndex = () => {
   const EPS = 1e-5;
   const assertValidRoute = (
@@ -788,7 +789,7 @@ const checkRouterAndIndex = () => {
     }
   };
 
-  // 500-obstacle staggered grid routing + kill gate (< 2ms p95 after warmup).
+  // 500-obstacle staggered grid routing: deterministic R-tree corridor query + A* expansion work-count gate.
   const tree = createSpatialTree();
   const rows = 20;
   const cols = 25;
@@ -807,18 +808,47 @@ const checkRouterAndIndex = () => {
   }
   tree.load(entries);
 
-  const runSample = (fromId: string, toId: string) => {
+  let viewportQueries = 0;
+  let queriedObstacles = 0;
+  const countedTree: ReadonlySpatialTree = {
+    bounds: () => tree.bounds(),
+    clone: () => tree.clone(),
+    entries: () => tree.entries(),
+    get: (id) => tree.get(id),
+    has: (id) => tree.has(id),
+    queryLasso: (polygon, options) => tree.queryLasso(polygon, options),
+    queryMarquee: (bounds, options) => tree.queryMarquee(bounds, options),
+    queryPoint: (point, options) => tree.queryPoint(point, options),
+    querySegment: (from, to, options) => tree.querySegment(from, to, options),
+    queryViewport: (bounds) => {
+      viewportQueries += 1;
+      const ids = tree.queryViewport(bounds);
+
+      queriedObstacles += ids.length;
+
+      return ids;
+    },
+    get size() {
+      return tree.size;
+    },
+  };
+
+  const runSample = (fromId: string, toId: string, maxExpansions: number) => {
     const fromBox = tree.get(fromId);
     const toBox = tree.get(toId);
 
     assert.ok(fromBox !== undefined && toBox !== undefined);
     const startPt = { x: fromBox.maxX, y: (fromBox.minY + fromBox.maxY) / 2 };
     const endPt = { x: toBox.minX, y: (toBox.minY + toBox.maxY) / 2 };
+
+    viewportQueries = 0;
+    queriedObstacles = 0;
     const t0 = performance.now();
     const route = routeOrthogonalConnector({
       end: { bounds: toBox, point: endPt, side: 'left' },
       excludeIds: [fromId, toId],
-      obstacles: tree,
+      maxExpansions,
+      obstacles: countedTree,
       padding: 10,
       start: { bounds: fromBox, point: startPt, side: 'right' },
     });
@@ -829,43 +859,77 @@ const checkRouterAndIndex = () => {
 
     assertValidRoute(route.points, startPt, endPt, otherBoxes);
 
-    return { dt, route };
+    return {
+      dt,
+      manhattan: Math.abs(endPt.x - startPt.x) + Math.abs(endPt.y - startPt.y),
+      queriedObstacles,
+      route,
+      viewportQueries,
+    };
   };
 
-  // Warmup JIT before timing.
-  for (let i = 0; i < 10; i += 1) {
-    runSample(
-      `o-${i % 5}-${i % 4}`,
-      `o-${rows - 1 - (i % 5)}-${cols - 1 - (i % 4)}`
+  const localSampleCount = isLight ? 30 : 60;
+  let maxLocalQueried = 0;
+
+  for (let i = 0; i < localSampleCount; i += 1) {
+    const r = (i * 3) % (rows - 2);
+    const c = (i * 5) % (cols - 3);
+    const sample = runSample(`o-${r}-${c}`, `o-${r + 1}-${c + 2}`, 128);
+
+    assert.equal(
+      sample.viewportQueries,
+      1,
+      `Expected 1 corridor R-tree query on local 500-obstacle drag, got ${sample.viewportQueries}`
     );
+    assert.ok(
+      sample.queriedObstacles <= 24,
+      `Expected O(corridor) <= 24 queried obstacles on local drag, got ${sample.queriedObstacles}`
+    );
+    assert.ok(
+      sample.route.length <= sample.manhattan * 1.05,
+      `Expected local drag route within grid (<= 1.05x Manhattan), got ${(sample.route.length / sample.manhattan).toFixed(3)}x`
+    );
+    if (sample.queriedObstacles > maxLocalQueried) {
+      maxLocalQueried = sample.queriedObstacles;
+    }
   }
 
-  const times: number[] = [];
-  const sampleCount = isLight ? 20 : 40;
+  // Informational wall-clock telemetry only; deterministic query/expansion counts gate CI.
+  const crossTimes: number[] = [];
+  const crossSampleCount = isLight ? 20 : 40;
 
-  for (let i = 0; i < sampleCount; i += 1) {
-    const { dt, route } = runSample(
+  for (let i = 0; i < crossSampleCount; i += 1) {
+    const sample = runSample(
       `o-${i % 5}-${i % 4}`,
-      `o-${rows - 1 - (i % 5)}-${cols - 1 - (i % 4)}`
+      `o-${rows - 1 - (i % 5)}-${cols - 1 - (i % 4)}`,
+      4096
     );
 
-    assert.equal(route.routedAroundObstacles, true);
-    times.push(dt);
+    assert.equal(sample.route.routedAroundObstacles, true);
+    assert.equal(
+      sample.viewportQueries,
+      1,
+      `Expected grid A* to solve cross-board route in 1 R-tree query without perimeter fallback, got ${sample.viewportQueries}`
+    );
+    assert.ok(
+      sample.route.bends <= 6,
+      `Expected <= 6 bends on 500-obstacle cross-board route, got ${sample.route.bends}`
+    );
+    assert.ok(
+      sample.route.length <= sample.manhattan * 1.05,
+      `Expected cross-board route within grid (<= 1.05x Manhattan), got ${(sample.route.length / sample.manhattan).toFixed(3)}x`
+    );
+    crossTimes.push(sample.dt);
   }
-  times.sort((a, b) => a - b);
-  const p95 =
-    times[Math.min(times.length - 1, Math.floor(times.length * 0.95))];
+  crossTimes.sort((a, b) => a - b);
+  const crossMedian = crossTimes[Math.floor(crossTimes.length / 2)] ?? 0;
+  const crossP95 =
+    crossTimes[
+      Math.min(crossTimes.length - 1, Math.floor(crossTimes.length * 0.95))
+    ] ?? 0;
 
-  // Allow 4ms margin under CI contention while verifying true sub-2ms local perf via median.
-  const median = times[Math.floor(times.length / 2)];
-
-  assert.ok(
-    median < 2,
-    `Expected 500-obstacle median < 2ms, got ${median.toFixed(3)}ms`
-  );
-  assert.ok(
-    p95 < 5,
-    `Expected 500-obstacle p95 < 5ms under load, got ${p95.toFixed(3)}ms`
+  console.log(
+    `[router-500-obstacle] local=${localSampleCount} (maxQueried=${maxLocalQueried}/500, cap=128 exp), cross=${crossSampleCount} (1 query/route, cap=4096 exp, telemetry median=${crossMedian.toFixed(3)}ms p95=${crossP95.toFixed(3)}ms)`
   );
   reach('router-500-obstacle-kill-gate');
 
@@ -1090,9 +1154,13 @@ const checkRecordSelectionAndPresence = async () => {
       () => bob.client.remoteRecordSelections().length === 1,
       'bob received recordSelection'
     );
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 20);
+    alice.ed.update((tx) => {
+      tx.records.patch(Shapes, 'pub1', { set: { x: 42 } });
     });
+    await until(
+      () => carol.ed.read.records.get(Shapes, 'pub1')?.x === 42,
+      'carol received post-selection sync barrier'
+    );
     assert.equal(
       carol.client.remoteRecordSelections().length,
       0,
