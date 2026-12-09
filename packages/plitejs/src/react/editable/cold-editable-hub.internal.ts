@@ -5,6 +5,7 @@ const WAKE_EVENTS = [
   'pointerdown',
   'keydown',
   'beforeinput',
+  'input',
   'compositionstart',
 ] as const;
 

@@ -27,14 +27,65 @@ import { usePlateModelRevision } from '../internal/usePlateModelRevision';
 import { useEditorScrollElementRef } from '../plite-react';
 import { useEditorSelector } from '../stores/plate/useEditorSelector';
 
-const EditorContainerModelRevision = ({
+const EditorContainerBody = ({
+  containerRef,
   editor,
+  mainContainer,
 }: {
+  containerRef: PlateTarget['containerRef'];
   editor: PlateTarget['editor'];
+  mainContainer: React.ReactNode;
+}) => {
+  const {
+    afterContainer: afterContainerNames,
+    beforeContainer: beforeContainerNames,
+  } = getPlateRuntime(editor).pluginCache.slots;
+
+  if (beforeContainerNames.length === 0 && afterContainerNames.length === 0) {
+    return mainContainer;
+  }
+
+  return (
+    <>
+      {beforeContainerNames.length > 0 ? (
+        <EditorContainerSlots
+          containerRef={containerRef}
+          editor={editor}
+          slotNames={beforeContainerNames}
+          slotType="beforeContainer"
+        />
+      ) : null}
+      {mainContainer}
+      {afterContainerNames.length > 0 ? (
+        <EditorContainerSlots
+          containerRef={containerRef}
+          editor={editor}
+          slotNames={afterContainerNames}
+          slotType="afterContainer"
+        />
+      ) : null}
+    </>
+  );
+};
+
+const StandaloneEditorContainerBody = ({
+  containerRef,
+  editor,
+  mainContainer,
+}: {
+  containerRef: PlateTarget['containerRef'];
+  editor: PlateTarget['editor'];
+  mainContainer: React.ReactNode;
 }) => {
   usePlateModelRevision(editor);
 
-  return null;
+  return (
+    <EditorContainerBody
+      containerRef={containerRef}
+      editor={editor}
+      mainContainer={mainContainer}
+    />
+  );
 };
 
 const EditorContainerSlots = ({
@@ -169,30 +220,33 @@ export const EditorContainer = ({
     scrollElementRef(node);
   }, [containerRef, scrollElementRef]);
 
-  const {
-    afterContainer: afterContainerNames,
-    beforeContainer: beforeContainerNames,
-  } = getPlateRuntime(editor).pluginCache.slots;
-
   const mainContainer = (
     <div ref={ref} {...props}>
       <PlateScopeContext value={area}>{children}</PlateScopeContext>
     </div>
   );
 
-  if (
-    !needsOwnModelRevision &&
-    beforeContainerNames.length === 0 &&
-    afterContainerNames.length === 0
-  ) {
+  if (needsOwnModelRevision) {
+    return (
+      <StandaloneEditorContainerBody
+        containerRef={containerRef}
+        editor={editor}
+        mainContainer={mainContainer}
+      />
+    );
+  }
+
+  const {
+    afterContainer: afterContainerNames,
+    beforeContainer: beforeContainerNames,
+  } = getPlateRuntime(editor).pluginCache.slots;
+
+  if (beforeContainerNames.length === 0 && afterContainerNames.length === 0) {
     return mainContainer;
   }
 
   return (
     <>
-      {needsOwnModelRevision ? (
-        <EditorContainerModelRevision editor={editor} />
-      ) : null}
       {beforeContainerNames.length > 0 ? (
         <EditorContainerSlots
           containerRef={containerRef}

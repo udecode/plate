@@ -1,9 +1,6 @@
 import type { AnyEditor } from '../interfaces/editor';
-import { getEditorRuntimeOwner, hasEditorRuntime } from './editor-runtime';
-import { isEditorLensView } from './lens-host';
 import {
   type EditorViewStateFacts,
-  getLastCommit,
   readEditorViewStateFacts,
   type SharedViewStateSubscription,
   subscribeSharedEditorViewState,
@@ -11,6 +8,7 @@ import {
 } from './public-state';
 import {
   type CommitSubscriptionHandle,
+  readEditorCommitVersion,
   subscribeEditorSelectorCommit,
 } from './selector-commit-dispatcher';
 import {
@@ -22,17 +20,6 @@ import {
   selectorDependenciesWantShownPreview,
 } from './selector-dependencies';
 import { countCoreWork } from './work';
-
-const readEditorCommitVersion = (
-  editor: AnyEditor | undefined
-): number | undefined => {
-  if (!editor) return undefined;
-  if (hasEditorRuntime(editor) && !isEditorLensView(editor)) {
-    return getLastCommit(getEditorRuntimeOwner(editor))?.version;
-  }
-
-  return editor.read.lastCommit()?.version;
-};
 
 type EqualityFn<T> = (a: T, b: T) => boolean;
 

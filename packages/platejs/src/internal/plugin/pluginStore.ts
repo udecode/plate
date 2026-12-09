@@ -279,6 +279,7 @@ type LazyPluginStoreRecord = Readonly<{
 
 type PluginStoreEntry = {
   branchClonedLazy?: boolean;
+  branchClonedPeeks?: Map<string, unknown>;
   lazy: Map<string, LazyPluginStoreRecord>;
   lazyPluginsByName?: Readonly<Record<string, AnyBasePlugin>>;
   plugins: Map<string, unknown>;
@@ -382,13 +383,21 @@ export function getPluginStore(
   if (!lazyPlugin) return undefined;
 
   const owner = getPlateRuntimeOwner(editor);
+  const peeked = entry.branchClonedPeeks?.get(name);
+
+  if (peeked !== undefined) {
+    entry.branchClonedPeeks?.delete(name);
+  }
   const initialState = (
-    entry.branchClonedLazy
-      ? snapshotPluginState(
-          cloneBranchPluginValue(lazyPlugin.initialState, new WeakMap()),
-          false
-        )
-      : snapshotPluginState(lazyPlugin.initialState)
+    peeked !== undefined
+      ? peeked
+      : entry.branchClonedLazy &&
+          !isImmutablePluginData(lazyPlugin.initialState)
+        ? snapshotPluginState(
+            cloneBranchPluginValue(lazyPlugin.initialState, new WeakMap()),
+            false
+          )
+        : snapshotPluginState(lazyPlugin.initialState)
   ) as Record<string, unknown>;
   const base = createZustandStore(initialState, {
     name: lazyPlugin.name,
@@ -432,12 +441,26 @@ export const peekPluginState = (
   const lazyPlugin = entry.lazyPluginsByName?.[name];
 
   if (lazyPlugin) {
-    return entry.branchClonedLazy
-      ? snapshotPluginState(
-          cloneBranchPluginValue(lazyPlugin.initialState, new WeakMap()),
-          false
-        )
-      : lazyPlugin.initialState;
+    if (
+      !entry.branchClonedLazy ||
+      isImmutablePluginData(lazyPlugin.initialState)
+    ) {
+      return lazyPlugin.initialState;
+    }
+
+    const cached = entry.branchClonedPeeks?.get(name);
+
+    if (cached !== undefined) return cached;
+
+    const cloned = snapshotPluginState(
+      cloneBranchPluginValue(lazyPlugin.initialState, new WeakMap()),
+      false
+    );
+
+    entry.branchClonedPeeks ??= new Map();
+    entry.branchClonedPeeks.set(name, cloned);
+
+    return cloned;
   }
 
   return fallback;

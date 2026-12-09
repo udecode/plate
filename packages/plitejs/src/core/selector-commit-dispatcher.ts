@@ -6,6 +6,7 @@ import type {
   EditorCommitRuntimeChangeKind,
   NodeKey,
 } from '../interfaces/editor';
+import { getAuthoredViewCommit } from './authored-runtime';
 import { hasCommitNodeKeyAny } from './commit';
 import { isDocumentView } from './document-view-read';
 import { getEditorRuntimeOwner, hasEditorRuntime } from './editor-runtime';
@@ -319,6 +320,22 @@ const unregisterCommitEntry = (
   }
 };
 
+export const readEditorCommitVersion = (
+  editor: AnyEditor | undefined
+): number | undefined => {
+  if (!editor) return undefined;
+  if (hasEditorRuntime(editor)) {
+    if (isDocumentView(editor)) return undefined;
+    if (!isEditorLensView(editor)) {
+      const commit = getLastCommit(editor);
+
+      return commit ? getAuthoredViewCommit(editor, commit).version : undefined;
+    }
+  }
+
+  return editor.read.lastCommit()?.version;
+};
+
 const getOrCreateDispatcher = (
   editor: AnyEditor
 ): EditorSelectorCommitDispatcher => {
@@ -333,10 +350,7 @@ const getOrCreateDispatcher = (
     decorationBuckets: new Map(),
     dirtyIndexEntries: new Set(),
     indexEntries: new Set(),
-    lastDispatchedVersion:
-      hasEditorRuntime(editor) && !isEditorLensView(editor)
-        ? getLastCommit(getEditorRuntimeOwner(editor))?.version
-        : editor.read.lastCommit()?.version,
+    lastDispatchedVersion: readEditorCommitVersion(editor),
     nodeBuckets: new Map(),
     pathBuckets: new Map(),
     presenceBuckets: new Map(),

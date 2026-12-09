@@ -399,7 +399,7 @@ const buildTableGrid = (
   return grid;
 };
 
-const recentBaseGrids: Array<WeakRef<{ grid: TableGrid; table: Element }>> = [];
+const recentBaseGrids: Array<WeakRef<Element>> = [];
 
 const createOverlayMap = <K, V>(
   base: ReadonlyMap<K, V>,
@@ -553,25 +553,22 @@ const tryDeriveSingleCellGrid = (
     slots[r] = IS_PRODUCTION ? nextSlotRow : Object.freeze(nextSlotRow);
   }
 
-  const pathStr = `${prevAnchor.row},${prevAnchor.cellIndex}`;
   const byCell = createOverlayMap(
     baseGrid.byCell,
     prevCell as TableCellElement,
     nextCell as TableCellElement,
     nextAnchor
   );
-  const byPath = createOverlayMap(
-    baseGrid.byPath,
-    pathStr,
-    pathStr,
-    nextAnchor
-  );
-  const byKey = createOverlayMap(
-    baseGrid.byKey,
-    prevAnchor.key,
-    nextAnchor.key,
-    nextAnchor
-  );
+  const byPath = createGridPathMap(anchorsByRow, anchors.length);
+  const byKey =
+    baseGrid.byKey === baseGrid.byPath
+      ? byPath
+      : createOverlayMap(
+          baseGrid.byKey,
+          prevAnchor.key,
+          nextAnchor.key,
+          nextAnchor
+        );
 
   return IS_PRODUCTION
     ? {
@@ -610,14 +607,21 @@ const compileCachedTableGrid = (table: Element): TableGrid => {
   }
 
   for (let i = recentBaseGrids.length - 1; i >= 0; i -= 1) {
-    const entry = recentBaseGrids[i]?.deref();
+    const baseTable = recentBaseGrids[i]?.deref();
 
-    if (!entry) {
+    if (!baseTable) {
       recentBaseGrids.splice(i, 1);
       continue;
     }
 
-    const derived = tryDeriveSingleCellGrid(table, entry.table, entry.grid);
+    const baseGrid = cache.get(baseTable);
+
+    if (!baseGrid) {
+      recentBaseGrids.splice(i, 1);
+      continue;
+    }
+
+    const derived = tryDeriveSingleCellGrid(table, baseTable, baseGrid);
 
     if (derived) {
       cache.set(table, derived);
@@ -631,7 +635,7 @@ const compileCachedTableGrid = (table: Element): TableGrid => {
 
   cache.set(table, grid);
   if (grid.problems.length === 0 && grid.anchors.length >= 16) {
-    recentBaseGrids.push(new WeakRef({ grid, table }));
+    recentBaseGrids.push(new WeakRef(table));
     if (recentBaseGrids.length > 4) recentBaseGrids.shift();
   }
 

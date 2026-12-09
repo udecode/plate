@@ -21,7 +21,9 @@ import {
 } from './pluginDescriptorSnapshot';
 import {
   buildGraphTemplate,
+  instantiateGraphTemplate,
   lookupGraphTrieNode,
+  type PreResolvedPluginMap,
 } from './pluginGraphTemplateCache.internal';
 import {
   RENDER_ONLY_CONFIG_KEYS,
@@ -522,7 +524,8 @@ const mergeDuplicateRootOrigins = (
 const resolveAndSortPluginsCandidate = (
   editor: Editor,
   sourceInput: PlatePluginSourceInput,
-  staticNodeNames?: Set<string>
+  staticNodeNames?: Set<string>,
+  preResolved?: PreResolvedPluginMap
 ): BasePlugins => {
   const sources = normalizePlatePluginSources(sourceInput);
   const sourceIndexByDescriptor = new WeakMap<object, number>();
@@ -588,13 +591,8 @@ const resolveAndSortPluginsCandidate = (
   indexRoots(sources.user, 'user');
 
   const nodes = new Map<string, PluginGraphNode>();
-  const resolvedByDescriptor = new WeakMap<
-    object,
-    Readonly<{
-      configurations: readonly ResolvedPluginConfiguration[];
-      plugin: AnyBasePlugin;
-    }>
-  >();
+  const resolvedByDescriptor: PreResolvedPluginMap =
+    preResolved ?? new WeakMap();
   const resolveDescriptor = (descriptor: AnyBasePlugin) => {
     let resolved = resolvedByDescriptor.get(descriptor);
 
@@ -918,44 +916,19 @@ export const resolveAndSortPlugins = (
     ? null
     : lookupGraphTrieNode(normalized.baseCore, normalized.user);
 
+  let preResolved: PreResolvedPluginMap | undefined;
+
   if (trieNode?.template) {
-    const { slots } = trieNode.template;
-    const ordered = new Array<AnyBasePlugin>(slots.length);
-    let templateValid = true;
+    const instantiated = instantiateGraphTemplate(
+      editor,
+      trieNode.template,
+      normalized,
+      candidates,
+      assertStaticPluginTopology
+    );
 
-    withCompiledPlatePluginCandidate(editor, candidates, () => {
-      for (let i = 0; i < slots.length; i += 1) {
-        const slot = slots[i];
-
-        if (slot.kind === 'static') {
-          ordered[i] = slot.plugin;
-          setCompiledPlatePluginCandidate(editor, slot.plugin);
-          continue;
-        }
-        const descriptor =
-          slot.role === 'user'
-            ? normalized.user[slot.inputIndex]
-            : normalized.baseCore[slot.inputIndex];
-        const resolved = resolvePluginWithConfigurations(editor, descriptor);
-
-        assertStaticPluginTopology(descriptor, resolved.plugin);
-        if (
-          slot.kind === 'dynamic' &&
-          (resolved.plugin.enabled === false ||
-            resolved.plugin.conflicts.length > 0 ||
-            Reflect.ownKeys(resolved.plugin.override).length > 0)
-        ) {
-          templateValid = false;
-          break;
-        }
-        ordered[i] = resolved.plugin;
-        setCompiledPlatePluginCandidate(editor, resolved.plugin);
-      }
-    });
-
-    if (templateValid) {
-      return ordered;
-    }
+    if (instantiated.valid) return instantiated.ordered;
+    ({ preResolved } = instantiated);
   }
 
   const allStatic =
@@ -965,7 +938,12 @@ export const resolveAndSortPlugins = (
 
   const staticNodeNames = new Set<string>();
   const ordered = withCompiledPlatePluginCandidate(editor, candidates, () =>
-    resolveAndSortPluginsCandidate(editor, sources, staticNodeNames)
+    resolveAndSortPluginsCandidate(
+      editor,
+      sources,
+      staticNodeNames,
+      preResolved
+    )
   );
 
   if (

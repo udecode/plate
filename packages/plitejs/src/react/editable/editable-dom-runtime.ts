@@ -714,8 +714,6 @@ export class EditableDOMRuntime {
 
   private coldWakeCleanup: (() => void) | null = null;
 
-  private readonly interactiveCallbacks = new Set<() => void>();
-
   private verticalGoalOwner: object | null = null;
 
   private verticalGoalX: number | null = null;
@@ -2720,8 +2718,6 @@ export class EditableDOMRuntime {
   }
 
   ensureInteractive(wakeEvent?: Event) {
-    const wasInteractive = this.interactive;
-
     this.interactive = true;
     if (wakeEvent) this.pendingWakeEvent = wakeEvent;
     this.coldWakeCleanup?.();
@@ -2737,28 +2733,6 @@ export class EditableDOMRuntime {
       this.pendingWakeEvent = undefined;
       this.attachNativeInputListeners(pending);
     }
-
-    if (!wasInteractive && this.interactiveCallbacks.size > 0) {
-      const callbacks = [...this.interactiveCallbacks];
-
-      this.interactiveCallbacks.clear();
-      for (const callback of callbacks) {
-        callback();
-      }
-    }
-  }
-
-  onInteractive(callback: () => void): () => void {
-    if (this.interactive) {
-      callback();
-      return () => {};
-    }
-
-    this.interactiveCallbacks.add(callback);
-
-    return () => {
-      this.interactiveCallbacks.delete(callback);
-    };
   }
 
   private attachNativeInputListeners(wakeEvent?: Event) {

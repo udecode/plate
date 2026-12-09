@@ -97,14 +97,14 @@ export const useEditorReadOnly = (): boolean => {
   const insideEditingArea = useContext(PliteEditingAreaContext);
   const contextEditor = useOptionalEditorContext();
   const runtimeContext = useOptionalPliteRuntimeContext();
-  const needsLiveCaretRoot =
+  const needsLiveView =
     explicitOverride === undefined &&
     !insideEditingArea &&
-    contextEditor !== null &&
-    runtimeContext !== null;
-  const owner = needsLiveCaretRoot
-    ? getEditorRuntimeOwner(runtimeContext.runtime)
-    : null;
+    contextEditor !== null;
+  const owner =
+    needsLiveView && runtimeContext !== null
+      ? getEditorRuntimeOwner(runtimeContext.runtime)
+      : null;
   const subscribe = useCallback(
     (listener: () => void) =>
       owner ? subscribeActiveCaretRoot(owner, listener) : () => {},
@@ -119,9 +119,11 @@ export const useEditorReadOnly = (): boolean => {
     owner ? readActiveRoot : RETURN_NULL_ACTIVE_ROOT,
     owner ? readActiveRoot : RETURN_NULL_ACTIVE_ROOT
   );
-  const target = !needsLiveCaretRoot
+  const target = !needsLiveView
     ? null
-    : activeRoot !== null && activeRoot !== getEditorRuntimeRoot(contextEditor)
+    : runtimeContext !== null &&
+        activeRoot !== null &&
+        activeRoot !== getEditorRuntimeRoot(contextEditor)
       ? runtimeContext.rootEditor(toPublicRoot(activeRoot))
       : contextEditor;
   const viewReadOnly = useOptionalEditorViewState(

@@ -1,14 +1,28 @@
-import type { AnyBasePlugin } from '../../lib';
+import type { AnyBasePlugin, BasePlugins, Editor } from '../../lib';
 import {
   getPluginDescriptorMetadata,
   isNominalPluginDescriptor,
 } from '../utils/mergePlugins';
+import {
+  setCompiledPlatePluginCandidate,
+  withCompiledPlatePluginCandidate,
+} from './compilePlateModel';
 import { isSnapshotOfPluginDescriptor } from './pluginDescriptorSnapshot';
 import { getRenderOnlyStaticBaseDescriptor } from './pluginResolutionCache.internal';
 import {
   getRenderOnlyBasePlugin,
   isStaticPluginDescriptor,
+  type ResolvedPluginConfiguration,
+  resolvePluginWithConfigurations,
 } from './resolvePlugin';
+
+export type PreResolvedPluginMap = WeakMap<
+  object,
+  Readonly<{
+    configurations: readonly ResolvedPluginConfiguration[];
+    plugin: AnyBasePlugin;
+  }>
+>;
 
 type GraphTemplateRole = 'baseCore' | 'user';
 
@@ -257,4 +271,56 @@ export const buildGraphTemplate = (
   }
 
   return Object.freeze({ slots: Object.freeze(slots) });
+};
+
+export const instantiateGraphTemplate = (
+  editor: Editor,
+  template: Readonly<{ slots: readonly GraphTemplateSlot[] }>,
+  normalized: Readonly<{
+    baseCore: readonly AnyBasePlugin[];
+    user: readonly AnyBasePlugin[];
+  }>,
+  candidates: readonly AnyBasePlugin[],
+  assertTopology: (source: AnyBasePlugin, resolved: AnyBasePlugin) => void
+): Readonly<
+  | { ordered: BasePlugins; valid: true }
+  | { preResolved?: PreResolvedPluginMap; valid: false }
+> => {
+  const { slots } = template;
+  const ordered = new Array<AnyBasePlugin>(slots.length);
+  let valid = true;
+  let preResolved: PreResolvedPluginMap | undefined;
+
+  withCompiledPlatePluginCandidate(editor, candidates, () => {
+    for (let i = 0; i < slots.length; i += 1) {
+      const slot = slots[i];
+
+      if (slot.kind === 'static') {
+        ordered[i] = slot.plugin;
+        setCompiledPlatePluginCandidate(editor, slot.plugin);
+        continue;
+      }
+      const descriptor =
+        slot.role === 'user'
+          ? normalized.user[slot.inputIndex]
+          : normalized.baseCore[slot.inputIndex];
+      const resolved = resolvePluginWithConfigurations(editor, descriptor);
+
+      assertTopology(descriptor, resolved.plugin);
+      (preResolved ??= new WeakMap()).set(descriptor, resolved);
+      if (
+        slot.kind === 'dynamic' &&
+        (resolved.plugin.enabled === false ||
+          resolved.plugin.conflicts.length > 0 ||
+          Reflect.ownKeys(resolved.plugin.override).length > 0)
+      ) {
+        valid = false;
+        break;
+      }
+      ordered[i] = resolved.plugin;
+      setCompiledPlatePluginCandidate(editor, resolved.plugin);
+    }
+  });
+
+  return valid ? { ordered, valid: true } : { preResolved, valid: false };
 };

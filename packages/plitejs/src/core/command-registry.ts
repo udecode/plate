@@ -328,36 +328,41 @@ const evaluateCommandChainInRead = <
 
           return materialized;
         };
-        const lazySentinel = new Proxy(Object.freeze({}), {
-          get(_target, prop, receiver) {
-            const real = materialize();
+        const lazySentinel = new Proxy(
+          {},
+          {
+            get(_target, prop) {
+              const real = materialize();
 
-            return real && typeof real === 'object'
-              ? Reflect.get(real, prop, receiver)
-              : undefined;
-          },
-          getOwnPropertyDescriptor(_target, prop) {
-            const real = materialize();
+              return real && typeof real === 'object'
+                ? Reflect.get(real, prop, real)
+                : undefined;
+            },
+            getOwnPropertyDescriptor(_target, prop) {
+              const real = materialize();
+              const desc =
+                real && typeof real === 'object'
+                  ? Reflect.getOwnPropertyDescriptor(real, prop)
+                  : undefined;
 
-            return real && typeof real === 'object'
-              ? Reflect.getOwnPropertyDescriptor(real, prop)
-              : undefined;
-          },
-          has(_target, prop) {
-            const real = materialize();
+              return desc ? { ...desc, configurable: true } : undefined;
+            },
+            has(_target, prop) {
+              const real = materialize();
 
-            return real && typeof real === 'object'
-              ? Reflect.has(real, prop)
-              : false;
-          },
-          ownKeys() {
-            const real = materialize();
+              return real && typeof real === 'object'
+                ? Reflect.has(real, prop)
+                : false;
+            },
+            ownKeys() {
+              const real = materialize();
 
-            return real && typeof real === 'object'
-              ? Reflect.ownKeys(real)
-              : [];
-          },
-        }) as unknown as TransactionSpec;
+              return real && typeof real === 'object'
+                ? Reflect.ownKeys(real)
+                : [];
+            },
+          }
+        ) as unknown as TransactionSpec;
 
         registerLazyTransactionSpecResolver(
           lazySentinel,

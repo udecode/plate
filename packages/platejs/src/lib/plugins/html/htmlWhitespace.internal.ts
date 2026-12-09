@@ -246,6 +246,33 @@ export const fastJsonEqual = (left: unknown, right: unknown): boolean => {
   }
   if (Array.isArray(right)) return false;
 
+  if (left instanceof Date || right instanceof Date) {
+    return (
+      left instanceof Date &&
+      right instanceof Date &&
+      Object.is(left.getTime(), right.getTime())
+    );
+  }
+  if (left instanceof RegExp || right instanceof RegExp) {
+    return (
+      left instanceof RegExp &&
+      right instanceof RegExp &&
+      left.source === right.source &&
+      left.flags === right.flags
+    );
+  }
+
+  const leftProto = Object.getPrototypeOf(left);
+  const rightProto = Object.getPrototypeOf(right);
+
+  if (
+    (leftProto !== Object.prototype && leftProto !== null) ||
+    (rightProto !== Object.prototype && rightProto !== null) ||
+    leftProto !== rightProto
+  ) {
+    return false;
+  }
+
   const leftObj = left as Record<string, unknown>;
   const rightObj = right as Record<string, unknown>;
   let leftCount = 0;

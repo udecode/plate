@@ -718,6 +718,19 @@ const sameBlueprintState = (a: unknown, b: unknown, depth = 0): boolean => {
     return true;
   }
 
+  const protoA = Object.getPrototypeOf(a);
+  const protoB = Object.getPrototypeOf(b);
+
+  if (
+    (protoA !== Object.prototype && protoA !== null) ||
+    (protoB !== Object.prototype && protoB !== null) ||
+    protoA !== protoB ||
+    Object.getOwnPropertySymbols(a).length > 0 ||
+    Object.getOwnPropertySymbols(b).length > 0
+  ) {
+    return false;
+  }
+
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
 
