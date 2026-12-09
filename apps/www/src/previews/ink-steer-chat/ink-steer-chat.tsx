@@ -6,6 +6,7 @@ import {
   ArrowUpIcon,
   CheckIcon,
   ChevronRightIcon,
+  EraserIcon,
   Loader2Icon,
   MinusIcon,
   MousePointer2Icon,
@@ -17,6 +18,7 @@ import {
 import { BaseInkPlugin, type InkTool } from 'platejs/ink';
 import { InkContent, InkPlugin } from 'platejs/ink/react';
 import {
+  type Editor as PlateEditor,
   EditorElement,
   type EditorElementProps,
   EditorRoot,
@@ -53,6 +55,7 @@ import {
   countPendingSteer,
   createInitialInkSteerPlanValue,
   decideCardSteer,
+  INK_STEER_CARD_ID,
   type InkSteerByokConfig,
   type InkSteerCardData,
   inkSteerMonthlyRate,
@@ -77,10 +80,13 @@ import { PromptEditor } from '@/registry/components/editor/prompt-editor';
 import { SuggestionKit } from '@/registry/components/editor/suggestion';
 import { UserDirectoryProvider } from '@/registry/components/editor/user-directory';
 
-const STEER_PEN: InkTool = {
-  brush: { color: '#dc2626', opacity: 1, size: 3 },
-  type: 'draw',
-};
+const STEER_BRUSH = { color: '#dc2626', opacity: 1, size: 3 };
+
+const STEER_PEN: InkTool = { brush: STEER_BRUSH, type: 'draw' };
+
+const STEER_ERASER: InkTool = { size: 18, type: 'erase' };
+
+const CUT_BLOCK_ID = 'plan-s2-body';
 
 const GESTURE_TONE: Readonly<Record<InkSteerTarget['gesture'], string>> = {
   circle:
@@ -95,7 +101,8 @@ const CTA_TONE: Readonly<Record<InkSteerCardData['ctaStyle'], string>> = {
     'rounded-full bg-blue-600 px-3.5 text-white shadow-sm shadow-blue-600/25',
   'emerald-pill':
     'rounded-full bg-emerald-600 px-3.5 text-white shadow-sm shadow-emerald-600/25',
-  'muted-rect': 'rounded-md border bg-muted px-3 text-muted-foreground',
+  'muted-rect':
+    'rounded-md border bg-muted px-3 text-muted-foreground dark:border-white/15 dark:bg-white/10 dark:text-foreground/85',
 };
 
 // Strokes of the same pen used to annotate the response; diffs read as an
@@ -130,6 +137,38 @@ function InkSteerLayerContent(props: { children: React.ReactNode }) {
       {...props}
       style={{ '--ink-cursor': 'none' } as React.CSSProperties}
     />
+  );
+}
+
+function PenNibIcon() {
+  return (
+    <svg aria-hidden className="size-3.5" fill="none" viewBox="0 0 16 16">
+      <g transform="rotate(45 8 8)">
+        <rect
+          fill="currentColor"
+          fillOpacity="0.22"
+          height="9"
+          rx="1"
+          stroke="currentColor"
+          strokeOpacity="0.55"
+          strokeWidth="0.8"
+          width="4.4"
+          x="5.8"
+          y="-1.6"
+        />
+        <rect
+          fill={STEER_BRUSH.color}
+          height="1.6"
+          width="4.4"
+          x="5.8"
+          y="4.6"
+        />
+        <path
+          d="M5.8 7.4h4.4l-1.5 4.6a.75.75 0 0 1-1.4 0Z"
+          fill={STEER_BRUSH.color}
+        />
+      </g>
+    </svg>
   );
 }
 
@@ -174,7 +213,7 @@ export function InkSteerCardElement(
     >
       <div
         className={cn(
-          'relative rounded-xl border bg-background p-3.5 shadow-xs transition-[border-color,box-shadow] select-none sm:p-4',
+          'relative rounded-xl border border-border/80 bg-background p-3.5 shadow-xs transition-[border-color,box-shadow] select-none sm:p-4 dark:bg-muted/30',
           pending &&
             'border-emerald-400/70 shadow-[0_0_0_3px_color-mix(in_oklab,var(--color-emerald-500)_12%,transparent)] dark:border-emerald-500/40'
         )}
@@ -182,7 +221,7 @@ export function InkSteerCardElement(
         data-slot="ink-steer-card"
         data-state={pending ? 'pending' : card.variant}
       >
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="text-sm font-semibold tracking-tight">
@@ -193,18 +232,18 @@ export function InkSteerCardElement(
                 )}
               </span>
               {pending && intervalLabel(pending) !== intervalLabel(card) ? (
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium">
-                  <span className="rounded-full border px-1.5 py-px text-muted-foreground line-through decoration-rose-500/80">
+                <span className="inline-flex shrink-0 flex-wrap items-center gap-1 text-[11px] font-medium">
+                  <span className="shrink-0 rounded-full border px-1.5 py-px whitespace-nowrap text-muted-foreground line-through decoration-rose-500/80">
                     {intervalLabel(card)}
                   </span>
-                  <span className="rounded-full bg-emerald-600 px-1.5 py-px text-white">
+                  <span className="shrink-0 rounded-full bg-emerald-600 px-1.5 py-px whitespace-nowrap text-white">
                     {intervalLabel(pending)}
                   </span>
                 </span>
               ) : (
                 <span
                   className={cn(
-                    'rounded-full border px-1.5 py-px text-[11px] font-medium text-muted-foreground',
+                    'shrink-0 rounded-full border px-1.5 py-px text-[11px] font-medium whitespace-nowrap text-muted-foreground',
                     shown.variant === 'steered' &&
                       'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                   )}
@@ -290,7 +329,7 @@ export function InkSteerCardElement(
               <div className="inline-flex items-center rounded-full border">
                 <button
                   aria-label="Remove seat"
-                  className="grid size-6 place-items-center rounded-full text-muted-foreground hover:text-foreground disabled:opacity-40"
+                  className="extend-touch-target grid size-6 place-items-center rounded-full text-muted-foreground hover:text-foreground disabled:opacity-40"
                   disabled={card.seats <= 1}
                   type="button"
                   onClick={() =>
@@ -304,7 +343,7 @@ export function InkSteerCardElement(
                 </span>
                 <button
                   aria-label="Add seat"
-                  className="grid size-6 place-items-center rounded-full text-muted-foreground hover:text-foreground"
+                  className="extend-touch-target grid size-6 place-items-center rounded-full text-muted-foreground hover:text-foreground"
                   type="button"
                   onClick={() =>
                     updateInkSteerCard(editor, { seats: card.seats + 1 })
@@ -398,7 +437,7 @@ export function InkSteerByokPopover() {
         <Button
           aria-label="Model settings"
           className={cn(
-            'relative size-7 rounded-full text-muted-foreground',
+            'relative size-7 rounded-full text-muted-foreground extend-touch-target',
             byok.enabled && 'text-violet-700 dark:text-violet-300'
           )}
           data-slot="ink-steer-byok-trigger"
@@ -482,45 +521,191 @@ const PEN_POINTER = {
   pressure: 0.6,
 } as const;
 
+type InkPoint = readonly [x: number, y: number, pressure: number];
+
+const jitter = (seed: number) => {
+  const value = Math.sin(seed * 12.9898) * 43_758.5453;
+
+  return value - Math.floor(value);
+};
+
+// Felt-tip scratch-out in box pixels: an odd number of eased, slightly
+// slanted passes, so it ends on the far side and never reads as a loop.
+const scratchOutStroke = (width: number, height: number) => {
+  const passes = Math.min(3, Math.max(1, Math.round(height / 36))) * 2 + 1;
+  const slant = Math.min(7, height * 0.1);
+  const points: InkPoint[] = [];
+  let from = width * (0.02 + 0.03 * jitter(0));
+
+  for (let pass = 0; pass < passes; pass += 1) {
+    const to =
+      pass % 2 === 0
+        ? width * (0.95 - 0.05 * jitter(pass + 1))
+        : width * (0.02 + 0.05 * jitter(pass + 1));
+
+    for (let i = pass === 0 ? 0 : 1; i <= 12; i += 1) {
+      const q = i / 12;
+      const s = (pass + q) / passes;
+      const x = from + (to - from) * ((1 - Math.cos(Math.PI * q)) / 2);
+
+      points.push([
+        x,
+        height * (0.2 + 0.62 * s) -
+          slant * (x / width - 0.5) +
+          Math.sin(s * 9 + pass) * height * 0.015,
+        0.5 + 0.14 * Math.sin(Math.PI * q),
+      ]);
+    }
+
+    from = to;
+  }
+
+  return points;
+};
+
+// Hand loop in box pixels hugging a rounded rect just outside the box, so it
+// frames the card without crossing its text, overshooting a little past where
+// the pen started. The pen lands inside the card's top padding because a live
+// stroke binds to a void block only when it starts on its `data-ink-box`.
+const enclosingLoopStroke = (width: number, height: number) => {
+  const outset = 7;
+  const radius = Math.min(20, height * 0.3) + outset;
+  const w = width + outset * 2;
+  const h = height + outset * 2;
+  const spanX = w - radius * 2;
+  const spanY = h - radius * 2;
+  const corner = (cx: number, cy: number, from: number) => (t: number) => {
+    const angle = from + t / radius;
+
+    return [
+      cx + radius * Math.cos(angle),
+      cy + radius * Math.sin(angle),
+      Math.cos(angle),
+      Math.sin(angle),
+    ] as const;
+  };
+  const segments = [
+    [spanX, (t: number) => [radius + t, 0, 0, -1] as const],
+    [(Math.PI * radius) / 2, corner(w - radius, radius, -Math.PI / 2)],
+    [spanY, (t: number) => [w, radius + t, 1, 0] as const],
+    [(Math.PI * radius) / 2, corner(w - radius, h - radius, 0)],
+    [spanX, (t: number) => [w - radius - t, h, 0, 1] as const],
+    [(Math.PI * radius) / 2, corner(radius, h - radius, Math.PI / 2)],
+    [spanY, (t: number) => [0, h - radius - t, -1, 0] as const],
+    [(Math.PI * radius) / 2, corner(radius, radius, Math.PI)],
+  ] as const;
+  const perimeter = segments.reduce((sum, [length]) => sum + length, 0);
+  const at = (distance: number) => {
+    let rest = distance % perimeter;
+
+    for (const [length, point] of segments) {
+      if (rest <= length) return point(rest);
+      rest -= length;
+    }
+
+    return segments[0][1](0);
+  };
+
+  const count = Math.max(72, Math.round(perimeter / 8));
+
+  return Array.from({ length: count + 1 }, (_, index): InkPoint => {
+    const s = index / count;
+    const [x, y, nx, ny] = at(spanX * 0.12 + s * perimeter * 1.08);
+    const landing = Math.min(1, s / 0.06);
+    const drift =
+      4.5 * s * s +
+      1.5 * Math.sin(s * Math.PI * 6 + 0.7) -
+      (outset + 3) * (1 - landing * (2 - landing));
+
+    return [
+      x - outset + nx * drift,
+      y - outset + ny * drift,
+      0.52 + 0.1 * Math.sin(Math.PI * s),
+    ];
+  });
+};
+
+const shownMarksKey = (editor: PlateEditor) =>
+  editor
+    .plugin(BaseInkPlugin)
+    .read.shownMarks()
+    .map((mark) => mark.id)
+    .join(',');
+
+/** Seeds the opening markup as layout-relative anchors, outside undo history. */
+const seedSteerMarkup = (editor: PlateEditor): boolean => {
+  const ink = editor.plugin(InkPlugin);
+
+  if (ink.read.marks().length > 0) return true;
+
+  const marks = [
+    { blockId: CUT_BLOCK_ID, stroke: scratchOutStroke },
+    { blockId: INK_STEER_CARD_ID, stroke: enclosingLoopStroke },
+  ].map(({ blockId, stroke }) => ({
+    blockId,
+    layout: ink.api.measureAnchor({ blockId, kind: 'block' }),
+    stroke,
+  }));
+
+  if (
+    marks.some(
+      ({ layout }) => !layout || layout.box.width < 120 || layout.box.height < 8
+    )
+  ) {
+    return false;
+  }
+
+  const now = Date.now();
+
+  for (const [index, { blockId, layout, stroke }] of marks.entries()) {
+    if (!layout) continue;
+
+    const { height, width } = layout.box;
+
+    ink.api.addAnchoredMark({
+      at: now + index * 40,
+      brush: STEER_BRUSH,
+      history: 'skip',
+      samples: stroke(width, height).map(
+        ([x, y, pressure]) => [x / width, y / height, pressure] as const
+      ),
+      target: { blockId, kind: 'block' },
+    });
+  }
+
+  return ink.read.marks().length > 0;
+};
+
 const playStroke = async (
   layer: Element,
-  point: (t: number) => readonly [number, number],
-  steps = 44
+  box: Readonly<{ left: number; top: number }>,
+  points: readonly InkPoint[]
 ) => {
-  for (let i = 0; i <= steps; i += 1) {
-    const [clientX, clientY] = point(i / steps);
+  const perFrame = Math.ceil(points.length / 60);
 
-    if (i > 0) await nextFrame();
+  for (const [index, [x, y, pressure]] of points.entries()) {
+    if (index > 0 && index % perFrame === 0) await nextFrame();
     layer.dispatchEvent(
-      new PointerEvent(i === 0 ? 'pointerdown' : 'pointermove', {
+      new PointerEvent(index === 0 ? 'pointerdown' : 'pointermove', {
         ...PEN_POINTER,
-        clientX,
-        clientY,
+        clientX: box.left + x,
+        clientY: box.top + y,
+        pressure,
       })
     );
   }
   layer.dispatchEvent(new PointerEvent('pointerup', PEN_POINTER));
-};
-
-const blockRect = (root: Element, phrase: string) => {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.textContent?.includes(phrase)) {
-      return (
-        node.parentElement
-          ?.closest('[data-editor-node=element]')
-          ?.getBoundingClientRect() ?? null
-      );
-    }
-  }
-
-  return null;
+  // The brush cursor follows pointer events, so a synthetic stroke would
+  // otherwise leave it parked at the last sample.
+  layer.dispatchEvent(new PointerEvent('pointerleave', PEN_POINTER));
 };
 
 // Scratch out Section 2's body, then loop around the upgrade card.
-const playMarkPlan = async (surface: HTMLElement | null) => {
-  const layer = surface?.querySelector('[data-ink-layer]');
+const playMarkPlan = async (
+  editor: PlateEditor,
+  surface: HTMLElement | null
+) => {
+  const layer = surface?.querySelector<HTMLElement>('[data-ink-layer]');
   const card = surface?.querySelector('[data-slot=ink-steer-card]');
 
   if (!surface || !layer || !card) return;
@@ -528,30 +713,27 @@ const playMarkPlan = async (surface: HTMLElement | null) => {
   card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   await wait(280);
 
-  const body = blockRect(surface, 'Provision redundant');
+  const body = editor
+    .plugin(InkPlugin)
+    .api.measureAnchor(
+      { blockId: CUT_BLOCK_ID, kind: 'block' },
+      { container: layer }
+    )?.box;
 
   if (body) {
-    await playStroke(layer, (t) => [
-      body.left + 6 + (body.width - 12) * (1 - Math.abs(((t * 5) % 2) - 1)),
-      body.top + body.height * 0.22 + t * body.height * 0.56,
-    ]);
+    const origin = layer.getBoundingClientRect();
+
+    await playStroke(
+      layer,
+      { left: origin.left + body.left, top: origin.top + body.top },
+      scratchOutStroke(body.width, body.height)
+    );
     await wait(140);
   }
 
   const box = card.getBoundingClientRect();
 
-  await playStroke(
-    layer,
-    (t) => {
-      const angle = -2.2 + t * 6.5;
-
-      return [
-        box.left + box.width / 2 + (box.width / 2 + 6) * Math.cos(angle),
-        box.top + box.height / 2 + (box.height / 2 + 7) * Math.sin(angle),
-      ];
-    },
-    56
-  );
+  await playStroke(layer, box, enclosingLoopStroke(box.width, box.height));
 };
 
 function InkPreviewThumb({ preview }: { preview: InkSteerTurn['preview'] }) {
@@ -560,7 +742,7 @@ function InkPreviewThumb({ preview }: { preview: InkSteerTurn['preview'] }) {
   return (
     <svg
       aria-hidden
-      className="h-12 w-auto max-w-44 rounded-md border bg-background p-1"
+      className="h-12 w-auto max-w-44 rounded-md border bg-background p-1 dark:border-white/10 dark:bg-white/5 dark:[&_path]:stroke-red-400"
       data-slot="ink-steer-preview"
       viewBox={preview.viewBox}
     >
@@ -601,7 +783,7 @@ function TargetChip({
       {onClear && (
         <button
           aria-label={`Clear ${target.label}`}
-          className="grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/10 hover:opacity-100"
+          className="extend-touch-target grid size-5 place-items-center rounded-full opacity-70 hover:bg-current/10 hover:opacity-100"
           type="button"
           onClick={onClear}
         >
@@ -749,9 +931,12 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     (current) => classifyInkSteerMarks(current),
     { equalityFn: (a, b) => targetsKey(a) === targetsKey(b) }
   );
-  const penOn = tool?.type === 'draw';
+  const shownKey = useEditorSelector(shownMarksKey);
+  const [seededKey, setSeededKey] = React.useState<string | null>(null);
   const canSteer = !busy && (targets.length > 0 || note.trim() !== '');
   const lastOutcome = turns.at(-1)?.outcome;
+  const showHint =
+    turns.length === 0 && (seededKey === null || seededKey === shownKey);
 
   React.useEffect(() => {
     const ink = editor.plugin(InkPlugin).api;
@@ -759,6 +944,25 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
     ink.setTool(STEER_PEN);
     ink.setFingerDraws(true);
     ink.setDigitizedMode('dim');
+  }, [editor]);
+
+  React.useEffect(() => {
+    let attempts = 0;
+    let rafId = 0;
+
+    const trySeed = () => {
+      if (seedSteerMarkup(editor) || attempts >= 30) {
+        setSeededKey(shownMarksKey(editor));
+
+        return;
+      }
+      attempts += 1;
+      rafId = requestAnimationFrame(trySeed);
+    };
+
+    rafId = requestAnimationFrame(trySeed);
+
+    return () => cancelAnimationFrame(rafId);
   }, [editor]);
 
   React.useEffect(() => {
@@ -770,6 +974,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
   }, [turns.length]);
 
   const clearMarks = (markIds: readonly string[]) => {
+    if (markIds.length === 0) return;
     editor.update((tx) => {
       tx.plugin(BaseInkPlugin).remove(markIds);
     });
@@ -777,9 +982,15 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
   const markPlan = async () => {
     setPlaying(true);
+    clearMarks(
+      editor
+        .plugin(BaseInkPlugin)
+        .read.shownMarks()
+        .map((mark) => mark.id)
+    );
     editor.plugin(InkPlugin).api.setTool(STEER_PEN);
     await nextFrame();
-    await playMarkPlan(surfaceRef.current);
+    await playMarkPlan(editor, surfaceRef.current);
     setPlaying(false);
   };
 
@@ -859,29 +1070,49 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
             className="inline-flex shrink-0 rounded-full border bg-muted/60 p-0.5"
             role="group"
           >
-            <button
-              aria-pressed={penOn}
-              className="inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
-              data-slot="ink-steer-pen"
-              type="button"
-              onClick={() => editor.plugin(InkPlugin).api.setTool(STEER_PEN)}
-            >
-              <span className="size-2 rounded-full bg-red-600 ring-2 ring-red-600/20" />
-              Pen
-            </button>
-            <button
-              aria-pressed={!penOn}
-              className="inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
-              type="button"
-              onClick={() => editor.plugin(InkPlugin).api.setTool(null)}
-            >
-              <MousePointer2Icon className="size-3" />
-              Select
-            </button>
+            {[
+              {
+                icon: <PenNibIcon />,
+                label: 'Pen',
+                slot: 'ink-steer-pen',
+                tool: STEER_PEN,
+              },
+              {
+                icon: <EraserIcon className="size-3.5" />,
+                label: 'Eraser',
+                slot: 'ink-steer-eraser',
+                tool: STEER_ERASER,
+              },
+              {
+                icon: <MousePointer2Icon className="size-3" />,
+                label: 'Select',
+                slot: undefined,
+                tool: null,
+              },
+            ].map((option) => (
+              <button
+                key={option.label}
+                aria-label={option.label}
+                aria-pressed={
+                  (tool?.type ?? null) === (option.tool?.type ?? null)
+                }
+                className="inline-flex h-6 items-center gap-1 rounded-full px-2 text-xs font-medium text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs min-[420px]:px-2.5 dark:aria-pressed:bg-white/10 pointer-coarse:h-7"
+                data-slot={option.slot}
+                type="button"
+                onClick={() =>
+                  editor.plugin(InkPlugin).api.setTool(option.tool)
+                }
+              >
+                {option.icon}
+                <span className="hidden min-[420px]:inline">
+                  {option.label}
+                </span>
+              </button>
+            ))}
           </div>
           <Button
             aria-label="Undo"
-            className="size-7 rounded-full text-muted-foreground"
+            className="extend-touch-target size-7 rounded-full text-muted-foreground"
             disabled={!canUndo}
             size="icon-sm"
             type="button"
@@ -907,7 +1138,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           <InkSteerByokPopover />
           <Button
             aria-label="Reset conversation"
-            className="size-7 rounded-full text-muted-foreground"
+            className="extend-touch-target size-7 rounded-full text-muted-foreground"
             size="icon-sm"
             type="button"
             variant="ghost"
@@ -936,11 +1167,24 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
 
           <Message>
             <MessageContent className="w-full gap-1.5">
-              <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <span className="grid size-4 place-items-center rounded-full bg-foreground text-background">
+              <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <span className="grid size-4 shrink-0 place-items-center rounded-full bg-foreground text-background">
                   <PlateAiIcon className="size-2.5" />
                 </span>
-                Plate AI
+                <span className="shrink-0">Plate AI</span>
+                {showHint && (
+                  <span
+                    className="flex min-w-0 items-center gap-1.5 font-normal text-muted-foreground/80"
+                    data-slot="ink-steer-hint"
+                  >
+                    <span aria-hidden className="shrink-0">
+                      ·
+                    </span>
+                    <span className="truncate">
+                      Draw on the plan or tap Steer
+                    </span>
+                  </span>
+                )}
               </span>
               <div
                 className="overflow-hidden rounded-2xl border bg-card shadow-xs"
@@ -984,7 +1228,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
       </div>
 
       <form
-        className="shrink-0 border-t bg-background/95 px-3 py-2 backdrop-blur-xs sm:px-5"
+        className="shrink-0 border-t bg-background/95 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur-xs sm:px-5"
         onSubmit={(event) => {
           event.preventDefault();
           void steer();
@@ -1022,7 +1266,7 @@ function InkSteerChat({ onReset }: { onReset: () => void }) {
           <InputGroup className="h-auto items-end rounded-xl">
             <PromptEditor
               aria-label="Steer note"
-              className="max-h-24 min-h-10 overflow-y-auto py-2.5 pr-2 pl-3 text-sm"
+              className="max-h-24 min-h-10 overflow-y-auto py-2.5 pr-2 pl-3 text-sm pointer-coarse:text-base"
               placeholder="Add a steer note, or tap Steer..."
               value={note}
               onChange={setNote}
