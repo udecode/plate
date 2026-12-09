@@ -42,9 +42,10 @@ pnpm dlx shadcn@latest add @plate/table @plate/dnd
 
 <ComponentSource name="table" />
 
-- [`TableElement`](/docs/components/table): Renders the table.
-- [`TableRowElement`](/docs/components/table): Renders rows and their controls.
+- [`TableElement`](/docs/components/table): Renders the passive table shell.
+- [`TableRowElement`](/docs/components/table): Renders passive rows.
 - [`TableCellElement`](/docs/components/table): Renders `tableCell` nodes as `<td>` or, when `header: true`, `<th>`.
+- [`TableActiveOverlay`](/docs/components/table): Mounts column width `<colgroup>` sync, hover resize/row/column handles, `+` extend bars, and the floating toolbar for the active table.
 
 ### Add kit
 
@@ -191,6 +192,7 @@ import { TableCellPlugin, TablePlugin, TableRowPlugin } from 'platejs/table/reac
 
 import { DndKit } from '@/components/editor/dnd';
 import {
+  TableActiveOverlay,
   TableCellElement,
   TableElement,
   TableRowElement,
@@ -207,6 +209,7 @@ const editor = createEditor({
         expandOnPaste: true,
         minColumnWidth: 48,
       },
+      slots: { afterEditable: TableActiveOverlay },
     }),
     TableRowPlugin.configure({ component: TableRowElement }),
     TableCellPlugin.configure({ component: TableCellElement }),
@@ -273,7 +276,7 @@ if (selected) {
 
 Targets are `{ colIndex }` for a logical column boundary or `{ rowIndex, height }` for a row's bottom edge. A row target requires the measured starting row height. Interior column boundaries preserve adjacent columns' combined width. Imported widths below `minColumnWidth` retain their starting width as the gesture's lower bound.
 
-A column resize commit contains a nonempty `columns` array of `{ colIndex, width }`. A row resize commit contains `rowIndex` and `height`. The copied `TableElement` renders one table-level active-edge resize overlay with keyboard-focusable `role="separator"` handles and one top-edge column handle for selection, menu actions, and column reordering.
+A column resize commit contains a nonempty `columns` array of `{ colIndex, width }`. A row resize commit contains `rowIndex` and `height`. `TableActiveOverlay` mounts one table-level active-edge resize overlay with keyboard-focusable `role="separator"` handles, row drag handles, and one top-edge column handle for selection, menu actions, and column reordering.
 
 ## Plugins
 

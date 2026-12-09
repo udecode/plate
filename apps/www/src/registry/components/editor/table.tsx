@@ -3479,12 +3479,14 @@ function syncPassiveTableColumnWidths(
 function ActivePassiveTableControls({
   initialHoveredRowKey,
   initialPointer,
+  onBusyChange,
   tableEl,
   tableNodeKey,
   wrapperEl,
 }: {
   initialHoveredRowKey: NodeKey | null;
   initialPointer: InitialTablePointer | null;
+  onBusyChange?: (busy: boolean) => void;
   tableEl: HTMLTableElement;
   tableNodeKey: NodeKey;
   wrapperEl: HTMLDivElement;
@@ -3723,6 +3725,15 @@ function ActivePassiveTableControls({
   };
 
   const handleMenuOpen = columnMenuOpen || menuOpenRowKey !== null;
+  const updateBusy = (
+    nextColumnMenuOpen: boolean,
+    nextMenuOpenRowKey: NodeKey | null,
+    nextIsResizing: boolean
+  ) => {
+    onBusyChange?.(
+      nextColumnMenuOpen || nextMenuOpenRowKey !== null || nextIsResizing
+    );
+  };
 
   const overlayContent = (
     <div
@@ -3740,7 +3751,10 @@ function ActivePassiveTableControls({
         tableRef={tableRef}
         wrapperEl={wrapperEl}
         wrapperRef={wrapperRef}
-        onMenuOpenChange={setColumnMenuOpen}
+        onMenuOpenChange={(nextOpen) => {
+          setColumnMenuOpen(nextOpen);
+          updateBusy(nextOpen, menuOpenRowKey, isResizing);
+        }}
         onResize={(resize) => {
           if (resize.rowIndex !== undefined) {
             applyRowResizeDom(resize.rowIndex, resize.height);
@@ -3761,10 +3775,12 @@ function ActivePassiveTableControls({
         }}
         onResizeEnd={() => {
           setIsResizing(false);
+          updateBusy(columnMenuOpen, menuOpenRowKey, false);
           restoreCommittedResizeDom();
         }}
         onResizeStart={() => {
           setIsResizing(true);
+          updateBusy(columnMenuOpen, menuOpenRowKey, true);
         }}
       />
       {activeRowElement && activeRowKey && (
@@ -3780,7 +3796,10 @@ function ActivePassiveTableControls({
             forceVisible={hoveredRowKey === activeRowKey}
             rowSelected={selectedRowKey === activeRowKey}
             onMenuOpenChange={(nextOpen) => {
-              setMenuOpenRowKey(nextOpen ? activeRowKey : null);
+              const nextKey = nextOpen ? activeRowKey : null;
+
+              setMenuOpenRowKey(nextKey);
+              updateBusy(columnMenuOpen, nextKey, isResizing);
             }}
           />
         </div>
@@ -3970,8 +3989,48 @@ export function TableActiveOverlay() {
     initialPointer: InitialTablePointer | null;
     tableNodeKey: NodeKey;
   } | null>(null);
+  const hoverClearTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+  const busyRef = React.useRef(false);
+  const clearWhenIdleRef = React.useRef(false);
   const selectedLive = usePassiveTableDom(editor, selectedTableKey);
   const hoveredDom = usePassiveTableDom(editor, hovered?.tableNodeKey ?? null);
+
+  const cancelHoverClear = React.useCallback(() => {
+    clearWhenIdleRef.current = false;
+    if (hoverClearTimerRef.current !== null) {
+      clearTimeout(hoverClearTimerRef.current);
+      hoverClearTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHoverClear = React.useCallback(() => {
+    if (busyRef.current) {
+      clearWhenIdleRef.current = true;
+      return;
+    }
+    if (hoverClearTimerRef.current !== null) return;
+    hoverClearTimerRef.current = setTimeout(() => {
+      hoverClearTimerRef.current = null;
+      if (busyRef.current) {
+        clearWhenIdleRef.current = true;
+        return;
+      }
+      setHovered((prev) => (prev === null ? prev : null));
+    }, 200);
+  }, []);
+
+  const handleBusyChange = React.useCallback(
+    (busy: boolean) => {
+      busyRef.current = busy;
+      if (!busy && clearWhenIdleRef.current) {
+        clearWhenIdleRef.current = false;
+        scheduleHoverClear();
+      }
+    },
+    [scheduleHoverClear]
+  );
 
   React.useLayoutEffect(() => {
     const root = editor.api.dom.root();
@@ -4070,7 +4129,10 @@ export function TableActiveOverlay() {
           ) ??
         null;
 
-      if (!tableEl || !root.contains(tableEl)) return;
+      if (!tableEl || !root.contains(tableEl)) {
+        if (event.buttons === 0) scheduleHoverClear();
+        return;
+      }
       const wrapperEl = tableEl.closest<HTMLDivElement>(
         '[data-table-wrapper="true"]'
       );
@@ -4080,6 +4142,7 @@ export function TableActiveOverlay() {
       ) as NodeKey | null;
 
       if (!wrapperEl || !tableNodeKey) return;
+      cancelHoverClear();
       const rowEl = target.closest<HTMLTableRowElement>(
         'tr[data-editor-node-key]'
       );
@@ -4103,26 +4166,58 @@ export function TableActiveOverlay() {
       );
     };
 
+    const handlePointerLeave = (event: PointerEvent) => {
+      if (event.buttons === 0) scheduleHoverClear();
+    };
+
     const handleMouseDown = (event: MouseEvent) => {
       const { target } = event;
 
       if (!(target instanceof Element)) return;
+      if (!target.closest('[data-table-wrapper="true"]')) {
+        if (!busyRef.current) {
+          cancelHoverClear();
+          setHovered((prev) => (prev === null ? prev : null));
+        }
+        return;
+      }
+      if (event.button !== 0 || event.ctrlKey) return;
       if (!target.closest('table[data-table-passive="true"]')) return;
-      if (
-        (editor.plugin(TablePlugin).read.selection()?.cells.length ?? 0) > 1
-      ) {
-        editor.update.selection.collapse();
+      const selection = editor.plugin(TablePlugin).read.selection();
+
+      if ((selection?.cells.length ?? 0) > 1) {
+        const current = editor.read.selection.value();
+
+        if (SelectionApi.isGrid(current) || SelectionApi.isNode(current)) {
+          const cellEl = target.closest<HTMLTableCellElement>(
+            'td[data-editor-node-key], th[data-editor-node-key]'
+          );
+          const cellKey = cellEl?.getAttribute(
+            'data-editor-node-key'
+          ) as NodeKey | null;
+          const cellPath =
+            (cellKey ? editor.read.nodes.get(cellKey)?.[1] : undefined) ??
+            selection?.cells[0]?.[1];
+          const point = cellPath ? editor.read.points.start(cellPath) : null;
+
+          if (point) editor.update.selection.set(point);
+        } else {
+          editor.update.selection.collapse();
+        }
       }
     };
 
     root.addEventListener('pointerover', handlePointerOver, { passive: true });
+    root.addEventListener('pointerleave', handlePointerLeave);
     root.addEventListener('mousedown', handleMouseDown);
 
     return () => {
+      cancelHoverClear();
       root.removeEventListener('pointerover', handlePointerOver);
+      root.removeEventListener('pointerleave', handlePointerLeave);
       root.removeEventListener('mousedown', handleMouseDown);
     };
-  }, [editor]);
+  }, [cancelHoverClear, editor, scheduleHoverClear]);
 
   const active =
     hovered && hoveredDom
@@ -4142,6 +4237,12 @@ export function TableActiveOverlay() {
             wrapperEl: selectedLive.wrapperEl,
           }
         : null;
+  const activeTableKey = active?.tableNodeKey ?? null;
+
+  React.useEffect(() => {
+    busyRef.current = false;
+  }, [activeTableKey]);
+
   const separateSelectedToolbar =
     selectedLive && active?.tableNodeKey !== selectedLive.tableNodeKey;
 
@@ -4152,6 +4253,7 @@ export function TableActiveOverlay() {
           key={active.tableNodeKey}
           initialHoveredRowKey={active.initialHoveredRowKey}
           initialPointer={active.initialPointer}
+          onBusyChange={handleBusyChange}
           tableEl={active.tableEl}
           tableNodeKey={active.tableNodeKey}
           wrapperEl={active.wrapperEl}

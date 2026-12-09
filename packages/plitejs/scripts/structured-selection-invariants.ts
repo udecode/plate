@@ -2287,6 +2287,9 @@ const MODEL_ONLY_GATE_FILES = [
   'editable-dom-runtime.ts',
   'input-target.ts',
   'runtime-focus-mouse-events.ts',
+  'selection-import.ts',
+  'selection-reconciler.ts',
+  'selection-runtime.ts',
 ] as const;
 
 const scanBareNodeSelectionGates = (source: string): number[] => {

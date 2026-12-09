@@ -869,8 +869,8 @@ function BoardStylePanelContent({
 
       const rootNode = node.getRootNode();
       const active =
-        rootNode instanceof ShadowRoot
-          ? rootNode.activeElement
+        rootNode.nodeType === 11 && 'activeElement' in rootNode
+          ? (rootNode as ShadowRoot).activeElement
           : node.ownerDocument.activeElement;
 
       if (!active || !node.contains(active)) return;
@@ -880,8 +880,8 @@ function BoardStylePanelContent({
 
         const nextRoot = boardHost.getRootNode();
         const after =
-          nextRoot instanceof ShadowRoot
-            ? nextRoot.activeElement
+          nextRoot.nodeType === 11 && 'activeElement' in nextRoot
+            ? (nextRoot as ShadowRoot).activeElement
             : node.ownerDocument.activeElement;
 
         if (!after || after === node.ownerDocument.body) focus();

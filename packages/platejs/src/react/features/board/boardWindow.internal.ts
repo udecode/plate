@@ -4,6 +4,15 @@ import { isDOMElement, isDOMNode } from '../../../dom/plite-dom.internal';
 export const OPEN_POPUP =
   '[aria-expanded="true"], [popover], [role="dialog"], [role="listbox"], [role="menu"], dialog';
 
+export const isOpenPopupBlockingEscape = (
+  target: Element,
+  host: HTMLElement | null | undefined
+): boolean => {
+  const popup = target.closest(OPEN_POPUP);
+
+  return !!popup && (!host || host.contains(popup));
+};
+
 export const boardLetterOf = (event: KeyboardEvent): string | undefined => {
   if (event.key.length === 1 && /^[a-z]$/i.test(event.key)) {
     return event.key.toLowerCase();
@@ -135,15 +144,12 @@ const routerFor = (view: Window): WindowRouter => {
         : null;
       const inOwnBar =
         !!bar && !!owner && bar.closest('[data-board]') === owner.host;
-      const barPopup = inOwnBar ? target.closest(OPEN_POPUP) : null;
 
-      if (barPopup && bar?.contains(barPopup)) return;
-      if (!target.closest(OPEN_POPUP)) {
-        for (const entry of boards.values()) {
-          if ((!inOwnBar || entry !== owner) && entry.cancelDrag()) {
-            taken = true;
-            break;
-          }
+      if (isOpenPopupBlockingEscape(target, owner?.host)) return;
+      for (const entry of boards.values()) {
+        if ((!inOwnBar || entry !== owner) && entry.cancelDrag()) {
+          taken = true;
+          break;
         }
       }
       if (!taken && owner) {
@@ -230,10 +236,10 @@ const routerFor = (view: Window): WindowRouter => {
 
       if (owner) {
         owner.onClipboard(kind, event, rawTarget);
-
-        return;
+        if (event.defaultPrevented) return;
       }
       for (const entry of boards.values()) {
+        if (entry === owner) continue;
         entry.onClipboard(kind, event, rawTarget);
         if (event.defaultPrevented) return;
       }

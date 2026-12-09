@@ -188,11 +188,25 @@ const paintLogicalIndicator = (
 ) => {
   const wrapper = ref.current?.parentElement;
 
+  if (logicalOffset === null || !table || !wrapper) {
+    paintIndicator(ref, logicalOffset);
+    return;
+  }
+
+  const rtl = isRtlTable(table);
+  const tableRect = table.getBoundingClientRect();
+  const wrapperRect = wrapper.getBoundingClientRect();
+  const hasLayout = tableRect.width > 0 || wrapperRect.width > 0;
+
   paintIndicator(
     ref,
-    logicalOffset !== null && table && wrapper && isRtlTable(table)
-      ? wrapper.clientWidth - logicalOffset
-      : logicalOffset
+    hasLayout
+      ? rtl
+        ? tableRect.right - wrapperRect.left - logicalOffset
+        : tableRect.left - wrapperRect.left + logicalOffset
+      : rtl
+        ? wrapper.clientWidth - logicalOffset
+        : logicalOffset
   );
 };
 

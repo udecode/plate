@@ -1,3 +1,4 @@
+import { isDOMElement } from '../../../dom/plite-dom.internal';
 import type { BoardPlace, BoardSize } from '../../../features/board/lib';
 import type {
   BoardBox,
@@ -40,22 +41,19 @@ const toolbarScrollsWith = (host: HTMLElement, event: WheelEvent) => {
   const bar = host.querySelector(':scope > [data-board-toolbar]');
   const { target } = event;
 
-  if (
-    !bar ||
-    !(target instanceof globalThis.Element) ||
-    !bar.contains(target)
-  ) {
+  if (!bar || !isDOMElement(target) || !bar.contains(target)) {
     return false;
   }
 
   const vertical = Math.abs(event.deltaY) >= Math.abs(event.deltaX);
+  const view = host.ownerDocument.defaultView ?? globalThis;
 
   for (
     let at: globalThis.Element | null = target;
     at && at !== bar;
     at = at.parentElement
   ) {
-    const { overflowX, overflowY } = getComputedStyle(at);
+    const { overflowX, overflowY } = view.getComputedStyle(at);
 
     if (
       vertical
@@ -396,9 +394,11 @@ export const createBoardCamera = ({
 
   const attach = (host: HTMLElement, nextLayer: HTMLElement) => {
     layer = nextLayer;
+    const firstChild = nextLayer.firstElementChild;
+
     zoomLayer =
-      nextLayer.firstElementChild instanceof HTMLElement
-        ? nextLayer.firstElementChild
+      isDOMElement(firstChild) && 'style' in firstChild
+        ? (firstChild as HTMLElement)
         : null;
     surface = host;
     paintCamera();

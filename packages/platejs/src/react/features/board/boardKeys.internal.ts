@@ -29,7 +29,11 @@ import type {
   BoardViewCore,
 } from './boardView.internal';
 import { activeElementOf } from './boardVoice.internal';
-import { boardLetterOf, OPEN_POPUP } from './boardWindow.internal';
+import {
+  boardLetterOf,
+  isOpenPopupBlockingEscape,
+  OPEN_POPUP,
+} from './boardWindow.internal';
 
 const TOOL_KEYS: Readonly<Record<string, BoardTool>> = {
   a: 'arrow',
@@ -734,7 +738,7 @@ export const attachBoardKeys = (host: HTMLElement, core: BoardViewCore) => {
     if (bar && inThisBoard(bar)) return toolbarKey(event, target, bar);
     if (
       event.key === 'Escape' &&
-      !target.closest(OPEN_POPUP) &&
+      !isOpenPopupBlockingEscape(target, host) &&
       core.cancelInteraction()
     ) {
       return true;
@@ -840,7 +844,7 @@ export const keepToolbarArrowFromBrowser = (event: React.KeyboardEvent) => {
     !event.isDefaultPrevented() &&
     ARROWS[event.key] &&
     pickKey(event.nativeEvent) &&
-    event.target instanceof Element &&
+    isDOMElement(event.target) &&
     !isTextField(event.target)
   ) {
     // native-override: stop browser navigation and page jumps on Mod+Arrow over non-text board toolbar controls
