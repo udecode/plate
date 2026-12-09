@@ -296,7 +296,7 @@ export const applyEditableFocus = ({
   // results in issues with keyboard navigation. (2017/03/30)
   if (isGeckoDOMHost(event) && focusTarget !== el) {
     state.latestElement = focusedElementOnPage(el);
-    el.focus();
+    el.focus({ preventScroll: true });
     return false;
   }
 

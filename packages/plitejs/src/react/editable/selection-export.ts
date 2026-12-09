@@ -1033,7 +1033,7 @@ const scheduleAndroidSelectionReapply = ({
 
           if (!el || el !== editorElement || !isElementFocused(el)) return;
           if (!shouldSkipSelectionFocus(editor)) {
-            el.focus();
+            el.focus({ preventScroll: true });
           }
 
           writeModelSelection(forceChange);

@@ -22,6 +22,7 @@ import { PLUGINS } from '../../utils/plate-keys';
 import type { Editor } from '../editor/Editor';
 import {
   PlateCaretSlots,
+  PlateDOMEditabilityFreezeContext,
   PlateEditorPlaceholderContext,
   PlateModelRevisionContext,
   PlateMountedViewContext,
@@ -306,6 +307,33 @@ const useStableRecord = <T extends Record<string, unknown>>(
 
   return stable;
 };
+
+function PlateEditable<TExtra extends object>({
+  editable: Editable,
+  editableExtra,
+  editableProps,
+  ref,
+  virtualized,
+}: {
+  editable: EditorContentEditable<TExtra>;
+  editableExtra: TExtra;
+  editableProps: Omit<RuntimeEditableProps, 'root'>;
+  ref?: React.Ref<HTMLDivElement>;
+  virtualized?: EditorContentProps['virtualized'];
+}) {
+  const domFrozen = React.use(PlateDOMEditabilityFreezeContext);
+
+  return (
+    <Editable
+      {...editableExtra}
+      {...editableProps}
+      contentEditable={domFrozen ? false : editableProps.contentEditable}
+      data-ink-frozen={domFrozen ? 'true' : undefined}
+      ref={ref}
+      virtualized={virtualized}
+    />
+  );
+}
 
 function EditorContentBranch<TExtra extends object>({
   autoFocusOnEditable,
@@ -650,9 +678,10 @@ function EditorContentBranch<TExtra extends object>({
     pluginCache.useViewElementAttributes.length > 0;
   let content: React.ReactNode = (
     <PlateRenderedAttributeContext value={renderedAttributeStore}>
-      <Editable
-        {...editableExtra}
-        {...editableProps}
+      <PlateEditable
+        editable={Editable}
+        editableExtra={editableExtra}
+        editableProps={editableProps}
         ref={ref}
         virtualized={virtualized}
       />

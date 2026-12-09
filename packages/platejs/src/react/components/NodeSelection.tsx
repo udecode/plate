@@ -621,7 +621,7 @@ export type NodeSelectionDragProps = Omit<
 > & {
   /**
    * An element around the editable, such as the page's scroll container. A
-   * mouse or pen drag that starts on the container itself, or on an element
+   * mouse drag that starts on the container itself, or on an element
    * inside it that carries `data-node-selection-start`, becomes the same block
    * drag once the pointer has moved 4 pixels, and its rectangle clips to the
    * container's visible area. Only the pressed element counts, so a child of
@@ -1103,7 +1103,12 @@ export function NodeSelectionDrag({
         }
       }
 
-      if (gesture || event.button !== 0 || editor.read.view.isReadOnly()) {
+      if (
+        gesture ||
+        event.button !== 0 ||
+        event.pointerType === 'pen' ||
+        editor.read.view.isReadOnly()
+      ) {
         return;
       }
       areaPress = undefined;

@@ -2,6 +2,13 @@ import * as React from 'react';
 
 import { readShownPreview, subscribeEditorViewState } from '../../../facade';
 import {
+  BaseInkPlugin,
+  type InkDigitizedMode,
+  type InkTool,
+} from '../../../features/ink/lib';
+import {
+  HistoryPlugin,
+  isComposingKeyEvent,
   requestMeasure,
   useEditableRef,
   useEditor,
@@ -10,9 +17,18 @@ import {
   useViewStore,
   type WrapContentProps,
 } from '../../core';
+import { PlateDOMEditabilityFreezeContext } from '../../internal/plate-context';
 import { registerInkLayerHost } from './inkAnchor.internal';
 import { attachInkCapture } from './inkCapture.internal';
-import { INK_FINGER_TOUCH_ACTION, INK_TOUCH_ACTION } from './inkInput.internal';
+import {
+  clearActiveInkView,
+  consumeInkExitFocus,
+  INK_FINGER_TOUCH_ACTION,
+  INK_TOUCH_ACTION,
+  isActiveInkView,
+  markActiveInkView,
+  requestInkExitFocus,
+} from './inkInput.internal';
 import { createInkSurface } from './inkPaint.internal';
 import { attachInkPick } from './inkPick.internal';
 import {
@@ -27,6 +43,112 @@ import { observeInkLayout } from './inkWatch.internal';
 const ARRIVE_MS = 50;
 const SETTLE_MS = 250;
 const SLICE_MS = 3;
+
+const INK_FREEZE_STYLES =
+  '[data-ink-frozen="true"],[data-ink-frozen="true"] *{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none!important;}';
+
+type SharedInkFreezeStyleEntry = {
+  count: number;
+  element: HTMLStyleElement;
+};
+
+const SHARED_INK_FREEZE_STYLES = new WeakMap<
+  Document,
+  SharedInkFreezeStyleEntry
+>();
+
+const retainSharedInkFreezeStyles = (doc: Document): (() => void) => {
+  let entry = SHARED_INK_FREEZE_STYLES.get(doc);
+
+  if (!entry) {
+    const element = doc.createElement('style');
+
+    element.setAttribute('data-ink-freeze-styles', '');
+    element.textContent = INK_FREEZE_STYLES;
+    (doc.head ?? doc.documentElement)?.append(element);
+    entry = { count: 0, element };
+    SHARED_INK_FREEZE_STYLES.set(doc, entry);
+  }
+  entry.count += 1;
+
+  return () => {
+    const active = SHARED_INK_FREEZE_STYLES.get(doc);
+
+    if (!active) return;
+    active.count -= 1;
+    if (active.count <= 0) {
+      active.element.remove();
+      SHARED_INK_FREEZE_STYLES.delete(doc);
+    }
+  };
+};
+
+const isInkUndoKey = (event: KeyboardEvent): boolean =>
+  !event.altKey &&
+  !event.shiftKey &&
+  event.metaKey !== event.ctrlKey &&
+  event.key.toLowerCase() === 'z';
+
+const isInkRedoKey = (event: KeyboardEvent): boolean => {
+  if (event.altKey || event.metaKey === event.ctrlKey) return false;
+  const key = event.key.toLowerCase();
+
+  if (key === 'z') return event.shiftKey;
+
+  return event.ctrlKey && !event.shiftKey && key === 'y';
+};
+
+const TEXT_INPUT_TYPES = new Set([
+  'email',
+  'number',
+  'password',
+  'search',
+  'tel',
+  'text',
+  'url',
+]);
+
+const isForeignEditableTarget = (
+  target: EventTarget | null,
+  editable: HTMLElement
+): boolean => {
+  if (!(target instanceof Element)) return false;
+  if (target.localName === 'textarea' || target.localName === 'select') {
+    return true;
+  }
+  if (target.localName === 'input') {
+    const { type } = target as HTMLInputElement;
+
+    return !type || TEXT_INPUT_TYPES.has(type);
+  }
+  if (editable.contains(target)) return false;
+
+  const host = target.closest('[contenteditable]');
+
+  if (!host) return false;
+  const value = host.getAttribute('contenteditable');
+
+  return value === '' || value === 'true' || value === 'plaintext-only';
+};
+
+const clearEditableNativeSelection = (editable: HTMLElement) => {
+  const root = editable.getRootNode();
+  const selection =
+    root instanceof ShadowRoot && 'getSelection' in root
+      ? (
+          root as ShadowRoot & { getSelection?: () => Selection | null }
+        ).getSelection?.()
+      : editable.ownerDocument.getSelection();
+
+  if (
+    selection &&
+    selection.rangeCount > 0 &&
+    ((selection.anchorNode && editable.contains(selection.anchorNode)) ||
+      (selection.focusNode && editable.contains(selection.focusNode)))
+  ) {
+    selection.removeAllRanges();
+  }
+};
 
 const INK_HIGHLIGHTS_SVG_STYLE: React.CSSProperties = {
   height: '100%',
@@ -100,24 +222,7 @@ export function InkContent({
   className?: string;
   style?: React.CSSProperties;
 }) {
-  return (
-    <>
-      {children}
-      <InkLayer className={className} style={style} />
-    </>
-  );
-}
-
-function InkLayer({
-  className,
-  style,
-}: {
-  className?: string;
-  style?: React.CSSProperties;
-}) {
-  const editableRef = useEditableRef();
   const view = useEditor();
-  const editor = useModelEditor();
   const tool = useViewStore(InkPlugin, (state) => state.tool);
   const hidden = useViewStore(InkPlugin, (state) => state.hidden);
   const digitizedMode = useViewStore(InkPlugin, (state) => state.digitizedMode);
@@ -129,6 +234,49 @@ function InkLayer({
       current.read.view.isReadOnly() || readShownPreview(current) !== undefined,
     { dependsOn: ['readOnly', 'authored'] }
   );
+  const activeTool = tool && !readOnly && !hidden ? tool : null;
+
+  return (
+    <>
+      <PlateDOMEditabilityFreezeContext value={activeTool !== null}>
+        {children}
+      </PlateDOMEditabilityFreezeContext>
+      <InkLayer
+        activeTool={activeTool}
+        className={className}
+        digitizedMode={digitizedMode}
+        fingerDraws={fingerDraws}
+        hidden={hidden}
+        picked={picked}
+        readOnly={readOnly}
+        style={style}
+      />
+    </>
+  );
+}
+
+function InkLayer({
+  activeTool,
+  className,
+  digitizedMode,
+  fingerDraws,
+  hidden,
+  picked,
+  readOnly,
+  style,
+}: {
+  activeTool: InkTool | null;
+  className?: string;
+  digitizedMode: InkDigitizedMode;
+  fingerDraws: boolean;
+  hidden: boolean;
+  picked: readonly string[];
+  readOnly: boolean;
+  style?: React.CSSProperties;
+}) {
+  const editableRef = useEditableRef();
+  const view = useEditor();
+  const editor = useModelEditor();
   const [layer, setLayerState] = React.useState<HTMLDivElement | null>(null);
   const mountedLayerRef = React.useRef<HTMLDivElement | null>(null);
   const setLayer = React.useCallback(
@@ -181,6 +329,201 @@ function InkLayer({
   const preview = React.useRef<SVGPathElement>(null);
   const eraserRing = React.useRef<SVGCircleElement>(null);
 
+  const wasDrawingRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const doc =
+      layer?.ownerDocument ??
+      editableRef.current?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+
+    if (!doc) return undefined;
+
+    return retainSharedInkFreezeStyles(doc);
+  }, [editableRef, layer]);
+
+  React.useLayoutEffect(() => {
+    const editable = editableRef.current;
+    const doc =
+      layer?.ownerDocument ??
+      editable?.ownerDocument ??
+      (typeof document === 'undefined' ? null : document);
+    const isDrawing = activeTool !== null;
+    const wasDrawing = wasDrawingRef.current;
+
+    wasDrawingRef.current = isDrawing;
+    if (!doc) return;
+
+    if (isDrawing) {
+      markActiveInkView(doc, view);
+      if (!wasDrawing && editable) {
+        if (
+          doc.activeElement instanceof HTMLElement &&
+          editable.contains(doc.activeElement)
+        ) {
+          doc.activeElement.blur();
+        }
+        clearEditableNativeSelection(editable);
+      }
+
+      return;
+    }
+
+    if (wasDrawing) {
+      clearActiveInkView(doc, view);
+      if (
+        consumeInkExitFocus(view) &&
+        editable?.isConnected &&
+        !editable.contains(doc.activeElement)
+      ) {
+        editable.focus({ preventScroll: true });
+      }
+    }
+  }, [activeTool, editableRef, layer, view]);
+
+  React.useEffect(
+    () => () => {
+      const doc =
+        mountedLayerRef.current?.ownerDocument ??
+        editableRef.current?.ownerDocument ??
+        (typeof document === 'undefined' ? null : document);
+
+      if (doc) clearActiveInkView(doc, view);
+      consumeInkExitFocus(view);
+    },
+    [editableRef, view]
+  );
+
+  React.useEffect(() => {
+    if (!activeTool || !layer) return undefined;
+
+    const editable = editableRef.current;
+
+    if (!editable) return undefined;
+
+    const doc = layer.ownerDocument;
+    let heldKey: string | null = null;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.repeat) heldKey = null;
+      if (event.defaultPrevented || isComposingKeyEvent(event, view)) return;
+      if (isForeignEditableTarget(event.target, editable)) return;
+
+      const { target } = event;
+      const container =
+        editable.closest('[data-slot="editor-container"]') ??
+        editable.parentElement;
+      const inOwnArea =
+        target instanceof Node &&
+        (layer.contains(target) ||
+          editable.contains(target) ||
+          Boolean(container?.contains(target)));
+      const onBody = target === doc.body || target === doc.documentElement;
+
+      if (!inOwnArea && !(onBody && isActiveInkView(doc, view))) return;
+
+      const isUndo = isInkUndoKey(event);
+      const isRedo = !isUndo && isInkRedoKey(event);
+
+      if (isUndo || isRedo) {
+        if (
+          view.read.view.isReadOnly() ||
+          readShownPreview(view) !== undefined ||
+          !editor.plugin(HistoryPlugin).installed
+        ) {
+          return;
+        }
+        // native-override: route active Draw undo and redo to editor history while the editable is DOM-frozen
+        event.preventDefault();
+        event.stopPropagation();
+        if (isUndo) editor.api.history.undo();
+        else editor.api.history.redo();
+
+        return;
+      }
+
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (heldKey === event.key) {
+        // native-override: ignore repeated Escape or delete keys while an ink shortcut key is held down
+        event.preventDefault();
+        event.stopPropagation();
+
+        return;
+      }
+
+      const removes = event.key === 'Backspace' || event.key === 'Delete';
+
+      if (!removes && event.key !== 'Escape') return;
+      if (
+        removes &&
+        (view.read.view.isReadOnly() || readShownPreview(view) !== undefined)
+      ) {
+        return;
+      }
+
+      const ink = view.plugin(InkPlugin);
+      const {
+        digitizedMode: mode,
+        hidden: isHidden,
+        picked: currentPicked,
+        tool: currentTool,
+      } = ink.viewStore.get();
+
+      if (!currentTool || isHidden) return;
+
+      const picks =
+        currentTool.type === 'lasso' && currentPicked.length > 0
+          ? (() => {
+              const shown = new Set(
+                ink.read.shownMarks().map((mark) => mark.id)
+              );
+
+              return currentPicked.filter((id) => {
+                const mark = ink.read.mark(id);
+
+                if (!mark) return false;
+                if (removes) return shown.has(id) && ink.read.canRemoveMark(id);
+
+                return shown.has(id) || mode !== 'hide';
+              });
+            })()
+          : [];
+
+      if (picks.length === 0) {
+        if (!removes) {
+          heldKey = event.key;
+          // native-override: exit active Draw on Escape and restore editable focus from the frozen ink layer
+          event.preventDefault();
+          event.stopPropagation();
+          requestInkExitFocus(view);
+          ink.api.setTool(null);
+        }
+
+        return;
+      }
+
+      heldKey = event.key;
+      // native-override: clear or remove lasso-picked ink marks instead of triggering browser navigation
+      event.preventDefault();
+      event.stopPropagation();
+      if (!removes) {
+        ink.api.setPicked([]);
+
+        return;
+      }
+      editor.update((tx) => {
+        tx.plugin(BaseInkPlugin).remove(picks);
+      });
+      ink.api.setPicked([]);
+    };
+
+    doc.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      doc.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activeTool, editableRef, editor, layer, view]);
+
   React.useEffect(() => {
     if (readOnly) view.plugin(InkPlugin).api.setTool(null);
   }, [readOnly, view]);
@@ -212,6 +555,7 @@ function InkLayer({
       editor,
       fingerDraws: readsFingerDraws,
       highlightPreview: highlightPreview.current ?? undefined,
+      holdPreviewUntilPaint: true,
       layer,
       onPenDown: () => {
         cancelPickTouch?.();
@@ -270,6 +614,7 @@ function InkLayer({
     const show = (next: InkPlaced) => {
       painted = next;
       surface.paint(next.ink);
+      attached.onPainted();
       layer.style.setProperty('min-height', `${next.bottom}px`);
     };
     const stopArriving = () => {
@@ -457,8 +802,14 @@ function InkLayer({
     surface?.setLook(hidden, picked, digitizedMode);
   }, [digitizedMode, hidden, picked, surface]);
 
-  const activeTool = tool && !readOnly && !hidden ? tool : null;
   const touchAction = fingerDraws ? INK_FINGER_TOUCH_ACTION : INK_TOUCH_ACTION;
+  const freezeSelectStyle: React.CSSProperties = activeTool
+    ? {
+        WebkitTouchCallout: 'none',
+        WebkitUserSelect: 'none',
+        userSelect: 'none',
+      }
+    : {};
 
   return (
     <div
@@ -468,12 +819,15 @@ function InkLayer({
       ref={setLayer}
       style={{
         ...style,
+        ...freezeSelectStyle,
         cursor: activeTool ? 'var(--ink-cursor, crosshair)' : undefined,
         inset: 0,
+        outline: activeTool ? 'none' : undefined,
         pointerEvents: activeTool ? 'auto' : 'none',
         position: 'absolute',
         touchAction,
       }}
+      tabIndex={activeTool ? -1 : undefined}
     >
       <svg aria-hidden data-ink-highlights="" style={INK_HIGHLIGHTS_SVG_STYLE}>
         <g ref={setHighlightsGroup} />
@@ -495,6 +849,7 @@ function InkLayer({
       <div
         data-ink-capture=""
         style={{
+          ...freezeSelectStyle,
           cursor: activeTool ? 'var(--ink-cursor, crosshair)' : undefined,
           inset: 0,
           pointerEvents: 'inherit',

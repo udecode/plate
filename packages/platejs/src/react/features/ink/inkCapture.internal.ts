@@ -32,6 +32,7 @@ import {
   inkSamplesOf,
   isStylusEraser,
   isStylusTouch,
+  markActiveInkView,
 } from './inkInput.internal';
 import {
   type InkLayerOrigin,
@@ -338,6 +339,7 @@ export const attachInkCapture = ({
   editor,
   fingerDraws = () => false,
   highlightPreview,
+  holdPreviewUntilPaint = false,
   layer,
   onPenDown,
   preview,
@@ -347,6 +349,7 @@ export const attachInkCapture = ({
   editor: Editor;
   fingerDraws?: () => boolean;
   highlightPreview?: SVGPathElement;
+  holdPreviewUntilPaint?: boolean;
   layer: HTMLElement;
   onPenDown?: () => void;
   preview: SVGPathElement;
@@ -375,6 +378,8 @@ export const attachInkCapture = ({
   let savedAt: number | undefined;
   let dwellTimer: ReturnType<typeof setTimeout> | null = null;
   let dwellPoint: Point | null = null;
+  let pendingPreview = false;
+  let pendingMarkId: string | null = null;
 
   const clearDwell = () => {
     if (dwellTimer !== null) {
@@ -489,13 +494,22 @@ export const attachInkCapture = ({
     );
   };
 
+  const clearPreview = () => {
+    pendingPreview = false;
+    pendingMarkId = null;
+    preview.setAttribute('d', '');
+    highlightPreview?.setAttribute('d', '');
+  };
+
   const draw = () => {
     if (!contact || !epoch) {
-      preview.setAttribute('d', '');
-      highlightPreview?.setAttribute('d', '');
+      if (!pendingPreview) clearPreview();
 
       return;
     }
+
+    pendingPreview = false;
+    pendingMarkId = null;
 
     const activePreview =
       contact.brush.opacity < 1 && highlightPreview
@@ -587,12 +601,12 @@ export const attachInkCapture = ({
     };
   };
 
-  const seal = () => {
+  const seal = (): boolean => {
     clearDwell();
     const done = epoch;
 
     epoch = null;
-    if (!done) return;
+    if (!done) return false;
 
     if (
       done.snapped &&
@@ -623,23 +637,38 @@ export const attachInkCapture = ({
 
     const input = contact && inputOf(done, contact.brush);
 
-    if (!contact || !input) return;
+    if (!contact || !input) return false;
 
     const by = contact.tool;
 
     scheduleAfterCommitNotification(editor, () => {
-      if (tool() !== by) return;
+      let addedId: string | null = null;
 
-      const tracked = editor.plugin(HistoryPlugin).installed;
-      const joins = tracked && savedAt === editor.read.history().revision;
+      try {
+        if (tool() !== by) return;
 
-      editor.update((tx) => {
-        if (!input.blocks.every((block) => tx.nodes.byId(block.block))) return;
-        if (joins) tx.history.merge();
-        tx.plugin(BaseInkPlugin).add(input);
-      });
-      savedAt = tracked ? editor.read.history().revision : undefined;
+        const tracked = editor.plugin(HistoryPlugin).installed;
+        const joins = tracked && savedAt === editor.read.history().revision;
+
+        editor.update((tx) => {
+          if (!input.blocks.every((block) => tx.nodes.byId(block.block))) {
+            return;
+          }
+          if (joins) tx.history.merge();
+          addedId = tx.plugin(BaseInkPlugin).add(input) ?? null;
+        });
+        if (addedId !== null) {
+          savedAt = tracked ? editor.read.history().revision : undefined;
+          if (pendingPreview) pendingMarkId = addedId;
+        }
+      } finally {
+        if (addedId === null && pendingPreview) {
+          clearPreview();
+        }
+      }
     });
+
+    return true;
   };
 
   const cutAt = (time: number) => {
@@ -658,7 +687,7 @@ export const attachInkCapture = ({
     }
     seal();
     cutAt(performance.now());
-    draw();
+    clearPreview();
   };
 
   const heldMoved = (
@@ -841,7 +870,7 @@ export const attachInkCapture = ({
     epoch = null;
     contact = null;
     changedSinceCut = new Map();
-    draw();
+    clearPreview();
   };
 
   const onTouch = (event: TouchEvent) => {
@@ -888,6 +917,8 @@ export const attachInkCapture = ({
 
     // native-override: keep active draw strokes from starting browser text selection, drags, or caret focus in the editable
     event.preventDefault();
+    markActiveInkView(layer.ownerDocument, view);
+    clearPreview();
     contact = {
       brush: current.brush,
       pointerId: event.pointerId,
@@ -932,17 +963,31 @@ export const attachInkCapture = ({
     }
     draw();
   };
-  const onPointerUp = (event: PointerEvent) => {
+  const finishContact = (event: PointerEvent, focusOnMouse: boolean) => {
     if (!holdOrEnd(event)) return;
+    let sealed = false;
+
+    if (holdPreviewUntilPaint) {
+      pendingPreview = true;
+      pendingMarkId = null;
+    }
     try {
-      seal();
+      sealed = seal();
     } finally {
       contact = null;
-      draw();
+      if (!holdPreviewUntilPaint || !sealed) {
+        clearPreview();
+      }
     }
-    if (event.pointerType !== 'touch') {
+    if (focusOnMouse && event.pointerType === 'mouse') {
       focusInkView(view, layer);
     }
+  };
+  const onPointerUp = (event: PointerEvent) => {
+    finishContact(event, true);
+  };
+  const onLostPointerCapture = (event: PointerEvent) => {
+    finishContact(event, false);
   };
   const onPointerCancel = (event: PointerEvent) => {
     if (event.pointerId === contact?.pointerId) cancel();
@@ -1005,7 +1050,7 @@ export const attachInkCapture = ({
   layer.addEventListener('pointermove', onPointerMove);
   layer.addEventListener('pointerup', onPointerUp);
   layer.addEventListener('pointercancel', onPointerCancel);
-  layer.addEventListener('lostpointercapture', onPointerCancel);
+  layer.addEventListener('lostpointercapture', onLostPointerCapture);
 
   return {
     cancel,
@@ -1022,7 +1067,7 @@ export const attachInkCapture = ({
       layer.removeEventListener('pointermove', onPointerMove);
       layer.removeEventListener('pointerup', onPointerUp);
       layer.removeEventListener('pointercancel', onPointerCancel);
-      layer.removeEventListener('lostpointercapture', onPointerCancel);
+      layer.removeEventListener('lostpointercapture', onLostPointerCapture);
     },
     layoutChanged: (change: InkLayoutChange) => {
       blocks = null;
@@ -1036,6 +1081,11 @@ export const attachInkCapture = ({
       const origin = originOf();
 
       if (!origin || heldMoved(epoch, origin, change)) sealOnChange();
+    },
+    onPainted: () => {
+      if (pendingPreview && pendingMarkId !== null) {
+        clearPreview();
+      }
     },
   };
 };

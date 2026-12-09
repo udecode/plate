@@ -17,6 +17,7 @@ import {
   measureInkAnchor,
 } from './inkAnchor.internal';
 import { renderInkPassageImages } from './inkImages.internal';
+import { requestInkExitFocus } from './inkInput.internal';
 import {
   createInkStrokeTextDecoration,
   type InkStrokeBlobStore,
@@ -278,9 +279,14 @@ export const InkPlugin = toReactPlugin(BaseInkPlugin, {
       });
 
       if (picks.length === 0) {
-        if (!removes && hasActiveTool) {
-          heldKeys.set(editor, event.key);
-          api.setTool(null);
+        if (hasActiveTool) {
+          if (!removes) {
+            heldKeys.set(editor, event.key);
+            requestInkExitFocus(editor);
+            api.setTool(null);
+
+            return true;
+          }
 
           return true;
         }

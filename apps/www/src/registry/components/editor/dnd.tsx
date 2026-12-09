@@ -43,6 +43,7 @@ import {
   useDndDropIndicator,
 } from 'platejs/dnd/react';
 import { isComposingKeyEvent } from 'platejs/dom';
+import { BaseInkPlugin } from 'platejs/ink';
 import { BaseLockPlugin } from 'platejs/lock';
 import {
   type Editor,
@@ -1403,6 +1404,7 @@ type DndOverlayStateValue = Readonly<{
   editableRef: React.RefObject<HTMLDivElement | null>;
   hasTableCellSelection: boolean;
   hoveredKey: NodeKey | null;
+  inkDrawActive: boolean;
   lockedKeys: readonly NodeKey[];
   nodeSelectedKeys: readonly NodeKey[];
   onGutterButtonActive: (nodeKey: NodeKey, active: boolean) => void;
@@ -2060,6 +2062,29 @@ const isInsideActiveGutter = (
   return el?.closest(`[data-dnd-gutter-for="${CSS.escape(key)}"]`) !== null;
 };
 
+const subscribeNoop = () => () => {};
+const readFalse = () => false;
+
+function useInkDrawActive(editor: Editor): boolean {
+  const ink = editor.plugin(BaseInkPlugin);
+  const store = ink.installed ? ink.viewStore : null;
+
+  return React.useSyncExternalStore(
+    React.useCallback(
+      (listener: () => void) =>
+        store ? store.subscribe(listener) : subscribeNoop(),
+      [store]
+    ),
+    () => {
+      if (!store) return false;
+      const state = store.get();
+
+      return state.tool !== null && !state.hidden;
+    },
+    readFalse
+  );
+}
+
 function DndOverlayProvider({
   children,
   editableRef,
@@ -2068,6 +2093,7 @@ function DndOverlayProvider({
   editableRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const editor = useEditor();
+  const inkDrawActive = useInkDrawActive(editor);
   const hasTableCellSelection = useEditorSelector((innerEditor) => {
     const dnd = innerEditor.plugin(BaseDndPlugin);
 
@@ -2237,8 +2263,29 @@ function DndOverlayProvider({
 
   React.useEffect(() => cancelCloseTimer, [cancelCloseTimer]);
 
+  const onInkDrawChange = React.useEffectEvent((active: boolean) => {
+    if (!active) return;
+    clearHoverImmediate();
+    actionsOpenKeyRef.current = null;
+    setActiveMenu(null);
+  });
+
+  React.useEffect(() => {
+    const ink = editor.plugin(BaseInkPlugin);
+    const store = ink.installed ? ink.viewStore : null;
+
+    if (!store) return undefined;
+
+    return store.subscribe(() => {
+      const state = store.get();
+
+      onInkDrawChange(state.tool !== null && !state.hidden);
+    });
+  }, [editor]);
+
   const onEditablePointerOver = React.useEffectEvent(
     (editable: HTMLElement, event: PointerEvent) => {
+      if (inkDrawActive) return;
       const target = resolveDraggableFromTarget(editor, editable, event.target);
 
       if (!target) return;
@@ -2290,6 +2337,7 @@ function DndOverlayProvider({
   );
 
   const onEditablePointerDown = React.useEffectEvent((event: PointerEvent) => {
+    if (inkDrawActive) return;
     if (event.pointerType === 'touch') {
       setTouchActive(true);
     }
@@ -2449,12 +2497,16 @@ function DndOverlayProvider({
     [cancelCloseTimer, editableRef]
   );
 
+  const visibleActiveMenu = inkDrawActive ? null : activeMenu;
+  const visibleHoveredKey = inkDrawActive ? null : hoveredKey;
+
   const stateValue = React.useMemo<DndOverlayStateValue>(
     () => ({
-      activeMenu,
+      activeMenu: visibleActiveMenu,
       editableRef,
       hasTableCellSelection,
-      hoveredKey,
+      hoveredKey: visibleHoveredKey,
+      inkDrawActive,
       lockedKeys,
       nodeSelectedKeys,
       onGutterButtonActive,
@@ -2465,11 +2517,12 @@ function DndOverlayProvider({
       touchSelectedKey,
     }),
     [
-      activeMenu,
+      visibleActiveMenu,
       editableRef,
       handleMenuOpenChange,
       hasTableCellSelection,
-      hoveredKey,
+      visibleHoveredKey,
+      inkDrawActive,
       lockedKeys,
       nodeSelectedKeys,
       onGutterButtonActive,
@@ -2633,7 +2686,11 @@ function DndAfterEditable(): React.ReactElement | null {
       ? new Set(overlayState.nodeSelectedKeys)
       : null;
 
-  if (overlayState && !overlayState.hasTableCellSelection) {
+  if (
+    overlayState &&
+    !overlayState.hasTableCellSelection &&
+    !overlayState.inkDrawActive
+  ) {
     const pushUnique = (key: NodeKey | null | undefined) => {
       if (key && !visibleKeys.includes(key)) {
         visibleKeys.push(key);

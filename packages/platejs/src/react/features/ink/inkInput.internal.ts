@@ -112,15 +112,36 @@ export const dispatchInkPassthrough = (
   return true;
 };
 
-/**
- * Focus the view's editable after an ink gesture when it does not already hold
- * focus so keyboard undo and typing work without clicking through the capture
- * overlay.
- */
-export const focusInkView = (view: Editor, layer: HTMLElement) => {
-  const editable = view.api.dom.editable();
+const activeInkViews = new WeakMap<Document, Editor>();
+const pendingExitFocus = new WeakSet<Editor>();
 
-  if (editable && !editable.contains(layer.ownerDocument.activeElement)) {
-    editable.focus({ preventScroll: true });
+export const markActiveInkView = (doc: Document, view: Editor) => {
+  activeInkViews.set(doc, view);
+};
+
+export const clearActiveInkView = (doc: Document, view: Editor) => {
+  if (activeInkViews.get(doc) === view) {
+    activeInkViews.delete(doc);
+  }
+};
+
+export const isActiveInkView = (doc: Document, view: Editor) =>
+  activeInkViews.get(doc) === view;
+
+export const requestInkExitFocus = (view: Editor) => {
+  pendingExitFocus.add(view);
+};
+
+export const consumeInkExitFocus = (view: Editor) =>
+  pendingExitFocus.delete(view);
+
+/**
+ * Focus the non-editable ink layer after a mouse gesture so keyboard undo,
+ * Escape, and lasso delete stay scoped to this view without focusing the
+ * editable or triggering mobile virtual keyboards.
+ */
+export const focusInkView = (_view: Editor, layer: HTMLElement) => {
+  if (!layer.contains(layer.ownerDocument.activeElement)) {
+    layer.focus({ preventScroll: true });
   }
 };

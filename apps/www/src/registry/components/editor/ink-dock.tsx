@@ -46,6 +46,7 @@ import {
 } from '@/registry/components/editor/floating-popover';
 import { PlateAiIcon } from '@/registry/components/editor/plate-ai-icon';
 import { Toolbar, ToolbarButton } from '@/registry/components/editor/toolbar';
+import { useYieldFloatingToolbar } from '@/registry/components/editor/toolbar-overlay';
 
 /** Request payload passed when the user triggers Send on `InkDock`. */
 export type InkSendRequest = Readonly<{
@@ -472,6 +473,8 @@ export function InkDock() {
   const flyoutRef = React.useRef<HTMLDivElement | null>(null);
   const flyoutCloseRef = React.useRef<FlyoutClose | null>(null);
   const flyoutByKeyboardRef = React.useRef(false);
+  const donePointerTypeRef = React.useRef('');
+  const pendingExitFocusRef = React.useRef(false);
   const userMutedDimRef = React.useRef(false);
 
   const activeTool = tool && canEdit && !hidden ? tool : null;
@@ -480,6 +483,16 @@ export function InkDock() {
   const showTools = activeKind !== null;
   const flyoutAllowed = showTools && !collapsed && activeKind !== 'lasso';
   const showFlyout = flyoutOpen && flyoutAllowed;
+
+  useYieldFloatingToolbar(showTools, { mode: 'all' });
+
+  React.useLayoutEffect(() => {
+    if (showTools || !pendingExitFocusRef.current) return;
+    pendingExitFocusRef.current = false;
+    if (!editor.api.dom.isFocused()) {
+      editor.api.dom.focus();
+    }
+  }, [editor, showTools]);
 
   const closeFlyout = React.useCallback((reason: FlyoutClose) => {
     flyoutCloseRef.current = reason;
@@ -583,6 +596,7 @@ export function InkDock() {
       if (ink.viewStore.get('picked').length > 0) {
         ink.api.setPicked([]);
       } else {
+        pendingExitFocusRef.current = true;
         ink.api.setTool(null);
       }
     };
@@ -981,14 +995,27 @@ export function InkDock() {
             <ToolbarButton
               className="h-8 gap-1 px-2 max-sm:size-8 max-sm:gap-0 max-sm:p-0"
               onClick={(event) => {
-                const focusFromDock =
-                  event.detail === 0 ||
-                  !!pill?.contains(document.activeElement);
+                const pointerType = donePointerTypeRef.current;
 
-                editor.plugin(InkPlugin).api.setTool(null);
-                if (focusFromDock && !editor.api.dom.isFocused()) {
-                  editor.api.dom.focus();
+                donePointerTypeRef.current = '';
+                const isTouchOrPen =
+                  pointerType === 'touch' || pointerType === 'pen';
+                const active = document.activeElement;
+                const focusFromDock =
+                  !isTouchOrPen &&
+                  (event.detail === 0 ||
+                    active === null ||
+                    active === document.body ||
+                    !!pill?.contains(active) ||
+                    !!editorContainerOf(editableRef.current)?.contains(active));
+
+                if (focusFromDock) {
+                  pendingExitFocusRef.current = true;
                 }
+                editor.plugin(InkPlugin).api.setTool(null);
+              }}
+              onPointerDown={(event) => {
+                donePointerTypeRef.current = event.pointerType;
               }}
               tooltip="Done"
             >
@@ -1015,12 +1042,12 @@ export function InkDock() {
               const reason = flyoutCloseRef.current;
 
               flyoutCloseRef.current = null;
-              if (
-                reason === 'escape' ||
-                reason === 'layer' ||
-                reason === 'pick'
-              ) {
-                editor.api.dom.focus();
+              if (reason === 'escape') {
+                const layer = editorContainerOf(
+                  editableRef.current
+                )?.querySelector<HTMLElement>('[data-ink-layer]');
+
+                layer?.focus({ preventScroll: true });
               }
             }}
             onInitialFocus={(event) => {

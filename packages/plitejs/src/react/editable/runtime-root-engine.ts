@@ -238,7 +238,7 @@ export const useEditableRootRuntime = ({
     if (replayCausedMount) return;
 
     if (readOnlyProp) {
-      root.focus();
+      root.focus({ preventScroll: true });
       return;
     }
 

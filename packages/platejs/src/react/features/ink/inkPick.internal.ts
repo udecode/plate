@@ -12,6 +12,7 @@ import {
   inkDraws,
   inkSamplesOf,
   isStylusEraser,
+  markActiveInkView,
 } from './inkInput.internal';
 import {
   type InkLayerOrigin,
@@ -365,6 +366,7 @@ export const attachInkPick = ({
     }
     // native-override: keep active erase, lasso, and stylus-eraser drags from starting browser text selection or drags in the editable
     event.preventDefault();
+    markActiveInkView(layer.ownerDocument, view);
     try {
       layer.setPointerCapture(event.pointerId);
     } catch {
@@ -454,7 +456,9 @@ export const attachInkPick = ({
       lasso(current, pointOf(event));
       end();
       pick(current.loop);
-      focusInkView(view, layer);
+      if (event.pointerType === 'mouse') {
+        focusInkView(view, layer);
+      }
 
       return;
     }
@@ -483,7 +487,7 @@ export const attachInkPick = ({
         tx.plugin(BaseInkPlugin).remove(toRemove);
       });
     }
-    if (event.pointerType !== 'touch') {
+    if (event.pointerType === 'mouse') {
       focusInkView(view, layer);
     }
   };

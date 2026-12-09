@@ -1248,6 +1248,12 @@ export const focusEditableRepairTarget = (editor: ReactRuntimeEditor) => {
     const editorElement = ReactEditor.editable(editor);
 
     if (editorElement) {
+      if (
+        editorElement.getAttribute('contenteditable') === 'false' &&
+        !editorElement.hasAttribute('tabindex')
+      ) {
+        return false;
+      }
       claimFocusRequest(editor, editorElement);
       if (focusSelectionTarget(editor, editorElement)) {
         return true;

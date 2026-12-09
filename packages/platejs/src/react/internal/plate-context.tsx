@@ -251,6 +251,7 @@ export const PlateModelRevisionContext = React.createContext<unknown>(
 export const PlateMountedViewContext = React.createContext<Editor | null>(null);
 export const PlateReadOnlyContext = React.createContext(false);
 export const PlateEditorPlaceholderContext = React.createContext(false);
+export const PlateDOMEditabilityFreezeContext = React.createContext(false);
 
 export type PlateRootOutside = Readonly<{
   model: PlateModel;

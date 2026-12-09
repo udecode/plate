@@ -670,6 +670,11 @@ export const EditableDOMRoot = (
     ]
   );
 
+  const domEditable =
+    !readOnly &&
+    guardedAttributes.contentEditable !== false &&
+    guardedAttributes.contentEditable !== 'false';
+
   return (
     <ReadOnlyScopeContext value={editableReadOnlyScope}>
       <ComposingContext value={isComposing}>
@@ -692,7 +697,7 @@ export const EditableDOMRoot = (
                   ? guardedAttributes.autoCorrect
                   : 'false'
               }
-              contentEditable={!readOnly}
+              contentEditable={domEditable}
               data-editor-viewport-selection={
                 viewportBackedSelection ? 'viewport-backed' : undefined
               }
