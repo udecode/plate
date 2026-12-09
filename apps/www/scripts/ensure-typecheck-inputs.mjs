@@ -17,7 +17,7 @@ function runPnpm(args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-ensureRegistry(appRoot, { onlyIfMissing: manifestsOnly, quiet: true });
+ensureRegistry(appRoot, { onlyIfMissing: true, quiet: true });
 
 if (
   !manifestsOnly &&

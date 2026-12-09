@@ -48,8 +48,8 @@
     "typecheck:dev": "node scripts/sync-next-types.mjs && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.dev.json",
     "typecheck:docs": "node scripts/ensure-registry.mjs --if-missing --quiet && pnpm build:source && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-source-parity.mts && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-docs-color-reads.mts",
     "typecheck:registry": "pnpm build:changelog && node scripts/ensure-registry.mjs && tsx --tsconfig ./scripts/tsconfig.scripts.json scripts/check-registry-source.mts --skip-docs",
-    "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.package-integration.json",
-    "typecheck:watch": "pnpm build:manifests && pnpm build:source && concurrently \"node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json --watch\" \"node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.package-integration.json --watch\""
+    "typecheck:tsc": "node scripts/ensure-typecheck-inputs.mjs && node scripts/sync-next-types.mjs && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json",
+    "typecheck:watch": "pnpm build:manifests && pnpm build:source && node --max-old-space-size=8192 ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.typecheck.json --watch"
   },
   "dependencies": {
     "@ai-sdk/gateway": "^4.0.157",

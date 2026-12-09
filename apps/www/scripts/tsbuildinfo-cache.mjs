@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto';
 import {
   closeSync,
   copyFileSync,
-  existsSync,
   mkdirSync,
   openSync,
   readdirSync,
@@ -17,10 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TSBUILDINFO_CACHE_SCHEMA_VERSION = 1;
-const DEFAULT_TSBUILDINFO_FILES = [
-  'tsconfig.typecheck.tsbuildinfo',
-  'tsconfig.package-integration.tsbuildinfo',
-];
+const DEFAULT_TSBUILDINFO_FILES = ['tsconfig.typecheck.tsbuildinfo'];
 
 const DEFAULT_MAX_AGE_MS = 30 * 60 * 1000;
 const TMP_STALE_MS = 10 * 60 * 1000;
@@ -234,7 +230,34 @@ export function restoreTsbuildinfoFromCache(
     const localPath = path.join(appRoot, fileName);
     const cachedPath = path.join(resolvedDir, fileName);
 
-    if (existsSync(localPath) || !isValidTsbuildinfoFile(cachedPath)) {
+    if (!isValidTsbuildinfoFile(cachedPath)) {
+      skipped.push(fileName);
+      continue;
+    }
+
+    let cachedStat;
+    try {
+      cachedStat = statSync(cachedPath);
+    } catch {
+      skipped.push(fileName);
+      continue;
+    }
+
+    let shouldRestore = true;
+    try {
+      const localStat = statSync(localPath);
+      if (
+        localStat.isFile() &&
+        isValidTsbuildinfoFile(localPath) &&
+        cachedStat.mtimeMs <= localStat.mtimeMs
+      ) {
+        shouldRestore = false;
+      }
+    } catch {
+      // Missing or unreadable local tsbuildinfo should be seeded from cache.
+    }
+
+    if (!shouldRestore) {
       skipped.push(fileName);
       continue;
     }

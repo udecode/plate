@@ -30,7 +30,6 @@
     "__registry__",
     "src/__registry__/create-preview",
     "src/__registry__/overlays",
-    "src/__tests__/package-integration/**/*",
     "src/app/dev"
   ]
 }
