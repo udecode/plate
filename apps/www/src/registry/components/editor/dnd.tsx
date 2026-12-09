@@ -1279,22 +1279,312 @@ const readBlockLeadingOffsetCss = (
   return Math.max(marginStart, hangingOverhang, markerOverhang, chromeOverhang);
 };
 
-const resolveDraggableFromTarget = (
-  editor: Editor,
-  editable: HTMLElement,
-  target: EventTarget | null
-): {
+type ResolvedDraggable = Readonly<{
   blockEl: HTMLElement;
   element: Element;
   nodeKey: NodeKey;
   path: readonly number[];
-} | null => {
-  const startNode =
-    target instanceof HTMLElement
-      ? target
-      : target instanceof Node
-        ? target.parentElement
-        : null;
+}>;
+
+const GUTTER_VERTICAL_SLACK_PX = 6;
+const TOP_LEVEL_ADD_BUTTON_WING_PX = 24;
+const NESTED_GUTTER_SLACK_PX = 4;
+
+const resolveHoverHost = (editable: HTMLElement): HTMLElement => {
+  const container = editable.closest<HTMLElement>(
+    '[data-slot="editor-container"]'
+  );
+
+  if (container) return container;
+
+  const parent = editable.parentElement;
+
+  if (
+    parent &&
+    parent !== editable.ownerDocument.body &&
+    parent !== editable.ownerDocument.documentElement
+  ) {
+    return parent;
+  }
+
+  return editable;
+};
+
+const toTargetElement = (target: EventTarget | null): HTMLElement | null =>
+  target instanceof HTMLElement
+    ? target
+    : target instanceof Node
+      ? target.parentElement
+      : null;
+
+const getGutterNodeKey = (target: EventTarget | null): NodeKey | null =>
+  (toTargetElement(target)
+    ?.closest<HTMLElement>('[data-dnd-gutter-for]')
+    ?.getAttribute('data-dnd-gutter-for') as NodeKey | null) ?? null;
+
+const isOutsideEditableInteractive = (
+  editable: HTMLElement,
+  target: EventTarget | null
+): boolean => {
+  const el = toTargetElement(target);
+
+  if (!el) return true;
+  if (el.closest('[data-dnd-gutter-for]')) return true;
+
+  const otherEditor = el.closest('[data-editor="true"]');
+
+  if (otherEditor && otherEditor !== editable) return true;
+
+  return (
+    el.closest(
+      '[role="menu"], [role="dialog"], [role="toolbar"], [data-slot="fixed-toolbar"], [data-slot="floating-toolbar"], [data-slot="popover-content"], button, a, input, textarea, select, [role="button"]'
+    ) !== null
+  );
+};
+
+const hasDraggableBlockChildren = (editor: Editor, element: Element): boolean =>
+  element.children.some(
+    (child) =>
+      ElementApi.isElement(child) && editor.read.schema.isBlockContent(child)
+  );
+
+const resolveDraggableElement = (
+  editor: Editor,
+  editable: HTMLElement,
+  blockEl: HTMLElement
+): ResolvedDraggable | null => {
+  if (blockEl.closest('[data-editor="true"]') !== editable) return null;
+
+  const nodeKey = blockEl.getAttribute(
+    'data-editor-node-key'
+  ) as NodeKey | null;
+
+  if (!nodeKey) return null;
+
+  const entry = editor.read.nodes.get(nodeKey);
+
+  if (
+    !entry ||
+    !ElementApi.isElement(entry[0]) ||
+    !isBlockDraggable(editor, entry[0], entry[1])
+  ) {
+    return null;
+  }
+
+  return {
+    blockEl,
+    element: entry[0],
+    nodeKey,
+    path: entry[1],
+  };
+};
+
+const isPointInBlockGutterZone = (
+  editor: Editor,
+  candidate: ResolvedDraggable,
+  blockRect: DOMRect,
+  clientX: number,
+  clientY: number
+): boolean => {
+  if (
+    clientY < blockRect.top - GUTTER_VERTICAL_SLACK_PX ||
+    clientY > blockRect.bottom + GUTTER_VERTICAL_SLACK_PX
+  ) {
+    return false;
+  }
+
+  const { blockEl, element, path } = candidate;
+  const win = blockEl.ownerDocument.defaultView;
+  const blockStyle = win?.getComputedStyle(blockEl);
+  const isRtl = (blockStyle?.direction ?? 'ltr') === 'rtl';
+  const insideCell = blockEl.closest('td,th') !== null;
+  const table = editor.plugin(BaseTablePlugin);
+  const isTable = table.installed && element.type === table.schema.type;
+  const rawScaleX =
+    blockEl.offsetWidth > 0 ? blockRect.width / blockEl.offsetWidth : 1;
+  const scaleX = Number.isFinite(rawScaleX) && rawScaleX > 0.05 ? rawScaleX : 1;
+  const leadingOffset = readBlockLeadingOffsetCss(
+    blockEl,
+    blockRect,
+    blockStyle,
+    isRtl,
+    isTable,
+    scaleX
+  );
+  const gutterWidth = insideCell ? 12 : 22;
+  const outerWing =
+    path.length === 1 ? TOP_LEVEL_ADD_BUTTON_WING_PX : NESTED_GUTTER_SLACK_PX;
+  const gutterReach = (leadingOffset + gutterWidth + outerWing) * scaleX;
+
+  return isRtl
+    ? clientX >= blockRect.left && clientX <= blockRect.right + gutterReach
+    : clientX >= blockRect.left - gutterReach && clientX <= blockRect.right;
+};
+
+const findBoxAtY = <T,>(
+  count: number,
+  readAt: (index: number) => Readonly<{ item: T; rect: DOMRect }> | null,
+  clientY: number
+): Readonly<{ item: T; rect: DOMRect }> | null => {
+  if (count === 0) return null;
+
+  const nearest = (mid: number, low: number, high: number) => {
+    let down = mid;
+    let up = mid + 1;
+
+    while (down >= low || up <= high) {
+      if (down >= low) {
+        const hit = readAt(down);
+
+        if (hit) return { ...hit, index: down };
+        down -= 1;
+      }
+      if (up <= high) {
+        const hit = readAt(up);
+
+        if (hit) return { ...hit, index: up };
+        up += 1;
+      }
+    }
+
+    return null;
+  };
+
+  let low = 0;
+  let high = count - 1;
+
+  while (low <= high) {
+    const hit = nearest((low + high) >> 1, low, high);
+
+    if (!hit) return null;
+    if (clientY < hit.rect.top) {
+      high = hit.index - 1;
+    } else if (clientY > hit.rect.bottom) {
+      low = hit.index + 1;
+    } else {
+      return { item: hit.item, rect: hit.rect };
+    }
+  }
+
+  const above = high >= 0 ? nearest(high, 0, high) : null;
+  const below = low < count ? nearest(low, low, count - 1) : null;
+  const aboveDist = above
+    ? Math.max(0, clientY - above.rect.bottom)
+    : Number.POSITIVE_INFINITY;
+  const belowDist = below
+    ? Math.max(0, below.rect.top - clientY)
+    : Number.POSITIVE_INFINITY;
+
+  if (
+    aboveDist <= belowDist &&
+    above &&
+    aboveDist <= GUTTER_VERTICAL_SLACK_PX
+  ) {
+    return { item: above.item, rect: above.rect };
+  }
+  if (below && belowDist <= GUTTER_VERTICAL_SLACK_PX) {
+    return { item: below.item, rect: below.rect };
+  }
+
+  return null;
+};
+
+const findBlockElementInDirectChild = (
+  child: HTMLElement,
+  editable: HTMLElement
+): HTMLElement | null => {
+  if (child.getAttribute('data-editor-node') === 'element') return child;
+
+  const nested = child.querySelector<HTMLElement>(
+    '[data-editor-node="element"]'
+  );
+
+  return nested && nested.closest('[data-editor="true"]') === editable
+    ? nested
+    : null;
+};
+
+const resolveChildDraggableAtPoint = (
+  editor: Editor,
+  editable: HTMLElement,
+  containerElement: Element,
+  containerPath: readonly number[],
+  clientX: number,
+  clientY: number
+): ResolvedDraggable | null => {
+  const { children } = containerElement;
+  const hit = findBoxAtY(
+    children.length,
+    (index) => {
+      const child = children[index];
+
+      if (!ElementApi.isElement(child)) return null;
+
+      const domNode = editor.api.dom.resolveDOMNode(child);
+
+      if (
+        !(domNode instanceof HTMLElement) ||
+        !editable.contains(domNode) ||
+        domNode.closest('[data-editor="true"]') !== editable
+      ) {
+        return null;
+      }
+
+      const rect = domNode.getBoundingClientRect();
+
+      if (rect.width === 0 && rect.height === 0) return null;
+
+      return {
+        item: {
+          blockEl: domNode,
+          element: child,
+          path: [...containerPath, index],
+        },
+        rect,
+      };
+    },
+    clientY
+  );
+
+  if (!hit) return null;
+
+  const { blockEl, element, path } = hit.item;
+
+  if (
+    hasDraggableBlockChildren(editor, element) &&
+    clientX >= hit.rect.left &&
+    clientX <= hit.rect.right
+  ) {
+    const deeper = resolveChildDraggableAtPoint(
+      editor,
+      editable,
+      element,
+      path,
+      clientX,
+      clientY
+    );
+
+    if (deeper) return deeper;
+  }
+
+  const candidate = resolveDraggableElement(editor, editable, blockEl);
+
+  if (
+    candidate &&
+    isPointInBlockGutterZone(editor, candidate, hit.rect, clientX, clientY)
+  ) {
+    return candidate;
+  }
+
+  return null;
+};
+
+const resolveDraggableFromTarget = (
+  editor: Editor,
+  editable: HTMLElement,
+  target: EventTarget | null
+): ResolvedDraggable | null => {
+  const startNode = toTargetElement(target);
 
   if (!startNode || !editable.contains(startNode)) return null;
 
@@ -1303,28 +1593,9 @@ const resolveDraggableFromTarget = (
   );
 
   while (current && editable.contains(current)) {
-    if (current.closest('[data-editor="true"]') !== editable) return null;
+    const resolved = resolveDraggableElement(editor, editable, current);
 
-    const nodeKey = current.getAttribute(
-      'data-editor-node-key'
-    ) as NodeKey | null;
-
-    if (nodeKey) {
-      const entry = editor.read.nodes.get(nodeKey);
-
-      if (
-        entry &&
-        ElementApi.isElement(entry[0]) &&
-        isBlockDraggable(editor, entry[0], entry[1])
-      ) {
-        return {
-          blockEl: current,
-          element: entry[0],
-          nodeKey,
-          path: entry[1],
-        };
-      }
-    }
+    if (resolved) return resolved;
 
     current =
       current.parentElement?.closest<HTMLElement>(
@@ -1333,6 +1604,116 @@ const resolveDraggableFromTarget = (
   }
 
   return null;
+};
+
+const resolveDraggableAtPoint = (
+  editor: Editor,
+  editable: HTMLElement,
+  target: EventTarget | null,
+  clientX: number | null,
+  clientY: number | null
+): ResolvedDraggable | null => {
+  if (editor.read.view.isReadOnly()) return null;
+
+  const hasCoords =
+    clientX !== null &&
+    clientY !== null &&
+    Number.isFinite(clientX) &&
+    Number.isFinite(clientY);
+  const startNode = toTargetElement(target);
+
+  if (startNode && editable.contains(startNode)) {
+    const nearestEl = startNode.closest<HTMLElement>(
+      '[data-editor-node="element"]'
+    );
+
+    if (
+      nearestEl &&
+      editable.contains(nearestEl) &&
+      nearestEl.closest('[data-editor="true"]') === editable
+    ) {
+      if (hasCoords) {
+        const nearestKey = nearestEl.getAttribute(
+          'data-editor-node-key'
+        ) as NodeKey | null;
+        const nearestEntry = nearestKey
+          ? editor.read.nodes.get(nearestKey)
+          : null;
+
+        if (
+          nearestEntry &&
+          ElementApi.isElement(nearestEntry[0]) &&
+          hasDraggableBlockChildren(editor, nearestEntry[0])
+        ) {
+          const childMatch = resolveChildDraggableAtPoint(
+            editor,
+            editable,
+            nearestEntry[0],
+            nearestEntry[1],
+            clientX,
+            clientY
+          );
+
+          if (childMatch) return childMatch;
+        }
+      }
+
+      return resolveDraggableFromTarget(editor, editable, target);
+    }
+  } else if (isOutsideEditableInteractive(editable, target)) {
+    return null;
+  }
+
+  if (!hasCoords) return null;
+
+  const editableRect = editable.getBoundingClientRect();
+
+  if (
+    clientY < editableRect.top - GUTTER_VERTICAL_SLACK_PX ||
+    clientY > editableRect.bottom + GUTTER_VERTICAL_SLACK_PX
+  ) {
+    return null;
+  }
+
+  const directChildren = editable.children;
+  const hit = findBoxAtY(
+    directChildren.length,
+    (index) => {
+      const child = directChildren[index];
+
+      if (!(child instanceof HTMLElement)) return null;
+
+      const rect = child.getBoundingClientRect();
+
+      if (rect.width === 0 && rect.height === 0) return null;
+
+      return { item: child, rect };
+    },
+    clientY
+  );
+
+  if (!hit) return null;
+
+  const blockEl = findBlockElementInDirectChild(hit.item, editable);
+
+  if (!blockEl) return null;
+
+  const candidate = resolveDraggableElement(editor, editable, blockEl);
+
+  if (!candidate) return null;
+
+  const blockRect =
+    blockEl === hit.item ? hit.rect : blockEl.getBoundingClientRect();
+
+  return isPointInBlockGutterZone(
+    editor,
+    candidate,
+    blockRect,
+    clientX,
+    clientY
+  )
+    ? candidate
+    : null;
 };
 
 const collectOwnLockedKeys = (editor: Editor): readonly NodeKey[] => {
@@ -2097,7 +2478,7 @@ function useInkDrawActive(
 type ColdDndDocumentHub = {
   count: number;
   detach: () => void;
-  roots: WeakMap<HTMLElement, (event: PointerEvent | DragEvent) => void>;
+  roots: WeakMap<HTMLElement, Set<(event: PointerEvent | DragEvent) => void>>;
 };
 
 const COLD_DND_HUBS_BY_DOCUMENT = new WeakMap<Document, ColdDndDocumentHub>();
@@ -2120,10 +2501,13 @@ const getOrCreateColdDndHub = (doc: Document): ColdDndDocumentHub => {
     while (current) {
       if (current.nodeType === 1) {
         const el = current as HTMLElement;
-        const wake = hub.roots.get(el);
+        const wakes = hub.roots.get(el);
 
-        if (wake) {
-          wake(event as PointerEvent | DragEvent);
+        if (wakes && wakes.size > 0) {
+          for (const wake of wakes) {
+            wake(event as PointerEvent | DragEvent);
+          }
+
           return;
         }
       }
@@ -2160,12 +2544,34 @@ const registerColdDndEditable = (
   if (!doc) return () => {};
 
   const hub = getOrCreateColdDndHub(doc);
+  const hoverHost = resolveHoverHost(editable);
+  const targets = hoverHost === editable ? [editable] : [editable, hoverHost];
   let active = true;
+
+  const addWake = (host: HTMLElement) => {
+    let set = hub.roots.get(host);
+
+    if (!set) {
+      set = new Set();
+      hub.roots.set(host, set);
+    }
+    set.add(wake);
+  };
+
+  const removeWake = (host: HTMLElement) => {
+    const set = hub.roots.get(host);
+
+    if (!set) return;
+    set.delete(wake);
+    if (set.size === 0) hub.roots.delete(host);
+  };
 
   const cleanup = () => {
     if (!active) return;
     active = false;
-    hub.roots.delete(editable);
+    for (const host of targets) {
+      removeWake(host);
+    }
     hub.count -= 1;
     if (hub.count <= 0) {
       hub.detach();
@@ -2173,12 +2579,16 @@ const registerColdDndEditable = (
   };
 
   hub.count += 1;
-  hub.roots.set(editable, wake);
+  for (const host of targets) {
+    addWake(host);
+  }
 
   return cleanup;
 };
 
 type InitialDndWakeState = Readonly<{
+  clientX: number | null;
+  clientY: number | null;
   editable: HTMLElement;
   pointerOverTarget: EventTarget | null;
   touchDown: boolean;
@@ -2224,6 +2634,7 @@ function ActiveDndOverlayController({
 
   const hoveredKeyRef = React.useRef<NodeKey | null>(null);
   const hoveredElRef = React.useRef<HTMLElement | null>(null);
+  const hoveredIsLeafRef = React.useRef(false);
   const closeTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
@@ -2349,8 +2760,35 @@ function ActiveDndOverlayController({
       hoveredElRef.current = null;
     }
     hoveredKeyRef.current = null;
+    hoveredIsLeafRef.current = false;
     setHoveredKey(null);
   }, [cancelCloseTimer]);
+
+  const activateHoveredTarget = React.useCallback(
+    (target: ResolvedDraggable) => {
+      cancelCloseTimer();
+
+      const previous = hoveredElRef.current;
+
+      if (previous && previous !== target.blockEl) {
+        previous.removeAttribute('data-hovered');
+        previous.removeAttribute('data-hover-grace');
+        previous.removeAttribute('data-gutter-active');
+      }
+
+      hoveredElRef.current = target.blockEl;
+      hoveredKeyRef.current = target.nodeKey;
+      hoveredIsLeafRef.current = !hasDraggableBlockChildren(
+        editor,
+        target.element
+      );
+      target.blockEl.setAttribute('data-hovered', '');
+      setHoveredKey((current) =>
+        current === target.nodeKey ? current : target.nodeKey
+      );
+    },
+    [cancelCloseTimer, editor]
+  );
 
   const scheduleHoverClose = React.useCallback(
     (key: NodeKey, blockEl: HTMLElement) => {
@@ -2369,6 +2807,7 @@ function ActiveDndOverlayController({
         }
         hoveredKeyRef.current = null;
         hoveredElRef.current = null;
+        hoveredIsLeafRef.current = false;
         blockEl.removeAttribute('data-hovered');
         blockEl.removeAttribute('data-hover-grace');
         blockEl.removeAttribute('data-gutter-active');
@@ -2395,33 +2834,87 @@ function ActiveDndOverlayController({
     });
   }, [editableRef]);
 
-  const onEditablePointerOver = React.useEffectEvent(
+  const onHostPointerOver = React.useEffectEvent(
     (editable: HTMLElement, event: PointerEvent) => {
       if (inkDrawActive || isInkFrozenEditable(editable)) return;
-      const target = resolveDraggableFromTarget(editor, editable, event.target);
+      if (event.pointerType === 'touch') return;
+
+      const gutterKey = getGutterNodeKey(event.target);
+
+      if (gutterKey) {
+        if (gutterKey === hoveredKeyRef.current) {
+          cancelCloseTimer();
+        }
+
+        return;
+      }
+
+      const target = resolveDraggableAtPoint(
+        editor,
+        editable,
+        event.target,
+        event.clientX ?? null,
+        event.clientY ?? null
+      );
 
       if (!target) return;
 
-      cancelCloseTimer();
-
-      const previous = hoveredElRef.current;
-
-      if (previous && previous !== target.blockEl) {
-        previous.removeAttribute('data-hovered');
-        previous.removeAttribute('data-hover-grace');
-        previous.removeAttribute('data-gutter-active');
-      }
-
-      hoveredElRef.current = target.blockEl;
-      hoveredKeyRef.current = target.nodeKey;
-      target.blockEl.setAttribute('data-hovered', '');
-      setHoveredKey((current) =>
-        current === target.nodeKey ? current : target.nodeKey
-      );
+      activateHoveredTarget(target);
     }
   );
 
-  const onEditablePointerOut = React.useEffectEvent((event: PointerEvent) => {
+  const onHostPointerMove = React.useEffectEvent(
+    (editable: HTMLElement, event: PointerEvent) => {
+      if (inkDrawActive || isInkFrozenEditable(editable)) return;
+      if (event.pointerType === 'touch' || event.buttons !== 0) return;
+
+      const currentKey = hoveredKeyRef.current;
+      const currentEl = hoveredElRef.current;
+      const gutterKey = getGutterNodeKey(event.target);
+
+      if (gutterKey) {
+        if (gutterKey === currentKey) {
+          cancelCloseTimer();
+        }
+
+        return;
+      }
+
+      if (
+        currentEl &&
+        hoveredIsLeafRef.current &&
+        event.target instanceof Node &&
+        currentEl.contains(event.target)
+      ) {
+        cancelCloseTimer();
+        return;
+      }
+
+      const target = resolveDraggableAtPoint(
+        editor,
+        editable,
+        event.target,
+        event.clientX,
+        event.clientY
+      );
+
+      if (target) {
+        if (target.nodeKey === currentKey) {
+          cancelCloseTimer();
+        } else {
+          activateHoveredTarget(target);
+        }
+
+        return;
+      }
+
+      if (currentKey && currentEl && closeTimerRef.current === null) {
+        scheduleHoverClose(currentKey, currentEl);
+      }
+    }
+  );
+
+  const onHostPointerOut = React.useEffectEvent((event: PointerEvent) => {
     const key = hoveredKeyRef.current;
     const blockEl = hoveredElRef.current;
 
@@ -2435,13 +2928,19 @@ function ActiveDndOverlayController({
     scheduleHoverClose(key, blockEl);
   });
 
-  const onEditablePointerLeaveCapture = React.useEffectEvent(
-    (editable: HTMLElement, event: PointerEvent) => {
+  const onHostPointerLeaveCapture = React.useEffectEvent(
+    (editable: HTMLElement, hoverHost: HTMLElement, event: PointerEvent) => {
       const key = hoveredKeyRef.current;
       const blockEl = hoveredElRef.current;
 
       if (!key || !blockEl) return;
-      if (event.target !== blockEl && event.target !== editable) return;
+      if (
+        event.target !== blockEl &&
+        event.target !== editable &&
+        event.target !== hoverHost
+      ) {
+        return;
+      }
       if (isInsideActiveGutter(event.relatedTarget, key)) return;
 
       scheduleHoverClose(key, blockEl);
@@ -2464,37 +2963,47 @@ function ActiveDndOverlayController({
 
     if (!editable) return undefined;
 
+    const hoverHost = resolveHoverHost(editable);
     let cancelled = false;
     const clearInitialWake = () => {
       initialWakeEventRef.current = null;
     };
     const handlePointerOver = (event: PointerEvent) => {
       clearInitialWake();
-      onEditablePointerOver(editable, event);
+      onHostPointerOver(editable, event);
+    };
+    const handlePointerMove = (event: PointerEvent) => {
+      clearInitialWake();
+      onHostPointerMove(editable, event);
     };
     const handlePointerOut = (event: PointerEvent) => {
       clearInitialWake();
-      onEditablePointerOut(event);
+      onHostPointerOut(event);
     };
     const handlePointerLeaveCapture = (event: PointerEvent) => {
       clearInitialWake();
-      onEditablePointerLeaveCapture(editable, event);
+      onHostPointerLeaveCapture(editable, hoverHost, event);
     };
     const handlePointerDown = (event: PointerEvent) => {
       clearInitialWake();
       onEditablePointerDown(event);
     };
 
-    editable.addEventListener('pointerover', handlePointerOver);
-    editable.addEventListener('pointerout', handlePointerOut);
-    editable.addEventListener('pointerleave', handlePointerLeaveCapture, true);
+    hoverHost.addEventListener('pointerover', handlePointerOver);
+    hoverHost.addEventListener('pointermove', handlePointerMove, {
+      passive: true,
+    });
+    hoverHost.addEventListener('pointerout', handlePointerOut);
+    hoverHost.addEventListener('pointerleave', handlePointerLeaveCapture, true);
     editable.addEventListener('pointerdown', handlePointerDown);
 
     const initialWake = initialWakeEventRef.current;
 
     if (initialWake && initialWake.editable === editable) {
       if (initialWake.pointerOverTarget) {
-        onEditablePointerOver(editable, {
+        onHostPointerOver(editable, {
+          clientX: initialWake.clientX ?? Number.NaN,
+          clientY: initialWake.clientY ?? Number.NaN,
           pointerType: 'mouse',
           target: initialWake.pointerOverTarget,
         } as PointerEvent);
@@ -2516,9 +3025,10 @@ function ActiveDndOverlayController({
 
     return () => {
       cancelled = true;
-      editable.removeEventListener('pointerover', handlePointerOver);
-      editable.removeEventListener('pointerout', handlePointerOut);
-      editable.removeEventListener(
+      hoverHost.removeEventListener('pointerover', handlePointerOver);
+      hoverHost.removeEventListener('pointermove', handlePointerMove);
+      hoverHost.removeEventListener('pointerout', handlePointerOut);
+      hoverHost.removeEventListener(
         'pointerleave',
         handlePointerLeaveCapture,
         true
@@ -2599,9 +3109,29 @@ function ActiveDndOverlayController({
     (nodeKey: NodeKey) => {
       if (hoveredKeyRef.current === nodeKey) {
         cancelCloseTimer();
+        return;
+      }
+
+      const editable = editableRef.current;
+
+      if (!editable || inkDrawActive || isInkFrozenEditable(editable)) return;
+
+      const blockEl = findBlockElement(editable, nodeKey);
+      const target = blockEl
+        ? resolveDraggableElement(editor, editable, blockEl)
+        : null;
+
+      if (target) {
+        activateHoveredTarget(target);
       }
     },
-    [cancelCloseTimer]
+    [
+      activateHoveredTarget,
+      cancelCloseTimer,
+      editableRef,
+      editor,
+      inkDrawActive,
+    ]
   );
 
   const onGutterPointerLeave = React.useCallback(
@@ -2704,6 +3234,17 @@ function subscribeColdDndWake({
   const stopColdPointer = editable
     ? registerColdDndEditable(editable, (event) => {
         if (isInkFrozenEditable(editable)) return;
+
+        const targetInsideEditable =
+          event.target instanceof Node && editable.contains(event.target);
+
+        if (
+          !targetInsideEditable &&
+          isOutsideEditableInteractive(editable, event.target)
+        ) {
+          return;
+        }
+
         const prev =
           initialWakeEventRef.current?.editable === editable
             ? initialWakeEventRef.current
@@ -2711,6 +3252,8 @@ function subscribeColdDndWake({
 
         if (event.type === 'pointerover') {
           initialWakeEventRef.current = {
+            clientX: 'clientX' in event ? event.clientX : null,
+            clientY: 'clientY' in event ? event.clientY : null,
             editable,
             pointerOverTarget: event.target,
             touchDown: prev?.touchDown ?? false,
@@ -2721,6 +3264,8 @@ function subscribeColdDndWake({
           event.pointerType === 'touch'
         ) {
           initialWakeEventRef.current = {
+            clientX: prev?.clientX ?? null,
+            clientY: prev?.clientY ?? null,
             editable,
             pointerOverTarget: prev?.pointerOverTarget ?? null,
             touchDown: true,

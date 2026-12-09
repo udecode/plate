@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-09-fix-dnd-gutter-hover",
+  "status": "draft",
+  "source": {
+    "kind": "entry-mdx",
+    "path": "apps/www/src/registry/changelog/entries/2026-12-09-fix-dnd-gutter-hover.mdx"
+  },
+  "change": {
+    "type": "source",
+    "date": "2026-12-09",
+    "commits": []
+  },
+  "release": {
+    "status": "unresolved"
+  },
+  "kind": "fix",
+  "summary": "Reveal block drag handles on direct gutter entry, vertical rail traversal, and indent corridor hover",
+  "targets": [
+    {
+      "name": "dnd-kit",
+      "files": [],
+      "definitionFiles": [],
+      "diagnostics": [
+        {
+          "severity": "warning",
+          "code": "registry-file-missing",
+          "message": "No exact registry source file found for dnd-kit."
+        }
+      ]
+    }
+  ],
+  "entries": [
+    {
+      "id": "2026-12-09-dnd-reveal-block-drag-handles-59e990b9",
+      "kind": "fix",
+      "summary": "Reveal block drag handles on direct gutter entry, vertical rail traversal, and indent corridor hover",
+      "details": [],
+      "migrationNotes": [],
+      "targets": ["dnd-kit"],
+      "source": {
+        "line": 14,
+        "row": 1,
+        "legacyRelease": {
+          "date": "2026-12-09",
+          "entry": "2026-12-09-fix-dnd-gutter-hover",
+          "section": null
+        }
+      }
+    }
+  ],
+  "diagnostics": []
+}
